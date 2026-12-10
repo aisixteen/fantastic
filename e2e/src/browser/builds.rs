@@ -23,59 +23,58 @@ pub fn bin() -> PathBuf {
     oslayer::exe(&e2e_target().join("debug").join("fantastic"))
 }
 
-/// How often a wait on the build (the lock, or cargo) says it is still waiting. The runner
-/// stops a test whose log is silent for 120 s; a queue behind another test's build is a
-/// wait, not a stall, and each line is the proof that this probe is alive.
+/// How often the wait on the build lock says it is still waiting. The runner stops a test
+/// whose log is silent for 120 s; a queue behind another test's build is a wait, not a
+/// stall: the holder's own probe is under the same rule, and its end releases the lock.
 const BUILD_BEAT: std::time::Duration = std::time::Duration::from_secs(30);
-/// The longest one probe waits for the build lock, and the longest one cargo may run: past
-/// it the probe fails with the wait named, instead of waiting without end.
-const BUILD_BOUND: std::time::Duration = std::time::Duration::from_secs(1800);
-
-/// Await `fut`, printing `what` and the seconds waited every [`BUILD_BEAT`], at most `bound`.
-async fn beating<T>(what: &str, bound: std::time::Duration, fut: impl std::future::Future<Output = T>) -> crate::Result<T> {
-    let began = std::time::Instant::now();
-    let mut beat = tokio::time::interval_at(tokio::time::Instant::now() + BUILD_BEAT, BUILD_BEAT);
-    tokio::pin!(fut);
-    loop {
-        tokio::select! {
-            out = &mut fut => return Ok(out),
-            _ = beat.tick() => {
-                let waited = began.elapsed();
-                if waited >= bound {
-                    return Err(format!("{what}: no end after {} s (bound {} s)", waited.as_secs(), bound.as_secs()).into());
-                }
-                println!("{what}: still waiting, {} s", waited.as_secs());
-            }
-        }
-    }
-}
 
 /// The exclusive build lock on `target`, held while the guard lives.
 ///
 /// # Errors
-/// The lock file cannot be made or locked, or another build held it for longer than the bound.
+/// The lock file cannot be made or locked.
 pub async fn build_lock(target: &Path) -> crate::Result<File> {
     std::fs::create_dir_all(target)?;
     let path = target.join(".e2e-build.lock");
-    let held = beating("the e2e build lock (another test is building)", BUILD_BOUND, tokio::task::spawn_blocking(move || oslayer::exclusive_lock(&path))).await?;
-    Ok(held??)
+    let began = std::time::Instant::now();
+    let mut beat = tokio::time::interval_at(tokio::time::Instant::now() + BUILD_BEAT, BUILD_BEAT);
+    let fut = tokio::task::spawn_blocking(move || oslayer::exclusive_lock(&path));
+    tokio::pin!(fut);
+    let held = loop {
+        tokio::select! {
+            out = &mut fut => break out?,
+            _ = beat.tick() => println!("the e2e build lock (another test is building): still waiting, {} s", began.elapsed().as_secs()),
+        }
+    };
+    Ok(held?)
 }
 
-/// `cargo <args>` in `src/` into the e2e target; the failure's tail on a bad exit.
+/// `cargo <args>` in `src/` into the e2e target. Cargo's stderr (its `Compiling ...` lines)
+/// goes to the log as it is written; the failure carries its tail.
 ///
 /// # Errors
-/// Cargo failed, or ran longer than the bound.
+/// Cargo could not start or failed.
 pub async fn cargo(args: &[&str]) -> crate::Result<()> {
-    let run = tokio::process::Command::new("cargo")
+    use tokio::io::{AsyncBufReadExt, BufReader};
+    let mut child = tokio::process::Command::new("cargo")
         .args(args)
         .current_dir(crate::repo_root().join("src"))
         .env("CARGO_TARGET_DIR", e2e_target())
+        .stderr(std::process::Stdio::piped())
         .kill_on_drop(true)
-        .output();
-    let out = beating(&format!("cargo {}", args.join(" ")), BUILD_BOUND, run).await??;
-    if !out.status.success() {
-        let err = String::from_utf8_lossy(&out.stderr);
-        let tail: String = err.chars().rev().take(2000).collect::<Vec<_>>().into_iter().rev().collect();
+        .spawn()?;
+    let mut lines = BufReader::new(child.stderr.take().ok_or("cargo: no stderr pipe")?).lines();
+    let mut tail = String::new();
+    while let Some(line) = lines.next_line().await? {
+        println!("{line}");
+        tail.push_str(&line);
+        tail.push('\n');
+        if tail.len() > 4000 {
+            let cut = tail.char_indices().rev().nth(2000).map_or(0, |(i, _)| i);
+            tail.drain(..cut);
+        }
+    }
+    if !child.wait().await?.success() {
+        let tail: String = tail.chars().rev().take(2000).collect::<Vec<_>>().into_iter().rev().collect();
         return Err(format!("cargo {} failed:\n{tail}", args.join(" ")).into());
     }
     Ok(())
