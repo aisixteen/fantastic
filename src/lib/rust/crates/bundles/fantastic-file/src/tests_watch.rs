@@ -299,8 +299,13 @@ async fn a_dropped_dir_goes_quiet_while_a_still_exposed_one_keeps_reporting() {
         assert_eq!(r["watching"], p, "{r}");
     }
     std::fs::write(served(&tmp).join("pub/w1.txt"), "one").unwrap();
-    let ev = next_changed(&mut rx, "pub/w1.txt", 10).await.expect("a watched exposed dir reports a change");
-    assert!(ev["kind"] == "added" || ev["kind"] == "modified", "changed event shape: {ev}");
+    let ev = next_changed(&mut rx, "pub/w1.txt", 10)
+        .await
+        .expect("a watched exposed dir reports a change");
+    assert!(
+        ev["kind"] == "added" || ev["kind"] == "modified",
+        "changed event shape: {ev}"
+    );
     let mut patch = serde_json::Map::new();
     patch.insert("allow".into(), json!(["bin"]));
     fantastic_kernel::test_support::update(&k, &AgentId::from("fb"), patch);
@@ -310,12 +315,20 @@ async fn a_dropped_dir_goes_quiet_while_a_still_exposed_one_keeps_reporting() {
     let mut seen = Vec::new();
     let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
     while !seen.iter().any(|p: &String| p == "bin/marker.txt") {
-        let left = deadline.checked_duration_since(tokio::time::Instant::now()).expect("the still-exposed watched dir keeps reporting");
-        let item = tokio::time::timeout(left, rx.recv()).await.expect("the still-exposed watched dir keeps reporting").unwrap();
+        let left = deadline
+            .checked_duration_since(tokio::time::Instant::now())
+            .expect("the still-exposed watched dir keeps reporting");
+        let item = tokio::time::timeout(left, rx.recv())
+            .await
+            .expect("the still-exposed watched dir keeps reporting")
+            .unwrap();
         if item.payload["type"] == "changed" {
             seen.push(item.payload["path"].as_str().unwrap_or("").to_string());
         }
     }
-    assert!(!seen.iter().any(|p| p == "pub/w2.txt"), "a watched dir dropped from `allow` reports nothing more: {seen:?}");
+    assert!(
+        !seen.iter().any(|p| p == "pub/w2.txt"),
+        "a watched dir dropped from `allow` reports nothing more: {seen:?}"
+    );
     assert!(next_changed(&mut rx, "pub/w2.txt", 1).await.is_none());
 }
