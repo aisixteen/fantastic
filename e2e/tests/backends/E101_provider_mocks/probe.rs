@@ -17,11 +17,11 @@
 
 use fantastic_e2e::host::{ensure_runtime, runtime, HostKernel};
 use fantastic_e2e::lines::{all, is_unknown};
-use fantastic_e2e::mocks::{Kind, Mock, Provider, DONE};
+use fantastic_e2e::mocks::{Mock, Provider, DONE};
 use fantastic_e2e::fixtures::passes::run_pass;
 use fantastic_e2e::fixtures::{get, provider as provider_line, sleep_ms, text_of, token_hex};
 use fantastic_e2e::probe::{Ctx, Probe};
-use fantastic_e2e::value::{same, short};
+use fantastic_e2e::value::short;
 use fantastic_e2e::verdict::{Checks, Outcome};
 use fantastic_e2e::{oslayer, Result};
 use serde_json::{json, Map, Value};
@@ -55,18 +55,6 @@ async fn via(hk: &HostKernel, src: &str, target: &str, payload: Value) -> Result
         return Ok(json!({"error": format!("relay {src} refused: {}", short(&r, 200)), "relay": true}));
     }
     Ok(fantastic_e2e::value::or_empty(&r["result"]))
-}
-
-async fn idle(hk: &HostKernel, who: &str, bound: f64) -> bool {
-    let end = Instant::now() + Duration::from_secs_f64(bound);
-    while Instant::now() < end {
-        if hk.quiet(&[who]).await.unwrap_or(false) {
-            return true;
-        }
-        // NO EVENT: `ps` pushes nothing; quiet is read on this grain
-        sleep_ms(50).await;
-    }
-    false
 }
 
 async fn main(ctx: Ctx) -> Result<Outcome> {
