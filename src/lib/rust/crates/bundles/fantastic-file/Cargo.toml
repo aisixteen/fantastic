@@ -43,4 +43,5 @@ test-support = []
 
 [dev-dependencies]
 fantastic-kernel = { path = "../../fantastic-kernel", features = ["test-support"] }
+fantastic-ratatui = { path = "../../fantastic-ratatui" }
 tempfile = "3"

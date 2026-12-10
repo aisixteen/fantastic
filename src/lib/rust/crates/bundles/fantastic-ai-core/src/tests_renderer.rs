@@ -26,8 +26,8 @@ fn exec_end_message_is_muted_and_formatted() {
     }
 }
 
-/// The chat's ratatui view parses, draws the conversation it is given, and subscribes
-/// with the front end's row inbox.
+/// The chat's ratatui view parses, draws the conversation it is given, shows the pass it
+/// is in, sends the composer's text with `send`, and subscribes with the front end's row inbox.
 #[test]
 fn chat_ratatui_view_draws_rows_and_subscribes() {
     let source = AiChatBundle.ratatui(&Map::new()).expect("the chat ships a ratatui view");
@@ -38,8 +38,38 @@ fn chat_ratatui_view_draws_rows_and_subscribes() {
     assert_eq!(filled["watcher"], "me#rows");
     let mut replies = fantastic_ratatui::Replies::new();
     replies.insert("rows".into(), serde_json::json!({"rows": [{"role": "user", "content": "hello there"}, {"role": "assistant", "content": "hi back"}]}));
+    replies.insert("live".into(), serde_json::json!({"generating": true, "current": {"phase": "streaming"}}));
     let text = fantastic_ratatui::render_lines(&view, &replies, 40, 12).join("\n");
-    for want in ["Conversation", "user  hello there", "assistant  hi back", "Say"] {
+    for want in ["Conversation", "user  hello there", "assistant  hi back", "Pass", "generating true  phase streaming", "Say"] {
         assert!(text.contains(want), "{want} missing in:\n{text}");
     }
+}
+
+/// A row's text on several lines is drawn on one line of the list, and the composer sends
+/// the typed text as `send {text}`.
+#[test]
+fn chat_ratatui_view_flattens_a_row_and_sends_the_composer_text() {
+    let source = AiChatBundle.ratatui(&Map::new()).expect("the chat ships a ratatui view");
+    let view = fantastic_ratatui::parse(&source).expect("the view parses");
+    let mut replies = fantastic_ratatui::Replies::new();
+    replies.insert("rows".into(), serde_json::json!({"rows": [{"role": "assistant", "content": "one\ntwo"}]}));
+    let text = fantastic_ratatui::render_lines(&view, &replies, 40, 12).join("\n");
+    assert!(text.contains("assistant  one two"), "{text}");
+    let input = view.block("say").and_then(|b| b.input.as_ref()).expect("the composer");
+    assert_eq!((input.verb.as_str(), input.arg.as_str(), input.args.is_empty(), input.into.as_deref()), ("send", "text", true, None));
+}
+
+/// A row, the end of a part or of a pass read the conversation again; a part's delta
+/// reads nothing; a status and a part's start read the pass.
+#[test]
+fn chat_ratatui_view_reads_on_the_events_that_move_the_conversation() {
+    let source = AiChatBundle.ratatui(&Map::new()).expect("the chat ships a ratatui view");
+    let view = fantastic_ratatui::parse(&source).expect("the view parses");
+    let ids = |ev: &str| view.on.get(ev).cloned().unwrap_or_default();
+    assert_eq!(ids("row"), ["rows"]);
+    assert_eq!(ids("done"), ["rows", "live"]);
+    assert_eq!(ids("part_end"), ["rows", "live"]);
+    assert_eq!(ids("status"), ["live"]);
+    assert_eq!(ids("part_start"), ["live"]);
+    assert!(!view.on.contains_key("part_delta") && !view.on.contains_key("*"), "a token never reads");
 }

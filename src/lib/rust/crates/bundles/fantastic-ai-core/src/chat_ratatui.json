@@ -1,12 +1,17 @@
 {
-  "layout": {"direction": "Vertical", "constraints": [{"Fill": 1}, {"Length": 3}]},
+  "layout": {"direction": "Vertical", "constraints": [{"Fill": 1}, {"Length": 3}, {"Length": 3}]},
   "blocks": [
     {"id": "rows", "widget": "list", "title": "Conversation",
      "read": {"verb": "rows"}, "items": "rows",
      "item": [{"path": "role", "style_of": {"user": {"fg": "Cyan"}, "assistant": {"fg": "Green"}}},
               {"text": "  "}, {"path": "content"}]},
+    {"id": "live", "widget": "paragraph", "title": "Pass",
+     "read": {"verb": "status"},
+     "lines": [[{"text": "generating "}, {"path": "generating", "style_of": {"true": {"fg": "Yellow"}}},
+                {"text": "  phase "}, {"path": "current.phase"}]]},
     {"id": "say", "widget": "paragraph", "title": "Say", "input": {"verb": "send", "arg": "text"}}
   ],
-  "on": {"*": ["rows"]},
+  "on": {"row": ["rows"], "done": ["rows", "live"], "status": ["live"],
+         "part_start": ["live"], "part_end": ["rows", "live"], "part_abort": ["rows", "live"]},
   "subscribe": {"verb": "watch", "args": {"watcher": "$watcher"}}
 }

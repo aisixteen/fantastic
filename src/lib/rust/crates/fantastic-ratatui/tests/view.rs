@@ -165,3 +165,18 @@ fn an_input_into_names_a_block_that_exists() {
     let err = parse(&src("nope")).expect_err("a missing block");
     assert!(err.contains("input.into"), "{err}");
 }
+
+#[test]
+fn a_value_with_line_breaks_and_tabs_draws_on_one_line() {
+    let view = parse(r#"{"layout": {"direction": "Vertical", "constraints": [{"Length": 3}, {"Length": 4}]}, "blocks": [
+        {"id": "l", "widget": "list", "items": "xs", "item": [{"path": "t"}]},
+        {"id": "t", "widget": "table", "rows": "xs", "columns": [{"label": "t", "path": "t", "width": {"Fill": 1}}]}]}"#).unwrap();
+    let mut r = Replies::new();
+    r.insert("l".into(), json!({"xs": [{"t": "one\ntwo\tx"}]}));
+    r.insert("t".into(), json!({"xs": [{"t": "up\r\ndown"}]}));
+    let area = Rect::new(0, 0, 30, 7);
+    let mut buf = Buffer::empty(area);
+    draw(&view, &r, &mut ViewState::default(), area, &mut buf);
+    let text = rows(&buf).join("\n");
+    assert!(text.contains("one two    x") && text.contains("up down"), "{text}");
+}

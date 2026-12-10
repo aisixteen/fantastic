@@ -1,0 +1,11 @@
+{
+  "layout": {"direction": "Vertical", "constraints": [{"Fill": 1}]},
+  "blocks": [
+    {"id": "entries", "widget": "table", "title": "Files (Enter: list the selected directory)",
+     "read": {"verb": "list"}, "rows": "files",
+     "columns": [{"label": "name", "path": "name", "width": {"Fill": 1}},
+                 {"label": "type", "path": "type", "width": {"Length": 6}, "style_of": {"dir": {"fg": "Cyan"}}},
+                 {"label": "size", "path": "size", "width": {"Length": 10}}],
+     "enter": {"verb": "list", "args": {"path": "$row.path"}, "into": "entries"}}
+  ]
+}

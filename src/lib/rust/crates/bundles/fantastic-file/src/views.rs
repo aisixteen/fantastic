@@ -50,6 +50,23 @@ pub(crate) fn renderer(meta: &Map<String, Value>) -> Option<String> {
     )
 }
 
+/// The ratatui views of this bundle's records: a file view reads and shows its file; a folder
+/// view and the bridge list a directory. A view subscribes to its own change relay (`watch`);
+/// the bridge has no such verb.
+const FILE_RATATUI: &str = include_str!("file_ratatui.json");
+const FOLDER_RATATUI: &str = include_str!("folder_ratatui.json");
+const BRIDGE_RATATUI: &str = include_str!("bridge_ratatui.json");
+
+/// THE RATATUI VIEW of a record of this bundle, by its `view` kind (a bridge has none).
+pub(crate) fn ratatui(meta: &Map<String, Value>) -> String {
+    match meta.get("view").and_then(Value::as_str) {
+        Some(FILE) => FILE_RATATUI,
+        Some(FOLDER) => FOLDER_RATATUI,
+        _ => BRIDGE_RATATUI,
+    }
+    .to_string()
+}
+
 /// The `payload.type`s a view's `web_call` answers, by kind: its own verbs its renderer
 /// uses (`watch`, a folder's `reveal`), `kernel_reflect` (the kernel's `reflect {detail:
 /// full}`, sent on AS THE VIEW under its own lines: the agent names of the breadcrumb),
