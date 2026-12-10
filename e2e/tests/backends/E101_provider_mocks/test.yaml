@@ -2,7 +2,7 @@
 # and the kernel's own provider agent per provider with an `ai_chat.tools` chat through it, driven over web_rest.
 id: provider_mocks
 group: backends
-title: "the provider mocks (vllm, ollama, responses, anthropic) answer each backend for real: a pass's text, the probes a record leaves to the server, the key on every request, an HTTP error and a refused key fail the pass loud"
+title: "the key stays out of the kernel ledger and the state folder, and a sibling with no line gets the unknown answer"
 runner: probe.rs
 runtimes: [rust]
 costs: free

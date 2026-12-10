@@ -29,6 +29,9 @@ pub(crate) enum ScriptEvent {
     /// The endpoint answered this HTTP status, classed by the shared classifier
     /// ([`crate::provider::http_class`]) as every backend classes it.
     HttpFail(u16),
+    /// An `error` object the provider sent inside a 200 stream, after the tokens before
+    /// it ([`ProviderError::in_stream_error`], classed by its `type`).
+    InStream(Value),
     /// The read clock tripped: the stream sends nothing for `idle`, then fails with
     /// the provider's own `stream_stalled` error ([`crate::provider::within`]). The
     /// window is the record's `stream_idle_seconds`, shortened for the test.
@@ -173,6 +176,9 @@ impl Provider for MockProvider {
                     "mock_backend: answered HTTP {code}"
                 ))
                 .for_status(code))),
+                ScriptEvent::InStream(err) => {
+                    Some(Err(ProviderError::in_stream_error("mock_backend", &err)))
+                }
                 ScriptEvent::Stall { .. } => None,
             })
             .collect();

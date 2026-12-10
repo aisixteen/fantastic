@@ -209,10 +209,13 @@ async fn http_errors_are_classed_by_the_shared_classifier() {
         (403, ErrorClass::Permanent(UNAUTHORIZED)),
         (404, ErrorClass::Permanent(NOT_FOUND)),
         (429, ErrorClass::Transient),
+        (500, ErrorClass::Transient),
         (503, ErrorClass::Transient),
         (400, ErrorClass::Pass),
     ] {
-        assert_eq!(status_refusal(code).await.class, want, "HTTP {code}");
+        let e = status_refusal(code).await;
+        assert_eq!(e.class, want, "HTTP {code}");
+        assert!(e.message.contains(&format!("responses {code}")), "names the status: {}", e.message);
     }
 }
 
@@ -1120,4 +1123,59 @@ async fn an_in_stream_error_with_only_a_type_is_classed_by_it() {
     }
     let e = in_stream_fault(json!({"type": "error", "error": {"type": "whatever", "message": "boom"}})).await;
     assert_eq!(e.class, fantastic_ai::provider::ErrorClass::Pass, "{e}");
+}
+
+/// THE WIRE the endpoint speaks (E96): a whole stream as the endpoint sends it, with the
+/// full-text events after the deltas and the final response carrying the message again.
+/// The answer is the deltas once; a reasoning stream before the first output delta is
+/// the thought, closed before the answer; `sequence_number` and the `.done` text add
+/// nothing; the request carries no native tools, `store:false` and no
+/// `previous_response_id`.
+#[tokio::test]
+async fn a_whole_wire_stream_yields_the_deltas_once_and_the_request_is_stateless() {
+    let mut seq = 0;
+    let mut ev = |mut e: Value| {
+        e["sequence_number"] = json!(seq);
+        seq += 1;
+        e
+    };
+    let final_response = json!({
+        "object": "response", "status": "completed", "usage": {"input_tokens": 9},
+        "output": [{"type": "message", "content": [{"type": "output_text", "text": "pong"}]}],
+    });
+    let body = sse(&[
+        ev(json!({"type": "response.created", "response": {"status": "in_progress"}})),
+        ev(json!({"type": "response.reasoning_text.delta", "delta": "think"})),
+        ev(json!({"type": "response.reasoning_text.done", "text": "think"})),
+        ev(json!({"type": "response.output_item.added", "item": {"type": "message"}})),
+        ev(json!({"type": "response.output_text.delta", "delta": "po"})),
+        ev(json!({"type": "response.output_text.delta", "delta": "ng"})),
+        ev(json!({"type": "response.output_text.done", "text": "pong"})),
+        ev(json!({"type": "response.completed", "response": final_response})),
+    ]);
+    let (out, verdict, report) = decode_all(&body, false);
+    assert_eq!((out.as_str(), verdict), ("<think>think</think>pong", None));
+    assert_eq!(report.lock().unwrap().prompt_tokens, Some(9));
+    assert_eq!(report.lock().unwrap().stop_reason.as_deref(), Some("completed"));
+
+    let (server, ep) = serve(body).await;
+    let p = provider(ep, 900, Map::new());
+    assert_eq!(drain(&p, None).await.unwrap(), "<think>think</think>pong");
+    let reqs = server.received_requests().await.unwrap();
+    let sent: Map<String, Value> = serde_json::from_slice(&reqs[0].body).unwrap();
+    assert_eq!(sent["stream"], true);
+    assert_eq!(sent["store"], false);
+    for key in ["tools", "previous_response_id"] {
+        assert!(!sent.contains_key(key), "{key} must not be sent");
+    }
+}
+
+/// A bounded cut as the endpoint ends it (E96): `response.incomplete` with reason
+/// `max_output_tokens` is the end of a side call's answer, and the report names the cut.
+#[test]
+fn a_max_output_tokens_cut_ends_incomplete_and_is_reported_as_a_cut() {
+    let body = text(&["pon"], "incomplete", Some("max_output_tokens"));
+    let (out, verdict, report) = decode_all(&body, true);
+    assert_eq!((out.as_str(), verdict), ("pon", None));
+    assert_eq!(report.lock().unwrap().stop_reason.as_deref(), Some("max_tokens"));
 }

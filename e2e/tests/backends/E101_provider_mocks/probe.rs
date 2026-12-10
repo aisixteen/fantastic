@@ -1,38 +1,30 @@
 //! backends/provider_mocks — the reusable provider mocks (`mocks`), proven
 //! against the kernel's own backends. NO MODEL.
 //!
-//! One mock per provider, and on the PACKAGED host of `RUNTIME` (rust), every call through
-//! `web_rest`, one provider agent per provider (and an `ai_chat.tools` chat completing
-//! through it) whose record names the mock's `url` and an env-backed credential ref pinned
-//! to its host. The record leaves to the server what the backend reads from it (vllm:
-//! model, context_window, kv_slots; ollama: model; anthropic: context_window, and the
-//! pass's max_tokens the chat names none of), so each probe path is exercised. Per provider:
+//! Why it stays whole-product: the key's absence from the kernel ledger and from every
+//! file of the `.fantastic` state folder after the kernel stops, and the unknown answer a
+//! sibling with no line gets, need the packaged host; no crate unit reaches them. The
+//! per-provider pass, probe fields, key header, HTTP 500 and 401 steps are unit tests in
+//! the backend crates.
 //!
-//!   1. a pass answers the mock's text, and the server-read fields land on the record;
-//!   2. the key arrives on EVERY request, in the provider's header;
-//!   3. an HTTP 500 → the pass fails loud, naming the status; the next pass works;
-//!   4. a refused key (the mock's 401) → the pass fails loud;
-//!   5. the key never lands in the ledger, nor in any file of the state folder
-//!      (records, store tables, the message log);
-//!   6. the pass's `status` `done` carries the usage the mock reported —
-//!      `prompt_tokens`, `completion_tokens` (not estimated), `gen_seconds`,
-//!      `context_window` — watched over the ws face.
+//! One mock per provider, one provider agent per provider with an `ai_chat.tools` chat
+//! through it, on the PACKAGED host of `RUNTIME` (rust) over `web_rest`; each chat runs one
+//! pass so the key is read through `creds`. Then:
 //!
-//! Every line is the caller's own `can`: a provider holds `memory` and `creds: get`, a
-//! chat `memory` and its provider line. A sibling with no line reaches neither the key
-//! store nor a provider (the unknown answer).
+//!   1. the key never lands in the ledger, nor in any file of the state folder
+//!      (records, store tables, the message log) once the kernel has stopped;
+//!   2. a sibling with no line gets the unknown answer from `creds` and from each provider.
 
 use fantastic_e2e::host::{ensure_runtime, runtime, HostKernel};
 use fantastic_e2e::lines::{all, is_unknown};
-use fantastic_e2e::mocks::{Kind, Mock, Provider, DONE};
+use fantastic_e2e::mocks::{Mock, Provider, DONE};
 use fantastic_e2e::fixtures::passes::run_pass;
-use fantastic_e2e::fixtures::{get, provider as provider_line, sleep_ms, text_of, token_hex};
+use fantastic_e2e::fixtures::{get, provider as provider_line, text_of, token_hex};
 use fantastic_e2e::probe::{Ctx, Probe};
-use fantastic_e2e::value::{same, short};
+use fantastic_e2e::value::short;
 use fantastic_e2e::verdict::{Checks, Outcome};
 use fantastic_e2e::{oslayer, Result};
 use serde_json::{json, Map, Value};
-use std::time::{Duration, Instant};
 
 pub const PROBE: Probe = Probe { id: "provider_mocks", endpoints: &[], roster: &[], run: |ctx| Box::pin(main(ctx)) };
 
@@ -62,18 +54,6 @@ async fn via(hk: &HostKernel, src: &str, target: &str, payload: Value) -> Result
         return Ok(json!({"error": format!("relay {src} refused: {}", short(&r, 200)), "relay": true}));
     }
     Ok(fantastic_e2e::value::or_empty(&r["result"]))
-}
-
-async fn idle(hk: &HostKernel, who: &str, bound: f64) -> bool {
-    let end = Instant::now() + Duration::from_secs_f64(bound);
-    while Instant::now() < end {
-        if hk.quiet(&[who]).await.unwrap_or(false) {
-            return true;
-        }
-        // NO EVENT: `ps` pushes nothing; quiet is read on this grain
-        sleep_ms(50).await;
-    }
-    false
 }
 
 async fn main(ctx: Ctx) -> Result<Outcome> {
@@ -141,89 +121,17 @@ async fn steps(hk: &mut HostKernel, mocks: &[(&'static str, Mock)], key: &str, w
             .await?;
         c.need(rec["id"] == aid.as_str(), format!("{p}: create chat: {}", short(&rec, 200)));
 
-        // 1 · a pass answers the mock's text; the server-read fields land
+        // a pass reads the key through `creds`
         let word = format!("MOCK-{}-{}", p.to_uppercase(), token_hex(3));
         m.reply(&[&format!("{word}{DONE}")]);
-        m.set_prompt_tokens(1234);
-        m.set_completion_tokens(Some(56));
         // a browser-style client: its events reach the agent's watchers; the send is
         // acked, and the pass is followed to its `done` (#795)
         let out = run_pass(hk, &aid, json!({"type": "send", "text": "say the word", "client_id": "tab1"}), 60.0).await?;
         c.need(out.response.as_deref().unwrap_or("None").contains(&word) && !out.failed(),
                format!("{p}: the pass answers the mock's text: {}", out.note(200)));
-        // THE RECORD as stored: a backend's own reflect reply does not carry every
-        // record field (kv_slots), and the read fields land on the record's next save
-        let end = Instant::now() + Duration::from_secs(10);
-        let landed = |got: &Value| read.as_object().is_some_and(|r| r.iter().all(|(k, v)| got.get(k).is_some_and(|g| same(g, v))));
-        let mut got = hk.stored(&pid)?;
-        while Instant::now() < end && !landed(&got) {
-            // NO EVENT: the record lands on disk with no notice to the run
-            sleep_ms(100).await;
-            got = hk.stored(&pid)?;
-        }
-        let have: Map<String, Value> = read.as_object().into_iter().flatten().map(|(k, _)| (k.clone(), got[k].clone())).collect();
-        c.need(landed(&got), format!("{p}: read from the server: {}", Value::Object(have)));
-        let done: Vec<Value> = out
-            .events
-            .iter()
-            .filter(|e| e["type"] == "status" && e["phase"] == "done")
-            .map(|e| fantastic_e2e::value::or_empty(&e["detail"]))
-            .collect();
-        let d = done.iter().find(|x| x["reason"] == "ok").cloned().unwrap_or(json!({}));
-        let cw_ok = match (d.get("context_window"), cw.as_ref()) {
-            (Some(a), Some(b)) => same(a, b),
-            (None, None) => true,
-            _ => false,
-        };
-        c.need(
-            d["prompt_tokens"] == 1234
-                && d["completion_tokens"] == 56
-                && d.get("prompt_tokens_estimated").is_none()
-                && d.get("completion_tokens_estimated").is_none()
-                && d["gen_seconds"].is_number()
-                && cw_ok,
-            format!("{p}: the done status carries the reported usage: {d}{}", if fantastic_e2e::value::truthy(&d) {
-                String::new()
-            } else {
-                format!(" — every done seen: {} · {} events", Value::Array(done.clone()), out.events.len())
-            }),
-        );
-        let mut probes: Vec<String> = m.requests().iter().filter(|r| r.kind == Kind::Probe).map(|r| r.path.clone()).collect();
-        probes.sort();
-        probes.dedup();
-        println!("     probes: {probes:?}  passes: {}", m.passes().len());
-
-        // 2 · the key on every request
-        let reqs = m.requests();
-        c.need(!reqs.is_empty() && m.keys().iter().all(|k| k.as_deref() == Some(key)),
-               format!("{p}: the key on every one of {} requests", reqs.len()));
-        let other: Vec<&str> = reqs.iter().filter(|r| r.kind == Kind::Other).map(|r| r.path.as_str()).collect();
-        c.need(other.is_empty(), format!("{p}: no request to a path the mock does not serve: {other:?}"));
-
-        // 3 · an HTTP 500 on every try fails the pass loud (a backend may retry a 5xx:
-        //     the tries are counted, not assumed); the next pass works. A failed pass is
-        //     retried on its own (#533): the error stays until the retried failures run
-        //     out (gave_up), so the next pass is a fresh chain.
-        let before = m.passes().len();
-        m.error(500, None, None);
-        let out = run_pass(hk, &aid, json!({"type": "send", "text": "again"}), 60.0).await?;
-        idle(hk, &aid, 60.0).await;
-        m.clear_error();
-        c.need(out.failed() && out.dump().contains("500"),
-               format!("{p}: HTTP 500 → the pass fails naming it ({} tries): {}", m.passes().len() - before, out.note(240)));
-        m.reply(&[&format!("BACK{DONE}")]);
-        let out = run_pass(hk, &aid, json!({"type": "send", "text": "again"}), 60.0).await?;
-        c.need(out.response.as_deref().unwrap_or("None").contains("BACK") && !out.failed(),
-               format!("{p}: the next pass works: {}", out.note(160)));
-
-        // 4 · a refused key fails the pass loud
-        m.require_key(Some(&format!("not-{key}")));
-        let out = run_pass(hk, &aid, json!({"type": "send", "text": "again"}), 60.0).await?;
-        c.need(out.failed() && out.dump().contains("401"), format!("{p}: a refused key (401) → the pass fails: {}", out.note(240)));
-        m.require_key(Some(key));
     }
 
-    // 5 · the key never in the ledger (`rest`'s own executions), nor in any file of the
+    // the key never in the ledger (`rest`'s own executions), nor in any file of the
     //     state folder — that covers the providers' own `get` rows, which `rest`'s ledger
     //     does not show
     let ledger = hk.send("kernel", json!({"type": "ledger"})).await?;

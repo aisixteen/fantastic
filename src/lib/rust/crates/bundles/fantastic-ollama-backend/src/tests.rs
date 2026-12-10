@@ -1175,6 +1175,7 @@ async fn http_errors_are_classed_by_the_shared_classifier() {
     for (code, want) in [
         (401, ErrorClass::Permanent(UNAUTHORIZED)),
         (404, ErrorClass::Permanent(NOT_FOUND)),
+        (500, ErrorClass::Transient),
         (503, ErrorClass::Transient),
         (400, ErrorClass::Pass),
     ] {
@@ -1203,6 +1204,7 @@ async fn http_errors_are_classed_by_the_shared_classifier() {
             Err(e) => e,
         };
         assert_eq!(err.class, want, "HTTP {code}: {}", err.message);
+        assert!(err.message.contains(&format!("status code: {code}")), "names the status: {}", err.message);
         assert_eq!(
             server.received_requests().await.unwrap().len(),
             1,

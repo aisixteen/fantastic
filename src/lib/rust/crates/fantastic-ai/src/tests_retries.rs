@@ -250,3 +250,158 @@ fn in_stream_class_names_every_kind() {
         assert_eq!(in_stream_class(kind), want, "{kind:?}");
     }
 }
+
+/// The `retrying` statuses of a drained event list.
+fn retrying_of(evs: &[Value]) -> Vec<&Value> {
+    evs.iter()
+        .filter(|v| v["type"] == json!("status") && v["phase"] == json!("retrying"))
+        .collect()
+}
+
+/// Anthropic's in-stream `event: error` payload, `error` object only.
+fn anthropic_error(kind: &str, message: &str) -> Value {
+    json!({"type": kind, "message": message})
+}
+
+/// ISSUE #945: HTTP 200, some tokens, then an in-stream `api_error`. With
+/// `transport_retries: 1` the link retry runs once, the second stream is the answer, and
+/// the retry shows as one `retrying` status naming the error plus the `[retry 1/1]` notice.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_in_stream_api_error_is_retried_and_the_pass_answers() {
+    let tmp = TempDir::new().unwrap();
+    let (kernel, agent) = mk_retrying(&tmp, "rt_instream_ok", 1).await;
+    let answer = r#"ANSWER {"name":"done","arguments":{}}"#;
+    let s = script(
+        &agent,
+        vec![
+            vec![
+                ScriptEvent::Token("par".into()),
+                ScriptEvent::Token("tial".into()),
+                ScriptEvent::InStream(anthropic_error("api_error", "Internal server error")),
+            ],
+            pass(answer),
+        ],
+        Duration::ZERO,
+    );
+    let mut rx = rebind_backend_inbox(&kernel, &agent);
+    let r = send_text(&kernel, &agent, "hello").await;
+    assert_eq!(r["accepted"], json!(true), "{r}");
+    assert!(crate::tests::settle(&kernel).await, "the agents never went quiet");
+    assert_eq!(s.passes_served(), 2, "one retry");
+    assert!(s.request(1).contains("[retry 1/1]"), "{}", s.request(1));
+    assert_eq!(json!(crate::tests::last_answer(&kernel, &agent).await), json!(answer));
+    assert!(crate::tests::error_rows(&kernel, &agent).await.is_empty());
+    let evs = drain(&mut rx).await;
+    let ret = retrying_of(&evs);
+    assert_eq!(ret.len(), 1, "{evs:#?}");
+    assert_eq!(ret[0]["detail"]["attempt"], json!(1), "{ret:#?}");
+    assert_eq!(ret[0]["detail"]["of"], json!(1), "{ret:#?}");
+    assert!(
+        ret[0]["detail"]["error"].as_str().unwrap_or_default().contains("Internal server error"),
+        "{ret:#?}"
+    );
+}
+
+/// The same stream with `transport_retries: 0`: one request, the pass fails naming the
+/// in-stream error, and no `retrying` status is emitted.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_in_stream_api_error_with_no_retries_fails_the_pass() {
+    let tmp = TempDir::new().unwrap();
+    let (kernel, agent) = mk_retrying(&tmp, "rt_instream_off", 0).await;
+    let s = script(
+        &agent,
+        vec![
+            vec![
+                ScriptEvent::Token("partial".into()),
+                ScriptEvent::InStream(anthropic_error("api_error", "Internal server error")),
+            ],
+            pass(r#"ANSWER {"name":"done","arguments":{}}"#),
+        ],
+        Duration::ZERO,
+    );
+    let mut rx = rebind_backend_inbox(&kernel, &agent);
+    let _ = send_text(&kernel, &agent, "hello").await;
+    assert!(crate::tests::settle(&kernel).await, "the agents never went quiet");
+    assert_eq!(s.passes_served(), 1, "retries are off");
+    let errors = crate::tests::error_rows(&kernel, &agent).await;
+    assert!(errors.iter().any(|e| e.contains("Internal server error")), "{errors:?}");
+    let evs = drain(&mut rx).await;
+    assert!(retrying_of(&evs).is_empty(), "{evs:#?}");
+}
+
+/// An in-stream `invalid_request_error` is this request's own failure: not link-retried
+/// even with the budget left.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_in_stream_invalid_request_error_is_not_retried() {
+    let tmp = TempDir::new().unwrap();
+    let (kernel, agent) = mk_retrying(&tmp, "rt_instream_bad", 2).await;
+    let s = script(
+        &agent,
+        vec![
+            vec![
+                ScriptEvent::Token("partial".into()),
+                ScriptEvent::InStream(anthropic_error("invalid_request_error", "messages: bad shape")),
+            ],
+            pass(r#"ANSWER {"name":"done","arguments":{}}"#),
+        ],
+        Duration::ZERO,
+    );
+    let mut rx = rebind_backend_inbox(&kernel, &agent);
+    let _ = send_text(&kernel, &agent, "hello").await;
+    assert!(crate::tests::settle(&kernel).await, "the agents never went quiet");
+    assert_eq!(s.passes_served(), 1, "a bad request is asked once");
+    let errors = crate::tests::error_rows(&kernel, &agent).await;
+    assert!(errors.iter().any(|e| e.contains("bad shape")), "{errors:?}");
+    let evs = drain(&mut rx).await;
+    assert!(retrying_of(&evs).is_empty(), "{evs:#?}");
+}
+
+/// E127 case C: an HTTP 400 is not link-retried with the budget left, and a 503 with
+/// `transport_retries: 0` is asked once.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_400_and_a_503_with_retries_off_are_one_request_each() {
+    for (tag, retries, code) in [("rt_400", 2, 400u16), ("rt_503_off", 0, 503)] {
+        let tmp = TempDir::new().unwrap();
+        let (kernel, agent) = mk_retrying(&tmp, tag, retries).await;
+        let s = script(
+            &agent,
+            (0..4).map(|_| vec![ScriptEvent::HttpFail(code)]).collect(),
+            Duration::ZERO,
+        );
+        let mut rx = rebind_backend_inbox(&kernel, &agent);
+        let _ = send_text(&kernel, &agent, "hello").await;
+        assert!(crate::tests::settle(&kernel).await, "the agents never went quiet");
+        assert_eq!(s.passes_served(), 1, "HTTP {code}, retries {retries}");
+        let evs = drain(&mut rx).await;
+        assert!(retrying_of(&evs).is_empty(), "HTTP {code}: {evs:#?}");
+    }
+}
+
+/// E127 case A's detail: one 503 then an answer. One `retrying` status (attempt 1 of 2,
+/// the error naming 503); the `[retry 1/2]` notice row is stored and the first request
+/// does not carry it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_503_then_an_answer_shows_the_retry_status_and_stores_the_notice() {
+    let tmp = TempDir::new().unwrap();
+    let (kernel, agent) = mk_retrying(&tmp, "rt_503_ok", 2).await;
+    let answer = r#"ANSWER {"name":"done","arguments":{}}"#;
+    let s = script(&agent, vec![vec![ScriptEvent::HttpFail(503)], pass(answer)], Duration::ZERO);
+    let mut rx = rebind_backend_inbox(&kernel, &agent);
+    let _ = send_text(&kernel, &agent, "hello").await;
+    assert!(crate::tests::settle(&kernel).await, "the agents never went quiet");
+    assert_eq!(s.passes_served(), 2);
+    assert!(!s.request(0).contains("[retry 1/2]"), "{}", s.request(0));
+    assert!(s.request(1).contains("[retry 1/2]"), "{}", s.request(1));
+    assert_eq!(json!(crate::tests::last_answer(&kernel, &agent).await), json!(answer));
+    let evs = drain(&mut rx).await;
+    let ret = retrying_of(&evs);
+    assert_eq!(ret.len(), 1, "{evs:#?}");
+    assert_eq!(ret[0]["detail"]["attempt"], json!(1), "{ret:#?}");
+    assert_eq!(ret[0]["detail"]["of"], json!(2), "{ret:#?}");
+    assert!(ret[0]["detail"]["error"].as_str().unwrap_or_default().contains("503"), "{ret:#?}");
+    let rows = crate::tests::history_of(&kernel, &agent).await.expect("history");
+    assert!(
+        rows.iter().any(|r| r["kind"] == "notice" && r.to_string().contains("[retry 1/2]")),
+        "{rows:#?}"
+    );
+}
