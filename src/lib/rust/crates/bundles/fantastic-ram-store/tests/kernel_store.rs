@@ -261,11 +261,26 @@ async fn stored_rows_keep_none_and_reduce_bytes_to_a_length() {
             AgentId::from("probe"),
             json!({"type": "work", "none": null}),
         )
+        .with_binary_key("bytes", vec![0, 1, 2])
+        .with_id("kept-whole")])
+        .await
+        .remove(0);
+    // an UNNAMED call keeps a `{type, bytes}` digest, the length over the store form (`bytes` as `{len}`)
+    let unnamed = fantastic_kernel::test_support::send_settled(&k, vec![Item::new(
+            AgentId::from("probe"),
+            json!({"type": "work", "none": null}),
+        )
         .with_binary_key("bytes", vec![0, 1, 2])])
         .await
         .remove(0);
     k.flush_executions().await;
     let rows = kernel_rows(&k).await;
+    let d = rows.iter().find(|r| r["id"] == json!(pid(&unnamed))).unwrap();
+    assert_eq!(
+        d["payload"],
+        json!({"type": "work", "bytes": r#"{"type": "work", "none": null, "bytes": {"len": 3}}"#.len()})
+    );
+    // a NAMED call keeps its payload: `none` stays, raw bytes are their length
     let c = rows.iter().find(|r| r["id"] == json!(pid(&out))).unwrap();
     assert_eq!(c["payload"]["bytes"], json!({"len": 3}));
     assert!(c["payload"].as_object().unwrap().contains_key("none"));
