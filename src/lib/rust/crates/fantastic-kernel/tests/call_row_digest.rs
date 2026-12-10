@@ -10,8 +10,8 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 fantastic_kernel::stand_in_verbs!(work_verbs {
-    Ping "ping" { },
-    Work "work" { },
+    Ping "ping" { text: Option<String> },
+    Work "work" { text: Option<String> },
 });
 
 struct Work;
