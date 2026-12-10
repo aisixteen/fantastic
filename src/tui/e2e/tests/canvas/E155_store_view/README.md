@@ -1,6 +1,6 @@
-# E155 · store_view — the canvas store view over a real `append`
+# E155 · store_view — the canvas store view over an empty `ram_store.tools`
 
-Scripted, no model, with a browser (`costs: free`). #505 (the view reads the `dump` shape the stores send: `tables.rows`) and #508 (an `append` emits `appended`, so the view refreshes by itself).
+Scripted, no model, with a browser (`costs: free`). #505: a seeded store cell is placed, its renderer shows `no rows yet`, and the page has no errors. This needs the whole product because the renderer JS has no unit harness, so the empty-text render needs a page.
 
 A `ram_store.tools` agent is seeded under the canvas (the canvas places it; its frame draws the store bundle's renderer in a shadow root). Then:
 

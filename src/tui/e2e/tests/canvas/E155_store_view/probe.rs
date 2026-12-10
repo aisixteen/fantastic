@@ -1,4 +1,4 @@
-//! E155 store_view — the canvas store view over a real `append` (#505, #508).
+//! E155 store_view — the canvas store view over an empty `ram_store.tools` (#505).
 //!
 //! The store is a seeded child of the canvas (the canvas places it); its frame draws the
 //! store bundle's renderer, which reads the empty store. The dump shape and the verbs are
