@@ -162,7 +162,7 @@ fn scroller() -> String {
 fn view_of() -> String {
     let sc = scroller();
     format!(
-        "(()=>{{const s={sc}; if(!s) return null; const t=s.getBoundingClientRect().top; const r=[...s.querySelectorAll('.r[data-id]')].find(e=>e.getBoundingClientRect().top>=t); return {{top:s.scrollTop, max:s.scrollHeight-s.clientHeight, id:r?r.dataset.id:null, off:r?Math.round(r.getBoundingClientRect().top-t):null}}}})()"
+        "(()=>{{const s={sc}; if(!s) return null; const t=s.getBoundingClientRect().top; const r=[...s.querySelectorAll('.r[data-id]')].find(e=>e.getBoundingClientRect().top>=t); return {{ids:[...s.querySelectorAll('.r[data-id]')].map(e=>e.dataset.id).slice(0,14), top:s.scrollTop, max:s.scrollHeight-s.clientHeight, id:r?r.dataset.id:null, off:r?Math.round(r.getBoundingClientRect().top-t):null}}}})()"
     )
 }
 
