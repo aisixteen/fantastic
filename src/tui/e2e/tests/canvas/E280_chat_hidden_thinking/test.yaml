@@ -1,0 +1,9 @@
+# WHAT to measure and HOW LONG to allow. Scripted: a stub Anthropic model (no key, no GPU).
+id: chat_hidden_thinking
+group: canvas
+title: "a model thinking with its display off (an empty thinking block, #973) shows as thinking in the chat view while the block is open, then answers in words with no thought text kept"
+runner: probe.rs
+costs: free
+limits:
+  seconds: 90
+env: {}

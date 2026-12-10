@@ -1,0 +1,90 @@
+//! E280 chat_hidden_thinking (#973): an Anthropic chat whose model starts an EMPTY thinking
+//! block (display off: `content_block_start` thinking "", no text) is THINKING to the view.
+//!
+//! The stub answers the person with an empty thinking block held open `HOLD` s, then words.
+//! a) while the block is open the chat view shows a live thinking box and a working state;
+//! b) after it, the answer is drawn, and no thinking box with text remains.
+
+use fantastic_e2e::browser::ordered_checks::Checks;
+use fantastic_e2e::browser::rig::{chat_drawn, chat_eval, say, Rig};
+use fantastic_e2e::cdp::Page;
+use fantastic_e2e::mocks::{newest_message, Mock, Plan, DONE};
+use fantastic_e2e::probe::{Ctx, Probe};
+use fantastic_e2e::value::truthy;
+use fantastic_e2e::verdict::Outcome;
+use fantastic_e2e::Result;
+use serde_json::{json, Map, Value};
+
+pub const PROBE: Probe = Probe { id: "chat_hidden_thinking", endpoints: &[], roster: &[], run: |ctx| Box::pin(main(ctx)) };
+
+/// How long the stub holds its empty thinking block open.
+const HOLD: f64 = 6.0;
+const ASK: &str = "think quietly";
+const WORDS: &str = "Thought it over.";
+
+fn responder(req: &Value) -> (String, Plan) {
+    if newest_message(req).contains(ASK) {
+        return (format!("<think></think>{WORDS} {DONE}"), Plan::stalled_mid(HOLD));
+    }
+    (format!("ok {DONE}"), Plan::default())
+}
+
+/// The view now: a live thinking box, the state pill's phase, the thinking boxes' texts, the agent bubbles.
+const LOOK: &str = "({live: d.querySelectorAll('#dialog details.think.live').length, phase: d.getElementById('state')?.dataset.phase || '', thoughts: [...d.querySelectorAll('#dialog details.think .body')].map(b=>b.textContent), agent: [...d.querySelectorAll('#dialog .who.assistant .msg')].map(m=>m.textContent)})";
+
+async fn until(pg: &Page, pred: impl Fn(&Value) -> bool, secs: f64) -> Result<Value> {
+    let got = std::sync::Mutex::new(json!({}));
+    pg.until_fn(secs, || async {
+        let now = chat_eval(pg, LOOK, 0).await?;
+        let hit = truthy(&now) && pred(&now);
+        *got.lock().expect("lock") = now;
+        Ok(hit)
+    })
+    .await?;
+    Ok(got.into_inner().expect("lock"))
+}
+
+async fn drive(rig: &Rig, stub: &Mock, pg: &Page, r: &mut Checks, info: &mut Map<String, Value>) -> Result<()> {
+    let made = rig
+        .web_call("canvas_root", "canvas_root", json!({"type": "create", "record": {"id": "chat_e280", "handler_module": "anthropic_backend.tools", "endpoint": stub.url(), "model": "stub", "context_window": 32768}, "meta": {"x": 300, "y": 200, "w": 440, "h": 520}}))
+        .await?;
+    info.insert("made".into(), made.clone());
+    if !chat_drawn(pg, 30.0, 0).await? {
+        return Err(format!("the chat view never drew: {made}").into());
+    }
+    say(pg, ASK, 0).await?;
+    let live = until(pg, |v| v["live"].as_i64().unwrap_or(0) > 0, HOLD - 1.0).await?;
+    info.insert("while_open".into(), live.clone());
+    let working = ["thinking", "streaming"].contains(&live["phase"].as_str().unwrap_or(""));
+    r.set("a) an empty thinking block shows a live thinking box and a working state", live["live"].as_i64().unwrap_or(0) > 0 && working);
+    let after = until(pg, |v| v["agent"].as_array().is_some_and(|a| a.iter().any(|m| m.as_str().is_some_and(|t| t.contains(WORDS)))) && v["live"].as_i64() == Some(0), 30.0).await?;
+    info.insert("after".into(), after.clone());
+    let answered = after["agent"].to_string().contains(WORDS);
+    let no_text = after["thoughts"].as_array().is_none_or(|a| a.iter().all(|t| t.as_str().is_none_or(str::is_empty)));
+    r.set("b) the answer is drawn after the block closes, no thought text kept", answered && no_text && after["live"].as_i64() == Some(0));
+    r.set("c) the stub answered the pass", stub.pass_count() >= 1);
+    Ok(())
+}
+
+async fn run(rig: &mut Rig, stub: &Mock, r: &mut Checks, info: &mut Map<String, Value>) -> Result<()> {
+    rig.init(&[], &[], false).await?;
+    let rp = rig.page(1600, 1000, &[]).await?;
+    let res = drive(rig, stub, &rp, r, info).await;
+    rig.close_page(rp).await?;
+    res
+}
+
+async fn main(ctx: Ctx) -> Result<Outcome> {
+    let mut rig = Rig::new(&ctx.dir, false)?;
+    rig.build(&["anthropic"], None).await?;
+    let stub = Mock::anthropic("stub").await?;
+    stub.set_script(responder);
+    rig.make_home(Some(&json!({"handler_module": "anthropic_backend.tools", "endpoint": stub.url(), "model": "stub", "context_window": 32768})), "plug")?;
+    let (mut r, mut info) = (Checks::default(), Map::new());
+    let res = run(&mut rig, &stub, &mut r, &mut info).await;
+    rig.stop().await;
+    stub.write_requests(&rig.art.join("stub").join("stub"))?;
+    stub.stop();
+    res?;
+    Ok(r.finish(&mut rig, info, 4000))
+}

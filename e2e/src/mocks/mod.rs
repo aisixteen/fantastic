@@ -156,7 +156,8 @@ impl Default for Opts {
     }
 }
 
-/// How ONE pass is held back or cut (vLLM only; a plan names no text, the reply does): the
+/// How ONE pass is held back or cut (vLLM; anthropic: `stall_mid` inside a thinking block;
+/// a plan names no text, the reply does): the
 /// stall before the first byte, the pause between the first answer line and the rest, a
 /// stream that ends with no finish and no `[DONE]`.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
@@ -595,7 +596,7 @@ fn on_pass(i: &Inner, req: &Value, text: &str, p: u64, c: u64, plan: Plan) -> Wi
         Provider::VllmThinking => vllm::on_pass(i, req, text, p, c, true, plan),
         Provider::Ollama => ollama::on_pass(i, text, p, c),
         Provider::Responses => responses::on_pass(i, req, text, p, c),
-        Provider::Anthropic => anthropic::on_pass(i, text, p, c),
+        Provider::Anthropic => anthropic::on_pass(i, text, p, c, plan),
     }
 }
 
