@@ -61,6 +61,7 @@ impl Env {
         match HostKernel::boot_with(&self.spec, &work, faces.clone()).await {
             Ok(k) => Ok(Rig { k, work, spec: self.spec.clone(), faces, placeholder: std::sync::atomic::AtomicI64::new(PLACEHOLDER_BASE) }),
             Err(e) => {
+                crate::system_blocks::keep(&work);
                 let _ = std::fs::remove_dir_all(&work);
                 Err(e)
             }
@@ -140,6 +141,7 @@ impl Rig {
     /// Stop the kernel and remove its tree.
     pub async fn close(mut self) {
         self.k.close().await;
+        crate::system_blocks::keep(&self.work);
         let _ = std::fs::remove_dir_all(&self.work);
     }
 
@@ -149,6 +151,7 @@ impl Rig {
     /// What `out` carried.
     pub async fn finish(mut self, out: Result<Outcome>) -> Result<Outcome> {
         self.k.close().await;
+        crate::system_blocks::keep(&self.work);
         let _ = std::fs::remove_dir_all(&self.work);
         out
     }

@@ -51,6 +51,7 @@ pub mod pyexec;
 pub mod runner;
 pub mod stores;
 pub mod suite;
+pub mod system_blocks;
 pub mod tui;
 pub mod value;
 pub mod verdict;
