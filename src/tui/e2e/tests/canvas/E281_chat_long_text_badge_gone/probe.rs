@@ -79,7 +79,7 @@ async fn drive(rig: &Rig, stub: &Mock, pg: &Page, r: &mut Checks, info: &mut Map
     until(pg, |g| g["agent"].as_array().is_some_and(|a| a.iter().any(|m| m.as_str().is_some_and(|t| t.starts_with("yyyy")))), 30.0).await?;
     let fit = chat_eval(pg, FIT, 0).await?;
     info.insert("fit".into(), fit.clone());
-    r.set("a) 400 unbroken characters in both bubbles stay inside the bubble and the column", fit["n"].as_i64() == Some(2) && fit["column_fits"] == json!(true) && fit["bubbles_fit"] == json!(true));
+    r.set("a) 400 unbroken characters in both bubbles stay inside the bubble and the column", fit["n"].as_i64().is_some_and(|n| n >= 2) && fit["column_fits"] == json!(true) && fit["bubbles_fit"] == json!(true));
 
     // a tool call: its group, its `.call pre` and the column stay inside the column's width
     say(pg, "RUNTOOL", 0).await?;

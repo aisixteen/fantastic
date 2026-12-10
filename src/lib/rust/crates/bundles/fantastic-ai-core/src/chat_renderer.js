@@ -64,7 +64,7 @@ details.tools .verbs{flex:1;min-width:0;font-family:var(--fc-font-family-mono);c
 details.think>summary{font-style:italic;color:var(--fc-color-text-muted)}
 details.think.live>summary{animation:pulse var(--fc-duration-think) var(--fc-easing-in-out) infinite}
 .think .body{padding:0 12px 10px;white-space:pre-wrap;overflow-wrap:anywhere;color:var(--fc-color-text-muted);max-height:320px;overflow:auto}
-.call{padding:6px 12px;border-top:1px solid var(--fc-color-line-faint)}
+.call{padding:6px 12px;border-top:1px solid var(--fc-color-line-faint);overflow-wrap:anywhere}
 .call .ct{font:12px var(--fc-font-family-mono);color:var(--fc-color-text-cool)}
 .call .ct.run::after{content:" …";animation:pulse var(--fc-duration-pulse) var(--fc-easing-in-out) infinite}
 .call pre{margin:4px 0 0;padding:6px 8px;border-radius:var(--fc-radius-chip);background:var(--fc-color-surface-well);font:11.5px/1.45 var(--fc-font-family-mono);color:var(--fc-color-text-code);white-space:pre-wrap;word-break:break-all;max-height:160px;overflow:auto}
