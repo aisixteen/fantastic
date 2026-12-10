@@ -429,6 +429,37 @@ function withLine(lines, agent, text, ts) {
 }
 // end pure
 
+// The list is rebuilt whole (an empty host shrinks the box's content and the browser clamps scrollTop
+// to 0). A box at the top stays at the top. Otherwise the first agent row at or below the box's top
+// is the anchor: after the rebuild it is scrolled back to the same offset; if it is gone, the nearest
+// row above it that is still there takes its place.
+function rebuilt(box, build) {
+  var top = box.scrollTop;
+  var edge = box.getBoundingClientRect().top;
+  var above = [], anchor = null, off = 0;
+  if (top > 0) {
+    var rows = box.querySelectorAll(".r[data-id]");
+    for (var i = 0; i < rows.length; i++) {
+      var r = rows[i].getBoundingClientRect().top;
+      if (r >= edge) { anchor = rows[i].dataset.id; off = r - edge; break; }
+      above.push(rows[i].dataset.id);
+    }
+  }
+  build();
+  if (top === 0) { box.scrollTop = 0; return; }
+  box.scrollTop = top;
+  var keep = anchor === null ? [] : [anchor].concat(above.reverse());
+  if (keep.length === 0) return;
+  var now = box.querySelectorAll(".r[data-id]");
+  for (var k = 0; k < keep.length; k++) {
+    for (var j = 0; j < now.length; j++) {
+      if (now[j].dataset.id !== keep[k]) continue;
+      // the anchor returns to its offset; a stand-in row above it is put at the box's top
+      box.scrollTop += now[j].getBoundingClientRect().top - box.getBoundingClientRect().top - (k === 0 ? off : 0);
+      return;
+    }
+  }
+}
 export function mount(ctx) {
   var style = document.createElement("style");
   style.textContent = (typeof ctx.page.skin === "string" ? ctx.page.skin + "\n" : "") + STYLE;
@@ -548,13 +579,6 @@ export function mount(ctx) {
       if (outside(e)) post({ type: row.dir ? "open_dir" : "open_file", path: row.path });
     });
     return w;
-  }
-  // The list is rebuilt whole; the scrolling box keeps its offset across the rebuild (an empty
-  // host shrinks the box's content and the browser clamps scrollTop to 0).
-  function rebuilt(box, build) {
-    var top = box.scrollTop;
-    build();
-    box.scrollTop = top;
   }
   function paintTree() { rebuilt($("tree").parentNode, paintTreeRows); }
   function paintTreeRows() {

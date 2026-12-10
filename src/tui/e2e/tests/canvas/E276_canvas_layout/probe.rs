@@ -141,7 +141,15 @@ async fn body(rig: &mut Rig, pg: &Page, r: &mut Checks, info: &mut Map<String, V
 
 /// A chat record the canvas makes for every AI: a provider that is never asked.
 fn chat(i: usize) -> Value {
-    json!({"type": "create", "record": {"id": format!("c{i:02}"), "handler_module": "vllm_backend.tools", "endpoint": "http://127.0.0.1:9", "model": "none",
+    chat_at(&format!("c{i:02}"), i)
+}
+
+fn chat_named(id: &str) -> Value {
+    chat_at(id, 0)
+}
+
+fn chat_at(id: &str, i: usize) -> Value {
+    json!({"type": "create", "record": {"id": id, "handler_module": "vllm_backend.tools", "endpoint": "http://127.0.0.1:9", "model": "none",
         "context_window": 32768, "max_tokens": 4096, "kv_slots": 4, "kv_overflow": "evict"}, "meta": {"x": 40 + 20 * i as i64, "y": 40, "w": 300, "h": 200}})
 }
 
@@ -168,15 +176,17 @@ async fn scroll_kept(rig: &Rig, pg: &Page, r: &mut Checks, info: &mut Map<String
     let before = pg.js(&view_of()).await?;
     r.set("9b a wheel over the list scrolls it down", scrolled && n(&before, "top") > 60.0 && before["id"].is_string());
     // a new agent changes the tree: the list repaints
-    let made = rig.web_call(CANVAS, CANVAS, chat(99)).await?;
-    r.set("9c a new agent is made while the list is scrolled", made.get("error").is_none());
-    let row = pg.until(&format!("!!{}?.querySelector(\"[data-id=c99]\")", scroller()), 20.0).await?;
-    r.set("9d the list repaints with the new row", row);
+    // one sorts above the first row in view, one below the list
+    let above = rig.web_call(CANVAS, CANVAS, chat_named("c00a")).await?;
+    let below = rig.web_call(CANVAS, CANVAS, chat_named("c99")).await?;
+    r.set("9c two agents are made while the list is scrolled", above.get("error").is_none() && below.get("error").is_none());
+    let row = pg.until(&format!("!!{0}?.querySelector(\"[data-id=c00a]\") && !!{0}?.querySelector(\"[data-id=c99]\")", scroller()), 20.0).await?;
+    r.set("9d the list repaints with the new rows", row);
     let after = pg.js(&view_of()).await?;
     info.insert("scroll".into(), json!({"before": before, "after": after}));
     r.set(
         "9e the scroll position and the row in view stay",
-        (n(&after, "top") - n(&before, "top")).abs() <= 1.0 && after["id"] == before["id"] && (n(&after, "off") - n(&before, "off")).abs() <= 1.0,
+        after["id"] == before["id"] && (n(&after, "off") - n(&before, "off")).abs() <= 1.0,
     );
     Ok(())
 }
