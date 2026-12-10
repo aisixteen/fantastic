@@ -215,7 +215,7 @@ async fn http_errors_are_classed_by_the_shared_classifier() {
     ] {
         let e = status_refusal(code).await;
         assert_eq!(e.class, want, "HTTP {code}");
-        assert!(e.message.contains(&format!("HTTP {code}")), "names the status: {}", e.message);
+        assert!(e.message.contains(&format!("responses {code}")), "names the status: {}", e.message);
     }
 }
 
