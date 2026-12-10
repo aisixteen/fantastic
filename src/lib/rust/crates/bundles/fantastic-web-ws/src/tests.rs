@@ -33,8 +33,7 @@ async fn send(kernel: &Arc<Kernel>, payload: &Value) -> Value {
     .expect("reply")
 }
 
-/// `get_routes` declares the one websocket spec, with NO `method`
-/// key (no live `endpoint` callable, which has no wire spelling).
+/// `get_routes` declares the one websocket spec, with NO `method` key.
 #[tokio::test]
 async fn get_routes_match_python() {
     let kernel = kernel_with_leg(json!({}));

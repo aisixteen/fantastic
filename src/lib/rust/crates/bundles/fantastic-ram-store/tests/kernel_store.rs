@@ -459,7 +459,7 @@ async fn named_dedup_survives_a_restart_on_the_same_store() {
     call_named(&k, "probe", json!({"type": "count"}), "nightly").await;
     k.flush_executions().await;
     let tables = dump(&k).await;
-    // PERSIST THE TREE every record at its address.
+    // PERSIST THE TREE: every record at its address.
     for id in k.agent_ids() {
         let a = k.resolve_target(id.as_str()).unwrap();
         fantastic_kernel::persistence::write_record_at(&a.agent_file(), &a.record()).unwrap();

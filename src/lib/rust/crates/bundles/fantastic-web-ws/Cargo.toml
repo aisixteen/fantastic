@@ -7,7 +7,7 @@ license.workspace = true
 description = "WebSocket verb channel — mounts ws://host/<agent_id>/ws on a parent web agent."
 
 [dependencies]
-# python-format helpers: `{x!r}` in the route refusal.
+# format helpers: `quote_str` in the route refusal.
 fantastic-bundle = { path = "../../fantastic-bundle" }
 fantastic-kernel = { path = "../../fantastic-kernel" }
 # the leg's side of the inbound verbs (`leg`)

@@ -693,7 +693,7 @@ async fn wait_declared(kernel: &Kernel, owner: &AgentId, secs: u64) {
     }
 }
 
-/// A bare command is found on the CHILD's `PATH` only : no
+/// A bare command is found on the CHILD's `PATH` only: no
 /// `PATH` in the child env refuses naming it, and the kernel's own PATH is never
 /// searched — std's own lookup would fall back to it, or to `/usr/bin:/bin`.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -1862,7 +1862,7 @@ async fn shutdown_is_answered_by_the_shared_entry() {
     assert_eq!(r, Value::Null, "{r}");
 }
 
-/// Every refusal quotes its value with a quoted `repr` form, and an ABSENT `type` is `None`.
+/// Every refusal quotes its value with `quote_str`, and an ABSENT `type` is `None`.
 #[tokio::test]
 async fn refusal_texts_use_python_repr() {
     let tmp = TempDir::new().unwrap();
