@@ -1,5 +1,4 @@
-//! exec_bridge MONITORS — python
-//! `exec_bridge/tests/test_monitor.py`, case for case: a match is sent with its
+//! exec_bridge MONITORS: a match is sent with its
 //! header and nothing else; `every` throttles and `tail` caps; the arguments are
 //! checked; `cancel` and `unmonitor` end a monitor while its job keeps running; a
 //! monitor ends with its job, delivering what waited.
@@ -473,11 +472,11 @@ async fn a_monitor_ends_with_its_job_delivering_what_waited() {
     assert_eq!(listed["monitors"], json!([]), "{listed}");
 }
 
-/// python `test_the_end_is_delivered_when_nothing_waits_any_more` (issue 64): the
+/// The end is delivered when nothing waits any more (issue 64): the
 /// first match goes at once and nothing waits behind it, so the job's end is still
 /// delivered — once, as the header alone. Lines fed "at once" are NO burst here:
-/// on a multi-threaded runtime the monitor's task may drain after the first line
-/// (python's single-threaded loop cannot), so this feeds one line and waits for it.
+/// on a multi-threaded runtime the monitor's task may drain after the first line,
+/// so this feeds one line and waits for it.
 /// The ordering after the stop is pinned by waiting on state, not on time: the end
 /// delivery seen, then the monitor gone (its `run` ended after its one final
 /// delivery), and only then is the count asserted.
@@ -524,7 +523,7 @@ async fn the_end_is_delivered_when_nothing_waits_any_more() {
     );
 }
 
-/// python `test_a_monitor_is_refused_once_its_jobs_end_went_out`: the end was handed
+/// A monitor is refused once its job's end went out: the end was handed
 /// to the job's monitors while its process still reads alive — a monitor filed then
 /// would never be told, so `monitor` refuses it.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -556,7 +555,7 @@ async fn a_monitor_is_refused_once_its_jobs_end_went_out() {
     stop_all(&k, &rn).await;
 }
 
-/// python `test_a_refused_delivery_ends_the_monitor_and_monitors_says_why`.
+/// A refused delivery ends the monitor and `monitors` says why.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_refused_delivery_ends_the_monitor_and_monitors_says_why() {
     let tmp = TempDir::new().unwrap();

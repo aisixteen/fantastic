@@ -1,5 +1,4 @@
 //! py_agent — a program run as an agent.
-//! Python `py_agent.tools`, text for text.
 //!
 //! An agent is created straight with `create_agent handler_module=py_agent.tools`;
 //! its own record names its program (`command`, `args`, run with cwd = `folder`) and
@@ -499,7 +498,7 @@ fn renderer_in(folder: &Path, rel: &str) -> Option<String> {
 }
 
 /// Stop the program (kill its session unless it already exited), settle every
-/// in-flight call with `why`, release the waiters. Python `_stop`.
+/// in-flight call with `why`, release the waiters.
 fn stop_run(id: &AgentId, run: &Run, why: String, exited: bool) {
     let _ = id;
     if *run.phase.borrow() == Phase::Stopped {

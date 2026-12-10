@@ -1,11 +1,10 @@
-//! `_binary_path` is a LIST OF STEPS on the GUEST WIRE — the twins of python
-//! `io_bridge/tests/test_binary_path_steps.py` (e).
+//! `_binary_path` is a LIST OF STEPS on the GUEST WIRE.
 //!
 //! A kind-B frame's header names where its raw body belongs, as a JSON array —
 //! never a dotted string, which would send bytes at the LITERAL key `"a.b"` out
 //! as `"payload.a.b"` and bring them back as a NESTED `a` → `b` slot. A string
 //! step is an object key, taken literally;
-//! an integer step is a list index. [`CONNECTOR_SRC`] (python's, byte for byte)
+//! an integer step is a list index. [`CONNECTOR_SRC`] (the Python guest client)
 //! writes and reads it; the relay decodes and encodes it with the io_bridge codec.
 //!
 //! A child of `tests`, so it drives the same helpers.
@@ -20,7 +19,7 @@ const RAW: &[u8] = b"\x00raw\xff";
 /// What the probe was handed: the header, and the body's steps and bytes.
 type Got = Arc<Mutex<Vec<Value>>>;
 
-/// python `_echo`: keeps what arrived and answers with bytes at the LITERAL key
+/// Keeps what arrived and answers with bytes at the LITERAL key
 /// `x.y` beside a nested `x` → `y`, so the reply crosses the same way back.
 struct BinEcho(Got);
 

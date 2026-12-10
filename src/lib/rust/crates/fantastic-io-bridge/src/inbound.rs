@@ -1,5 +1,5 @@
 //! The INBOUND verbs of a wire leg (`web_ws`, `web_rest`) — how an admitted frame
-//! becomes the leg's own call. Python `io_bridge._inbound`.
+//! becomes the leg's own call.
 //!
 //! IDENTITY COMES ONLY FROM DISPATCH. A transport's loop (the
 //! HTTP server, a websocket's receive loop) runs outside every dispatch, so what

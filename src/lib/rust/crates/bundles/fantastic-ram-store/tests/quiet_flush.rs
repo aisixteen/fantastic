@@ -1,5 +1,4 @@
-//! The kernel's own service loops, against the real `ram_store` — the twin of
-//! python `tests/kernel/test_hook_identity_service_tasks_quiet_flush.py`.
+//! The kernel's own service loops, against the real `ram_store`.
 //!
 //! - `cancel` refuses the execution flusher; `ps` still lists it and it
 //!   keeps flushing.
