@@ -483,6 +483,37 @@ mod tests {
     }
 
     #[test]
+    fn an_input_with_no_into_sends_its_verb_and_its_reply_reads_every_block_again() {
+        const SEND_VIEW: &str = r#"{
+          "layout": {"direction": "Vertical", "constraints": [{"Length": 6}, {"Length": 4}]},
+          "blocks": [
+            {"id": "rows", "widget": "list", "title": "Rows", "read": {"verb": "list"}, "items": "rows", "item": "{text}"},
+            {"id": "say", "widget": "paragraph", "title": "Say", "input": {"verb": "send", "arg": "text"}}
+          ]
+        }"#;
+        let mut p = RatatuiPanel::new("sched".into());
+        let mut out = Vec::new();
+        p.set_view(fantastic_ratatui::parse(SEND_VIEW), &mut out);
+        assert_eq!(sent(&out), vec![json!({"type": "list"})]);
+        p.on_reply(&json!({"rows": []}), &mut Vec::new());
+        assert!(p.tab(true) && p.text_input());
+        let mut out = Vec::new();
+        with_cx(|cx| {
+            for c in "yo".chars() {
+                p.on_key(key(K::Char(c)), cx, &mut out);
+            }
+            assert_eq!(p.on_key(key(K::Enter), cx, &mut out), Handled::Yes);
+        });
+        assert_eq!(sent(&out), vec![json!({"type": "send", "text": "yo"})]);
+        // the reply to the send is not shown in a block; the read blocks are asked again
+        let mut out = Vec::new();
+        assert!(p.on_reply(&json!({"ok": true}), &mut out));
+        assert_eq!(sent(&out), vec![json!({"type": "list"})]);
+        p.on_reply(&json!({"rows": [{"text": "after_send"}]}), &mut Vec::new());
+        assert!(drawn(&p).contains("after_send"));
+    }
+
+    #[test]
     fn r_while_a_read_is_out_drops_that_reply_and_reads_every_block_again() {
         let (mut p, out) = panel();
         assert_eq!(sent(&out), vec![json!({"type": "list"})]);
