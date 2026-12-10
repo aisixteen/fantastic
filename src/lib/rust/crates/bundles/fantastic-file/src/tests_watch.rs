@@ -283,3 +283,52 @@ async fn a_watch_that_cannot_arm_is_refused() {
     let r = call(&k, json!({"type": "unwatch_path", "path": "locked"})).await;
     assert_eq!(r, json!({"watching": false, "paths": []}), "no hold left");
 }
+
+/// Moved from the e2e probe `file_clamp` (#930): `allow` is read live by `watch_path`. Two watched
+/// dirs; one is dropped from `allow`: it reports nothing more while the still-exposed one keeps
+/// reporting, and a watched exposed dir reports an `added`/`modified` change.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_dropped_dir_goes_quiet_while_a_still_exposed_one_keeps_reporting() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let k = kernel(&tmp, json!(["pub", "bin"])).await;
+    std::fs::create_dir_all(served(&tmp).join("pub")).unwrap();
+    std::fs::create_dir_all(served(&tmp).join("bin")).unwrap();
+    let mut rx = inbox(&k).await;
+    for p in ["pub", "bin"] {
+        let r = call(&k, json!({"type": "watch_path", "path": p})).await;
+        assert_eq!(r["watching"], p, "{r}");
+    }
+    std::fs::write(served(&tmp).join("pub/w1.txt"), "one").unwrap();
+    let ev = next_changed(&mut rx, "pub/w1.txt", 10)
+        .await
+        .expect("a watched exposed dir reports a change");
+    assert!(
+        ev["kind"] == "added" || ev["kind"] == "modified",
+        "changed event shape: {ev}"
+    );
+    let mut patch = serde_json::Map::new();
+    patch.insert("allow".into(), json!(["bin"]));
+    fantastic_kernel::test_support::update(&k, &AgentId::from("fb"), patch);
+    std::fs::write(served(&tmp).join("pub/w2.txt"), "hidden now").unwrap();
+    std::fs::write(served(&tmp).join("bin/marker.txt"), "m").unwrap();
+    // every change up to the marker's own, the still-exposed dir's report; nothing of `pub` among them
+    let mut seen = Vec::new();
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    while !seen.iter().any(|p: &String| p == "bin/marker.txt") {
+        let left = deadline
+            .checked_duration_since(tokio::time::Instant::now())
+            .expect("the still-exposed watched dir keeps reporting");
+        let item = tokio::time::timeout(left, rx.recv())
+            .await
+            .expect("the still-exposed watched dir keeps reporting")
+            .unwrap();
+        if item.payload["type"] == "changed" {
+            seen.push(item.payload["path"].as_str().unwrap_or("").to_string());
+        }
+    }
+    assert!(
+        !seen.iter().any(|p| p == "pub/w2.txt"),
+        "a watched dir dropped from `allow` reports nothing more: {seen:?}"
+    );
+    assert!(next_changed(&mut rx, "pub/w2.txt", 1).await.is_none());
+}
