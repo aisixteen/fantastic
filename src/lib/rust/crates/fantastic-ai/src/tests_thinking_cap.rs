@@ -369,7 +369,8 @@ async fn a_hidden_thinking_past_the_cap_is_re_asked_once_and_answers() {
     let rows = all["rows"].as_array().cloned().unwrap_or_default();
     let answer = rows.iter().rev().find(|r| r["role"] == json!("assistant")).expect("an assistant row");
     assert_eq!(answer["content"], json!(ANSWER), "{answer}");
-    assert!(answer.get("thinking").is_none(), "no thinking text is stored: {answer}");
+    // no thinking TEXT is stored; the row says the pass thought: `thinking` present and EMPTY (#973, option C)
+    assert_eq!(answer.get("thinking"), Some(&json!("")), "{answer}");
 }
 
 /// A second hidden cut in the same pass stops it, as a second counted cut does.

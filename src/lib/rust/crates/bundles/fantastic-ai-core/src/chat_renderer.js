@@ -463,7 +463,8 @@ async function readHead(call, pageSize) {
 function thoughtsOf(rows) {
   var out = new Map();
   rows.forEach(function (x) {
-    if (typeof x.id === "number" && typeof x.thinking === "string") out.set(x.id, { text: x.thinking, cut: typeof x.thinking_cut === "number" ? x.thinking_cut : 0 });
+    // an EMPTY thinking ("", #973: the pass thought, its text hidden) draws no thought box
+    if (typeof x.id === "number" && typeof x.thinking === "string" && x.thinking !== "") out.set(x.id, { text: x.thinking, cut: typeof x.thinking_cut === "number" ? x.thinking_cut : 0 });
   });
   return out;
 }

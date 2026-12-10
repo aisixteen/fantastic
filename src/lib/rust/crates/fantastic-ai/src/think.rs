@@ -69,6 +69,12 @@ pub fn thinking_fields(text: &str) -> serde_json::Map<String, serde_json::Value>
         .join("\n\n");
     let mut out = serde_json::Map::new();
     if thought.is_empty() {
+        // A THOUGHT WITH NO TEXT (#973, owner: option C): a span opened (hidden thinking, its
+        // display off) keeps `thinking` present and EMPTY, so the row says the pass thought; no
+        // span, no key.
+        if !spans.is_empty() {
+            out.insert("thinking".into(), serde_json::Value::String(String::new()));
+        }
         return out;
     }
     let total = thought.chars().count();
@@ -558,6 +564,15 @@ mod thinking_fields_tests {
     use serde_json::json;
 
     /// The thinking fields: every span, joined by a blank line; none → empty.
+    #[test]
+    fn an_empty_span_keeps_thinking_present_and_empty_no_span_no_key() {
+        // #973 option C: a pass that thought with no text says so; one that did not, has no key
+        assert_eq!(serde_json::Value::Object(thinking_fields("<think></think>ok")), serde_json::json!({"thinking": ""}));
+        assert_eq!(serde_json::Value::Object(thinking_fields("<think> \n </think>ok")), serde_json::json!({"thinking": ""}));
+        assert!(thinking_fields("ok, no thought").is_empty());
+        assert_eq!(serde_json::Value::Object(thinking_fields("<think>plan</think>ok")), serde_json::json!({"thinking": "plan"}));
+    }
+
     #[test]
     fn thinking_is_every_span_joined() {
         assert_eq!(

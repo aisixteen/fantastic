@@ -5,7 +5,7 @@
 //! content_block_stop, message_delta (stop_reason end_turn), message_stop. A scripted
 //! `<think>T</think>A` streams T as a thinking block, then A as text.
 
-use super::{halves, split_think, sse, Inner, Probed, Wire};
+use super::{halves, split_think, sse, Inner, Plan, Probed, Wire};
 use super::hex;
 use serde_json::{json, Map, Value};
 
@@ -45,7 +45,7 @@ pub(super) fn probe(m: &Inner, path: &str) -> Option<Probed> {
     None
 }
 
-pub(super) fn on_pass(m: &Inner, text: &str, p: u64, c: u64) -> Wire {
+pub(super) fn on_pass(m: &Inner, text: &str, p: u64, c: u64, plan: Plan) -> Wire {
     let ev = |kind: &str, body: Value| {
         let mut o = Map::new();
         o.insert("type".into(), json!(kind));
@@ -64,11 +64,24 @@ pub(super) fn on_pass(m: &Inner, text: &str, p: u64, c: u64) -> Wire {
         ev("ping", json!({})),
     ];
     let (think, answer) = split_think(text);
+    // A SCRIPTED EMPTY THOUGHT (`<think></think>`, whitespace inside allowed) is a thinking
+    // block with no text: a model thinking with its display off (#973). Only such a block takes
+    // `Plan::stall_mid`, held right after its `content_block_start`; any other answer streams as
+    // before, its plan ignored.
+    let opened = text.strip_prefix("<think>").is_some_and(|r| r.contains("</think>"));
+    let empty = opened && think.trim().is_empty();
+    let thought = !think.is_empty() || empty;
     let mut index = 0;
-    if !think.is_empty() {
+    let mut pause_at = None;
+    if thought {
         out.push(ev("content_block_start", json!({"index": index, "content_block": {"type": "thinking", "thinking": ""}})));
-        for t in halves(&think) {
-            out.push(ev("content_block_delta", json!({"index": index, "delta": {"type": "thinking_delta", "thinking": t}})));
+        if empty && !plan.stall_mid.is_zero() {
+            pause_at = Some((out.len(), plan.stall_mid));
+        }
+        if !empty {
+            for t in halves(&think) {
+                out.push(ev("content_block_delta", json!({"index": index, "delta": {"type": "thinking_delta", "thinking": t}})));
+            }
         }
         out.push(ev("content_block_stop", json!({"index": index})));
         index += 1;
@@ -83,5 +96,5 @@ pub(super) fn on_pass(m: &Inner, text: &str, p: u64, c: u64) -> Wire {
         json!({"delta": {"stop_reason": "end_turn", "stop_sequence": null}, "usage": {"output_tokens": c}}),
     ));
     out.push(ev("message_stop", json!({})));
-    Wire { content_type: "text/event-stream; charset=utf-8", chunks: out, pause_at: None }
+    Wire { content_type: "text/event-stream; charset=utf-8", chunks: out, pause_at }
 }
