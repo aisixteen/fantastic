@@ -126,7 +126,7 @@ async fn a_flushed_call_row_keeps_a_digest_unless_named_or_dead() {
                     && r["verb"] == verb
                     && r.get("name").and_then(Value::as_str) == name
             })
-            .unwrap_or_else(|| panic!("no flushed {verb} call row named {name:?}"))
+            .unwrap_or_else(|| panic!("no flushed {verb} call row named {name:?} in {}", Value::Array(rows.clone())))
             .clone()
     };
     let bytes = serde_json::to_string(&ping).unwrap().len();
