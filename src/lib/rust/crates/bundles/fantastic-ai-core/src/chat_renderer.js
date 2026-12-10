@@ -44,6 +44,8 @@ button:focus-visible,input:focus-visible,textarea:focus-visible,summary:focus-vi
 .msg{padding:8px 12px;border-radius:var(--fc-radius-bubble);white-space:pre-wrap;word-wrap:break-word;box-shadow:var(--fc-shadow-bubble);background:var(--fc-color-surface-bubble)}
 .msg code{font:12px var(--fc-font-family-mono);padding:1px 5px;border-radius:var(--fc-radius-chip);background:var(--fc-color-surface-well)}
 .who.user .msg{background:var(--fc-color-surface-bubble-user)}
+.who.muted{align-self:flex-start;align-items:flex-start}
+.who.muted .msg{background:var(--fc-color-surface-well);color:var(--fc-color-text-muted);box-shadow:none;font:12px/1.45 var(--fc-font-family-mono)}
 .msg.not-sent{opacity:.5;text-decoration:line-through}
 .who.queued{max-width:100%;opacity:.6;font-style:italic}
 .queue{flex:none;display:flex;flex-direction:column;gap:6px;padding:0 var(--pad)}
@@ -241,6 +243,17 @@ function personText(text) {
   var a = inquiryAnswer(f.text);
   return a !== null ? { sender: f.sender, text: a.trim() } : f;
 }
+// an exec job's end message ("[exec job <id> ended] {result}"): the head stays, the JSON result is pretty-printed; text that does not parse stays as it is
+var EXEC_END = /^\[exec job \d+ ended\]/;
+function execEndText(text) {
+  var m = EXEC_END.exec(text);
+  if (!m) return null;
+  try {
+    var v = JSON.parse(text.slice(m[0].length).trim());
+    if (v !== null && typeof v === "object") return m[0] + "\n" + JSON.stringify(v, null, 2);
+  } catch (e) { /* not JSON: shown as it is */ }
+  return text;
+}
 function monitorOf(text) {
   var f = parseFrom(text);
   if (f.sender === "") return null;
@@ -395,6 +408,8 @@ function shapeRows(rows, thoughts, texts) {
     var bad = role === "user" ? head.indexOf(MALFORMED) : -1;
     if (bad >= 0) { out.push({ kind: "report", text: head.slice(bad) + (m.repeat ? " ×" + m.repeat : "") }); return; }
     if (kind === "notice") return;
+    var ex = role === "user" ? execEndText(head) : null;
+    if (ex !== null) { out.push({ kind: "msg", role: "user", sender: "", muted: true, text: ex }); return; }
     var mon = role === "user" ? monitorOf(head) : null;
     if (mon) { out.push({ kind: "monitor", tag: mon.tag, text: mon.lines }); return; }
     if (role === "user") {
@@ -493,8 +508,8 @@ export function mount(ctx) {
     if (role !== "assistant") { node.textContent = txt; return; }
     codeSpans(txt).forEach(function (sp) { node.append(sp.code ? el("code", "", sp.text) : document.createTextNode(sp.text)); });
   }
-  function bubble(role, txt, sender) {
-    var w = el("div", "who " + role), m = el("div", "msg");
+  function bubble(role, txt, sender, muted) {
+    var w = el("div", "who " + role + (muted ? " muted" : "")), m = el("div", "msg");
     if (sender) w.appendChild(el("div", "meta", sender));
     fill(m, txt, role);
     w.appendChild(m);
@@ -558,7 +573,7 @@ export function mount(ctx) {
       else if (it.kind === "card") push(cardEl(it.agent));
       else if (it.kind === "report") notice(it.text, "report warn");
       else if (it.kind === "monitor") { var b = bubble("assistant", it.text, it.tag); push(b); }
-      else push(bubble(it.role, it.text, metaOf(it.sender, title)));
+      else push(bubble(it.role, it.text, metaOf(it.sender, title), it.muted === true));
     });
   }
 
