@@ -432,38 +432,54 @@ fn rewatch(
             if let Ok(l) = settle(&root, &norms, &weak, &mut armed) {
                 lay = l;
             }
-            // the paths to judge: the path of every event (an access is no
-            // change), and every held path with no stamp (a pending one)
-            let mut touched: BTreeSet<String> = BTreeSet::new();
-            for ev in &batch {
-                if matches!(ev.kind, EventKind::Access(_)) {
-                    continue;
-                }
-                for p in &ev.paths {
-                    if let Some(rel) = relative(p, &lay.files, &lay.dirs) {
-                        touched.insert(rel);
+            // Judge, then settle again, until the settle arms nothing new. The
+            // layout is read before the stamps, so a folder or file that appeared in
+            // between is judged here but its folder is not armed yet: a later write
+            // to it would raise no event. When the second settle arms something,
+            // every path is judged once more, and the last settle is the one that
+            // armed nothing: a change after it is an event, a change before it is
+            // in the stamps.
+            let mut changes: Vec<(String, &'static str)> = Vec::new();
+            loop {
+                // the paths to judge: the path of every event (an access is no
+                // change), and every held path with no stamp (a pending one)
+                let mut touched: BTreeSet<String> = BTreeSet::new();
+                for ev in &batch {
+                    if matches!(ev.kind, EventKind::Access(_)) {
+                        continue;
                     }
+                    for p in &ev.paths {
+                        if let Some(rel) = relative(p, &lay.files, &lay.dirs) {
+                            touched.insert(rel);
+                        }
+                    }
+                }
+                touched.extend(norms.iter().filter(|n| !stamps.contains_key(*n)).cloned());
+                // each is judged against its LAST stamp, never the arm stamp, and the
+                // stamp is kept current even when the path is not exposed
+                for rel in touched {
+                    let now = stamp_of(&under(&root, &rel));
+                    if let Some(kind) = judge(stamps.get(&rel), now.as_ref()) {
+                        changes.push((rel.clone(), kind));
+                    }
+                    match now {
+                        Some(s) => {
+                            stamps.insert(rel, s);
+                        }
+                        None => {
+                            stamps.remove(&rel);
+                        }
+                    }
+                }
+                let armed_before = armed.len();
+                if let Ok(l) = settle(&root, &norms, &weak, &mut armed) {
+                    lay = l;
+                }
+                if armed.len() == armed_before {
+                    break;
                 }
             }
             batch.clear();
-            touched.extend(norms.iter().filter(|n| !stamps.contains_key(*n)).cloned());
-            // each is judged against its LAST stamp, never the arm stamp, and the
-            // stamp is kept current even when the path is not exposed
-            let mut changes: Vec<(String, &'static str)> = Vec::new();
-            for rel in touched {
-                let now = stamp_of(&under(&root, &rel));
-                if let Some(kind) = judge(stamps.get(&rel), now.as_ref()) {
-                    changes.push((rel.clone(), kind));
-                }
-                match now {
-                    Some(s) => {
-                        stamps.insert(rel, s);
-                    }
-                    None => {
-                        stamps.remove(&rel);
-                    }
-                }
-            }
             // `allow` is read LIVE: a path the bridge stopped exposing after the
             // watch was armed reports nothing more.
             let allow = k.resolve_target(me.as_str())
