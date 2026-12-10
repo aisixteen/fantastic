@@ -176,8 +176,8 @@ async fn scroll_kept(rig: &Rig, pg: &Page, r: &mut Checks, info: &mut Map<String
     let before = pg.js(&view_of()).await?;
     r.set("9b a wheel over the list scrolls it down", scrolled && n(&before, "top") > 300.0 && before["id"].is_string());
     // a new agent changes the tree: the list repaints
-    // one sorts above the first row in view, one below the list
-    let above = rig.web_call(CANVAS, CANVAS, chat_named("c00a")).await?;
+    // one agent is made under canvas_garage, a row above the first one in view; one under the canvas, below the list
+    let above = rig.web_call(CANVAS, "canvas_garage", chat_named("c00a")).await?;
     let below = rig.web_call(CANVAS, CANVAS, chat_named("c99")).await?;
     r.set("9c two agents are made while the list is scrolled", above.get("error").is_none() && below.get("error").is_none());
     let row = pg.until(&format!("!!{0}?.querySelector(\"[data-id=c00a]\") && !!{0}?.querySelector(\"[data-id=c99]\")", scroller()), 20.0).await?;
