@@ -1,8 +1,6 @@
 //! E63 prompt_file — `prompt.md` in the `prompt_file` view's bridge's folder (`store`,
 //! rooted at the state folder: `.fantastic/prompt.md`), the project's system block:
 //!
-//! Why whole product: a fresh project seeds `prompt.md` and the first pass's system block is read as the model receives it.
-//!
 //! a) a fresh project SEEDS it with ai_core's default block as placeholders
 //!    (`{self}`, `{howto}`) and the CLI's building rules — so the first
 //!    pass's system block is the default one (who it is, the tree, the how-tos)
@@ -12,6 +10,8 @@
 //! c) an EDIT of the file is the block after a RESTART (#868: the system block is fixed
 //!    for a run, like a record edit); the placeholders are still filled (its own id), the
 //!    replaced default is gone.
+//!
+//! Why whole product: the built host seeds `prompt.md` in a fresh project, the canvas AI reads it through its bridge, and an edit takes effect only after a real host restart; what the mock receives on the wire is checked.
 //!
 //! The model is the shared vLLM mock (`mocks::Mock`): it records each request and answers
 //! "ok" to everything in plain text (a pass ends).
