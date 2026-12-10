@@ -266,7 +266,7 @@ async fn steps(repo: &Path, hk: &HostKernel, m: &Mock, c: &mut Checks) -> Result
            "P4: the failed attempt's thought is not in the re-ask");
     let hist = history(hk).await?;
     let heads_bad = hist.iter().filter(|r| r["role"] == "assistant").any(|r| { let h = pys(&r["head"]); h.contains("Sending it.") })
-        || hist.iter().any(|r| pys(&r["head"]).contains("[malformed call"));
+        && hist.iter().any(|r| pys(&r["head"]).contains("[malformed call"));
     c.need(heads_bad, "P4: the store keeps the failed attempt and its report");
 
     // ── P5 · the failed attempt is in no later request ────────────────────
