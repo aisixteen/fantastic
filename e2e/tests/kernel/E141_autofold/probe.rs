@@ -1,25 +1,29 @@
-//! kernel/autofold — autofold (#556) against a SCRIPTED model. NO MODEL.
+//! kernel/autofold — autofold (#556) under the context machine (#868) against a SCRIPTED model. NO MODEL.
 //!
 //! A local OpenAI-compatible server plays the model; the kernel's own AI agent (an
 //! `ai_chat.tools` chat naming a `vllm_backend` provider) on
 //! the PACKAGED rust host runs the chains, driven through `web_rest`,
-//! next to a `file_bridge` agent (`files`) holding an 80 kB file.
+//! next to a `file_bridge` agent (`files`) holding an 80 kB file. No byte of a sent request
+//! changes (#868): a large reply is folded, with its summary, from the first request that
+//! carries it, and the store keeps it whole; a recall arrives as a new row, whole, and is
+//! never refolded.
 //!
-//!   P1. the AI reads the file (thought, then a `read` call); the reply is whole in the
-//!       next request; the AI answers `done`;
+//!   P1. the AI reads the file (thought, then a `read` call): request 2 carries the read reply
+//!       folded, with its summary, and no body; the store holds it whole; the AI answers `done`;
 //!   P2. the next send: the read reply is its tag line and the default type's `<folded …/>`
-//!       marker, and both thoughts are `<thought …/>` markers on the next user-side
-//!       messages (none of their text); the AI then recalls row B by id and gets the body
-//!       whole;
+//!       marker, and both thoughts are `<thought …/>` markers on user-side messages (none of
+//!       their text, no assistant message holds one); the AI then recalls row B by id and the
+//!       recall reply carries the body whole;
 //!   P2b. map-once: the read reply's marker in that request is the type's template
 //!       (`res/texts/marker_folded_reply.txt`) filled with the stored row's facts, byte for
 //!       byte, its unfold call naming row B;
-//!   P3. after the next answer the recall reply is a `<folded … verb="recall" … recalled="id B"`
-//!       marker; the store row B is still whole;
+//!   P3. after the next answer the recall reply is never refolded: the recalled body is still
+//!       whole in the request, and the store row B is still whole;
 //!   P4. a malformed answer after thinking (a call in a foreign form, an `<invoke>` tag, and 50 closers) is
-//!       re-asked inside its pass (#766): request 2 is request 1's messages, then the
-//!       attempt without its thought, and the report; the store holds neither;
-//!   P5. the next send: no request holds the failed attempt, its thought or its report.
+//!       re-asked inside its pass (#766): request 2 is request 1's messages unchanged, then the
+//!       attempt as written, without its thought, and the report; the store keeps the attempt
+//!       and its report;
+//!   P5. the next request holds the failed attempt and its report as sent, not its thought.
 
 use fantastic_e2e::ai::toolparse::send_text;
 use fantastic_e2e::host::{ensure_runtime, runtime, HostKernel};
