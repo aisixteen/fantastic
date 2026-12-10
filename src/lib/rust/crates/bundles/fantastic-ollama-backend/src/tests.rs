@@ -1204,7 +1204,7 @@ async fn http_errors_are_classed_by_the_shared_classifier() {
             Err(e) => e,
         };
         assert_eq!(err.class, want, "HTTP {code}: {}", err.message);
-        assert!(err.message.contains(&format!("HTTP {code}")), "names the status: {}", err.message);
+        assert!(err.message.contains(&format!("status code: {code}")), "names the status: {}", err.message);
         assert_eq!(
             server.received_requests().await.unwrap().len(),
             1,
