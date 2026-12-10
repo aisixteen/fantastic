@@ -44,7 +44,7 @@
 #![deny(missing_docs)]
 
 use async_trait::async_trait;
-use fantastic_bundle::{io_error_str, quote_str, py_repr_value};
+use fantastic_bundle::{io_error_str, py_repr_value, quote_str};
 use fantastic_kernel::bundle::{BundleError, Handler, Reply};
 use fantastic_kernel::refusal::{
     bad, refusal, refusal_hint, with, MISSING_ARG, TRANSPORT_ERROR,

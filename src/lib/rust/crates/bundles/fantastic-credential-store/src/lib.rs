@@ -80,7 +80,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
-use fantastic_bundle::{py_json_dumps, quote_str, py_repr_value, py_strip};
+use fantastic_bundle::{py_json_dumps, py_repr_value, py_strip, quote_str};
 use fantastic_file::fs;
 use fantastic_kernel::bundle::{BundleError, Handler, Reply};
 use serde::Deserialize;

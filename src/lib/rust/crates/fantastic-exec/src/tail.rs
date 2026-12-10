@@ -7,7 +7,7 @@
 use crate::jobs::{self, Job};
 use crate::{JobRef, Stream};
 use fancy_regex::Regex;
-use fantastic_bundle::{quote_str, py_splitlines};
+use fantastic_bundle::{py_splitlines, quote_str};
 use fantastic_kernel::refusal::bad;
 use fantastic_kernel::{AgentId, Kernel};
 use serde_json::{json, Value};

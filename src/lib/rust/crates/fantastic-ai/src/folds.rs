@@ -318,7 +318,7 @@ pub fn member_anchor(rows: &[Value], idxs: &[usize]) -> Result<i64, FoldAnchorEr
         } else {
             // `_int(r.get("id"))`: an integer, or a string of ASCII digits
             r.get("id").and_then(as_int).ok_or_else(|| {
-                FoldAnchorError(format!("fold: member row {} has no int id", py_repr_id(r)))
+                FoldAnchorError(format!("fold: member row {} has no int id", quoted_id(r)))
             })?
         };
         best = Some(best.map_or(a, |b| b.min(a)));
@@ -327,7 +327,7 @@ pub fn member_anchor(rows: &[Value], idxs: &[usize]) -> Result<i64, FoldAnchorEr
 }
 
 /// A row's `id` as `{r.get('id')!r}` prints it.
-fn py_repr_id(r: &Value) -> String {
+fn quoted_id(r: &Value) -> String {
     r.get("id")
         .map_or_else(|| "None".to_string(), fantastic_bundle::py_repr_value)
 }

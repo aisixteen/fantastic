@@ -35,7 +35,7 @@ use std::marker::PhantomData;
 use std::mem::MaybeUninit;
 use std::sync::OnceLock;
 
-use fantastic_bundle::{py_float_repr, quote_str, py_strip};
+use fantastic_bundle::{py_float_repr, py_strip, quote_str};
 use regex::Regex;
 use serde_json::{Map, Number, Value};
 use unsafe_libyaml as unsafe_sys;
@@ -872,7 +872,12 @@ impl BigInt {
 /// stripped, an optional sign, the base's own prefix allowed (`int('0o17', 8)`
 /// is 15), then at least one digit of that base.
 fn int_radix(s: &str, base: u32) -> Result<BigInt, String> {
-    let bad = || format!("invalid literal for int() with base {base}: {}", quote_str(s));
+    let bad = || {
+        format!(
+            "invalid literal for int() with base {base}: {}",
+            quote_str(s)
+        )
+    };
     let t = py_strip(s);
     let (neg, t) = match t.as_bytes().first() {
         Some(b'-') => (true, &t[1..]),

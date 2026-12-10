@@ -14,7 +14,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use base64::Engine;
-use fantastic_bundle::{quote_str, py_repr_value};
+use fantastic_bundle::{py_repr_value, quote_str};
 use fantastic_kernel::refusal::{
     refusal, refusal_hint, with, BAD_ARG, NOT_CONNECTED, TRANSPORT_CLOSED, TRANSPORT_ERROR,
     UNAUTHORIZED, UNHANDLED,

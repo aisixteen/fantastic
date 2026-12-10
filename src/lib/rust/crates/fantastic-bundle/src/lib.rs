@@ -23,7 +23,7 @@ pub use oserror::{
 };
 pub use path::Step;
 pub use realpath::{as_posix, is_absolute, realpath};
-pub use repr::{py_float_repr, quote_str, py_repr_value, py_type_name};
+pub use repr::{py_float_repr, py_repr_value, py_type_name, quote_str};
 pub use text::{py_split_whitespace, py_splitlines, py_strip};
 pub use unicode::{is_alnum, is_printable, is_space};
 

@@ -1329,7 +1329,7 @@ mod tests;
 /// # Errors
 /// [`KernelError::InvalidSnapshot`] carrying the snapshot error text.
 pub fn validate_records(records: &[Map<String, Value>]) -> KernelResult<String> {
-    use fantastic_bundle::{quote_str, py_repr_value};
+    use fantastic_bundle::{py_repr_value, quote_str};
     let bad = |m: String| Err(KernelError::InvalidSnapshot(m));
     let mut ids: std::collections::HashSet<String> = std::collections::HashSet::new();
     let mut roots: Vec<String> = Vec::new();

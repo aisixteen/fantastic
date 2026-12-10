@@ -20,7 +20,7 @@
 //! could match it and each reboot would mint another agent beside the last.
 
 use async_trait::async_trait;
-use fantastic_bundle::{quote_str, py_repr_value};
+use fantastic_bundle::{py_repr_value, quote_str};
 use fantastic_file::fs;
 use fantastic_kernel::bundle::{BundleError, Handler, Reply};
 use schemars::JsonSchema;

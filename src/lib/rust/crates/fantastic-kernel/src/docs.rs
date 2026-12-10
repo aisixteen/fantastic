@@ -67,7 +67,10 @@ pub(crate) fn section(
             let names: Vec<&str> = rows.iter().map(|r| r.name).collect();
             let mut r = refusal_hint(
                 BAD_ARG,
-                format!("reflect: {id} has no verb {}", fantastic_bundle::quote_str(v)),
+                format!(
+                    "reflect: {id} has no verb {}",
+                    fantastic_bundle::quote_str(v)
+                ),
                 format!("its verbs: {}", names.join(", ")),
             );
             with(&mut r, "arg", json!("verb"));

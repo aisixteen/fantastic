@@ -21,7 +21,7 @@ use crate::helpers::mint_batch_token;
 use crate::history_view::point_to_docs;
 use crate::state::state_for;
 use crate::tool_parse::calls_of;
-use fantastic_bundle::{quote_str, py_repr_value, py_strip};
+use fantastic_bundle::{py_repr_value, py_strip, quote_str};
 use fantastic_kernel::outcome::Status;
 use fantastic_kernel::{AgentId, Item, Kernel};
 use serde_json::{json, Map, Value};

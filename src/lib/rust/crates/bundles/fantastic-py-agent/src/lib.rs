@@ -26,7 +26,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
-use fantastic_bundle::{quote_str, py_repr_value};
+use fantastic_bundle::{py_repr_value, quote_str};
 use fantastic_exec::relay::{serve, Extra};
 use fantastic_exec::spawn::{kill_session, spawn_job, NoPath};
 use fantastic_kernel::bundle::{BundleError, Handler, Reply};
