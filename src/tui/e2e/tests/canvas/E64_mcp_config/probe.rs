@@ -39,6 +39,14 @@ async fn drive(rig: &mut Rig, r: &mut Map<String, Value>, info: &mut Map<String,
     // json.dumps(indent=2)
     std::fs::write(&cfg, serde_json::to_string_pretty(&json!({"mcpServers": other(), "keep": 1}))?)?;
     rig.start().await?;
+    // the leg's boot writes the file after its own reply (a deferred settle, #795), so
+    // `start` returning does not mean it is written: wait on the file until it holds an
+    // entry for this server (60 s is the failure guard, not a delay)
+    let dir = cfg.parent().expect("a parent").to_path_buf();
+    let has_entry = || {
+        std::fs::read_to_string(&cfg).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok()).is_some_and(|d| d["mcpServers"].get("fantastic").is_some())
+    };
+    fantastic_e2e::fswatch::until(&dir, has_entry, 60.0).await;
     let doc: Value = serde_json::from_str(&std::fs::read_to_string(&cfg)?)?;
     info.insert("file".into(), doc.clone());
     let servers = doc["mcpServers"].as_object().cloned().unwrap_or_default();
@@ -53,9 +61,10 @@ async fn drive(rig: &mut Rig, r: &mut Map<String, Value>, info: &mut Map<String,
     let before = std::fs::read(&cfg)?;
     rig.stop().await;
     rig.start().await?;
-    r.insert("unchanged_on_reboot".into(), json!(std::fs::read(&cfg)? == before));
-    // the ack, then the result from the session's settle notification (#795)
+    // the ack, then the result from the session's settle notification (#795); the
+    // file is read after the leg has answered, not right after `start`
     let mut refl = result_of(&rig.proj.join(".fantastic"), "mcp", json!({"type": "reflect", "tree": "none"}), 60.0).await;
+    r.insert("unchanged_on_reboot".into(), json!(std::fs::read(&cfg)? == before));
     if refl.get("error").is_some() && refl.as_object().map_or(0, Map::len) == 1 {
         refl = json!({});
     }
