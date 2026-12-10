@@ -692,7 +692,7 @@ impl Rig {
         self.seed_host_agent(&folder, &Value::Object(fields))?;
         self.start().await?;
         if let Some(m) = meta {
-            let watch = crate::fswatch::Watch::tree(&self.state().join(FOLDER));
+            let watch = crate::fswatch::Watch::tree(&self.state());
             self.move_cell(canvas, &id, &m).await?;
             self.held(canvas, &id, &m, &watch).await?;
         }
@@ -701,8 +701,8 @@ impl Rig {
 
     /// Wait until the canvas's state holds cell `id` at `meta`'s place. `move` answers when the kernel
     /// has taken the new place; the canvas applies and saves it as it follows that event, a moment
-    /// later: a host stopped before then boots with the cell at free space. The state folder's own
-    /// events wake each read (the save writes there); 10 s is the guard.
+    /// later: a host stopped before then boots with the cell at free space. The whole state tree is watched (the canvas saves into `memory.db`, beside its agent
+    /// folders, and any canvas the rig places on lives under it); each change wakes a read, 10 s is the guard.
     async fn held(&self, canvas: &str, id: &str, meta: &Value, watch: &crate::fswatch::Watch) -> crate::Result<()> {
         let end = std::time::Instant::now() + Duration::from_secs(10);
         loop {
