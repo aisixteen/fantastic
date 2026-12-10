@@ -6,7 +6,7 @@ import vm from "node:vm";
 
 // THE AGENT LIST (#915): the agent it has selected (the one the canvas shows in fit) is deleted, from the
 // CLI or another tab. The list reads its tree again on `tree_changed`; with the selected agent gone from the
-// new tree it selects its first agent row, the same `select` a click sends, so the canvas follows.
+// new tree it selects its first chat agent row, the same `select` a click sends, so the canvas follows.
 
 const JS = fileURLToPath(new URL("../../../bundles/fantastic-agents/src/agents_renderer.js", import.meta.url));
 const src = readFileSync(JS, "utf8").replace(/^export function mount/m, "function mount");
@@ -73,7 +73,7 @@ test("the selected agent leaves the tree: the list selects its first agent row",
     await flush();
     assert.deepEqual(list.selects(), [], "the host named x: nothing is sent");
     await list.change(node("root", [node("mem"), node("lead")]));
-    assert.deepEqual(list.selects(), ["mem"], "the first agent row the grouped list draws");
+    assert.deepEqual(list.selects(), ["lead"], "the first chat row: the non-chat group head mem is skipped");
   } finally {
     list.unmount();
   }
@@ -85,6 +85,30 @@ test("the selected agent stays in the tree: nothing is selected", async () => {
   try {
     list.restore("x");
     await list.change(node("root", [node("mem"), node("lead"), node("x"), node("y")]));
+    assert.deepEqual(list.selects(), []);
+  } finally {
+    list.unmount();
+  }
+});
+
+test("a host showing nothing: the list selects the first chat row, not the non-chat group head", async () => {
+  const list = start(node("root", [node("mem"), node("lead"), node("x")]), ["lead", "x"]);
+  await flush();
+  try {
+    list.restore("");
+    await flush();
+    assert.deepEqual(list.selects(), ["lead"]);
+  } finally {
+    list.unmount();
+  }
+});
+
+test("the selected chat leaves and no chat agent remains: nothing is selected", async () => {
+  const list = start(node("root", [node("mem"), node("x")]), ["x"]);
+  await flush();
+  try {
+    list.restore("x");
+    await list.change(node("root", [node("mem")]));
     assert.deepEqual(list.selects(), []);
   } finally {
     list.unmount();

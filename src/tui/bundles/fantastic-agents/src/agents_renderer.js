@@ -296,9 +296,10 @@ function pinRows(root, chats, folded, status, asks, files, project, opts) {
   var at = rows.length > 0 ? 1 : 0;
   return rows.slice(0, at).concat(under, rows.slice(at));
 }
-// the agent a host showing nothing is told to show: the first agent row of the list, the kernel's root left out
+// the agent the list picks for the person (a host showing nothing, or the selected agent gone): the first CHAT agent row in drawn order,
+// the kernel's root and the non-chat agents (kernel_memory ...: the canvas cannot load them) left out; no chat row: nothing is picked
 function firstAgentRow(rows, rootId) {
-  for (var i = 0; i < rows.length; i++) if (rows[i].kind === "agent" && rows[i].id !== rootId) return rows[i].id;
+  for (var i = 0; i < rows.length; i++) if (rows[i].kind === "agent" && rows[i].chat && rows[i].id !== rootId) return rows[i].id;
   return "";
 }
 // is the agent `id` in the tree below `n`
