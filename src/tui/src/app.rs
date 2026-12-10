@@ -1377,7 +1377,10 @@ mod tests {
         assert_eq!(count(&app), 1);
         renderer(&mut app, "worker", Some(VIEW));
         renderer(&mut app, "worker", Some(sub));
-        assert_eq!(count(&app), 2, "a view that dropped it and took it again is sent it again");
+        assert_eq!(count(&app), 1, "the same call is not sent again, a watch stays");
+        renderer(&mut app, "worker", None);
+        renderer(&mut app, "worker", Some(sub));
+        assert_eq!(count(&app), 2, "an agent that shipped no view and ships one again is sent its call again");
     }
 
     /// The rows the agent ANNOUNCES after the ack are read from where the last read

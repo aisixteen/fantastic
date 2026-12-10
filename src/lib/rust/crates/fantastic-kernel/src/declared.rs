@@ -258,7 +258,7 @@ pub mod kernel {
     #[serde(deny_unknown_fields)]
     pub struct KernelStop {}
 
-    /// The RENDERER of agent `id`: the page script (`export function mount(ctx)`) and the ratatui view its bundle gives for its record. Needs a line on that agent (any verb). Returns {id, source, ratatui}: `source` null when its bundle draws nothing in the page, `ratatui` (the JSON view a terminal draws, see fantastic-ratatui) null when it ships none.
+    /// The RENDERER of agent `id`: the page script (`export function mount(ctx)`) and the ratatui view its bundle gives for its record, or the record's own `view.ratatui`. Needs a line on that agent (any verb). Returns {id, source, ratatui}: `source` null when its bundle draws nothing in the page, `ratatui` (the JSON view a terminal draws, see fantastic-ratatui) null when it has none.
     #[derive(Debug, Deserialize, JsonSchema)]
     #[serde(deny_unknown_fields)]
     pub struct Renderer {

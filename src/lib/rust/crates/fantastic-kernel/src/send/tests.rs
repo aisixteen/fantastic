@@ -1986,8 +1986,8 @@ No args."####,
     ),
     (
         "renderer",
-        r####"args: id:string of at least 1 character(s) (req) — The RENDERER of agent `id`: the page script its bundle gives for its record (`export function mount(ctx)`)"####,
-        r####"The RENDERER of agent `id`: the page script its bundle gives for its record (`export function mount(ctx)`). Needs a line on that agent (any verb). Returns {id, source}, `source` null when its bundle draws nothing.
+        r####"args: id:string of at least 1 character(s) (req) — The RENDERER of agent `id`: the page script (`export function mount(ctx)`) and the ratatui view its bundle gives for its record, or the record's own `view.ratatui`"####,
+        r####"The RENDERER of agent `id`: the page script (`export function mount(ctx)`) and the ratatui view its bundle gives for its record, or the record's own `view.ratatui`. Needs a line on that agent (any verb). Returns {id, source, ratatui}: `source` null when its bundle draws nothing in the page, `ratatui` (the JSON view a terminal draws, see fantastic-ratatui) null when it has none.
 
 args:
   id:string of at least 1 character(s) (req) — The agent whose renderer is read."####,
