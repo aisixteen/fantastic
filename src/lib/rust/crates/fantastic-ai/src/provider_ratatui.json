@@ -1,9 +1,9 @@
 {
   "layout": {"direction": "Vertical", "constraints": [{"Length": 3}, {"Fill": 1}]},
   "blocks": [
-    {"id": "default", "widget": "table", "title": "Default model",
-     "read": {"verb": "models"},
-     "fields": [{"label": "default", "path": "default"}]},
+    {"id": "capabilities", "widget": "paragraph", "title": "Default model",
+     "read": {"verb": "capabilities"},
+     "lines": [[{"text": "default "}, {"path": "model"}]]},
     {"id": "models", "widget": "list", "title": "Models",
      "read": {"verb": "models"}, "items": "models",
      "item": [{"path": ""}]}

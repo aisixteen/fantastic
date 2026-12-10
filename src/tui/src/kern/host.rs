@@ -496,16 +496,23 @@ impl Host {
     }
 
     /// The call an agent's ratatui view makes when this shell shows it (`subscribe`): the
-    /// agent's own `watch` of its rows, for the chat. `None` when the agent ships no view,
-    /// the view does not parse, or it subscribes to nothing. Read off the kernel's own
-    /// index, no call.
-    pub fn subscribe_of(&self, agent: &str) -> Option<fantastic_ratatui::Call> {
-        fantastic_ratatui::parse(&self.kernel.ratatui_of(agent)?).ok()?.subscribe
-    }
-
-    /// Every agent in the kernel and the call its view subscribes with.
-    pub fn subscriptions(&self) -> Vec<(String, fantastic_ratatui::Call)> {
-        self.kernel.agent_ids().into_iter().filter_map(|id| self.subscribe_of(id.as_str()).map(|c| (id.0, c))).collect()
+    /// agent's own `watch` of its rows, for the chat. Asked of the kernel's gated `renderer`
+    /// verb as the operator, like the page does; `then` runs once with `None` when the agent
+    /// ships no view, the view does not parse, or it subscribes to nothing.
+    pub async fn subscribe_then<F, Fut>(&self, agent: &str, then: F)
+    where
+        F: FnOnce(Option<fantastic_ratatui::Call>) -> Fut + Send + 'static,
+        Fut: std::future::Future<Output = ()> + Send + 'static,
+    {
+        let root = self.root.clone();
+        self.operator_then(&root, json!({"type": "renderer", "id": agent}), move |out| async move {
+            let call = Host::read(out)
+                .ok()
+                .and_then(|r| r.get("ratatui").and_then(Value::as_str).and_then(|s| fantastic_ratatui::parse(s).ok()))
+                .and_then(|v| v.subscribe);
+            then(call).await;
+        })
+        .await;
     }
 
     // ── acting ───────────────────────────────────────────────────────────
@@ -601,13 +608,16 @@ impl Host {
         };
         // an agent whose view subscribes holds its own rows (the chat); the root's does not
         // (it keeps the project's rows through the kernel store)
-        let keeps_rows = self.subscribe_of(agent).is_some();
-        let st = RowsRead { host: self.clone(), agent: agent.to_string(), after, store, by: Default::default(), loaded: None, next: after };
-        if keeps_rows {
-            RowsRead::page(st, after.own, done).await;
-        } else {
-            RowsRead::store(st, done).await;
-        }
+        let (host, who) = (self.clone(), agent.to_string());
+        self.subscribe_then(agent, move |call| async move {
+            let st = RowsRead { host, agent: who, after, store, by: Default::default(), loaded: None, next: after };
+            if call.is_some() {
+                RowsRead::page(st, after.own, done).await;
+            } else {
+                RowsRead::store(st, done).await;
+            }
+        })
+        .await;
     }
 
     /// What is running right now.
@@ -1185,11 +1195,11 @@ mod tests {
         }
     }
 
-    /// The row watch lists the agents whose ratatui view subscribes (the chat, and the roles
+    /// The kernel's `renderer` verb gives the call of the agents whose ratatui view subscribes (the chat, and the roles
     /// over it) with the call the view names: no agent whose view does not, not a record that
     /// merely names a store, not the root.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn subscriptions_lists_the_agents_whose_view_subscribes_only() {
+    async fn renderer_answers_the_subscribe_of_the_agents_whose_view_subscribes_only() {
         let dir = std::env::temp_dir().join(format!("fc-host-{}-ai-agents", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
@@ -1231,13 +1241,21 @@ mod tests {
             assert_eq!(made["id"], id, "{made}");
         }
         let host = Host { kernel, cfg: crate::env::ClientCfg::here(), root: "kernel".to_string() };
-        let mut subs = host.subscriptions();
-        subs.sort_by(|a, b| a.0.cmp(&b.0));
-        let ids: Vec<&str> = subs.iter().map(|(id, _)| id.as_str()).collect();
+        // each agent's answer from the gated `renderer` verb, through the continuation
+        let mut subs: Vec<(String, Option<fantastic_ratatui::Call>)> = Vec::new();
+        for id in ["chat", "vllm", "py", "chat2", "py2", "kernel"] {
+            let (tx, rx) = std::sync::mpsc::channel();
+            host.subscribe_then(id, move |call| async move {
+                let _ = tx.send(call);
+            })
+            .await;
+            subs.push((id.to_string(), rx.recv_timeout(std::time::Duration::from_secs(10)).expect("the renderer verb settles")));
+        }
+        let ids: Vec<&str> = subs.iter().filter(|(_, c)| c.is_some()).map(|(id, _)| id.as_str()).collect();
         assert_eq!(ids, vec!["chat", "chat2"]);
-        assert_eq!(subs[0].1.verb, "watch");
-        assert_eq!(subs[0].1.args["watcher"], "$watcher");
-        assert!(host.subscribe_of("vllm").is_none() && host.subscribe_of("py").is_none() && host.subscribe_of("kernel").is_none());
+        let chat = subs[0].1.as_ref().unwrap();
+        assert_eq!(chat.verb, "watch");
+        assert_eq!(chat.args["watcher"], "$watcher");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

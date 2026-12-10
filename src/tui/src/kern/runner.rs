@@ -328,15 +328,10 @@ impl Runner {
 
             // A view's `subscribe`: its call, sent with this shell's row inbox as `$watcher`
             Cmd::Subscribe { agent, call } => {
-                let args = fantastic_ratatui::fill_watcher(&Value::Object(call.args.clone()), &row_watcher(&self.host).0);
-                let mut payload = match args {
-                    Value::Object(m) => m,
-                    _ => serde_json::Map::new(),
-                };
-                payload.insert("type".to_string(), json!(call.verb));
+                let payload = call.payload(Some(&row_watcher(&self.host).0));
                 let (tx, who) = (self.tx.clone(), agent.clone());
                 self.host
-                    .operator_then(agent, Value::Object(payload), move |out| async move {
+                    .operator_then(agent, payload, move |out| async move {
                         if let Err(e) = Host::read(out) {
                             let _ = tx.send(Ev::Note(format!("{who}: subscribe refused: {e}"))).await;
                         }

@@ -18,6 +18,22 @@ pub struct Call {
     pub args: Map<String, Value>,
 }
 
+impl Call {
+    /// The payload this call sends to the agent: `args` plus `type` = the verb, with every
+    /// `$watcher` string replaced by `watcher` when one is given.
+    #[must_use]
+    pub fn payload(&self, watcher: Option<&str>) -> Value {
+        let args = Value::Object(self.args.clone());
+        let args = watcher.map_or(args.clone(), |w| crate::path::fill_watcher(&args, w));
+        let mut m = match args {
+            Value::Object(m) => m,
+            _ => Map::new(),
+        };
+        m.insert("type".to_string(), Value::from(self.verb.clone()));
+        Value::Object(m)
+    }
+}
+
 /// How the blocks are laid out.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

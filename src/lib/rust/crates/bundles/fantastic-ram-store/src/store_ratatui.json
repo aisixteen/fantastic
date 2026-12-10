@@ -1,5 +1,5 @@
 {
-  "layout": {"direction": "Vertical", "constraints": [{"Fill": 3}, {"Fill": 1}, {"Length": 12}]},
+  "layout": {"direction": "Vertical", "constraints": [{"Fill": 1}, {"Length": 12}]},
   "blocks": [
     {"id": "rows", "widget": "table", "title": "Rows (owner, id, kind, role; never a body)",
      "read": {"verb": "dump"}, "rows": "tables.rows",
@@ -7,10 +7,6 @@
                  {"label": "id", "path": "row.id", "width": {"Length": 12}},
                  {"label": "kind", "path": "row.kind", "width": {"Length": 10}},
                  {"label": "role", "path": "row.role", "width": {"Length": 10}}]},
-    {"id": "folds", "widget": "table", "title": "Folds",
-     "read": {"verb": "dump"}, "rows": "tables.fold_refs",
-     "columns": [{"label": "owner", "path": "owner", "width": {"Fill": 1}},
-                 {"label": "fold", "path": "fold", "width": {"Length": 12}}]},
     {"id": "search", "widget": "paragraph", "title": "Search your own rows (type, Enter)",
      "lines": [
        [{"text": "hits "}, {"path": "total"}, {"text": "  truncated "}, {"path": "truncated"}],
@@ -23,5 +19,5 @@
      ],
      "input": {"verb": "search", "arg": "query"}}
   ],
-  "on": {"*": ["rows", "folds"]}
+  "on": {"*": ["rows"]}
 }

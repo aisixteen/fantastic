@@ -12,7 +12,7 @@ use std::cell::RefCell;
 use std::collections::VecDeque;
 
 use crossterm::event::{KeyCode as K, KeyEvent, KeyModifiers};
-use fantastic_ratatui::{draw, draw_refusal, fill_row, value_at, RatatuiBlock, RatatuiView, Replies, ViewState, Widget};
+use fantastic_ratatui::{Call, draw, draw_refusal, fill_row, value_at, RatatuiBlock, RatatuiView, Replies, ViewState, Widget};
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Style};
 use ratatui::widgets::Paragraph;
@@ -30,6 +30,8 @@ enum Dest {
     Block(String),
     /// Nowhere: every block is read again.
     Reread,
+    /// Nowhere: the call was out when the view or the reads were reset, its reply is dropped.
+    Discard,
 }
 
 /// One call sent, or waiting to be sent, and where its reply goes.
@@ -37,13 +39,6 @@ enum Dest {
 struct Req {
     payload: Value,
     dest: Dest,
-}
-
-/// The payload of a call of the agent's own verb.
-fn payload(verb: &str, args: &Map<String, Value>) -> Value {
-    let mut m = args.clone();
-    m.insert("type".to_string(), Value::from(verb));
-    Value::Object(m)
 }
 
 pub struct RatatuiPanel {
@@ -88,8 +83,7 @@ impl RatatuiPanel {
         *self.state.borrow_mut() = ViewState::default();
         self.muted = false;
         // what was out was asked of the old view
-        self.queue.clear();
-        self.inflight = None;
+        self.forget();
         self.ask_all(out);
     }
 
@@ -103,7 +97,7 @@ impl RatatuiPanel {
         let Some(read) = self.parsed().and_then(|v| v.block(id)).and_then(|b| b.read.clone()) else {
             return;
         };
-        let req = Req { payload: payload(&read.verb, &read.args), dest: Dest::Block(id.to_string()) };
+        let req = Req { payload: read.payload(None), dest: Dest::Block(id.to_string()) };
         if self.inflight.as_ref() != Some(&req) && !self.queue.contains(&req) {
             self.queue.push_back(req);
         }
@@ -132,10 +126,18 @@ impl RatatuiPanel {
         self.pump(out);
     }
 
+    /// Drop what waits to be sent; a call already out stays (its reply comes, and answers
+    /// that call) and its reply is discarded.
+    fn forget(&mut self) {
+        self.queue.clear();
+        if let Some(req) = self.inflight.as_mut() {
+            req.dest = Dest::Discard;
+        }
+    }
+
     /// `r`: forget what is out and read every block again.
     fn reread(&mut self, out: &mut Vec<Cmd>) {
-        self.queue.clear();
-        self.inflight = None;
+        self.forget();
         self.refusal = None;
         self.ask_all(out);
     }
@@ -172,7 +174,7 @@ impl RatatuiPanel {
             let mut args = input.args.clone();
             args.insert(input.arg.clone(), Value::from(text));
             self.state.borrow_mut().set_input(&b.id, "");
-            Req { payload: payload(&input.verb, &args), dest: Dest::Block(b.id.clone()) }
+            Req { payload: Call { verb: input.verb.clone(), args }.payload(None), dest: Dest::Block(b.id.clone()) }
         } else if let Some(e) = &b.enter {
             let row = {
                 let st = self.state.borrow();
@@ -185,7 +187,7 @@ impl RatatuiPanel {
                 Value::Object(m) => m,
                 _ => Map::new(),
             };
-            Req { payload: payload(&e.verb, &args), dest: e.into.clone().map_or(Dest::Reread, Dest::Block) }
+            Req { payload: Call { verb: e.verb.clone(), args }.payload(None), dest: e.into.clone().map_or(Dest::Reread, Dest::Block) }
         } else {
             return;
         };
@@ -302,6 +304,10 @@ impl Panel for RatatuiPanel {
         let Some(req) = self.inflight.take() else {
             return false;
         };
+        if req.dest == Dest::Discard {
+            self.pump(out);
+            return true;
+        }
         self.refusal = fantastic_kernel::error_text(reply).map(|e| match reply.get("reason").and_then(Value::as_str) {
             Some(r) => format!("refused: {e} ({r})"),
             None => format!("refused: {e}"),
@@ -311,6 +317,7 @@ impl Panel for RatatuiPanel {
                 self.replies.insert(id, reply.clone());
             }
             Dest::Reread => self.want_all(),
+            Dest::Discard => {}
         }
         self.pump(out);
         true
@@ -475,11 +482,22 @@ mod tests {
     }
 
     #[test]
-    fn r_reads_every_block_again_even_with_a_call_lost() {
-        let (mut p, _) = panel();
+    fn r_while_a_read_is_out_drops_that_reply_and_reads_every_block_again() {
+        let (mut p, out) = panel();
+        assert_eq!(sent(&out), vec![json!({"type": "list"})]);
         let mut out = Vec::new();
         with_cx(|cx| p.on_key(key(K::Char('r')), cx, &mut out));
+        assert!(sent(&out).is_empty(), "the call out is not sent twice");
+        // the old call's reply is dropped, then the reads go again from the first block
+        let mut out = Vec::new();
+        assert!(p.on_reply(&json!({"jobs": [{"id": "stale", "target": "old_target"}]}), &mut out));
         assert_eq!(sent(&out), vec![json!({"type": "list"})]);
+        let mut out = Vec::new();
+        p.on_reply(&json!({"jobs": [{"id": "j1", "target": "agent_a"}]}), &mut out);
+        assert_eq!(sent(&out), vec![json!({"type": "history"})]);
+        p.on_reply(&json!({"history": [{"result": "all_done"}]}), &mut Vec::new());
+        let text = drawn(&p);
+        assert!(text.contains("agent_a") && text.contains("all_done") && !text.contains("old_target"), "{text}");
     }
 
     #[test]

@@ -3265,16 +3265,17 @@ async fn an_empty_thinking_block_shows_thinking_and_the_call_runs() {
     assert!(!answer.to_string().contains(THINK_OPEN), "{answer}");
 }
 
-/// The provider's ratatui view draws its default model and the models it lists.
+/// The provider's ratatui view draws its default model and the models it lists, one read each.
 #[test]
 fn provider_ratatui_view_draws_default_and_models() {
     let source = fantastic_kernel::bundle::Handler::ratatui(&crate::AnthropicBundle, &serde_json::Map::new()).expect("a ratatui view");
     let view = fantastic_ratatui::parse(&source).expect("the view parses");
     assert!(view.subscribe.is_none(), "a provider holds no rows");
-    let reply = serde_json::json!({"models": ["model_a", "model_b"], "default": "model_a"});
+    let reads: Vec<&str> = view.blocks.iter().filter_map(|b| b.read.as_ref().map(|r| r.verb.as_str())).collect();
+    assert_eq!(reads, ["capabilities", "models"]);
     let mut replies = fantastic_ratatui::Replies::new();
-    replies.insert("default".into(), reply.clone());
-    replies.insert("models".into(), reply);
+    replies.insert("capabilities".into(), serde_json::json!({"model": "model_a", "capabilities": {}}));
+    replies.insert("models".into(), serde_json::json!({"models": ["model_a", "model_b"], "default": "model_a"}));
     let text = fantastic_ratatui::render_lines(&view, &replies, 40, 10).join("\n");
     for want in ["Default model", "default", "model_a", "model_b"] {
         assert!(text.contains(want), "{want} missing in:\n{text}");

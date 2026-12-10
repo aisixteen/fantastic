@@ -517,11 +517,14 @@ fn spawn_stream(h: Arc<Host>, boot: Boot) {
     let w = fantastic_kernel::AgentId::from(format!("{}#stream", h.cfg.user).as_str());
     let mut rx = h.kernel.ensure_inbox(&w);
     tokio::spawn(async move {
-        for (agent, call) in h.subscriptions() {
-            let args = fantastic_ratatui::fill_watcher(&serde_json::Value::Object(call.args), &w.0);
-            let mut payload = args.as_object().cloned().unwrap_or_default();
-            payload.insert("type".to_string(), serde_json::json!(call.verb));
-            h.operator_then(&agent, serde_json::Value::Object(payload), |_| async {}).await;
+        for agent in h.kernel.agent_ids() {
+            let (h2, who, watcher) = (Arc::clone(&h), agent.0.clone(), w.0.clone());
+            h.subscribe_then(&agent.0, move |call| async move {
+                if let Some(call) = call {
+                    h2.operator_then(&who, call.payload(Some(&watcher)), |_| async {}).await;
+                }
+            })
+            .await;
         }
         while let Some(item) = rx.recv().await {
             let p = &item.payload;
