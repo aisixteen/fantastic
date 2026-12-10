@@ -1705,19 +1705,15 @@ fn usage_since_boot_now(agent_id: &AgentId, kernel: &Kernel) -> Value {
     priced(&boot, &meta)
 }
 
-/// `usage` — args: reset? (bool). The agent's token usage since it was created, and
-/// `usage_since_boot` over this process. `reset: true` returns the counts, then
-/// zeroes the since-boot counts (the total is kept).
-fn usage_reply(agent_id: &AgentId, reset: bool, kernel: &Kernel) -> Value {
+/// `usage` — the agent's token usage since it was created, and `usage_since_boot`
+/// over this process.
+fn usage_reply(agent_id: &AgentId, kernel: &Kernel) -> Value {
     let mut out = usage_now(agent_id, kernel);
     if let Some(m) = out.as_object_mut() {
         m.insert(
             "usage_since_boot".into(),
             usage_since_boot_now(agent_id, kernel),
         );
-    }
-    if reset {
-        *usage_of(kernel, agent_id).lock().expect("usage poisoned") = Usage::default();
     }
     out
 }
@@ -1922,10 +1918,7 @@ fantastic_kernel::record!(AnthropicRecord);
 /// cache write and read, output, hit rate, saved tokens, cost by model and by calling chat.
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub struct UsageVerb {
-    /// `true` returns the counts, then zeroes the since-boot counts (the total is kept).
-    pub reset: Option<bool>,
-}
+pub struct UsageVerb {}
 
 mod declared {
     use super::UsageVerb;
@@ -2074,7 +2067,7 @@ async fn run_verb(agent_id: &AgentId, call: declared::Call, kernel: &Arc<Kernel>
             })
             .await;
         }
-        Call::UsageVerb(a) => settle.reply(usage_reply(agent_id, a.reset == Some(true), kernel)),
+        Call::UsageVerb(_) => settle.reply(usage_reply(agent_id, kernel)),
         Call::Complete(a) => {
             // A `complete` takes its request's images out of the stash here, before any
             // path that can refuse or fail it, so none keeps them.

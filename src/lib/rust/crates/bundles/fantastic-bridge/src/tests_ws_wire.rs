@@ -145,7 +145,7 @@ async fn the_client_offers_deflate_and_speaks_it_both_ways() {
         head.lines().any(|l| l.eq_ignore_ascii_case(
             "sec-websocket-extensions: permessage-deflate; client_max_window_bits"
         )),
-        "python's offer: {head}"
+        "the extension offer: {head}"
     );
     assert_eq!(
         got,

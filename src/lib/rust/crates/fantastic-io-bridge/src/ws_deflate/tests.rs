@@ -217,7 +217,7 @@ fn the_header_grammar_is_websockets_headers() {
 /// across messages, one reset per message, a 4096-window, an empty message and
 /// a fragmented one.
 #[test]
-fn python_s_compressed_frames_inflate_here() {
+fn websockets_compressed_frames_inflate_here() {
     let call1 =
         br#"{"type": "call", "id": "1", "target": "readings", "payload": {"type": "reflect"}}"#;
     let call2 =

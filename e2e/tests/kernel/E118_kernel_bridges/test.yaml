@@ -1,5 +1,5 @@
 # WHAT to measure and HOW LONG to allow. NO MODEL: two packaged kernels (the
-# runtime under test + a second kernel of the same runtime: the Python runtime is gone, #779) wired by
+# runtime under test + a second kernel of the same runtime) wired by
 # ws_bridge both ways and by relay_connector through a stub relay, over web_rest.
 id: kernel_bridges
 group: kernel

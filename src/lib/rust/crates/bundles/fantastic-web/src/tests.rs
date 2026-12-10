@@ -726,7 +726,7 @@ async fn binary_ws_frame_routes_like_a_text_call() {
             "size",
             "origin"
         ],
-        "python's key order, `bytes` nulled IN PLACE"
+        "the key order, `bytes` nulled IN PLACE"
     );
     assert_eq!(body, vec![7u8; 4096]);
 
@@ -1471,7 +1471,7 @@ async fn render_route_is_absent() {
     assert_eq!(
         resp.headers()["content-type"],
         "text/plain; charset=utf-8",
-        "A11.10: python's mimetypes table types the proxy"
+        "A11.10: the mimetypes table types the proxy"
     );
     assert_eq!(resp.text().await.unwrap(), "hello world\n");
     stop(&kernel, "web_d11").await;

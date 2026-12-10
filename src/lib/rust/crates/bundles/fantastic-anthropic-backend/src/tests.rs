@@ -1790,7 +1790,7 @@ async fn a_record_without_cache_prices_uses_the_model_defaults() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn the_usage_verb_returns_the_counts_and_reset_zeroes_them() {
+async fn the_usage_verb_returns_the_counts() {
     let tmp = TempDir::new().unwrap();
     let kernel = mk_with(
         &tmp,
@@ -1805,14 +1805,7 @@ async fn the_usage_verb_returns_the_counts_and_reset_zeroes_them() {
     assert_eq!(got["cache_read_tokens"], json!(1000));
     assert_eq!(got["saved_tokens"], json!(800));
     assert!(got.get("cost_usd").is_some() && got.get("saved_usd").is_some());
-    assert_eq!(
-        call(&kernel, "a1", json!({"type": "usage", "reset": true})).await,
-        got
-    );
-    let zero = call(&kernel, "a1", json!({"type": "usage"})).await;
-    assert_eq!(zero["requests"], json!(0));
-    assert_eq!(zero["saved_tokens"], json!(0));
-    let bad = call(&kernel, "a1", json!({"type": "usage", "reset": "yes"})).await;
+    let bad = call(&kernel, "a1", json!({"type": "usage", "reset": true})).await;
     assert_eq!(bad["reason"], json!("bad_arg"));
     assert_eq!(bad["arg"], json!("reset"));
 }
@@ -2470,42 +2463,6 @@ async fn by_model_survives_a_restart() {
     assert_eq!(got["by_model"], json!({}), "{got}");
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn usage_reset_true_zeroes_the_boot_counts_per_model() {
-    let tmp = TempDir::new().unwrap();
-    let (_srv, ep) = api(200, pass_events_as("claude-haiku-5-5", 35)).await;
-    let kernel = boot_disk(&tmp).await;
-    create_disk_agent(&kernel, "m_reset", &ep, json!({})).await;
-    pass(&kernel, "m_reset").await;
-    // a restart: that pass becomes the base; the next one is this boot's own
-    let kernel = restart(&tmp).await;
-    pass(&kernel, "m_reset").await;
-    let got = call(&kernel, "m_reset", json!({"type": "usage", "reset": true})).await;
-    assert_eq!(
-        got["by_model"]["claude-haiku-5-5"]["requests"],
-        json!(2),
-        "{got}"
-    );
-    assert_eq!(
-        got["usage_since_boot"]["by_model"]["claude-haiku-5-5"]["requests"],
-        json!(1),
-        "{got}"
-    );
-    let after = call(&kernel, "m_reset", json!({"type": "usage"})).await;
-    assert_eq!(after["usage_since_boot"]["by_model"], json!({}), "{after}");
-    // the total keeps the base (the pass before the restart): only the boot counts went
-    assert_eq!(after["requests"], json!(1), "{after}");
-    assert_eq!(
-        after["by_model"]["claude-haiku-5-5"]["requests"],
-        json!(1),
-        "{after}"
-    );
-}
-
-fn books(prices: Value) -> PriceBook {
-    PriceBook::of(prices.as_object().unwrap())
-}
-
 #[tokio::test]
 async fn two_models_price_apart_and_an_unpriced_one_is_never_zero() {
     let mut first = vec![usage_start_as("claude-sonnet-5-5", 100, 0, 0), text("a")];
@@ -2695,7 +2652,7 @@ async fn complete_as(kernel: &Arc<Kernel>, provider: &str, chat: &str) {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn by_agent_keeps_a_deleted_agent_survives_a_restart_and_resets() {
+async fn by_agent_keeps_a_deleted_agent_and_survives_a_restart() {
     let tmp = TempDir::new().unwrap();
     let (_srv, ep) = api(200, pass_events(35)).await;
     let kernel = boot_disk(&tmp).await;
@@ -2749,16 +2706,6 @@ async fn by_agent_keeps_a_deleted_agent_survives_a_restart_and_resets() {
     let old_got = call(&kernel, "g_prov", json!({"type": "usage"})).await;
     assert_eq!(old_got["by_agent"], json!({}), "{old_got}");
     assert_eq!(old_got["requests"], json!(3), "{old_got}");
-    // usage reset:true zeroes the since-boot by_agent, as it does the counts
-    complete_as(&kernel, "g_prov", "g_other").await;
-    let got = call(&kernel, "g_prov", json!({"type": "usage", "reset": true})).await;
-    assert_eq!(
-        got["usage_since_boot"]["by_agent"]["g_other"]["requests"],
-        json!(1),
-        "{got}"
-    );
-    let after = call(&kernel, "g_prov", json!({"type": "usage"})).await;
-    assert_eq!(after["usage_since_boot"]["by_agent"], json!({}), "{after}");
 }
 
 // ─── the imageless golden (#622) ────────────────────────────────────────────

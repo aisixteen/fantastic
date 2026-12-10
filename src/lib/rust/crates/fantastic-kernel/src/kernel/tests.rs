@@ -834,7 +834,7 @@ async fn the_shutdown_sweep_mints_no_id_and_writes_no_row() {
     assert_eq!(
         rows_about(&kernel, "node"),
         before_rows,
-        "python's VERBS lookup leaves no call row and no internal roster row"
+        "the VERBS lookup leaves no call row and no internal roster row"
     );
     assert_eq!(
         calls.load(Ordering::SeqCst),

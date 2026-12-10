@@ -6,7 +6,7 @@ group: agentic
 title: correct posture on all three — sealed, owned, reachable
 runner: probe.rs
 # `RUNTIME` is the plug the probe reads: the rust host, spawned and driven over
-# REST. The Python product keeps the old grant model (#170).
+# REST.
 runtimes: [rust]
 costs: passes
 limits:

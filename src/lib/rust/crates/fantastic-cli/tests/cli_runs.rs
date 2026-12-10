@@ -795,7 +795,7 @@ fn the_root_is_the_kernel_state_loader_and_boots_before_the_roster() {
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert!(
         stdout.contains("\"id\": \"kernel_state\""),
-        "the root id is python's: {stdout}"
+        "the root id is kernel_state: {stdout}"
     );
     assert!(
         stdout.contains("\"handler_module\": \"kernel_state.tools\""),
@@ -1241,7 +1241,7 @@ fn a_daemon_without_a_memory_store_does_not_start() {
         .output()
         .expect("run the daemon");
     assert!(!out.status.success(), "a root with no store must not start");
-    assert_eq!(out.status.code(), Some(1), "python's `sys.exit(1)`");
+    assert_eq!(out.status.code(), Some(1), "a root with no store exits 1");
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(stderr.contains("memory_store_id"), "{stderr}");
     // `[kernel] <error>` for every RuntimeError.
