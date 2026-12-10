@@ -24,13 +24,13 @@ mod inotify {
     use std::os::unix::ffi::OsStrExt;
     use std::path::Path;
 
-    const MASK: u32 = (libc::IN_CREATE
+    const MASK: u32 = libc::IN_CREATE
         | libc::IN_MODIFY
         | libc::IN_CLOSE_WRITE
         | libc::IN_MOVED_TO
         | libc::IN_MOVED_FROM
         | libc::IN_DELETE
-        | libc::IN_ATTRIB) as u32;
+        | libc::IN_ATTRIB;
 
     /// A fresh non-blocking inotify instance.
     pub fn open() -> Option<OwnedFd> {
@@ -69,7 +69,7 @@ mod inotify {
             while at + 16 <= n {
                 let mask = u32::from_ne_bytes([buf[at + 4], buf[at + 5], buf[at + 6], buf[at + 7]]);
                 let len = u32::from_ne_bytes([buf[at + 12], buf[at + 13], buf[at + 14], buf[at + 15]]) as usize;
-                if mask & (libc::IN_ISDIR as u32) != 0 && mask & (libc::IN_CREATE | libc::IN_MOVED_TO) as u32 != 0 {
+                if mask & libc::IN_ISDIR != 0 && mask & (libc::IN_CREATE | libc::IN_MOVED_TO) != 0 {
                     dir_made = true;
                 }
                 at += 16 + len;

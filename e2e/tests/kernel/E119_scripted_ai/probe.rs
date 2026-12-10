@@ -185,13 +185,11 @@ async fn steps(hk: &HostKernel, m: &Mock, work: &std::path::Path, root: &str, to
     );
     // 5 → 6
     c.need(!work.join("files/think.txt").exists(), "a call inside the thought was not dispatched");
-    let gone = ["I will write it.", "bad.txt", "oops", "[malformed call", "not closed after its JSON"];
     let later = json!(msgs[5.min(msgs.len())..passes.len().max(5.min(msgs.len()))]
         .iter()
         .map(|r| r.iter().filter(|x| x.0 != "system").collect::<Vec<_>>())
         .collect::<Vec<_>>())
     .to_string();
-    let hit: Vec<&str> = gone.iter().copied().filter(|g| later.contains(g)).collect();
     // THE ATTEMPTS STAY (owner, 2026-12-03): every later request still holds them, as sent
     let kept = ["I will write it.", "bad.txt", "oops", "[malformed call"];
     let held: Vec<&str> = kept.iter().copied().filter(|g| later.contains(g)).collect();
