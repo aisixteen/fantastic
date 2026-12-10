@@ -136,6 +136,7 @@ async fn a_flushed_call_row_keeps_a_digest_unless_named_or_dead() {
     assert_eq!(unnamed["payload"], json!({"type": "ping", "bytes": bytes}), "{unnamed}");
     // named: the whole payload (dedup reads it back)
     assert_eq!(call_of("ping", Some("job-1"))["payload"], ping);
-    // dead letter: the whole payload
+    // dead at the flush (this kernel is not started: the flush runs after the settle):
+    // the whole payload. A started kernel's flusher can write the row before the settle.
     assert_eq!(call_of("work", None)["payload"], json!({"type": "work", "text": big}));
 }

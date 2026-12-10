@@ -179,7 +179,8 @@ impl Held {
     /// call that is unnamed and not a dead letter (by the outcome stamp it holds
     /// at that moment) keeps a `{type, bytes}` digest of its payload
     /// ([`crate::ledger::stored_payload`]). A call still in flight at the flush has
-    /// no stamp: it is not known to be dead, and keeps the digest.
+    /// no stamp: it is not known to be dead, and keeps the digest, even if it later
+    /// settles dead.
     pub(crate) fn render_stored(&self, id: i64) -> Row {
         self.render_as(id, true)
     }
@@ -203,7 +204,7 @@ impl Held {
                         .as_ref()
                         .and_then(|o| o.get("status"))
                         .and_then(Value::as_str)
-                        .is_some_and(|s| matches!(s, "failed" | "timed_out" | "cancelled"));
+                        .is_some_and(crate::ledger::is_dead_status);
                     crate::ledger::stored_payload(&c.payload, c.name.is_some(), dead)
                 } else {
                     Value::clone(&c.payload)

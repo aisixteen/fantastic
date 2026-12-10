@@ -63,7 +63,8 @@
 # only); ids stay unique (the counter is in the root record). The ledger is capped
 # at 100 000 calls (the shell sets it, `kern/host::LEDGER_CAP`). A flushed call row
 # that is unnamed and not a dead letter keeps a `{type, bytes}` digest of its payload,
-# as an unnamed settle row does of its result: a chat's `complete` call carries the
+# as an unnamed settle row does of its result (a named call, and a call already dead
+# when its row is flushed, keep the whole payload): a chat's `complete` call carries the
 # whole `messages`, and a full copy per model pass would stay in RAM until the cap.
 #
 # `store_id`: the file_bridge that persists the kernel's records (`user/store`, rooted
