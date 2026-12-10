@@ -33,7 +33,9 @@ async fn drive(rig: &mut Rig, r: &mut Map<String, Value>, info: &mut Map<String,
         .and_then(|f| f.parent().map(|d| d.join(".mcp.json")))
         .ok_or("no mcp_config bridge on disk")?;
     info.insert("cfg".into(), json!(cfg.strip_prefix(&rig.proj).unwrap_or(&cfg).to_string_lossy()));
-    r.insert("written_on_first_boot".into(), json!(cfg.exists()));
+    // the first boot's write is deferred the same way (#795): wait for the file (60 s is the failure guard)
+    let written = fantastic_e2e::fswatch::until(cfg.parent().expect("a parent"), || cfg.exists(), 60.0).await;
+    r.insert("written_on_first_boot".into(), json!(written));
     rig.stop().await;
     std::fs::create_dir_all(cfg.parent().expect("a parent"))?;
     // json.dumps(indent=2)
