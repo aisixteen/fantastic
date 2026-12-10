@@ -101,7 +101,11 @@ async fn power_reads_follows_and_acts_on_a_fake_bus() {
     // a change on the bus reaches a watcher as a `state` event within a second
     let w = AgentId::from("watcher");
     let mut rx = k.ensure_inbox(&w);
-    assert!(k.watch(&AgentId::from("power"), w).await.is_none());
+    assert!(
+        fantastic_kernel::send::as_operator(async { k.watch(&AgentId::from("power"), w).await })
+            .await
+            .is_none()
+    );
     let mut props: HashMap<&str, V<'_>> = HashMap::new();
     props.insert("Percentage", V::F64(40.0));
     conn.call_method(

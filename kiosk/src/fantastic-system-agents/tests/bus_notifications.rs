@@ -157,7 +157,11 @@ async fn the_agent_owns_the_name_stores_notify_and_emits_closed_and_action() {
     // a client's Notify lands in the state, and a state event follows
     let w = AgentId::from("watcher");
     let mut rx = k.ensure_inbox(&w);
-    assert!(k.watch(&AgentId::from("notifications"), w).await.is_none());
+    assert!(
+        fantastic_kernel::send::as_operator(async { k.watch(&AgentId::from("notifications"), w).await })
+            .await
+            .is_none()
+    );
     let mut hints = HashMap::new();
     hints.insert("urgency", V::U8(1));
     hints.insert("desktop-entry", V::from("org.example.App"));
