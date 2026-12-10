@@ -83,13 +83,13 @@ button:focus-visible,input:focus-visible{outline:2px solid var(--fc-color-accent
 .badge.failed{display:grid;background:var(--fc-color-status-error);color:var(--fc-color-accent-on)}
 .badge.done{display:grid;background:var(--fc-color-status-ok);color:var(--fc-color-status-ok-on)}
 .badge.paused{display:grid;background:var(--fc-color-text-subtle);color:var(--fc-color-accent-on)}
-.badge.active{display:grid;border:2px solid var(--fc-color-accent-base);border-top-color:transparent;background:var(--fc-color-surface-raised);animation:spin 1100ms linear infinite}
+.badge.active{display:grid;border:2px solid var(--fc-color-accent-base);border-top-color:transparent;background:var(--fc-color-surface-raised);animation:spin 1100ms linear infinite;animation-delay:var(--sd,0ms)}
 .r .gl.paused .face{filter:grayscale(1) opacity(.6)}
 /* the outline round a chat's tile, one per state (none at rest): a 1.5px ring 3px outside the
    tile; Working's is a ray running round it, Stalled's is dashed */
 .r .gl.ol::before{content:"";position:absolute;inset:-3px;border-radius:calc(var(--fc-radius-card) + 3px);padding:1.5px;background:var(--olc);-webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);-webkit-mask-composite:xor;mask-composite:exclude;pointer-events:none}
 .r .gl.ol.dash::before{background:repeating-conic-gradient(var(--olc) 0 9deg,transparent 9deg 15deg)}
-.r .gl.ol.ray::before{background:conic-gradient(from var(--ray),var(--fc-color-line-selected) 0 62%,var(--fc-color-accent-base) 86%,var(--fc-color-line-selected) 100%);animation:ray 1.6s linear infinite}
+.r .gl.ol.ray::before{background:conic-gradient(from var(--ray),var(--fc-color-line-selected) 0 62%,var(--fc-color-accent-base) 86%,var(--fc-color-line-selected) 100%);animation:ray 1.6s linear infinite;animation-delay:var(--rd,0ms)}
 .r .gl.active{--olc:var(--fc-color-accent-base)}
 .r .gl.ask{--olc:var(--fc-color-status-warn)}
 .r .gl.stalled{--olc:color-mix(in srgb,var(--fc-color-status-warn) 40%,var(--fc-color-status-error))}
@@ -412,6 +412,13 @@ function withPhase(phases, agent, phase) {
   if (phase !== "idle") out[agent] = phase;
   return out;
 }
+// a `status_changed` that repeats the agent's phase (`idle` is no phase) changes nothing on screen
+function sameStatus(phases, agent, phase) {
+  return phase === "idle" ? !(phases && Object.prototype.hasOwnProperty.call(phases, agent)) : !!phases && phases[agent] === phase;
+}
+// ONE CLOCK for the animations: a negative delay puts a row built at `now` where every running
+// spin (period ms) is, so a rebuilt row carries on instead of restarting from 0
+function animDelay(now, period) { return "-" + (now % period) + "ms"; }
 // the chats' lines after `line_summary_changed {agent, text, ts}`: each chat keeps its latest
 function withLine(lines, agent, text, ts) {
   var out = {};
@@ -496,6 +503,7 @@ export function mount(ctx) {
     var b = el("button", "main hov"); b.type = "button"; b.title = row.id;
     var ol = row.chat && row.state ? outlineOf(row.state.kind) : "";
     var g = glyph(row.chat ? ROBOT : row.id === FILES_ID ? FOLDER : TOOL, row.chat ? "ai" + (ol ? " " + row.state.kind + " " + ol : "") : "");
+    if (row.state && row.state.kind === "active") { var now = Date.now(); g.style.setProperty("--sd", animDelay(now, 1100)); g.style.setProperty("--rd", animDelay(now, 1600)); }
     if (row.state) g.appendChild(el("span", "badge " + row.state.kind, row.state.glyph));
     b.appendChild(g);
     var two = el("span", "two");
@@ -643,7 +651,7 @@ export function mount(ctx) {
   var due = { tree: false, inquiries: false, dirs: {} }, reading = false;
   function heard(ev) {
     var what = heardOf(ev);
-    if (what === "status") { st.status = withPhase(st.status, ev.agent, ev.phase); paintTree(); paintPins(); return; }
+    if (what === "status") { if (sameStatus(st.status, ev.agent, ev.phase)) return; st.status = withPhase(st.status, ev.agent, ev.phase); paintTree(); paintPins(); return; }
     if (what === "line") { st.lines = withLine(st.lines, ev.agent, ev.text, ev.ts); paintTree(); paintPins(); return; }
     if (what === "files") changedDirs(ev, st.lists).forEach(function (p) { due.dirs[p] = true; });
     else if (what !== "") due[what] = true;
