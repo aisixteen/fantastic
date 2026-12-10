@@ -671,6 +671,26 @@ pub fn is_dead(status: Status) -> bool {
     )
 }
 
+/// WHAT A FLUSHED CALL ROW KEEPS of its payload — the one definition, the call
+/// side of [`stored_outcome`].
+///
+/// A NAMED call keeps its whole payload (its name is a dedup contract and a
+/// joiner of the recalled execution is authorized against it), and so does a DEAD
+/// LETTER. Every other call keeps a digest — `{type, bytes}`: the verb, and the JSON
+/// length of the payload (`py_json_dumps` separators, ASCII escaping). A chat's
+/// `complete` call carries the whole `messages`; kept verbatim per model pass it
+/// would grow the RAM store by one copy of the conversation each time.
+#[must_use]
+pub fn stored_payload(payload: &Value, named: bool, dead: bool) -> Value {
+    if named || dead {
+        return payload.clone();
+    }
+    let mut kept = Map::new();
+    kept.insert("type".to_string(), payload.get("type").cloned().unwrap_or(Value::Null));
+    kept.insert("bytes".to_string(), json!(fantastic_bundle::py_json_dumps_len(payload, true)));
+    Value::Object(kept)
+}
+
 /// WHAT A SETTLE ROW KEEPS of an outcome — the one definition.
 ///
 /// A NAMED call keeps its whole result: its name is a dedup contract, and a

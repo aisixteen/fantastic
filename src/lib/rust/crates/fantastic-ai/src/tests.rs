@@ -6809,6 +6809,9 @@ mod tests_cache_usage;
 mod tests_fork;
 #[path = "tests_retries.rs"]
 mod tests_retries;
+/// A flushed call row keeps a digest, so the kernel's ram_store stays small (#1000).
+#[path = "tests_kernel_store_mem.rs"]
+mod tests_kernel_store_mem;
 
 #[path = "tests_row_attrs.rs"]
 mod row_attrs;

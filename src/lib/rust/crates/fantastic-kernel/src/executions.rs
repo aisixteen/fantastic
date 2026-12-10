@@ -536,7 +536,7 @@ impl Kernel {
         for (id, h) in held {
             calls += usize::from(h.row().is_call());
             settled.extend(h.row().settles());
-            batch.push(Value::Object(h.render(id)));
+            batch.push(Value::Object(h.render_stored(id)));
             ids.push(id);
         }
         let mut payload = Map::new();

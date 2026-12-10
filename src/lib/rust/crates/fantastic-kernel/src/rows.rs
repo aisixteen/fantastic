@@ -172,6 +172,19 @@ impl Held {
     /// The row as the store receives it: its own keys, then `id` (where it
     /// already stood, else last), `agent`, `ts`; a call's outcome stamp after.
     pub(crate) fn render(&self, id: i64) -> Row {
+        self.render_as(id, false)
+    }
+
+    /// The row as the STORE receives it at the flush: [`Self::render`], but a
+    /// call that is unnamed and not a dead letter (by the outcome stamp it holds
+    /// at that moment) keeps a `{type, bytes}` digest of its payload
+    /// ([`crate::ledger::stored_payload`]). A call still in flight at the flush has
+    /// no stamp: it is not known to be dead, and keeps the digest.
+    pub(crate) fn render_stored(&self, id: i64) -> Row {
+        self.render_as(id, true)
+    }
+
+    fn render_as(&self, id: i64, stored: bool) -> Row {
         let mut m = Map::new();
         let tail = |m: &mut Row| {
             m.insert("agent".into(), Value::from(self.agent.as_str()));
@@ -184,7 +197,18 @@ impl Held {
                 m.insert("verb".into(), c.verb.clone());
                 m.insert("parent".into(), Value::from(c.parent));
                 m.insert("caller".into(), Value::from(c.caller.clone()));
-                m.insert("payload".into(), Value::clone(&c.payload));
+                let payload = if stored {
+                    let dead = c
+                        .outcome
+                        .as_ref()
+                        .and_then(|o| o.get("status"))
+                        .and_then(Value::as_str)
+                        .is_some_and(|s| matches!(s, "failed" | "timed_out" | "cancelled"));
+                    crate::ledger::stored_payload(&c.payload, c.name.is_some(), dead)
+                } else {
+                    Value::clone(&c.payload)
+                };
+                m.insert("payload".into(), payload);
                 m.insert("named".into(), Value::from(c.named));
                 m.insert("reply_to".into(), Value::from(c.reply_to.clone()));
                 m.insert("retries".into(), Value::from(c.retries));
@@ -219,7 +243,12 @@ impl Held {
                 m.insert("verb".into(), verb.clone());
                 m.insert("parent".into(), Value::from(*parent));
                 m.insert("caller".into(), Value::from(caller.clone()));
-                m.insert("payload".into(), Value::clone(payload));
+                let payload = if stored {
+                    crate::ledger::stored_payload(payload, false, false)
+                } else {
+                    Value::clone(payload)
+                };
+                m.insert("payload".into(), payload);
                 m.insert("internal".into(), Value::from(true));
                 tail(&mut m);
             }
