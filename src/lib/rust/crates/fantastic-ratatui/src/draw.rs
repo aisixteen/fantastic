@@ -112,7 +112,7 @@ fn draw_block(b: &RatatuiBlock, reply: &Value, state: &mut ViewState, focused: b
                 Some(_) => num(&b.ratio),
                 None => num(&b.value).zip(num(&b.max)).filter(|(_, m)| *m > 0.0).map(|(v, m)| v / m),
             };
-            let label = b.label.as_deref().map(|l| line(l, reply));
+            let label = b.label.as_deref().map(|l| Span::raw(line(l, reply).spans.iter().map(|s| s.content.as_ref()).collect::<String>()));
             let mut g = Gauge::default().block(block).ratio(ratio.unwrap_or(0.0).clamp(0.0, 1.0));
             if let Some(l) = label {
                 g = g.label(l);
