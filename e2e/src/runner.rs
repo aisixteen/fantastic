@@ -891,14 +891,11 @@ mod tests {
         std::fs::remove_dir_all(&d).unwrap();
     }
 
-    #[tokio::test]
-    async fn a_muted_test_is_not_started_and_reports_skip() {
-        let d = oslayer::mkdtemp("e2e-unit-muted-").unwrap();
-        let mut t = case("e2e/tests/kernel/M", "m:rust");
-        t.doc.insert("muted".into(), serde_json::json!("#616: waits for the redesign"));
-        let run = Arc::new(Run {
-            logdir: d.clone(),
-            e2e: d.clone(),
+    /// A run whose launcher binary does not exist: starting any test would fail loudly.
+    fn run_with_no_launcher(d: &Path) -> Arc<Run> {
+        Arc::new(Run {
+            logdir: d.to_path_buf(),
+            e2e: d.to_path_buf(),
             exe: PathBuf::from("/nonexistent/would-fail-loudly"),
             bk: Backend { name: "none".into(), model: "-".into() },
             meter: None,
@@ -907,13 +904,39 @@ mod tests {
             chrome: Semaphore::new(1),
             results: Mutex::new(BTreeMap::new()),
             running: Mutex::new(HashSet::new()),
-        });
+        })
+    }
+
+    /// Runs `t` and checks the mute contract: not started, SKIP with `muted #<issue>: <reason>`,
+    /// counted with the skips, the log carries the text and no verdict, the run does not fail.
+    async fn assert_muted_is_skipped(t: TestCase, want: &str) {
+        let d = oslayer::mkdtemp("e2e-unit-muted-").unwrap();
+        let run = run_with_no_launcher(&d);
         run_one(t.clone(), run.clone()).await;
         let r = run.results.lock().unwrap().get(&t.name()).cloned().expect("a result");
-        assert_eq!((r.state, r.note.as_str(), r.muted), ("skip", "muted #616: waits for the redesign", true));
+        assert_eq!((r.state, r.note.as_str(), r.muted), ("skip", want, true), "{}", t.name());
         let log = std::fs::read_to_string(d.join(suite::log_name(&t.name()))).unwrap();
-        assert!(log.contains("muted #616: waits for the redesign") && !log.contains("launch failed"), "{log}");
+        assert!(log.contains(want) && !log.contains("launch failed") && !log.contains("E2E-VERDICT"), "{log}");
+        let results = run.results.lock().unwrap().clone();
+        assert_eq!(report(&results, &d, 1.0).unwrap(), 0, "a skip does not fail the run");
         std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_muted_test_is_not_started_and_reports_skip() {
+        let mut t = case("e2e/tests/kernel/M", "m:rust");
+        t.doc.insert("muted".into(), serde_json::json!("#616: waits for the redesign"));
+        assert_muted_is_skipped(t, "muted #616: waits for the redesign").await;
+    }
+
+    /// The same contract on every free muted test of the real suite (none is a particular one).
+    #[tokio::test]
+    async fn every_muted_free_test_of_the_suite_is_skipped_with_its_note() {
+        let h = crate::harness();
+        for t in suite::load(&h.repo, &h.test_roots).unwrap().into_iter().filter(|t| t.muted().is_some() && t.free()) {
+            let want = t.mute_note().unwrap();
+            assert_muted_is_skipped(t, &want).await;
+        }
     }
 
     static P_EXT: Probe = Probe { id: "ext", endpoints: &[], roster: &[], run: nothing };
