@@ -633,8 +633,7 @@ impl App {
             }
         }
         let gone = !self.ratatui.contains(&agent);
-        let kind_of = |p: &Box<dyn crate::panel::Panel>| p.kind();
-        let stale = self.panels.get(&agent).map(kind_of).is_some_and(|k| (k == PanelKind::Generic && !gone) || (k == PanelKind::Ratatui && gone));
+        let stale = self.panels.get(&agent).map(|p| p.kind()).is_some_and(|k| (k == PanelKind::Generic && !gone) || (k == PanelKind::Ratatui && gone));
         if stale {
             self.panels.remove(&agent);
         } else if let (Some(p), Some(v)) = (self.panels.get_mut(&agent), self.views.get(&agent)) {
@@ -1369,13 +1368,15 @@ mod tests {
     #[test]
     fn a_view_that_subscribes_is_sent_its_call_once() {
         let mut app = app_on("worker");
-        let sub = VIEW.replace(r#"]}"#, r#"], "subscribe": {"verb": "watch", "args": {"watcher": "$watcher"}}}"#);
+        let sub = r#"{"layout": {"direction": "Vertical", "constraints": [{"Fill": 1}]},
+            "blocks": [{"id": "s", "widget": "list", "read": {"verb": "rows"}, "items": "rows", "item": [{"path": "role"}]}],
+            "subscribe": {"verb": "watch", "args": {"watcher": "$watcher"}}}"#;
         let count = |app: &App| app.out.iter().filter(|c| matches!(c, Cmd::Subscribe { agent, call } if agent == "worker" && call.verb == "watch")).count();
-        renderer(&mut app, "worker", Some(&sub));
-        renderer(&mut app, "worker", Some(&sub));
+        renderer(&mut app, "worker", Some(sub));
+        renderer(&mut app, "worker", Some(sub));
         assert_eq!(count(&app), 1);
         renderer(&mut app, "worker", Some(VIEW));
-        renderer(&mut app, "worker", Some(&sub));
+        renderer(&mut app, "worker", Some(sub));
         assert_eq!(count(&app), 2, "a view that dropped it and took it again is sent it again");
     }
 

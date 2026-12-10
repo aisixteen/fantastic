@@ -85,10 +85,11 @@ impl RatatuiPanel {
             self.replies.retain(|id, _| v.block(id).is_some());
         }
         self.view = Some(view);
-        let mut state = self.state.borrow_mut();
-        *state = ViewState::default();
-        drop(state);
+        *self.state.borrow_mut() = ViewState::default();
         self.muted = false;
+        // what was out was asked of the old view
+        self.queue.clear();
+        self.inflight = None;
         self.ask_all(out);
     }
 
@@ -413,11 +414,15 @@ mod tests {
         p.on_reply(&json!({"history": []}), &mut out);
         let mut out = Vec::new();
         assert!(p.on_event(&json!({"type": "fired"}), &mut out));
-        assert_eq!(sent(&out), vec![json!({"type": "history"})]);
+        assert_eq!(sent(&out), vec![json!({"type": "history"})], "its type's blocks first, then the star's");
+        // the star's block follows the first answer
+        let mut out = Vec::new();
         p.on_reply(&json!({"history": []}), &mut out);
+        assert_eq!(sent(&out), vec![json!({"type": "list"})]);
+        p.on_reply(&json!({"jobs": []}), &mut Vec::new());
         let mut out = Vec::new();
         assert!(p.on_event(&json!({"type": "other"}), &mut out));
-        assert_eq!(sent(&out), vec![json!({"type": "list"})]);
+        assert_eq!(sent(&out), vec![json!({"type": "list"})], "an event no type names reads the star's blocks");
     }
 
     #[test]

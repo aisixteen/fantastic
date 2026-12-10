@@ -482,9 +482,9 @@ async fn web_call_renderer_returns_the_bundle_source_or_null() {
     make(&h, MAIN, "pa", "painted.tools", json!({})).await;
     make(&h, MAIN, "pl", "plain.tools", json!({})).await;
     let r = web(&h, MAIN, json!({"type": "renderer", "id": "pa"})).await;
-    assert_eq!(r, json!({"id": "pa", "source": PAINTED_SOURCE}));
+    assert_eq!(r, json!({"id": "pa", "source": PAINTED_SOURCE, "ratatui": null}));
     let r = web(&h, MAIN, json!({"type": "renderer", "id": "pl"})).await;
-    assert_eq!(r, json!({"id": "pl", "source": null}), "no renderer: the frame shows the name");
+    assert_eq!(r, json!({"id": "pl", "source": null, "ratatui": null}), "no renderer: the frame shows the name");
     // a canvas on a canvas: its own renderer, a link that opens it in its own page
     make(&h, MAIN, "inner", HANDLER_MODULE, json!({})).await;
     let r = web(&h, MAIN, json!({"type": "renderer", "id": "inner"})).await;
@@ -515,7 +515,7 @@ async fn web_call_renderer_serves_an_agent_outside_the_canvas_the_asker_may_refl
     }
     // MAIN holds `reflect` on `side`: its renderer is served
     let r = web(&h, MAIN, json!({"type": "renderer", "id": "side"})).await;
-    assert_eq!(r, json!({"id": "side", "source": PAINTED_SOURCE}), "{r}");
+    assert_eq!(r, json!({"id": "side", "source": PAINTED_SOURCE, "ratatui": null}), "{r}");
     // MAIN holds no line on `hidden`: refused, and no source is given
     let r = web(&h, MAIN, json!({"type": "renderer", "id": "hidden"})).await;
     assert!(r.get("error").is_some() && r.get("source").is_none(), "{r}");
