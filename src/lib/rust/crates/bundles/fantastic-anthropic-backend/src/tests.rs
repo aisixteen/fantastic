@@ -2463,6 +2463,10 @@ async fn by_model_survives_a_restart() {
     assert_eq!(got["by_model"], json!({}), "{got}");
 }
 
+fn books(prices: Value) -> PriceBook {
+    PriceBook::of(prices.as_object().unwrap())
+}
+
 #[tokio::test]
 async fn two_models_price_apart_and_an_unpriced_one_is_never_zero() {
     let mut first = vec![usage_start_as("claude-sonnet-5-5", 100, 0, 0), text("a")];
