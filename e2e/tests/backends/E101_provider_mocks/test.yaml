@@ -1,0 +1,10 @@
+# WHAT to measure and HOW LONG to allow. NO MODEL: the `e2e/mocks` provider servers
+# and the kernel's own provider agent per provider with an `ai_chat.tools` chat through it, driven over web_rest.
+id: provider_mocks
+group: backends
+title: "the key stays out of the kernel ledger and the state folder, and a sibling with no line gets the unknown answer"
+runner: probe.rs
+runtimes: [rust]
+costs: free
+limits:
+  idle_seconds: 120

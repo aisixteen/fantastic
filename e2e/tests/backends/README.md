@@ -7,12 +7,11 @@ provider — and then the provider is measured as ai_core uses it.
 
 | test | backend | what it measures |
 |---|---|---|
+| `wire_responses` (E96) | `responses` only | the Responses API: non-stream `object:response`/`completed` with an `output_text` message; stream `response.created … response.completed`, rising `sequence_number`, deltas == `output_text.done` == the final message, reasoning before output; a `max_output_tokens` cut ends `response.incomplete` (streamed and not); 400 for native `tools`, `store:true`, `previous_response_id` |
 | `provider_contract` (E97) | any | through three live AI agents: tokens stream, a call runs and its reply lands, the answer carries a planted word, no stored row carries thinking; a 16-token budget makes the main pass FAIL naming the cut with no assistant row stored; `ps` → `cancel` mid-stream settles `cancelled`, closes `done/cancelled`, and stops the tokens |
 | `system_prompt_file` (E99) | none (free) | NO MODEL — a scripted Responses endpoint records each request's `instructions`; on rust (packaged host, `web_rest`; a chat `ai_chat.tools` completes through each provider agent): an AI agent's `file_bridge_id` (a file view on a `file_bridge`) + `system_prompt_file` (the view's path), read THROUGH the view as the agent with the view's own verbs (`read`, `watch`) — placeholders filled (`{store}`, `{self}`, an unknown `{…}` kept), an editor's save and an atomic save live on a following pass (the view's `watch`), record `system_prompt` > file > default, `{self}\n\n{howto}` == the default block byte for byte; nothing set (or `file_bridge_id` alone) → the default block; set and unusable — the file deleted, a view the chat holds no line on (the unknown answer), a path with no `file_bridge_id` — → the pass FAILS loud (`reason: invalid_meta`, the model never called, reflect `system_prompt_file_error`); the line written into the chat's `can` → the file reads; a sibling holding only a `pf` line gets the unknown answer from `creds` and its reflect of `pf` lists only its line's verbs; a malformed value refused at the write |
-
-The raw Responses wire, the provider mocks and the transport retries are unit tests in
-the crates that own them (`fantastic-responses-backend`, the anthropic/ollama/vllm
-backends, `fantastic-ai` `tests_retries.rs`); their probes (E96, E101, E127) are gone.
+| `provider_mocks` (E101) | none (free) | NO MODEL — the provider mocks against the kernel's own backends on rust (packaged host, `web_rest`): the key never in the ledger nor in any file of the state folder after the kernel stops; a sibling with no line gets the unknown answer from `creds` and from each provider. Stays whole-product: the state-folder scan and the packaged host have no unit counterpart; the per-provider pass, probe, key-header and HTTP 500/401 steps are unit tests in the backend crates |
+E96 stays: it measures the third-party Responses endpoint itself, which no unit can reach. The raw wire decoding and the transport retries (formerly E127) are unit tests in the crates that own them (`fantastic-responses-backend`, `fantastic-ai` `tests_retries.rs`).
 
 ## Running
 
