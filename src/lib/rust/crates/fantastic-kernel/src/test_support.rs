@@ -506,7 +506,7 @@ pub async fn boot_root(kernel: &Arc<Kernel>) {
 /// flusher runs, so the rows stay in RAM until the test calls
 /// `Kernel::flush_executions` itself.
 pub fn use_memory_store(kernel: &Arc<Kernel>, store: &AgentId) {
-    kernel.exec.lock().store_id = Some(store.clone());
+    kernel.use_store(store);
 }
 
 /// Register the fake `file_bridge` provider (rooted at `store_root`) into a
