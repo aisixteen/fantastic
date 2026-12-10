@@ -1,24 +1,23 @@
-//! kernel/secret_marks — SECRET MARKS on a send item, over the wire. NO MODEL.
+//! kernel/secret_marks — SECRET MARKS on a send item, through the two wire faces. NO MODEL.
 //!
 //! A send item may carry `secret: ["<dotted path>", …]` (paths into its payload).
-//! The HANDLER gets the payload as sent; everything the kernel keeps or shows of the
-//! call carries it AS SHOWN — each marked value `[secret]`. On the PACKAGED host of
-//! `RUNTIME` (rust), every call through the wire faces:
+//! The HANDLER gets the payload as sent; the kernel keeps and shows each marked
+//! value as `[secret]`. What the kernel does with a mark (its rows, the state
+//! stream, a watcher's mirror, a mark naming nothing, `type` or a malformed mark)
+//! is checked in `fantastic-kernel`'s unit tests (`send/wire_tests.rs`). This probe
+//! keeps what only the packaged host shows: the faces that turn a request into a
+//! marked send item. On the PACKAGED host of `RUNTIME` (rust):
 //!
 //!   1. REST `X-Fantastic-Secret: bytes` on a `file_bridge` write → the file on disk
-//!      and a read-back hold the CLEAR value (the handler got it);
+//!      holds the CLEAR value (the handler got it);
 //!   2. a ws `call` frame's `secret` → the same, through the other face;
-//!   3. a NESTED mark (`env.x`) on `update_agent` → the record holds `env.x` clear,
-//!      its sibling `env.y` untouched;
-//!   4. the CALL ROWS in the memory store show `[secret]` at each marked path and
-//!      record the marks (`row.secret`); the leg's own `inbound_call` row is marked
-//!      under `item.payload.`; the clear value appears NOWHERE in the store;
-//!   5. the STATE STREAM (`payload`, `summary`) and the INBOX MIRROR to a watcher of
-//!      the target show `[secret]`, never the clear value;
-//!   6. a mark naming nothing is skipped (the call runs);
-//!   7. a malformed field is `bad_arg` `secret` (header `a..b`, a ws frame whose
-//!      `secret` is not a list); marking `type` is refused — and the refused write
-//!      never ran.
+//!   3. a NESTED mark (`env.x`) on `update_agent` over REST → the record holds `env.x`
+//!      clear, its sibling `env.y` untouched;
+//!   4. the call rows in the memory store show `[secret]` at each marked path and the
+//!      leg's own `inbound_call` row is marked under `item.payload.`; the clear value
+//!      appears NOWHERE in the store;
+//!   5. a malformed field is `bad_arg` `secret` (header `a..b`, a ws frame whose
+//!      `secret` is not a list) and the refused write never ran.
 
 use fantastic_e2e::host::{ensure_runtime, runtime, Call, Faces, HostKernel, KernelSpec};
 use fantastic_e2e::kernel_fx::poll;
@@ -26,12 +25,11 @@ use fantastic_e2e::probe::{Ctx, Probe};
 use fantastic_e2e::stores::MEMORY;
 use fantastic_e2e::value::short;
 use fantastic_e2e::verdict::{Checks, Outcome};
-use fantastic_e2e::ws::{call_answer, collect, token, EventLog, Next, StateWatcher};
+use fantastic_e2e::ws::{call_answer, token};
 use fantastic_e2e::{oslayer, Result};
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{json, Value};
 use std::path::Path;
-use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio_tungstenite::tungstenite::Message;
 
@@ -89,48 +87,6 @@ async fn ws_call(port: u16, frame: Value) -> Result<Value> {
     out
 }
 
-/// The state stream, collected in the background.
-struct StateLog {
-    seen: Arc<Mutex<Vec<Value>>>,
-    errors: Arc<Mutex<Vec<String>>>,
-    task: tokio::task::JoinHandle<()>,
-}
-
-impl StateLog {
-    fn start(port: u16, node: &str) -> Self {
-        let seen = Arc::new(Mutex::new(Vec::new()));
-        let errors = Arc::new(Mutex::new(Vec::new()));
-        let (s, e, node) = (seen.clone(), errors.clone(), node.to_string());
-        let task = tokio::spawn(async move {
-            match StateWatcher::connect(port, &node).await {
-                Ok(mut w) => loop {
-                    match w.next_state_event(Duration::from_secs(1)).await {
-                        Ok(Next::Event(f)) => s.lock().expect("state").push(f),
-                        Ok(Next::Quiet) => {}
-                        Ok(Next::Closed) => break,
-                        Err(err) => {
-                            e.lock().expect("errors").push(format!("state: {err}"));
-                            break;
-                        }
-                    }
-                },
-                Err(err) => e.lock().expect("errors").push(format!("state: {err}")),
-            }
-        });
-        Self { seen, errors, task }
-    }
-
-    fn snapshot(&self) -> Vec<Value> {
-        self.seen.lock().expect("state").clone()
-    }
-}
-
-impl Drop for StateLog {
-    fn drop(&mut self) {
-        self.task.abort();
-    }
-}
-
 async fn store_rows(hk: &HostKernel) -> Result<Vec<Value>> {
     let d = hk.send(MEMORY, json!({"type": "dump"})).await?;
     Ok(d["tables"]["rows"].as_array().into_iter().flatten().map(|r| r["row"].clone()).collect())
@@ -163,9 +119,8 @@ async fn steps(spec: &KernelSpec, work: &Path, served: &Path, c: &mut Checks) ->
     let s_ws = format!("ws-{}", hex());
     let s_nest = format!("nest-{}", hex());
     let s_bad = format!("bad-{}", hex());
-    // FB and EB live under `rest` (position); `ws` reaches them by its seeded `rest`
-    // line. The state stream is watched on the root, so `ws` holds `watch` there.
-    let mut hk = HostKernel::boot_with(spec, work, Faces { watch_root: true, ..Faces::default() }).await?;
+    // FB and EB live under `rest` (position); `ws` reaches them by its seeded `rest` line.
+    let mut hk = HostKernel::boot_with(spec, work, Faces::default()).await?;
     let root = hk.root_id.clone();
     let port = hk.port;
 
@@ -174,19 +129,6 @@ async fn steps(spec: &KernelSpec, work: &Path, served: &Path, c: &mut Checks) ->
     c.need(rec["id"] == FB, format!("create {FB}: {}", short(&rec, 200)));
     let rec = hk.create(json!({"parent_id": "rest", "handler_module": "exec_bridge.tools", "id": EB})).await?;
     c.need(rec["id"] == EB, format!("create {EB}: {}", short(&rec, 200)));
-    let state = StateLog::start(port, &root);
-    let inbox: EventLog = collect(port, FB);
-    // Both taps are live once a probe call shows up on each (no sleep-as-sync).
-    let warm = poll(Duration::from_secs(20), Duration::from_millis(100), || async {
-        hk.send(FB, json!({"type": "list", "path": ""})).await?;
-        let st = state.snapshot().iter().any(|f| f["payload"]["agent_id"] == FB || f["agent_id"] == FB);
-        let ib = inbox.snapshot().iter().any(|p| p["type"] == "list");
-        Ok((st && ib).then_some(()))
-    })
-    .await?
-    .is_some();
-    c.need(warm, format!("state stream + inbox watch of {FB} are live (errors: {:?})", state.errors.lock().expect("errors")));
-
     // 1 · REST header — the handler gets the clear value
     let r = post(&hk, FB, json!({"type": "write", "path": "rest.txt", "bytes": s_rest}), &[("X-Fantastic-Secret", "bytes")]).await?;
     c.need(r.get("error").is_none(), format!("REST marked write accepted: {}", short(&r, 200)));
@@ -252,67 +194,19 @@ async fn steps(spec: &KernelSpec, work: &Path, served: &Path, c: &mut Checks) ->
     let blob = Value::Array(store_rows(&hk).await?).to_string();
     c.need(!blob.contains(&s_rest) && !blob.contains(&s_ws), "the clear file values appear NOWHERE in the memory store");
 
-    // 5 · the state stream and the inbox mirror
-    let sent_events = || -> Vec<Value> {
-        state.snapshot().into_iter()
-            .filter(|f| f["kind"] == "send" && f["agent_id"] == FB && f["payload"]["type"] == "write").collect()
-    };
-    let evs = poll(Duration::from_secs(15), Duration::from_millis(100), || async {
-        let e = sent_events();
-        Ok((e.len() >= 2).then_some(e))
-    })
-    .await?;
-    c.need(
-        evs.as_ref().is_some_and(|e| e.iter().all(|f| dig(f, "payload.bytes") == SHOWN)),
-        format!("state stream: {FB}'s write events show {:?}", evs.iter().flatten().map(|f| dig(f, "payload.bytes")).collect::<Vec<_>>()),
-    );
-    let snap = state.snapshot();
-    let sblob = Value::Array(snap.clone()).to_string();
-    c.need(!sblob.contains(&s_rest) && !sblob.contains(&s_ws), "the clear file values appear NOWHERE on the state stream (payload, summary)");
-    let upd: Vec<&Value> = snap.iter().filter(|f| f["kind"] == "send" && f["payload"]["type"] == "update_agent").collect();
-    c.need(
-        !upd.is_empty() && upd.iter().all(|f| dig(f, "payload.env.x") == SHOWN),
-        format!("state stream: update_agent's send event shows env.x={:?}", upd.iter().map(|f| dig(f, "payload.env.x")).collect::<Vec<_>>()),
-    );
-    c.need(
-        upd.iter().all(|f| !json!({"payload": f["payload"], "summary": f["summary"]}).to_string().contains(&s_nest)),
-        "state stream: update_agent's payload/summary never carry env.x clear",
-    );
-    let mir = poll(Duration::from_secs(15), Duration::from_millis(100), || async {
-        let m: Vec<Value> = inbox.snapshot().into_iter().filter(|p| p["type"] == "write").collect();
-        Ok((m.len() >= 2).then_some(m))
-    })
-    .await?;
-    c.need(
-        mir.as_ref().is_some_and(|m| m.iter().all(|p| p["bytes"] == SHOWN)),
-        format!("inbox mirror to the watcher shows {:?}", mir.iter().flatten().map(|p| p["bytes"].clone()).collect::<Vec<_>>()),
-    );
-    let iblob = Value::Array(inbox.snapshot()).to_string();
-    c.need(!iblob.contains(&s_rest) && !iblob.contains(&s_ws), "the clear file values appear NOWHERE in the inbox mirror");
-
-    // read back AFTER the leak checks (a read's reply is the handler's answer)
+    // read back (a read's reply is the handler's answer)
     let rb = hk.send(FB, json!({"type": "read", "path": "rest.txt"})).await?;
     c.need(rb.data.to_string().contains(&s_rest), format!("read-back returns the CLEAR value: {}", short(&rb, 160)));
 
-    // 6 · a mark naming nothing is skipped
-    let r = post(&hk, FB, json!({"type": "write", "path": "skip.txt", "bytes": "x"}), &[("X-Fantastic-Secret", "nosuch.path")]).await?;
-    c.need(r.get("error").is_none() && served.join("skip.txt").exists(), format!("a mark naming nothing is skipped, the call runs: {}", short(&r, 160)));
-
-    // 7 · malformed / `type` — bad_arg secret, and the write never ran
+    // 5 · malformed — bad_arg secret, and the write never ran
     let bad_arg = |r: &Value| r["reason"] == "bad_arg" && r["arg"] == "secret";
     let r = post(&hk, FB, json!({"type": "write", "path": "bad1.txt", "bytes": s_bad}), &[("X-Fantastic-Secret", "a..b")]).await?;
     c.need(bad_arg(&r), format!("header `a..b` → bad_arg secret: {}", short(&r, 200)));
     let r = ws_call(port, json!({"type": "call", "id": "e113-ws-bad", "target": FB,
                                  "payload": {"type": "write", "path": "bad2.txt", "bytes": s_bad}, "secret": "bytes"})).await?;
     c.need(bad_arg(&r), format!("ws `secret` not a list → bad_arg secret: {}", short(&r, 200)));
-    let r = post(&hk, FB, json!({"type": "write", "path": "bad3.txt", "bytes": s_bad}), &[("X-Fantastic-Secret", "type")]).await?;
-    c.need(bad_arg(&r), format!("marking `type` → bad_arg secret: {}", short(&r, 200)));
-    let r = ws_call(port, json!({"type": "call", "id": "e113-ws-type", "target": FB,
-                                 "payload": {"type": "write", "path": "bad4.txt", "bytes": s_bad}, "secret": ["type"]})).await?;
-    c.need(bad_arg(&r), format!("ws marking `type` → bad_arg secret: {}", short(&r, 200)));
-    c.need(!(1..=4).any(|i| served.join(format!("bad{i}.txt")).exists()), "no refused write ran");
+    c.need(!(1..=2).any(|i| served.join(format!("bad{i}.txt")).exists()), "no refused write ran");
 
-    drop(state);
     hk.close().await;
     Ok(())
 }
