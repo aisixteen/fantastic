@@ -15,8 +15,9 @@
 //!   2. a ws `call` frame's `secret` → the same, through the other face;
 //!   3. a NESTED mark (`env.x`) on `update_agent` over REST → the record holds `env.x`
 //!      clear, its sibling `env.y` untouched;
-//!   4. the call rows in the memory store keep a `{type, bytes}` digest and the marks they
-//!      were sent with; the leg's own `inbound_call` row is marked under `item.payload.`;
+//!   4. the call rows in the memory store keep the marks they were sent with, and a
+//!      `{type, bytes}` digest of the payload (a NAMED call, the ws frame's `id`, keeps it
+//!      whole, the marked value as `[secret]`); the leg's own `inbound_call` row is marked under `item.payload.`;
 //!      the clear value appears NOWHERE in the store;
 //!   5. a malformed field is `bad_arg` `secret` (header `a..b`, a ws frame whose
 //!      `secret` is not a list) and the refused write never ran.
@@ -163,7 +164,11 @@ async fn steps(spec: &KernelSpec, work: &Path, served: &Path, c: &mut Checks) ->
     let ww = call_rows(&hk, "write", FB, "ws").await?.pop().unwrap_or(json!({}));
     c.need(digest_of(&rw, "write"), format!("REST write's call row keeps a digest: {}", rw["payload"]));
     c.need(rw["secret"] == json!(["bytes"]), format!("REST write's row records the marks: {}", rw["secret"]));
-    c.need(digest_of(&ww, "write"), format!("ws write's call row keeps a digest: {}", ww["payload"]));
+    // the ws frame's `id` names its call: a NAMED call keeps its whole payload, the marked value as `[secret]`
+    c.need(
+        ww["payload"] == json!({"type": "write", "path": "ws.txt", "bytes": "[secret]"}),
+        format!("ws write's call row (named) shows bytes=[secret]: {}", ww["payload"]),
+    );
     c.need(ww["secret"] == json!(["bytes"]), format!("ws write's row records the marks: {}", ww["secret"]));
     let rows = store_rows(&hk).await?;
     let legs: Vec<&Value> = rows.iter()
