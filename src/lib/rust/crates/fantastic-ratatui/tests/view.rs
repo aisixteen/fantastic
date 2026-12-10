@@ -7,7 +7,7 @@ use ratatui::style::Color;
 use serde_json::json;
 
 const VIEW: &str = r#"{
-  "layout": {"direction": "Vertical", "constraints": [{"Length": 5}, {"Length": 4}, {"Length": 3}, {"Length": 3}]},
+  "layout": {"direction": "Vertical", "constraints": [{"Length": 5}, {"Length": 4}, {"Length": 4}, {"Length": 3}]},
   "blocks": [
     {"id": "jobs", "widget": "table", "title": "Jobs", "read": {"verb": "list"}, "rows": "jobs",
      "columns": [{"label": "target", "path": "target", "width": {"Fill": 1}},
@@ -40,7 +40,7 @@ fn replies() -> Replies {
 #[test]
 fn every_widget_kind_draws_into_a_buffer() {
     let view = parse(VIEW).unwrap();
-    let area = Rect::new(0, 0, 30, 15);
+    let area = Rect::new(0, 0, 30, 16);
     let mut buf = Buffer::empty(area);
     draw(&view, &replies(), &mut ViewState::default(), area, &mut buf);
     let text = rows(&buf).join("\n");
@@ -52,7 +52,7 @@ fn every_widget_kind_draws_into_a_buffer() {
 #[test]
 fn style_of_colours_a_span_by_its_value_text() {
     let view = parse(VIEW).unwrap();
-    let area = Rect::new(0, 0, 30, 15);
+    let area = Rect::new(0, 0, 30, 16);
     let mut buf = Buffer::empty(area);
     draw(&view, &replies(), &mut ViewState::default(), area, &mut buf);
     let y = rows(&buf).iter().position(|r| r.contains("true  done")).unwrap() as u16;
@@ -100,7 +100,7 @@ fn a_table_of_fields_and_an_input_paragraph_draw() {
     r.insert("kv".into(), json!({"default": "m1"}));
     let mut state = ViewState::default();
     state.set_input("q", "abc");
-    let area = Rect::new(0, 0, 40, 4);
+    let area = Rect::new(0, 0, 80, 4);
     let mut buf = Buffer::empty(area);
     draw(&view, &r, &mut state, area, &mut buf);
     let text = rows(&buf).join("\n");
@@ -129,7 +129,7 @@ fn a_bad_view_is_refused_with_a_sentence() {
     let cases = [
         (VIEW.replace("\"title\": \"Jobs\"", "\"colour\": 1"), "colour"),
         (VIEW.replace("\"id\": \"last\"", "\"id\": \"jobs\""), "twice"),
-        (VIEW.replace("{\"Length\": 3}]", "]"), "constraints"),
+        (VIEW.replace(", {\"Length\": 3}]", "]"), "constraints"),
         (VIEW.replace("[\"jobs\", \"last\"]", "[\"nope\"]"), "nope"),
         (VIEW.replace("\"into\": \"last\"", "\"into\": \"nope\""), "enter.into"),
         (VIEW.replace("\"widget\": \"gauge\"", "\"widget\": \"list\""), "list"),
