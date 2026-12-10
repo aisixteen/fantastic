@@ -195,7 +195,7 @@ impl Runner {
                     module,
                     texts,
                     key.as_ref(),
-                    done(move |r: Result<String, String>| async move { made(host, tx, r).await }),
+                    done(move |r: Result<String, String>| async move { made_shelf(host, tx, r).await }),
                 )
                 .await;
             }
@@ -204,7 +204,7 @@ impl Runner {
                 crate::kern::wizard::from_saved(
                     &self.host.clone(),
                     name,
-                    done(move |r: Result<String, String>| async move { made(host, tx, r).await }),
+                    done(move |r: Result<String, String>| async move { made_shelf(host, tx, r).await }),
                 )
                 .await;
             }
@@ -306,6 +306,40 @@ impl Runner {
                                 Err(err) => Got::Refused { what, err },
                             }))
                             .await;
+                    })
+                    .await;
+            }
+
+            // THE KERNEL'S `renderer` verb, as the operator: the agent's ratatui view
+            Cmd::Renderer { agent } => {
+                let (tx, what, who) = (self.tx.clone(), cmd.what(), agent.clone());
+                let root = self.host.root.clone();
+                self.host
+                    .operator_then(&root, json!({"type": "renderer", "id": agent}), move |out| async move {
+                        let _ = tx
+                            .send(Ev::Got(match Host::read(out) {
+                                Ok(reply) => Got::Renderer { agent: who, ratatui: reply.get("ratatui").and_then(Value::as_str).map(str::to_string) },
+                                Err(err) => Got::Refused { what, err },
+                            }))
+                            .await;
+                    })
+                    .await;
+            }
+
+            // A view's `subscribe`: its call, sent with this shell's row inbox as `$watcher`
+            Cmd::Subscribe { agent, call } => {
+                let args = fantastic_ratatui::fill_watcher(&Value::Object(call.args.clone()), &row_watcher(&self.host).0);
+                let mut payload = match args {
+                    Value::Object(m) => m,
+                    _ => serde_json::Map::new(),
+                };
+                payload.insert("type".to_string(), json!(call.verb));
+                let (tx, who) = (self.tx.clone(), agent.clone());
+                self.host
+                    .operator_then(agent, Value::Object(payload), move |out| async move {
+                        if let Err(e) = Host::read(out) {
+                            let _ = tx.send(Ev::Note(format!("{who}: subscribe refused: {e}"))).await;
+                        }
                     })
                     .await;
             }
@@ -435,18 +469,6 @@ async fn settled(
     }
 }
 
-/// The wizard made an AI agent (or why not): its rows watched first (#795: the watch call
-/// settles), then the tree and the shelf fresh, then `Created`.
-async fn made(host: Arc<Host>, tx: mpsc::Sender<Ev>, r: Result<String, String>) {
-    match r {
-        Ok(id) => {
-            let (h, tx2, id2) = (Arc::clone(&host), tx.clone(), id.clone());
-            watch_rows(&host, &id, done(move |w: Result<(), String>| async move { made_shelf(h, tx2, w.map(|()| id2)).await })).await;
-        }
-        Err(e) => made_shelf(host, tx, Err(e)).await,
-    }
-}
-
 /// The tree, then the shelf and the keys, then `Created`: what the app needs to select the new agent.
 async fn made_shelf(host: Arc<Host>, tx: mpsc::Sender<Ev>, r: Result<String, String>) {
     if r.is_ok() {
@@ -487,7 +509,7 @@ async fn send_shelf(host: Arc<Host>, tx: mpsc::Sender<Ev>, keys: bool) {
 /// The tail yields IDS, and they do NOT arrive in id order, so this never
 /// filters by a high-water mark. An AI agent's OWN rows (its messages, folds,
 /// views) never pass through here — they land in its memory store, and the AI
-/// agent announces them itself (`spawn_row_watch`).
+/// agent announces them itself (a view's `subscribe`, `spawn_row_watch`).
 pub fn spawn_row_tail(host: Arc<Host>, tx: mpsc::Sender<Ev>, after: i64) {
     tokio::spawn(async move {
         let mut tail = host.kernel.rows.subscribe(after);
@@ -499,7 +521,7 @@ pub fn spawn_row_tail(host: Arc<Host>, tx: mpsc::Sender<Ev>, after: i64) {
             let kind = row.get("kind").and_then(Value::as_str);
             if kind == Some("call")
                 && row.get("caller").is_none_or(Value::is_null)
-                && row.get("verb").and_then(Value::as_str).is_some_and(|v| ["read", "rows", "reflect"].contains(&v))
+                && row.get("verb").and_then(Value::as_str).is_some_and(|v| ["read", "rows", "reflect", "renderer"].contains(&v))
             {
                 if let Some(pid) = row.get("id").and_then(Value::as_i64) {
                     own.push_back(pid);
@@ -531,8 +553,8 @@ pub fn row_watcher(host: &Host) -> fantastic_kernel::AgentId {
 /// THE ROW EVENT. Every AI agent announces the rows it appends to its memory
 /// store — a digest `{id, kind, role, bytes}`, never a body — to the watchers
 /// it was given (`watch`, operator-named here). Each one moves that agent's
-/// list. Registers the inbox, forwards it, and watches every AI agent in the
-/// tree now; one created later is watched by [`watch_rows`].
+/// list. Registers the inbox and forwards it; an agent is given it by its view's
+/// `subscribe` (`Cmd::Subscribe`).
 pub async fn spawn_row_watch(host: Arc<Host>, tx: mpsc::Sender<Ev>) {
     let w = row_watcher(&host);
     let mut rx = host.kernel.ensure_inbox(&w);
@@ -545,32 +567,6 @@ pub async fn spawn_row_watch(host: Arc<Host>, tx: mpsc::Sender<Ev>) {
             }
         }
     });
-    for ai in host.ai_agents() {
-        watch_rows(
-            &host,
-            &ai,
-            done(|r: Result<(), String>| async move {
-                if let Err(why) = r {
-                    tracing::warn!("{why}");
-                }
-            }),
-        )
-        .await;
-    }
-}
-
-/// Watch one AI agent's rows (operator-named watcher: the shell's inbox); `done` gets the
-/// answer with the watch call's settle.
-pub async fn watch_rows(host: &Host, ai: &str, done: Done<Result<(), String>>) {
-    let ai = ai.to_string();
-    host.operator_then(&ai.clone(), json!({"type": "watch", "watcher": row_watcher(host).0}), move |out| async move {
-        done(match out.result.get("error").and_then(Value::as_str) {
-            Some(e) => Err(format!("{ai}: watch refused: {e}")),
-            None => Ok(()),
-        })
-        .await;
-    })
-    .await;
 }
 
 /// The kernel's state feed. The callback is SYNCHRONOUS and runs inline on the

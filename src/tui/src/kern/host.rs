@@ -64,34 +64,6 @@ pub struct Host {
     pub root: MyId,
 }
 
-/// The handlers whose agents keep an AI conversation: the five backends and the chat.
-const AI_HANDLERS: [&str; 7] = [
-    "anthropic_backend.tools",
-    "ollama_backend.tools",
-    "openai_backend.tools",
-    "responses_backend.tools",
-    "vllm_backend.tools",
-    "foundation_models_backend.tools",
-    "ai_chat.tools",
-];
-
-/// The ids of the agents whose handler — or the base of the role they are — is one of
-/// `modules`: read off the kernel's own index, which is what `reflect`'s
-/// `handler_modules` filter lists for the operator. No call.
-pub(crate) fn agents_of(kernel: &Kernel, modules: &[&str]) -> Vec<String> {
-    kernel
-        .agent_ids()
-        .into_iter()
-        .filter(|id| {
-            kernel.resolve_target(id.as_str()).and_then(|a| a.record().handler_module.clone()).is_some_and(|h| {
-                let base = kernel.bundles.base_of(&h);
-                modules.iter().any(|m| *m == h || *m == base)
-            })
-        })
-        .map(|id| id.0)
-        .collect()
-}
-
 /// One agent's rows being read ([`Host::rows`]): the pages merged so far, and where
 /// the next read goes on from.
 struct RowsRead {
@@ -523,10 +495,17 @@ impl Host {
             .ok_or_else(|| "the root names no `memory_store_id`".to_string())
     }
 
-    /// The AI agents in the tree: the agents of the five backends and `ai_chat.tools`, and
-    /// of the roles over them.
-    pub fn ai_agents(&self) -> Vec<String> {
-        agents_of(&self.kernel, &AI_HANDLERS)
+    /// The call an agent's ratatui view makes when this shell shows it (`subscribe`): the
+    /// agent's own `watch` of its rows, for the chat. `None` when the agent ships no view,
+    /// the view does not parse, or it subscribes to nothing. Read off the kernel's own
+    /// index, no call.
+    pub fn subscribe_of(&self, agent: &str) -> Option<fantastic_ratatui::Call> {
+        fantastic_ratatui::parse(&self.kernel.ratatui_of(agent)?).ok()?.subscribe
+    }
+
+    /// Every agent in the kernel and the call its view subscribes with.
+    pub fn subscriptions(&self) -> Vec<(String, fantastic_ratatui::Call)> {
+        self.kernel.agent_ids().into_iter().filter_map(|id| self.subscribe_of(id.as_str()).map(|c| (id.0, c))).collect()
     }
 
     // ── acting ───────────────────────────────────────────────────────────
@@ -620,14 +599,9 @@ impl Host {
         let Ok(store) = self.kernel_store() else {
             return done((Vec::new(), None, after)).await;
         };
-        // an AI agent: its record's handler, or the base of its role, is a backend or
-        // `ai_chat.tools` (the root's is not: it keeps the project's rows through the
-        // kernel store)
-        let handler = self.kernel.resolve_target(agent).and_then(|a| a.record().handler_module.clone());
-        let keeps_rows = handler.is_some_and(|h| {
-            let base = self.kernel.bundles.base_of(&h);
-            [h.as_str(), base.as_str()].iter().any(|n| AI_HANDLERS.contains(n))
-        });
+        // an agent whose view subscribes holds its own rows (the chat); the root's does not
+        // (it keeps the project's rows through the kernel store)
+        let keeps_rows = self.subscribe_of(agent).is_some();
         let st = RowsRead { host: self.clone(), agent: agent.to_string(), after, store, by: Default::default(), loaded: None, next: after };
         if keeps_rows {
             RowsRead::page(st, after.own, done).await;
@@ -1165,6 +1139,9 @@ mod tests {
         assert_eq!(web["tree"], json!([]), "no web agent exists: {web}");
     }
 
+    /// A ratatui view that subscribes with the shell's row inbox: what the chat ships.
+    const SUBSCRIBING: &str = r#"{"layout": {"direction": "Vertical", "constraints": [{"Fill": 1}]}, "blocks": [{"id": "r", "widget": "list", "read": {"verb": "rows"}, "items": "rows", "item": [{"path": "role"}]}], "subscribe": {"verb": "watch", "args": {"watcher": "$watcher"}}}"#;
+
     /// A bundle that answers only `ping`, registered under any handler name.
     struct Stub(&'static str);
 
@@ -1190,6 +1167,11 @@ mod tests {
             fantastic_kernel::fixture_record!()
         }
 
+        /// The chat's stand-in ships a view that subscribes; any other ships none.
+        fn ratatui(&self, _record: &serde_json::Map<String, Value>) -> Option<String> {
+            (self.0 == "ai_chat.tools").then(|| SUBSCRIBING.to_string())
+        }
+
         async fn handle(
             &self,
             _id: &AgentId,
@@ -1203,10 +1185,11 @@ mod tests {
         }
     }
 
-    /// The row watch lists the agents of the five backends and `ai_chat.tools`, and of
-    /// roles over them, by handler: not a record that merely names a store, not the root.
+    /// The row watch lists the agents whose ratatui view subscribes (the chat, and the roles
+    /// over it) with the call the view names: no agent whose view does not, not a record that
+    /// merely names a store, not the root.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn ai_agents_lists_the_agents_of_the_six_handlers_only() {
+    async fn subscriptions_lists_the_agents_whose_view_subscribes_only() {
         let dir = std::env::temp_dir().join(format!("fc-host-{}-ai-agents", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
@@ -1248,7 +1231,13 @@ mod tests {
             assert_eq!(made["id"], id, "{made}");
         }
         let host = Host { kernel, cfg: crate::env::ClientCfg::here(), root: "kernel".to_string() };
-        assert_eq!(host.ai_agents(), vec!["chat".to_string(), "vllm".to_string(), "chat2".to_string()]);
+        let mut subs = host.subscriptions();
+        subs.sort_by(|a, b| a.0.cmp(&b.0));
+        let ids: Vec<&str> = subs.iter().map(|(id, _)| id.as_str()).collect();
+        assert_eq!(ids, vec!["chat", "chat2"]);
+        assert_eq!(subs[0].1.verb, "watch");
+        assert_eq!(subs[0].1.args["watcher"], "$watcher");
+        assert!(host.subscribe_of("vllm").is_none() && host.subscribe_of("py").is_none() && host.subscribe_of("kernel").is_none());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -1277,6 +1266,11 @@ mod tests {
             fantastic_kernel::fixture_record!()
         }
 
+        /// The chat's stand-in ships a view that subscribes; any other ships none.
+        fn ratatui(&self, _record: &serde_json::Map<String, Value>) -> Option<String> {
+            (self.0 == "ai_chat.tools").then(|| SUBSCRIBING.to_string())
+        }
+
         async fn handle(
             &self,
             _id: &AgentId,
@@ -1290,10 +1284,10 @@ mod tests {
         }
     }
 
-    /// `rows` reads the agent's own rows when its handler, or the base of its role, is
-    /// one of the six: a role over `ai_chat.tools` does, a role over any other bundle does not.
+    /// `rows` reads the agent's own rows when its ratatui view subscribes: a role over
+    /// `ai_chat.tools` does, a role over any other bundle does not.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn rows_holds_the_agent_rows_of_a_role_over_an_ai_handler_only() {
+    async fn rows_holds_the_agent_rows_of_an_agent_whose_view_subscribes_only() {
         let dir = std::env::temp_dir().join(format!("fc-host-{}-role-rows", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
@@ -1362,6 +1356,10 @@ mod tests {
 
         fn record(&self) -> &'static fantastic_kernel::RecordDecl {
             fantastic_kernel::fixture_record!()
+        }
+
+        fn ratatui(&self, _record: &serde_json::Map<String, Value>) -> Option<String> {
+            Some(SUBSCRIBING.to_string())
         }
 
         async fn handle(

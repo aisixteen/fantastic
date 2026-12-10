@@ -18,7 +18,7 @@ use crate::env::{ClientCfg, Paths};
 use crate::ev::{Cmd, Ev, Got, LinkEv, What};
 use crate::kern::model::{AgentId, KernelErr, Record, RowId, Task, TreeNode};
 use crate::panel::activity::{ActivityPanel, ACTIVITY_ID};
-use crate::panel::declared::DeclaredPanel;
+use crate::panel::ratatui_panel::RatatuiPanel;
 use crate::panel::setup::{SetupPanel, SETUP_ID};
 use crate::panel::{self, Cx, Panel, PanelKind};
 use crate::presence::Presence;
@@ -95,8 +95,15 @@ pub struct App {
     /// Agents whose work finished since the last look, so the tree can show a
     /// settled agent differently from an idle one.
     pub done: HashSet<AgentId>,
-    /// Agents whose record declares a valid `view.tui` (the panel choice reads it).
-    pub declared: HashSet<AgentId>,
+    /// Agents that ship a ratatui view, parsed or not (the panel choice reads it).
+    pub ratatui: HashSet<AgentId>,
+    /// Each such agent's view as the kernel answered it: parsed, or why it did not.
+    views: HashMap<AgentId, Result<fantastic_ratatui::RatatuiView, String>>,
+    /// What each agent was when its view was asked for (its handler module and its
+    /// record's `view`): a change asks again.
+    renderer_asked: HashMap<AgentId, (Option<String>, Option<Value>)>,
+    /// The `subscribe` call already sent to each agent, so a view read again sends none twice.
+    subscribed: HashMap<AgentId, fantastic_ratatui::Call>,
     /// Per agent, how many messages are waiting on the human. DERIVED from rows,
     /// which is the whole of "waiting" in an async system.
     pub waiting: HashMap<AgentId, usize>,
@@ -179,7 +186,10 @@ impl App {
             store: Store::default(),
             tasks: Vec::new(),
             done: HashSet::new(),
-            declared: HashSet::new(),
+            ratatui: HashSet::new(),
+            views: HashMap::new(),
+            renderer_asked: HashMap::new(),
+            subscribed: HashMap::new(),
             waiting: HashMap::new(),
             panels: HashMap::new(),
             focus: Focus::Tree,
@@ -565,10 +575,8 @@ impl App {
             if let Some(a) = p.as_any_mut().downcast_mut::<ActivityPanel>() {
                 a.set_agents(self.all_agents());
             }
-            if let Some(d) = p.as_any_mut().downcast_mut::<DeclaredPanel>() {
-                if let Some(v) = self.records.get(&agent).and_then(|r| r.meta.get("view")) {
-                    d.set_decl(v);
-                }
+            if let (Some(r), Some(v)) = (p.as_any_mut().downcast_mut::<RatatuiPanel>(), self.views.get(&agent)) {
+                r.set_view(v.clone(), &mut self.out);
             }
             self.panels.insert(agent.clone(), p);
         }
@@ -586,38 +594,60 @@ impl App {
         self.dirty = true;
     }
 
-    /// Which agents declare a valid `view.tui`, from their records; an open
-    /// declared panel takes the record's current declaration (a bundle edit
-    /// shows at once), and a generic panel left over from before the
-    /// declaration appeared is dropped, so the next selection builds the right one.
-    fn sync_declared(&mut self) {
-        self.declared = self
-            .records
-            .values()
-            .filter(|r| r.meta.get("view").is_some_and(crate::panel::declared::declared))
-            .map(|r| r.id.clone())
-            .collect();
-        for (id, p) in self.panels.iter_mut() {
-            if let Some(d) = p.as_any_mut().downcast_mut::<DeclaredPanel>() {
-                if let Some(v) = self.records.get(id).and_then(|r| r.meta.get("view")) {
-                    d.set_decl(v);
-                }
+    /// Ask the kernel for the view of every agent in the tree whose view was not asked for
+    /// yet, or whose handler module or record `view` changed since it was.
+    fn ask_renderers(&mut self) {
+        let mut flat = Vec::new();
+        if let Some(t) = &self.tree {
+            t.walk(0, &mut flat);
+        }
+        for (node, _) in flat {
+            let Some(module) = node.handler_module.clone() else { continue };
+            let now = (Some(module), self.records.get(&node.id).and_then(|r| r.meta.get("view").cloned()));
+            if self.renderer_asked.get(&node.id) != Some(&now) {
+                self.renderer_asked.insert(node.id.clone(), now);
+                self.out.push(Cmd::Renderer { agent: node.id.clone() });
             }
         }
-        let stale: Vec<AgentId> = self
-            .panels
-            .iter()
-            .filter(|(id, p)| p.kind() == PanelKind::Generic && self.declared.contains(*id))
-            .map(|(id, _)| id.clone())
-            .collect();
-        for id in &stale {
-            self.panels.remove(id);
+    }
+
+    /// The kernel answered an agent's view (`None`: it ships none). An open panel takes the
+    /// new view; a generic panel left over from before it was known is dropped, so the
+    /// next selection builds the right one; a view that subscribes is sent its call once.
+    fn on_renderer(&mut self, agent: AgentId, ratatui: Option<String>) {
+        match ratatui.as_deref().map(fantastic_ratatui::parse) {
+            None => {
+                self.views.remove(&agent);
+                self.ratatui.remove(&agent);
+                self.subscribed.remove(&agent);
+            }
+            Some(parsed) => {
+                if let Some(call) = parsed.as_ref().ok().and_then(|v| v.subscribe.clone()) {
+                    if self.subscribed.get(&agent) != Some(&call) {
+                        self.subscribed.insert(agent.clone(), call.clone());
+                        self.out.push(Cmd::Subscribe { agent: agent.clone(), call });
+                    }
+                }
+                self.ratatui.insert(agent.clone());
+                self.views.insert(agent.clone(), parsed);
+            }
+        }
+        let gone = !self.ratatui.contains(&agent);
+        let kind_of = |p: &Box<dyn crate::panel::Panel>| p.kind();
+        let stale = self.panels.get(&agent).map(kind_of).is_some_and(|k| (k == PanelKind::Generic && !gone) || (k == PanelKind::Ratatui && gone));
+        if stale {
+            self.panels.remove(&agent);
+        } else if let (Some(p), Some(v)) = (self.panels.get_mut(&agent), self.views.get(&agent)) {
+            if let Some(r) = p.as_any_mut().downcast_mut::<RatatuiPanel>() {
+                r.set_view(v.clone(), &mut self.out);
+            }
         }
         self.reflow();
-        if let Some(a) = self.selected().cloned().filter(|a| stale.contains(a)) {
+        if let Some(a) = self.selected().cloned().filter(|a| stale && *a == agent) {
             let k = self.selected_kind();
             self.select(a, k);
         }
+        self.dirty = true;
     }
 
     /// Re-flatten the tree. Called whenever anything it reads changes, because the
@@ -632,7 +662,7 @@ impl App {
             tasks: &self.tasks,
             waiting: &self.waiting,
             done: &self.done,
-            declared: &self.declared,
+            ratatui: &self.ratatui,
         });
         use crate::ui::side::SideView;
         self.system_folded = 0;
@@ -645,7 +675,7 @@ impl App {
                 tasks: &self.tasks,
                 waiting: &self.waiting,
                 done: &self.done,
-                declared: &self.declared,
+                ratatui: &self.ratatui,
             });
             let modules = self.modules();
             let provider = self.provider.clone();
@@ -805,6 +835,7 @@ impl App {
             Got::Tree(t) => {
                 self.tree = Some(t);
                 self.last_tree = Some(Instant::now());
+                self.ask_renderers();
                 self.reflow();
                 self.sync_term();
                 if let Some(w) = self.want.take() {
@@ -828,9 +859,10 @@ impl App {
             }
             Got::Agents { records } => {
                 self.records = records.into_iter().map(|r| (r.id.clone(), r)).collect();
-                self.sync_declared();
+                self.ask_renderers();
                 self.dirty = true;
             }
+            Got::Renderer { agent, ratatui } => self.on_renderer(agent, ratatui),
             Got::Ps(tasks) => {
                 let busy_before: HashSet<AgentId> = self
                     .tasks
@@ -1050,14 +1082,6 @@ impl App {
         }
         hot.sort();
         hot.dedup();
-
-        // the selected panel's own clock (a declared view's `every_s`): only
-        // the one on screen refreshes
-        if let Some(a) = self.selected().cloned() {
-            if let Some(p) = self.panels.get_mut(&a) {
-                p.tick(crate::panel::readonly::now_secs(), &mut cmds);
-            }
-        }
 
         for a in hot {
             // A panel that keeps no conversation is not polled for rows. A terminal
@@ -1280,76 +1304,79 @@ mod tests {
             .expect("a record")
     }
 
+    const VIEW: &str = r#"{"layout": {"direction": "Vertical", "constraints": [{"Fill": 1}]},
+        "blocks": [{"id": "s", "widget": "table", "title": "S", "read": {"verb": "status"}, "fields": [{"label": "state", "path": "state"}]}]}"#;
+
+    fn renderer(app: &mut App, agent: &str, view: Option<&str>) {
+        app.on_got(Got::Renderer { agent: agent.into(), ratatui: view.map(str::to_string) });
+    }
+
     #[test]
-    fn an_agent_whose_record_has_view_tui_gets_the_declared_panel_when_selected() {
+    fn the_tree_and_a_changed_record_view_ask_the_kernel_for_the_agents_view() {
+        let mut app = app_on("worker");
+        let asked = |app: &App| app.out.iter().filter(|c| matches!(c, Cmd::Renderer { agent } if agent == "worker")).count();
+        app.out.clear();
+        app.ask_renderers();
+        assert_eq!(asked(&app), 1);
+        app.ask_renderers();
+        assert_eq!(asked(&app), 1, "an agent is asked once while it stays what it was");
+        app.on_got(Got::Agents { records: vec![record("worker", serde_json::json!({"ratatui": {}}))] });
+        assert_eq!(asked(&app), 2, "a record whose view changed is asked again");
+    }
+
+    #[test]
+    fn an_agent_that_ships_a_view_gets_the_ratatui_panel_when_selected() {
         let mut app = app_on("worker");
         assert_eq!(app.selected_kind(), PanelKind::Generic);
-        let view = serde_json::json!({"kind": "html", "tui": [
-            {"title": "S", "call": {"verb": "status"}, "show": "kv"}]});
-        app.on_got(Got::Agents { records: vec![record("worker", view)] });
-        assert_eq!(app.selected_kind(), PanelKind::Declared);
+        renderer(&mut app, "worker", Some(VIEW));
+        assert_eq!(app.selected_kind(), PanelKind::Ratatui);
         let k = app.selected_kind();
         app.select("worker".into(), k);
-        assert_eq!(app.panels["worker"].kind(), PanelKind::Declared);
+        assert_eq!(app.panels["worker"].kind(), PanelKind::Ratatui);
         assert!(
             app.out.iter().any(|c| matches!(c, Cmd::Send { target, payload }
                 if target == "worker" && payload["type"] == "status")),
             "{:?}",
             app.out.len()
         );
-        // an edit of the bundle reaches the open panel at once
-        let view = serde_json::json!({"tui": [{"title": "S", "call": {"verb": "other"}, "show": "kv"}]});
-        app.on_got(Got::Agents { records: vec![record("worker", view)] });
-        let p = app.panels.get_mut("worker").unwrap();
-        let d = p.as_any_mut().downcast_mut::<DeclaredPanel>().unwrap();
-        assert_eq!(d.sections[0].verb, "other");
+        // a new view reaches the open panel at once
+        app.out.clear();
+        renderer(&mut app, "worker", Some(&VIEW.replace("status", "other")));
+        assert!(app.out.iter().any(|c| matches!(c, Cmd::Send { payload, .. } if payload["type"] == "other")));
+        // the agent ships none any more: the generic panel
+        renderer(&mut app, "worker", None);
+        assert_eq!(app.selected_kind(), PanelKind::Generic);
+        assert_eq!(app.panels["worker"].kind(), PanelKind::Generic);
     }
 
     #[test]
-    fn a_generic_panel_opened_before_the_declaration_arrived_is_replaced() {
+    fn a_generic_panel_opened_before_the_view_arrived_is_replaced() {
         let mut app = app_on("worker");
         app.select("worker".into(), PanelKind::Generic);
         assert_eq!(app.panels["worker"].kind(), PanelKind::Generic);
-        let view = serde_json::json!({"tui": [{"title": "S", "call": {"verb": "status"}, "show": "kv"}]});
-        app.on_got(Got::Agents { records: vec![record("worker", view)] });
-        assert_eq!(app.panels["worker"].kind(), PanelKind::Declared);
+        renderer(&mut app, "worker", Some(VIEW));
+        assert_eq!(app.panels["worker"].kind(), PanelKind::Ratatui);
     }
 
     #[test]
-    fn a_record_without_a_valid_view_tui_stays_generic() {
-        for view in [
-            serde_json::json!({"kind": "html"}),
-            serde_json::json!({"tui": []}),
-            serde_json::json!({"tui": [{"title": "S", "call": {"verb": "v"}, "show": "grid"}]}),
-        ] {
-            let mut app = app_on("worker");
-            app.on_got(Got::Agents { records: vec![record("worker", view.clone())] });
-            assert_eq!(app.selected_kind(), PanelKind::Generic, "{view}");
-            let k = app.selected_kind();
-            app.select("worker".into(), k);
-            assert_eq!(app.panels["worker"].kind(), PanelKind::Generic, "{view}");
-        }
-    }
-
-    #[test]
-    fn only_the_selected_declared_panel_is_ticked() {
+    fn a_view_that_does_not_parse_still_gets_the_ratatui_panel_to_draw_its_refusal() {
         let mut app = app_on("worker");
-        app.link = Link::Up;
-        let view = serde_json::json!({"tui": [{"title": "S", "call": {"verb": "status"}, "show": "kv", "every_s": 1}]});
-        for id in ["worker", "other"] {
-            let mut d = DeclaredPanel::new(id.into());
-            d.set_decl(&view);
-            app.panels.insert(id.into(), Box::new(d));
-        }
-        let due = app.due();
-        let asked: Vec<&AgentId> = due
-            .iter()
-            .filter_map(|c| match c {
-                Cmd::Send { target, payload } if payload["type"] == "status" => Some(target),
-                _ => None,
-            })
-            .collect();
-        assert_eq!(asked, vec!["worker"], "the selected panel's clock only");
+        renderer(&mut app, "worker", Some(r#"{"blocks": 3}"#));
+        assert_eq!(app.selected_kind(), PanelKind::Ratatui);
+        assert!(!app.out.iter().any(|c| matches!(c, Cmd::Subscribe { .. })));
+    }
+
+    #[test]
+    fn a_view_that_subscribes_is_sent_its_call_once() {
+        let mut app = app_on("worker");
+        let sub = VIEW.replace(r#"]}"#, r#"], "subscribe": {"verb": "watch", "args": {"watcher": "$watcher"}}}"#);
+        let count = |app: &App| app.out.iter().filter(|c| matches!(c, Cmd::Subscribe { agent, call } if agent == "worker" && call.verb == "watch")).count();
+        renderer(&mut app, "worker", Some(&sub));
+        renderer(&mut app, "worker", Some(&sub));
+        assert_eq!(count(&app), 1);
+        renderer(&mut app, "worker", Some(VIEW));
+        renderer(&mut app, "worker", Some(&sub));
+        assert_eq!(count(&app), 2, "a view that dropped it and took it again is sent it again");
     }
 
     /// The rows the agent ANNOUNCES after the ack are read from where the last read
