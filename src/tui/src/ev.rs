@@ -239,11 +239,6 @@ pub enum Cmd {
         texts: serde_json::Map<String, Value>,
         key: Option<crate::kern::wizard::KeyIn>,
     },
-    /// SHELL-LOCAL, never on the wire: select `agent`. The Activity page's Enter. The
-    /// app handles it before the runner sees the queue.
-    Jump {
-        agent: AgentId,
-    },
     Quit,
 }
 
@@ -258,7 +253,7 @@ impl Cmd {
             Cmd::Rows { .. } => What::Rows,
             Cmd::Reflect { .. } | Cmd::Renderer { .. } => What::Reflect,
             Cmd::Send { .. } | Cmd::Typed { .. } => What::Send,
-            Cmd::Watch(_) | Cmd::Subscribe { .. } | Cmd::Jump { .. } | Cmd::Quit => What::Ps,
+            Cmd::Watch(_) | Cmd::Subscribe { .. } | Cmd::Quit => What::Ps,
             Cmd::Stream { .. } => What::Send,
             Cmd::OpenTerminal { .. } | Cmd::CloseTerminal => What::Act,
             Cmd::Backends | Cmd::Keys | Cmd::KeyMode | Cmd::Saved | Cmd::Prefer { .. } => What::Act,

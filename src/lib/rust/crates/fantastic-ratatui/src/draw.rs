@@ -89,7 +89,9 @@ fn draw_block(b: &RatatuiBlock, reply: &Value, state: &mut ViewState, focused: b
             let selected = Style::default().add_modifier(Modifier::REVERSED);
             if let Some(cols) = &b.columns {
                 let header = Row::new(cols.iter().map(|c| c.label.clone())).style(Style::default().add_modifier(Modifier::BOLD));
-                let rows: Vec<Row> = array(reply, b.rows.as_deref())
+                let data = array(reply, b.rows.as_deref());
+                state.follow(&b.id, data.len());
+                let rows: Vec<Row> = data
                     .iter()
                     .map(|r| Row::new(cols.iter().map(|c| {
                         let t = text_at(r, &c.path);
@@ -108,7 +110,9 @@ fn draw_block(b: &RatatuiBlock, reply: &Value, state: &mut ViewState, focused: b
         }
         Widget::List => {
             let spans = b.item.as_deref().unwrap_or(&[]);
-            let items: Vec<ListItem> = array(reply, b.items.as_deref()).iter().map(|it| ListItem::new(line(spans, it))).collect();
+            let data = array(reply, b.items.as_deref());
+            state.follow(&b.id, data.len());
+            let items: Vec<ListItem> = data.iter().map(|it| ListItem::new(line(spans, it))).collect();
             let list = List::new(items).block(block).highlight_style(Style::default().add_modifier(Modifier::REVERSED));
             StatefulWidget::render(list, area, buf, state.lists.entry(b.id.clone()).or_default());
         }

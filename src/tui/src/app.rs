@@ -17,7 +17,6 @@ use serde_json::{json, Value};
 use crate::env::ClientCfg;
 use crate::ev::{Cmd, Ev, Got, LinkEv, What};
 use crate::kern::model::{AgentId, KernelErr, Record, RowId, Task, TreeNode};
-use crate::panel::activity::{ActivityPanel, ACTIVITY_ID};
 use crate::panel::ratatui_panel::RatatuiPanel;
 use crate::panel::setup::{SetupPanel, SETUP_ID};
 use crate::panel::{self, Cx, Panel, PanelKind};
@@ -25,7 +24,6 @@ use crate::presence::Presence;
 use crate::kern::terminal::TERM_ID;
 use crate::ui::layout::{COMPOSER_H, STATUS_H, TITLE_H, TREE_W};
 use crate::store::Store;
-use crate::thread;
 use crate::ui::composer::{Composer, Mode};
 use crate::ui::tree::{self, TreeRow};
 
@@ -103,9 +101,6 @@ pub struct App {
     renderer_asked: HashMap<AgentId, (Option<String>, Option<Value>)>,
     /// The `subscribe` call already sent to each agent, so a view read again sends none twice.
     subscribed: HashMap<AgentId, fantastic_ratatui::Call>,
-    /// Per agent, how many messages are waiting on the human. DERIVED from rows,
-    /// which is the whole of "waiting" in an async system.
-    pub waiting: HashMap<AgentId, usize>,
 
     // ── the right pane ───────────────────────────────────────────────────
     pub panels: HashMap<AgentId, Box<dyn Panel>>,
@@ -187,7 +182,6 @@ impl App {
             views: HashMap::new(),
             renderer_asked: HashMap::new(),
             subscribed: HashMap::new(),
-            waiting: HashMap::new(),
             panels: HashMap::new(),
             focus: Focus::Tree,
             screen: ratatui::layout::Rect::default(),
@@ -226,45 +220,9 @@ impl App {
         self.out.push(c);
     }
 
-    /// The queue the runner gets. Shell-local commands are handled here and
-    /// never leave the app.
+    /// The queue the runner gets.
     pub fn drain_cmds(&mut self) -> Vec<Cmd> {
-        let mut out = Vec::new();
-        // A jump can queue more (the selected panel's first reads), so loop.
-        while !self.out.is_empty() {
-            for c in std::mem::take(&mut self.out) {
-                match c {
-                    Cmd::Jump { agent } => self.jump(agent),
-                    c => out.push(c),
-                }
-            }
-        }
-        out
-    }
-
-    /// Select `agent` (the row the human jumped from is not placed: its ratatui view draws
-    /// the conversation). A filter that hides the agent is dropped, and a collapsed ancestor
-    /// is opened, because the human asked to SEE it.
-    fn jump(&mut self, agent: AgentId) {
-        if !self.trows.iter().any(|r| r.id == agent) {
-            self.filter = None;
-            self.filtering = false;
-            if let Some(t) = &self.tree {
-                for id in ancestors(t, &agent) {
-                    self.collapsed.remove(&id);
-                }
-            }
-            self.reflow();
-        }
-        let Some(i) = self.trows.iter().position(|r| r.id == agent) else {
-            self.note(format!("{agent} is not in the tree any more."));
-            return;
-        };
-        self.sel = i;
-        let kind = self.trows[i].kind;
-        self.select(agent, kind);
-        self.focus = Focus::Panel;
-        self.dirty = true;
+        std::mem::take(&mut self.out)
     }
 
     /// Select agent `agent` (a filter that hides it is dropped, a collapsed
@@ -546,9 +504,6 @@ impl App {
         let fresh = !self.panels.contains_key(&agent);
         if fresh {
             let mut p = panel::make(kind, &agent);
-            if let Some(a) = p.as_any_mut().downcast_mut::<ActivityPanel>() {
-                a.set_agents(self.all_agents());
-            }
             if let (Some(r), Some(v)) = (p.as_any_mut().downcast_mut::<RatatuiPanel>(), self.views.get(&agent)) {
                 r.set_view(v.clone(), &mut self.out);
             }
@@ -633,7 +588,6 @@ impl App {
             collapsed: &self.collapsed,
             filter: self.filter.as_deref(),
             tasks: &self.tasks,
-            waiting: &self.waiting,
             done: &self.done,
             ratatui: &self.ratatui,
         });
@@ -646,7 +600,6 @@ impl App {
                 collapsed: &HashSet::new(),
                 filter: self.filter.as_deref(),
                 tasks: &self.tasks,
-                waiting: &self.waiting,
                 done: &self.done,
                 ratatui: &self.ratatui,
             });
@@ -661,22 +614,6 @@ impl App {
             self.trows = rows;
             self.system_folded = folded;
         }
-        // THE ACTIVITY ROW: right under the kernel's own row, never while
-        // filtering (a filter lists agents, and this is not one).
-        if self.filter.is_none() && !self.trows.is_empty() {
-            let open: usize = self.waiting.values().sum();
-            self.trows.insert(1, TreeRow {
-                id: ACTIVITY_ID.into(),
-                depth: 1,
-                label: "Activity".into(),
-                kind: PanelKind::Activity,
-                live: false,
-                has_children: false,
-                collapsed: false,
-                presence: if open > 0 { Presence::Blocked } else { Presence::Idle },
-                inquiries: open,
-            });
-        }
         // THE SET-UP ROW, last: how a new ai agent gets written.
         if self.filter.is_none() && !self.trows.is_empty() {
             self.trows.push(TreeRow {
@@ -688,14 +625,7 @@ impl App {
                 has_children: false,
                 collapsed: false,
                 presence: Presence::Idle,
-                inquiries: 0,
             });
-        }
-        let agents = self.all_agents();
-        if let Some(p) = self.panels.get_mut(ACTIVITY_ID) {
-            if let Some(a) = p.as_any_mut().downcast_mut::<ActivityPanel>() {
-                a.set_agents(agents);
-            }
         }
         // The selection follows the AGENT, not the index: a new agent appearing
         // above it must not move the human's cursor onto something else. A
@@ -871,10 +801,6 @@ impl App {
                 } else {
                     self.store.apply_page(&agent, rows);
                 }
-                // "Waiting on you" is a QUERY over rows. Recomputed here, where the
-                // rows changed, and nowhere else.
-                let n = thread::waiting_for(&self.store, &agent, &self.cfg.user).len();
-                self.waiting.insert(agent, n);
                 // NO STAMP HERE: the read's own stamp went down when it was asked
                 // (`due`). An event that came while it was out (a row the agent took
                 // after the read was answered) cleared it, and the next `due` reads
@@ -1015,9 +941,6 @@ impl App {
             hot.push(self.root_id.clone());
         }
         match self.selected().cloned() {
-            // The Activity page reads every agent's rows, so while it is on
-            // screen every agent is hot.
-            Some(a) if a == ACTIVITY_ID => hot.extend(self.all_agents()),
             // Other pages that are not agents read nothing of their own.
             Some(a) if a.starts_with('#') => {}
             Some(a) => hot.push(a),
@@ -1035,7 +958,7 @@ impl App {
             // A panel that keeps no conversation is not polled for rows. A terminal
             // and a file surface are streams and listings, not logs.
             let wants_rows = self.panels.get(&a).map(|p| p.needs().rows).unwrap_or(true);
-            if !wants_rows && Some(&a) != self.selected() && self.selected().map(String::as_str) != Some(ACTIVITY_ID) {
+            if !wants_rows && Some(&a) != self.selected() {
                 continue;
             }
             // EVENT-DRIVEN (owner 2026-10-08: no idle loops): an agent's rows are

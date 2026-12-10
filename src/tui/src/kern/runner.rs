@@ -126,7 +126,7 @@ impl Runner {
 
     async fn one(&self, cmd: Cmd) {
         match &cmd {
-            Cmd::Quit | Cmd::Jump { .. } => {}
+            Cmd::Quit => {}
 
             Cmd::Watch(agent) => self.watch(agent).await,
 

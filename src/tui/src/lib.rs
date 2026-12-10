@@ -54,7 +54,6 @@ mod sys;
 mod tags;
 mod theme;
 mod theme_gen;
-mod thread;
 mod tty;
 mod ui;
 mod vm;

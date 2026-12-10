@@ -9,7 +9,6 @@
 //! which shows the agent's reflect and lets the human call any verb it declares. That is
 //! what makes a kernel the shell has never seen usable the day it is written.
 
-pub mod activity;
 pub mod generic;
 pub mod ratatui_panel;
 pub mod setup;
@@ -27,8 +26,6 @@ pub enum PanelKind {
     Terminal,
     /// Anything else: reflect plus verb entry.
     Generic,
-    /// Not an agent: every open question to the human, across all of them.
-    Activity,
     /// Not an agent: the page that writes a new ai agent's record.
     Setup,
     /// Any agent that ships a ratatui view: blocks drawn from data.
@@ -54,7 +51,6 @@ impl PanelKind {
         match self {
             PanelKind::Terminal => "terminal",
             PanelKind::Generic => "agent",
-            PanelKind::Activity => "activity",
             PanelKind::Setup => "setup",
             PanelKind::Ratatui => "ratatui",
         }
@@ -165,7 +161,6 @@ pub fn make(kind: PanelKind, agent: &AgentId) -> Box<dyn Panel> {
     match kind {
         PanelKind::Terminal => Box::new(terminal::TerminalPanel::new(agent.clone())),
         PanelKind::Generic => Box::new(generic::GenericPanel::new(agent.clone())),
-        PanelKind::Activity => Box::new(activity::ActivityPanel::new()),
         PanelKind::Setup => Box::new(setup::SetupPanel::new()),
         PanelKind::Ratatui => Box::new(ratatui_panel::RatatuiPanel::new(agent.clone())),
     }
@@ -187,7 +182,7 @@ mod tests {
     fn make_builds_a_panel_of_the_requested_kind() {
         let a: AgentId = "x".into();
         let mut labels = std::collections::HashSet::new();
-        for k in [PanelKind::Terminal, PanelKind::Generic, PanelKind::Activity, PanelKind::Setup, PanelKind::Ratatui] {
+        for k in [PanelKind::Terminal, PanelKind::Generic, PanelKind::Setup, PanelKind::Ratatui] {
             assert_eq!(make(k, &a).kind(), k);
             assert!(labels.insert(k.label()), "{}", k.label());
         }

@@ -180,3 +180,51 @@ fn a_value_with_line_breaks_and_tabs_draws_on_one_line() {
     let text = rows(&buf).join("\n");
     assert!(text.contains("one two    x") && text.contains("up down"), "{text}");
 }
+
+fn names_view() -> fantastic_ratatui::RatatuiView {
+    parse(r#"{"layout": {"direction": "Vertical", "constraints": [{"Length": 5}]},
+      "blocks": [{"id": "names", "widget": "list", "items": "names", "item": [{"path": "n"}]}]}"#)
+        .unwrap()
+}
+
+fn names(n: usize) -> Replies {
+    let mut r = Replies::new();
+    r.insert("names".into(), json!({"names": (0..n).map(|i| json!({"n": format!("row{i}")})).collect::<Vec<_>>()}));
+    r
+}
+
+fn drawn_names(view: &fantastic_ratatui::RatatuiView, r: &Replies, state: &mut ViewState) -> String {
+    let area = Rect::new(0, 0, 12, 5);
+    let mut buf = Buffer::empty(area);
+    draw(view, r, state, area, &mut buf);
+    rows(&buf).join("\n")
+}
+
+#[test]
+fn a_list_starts_at_its_end_and_follows_new_rows_until_scrolled_up() {
+    let view = names_view();
+    let mut state = ViewState::default();
+    let text = drawn_names(&view, &names(10), &mut state);
+    assert!(text.contains("row9") && !text.contains("row0"), "starts at the end:\n{text}");
+    assert_eq!(state.selected("names"), Some(9));
+    // a new row moves the window while the list follows
+    let text = drawn_names(&view, &names(11), &mut state);
+    assert!(text.contains("row10"), "follows:\n{text}");
+    // scrolled up: new rows leave the window where it is
+    state.move_selection("names", -1, 11);
+    state.move_selection("names", -1, 11);
+    assert_eq!(state.selected("names"), Some(8));
+    let text = drawn_names(&view, &names(13), &mut state);
+    assert_eq!(state.selected("names"), Some(8));
+    assert!(!text.contains("row12"), "held:\n{text}");
+    // scrolling back to the end resumes following
+    state.move_selection("names", 99, 13);
+    assert_eq!(state.selected("names"), Some(12));
+    let text = drawn_names(&view, &names(15), &mut state);
+    assert_eq!(state.selected("names"), Some(14));
+    assert!(text.contains("row14"), "resumed:\n{text}");
+    // rows that shrink under a held selection keep it inside the rows
+    state.move_selection("names", -3, 15);
+    drawn_names(&view, &names(5), &mut state);
+    assert_eq!(state.selected("names"), Some(4));
+}

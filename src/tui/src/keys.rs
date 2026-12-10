@@ -87,11 +87,6 @@ pub const TABLE: &[Binding] = &[
     },
     Binding {
         scope: "tree",
-        keys: "n",
-        does: "next agent with an open question",
-    },
-    Binding {
-        scope: "tree",
         keys: "/",
         does: "filter by substring",
     },
@@ -149,11 +144,6 @@ pub const TABLE: &[Binding] = &[
         scope: "ai",
         keys: "Esc",
         does: "widen one level, then leave the pane",
-    },
-    Binding {
-        scope: "ai",
-        keys: "n",
-        does: "next thread waiting on you",
     },
     Binding {
         scope: "ai",
@@ -542,17 +532,6 @@ fn tree_key(app: &mut App, k: KeyEvent) {
         KeyCode::Esc if app.filter.is_some() => {
             app.filter = None;
             app.reflow();
-        }
-        KeyCode::Char('n') => {
-            // The next agent with an open question, wrapping.
-            let start = app.sel;
-            for step in 1..=n {
-                let i = (start + step) % n.max(1);
-                if app.trows.get(i).map(|r| r.inquiries > 0 && r.kind != PanelKind::Activity).unwrap_or(false) {
-                    app.sel = i;
-                    break;
-                }
-            }
         }
         KeyCode::Enter => {
             if let Some(id) = app.selected().cloned() {

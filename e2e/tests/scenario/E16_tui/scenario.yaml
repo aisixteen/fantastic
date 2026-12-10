@@ -100,8 +100,6 @@ runs:
       key down
       wait 200
       key down
-      wait 200
-      key down
       key down
       wait 300
       key enter
@@ -112,8 +110,8 @@ runs:
       key ctrl-c
       exit 8000
     frames:
-      # Activity, `kernel_memory` (the kernel's RAM store), `sidebar` (with `kernels` and `agents`, #871) and `user` sit under the kernel's row; mcp is the last row of user's tree above `mcp_config`: twenty-two down (cli_credentials and page_credentials are two rows; pinned against the frame, 2026-12-07)
-      live: {contains: [exec, files, user, "✉ Activity"], contains_block_title: false}
+      # `kernel_memory` (the kernel's RAM store), `sidebar` (with `kernels` and `agents`, #871) and `user` sit under the kernel's row; mcp is the last row of user's tree above `mcp_config`: twenty-one down (cli_credentials and page_credentials are two rows; pinned against the frame, 2026-12-07)
+      live: {contains: [exec, files, user], contains_block_title: false}
       # mcp has no specific view: who it is, the lines it holds, its verbs
       default_view:
         contains: ["  mcp  ", "LINES · may reach", "VERBS"]
@@ -122,27 +120,7 @@ runs:
       lock_released: true
       no_kernel_rows: true
 
-  # ── 3 · the Activity page: every open question to the human, none here ─────
-  - name: activity
-    script: |
-      wait 2500
-      key down
-      wait 300
-      key enter
-      wait 800
-      shot activity
-      key ctrl-c
-      wait 150
-      key ctrl-c
-      exit 8000
-    frames:
-      activity:
-        contains: ["✉ Activity  0 open · 0 answered", "OPEN · 0", "nothing waiting on you", "ANSWERED · 0"]
-    after_exit:
-      exit_code: 0
-      lock_released: true
-
-  # ── 4 · the in-app terminal: `t` opens $SHELL below the page as an agent,
+  # ── 3 · the in-app terminal: `t` opens $SHELL below the page as an agent,
   #       typed keys reach it, Esc hands the keyboard back, `t` closes it ─────
   - name: terminal
     # a line whose OUTPUT is the answer, not its echo — per shell (`oslayer.for_os`)
@@ -174,7 +152,7 @@ runs:
       lock_released: true
       files_absent: [.fantastic/agents/user/agents/term/agent.yaml]
 
-  # ── 5 · the sidebar's three views: v flat, < rail, > back ─────────────────
+  # ── 4 · the sidebar's three views: v flat, < rail, > back ─────────────────
   - name: sidebar
     script: |
       wait 2500
@@ -205,7 +183,7 @@ runs:
       exit_code: 0
       lock_released: true
 
-  # ── 6 · the set-up page: four fields, no defaults, nothing written unasked.
+  # ── 5 · the set-up page: four fields, no defaults, nothing written unasked.
   #       This build links no ai backend, so every provider is "not in this
   #       build" and picking one is refused in place, naming it.
   - name: setup
@@ -234,14 +212,14 @@ runs:
       exit_code: 0
       lock_released: true
 
-  # ── 7 · the mouse: a click on a sidebar row selects and opens it ──────────
-  #       (the tree box's border is row 0: mcp, twenty-two rows below the kernel's,
-  #       is screen row 23; the agent list starts after the 9-column kernel list,
+  # ── 6 · the mouse: a click on a sidebar row selects and opens it ──────────
+  #       (the tree box's border is row 0: mcp, twenty-one rows below the kernel's,
+  #       is screen row 22; the agent list starts after the 9-column kernel list,
   #       #871 — pinned against the frame, 2026-12-05)
   - name: mouse
     script: |
       wait 2500
-      click 17 23
+      click 17 22
       wait 800
       shot clicked
       key ctrl-c
@@ -254,7 +232,7 @@ runs:
       exit_code: 0
       lock_released: true
 
-  # ── 8 · a kernel runs headless on a far state folder: `fantastic --statedir`
+  # ── 7 · a kernel runs headless on a far state folder: `fantastic --statedir`
   #       finds it from the work dir and attaches as a thin client, which is told
   #       the kernel has no terminal view ─────────────────────────────────────
   - name: attach_far
