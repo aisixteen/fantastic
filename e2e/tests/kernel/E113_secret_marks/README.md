@@ -5,8 +5,8 @@ Free: no model. A `file_bridge` under the REST leg on the packaged host of
 `X-Fantastic-Secret`, a ws `call` frame's `secret`) and a nested mark rides an
 `update_agent`. It proves the handler gets the CLEAR value (file on disk,
 read-back, stored record) while the call rows in the memory store (both the
-onward call and the leg's `inbound_call`, marked under `item.payload.`) show
-`[secret]`, and that a malformed header or frame field is `bad_arg` `secret`
+onward call and the leg's `inbound_call`, marked under `item.payload.`) keep a
+`{type, bytes}` digest and the marks, never a value, and that a malformed header or frame field is `bad_arg` `secret`
 and the refused write never runs. What the kernel does with a mark (state
 stream, a watcher's mirror, a mark naming nothing, a `type` mark) is in
 `fantastic-kernel`'s unit tests, `src/send/wire_tests.rs`. The checks are listed
