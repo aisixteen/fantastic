@@ -281,7 +281,7 @@ impl Kernel {
             return None;
         }
         Some(self.lacks(sender_id, &target.id, target.id.as_str(), verb, || {
-            format!("holds no call {} on", fantastic_bundle::py_repr(verb))
+            format!("holds no call {} on", fantastic_bundle::quote_str(verb))
         }))
     }
 
@@ -302,10 +302,10 @@ impl Kernel {
         if !self.covers(caller, target) {
             return crate::refusal::unknown_agent(shown);
         }
-        let t = fantastic_bundle::py_repr(target.as_str());
+        let t = fantastic_bundle::quote_str(target.as_str());
         crate::refusal::not_allowed(
             arg,
-            format!("{} {} {t}", fantastic_bundle::py_repr(caller.as_str()), what()),
+            format!("{} {} {t}", fantastic_bundle::quote_str(caller.as_str()), what()),
             format!("your lines on {t} do not hold it; ask whoever holds a wider line"),
         )
     }
@@ -355,7 +355,7 @@ impl Kernel {
             return crate::verbs::unknown_verb(target.id.as_str(), &json!(verb), &callable);
         }
         self.lacks(caller, &target.id, shown, verb, || {
-            format!("holds no call {} on", fantastic_bundle::py_repr(verb))
+            format!("holds no call {} on", fantastic_bundle::quote_str(verb))
         })
     }
 }

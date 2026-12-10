@@ -21,7 +21,7 @@ use crate::helpers::mint_batch_token;
 use crate::history_view::point_to_docs;
 use crate::state::state_for;
 use crate::tool_parse::calls_of;
-use fantastic_bundle::{py_repr, py_repr_value, py_strip};
+use fantastic_bundle::{quote_str, py_repr_value, py_strip};
 use fantastic_kernel::outcome::Status;
 use fantastic_kernel::{AgentId, Item, Kernel};
 use serde_json::{json, Map, Value};
@@ -61,7 +61,7 @@ pub fn no_payload_error(target: &str) -> String {
     format!(
         "send to {} carried no payload, so nothing was dispatched. \
          A call names its verb in `type`, e.g. \"type\": \"reflect\".",
-        py_repr(target)
+        quote_str(target)
     )
 }
 
@@ -896,8 +896,8 @@ async fn route_typed(self_id: AgentId, kernel: Arc<Kernel>, routed: Routed, peer
                          `reply_to` is where this call's reply goes (left out: back to \
                          you) and never reaches the target — an argument of the \
                          target's verb needs the name its docs give.",
-                        py_repr(rt),
-                        py_repr(target)
+                        quote_str(rt),
+                        quote_str(target)
                     ),
                     "target": target,
                     "reply_to": rt,

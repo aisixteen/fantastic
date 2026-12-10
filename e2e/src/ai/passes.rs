@@ -7,7 +7,7 @@
 //! starts, `done` or `failed` when it ends.
 
 use crate::host::HostKernel;
-use super::proxy::py_repr;
+use super::proxy::quote_str;
 use crate::value::truthy;
 use crate::fixtures::passes::Watch;
 use crate::Result;
@@ -588,7 +588,7 @@ impl ChainEnd {
         // identical from the transcript.
         let table: Vec<String> = rows
             .iter()
-            .map(|t| format!("({}, {})", py_repr(&t["agent"]), py_repr(&t["verb"])))
+            .map(|t| format!("({}, {})", quote_str(&t["agent"]), quote_str(&t["verb"])))
             .collect();
         Ok((
             format!(

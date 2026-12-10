@@ -264,7 +264,7 @@ async fn steps(k: &HostKernel, bk: &fantastic_e2e::ai::backends::Backend, work: 
     println!(
         "     read row={}  request 3's part of it={}  recalls after 3={}  calls to {FILES} after 1={}",
         read_id.clone().unwrap_or(Value::Null),
-        fantastic_e2e::ai::proxy::py_repr(&Value::Array(held.iter().map(|v| (*v).clone()).collect())),
+        fantastic_e2e::ai::proxy::quote_str(&Value::Array(held.iter().map(|v| (*v).clone()).collect())),
         recalls.len(),
         to_files.len()
     );

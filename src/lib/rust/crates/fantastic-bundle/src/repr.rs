@@ -13,7 +13,7 @@ use crate::unicode::is_printable;
 /// every other C0 control and DEL is `\xHH`; a non-ASCII character
 /// that is not printable is `\xHH`, `\uHHHH` or `\UHHHHHHHH`.
 #[must_use]
-pub fn py_repr(s: &str) -> String {
+pub fn quote_str(s: &str) -> String {
     let quote = if s.contains('\'') && !s.contains('"') {
         '"'
     } else {
@@ -64,7 +64,7 @@ fn write_repr(v: &Value, out: &mut String) {
         Value::Bool(true) => out.push_str("True"),
         Value::Bool(false) => out.push_str("False"),
         Value::Number(n) => out.push_str(&number_repr(n)),
-        Value::String(s) => out.push_str(&py_repr(s)),
+        Value::String(s) => out.push_str(&quote_str(s)),
         Value::Array(items) => {
             out.push('[');
             for (i, item) in items.iter().enumerate() {
@@ -81,7 +81,7 @@ fn write_repr(v: &Value, out: &mut String) {
                 if i > 0 {
                     out.push_str(", ");
                 }
-                out.push_str(&py_repr(k));
+                out.push_str(&quote_str(k));
                 out.push_str(": ");
                 write_repr(item, out);
             }

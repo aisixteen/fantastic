@@ -7,7 +7,7 @@
 //! replace), the tmp judged by the TARGET path's exposure.
 
 use crate::{allow_list, clamped, fs, gate_path, norm, readonly_refusal, verbs};
-use fantastic_bundle::py_repr;
+use fantastic_bundle::quote_str;
 use fantastic_kernel::refusal as rf;
 use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
@@ -186,7 +186,7 @@ fn not_found(root: &std::path::Path, path: &str) -> Value {
     let hint = crate::fs::not_found_hint(root, path);
     let mut v = rf::refusal(
         rf::NOT_FOUND,
-        format!("file {} not found{hint}", py_repr(path)),
+        format!("file {} not found{hint}", quote_str(path)),
     );
     rf::with(&mut v, "path", json!(path));
     v
@@ -506,7 +506,7 @@ async fn edit(
                 return rf::bad(
                     "edit",
                     "edits",
-                    &format!("edit {i} ({}): no block names it", py_repr(path)),
+                    &format!("edit {i} ({}): no block names it", quote_str(path)),
                 );
             }
             if let Some(stated) = e.hunks.map(std::num::NonZeroU64::get) {
@@ -517,7 +517,7 @@ async fn edit(
                         &format!(
                             "edit {i} ({}): hunks says {stated}, the blob has {} \
                              block(s) naming it — leave hunks out",
-                            py_repr(path),
+                            quote_str(path),
                             mine.len()
                         ),
                     );
@@ -542,7 +542,7 @@ async fn edit(
                 return rf::bad(
                     "edit",
                     "edits",
-                    &format!("edit {i} ({}): `hunks` (int >= 1)", py_repr(path)),
+                    &format!("edit {i} ({}): `hunks` (int >= 1)", quote_str(path)),
                 );
             };
             usize::try_from(n).unwrap_or(usize::MAX)
@@ -619,7 +619,7 @@ fn edit_txn(
             return rf::bad(
                 "edit",
                 "edits",
-                &format!("{}: a utf-8 text file", py_repr(&e.path)),
+                &format!("{}: a utf-8 text file", quote_str(&e.path)),
             );
         };
         for (idx, (search, replace)) in e.hunks.iter().enumerate() {
@@ -713,7 +713,7 @@ async fn undo(
     let Some(slot) = st.slots().get(&slot_key).cloned() else {
         let mut v = rf::refusal_hint(
             rf::NOT_FOUND,
-            format!("undo: nothing to undo for {}", py_repr(path)),
+            format!("undo: nothing to undo for {}", quote_str(path)),
             "the slot holds what the LAST write/edit/append on this path replaced; it \
              lives in RAM, one per path, and is gone after a restart",
         );

@@ -80,7 +80,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
-use fantastic_bundle::{py_json_dumps, py_repr, py_repr_value, py_strip};
+use fantastic_bundle::{py_json_dumps, quote_str, py_repr_value, py_strip};
 use fantastic_file::fs;
 use fantastic_kernel::bundle::{BundleError, Handler, Reply};
 use serde::Deserialize;
@@ -141,7 +141,7 @@ fn entry_map(entry: &Value) -> Map<String, Value> {
 }
 
 fn no_such_ref(r: &str) -> Value {
-    let mut out = refusal(NOT_FOUND, format!("{NAME}: no such ref {}", py_repr(r)));
+    let mut out = refusal(NOT_FOUND, format!("{NAME}: no such ref {}", quote_str(r)));
     with(&mut out, "arg", json!("ref"));
     out
 }
@@ -282,9 +282,9 @@ fn host_mismatch(r: &str, bound: &Value, other: Option<&str>) -> Value {
         BAD_ARG,
         format!(
             "{NAME}: ref {} is bound to host {}, not {} — refused, nothing read",
-            py_repr(r),
+            quote_str(r),
             py_repr_value(bound),
-            other.map_or_else(|| "None".to_string(), py_repr)
+            other.map_or_else(|| "None".to_string(), quote_str)
         ),
     );
     with(&mut out, "arg", json!("host"));
@@ -488,8 +488,8 @@ fn env_get(rec: &Map<String, Value>, r: &str) -> Result<Option<Map<String, Value
                     "LookupError",
                     format!(
                         "{NAME}: ref {} reads {} from ${var}, which is unset",
-                        py_repr(r),
-                        py_repr(field)
+                        quote_str(r),
+                        quote_str(field)
                     ),
                 ));
             }
@@ -802,7 +802,7 @@ impl CredentialStoreBundle {
         let Some(fields) = fields.filter(|f| !f.is_empty()) else {
             let mut out = refusal(
                 NOT_FOUND,
-                format!("{NAME}: ref {} has no value in the backend", py_repr(r)),
+                format!("{NAME}: ref {} has no value in the backend", quote_str(r)),
             );
             with(&mut out, "arg", json!("ref"));
             return Ok(out);

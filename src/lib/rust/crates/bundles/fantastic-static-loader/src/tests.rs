@@ -304,7 +304,7 @@ async fn an_unreadable_manifest_is_reported_at_boot() {
             "error": format!(
                 "static_loader: cannot read manifest 'nope.yaml': \
                  [Errno 2] No such file or directory: {}",
-                fantastic_bundle::py_repr(&abs.to_string_lossy())
+                fantastic_bundle::quote_str(&abs.to_string_lossy())
             ),
             "booted": false,
         })
@@ -486,7 +486,7 @@ fn an_absolute_manifest_inside_the_state_folder_is_refused() {
     assert!(
         err.starts_with(&format!(
             "static_loader: cannot read manifest {q}: fs: path {q} escapes root",
-            q = fantastic_bundle::py_repr(&abs.to_string_lossy())
+            q = fantastic_bundle::quote_str(&abs.to_string_lossy())
         )),
         "{err}"
     );
@@ -509,7 +509,7 @@ fn a_symlinked_manifest_escaping_the_state_folder_is_refused() {
     assert!(
         err.starts_with(&format!(
             "static_loader: cannot read manifest {q}: fs: path {q} escapes root",
-            q = fantastic_bundle::py_repr(&rel_link)
+            q = fantastic_bundle::quote_str(&rel_link)
         )),
         "{err}"
     );
@@ -535,7 +535,7 @@ fn a_falsy_yaml_document_boots_empty() {
         load_manifest(&agent, &state()).unwrap_err(),
         format!(
             "static_loader: manifest {} must be a mapping with `agents:`",
-            fantastic_bundle::py_repr(&rel)
+            fantastic_bundle::quote_str(&rel)
         )
     );
     drop(fixture);
@@ -747,7 +747,7 @@ fn an_unhashable_mapping_key_is_invalid_yaml() {
         assert!(
             err.starts_with(&format!(
                 "static_loader: manifest {} is not valid YAML: ",
-                fantastic_bundle::py_repr(&rel)
+                fantastic_bundle::quote_str(&rel)
             )) && err.contains("found unhashable key"),
             "{doc:?}: {err}"
         );

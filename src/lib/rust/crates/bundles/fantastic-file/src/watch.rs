@@ -22,7 +22,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 
-use fantastic_bundle::py_repr;
+use fantastic_bundle::quote_str;
 use fantastic_kernel::{refusal as rf, AgentId, Kernel};
 use notify::event::EventKind;
 use notify::{RecommendedWatcher, RecursiveMode, Watcher};
@@ -313,7 +313,7 @@ impl Watches {
                     rf::TRANSPORT_ERROR,
                     format!(
                         "watch_path {}: the disk watch cannot be armed: {e}",
-                        py_repr(&norm)
+                        quote_str(&norm)
                     ),
                     "check that the path and its folder are readable",
                 );

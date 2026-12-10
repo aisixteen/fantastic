@@ -223,8 +223,8 @@ fn no_handler_module_refusal(id: &str, verb: &str) -> Value {
         crate::refusal::UNHANDLED,
         format!(
             "agent {} has no handler_module; cannot answer verb {}",
-            fantastic_bundle::py_repr(id),
-            fantastic_bundle::py_repr(verb)
+            fantastic_bundle::quote_str(id),
+            fantastic_bundle::quote_str(verb)
         ),
     );
     crate::refusal::with(&mut r, "verb", json!(verb));
@@ -237,7 +237,7 @@ fn no_handler_module_refusal(id: &str, verb: &str) -> Value {
 /// bundle is (`No module named 'absent_bundle'` for `absent_bundle.tools`).
 pub(crate) fn no_module_named(hm: &str) -> String {
     let top = hm.split('.').next().unwrap_or(hm);
-    format!("No module named {}", fantastic_bundle::py_repr(top))
+    format!("No module named {}", fantastic_bundle::quote_str(top))
 }
 
 /// `agent <id!r>: handler_module <hm!r> cannot be imported in this runtime:
@@ -249,8 +249,8 @@ fn not_installed_refusal(id: &str, hm: &str, verb: &str) -> Value {
         format!(
             "agent {}: handler_module {} cannot be imported in this runtime: \
              ModuleNotFoundError: {}",
-            fantastic_bundle::py_repr(id),
-            fantastic_bundle::py_repr(hm),
+            fantastic_bundle::quote_str(id),
+            fantastic_bundle::quote_str(hm),
             no_module_named(hm),
         ),
     );
@@ -304,7 +304,7 @@ fn own_deadline_refusal(target: &AgentId, verb: &str, d: &Deadline, task_id: Val
         format!(
             "send: {} {} exceeded its {}s timeout; task cancelled",
             target,
-            fantastic_bundle::py_repr(verb),
+            fantastic_bundle::quote_str(verb),
             d.shown(),
         ),
     );
@@ -1729,7 +1729,7 @@ impl Kernel {
                         self.defers.forget(task_id);
                         self.cancel_task(&task_id).await;
                         // THE PROSE, verbatim: target id RAW, verb
-                        // `py_repr`-quoted, the timeout as given, plus `task_id`.
+                        // `quote_str`-quoted, the timeout as given, plus `task_id`.
                         let r = own_deadline_refusal(&target.id, verb, &d, json!(task_id.0));
                         return (r, Status::TimedOut, None);
                     }
@@ -1917,7 +1917,7 @@ impl Kernel {
         if self.inboxes.contains_key(watcher_id) {
             return None;
         }
-        let who = fantastic_bundle::py_repr(&watcher_id.0);
+        let who = fantastic_bundle::quote_str(&watcher_id.0);
         let mut r = crate::refusal::refusal_hint(
             crate::refusal::NO_CONSUMER,
             format!(

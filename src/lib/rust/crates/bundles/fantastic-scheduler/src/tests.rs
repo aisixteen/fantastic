@@ -1050,7 +1050,7 @@ async fn reflect_renders_every_declared_verb() {
     );
 }
 
-/// Refusals quote with `py_repr`.
+/// Refusals quote with `quote_str`.
 #[tokio::test]
 async fn refusal_text_quotes_values_with_py_repr() {
     let tmp = TempDir::new().unwrap();

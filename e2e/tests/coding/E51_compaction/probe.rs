@@ -100,7 +100,7 @@ to page it back. Then {DONE}.",
     }
     println!("  observed — passphrase reached answer.md: {}", if answered { "True" } else { "False" });
     let cs = rig.call("ai", json!({"type": "context_status"})).await?;
-    let show = |v: &Value| if v.is_null() { "None".to_string() } else { fantastic_e2e::ai::proxy::py_repr(v) };
+    let show = |v: &Value| if v.is_null() { "None".to_string() } else { fantastic_e2e::ai::proxy::quote_str(v) };
     println!("  observed context_status.last_projection = {}", show(&cs["last_projection"]));
     println!("  observed context_status.last_reaction   = {}", show(&cs["last_reaction"]));
     println!("  observed compactions = {} dropping {} messages total", conn.compactions().len(), dropped_total(&conn));

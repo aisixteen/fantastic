@@ -4,7 +4,7 @@
 //! the client side of `enable_client_permessage_deflate` (offer
 //! `client_max_window_bits`, accept what the server answers).
 
-use fantastic_bundle::py_repr;
+use fantastic_bundle::quote_str;
 
 /// The extension's registered name (case-sensitive, as python compares it).
 pub const NAME: &str = "permessage-deflate";
@@ -403,8 +403,8 @@ fn params_repr(params: &[ExtParam]) -> String {
         .map(|(n, v)| {
             format!(
                 "({}, {})",
-                py_repr(n),
-                v.as_deref().map_or("None".to_string(), py_repr)
+                quote_str(n),
+                v.as_deref().map_or("None".to_string(), quote_str)
             )
         })
         .collect();

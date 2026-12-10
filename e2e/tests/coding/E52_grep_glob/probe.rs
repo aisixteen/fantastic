@@ -8,7 +8,7 @@
 //! guessed path, or a read without line numbers all fail the exact-match score.
 
 use fantastic_e2e::ai::backends::{backend, Backend};
-use fantastic_e2e::ai::proxy::py_repr;
+use fantastic_e2e::ai::proxy::quote_str;
 use fantastic_e2e::agentic::common::{map, Rig, Solo};
 use fantastic_e2e::coding::{check, verdict_of};
 use fantastic_e2e::fixtures::token_hex;
@@ -69,7 +69,7 @@ async fn steps(rig: &Rig, bk: &Backend) -> Result<Outcome> {
     let (_, transcript) = rig.solo(bk, Solo { can, record: map(&[("file_bridge_id", json!(FB))]), task: TASK, client: "gg" }).await?;
     let content = rig.read("found.md").map_or_else(|| "<missing>".to_string(), |t| t.trim().to_string());
     let want = format!("{real_path}:{line_no}");
-    let note = format!("  (got {}, want {})", py_repr(&json!(content)), py_repr(&json!(want)));
+    let note = format!("  (got {}, want {})", quote_str(&json!(content)), quote_str(&json!(want)));
     let checks = vec![
         check(format!("the exact cfg hit, path AND line{note}"), content == want || content == format!("./{want}")),
         check(format!("the searcher organ ran{note}"), transcript.contains("grep") && transcript.contains(XID)),

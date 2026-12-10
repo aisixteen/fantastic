@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use crate::repr::py_repr;
+use crate::repr::quote_str;
 
 /// The C library's message for `errno` — what an `OSError` carries.
 #[must_use]
@@ -16,7 +16,7 @@ pub fn strerror(errno: i32) -> String {
 #[must_use]
 pub fn os_error_str(errno: i32, path: Option<&str>) -> String {
     match path {
-        Some(p) => format!("[Errno {errno}] {}: {}", strerror(errno), py_repr(p)),
+        Some(p) => format!("[Errno {errno}] {}: {}", strerror(errno), quote_str(p)),
         None => format!("[Errno {errno}] {}", strerror(errno)),
     }
 }
@@ -27,8 +27,8 @@ pub fn os_error_str2(errno: i32, path: &str, path2: &str) -> String {
     format!(
         "[Errno {errno}] {}: {} -> {}",
         strerror(errno),
-        py_repr(path),
-        py_repr(path2)
+        quote_str(path),
+        quote_str(path2)
     )
 }
 

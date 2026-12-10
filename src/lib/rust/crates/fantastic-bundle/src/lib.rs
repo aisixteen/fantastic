@@ -1,5 +1,5 @@
 //! The text formats every bundle shares: the quoted form of a value in a refusal
-//! (`py_repr`), the JSON text of a reflect or a persisted record (`py_json_dumps`),
+//! (`quote_str`), the JSON text of a reflect or a persisted record (`py_json_dumps`),
 //! an OS error's text, and the whitespace, line and path helpers. A bundle that
 //! needs one takes it from here, so there is ONE spelling of each, pinned by the
 //! vectors in `tests.rs`.
@@ -23,7 +23,7 @@ pub use oserror::{
 };
 pub use path::Step;
 pub use realpath::{as_posix, is_absolute, realpath};
-pub use repr::{py_float_repr, py_repr, py_repr_value, py_type_name};
+pub use repr::{py_float_repr, quote_str, py_repr_value, py_type_name};
 pub use text::{py_split_whitespace, py_splitlines, py_strip};
 pub use unicode::{is_alnum, is_printable, is_space};
 

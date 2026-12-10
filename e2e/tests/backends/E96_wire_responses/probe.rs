@@ -16,7 +16,7 @@
 //!   5. refused with a 400: native `tools`, `store:true`, `previous_response_id`.
 
 use fantastic_e2e::ai::backends::backend;
-use fantastic_e2e::ai::proxy::py_repr;
+use fantastic_e2e::ai::proxy::quote_str;
 use fantastic_e2e::ai::sse::{check, post_json, post_sse};
 use fantastic_e2e::probe::{require_env, Ctx, Probe};
 use fantastic_e2e::value::cut;
@@ -93,17 +93,17 @@ async fn main(ctx: Ctx) -> Result<Outcome> {
         c,
         "non-stream: object response, status completed",
         b["object"] == "response" && b["status"] == "completed",
-        &format!("object={} status={}", py_repr(&b["object"]), py_repr(&b["status"])),
+        &format!("object={} status={}", quote_str(&b["object"]), quote_str(&b["status"])),
     );
     let kinds: Vec<Value> = b["output"].as_array().into_iter().flatten().map(|it| it["type"].clone()).collect();
     check(
         c,
         "non-stream: message item carries output_text",
         !message_text(&b).trim().is_empty(),
-        &format!("items={} text={}", py_repr(&Value::Array(kinds.clone())), py_repr(&json!(cut(&message_text(&b), 60)))),
+        &format!("items={} text={}", quote_str(&Value::Array(kinds.clone())), quote_str(&json!(cut(&message_text(&b), 60)))),
     );
-    check(c, "non-stream: no function_call item", !kinds.iter().any(|k| k == "function_call"), &py_repr(&Value::Array(kinds)));
-    println!("     usage={}  (reported only — ai_core calibrates when present)", py_repr(&b["usage"]));
+    check(c, "non-stream: no function_call item", !kinds.iter().any(|k| k == "function_call"), &quote_str(&Value::Array(kinds)));
+    println!("     usage={}  (reported only — ai_core calibrates when present)", quote_str(&b["usage"]));
 
     // 2: stream
     let r = post_sse(&url, &h, &body(budget, true, json!({}))).await?;
@@ -132,7 +132,7 @@ async fn main(ctx: Ctx) -> Result<Outcome> {
         c,
         "stream: output deltas == output_text.done == final message",
         !deltas.trim().is_empty() && deltas == done && done == fin_text,
-        &format!("{} / {} / {}", py_repr(&json!(cut(&deltas, 40))), py_repr(&json!(cut(&done, 40))), py_repr(&json!(cut(&fin_text, 40)))),
+        &format!("{} / {} / {}", quote_str(&json!(cut(&deltas, 40))), quote_str(&json!(cut(&done, 40))), quote_str(&json!(cut(&fin_text, 40)))),
     );
     let reasoning: Vec<usize> = types
         .iter()
@@ -158,7 +158,7 @@ async fn main(ctx: Ctx) -> Result<Outcome> {
         c,
         "cut stream: response.incomplete last, reason max_output_tokens",
         last["type"] == "response.incomplete" && lr["status"] == "incomplete" && lr["incomplete_details"]["reason"] == "max_output_tokens",
-        &format!("last={} status={} details={}", py_repr(&last["type"]), py_repr(&lr["status"]), py_repr(&lr["incomplete_details"])),
+        &format!("last={} status={} details={}", quote_str(&last["type"]), quote_str(&lr["status"]), quote_str(&lr["incomplete_details"])),
     );
     check(c, "cut stream: closed by the server", r.closed, "");
     let r = post_json(&url, &h, &body(16, false, json!({}))).await?;
@@ -167,7 +167,7 @@ async fn main(ctx: Ctx) -> Result<Outcome> {
         c,
         "cut non-stream: status incomplete, reason max_output_tokens",
         b["status"] == "incomplete" && b["incomplete_details"]["reason"] == "max_output_tokens",
-        &format!("{} status={} details={}", r.status, py_repr(&b["status"]), py_repr(&b["incomplete_details"])),
+        &format!("{} status={} details={}", r.status, quote_str(&b["status"]), quote_str(&b["incomplete_details"])),
     );
 
     // 5: refusals — raw means no native tools; stateless means no server-side state

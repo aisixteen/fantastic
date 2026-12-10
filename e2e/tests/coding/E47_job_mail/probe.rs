@@ -111,6 +111,6 @@ When you have sent the steer, {DONE}."
         check("the model started the job", transcript.contains(r#""type":"start""#)),
         check("the model sent the steer mail", transcript.contains(r#""type":"steer""#)),
     ];
-    let fail = format!("a job_mail check failed (steered={})", fantastic_e2e::ai::proxy::py_repr(&serde_json::json!(steered)));
+    let fail = format!("a job_mail check failed (steered={})", fantastic_e2e::ai::proxy::quote_str(&serde_json::json!(steered)));
     Ok(verdict_of(&checks, "started a job and steered it live by mail", &fail))
 }

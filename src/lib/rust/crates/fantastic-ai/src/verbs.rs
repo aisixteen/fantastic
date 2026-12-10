@@ -13,7 +13,7 @@ use crate::model_format::pass::Pass;
 use crate::projection::{round3, TRIGGER};
 use crate::provider::Provider;
 use crate::state::{state_for, status_snapshot, CurrentEntry};
-use fantastic_bundle::{py_json_dumps, py_repr};
+use fantastic_bundle::{py_json_dumps, quote_str};
 use fantastic_kernel::bundle::BundleError;
 use fantastic_kernel::call_guard::{check_call_stack, CallStackRefusal};
 use fantastic_kernel::refusal::{
@@ -724,7 +724,7 @@ fn recall_page(agent_id: &AgentId, args: &Recall, kernel: &Kernel, model_window:
         let note = if let (Some(q), false) = (&q, full.is_empty()) {
             format!(
                 "query {} matched none of the {} stored messages.",
-                py_repr(q),
+                quote_str(q),
                 full.len()
             )
         } else if !fired {
@@ -1180,11 +1180,11 @@ pub async fn watch(agent_id: &AgentId, args: &Watch, kernel: &Arc<Kernel>) -> Me
             NO_CONSUMER,
             format!(
                 "watch: {} has no registered inbox, so nothing would read the row events",
-                py_repr(&watcher)
+                quote_str(&watcher)
             ),
             format!(
                 "register the reader first — ctx.ensure_inbox({}) — then watch",
-                py_repr(&watcher)
+                quote_str(&watcher)
             ),
         ));
     }

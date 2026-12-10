@@ -32,7 +32,7 @@ use crate::ai::backends::Backend;
 use crate::ai::connect::{add_lines, chat_pair, connect, probe_agent, relay, ConnectOpts, CHAT_MODULE};
 use crate::ai::memstore;
 use crate::ai::passes::{Ends, QuietWatch, IDLE_END};
-use crate::ai::proxy::{py_repr, Limits, W};
+use crate::ai::proxy::{quote_str, Limits, W};
 use crate::ai::wire;
 use crate::fixtures::{get, text_of};
 use crate::host::HostKernel;
@@ -319,7 +319,7 @@ pub async fn play(env: &Env, bk: &Backend, o: &Opts) -> Result<Played> {
         return Err(format!(
             "exercises missing under {}: {} — clone the polyglot benchmark there (see tests/coding_exercism/README.md)",
             o.practice.display(),
-            py_repr(&json!(missing))
+            quote_str(&json!(missing))
         )
         .into());
     }
@@ -327,7 +327,7 @@ pub async fn play(env: &Env, bk: &Backend, o: &Opts) -> Result<Played> {
     let _ = bk.model_for(Some("master"));
     let bar = "=".repeat(W + 4);
     println!("{bar}");
-    println!("  SELF-MANAGED GROUPS · {} · MAX_GROUPS={} · tasks={}", bk.name, o.max_groups, py_repr(&json!(o.tasks)));
+    println!("  SELF-MANAGED GROUPS · {} · MAX_GROUPS={} · tasks={}", bk.name, o.max_groups, quote_str(&json!(o.tasks)));
     for (role, model) in bk.roles_used() {
         println!("    role {role:<8} -> {model}");
     }
@@ -482,7 +482,7 @@ async fn steps(rig: &Rig, bk: &Backend, o: &Opts, wmodel: &str) -> Result<Played
     println!("    1. bound held                     {} max_live={} max_groups={}", yn(c1), ledger.max_live(), o.max_groups);
     let orphans = ledger.orphans(&final_ids);
     let c2 = orphans.is_empty();
-    println!("    2. no orphans                     {} orphans={}", yn(c2), py_repr(&json!(orphans)));
+    println!("    2. no orphans                     {} orphans={}", yn(c2), quote_str(&json!(orphans)));
     let mut results: Vec<(String, bool, String)> = Vec::new();
     for (t, prot) in tasks.iter().zip(&protected) {
         let (ok, line) = run_suite(&o.test_cmd, &t.dir, o.suite_timeout).await;

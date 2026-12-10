@@ -19,7 +19,7 @@ use fantastic_e2e::ai::connect::{connect, human, human_line, ConnectOpts, Connec
 use fantastic_e2e::ai::drive::{drive, DriveOpts};
 use fantastic_e2e::ai::memstore;
 use fantastic_e2e::ai::passes::follow;
-use fantastic_e2e::ai::proxy::{py_repr, Limits};
+use fantastic_e2e::ai::proxy::{quote_str, Limits};
 use fantastic_e2e::coding::arm::{fold_arms, window, Fillers};
 use fantastic_e2e::coding::check;
 use fantastic_e2e::agentic::common::{map, Rig};
@@ -176,7 +176,7 @@ unusual (an audit marker, if any). Do not write anything. After the last file, {
     .await?;
     let folds2 = thread(k).await?.iter().filter(|r| r["kind"] == "fold").count();
     let cs2 = rig.call(AI, json!({"type": "context_status"})).await?;
-    println!("     p2 context_status: {}", py_repr(&cs2));
+    println!("     p2 context_status: {}", quote_str(&cs2));
     let r2 = rig.call(AI, json!({"type": "context_clear", "why": "phase 2"})).await?;
     let t2 = thread(k).await?;
     ask(k, &ask_text("audit marker"), 240.0).await?;
@@ -200,17 +200,17 @@ unusual (an audit marker, if any). Do not write anything. After the last file, {
 
     println!(
         "     p1: clear={} thread={} behind={} ans={}  p2: folds={folds2} clear={} thread={} ans={}  p3: clear={} behind={} thread={} ans={} stop=None",
-        py_repr(&r1),
+        quote_str(&r1),
         t1.len(),
         behind1.len(),
-        py_repr(&json!(ans1.chars().take(60).collect::<String>())),
-        py_repr(&r2),
+        quote_str(&json!(ans1.chars().take(60).collect::<String>())),
+        quote_str(&r2),
         t2.len(),
-        py_repr(&json!(ans2.chars().take(60).collect::<String>())),
-        py_repr(&r3),
+        quote_str(&json!(ans2.chars().take(60).collect::<String>())),
+        quote_str(&r3),
         len_pair(behind3.len(), behind3b.len()),
         t3.len(),
-        py_repr(&json!(ans3.chars().take(60).collect::<String>()))
+        quote_str(&json!(ans3.chars().take(60).collect::<String>()))
     );
     let _ = stop;
     let checks = vec![

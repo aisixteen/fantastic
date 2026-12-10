@@ -16,7 +16,7 @@
 
 use std::sync::Arc;
 
-use fantastic_bundle::py_repr;
+use fantastic_bundle::quote_str;
 use fantastic_kernel::{AgentId, Item, Kernel, Status};
 use serde_json::{json, Value};
 
@@ -198,9 +198,9 @@ impl KeyReader {
                         "{backend}: credential {} in {}: {} is not a legal HTTP header value (a \
                          control or non-ASCII character, or whitespace at an edge) — store it \
                          again without",
-                        py_repr(&r),
-                        py_repr(&store),
-                        py_repr(FIELD)
+                        quote_str(&r),
+                        quote_str(&store),
+                        quote_str(FIELD)
                     )));
                 }
                 Ok(Some(key))
@@ -319,9 +319,9 @@ fn fields_of(
             _ => {
                 return Err(CredentialError(format!(
                     "{backend}: credential {} in {} has no {} field",
-                    py_repr(r),
-                    py_repr(store),
-                    py_repr(name)
+                    quote_str(r),
+                    quote_str(store),
+                    quote_str(name)
                 )))
             }
         }

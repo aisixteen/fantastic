@@ -162,8 +162,8 @@ impl Ledger {
             // execution's outcome would be silently wrong, so it refuses.
             //
             // THE PROSE, verbatim (BOTH ledgers render the
-            // CALLER's raw id, never the minted execution_id — `py_repr` for a
-            // string, bare digits for an int; the target names via `py_repr`
+            // CALLER's raw id, never the minted execution_id — `quote_str` for a
+            // string, bare digits for an int; the target names via `quote_str`
             // too; no `bound_to`).
             if &row.target != target {
                 let mut r = crate::refusal::refusal(
@@ -173,8 +173,8 @@ impl Ledger {
                          — an id is bound to its first execution; a retry \
                          aimed elsewhere needs a new id",
                         fantastic_bundle::py_repr_value(caller_id),
-                        fantastic_bundle::py_repr(&row.target.0),
-                        fantastic_bundle::py_repr(&target.0),
+                        fantastic_bundle::quote_str(&row.target.0),
+                        fantastic_bundle::quote_str(&target.0),
                     ),
                 );
                 crate::refusal::with(&mut r, "arg", json!("id"));

@@ -75,7 +75,7 @@ pub fn check(marks: &[String]) -> Result<Vec<String>, Value> {
             "secret",
             &format!(
                 "a list of dotted paths into the payload, got {}",
-                fantastic_bundle::py_repr(m)
+                fantastic_bundle::quote_str(m)
             ),
         ));
     }

@@ -651,7 +651,7 @@ impl BundleRegistry {
             return Err(format!(
                 "base: {} is no bundle of this kernel — a folder extends a registered \
                  handler_module or another meta bundle",
-                fantastic_bundle::py_repr(base),
+                fantastic_bundle::quote_str(base),
             ));
         };
         // no cycle: following the bases from `base` never comes back to `name`
@@ -660,8 +660,8 @@ impl BundleRegistry {
             if at == name {
                 return Err(format!(
                     "base: {} leads back to {} — a meta bundle cannot extend itself",
-                    fantastic_bundle::py_repr(base),
-                    fantastic_bundle::py_repr(name)
+                    fantastic_bundle::quote_str(base),
+                    fantastic_bundle::quote_str(name)
                 ));
             }
             match self.meta_base(&at) {

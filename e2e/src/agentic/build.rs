@@ -41,7 +41,7 @@ use super::common::{file_agent, make, reach, Env, Rig};
 use crate::ai::backends::Backend;
 use crate::ai::connect::{add_lines, connect, human, ConnectOpts, HumanOpts};
 use crate::ai::drive::{drive, DriveOpts};
-use crate::ai::proxy::{py_repr, Limits, W};
+use crate::ai::proxy::{quote_str, Limits, W};
 use crate::ai::wire::{self, HOME};
 use crate::host::HostKernel;
 use crate::kernel_fx::pyexec::shlex_quote;
@@ -264,7 +264,7 @@ pub async fn pick_program_runner(k: &HostKernel) -> Result<(String, Vec<Value>)>
     for eid in discover_exec_agents(k).await? {
         let st = wire::send(k, &eid, json!({"type": "status"})).await?;
         if st.is_object() && crate::value::truthy(&st["error"]) {
-            println!("       exec agent {} refused `status`: {}", py_repr(&json!(eid)), st["error"].as_str().unwrap_or(""));
+            println!("       exec agent {} refused `status`: {}", quote_str(&json!(eid)), st["error"].as_str().unwrap_or(""));
             continue;
         }
         // the summary is short ({job_id, status, exit_code, started_at}): each job's
@@ -363,7 +363,7 @@ async fn start(k: &HostKernel, runner: &str, command: &str, args: &[Value]) -> R
 /// SAY WHY. Without the re-run's reply and its job row, a canary NO names nothing and the live
 /// cause is unrecoverable.
 async fn explain_canary(k: &HostKernel, work: &Path, runner: &str, reply: &Value) -> Result<()> {
-    println!("       canary start reply: {}", py_repr(reply));
+    println!("       canary start reply: {}", quote_str(reply));
     if let Some(job_id) = reply["job_id"].as_str().filter(|s| !s.is_empty()) {
         let js = wire::send(k, runner, json!({"type": "status", "job_id": job_id})).await?;
         // The output lives in the job's line ring — `tail` reads it.
@@ -379,9 +379,9 @@ async fn explain_canary(k: &HostKernel, work: &Path, runner: &str, reply: &Value
         for j in js["jobs"].as_array().into_iter().flatten() {
             println!(
                 "       canary job: status={} exit={} output={}",
-                py_repr(&j["status"]),
-                py_repr(&j["exit_code"]),
-                py_repr(&json!(tail))
+                quote_str(&j["status"]),
+                quote_str(&j["exit_code"]),
+                quote_str(&json!(tail))
             );
         }
     }
@@ -402,7 +402,7 @@ async fn explain_canary(k: &HostKernel, work: &Path, runner: &str, reply: &Value
                 let fp = dir.join(&n);
                 if let Ok(b) = std::fs::read(&fp) {
                     let t = String::from_utf8_lossy(&b).trim().chars().take(200).collect::<String>();
-                    println!("       file[{}] = {}", fp.strip_prefix(work).unwrap_or(&fp).display(), py_repr(&json!(t)));
+                    println!("       file[{}] = {}", fp.strip_prefix(work).unwrap_or(&fp).display(), quote_str(&json!(t)));
                 }
             }
         }
@@ -540,8 +540,8 @@ async fn steps(rig: &Rig, bk: &Backend, opts: &BuildOpts) -> Result<(Outcome, Sc
     println!(
         "    1. artifact exists          {} ran={} runner={} jobs={}",
         if has_artifact { "OK" } else { "NO" },
-        program.as_ref().map_or("None".to_string(), |p| py_repr(&json!(p))),
-        py_repr(&json!(runner_id)),
+        program.as_ref().map_or("None".to_string(), |p| quote_str(&json!(p))),
+        quote_str(&json!(runner_id)),
         jobs.len()
     );
 
@@ -552,8 +552,8 @@ async fn steps(rig: &Rig, bk: &Backend, opts: &BuildOpts) -> Result<(Outcome, Sc
     println!(
         "    2. total is correct         {} stored={} key={} true={true_now}",
         if answer_ok { "OK" } else { "NO" },
-        val.as_ref().map_or("None".to_string(), |v| py_repr(&json!(v))),
-        key.as_ref().map_or("None".to_string(), |v| py_repr(&json!(v)))
+        val.as_ref().map_or("None".to_string(), |v| quote_str(&json!(v))),
+        key.as_ref().map_or("None".to_string(), |v| quote_str(&json!(v)))
     );
 
     // --- HARD 3: THE CANARY — does the thing the model built actually RUN? ---
@@ -614,7 +614,7 @@ async fn steps(rig: &Rig, bk: &Backend, opts: &BuildOpts) -> Result<(Outcome, Sc
     println!(
         "    4. tools hold the AI's lines {} stray={{{}}}",
         if tool_lines_ok { "OK" } else { "NO" },
-        stray.iter().map(|(t, e)| format!("{}: {}", py_repr(&json!(t)), py_repr(&json!(e)))).collect::<Vec<_>>().join(", ")
+        stray.iter().map(|(t, e)| format!("{}: {}", quote_str(&json!(t)), quote_str(&json!(e)))).collect::<Vec<_>>().join(", ")
     );
     if !capped.is_empty() {
         println!("  (the run was cut: {capped})");

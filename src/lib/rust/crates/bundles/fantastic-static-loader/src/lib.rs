@@ -20,7 +20,7 @@
 //! could match it and each reboot would mint another agent beside the last.
 
 use async_trait::async_trait;
-use fantastic_bundle::{py_repr, py_repr_value};
+use fantastic_bundle::{quote_str, py_repr_value};
 use fantastic_file::fs;
 use fantastic_kernel::bundle::{BundleError, Handler, Reply};
 use schemars::JsonSchema;
@@ -80,21 +80,21 @@ fn load_manifest(agent: &Agent, base: &std::path::Path) -> Result<Vec<Value>, St
         _ => {
             return Err(format!(
                 "static_loader: no {} path on the record",
-                py_repr(MANIFEST_FIELD)
+                quote_str(MANIFEST_FIELD)
             ))
         }
     };
     let text = fs::read_text(base, &path).map_err(|e| {
         format!(
             "static_loader: cannot read manifest {}: {e}",
-            py_repr(&path)
+            quote_str(&path)
         )
     })?;
     // YAML 1.1, the kernel's one reader.
     let data = yaml_io::load(&text).map_err(|e| {
         format!(
             "static_loader: manifest {} is not valid YAML: {e}",
-            py_repr(&path)
+            quote_str(&path)
         )
     })?;
     // an empty document is an empty mapping, not a shape complaint
@@ -102,7 +102,7 @@ fn load_manifest(agent: &Agent, base: &std::path::Path) -> Result<Vec<Value>, St
     let Some(obj) = data.as_object() else {
         return Err(format!(
             "static_loader: manifest {} must be a mapping with `agents:`",
-            py_repr(&path)
+            quote_str(&path)
         ));
     };
     match obj.get("agents") {
@@ -110,7 +110,7 @@ fn load_manifest(agent: &Agent, base: &std::path::Path) -> Result<Vec<Value>, St
         Some(Value::Array(a)) => Ok(a.clone()),
         Some(_) => Err(format!(
             "static_loader: `agents:` in {} must be a list",
-            py_repr(&path)
+            quote_str(&path)
         )),
     }
 }
@@ -167,7 +167,7 @@ fn entry(agent: &Agent, kernel: &Kernel, spec: &Value) -> Result<Entry, Value> {
             return Err(refused(format!(
                 "static_loader: {} exists outside this loader — a manifest \
                  re-applies only the agents it placed",
-                py_repr(id)
+                quote_str(id)
             )));
         }
         // THE MANIFEST IS TRUTH; a store is only a MEDIUM (disk, RAM,
@@ -183,8 +183,8 @@ fn entry(agent: &Agent, kernel: &Kernel, spec: &Value) -> Result<Entry, Value> {
                 "static_loader: {} exists as {} but the manifest declares \
                  {} — a handler_module is fixed at create; delete the agent \
                  to re-declare it",
-                py_repr(id),
-                live.handler_module.as_deref().map_or("None".to_string(), py_repr),
+                quote_str(id),
+                live.handler_module.as_deref().map_or("None".to_string(), quote_str),
                 py_repr_value(declared_hm)
             )));
         }
@@ -276,7 +276,7 @@ fn hydrate(mut h: Hydration) -> std::pin::Pin<Box<dyn std::future::Future<Output
                     match made {
                         Err(id) => {
                             if let Some(e) = fantastic_kernel::refusal::error_text(&r) {
-                                let why = format!("static_loader: re-applying {}: {}", py_repr(&id), e);
+                                let why = format!("static_loader: re-applying {}: {}", quote_str(&id), e);
                                 return h.end(refused(why));
                             }
                             h.reapplied.push(id);

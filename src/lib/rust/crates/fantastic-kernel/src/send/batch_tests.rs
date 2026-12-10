@@ -106,7 +106,7 @@ async fn a_timeout_kills_through_the_front_door() {
     assert_eq!(out[0].status, Status::TimedOut);
     assert_eq!(out[0].result["reason"], "timeout");
     assert!(out[0].pid.is_some(), "it DID reach the task table");
-    // The prose, verbatim — target id RAW, verb `py_repr`-quoted,
+    // The prose, verbatim — target id RAW, verb `quote_str`-quoted,
     // plus `task_id`.
     let pid = out[0].pid.expect("checked above").0;
     assert_eq!(

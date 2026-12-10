@@ -23,7 +23,7 @@ fn py_repr_spells_each_value_exactly() {
         ("nope", "'nope'"),
         ("", "''"),
     ] {
-        assert_eq!(py_repr(input), want, "repr({input:?})");
+        assert_eq!(quote_str(input), want, "repr({input:?})");
     }
 }
 

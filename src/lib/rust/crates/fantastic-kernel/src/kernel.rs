@@ -601,7 +601,7 @@ impl Kernel {
                 eprintln!(
                     "  [shutdown] {} import {} raised: {}",
                     agent.id.0,
-                    fantastic_bundle::py_repr(hm),
+                    fantastic_bundle::quote_str(hm),
                     crate::send::no_module_named(hm)
                 );
                 return;
@@ -1329,7 +1329,7 @@ mod tests;
 /// # Errors
 /// [`KernelError::InvalidSnapshot`] carrying the snapshot error text.
 pub fn validate_records(records: &[Map<String, Value>]) -> KernelResult<String> {
-    use fantastic_bundle::{py_repr, py_repr_value};
+    use fantastic_bundle::{quote_str, py_repr_value};
     let bad = |m: String| Err(KernelError::InvalidSnapshot(m));
     let mut ids: std::collections::HashSet<String> = std::collections::HashSet::new();
     let mut roots: Vec<String> = Vec::new();
@@ -1354,8 +1354,8 @@ pub fn validate_records(records: &[Map<String, Value>]) -> KernelResult<String> 
         if rid == crate::refusal::RESERVED_ID {
             return bad(format!(
                 "record {}: load: id must be a name other than the reserved {}",
-                py_repr(&rid),
-                py_repr(&rid)
+                quote_str(&rid),
+                quote_str(&rid)
             ));
         }
         // RESERVED KEYS: constructor parameters, not meta.
@@ -1366,20 +1366,20 @@ pub fn validate_records(records: &[Map<String, Value>]) -> KernelResult<String> 
             .collect();
         if !reserved.is_empty() {
             reserved.sort_unstable();
-            let listed: Vec<String> = reserved.iter().map(|k| py_repr(k)).collect();
+            let listed: Vec<String> = reserved.iter().map(|k| quote_str(k)).collect();
             return bad(format!(
                 "record {} carries reserved key(s) [{}] — these are Agent constructor \
                  parameters, not meta; the tree lives where its document lives and is \
                  never named in a record",
-                py_repr(&rid),
+                quote_str(&rid),
                 listed.join(", ")
             ));
         }
         if let Some(why) = crate::lifecycle::bad_can(r) {
-            return bad(format!("record {}: {why}", py_repr(&rid)));
+            return bad(format!("record {}: {why}", quote_str(&rid)));
         }
         if !ids.insert(rid.clone()) {
-            return bad(format!("duplicate agent id {} in snapshot", py_repr(&rid)));
+            return bad(format!("duplicate agent id {} in snapshot", quote_str(&rid)));
         }
         if r.get("parent_id").is_none_or(Value::is_null) {
             roots.push(rid);
@@ -1427,12 +1427,12 @@ pub fn validate_records(records: &[Map<String, Value>]) -> KernelResult<String> 
     let mut orphans: Vec<&String> = ids.iter().filter(|id| !reached.contains(*id)).collect();
     if !orphans.is_empty() {
         orphans.sort_unstable();
-        let listed: Vec<String> = orphans.iter().map(|o| py_repr(o)).collect();
+        let listed: Vec<String> = orphans.iter().map(|o| quote_str(o)).collect();
         return bad(format!(
             "snapshot has {} record(s) unreachable from the root {} (a cycle or an \
              orphaned parent chain): [{}]",
             orphans.len(),
-            py_repr(&roots[0]),
+            quote_str(&roots[0]),
             listed.join(", ")
         ));
     }

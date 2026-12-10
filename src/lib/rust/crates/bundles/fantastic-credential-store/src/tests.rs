@@ -701,7 +701,7 @@ fn at_rest(r: &str, stored: &str, declared: &str) -> Value {
     json!({
         "error": format!(
             "credential_store: ref {} is bound to host {}, not {} — refused, nothing read",
-            py_repr(r), py_repr(declared), py_repr(stored)
+            quote_str(r), quote_str(declared), quote_str(stored)
         ),
         "reason": "bad_arg",
         "arg": "host",

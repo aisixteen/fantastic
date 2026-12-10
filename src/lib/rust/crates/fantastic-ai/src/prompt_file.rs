@@ -17,7 +17,7 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
-use fantastic_bundle::{py_repr, py_strip};
+use fantastic_bundle::{quote_str, py_strip};
 use fantastic_kernel::{AgentId, Item, Kernel, Status, TaskId};
 use serde_json::{json, Map, Value};
 
@@ -151,7 +151,7 @@ pub(crate) fn current(self_id: &AgentId, kernel: &Kernel) -> Result<Option<Strin
             return Err(PromptFileError(format!(
                 "{self_id}: system_prompt_file {} is set but the record has no file_bridge_id \
                  — name the file view it is read through",
-                py_repr(path)
+                quote_str(path)
             )));
         }
         return Ok(None);

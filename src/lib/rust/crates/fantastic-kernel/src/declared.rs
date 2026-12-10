@@ -373,8 +373,8 @@ pub mod web {
             crate::refusal::UNHANDLED,
             format!(
                 "web_call: {} answers no payload type {}",
-                fantastic_bundle::py_repr(agent),
-                fantastic_bundle::py_repr(ty)
+                fantastic_bundle::quote_str(agent),
+                fantastic_bundle::quote_str(ty)
             ),
             format!("payload.type is one of: {}", known.join(", ")),
         )

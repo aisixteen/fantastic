@@ -4,7 +4,7 @@
 use axum::body::Body;
 use axum::http::{Method, Request, StatusCode};
 use axum::response::Response;
-use fantastic_bundle::{py_json_dumps, py_repr};
+use fantastic_bundle::{py_json_dumps, quote_str};
 use serde_json::{json, Map, Value};
 use std::collections::BTreeSet;
 
@@ -113,11 +113,11 @@ pub(crate) fn guard(
         let path = routes::percent_decode(req.uri().path());
         println!(
             "  [web] {web_agent_id}: refused {kind} {path} for foreign host {}",
-            py_repr(&host)
+            quote_str(&host)
         );
         return Some(refuse(
             websocket,
-            format!("host {} is not this server's own authority", py_repr(&host)),
+            format!("host {} is not this server's own authority", quote_str(&host)),
             "address the host by its bound host:port (a loopback bind also answers \
 localhost, 127.0.0.1 and [::1] on that port)",
         ));
@@ -138,11 +138,11 @@ localhost, 127.0.0.1 and [::1] on that port)",
     let path = routes::percent_decode(req.uri().path());
     println!(
         "  [web] {web_agent_id}: refused {kind} {path} from foreign origin {}",
-        py_repr(&origin)
+        quote_str(&origin)
     );
     Some(refuse(
         websocket,
-        format!("origin {} is not allowed on this host", py_repr(&origin)),
+        format!("origin {} is not allowed on this host", quote_str(&origin)),
         "add it to the web record's allowed_origins",
     ))
 }

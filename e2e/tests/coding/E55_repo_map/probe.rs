@@ -10,7 +10,7 @@
 //! missing it was recited, not built.
 
 use fantastic_e2e::ai::backends::{backend, Backend};
-use fantastic_e2e::ai::proxy::py_repr;
+use fantastic_e2e::ai::proxy::quote_str;
 use fantastic_e2e::agentic::common::{map, Rig, Solo};
 use fantastic_e2e::coding::{check, verdict_of};
 use fantastic_e2e::fixtures::token_hex;
@@ -100,12 +100,12 @@ async fn steps(ctx: &Ctx, rig: &Rig, bk: &Backend) -> Result<Outcome> {
     ];
     let out = verdict_of(&checks, "a real package mapped by organs alone — the map is a file it made", "a repo_map check failed");
     if !missing.is_empty() {
-        let shown: Vec<String> = missing.iter().take(6).map(|(k, v)| format!("{}: {}", py_repr(&json!(k)), py_repr(&json!(v)))).collect();
+        let shown: Vec<String> = missing.iter().take(6).map(|(k, v)| format!("{}: {}", quote_str(&json!(k)), quote_str(&json!(v)))).collect();
         println!("  missing/wrong: {{{}}}", shown.join(", "));
     }
     if !extras.is_empty() {
         let shown: Vec<Value> = extras.iter().take(6).map(|e| json!(e)).collect();
-        println!("  extras: {}", py_repr(&Value::Array(shown)));
+        println!("  extras: {}", quote_str(&Value::Array(shown)));
     }
     Ok(out)
 }

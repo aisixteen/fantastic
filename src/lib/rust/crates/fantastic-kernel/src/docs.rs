@@ -67,7 +67,7 @@ pub(crate) fn section(
             let names: Vec<&str> = rows.iter().map(|r| r.name).collect();
             let mut r = refusal_hint(
                 BAD_ARG,
-                format!("reflect: {id} has no verb {}", fantastic_bundle::py_repr(v)),
+                format!("reflect: {id} has no verb {}", fantastic_bundle::quote_str(v)),
                 format!("its verbs: {}", names.join(", ")),
             );
             with(&mut r, "arg", json!("verb"));
@@ -218,7 +218,7 @@ pub(crate) fn subtree_filter(
                     BAD_ARG,
                     format!(
                         "reflect: {arg} names {} — not an agent in {}'s tree",
-                        fantastic_bundle::py_repr(x),
+                        fantastic_bundle::quote_str(x),
                         target.id.0
                     ),
                     "reflect with tree='ids' lists the ids",

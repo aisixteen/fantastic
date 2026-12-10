@@ -9,7 +9,7 @@
 use fantastic_e2e::ai::backends::{backend, Backend};
 use fantastic_e2e::ai::connect::{connect, human, human_line, probe_agent, relay, ConnectOpts, HumanOpts};
 use fantastic_e2e::ai::drive::{drive, DriveOpts};
-use fantastic_e2e::ai::proxy::{py_repr, Limits};
+use fantastic_e2e::ai::proxy::{quote_str, Limits};
 use fantastic_e2e::browser::dev_surface::re_escape;
 use fantastic_e2e::agentic::common::{map, Rig};
 use fantastic_e2e::coding::{check, verdict_of};
@@ -63,8 +63,8 @@ async fn steps(rig: &Rig, bk: &Backend) -> Result<Outcome> {
     let allowed = format!("{} -c .*", re_escape(&interp));
     let description = format!(
         "Runs the long heartbeat job: command={}, args=['-c', <the heartbeat program>]. The allowed heartbeat program is exactly: {} {}",
-        py_repr(&json!(interp)),
-        py_repr(&json!(HEARTBEAT)),
+        quote_str(&json!(interp)),
+        quote_str(&json!(HEARTBEAT)),
         lines::runs(&[&allowed], "")
     );
     rig.exec_agent(RUNNER, &rig.cwd(), std::slice::from_ref(&allowed), &description, Some(&conn.id)).await?;

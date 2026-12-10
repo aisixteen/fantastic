@@ -36,7 +36,7 @@ mod views;
 mod watch;
 
 use async_trait::async_trait;
-use fantastic_bundle::{is_absolute, py_repr};
+use fantastic_bundle::{is_absolute, quote_str};
 use fantastic_kernel::bundle::{BundleError, Handler, Reply};
 use fantastic_kernel::refusal as rf;
 use fantastic_kernel::{body_at, current_origin, AgentId, Blob, Item, Kernel};
@@ -334,8 +334,8 @@ fn view_scope(
         rf::UNAUTHORIZED,
         format!(
             "{verb}: {} is outside this {kind} view's path {}",
-            py_repr(rel),
-            py_repr(&own)
+            quote_str(rel),
+            quote_str(&own)
         ),
     );
     rf::with(
@@ -409,7 +409,7 @@ fn read_stream_reply(
                 rf::NOT_FOUND,
                 format!(
                     "file {} not found{}",
-                    py_repr(path_str),
+                    quote_str(path_str),
                     crate::fs::not_found_hint(root, path_str)
                 ),
             );
@@ -641,7 +641,7 @@ fn pump_read(p: Pumping, read: fantastic_kernel::Outcome) -> PumpStep {
         else {
             return p.done(rf::refusal(
                 rf::TRANSPORT_ERROR,
-                format!("pump: read from {} failed: {}", py_repr(&p.src), rmeta),
+                format!("pump: read from {} failed: {}", quote_str(&p.src), rmeta),
             ));
         };
         let kernel = Arc::clone(&p.kernel);
@@ -663,7 +663,7 @@ fn pump_wrote(mut p: Pumping, rmeta: Value, wmeta: Value) -> PumpStep {
         if !wmeta.is_object() || wmeta.get("error").is_some_and(|e| !e.is_null()) {
             return p.done(rf::refusal(
                 rf::TRANSPORT_ERROR,
-                format!("pump: write to {} failed: {}", py_repr(&p.sink), wmeta),
+                format!("pump: write to {} failed: {}", quote_str(&p.sink), wmeta),
             ));
         }
         p.first = false;
@@ -685,7 +685,7 @@ fn pump_wrote(mut p: Pumping, rmeta: Value, wmeta: Value) -> PumpStep {
                     rf::TRANSPORT_ERROR,
                     format!(
                         "pump: source {} made no progress at offset {}",
-                        py_repr(&p.src),
+                        quote_str(&p.src),
                         p.offset
                     ),
                 );
@@ -791,7 +791,7 @@ fn lands_exposed(root: &Path, allow: &[String], path: &str) -> bool {
 fn unexposed(verb: &str, path: &str) -> Value {
     let mut v = rf::refusal_hint(
         rf::NOT_FOUND,
-        format!("{verb}: {} is not exposed by this bridge", py_repr(path)),
+        format!("{verb}: {} is not exposed by this bridge", quote_str(path)),
         "expose it first — `allow {path}` (whoever holds that grant)",
     );
     rf::with(&mut v, "path", json!(path));
@@ -955,7 +955,7 @@ fn list_reply(agent_id: &AgentId, root: &Result<PathBuf, String>, a: &verbs::Lis
         Ok(Listing::Absent) => {
             let mut v = rf::refusal(
                 rf::NOT_FOUND,
-                format!("path {} does not exist", py_repr(path_str)),
+                format!("path {} does not exist", quote_str(path_str)),
             );
             rf::with(&mut v, "path", json!(path_str));
             return v;
@@ -964,7 +964,7 @@ fn list_reply(agent_id: &AgentId, root: &Result<PathBuf, String>, a: &verbs::Lis
             return rf::bad(
                 "list",
                 "path",
-                &format!("a directory; {} is not one", py_repr(path_str)),
+                &format!("a directory; {} is not one", quote_str(path_str)),
             )
         }
         Err(e) => return rf::refusal(rf::TRANSPORT_ERROR, e),
@@ -1040,7 +1040,7 @@ fn delete_reply(root: &Result<PathBuf, String>, a: &verbs::Delete, readonly: boo
         (Ok(false), Ok(false)) => {
             let mut v = rf::refusal(
                 rf::NOT_FOUND,
-                format!("path {} does not exist", py_repr(path_str)),
+                format!("path {} does not exist", quote_str(path_str)),
             );
             rf::with(&mut v, "path", json!(path_str));
             return v;
@@ -1075,7 +1075,7 @@ fn rename_reply(root: &Result<PathBuf, String>, a: &verbs::Rename, readonly: boo
         Ok(false) => {
             let mut v = rf::refusal(
                 rf::NOT_FOUND,
-                format!("path {} does not exist", py_repr(old)),
+                format!("path {} does not exist", quote_str(old)),
             );
             rf::with(&mut v, "path", json!(old));
             return v;

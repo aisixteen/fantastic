@@ -21,7 +21,7 @@
 use fantastic_e2e::ai::backends::{backend, Backend};
 use fantastic_e2e::ai::connect::{add_lines, connect, human_line, probe_agent, relay, ConnectOpts};
 use fantastic_e2e::ai::drive::{drive, DriveOpts};
-use fantastic_e2e::ai::proxy::{py_repr, Limits};
+use fantastic_e2e::ai::proxy::{quote_str, Limits};
 use fantastic_e2e::coding::arm::store_rows;
 use fantastic_e2e::agentic::common::{map, Rig};
 use fantastic_e2e::coding::{check, verdict_of, DONE};
@@ -182,6 +182,6 @@ through the editor — do not judge it yourself. Then {DONE}."
     ];
     let shown: String = review.trim().chars().take(120).collect();
     let out = verdict_of(&checks, "coder wrote it, reviewer caught it", "a peer_review check failed");
-    println!("  review.md = {}", py_repr(&json!(shown)));
+    println!("  review.md = {}", quote_str(&json!(shown)));
     Ok(out)
 }

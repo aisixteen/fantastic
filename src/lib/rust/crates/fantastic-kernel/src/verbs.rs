@@ -196,7 +196,7 @@ impl DynRegistry {
             {
                 return Err(bad(format!(
                     "{} is empty or already a verb of this agent",
-                    fantastic_bundle::py_repr(&item.name)
+                    fantastic_bundle::quote_str(&item.name)
                 )));
             }
             out.push(DynVerb::new(item.name, &item.description, &item.input_schema));
@@ -1239,7 +1239,7 @@ fn check_alternatives(
             path,
             format!(
                 "argument {} must match exactly one shape, got {}",
-                fantastic_bundle::py_repr(path),
+                fantastic_bundle::quote_str(path),
                 fantastic_bundle::py_type_name(&Value::Object(inner.clone()))
             ),
             top,
@@ -1319,7 +1319,7 @@ fn check_value(
             path,
             format!(
                 "argument {} must be {}, got {}",
-                fantastic_bundle::py_repr(path),
+                fantastic_bundle::quote_str(path),
                 type_label(schema),
                 fantastic_bundle::py_type_name(v)
             ),
@@ -1362,7 +1362,7 @@ fn check_object(
                 name,
                 BAD_ARG,
                 &dotted(k),
-                format!("unknown argument {}", fantastic_bundle::py_repr(&dotted(k))),
+                format!("unknown argument {}", fantastic_bundle::quote_str(&dotted(k))),
                 top,
             ));
         }
@@ -1374,7 +1374,7 @@ fn check_object(
                     name,
                     MISSING_ARG,
                     &dotted(r),
-                    format!("missing argument {}", fantastic_bundle::py_repr(&dotted(r))),
+                    format!("missing argument {}", fantastic_bundle::quote_str(&dotted(r))),
                     top,
                 ));
             }
@@ -1619,7 +1619,7 @@ pub fn check_record(
                 BAD_ARG,
                 format!(
                     "{verb}: {bundle} has no record field {}",
-                    fantastic_bundle::py_repr(k)
+                    fantastic_bundle::quote_str(k)
                 ),
                 format!("a {bundle} record takes — {}", list()),
             );
@@ -1646,7 +1646,7 @@ pub fn check_record(
                     BAD_ARG,
                     format!(
                         "{verb}: record field {} must be {}, got {}",
-                        fantastic_bundle::py_repr(k),
+                        fantastic_bundle::quote_str(k),
                         type_label(p),
                         fantastic_bundle::py_type_name(v)
                     ),
@@ -1667,7 +1667,7 @@ pub fn check_record(
                             MISSING_ARG,
                             format!(
                                 "{verb}: a {bundle} record needs field {}",
-                                fantastic_bundle::py_repr(r)
+                                fantastic_bundle::quote_str(r)
                             ),
                             format!("a {bundle} record takes — {}", list()),
                         );
