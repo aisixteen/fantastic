@@ -1128,3 +1128,5 @@ mod tests_views;
 mod tests_watch;
 #[cfg(test)]
 mod tests_watch_missing;
+#[cfg(test)]
+mod tests_clamp;
