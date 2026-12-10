@@ -360,8 +360,8 @@ mod tests {
         p
     }
 
-    fn cx_parts() -> (crate::store::Store, std::collections::HashSet<crate::kern::model::RowId>, AgentId) {
-        (crate::store::Store::default(), std::collections::HashSet::new(), "term".into())
+    fn cx_parts() -> (crate::store::Store, AgentId) {
+        (crate::store::Store::default(), "term".into())
     }
 
     #[test]
@@ -393,8 +393,8 @@ mod tests {
     #[test]
     fn a_new_size_is_told_to_the_pty_once() {
         let mut p = panel();
-        let (s, seen, a) = cx_parts();
-        let cx = Cx { agent: &a, store: &s, tasks: &[], seen: &seen, reflect: None, provider: None };
+        let (s, a) = cx_parts();
+        let cx = Cx { agent: &a, store: &s, reflect: None };
         p.layout(Rect::new(0, 0, 70, 12), &cx);
         p.layout(Rect::new(0, 0, 70, 12), &cx);
         let cmds = p.take_cmds();
@@ -435,8 +435,8 @@ mod tests {
     fn takeover_sends_a_string_and_esc_hands_the_keyboard_back() {
         let mut p = panel();
         p.takeover = true;
-        let (s, seen, a) = cx_parts();
-        let cx = Cx { agent: &a, store: &s, tasks: &[], seen: &seen, reflect: None, provider: None };
+        let (s, a) = cx_parts();
+        let cx = Cx { agent: &a, store: &s, reflect: None };
         let mut out = Vec::new();
         p.on_key(KeyEvent::new(KeyCode::Char('l'), KeyModifiers::NONE), &cx, &mut out);
         p.on_key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL), &cx, &mut out);
@@ -455,8 +455,8 @@ mod tests {
     #[test]
     fn a_reattach_replays_the_ring_and_a_finished_shell_restarts_on_enter() {
         let mut p = TerminalPanel::new("term".into());
-        let (s, seen, a) = cx_parts();
-        let cx = Cx { agent: &a, store: &s, tasks: &[], seen: &seen, reflect: None, provider: None };
+        let (s, a) = cx_parts();
+        let cx = Cx { agent: &a, store: &s, reflect: None };
         let mut out = Vec::new();
         // No job yet: keys and sizes go nowhere.
         p.takeover = true;

@@ -11,7 +11,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use crate::kern::model::{AgentId, Outcome, Row, RowId, Task};
+use crate::kern::model::{AgentId, Outcome, Row, RowId};
 
 /// An agent's newest `view` row, projected: what the MODEL was last given.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -47,9 +47,6 @@ pub struct Store {
     /// are minted at pass start and the row lands at pass end, so a pass's row
     /// carries a LOWER id than rows appended before it.
     pub cursor: HashMap<AgentId, RowId>,
-    /// AI agents whose `rows` said `loaded:false`: they hold no history yet
-    /// (boot is lazy — it loads on the agent's next pass).
-    pub unloaded: std::collections::HashSet<AgentId>,
     /// Bumped on every delivery: what a projection is keyed on, so a view
     /// re-derives only when the rows actually changed.
     pub rev: u64,
@@ -181,20 +178,6 @@ impl Store {
         self.order.get(agent)?.iter().position(|r| *r == id)
     }
 
-    /// Walk `row.parent` to the top. Cycle-safe: a malformed chain terminates
-    /// at the first id it has already seen rather than hanging the frame.
-    pub fn root_of(&self, id: RowId) -> RowId {
-        let mut cur = id;
-        let mut seen = HashSet::new();
-        while let Some(&p) = self.parent.get(&cur) {
-            if !seen.insert(cur) || !self.rows.contains_key(&p) {
-                break;
-            }
-            cur = p;
-        }
-        cur
-    }
-
     /// Every row of this agent, in delivery order.
     pub fn rows_of<'a>(&'a self, agent: &AgentId) -> impl Iterator<Item = &'a Row> + 'a {
         self.order
@@ -207,12 +190,6 @@ impl Store {
     /// The conversation: what the model is shown, bookkeeping dropped.
     pub fn conversation<'a>(&'a self, agent: &AgentId) -> impl Iterator<Item = &'a Row> + 'a {
         self.rows_of(agent).filter(|r| r.is_conversation())
-    }
-
-    /// A task's root, walked through ROW parents — the task table re-parents on
-    /// forget, so its own `parent` cannot be trusted for attribution.
-    pub fn task_root(&self, t: &Task) -> RowId {
-        self.root_of(t.id)
     }
 }
 
@@ -253,7 +230,7 @@ mod tests {
             vec![1, 2],
             "a known id is never appended twice"
         );
-        assert!(s.outcome[&1].failed());
+        assert_eq!(s.outcome[&1].status, "errored");
     }
 
     #[test]
@@ -301,7 +278,7 @@ mod tests {
                        "ts":7.0,"outcome":{"status":"errored","error":"nope"}}),
             )],
         );
-        assert!(s.outcome[&4711].failed());
+        assert_eq!(s.outcome[&4711].status, "errored");
         assert_eq!(s.settle_ts[&4711], 7.0);
     }
 
@@ -315,34 +292,6 @@ mod tests {
             )],
         );
         assert_eq!(s.body_of[&5013], 5018);
-    }
-
-    #[test]
-    fn root_of_is_cycle_safe() {
-        let mut s = Store::default();
-        s.apply_full(
-            &a(),
-            vec![
-                row(json!({"id":1,"agent":"ai","parent":2})),
-                row(json!({"id":2,"agent":"ai","parent":1})),
-            ],
-        );
-        // Terminates rather than hanging the frame.
-        let _ = s.root_of(1);
-    }
-
-    #[test]
-    fn root_of_walks_to_the_parentless_row() {
-        let mut s = Store::default();
-        s.apply_full(
-            &a(),
-            vec![
-                row(json!({"id":100,"agent":"ai"})),
-                row(json!({"id":101,"agent":"ai","parent":100})),
-                row(json!({"id":102,"agent":"ai","parent":101})),
-            ],
-        );
-        assert_eq!(s.root_of(102), 100);
     }
 
     #[test]

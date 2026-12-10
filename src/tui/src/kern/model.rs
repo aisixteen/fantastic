@@ -17,17 +17,10 @@ use serde_json::{Map, Value};
 pub type RowId = i64;
 pub type AgentId = String;
 
-/// WHERE A RE-READ OF ONE AGENT'S ROWS GOES ON FROM. Two cursors, because the rows
-/// come from two places that count differently: an AI agent's OWN rows (its `rows`
-/// verb, what it holds) go on by POSITION — the last row of its last page; ids are
-/// minted at pass start and land at pass end, so no id there is a high-water mark,
-/// and an id that is not one of its rows (a call or settle row of the kernel's)
-/// matches nothing and reads nothing — and the kernel's execution rows about it go on
-/// by id. `None` in either reads that part whole.
+/// WHERE A RE-READ OF ONE AGENT'S ROWS GOES ON FROM: the newest execution row read (the
+/// kernel's rows about the agent go on by id). `None` reads them whole.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct RowsAfter {
-    /// The last of the agent's own rows read, in the order it holds them.
-    pub own: Option<RowId>,
     /// The newest execution row read.
     pub exec: Option<RowId>,
 }
@@ -114,9 +107,6 @@ impl Row {
             Some(k) => !BOOKKEEPING.contains(&k),
         }
     }
-    pub fn bytes(&self) -> usize {
-        self.content.as_deref().map_or(0, str::len)
-    }
 }
 
 /// `status` is a STRING, not an enum: the vocabulary is five today and a sixth
@@ -128,15 +118,6 @@ pub struct Outcome {
     pub error: Option<String>,
     #[serde(default)]
     pub reason: Option<String>,
-}
-
-pub const COMPLETED: &str = "completed";
-
-impl Outcome {
-    /// FAILURE IS A STATUS. Never parse the result.
-    pub fn failed(&self) -> bool {
-        self.status != COMPLETED
-    }
 }
 
 /// One entry of a view row's `ids`, already in PROMPT order.
@@ -341,15 +322,12 @@ mod tests {
     }
 
     #[test]
-    fn errored_status_parses_and_failed_is_a_status() {
+    fn a_status_outside_the_known_five_still_parses() {
         let o: Outcome =
             serde_json::from_str(r#"{"status":"errored","error":"no such path"}"#).unwrap();
-        assert!(o.failed());
-        let o: Outcome = serde_json::from_str(r#"{"status":"completed"}"#).unwrap();
-        assert!(!o.failed());
-        // A sixth status must not break anything, and must count as failure.
+        assert_eq!(o.status, "errored");
         let o: Outcome = serde_json::from_str(r#"{"status":"interrupted"}"#).unwrap();
-        assert!(o.failed());
+        assert_eq!(o.status, "interrupted");
     }
 
     #[test]

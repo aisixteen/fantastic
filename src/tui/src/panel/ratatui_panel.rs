@@ -313,9 +313,11 @@ impl Panel for RatatuiPanel {
             None => format!("refused: {e}"),
         });
         match req.dest {
-            Dest::Block(id) => {
+            // a refusal keeps what the block showed (its words are on the last line)
+            Dest::Block(id) if self.refusal.is_none() => {
                 self.replies.insert(id, reply.clone());
             }
+            Dest::Block(_) => {}
             Dest::Reread => self.want_all(),
             Dest::Discard => {}
         }
@@ -375,9 +377,8 @@ mod tests {
 
     fn with_cx<R>(f: impl FnOnce(&Cx<'_>) -> R) -> R {
         let store = crate::store::Store::default();
-        let seen = std::collections::HashSet::new();
         let a: AgentId = "sched".into();
-        f(&Cx { agent: &a, store: &store, tasks: &[], seen: &seen, reflect: None, provider: None })
+        f(&Cx { agent: &a, store: &store, reflect: None })
     }
 
     fn sent(out: &[Cmd]) -> Vec<Value> {
@@ -539,6 +540,12 @@ mod tests {
         p.on_reply(&json!({"error": "not_allowed", "reason": "no_line"}), &mut out);
         let text = drawn(&p);
         assert!(text.contains("refused: not_allowed (no_line)"), "{text}");
+        // a refused read after a good one leaves the block as it was
+        p.on_reply(&json!({"history": [{"result": "kept_text"}]}), &mut Vec::new());
+        let mut out = Vec::new();
+        p.on_event(&json!({"type": "fired"}), &mut out);
+        p.on_reply(&json!({"error": "not_allowed"}), &mut Vec::new());
+        assert!(drawn(&p).contains("kept_text"));
         let mut out = Vec::new();
         p.set_view(fantastic_ratatui::parse(r#"{"blocks": 3}"#), &mut out);
         assert!(out.is_empty());

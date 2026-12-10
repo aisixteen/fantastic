@@ -45,7 +45,6 @@ mod presence;
 mod readme;
 mod recipe;
 mod run;
-mod seen;
 mod send;
 mod share;
 #[cfg(test)]

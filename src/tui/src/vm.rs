@@ -450,7 +450,6 @@ async fn run(
     if let Some(c) = &cmds {
         let _ = c.try_send(Cmd::Quit);
     }
-    app.seen.flush();
     if let Some(h) = &host {
         let second = async {
             tokio::select! { _ = term_sig.recv() => {}, _ = int_sig.recv() => {} }

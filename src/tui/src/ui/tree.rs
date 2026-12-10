@@ -111,11 +111,7 @@ pub fn flatten(src: &Src<'_>) -> Vec<TreeRow> {
             // A filtered list is flat: there is no parent context to indent under.
             depth: if needle.is_some() { 0 } else { depth },
             label,
-            kind: PanelKind::choose(
-                &node.id,
-                node.handler_module.as_deref().unwrap_or(""),
-                src.ratatui.contains(&node.id),
-            ),
+            kind: PanelKind::for_agent(&node.id, src.ratatui.contains(&node.id)),
             live: node.handler_module.is_some(),
             has_children: !node.children.is_empty(),
             collapsed,
@@ -377,13 +373,13 @@ mod tests {
     }
 
     #[test]
-    fn every_node_gets_the_panel_its_module_calls_for() {
+    fn a_node_with_no_view_gets_the_generic_panel_whatever_its_module() {
         let t = kernel();
         let b = Bag::new();
         let rows = flat(&t, &b, None, &[]);
         let kind = |id: &str| rows.iter().find(|r| r.id == id).unwrap().kind;
-        assert_eq!(kind("ai"), PanelKind::Ai);
-        assert_eq!(kind("store"), PanelKind::Files);
+        assert_eq!(kind("ai"), PanelKind::Generic);
+        assert_eq!(kind("store"), PanelKind::Generic);
         assert_eq!(kind("rest"), PanelKind::Generic);
     }
 
@@ -495,7 +491,7 @@ mod tests {
         let kind = |id: &str| flat(&t, &b, None, &[]).into_iter().find(|r| r.id == id).unwrap().kind;
         assert_eq!(kind("mine"), PanelKind::Ratatui);
         assert_eq!(kind("plain"), PanelKind::Generic);
-        assert_eq!(kind("chat"), PanelKind::Ai);
+        assert_eq!(kind("chat"), PanelKind::Ratatui);
     }
 
     #[test]

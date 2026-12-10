@@ -12,9 +12,9 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::time::Instant;
 
-use serde_json::Value;
+use serde_json::{json, Value};
 
-use crate::env::{ClientCfg, Paths};
+use crate::env::ClientCfg;
 use crate::ev::{Cmd, Ev, Got, LinkEv, What};
 use crate::kern::model::{AgentId, KernelErr, Record, RowId, Task, TreeNode};
 use crate::panel::activity::{ActivityPanel, ACTIVITY_ID};
@@ -24,7 +24,6 @@ use crate::panel::{self, Cx, Panel, PanelKind};
 use crate::presence::Presence;
 use crate::kern::terminal::TERM_ID;
 use crate::ui::layout::{COMPOSER_H, STATUS_H, TITLE_H, TREE_W};
-use crate::seen::Seen;
 use crate::store::Store;
 use crate::thread;
 use crate::ui::composer::{Composer, Mode};
@@ -107,7 +106,6 @@ pub struct App {
     /// Per agent, how many messages are waiting on the human. DERIVED from rows,
     /// which is the whole of "waiting" in an async system.
     pub waiting: HashMap<AgentId, usize>,
-    pub seen: Seen,
 
     // ── the right pane ───────────────────────────────────────────────────
     pub panels: HashMap<AgentId, Box<dyn Panel>>,
@@ -164,9 +162,8 @@ pub struct ViewSlots {
 }
 
 impl App {
-    pub fn new(paths: Paths) -> Self {
+    pub fn new() -> Self {
         Self {
-            seen: Seen::load(&paths.cli),
             cfg: ClientCfg::here(),
             link: Link::Down {
                 why: "probing".into(),
@@ -237,7 +234,7 @@ impl App {
         while !self.out.is_empty() {
             for c in std::mem::take(&mut self.out) {
                 match c {
-                    Cmd::Jump { agent, row } => self.jump(agent, row),
+                    Cmd::Jump { agent } => self.jump(agent),
                     c => out.push(c),
                 }
             }
@@ -245,10 +242,10 @@ impl App {
         out
     }
 
-    /// Select `agent` and put its thread's cursor on `row`. A filter that hides
-    /// the agent is dropped, and a collapsed ancestor is opened, because the
-    /// human asked to SEE it.
-    fn jump(&mut self, agent: AgentId, row: RowId) {
+    /// Select `agent` (the row the human jumped from is not placed: its ratatui view draws
+    /// the conversation). A filter that hides the agent is dropped, and a collapsed ancestor
+    /// is opened, because the human asked to SEE it.
+    fn jump(&mut self, agent: AgentId) {
         if !self.trows.iter().any(|r| r.id == agent) {
             self.filter = None;
             self.filtering = false;
@@ -265,12 +262,7 @@ impl App {
         };
         self.sel = i;
         let kind = self.trows[i].kind;
-        self.select(agent.clone(), kind);
-        if let Some(p) = self.panels.get_mut(&agent) {
-            if let Some(ai) = p.as_any_mut().downcast_mut::<crate::panel::ai::AiPanel>() {
-                ai.st.cursor = Some(row);
-            }
-        }
+        self.select(agent, kind);
         self.focus = Focus::Panel;
         self.dirty = true;
     }
@@ -316,12 +308,7 @@ impl App {
         let (target, focus) = match r {
             Recipe::Canvas => (self.trows.iter().position(|t| t.id == crate::kern::web::WEB_ID), Focus::Panel),
             // the ROOT AI first (`kern/root_ai`), else any
-            Recipe::Ai => match self
-                .trows
-                .iter()
-                .position(|t| t.id == crate::kern::root_ai::ROOT_AI)
-                .or_else(|| self.trows.iter().position(|t| t.kind == PanelKind::Ai))
-            {
+            Recipe::Ai => match self.trows.iter().position(|t| t.id == crate::kern::root_ai::ROOT_AI) {
                 Some(i) => (Some(i), Focus::Composer),
                 None => (self.trows.iter().position(|t| t.id == SETUP_ID), Focus::Panel),
             },
@@ -544,25 +531,12 @@ impl App {
             .unwrap_or(PanelKind::Generic)
     }
 
-    /// The reflect of the provider `agent`'s own reflect names, when one was read.
-    fn provider_reflect(&self, agent: &AgentId) -> Option<&Value> {
-        let p = self
-            .reflects
-            .get(agent)?
-            .get(fantastic_ai::remote_provider::PROVIDER_FIELD)?
-            .as_str()?;
-        self.reflects.get(p)
-    }
-
     /// The context a panel renders from. Borrows; copies nothing.
     pub fn cx<'a>(&'a self, agent: &'a AgentId) -> Cx<'a> {
         Cx {
             agent,
             store: &self.store,
-            tasks: &self.tasks,
-            seen: self.seen.ids(),
             reflect: self.reflects.get(agent),
-            provider: self.provider_reflect(agent),
         }
     }
 
@@ -887,18 +861,10 @@ impl App {
                 // cleared it, and the tasks are read again
                 self.reflow();
             }
-            Got::Rows { agent, rows, full, loaded, next } => {
+            Got::Rows { agent, rows, full, next } => {
                 self.rows_inflight.remove(&agent);
-                if loaded == Some(false) {
-                    self.store.unloaded.insert(agent.clone());
-                } else {
-                    self.store.unloaded.remove(&agent);
-                }
-                // the own rows go on from where this read ended (a position: the read
-                // that landed last placed it), the execution rows from the newest id
-                // any read returned
+                // the execution rows go on from the newest id any read returned
                 let c = self.row_cursor.entry(agent.clone()).or_default();
-                c.own = next.own;
                 c.exec = c.exec.max(next.exec);
                 if full {
                     self.store.apply_full(&agent, rows);
@@ -917,17 +883,6 @@ impl App {
                 self.reflow();
             }
             Got::Reflect { agent, reply } => {
-                // a chat's backend state is its provider's: each read of the chat reads the
-                // provider it names too, so the two are as of the same moment
-                if let Some(p) = reply
-                    .get(fantastic_ai::remote_provider::PROVIDER_FIELD)
-                    .and_then(Value::as_str)
-                    .filter(|p| *p != agent.as_str())
-                {
-                    self.push(Cmd::Reflect {
-                        agent: p.to_string(),
-                    });
-                }
                 self.reflects.insert(agent.clone(), reply);
                 self.reflect_asked.insert(agent);
                 self.dirty = true;
@@ -967,12 +922,6 @@ impl App {
                 }
                 self.dirty = true;
             }
-            Got::Opened { from, reply } => match reply.get("id").and_then(Value::as_str) {
-                // the view is the selection: its panel asks what it is, then serves it
-                Some(id) if reply.get("error").is_none() => self.goto(id.into()),
-                // a refusal is the answer of the panel that asked for the view
-                _ => self.on_reply(&from, &reply),
-            },
             Got::Created(r) => {
                 if let Some(p) = self.panels.get_mut(SETUP_ID) {
                     if let Some(s) = p.as_any_mut().downcast_mut::<SetupPanel>() {
@@ -1176,18 +1125,26 @@ impl App {
         }
         let text = Composer::payload_text(&line).to_string();
         let client_id = self.cfg.client_id.clone();
-        let payload = crate::panel::ai::say_payload(&target, &text, &client_id, re);
+        let payload = say_payload(&target, &text, &client_id, re);
         self.out.push(Cmd::Send { target, payload });
     }
-
-    /// Mark the rows the human has now looked at, so a `✉` clears when it should.
-    pub fn mark_seen(&mut self, ids: impl IntoIterator<Item = RowId>) {
-        for id in ids {
-            self.seen.mark(id);
-        }
-        self.seen.flush();
-    }
 }
+/// The payload a human's message becomes. `re` is what threads an answer onto the row that
+/// asked, and it is the ONLY mechanism: there is no answer verb, because nothing was ever
+/// parked waiting for one.
+fn say_payload(to: &AgentId, text: &str, client_id: &str, re: Option<RowId>) -> Value {
+    let mut p = json!({
+        "type": "send",
+        "text": text,
+        "client_id": client_id,
+        "to": [to],
+    });
+    if let Some(r) = re {
+        p["re"] = json!(r);
+    }
+    p
+}
+
 /// The ids from the root down to `id`'s parent.
 fn ancestors(t: &TreeNode, id: &str) -> Vec<AgentId> {
     fn go(n: &TreeNode, id: &str, path: &mut Vec<AgentId>) -> bool {
@@ -1226,7 +1183,7 @@ mod tests {
             description: None,
             children: vec![],
         };
-        let mut app = App::new(crate::env::Paths::of("/nonexistent/.fantastic".into(), "/nonexistent".into()));
+        let mut app = App::new();
         app.screen = ratatui::layout::Rect::new(0, 0, 120, 40);
         app.tree = Some(TreeNode { children: vec![leaf(id)], ..leaf("root") });
         app.reflow();
@@ -1244,7 +1201,7 @@ mod tests {
             description: None,
             children: vec![],
         };
-        let mut app = App::new(crate::env::Paths::of("/nonexistent/.fantastic".into(), "/nonexistent".into()));
+        let mut app = App::new();
         app.screen = ratatui::layout::Rect::new(0, 0, 120, 40);
         let kids = ["a", "b", "c", "d", "ai_c", "ai_c_provider"].map(leaf).to_vec();
         app.tree = Some(TreeNode { children: kids, ..leaf("root") });
@@ -1262,40 +1219,6 @@ mod tests {
         app.filter = Some("ai_".into());
         app.reflow();
         assert_eq!(app.selected().map(String::as_str), Some("ai_c"));
-    }
-
-    /// A chat's KV table is its provider's: a read of the chat reads the provider it names,
-    /// and the chat's panel context carries that provider's reflect.
-    #[test]
-    fn a_chats_reflect_reads_its_provider_and_the_context_carries_it() {
-        let mut app = app_on("ai_c");
-        app.on_got(Got::Reflect {
-            agent: "ai_c".into(),
-            reply: serde_json::json!({"id": "ai_c", "provider_id": "ai_c_provider"}),
-        });
-        assert!(
-            app.out
-                .iter()
-                .any(|c| matches!(c, Cmd::Reflect { agent } if agent == "ai_c_provider")),
-            "the provider is read"
-        );
-        assert!(
-            app.cx(&"ai_c".to_string()).provider.is_none(),
-            "not read yet"
-        );
-        let kv = serde_json::json!({"kv": {"slots": 2, "live": 2, "evicted": 1}});
-        app.on_got(Got::Reflect {
-            agent: "ai_c_provider".into(),
-            reply: kv.clone(),
-        });
-        assert_eq!(app.cx(&"ai_c".to_string()).provider, Some(&kv));
-        // a reply naming no provider reads nothing more
-        let before = app.out.len();
-        app.on_got(Got::Reflect {
-            agent: "worker".into(),
-            reply: serde_json::json!({"id": "worker"}),
-        });
-        assert_eq!(app.out.len(), before);
     }
 
     fn record(id: &str, view: Value) -> Record {
@@ -1387,17 +1310,15 @@ mod tests {
         assert_eq!(count(&app), 2, "an agent that shipped no view and ships one again is sent its call again");
     }
 
-    /// The rows the agent ANNOUNCES after the ack are read from where the last read
-    /// ended: its own rows from the last one it delivered (a position — the read that
-    /// landed last placed it), the execution rows from the newest id any read returned.
+    /// The execution rows moved are read from the newest id any read returned.
     #[test]
-    fn a_row_event_rereads_from_the_last_reads_two_cursors() {
+    fn a_row_event_rereads_from_the_newest_execution_row_read() {
         use crate::kern::model::RowsAfter;
         let mut app = app_on("worker");
         app.link = Link::Up;
-        let rows = |next| Got::Rows { agent: "worker".into(), rows: vec![], full: false, loaded: Some(true), next };
-        app.on_got(rows(RowsAfter { own: Some(5), exec: Some(90) }));
-        app.on_got(rows(RowsAfter { own: Some(3), exec: Some(40) }));
+        let rows = |next| Got::Rows { agent: "worker".into(), rows: vec![], full: false, next };
+        app.on_got(rows(RowsAfter { exec: Some(90) }));
+        app.on_got(rows(RowsAfter { exec: Some(40) }));
         app.on_link(LinkEv::RowsMoved { agent: "worker".into() });
         let after: Vec<_> = app
             .due()
@@ -1407,7 +1328,7 @@ mod tests {
                 _ => None,
             })
             .collect();
-        assert_eq!(after, vec![Some(RowsAfter { own: Some(3), exec: Some(90) })]);
+        assert_eq!(after, vec![Some(RowsAfter { exec: Some(90) })]);
     }
 
     /// A row event that lands while the agent's read is out is not lost: the read's
@@ -1423,9 +1344,9 @@ mod tests {
         assert_eq!(asks(&mut app), 1, "the first read");
         assert_eq!(asks(&mut app), 0, "one read out at a time");
         app.on_link(LinkEv::RowsMoved { agent: "worker".into() });
-        app.on_got(Got::Rows { agent: "worker".into(), rows: vec![], full: false, loaded: Some(false), next: RowsAfter::default() });
+        app.on_got(Got::Rows { agent: "worker".into(), rows: vec![], full: false, next: RowsAfter::default() });
         assert_eq!(asks(&mut app), 1, "the event that came while the read was out reads again");
-        app.on_got(Got::Rows { agent: "worker".into(), rows: vec![], full: false, loaded: Some(true), next: RowsAfter::default() });
+        app.on_got(Got::Rows { agent: "worker".into(), rows: vec![], full: false, next: RowsAfter::default() });
         assert_eq!(asks(&mut app), 0, "nothing moved since: no read");
     }
 

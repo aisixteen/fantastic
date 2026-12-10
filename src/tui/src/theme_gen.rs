@@ -72,10 +72,6 @@ pub const RUNNING: char = '*';
 pub const INQUIRY: char = '✉';
 pub const FOLDED: char = '▸';
 pub const OPENED: char = '▾';
-pub const MARK_FULL: char = '█';
-pub const MARK_STUB: char = '▒';
-pub const MARK_FOLD: char = '░';
-pub const MARK_OUT: char = '·';
 
 // ── the title gradient, sampled per row ──────────────────────────────────────
 

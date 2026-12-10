@@ -89,8 +89,8 @@ impl Panel for ActivityPanel {
                 Handled::Yes
             }
             KeyCode::Enter => {
-                if let Some((agent, w)) = self.open.get(self.cursor) {
-                    out.push(Cmd::Jump { agent: agent.clone(), row: w.row });
+                if let Some((agent, _)) = self.open.get(self.cursor) {
+                    out.push(Cmd::Jump { agent: agent.clone() });
                 }
                 Handled::Yes
             }
@@ -203,8 +203,8 @@ mod tests {
         s
     }
 
-    fn cx<'a>(s: &'a Store, a: &'a AgentId, seen: &'a HashSet<RowId>) -> Cx<'a> {
-        Cx { agent: a, store: s, tasks: &[], seen, reflect: None, provider: None }
+    fn cx<'a>(s: &'a Store, a: &'a AgentId) -> Cx<'a> {
+        Cx { agent: a, store: s, reflect: None }
     }
 
     #[test]
@@ -215,9 +215,8 @@ mod tests {
         ]);
         let mut p = ActivityPanel::new();
         p.set_agents(vec!["ai".into(), "reviewer".into()]);
-        let seen = HashSet::new();
         let a: AgentId = ACTIVITY_ID.into();
-        p.layout(Rect::new(0, 0, 80, 20), &cx(&s, &a, &seen));
+        p.layout(Rect::new(0, 0, 80, 20), &cx(&s, &a));
         let heads: Vec<&str> = p.open().iter().map(|(_, w)| w.head.as_str()).collect();
         assert_eq!(heads, vec!["run again?", "which root?"]);
     }
@@ -227,18 +226,17 @@ mod tests {
         let mut s = store(vec![json!({"id":1,"agent":"ai","ts":1.0,"content":"[from files · msg 1]\nwhich root?"})]);
         let mut p = ActivityPanel::new();
         p.set_agents(vec!["ai".into()]);
-        let seen = HashSet::new();
         let a: AgentId = ACTIVITY_ID.into();
-        p.layout(Rect::new(0, 0, 80, 20), &cx(&s, &a, &seen));
+        p.layout(Rect::new(0, 0, 80, 20), &cx(&s, &a));
         let mut out = Vec::new();
-        p.on_key(KeyEvent::from(KeyCode::Enter), &cx(&s, &a, &seen), &mut out);
-        assert!(matches!(&out[0], Cmd::Jump { agent, row: 1 } if agent == "ai"));
+        p.on_key(KeyEvent::from(KeyCode::Enter), &cx(&s, &a), &mut out);
+        assert!(matches!(&out[0], Cmd::Jump { agent } if agent == "ai"));
 
         // The answer lives in the asker's conversation and points back with `re`.
         s.apply_full(&"files".to_string(), vec![
             serde_json::from_value(json!({"id":2,"agent":"files","ts":2.0,"content":"[from ai · re 1]\n/work"})).unwrap(),
         ]);
-        p.layout(Rect::new(0, 0, 80, 20), &cx(&s, &a, &seen));
+        p.layout(Rect::new(0, 0, 80, 20), &cx(&s, &a));
         assert!(p.open().is_empty(), "answered is no longer open");
         assert_eq!(p.answered.len(), 1);
     }

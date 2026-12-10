@@ -14,7 +14,7 @@
 
 use serde_json::Value;
 
-use crate::kern::model::{AgentId, KernelErr, Record, Row, RowId, StateEvent, TreeNode};
+use crate::kern::model::{AgentId, KernelErr, Record, Row, StateEvent, TreeNode};
 
 /// Everything the main loop selects over.
 #[derive(Debug)]
@@ -89,9 +89,6 @@ pub enum Got {
         agent: AgentId,
         rows: Vec<Row>,
         full: bool,
-        /// An AI agent's `rows` said whether it holds its history; `None` for an
-        /// agent that keeps no rows of its own.
-        loaded: Option<bool>,
         /// Where the next read of the agent goes on from.
         next: crate::kern::model::RowsAfter,
     },
@@ -123,12 +120,6 @@ pub enum Got {
     /// The set-up page made an AI agent: its id (selected, its chat opened) —
     /// or why not.
     Created(Result<String, String>),
-    /// The bridge's `open_view` answered for `from`: the view's id (selected) or a
-    /// refusal (shown in `from`'s pane).
-    Opened {
-        from: AgentId,
-        reply: Value,
-    },
     /// A REFUSAL IS DATA. The kernel's `{"error":…,"reason":…}` is not an
     /// exception to swallow — it is the answer, and it renders where the request
     /// was made so the human sees which grant is missing.
@@ -201,15 +192,6 @@ pub enum Cmd {
         job_id: i64,
         data: String,
     },
-    /// Open the VIEW agent of a file or folder on `bridge` (`open_view`): made or
-    /// reused, then selected by the shell. `from` is the panel that asked, and the
-    /// one that shows a refusal.
-    OpenView {
-        bridge: AgentId,
-        from: AgentId,
-        kind: String,
-        path: String,
-    },
     Watch(AgentId),
     /// A stream consumer's own housekeeping — a flow-control `ack`, a
     /// `resize` — sent as OPERATOR. It is what a reader does to keep reading,
@@ -257,12 +239,10 @@ pub enum Cmd {
         texts: serde_json::Map<String, Value>,
         key: Option<crate::kern::wizard::KeyIn>,
     },
-    /// SHELL-LOCAL, never on the wire: select `agent` and put the cursor on
-    /// `row`. The Activity page's Enter. The app handles it before the runner
-    /// sees the queue.
+    /// SHELL-LOCAL, never on the wire: select `agent`. The Activity page's Enter. The
+    /// app handles it before the runner sees the queue.
     Jump {
         agent: AgentId,
-        row: RowId,
     },
     Quit,
 }
@@ -278,7 +258,6 @@ impl Cmd {
             Cmd::Rows { .. } => What::Rows,
             Cmd::Reflect { .. } | Cmd::Renderer { .. } => What::Reflect,
             Cmd::Send { .. } | Cmd::Typed { .. } => What::Send,
-            Cmd::OpenView { .. } => What::Send,
             Cmd::Watch(_) | Cmd::Subscribe { .. } | Cmd::Jump { .. } | Cmd::Quit => What::Ps,
             Cmd::Stream { .. } => What::Send,
             Cmd::OpenTerminal { .. } | Cmd::CloseTerminal => What::Act,

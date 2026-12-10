@@ -340,9 +340,8 @@ mod tests {
         });
         let p = GenericPanel::new("files".into());
         let store = crate::store::Store::default();
-        let seen = std::collections::HashSet::new();
         let a: AgentId = "files".into();
-        let cx = Cx { agent: &a, store: &store, tasks: &[], seen: &seen, reflect: Some(&r), provider: None };
+        let cx = Cx { agent: &a, store: &store, reflect: Some(&r) };
         let t = text(&p.lines(&cx));
         for want in ["files", "LINES · may reach", "read_stream", "VERBS"] {
             assert!(t.contains(want), "default view lacks {want:?}:\n{t}");
@@ -355,15 +354,11 @@ mod tests {
     fn selecting_the_agent_asks_for_its_reflect() {
         let mut p = GenericPanel::new("rest".into());
         let store = crate::store::Store::default();
-        let seen = std::collections::HashSet::new();
         let a: AgentId = "rest".into();
         let cx = Cx {
             agent: &a,
             store: &store,
-            tasks: &[],
-            seen: &seen,
             reflect: None,
-            provider: None,
         };
         let mut out = Vec::new();
         p.on_select(&cx, &mut out);

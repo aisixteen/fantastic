@@ -200,95 +200,9 @@ pub fn head_of(content: &str) -> String {
         .to_string()
 }
 
-/// A TOOL REPLY row: one `[reply to …]` block, or a batch of them.
-pub fn is_reply(content: &str) -> bool {
-    let bs = blocks(content);
-    reply(content).is_some() || (bs.len() > 1 && bs.iter().all(|b| reply(b).is_some()))
-}
-
-/// `t` with every `<think>…</think>` span dropped (an unclosed one runs to the end).
-fn without_think(t: &str) -> String {
-    let (mut out, mut s) = (String::new(), t);
-    while let Some(i) = s.find("<think>") {
-        out.push_str(&s[..i]);
-        s = s[i..].find("</think>").map_or("", |e| &s[i + e + "</think>".len()..]);
-    }
-    out.push_str(s);
-    out
-}
-
-/// A row's text AS THE TRANSCRIPT SHOWS IT, whole: the vouched header dropped,
-/// every `<think>…</think>` span dropped (reasoning is not shown — the panel
-/// flashes `thinking` instead), and each `{"name":"X",…}` reduced to
-/// one `▸ X` line (the call's arguments are the model's plumbing, and a reply
-/// row carries what came back). A TOOL REPLY row — `[reply to …]` blocks — is
-/// its one-line head: its body is data, often a whole file.
-pub fn body_of(content: &str) -> String {
-    if is_reply(content) {
-        return head_of(content);
-    }
-    let rest = match vouched(content) {
-        Some(v) => &content[v.end..],
-        None => content,
-    };
-    // the calls are the kernel's own reading (code and thinking are mentions, a call is a
-    // top-level JSON value): each becomes one `▸ name` line; the prose between shows,
-    // its thinking dropped
-    let mut out = String::new();
-    let mut at = 0usize;
-    let prose = |out: &mut String, t: &str| out.push_str(&without_think(t));
-    for f in fantastic_ai::dialect::scan(rest) {
-        prose(&mut out, &rest[at..f.start]);
-        let name = match &f.body {
-            fantastic_ai::dialect::Body::Call(c) => c.name.clone(),
-            _ => "call".to_string(),
-        };
-        if !out.is_empty() && !out.ends_with('\n') {
-            out.push('\n');
-        }
-        out.push_str(&format!("▸ {name}\n"));
-        at = f.end;
-        // the call's own line break: the `▸` line already ended it
-        if rest[at..].starts_with('\n') {
-            at += 1;
-        }
-        if matches!(f.body, fantastic_ai::dialect::Body::Open) {
-            // a call cut off: nothing after it is a message
-            at = rest.len();
-        }
-    }
-    prose(&mut out, &rest[at..]);
-    // Blank-line runs collapse to one; the ends are trimmed.
-    let mut lines: Vec<&str> = Vec::new();
-    for l in out.lines().map(str::trim_end) {
-        if l.is_empty() && lines.last().is_none_or(|p| p.is_empty()) {
-            continue;
-        }
-        lines.push(l);
-    }
-    while lines.last().is_some_and(|l| l.is_empty()) {
-        lines.pop();
-    }
-    lines.join("\n")
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_body_drops_the_header_the_thinking_and_the_call_arguments() {
-        let row = "[from user]\nlook at it\n";
-        assert_eq!(body_of(row), "look at it");
-        let message = "<think>let me see\nhmm</think>The entry point is main.rs.\n\n\n{\"name\":\"send\",\"arguments\":{\"routing\":{\"target_id\":\"files\"},\"payload\":{\"type\":\"read\"}}}\ndone";
-        assert_eq!(body_of(message), "The entry point is main.rs.\n\n▸ send\ndone");
-    }
-
-    #[test]
-    fn a_tool_reply_body_is_its_one_line_head() {
-        let r = "[reply to 12 · files read_stream]\nfn main() {}\n// a whole file";
-        assert_eq!(body_of(r), head_of(r));
-    }
 
     #[test]
     fn a_batch_row_is_headed_by_every_reply_it_holds() {
