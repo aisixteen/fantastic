@@ -197,7 +197,6 @@ async fn steps(hk: &HostKernel, m: &Mock, work: &std::path::Path, root: &str, to
     let held: Vec<&str> = kept.iter().copied().filter(|g| later.contains(g)).collect();
     c.need(held.len() == kept.len(), format!("every request after the accepted attempt still holds attempts 1-2 and their reports: {held:?}"));
     let stored = history().await?.to_string();
-    let hit: Vec<&str> = gone.iter().copied().filter(|g| stored.contains(g)).collect();
     let held: Vec<&str> = kept.iter().copied().filter(|g| stored.contains(g)).collect();
     c.need(held.len() == kept.len(), format!("the store keeps the failed attempts and their reports: {held:?}"));
     let hist = if passes.len() > 5 { json!(messages(&passes[5])).to_string() } else { "[]".to_string() };

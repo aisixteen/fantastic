@@ -39,6 +39,7 @@ const FRAMES: &str = "[...document.querySelectorAll('.agent-frame')]";
 const READ_TERM: &str = "(f=>{const t=f.querySelector('.frame-body')?.xterm; if(!t) return ''; const b=t.buffer.active; let s=''; for(let i=0;i<b.length;i++){const l=b.getLine(i); if(l) s+=l.translateToString(true)+'\\n';} return s;})(f)";
 
 /// The JS that finds `agent`'s row in the file tree cell `cell`.
+#[cfg(test)]
 fn agent_row(cell: &str, agent: &str) -> String {
     in_cell(cell, &format!(".files-view .ft-row.agent[data-agent=\"{agent}\"]"))
 }
