@@ -246,10 +246,12 @@ fn settle(
 /// The stamp of every held path that exists now, as the seed of the judgement:
 /// a held file, and every current entry of a held directory (one level, the watch
 /// is not recursive). Taken right after the arm, so a later event is judged
-/// against what the disk held when the watch went live.
-fn seed(root: &Path, norms: &[String]) -> HashMap<String, Stamp> {
+/// against what the disk held when the watch went live. A path that was missing
+/// in the layout the arm was computed from is left out even if it exists by now:
+/// it appeared after the arm, and the first judgement reports it as `added`.
+fn seed(root: &Path, norms: &[String], missing: &BTreeSet<String>) -> HashMap<String, Stamp> {
     let mut stamps = HashMap::new();
-    for norm in norms {
+    for norm in norms.iter().filter(|n| !missing.contains(*n)) {
         let target = under(root, norm);
         if let Some(s) = stamp_of(&target) {
             stamps.insert(norm.clone(), s);
@@ -396,7 +398,7 @@ fn rewatch(
     let mut lay = settle(root, &norms, &weak, &mut armed)?;
     let missing = lay.missing.clone();
     // the stamps the judgement starts from: what the disk holds at the arm
-    let mut stamps = seed(root, &norms);
+    let mut stamps = seed(root, &norms, &missing);
     held.watcher = Some(watcher);
     let me = agent_id.clone();
     let k = Arc::clone(kernel);
