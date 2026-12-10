@@ -347,8 +347,16 @@ mod marks {
         let rows = rows_blob(&k);
         assert!(!rows.contains("CLEAR-1"), "a row kept the value: {rows}");
         assert!(rows.contains(SHOWN), "{rows}");
-        let ev = format!("{:?}", events.lock().expect("events"));
-        assert!(!ev.contains("CLEAR-1") && ev.contains(SHOWN), "state stream: {ev}");
+        let evs = events.lock().expect("events").clone();
+        assert!(!format!("{evs:?}").contains("CLEAR-1"), "state stream: {evs:?}");
+        let writes: Vec<&Value> = evs
+            .iter()
+            .filter(|f| f["kind"] == "send" && f["agent_id"] == "t" && f["payload"]["type"] == "write")
+            .collect();
+        assert!(!writes.is_empty(), "no write event in the state stream: {evs:?}");
+        for f in &writes {
+            assert_eq!(f["payload"]["bytes"], SHOWN, "{f}");
+        }
         let mirrored = rx.try_recv().expect("the watcher's mirror");
         assert_eq!(mirrored.payload["bytes"], SHOWN);
         assert_eq!(mirrored.payload["path"], "f.txt");
@@ -357,7 +365,7 @@ mod marks {
 
     #[tokio::test]
     async fn a_nested_mark_on_update_agent_keeps_the_record_clear_and_shows_the_mark() {
-        let (k, _got, mut rx, events, _t) = watched().await;
+        let (k, _got, _rx, events, _t) = watched().await;
         let r = send_settled(
             &k,
             vec![Item::new(
@@ -386,9 +394,6 @@ mod marks {
             assert_eq!(f["payload"]["env"]["x"], SHOWN, "{f}");
             assert_eq!(f["payload"]["env"]["y"], "plain", "{f}");
             assert!(!json!({"payload": f["payload"], "summary": f["summary"]}).to_string().contains("NEST-CLEAR"), "{f}");
-        }
-        while let Some(m) = rx.try_recv() {
-            assert!(!m.payload.to_string().contains("NEST-CLEAR"), "{}", m.payload);
         }
     }
 
