@@ -1,5 +1,7 @@
 //! E61 canvas_cells — the canvas with nothing floating (owner 2026-10-08):
 //!
+//! Why whole product: real double-clicks in a real browser open the tile menu, and a fake `claude` first on the real PATH is found by the programs finder.
+//!
 //! a) a fresh canvas is its background alone — no top bar, no floating bar, no cell (the sidebar
 //!    is the page's left column beside the canvas, #904: the double-clicks land on the canvas);
 //! b) the double-click's `host · coding agents` group lists a coding agent found on

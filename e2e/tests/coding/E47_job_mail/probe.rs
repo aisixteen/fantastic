@@ -1,5 +1,7 @@
 //! coding/job_mail — the model STEERS a running job by mail mid-run. LLM-driven.
 //!
+//! Why whole product: a real running program declares `steer` over its control fd and a real model mails it; the job's inbox receives it.
+//!
 //! Codex `unified_exec_stdin_*.rs`: interact with a live process. Our native path:
 //! a running program declares verbs of its own (`declare_verbs`, over its control fd,
 //! to its own agent); a call of one of them is MAIL delivered to the job's inbox. The

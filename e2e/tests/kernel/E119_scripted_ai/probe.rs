@@ -1,5 +1,7 @@
 //! kernel/scripted_ai — an AI agent's call loop against a SCRIPTED model. NO MODEL.
 //!
+//! Why whole product: the AI chat's call loop runs on the packaged host against a live HTTP server that plays the model and its thought channel, and each call goes through `web_rest`.
+//!
 //! A local OpenAI-compatible server (the vLLM mock with its thought channel
 //! `reasoning_content`) plays the model; the kernel's own `ai_chat.tools` chat
 //! (ai_core), completing through a `vllm_backend` provider, on the PACKAGED rust host

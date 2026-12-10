@@ -1,6 +1,8 @@
 //! kernel/fold_cache — the fold cycle under `caching` (#556, #571) and the context machine (#868)
 //! against a SCRIPTED model. NO MODEL.
 //!
+//! Why whole product: the sent request bytes under `caching: provider_cache` are read at a live HTTP model server across the whole fold cycle on the packaged host; no crate unit sees the wire.
+//!
 //! PART B, `caching: provider_cache`: the whole cycle. A reply over AUTOFOLD_AT = 16000 tokens
 //! (64,000 chars) is folded, with its summary, from the first request that carries it, and no
 //! byte of a sent request changes after (#868); the store keeps the row whole. The default

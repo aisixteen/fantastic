@@ -1,6 +1,8 @@
 //! E66 render_fidelity — the shared-WebGL terminal renderer, CHECKED FRAME BY
 //! FRAME (owner 2026-10-09: "catch atlas + what rendered to confirm each frame").
 //!
+//! Why whole product: twelve terminals draw a seeded glyph sweep through one shared WebGL context in a real browser, and each frame's pixels and atlas are checked.
+//!
 //!
 //! K terminals (FIDELITY_K, default 12) on the patched addon (one WebGL context for the
 //! page, one shared glyph atlas). Each round every terminal runs a SEEDED glyph/colour

@@ -1,5 +1,7 @@
 //! coding/fold_paging — N folds, choose the right one, open only it.
 //!
+//! Why whole product: a real model must choose and open the one fold that covers task 3 among sixteen on a live kernel.
+//!
 //! Sixteen tiny tasks, PLANTED as finished roots (each read one file with its own checksum
 //! line and ended in `done`); the first live pass folds them. The final message asks for
 //! task #3's checksum. Scored:

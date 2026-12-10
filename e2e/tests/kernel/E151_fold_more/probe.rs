@@ -1,6 +1,8 @@
 //! kernel/fold_more — the rest of the fold cycle (#556, #532) under the context machine (#868)
 //! against a SCRIPTED model. NO MODEL.
 //!
+//! Why whole product: four chats against scripted model servers fold files, a folder of 350 files and exec output through the packaged host, and the requests are read at the servers.
+//!
 //! Rust lane only. Scripted vllm plugs play the model for four `ai_chat.tools` chats (each names
 //! its own `vllm_backend` provider) on the PACKAGED host, next to a `file_bridge` agent (`files`,
 //! an 80 kB file and a folder of 350 files) and an `exec_bridge` agent (`ex`). Every fold check

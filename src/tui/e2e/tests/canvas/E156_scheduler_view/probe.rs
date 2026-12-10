@@ -1,5 +1,7 @@
 //! E156 scheduler_view — the canvas scheduler view over a real `scheduler.tools` (#507).
 //!
+//! Why whole product: the canvas draws the scheduler bundle's renderer in a real browser over the binary's own seeded scheduler.
+//!
 //! The fantastic binary's own scheduler, seeded under the canvas; its frame draws the
 //! scheduler bundle's renderer, which shows an empty schedule. The verbs are unit tests of
 //! fantastic-scheduler.

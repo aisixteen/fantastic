@@ -1,5 +1,7 @@
 //! kernel/chain_restart — a chain in flight survives a kernel KILL (#726, #733). NO MODEL.
 //!
+//! Why whole product: a chain in flight survives a kill of the kernel process; the sqlite memory file and the exec job are real and the restart is a new process.
+//!
 //! Two local OpenAI-compatible servers (`mocks`) play the model of a LEAD and a WORKER; the
 //! kernel's own `vllm_backend` agents (ai_core) run on the PACKAGED rust host, every call
 //! from the test through `web_rest`. An `exec_bridge` agent `ex` runs the slow job. The

@@ -1,4 +1,6 @@
 //! E50 remember — a dialog survives a closed cell and a host restart, and is reopened to recall.
+//!
+//! Why whole product: a dialog survives a closed cell and a host restart and is reopened on the canvas in a real browser.
 
 use fantastic_e2e::browser::rig::{answer, open_chat, say, wait_quiet, Rig, DEFAULT_SIZE};
 use fantastic_e2e::probe::{Ctx, Probe};

@@ -1,5 +1,7 @@
 //! coding/program_tests — the model runs the tests, FIXES the bug, proves green.
 //!
+//! Why whole product: a real model runs pytest behind an exec_bridge, fixes a real off-by-one with `edit` and the probe reruns the suite.
+//!
 //! Two organs COMPOSED, LLM-driven: pytest behind an exec_bridge allowlist (C20)
 //! and the file agent's `edit` (C2). The fixture ships a program with a real off-by-one
 //! and a suite that catches it; the task is the coder loop itself — run, read the

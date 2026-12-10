@@ -1,5 +1,7 @@
 //! agentic_advanced/multisubai — three solvers, three oracles, one code: the harness builds
 //! and kicks off; the swarm solves. Run by `fantastic_e2e::agentic::multisubai`.
+//!
+//! Why whole product: a real model swarm solves three oracles on a live kernel; the claim is the whole swarm running on the packaged host.
 
 use fantastic_e2e::agentic::common::Env;
 use fantastic_e2e::ai::backends::backend;

@@ -1,5 +1,7 @@
 //! E62 mcp_server — ONE remote MCP server as a host agent, from the canvas:
 //!
+//! Why whole product: real clicks on the mcp tile add a server whose key stays in the credentials file, and the tools are read from a live MCP server.
+//!
 //! a) the double-click's `mcp connector` tile asks for the server (its add form);
 //! b) url + key → `add_mcp` (the canvas's `web_call`): an `mcp_client.tools` agent under
 //!    `canvas_root`, naming its key's ref — the key itself on no record (it is in

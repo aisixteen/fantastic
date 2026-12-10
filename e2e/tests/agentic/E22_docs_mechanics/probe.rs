@@ -2,6 +2,8 @@
 //! call it: the model finds a vault five levels down and learns to open it (the logic and the
 //! scoring are [`fantastic_e2e::agentic::docs`]). A MODEL runs: the plug `BACKEND` names (no
 //! model, endpoint or key is named here).
+//!
+//! Why whole product: a real model finds a vault five levels down by `reflect` and opens it on a live kernel.
 
 use fantastic_e2e::agentic::common::Env;
 use fantastic_e2e::agentic::docs::{self, DocsOpts};

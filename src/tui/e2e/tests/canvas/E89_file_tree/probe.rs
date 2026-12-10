@@ -2,6 +2,8 @@
 //! over the project's own folder: a `file tree`, a preview PINNED to `src/one.txt`,
 //! and a preview that FOLLOWS the tree.
 //!
+//! Why whole product: a real browser shows the file tree and previews change as files change on the real disk, without a reload.
+//!
 //! a) the tree lists the project; opening `src` lists it;
 //! b) a file made on disk appears in the open folder, without a reload;
 //! c) a file changed on disk updates the pinned preview;

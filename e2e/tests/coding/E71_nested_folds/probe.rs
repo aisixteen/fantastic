@@ -1,5 +1,7 @@
 //! coding/nested_folds — folds of folds, with a needle two levels down.
 //!
+//! Why whole product: the fold mechanism folds a planted past at a small window on a live kernel, and a real model must find a needle two folds down.
+//!
 //! PRESYNTHESIZED: the 32 reads are PLANTED in each arm's memory store — the read calls and
 //! their replies, the filler text inline — instead of spending 32 live passes producing
 //! them. The subject is unchanged: the FOLD MECHANISM folds that long past — spans fold,

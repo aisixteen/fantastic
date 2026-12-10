@@ -1,6 +1,8 @@
 //! E68 html_bundle — a panel created and edited the way a coding agent does it
 //! (owner 2026-10-09: "all same with html agent — creation, edit, bundling"):
 //!
+//! Why whole product: a panel is created and edited the way a coding agent does, and the frame redraws in a real browser.
+//!
 //! a) double-click → `python agent` places a panel drawn by the starter's renderer;
 //! b) `update_agent {renderer}` sent through the host (as a coding agent's send) points it
 //!    at a new renderer in its program folder: the frame redraws with it;

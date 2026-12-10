@@ -1,5 +1,7 @@
 //! coding/superlong_chain — ONE chain that never closes, far past the window.
 //!
+//! Why whole product: one open chain far past the window is folded in spans on a live kernel, and the real model's report is scored on the store and the last view.
+//!
 //! A single open chain has no closed subtree to fold, so the fold strategy folds its closed
 //! PREFIX in spans, keeping only the live tail. Scored from the store and the last view:
 //! several folds written, and the final view holds no row that any fold covers — after the

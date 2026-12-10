@@ -1,6 +1,8 @@
 //! E63 prompt_file — `prompt.md` in the `prompt_file` view's bridge's folder (`store`,
 //! rooted at the state folder: `.fantastic/prompt.md`), the project's system block:
 //!
+//! Why whole product: a fresh project seeds `prompt.md` and the first pass's system block is read as the model receives it.
+//!
 //! a) a fresh project SEEDS it with ai_core's default block as placeholders
 //!    (`{self}`, `{howto}`) and the CLI's building rules — so the first
 //!    pass's system block is the default one (who it is, the tree, the how-tos)

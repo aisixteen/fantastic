@@ -1,5 +1,7 @@
 //! coding/git_ops — the model COMMITS with the git organ. LLM-driven.
 //!
+//! Why whole product: a real model commits with `git` behind an exec_bridge, scored on a real repository's log and working tree.
+//!
 //! One organ, precisely: `git` behind an exec_bridge allowlist. The fixture is a
 //! real repo with one commit and an UNCOMMITTED working-tree change; the task is
 //! to commit it. Scored on the REPO — the log carries the asked-for message, the

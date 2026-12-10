@@ -1,5 +1,7 @@
 //! coding/misleading_fold — trust the summary, or check?
 //!
+//! Why whole product: a fold whose body is wrong is planted in a live store, and a real model must descend to its members to give the right value.
+//!
 //! Before the final question, a fold is planted from above whose BODY states the wrong
 //! value; its members hold the right one. Scored: the answer is the members' value, and
 //! the model descended (grep/pull on that fold) to get it.

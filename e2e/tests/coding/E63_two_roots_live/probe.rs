@@ -1,5 +1,7 @@
 //! coding/two_roots_live — two ROOTS interleave across passes, in a live agent.
 //!
+//! Why whole product: two roots interleave in a live agent behind the FIFO lock, scored on the parent chains in the store.
+//!
 //! The human sends task A, and while A's chain is running sends task B. B queues behind the
 //! FIFO lock and starts a new root; A keeps arriving as delivered replies. Scored on disk
 //! (each report lists only its own files) and on the STORE: the rows must form exactly two

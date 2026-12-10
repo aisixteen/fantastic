@@ -1,4 +1,6 @@
 //! E43 make_panel — the AI makes a calculator panel; it computes.
+//!
+//! Why whole product: a real model makes a calculator panel and the page computes in a real browser.
 
 use fantastic_e2e::browser::dev_surface::frame_eval;
 use fantastic_e2e::browser::rig::{ask, Rig, DEFAULT_SIZE};

@@ -1,4 +1,6 @@
 //! E55 dev_surface — the AI builds the reflective surface; E56's check scores it.
+//!
+//! Why whole product: a real model builds the reflective surface in the canvas and E56's reactive check runs it in a real browser.
 
 use fantastic_e2e::browser::dev_surface::{build_argv, exec_record, reactive_check, run_argv, shlex_join, write_project};
 use fantastic_e2e::browser::rig::{ask, Rig, FOLDER};

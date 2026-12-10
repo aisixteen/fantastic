@@ -1,4 +1,6 @@
 //! E56 dev_reactive — the reactive check on a hand-wired reference surface (no model).
+//!
+//! Why whole product: a hand-wired surface of panels drives an exec agent and reacts to its job events in a real browser, with no model.
 
 use fantastic_e2e::browser::dev_surface::{build_argv, exec_record, reactive_check, run_argv, write_project};
 use fantastic_e2e::browser::rig::{Rig, FOLDER};

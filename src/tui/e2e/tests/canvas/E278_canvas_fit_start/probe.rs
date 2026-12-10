@@ -1,5 +1,7 @@
 //! E278 canvas_fit_start — #905: a page whose canvas has no cell starts fit on the agents list's first chat agent.
 //!
+//! Why whole product: the page opened in a real browser starts fit on the first chat agent in the agents list, read as DOM facts.
+//!
 //! A chat (`a`) is a cell of `canvas_root`; the page opened is the empty peer canvas, so fit has nothing to
 //! show. The list (the kernel's agents) selects its first CHAT agent row (a non-chat group head such as
 //! kernel_memory is skipped: the canvas cannot load it), with the existing `select` message.

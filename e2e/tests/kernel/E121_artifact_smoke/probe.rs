@@ -1,5 +1,7 @@
 //! kernel/artifact_smoke — the PACKAGED kernel boots and describes itself. NO MODEL.
 //!
+//! Why whole product: the packaged artifact is run as an OS process: the one-shot `reflect` in an empty directory and the boot, with exit codes and the operator's reflect after the stop.
+//!
 //! On the packaged rust artifact:
 //!
 //!   1. ONE-SHOT IN AN EMPTY DIR: `<artifact> reflect` in a fresh empty directory

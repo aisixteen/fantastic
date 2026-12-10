@@ -1,4 +1,6 @@
 //! E44 bus_wire — the AI wires cells over the message bus (the generic outputs=>inputs surface); noise stays unwired.
+//!
+//! Why whole product: a real model wires cells over the message bus and real clicks in a real browser drive the counts.
 
 use fantastic_e2e::browser::rig::{ask, in_frame, Rig};
 use fantastic_e2e::probe::{Ctx, Probe};

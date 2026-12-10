@@ -1,6 +1,8 @@
 //! kernel/failed_pass_retry — a failed pass is retried only by `transport_retries`,
 //! inside the pass (#533, #795). NO MODEL.
 //!
+//! Why whole product: a live HTTP server returns a 500 and cuts a stream the way a provider does, and the retry is seen in the requests it receives and in the stored history.
+//!
 //! A scripted OpenAI-compatible server fails the way a provider does, for the kernel's
 //! own `vllm_backend` agent (ai_core) on the PACKAGED rust host; the chat has
 //! `transport_retries: 1`:

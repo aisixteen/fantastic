@@ -1,5 +1,7 @@
 //! harness/agentic_subai — the sub-agentic routine of E30 / E31, on SCRIPTED models. NO MODEL.
 //!
+//! Why whole product: the real `play` runs against two scripted model servers on the packaged host with the kernel's own clock, runner and stores.
+//!
 //! `agentic::subai::play` (the fixture, the task, the drive loop, the scorer — the code a real
 //! model run goes through) runs against two local OpenAI-compatible servers: `B` plays the
 //! builder `ai`, `H` plays the sub-AI `hour_ai` the builder creates (its provider's endpoint

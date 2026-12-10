@@ -2,6 +2,8 @@
 //! thread's stretches fold under their own lines, and nothing leaks between threads. NO MODEL: a
 //! scripted vLLM mock plays the model.
 //!
+//! Why whole product: a `context_clear` and the folds of two threads are read on the packaged host over ws, with a live HTTP server for the model.
+//!
 //! Rust lane only. The rig of E163 (`fixtures::line_fold`): one `ai_chat.tools` chat with
 //! `line_summaries` on, folding over a 6000 token window, watched over the ws face.
 //!

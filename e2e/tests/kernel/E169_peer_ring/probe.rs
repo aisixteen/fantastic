@@ -1,5 +1,7 @@
 //! kernel/peer_ring — three peers ask each other in a ring, with no deadlock (#795). NO MODEL.
 //!
+//! Why whole product: three AI chats on three live model servers ask each other at once on the packaged host, and a kernel kill must leave the rows on the sqlite file; the E37 deadlock showed only in the running product.
+//!
 //! Three local OpenAI-compatible servers (`mocks`) play the models of three peers; the
 //! kernel's own `ai_chat.tools` chats, each completing through its own `vllm_backend`
 //! provider, run on the PACKAGED rust host, every call from the test through `web_rest`. The

@@ -1,5 +1,7 @@
 //! kernel/payload_routing_name — a routing name inside `<payload>` reaches its target. NO MODEL.
 //!
+//! Why whole product: the name `id` inside a model's call payload is routed through the packaged host's `create_agent` and the result is read in the tree; the routing happens on the whole send path.
+//!
 //! A local OpenAI-compatible server (`mocks`) plays the model; the kernel's own
 //! `ai_chat.tools` chat completes through a `vllm_backend` provider on the PACKAGED Rust host,
 //! every call from the test through `web_rest`. The target is the kernel's own `create_agent`,

@@ -1,4 +1,6 @@
 //! E53 panel_types — html, GL, terminal, set-up: render + survive reloads.
+//!
+//! Why whole product: html, GL, terminal and set-up panels render in a real browser and survive reloads.
 
 use fantastic_e2e::browser::rig::{spot, Rig};
 use fantastic_e2e::probe::{Ctx, Probe};

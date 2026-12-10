@@ -1,5 +1,7 @@
 //! agentic_advanced/self_complete — a thin probe over `fantastic_e2e::agentic::self_complete`: the model the
 //! plug `BACKEND` names runs it (no model, endpoint or key is named here).
+//!
+//! Why whole product: a real model, named by the plug, drives the kernel through its own verbs and the result is scored on the kernel's state.
 
 use fantastic_e2e::agentic::common::Env;
 use fantastic_e2e::ai::backends::backend;

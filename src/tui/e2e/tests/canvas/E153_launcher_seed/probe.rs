@@ -1,5 +1,7 @@
 //! E153 launcher_seed — #555: the LAUNCHER seeds a fresh state folder, then the kernel starts.
 //!
+//! Why whole product: the real launcher seeds a fresh state folder in every kernel-starting mode and writes nothing on a one-shot command, checked on the folder and the lock.
+//!
 //! a) each kernel-starting mode (`--headless`, `canvas`, `mcp`) started in a fresh folder: the stock tree
 //!    is there and the kernel holds the lock.
 //! b) a one-shot command (no argument and no terminal, `send`, a refused command line)

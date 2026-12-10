@@ -1,5 +1,7 @@
 //! kernel/recall_scale — a FRESH execution name vs the stored-call count. NO MODEL. Run SOLO.
 //!
+//! Why whole product: thousands of REST calls over keep-alive connections load the packaged host's memory store, and the timing of a fresh execution name is measured on the running product.
+//!
 //! On the PACKAGED rust host, every call through `web_rest`:
 //!
 //!   1. FILL the kernel's memory store with `call` rows: `reflect tree=none` on a small

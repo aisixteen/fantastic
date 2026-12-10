@@ -1,5 +1,7 @@
 //! coding/multiline_edit — a MULTILINE, multi-hunk edit. LLM-driven.
 //!
+//! Why whole product: a real model applies a multi-hunk `edit` in one all-or-nothing apply, scored on the exact bytes of the file and on the absence of a whole-file `write`.
+//!
 //! E40 proves a one-line swap; this proves the SEARCH/REPLACE grammar at its real
 //! size: one hunk replacing a 3-line block, a second hunk elsewhere in the same
 //! edit — both landing in one all-or-nothing apply. The score is the FILE (exact

@@ -1,5 +1,7 @@
 //! E277 canvas_view — #905: the view switch `fit | col | spatial`, fit by default.
 //!
+//! Why whole product: real mouse clicks at the control boxes switch fit, col and spatial in a real browser, with fit the page's own default.
+//!
 //! Two chat agents (`a`, `b`) are cells of the canvas. The page starts with no remembered
 //! choice, so it draws the page's own default: fit (the first agent fills the pane). Every click
 //! is a real mouse click at the control's box; every wait is a state of the page (a DOM fact),

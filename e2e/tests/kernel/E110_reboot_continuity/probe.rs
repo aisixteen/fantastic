@@ -1,6 +1,8 @@
 //! kernel/reboot_continuity — the tree a kernel built comes back whole on the
 //! next boot of the same directory. NO MODEL.
 //!
+//! Why whole product: the tree is built through REST, the process is stopped and a new kernel boots the same directory; the state folder and the raw bytes over the octet leg are read back across the restart.
+//!
 //! The PACKAGED rust host, every call over `web_rest`:
 //!
 //!   1. BUILD: a three-level chain of agents under the leg (`top` → `mid` → `leaf`),

@@ -2,6 +2,8 @@
 //! full-screen (owner 2026-10-15: after a reload `claude` came back, `htop` and
 //! `sudo mactop` stayed blank):
 //!
+//! Why whole product: a real page reload re-attaches a full-screen program in a real terminal, which repaints on SIGWINCH.
+//!
 //! a) a terminal cell runs PAINTER: alternate screen, and on SIGWINCH (polled on
 //!    Windows, which has none) it reads the size and repaints `PAINT-<n>` ONLY if the
 //!    size differs from its last paint — the way curses programs (htop) do;

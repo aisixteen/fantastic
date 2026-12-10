@@ -1,6 +1,8 @@
 //! E157 chat_view_renders — the chat's renderer (the `fantastic-ai-core` chat bundle's
 //! `renderer`) drawn in its frame body's shadow root, from a scripted model:
 //!
+//! Why whole product: the chat's renderer draws bubbles, code chips and tool rows in a shadow root of a real browser from a scripted model.
+//!
 //! a) the person says hello: a person bubble; the model answers in words with a `code`
 //!    span and a run of two calls: an agent bubble with a code chip, and ONE row
 //!    `2 tool calls` that opens to its calls;

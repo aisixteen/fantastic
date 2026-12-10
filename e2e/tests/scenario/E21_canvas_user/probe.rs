@@ -1,4 +1,6 @@
 //! E21 canvas_user — one host, ONE user: a tab places a cell (a child of the canvas).
+//!
+//! Why whole product: one host serves the canvas to a tab in a real browser, which places a cell as a child of the canvas through the page.
 
 use fantastic_e2e::browser::canvas_user::run_scenario;
 use fantastic_e2e::probe::{Ctx, Probe};

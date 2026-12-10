@@ -1,4 +1,6 @@
 //! E48 set_scene — the background singleton, as dara's sunset / unified_vis's motif.
+//!
+//! Why whole product: the background singleton's fragment shader runs in a real browser and its console logs and the canvas's own state are read.
 
 use fantastic_e2e::browser::rig::{ask, Rig, DEFAULT_SIZE};
 use fantastic_e2e::probe::{Ctx, Probe};

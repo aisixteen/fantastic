@@ -1,6 +1,8 @@
 //! E275 agent_page — #848 B1: ANY agent whose bundle declares a `renderer` opens as a page at
 //! its URL (`…/canvas_page/file/index.html?canvas=<id>`), not only a canvas.
 //!
+//! Why whole product: the page is opened at the agent's own URL in a real browser and the renderer served by the canvas draws the store's view full page.
+//!
 //! A `ram_store` (a renderer, no canvas) is seeded under the canvas. The page opened on it asks
 //! the nearest ancestor that answers `renderer {id}` for the source (the canvas, for the agents
 //! under it), and draws the store's own view full page.

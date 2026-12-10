@@ -1,5 +1,7 @@
 //! harness/ai_drive — the model-side harness's drive loop, on a SCRIPTED model. NO MODEL.
 //!
+//! Why whole product: the harness's `connect` and `drive` run against the packaged host over `web_rest` with a scripted HTTP model, the loop every model run goes through.
+//!
 //! A local OpenAI-compatible server ([`fantastic_e2e::ai::scripted`]) answers each pass
 //! from a script; the kernel's own `ai_chat.tools` chat (ai_core), completing through a
 //! `vllm_backend` provider, on the PACKAGED rust host runs the chain; every call from the

@@ -1,5 +1,7 @@
 //! coding/spread_rules — rules arrive in THREE files across a 12-filler run.
 //!
+//! Why whole product: a real model must keep rules that arrive in three files across a 12-filler run through repeated window cuts.
+//!
 //! `fact_survival` front-loads: read the spec, then work. The howto says "dump the task
 //! first", so a model that checkpoints once at the start and never again would still pass
 //! it. Here that model fails: two rules arrive at the start, two more after filler_4, two

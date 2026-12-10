@@ -1,6 +1,8 @@
 //! E64 mcp_config — `.mcp.json` in the `mcp_config` bridge's own folder (nothing outside `.fantastic`), kept by the `mcp` leg
 //! through its own writable bridge (`mcp_config`), at every boot:
 //!
+//! Why whole product: the launcher writes `.mcp.json` at every boot of the real binary, with another server's key order untouched, and a second boot leaves it byte-identical.
+//!
 //! a) a file with ANOTHER server already in it: after the first boot it also holds
 //!    `mcpServers.fantastic = {command: <the binary, absolute>, args: [mcp]}`, the
 //!    other server (and its key order) untouched;

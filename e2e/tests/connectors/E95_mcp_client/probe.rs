@@ -1,5 +1,7 @@
 //! connectors/mcp_client — a remote MCP server as an agent, end to end. NO MODEL.
 //!
+//! Why whole product: a fake MCP server speaks the Streamable HTTP protocol over a real socket and the packaged host's `mcp_client` agent connects, pages the tool list and calls a tool.
+//!
 //! A scripted fake MCP server (protocol 2026-07-28, Streamable HTTP — it enforces what
 //! the spec makes a server enforce: headers mirror the body, `_meta` on every request,
 //! the Bearer key) and the kernel's own `mcp_client` agent, on the PACKAGED host of

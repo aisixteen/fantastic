@@ -6,6 +6,8 @@
 //! its ▁ button minimizes the cell to its bar and back (as a double click on the
 //! head does), and its ⤢ button views it full (as a click on it in the tree does)
 //! and, viewed full, takes it back to its view.
+//!
+//! Why whole product: the chrome shows on the pointer outside a cell, corner handles resize it, and the frame rate and GPU process CPU are measured in a real browser.
 
 use fantastic_e2e::browser::rig::Rig;
 use fantastic_e2e::cdp::Page;

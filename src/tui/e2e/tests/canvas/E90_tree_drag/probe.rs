@@ -1,5 +1,7 @@
 //! E90 tree_drag — drag from the file tree onto the canvas (#134, #135).
 //!
+//! Why whole product: real drags and modifier clicks in a real browser move rows from the file tree onto the canvas.
+//!
 //! Two host agents, each shown by a terminal cell that ticks. The tree lists both
 //! as folders; a file and a folder sit in the project.
 //!

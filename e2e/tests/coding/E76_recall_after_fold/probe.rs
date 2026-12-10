@@ -1,5 +1,7 @@
 //! coding/recall_after_fold — fold, recall, keep working.
 //!
+//! Why whole product: recall rows after each fold batch and the cap invariant (no dehydrated self-reply) are read from a live kernel's store with a real model.
+//!
 //! `fold_descent`'s fixture: a marker mid-body in filler_1, sixteen reads at a 12k window.
 //! Scored: a recall row follows each fold batch, every self-reply the agent got back was
 //! inline (the cap invariant — 0 dehydrated), and the marker is reported.

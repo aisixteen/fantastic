@@ -1,6 +1,8 @@
 //! kernel/drain_lock — one kernel per directory, and the operator's graceful stop.
 //! NO MODEL.
 //!
+//! Why whole product: a second kernel process in the same directory exits non-zero naming the first's pid, and the stop verbs are the operator's; locks and processes are OS facts.
+//!
 //! The PACKAGED rust host, every call over `web_rest`:
 //!
 //!   1. THE LOCK: `.fantastic/lock.yaml` names the serving kernel's pid; a second

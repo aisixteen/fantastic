@@ -1,5 +1,7 @@
 //! kernel/summary_once — a large reply whose summary says nothing is asked ONCE (#960). NO MODEL.
 //!
+//! Why whole product: the count of summary requests is read at a live HTTP model server while the packaged host runs the chain; a unit cannot see how many requests reach the wire.
+//!
 //! The vLLM mock with its thought channel plays the model; the kernel's own `ai_chat.tools`
 //! chat, completing through a `vllm_backend` provider on the PACKAGED rust host, runs the
 //! chain, every call from the test through `web_rest`.

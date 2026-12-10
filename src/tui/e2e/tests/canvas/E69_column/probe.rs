@@ -1,6 +1,8 @@
 //! E69 column — the same cells in two layouts (owner 2026-10-11): a phone-wide
 //! tab (under 768px) stacks the canvas's cells in ONE column; a desktop tab keeps
 //! the free canvas rects (the canvas's state); the cell records carry no geometry.
+//!
+//! Why whole product: the page's width, under or over 768px, changes the layout of the same cells in a real browser, and the records stay free of geometry.
 
 use fantastic_e2e::browser::rig::{Rig, GEOMETRY};
 use fantastic_e2e::cdp::Page;

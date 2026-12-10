@@ -1,5 +1,7 @@
 //! kernel/load — hydration and batch throughput at scale. NO MODEL.
 //!
+//! Why whole product: a thousand agent records on disk are hydrated by the packaged host and timed, with batches of REST calls; the throughput is the product's.
+//!
 //! On the PACKAGED rust host, every call through `web_rest`:
 //!
 //!   1. BASELINE: the driver's seed alone boots (spawn → serving) in `t0`; `rest`'s

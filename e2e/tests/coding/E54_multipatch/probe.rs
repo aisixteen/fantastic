@@ -1,5 +1,7 @@
 //! coding/multipatch — the edit TRANSACTION across files. LLM-driven (C2).
 //!
+//! Why whole product: a real model must make a two-file edit in one transactional `edit` call, scored on both files on disk and on the transcript.
+//!
 //! A coordinated rename spanning two files — the kind of edit where a half-applied
 //! state is a broken program. The model must make BOTH changes with ONE `edit`
 //! call (`edits` array over one hunk blob); the score is both files exact plus the

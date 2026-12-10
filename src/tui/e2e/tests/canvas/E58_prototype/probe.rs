@@ -1,5 +1,7 @@
 //! E58 prototype — from an empty canvas an AI makes a script, the exec agent that
 //! runs it and the UI wired both ways; then changes it. Scored by clicking.
+//!
+//! Why whole product: a real model makes a script, an exec agent and a UI wired both ways, and the score is by clicking in a real browser.
 
 use fantastic_e2e::browser::dev_surface::{click_button, frame_eval, texts};
 use fantastic_e2e::browser::rig::{ask, say, wait_quiet, Rig};

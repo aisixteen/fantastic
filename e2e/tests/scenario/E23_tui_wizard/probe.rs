@@ -1,5 +1,7 @@
 //! scenario/E23_tui_wizard — the terminal's two-page AI set-up wizard makes an agent, saves its set-up and key, makes more from it. NO MODEL called.
 //!
+//! Why whole product: the terminal wizard is driven by keys in a real PTY, and the agent it makes, its saved set-up and its key are read from the state folder.
+//!
 //! Every call or key and every expected frame is in `scenario.yaml` beside this
 //! file; `fantastic_e2e::tui` plays it.
 

@@ -1,5 +1,7 @@
 //! kernel/chat_provider_split — an `ai_chat.tools` chat and its provider APART. NO MODEL.
 //!
+//! Why whole product: a chat and its provider are two agents on the packaged host and the chat completes through the provider over REST, with the scripted server seeing the request.
+//!
 //! Scripted OpenAI-compatible servers (`e2e/src/mocks`) play the model behind
 //! `vllm_backend` PROVIDERS; the chat holds the conversation and completes through the provider
 //! its `provider_id` names (`complete`, `watch`). Rust lane (`runtimes: [rust]`), driven over

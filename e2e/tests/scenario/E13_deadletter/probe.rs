@@ -1,6 +1,8 @@
 //! scenario/E13_deadletter, the deadline case — a call past its deadline goes to the dead
 //! letter; a message to a busy AI is acked, never held (#795). NO MODEL.
 //!
+//! Why whole product: the 3 s `send_timeout` written into the state folder before boot is read by the packaged host, and a call past its deadline goes to the dead letter with two live model servers.
+//!
 //! Two local OpenAI-compatible servers play the model of a LEAD and a WORKER; the kernel's
 //! own `vllm_backend` agents (ai_chat) run on the PACKAGED rust host, every call from the
 //! test through `web_rest`. The root record carries `send_timeout: 3`, written into the

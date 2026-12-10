@@ -1,5 +1,7 @@
 //! agentic_advanced/inquiry — a thin probe over `fantastic_e2e::agentic::inquiry`: the model the
 //! plug `BACKEND` names runs it (no model, endpoint or key is named here).
+//!
+//! Why whole product: a real model runs an inquiry between agents on a live kernel and the answer is scored on the kernel's state.
 
 use fantastic_e2e::agentic::common::Env;
 use fantastic_e2e::ai::backends::backend;

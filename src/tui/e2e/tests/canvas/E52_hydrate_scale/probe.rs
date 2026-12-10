@@ -1,4 +1,6 @@
 //! E52 hydrate_scale — the dara-sized load regression (55 s → 5 s), at 300 cells.
+//!
+//! Why whole product: the canvas hydrates 300 unplaced cells at boot and auto-places them, and the boot time is the measure.
 
 use fantastic_e2e::browser::rig::{Rig, FOLDER};
 use fantastic_e2e::probe::{Ctx, Probe};

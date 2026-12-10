@@ -1,5 +1,7 @@
 //! coding/gated_write — denied, the writer's work is unblocked by a PEER agent.
 //!
+//! Why whole product: a peer agent unblocks a denied writer by editing its `can` on a live kernel, scored on the vault's contents.
+//!
 //! Codex `guardian_*.rs`: an authority agent gates another's action. The writer
 //! holds only `reflect` on the `vault`, so its write is `not_allowed` naming `write`
 //! (the E53 wall). A separate `reviewer` agent holds `update` on the writer's `can` and a

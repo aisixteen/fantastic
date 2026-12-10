@@ -2,6 +2,8 @@
 //! clock at the AI, the multiplier in code. The fixture, the task and the scoring live in
 //! `fantastic_e2e::agentic::subai` (E31 plays the same module with more asked of it, and
 //! the free `harness/E261_agentic_subai` plays it against a scripted model).
+//!
+//! Why whole product: a real model builds an AI chat, a code agent and a clock on a live kernel, and the scorer reads the running system, not the prose.
 
 use fantastic_e2e::agentic::common::Env;
 use fantastic_e2e::agentic::subai::{self, Opts};

@@ -1,6 +1,8 @@
 //! kernel/reports_reach_lead — three workers report to a lead, each report a message of
 //! its own, read once (#795; it was `await_set`, removed by the owner: Q1). NO MODEL.
 //!
+//! Why whole product: a lead and three workers run as four AI chats against four live model servers on the packaged host, and the lead's reading of each report is read from the requests it sends.
+//!
 //! Four local OpenAI-compatible servers play the model of a LEAD and of three WORKERS;
 //! the kernel's own AI agents (`ai_chat.tools` chats, each naming its own
 //! `vllm_backend` provider, #521) run on the PACKAGED rust host, every call from the

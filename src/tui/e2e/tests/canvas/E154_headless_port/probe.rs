@@ -1,5 +1,7 @@
 //! E154 headless_port — #580: `--port` and `--host` with `--headless`; a port-less `web` picks one.
 //!
+//! Why whole product: real server processes bind the ports `--port` and `--host` name and a port-less `web` picks a free one.
+//!
 //! One `canvas` run records `web` (and the canvas page it serves). Then, in the same folder:
 //! a) `--headless --port N --host 127.0.0.1` (N another port): the recorded `web` serves the page on N and its
 //!    record names N.

@@ -3,6 +3,8 @@
 //! in terminals the pointer did not point at the row; the canvas zooms with a CSS
 //! `scale()` and xterm divided a scaled offset by its unscaled cell size):
 //!
+//! Why whole product: a real click at a CSS-scaled canvas reaches a real PTY program as the row and column under the pointer.
+//!
 //! a) a terminal cell runs CLICKS: alternate screen, SGR mouse reporting on, and
 //!    every press it reads is logged as `<col> <row>` to `clicks.log`;
 //! b) at zoom 1, zoomed in and zoomed out (the wheel on the background), the probe

@@ -1,6 +1,8 @@
 //! E280 chat_hidden_thinking (#973): an Anthropic chat whose model starts an EMPTY thinking
 //! block (display off: `content_block_start` thinking "", no text) is THINKING to the view.
 //!
+//! Why whole product: the Anthropic stream stub, the canvas page and the chat renderer run in a real browser, and the thinking box is read from the drawn DOM.
+//!
 //! The stub answers the person with an empty thinking block held open `HOLD` s, then words.
 //! a) while the block is open the chat view shows a live thinking box and a working state;
 //! b) after it, the answer is drawn, and no thinking box with text remains.

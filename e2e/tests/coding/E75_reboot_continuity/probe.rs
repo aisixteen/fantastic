@@ -1,5 +1,7 @@
 //! coding/reboot_continuity — kill the process state, keep the store, continue.
 //!
+//! Why whole product: an agent is deleted and re-created over its memory store, and the rows survive while the reply bodies in RAM do not; a real model reads the sixteen files after the reboot.
+//!
 //! Sixteen reads. After the eighth the agent is deleted and re-created on the same id: its
 //! rows and view stay in its memory store (delete_agent keep_memory:true keeps store data), while reply
 //! bodies — held in RAM only — are gone. The boot is lazy; the first pass after it reads

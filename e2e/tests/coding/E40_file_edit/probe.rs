@@ -1,5 +1,7 @@
 //! coding/file_edit — the model EDITS with the file agent's `edit` verb. LLM-driven.
 //!
+//! Why whole product: a real model edits a file through the file agent's `edit` verb, scored on every byte of the file.
+//!
 //! One organ, precisely: the file_bridge's `edit` verb (SEARCH/REPLACE hunks, a
 //! transaction over the listed files). The task is a surgical config change; the
 //! score is the FILE — the target line changed, every other line byte-identical (a

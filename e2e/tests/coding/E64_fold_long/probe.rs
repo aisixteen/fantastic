@@ -1,5 +1,7 @@
 //! coding/fold_long — a run long enough that folds fire more than once.
 //!
+//! Why whole product: folds fire more than once over 24 reads on a live kernel and a real model's eight rules must bind at the end.
+//!
 //! Rules arrive in four files spread through 24 filler reads at a 12k window, so closed
 //! stretches of the chain fold repeatedly. Scored: all eight rules bind at the end AND at
 //! least two fold rows were written AND each has refs, a title and a body. `folded == 0`
