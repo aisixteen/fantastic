@@ -72,12 +72,6 @@ const DIALECTS: &[(&str, &[&str], Source)] = &[
     (
         "json",
         &[
-            "embedding",
-            "reranker",
-            "qwen2.5-vl",
-            "qwen2.5-omni",
-            "qwen2.5-math",
-            "deepseek-r1-distill",
             // later versions of a family write another form than the bundled template's
             "deepseek-v3.2",
             "kimi-k2.",

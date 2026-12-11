@@ -109,7 +109,7 @@ async fn the_tail_replays_above_the_cursor_then_follows_live() {
     let (d, _) = s.put(&aid("other"), row("call")).unwrap();
     let mut got = Vec::new();
     for _ in 0..3 {
-        got.push(tail.recv().await.unwrap());
+        got.push(tail.recv_row().await.unwrap().0);
     }
     assert_eq!(got, vec![b, c, d], "replay (> after) then live, once each");
 }

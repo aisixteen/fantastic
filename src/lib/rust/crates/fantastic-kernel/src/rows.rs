@@ -607,11 +607,6 @@ pub struct RowTail {
 }
 
 impl RowTail {
-    /// The next row id, replay first. `None` only when the store is gone.
-    pub async fn recv(&mut self) -> Option<i64> {
-        self.recv_row().await.map(|(id, _)| id)
-    }
-
     /// The next row itself, as it was appended, replay first. The flusher may
     /// remove a row from RAM before a slow consumer asks for it by id; this copy
     /// travels with the id, so a burst is never lost to a late read. `None` only
