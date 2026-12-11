@@ -11,7 +11,6 @@ use fantastic_e2e::verdict::Outcome;
 use fantastic_e2e::Result;
 use regex::Regex;
 use serde_json::{json, Value};
-use std::time::Duration;
 
 pub const PROBE: Probe = Probe { id: "pdf_panel", endpoints: &[], roster: &[], run: |ctx| Box::pin(main(ctx)) };
 

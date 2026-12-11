@@ -8,7 +8,6 @@ use fantastic_e2e::value::{py_bool};
 use fantastic_e2e::verdict::Outcome;
 use fantastic_e2e::Result;
 use serde_json::{json, Value};
-use std::time::Duration;
 
 pub const PROBE: Probe = Probe { id: "set_scene", endpoints: &[], roster: &[], run: |ctx| Box::pin(main(ctx)) };
 

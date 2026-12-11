@@ -9,7 +9,6 @@ use fantastic_e2e::probe::{Ctx, Probe};
 use fantastic_e2e::verdict::Outcome;
 use fantastic_e2e::Result;
 use serde_json::{json, Map, Value};
-use std::time::Duration;
 
 pub const PROBE: Probe = Probe { id: "dev_surface", endpoints: &[], roster: &[], run: |ctx| Box::pin(main(ctx)) };
 

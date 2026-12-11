@@ -13,7 +13,6 @@ use regex::Regex;
 use serde_json::json;
 use std::process::Stdio;
 use tokio::process::Command;
-use std::time::Duration;
 
 pub const PROBE: Probe = Probe { id: "embed_live", endpoints: &[], roster: &[], run: |ctx| Box::pin(main(ctx)) };
 

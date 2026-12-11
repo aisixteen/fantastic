@@ -8,7 +8,6 @@ use fantastic_e2e::value::{py_bool};
 use fantastic_e2e::verdict::Outcome;
 use fantastic_e2e::Result;
 use serde_json::json;
-use std::time::Duration;
 
 pub const PROBE: Probe = Probe { id: "terminal_task", endpoints: &[], roster: &[], run: |ctx| Box::pin(main(ctx)) };
 
