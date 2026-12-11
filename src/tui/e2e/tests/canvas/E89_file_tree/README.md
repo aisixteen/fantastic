@@ -26,7 +26,9 @@ disk. An AI-style select is the AI's `update_agent {id: prev_follow, path}`.
     `.`, `src`, `docs`, `src/one.txt`, `docs/a.md` except the paths of the file
     and folder views still on the canvas: a view keeps
     its own relay until it is deleted (#150), so its path is not a cell's leftover.
-12. each exempted file or folder view deleted (the host's `delete_agent`): the
-    bridge's holds name none of their paths within 10 s, so check 10's exemption
+12. the three views the probe placed (tree, pinned preview, follower) deleted (their record
+    removed, the host restarted): the bridge's holds name none of
+    `.`, `src`, `docs`, `src/one.txt`, `docs/a.md` within 10 s except the path of a view still on
+    the canvas (the canvas's own `static_files` of `.` keeps its relay), so check 10's exemption
     hides no leaked relay (the #157 test-design note, from #162).
 11. no page error is logged (WebGL noise aside).

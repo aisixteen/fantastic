@@ -17,9 +17,7 @@ fn listing() -> Value {
 }
 
 /// A folder view lists its directory, Enter lists the selected entry's path into the same
-/// table, and its change events read the table again. It sends no `subscribe`: a `watch` sent
-/// to every view the shell shows leaves the bridge's hold on the view's path after the view is
-/// deleted (the canvas file_tree probe, check 12), so the relay is armed by whoever opens it.
+/// table, its change events read the table again, and it subscribes to its own relay (`watch`).
 #[test]
 fn a_folder_view_lists_and_enters_a_directory() {
     let view = view_of(json!({"view": "folder", "path": "src"}));
@@ -37,7 +35,7 @@ fn a_folder_view_lists_and_enters_a_directory() {
     for ev in ["added", "changed", "removed"] {
         assert_eq!(view.on.get(ev), Some(&vec!["entries".to_string()]), "{ev}");
     }
-    assert!(view.subscribe.is_none());
+    assert_eq!(view.subscribe.as_ref().map(|c| c.payload(None)), Some(json!({"type": "watch"})));
 }
 
 /// The bridge lists its root and holds no relay: it has no `watch` verb.
@@ -51,7 +49,8 @@ fn the_bridge_lists_and_subscribes_to_nothing() {
     assert!(text.contains("docs") && text.contains("main.rs"), "{text}");
 }
 
-/// A file view shows the path, the line count and the page's lines, and never offers a write.
+/// A file view shows the path, the line count and the page's lines, never offers a write, and
+/// subscribes to its own relay (`watch`).
 #[test]
 fn a_file_view_shows_its_text_read_only() {
     let view = view_of(json!({"view": "file", "path": "notes.txt"}));
@@ -69,5 +68,5 @@ fn a_file_view_shows_its_text_read_only() {
         assert!(b.read.as_ref().is_some_and(|r| r.verb == "read"), "{}", b.id);
     }
     assert_eq!(view.on.get("changed").map(Vec::len), Some(2));
-    assert!(view.subscribe.is_none());
+    assert_eq!(view.subscribe.as_ref().map(|c| c.payload(None)), Some(json!({"type": "watch"})));
 }
