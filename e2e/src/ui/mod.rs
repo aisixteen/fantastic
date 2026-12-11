@@ -1,0 +1,989 @@
+//! THE SEMANTIC UI DRIVER (#921): the ONLY code of the harness that knows the page's
+//! markup. A probe says what it does in the system's words — `canvas.set_view_mode("col")`,
+//! `cell(id).text()`, `agents_list.selected()`, `popup.choose("terminal")` — and the driver
+//! finds the page's elements by their semantic ids alone:
+//!
+//! * `data-agent="<id>"` — the element stands for that agent (its frame, its row in a list);
+//! * `data-part="<name>"` — what the element is; a part that is one of a set keyed by a value
+//!   is `<name>:<key>` (`view:fit`, `tile:terminal`, `file:<path>`).
+//!
+//! The parts are declared by the renderer that draws them (its `PARTS`; see [`PAGE_PARTS`]),
+//! and the driver never queries an element type, a class or a nesting ([`Q`]).
+//!
+//! An ACTION (a click, a choice, typed text) fails at once when it cannot do its job, and the
+//! error names the step: the element is missing, the click target is not the top element at
+//! its centre, the typed text does not read back. A click first checks that the element is
+//! drawn, inside the viewport and the top element at its centre (`elementFromPoint`, through
+//! shadow roots), then clicks there with a real mouse event. A READ answers what the page
+//! shows now; what can be absent is an `Option` (`None`: not on the page).
+
+pub mod js;
+
+use std::future::Future;
+
+use serde_json::{json, Value};
+
+use crate::cdp::{Page, Rect};
+
+/// How long an action waits for the page to show what it did (the failure guard).
+pub const ACT_S: f64 = 10.0;
+
+/// THE PARTS THE DRIVER ADDRESSES, by the page source that declares them (its `PARTS`), the
+/// path relative to the repo. A keyed part is listed as its name and a colon.
+pub const PAGE_PARTS: &[(&str, &[&str])] = &[
+    (
+        "src/tui/web/canvas/src/bundles/canvas/canvas.ts",
+        &["canvas", "world", "view-switch", "view:", "full-hint", "frame", "frame-head", "frame-title", "frame-body", "resize:"],
+    ),
+    ("src/tui/web/canvas/src/bundles/canvas/action_popup.ts", &["action-popup", "action-input", "tile:"]),
+    ("src/tui/web/canvas/src/bundles/terminal_view/terminal_view.ts", &["terminal", "terminal-input"]),
+    ("src/tui/bundles/fantastic-agents/src/agents_renderer.js", &["agents-list", "agent-row:", "row-main", "row-open", "file:", "files-switch", "full-switch"]),
+    ("src/tui/bundles/fantastic-kernels/src/kernels_renderer.js", &["kernels-list", "kernel:"]),
+    ("src/tui/bundles/fantastic-sidebar/src/sidebar_renderer.js", &["show-hide", "slot"]),
+];
+
+/// A read of an element: whether it holds the page's focus.
+const IS_FOCUSED: &str = "(e) => e === focused()";
+
+/// The frame controls a cell's head carries (parts of `canvas.ts`).
+pub const FRAME_CONTROLS: &[&str] = &["grip", "pin", "lock", "reload", "min", "max", "close"];
+
+/// ONE STEP OF A QUERY: an agent, a part, or both on one element. Its selector holds the two
+/// semantic attributes and nothing else.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Q {
+    agent: Option<String>,
+    part: Option<String>,
+    /// `part` is a prefix (`view:` reaches every `view:<mode>`)
+    prefix: bool,
+}
+
+impl Q {
+    /// The element that stands for agent `id`.
+    #[must_use]
+    pub fn agent(id: &str) -> Self {
+        Q { agent: Some(id.to_string()), part: None, prefix: false }
+    }
+
+    /// The part `name`.
+    #[must_use]
+    pub fn part(name: &str) -> Self {
+        Q { agent: None, part: Some(name.to_string()), prefix: false }
+    }
+
+    /// Every part of a keyed set: `name:<key>` for any key.
+    #[must_use]
+    pub fn keyed(name: &str) -> Self {
+        Q { agent: None, part: Some(format!("{name}:")), prefix: true }
+    }
+
+    /// The part `name` of agent `id` (on one element).
+    #[must_use]
+    pub fn of(id: &str, name: &str) -> Self {
+        Q { agent: Some(id.to_string()), part: Some(name.to_string()), prefix: false }
+    }
+
+    /// The CSS selector: the attributes alone.
+    #[must_use]
+    pub fn css(&self) -> String {
+        let mut s = String::new();
+        if let Some(a) = &self.agent {
+            s.push_str(&format!("[data-agent={}]", css_str(a)));
+        }
+        if let Some(p) = &self.part {
+            s.push_str(&format!("[data-part{}={}]", if self.prefix { "^" } else { "" }, css_str(p)));
+        }
+        s
+    }
+}
+
+/// A CSS string: double quotes, with `\` and `"` escaped (and a newline as its code point).
+fn css_str(s: &str) -> String {
+    let mut out = String::from("\"");
+    for c in s.chars() {
+        match c {
+            '"' | '\\' => {
+                out.push('\\');
+                out.push(c);
+            }
+            '\n' => out.push_str("\\a "),
+            _ => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
+/// THE DRIVER over one page.
+#[derive(Clone, Copy)]
+pub struct Ui<'p> {
+    pg: &'p Page,
+}
+
+impl<'p> Ui<'p> {
+    /// The driver of `pg`.
+    #[must_use]
+    pub fn new(pg: &'p Page) -> Self {
+        Ui { pg }
+    }
+
+    /// The page under the driver (its waits, logs and keyboard).
+    #[must_use]
+    pub fn page(&self) -> &'p Page {
+        self.pg
+    }
+
+    /// Run `body` (an expression over [`js::PRELUDE`]) as step `step`.
+    async fn run(&self, step: &str, body: &str) -> crate::Result<Value> {
+        js::answer(step, self.pg.js(&js::wrap(body)).await?)
+    }
+
+    /// Ask the page again at each of its changes until `pred` holds, at most `secs`: whether it did.
+    ///
+    /// # Errors
+    /// `pred`'s own, or the page's.
+    pub async fn until<F, Fut>(&self, secs: f64, pred: F) -> crate::Result<bool>
+    where
+        F: FnMut() -> Fut,
+        Fut: Future<Output = crate::Result<bool>>,
+    {
+        self.pg.until_fn(secs, pred).await
+    }
+
+    /// [`Ui::until`] as a step: an error that names `step` when `pred` never held.
+    ///
+    /// # Errors
+    /// `pred` did not hold in `secs`, or as [`Ui::until`].
+    pub async fn expect<F, Fut>(&self, step: &str, secs: f64, pred: F) -> crate::Result<()>
+    where
+        F: FnMut() -> Fut,
+        Fut: Future<Output = crate::Result<bool>>,
+    {
+        if self.until(secs, pred).await? {
+            Ok(())
+        } else {
+            Err(format!("ui step `{step}` failed: it did not happen in {secs} s").into())
+        }
+    }
+
+    /// The element a path of steps reaches (the first, when many).
+    #[must_use]
+    pub fn at(&self, path: &[Q]) -> Part<'p> {
+        Part { ui: *self, path: path.to_vec(), name: path.iter().map(Q::css).collect::<Vec<_>>().join(" ") }
+    }
+
+    /// The canvas: its view switch, its frames, its camera.
+    #[must_use]
+    pub fn canvas(&self) -> Canvas<'p> {
+        Canvas { ui: *self }
+    }
+
+    /// Agent `id`'s frame on the canvas.
+    #[must_use]
+    pub fn cell(&self, id: &str) -> Cell<'p> {
+        Cell { ui: *self, id: id.to_string() }
+    }
+
+    /// The action popup (a double-click on empty canvas).
+    #[must_use]
+    pub fn popup(&self) -> Popup<'p> {
+        Popup { ui: *self }
+    }
+
+    /// The agents list (the sidebar's `agents` renderer): its agent rows and its file rows.
+    #[must_use]
+    pub fn agents_list(&self) -> AgentsList<'p> {
+        AgentsList { ui: *self }
+    }
+
+    /// The files the agents list shows (its file rows).
+    #[must_use]
+    pub fn files(&self) -> Files<'p> {
+        Files { ui: *self }
+    }
+
+    /// The kernels list (the sidebar's `kernels` renderer).
+    #[must_use]
+    pub fn kernels_list(&self) -> KernelsList<'p> {
+        KernelsList { ui: *self }
+    }
+
+    /// The sidebar: a show/hide control per child.
+    #[must_use]
+    pub fn sidebar(&self) -> Sidebar<'p> {
+        Sidebar { ui: *self }
+    }
+
+    /// The terminal in agent `id`'s frame.
+    #[must_use]
+    pub fn terminal(&self, id: &str) -> Terminal<'p> {
+        Terminal { ui: *self, id: id.to_string() }
+    }
+
+    /// The skin the page wears (the document's `data-skin`); `None` before one is set.
+    ///
+    /// # Errors
+    /// The page's.
+    pub async fn skin(&self) -> crate::Result<Option<String>> {
+        Ok(self.run("skin", "document.documentElement.dataset.skin ?? null").await?.as_str().map(str::to_string))
+    }
+
+    /// The page's own background colour (the document body's computed `background-color`).
+    ///
+    /// # Errors
+    /// The page's.
+    pub async fn backdrop(&self) -> crate::Result<String> {
+        Ok(self.run("backdrop", "getComputedStyle(document.body).backgroundColor").await?.as_str().unwrap_or("").to_string())
+    }
+
+    /// A real left click at the centre of what `path` reaches, once [`js::PRELUDE`]'s `hit`
+    /// says the click lands on it.
+    async fn click(&self, step: &str, path: &[Q]) -> crate::Result<()> {
+        let at = self.run(step, &format!("hit(one({}))", js_path(path))).await?;
+        let (x, y) = (at["x"].as_f64().unwrap_or(f64::NAN), at["y"].as_f64().unwrap_or(f64::NAN));
+        if !x.is_finite() || !y.is_finite() {
+            return Err(format!("ui step `{step}` failed: no point to click ({at})").into());
+        }
+        self.pg.click_at(x, y).await
+    }
+}
+
+/// A path as the JS array of its selectors.
+fn js_path(path: &[Q]) -> String {
+    js::path(&path.iter().map(Q::css).collect::<Vec<_>>())
+}
+
+/// A read of `e` (JS over the element `e`) that answers `null` when the path reaches nothing.
+fn read_body(path: &[Q], expr: &str) -> String {
+    format!("opt(() => {{ const e = one({}); return ({expr}); }})", js_path(path))
+}
+
+/// ONE ELEMENT a path reaches: its reads and its actions.
+#[derive(Clone)]
+pub struct Part<'p> {
+    ui: Ui<'p>,
+    path: Vec<Q>,
+    name: String,
+}
+
+impl<'p> Part<'p> {
+    /// The part `name` inside this one.
+    #[must_use]
+    pub fn part(&self, name: &str) -> Part<'p> {
+        let mut path = self.path.clone();
+        path.push(Q::part(name));
+        self.ui.at(&path)
+    }
+
+    async fn read(&self, what: &str, expr: &str) -> crate::Result<Value> {
+        self.ui.run(&format!("{} {what}", self.name), &read_body(&self.path, expr)).await
+    }
+
+    /// Whether the page has it.
+    ///
+    /// # Errors
+    /// The page's.
+    pub async fn present(&self) -> crate::Result<bool> {
+        Ok(self.read("present", "true").await?.as_bool() == Some(true))
+    }
+
+    /// Whether it is drawn: a box, and visible.
+    ///
+    /// # Errors
+    /// The page's.
+    pub async fn shown(&self) -> crate::Result<bool> {
+        Ok(self.read("shown", "seen(e) === ''").await?.as_bool() == Some(true))
+    }
+
+    /// The text it shows (its shadow root's included); `None` when absent.
+    ///
+    /// # Errors
+    /// The page's.
+    pub async fn text(&self) -> crate::Result<Option<String>> {
+        Ok(self.read("text", "txt(e)").await?.as_str().map(str::to_string))
+    }
+
+    /// Its box on the screen; `None` when absent.
+    ///
+    /// # Errors
+    /// The page's.
+    pub async fn rect(&self) -> crate::Result<Option<Rect>> {
+        Ok(crate::cdp::page::rect_of(&self.read("rect", "box(e)").await?))
+    }
+
+    /// Its attribute `name` (a state it says: `aria-pressed`, `aria-expanded`); `None` when
+    /// absent or unset.
+    ///
+    /// # Errors
+    /// The page's.
+    pub async fn attr(&self, name: &str) -> crate::Result<Option<String>> {
+        Ok(self.read(&format!("attr {name}"), &format!("e.getAttribute({})", js::lit(name))).await?.as_str().map(str::to_string))
+    }
+
+    /// Its computed style `prop` (`display`, `color`); `None` when absent.
+    ///
+    /// # Errors
+    /// The page's.
+    pub async fn style(&self, prop: &str) -> crate::Result<Option<String>> {
+        Ok(self.read(&format!("style {prop}"), &format!("getComputedStyle(e).getPropertyValue({})", js::lit(prop))).await?.as_str().map(str::to_string))
+    }
+
+    /// An input's value; `None` when absent.
+    ///
+    /// # Errors
+    /// The page's.
+    pub async fn value(&self) -> crate::Result<Option<String>> {
+        Ok(self.read("value", "e.value ?? null").await?.as_str().map(str::to_string))
+    }
+
+    /// `f` (a JS function of the element, `(e) => …`) on it; `Null` when absent. For a state
+    /// the page holds as no attribute (a scroll size, a property a renderer sets).
+    ///
+    /// # Errors
+    /// The page's.
+    pub async fn eval(&self, f: &str) -> crate::Result<Value> {
+        self.read("eval", &format!("({f})(e)")).await
+    }
+
+    /// Click it, as a person does: it must be drawn, in the viewport and the top element at
+    /// its centre.
+    ///
+    /// # Errors
+    /// Absent, not drawn, outside the viewport or covered (the error names the step and why).
+    pub async fn click(&self) -> crate::Result<()> {
+        self.ui.click(&format!("click {}", self.name), &self.path).await
+    }
+
+    /// Focus it; the page's focus (through shadow roots) must then be it.
+    ///
+    /// # Errors
+    /// Absent, or the focus went elsewhere.
+    pub async fn focus(&self) -> crate::Result<()> {
+        self.ui
+            .run(
+                &format!("focus {}", self.name),
+                &format!("(() => {{ const e = one({}); e.focus(); if (focused() !== e) throw new Error(`the focus is on ${{named(focused())}}`); return true; }})()", js_path(&self.path)),
+            )
+            .await
+            .map(|_| ())
+    }
+
+    /// Type `text` into it (focused first) and read it back: its value must then be `text`.
+    ///
+    /// # Errors
+    /// As [`Part::focus`], or the value does not read back exactly.
+    pub async fn type_text(&self, text: &str) -> crate::Result<()> {
+        self.focus().await?;
+        self.ui.pg.cdp("Input.insertText", json!({"text": text})).await?;
+        let got = self.value().await?;
+        if got.as_deref() != Some(text) {
+            return Err(format!("ui step `type into {}` failed: it reads back {got:?}, typed {text:?}", self.name).into());
+        }
+        Ok(())
+    }
+}
+
+/// THE CANVAS (`canvas.ts`).
+#[derive(Clone, Copy)]
+pub struct Canvas<'p> {
+    ui: Ui<'p>,
+}
+
+impl<'p> Canvas<'p> {
+    fn root(&self) -> Part<'p> {
+        self.ui.at(&[Q::part("canvas")])
+    }
+
+    /// Whether the canvas is on the page.
+    ///
+    /// # Errors
+    /// The page's.
+    pub async fn present(&self) -> crate::Result<bool> {
+        self.root().present().await
+    }
+
+    /// Its pane (the canvas element).
+    #[must_use]
+    pub fn pane(&self) -> Part<'p> {
+        self.root()
+    }
+
+    /// The view switch's modes, in its order.
+    ///
+    /// # Errors
+    /// The page's.
+    pub async fn view_modes(&self) -> crate::Result<Vec<String>> {
+        let v = self.ui.run("canvas.view_modes", &format!("opt(() => all({}).map((b) => b.dataset.part.slice(5))) ?? []", js_path(&[Q::keyed("view")]))).await?;
+        Ok(strings(&v))
+    }
+
+    /// The view switch's button for `mode`.
+    #[must_use]
+    pub fn switch(&self, mode: &str) -> Part<'p> {
+        self.ui.at(&[Q::part(&format!("view:{mode}"))])
+    }
+
+    /// The view switch itself (hidden where the column is forced).
+    #[must_use]
+    pub fn view_switch(&self) -> Part<'p> {
+        self.ui.at(&[Q::part("view-switch")])
+    }
+
+    /// The mode the switch shows pressed; `None` when no button is.
+    ///
+    /// # Errors
+    /// The page's.
+    pub async fn view_mode(&self) -> crate::Result<Option<String>> {
+        let v = self
+            .ui
+            .run("canvas.view_mode", &format!("opt(() => all({}).find((b) => b.getAttribute('aria-pressed') === 'true')?.dataset.part.slice(5) ?? null)", js_path(&[Q::keyed("view")])))
+            .await?;
+        Ok(v.as_str().map(str::to_string))
+    }
+
+    /// The mode the canvas draws (a narrow page draws the column, whatever is chosen).
+    ///
+    /// # Errors
+    /// The page's.
+    pub async fn shown_mode(&self) -> crate::Result<Option<String>> {
+        self.root().attr("data-view").await
+    }
+
+    /// Whether the canvas draws `mode` with its button pressed.
+    ///
+    /// # Errors
+    /// The page's.
+    pub async fn is_mode(&self, mode: &str) -> crate::Result<bool> {
+        Ok(self.shown_mode().await?.as_deref() == Some(mode) && self.view_mode().await?.as_deref() == Some(mode))
+    }
+
+    /// Click the switch's `mode`, then wait for the canvas to draw it.
+    ///
+    /// # Errors
+    /// The button is not clickable, or the canvas did not draw `mode` in [`ACT_S`].
+    pub async fn set_view_mode(&self, mode: &str) -> crate::Result<()> {
+        self.switch(mode).click().await?;
+        self.ui.expect(&format!("canvas.set_view_mode({mode})"), ACT_S, || self.is_mode(mode)).await
+    }
+
+    /// The agents with a frame on the canvas, in page order.
+    ///
+    /// # Errors
+    /// The page's.
+    pub async fn cells(&self) -> crate::Result<Vec<String>> {
+        let v = self.ui.run("canvas.cells", &format!("opt(() => all({}).map((f) => f.dataset.agent)) ?? []", js_path(&[Q::part("frame")]))).await?;
+        Ok(strings(&v))
+    }
+
+    /// The agents whose frame is drawn visible, in page order.
+    ///
+    /// # Errors
+    /// The page's.
+    pub async fn shown_cells(&self) -> crate::Result<Vec<String>> {
+        let v = self
+            .ui
+            .run("canvas.shown_cells", &format!("opt(() => all({}).filter((f) => getComputedStyle(f).visibility === 'visible').map((f) => f.dataset.agent)) ?? []", js_path(&[Q::part("frame")])))
+            .await?;
+        Ok(strings(&v))
+    }
+
+    /// The agents whose frame holds a terminal, in page order.
+    ///
+    /// # Errors
+    /// The page's.
+    pub async fn terminals(&self) -> crate::Result<Vec<String>> {
+        let v = self
+            .ui
+            .run(
+                "canvas.terminals",
+                &format!("opt(() => all({}).filter((f) => deep(f, {}).some((b) => b.xterm)).map((f) => f.dataset.agent)) ?? []", js_path(&[Q::part("frame")]), js::lit(&Q::part("frame-body").css())),
+            )
+            .await?;
+        Ok(strings(&v))
+    }
+
+    /// The world's transform (the camera: `translate(x, y) scale(z)`).
+    ///
+    /// # Errors
+    /// The page's.
+    pub async fn camera(&self) -> crate::Result<Option<String>> {
+        Ok(self.ui.at(&[Q::part("world")]).eval("(e) => e.style.transform").await?.as_str().map(str::to_string))
+    }
+
+    /// The hint shown while an agent is viewed full.
+    #[must_use]
+    pub fn full_hint(&self) -> Part<'p> {
+        self.ui.at(&[Q::part("full-hint")])
+    }
+
+    /// Whether an agent is viewed full (its hint is up).
+    ///
+    /// # Errors
+    /// The page's.
+    pub async fn full_view(&self) -> crate::Result<bool> {
+        Ok(self.full_hint().eval("(e) => !e.hidden").await?.as_bool() == Some(true))
+    }
+
+    /// Pick `agent` as the one the canvas shows: its row in the agents list, clicked; the list
+    /// then says it is selected.
+    ///
+    /// # Errors
+    /// As [`AgentsList::click`], or the list did not select it in [`ACT_S`].
+    pub async fn select(&self, agent: &str) -> crate::Result<()> {
+        let list = self.ui.agents_list();
+        list.click(agent).await?;
+        self.ui.expect(&format!("canvas.select({agent})"), ACT_S, || async { Ok(list.selected().await?.as_deref() == Some(agent)) }).await
+    }
+}
+
+/// AN AGENT'S FRAME on the canvas.
+#[derive(Clone)]
+pub struct Cell<'p> {
+    ui: Ui<'p>,
+    id: String,
+}
+
+impl<'p> Cell<'p> {
+    fn path(&self) -> Vec<Q> {
+        vec![Q::of(&self.id, "frame")]
+    }
+
+    /// The frame itself.
+    #[must_use]
+    pub fn frame(&self) -> Part<'p> {
+        self.ui.at(&self.path())
+    }
+
+    /// A part of the frame or of its renderer (`frame-head`, `max`, a part the renderer declares).
+    #[must_use]
+    pub fn part(&self, name: &str) -> Part<'p> {
+        self.frame().part(name)
+    }
+
+    /// The frame's body: the renderer's shadow host.
+    #[must_use]
+    pub fn body(&self) -> Part<'p> {
+        self.part("frame-body")
+    }
+
+    /// Whether the frame is on the page.
+    ///
+    /// # Errors
+    /// The page's.
+    pub async fn present(&self) -> crate::Result<bool> {
+        self.frame().present().await
+    }
+
+    /// Whether the renderer has drawn into the body (its shadow root holds an element).
+    ///
+    /// # Errors
+    /// The page's.
+    pub async fn drawn(&self) -> crate::Result<bool> {
+        Ok(self.body().eval("(e) => (e.shadowRoot?.childElementCount ?? 0) > 0").await?.as_bool() == Some(true))
+    }
+
+    /// What the body shows; `None` when the frame is absent.
+    ///
+    /// # Errors
+    /// The page's.
+    pub async fn text(&self) -> crate::Result<Option<String>> {
+        self.body().text().await
+    }
+
+    /// The renderer's markup (the body's shadow root); `None` when the frame is absent.
+    ///
+    /// # Errors
+    /// The page's.
+    pub async fn html(&self) -> crate::Result<Option<String>> {
+        Ok(self.body().eval("(e) => e.shadowRoot ? e.shadowRoot.innerHTML : ''").await?.as_str().map(str::to_string))
+    }
+
+    /// Where the canvas placed the frame, in world units `[x, y, w, h]`; `None` when absent.
+    ///
+    /// # Errors
+    /// The page's.
+    pub async fn placed(&self) -> crate::Result<Option<[f64; 4]>> {
+        let v = self.frame().eval("(e) => [e.style.left, e.style.top, e.style.width, e.style.height].map(parseFloat)").await?;
+        let n: Vec<f64> = v.as_array().into_iter().flatten().filter_map(Value::as_f64).collect();
+        Ok(<[f64; 4]>::try_from(n).ok())
+    }
+
+    /// The frame's drawn size `[w, h]` (layout pixels); `None` when absent.
+    ///
+    /// # Errors
+    /// The page's.
+    pub async fn size(&self) -> crate::Result<Option<[f64; 2]>> {
+        let v = self.frame().eval("(e) => [e.offsetWidth, e.offsetHeight]").await?;
+        let n: Vec<f64> = v.as_array().into_iter().flatten().filter_map(Value::as_f64).collect();
+        Ok(<[f64; 2]>::try_from(n).ok())
+    }
+
+    /// Whether the body's content overflows it `[across, down]`; `None` when absent or not drawn.
+    ///
+    /// # Errors
+    /// The page's.
+    pub async fn overflows(&self) -> crate::Result<Option<[bool; 2]>> {
+        let v = self.body().eval("(d) => d.shadowRoot ? [d.scrollWidth > d.clientWidth + 1, d.scrollHeight > d.clientHeight + 1] : null").await?;
+        let n: Vec<bool> = v.as_array().into_iter().flatten().filter_map(Value::as_bool).collect();
+        Ok(<[bool; 2]>::try_from(n).ok())
+    }
+
+    /// Click one of the head's controls ([`FRAME_CONTROLS`]).
+    ///
+    /// # Errors
+    /// As [`Part::click`].
+    pub async fn control(&self, name: &str) -> crate::Result<()> {
+        self.part(name).click().await
+    }
+}
+
+/// THE ACTION POPUP (`action_popup.ts`).
+#[derive(Clone, Copy)]
+pub struct Popup<'p> {
+    ui: Ui<'p>,
+}
+
+impl<'p> Popup<'p> {
+    /// Its input.
+    #[must_use]
+    pub fn input(&self) -> Part<'p> {
+        self.ui.at(&[Q::part("action-popup"), Q::part("action-input")])
+    }
+
+    /// Whether it is open.
+    ///
+    /// # Errors
+    /// The page's.
+    pub async fn open(&self) -> crate::Result<bool> {
+        self.ui.at(&[Q::part("action-popup")]).present().await
+    }
+
+    /// Open it with a double-click at (x, y) (empty canvas there); its input then holds the focus.
+    ///
+    /// # Errors
+    /// It did not open with the focus in its input in [`ACT_S`].
+    pub async fn open_at(&self, x: f64, y: f64) -> crate::Result<()> {
+        for c in [1, 2] {
+            self.ui.pg.mouse("mousePressed", x, y, c, 0).await?;
+            self.ui.pg.mouse("mouseReleased", x, y, c, 0).await?;
+        }
+        let input = self.input();
+        self.ui
+            .expect(&format!("popup.open_at({x}, {y})"), ACT_S, || async { Ok(input.eval(IS_FOCUSED).await?.as_bool() == Some(true)) })
+            .await
+    }
+
+    /// The tile kinds it offers, in its order.
+    ///
+    /// # Errors
+    /// The page's.
+    pub async fn tiles(&self) -> crate::Result<Vec<String>> {
+        let v = self.ui.run("popup.tiles", &format!("opt(() => all({}).map((t) => t.dataset.part.slice(5))) ?? []", js_path(&[Q::part("action-popup"), Q::keyed("tile")]))).await?;
+        Ok(strings(&v))
+    }
+
+    /// Type `text` into its input (it must read back).
+    ///
+    /// # Errors
+    /// As [`Part::type_text`].
+    pub async fn type_text(&self, text: &str) -> crate::Result<()> {
+        self.input().type_text(text).await
+    }
+
+    /// Go with what is selected: Enter in its input.
+    ///
+    /// # Errors
+    /// The page's.
+    pub async fn enter(&self) -> crate::Result<()> {
+        self.ui.pg.cdp("Input.dispatchKeyEvent", json!({"type": "keyDown", "key": "Enter", "code": "Enter", "windowsVirtualKeyCode": 13})).await?;
+        Ok(())
+    }
+
+    /// Choose the tile `kind` with a click.
+    ///
+    /// # Errors
+    /// As [`Part::click`].
+    pub async fn choose(&self, kind: &str) -> crate::Result<()> {
+        self.ui.at(&[Q::part("action-popup"), Q::part(&format!("tile:{kind}"))]).click().await
+    }
+
+    /// Double-click at (x, y), type `text`, Enter: what the popup offers first for it is placed there.
+    ///
+    /// # Errors
+    /// As [`Popup::open_at`] and [`Popup::type_text`].
+    pub async fn spot(&self, x: f64, y: f64, text: &str) -> crate::Result<()> {
+        self.open_at(x, y).await?;
+        self.type_text(text).await?;
+        self.enter().await
+    }
+}
+
+/// THE AGENTS LIST (`agents_renderer.js`).
+#[derive(Clone, Copy)]
+pub struct AgentsList<'p> {
+    ui: Ui<'p>,
+}
+
+impl<'p> AgentsList<'p> {
+    fn root() -> Q {
+        Q::part("agents-list")
+    }
+
+    /// Whether the list is on the page.
+    ///
+    /// # Errors
+    /// The page's.
+    pub async fn present(&self) -> crate::Result<bool> {
+        self.ui.at(&[Self::root()]).present().await
+    }
+
+    /// Whether the list is drawn (its column shown).
+    ///
+    /// # Errors
+    /// The page's.
+    pub async fn shown(&self) -> crate::Result<bool> {
+        self.ui.at(&[Self::root()]).shown().await
+    }
+
+    /// An agent row: `agent-row:chat` for a chat agent, `agent-row:tool` for any other.
+    fn any_row(id: Option<&str>) -> Q {
+        Q { agent: id.map(str::to_string), part: Some("agent-row:".into()), prefix: true }
+    }
+
+    /// The agent rows, in their order.
+    ///
+    /// # Errors
+    /// The page's.
+    pub async fn rows(&self) -> crate::Result<Vec<String>> {
+        let v = self.ui.run("agents_list.rows", &format!("opt(() => all({}).map((r) => r.dataset.agent)) ?? []", js_path(&[Self::root(), Self::any_row(None)]))).await?;
+        Ok(strings(&v))
+    }
+
+    /// The chat agents' rows (`agent-row:chat`), in their order.
+    ///
+    /// # Errors
+    /// The page's.
+    pub async fn chats(&self) -> crate::Result<Vec<String>> {
+        let v = self.ui.run("agents_list.chats", &format!("opt(() => all({}).map((r) => r.dataset.agent)) ?? []", js_path(&[Self::root(), Q::part("agent-row:chat")]))).await?;
+        Ok(strings(&v))
+    }
+
+    /// The selected agent row; `None` when none is.
+    ///
+    /// # Errors
+    /// The page's.
+    pub async fn selected(&self) -> crate::Result<Option<String>> {
+        let v = self
+            .ui
+            .run("agents_list.selected", &format!("opt(() => all({}).find((r) => r.getAttribute('aria-selected') === 'true')?.dataset.agent ?? null)", js_path(&[Self::root(), Self::any_row(None)])))
+            .await?;
+        Ok(v.as_str().map(str::to_string))
+    }
+
+    /// Agent `id`'s row.
+    #[must_use]
+    pub fn row(&self, id: &str) -> Part<'p> {
+        self.ui.at(&[Self::root(), Self::any_row(Some(id))])
+    }
+
+    /// Click agent `id`'s row.
+    ///
+    /// # Errors
+    /// As [`Part::click`].
+    pub async fn click(&self, id: &str) -> crate::Result<()> {
+        self.row(id).part("row-main").click().await
+    }
+
+    /// Set the Full switch (the whole kernel tree), then wait for it to say so.
+    ///
+    /// # Errors
+    /// As [`Part::click`], or it did not turn in [`ACT_S`].
+    pub async fn set_full(&self, on: bool) -> crate::Result<()> {
+        self.set_switch("full-switch", on).await
+    }
+
+    /// Set the Files switch (files in the tree), then wait for it to say so.
+    ///
+    /// # Errors
+    /// As [`AgentsList::set_full`].
+    pub async fn set_files(&self, on: bool) -> crate::Result<()> {
+        self.set_switch("files-switch", on).await
+    }
+
+    async fn set_switch(&self, part: &str, on: bool) -> crate::Result<()> {
+        let sw = self.ui.at(&[Self::root(), Q::part(part)]);
+        let want = on.to_string();
+        if sw.attr("aria-checked").await?.as_deref() == Some(want.as_str()) {
+            return Ok(());
+        }
+        sw.click().await?;
+        self.ui.expect(&format!("agents_list.{part}({on})"), ACT_S, || async { Ok(sw.attr("aria-checked").await?.as_deref() == Some(want.as_str())) }).await
+    }
+}
+
+/// THE FILES the agents list shows (its `file:<path>` rows).
+#[derive(Clone, Copy)]
+pub struct Files<'p> {
+    ui: Ui<'p>,
+}
+
+impl<'p> Files<'p> {
+    /// The file rows' paths, in their order.
+    ///
+    /// # Errors
+    /// The page's.
+    pub async fn rows(&self) -> crate::Result<Vec<String>> {
+        let v = self.ui.run("files.rows", &format!("opt(() => all({}).map((r) => r.dataset.part.slice(5))) ?? []", js_path(&[AgentsList::root(), Q::keyed("file")]))).await?;
+        Ok(strings(&v))
+    }
+
+    /// `path`'s row.
+    #[must_use]
+    pub fn row(&self, path: &str) -> Part<'p> {
+        self.ui.at(&[AgentsList::root(), Q::part(&format!("file:{path}"))])
+    }
+
+    /// Open `path` on the canvas: its row's open button.
+    ///
+    /// # Errors
+    /// As [`Part::click`].
+    pub async fn open(&self, path: &str) -> crate::Result<()> {
+        self.row(path).part("row-open").click().await
+    }
+}
+
+/// THE KERNELS LIST (`kernels_renderer.js`).
+#[derive(Clone, Copy)]
+pub struct KernelsList<'p> {
+    ui: Ui<'p>,
+}
+
+impl<'p> KernelsList<'p> {
+    /// The kernel rows' keys (`here` for this kernel, else the kernel's guid), in their order.
+    ///
+    /// # Errors
+    /// The page's.
+    pub async fn rows(&self) -> crate::Result<Vec<String>> {
+        let v = self.ui.run("kernels_list.rows", &format!("opt(() => all({}).map((r) => r.dataset.part.slice(7))) ?? []", js_path(&[Q::part("kernels-list"), Q::keyed("kernel")]))).await?;
+        Ok(strings(&v))
+    }
+
+    /// Click kernel `key`'s row.
+    ///
+    /// # Errors
+    /// As [`Part::click`].
+    pub async fn click(&self, key: &str) -> crate::Result<()> {
+        self.ui.at(&[Q::part("kernels-list"), Q::part(&format!("kernel:{key}"))]).click().await
+    }
+}
+
+/// THE SIDEBAR (`sidebar_renderer.js`): a show/hide control per child.
+#[derive(Clone, Copy)]
+pub struct Sidebar<'p> {
+    ui: Ui<'p>,
+}
+
+impl<'p> Sidebar<'p> {
+    /// Child `id`'s show/hide control.
+    #[must_use]
+    pub fn toggle(&self, id: &str) -> Part<'p> {
+        self.ui.at(&[Q::of(id, "show-hide")])
+    }
+
+    /// Whether child `id` is shown; `None` when it has no control.
+    ///
+    /// # Errors
+    /// The page's.
+    pub async fn shown(&self, id: &str) -> crate::Result<Option<bool>> {
+        Ok(self.toggle(id).attr("aria-expanded").await?.map(|v| v == "true"))
+    }
+
+    /// Show or hide child `id` with its control, then wait for it to say so.
+    ///
+    /// # Errors
+    /// As [`Part::click`], or it did not turn in [`ACT_S`].
+    pub async fn set_shown(&self, id: &str, on: bool) -> crate::Result<()> {
+        if self.shown(id).await? == Some(on) {
+            return Ok(());
+        }
+        self.toggle(id).click().await?;
+        self.ui.expect(&format!("sidebar.set_shown({id}, {on})"), ACT_S, || async { Ok(self.shown(id).await? == Some(on)) }).await
+    }
+}
+
+/// THE TERMINAL in an agent's frame (`terminal_view.ts`): its xterm sits on the frame body.
+#[derive(Clone)]
+pub struct Terminal<'p> {
+    ui: Ui<'p>,
+    id: String,
+}
+
+impl<'p> Terminal<'p> {
+    fn body(&self) -> Part<'p> {
+        self.ui.cell(&self.id).body()
+    }
+
+    /// The box xterm reads keys from.
+    #[must_use]
+    pub fn input(&self) -> Part<'p> {
+        self.ui.cell(&self.id).part("terminal-input")
+    }
+
+    /// Whether the frame holds a terminal.
+    ///
+    /// # Errors
+    /// The page's.
+    pub async fn present(&self) -> crate::Result<bool> {
+        Ok(self.body().eval("(b) => !!b.xterm").await?.as_bool() == Some(true))
+    }
+
+    /// The first `lines` lines of its buffer (all with `None`), one `\n` after each; `None`
+    /// when the frame holds no terminal.
+    ///
+    /// # Errors
+    /// The page's.
+    pub async fn text(&self, lines: Option<usize>) -> crate::Result<Option<String>> {
+        let n = lines.map_or_else(|| "Infinity".to_string(), |n| n.to_string());
+        let v = self
+            .body()
+            .eval(&format!(
+                "(f) => {{ const t = f.xterm; if (!t) return null; const b = t.buffer.active; let s = ''; for (let i = 0; i < Math.min(b.length, {n}); i++) {{ const l = b.getLine(i); if (l) s += l.translateToString(true) + '\\n'; }} return s; }}"
+            ))
+            .await?;
+        Ok(v.as_str().map(str::to_string))
+    }
+
+    /// Its first line, trimmed; `None` when it holds no terminal.
+    ///
+    /// # Errors
+    /// The page's.
+    pub async fn first_line(&self) -> crate::Result<Option<String>> {
+        Ok(self.text(Some(1)).await?.map(|s| s.trim().to_string()))
+    }
+
+    /// Type `line` and press Enter: the terminal is clicked (it takes the keys), and the line
+    /// must then show in its buffer.
+    ///
+    /// # Errors
+    /// The terminal is not clickable, the focus is not its input, or the line did not show in [`ACT_S`].
+    pub async fn type_line(&self, line: &str) -> crate::Result<()> {
+        self.ui.cell(&self.id).part("terminal").click().await?;
+        let on = self.input().eval(IS_FOCUSED).await?;
+        if on.as_bool() != Some(true) {
+            return Err(format!("ui step `terminal({}).type_line` failed: the focus is not the terminal's input", self.id).into());
+        }
+        self.ui.pg.cdp("Input.insertText", json!({"text": line})).await?;
+        self.ui.pg.enter().await?;
+        self.ui
+            .expect(&format!("terminal({}).type_line({line:?})", self.id), ACT_S, || async { Ok(self.text(None).await?.is_some_and(|s| s.contains(line))) })
+            .await
+    }
+}
+
+/// A JSON array of strings as a `Vec` (anything else is left out).
+fn strings(v: &Value) -> Vec<String> {
+    v.as_array().into_iter().flatten().filter_map(|s| s.as_str().map(str::to_string)).collect()
+}
+
+#[cfg(test)]
+mod tests;

@@ -91,6 +91,9 @@ export interface Tile {
 }
 
 /** Tiles per row. */
+/** The parts the popup draws (`data-part`, #921; a keyed part is its name and a colon). */
+export const PARTS = ["action-popup", "action-input", "tile:"] as const;
+
 export const COLS = 5;
 
 const KINDS: Array<[string, Pick, Icon, Section]> = [
@@ -266,6 +269,7 @@ export function openActionPopup(opts: {
   document.querySelector(".action-popup")?.remove();
   const box = document.createElement("div");
   box.className = "action-popup";
+  box.dataset["part"] = "action-popup";
   box.style.left = `${Math.max(16, Math.min(opts.screenX - 40, window.innerWidth - 536))}px`;
   box.style.top = `${Math.max(16, Math.min(opts.screenY - 24, window.innerHeight - 480))}px`;
   const spark = document.createElement("span");
@@ -273,6 +277,7 @@ export function openActionPopup(opts: {
   spark.innerHTML = iconSvg("ask");
   const input = document.createElement("input");
   input.placeholder = "ask, or search…";
+  input.dataset["part"] = "action-input";
   const grid = document.createElement("div");
   grid.className = "grid";
   const foot = document.createElement("div");
@@ -352,6 +357,7 @@ export function openActionPopup(opts: {
         el.className = "tile" + (idx === sel ? " sel" : "");
         el.dataset["section"] = section;
         el.dataset["kind"] = t.pick.kind;
+        el.dataset["part"] = `tile:${t.pick.kind}`;
         el.innerHTML = `<span class="ic">${iconSvg(t.icon)}</span><span class="lb"></span><span class="ht"></span>`;
         (el.children[1] as HTMLElement).textContent = t.label;
         (el.children[2] as HTMLElement).textContent = t.hint;

@@ -50,11 +50,15 @@ function kernelRows(list) {
 }
 // end pure
 
+// THE PARTS this renderer draws (`data-part`, #921): the list, and a row per kernel keyed by
+// its guid (`here` for this kernel).
+var PARTS = ["kernels-list", "kernel:"];
+
 export function mount(ctx) {
   var style = document.createElement("style");
   style.textContent = (typeof ctx.page.skin === "string" ? ctx.page.skin + "\n" : "") + STYLE;
   ctx.root.appendChild(style);
-  ctx.body.innerHTML = '<nav class="rail" id="strip" aria-label="Kernels"></nav>';
+  ctx.body.innerHTML = '<nav class="rail" id="strip" data-part="kernels-list" aria-label="Kernels"></nav>';
   var ME = ctx.id;
   var list = ctx.reflect && Array.isArray(ctx.reflect.kernels) ? ctx.reflect.kernels : [];
   function el(tag, cls, text) { var e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
@@ -63,7 +67,7 @@ export function mount(ctx) {
     var host = ctx.root.getElementById("strip"); host.textContent = "";
     kernelRows(list).forEach(function (k) {
       var b = el("button", "k hov" + (k.here ? " here" : ""));
-      b.type = "button"; b.setAttribute("aria-label", k.here ? k.name : "Kernel " + k.name + (k.via ? " via " + k.via : ""));
+      b.type = "button"; b.dataset.part = "kernel:" + k.key; b.setAttribute("aria-label", k.here ? k.name : "Kernel " + k.name + (k.via ? " via " + k.via : ""));
       b.appendChild(el("span", "mark", k.mark)); b.appendChild(el("span", "nm", k.name));
       if (!k.here) b.addEventListener("click", function () { post({ type: "select_kernel", guid: k.guid }); });
       host.appendChild(b);
