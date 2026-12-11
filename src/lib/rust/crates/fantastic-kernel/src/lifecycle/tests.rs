@@ -2607,11 +2607,11 @@ async fn the_hierarchy_cap_holds_inside_create() {
     let k = mk_v9_kernel(&tmp);
     op_create(&k, "kernel", "shared", "counting.tools", Value::Null).await;
     op_create(&k, "kernel", "hub2", "counting.tools", json!({
-        "shared": create_line(json!(["*"]), json!({"counting.tools": {}})),
+        "shared": {"call": ["reflect"], "create": {"who": ["*"], "what": {"counting.tools": {}}}},
     }))
     .await;
     op_create(&k, "hub2", "maker2", "counting.tools", json!({
-        "shared": create_line(json!(["*"]), json!({"counting.tools": {}, "asker.tools": {}})),
+        "shared": {"call": ["reflect"], "create": {"who": ["*"], "what": {"counting.tools": {}, "asker.tools": {}}}},
     }))
     .await;
     let mk = |b: &str, id: &str| json!({"type": "create_agent", "parent_id": "shared", "handler_module": b, "id": id});
