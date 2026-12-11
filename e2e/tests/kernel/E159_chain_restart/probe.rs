@@ -209,8 +209,7 @@ async fn steps(spec: &fantastic_e2e::host::KernelSpec, work: &Path, hk: &mut Hos
     // THE RECORDS (the `ledger` verb is scoped to its caller, here the `rest` leg): the
     // kernel's own rows in the store hold a `settle` for both cut calls, `cancelled` with
     // the restart's error, and every call of the first life has its settle
-    // the second life's rows are in the store before the read: the marker, not a beat (a
-    // wait, not a check: a marker late past its 10 s guard is said and the read goes on)
+    // the second life's rows are in the store before the read: the marker, not a beat
     hk.flushed(Duration::from_secs(10)).await?; // past its 10 s guard the test fails
     let dump = hk.send("memory", json!({"type": "dump"})).await?;
     let krows: Vec<Value> = dump["tables"]["rows"]
