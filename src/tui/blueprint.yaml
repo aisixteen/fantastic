@@ -361,7 +361,7 @@ agents:
                 foundation_models_backend.tools: {caching: "*", call_form: "*", memory_store_id: "*", context_window: "*", display_name: "*", delete_lock: "*", can: "*"}
                 py_agent.tools: {command: "*", args: "*", verbs: "*", renderer: "*", folder: "*", inherit_env: "*", env: "*", starter: "*", display_name: "*", delete_lock: "*"}
                 mcp_client.tools: {url: "*", credentials: "*", display_name: "*", delete_lock: "*", can: "*"}
-                canvas.tools: {main: false, display_name: "*", delete_lock: "*"}
+                canvas.tools: {main: false, display_name: "*", delete_lock: "*", memory_store_id: "*", file_bridge_id: "*", system_prompt_file: "*", person_id: "*"}
           # a chat's store line (its rows, `copy` of them to a fork it makes) and the
           # canvas's own state
           memory: {call: [append, read, copy, search, put_bytes, get_bytes]}
