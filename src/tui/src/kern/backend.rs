@@ -1547,6 +1547,104 @@ pub(crate) mod create_tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// The `can` the blueprint writes on agent `id` (the `@root` line left out).
+    fn blueprint_can(id: &str) -> Map<String, Value> {
+        fn find(list: &[Value], id: &str) -> Option<Value> {
+            for e in list {
+                if e["id"] == id {
+                    return Some(e.clone());
+                }
+                if let Some(found) = e["agents"].as_array().and_then(|k| find(k, id)) {
+                    return Some(found);
+                }
+            }
+            None
+        }
+        let doc: Value = serde_yaml::from_str(crate::boot::seed::BLUEPRINT).expect("the blueprint parses");
+        let mut can = find(doc["agents"].as_array().expect("agents"), id).expect("the agent is in the blueprint")["can"].as_object().expect("a can").clone();
+        can.remove(crate::boot::seed::ROOT_PLACEHOLDER);
+        can
+    }
+
+    /// The host of [`host`] with the blueprint's own lines on `canvas_root` and on the page's
+    /// leg `canvas_ws` (a plain agent here that asks), a cell `tree_cell` with a child
+    /// `tree_kid` and a cell `plain_cell` under `canvas_root`, and `programs` beside it. Each
+    /// is a store (any bundle will do for a line's target).
+    async fn blueprint_world(name: &str) -> (Host, PathBuf) {
+        let (h, dir) = host(name).await;
+        for (id, parent, handler) in [
+            ("page_credentials", "kernel", fantastic_core::HANDLER_MODULE),
+            ("canvas_ws", "kernel", fantastic_core::HANDLER_MODULE),
+            ("tree_cell", "canvas_root", "fake_store.tools"),
+            ("tree_kid", "tree_cell", "fake_store.tools"),
+            ("plain_cell", "canvas_root", "fake_store.tools"),
+            ("programs", "kernel", "fake_store.tools"),
+        ] {
+            let mut spec = json!({"type": "create_agent", "parent_id": parent, "id": id, "handler_module": handler});
+            if id == "canvas_ws" {
+                spec["credential_store_id"] = json!("page_credentials");
+            }
+            let r = cps::op(&h, "kernel", spec).await;
+            assert!(r.result.get("error").is_none(), "{:?}", r.result);
+        }
+        for holder in ["canvas_root", "canvas_ws"] {
+            for (target, line) in blueprint_can(holder) {
+                fantastic_kernel::test_support::grant(&h.kernel, holder, &target, line);
+            }
+        }
+        (h, dir)
+    }
+
+    /// `payload` as the page's leg: its `web_call` to the main canvas.
+    async fn as_page(h: &Host, payload: Value) -> Value {
+        let item = fantastic_kernel::Item::new(AgentId::from("canvas_root"), json!({"type": "web_call", "payload": payload}));
+        fantastic_kernel::test_support::as_agent("canvas_ws", fantastic_kernel::test_support::settled(&h.kernel, vec![item])).await.remove(0).result
+    }
+
+    /// The page's leg makes an AI on the main canvas under the blueprint's own lines (#917):
+    /// the provider and the chat are made, the chat's line on the provider just made reaches
+    /// that one id by the named create line, and both hold the lines `make_ai` writes.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn the_page_makes_a_chat_under_the_blueprints_named_canvas_line() {
+        let (h, dir) = blueprint_world("blueprint-chat").await;
+        let r = as_page(&h, json!({"type": "create", "record": rec_ai(json!({"id": "pg"}))})).await;
+        assert_eq!(r, json!({"id": "pg"}), "{r}");
+        let (chat, prov) = (record_of(&h, "pg"), record_of(&h, "pg_provider"));
+        assert_eq!(chat["provider_id"], json!("pg_provider"));
+        assert_eq!(chat["can"], json!({"user": {"call": USER_VERBS}, "memory": {"call": STORE_VERBS}, "pg_provider": {"call": PV}}));
+        assert_eq!(prov["can"], json!({"memory": {"call": STORE_VERBS}}));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// What the page's leg is answered when it makes a chat that also carries a `reflect`
+    /// line on `target` (a peer line on an existing cell).
+    async fn chat_with_peer_line(h: &Host, id: &str, target: &str) -> Value {
+        as_page(h, json!({"type": "create", "record": rec_ai(json!({"id": id, "can": {target: {"call": ["reflect"]}}}))})).await
+    }
+
+    /// The main canvas's named create line holds no line on the cells it already has: a chat
+    /// carrying a peer line on one (a plain cell, a cell with a child, the child) is refused
+    /// by the canvas's own lines ("a writer hands out only what its own can holds") and
+    /// nothing of it is made; a line the page's leg and the canvas both hold (`programs`) is handed out,
+    /// and a bundle the line does not name is refused.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_peer_line_on_existing_cells_is_the_canvas_lines_to_hand_out() {
+        let (h, dir) = blueprint_world("blueprint-peer").await;
+        for target in ["plain_cell", "tree_cell", "tree_kid"] {
+            let id = format!("p_{target}");
+            let r = chat_with_peer_line(&h, &id, target).await;
+            let e = r["error"].as_str().unwrap_or_default();
+            assert!(e.contains("'canvas_root' holds no call 'reflect'"), "{target}: {r}");
+            assert!(!h.kernel.exists(&id) && !h.kernel.exists(&format!("{id}_provider")), "{target}: nothing of the pair is made");
+        }
+        let r = as_page(&h, json!({"type": "create", "record": rec_ai(json!({"id": "p_programs", "can": {"programs": {"call": ["run"]}}}))})).await;
+        assert_eq!(r, json!({"id": "p_programs"}), "{r}");
+        assert_eq!(record_of(&h, "p_programs")["can"]["programs"], json!({"call": ["run"]}));
+        let r = as_page(&h, json!({"type": "create", "record": {"handler_module": "fake_store.tools", "id": "unnamed"}})).await;
+        assert!(r.get("error").is_some() && !h.kernel.exists("unnamed"), "{r}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// gm rule 7, Q39: the canvas `create` and `delete` act for the asker, so the kernel checks
     /// them as the asker. A call line on the canvas node gives no create; the asker's own create
     /// line is what lets it delete an agent it selects; rule 5 holds through the verb.
