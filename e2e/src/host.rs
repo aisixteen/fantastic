@@ -483,21 +483,20 @@ impl HostKernel {
     /// Every execution row minted before this call is IN the kernel's memory store.
     /// The kernel's flusher writes rows in order, one batch per wake: a marker call's
     /// own row landing proves every row before it landed too. So the wait ends on the
-    /// marker's row, never on a beat; `bound` is the failure guard. `false` when the
-    /// marker never landed within it.
+    /// marker's row, never on a beat; `bound` is the failure guard.
     ///
     /// # Errors
-    /// A transport failure.
-    pub async fn flushed(&self, bound: Duration) -> Result<bool> {
+    /// A transport failure, or the marker not landing within `bound`: the test fails.
+    pub async fn flushed(&self, bound: Duration) -> Result<()> {
         let end = tokio::time::Instant::now() + bound;
         let ack = self.post(MEMORY, json!({"type": "dump"}), &Call { timeout: Some(bound), ..Call::default() }).await?;
         let Some(marker) = ack["pid"].as_i64() else {
             return Err(format!("flushed: the marker call was refused: {ack}").into());
         };
         let left = || end.saturating_duration_since(tokio::time::Instant::now());
-        // a step cut by the bound is the marker not landing in time (`Ok(false)`), not
-        // an error: only a failure with time still left is one
-        let past = |e: crate::Error| if left().is_zero() { Ok(false) } else { Err(e) };
+        let expired = || -> crate::Error { format!("flushed: the marker (row {marker}) did not land in {bound:?}").into() };
+        // a step cut by the bound is the marker not landing in time
+        let past = |e: crate::Error| if left().is_zero() { Err(expired()) } else { Err(e) };
         if let Err(e) = self.settles().await?.wait(&ack["pid"], left()).await {
             return past(e);
         }
@@ -509,10 +508,10 @@ impl HostKernel {
                 Err(e) => return past(e),
             };
             if d["tables"]["rows"].as_array().into_iter().flatten().any(|r| r["row"]["id"].as_i64() == Some(marker)) {
-                return Ok(true);
+                return Ok(());
             }
         }
-        Ok(false)
+        Err(expired())
     }
 
     /// `aid`'s RECORD as the kernel keeps it: its `agent.yaml` in the state folder

@@ -268,10 +268,7 @@ async fn steps(spec: &KernelSpec, work: &Path, mocks: &[Mock], hold: &Arc<Hold>,
     let held = until_msg("B's held request", 60, || async { Ok(hold.holding.load(Ordering::SeqCst)) }).await?;
     c.need(held, "B's model holds the request (it is out)");
     // the rows are in the store before the kill: the flusher's own marker says so, not a beat
-    // (a wait, not a check: a marker late past its 10 s guard is said and the run goes on)
-    if !matches!(hk.flushed(Duration::from_secs(10)).await, Ok(true)) {
-        println!("  [flush] the marker did not land in 10 s before the kill");
-    }
+    hk.flushed(Duration::from_secs(10)).await?; // past its 10 s guard the test fails
     let before_kill: Vec<usize> = ["ring_a", "ring_c"].iter().map(|p| passes(mock(p)).len()).collect();
     let dead = kill_group_and_wait(&hk).await;
     c.need(dead, "the first kernel process is killed");

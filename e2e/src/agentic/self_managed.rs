@@ -438,7 +438,7 @@ async fn steps(rig: &Rig, bk: &Backend, o: &Opts, wmodel: &str) -> Result<Played
         while t0.elapsed().as_secs_f64() < o.unattended {
             if ends.next(Duration::from_secs_f64(o.poll_every)).await {
                 // the pass's own rows land a beat after its end: the flusher's marker first
-                let _ = k.flushed(Duration::from_secs(5)).await; // a wait, never a failure
+                k.flushed(Duration::from_secs(5)).await?;
             }
             let conv = rows(k, MASTER).await;
             for r in conv.iter().skip(seen) {
