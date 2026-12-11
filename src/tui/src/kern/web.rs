@@ -639,6 +639,25 @@ mod blueprint_grant_tests {
         assert_eq!(meta.get("shell"), Some(&Value::Bool(false)), "no shell line beside it");
     }
 
+    /// The coding CLI's leg holds one create line on the main canvas, naming file bridges
+    /// and MCP servers and nothing else: no command runner, no chat, no `*` (#917). The
+    /// refusal of a command runner through the product's own path is E15.
+    #[test]
+    fn the_coding_leg_names_two_bundles_and_no_command_runner() {
+        let k = blueprint_kernel();
+        let can = k.resolve_target("mcp").unwrap().record().meta["can"].clone();
+        let line = &can["canvas_root"];
+        assert_eq!(line.as_object().map(|m| m.keys().cloned().collect::<Vec<_>>()), Some(vec!["create".to_string()]), "{can}");
+        let what = line["create"]["what"].as_object().expect("named bundles");
+        let mut names: Vec<&str> = what.keys().map(String::as_str).collect();
+        names.sort_unstable();
+        assert_eq!(names, ["file_bridge.tools", "mcp_client.tools"], "{can}");
+        for (bundle, fields) in what {
+            assert!(!fields.as_object().unwrap().contains_key("*"), "{bundle} names its fields");
+        }
+        assert!(!may(&k, "mcp", "run", "exec"), "no command runner by position either");
+    }
+
     #[test]
     fn the_main_canvas_loads_a_tree_from_home() {
         let k = blueprint_kernel();

@@ -535,6 +535,20 @@ impl Host {
         }
     }
 
+    /// [`Self::asker_then`] of a payload whose values at `secret` are secret: recorded as
+    /// `[secret]`, handed to the handler as sent.
+    pub async fn asker_secret_then<F, Fut>(&self, asker: &Option<fantastic_kernel::Asker>, target: &str, payload: Value, secret: &[&str], then: F)
+    where
+        F: FnOnce(Outcome) -> Fut + Send + 'static,
+        Fut: std::future::Future<Output = ()> + Send + 'static,
+    {
+        let item = Item::new(AgentId::from(target), payload).with_secret(secret.iter().map(|m| (*m).to_string()));
+        match asker {
+            Some(a) => self.kernel.call_for_then(a, item, then).await,
+            None => then(Outcome::refused(fantastic_kernel::unknown_agent(target))).await,
+        }
+    }
+
     /// An outcome as this shell reads it: the reply, or the refusal as data.
     pub fn read(out: Outcome) -> Result<Value, KernelErr> {
         if let Some(obj) = out.result.as_object() {
