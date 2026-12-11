@@ -33,6 +33,8 @@ pub mod qemu;
 pub mod system;
 
 #[cfg(test)]
+mod closed_issues;
+#[cfg(test)]
 mod workflows;
 
 /// Tests that set or read the global step (`at`/`step`) run one at a time.
