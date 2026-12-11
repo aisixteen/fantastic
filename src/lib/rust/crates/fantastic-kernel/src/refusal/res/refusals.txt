@@ -81,3 +81,48 @@ kernel.store_read_failed = kernel: memory store read failed: {res}
 declare.bad = declare verbs: {why}
 declare.bad.hint = declare a list of {name, description, inputSchema}
 declare.taken = {name} is empty or already a verb of this agent
+
+# inquiry.rs
+inquiry.malformed = {who}: the record's {field} is malformed: {e}
+inquiry.no_task = {who}: inquiry outside a task — nothing to answer under
+answer_inquiry.not_open = {who}: answer_inquiry: no open inquiry {re}
+answer_inquiry.no_asker = {who}: answer_inquiry: the inquiry has no asker to answer
+answer_inquiry.reply = [reply to {re} · {who} inquiry]\n{answer}
+answer_inquiry.undelivered = {me}: answer_inquiry: the answer did not reach {asker}: {e}
+
+# persistence/blob.rs, persistence.rs
+blob.name.want = a name other than a kernel-managed file
+blob.no_store = {verb}: no store wired — persistence not available
+persist_blob.refused = persist_blob: {e}
+load_blob.not_utf8 = load_blob: {name} is not utf-8 at byte {at}
+load_blob.stalled = load_blob: {name} stalled at offset {offset} — the store returned no forward progress
+load_blob.refused = load_blob: {e}
+load_blob.refused.default = unauthorized
+persist.allow_hides_records = the store's `allow` does not expose the records (add them, or `.`): allow={allow}
+
+# peers.rs
+watch.peer_not_kernel = watch: the peer {guid} is not a kernel leg — its agents cannot be watched
+peer.disconnected = the peer {guid} disconnected before answering
+
+# tasks.rs
+cancel.service_task = cancel: task {task_id} ({verb}) is a kernel service task — not cancellable
+cancel.service_task.hint = it runs for the life of the kernel and stays listed in ps; kernel_stop ends it
+
+# secret.rs
+secret.want = a list of dotted paths into the payload, got {got}
+secret.type.want = a list of paths that leave out `type` (the verb is not data)
+
+# ledger.rs
+send.id_bound_elsewhere = send: id {id} already names an execution on {bound}, not {target} — an id is bound to its first execution; a retry aimed elsewhere needs a new id
+
+# declared.rs
+web_call.unknown_type = web_call: {agent} answers no payload type {ty}
+web_call.unknown_type.hint = payload.type is one of: {known}
+
+# bundle.rs
+meta_bundle.record = record: must be a mapping of the fields every instance inherits
+meta_bundle.base_unknown = base: {base} is no bundle of this kernel — a folder extends a registered handler_module or another meta bundle
+meta_bundle.base_cycle = base: {base} leads back to {name} — a meta bundle cannot extend itself
+meta_bundle.of = {name}: {e}
+meta_bundle.base_required = {name}: base: required — the bundle it extends
+meta_bundle.sentence_required = {name}: sentence: required — one line saying what it is

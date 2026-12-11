@@ -43,23 +43,19 @@ fn load_bundle(kernel: &Kernel, root: &Path, name: &str) -> Option<String> {
         "folder": format!("{shown}/{BUNDLES_DIR}/{name}"),
     });
     let refuse = |why: String| -> Option<String> {
-        let err = format!("bundles/{name}: {why}");
+        let err = crate::text("folder.refused", &[("name", name), ("why", &why)]);
         let mut r = row.clone();
         r["error"] = json!(err);
         kernel.bundles.refuse_folder(name, r);
         Some(err)
     };
     if !is_folder_name(name) {
-        return refuse(
-            "a bundle folder is named with letters, digits, _ and - (the name is its \
-             instances' handler_module)"
-                .to_string(),
-        );
+        return refuse(crate::text("folder.bad_name", &[]));
     }
     if kernel.bundles.clashes(name) {
-        return refuse(format!(
-            "{} is a built-in bundle — a folder may not shadow it",
-            fantastic_bundle::quote_str(name)
+        return refuse(crate::text(
+            "folder.shadows",
+            &[("name", &fantastic_bundle::quote_str(name))],
         ));
     }
     let rel = format!("{BUNDLES_DIR}/{name}");
@@ -70,7 +66,7 @@ fn load_bundle(kernel: &Kernel, root: &Path, name: &str) -> Option<String> {
     }
     let manifest = format!("{rel}/{BUNDLE_FILE}");
     if !fantastic_fs::is_file(root, &manifest).unwrap_or(false) {
-        return refuse("no bundle.yaml".to_string());
+        return refuse(crate::text("folder.no_manifest", &[]));
     }
     let text = match fantastic_fs::read_text(root, &manifest) {
         Ok(t) => t,
@@ -78,17 +74,17 @@ fn load_bundle(kernel: &Kernel, root: &Path, name: &str) -> Option<String> {
     };
     let spec = match fantastic_kernel::yaml_io::load(&text) {
         Ok(v) => v,
-        Err(e) => return refuse(format!("bundle.yaml does not parse: {e}")),
+        Err(e) => return refuse(crate::text("folder.manifest_parse", &[("e", &e.to_string())])),
     };
     if !spec.is_object() {
-        return refuse("bundle.yaml is not a mapping".to_string());
+        return refuse(crate::text("folder.manifest_not_mapping", &[]));
     }
     let Some(base) = spec
         .get("base")
         .and_then(Value::as_str)
         .filter(|s| !s.is_empty())
     else {
-        return refuse("base: required — the bundle it extends".to_string());
+        return refuse(crate::text("folder.base_required", &[]));
     };
     let Some(sentence) = spec
         .get("sentence")
@@ -96,7 +92,7 @@ fn load_bundle(kernel: &Kernel, root: &Path, name: &str) -> Option<String> {
         .map(str::trim)
         .filter(|s| !s.is_empty())
     else {
-        return refuse("sentence: required — one line saying what it is".to_string());
+        return refuse(crate::text("folder.sentence_required", &[]));
     };
     // A META BUNDLE: a `base` that is any registered bundle (or another meta bundle).
     // It is the yaml over its base, in RAM: its row holds the fields its instances

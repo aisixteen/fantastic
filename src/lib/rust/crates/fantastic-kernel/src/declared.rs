@@ -371,12 +371,14 @@ pub mod web {
     pub fn unknown_web(agent: &str, ty: &str, known: &[&str]) -> Value {
         crate::refusal::refusal_hint(
             crate::refusal::UNHANDLED,
-            format!(
-                "web_call: {} answers no payload type {}",
-                fantastic_bundle::quote_str(agent),
-                fantastic_bundle::quote_str(ty)
+            crate::refusal::text(
+                "web_call.unknown_type",
+                &[
+                    ("agent", &fantastic_bundle::quote_str(agent)),
+                    ("ty", &fantastic_bundle::quote_str(ty)),
+                ],
             ),
-            format!("payload.type is one of: {}", known.join(", ")),
+            crate::refusal::text("web_call.unknown_type.hint", &[("known", &known.join(", "))]),
         )
     }
 }
