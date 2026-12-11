@@ -243,9 +243,10 @@ async fn declare(h: &Host, store: &str, r: &str, host: &str, done: Done<Result<(
 /// calls in a chain, each sent when the one before settled: the store's record, the ref's
 /// declaration (`set` never creates one), the value.
 ///
-/// It runs in the caller's scope: inside an agent's dispatch its calls are that agent's,
-/// checked against its own lines. [`store_as_shell`] is the shell's own store.
-pub async fn store(h: &Host, store: &str, module: &str, endpoint: &str, secret: &str, done: Done<Result<String, String>>) {
+/// The store's record and the ref's declaration are the shell's (the ref names are derived
+/// from `module` and `endpoint`; no value in them); the value's `set` goes as `by`: checked
+/// against the asker's lines, or the operator's for [`By::Operator`](crate::kern::backend::By).
+pub async fn store(h: &Host, by: &crate::kern::backend::By, store: &str, module: &str, endpoint: &str, secret: &str, done: Done<Result<String, String>>) {
     let s = secrets();
     match s.mode() {
         Ok(Some(_)) => {}
@@ -256,6 +257,7 @@ pub async fn store(h: &Host, store: &str, module: &str, endpoint: &str, secret: 
         Ok(r) => r,
         Err(e) => return done(Err(e)).await,
     };
+    let by = by.clone();
     let (h2, secret, endpoint, store) = (h.clone(), secret.to_string(), endpoint.to_string(), store.to_string());
     ensure_store(
         h,
@@ -276,7 +278,8 @@ pub async fn store(h: &Host, store: &str, module: &str, endpoint: &str, secret: 
                         return done(Err(e)).await;
                     }
                     let (remember, hostname, kept) = (r.clone(), host, store.clone());
-                    h3.operator_secret_then(
+                    by.asker_secret(
+                        &h3,
                         &store,
                         json!({"type": "set", "ref": r, "fields": {FIELD: secret}}),
                         &["fields.api_key"],
@@ -294,17 +297,6 @@ pub async fn store(h: &Host, store: &str, module: &str, endpoint: &str, secret: 
         }),
     )
     .await;
-}
-
-/// [`store`] as THE SHELL (the operator), for a key the person gives from inside an
-/// agent's dispatch (a canvas page's `add_mcp`/`configure_mcp`, the canvas's own work):
-/// only the store's calls run as the operator, in a task of their own; `done` runs back
-/// under the caller's captured identity, so nothing after the store acts as the operator.
-pub async fn store_as_shell(h: &Host, store_id: &str, module: &str, endpoint: &str, secret: &str, done: Done<Result<String, String>>) {
-    let back = fantastic_kernel::Inherited::capture();
-    let done = crate::kern::cps::done(move |r: Result<String, String>| async move { back.scope(done(r)).await });
-    let (h, store_id, module, endpoint, secret) = (h.clone(), store_id.to_string(), module.to_string(), endpoint.to_string(), secret.to_string());
-    tokio::spawn(fantastic_kernel::send::as_operator(async move { store(&h, &store_id, &module, &endpoint, &secret, done).await }));
 }
 
 /// Every key the user's home remembers in key store `store`: `(ref, host)` —

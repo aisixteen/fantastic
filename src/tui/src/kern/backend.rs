@@ -210,6 +210,19 @@ impl By {
         }
     }
 
+    /// [`Self::asker`] of a payload carrying a secret at `secret` (a key): the operator's
+    /// for the shell, else checked as the asker.
+    pub(crate) async fn asker_secret<F, Fut>(&self, host: &Host, target: &str, payload: Value, secret: &[&str], then: F)
+    where
+        F: FnOnce(fantastic_kernel::Outcome) -> Fut + Send + 'static,
+        Fut: std::future::Future<Output = ()> + Send + 'static,
+    {
+        match self {
+            By::Operator => host.operator_secret_then(target, payload, secret, then).await,
+            By::Asker { asker, .. } => host.asker_secret_then(asker, target, payload, secret, then).await,
+        }
+    }
+
     /// THE ASKER'S CALL (the operator's for the shell).
     pub(crate) async fn asker<F, Fut>(&self, host: &Host, target: &str, payload: Value, then: F)
     where
@@ -224,12 +237,13 @@ impl By {
 }
 
 /// The key a canvas verb was given (`add_mcp`, `configure_mcp` `key`), stored in `store`
-/// ([`key_store`]). ONLY THE SHELL STORES KEYS (owner, #917): the asker passed the gate
-/// to the verb, and its key is written by the shell's own store flow, as the set-up
-/// wizard's ([`crate::kern::keys::store_as_shell`]). No asker holds a line on a key
-/// store, so none can read a key back.
-async fn store_key(host: &Host, store: &str, module: &str, endpoint: &str, key: &str, done: Done<Result<String, String>>) {
-    crate::kern::keys::store_as_shell(host, store, module, endpoint, key, done).await;
+/// ([`key_store`]). The `set` is checked as the asker (#917): it lands only when the asker
+/// holds the store's `set` line; the shell stores as the operator. No asker holds a line
+/// on a key's read, so none can read a key back.
+async fn store_key(host: &Host, by: &By, store: &str, module: &str, endpoint: &str, key: &str, done: Done<Result<String, String>>) {
+    let by2 = by.clone();
+    let done = cps::done(move |r: Result<String, String>| async move { by2.within(done(r)).await });
+    crate::kern::keys::store(host, by, store, module, endpoint, key, done).await;
 }
 
 /// THE KEY STORE OF A FLOW AT canvas node `me` (#918): the one its asker names
@@ -843,7 +857,7 @@ impl BackendBundle {
         };
         match a.key {
             Some(key) => {
-                store_key(host, &keys, MCP, &stored_url, &key, cps::done(move |r: Result<String, String>| async move { after_key(r.map(|_| ())).await })).await;
+                store_key(host, by, &keys, MCP, &stored_url, &key, cps::done(move |r: Result<String, String>| async move { after_key(r.map(|_| ())).await })).await;
             }
             None => after_key(Ok(())).await,
         }
@@ -927,7 +941,7 @@ impl BackendBundle {
         };
         match a.key {
             Some(key) => {
-                store_key(host, &keys, MCP, &stored_url, &key, cps::done(move |r: Result<String, String>| async move { after_key(r.map(|_| ())).await })).await;
+                store_key(host, by, &keys, MCP, &stored_url, &key, cps::done(move |r: Result<String, String>| async move { after_key(r.map(|_| ())).await })).await;
             }
             None => after_key(Ok(())).await,
         }
