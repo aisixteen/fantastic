@@ -1145,7 +1145,8 @@ fn boot_refused(kernel: &Kernel, agent_id: &AgentId, settle: crate::steps::Settl
 }
 
 /// `watch` — announce every row this agent appends to the caller's inbox as
-/// `{type:'row', source, row:{id, kind, role, bytes}}`; with `body:true` the row's
+/// `{type:'row', source, row:{id, kind, role, bytes}}` (an assistant row adds its
+/// `cost`, #970); with `body:true` the row's
 /// `content` too, but only for rows a live grant from this agent gives the
 /// watcher.
 pub async fn watch(agent_id: &AgentId, args: &Watch, kernel: &Arc<Kernel>) -> MemResult<Value> {

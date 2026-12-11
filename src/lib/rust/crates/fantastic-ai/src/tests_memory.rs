@@ -315,6 +315,25 @@ async fn watch_announces_each_appended_row_until_unwatch() {
         "a content-free digest"
     );
 
+    // an assistant row's cost rides the same event (#970); its content stays out
+    let cost = json!({"usd": 0.25, "uncached_usd": 0.25, "running": {"usd": 0.25, "priced_passes": 1, "unpriced_passes": 0}});
+    let ids = fantastic_kernel::test_support::as_agent(
+        ai.clone(),
+        crate::memory::save_history(
+            &ai,
+            &kernel,
+            &[json!({"role": "assistant", "content": "hi", "attributes": {"cost": cost}})],
+        ),
+    )
+    .await
+    .expect("append");
+    let ev = rx.try_recv().expect("a row event").into_payload();
+    assert_eq!(
+        ev,
+        json!({"type": "row", "source": ai.as_str(),
+               "row": {"id": ids[0], "kind": "assistant", "role": "assistant", "bytes": 2, "cost": cost}})
+    );
+
     let u = call(
         &kernel,
         ai.as_str(),

@@ -1,1 +1,1 @@
-A vLLM provider: it streams one completion pass for a chat that names it, keeps the endpoint's conversation slots, lists its models, keeps a default model and counts token usage.
+A vLLM provider: it streams one completion pass for a chat that names it, keeps the endpoint's conversation slots, lists its models, keeps a default model and counts token usage and its cost.
