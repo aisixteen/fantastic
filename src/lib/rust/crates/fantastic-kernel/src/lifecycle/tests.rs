@@ -2610,10 +2610,11 @@ async fn the_hierarchy_cap_holds_inside_create() {
         "shared": {"call": ["reflect"], "create": {"who": ["*"], "what": {"counting.tools": {}}}},
     }))
     .await;
-    op_create(&k, "hub2", "maker2", "counting.tools", json!({
+    op_create(&k, "hub2", "maker2", "counting.tools", Value::Null).await;
+    // a stale line over the cap of `hub2` (a write would have trimmed it)
+    stale_can(&k, "maker2", json!({
         "shared": {"call": ["reflect"], "create": {"who": ["*"], "what": {"counting.tools": {}, "asker.tools": {}}}},
-    }))
-    .await;
+    }));
     let mk = |b: &str, id: &str| json!({"type": "create_agent", "parent_id": "shared", "handler_module": b, "id": id});
     let r = send_as(&k, "maker2", "kernel", mk("counting.tools", "ok")).await;
     assert_eq!(r["id"], "ok", "{r}");
