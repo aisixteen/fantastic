@@ -242,7 +242,7 @@ async fn a_cut_call_delivers_its_dead_letter_to_its_receiver() {
     assert_eq!(got[0]["status"], json!("cancelled"));
     assert_eq!(
         got[0]["result"]["error"],
-        json!(fantastic_kernel::executions::CUT_BY_RESTART)
+        json!(fantastic_kernel::executions::cut_by_restart())
     );
     // delivered once
     let seen3 = Arc::new(Seen::default());

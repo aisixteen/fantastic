@@ -289,9 +289,9 @@ fn apply_create_lines(
                         Some(have) if *have != v => {
                             return Err(bad_field(
                                 f,
-                                format!(
-                                    "create_agent: two lines force different values on {}",
-                                    fantastic_bundle::quote_str(f)
+                                crate::refusal::text(
+                                    "create_agent.forced_twice",
+                                    &[("field", &fantastic_bundle::quote_str(f))],
                                 ),
                             ));
                         }
@@ -323,10 +323,12 @@ fn apply_create_lines(
         if !named {
             return Err(bad_field(
                 k,
-                format!(
-                    "create_agent: no create line names field {} of {}",
-                    fantastic_bundle::quote_str(k),
-                    fantastic_bundle::quote_str(bundle)
+                crate::refusal::text(
+                    "create_agent.field_unnamed",
+                    &[
+                        ("field", &fantastic_bundle::quote_str(k)),
+                        ("bundle", &fantastic_bundle::quote_str(bundle)),
+                    ],
                 ),
             ));
         }
@@ -417,9 +419,9 @@ impl Kernel {
             if line_forced.get(k).is_some_and(|l| l != v) {
                 let mut r = crate::refusal::refusal(
                     crate::refusal::BAD_ARG,
-                    format!(
-                        "create_agent: the asker's line and the creator's line force different values on {}",
-                        fantastic_bundle::quote_str(k)
+                    crate::refusal::text(
+                        "create_agent.forced_asker",
+                        &[("field", &fantastic_bundle::quote_str(k))],
                     ),
                 );
                 crate::refusal::with(&mut r, "arg", json!(k));
@@ -545,11 +547,11 @@ pub(crate) async fn create_agent(
     let Some(bundle) = kernel.bundles.get(hm) else {
         let mut r = crate::refusal::refusal_hint(
             crate::refusal::BAD_ARG,
-            format!(
-                "create_agent: handler_module {} is not installed in this kernel",
-                fantastic_bundle::quote_str(hm)
+            crate::refusal::text(
+                "create_agent.not_installed",
+                &[("hm", &fantastic_bundle::quote_str(hm))],
             ),
-            "`reflect` with bundles=ids lists the installed bundles",
+            crate::refusal::text("create_agent.not_installed.hint", &[]),
         );
         crate::refusal::with(&mut r, "arg", json!("handler_module"));
         return r;
@@ -615,21 +617,21 @@ pub(crate) async fn create_agent(
         return crate::refusal::bad(
             "create_agent",
             "id",
-            &format!(
-                "a name other than the reserved {}",
-                fantastic_bundle::quote_str(crate::refusal::RESERVED_ID)
+            &crate::refusal::text(
+                "create_agent.id.want",
+                &[("reserved", &fantastic_bundle::quote_str(crate::refusal::RESERVED_ID))],
             ),
         );
     }
     if kernel.agents.contains_key(&AgentId::from(id.as_str())) {
         let mut r = crate::refusal::refusal(
             crate::refusal::EXISTS,
-            format!("agent {} exists", fantastic_bundle::quote_str(&id)),
+            crate::refusal::text("create_agent.exists", &[("id", &fantastic_bundle::quote_str(&id))]),
         );
         crate::refusal::with(
             &mut r,
             "hint",
-            json!("pick another id, or update the existing agent"),
+            json!(crate::refusal::text("create_agent.exists.hint", &[])),
         );
         crate::refusal::with(&mut r, "id", json!(id));
         return r;
@@ -803,12 +805,14 @@ pub(crate) async fn delete_agent(
             {
                 crate::refusal::not_allowed(
                     "delete",
-                    format!(
-                        "delete_agent: {} is {} or an ancestor of it",
-                        fantastic_bundle::quote_str(id_str),
-                        fantastic_bundle::quote_str(c.as_str())
+                    crate::refusal::text(
+                        "delete_agent.self",
+                        &[
+                            ("id", &fantastic_bundle::quote_str(id_str)),
+                            ("caller", &fantastic_bundle::quote_str(c.as_str())),
+                        ],
                     ),
-                    "nothing deletes itself or an ancestor; ask whoever created it",
+                    crate::refusal::text("delete_agent.self.hint", &[]),
                 )
             } else {
                 kernel.lacks(c, &target.id, id_str, "delete", || "holds no delete of".to_string())
@@ -826,10 +830,7 @@ pub(crate) async fn delete_agent(
     if target.parent_id.is_none() {
         let mut r = crate::refusal::refusal(
             crate::refusal::BAD_ARG,
-            format!(
-                "delete_agent: {id_str} is the ROOT — it owns persistence and \
-                 answers the kernel verbs; deleting it would leave no kernel",
-            ),
+            crate::refusal::text("delete_agent.root", &[("id", id_str)]),
         );
         crate::refusal::with(&mut r, "arg", json!("id"));
         crate::refusal::with(&mut r, "id", json!(id_str));
@@ -848,13 +849,14 @@ pub(crate) async fn delete_agent(
         // order `error, reason, hint, blocked_by, id`.
         let mut r = crate::refusal::refusal_hint(
             crate::refusal::LOCKED,
-            format!(
-                "delete_agent: {} blocked by delete_lock on {}; clear it via \
-                 update_agent before deleting",
-                fantastic_bundle::quote_str(&id.0),
-                fantastic_bundle::quote_str(&blocker.0),
+            crate::refusal::text(
+                "delete_agent.locked",
+                &[
+                    ("id", &fantastic_bundle::quote_str(&id.0)),
+                    ("blocker", &fantastic_bundle::quote_str(&blocker.0)),
+                ],
             ),
-            "clear the lock with update_agent, then delete again",
+            crate::refusal::text("delete_agent.locked.hint", &[]),
         );
         crate::refusal::with(&mut r, "blocked_by", json!(blocker.0));
         crate::refusal::with(&mut r, "id", json!(id.0));

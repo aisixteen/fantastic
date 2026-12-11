@@ -264,7 +264,7 @@ fn a_chain_cut_by_a_restart_is_told_as_dead_letters_and_goes_on() {
         );
         assert!(
             cut.iter().all(|e| e["outcome"]["error"]
-                == json!(fantastic_kernel::executions::CUT_BY_RESTART)),
+                == json!(fantastic_kernel::executions::cut_by_restart())),
             "{cut:?}"
         );
 

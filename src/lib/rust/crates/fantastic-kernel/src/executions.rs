@@ -58,8 +58,10 @@ struct Inner {
 
 /// What a dead letter cut by a restart says: the process that ran the call stopped
 /// before it settled, so no reply will come.
-pub const CUT_BY_RESTART: &str =
-    "the kernel stopped before this call settled; it was cut by the restart, so no reply will come";
+#[must_use]
+pub fn cut_by_restart() -> String {
+    crate::refusal::text("cut_by_restart", &[])
+}
 
 /// A CALL CUT BY A RESTART: its `call` row is in the store and no `settle` row is,
 /// so it was in flight when the previous process stopped and died with it. `start`
@@ -114,7 +116,10 @@ impl ExecState {
 /// A refusal-shaped raise — dispatch records an exception out of a verb
 /// as `{"error": "<Class>: <message>", "raised": true}` and settles it `failed`.
 pub(crate) fn raised(class: &str, message: &str) -> Value {
-    json!({"error": format!("{class}: {message}"), "raised": true})
+    json!({
+        "error": crate::refusal::text("raised", &[("class", class), ("message", message)]),
+        "raised": true,
+    })
 }
 
 fn status_of(row: &Row) -> Option<&str> {
@@ -210,7 +215,7 @@ impl Kernel {
     pub(crate) fn abandon_settle(&self, exec: i64) -> Arc<Outcome> {
         let out = Outcome::refused(crate::refusal::refusal(
             crate::refusal::DRAINING,
-            "the kernel stopped before the row was stored",
+            crate::refusal::text("executions.abandoned", &[]),
         ));
         for j in self.ledger.take_joiners(exec) {
             j(out.clone());
@@ -281,7 +286,7 @@ impl Kernel {
             }
         }
         let Some(root) = self.root() else {
-            return json!({"error": "kernel: no root agent registered"});
+            return json!({"error": crate::refusal::text("kernel.no_root", &[])});
         };
         let sid = root
             .meta
@@ -294,19 +299,14 @@ impl Kernel {
         let Some(sid) = sid else {
             let mut r = crate::refusal::refusal(
                 crate::refusal::MISSING_ARG,
-                "kernel_start: the root record names no `memory_store_id` — the kernel \
-                 keeps its execution rows (ledger, dead letters, named-call dedup) in a \
-                 memory store and will not start without one",
+                crate::refusal::text("kernel_start.no_store", &[]),
             );
             crate::refusal::with(
                 &mut r,
                 "hint",
-                Value::String(format!(
-                    "a memory store is needed — create a ram_store and name it in \
-                     memory_store_id if you have none: `create_agent parent_id={} \
-                     handler_module=ram_store.tools id=memory`, then \
-                     `update_agent id={} memory_store_id=memory`",
-                    root.id, root.id
+                Value::String(crate::refusal::text(
+                    "kernel_start.no_store.hint",
+                    &[("root", &root.id.to_string())],
                 )),
             );
             crate::refusal::with(&mut r, "arg", json!("memory_store_id"));
@@ -337,11 +337,13 @@ impl Kernel {
             if out.status != Status::Completed {
                 return crate::refusal::refusal(
                     crate::refusal::UNHANDLED,
-                    format!(
-                        "kernel_start: boot of {} did not complete ({}): {}",
-                        quote_str(&a.id.0),
-                        out.status.as_str(),
-                        out.result
+                    crate::refusal::text(
+                        "kernel_start.boot_failed",
+                        &[
+                            ("id", &quote_str(&a.id.0)),
+                            ("status", out.status.as_str()),
+                            ("result", &out.result.to_string()),
+                        ],
                     ),
                 );
             }
@@ -358,17 +360,16 @@ impl Kernel {
                 .filter(|h| !h.is_empty())
                 .map(str::to_string)
                 .unwrap_or_else(|| {
-                    format!(
-                        "the store must answer the operator's `read` — check {}",
-                        store.id
+                    crate::refusal::text(
+                        "kernel_start.store_refuses.hint",
+                        &[("store", &store.id.to_string())],
                     )
                 });
             return crate::refusal::refusal_hint(
                 crate::refusal::UNAUTHORIZED,
-                format!(
-                    "kernel_start: the memory store {} refuses the kernel: {}",
-                    quote_str(&store.id.0),
-                    err
+                crate::refusal::text(
+                    "kernel_start.store_refuses",
+                    &[("store", &quote_str(&store.id.0)), ("err", &err)],
                 ),
                 hint,
             );
@@ -725,9 +726,9 @@ impl Kernel {
             return Ok(Vec::new());
         };
         let Some(store) = self.live(&store_id) else {
-            return Err(format!(
-                "kernel: memory store {} is gone",
-                quote_str(&store_id.0)
+            return Err(crate::refusal::text(
+                "kernel.store_gone",
+                &[("store", &quote_str(&store_id.0))],
             ));
         };
         let mut out: Vec<Row> = Vec::new();
@@ -750,7 +751,10 @@ impl Kernel {
                 .result;
             let ok = res.is_object() && !crate::refusal::is_refused(&res);
             if !ok {
-                return Err(format!("kernel: memory store read failed: {res}"));
+                return Err(crate::refusal::text(
+                    "kernel.store_read_failed",
+                    &[("res", &res.to_string())],
+                ));
             }
             if let Some(rows) = res.get("rows").and_then(Value::as_array) {
                 out.extend(rows.iter().filter_map(|r| r.as_object().cloned()));
@@ -939,7 +943,7 @@ impl Kernel {
     /// SETTLE WHAT A RESTART CUT: every stored `call` row with no `settle` row (and
     /// unknown to this process's ledger) was in flight when the previous process
     /// stopped. Nothing can answer it any more, so it settles `cancelled` with
-    /// [`CUT_BY_RESTART`] — a dead letter like any: listed by `ledger`, announced
+    /// [`cut_by_restart`] — a dead letter like any: listed by `ledger`, announced
     /// (`on_deadletter`), retired by `ack_deadletter`, prunable once acked — and is
     /// kept for its caller and its target to read once ([`Kernel::take_cut`]). A
     /// store that refuses the read is named in the log; the start goes on.
@@ -996,7 +1000,7 @@ impl Kernel {
             let out = Outcome::new(
                 Some(TaskId(id)),
                 Status::Cancelled,
-                json!({"error": CUT_BY_RESTART}),
+                json!({"error": cut_by_restart()}),
             );
             let kept = crate::ledger::stored_outcome(&out, named, crate::jsonsafe::BodyAs::Len);
             let mut settle = Map::new();

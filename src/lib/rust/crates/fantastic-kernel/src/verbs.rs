@@ -182,8 +182,8 @@ impl DynRegistry {
         let bad = |why: String| {
             refusal_hint(
                 BAD_ARG,
-                format!("declare verbs: {why}"),
-                "declare a list of {name, description, inputSchema}".to_string(),
+                crate::refusal::text("declare.bad", &[("why", &why)]),
+                crate::refusal::text("declare.bad.hint", &[]),
             )
         };
         let items: Vec<Declaration> = serde_json::from_value(declaration.clone())
@@ -194,9 +194,9 @@ impl DynRegistry {
                 || reserved.iter().any(|l| l.iter().any(|v| v.name == item.name))
                 || out.iter().any(|d| d.name == item.name)
             {
-                return Err(bad(format!(
-                    "{} is empty or already a verb of this agent",
-                    fantastic_bundle::quote_str(&item.name)
+                return Err(bad(crate::refusal::text(
+                    "declare.taken",
+                    &[("name", &fantastic_bundle::quote_str(&item.name))],
                 )));
             }
             out.push(DynVerb::new(item.name, &item.description, &item.input_schema));
