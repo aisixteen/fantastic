@@ -38,7 +38,7 @@ use std::sync::Arc;
 pub const HANDLER_MODULE: &str = "web_rest.tools";
 
 /// What the bundle is for — its one short man text.
-const MAN: &str = "The REST call surface of a web host: POST /<id>/<target> sends the body onward as this leg, gated as the leg by its own lines; GET /<id>/_reflect[/<target>] reflects.";
+const MAN: &str = include_str!("res/man.txt");
 
 /// The REST verb-channel bundle.
 pub struct WebRestBundle;

@@ -1162,7 +1162,7 @@ impl SqliteStoreBundle {
 }
 
 /// What the bundle is for — its one short man text.
-const MAN: &str = "A durable memory store: conversation rows per owner (the caller), folds, search and raw bytes by ref, kept in one SQLite file (`path` on the record) that survives the process.";
+const MAN: &str = include_str!("res/man.txt");
 
 #[async_trait]
 impl Handler for SqliteStoreBundle {

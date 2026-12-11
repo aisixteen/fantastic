@@ -1,0 +1,1 @@
+The kernel list: this kernel first, then each kernel connected to it ({guid, via}), as `kernels` in its reflect, drawn by its renderer. It follows the kernel and publishes tree_changed on its own inbox when a kernel came or went.

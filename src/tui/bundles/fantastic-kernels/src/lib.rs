@@ -26,7 +26,7 @@ pub mod verbs;
 
 /// What the bundle is for: its one short man text; how to call it is rendered from its
 /// declared verbs (`docs`, `reflect`).
-const MAN: &str = "The kernel list: this kernel first, then each kernel connected to it ({guid, via}), as `kernels` in its reflect, drawn by its renderer. It follows the kernel and publishes tree_changed on its own inbox when a kernel came or went.";
+const MAN: &str = include_str!("res/man.txt");
 
 /// THE RENDERER: the ES module the page mounts in the kernel list's frame.
 const RENDERER: &str = include_str!("kernels_renderer.js");

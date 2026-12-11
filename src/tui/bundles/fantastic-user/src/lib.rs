@@ -22,7 +22,7 @@ pub const HANDLER_MODULE: &str = "user.tools";
 
 /// What the bundle is for: its one short man text; how to call it is rendered from its
 /// declared verbs (`docs`, `reflect`).
-const MAN: &str = "The one human, as an agent: the parent of the user space and the system helpers. It holds the questions agents ask the person and answers `around` (the cells of a canvas near a point).";
+const MAN: &str = include_str!("res/man.txt");
 
 fn refuse(reason: &str, msg: impl Into<String>) -> Value {
     json!({"error": msg.into(), "reason": reason})

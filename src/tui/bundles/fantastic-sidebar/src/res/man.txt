@@ -1,0 +1,1 @@
+The sidebar: its children (the kernel list, the agent list), side by side, in the order its record's `parts` names them. Its `reflect` gives that order as `parts`.

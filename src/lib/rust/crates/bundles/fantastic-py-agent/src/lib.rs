@@ -43,7 +43,7 @@ pub mod verbs;
 
 /// What py_agent is for — its one short man text; the verbs are rendered from their
 /// declarations (`docs`, `reflect`).
-const MAN: &str = "A program run as an agent: the kernel runs the program named by the record's `command` (+ `args`, cwd = `folder`), and the program answers the verbs the record's `verbs` names, over the connector channel. The channel is the fd in env FANTASTIC_CTRL_FD; each frame is [4-byte big-endian length of what follows | kind byte | body], kind T = a UTF-8 JSON object. The program writes {op:\"hello\", verbs:[…]} first (the verbs must equal the record's), then gets {op:\"call\", rid, payload} for each call (payload.type is the verb) and writes {op:\"result\", rid, result} back (a refusal is data). Its renderer's calls arrive as payload {type:\"web_call\", payload:{type, …}}; the record's `renderer` names the renderer file in `folder`.";
+const MAN: &str = include_str!("res/man.txt");
 
 /// The handler module an agent is created with.
 pub const HANDLER_MODULE: &str = "py_agent.tools";

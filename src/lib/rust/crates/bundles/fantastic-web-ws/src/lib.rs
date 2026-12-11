@@ -38,7 +38,7 @@ pub const HANDLER_MODULE: &str = "web_ws.tools";
 pub const PATH_PATTERN: &str = "/{host_id}/ws";
 
 /// What the bundle is for — its one short man text.
-const MAN: &str = "The WebSocket call surface of a web host: it mounts ws://host/<id>/ws, and every admitted frame is sent onward as this leg, gated as the leg; on a canvas's socket (ws://host/<canvas>/ws) only web_call passes, sent as that canvas. Emits socket_open and socket_closed on its inbox.";
+const MAN: &str = include_str!("res/man.txt");
 
 /// The WS verb-channel bundle.
 pub struct WebWsBundle;

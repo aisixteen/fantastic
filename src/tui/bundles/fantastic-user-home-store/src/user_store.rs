@@ -52,7 +52,7 @@ pub mod verbs;
 
 /// What the bundle is for: its one short man text; how to call it is rendered from its
 /// declared verbs (`docs`, `reflect`).
-const MAN: &str = "The user's home: the saved set-ups (named agent-record blueprints the CLI applies when it creates an agent; no identity, wiring or authority), the keys, and a folder per registered fantastic that other tools read.";
+const MAN: &str = include_str!("res/man.txt");
 
 /// Its renderer (an ES module, `export function mount(ctx)`): the switch and name, the
 /// stored locations, the keys and the saved set-ups.

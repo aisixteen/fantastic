@@ -1258,7 +1258,7 @@ mod declared {
 }
 
 /// What the bundle is for — its one short man text.
-const MAN: &str = "A vLLM provider: it streams one completion pass for a chat that names it, keeps the endpoint's conversation slots, lists its models, keeps a default model and counts token usage.";
+const MAN: &str = include_str!("res/man.txt");
 
 /// The vLLM backend bundle.
 pub struct VllmBundle;

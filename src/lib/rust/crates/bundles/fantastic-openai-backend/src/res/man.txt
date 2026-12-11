@@ -1,0 +1,1 @@
+An LLM provider on an OpenAI-compatible server (/chat/completions, raw text): it streams one completion pass for a chat that names it, lists its models and keeps a default model.

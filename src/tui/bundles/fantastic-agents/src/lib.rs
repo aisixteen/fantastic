@@ -27,7 +27,7 @@ pub mod verbs;
 
 /// What the bundle is for: its one short man text; how to call it is rendered from its
 /// declared verbs (`docs`, `reflect`).
-const MAN: &str = "The agent list, drawn by its renderer: the agent tree with each chat's state, what waits for the person, and the project's files. It follows the kernel and publishes each change on its own inbox: tree_changed, status_changed {agent, phase}, line_summary_changed {agent, text, ts}, inquiries_changed {open}, files_changed {path, change}.";
+const MAN: &str = include_str!("res/man.txt");
 
 /// THE RENDERER: the ES module the page mounts in the agent list's frame.
 const RENDERER: &str = include_str!("agents_renderer.js");

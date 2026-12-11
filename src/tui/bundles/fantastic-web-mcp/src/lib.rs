@@ -64,7 +64,7 @@ pub struct WebMcpBundle;
 
 /// What the bundle is for: its one short man text; how to call it is rendered from its
 /// declared verbs (`docs`, `reflect`).
-const MAN: &str = "An MCP leg: an external client (Claude Code, any MCP host) drives this kernel through it, with exactly its grants, never as the operator. It also holds the questions agents ask the person who drives it.";
+const MAN: &str = include_str!("res/man.txt");
 
 #[async_trait]
 impl Handler for WebMcpBundle {

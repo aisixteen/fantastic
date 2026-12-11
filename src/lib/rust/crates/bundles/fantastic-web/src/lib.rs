@@ -134,7 +134,7 @@ pub(crate) struct AppState {
 pub struct WebBundle;
 
 /// What the bundle is for — its one short man text.
-const MAN: &str = "An HTTP host: it serves the favicon and GET /<agent_id>/file/<path> (a file streamed from an agent's read_stream, read as this host) and mounts the call surfaces (web_ws, web_rest) its child agents declare.";
+const MAN: &str = include_str!("res/man.txt");
 
 /// Serve one checked call; `fetch_file` answers a raw chunk beside its JSON.
 async fn serve(

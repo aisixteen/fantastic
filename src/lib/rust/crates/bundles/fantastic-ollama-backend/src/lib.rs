@@ -400,7 +400,7 @@ fn decode_chunk_into(
 // ── bundle impl ─────────────────────────────────────────────────────
 
 /// What the bundle is for — its one short man text.
-const MAN: &str = "A local LLM provider on an ollama server: it streams one completion pass for a chat that names it, lists the server's models and keeps a default model.";
+const MAN: &str = include_str!("res/man.txt");
 
 /// The fields an ollama_backend record carries.
 #[derive(Debug, JsonSchema)]

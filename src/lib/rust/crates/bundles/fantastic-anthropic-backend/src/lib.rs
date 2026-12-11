@@ -1935,7 +1935,7 @@ mod declared {
 }
 
 /// What the bundle is for — its one short man text.
-const MAN: &str = "An Anthropic Messages-API provider: it streams one completion pass for a chat that names it, lists the models its key can use, keeps a default model and counts token usage and cost.";
+const MAN: &str = include_str!("res/man.txt");
 
 /// The Anthropic backend bundle.
 pub struct AnthropicBundle;

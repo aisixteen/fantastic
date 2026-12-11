@@ -683,7 +683,7 @@ fn consume_sse(
 // ── bundle impl ─────────────────────────────────────────────────────
 
 /// What the bundle is for — its one short man text.
-const MAN: &str = "An OpenAI Responses-API provider: it streams one completion pass for a chat that names it, lists the models it serves and keeps a default model.";
+const MAN: &str = include_str!("res/man.txt");
 
 /// The fields a responses_backend record carries.
 #[derive(Debug, JsonSchema)]

@@ -1,0 +1,1 @@
+A declarative roster loader: at boot it reads the YAML manifest its record names and creates the agents it declares as its own children, re-applying the manifest over agents that already exist.

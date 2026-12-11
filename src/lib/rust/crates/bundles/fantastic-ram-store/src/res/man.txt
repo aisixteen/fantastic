@@ -1,0 +1,1 @@
+A memory store held in RAM: conversation rows per owner (the caller), folds, search, and raw bytes by ref. Everything is lost when the process exits.

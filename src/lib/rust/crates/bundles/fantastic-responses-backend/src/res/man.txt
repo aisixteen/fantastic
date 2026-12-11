@@ -1,0 +1,1 @@
+An OpenAI Responses-API provider: it streams one completion pass for a chat that names it, lists the models it serves and keeps a default model.

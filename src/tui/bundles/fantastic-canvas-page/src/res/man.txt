@@ -1,0 +1,1 @@
+The canvas page's files, served read-only: the canvas app's pack embedded in the binary, streamed to the web host's file route.
