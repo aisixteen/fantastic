@@ -116,7 +116,7 @@ pub async fn drive(k: &HostKernel, conn: &mut Connected, task: &str, opts: Drive
         let force = ends > ends_read;
         if force {
             ends_read = ends;
-            let _ = k.flushed(FLUSH_GUARD).await; // a wait, never a failure: the read goes on
+            k.flushed(FLUSH_GUARD).await?;
         }
         conn.transcript.refresh(k, force).await?;
         let calls = distinct_calls(&conn.transcript.transcript);

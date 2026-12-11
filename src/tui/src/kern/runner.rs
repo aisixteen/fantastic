@@ -473,7 +473,7 @@ async fn send_shelf(host: Arc<Host>, tx: mpsc::Sender<Ev>, keys: bool) {
 /// PUSH, not poll. The kernel's own row tail says exactly when an agent's
 /// EXECUTION rows moved: a call moves its target, a settle the settled agent.
 ///
-/// The tail yields IDS, and they do NOT arrive in id order, so this never
+/// The tail yields rows, and they do NOT arrive in id order, so this never
 /// filters by a high-water mark. An AI agent's OWN rows (its messages, folds,
 /// views) never pass through here — they land in its memory store, and the AI
 /// agent announces them itself (a view's `subscribe`, `spawn_row_watch`).
@@ -483,8 +483,7 @@ pub fn spawn_row_tail(host: Arc<Host>, tx: mpsc::Sender<Ev>, after: i64) {
         // THIS shell's own reads write rows too (a call row, then its settle):
         // they never move anything a view shows, and following them would loop
         let mut own: std::collections::VecDeque<i64> = std::collections::VecDeque::new();
-        while let Some(id) = tail.recv().await {
-            let Some(row) = host.kernel.rows.get_one(id) else { continue };
+        while let Some((_, row)) = tail.recv_row().await {
             let kind = row.get("kind").and_then(Value::as_str);
             if kind == Some("call")
                 && row.get("caller").is_none_or(Value::is_null)

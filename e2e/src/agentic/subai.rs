@@ -849,7 +849,7 @@ pub async fn score(
         if after_end {
             // the last tick's `start` row lands a beat after its pass's end: wait on the
             // flusher's marker (every row before it is in the store) before the read
-            let _ = k.flushed(Duration::from_secs(10)).await; // a wait, never a failure
+            k.flushed(Duration::from_secs(10)).await?;
         }
         after_end = true;
         fired = fired_now().await?;
