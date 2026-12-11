@@ -170,6 +170,7 @@ async fn measure(page: &mut Lane<'_>, cids: &[String]) -> Result<Value> {
                 return Err(format!("no terminal {cid} to measure").into());
             }
             sent.push((mk, Instant::now()));
+            // NO EVENT: GAP_S is the pacing of the samples (the subject: latency under a steady keystroke rate)
             tokio::time::sleep(Duration::from_secs_f64(GAP_S)).await;
         }
     }
@@ -187,6 +188,7 @@ async fn measure(page: &mut Lane<'_>, cids: &[String]) -> Result<Value> {
                 got.insert(mk.clone(), json!([UNANSWERED_MS, UNANSWERED_MS]));
             }
         }
+        // NO EVENT: an unanswered marker is a CLOCK (UNANSWERED_MS) by definition; the poll reads two maps the page fills
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
     let presented: Vec<f64> = sent.iter().map(|(mk, _)| num(&got[mk][1])).collect();
@@ -231,6 +233,7 @@ impl Scene<'_> {
         let deadline = Instant::now() + Duration::from_secs(10);
         let mut got = self.rig.canvas_state(CANVAS).await?["terminal_renderer"].clone();
         while got != json!(want) && Instant::now() < deadline {
+            // NO EVENT: the canvas state is read by a call; the save lands on disk with no notice to the run
             tokio::time::sleep(Duration::from_millis(100)).await;
             got = self.rig.canvas_state(CANVAS).await?["terminal_renderer"].clone();
         }
@@ -264,7 +267,8 @@ impl Scene<'_> {
         }
         self.info.insert("streams_started".into(), json!(format!("{}/{N}", started.iter().filter(|s| **s).count())));
         self.set("4 terminals streaming 5 lines/s", started.iter().all(|s| *s));
-        tokio::time::sleep(Duration::from_secs(2)).await;
+        // every terminal has drawn a ticker line (the stream's first output on screen)
+        lane.until(&format!("{FRAMES}.every(f=>/\\d+\\.\\d{{6}}/.test(({TEXT})(f)))"), 30.0).await?;
         // 1: auto is webgl
         let mut a = self.view(None).await?;
         lane.until(&on("webgl"), 10.0).await?;
@@ -289,6 +293,7 @@ impl Scene<'_> {
         let detail = lane.js(&dom_detail()).await?;
         self.info.insert("3_detail".into(), detail);
         let g0 = num(&lane.js(WEBGL_RENDERS).await?);
+        // NO EVENT: the count of webgl renders over a fixed 1 s window is the subject (none may happen after the switch)
         tokio::time::sleep(Duration::from_secs(1)).await;
         let g1 = num(&lane.js(WEBGL_RENDERS).await?);
         self.info.insert("3_webgl_renders_over_1s".into(), json!(g1 - g0));

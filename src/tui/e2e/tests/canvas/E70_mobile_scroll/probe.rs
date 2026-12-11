@@ -81,16 +81,17 @@ fn f(v: &Value) -> f64 {
 async fn run(rig: &mut Rig, info: &mut Map<String, Value>, width: u32) -> Result<()> {
     let pg = rig.page(width, 800, &[]).await?;
     pg.until("document.querySelectorAll('.agent-frame').length === 3", 30.0).await?;
-    tokio::time::sleep(Duration::from_secs(3)).await;
+    pg.until("[...document.querySelectorAll('.agent-frame .frame-body')].some(b=>b.xterm && b.xterm.buffer.active.length > 0)", 30.0).await?;
+    pg.settled().await?;
     for i in 0..5 {
         type_line(&pg, &format!("echo line {i}")).await?;
-        tokio::time::sleep(Duration::from_millis(300)).await;
+        pg.settled().await?; // the typed line is drawn before the next
     }
-    tokio::time::sleep(Duration::from_secs(1)).await;
+    pg.settled().await?;
     // the GPU process's CPU and the frame rate as shipped vs with every backdrop blur removed,
     // over an animated background
     rig.web_call(CANVAS, CANVAS, json!({"type": "bg", "source": BG})).await?;
-    tokio::time::sleep(Duration::from_secs(3)).await;
+    pg.settled().await?; // the background is drawn
     if width >= 768 {
         // desktop: the chrome (and its blur) shows on the cell pointed at
         if let Some(body) = pg.rect(".agent-frame[data-id=term] .frame-body").await? {
@@ -98,10 +99,11 @@ async fn run(rig: &mut Rig, info: &mut Map<String, Value>, width: u32) -> Result
         }
     }
     // sample("shipped")
-    tokio::time::sleep(Duration::from_secs(2)).await;
+    pg.settled().await?; // the hover's chrome transition has ended
     let mut cpu = Vec::new();
     for _ in 0..4 {
         cpu.push(fantastic_e2e::oslayer::cpu_percent(&["--type=gpu-process", "headless"]).await);
+        // NO EVENT: the four CPU samples are taken on a 500 ms period (the subject: a mean over time)
         tokio::time::sleep(Duration::from_millis(500)).await;
     }
     info.insert("shipped_fps".into(), pg.js(FPS).await?);
@@ -124,11 +126,12 @@ async fn run(rig: &mut Rig, info: &mut Map<String, Value>, width: u32) -> Result
     }
     info.insert("fps".into(), json!(fps));
     info.insert("host_lines_per_s".into(), json!(calls));
-    tokio::time::sleep(Duration::from_secs(2)).await;
+    pg.settled().await?; // the wheel bursts' frames and transitions have ended before the idle count starts
     let l0 = lines_of(rig);
     // the agent list's own tick (`agents_renderer.js`, every 5 s) is a burst of host lines: a
     // window shorter than two ticks catches one or none (0 or ~5 lines/s), so the rest is
     // measured over 10 s
+    // NO EVENT: the idle rate is counted over a fixed 10 s window (the subject)
     tokio::time::sleep(Duration::from_secs(10)).await;
     info.insert("idle_host_lines_per_s".into(), json!(((lines_of(rig) - l0) as f64 / 10.0).round_ties_even() as i64));
     info.insert("fps_idle_after".into(), pg.js(FPS).await?);

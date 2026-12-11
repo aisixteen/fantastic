@@ -57,14 +57,8 @@ async fn top(pg: &Page) -> Result<i64> {
 /// The page's largest number grows by ≥ 2 within `secs`.
 async fn grows(pg: &Page, secs: f64) -> Result<bool> {
     let start = top(pg).await?;
-    for _ in 0..(secs * 2.0) as u64 {
-        // NO EVENT: the page's count is pixels/text with no event to the run
-        tokio::time::sleep(Duration::from_millis(500)).await;
-        if top(pg).await? >= start + 2 {
-            return Ok(true);
-        }
-    }
-    Ok(false)
+    // the page's own changes (DOM, else its frames) wake each read; `secs` is the guard
+    pg.until_fn(secs, || async { Ok(top(pg).await? >= start + 2) }).await
 }
 
 /// After a 3 s grace, the largest number holds for 5 s.
@@ -80,16 +74,15 @@ async fn still(pg: &Page) -> Result<bool> {
 /// Three successive multiples of 10 seen OVER TIME (a panel may show only the latest
 /// value, so they need not be on the page at once).
 async fn by_ten(pg: &Page, secs: f64) -> Result<bool> {
-    let mut seen: BTreeSet<i64> = BTreeSet::new();
-    for _ in 0..(secs * 2.0) as u64 {
-        seen.extend(numbers(&texts(pg).await?).into_iter().filter(|n| *n > 0 && n % 10 == 0));
-        if seen.iter().any(|n| seen.contains(&(n + 10)) && seen.contains(&(n + 20))) {
-            return Ok(true);
-        }
-        // NO EVENT: the page's count is text with no event to the run
-        tokio::time::sleep(Duration::from_millis(500)).await;
-    }
-    Ok(false)
+    let seen = std::sync::Mutex::new(BTreeSet::<i64>::new());
+    // the page's own changes (DOM, else its frames) wake each read; `secs` is the guard
+    pg.until_fn(secs, || async {
+        let now = numbers(&texts(pg).await?);
+        let mut seen = seen.lock().expect("lock");
+        seen.extend(now.into_iter().filter(|n| *n > 0 && n % 10 == 0));
+        Ok(seen.iter().any(|n| seen.contains(&(n + 10)) && seen.contains(&(n + 20))))
+    })
+    .await
 }
 
 /// A panel showing ONE number, a multiple of 10 (a label beside it is fine; a log has many).

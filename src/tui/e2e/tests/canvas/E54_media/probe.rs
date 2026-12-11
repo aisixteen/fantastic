@@ -8,7 +8,6 @@ use fantastic_e2e::value::truthy;
 use fantastic_e2e::verdict::Outcome;
 use fantastic_e2e::Result;
 use serde_json::{json, Value};
-use std::time::Duration;
 
 pub const PROBE: Probe = Probe { id: "media", endpoints: &[], roster: &[], run: |ctx| Box::pin(main(ctx)) };
 
@@ -41,14 +40,9 @@ async fn drive(rig: &mut Rig) -> Result<Vec<Value>> {
     let mut out = Vec::new();
     for _ in 0..2 {
         rp.until(BOTH, 20.0).await?;
-        let mut v = Value::Null;
-        for _ in 0..secs * 2 {
-            v = in_frame(&rp, "video", "(()=>{const v=doc.getElementById('v');return v?{t:v.currentTime,w:v.videoWidth,err:v.error&&v.error.code}:null})()").await?;
-            if truthy(&v) && v["t"].as_f64().unwrap_or(0.0) > 0.5 && v["w"].as_f64().unwrap_or(0.0) > 0.0 {
-                break;
-            }
-            tokio::time::sleep(Duration::from_millis(500)).await;
-        }
+        // the page's own changes end the wait; `secs` is the guard around a clip that never plays
+        rp.until("(()=>{const v=document.querySelector('.agent-frame[data-id=\"video\"] .frame-body')?.shadowRoot?.getElementById('v'); return !!v && v.currentTime > 0.5 && v.videoWidth > 0;})()", secs as f64).await?;
+        let v = in_frame(&rp, "video", "(()=>{const v=doc.getElementById('v');return v?{t:v.currentTime,w:v.videoWidth,err:v.error&&v.error.code}:null})()").await?;
         let s = in_frame(&rp, "audio", "doc.getElementById('s').textContent").await?;
         out.push(json!({"video": v, "audio": s}));
         rp.open(&url).await?;
