@@ -1,0 +1,30 @@
+[package]
+publish = false
+name = "fantastic-stdio-backend"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Local engine over stdin/stdout — renders the prompt with the model's chat template, feeds the engine token ids and reads its raw native output back."
+
+[dependencies]
+fantastic-ai = { path = "../../fantastic-ai" }
+fantastic-kernel = { path = "../../fantastic-kernel" }
+async-trait = { workspace = true }
+serde_json = { workspace = true }
+serde = { workspace = true }
+schemars = { workspace = true }
+tokio = { workspace = true }
+futures-util = { workspace = true }
+# The engine's exported tokenizer (`tokenizer.json`): the prompt is encoded and the
+# engine's ids decoded with special tokens kept. `fancy-regex` in place of the default
+# `onig`, so no C library is built.
+tokenizers = { version = "0.22", default-features = false, features = ["fancy-regex"] }
+
+[dev-dependencies]
+fantastic-ai-core = { path = "../fantastic-ai-core", features = ["test-support"] }
+fantastic-ai = { path = "../../fantastic-ai", features = ["test-support"] }
+fantastic-ram-store = { path = "../fantastic-ram-store", features = ["test-support"] }
+fantastic-kernel = { path = "../../fantastic-kernel", features = ["test-support"] }
+fantastic-file = { path = "../fantastic-file" }
+tempfile = "3"
+tokio = { workspace = true, features = ["test-util", "macros"] }
