@@ -81,6 +81,13 @@ kernel.store_read_failed = kernel: memory store read failed: {res}
 declare.bad = declare verbs: {why}
 declare.bad.hint = declare a list of {name, description, inputSchema}
 declare.taken = {name} is empty or already a verb of this agent
+unparsed = {verb}: the arguments do not parse ({why})
+unparsed.hint = reflect tier=detailed verb={verb} lists the arguments
+unknown_verb = unknown verb {verb}; {agent} answers: {answers}
+unknown_verb.hint_create = create_agent goes to `{root}`, with parent_id={agent}
+unknown_verb.hint_update = update_agent goes to `{root}`, with id={agent}
+unknown_verb.hint_delete = delete_agent goes to `{root}`, with id={agent}
+unknown_verb.hint = reflect {agent} tier=detailed lists each verb's arguments
 
 # inquiry.rs
 inquiry.malformed = {who}: the record's {field} is malformed: {e}

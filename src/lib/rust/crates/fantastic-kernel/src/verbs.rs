@@ -1441,8 +1441,8 @@ pub fn decode<T: serde::de::DeserializeOwned>(verb: &str, payload: &Value) -> Re
 pub fn unparsed(verb: &str, why: &str) -> Value {
     refusal_hint(
         BAD_ARG,
-        format!("{verb}: the arguments do not parse ({why})"),
-        format!("reflect tier=detailed verb={verb} lists the arguments"),
+        crate::refusal::text("unparsed", &[("verb", verb), ("why", why)]),
+        crate::refusal::text("unparsed.hint", &[("verb", verb)]),
     )
 }
 
@@ -1456,18 +1456,25 @@ pub fn unknown_verb(agent: &str, verb: &Value, answers: &[&str]) -> Value {
     // never get here — `send` answers them `not_here` before any handler runs.
     let hint = match verb.as_str() {
         Some("create") => {
-            format!("create_agent goes to `{RESERVED_ID}`, with parent_id={agent}")
+            crate::refusal::text("unknown_verb.hint_create", &[("root", RESERVED_ID), ("agent", agent)])
         }
-        Some("update") => format!("update_agent goes to `{RESERVED_ID}`, with id={agent}"),
-        Some("delete") => format!("delete_agent goes to `{RESERVED_ID}`, with id={agent}"),
-        _ => format!("reflect {agent} tier=detailed lists each verb's arguments"),
+        Some("update") => {
+            crate::refusal::text("unknown_verb.hint_update", &[("root", RESERVED_ID), ("agent", agent)])
+        }
+        Some("delete") => {
+            crate::refusal::text("unknown_verb.hint_delete", &[("root", RESERVED_ID), ("agent", agent)])
+        }
+        _ => crate::refusal::text("unknown_verb.hint", &[("agent", agent)]),
     };
     let mut r = refusal_hint(
         UNHANDLED,
-        format!(
-            "unknown verb {}; {agent} answers: {}",
-            fantastic_bundle::py_repr_value(verb),
-            answers.join(", ")
+        crate::refusal::text(
+            "unknown_verb",
+            &[
+                ("verb", &fantastic_bundle::py_repr_value(verb)),
+                ("agent", agent),
+                ("answers", &answers.join(", ")),
+            ],
         ),
         hint,
     );
