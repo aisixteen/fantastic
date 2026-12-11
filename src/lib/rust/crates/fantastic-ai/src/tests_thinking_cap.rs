@@ -2,9 +2,10 @@
 //! below its `max_tokens` ([`crate::record::thinking_cap`]); a server that cannot enforce
 //! it is cut by the harness on the stream, and the chat re-asks once for the answer.
 
+use crate::grammar::Grammar;
 use super::*;
 use crate::constants::DEFAULT_THINKING_BUDGET;
-use crate::think::{ThinkMeter, THINK_CLOSE, THINK_OPEN};
+use crate::think::ThinkMeter;
 use futures_util::StreamExt;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -35,8 +36,9 @@ fn max_tokens_stays_above_the_cap() {
 
 #[test]
 fn the_meter_counts_only_thinking_and_reads_a_split_marker() {
+    let think_open = crate::grammar::Grammar::shipped().think_open();
     // 2 tokens = 8 characters of thinking
-    let mut m = ThinkMeter::new(2);
+    let mut m = ThinkMeter::new(Grammar::shipped(), 2);
     assert!(!m.feed("answer text long before any thinking at all"));
     assert!(!m.feed("<thi"));
     assert!(!m.feed("nk>abcd"));
@@ -46,8 +48,8 @@ fn the_meter_counts_only_thinking_and_reads_a_split_marker() {
     assert!(!m.feed("ink> the answer goes on and on and on and on"), "the answer is no thinking");
     assert!(!m.is_open());
     assert!(m.feed("<think>more thinking"), "a second span adds to the first");
-    let mut m = ThinkMeter::new(1);
-    assert!(m.feed(&format!("{THINK_OPEN}é is not a byte, it is one character")));
+    let mut m = ThinkMeter::new(Grammar::shipped(), 1);
+    assert!(m.feed(&format!("{think_open}é is not a byte, it is one character")));
 }
 
 // ── a provider that thinks without bound ──────────────────────────────────────
@@ -67,17 +69,19 @@ struct Thinker {
 #[async_trait]
 impl Provider for Thinker {
     async fn chat(&self, _m: &[Value], _x: Option<i64>) -> Result<ProviderStream, ProviderError> {
+        let think_open = crate::grammar::Grammar::shipped().think_open();
+        let think_close = crate::grammar::Grammar::shipped().think_close();
         if self.hidden {
-            let opened = futures_util::stream::iter([Ok(ProviderEvent::Token(THINK_OPEN.to_string()))]);
+            let opened = futures_util::stream::iter([Ok(ProviderEvent::Token(think_open.to_string()))]);
             if self.n >= 100 {
                 return Ok(Box::pin(opened.chain(futures_util::stream::pending())));
             }
-            let rest = [THINK_CLOSE.to_string(), self.answer.clone()].map(|t| Ok(ProviderEvent::Token(t)));
+            let rest = [think_close.to_string(), self.answer.clone()].map(|t| Ok(ProviderEvent::Token(t)));
             return Ok(Box::pin(opened.chain(futures_util::stream::iter(rest))));
         }
-        let mut toks = vec![THINK_OPEN.to_string()];
+        let mut toks = vec![think_open.to_string()];
         toks.extend(std::iter::repeat_n("abcd".to_string(), self.n));
-        toks.push(THINK_CLOSE.to_string());
+        toks.push(think_close.to_string());
         toks.push(self.answer.clone());
         let pulled = Arc::clone(&self.pulled);
         Ok(Box::pin(futures_util::stream::iter(toks).map(move |t| {
@@ -293,24 +297,26 @@ async fn an_enforcing_server_is_not_cut() {
 /// and the time of every textless span of the pass adds up.
 #[tokio::test(start_paused = true)]
 async fn the_meter_keeps_the_time_of_a_span_with_no_text() {
+    let think_open = crate::grammar::Grammar::shipped().think_open();
+    let think_close = crate::grammar::Grammar::shipped().think_close();
     use std::time::Duration;
     let budget = 100_i64;
     #[allow(clippy::cast_precision_loss)]
     let cap = Duration::from_secs_f64(budget as f64 / crate::constants::HIDDEN_THINKING_TOKENS_PER_SEC);
-    let mut m = ThinkMeter::new(budget);
+    let mut m = ThinkMeter::new(Grammar::shipped(), budget);
     assert_eq!(m.hidden_left(), None, "no span open");
-    assert!(!m.feed(THINK_OPEN));
+    assert!(!m.feed(think_open));
     assert_eq!(m.hidden_left(), Some(cap));
     tokio::time::advance(cap / 4).await;
-    assert!(!m.feed(THINK_CLOSE));
+    assert!(!m.feed(think_close));
     assert_eq!(m.hidden_left(), None, "closed");
-    assert!(!m.feed(&format!("an answer {THINK_OPEN}")));
+    assert!(!m.feed(&format!("an answer {think_open}")));
     assert_eq!(m.hidden_left(), Some(cap - cap / 4), "a second span adds to the first");
     tokio::time::advance(cap).await;
     assert_eq!(m.hidden_left(), Some(Duration::ZERO), "past the cap");
     // a span with text is counted by its characters, never by its clock
-    let mut m = ThinkMeter::new(budget);
-    m.feed(THINK_OPEN);
+    let mut m = ThinkMeter::new(Grammar::shipped(), budget);
+    m.feed(think_open);
     m.feed("a thought");
     assert_eq!(m.hidden_left(), None);
     tokio::time::advance(cap * 2).await;
@@ -322,6 +328,8 @@ async fn the_meter_keeps_the_time_of_a_span_with_no_text() {
 /// says why. A server that enforces the budget is not timed.
 #[tokio::test]
 async fn complete_cuts_a_hidden_thinking_held_past_the_cap() {
+    let think_open = crate::grammar::Grammar::shipped().think_open();
+    let think_close = crate::grammar::Grammar::shipped().think_close();
     let tmp = TempDir::new().unwrap();
     let kernel = base_kernel(&tmp, |k| k.bundles.register("thinker.tools", ThinkerProvider)).await;
     let a: crate::declared::Complete =
@@ -334,12 +342,12 @@ async fn complete_cuts_a_hidden_thinking_held_past_the_cap() {
         .await
         .expect("the hidden thinking is cut, not waited out");
     assert_eq!(r["stop_reason"], json!(crate::think::THINKING_CUT), "{r}");
-    assert_eq!(r["text"], json!(format!("{THINK_OPEN}{THINK_CLOSE}")), "{r}");
+    assert_eq!(r["text"], json!(format!("{think_open}{think_close}")), "{r}");
     let p: Arc<dyn Provider> =
         Arc::new(Thinker { enforces: false, hidden: true, answer: ANSWER.into(), n: 3, pulled: Arc::default() });
     let r = crate::remote_provider::complete(&AgentId::from("p"), &a, &kernel, p).await;
     assert_eq!(r["stop_reason"], Value::Null, "{r}");
-    assert_eq!(r["text"], json!(format!("{THINK_OPEN}{THINK_CLOSE}{ANSWER}")), "{r}");
+    assert_eq!(r["text"], json!(format!("{think_open}{think_close}{ANSWER}")), "{r}");
 }
 
 /// THE HARNESS CUT OF A HIDDEN THINKING, end to end: the chat's pass opens a thought and

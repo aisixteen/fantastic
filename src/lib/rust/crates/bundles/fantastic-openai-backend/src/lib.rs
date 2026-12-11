@@ -171,7 +171,7 @@ fn consume_sse(
     endpoint: String,
 ) -> ProviderStream {
     let inner = resp.bytes_stream();
-    let init = (inner, SseState { buf: Vec::new(), wrap: ThinkWrap::new(), report }, VecDeque::new(), false);
+    let init = (inner, SseState { buf: Vec::new(), wrap: ThinkWrap::new(fantastic_ai::grammar::Grammar::shipped()), report }, VecDeque::new(), false);
     Box::pin(futures_util::stream::unfold(
         init,
         move |(mut inner, mut st, mut pending, mut finished)| {

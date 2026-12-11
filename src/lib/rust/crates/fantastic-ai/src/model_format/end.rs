@@ -40,7 +40,7 @@ pub(crate) enum End {
 /// The answer's calls (read in OUR form) and whether it reads clean.
 fn calls(raw: &str, decl: &Decl) -> (Vec<ToolCall>, bool) {
     let r = read_at(raw, decl, false);
-    (calls_of(&r.text), r.bad.is_none() && !r.open)
+    (calls_of(decl.dialect.grammar, &r.text), r.bad.is_none() && !r.open)
 }
 
 /// The first call that ends the answer in `calls`: (its index, why).

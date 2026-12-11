@@ -1,7 +1,7 @@
 use super::*;
 
 fn st() -> SseState {
-    SseState { buf: Vec::new(), wrap: ThinkWrap::new(), report: ReportCell::default() }
+    SseState { buf: Vec::new(), wrap: ThinkWrap::new(fantastic_ai::grammar::Grammar::shipped()), report: ReportCell::default() }
 }
 
 fn tokens(out: &VecDeque<Result<ProviderEvent, ProviderError>>) -> String {

@@ -60,7 +60,7 @@ fn line_of(call: &ToolCall) -> Option<String> {
 /// The last line an answer's text writes, if any.
 #[must_use]
 pub fn last_in(text: &str) -> Option<String> {
-    calls_of(text)
+    calls_of(crate::grammar::Grammar::shipped(), text)
         .iter()
         .filter(|c| c.name == CALL)
         .filter_map(line_of)

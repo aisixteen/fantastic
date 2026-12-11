@@ -2,6 +2,7 @@
 //! `1 + CALL_RETRIES` malformed attempts, a model may write `stop` itself, and both end
 //! the chain through the same give-up.
 
+use crate::grammar::Grammar;
 use super::*;
 
 const DONE: &str = r#"{"name":"done","arguments":{}}"#;
@@ -220,7 +221,7 @@ async fn stopped_row_is_a_stop_call() {
         !reason.contains("invoke") && !reason.contains("Sending"),
         "{reason}"
     );
-    let calls = crate::tool_parse::calls_of(content);
+    let calls = crate::tool_parse::calls_of(Grammar::shipped(), content);
     assert_eq!(calls.len(), 1, "{content}");
     assert_eq!(calls[0].name, "stop");
     assert_eq!(calls[0].arguments["reason"], json!(reason));

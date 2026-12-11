@@ -9,7 +9,6 @@
 
 use super::*;
 use fantastic_ai::credentials::CredentialError;
-use fantastic_ai::think::{THINK_CLOSE, THINK_OPEN};
 use fantastic_kernel::{Agent, Item};
 use tempfile::TempDir;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -147,6 +146,8 @@ async fn bodies(server: &MockServer) -> Vec<Value> {
 
 #[tokio::test]
 async fn the_thought_channel_is_wrapped_once_not_dropped() {
+    let think_open = fantastic_ai::grammar::Grammar::shipped().think_open();
+    let think_close = fantastic_ai::grammar::Grammar::shipped().think_close();
     let body = sse(
         &[
             delta(None, json!({"reasoning_content": "let me "})),
@@ -162,7 +163,7 @@ async fn the_thought_channel_is_wrapped_once_not_dropped() {
     let (_server, endpoint) = server_with(body, 200).await;
     let p = provider(&endpoint);
     let out = drain(&p, &hi(), None).await.expect("stream");
-    assert_eq!(out, format!("{THINK_OPEN}let me think{THINK_CLOSE}answer"));
+    assert_eq!(out, format!("{think_open}let me think{think_close}answer"));
     let r = p.report();
     assert_eq!(
         (r.stop_reason.as_deref(), r.prompt_tokens),
@@ -322,6 +323,8 @@ async fn llama_usage_chunk_with_empty_choices_after_finish() {
 
 #[tokio::test]
 async fn llama_long_reasoning_run() {
+    let think_open = fantastic_ai::grammar::Grammar::shipped().think_open();
+    let think_close = fantastic_ai::grammar::Grammar::shipped().think_close();
     let mut chunks = long_reasoning(12_000);
     chunks.push(delta(None, json!({"content": "done"})));
     chunks.push(delta(Some("stop"), json!({})));
@@ -330,7 +333,7 @@ async fn llama_long_reasoning_run() {
     let out = drain(&p, &hi(), None).await.expect("stream");
     assert_eq!(
         out,
-        format!("{THINK_OPEN}{}{THINK_CLOSE}done", "t".repeat(12_000))
+        format!("{think_open}{}{think_close}done", "t".repeat(12_000))
     );
     assert_eq!(p.report().stop_reason.as_deref(), Some("stop"));
 }

@@ -1,0 +1,37 @@
+{
+  "think": {
+    "open": "<think>",
+    "close": "</think>"
+  },
+  "xml": {
+    "call_open": "<invoke name=\"",
+    "name_close": "\">",
+    "call_close": "</invoke>",
+    "argument_open": "<parameter name=\"",
+    "argument_close": "</parameter>"
+  },
+  "keys": {
+    "name": "name",
+    "arguments": "arguments",
+    "routing": "routing",
+    "payload": "payload"
+  },
+  "tools": {
+    "send": "send",
+    "done": "done",
+    "inquiry_answer": "inquiry_answer",
+    "keep": "keep",
+    "line_summary": "line_summary",
+    "stop": "stop"
+  },
+  "routing": {
+    "target_id": "target_id",
+    "to": "to",
+    "re": "re",
+    "reply_to": "reply_to",
+    "title": "title",
+    "timeout": "timeout",
+    "retries": "retries",
+    "id": "id"
+  }
+}

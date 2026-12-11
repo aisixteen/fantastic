@@ -1180,7 +1180,7 @@ fn consume_sse(
         inner,
         SseState {
             buf: Vec::new(),
-            wrap: ThinkWrap::new(),
+            wrap: ThinkWrap::new(fantastic_ai::grammar::Grammar::shipped()),
             thought_block: None,
             report,
             usage,

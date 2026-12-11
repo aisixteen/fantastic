@@ -1,3 +1,4 @@
+use crate::grammar::Grammar;
 use super::*;
 
 /// A real source file: quotes, escapes, raw strings, generics, unicode, comments.
@@ -523,7 +524,7 @@ fn a_model_switch_keeps_each_models_context_a_byte_identical_prefix() {
 #[ignore]
 fn timing_history_render() {
     let calls: Vec<Vec<Call>> = corpus().into_iter().map(|(_, c)| c).collect();
-    let history: String = (0..100).map(|i| format!("step {i}\n{}\n", render_one(&calls[i % calls.len()][0]))).collect();
+    let history: String = (0..100).map(|i| format!("step {i}\n{}\n", render_one(Grammar::shipped(), &calls[i % calls.len()][0]))).collect();
     let all = std::time::Instant::now();
     for (id, _, src) in DIALECTS {
         if !matches!(src, Source::Crate { .. }) {
@@ -544,8 +545,8 @@ fn timing_history_render() {
 /// THE READER'S EDGES (PR #861 review): what is a call of ours and what is not.
 #[test]
 fn the_reader_takes_only_top_level_calls_outside_code() {
-    let done = render_one(&Call { name: "done".into(), arguments: json!({}) });
-    let calls = |t: &str| crate::tool_parse::calls_of(t).len();
+    let done = render_one(Grammar::shipped(), &Call { name: "done".into(), arguments: json!({}) });
+    let calls = |t: &str| crate::tool_parse::calls_of(Grammar::shipped(), t).len();
     assert_eq!(calls(&format!("ok {done}")), 1);
     assert_eq!(calls(&format!("[{done}]")), 0, "nested in an array: not a call");
     assert_eq!(calls(&format!("{{\"log\": {done}}}")), 0, "nested in an object: not a call");
@@ -565,9 +566,9 @@ fn a_native_call_inside_code_does_not_run() {
     let q = crate::model_format::of("qwen3");
     let block = "<tool_call>\n{\"name\": \"done\", \"arguments\": {}}\n</tool_call>";
     let fenced = crate::model_format::read::read(&format!("Like this:\n```\n{block}\n```\nthat is all."), q);
-    assert!(crate::tool_parse::calls_of(&fenced.text).is_empty(), "{}", fenced.text);
+    assert!(crate::tool_parse::calls_of(Grammar::shipped(), &fenced.text).is_empty(), "{}", fenced.text);
     let real = crate::model_format::read::read(&format!("Done.\n{block}"), q);
-    assert_eq!(crate::tool_parse::calls_of(&real.text).len(), 1, "{}", real.text);
+    assert_eq!(crate::tool_parse::calls_of(Grammar::shipped(), &real.text).len(), 1, "{}", real.text);
 }
 
 /// Every string argument (not only routing/payload) round-trips through every native
@@ -688,9 +689,9 @@ fn an_xml_call_inside_code_does_not_run() {
     let x = crate::model_format::of(XML_ID);
     let block = "<invoke name=\"done\">\n</invoke>";
     let fenced = crate::model_format::read::read(&format!("Like this:\n```\n{block}\n```\nthat is all."), x);
-    assert!(crate::tool_parse::calls_of(&fenced.text).is_empty(), "{}", fenced.text);
+    assert!(crate::tool_parse::calls_of(Grammar::shipped(), &fenced.text).is_empty(), "{}", fenced.text);
     let real = crate::model_format::read::read(&format!("Done.\n{block}"), x);
-    assert_eq!(crate::tool_parse::calls_of(&real.text).len(), 1, "{}", real.text);
+    assert_eq!(crate::tool_parse::calls_of(Grammar::shipped(), &real.text).len(), 1, "{}", real.text);
     assert_eq!(real.bad, None);
 }
 
@@ -699,7 +700,7 @@ fn an_xml_call_inside_code_does_not_run() {
 fn a_json_call_in_an_xml_answer_is_reported_in_xml() {
     let x = crate::model_format::of(XML_ID);
     let r = crate::model_format::read::read("Done.\n{\"name\":\"done\",\"arguments\":{}}", x);
-    assert!(crate::tool_parse::calls_of(&r.text).is_empty(), "{}", r.text);
+    assert!(crate::tool_parse::calls_of(Grammar::shipped(), &r.text).is_empty(), "{}", r.text);
     let bad = r.bad.expect("reported");
     assert!(bad.contains("<invoke name=\"done\">"), "{bad}");
 }

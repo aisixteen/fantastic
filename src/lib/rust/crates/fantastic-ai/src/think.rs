@@ -16,13 +16,12 @@
 //! anything about the tool protocol.
 //!
 //! This lives in its own module because the provider crates (ollama, vllm) import
-//! the markers — they are wire vocabulary, not loop internals.
+//! [`ThinkWrap`] — the markers are wire vocabulary, not loop internals.
 
-/// Opening marker a provider wraps reasoning-channel text in.
-pub const THINK_OPEN: &str = "<think>";
+use crate::grammar::Grammar;
 
-/// Closing marker of a reasoning span.
-pub const THINK_CLOSE: &str = "</think>";
+// The markers a provider wraps reasoning-channel text in are the call grammar's
+// ([`Grammar::think_open`], [`Grammar::think_close`]).
 
 /// Characters of a generation's thinking kept on its assistant row
 /// (`thinking`); what is past them is counted in `thinking_cut`.
@@ -36,24 +35,25 @@ pub const THINKING_CAP: usize = 32000;
 /// NEVER the model's view (it reads role + content only) and never dispatched.
 /// The thinking fields of a reply.
 #[must_use]
-pub fn thinking_fields(text: &str) -> serde_json::Map<String, serde_json::Value> {
+pub fn thinking_fields(g: &Grammar, text: &str) -> serde_json::Map<String, serde_json::Value> {
+    let (open, close) = (g.think_open(), g.think_close());
     let mut spans: Vec<String> = Vec::new();
     // what came before a stray closer is thinking ([`stray_end`]), its markers out
-    let start = stray_end(text);
+    let start = stray_end(g, text);
     if start > 0 {
-        let head = text[..start - THINK_CLOSE.len()]
-            .replace(THINK_OPEN, "")
-            .replace(THINK_CLOSE, "");
+        let head = text[..start - close.len()]
+            .replace(open, "")
+            .replace(close, "");
         spans.push(fantastic_bundle::py_strip(&head).to_string());
     }
     let text = &text[start..];
     let mut i = 0usize;
-    while let Some(rel) = text[i..].find(THINK_OPEN) {
-        let a = i + rel + THINK_OPEN.len();
-        match text[a..].find(THINK_CLOSE) {
+    while let Some(rel) = text[i..].find(open) {
+        let a = i + rel + open.len();
+        match text[a..].find(close) {
             Some(relb) => {
                 spans.push(fantastic_bundle::py_strip(&text[a..a + relb]).to_string());
-                i = a + relb + THINK_CLOSE.len();
+                i = a + relb + close.len();
             }
             None => {
                 spans.push(fantastic_bundle::py_strip(&text[a..]).to_string());
@@ -106,20 +106,21 @@ fn call_json_end(text: &str, at: usize) -> Option<usize> {
 /// `<think>` opened, which ends a deliberation the provider did not mark as one (a
 /// reasoning channel split early sends the rest of the thought, and its closer, as
 /// content) — or 0 when there is none.
-pub(crate) fn stray_end(text: &str) -> usize {
+pub(crate) fn stray_end(g: &Grammar, text: &str) -> usize {
+    let (think_open, think_close) = (g.think_open(), g.think_close());
     let (mut i, mut start) = (0usize, 0usize);
     loop {
-        let open = text[i..].find(THINK_OPEN).map(|r| i + r);
-        let close = text[i..].find(THINK_CLOSE).map(|r| i + r);
+        let open = text[i..].find(think_open).map(|r| i + r);
+        let close = text[i..].find(think_close).map(|r| i + r);
         // a call's JSON may hold a `</think>` (a file's text): it is not a closer
         let marker = open.into_iter().chain(close).min();
         // a native call block (a dialect's own markup) is skipped whole the same way
-        let native = crate::dialect::NATIVE_BLOCKS
-            .iter()
-            .filter_map(|(o, c)| text[i..].find(o).map(|r| (i + r, o.len(), *c)))
+        let native = crate::dialect::native_blocks(g)
+            .into_iter()
+            .filter_map(|(o, c)| text[i..].find(o).map(|r| (i + r, o.len(), c)))
             .filter(|(k, _, _)| marker.is_none_or(|m| *k < m))
             .min_by_key(|(k, _, _)| *k);
-        let ours = crate::dialect::next_call(text, i).filter(|k| marker.is_none_or(|m| *k < m));
+        let ours = crate::dialect::next_call(g, text, i).filter(|k| marker.is_none_or(|m| *k < m));
         if let Some((k, olen, closer)) = native.filter(|(k, _, _)| ours.is_none_or(|o| *k < o)) {
             match text[k + olen..].find(closer) {
                 Some(r) => {
@@ -141,14 +142,14 @@ pub(crate) fn stray_end(text: &str) -> usize {
         match (open, close) {
             (Some(o), Some(c)) if o < c => {
                 // a span: on past its own closer
-                let a = o + THINK_OPEN.len();
-                match text[a..].find(THINK_CLOSE) {
-                    Some(r) => i = a + r + THINK_CLOSE.len(),
+                let a = o + think_open.len();
+                match text[a..].find(think_close) {
+                    Some(r) => i = a + r + think_close.len(),
                     None => return start,
                 }
             }
             (_, Some(c)) => {
-                i = c + THINK_CLOSE.len();
+                i = c + think_close.len();
                 start = i;
             }
             _ => return start,
@@ -161,21 +162,22 @@ pub(crate) fn stray_end(text: &str) -> usize {
 /// rest is thinking. Text before a stray `</think>` is thinking too: the answer is
 /// what follows the last one ([`stray_end`]).
 #[must_use]
-pub fn without_thinking(text: &str) -> String {
-    let text = &text[stray_end(text)..];
+pub fn without_thinking(g: &Grammar, text: &str) -> String {
+    let (open, close) = (g.think_open(), g.think_close());
+    let text = &text[stray_end(g, text)..];
     let mut out = String::new();
     let mut i = 0usize;
     loop {
-        let Some(rel_open) = text[i..].find(THINK_OPEN) else {
+        let Some(rel_open) = text[i..].find(open) else {
             out.push_str(&text[i..]);
             break;
         };
         let a = i + rel_open;
         out.push_str(&text[i..a]);
-        let Some(rel_close) = text[a..].find(THINK_CLOSE) else {
+        let Some(rel_close) = text[a..].find(close) else {
             break;
         };
-        i = a + rel_close + THINK_CLOSE.len();
+        i = a + rel_close + close.len();
     }
     out.trim().to_string()
 }
@@ -224,35 +226,38 @@ pub fn without_thinking_fields(reply: &serde_json::Value) -> Option<serde_json::
 /// the stream ends — **once per pass, never per chunk**. Per chunk the text would
 /// be a confetti of tags and [`without_thinking`] would eat the answer along with
 /// the deliberation.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct ThinkWrap {
     open: bool,
+    /// The grammar whose markers wrap the span.
+    grammar: &'static Grammar,
 }
 
 impl ThinkWrap {
-    /// A wrapper with no span open. One per provider pass.
-    pub const fn new() -> Self {
-        Self { open: false }
+    /// A wrapper with no span open, writing the markers of `grammar`. One per provider pass.
+    #[must_use]
+    pub const fn new(grammar: &'static Grammar) -> Self {
+        Self { open: false, grammar }
     }
 
-    /// Reasoning-channel text arrived: `Some(THINK_OPEN)` on the pass's first
+    /// Reasoning-channel text arrived: `Some` think opener on the pass's first
     /// reasoning chunk (emit it *before* the text), `None` while already open.
     pub fn open_marker(&mut self) -> Option<&'static str> {
         if self.open {
             return None;
         }
         self.open = true;
-        Some(THINK_OPEN)
+        Some(self.grammar.think_open())
     }
 
-    /// Content-channel text arrived, or the stream ended: `Some(THINK_CLOSE)`
+    /// Content-channel text arrived, or the stream ended: `Some` think closer
     /// when a span is open (emit it *before* the content), else `None`.
     pub fn close_marker(&mut self) -> Option<&'static str> {
         if !self.open {
             return None;
         }
         self.open = false;
-        Some(THINK_CLOSE)
+        Some(self.grammar.think_close())
     }
 
     /// Whether a reasoning span is currently open.
@@ -276,6 +281,8 @@ pub const THINKING_CUT: &str = "thinking_budget";
 /// of every such span of the pass adds up, as the characters do.
 #[derive(Debug)]
 pub struct ThinkMeter {
+    /// The grammar whose markers bound a span.
+    grammar: &'static Grammar,
     cap_chars: usize,
     spent: usize,
     open: bool,
@@ -290,13 +297,14 @@ pub struct ThinkMeter {
 }
 
 impl ThinkMeter {
-    /// A meter for a cap of `budget` thinking tokens.
+    /// A meter for a cap of `budget` thinking tokens, over the markers of `grammar`.
     #[must_use]
-    pub fn new(budget: i64) -> Self {
+    pub fn new(grammar: &'static Grammar, budget: i64) -> Self {
         let tokens = budget.max(0);
         #[allow(clippy::cast_precision_loss)]
         let secs = tokens as f64 / crate::constants::HIDDEN_THINKING_TOKENS_PER_SEC;
         Self {
+            grammar,
             cap_chars: usize::try_from(tokens)
                 .unwrap_or(usize::MAX)
                 .saturating_mul(crate::constants::CHARS_PER_TOKEN),
@@ -315,7 +323,7 @@ impl ThinkMeter {
         s.push_str(token);
         let mut i = 0usize;
         loop {
-            let marker = if self.open { THINK_CLOSE } else { THINK_OPEN };
+            let marker = if self.open { self.grammar.think_close() } else { self.grammar.think_open() };
             if let Some(r) = s[i..].find(marker) {
                 if self.open {
                     self.count(s[i..i + r].chars().count());
@@ -445,6 +453,10 @@ pub fn note_openai_usage(chunk: &serde_json::Value, report: &crate::provider::Re
 mod tests {
     use super::*;
 
+    fn g() -> &'static Grammar {
+        Grammar::shipped()
+    }
+
     /// PROVIDER-REPORTED USAGE, the OpenAI-compatible shape (vllm):
     /// `usage.prompt_tokens` calibrates the estimate, and a `finish_reason` of
     /// `length` is the output stopping AT its bound.
@@ -476,27 +488,27 @@ mod tests {
     #[test]
     fn strips_a_span_and_keeps_the_surrounding_text() {
         assert_eq!(
-            without_thinking("before <think>deliberation</think> after"),
+            without_thinking(g(), "before <think>deliberation</think> after"),
             "before  after"
         );
         // Several spans, and a pass that is nothing but deliberation.
         assert_eq!(
-            without_thinking("<think>a</think>one<think>b</think>two"),
+            without_thinking(g(), "<think>a</think>one<think>b</think>two"),
             "onetwo"
         );
-        assert_eq!(without_thinking("<think>all of it</think>"), "");
+        assert_eq!(without_thinking(g(), "<think>all of it</think>"), "");
         // No markers at all — verbatim (modulo the surrounding trim).
-        assert_eq!(without_thinking("  plain answer  "), "plain answer");
+        assert_eq!(without_thinking(g(), "  plain answer  "), "plain answer");
     }
 
     #[test]
     fn a_native_call_block_holds_a_think_closer_as_text() {
         // a `</think>` inside a native call's value is the value's text, not a thought's end
         let t = "<think>plan</think>do it <tool_call>{\"name\":\"send\",\"arguments\":{\"payload\":\"a </think> b\"}}</tool_call>";
-        assert_eq!(without_thinking(t), &t["<think>plan</think>".len()..]);
-        assert_eq!(thinking_fields(t)["thinking"], "plan");
-        let g = "<|tool_call>call:x{v:\"</think>\"}<tool_call|>";
-        assert_eq!(without_thinking(g), g);
+        assert_eq!(without_thinking(g(), t), &t["<think>plan</think>".len()..]);
+        assert_eq!(thinking_fields(g(), t)["thinking"], "plan");
+        let gemma = "<|tool_call>call:x{v:\"</think>\"}<tool_call|>";
+        assert_eq!(without_thinking(g(), gemma), gemma);
     }
 
     #[test]
@@ -504,17 +516,17 @@ mod tests {
         // ONLY THE ANSWER ACTS: dispatch and history both read
         // the answer, so a call inside a thought does neither.
         let envelope = r#"{"name":"send","arguments":{"routing":{"target_id":"self"},"payload":{"type":"recall"}}}"#;
-        let kept = without_thinking(&format!("<think>I should {envelope}</think>done"));
+        let kept = without_thinking(g(), &format!("<think>I should {envelope}</think>done"));
         assert_eq!(kept, "done");
-        assert!(crate::tool_parse::calls_of(&kept).is_empty());
+        assert!(crate::tool_parse::calls_of(g(), &kept).is_empty());
         // ...an unterminated span runs to the end, its call included
         assert_eq!(
-            without_thinking(&format!("visible<think>cut mid {envelope}")),
+            without_thinking(g(), &format!("visible<think>cut mid {envelope}")),
             "visible"
         );
         // ...and only the answer's own call counts
-        let both = without_thinking(&format!("<think>a {envelope} b</think>{envelope}"));
-        assert_eq!(crate::tool_parse::calls_of(&both).len(), 1);
+        let both = without_thinking(g(), &format!("<think>a {envelope} b</think>{envelope}"));
+        assert_eq!(crate::tool_parse::calls_of(g(), &both).len(), 1);
     }
 
     #[test]
@@ -524,73 +536,77 @@ mod tests {
         let quoted = "<tool_call>{\"name\": \"send\"}</tool_call>";
         let text =
             format!("<think>part one</think> part two quotes {quoted}\n</think>\n\nanswer");
-        assert_eq!(without_thinking(&text), "answer");
+        assert_eq!(without_thinking(g(), &text), "answer");
         // several strays: the answer follows the last
-        assert_eq!(without_thinking("a</think>b</think>c"), "c");
+        assert_eq!(without_thinking(g(), "a</think>b</think>c"), "c");
         // a span after the stray is still dropped
-        assert_eq!(without_thinking("a</think>b<think>t</think>c"), "bc");
+        assert_eq!(without_thinking(g(), "a</think>b<think>t</think>c"), "bc");
         // no stray: unchanged
-        assert_eq!(without_thinking("<think>a</think>b"), "b");
+        assert_eq!(without_thinking(g(), "<think>a</think>b"), "b");
     }
 
     #[test]
     fn an_unterminated_span_drops_its_tail() {
         assert_eq!(
-            without_thinking("kept <think>cut off mid-thou"),
+            without_thinking(g(), "kept <think>cut off mid-thou"),
             "kept",
             "a stream cut mid-thought must not persist the fragment"
         );
-        assert_eq!(without_thinking("<think>only a fragment"), "");
+        assert_eq!(without_thinking(g(), "<think>only a fragment"), "");
     }
 
     #[test]
     fn wrap_opens_and_closes_once_per_pass() {
-        let mut w = ThinkWrap::new();
-        assert_eq!(w.open_marker(), Some(THINK_OPEN));
+        let mut w = ThinkWrap::new(g());
+        assert_eq!(w.open_marker(), Some(g().think_open()));
         assert_eq!(w.open_marker(), None, "second reasoning chunk re-opens");
         assert!(w.is_open());
-        assert_eq!(w.close_marker(), Some(THINK_CLOSE));
+        assert_eq!(w.close_marker(), Some(g().think_close()));
         assert_eq!(w.close_marker(), None, "closing twice emits a stray tag");
         assert!(!w.is_open());
         // A content-only pass never opens a span.
-        let mut w2 = ThinkWrap::new();
+        let mut w2 = ThinkWrap::new(g());
         assert_eq!(w2.close_marker(), None);
     }
 }
 
 #[cfg(test)]
 mod thinking_fields_tests {
-    use super::thinking_fields;
+    use super::{thinking_fields, Grammar};
     use serde_json::json;
+
+    fn g() -> &'static Grammar {
+        Grammar::shipped()
+    }
 
     /// The thinking fields: every span, joined by a blank line; none → empty.
     #[test]
     fn an_empty_span_keeps_thinking_present_and_empty_no_span_no_key() {
         // #973 option C: a pass that thought with no text says so; one that did not, has no key
-        assert_eq!(serde_json::Value::Object(thinking_fields("<think></think>ok")), serde_json::json!({"thinking": ""}));
-        assert_eq!(serde_json::Value::Object(thinking_fields("<think> \n </think>ok")), serde_json::json!({"thinking": ""}));
-        assert!(thinking_fields("ok, no thought").is_empty());
-        assert_eq!(serde_json::Value::Object(thinking_fields("<think>plan</think>ok")), serde_json::json!({"thinking": "plan"}));
+        assert_eq!(serde_json::Value::Object(thinking_fields(g(), "<think></think>ok")), serde_json::json!({"thinking": ""}));
+        assert_eq!(serde_json::Value::Object(thinking_fields(g(), "<think> \n </think>ok")), serde_json::json!({"thinking": ""}));
+        assert!(thinking_fields(g(), "ok, no thought").is_empty());
+        assert_eq!(serde_json::Value::Object(thinking_fields(g(), "<think>plan</think>ok")), serde_json::json!({"thinking": "plan"}));
     }
 
     #[test]
     fn thinking_is_every_span_joined() {
         assert_eq!(
-            serde_json::Value::Object(thinking_fields("<think>a\nb</think>answer")),
+            serde_json::Value::Object(thinking_fields(g(), "<think>a\nb</think>answer")),
             json!({"thinking": "a\nb"})
         );
         assert_eq!(
-            serde_json::Value::Object(thinking_fields("<think>x</think>mid<think>y")),
+            serde_json::Value::Object(thinking_fields(g(), "<think>x</think>mid<think>y")),
             json!({"thinking": "x\n\ny"})
         );
-        assert!(thinking_fields("plain").is_empty());
+        assert!(thinking_fields(g(), "plain").is_empty());
         // text before a stray closer is thinking, its markers out
         assert_eq!(
-            serde_json::Value::Object(thinking_fields("<think>a</think> b\n</think>answer")),
+            serde_json::Value::Object(thinking_fields(g(), "<think>a</think> b\n</think>answer")),
             json!({"thinking": "a b"})
         );
         let long = format!("<think>{}</think>", "z".repeat(super::THINKING_CAP + 5));
-        assert_eq!(thinking_fields(&long)["thinking_cut"], json!(5));
+        assert_eq!(thinking_fields(g(), &long)["thinking_cut"], json!(5));
     }
 
     /// a reply for another agent: every stored thinking key dropped, at any depth;
