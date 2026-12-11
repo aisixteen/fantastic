@@ -23,7 +23,7 @@ use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 
 use fantastic_bundle::quote_str;
-use fantastic_kernel::{refusal as rf, AgentId, Kernel};
+use fantastic_kernel::{refusal as rf, Agent, AgentId, Kernel};
 use notify::event::EventKind;
 use notify::{RecommendedWatcher, RecursiveMode, Watcher};
 use serde_json::{json, Value};
@@ -110,12 +110,41 @@ fn judge(last: Option<&Stamp>, now: Option<&Stamp>) -> Option<&'static str> {
     }
 }
 
-/// What one bridge holds: each watched path and who holds it, and the live
-/// watcher (dropping it ends its task: the task keeps only a `Weak` to it).
+/// What one bridge holds: each watched path and who holds it, the live
+/// watcher (dropping it ends its task: the task keeps only a `Weak` to it), and the
+/// holders let go of as they were deleted.
 #[derive(Default)]
 struct Held {
     paths: BTreeMap<String, BTreeSet<String>>,
     watcher: Option<Arc<Mutex<RecommendedWatcher>>>,
+    gone: Gone,
+}
+
+/// The agents deleted while a call of theirs may still be on its way: each id with the
+/// agent it named when it was marked. A mark lasts while its id still names that agent
+/// (an agent's delete hook runs before the kernel unregisters it); once the id names no
+/// agent, or another one, the mark is dropped.
+#[derive(Default)]
+pub(crate) struct Gone(HashMap<String, Weak<Agent>>);
+
+impl Gone {
+    /// `agent` is being deleted.
+    pub(crate) fn mark(&mut self, agent: &Arc<Agent>) {
+        self.0.insert(agent.id.0.clone(), Arc::downgrade(agent));
+    }
+
+    /// Is `caller` gone: an id that names no agent of this kernel, or the agent marked
+    /// here? The operator (`kernel`) and a peer's agent (`<guid>|<agent>`, not a record
+    /// of this kernel) are never gone.
+    pub(crate) fn has(&mut self, kernel: &Kernel, caller: &str) -> bool {
+        self.0.retain(|id, was| {
+            kernel.resolve_target(id).is_some_and(|a| std::ptr::eq(was.as_ptr(), Arc::as_ptr(&a)))
+        });
+        if caller == "kernel" || caller.contains('|') {
+            return false;
+        }
+        kernel.resolve_target(caller).is_none() || self.0.contains_key(caller)
+    }
 }
 
 /// Every bridge's watches, for the kernel the bundle is registered in.
@@ -290,6 +319,10 @@ impl Watches {
         let mut all = self.by_bridge.lock().expect("watches");
         let held = all.entry(agent_id.0.clone()).or_default();
         let me = caller();
+        // a call made before its caller was deleted takes no hold: nothing would release it
+        if held.gone.has(kernel, &me) {
+            return rf::unknown_agent(&me);
+        }
         let was_holder = held.paths.get(&norm).is_some_and(|h| h.contains(&me));
         held.paths
             .entry(norm.clone())
@@ -353,12 +386,15 @@ impl Watches {
         json!({"watching": false, "paths": paths_json(held)})
     }
 
-    /// `holder` is gone: drop every hold it has on this bridge, whatever its paths.
-    pub(crate) fn release_holder(&self, agent_id: &AgentId, holder: &str, root: &Path, kernel: &Arc<Kernel>) {
+    /// `holder` is being deleted: drop every hold it has on this bridge, whatever its
+    /// paths, and mark it gone, so a `watch_path` of its that reaches the bridge after
+    /// this takes no hold.
+    pub(crate) fn release_holder(&self, agent_id: &AgentId, holder: &Arc<Agent>, root: &Path, kernel: &Arc<Kernel>) {
         let mut all = self.by_bridge.lock().expect("watches");
-        let Some(held) = all.get_mut(&agent_id.0) else { return };
+        let held = all.entry(agent_id.0.clone()).or_default();
+        held.gone.mark(holder);
         held.paths.retain(|_, holders| {
-            holders.remove(holder);
+            holders.remove(&holder.id.0);
             !holders.is_empty()
         });
         let _ = rewatch(agent_id, held, root, kernel);
