@@ -3,7 +3,7 @@
 //!   TREE — the kernel's real hierarchy, for when WHERE an agent sits matters
 //!          (`ui/tree.rs`, the default).
 //!   FLAT — a channel list: the kernel as a header, then every
-//!          agent as `# name`, one level. Plumbing (the root's loaders and the
+//!          agent as `# name`, one level. Plumbing (the root and the
 //!          persistence provider) folds into one `+ N system` line: collapsed,
 //!          not hidden.
 //!   RAIL — the sidebar collapsed to one column of square tiles. A tile says

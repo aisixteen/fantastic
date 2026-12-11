@@ -1,12 +1,19 @@
 //! THE SIDEBAR's renderer (`sidebar.tools`, #871): the left pane draws the tree's sidebar agent
-//! as its children side by side, in the order its record's `parts` names them, each by the
-//! renderer for its `handler_module` — the kernel list (`ui/kernels.rs`) and the agent list
-//! (`ui/tree.rs`, `ui/side.rs`). A child it does not name, or of another type, is not drawn;
-//! with no sidebar agent there is no left pane.
+//! as its children side by side, in the order its record's `parts` names them, each by its
+//! id (the blueprint's `kernels` and `agents`): the kernel list (`ui/kernels.rs`) and the
+//! agent list (`ui/tree.rs`, `ui/side.rs`). A child it does not name, or with another id, is
+//! not drawn; with no sidebar agent there is no left pane.
 
 use std::collections::BTreeMap;
 
 use crate::kern::model::{AgentId, Record, TreeNode};
+
+/// The sidebar agent's id, as `blueprint.yaml` seeds it.
+pub const SIDEBAR_ID: &str = "sidebar";
+/// The kernel list's id, as `blueprint.yaml` seeds it.
+pub const KERNELS_ID: &str = "kernels";
+/// The agent list's id, as `blueprint.yaml` seeds it.
+pub const AGENTS_ID: &str = "agents";
 
 /// One child the pane draws.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -15,9 +22,9 @@ pub enum Part {
     Agents(AgentId),
 }
 
-/// The first sidebar agent in the tree (depth first), if any.
+/// The sidebar agent (`SIDEBAR_ID`) in the tree (depth first), if any.
 fn sidebar(n: &TreeNode) -> Option<&TreeNode> {
-    if n.handler_module.as_deref() == Some(fantastic_sidebar::HANDLER_MODULE) {
+    if n.id == SIDEBAR_ID {
         return Some(n);
     }
     n.children.iter().find_map(sidebar)
@@ -33,9 +40,9 @@ pub fn parts(tree: Option<&TreeNode>, records: &BTreeMap<AgentId, Record>) -> Ve
         .iter()
         .filter_map(serde_json::Value::as_str)
         .filter_map(|id| s.children.iter().find(|c| c.id == id))
-        .filter_map(|c| match c.handler_module.as_deref() {
-            Some(fantastic_kernels::HANDLER_MODULE) => Some(Part::Kernels(c.id.clone())),
-            Some(fantastic_agents::HANDLER_MODULE) => Some(Part::Agents(c.id.clone())),
+        .filter_map(|c| match c.id.as_str() {
+            KERNELS_ID => Some(Part::Kernels(c.id.clone())),
+            AGENTS_ID => Some(Part::Agents(c.id.clone())),
             _ => None,
         })
         .collect()

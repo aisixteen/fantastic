@@ -284,17 +284,6 @@ impl App {
         self.dirty = true;
     }
 
-    /// Every agent's handler module, from the tree.
-    fn modules(&self) -> HashMap<AgentId, String> {
-        let mut flat = Vec::new();
-        if let Some(t) = &self.tree {
-            t.walk(0, &mut flat);
-        }
-        flat.into_iter()
-            .filter_map(|(n, _)| n.handler_module.clone().map(|m| (n.id.clone(), m)))
-            .collect()
-    }
-
     /// The left pane: the tree's sidebar agent's children it draws (`ui/sidebar.rs`), in order.
     pub fn side_parts(&self) -> Vec<crate::ui::sidebar::Part> {
         crate::ui::sidebar::parts(self.tree.as_ref(), &self.records)
@@ -603,13 +592,11 @@ impl App {
                 done: &self.done,
                 ratatui: &self.ratatui,
             });
-            let modules = self.modules();
             let provider = self.provider.clone();
             let root = self.root_id.clone();
             let (rows, folded) = crate::ui::side::flatten(all, |r| {
                 r.id == root
                     || provider.as_deref() == Some(r.id.as_str())
-                    || modules.get(&r.id).is_some_and(|m| m == "static_loader.tools")
             });
             self.trows = rows;
             self.system_folded = folded;
