@@ -419,12 +419,15 @@ async fn drive(rig: &mut Rig) -> Result<Driven> {
         clicked.push(click_button(&rp, fn_, 8.0).await?);
     }
     // every output settled (each is one short process): its value is read again at each change of the page
-    let mut got = Map::new();
+    let last = Mutex::new(Map::new());
     rp.until_fn(15.0, || async {
-        got = ui_values(&rp).await?;
-        Ok(!got.is_empty() && got.values().all(|v| v.as_str().is_some_and(|s| !s.is_empty() && s != "…")))
+        let now = ui_values(&rp).await?;
+        let done = !now.is_empty() && now.values().all(|v| v.as_str().is_some_and(|s| !s.is_empty() && s != "…"));
+        *last.lock().expect("lock") = now;
+        Ok(done)
     })
     .await?;
+    let got = last.into_inner().expect("lock");
     rig.summary.insert("samples".into(), Value::Array(samples.lock().expect("samples").clone()));
     rig.close_page(rp).await?;
     Ok((done, said, clicked, got))
