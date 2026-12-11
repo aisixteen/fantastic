@@ -13,7 +13,7 @@ mod types;
 pub use draw::{draw, draw_refusal};
 pub use path::{fill_row, fill_watcher, text_at, value_at};
 pub use types::{
-    Call, Column, Enter, Field, Input, Layout, On, RatatuiBlock, RatatuiSpan, RatatuiView, Widget,
+    Append, Call, Column, Enter, Field, Input, Layout, On, RatatuiBlock, RatatuiSpan, RatatuiView, Widget,
 };
 
 use std::collections::{HashMap, HashSet};
@@ -35,9 +35,15 @@ pub fn parse(source: &str) -> Result<RatatuiView, String> {
 /// buffer's rows as text: what a unit test of a bundle's view reads.
 #[must_use]
 pub fn render_lines(view: &RatatuiView, replies: &Replies, width: u16, height: u16) -> Vec<String> {
+    render_lines_in(view, replies, &mut ViewState::default(), width, height)
+}
+
+/// [`render_lines`] with a given `state` (focus, selections, inputs, appended text).
+#[must_use]
+pub fn render_lines_in(view: &RatatuiView, replies: &Replies, state: &mut ViewState, width: u16, height: u16) -> Vec<String> {
     let area = ratatui::layout::Rect::new(0, 0, width, height);
     let mut buf = ratatui::buffer::Buffer::empty(area);
-    draw(view, replies, &mut ViewState::default(), area, &mut buf);
+    draw(view, replies, state, area, &mut buf);
     (0..height).map(|y| (0..width).map(|x| buf[(x, y)].symbol().to_string()).collect::<String>()).collect()
 }
 
@@ -45,7 +51,8 @@ pub fn render_lines(view: &RatatuiView, replies: &Replies, width: u16, height: u
 pub type Replies = HashMap<String, Value>;
 
 /// What the front end keeps between draws: which block has focus, each table's and list's
-/// selection (and whether it follows the end of its rows) and each input's text.
+/// selection (and whether it follows the end of its rows), each input's text and each
+/// `append` block's appended text.
 #[derive(Debug, Default)]
 pub struct ViewState {
     /// Index into the view's blocks of the block that takes keys.
@@ -56,6 +63,7 @@ pub struct ViewState {
     /// Blocks whose rows were scrolled back from the end: they stay where they are. Every
     /// other table and list sits on its last row and moves with new rows.
     pub(crate) scrolled: HashSet<String>,
+    pub(crate) appended: HashMap<String, String>,
 }
 
 impl ViewState {
@@ -82,6 +90,22 @@ impl ViewState {
     /// Replace the text of block `id`'s input.
     pub fn set_input(&mut self, id: &str, text: &str) {
         self.inputs.insert(id.to_string(), text.to_string());
+    }
+
+    /// Add `text` to the end of block `id`'s appended text.
+    pub fn append(&mut self, id: &str, text: &str) {
+        self.appended.entry(id.to_string()).or_default().push_str(text);
+    }
+
+    /// Empty block `id`'s appended text.
+    pub fn clear_appended(&mut self, id: &str) {
+        self.appended.remove(id);
+    }
+
+    /// The text appended to block `id` since it was last emptied.
+    #[must_use]
+    pub fn appended_text(&self, id: &str) -> &str {
+        self.appended.get(id).map_or("", String::as_str)
     }
 
     /// The selected row index of the table or list `id`.

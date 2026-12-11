@@ -1,4 +1,4 @@
-//! The ratatui view: parse refusals, every widget drawn into a Buffer, style_of, `$row`, `$watcher`.
+//! The ratatui view: parse refusals, every widget drawn into a Buffer, style_of, `$row`, `$watcher`, `append`.
 
 use fantastic_ratatui::{draw, fill_row, fill_watcher, parse, Replies, ViewState};
 use ratatui::buffer::Buffer;
@@ -227,4 +227,69 @@ fn a_list_starts_at_its_end_and_follows_new_rows_until_scrolled_up() {
     state.move_selection("names", -3, 15);
     drawn_names(&view, &names(5), &mut state);
     assert_eq!(state.selected("names"), Some(4));
+}
+
+const APPEND_VIEW: &str = r#"{"layout": {"direction": "Vertical", "constraints": [{"Length": 6}]},
+  "blocks": [{"id": "live", "widget": "paragraph", "title": "Pass", "read": {"verb": "status"},
+              "lines": [[{"text": "phase "}, {"path": "phase"}]],
+              "append": {"event": "part_delta", "path": "text"}}],
+  "on": {"part_start": ["live"]}}"#;
+
+fn drawn_live(view: &fantastic_ratatui::RatatuiView, state: &mut ViewState) -> Vec<String> {
+    let mut r = Replies::new();
+    r.insert("live".into(), json!({"phase": "streaming"}));
+    fantastic_ratatui::render_lines_in(view, &r, state, 20, 6)
+}
+
+#[test]
+fn an_append_paragraph_draws_its_text_after_its_lines_and_keeps_the_end_in_view() {
+    let view = parse(APPEND_VIEW).unwrap();
+    let a = view.block("live").unwrap().append.as_ref().unwrap();
+    assert_eq!((a.event.as_str(), a.path.as_str()), ("part_delta", "text"));
+    let mut state = ViewState::default();
+    state.append("live", "Hello, ");
+    state.append("live", "world\nsecond\tline");
+    assert_eq!(state.appended_text("live"), "Hello, world\nsecond\tline");
+    let rows = drawn_live(&view, &mut state);
+    // inside the border: the read line, then the appended text, a line break a new row,
+    // a tab four spaces
+    assert!(rows[1].contains("phase streaming"), "{rows:?}");
+    assert!(rows[2].contains("Hello, world"), "{rows:?}");
+    assert!(rows[3].contains("second    line"), "{rows:?}");
+    // more rows than the block holds: the end stays drawn, the start scrolls off, and a
+    // row wider than the block is cut at its width
+    state.append("live", "\nthree\nfour\nfive\nsix-is-a-longer-row");
+    let rows = drawn_live(&view, &mut state);
+    let text = rows.join("\n");
+    assert!(rows[1].contains("phase streaming"), "the read line stays: {rows:?}");
+    assert!(rows[2].contains("five") && rows[3].contains("six-is-a-longer-ro") && rows[4].trim_matches(['│', ' ']) == "w", "{rows:?}");
+    assert!(!text.contains("Hello") && !text.contains("four"), "{text}");
+    // a control character never reaches a cell; emptied, nothing is appended
+    state.clear_appended("live");
+    state.append("live", "bell\u{7}\u{1b}[1m");
+    assert!(drawn_live(&view, &mut state)[2].contains("bell[1m"));
+    state.clear_appended("live");
+    assert_eq!(state.appended_text("live"), "");
+    assert!(drawn_live(&view, &mut state)[2].trim_matches(['│', ' ']).is_empty());
+}
+
+#[test]
+fn an_append_block_is_emptied_by_an_on_entry_and_never_by_its_own_event() {
+    let cases = [
+        (APPEND_VIEW.replace("\"on\": {\"part_start\": [\"live\"]}", "\"on\": {}"), "no `on` entry"),
+        (APPEND_VIEW.replace("\"part_start\": [\"live\"]", "\"part_delta\": [\"live\"]"), "on that same event"),
+        (APPEND_VIEW.replace("\"part_start\": [\"live\"]", "\"part_start\": [\"live\"], \"*\": [\"live\"]"), "on that same event"),
+        (APPEND_VIEW.replace("\"path\": \"text\"}", "\"path\": \"text\", \"into\": \"live\"}"), "into"),
+    ];
+    for (src, want) in cases {
+        let err = parse(&src).expect_err(want);
+        assert!(err.contains(want), "{want} not in: {err}");
+    }
+    // a list holding `append` is refused, a paragraph of `append` alone parses
+    let err = parse(r#"{"layout": {"direction": "Vertical", "constraints": [{"Length": 3}]}, "blocks": [
+        {"id": "l", "widget": "list", "items": "xs", "item": [{"path": "t"}], "append": {"event": "e", "path": "t"}}],
+        "on": {"x": ["l"]}}"#).expect_err("a list");
+    assert!(err.contains("another widget"), "{err}");
+    parse(r#"{"layout": {"direction": "Vertical", "constraints": [{"Length": 3}]}, "blocks": [
+        {"id": "p", "widget": "paragraph", "append": {"event": "e", "path": "t"}}], "on": {"x": ["p"]}}"#).expect("append alone");
 }
