@@ -17,8 +17,8 @@
 # Branch coverage needs a nightly toolchain (`cargo llvm-cov --branch`); on any
 # other toolchain the branch column says "needs nightly".
 #
-# A crate whose tests fail gets "tests failed" in its row (the llvm-cov output
-# is in the log printed below the table) and the script exits 1.
+# A crate whose tests fail gets "tests failed" in its row, the end of its
+# llvm-cov output goes to stderr, and the script exits 1.
 #
 # Needs cargo-llvm-cov (`cargo install cargo-llvm-cov`), the llvm-tools-preview
 # rustup component, and jq. Not run by CI.
@@ -70,9 +70,9 @@ if [ "$status" -ne 0 ]; then
   for log in "$TMP"/*.log; do
     name="$(basename "$log" .log)"
     if [ ! -s "$TMP/$name.json" ]; then
-      echo
-      echo "== $name =="
-      tail -n 40 "$log"
+      echo >&2
+      echo "== $name ==" >&2
+      tail -n 40 "$log" >&2
     fi
   done
 fi
