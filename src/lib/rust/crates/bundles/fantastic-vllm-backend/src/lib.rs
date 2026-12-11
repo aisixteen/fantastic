@@ -15,7 +15,8 @@
 //!   loop. `thinking_token_budget` is vLLM's hard stop for it: once spent, vLLM
 //!   injects the end-of-reasoning token and the model continues into the
 //!   answer. It must be BELOW `max_tokens` or it never fires. The pass's cap
-//!   ([`fantastic_ai::record::thinking_cap`], #782) is sent as it.
+//!   ([`fantastic_ai::record::thinking_cap`], #782: half the chat's `max_tokens`, none
+//!   when it names none) is sent as it.
 //! - THE EFFORT (#965): the pass's effort is sent as vLLM's `reasoning_effort`, the
 //!   chat-template input a reasoning model's template reads (`low|medium|high`; our
 //!   `max` is its `high`); no effort, none is sent.
@@ -440,7 +441,7 @@ impl VllmProvider {
     /// - otherwise (a main pass bounded at or below it by the server's window, or
     ///   any budget on a bounded SIDE CALL such as a fold summary) it is
     ///   `min(budget, call_max / 2)`, so at least half of the call's output is
-    ///   left for the answer (a rule of thumb, not tuned) — 8192 on a ~2000-token
+    ///   left for the answer (a rule of thumb, not tuned) — a cap of 8192 on a ~2000-token
     ///   fold summary becomes 1000 instead of refusing the fold;
     /// - below [`BUDGET_FLOOR`] NO budget is sent at all: a few tokens of
     ///   thinking is no thinking — the model stops with thinking only and no
@@ -1047,12 +1048,12 @@ fn configure(
         .unwrap_or("vllm")
         .to_string();
     let window = required_int(meta, "context_window")?;
-    // the chat's output budget, else the server's default for it: 260000, plus the pass's
-    // thinking cap, never above the window (#495)
+    // the chat's output budget, else the server's default for it: 260000, never above the
+    // window (#495); a chat with no max_tokens has no thinking cap (#860)
     let max_tokens = meta
         .get("max_tokens")
         .and_then(Value::as_i64)
-        .unwrap_or_else(|| default_max_tokens(budget, window));
+        .unwrap_or_else(|| default_max_tokens(window));
     Ok(VllmProvider {
         kernel: Arc::clone(kernel),
         agent_id: agent_id.as_str().to_string(),

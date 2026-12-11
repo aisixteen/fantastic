@@ -106,7 +106,7 @@ impl FoundationModelsBackendBundle {
             max_tokens: Some(
                 meta.get("max_tokens")
                     .and_then(Value::as_i64)
-                    .unwrap_or_else(|| default_max_tokens(None, engine.context_size())),
+                    .unwrap_or_else(|| default_max_tokens(engine.context_size())),
             ),
             refusal,
             report: ReportCell::default(),
