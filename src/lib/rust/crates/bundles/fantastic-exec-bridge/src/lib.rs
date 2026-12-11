@@ -283,7 +283,7 @@ impl Handler for ExecBridgeBundle {
         &record::RECORD
     }
 
-    /// The page's terminal (`terminal_renderer.js`).
+    /// The page's terminal with the agent's head of live jobs (`terminal_renderer.js`).
     fn renderer(&self, _record: &Map<String, Value>) -> Option<String> {
         Some(RENDERER.to_string())
     }
