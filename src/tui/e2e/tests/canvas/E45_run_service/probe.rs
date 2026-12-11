@@ -52,12 +52,18 @@ async fn drive(rig: &mut Rig) -> Result<(String, Option<u32>, bool)> {
     }
     say(&rp, "Now stop that server.", 0).await?;
     wait_quiet(&rp, rig.limits["total_seconds"].as_f64().unwrap_or(0.0), quiet, 0).await?;
-    // NO EVENT: the stopped server's port closes with no notice to the run
-    tokio::time::sleep(Duration::from_secs(2)).await;
-    let down = match up {
-        Some(p) => http_get(&format!("http://127.0.0.1:{p}/"), 3.0).await.0 == 0,
-        None => false,
-    };
+    let mut down = false;
+    if let Some(p) = up {
+        let end = std::time::Instant::now() + Duration::from_secs(10);
+        while std::time::Instant::now() < end {
+            down = http_get(&format!("http://127.0.0.1:{p}/"), 3.0).await.0 == 0;
+            if down {
+                break;
+            }
+            // NO EVENT: the stopped server's port closes with no notice to the run; a refused GET is the only read
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+    }
     rig.close_page(rp).await?;
     Ok((said, up, down))
 }

@@ -413,22 +413,18 @@ async fn drive(rig: &mut Rig) -> Result<Driven> {
     let asked = ask(rig, &rp, 250, 300, ASK, total, quiet).await;
     sampler.abort();
     let (done, said) = asked?;
-    // NO EVENT: the made panel's frame loads with no mark
-    tokio::time::sleep(Duration::from_secs(2)).await;
+    rp.settled().await?; // the made panel's frame has loaded and drawn
     let mut clicked = Vec::new();
     for fn_ in FNS {
         clicked.push(click_button(&rp, fn_, 8.0).await?);
     }
+    // every output settled (each is one short process): its value is read again at each change of the page
     let mut got = Map::new();
-    for _ in 0..30 {
-        // every output settled (each is one short process)
-        // NO EVENT: each output is a short process whose value shows in a frame, which marks nothing
-        tokio::time::sleep(Duration::from_millis(500)).await;
+    rp.until_fn(15.0, || async {
         got = ui_values(&rp).await?;
-        if !got.is_empty() && got.values().all(|v| v.as_str().is_some_and(|s| !s.is_empty() && s != "…")) {
-            break;
-        }
-    }
+        Ok(!got.is_empty() && got.values().all(|v| v.as_str().is_some_and(|s| !s.is_empty() && s != "…")))
+    })
+    .await?;
     rig.summary.insert("samples".into(), Value::Array(samples.lock().expect("samples").clone()));
     rig.close_page(rp).await?;
     Ok((done, said, clicked, got))

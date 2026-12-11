@@ -58,8 +58,9 @@ async fn drive(rig: &mut Rig, base: &str) -> Result<Seen> {
         quiet,
     )
     .await?;
-    // NO EVENT: the pdf frame loads with no mark
-    tokio::time::sleep(Duration::from_secs(3)).await;
+    // the pdf embed is in a frame body's shadow root
+    rp.until("[...document.querySelectorAll('.agent-frame .frame-body')].some(b=>b.shadowRoot && b.shadowRoot.querySelector('iframe,embed,object'))", 10.0).await?;
+    rp.settled().await?;
     // what each renderer drew, read in its frame body's shadow root
     let bodies: Vec<Value> = rp.js(BODIES).await?.as_array().cloned().unwrap_or_default();
     let html_of = |c: &Value| c["html"].as_str().map(str::to_string);
