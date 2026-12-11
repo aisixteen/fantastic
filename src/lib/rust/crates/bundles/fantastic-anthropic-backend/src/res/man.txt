@@ -1,0 +1,1 @@
+An Anthropic Messages-API provider: it streams one completion pass for a chat that names it, lists the models its key can use, keeps a default model and counts token usage and cost.

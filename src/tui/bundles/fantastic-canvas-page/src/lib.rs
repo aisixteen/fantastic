@@ -26,7 +26,7 @@ pub mod verbs;
 
 /// What the bundle is for: its one short man text; how to call it is rendered from
 /// its declared verbs (`docs`, `reflect`).
-const MAN: &str = "The canvas page's files, served read-only: the canvas app's pack embedded in the binary, streamed to the web host's file route.";
+const MAN: &str = include_str!("res/man.txt");
 
 /// What a `canvas_page` record's `verbs` field carries so the web host serves it:
 /// the `read_stream` verb as it is declared (its argument schema).

@@ -27,7 +27,7 @@ use crate::verbs;
 /// The bundle's catalog name.
 pub const NAME: &str = "ai_chat";
 /// What the bundle is for — its one short man text.
-pub const MAN: &str = "An AI agent: it holds a conversation in its memory store, folds and recalls it to fit the model's window, reads the calls the model writes and routes each to the agent it names, and completes every pass through the provider agent its record names.";
+pub const MAN: &str = include_str!("res/man.txt");
 
 const CFG: BackendConfig = BackendConfig {
     name: NAME,

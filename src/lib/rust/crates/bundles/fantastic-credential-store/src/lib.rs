@@ -98,7 +98,7 @@ const CREDENTIALS_DIR: &str = "user/credentials";
 const KEYCHAIN_NAMESPACE: &str = "fantastic";
 
 /// What the bundle is for — its one short man text.
-const MAN: &str = "A store of secrets by ref, each bound to its host (or hosts): a value is stored under a declared ref, read back only for the host it is bound to, and never shown by reflect or list.";
+const MAN: &str = include_str!("res/man.txt");
 
 // ─── raises ─────────────────────────────────────────────────
 

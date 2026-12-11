@@ -1,0 +1,1 @@
+A process edge: runs allowlisted commands as background jobs (pipe or terminal); a job's program may declare verbs of its own and receive them as mail.

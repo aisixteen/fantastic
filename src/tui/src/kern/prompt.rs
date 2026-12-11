@@ -25,7 +25,7 @@ pub const FILE: &str = "prompt.md";
 /// What a fresh project's file holds: ai_core's default block, as placeholders,
 /// then the CLI's building rules (owner 2026-10-16: agents through `create_agent`,
 /// a new bundle only when the user asks, `fit` an html cell after placing it).
-pub const DEFAULT: &str = "{self}\n\n{howto}\n\n## Building here\n- Make every agent with a `create_agent` call to `kernel`, from the bundles reflect lists.\n- Write a program (a `py_agent.tools` agent, or `spawn` with `bundle`) ONLY when the user asks for one.\n- After placing or updating an html cell, size it to its content: `fit {id}` on its view.\n";
+pub const DEFAULT: &str = include_str!("res/prompt_default.md");
 
 fn err_of(r: &Value) -> Option<String> {
     r.get("error").and_then(Value::as_str).map(str::to_string)

@@ -256,7 +256,7 @@ fn web_own(agent_id: &AgentId, w: verbs::WebCall) -> Result<verbs::Call, Value> 
 pub struct ExecBridgeBundle;
 
 /// What the bundle is for — its one short man text.
-const MAN: &str = "A process edge: runs allowlisted commands as background jobs (pipe or terminal); a job's program may declare verbs of its own and receive them as mail.";
+const MAN: &str = include_str!("res/man.txt");
 
 #[async_trait]
 impl Handler for ExecBridgeBundle {

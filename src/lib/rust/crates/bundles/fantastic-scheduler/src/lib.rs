@@ -60,7 +60,7 @@ pub mod verbs;
 
 /// What the bundle is for — its one short man text; how to call it is rendered from
 /// its declared verbs (`docs`, `reflect`).
-const MAN: &str = "A recurring-task scheduler: it keeps a list of schedules, each a call to a target agent every so many seconds, fires the due ones as itself, and records every fire in its history.";
+const MAN: &str = include_str!("res/man.txt");
 
 /// Maximum history entries kept per scheduler (ring-trim threshold).
 pub const HISTORY_MAX: usize = 500;

@@ -1,0 +1,1 @@
+The REST call surface of a web host: POST /<id>/<target> sends the body onward as this leg, gated as the leg by its own lines; GET /<id>/_reflect[/<target>] reflects.

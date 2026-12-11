@@ -22,7 +22,7 @@ pub mod record;
 pub mod verbs;
 
 /// What the bundle is for: its one short man text.
-const MAN: &str = "The sidebar: its children (the kernel list, the agent list), side by side, in the order its record's `parts` names them. Its `reflect` gives that order as `parts`.";
+const MAN: &str = include_str!("res/man.txt");
 
 /// THE RENDERER: the ES module the page mounts in the sidebar's frame.
 const RENDERER: &str = include_str!("sidebar_renderer.js");

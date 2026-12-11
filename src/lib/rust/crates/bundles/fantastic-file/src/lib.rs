@@ -48,7 +48,7 @@ use std::sync::Arc;
 pub const HANDLER_MODULE: &str = "file_bridge.tools";
 
 /// What the bundle is for — its one short man text.
-const MAN: &str = "The filesystem edge: it serves one directory (`root`) to the agents that are granted it, only the paths its `allow` list exposes. Text documents are read and edited in place, raw bytes move over streams, and every file or folder can be opened as a view agent.";
+const MAN: &str = include_str!("res/man.txt");
 
 /// The filesystem bundle. Holds the text verbs' RAM state (undo slots, document
 /// locks) for the kernel it is registered in.

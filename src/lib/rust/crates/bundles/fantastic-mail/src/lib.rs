@@ -53,7 +53,7 @@ use crate::record::Endpoint;
 pub const HANDLER_MODULE: &str = "mail.tools";
 
 const NAME: &str = "mail";
-const MAN: &str = "A mailbox: it reads mail over IMAP (list, fetch, mark) in the folders its record allows, and sends mail over SMTP only to the recipients its record allows and only after a person answers yes to an inquiry showing what would be sent.";
+const MAN: &str = include_str!("res/man.txt");
 
 /// The most recent sends the renderer shows (kept in memory, since start).
 const RECENT: usize = 20;

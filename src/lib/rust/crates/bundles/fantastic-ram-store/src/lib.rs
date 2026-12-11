@@ -366,7 +366,7 @@ fn fold_closure(t: &Tables, owner: &str, fold: i64) -> HashSet<i64> {
 }
 
 /// What the bundle is for — its one short man text.
-const MAN: &str = "A memory store held in RAM: conversation rows per owner (the caller), folds, search, and raw bytes by ref. Everything is lost when the process exits.";
+const MAN: &str = include_str!("res/man.txt");
 
 impl RamStoreBundle {
     fn with_tables<T>(&self, id: &AgentId, f: impl FnOnce(&mut Tables) -> T) -> T {

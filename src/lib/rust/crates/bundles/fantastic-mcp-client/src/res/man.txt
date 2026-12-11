@@ -1,0 +1,1 @@
+A client of a remote MCP server: its tools are this agent's verbs, listed when it boots and run on the server with the key's rights; progress and log lines a tool sends come back as events.

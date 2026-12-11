@@ -1,0 +1,1 @@
+An HTTP host: it serves the favicon and GET /<agent_id>/file/<path> (a file streamed from an agent's read_stream, read as this host) and mounts the call surfaces (web_ws, web_rest) its child agents declare.

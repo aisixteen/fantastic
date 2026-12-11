@@ -1,0 +1,1 @@
+The on-device Apple Foundation Models provider: it streams one completion pass of the system model for a chat that names it, lists it and keeps a default model.

@@ -53,7 +53,7 @@ pub struct LoaderRecord {
 fantastic_kernel::record!(LoaderRecord);
 
 /// What the bundle is for — its one short man text.
-const MAN: &str = "A declarative roster loader: at boot it reads the YAML manifest its record names and creates the agents it declares as its own children, re-applying the manifest over agents that already exist.";
+const MAN: &str = include_str!("res/man.txt");
 
 /// Record field naming the manifest path.
 const MANIFEST_FIELD: &str = "manifest";

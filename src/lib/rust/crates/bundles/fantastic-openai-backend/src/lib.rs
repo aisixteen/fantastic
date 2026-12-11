@@ -312,7 +312,7 @@ fn decode_chunk_into(
 
 // ── bundle impl ─────────────────────────────────────────────────────
 
-const MAN: &str = "An LLM provider on an OpenAI-compatible server (/chat/completions, raw text): it streams one completion pass for a chat that names it, lists its models and keeps a default model.";
+const MAN: &str = include_str!("res/man.txt");
 
 /// The fields an openai_backend record carries.
 #[derive(Debug, JsonSchema)]

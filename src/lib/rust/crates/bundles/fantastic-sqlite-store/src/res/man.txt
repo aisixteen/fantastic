@@ -1,0 +1,1 @@
+A durable memory store: conversation rows per owner (the caller), folds, search and raw bytes by ref, kept in one SQLite file (`path` on the record) that survives the process.

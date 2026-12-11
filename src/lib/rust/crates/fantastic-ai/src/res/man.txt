@@ -1,0 +1,1 @@
+An AI agent: it holds a conversation in its memory store, folds and recalls it to fit the model's window, reads the calls the model writes and routes each to the agent it names, and completes every pass through the provider agent its record names.

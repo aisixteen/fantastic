@@ -42,7 +42,7 @@ pub const HANDLER_MODULE: &str = "kernel_state.tools";
 
 /// What the bundle is for — its one short man text; how to call it is rendered from
 /// its declared verbs (`docs`, `reflect`).
-const MAN: &str = "The kernel's root agent: it owns the durable state of the tree. It reads and writes agent records and sidecar files through the store, exports a subtree as a blueprint, and starts and stops the record writer.";
+const MAN: &str = include_str!("res/man.txt");
 
 /// Per-loader process state — what `boot` installed, so a second `boot` is a
 /// no-op and `on_shutdown` can tear it down.

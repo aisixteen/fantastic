@@ -1,0 +1,1 @@
+The kernel's root agent: it owns the durable state of the tree. It reads and writes agent records and sidecar files through the store, exports a subtree as a blueprint, and starts and stops the record writer.

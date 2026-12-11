@@ -55,7 +55,7 @@ pub const NAME: &str = "mcp_client";
 pub const OMITTED: &str = "one binary body per reply — this item's bytes were not sent";
 
 /// What the bundle is for — its one short man text.
-const MAN: &str = "A client of a remote MCP server: its tools are this agent's verbs, listed when it boots and run on the server with the key's rights; progress and log lines a tool sends come back as events.";
+const MAN: &str = include_str!("res/man.txt");
 
 /// What one server said, per instance.
 #[derive(Debug, Default, Clone)]

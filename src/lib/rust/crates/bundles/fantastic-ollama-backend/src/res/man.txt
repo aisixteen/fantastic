@@ -1,0 +1,1 @@
+A local LLM provider on an ollama server: it streams one completion pass for a chat that names it, lists the server's models and keeps a default model.

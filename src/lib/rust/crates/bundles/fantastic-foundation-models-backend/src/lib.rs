@@ -138,7 +138,7 @@ impl FoundationModelsBackendBundle {
 pub const EFFORT_IGNORED: &str = "ignored: the on-device model has no reasoning control";
 
 /// What the bundle is for — its one short man text.
-const MAN: &str = "The on-device Apple Foundation Models provider: it streams one completion pass of the system model for a chat that names it, lists it and keeps a default model.";
+const MAN: &str = include_str!("res/man.txt");
 
 /// The fields an on-device record carries: no endpoint, no model choice, no key.
 #[derive(Debug, JsonSchema)]
