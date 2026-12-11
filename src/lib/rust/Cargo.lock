@@ -1218,6 +1218,7 @@ dependencies = [
  "async-trait",
  "fantastic-bundle",
  "fantastic-kernel",
+ "fantastic-ratatui",
  "libc",
  "notify",
  "schemars 0.8.22",
