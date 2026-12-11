@@ -65,7 +65,7 @@ async fn store_key(h: Host, module: String, endpoint: String, secret: String, do
         Ok(k) => k,
         Err(e) => return done(Err(e)).await,
     };
-    crate::kern::keys::store(&h, &keys, &module, &endpoint, &secret, cps::done(move |r: Result<String, String>| async move { done(r.map(|_| ())).await })).await;
+    crate::kern::keys::store(&h, &crate::kern::backend::By::Operator, &keys, &module, &endpoint, &secret, cps::done(move |r: Result<String, String>| async move { done(r.map(|_| ())).await })).await;
 }
 
 /// Save `texts` for `module` under `name`: typed, its stored key NAMED (a ref); `done` gets
