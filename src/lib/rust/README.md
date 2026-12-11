@@ -211,7 +211,7 @@ rust/
 │   ├── fantastic-kernel/              substrate (Agent + Kernel + send/emit/watch/reflect)
 │   ├── fantastic-bundle/              bundle trait every bundle re-exports
 │   ├── fantastic-cli/                 the `fantastic_kernel` headless host binary
-│   ├── fantastic-io-bridge/           IO base library (authorizer, frame codec, deflate)
+│   ├── fantastic-io-bridge/           IO base library (frame codec, deflate)
 │   └── bundles/
 │       ├── fantastic-core/                kernel_state.tools root loader
 │       ├── fantastic-ram-store/           the memory store (in RAM)

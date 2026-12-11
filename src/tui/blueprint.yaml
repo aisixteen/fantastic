@@ -218,6 +218,10 @@ agents:
         # leg's flows store keys there (`kern/keys`)
         credential_store_id: page_credentials
         can:
+          # the cap of its legs' lines on the key stores: the `set` of a key a leg's flow
+          # was given (`add_mcp`, `configure_mcp`), each on its own leg's store (#917)
+          page_credentials: {call: [set]}
+          cli_credentials: {call: [set]}
           # the cap of its legs' lines on the main canvas: canvas_ws's call and create, and
           # mcp's create (both of its named bundles are canvas_ws's too)
           canvas_root:
@@ -228,14 +232,14 @@ agents:
                 exec_bridge.tools: {cwd: "*", inherit_env: "*", shell: "*", allowed: "*", display_name: "*", delete_lock: "*"}
                 # a file view (canvas_ws, its line forced) or a bridge (mcp)
                 file_bridge.tools: {view: "*", path: "*", bridge: "*", root: "*", allow: "*", readonly: "*", display_name: "*", delete_lock: "*", can: "*"}
-                ai_chat.tools: {"*": "*"}
-                anthropic_backend.tools: {"*": "*"}
-                vllm_backend.tools: {"*": "*"}
-                ollama_backend.tools: {"*": "*"}
-                openai_backend.tools: {"*": "*"}
-                responses_backend.tools: {"*": "*"}
-                foundation_models_backend.tools: {"*": "*"}
-                py_agent.tools: {"*": "*"}
+                ai_chat.tools: &ai_chat {provider_id: "*", model: "*", caching: "*", context_titles: "*", context_async: "*", line_summaries: "*", render_cache_bytes: "*", context_window: "*", output_reserve: "*", context_strategy: "*", recent_n: "*", cache_primer_until: "*", transport_retries: "*", system_prompt: "*", file_bridge_id: "*", system_prompt_file: "*", pre_system_prompt: "*", post_system_prompt: "*", image_max_bytes: "*", image_max_pixels: "*", provider_capabilities: "*", temperature: "*", top_p: "*", top_k: "*", min_p: "*", effort: "*", presence_penalty: "*", frequency_penalty: "*", repetition_penalty: "*", no_repeat_ngram_size: "*", seed: "*", stop: "*", max_tokens: "*", memory_store_id: "*", display_name: "*", delete_lock: "*"}
+                anthropic_backend.tools: &anthropic_backend {endpoint: "*", model: "*", context_window: "*", thinking_display: "*", prices: "*", price_input_long_per_mtok: "*", price_output_long_per_mtok: "*", price_cache_write_1h_per_mtok: "*", long_context_tokens: "*", usage_log: "*", file_bridge_id: "*", credentials: "*", memory_store_id: "*", models: "*", caching: "*", call_form: "*", stream_idle_seconds: "*", display_name: "*", delete_lock: "*"}
+                vllm_backend.tools: &vllm_backend {endpoint: "*", model: "*", context_window: "*", kv_slots: "*", metrics_url: "*", kv_overflow: "*", server_dialect: "*", kv_ttl: "*", connect_timeout: "*", read_timeout: "*", stream_idle_seconds: "*", credentials: "*", memory_store_id: "*", models: "*", caching: "*", call_form: "*", display_name: "*", delete_lock: "*"}
+                ollama_backend.tools: &ollama_backend {endpoint: "*", model: "*", num_ctx: "*", caching: "*", call_form: "*", credentials: "*", memory_store_id: "*", stream_idle_seconds: "*", models: "*", prices: "*", context_window: "*", display_name: "*", delete_lock: "*"}
+                openai_backend.tools: &openai_backend {endpoint: "*", model: "*", temperature: "*", max_tokens: "*", caching: "*", call_form: "*", credentials: "*", memory_store_id: "*", stream_idle_seconds: "*", models: "*", prices: "*", context_window: "*", display_name: "*", delete_lock: "*"}
+                responses_backend.tools: &responses_backend {endpoint: "*", model: "*", caching: "*", call_form: "*", sampling: "*", credentials: "*", memory_store_id: "*", stream_idle_seconds: "*", models: "*", prices: "*", context_window: "*", display_name: "*", delete_lock: "*"}
+                foundation_models_backend.tools: &foundation_models_backend {caching: "*", call_form: "*", memory_store_id: "*", context_window: "*", display_name: "*", delete_lock: "*"}
+                py_agent.tools: &py_agent {command: "*", args: "*", verbs: "*", renderer: "*", folder: "*", inherit_env: "*", env: "*", starter: "*", display_name: "*", delete_lock: "*"}
                 mcp_client.tools: {url: "*", credentials: "*", display_name: "*", delete_lock: "*"}
                 canvas.tools: {main: false, display_name: "*", delete_lock: "*"}
           # the cap of the line a file view's create forces
@@ -274,16 +278,17 @@ agents:
                       display_name: "*"
                       delete_lock: "*"
                       can: {files: {call: [list, read, watch_path, unwatch_path, watch]}}
-                    ai_chat.tools: {"*": "*"}
-                    anthropic_backend.tools: {"*": "*"}
-                    vllm_backend.tools: {"*": "*"}
-                    ollama_backend.tools: {"*": "*"}
-                    openai_backend.tools: {"*": "*"}
-                    responses_backend.tools: {"*": "*"}
-                    foundation_models_backend.tools: {"*": "*"}
-                    py_agent.tools: {"*": "*"}
+                    ai_chat.tools: *ai_chat
+                    anthropic_backend.tools: *anthropic_backend
+                    vllm_backend.tools: *vllm_backend
+                    ollama_backend.tools: *ollama_backend
+                    openai_backend.tools: *openai_backend
+                    responses_backend.tools: *responses_backend
+                    foundation_models_backend.tools: *foundation_models_backend
+                    py_agent.tools: *py_agent
                     mcp_client.tools: {url: "*", credentials: "*", display_name: "*", delete_lock: "*"}
                     canvas.tools: {main: false, display_name: "*", delete_lock: "*"}
+              page_credentials: {call: [set]}
               # the sidebar beside the canvas: its lists draw by their own renderers (#904)
               sidebar: {call: [web_call, reflect, watch]}
               # the person's answer to a chat's question: the page sends it, never a chat (#918)
@@ -306,6 +311,7 @@ agents:
             can:
               # what a coding CLI makes on the main canvas: file bridges and MCP servers;
               # never a terminal (#917)
+              cli_credentials: {call: [set]}
               canvas_root:
                 create:
                   who: ["*"]
@@ -335,9 +341,10 @@ agents:
         person_id: user
         can:
           # the main canvas: its cells, made as the canvas once the asker's own lines
-          # allowed them (the page's, the coding CLI's), and placed by it; it holds the
-          # whole tree below it, so it hands a new chat its line on the provider it makes
-          # (what it hands out is still only its own lines)
+          # allowed them (the page's, the coding CLI's), and placed by it. A line it hands
+          # a new chat on the provider it made is judged over that id's whole tree, so its
+          # create line names no bundle (the legs' lines above it, `web`'s cap among them,
+          # do)
           canvas_root: {create: {who: ["*"], what: "*"}}
           # a chat's store line (its rows, `copy` of them to a fork it makes) and the
           # canvas's own state

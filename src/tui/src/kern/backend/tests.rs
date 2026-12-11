@@ -117,6 +117,7 @@ async fn world(name: &str) -> (Host, PathBuf) {
     kernel.bundles.register("painted.tools", Painted);
     kernel.bundles.register("late.tools", Late);
     kernel.bundles.register("plain.tools", Plain);
+    kernel.bundles.register("keyer.tools", Keyer);
     let kernel = Arc::new(kernel);
     let mut meta = Map::new();
     meta.insert("guid".into(), json!("g0"));
@@ -601,5 +602,63 @@ async fn another_web_call_holder_is_judged_as_itself() {
     let r = fantastic_kernel::test_support::as_agent("other", fantastic_kernel::test_support::settled(&h.kernel, vec![item])).await.remove(0).result;
     assert!(r.get("error").is_some(), "its own lines make no child: {r}");
     assert!(!h.kernel.exists("by_other"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A test agent that stands in for a canvas flow: on `ping` it sends the key's call to
+/// `creds` through [`By::asker_secret`], for the asker of its own dispatch.
+struct Keyer;
+
+#[async_trait]
+impl Handler for Keyer {
+    type Call = cell_verbs::Call;
+    fn name(&self) -> &str {
+        "keyer.tools"
+    }
+    fn man(&self) -> &'static str {
+        "A test agent that stores a key as its asker."
+    }
+    fn verbs(&self) -> &'static [fantastic_kernel::Verb] {
+        cell_verbs::VERBS
+    }
+    fn record(&self) -> &'static fantastic_kernel::RecordDecl {
+        fantastic_kernel::fixture_record!()
+    }
+    async fn handle(&self, _id: &AgentId, _call: Self::Call, k: &Arc<Kernel>) -> Result<Reply, BundleError> {
+        let h = Host { kernel: Arc::clone(k), cfg: ClientCfg::here(), root: "kernel".to_string() };
+        let by = By::here();
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        by.asker_secret(&h, "creds", json!({"type": "ping"}), &[], move |out| async move {
+            let _ = tx.send(out.result);
+        })
+        .await;
+        Ok(Some(rx.await.unwrap_or_default()))
+    }
+}
+
+/// A key a page verb was given is written by a call checked as the asker (#917): the page
+/// leg's call on the store reaches the store only when the leg holds the line.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_page_key_is_set_only_when_the_leg_holds_the_store_line() {
+    let (h, dir) = world("web-leg-key").await;
+    let ws = crate::kern::web::CANVAS_WS_ID;
+    for (id, module) in [(ws, "plain.tools"), ("creds", "plain.tools"), ("keyer", "keyer.tools")] {
+        let r = op(&h, "kernel", json!({"type": "create_agent", "parent_id": "kernel", "id": id, "handler_module": module})).await;
+        assert!(r.get("error").is_none(), "{r}");
+    }
+    fantastic_kernel::test_support::grant(&h.kernel, ws, "keyer", json!({"call": ["ping"]}));
+    let ask = || {
+        let h = h.clone();
+        async move {
+            let item = Item::new(AgentId::from("keyer"), json!({"type": "ping"}));
+            fantastic_kernel::test_support::as_agent(ws, fantastic_kernel::test_support::settled(&h.kernel, vec![item])).await.remove(0).result
+        }
+    };
+    let r = ask().await;
+    assert!(r.get("error").is_some() && r.get("pong").is_none(), "no line, no call: {r}");
+    fantastic_kernel::test_support::grant(&h.kernel, ws, "creds", json!({"call": ["ping"]}));
+    // the keyer holds no line of its own on `creds`: the call is the page leg's
+    let r = ask().await;
+    assert_eq!(r["pong"], true, "the line lets the call reach the store: {r}");
     let _ = std::fs::remove_dir_all(&dir);
 }
