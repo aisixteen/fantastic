@@ -13,7 +13,7 @@ serde = { version = "1", features = ["derive"] }
 schemars = { version = "0.8", features = ["preserve_order"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 futures-util = "0.3"
-# the line-summary event name only
+# the line-summary event name, and the line and pause a chat holds when the list starts (#709)
 fantastic-ai = { path = "../../../lib/rust/crates/fantastic-ai" }
 tokio = { version = "1.40", features = ["sync", "time", "rt"] }
 
