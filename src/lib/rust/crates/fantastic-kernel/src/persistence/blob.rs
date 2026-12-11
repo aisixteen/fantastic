@@ -222,15 +222,10 @@ pub async fn load_blob(
         return Ok(decoded_blob(&name, chunks));
     }
     if last.get("reason").and_then(Value::as_str) == Some("unauthorized") {
+        let e = crate::refusal::error_text(&last)
+            .unwrap_or_else(|| crate::refusal::text("load_blob.refused.default", &[]));
         let mut out = json!({
-            "error": crate::refusal::text(
-                "load_blob.refused",
-                &[(
-                    "e",
-                    &crate::refusal::error_text(&last)
-                        .unwrap_or_else(|| crate::refusal::text("load_blob.refused.default", &[])),
-                )],
-            ),
+            "error": crate::refusal::text("load_blob.refused", &[("e", &e)]),
             "reason": "unauthorized",
         });
         if let Some(h) = last.get("hint").filter(|v| !v.is_null() && v.as_str() != Some("")) {
