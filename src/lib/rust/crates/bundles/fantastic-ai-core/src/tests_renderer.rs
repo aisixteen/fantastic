@@ -26,6 +26,18 @@ fn exec_end_message_is_muted_and_formatted() {
     }
 }
 
+/// #994: a gone view does nothing more, and a redraw during this view's own call keeps what
+/// that call drew live; the behaviour is run in src/tui/web/canvas/tests/chat_view_live.test.ts,
+/// this keeps the renderer's parts.
+#[test]
+fn gone_view_stops_and_redraw_keeps_live_parts() {
+    let source = AiChatBundle.renderer(&Map::new()).expect("the chat has a renderer");
+    for kept in ["if (gone || !p || typeof p !== \"object\") return;", "live.push(node);", "if (soft && pending.length > 0) return false;", "kept.forEach(push);"] {
+        assert!(source.contains(kept), "the renderer keeps {kept}");
+    }
+    assert!(!source.contains("if (soft && (inflight !== null"), "a redraw is not held by this view's running call");
+}
+
 /// The chat's ratatui view parses, draws the conversation it is given, shows the pass it
 /// is in, sends the composer's text with `send`, and subscribes with the front end's row inbox.
 #[test]
