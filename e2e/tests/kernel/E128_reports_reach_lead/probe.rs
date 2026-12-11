@@ -23,7 +23,7 @@
 
 use fantastic_e2e::ai::toolparse::send_text;
 use fantastic_e2e::host::{ensure_runtime, runtime, HostKernel};
-use fantastic_e2e::kernel_fx::{content_text, idle};
+use fantastic_e2e::kernel_fx::{content_text, idle, last_user};
 use fantastic_e2e::lines::{all, call};
 use fantastic_e2e::fixtures::{provider};
 use fantastic_e2e::mocks::Mock;
@@ -88,6 +88,18 @@ async fn until(what: &str, m: &Mock, cond: impl Fn(&Mock) -> bool, bound: f64) -
     }
     println!("  (waited {bound}s for {what})");
     false
+}
+
+/// THE ABSENCE PROOF: a marker send to `aid`. Requests reach a model in order, so the
+/// marker's request standing at index `n` means exactly `n` requests came before it: no
+/// stray one in between. Returns that index.
+async fn marker(hk: &HostKernel, c: &mut Checks, aid: &str, m: &Mock, token: &str) -> Result<usize> {
+    let text = format!("MARKER-{token} for {aid}");
+    let out = hk.send(aid, json!({"type": "send", "text": text})).await?;
+    c.need(out["accepted"] == true, format!("{aid}'s marker is accepted: {}", short(&out, 160)));
+    let landed = until(&format!("{aid}'s marker request"), m, |m| m.passes().iter().any(|p| last_user(p).contains(&text)), 60.0).await;
+    c.need(landed, format!("{aid}'s marker request reached its model"));
+    Ok(m.passes().iter().position(|p| last_user(p).contains(&text)).unwrap_or_else(|| m.pass_count()))
 }
 
 async fn make(hk: &HostKernel, c: &mut Checks, aid: &str, mock: &Mock, model: &str, mut can: Map<String, Value>) -> Result<()> {
@@ -157,9 +169,17 @@ async fn steps(hk: &HostKernel, lead_m: &Mock, work_m: &[Mock], token: &str, c: 
     )
     .await;
     c.need(all_read && idle(hk, &quiet_ids, Duration::from_secs(60)).await?, "the lead read every report and every AI is quiet");
-    tokio::time::sleep(Duration::from_millis(500)).await; // an ABSENCE window: a stray extra pass would show here; no event says none came
+    // a stray extra pass would stand before a later marker's request: the lead's marker
+    // closes its passes, each worker's marker its own
+    let lead_end = marker(hk, c, LEAD, lead_m, token).await?;
+    let mut worker_end = Vec::new();
+    for (w, m) in WORKERS.iter().zip(work_m) {
+        worker_end.push(marker(hk, c, w, m, token).await?);
+    }
+    c.need(idle(hk, &quiet_ids, Duration::from_secs(60)).await?, "every AI is quiet after the markers");
 
     let passes = lead_m.passes();
+    let passes = &passes[..lead_end.min(passes.len())];
     let after = &passes[kicked.min(passes.len())..];
     for (i, t) in after.iter().enumerate() {
         let msgs: Vec<String> = fresh(&t.body_or_empty()).iter().flat_map(|u| u.chars().take(300).collect::<String>().lines().map(|l| format!("     {l}")).collect::<Vec<_>>()).collect();
@@ -189,8 +209,8 @@ async fn steps(hk: &HostKernel, lead_m: &Mock, work_m: &[Mock], token: &str, c: 
         );
         let first = after.iter().position(|t| users(&t.body_or_empty()).iter().any(|u| u.contains(&report(token, w))));
         c.need(first.is_some(), format!("a lead pass read {w}'s report: first in pass {first:?}"));
-        let n = work_m[i].pass_count();
-        c.need(n == 1, format!("{w} made exactly one request (its send's ack woke nothing): {n}"));
+        let n = worker_end[i];
+        c.need(n == 1, format!("{w} made exactly one request before its marker (its send's ack woke nothing): {n}"));
     }
     let ps = hk.send("kernel", json!({"type": "ps"})).await?;
     let provs: Vec<String> = quiet_ids.iter().map(|a| format!("{a}_prov")).collect();
