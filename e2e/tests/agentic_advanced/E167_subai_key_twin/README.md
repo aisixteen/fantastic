@@ -16,7 +16,7 @@ a model-made agent: a `can` the builder writes replaces the whole field.
    with the key, no request refused;
 2. the builder rewrites `hour_ai`'s `can` without the key line; a tick fails
    `no agent 'creds'` and never reaches `H`;
-3. the builder rewrites it with the line kept; a tick completes on `H` with the key.
+3. the builder rewrites it with the line kept and writes the provider's `can` back (its create line forces that `can`; the creator may write it up to that value); a tick completes on `H` with the key.
 
 ```sh
 cargo run --manifest-path e2e/Cargo.toml --locked -- --no-model --id subai_key_twin
