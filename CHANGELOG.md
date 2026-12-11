@@ -5,6 +5,7 @@ the wire protocol and on-disk `.fantastic/` format may change between releases.
 
 ## [Unreleased]
 
+- TUI (#871): the left pane is drawn only by the three agents' renderers, picked by bundle name (`src/tui/src/ui/left/`): the sidebar lays out its parts, and the kernel list and the agent list each draw, take their keys, clicks and wheel and give their width. The frame, the keys and the mouse no longer name the kernel list's or the tree's code. Nothing changes on screen.
 - TUI (#931, #998): the file bridge and its file and folder views, and the AI chat, draw themselves in the terminal with ratatui views (`file_ratatui.json`, `folder_ratatui.json`, `bridge_ratatui.json`, `chat_ratatui.json`). The chat view lists its rows, shows the pass it is in (`status`) and sends the composer's text with `send`; the file views browse and read only (the in-terminal edit and save are gone). Removed: the TUI's own AI and files panels, `PanelKind::of` / `choose` (a panel is picked by the agent's id and its view, never by handler module), and the own-rows read of `Host::rows` (it reads the kernel's execution rows only; the open-questions page and badges that were derived from a chat's own rows are gone with it).
 - Removed (#919): the anthropic provider's `usage` verb no longer takes `reset`; the counts are never zeroed by a call.
 - Canvas typecheck (#915): `tools/tsgo/SHA256SUMS` pins `darwin-arm64` beside `linux-x64`, so `scripts/tsgo.sh` typechecks on an Apple-silicon Mac; `tests/tsgo_pins.test.ts` checks the manifest names both.
