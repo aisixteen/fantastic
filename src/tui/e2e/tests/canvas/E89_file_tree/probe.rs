@@ -144,6 +144,7 @@ async fn run(rig: &mut Rig, r: &mut Checks, info: &mut Map<String, Value>) -> Re
                 gone_src = true;
                 break;
             }
+            // NO EVENT: the bridge's held paths are read by a call; its unwatch gives no notice to the run
             tokio::time::sleep(Duration::from_millis(250)).await;
         }
         r.set("j2 collapsing src unwatches it", gone_src);
@@ -151,10 +152,7 @@ async fn run(rig: &mut Rig, r: &mut Checks, info: &mut Map<String, Value>) -> Re
         // file or folder view outlives its cells (#150, "one live object per path"), and its relay
         // lives with it until the view is deleted (`routeOf`), so its path is no leak
         // the follower's view of docs/a.md is written by its agent's writer: wait until the disk shows it
-        let seen = Instant::now() + Duration::from_secs(10);
-        while Instant::now() < seen && !view_ids(&rig.proj).contains_key("docs/a.md") {
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
+        fantastic_e2e::fswatch::until(&rig.proj, || view_ids(&rig.proj).contains_key("docs/a.md"), 10.0).await;
         // the cells close with the canvas's `hide`: the view agents stay, as views outlived their cells
         for cid in [TREE, PIN, FOLLOW] {
             rig.web_call(CANVAS, CANVAS, json!({"type": "hide", "id": cid})).await?;
@@ -169,6 +167,7 @@ async fn run(rig: &mut Rig, r: &mut Checks, info: &mut Map<String, Value>) -> Re
             if !held.iter().any(|p| leaks.contains(p)) {
                 break;
             }
+            // NO EVENT: the bridge's held paths are read by a call; its unwatch gives no notice to the run
             tokio::time::sleep(Duration::from_millis(250)).await;
         }
         r.set("10 no watch of the cells' is left", !held.iter().any(|p| leaks.contains(p)));
@@ -188,6 +187,7 @@ async fn run(rig: &mut Rig, r: &mut Checks, info: &mut Map<String, Value>) -> Re
             if !held12.iter().any(|p| exempt.contains(&p.as_str())) {
                 break;
             }
+            // NO EVENT: the bridge's held paths are read by a call; its unwatch gives no notice to the run
             tokio::time::sleep(Duration::from_millis(250)).await;
         }
         r.set("12 deleting the exempted views releases their relays", !exempt.is_empty() && !held12.iter().any(|p| exempt.contains(&p.as_str())));

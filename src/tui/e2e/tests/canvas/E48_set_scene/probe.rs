@@ -8,7 +8,6 @@ use fantastic_e2e::value::{py_bool};
 use fantastic_e2e::verdict::Outcome;
 use fantastic_e2e::Result;
 use serde_json::{json, Value};
-use std::time::Duration;
 
 pub const PROBE: Probe = Probe { id: "set_scene", endpoints: &[], roster: &[], run: |ctx| Box::pin(main(ctx)) };
 
@@ -17,8 +16,8 @@ async fn drive(rig: &mut Rig) -> Result<(String, Vec<String>, Value)> {
     let total = rig.limits["total_seconds"].as_f64().unwrap_or(0.0);
     let quiet = rig.limits["quiet_seconds"].as_f64().unwrap_or(0.0);
     let (_done, said) = ask(rig, &rp, 250, 300, "Make the canvas background a slow blue gradient.", total, quiet).await?;
-    // NO EVENT: the scene's console logs arrive with no mark of the last one
-    tokio::time::sleep(Duration::from_secs(2)).await;
+    // NO EVENT: the scene script marks nothing when it has finished logging; the settled page is the stand-in
+    rp.settled().await?;
     let logs = rp.logs();
     // the background is the canvas's own state, read while the host runs
     let state = rig.canvas_state("canvas_root").await?;

@@ -255,6 +255,7 @@ async fn profile(pg: &Page, secs: f64) -> Result<Vec<String>> {
     pg.cdp("Profiler.enable", json!({})).await?;
     pg.cdp("Profiler.setSamplingInterval", json!({"interval": 500})).await?;
     pg.cdp("Profiler.start", json!({})).await?;
+    // NO EVENT: the profile's sampling window is the subject (a fixed span of the page's work)
     tokio::time::sleep(Duration::from_secs_f64(secs)).await;
     let prof = pg.cdp("Profiler.stop", json!({})).await?;
     Ok(profile_top(&prof["profile"]))
@@ -300,14 +301,15 @@ fn trace_top(events: &[Value], secs: f64) -> Map<String, Value> {
 async fn trace(pg: &Page, secs: f64) -> Result<Map<String, Value>> {
     pg.keep_trace();
     pg.cdp("Tracing.start", json!({"categories": "devtools.timeline,disabled-by-default-devtools.timeline,toplevel,viz,cc,gpu", "transferMode": "ReportEvents"})).await?;
+    // NO EVENT: the trace window is the subject (a fixed span of the page's work)
     tokio::time::sleep(Duration::from_secs_f64(secs)).await;
     pg.cdp("Tracing.end", json!({})).await?;
     for _ in 0..200 {
         if pg.trace().1 {
             break;
         }
-        pg.js("1").await?;
-        tokio::time::sleep(Duration::from_millis(50)).await;
+        // the trace's last chunk arrives as a Chrome message: the next page frame pumps it in
+        pg.frames(1).await?;
     }
     Ok(trace_top(&pg.trace().0, secs))
 }
@@ -367,6 +369,7 @@ async fn run(rig: &mut Rig, c: &Cfg, r: &mut Map<String, Value>, info: &mut Map<
         if cells >= n as i64 {
             break;
         }
+        // NO EVENT: the boot timeline is a sample of the cell count on a 5 s period (the subject)
         tokio::time::sleep(Duration::from_secs(5)).await;
     }
     info.insert("boot_timeline".into(), json!(tl));
@@ -421,7 +424,7 @@ async fn run(rig: &mut Rig, c: &Cfg, r: &mut Map<String, Value>, info: &mut Map<
     };
     info.insert("streams_started".into(), json!(if stream_on { format!("{}/{n}", started.iter().filter(|x| **x).count()) } else { "off".to_string() }));
     r.insert("streams_started".into(), json!(!stream_on || started.iter().all(|x| *x)));
-    tokio::time::sleep(Duration::from_secs(2)).await;
+    pg.settled().await?; // the streams' first lines are drawn and the frames' transitions ended
     if env_is("LOAD_PROFILE", "1") {
         info.insert("profile_load".into(), json!(profile(pg, 4.0).await?));
     }
@@ -443,7 +446,7 @@ async fn run(rig: &mut Rig, c: &Cfg, r: &mut Map<String, Value>, info: &mut Map<
                 if !js.is_empty() {
                     pg.js(&js).await?;
                 }
-                tokio::time::sleep(Duration::from_secs(3)).await;
+                pg.settled().await?; // the style change is drawn; the fps read after it is the measurement
                 res.push(format!("{name}: {} fps", pg.js(FPS_JS).await?));
             }
             info.insert("experiments".into(), json!(res));
@@ -469,7 +472,7 @@ async fn run(rig: &mut Rig, c: &Cfg, r: &mut Map<String, Value>, info: &mut Map<
             if !c.is_empty() {
                 pg.js(&css(c)).await?;
             }
-            tokio::time::sleep(Duration::from_millis(1500)).await;
+            pg.settled().await?; // the style change is drawn; the fps read after it is the measurement
             res.push(format!("{name}: {} fps", pg.js(FPS_JS).await?));
         }
         if !exps.is_empty() {
@@ -479,6 +482,7 @@ async fn run(rig: &mut Rig, c: &Cfg, r: &mut Map<String, Value>, info: &mut Map<
     // the page's WebSocket traffic: frames and bytes per second, each way
     pg.count_ws_frames();
     pg.cdp("Network.enable", json!({})).await?;
+    // NO EVENT: the traffic rate is counted over a fixed 3 s window (the subject)
     tokio::time::sleep(Duration::from_secs(3)).await;
     pg.cdp("Network.disable", json!({})).await?;
     let wf = pg.ws_frames();
@@ -514,14 +518,9 @@ async fn run(rig: &mut Rig, c: &Cfg, r: &mut Map<String, Value>, info: &mut Map<
             let mk = format!("MK{}", token_hex3());
             pg.js(&arm(cid, &mk)).await?;
             type_into(pg, cid, &format!(": {mk}")).await?;
-            let mut ms = Value::Null;
-            for _ in 0..500 {
-                ms = pg.js(&format!("window.__lat && window.__lat[{}]", q(&mk))).await?;
-                if !ms.is_null() {
-                    break;
-                }
-                tokio::time::sleep(Duration::from_millis(10)).await;
-            }
+            // the page's own change events end the wait (the guard bounds a marker that never draws)
+            pg.until(&format!("window.__lat && window.__lat[{}] != null", q(&mk)), 5.0).await?;
+            let ms = pg.js(&format!("window.__lat && window.__lat[{}]", q(&mk))).await?;
             lat.push(ms.as_f64().unwrap_or(5000.0));
         }
     }

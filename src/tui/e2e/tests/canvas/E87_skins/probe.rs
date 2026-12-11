@@ -9,7 +9,6 @@ use fantastic_e2e::value::truthy;
 use fantastic_e2e::verdict::Outcome;
 use fantastic_e2e::Result;
 use serde_json::{json, Map, Value};
-use std::time::Duration;
 
 pub const PROBE: Probe = Probe { id: "skins", endpoints: &[], roster: &[], run: |ctx| Box::pin(main(ctx)) };
 
@@ -91,7 +90,7 @@ async fn run(rig: &mut Rig, info: &mut Map<String, Value>, fit: bool) -> Result<
             refused.insert(v.to_string(), reply.get("reason").cloned().unwrap_or(Value::Null));
         }
         info.insert("3_refused".into(), Value::Object(refused));
-        tokio::time::sleep(Duration::from_millis(500)).await;
+        pg.settled().await?; // an absence check: the refused calls had their frames and transitions to change the skin
         info.insert("3_unchanged".into(), pg.js(&format!("{SKIN} === 'dark' && {} === 'rgba(15, 15, 25, 0.88)'", bezel())).await?);
         // 4: the canvas state holds no skin choice (a plain tab writes none)
         info.insert("4_record".into(), rig.canvas_state(CANVAS).await?);

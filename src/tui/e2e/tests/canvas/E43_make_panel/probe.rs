@@ -10,7 +10,6 @@ use fantastic_e2e::value::{py_bool};
 use fantastic_e2e::verdict::Outcome;
 use fantastic_e2e::Result;
 use serde_json::{json, Value};
-use std::time::Duration;
 
 pub const PROBE: Probe = Probe { id: "make_panel", endpoints: &[], roster: &[], run: |ctx| Box::pin(main(ctx)) };
 
@@ -39,6 +38,9 @@ fn made_panels(state: &Value) -> Vec<String> {
         .collect()
 }
 
+/// A frame's text once it holds the calculator's two inputs.
+const FRAME_TEXT: &str = "document.querySelectorAll('input').length>=2 ? document.body.innerText : null";
+
 async fn drive(rig: &mut Rig) -> Result<(String, Vec<String>, Option<String>)> {
     let rp = rig.page(DEFAULT_SIZE.0, DEFAULT_SIZE.1, &[]).await?;
     let total = rig.limits["total_seconds"].as_f64().unwrap_or(0.0);
@@ -53,10 +55,11 @@ async fn drive(rig: &mut Rig) -> Result<(String, Vec<String>, Option<String>)> {
         quiet,
     )
     .await?;
-    // NO EVENT: the made cells land on disk with no mark
-    tokio::time::sleep(Duration::from_secs(2)).await;
+    // the made cells are in the canvas's state once it has applied them: read again at the page's changes
+    rp.until_fn(10.0, || async { Ok(!made_panels(&rig.canvas_state("canvas_root").await?).is_empty()) }).await?;
     // the panels made: the canvas's children whose bundle has a renderer (the AI's own chat aside)
     let made = made_panels(&rig.canvas_state("canvas_root").await?);
+    let before = frame_eval(&rp, FRAME_TEXT, None).await?;
     // drive it in WHATEVER frame body holds it (each is its own shadow root)
     let drove = frame_eval(
         &rp,
@@ -68,9 +71,9 @@ async fn drive(rig: &mut Rig) -> Result<(String, Vec<String>, Option<String>)> {
     .await?;
     let mut got = None;
     if drove.iter().any(truthy) {
-        // NO EVENT: the panel's script answers its inputs inside a frame, which marks nothing
-        tokio::time::sleep(Duration::from_secs(1)).await;
-        let texts = frame_eval(&rp, "document.querySelectorAll('input').length>=2 ? document.body.innerText : null", None).await?;
+        // the panel's script answers inside a frame: its text changes from what it was before the click
+        rp.until_fn(5.0, || async { Ok(frame_eval(&rp, FRAME_TEXT, None).await? != before) }).await?;
+        let texts = frame_eval(&rp, FRAME_TEXT, None).await?;
         got = texts.iter().find(|t| truthy(t)).map(|t| t.as_str().map_or_else(|| t.to_string(), str::to_string));
     }
     rig.close_page(rp).await?;

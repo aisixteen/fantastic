@@ -8,7 +8,6 @@ use fantastic_e2e::value::{py_bool};
 use fantastic_e2e::verdict::Outcome;
 use fantastic_e2e::Result;
 use serde_json::{json, Map, Value};
-use std::time::Duration;
 
 pub const PROBE: Probe = Probe { id: "lay_out", endpoints: &[], roster: &[], run: |ctx| Box::pin(main(ctx)) };
 
@@ -25,9 +24,14 @@ async fn drive(rig: &mut Rig) -> Result<((bool, String), Map<String, Value>)> {
     let total = rig.limits["total_seconds"].as_f64().unwrap_or(0.0);
     let quiet = rig.limits["quiet_seconds"].as_f64().unwrap_or(0.0);
     let r = ask(rig, &rp, 250, 300, "Put the six slides in one row, in order, left to right.", total, quiet).await?;
-    // NO EVENT: the canvas applies its children's `agent_updated` after the model's
-    // pass ends, and no mark says it has applied the last one
-    tokio::time::sleep(Duration::from_secs(2)).await;
+    // the canvas applies its children's `agent_updated` after the model's pass ends: each read of
+    // its state is asked again at the page's next change, until the six x's rise (10 s is the guard)
+    rp.until_fn(10.0, || async {
+        let rects = rig.rects("canvas_root").await?;
+        let xs: Vec<f64> = (1..=6).map(|n| rects.get(&format!("s{n}")).and_then(|r| r["x"].as_f64()).unwrap_or(f64::NAN)).collect();
+        Ok(xs.windows(2).all(|w| w[0] < w[1]))
+    })
+    .await?;
     // where the cells sit: the canvas's own state, read while the host runs
     let rects = rig.rects("canvas_root").await?;
     rig.close_page(rp).await?;

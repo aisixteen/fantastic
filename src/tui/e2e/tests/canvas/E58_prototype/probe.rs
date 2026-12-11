@@ -57,14 +57,8 @@ async fn top(pg: &Page) -> Result<i64> {
 /// The page's largest number grows by ≥ 2 within `secs`.
 async fn grows(pg: &Page, secs: f64) -> Result<bool> {
     let start = top(pg).await?;
-    for _ in 0..(secs * 2.0) as u64 {
-        // NO EVENT: the page's count is pixels/text with no event to the run
-        tokio::time::sleep(Duration::from_millis(500)).await;
-        if top(pg).await? >= start + 2 {
-            return Ok(true);
-        }
-    }
-    Ok(false)
+    // the page's own changes (DOM, else its frames) wake each read; `secs` is the guard
+    pg.until_fn(secs, || async { Ok(top(pg).await? >= start + 2) }).await
 }
 
 /// After a 3 s grace, the largest number holds for 5 s.
@@ -80,16 +74,15 @@ async fn still(pg: &Page) -> Result<bool> {
 /// Three successive multiples of 10 seen OVER TIME (a panel may show only the latest
 /// value, so they need not be on the page at once).
 async fn by_ten(pg: &Page, secs: f64) -> Result<bool> {
-    let mut seen: BTreeSet<i64> = BTreeSet::new();
-    for _ in 0..(secs * 2.0) as u64 {
-        seen.extend(numbers(&texts(pg).await?).into_iter().filter(|n| *n > 0 && n % 10 == 0));
-        if seen.iter().any(|n| seen.contains(&(n + 10)) && seen.contains(&(n + 20))) {
-            return Ok(true);
-        }
-        // NO EVENT: the page's count is text with no event to the run
-        tokio::time::sleep(Duration::from_millis(500)).await;
-    }
-    Ok(false)
+    let seen = std::sync::Mutex::new(BTreeSet::<i64>::new());
+    // the page's own changes (DOM, else its frames) wake each read; `secs` is the guard
+    pg.until_fn(secs, || async {
+        let now = numbers(&texts(pg).await?);
+        let mut seen = seen.lock().expect("lock");
+        seen.extend(now.into_iter().filter(|n| *n > 0 && n % 10 == 0));
+        Ok(seen.iter().any(|n| seen.contains(&(n + 10)) && seen.contains(&(n + 20))))
+    })
+    .await
 }
 
 /// A panel showing ONE number, a multiple of 10 (a label beside it is fine; a log has many).
@@ -141,8 +134,8 @@ async fn drive(rig: &mut Rig, t0: SystemTime) -> Result<(Map<String, Value>, Val
     let rp = rig.page(1900, 1100, &[]).await?;
     // pass 1: its limit, less pass 2 and both passes' clicks
     let (done1, said1) = ask(rig, &rp, 250, 300, ASK, p1, quiet).await?;
-    // NO EVENT: the made scripts land on disk with no mark
-    tokio::time::sleep(Duration::from_secs(3)).await;
+    // the made scripts land on disk: the project's file events wake each read (10 s is the guard)
+    fantastic_e2e::fswatch::until(&rig.proj, || !made_script(rig, t0).is_empty(), 10.0).await;
     let scripts = made_script(rig, t0);
     let names: Vec<String> = scripts.iter().map(|s| std::path::Path::new(s).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()).collect();
     let execs = exec_agents(rig);
@@ -160,8 +153,7 @@ async fn drive(rig: &mut Rig, t0: SystemTime) -> Result<(Map<String, Value>, Val
     r.insert("stops".into(), json!(counts && stop && still(&rp).await?));
     say(&rp, CHANGE, 0).await?;
     let done2 = wait_quiet(&rp, p2, quiet, 0).await?;
-    // NO EVENT: the changed panel's frame reloads with no mark
-    tokio::time::sleep(Duration::from_secs(3)).await;
+    rp.settled().await?; // the changed panel's frame has reloaded and drawn
     let start2 = click_button(&rp, "start", 8.0).await?;
     r.insert("start2_clicked".into(), json!(start2));
     r.insert("counts_by_10".into(), json!(start2 && by_ten(&rp, 30.0).await?));

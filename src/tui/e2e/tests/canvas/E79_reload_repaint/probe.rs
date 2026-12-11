@@ -20,7 +20,6 @@ use fantastic_e2e::verdict::Outcome;
 use fantastic_e2e::Result;
 use regex::Regex;
 use serde_json::{json, Map, Value};
-use std::time::Duration;
 
 pub const PROBE: Probe = Probe { id: "reload_repaint", endpoints: &[], roster: &[], run: |ctx| Box::pin(main(ctx)) };
 
@@ -61,14 +60,15 @@ async fn drive(rig: &mut Rig, r: &mut Vec<(&'static str, bool)>, info: &mut Map<
     let pg = rig.page(1400, 900, &[]).await?;
     let painted = format!("/PAINT-\\d+/.test({})", term_text());
     r.push(("painted", pg.until(&painted, 20.0).await?));
-    tokio::time::sleep(Duration::from_millis(1500)).await; // every resize of the first fit answered
+    pg.settled().await?; // the first fit's resizes are answered once the page has drawn and its transitions ended
     let before = paints(pg.js(&term_text()).await?.as_str().unwrap_or(""));
     info.insert("before".into(), json!(before));
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0.0, |d| d.as_secs_f64());
     info.insert("reload_at".into(), json!(format!("{now:.3}")));
     pg.open(&rig.url).await?;
     r.push(("reattached", pg.until(&painted, 20.0).await?));
-    tokio::time::sleep(Duration::from_secs(2)).await;
+    // the repaint is the painter's next PAINT line past the count read before the reload (the guard bounds a stall)
+    pg.until(&format!("Math.max(0, ...[...String({}).matchAll(/PAINT-(\\d+)/g)].map(m => +m[1])) > {before}", term_text()), 20.0).await?;
     let text = pg.js(&term_text()).await?.as_str().unwrap_or("").to_string();
     let after = paints(&text);
     info.insert("after".into(), json!(after));

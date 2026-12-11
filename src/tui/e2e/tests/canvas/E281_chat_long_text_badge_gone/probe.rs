@@ -48,7 +48,7 @@ fn len_of(v: &Value) -> usize {
     v.as_array().map_or(0, Vec::len)
 }
 
-/// The chat's rows once `pred` holds of them, polled for `secs`.
+/// The chat's rows once `pred` holds of them, read at each change of the page for `secs`.
 async fn until(pg: &Page, pred: impl Fn(&Value) -> bool, secs: f64) -> Result<Value> {
     let got = std::sync::Mutex::new(json!({}));
     pg.until_fn(secs, || async {

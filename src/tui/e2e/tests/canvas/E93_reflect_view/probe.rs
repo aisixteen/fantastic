@@ -13,7 +13,6 @@ use fantastic_e2e::probe::{Ctx, Probe};
 use fantastic_e2e::verdict::Outcome;
 use fantastic_e2e::Result;
 use serde_json::{json, Map, Value};
-use std::time::Duration;
 
 pub const PROBE: Probe = Probe { id: "reflect_view", endpoints: &[], roster: &[], run: |ctx| Box::pin(main(ctx)) };
 
@@ -39,13 +38,7 @@ async fn drawn(pg: &Page, text: &str, secs: f64) -> Result<bool> {
         "[...document.querySelectorAll('.agent-frame .frame-body')].some(b=>(b.shadowRoot?.getElementById('e92')?.textContent||'')==={})",
         json!(text)
     );
-    for _ in 0..((secs * 5.0) as u64) {
-        if pg.js_true(&expr).await? {
-            return Ok(true);
-        }
-        tokio::time::sleep(Duration::from_millis(200)).await;
-    }
-    Ok(false)
+    pg.until(&expr, secs).await
 }
 
 async fn run(rig: &mut Rig, r: &mut Checks, info: &mut Map<String, Value>) -> Result<()> {
