@@ -81,7 +81,6 @@ fn f(v: &Value) -> f64 {
 async fn run(rig: &mut Rig, info: &mut Map<String, Value>, width: u32) -> Result<()> {
     let pg = rig.page(width, 800, &[]).await?;
     pg.until("document.querySelectorAll('.agent-frame').length === 3", 30.0).await?;
-    eprintln!("E70 three frames up");
     pg.until("[...document.querySelectorAll('.agent-frame .frame-body')].some(b=>b.xterm && b.xterm.buffer.active.length > 0)", 30.0).await?;
     pg.settled().await?;
     for i in 0..5 {
@@ -93,7 +92,6 @@ async fn run(rig: &mut Rig, info: &mut Map<String, Value>, width: u32) -> Result
     // over an animated background
     rig.web_call(CANVAS, CANVAS, json!({"type": "bg", "source": BG})).await?;
     pg.settled().await?; // the background is drawn
-    eprintln!("E70 background drawn");
     if width >= 768 {
         // desktop: the chrome (and its blur) shows on the cell pointed at
         if let Some(body) = pg.rect(".agent-frame[data-id=term] .frame-body").await? {
@@ -110,7 +108,6 @@ async fn run(rig: &mut Rig, info: &mut Map<String, Value>, width: u32) -> Result
     }
     info.insert("shipped_fps".into(), pg.js(FPS).await?);
     info.insert("shipped_gpu_cpu".into(), json!((cpu.iter().sum::<f64>() / cpu.len() as f64).round_ties_even() as i64));
-    eprintln!("E70 shipped sample taken");
     // the chrome carries no backdrop blur (styles.ts:35-37, 67): every rendered element is read from computed style, not a timing control
     info.insert("blur_walk".into(), pg.js(BLUR_WALK).await?);
     // two 3 s windows, averaged: one window is too noisy to gate on
@@ -128,7 +125,6 @@ async fn run(rig: &mut Rig, info: &mut Map<String, Value>, width: u32) -> Result
         calls.push(((lines_of(rig) - l0) as f64 / t0.elapsed().as_secs_f64()).round_ties_even() as i64);
     }
     info.insert("fps".into(), json!(fps));
-    eprintln!("E70 wheel bursts done");
     info.insert("host_lines_per_s".into(), json!(calls));
     pg.settled().await?; // the wheel bursts' frames and transitions have ended before the idle count starts
     let l0 = lines_of(rig);

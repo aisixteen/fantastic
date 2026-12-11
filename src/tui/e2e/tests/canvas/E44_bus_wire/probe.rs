@@ -77,7 +77,7 @@ async fn drive(rig: &mut Rig) -> Result<(String, Option<String>)> {
         in_frame(&rp, cid, "(doc.getElementById('hit')?.click(), true)").await?;
     }
     // the three wired hits are in the mixer's own count (10 s is the guard); the unwired one has no
-    // event of its own that says it did NOT arrive: the page's next frames are its turn to
+    // event of its own that says it did NOT arrive (NO EVENT: an absence has no mark): the page's next frames are its turn to
     rp.until_fn(10.0, || async {
         let c = rig.web_call("canvas_root", "mixer", json!({"type": "state"})).await?;
         Ok(c["counts"].as_object().is_some_and(|m| m.len() >= 3))
