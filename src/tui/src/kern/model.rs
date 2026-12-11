@@ -17,17 +17,10 @@ use serde_json::{Map, Value};
 pub type RowId = i64;
 pub type AgentId = String;
 
-/// WHERE A RE-READ OF ONE AGENT'S ROWS GOES ON FROM. Two cursors, because the rows
-/// come from two places that count differently: an AI agent's OWN rows (its `rows`
-/// verb, what it holds) go on by POSITION — the last row of its last page; ids are
-/// minted at pass start and land at pass end, so no id there is a high-water mark,
-/// and an id that is not one of its rows (a call or settle row of the kernel's)
-/// matches nothing and reads nothing — and the kernel's execution rows about it go on
-/// by id. `None` in either reads that part whole.
+/// WHERE A RE-READ OF ONE AGENT'S ROWS GOES ON FROM: the newest execution row read (the
+/// kernel's rows about the agent go on by id). `None` reads them whole.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct RowsAfter {
-    /// The last of the agent's own rows read, in the order it holds them.
-    pub own: Option<RowId>,
     /// The newest execution row read.
     pub exec: Option<RowId>,
 }
@@ -100,22 +93,9 @@ pub struct Row {
     pub extra: Map<String, Value>,
 }
 
-/// The five bookkeeping kinds the conversation view drops.
-pub const BOOKKEEPING: &[&str] = &["call", "task", "body", "view", "settle"];
-
 impl Row {
     pub fn kind_is(&self, k: &str) -> bool {
         self.kind.as_deref() == Some(k)
-    }
-    /// Is this row part of the CONVERSATION — the set the model is shown?
-    pub fn is_conversation(&self) -> bool {
-        match self.kind.as_deref() {
-            None => true,
-            Some(k) => !BOOKKEEPING.contains(&k),
-        }
-    }
-    pub fn bytes(&self) -> usize {
-        self.content.as_deref().map_or(0, str::len)
     }
 }
 
@@ -128,15 +108,6 @@ pub struct Outcome {
     pub error: Option<String>,
     #[serde(default)]
     pub reason: Option<String>,
-}
-
-pub const COMPLETED: &str = "completed";
-
-impl Outcome {
-    /// FAILURE IS A STATUS. Never parse the result.
-    pub fn failed(&self) -> bool {
-        self.status != COMPLETED
-    }
 }
 
 /// One entry of a view row's `ids`, already in PROMPT order.
@@ -294,14 +265,12 @@ mod tests {
         .unwrap();
         assert_eq!(call.verb.as_deref(), Some("send"));
         assert_eq!(call.caller.as_deref(), Some("user"));
-        assert!(!call.is_conversation());
 
         let message: Row = serde_json::from_str(
             r#"{"role":"user","id":4660,"agent":"ai_b","ts":1.0,"content":"do it"}"#,
         )
         .unwrap();
         assert!(message.kind.is_none());
-        assert!(message.is_conversation());
 
         let fold: Row = serde_json::from_str(
             r#"{"role":"user","id":8132,"parent":4660,"kind":"fold","level":1,"agent":"ai_b",
@@ -310,10 +279,6 @@ mod tests {
         .unwrap();
         assert_eq!(fold.refs.as_ref().unwrap().len(), 2);
         assert_eq!(fold.level, Some(1));
-        assert!(
-            fold.is_conversation(),
-            "a fold IS conversation — it replaces what it covers"
-        );
 
         let view: Row = serde_json::from_str(
             r#"{"ts":1.0,"budget":14976,"kind":"view","id":8568,"agent":"ai_b",
@@ -321,7 +286,6 @@ mod tests {
         )
         .unwrap();
         assert_eq!(view.ids.as_ref().unwrap()[1].res, "stub");
-        assert!(!view.is_conversation());
     }
 
     #[test]
@@ -330,7 +294,6 @@ mod tests {
         let r: Row =
             serde_json::from_str(r#"{"id":1,"agent":"a","kind":"telepathy","content":"x"}"#)
                 .unwrap();
-        assert!(r.is_conversation());
         assert_eq!(r.kind.as_deref(), Some("telepathy"));
     }
 
@@ -341,15 +304,12 @@ mod tests {
     }
 
     #[test]
-    fn errored_status_parses_and_failed_is_a_status() {
+    fn a_status_outside_the_known_five_still_parses() {
         let o: Outcome =
             serde_json::from_str(r#"{"status":"errored","error":"no such path"}"#).unwrap();
-        assert!(o.failed());
-        let o: Outcome = serde_json::from_str(r#"{"status":"completed"}"#).unwrap();
-        assert!(!o.failed());
-        // A sixth status must not break anything, and must count as failure.
+        assert_eq!(o.status, "errored");
         let o: Outcome = serde_json::from_str(r#"{"status":"interrupted"}"#).unwrap();
-        assert!(o.failed());
+        assert_eq!(o.status, "interrupted");
     }
 
     #[test]

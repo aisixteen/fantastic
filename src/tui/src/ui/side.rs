@@ -2,14 +2,13 @@
 //!
 //!   TREE — the kernel's real hierarchy, for when WHERE an agent sits matters
 //!          (`ui/tree.rs`, the default).
-//!   FLAT — a channel list: the kernel as a header, its Activity, then every
+//!   FLAT — a channel list: the kernel as a header, then every
 //!          agent as `# name`, one level. Plumbing (the root's loaders and the
 //!          persistence provider) folds into one `+ N system` line: collapsed,
 //!          not hidden.
 //!   RAIL — the sidebar collapsed to one column of square tiles. A tile says
-//!          four things: the LETTER and COLOUR (who, stable per agent), the
-//!          LEFT MARK (▐ selected, ◆ this kernel), the CORNER BADGE (open
-//!          questions) and the STATUS DOT (● working).
+//!          three things: the LETTER and COLOUR (who, stable per agent), the
+//!          LEFT MARK (▐ selected, ◆ this kernel), the STATUS DOT (● working).
 //!
 //! `v` toggles tree ↔ flat, `<` collapses to the rail, `>` expands back.
 
@@ -97,9 +96,7 @@ pub fn render_rail(buf: &mut Buffer, area: Rect, rows: &[TreeRow], sel: usize) {
     for (slot, (i, r)) in rows.iter().enumerate().skip(top).take(fit).enumerate() {
         let y = area.y + rail_y(slot);
         let root = i == 0 && r.depth == 0;
-        let (colour, ink, letter) = if r.kind == PanelKind::Activity {
-            (theme::BLOCKED, theme::INK, theme::INQUIRY)
-        } else if r.kind == PanelKind::Setup {
+        let (colour, ink, letter) = if r.kind == PanelKind::Setup {
             (theme::BAND, theme::MUTED, '+')
         } else if root {
             (theme::ACCENT, theme::FG, 'F')
@@ -123,15 +120,6 @@ pub fn render_rail(buf: &mut Buffer, area: Rect, rows: &[TreeRow], sel: usize) {
             put(buf, area.x, y + 2, "▝", mark);
         } else if root {
             put(buf, area.x, y + 1, "◆", Style::default().fg(theme::ACCENT));
-        }
-        if r.inquiries > 0 {
-            put(
-                buf,
-                x + 5,
-                y,
-                &r.inquiries.to_string(),
-                Style::default().fg(theme::INK).bg(theme::BLOCKED).add_modifier(Modifier::BOLD),
-            );
         }
         if r.presence == Presence::Working {
             put(buf, x + 5, y + 2, "●", Style::default().fg(theme::WORKING).add_modifier(Modifier::BOLD));
@@ -167,7 +155,6 @@ mod tests {
             has_children: false,
             collapsed: false,
             presence: Presence::Idle,
-            inquiries: 0,
         }
     }
 
@@ -187,9 +174,8 @@ mod tests {
     }
 
     #[test]
-    fn the_rail_marks_the_selection_and_badges_questions() {
-        let mut rows = vec![row("kernel_state", 0), row("ai", 1)];
-        rows[1].inquiries = 3;
+    fn the_rail_marks_the_selection() {
+        let rows = vec![row("kernel_state", 0), row("ai", 1)];
         let area = Rect::new(0, 0, RAIL_W, 12);
         let mut buf = Buffer::empty(area);
         render_rail(&mut buf, area, &rows, 1);
@@ -197,6 +183,5 @@ mod tests {
         assert_eq!(cell(0, rail_y(1) + 1), "▐", "the selected tile has the tall mark");
         assert_eq!(cell(0, rail_y(0) + 1), "◆", "the kernel's own tile says so");
         assert_eq!(cell(4, rail_y(1) + 1), "A");
-        assert_eq!(cell(7, rail_y(1)), "3", "open questions in the corner");
     }
 }

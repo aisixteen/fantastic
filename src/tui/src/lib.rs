@@ -45,7 +45,6 @@ mod presence;
 mod readme;
 mod recipe;
 mod run;
-mod seen;
 mod send;
 mod share;
 #[cfg(test)]
@@ -55,7 +54,6 @@ mod sys;
 mod tags;
 mod theme;
 mod theme_gen;
-mod thread;
 mod tty;
 mod ui;
 mod vm;

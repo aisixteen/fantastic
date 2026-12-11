@@ -69,13 +69,8 @@ pub const TILE_BLUE: Color = Color::Rgb(0x3a, 0x64, 0xa8);
 pub const NODE_LIVE: char = '●';
 pub const NODE_BARE: char = '○';
 pub const RUNNING: char = '*';
-pub const INQUIRY: char = '✉';
 pub const FOLDED: char = '▸';
 pub const OPENED: char = '▾';
-pub const MARK_FULL: char = '█';
-pub const MARK_STUB: char = '▒';
-pub const MARK_FOLD: char = '░';
-pub const MARK_OUT: char = '·';
 
 // ── the title gradient, sampled per row ──────────────────────────────────────
 

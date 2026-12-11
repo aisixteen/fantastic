@@ -169,6 +169,12 @@ impl Handler for FileBundle {
         views::renderer(record)
     }
 
+    /// A file view shows its file, a folder view and the bridge list a directory, in a
+    /// terminal (`file_ratatui.json`, `folder_ratatui.json`, `bridge_ratatui.json`).
+    fn ratatui(&self, record: &Map<String, Value>) -> Option<String> {
+        Some(views::ratatui(record))
+    }
+
     async fn handle(
         &self,
         agent_id: &AgentId,
@@ -1124,6 +1130,8 @@ mod tests_pump_identity;
 mod tests_text;
 #[cfg(test)]
 mod tests_views;
+#[cfg(test)]
+mod tests_ratatui;
 #[cfg(test)]
 mod tests_watch;
 #[cfg(test)]

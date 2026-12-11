@@ -46,47 +46,6 @@ pub fn cell_at(buf: &mut Buffer, clip: Rect, x: i32, y: i32, ch: char, style: St
 /// Width-correct: a CJK ideograph or an emoji occupies two cells, and counting
 /// `chars()` would let such a line overrun its pane. The old shell counted
 /// chars; that bug does not come across with the lift.
-/// WORD WRAP to `w` display columns: every source line wraps on spaces, a word
-/// wider than `w` is split, and a blank line stays a blank line. Unicode width,
-/// not char count — a wide glyph takes two columns.
-pub fn wrap(text: &str, w: usize) -> Vec<String> {
-    use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
-    let w = w.max(1);
-    let mut out = Vec::new();
-    for src in text.split('\n') {
-        let mut line = String::new();
-        let mut used = 0usize;
-        for word in src.split(' ') {
-            let ww = UnicodeWidthStr::width(word);
-            let gap = usize::from(!line.is_empty());
-            if used + gap + ww <= w {
-                if gap == 1 {
-                    line.push(' ');
-                }
-                line.push_str(word);
-                used += gap + ww;
-                continue;
-            }
-            if !line.is_empty() {
-                out.push(std::mem::take(&mut line));
-                used = 0;
-            }
-            // A word wider than the whole line is split where it overflows.
-            for ch in word.chars() {
-                let cw = UnicodeWidthChar::width(ch).unwrap_or(0);
-                if used + cw > w {
-                    out.push(std::mem::take(&mut line));
-                    used = 0;
-                }
-                line.push(ch);
-                used += cw;
-            }
-        }
-        out.push(line);
-    }
-    out
-}
-
 pub fn clip_str(s: &str, w: usize) -> String {
     use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
     if UnicodeWidthStr::width(s) <= w {
@@ -128,15 +87,6 @@ pub fn draw_box(buf: &mut Buffer, clip: Rect, bx: i32, by: i32, w: i32, h: i32, 
 
 #[cfg(test)]
 mod tests {
-    #[test]
-    fn wrap_breaks_on_words_splits_a_long_one_and_keeps_blank_lines() {
-        assert_eq!(super::wrap("the entry point is main", 10), vec!["the entry", "point is", "main"]);
-        assert_eq!(super::wrap("abcdefghijkl", 5), vec!["abcde", "fghij", "kl"]);
-        assert_eq!(super::wrap("a\n\nb", 5), vec!["a", "", "b"]);
-        // display width, not chars: each CJK glyph is two columns
-        assert_eq!(super::wrap("日本語", 4), vec!["日本", "語"]);
-    }
-
     use super::*;
 
     #[test]

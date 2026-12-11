@@ -1,0 +1,13 @@
+{
+  "layout": {"direction": "Vertical", "constraints": [{"Length": 3}, {"Fill": 1}]},
+  "blocks": [
+    {"id": "head", "widget": "paragraph", "title": "File",
+     "read": {"verb": "read", "args": {"limit": 1}},
+     "lines": [[{"path": "path"}, {"text": "  lines "}, {"path": "total"}, {"text": "  version "}, {"path": "version"}]]},
+    {"id": "text", "widget": "table", "title": "Text (read-only)",
+     "read": {"verb": "read"}, "rows": "lines",
+     "columns": [{"label": "n", "path": "n", "width": {"Length": 7}},
+                 {"label": "text", "path": "text", "width": {"Fill": 1}}]}
+  ],
+  "on": {"changed": ["head", "text"]}
+}

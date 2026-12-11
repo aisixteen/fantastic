@@ -16,7 +16,7 @@ pub use types::{
     Call, Column, Enter, Field, Input, Layout, On, RatatuiBlock, RatatuiSpan, RatatuiView, Widget,
 };
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use serde_json::Value;
 
@@ -45,7 +45,7 @@ pub fn render_lines(view: &RatatuiView, replies: &Replies, width: u16, height: u
 pub type Replies = HashMap<String, Value>;
 
 /// What the front end keeps between draws: which block has focus, each table's and list's
-/// selection and each input's text.
+/// selection (and whether it follows the end of its rows) and each input's text.
 #[derive(Debug, Default)]
 pub struct ViewState {
     /// Index into the view's blocks of the block that takes keys.
@@ -53,6 +53,9 @@ pub struct ViewState {
     pub(crate) tables: HashMap<String, ratatui::widgets::TableState>,
     pub(crate) lists: HashMap<String, ratatui::widgets::ListState>,
     pub(crate) inputs: HashMap<String, String>,
+    /// Blocks whose rows were scrolled back from the end: they stay where they are. Every
+    /// other table and list sits on its last row and moves with new rows.
+    pub(crate) scrolled: HashSet<String>,
 }
 
 impl ViewState {
@@ -87,17 +90,40 @@ impl ViewState {
         self.tables.get(id).and_then(ratatui::widgets::TableState::selected).or_else(|| self.lists.get(id).and_then(ratatui::widgets::ListState::selected))
     }
 
-    /// Move the selection of the table or list `id` by `delta` over `len` rows, clamped; with
-    /// none selected yet, the first row is selected.
+    /// Move the selection of the table or list `id` by `delta` over `len` rows, clamped; a
+    /// block that follows its end starts from the last row. A move off the last row is a
+    /// scroll back: the block stays there until the selection is moved to the last row again.
     pub fn move_selection(&mut self, id: &str, delta: isize, len: usize) {
         if len == 0 {
             self.tables.remove(id);
             self.lists.remove(id);
             return;
         }
-        let at = self.selected(id).map_or(0, |i| i.saturating_add_signed(delta).min(len - 1));
+        let at = self.selected(id).unwrap_or(len - 1).saturating_add_signed(delta).min(len - 1);
+        self.select_at(id, at, len);
+    }
+
+    fn select_at(&mut self, id: &str, at: usize, len: usize) {
+        if at + 1 >= len {
+            self.scrolled.remove(id);
+        } else {
+            self.scrolled.insert(id.to_string());
+        }
         self.tables.entry(id.to_string()).or_default().select(Some(at));
         self.lists.entry(id.to_string()).or_default().select(Some(at));
+    }
+
+    /// The draw's step for a table or list of `len` rows: a block that was not scrolled back
+    /// selects its last row (so the end is on screen and new rows move it), a scrolled one
+    /// keeps its row, held inside the rows.
+    pub(crate) fn follow(&mut self, id: &str, len: usize) {
+        if len == 0 {
+            self.tables.remove(id);
+            self.lists.remove(id);
+            return;
+        }
+        let at = if self.scrolled.contains(id) { self.selected(id).map_or(len - 1, |i| i.min(len - 1)) } else { len - 1 };
+        self.select_at(id, at, len);
     }
 
     /// The row of block `id` under the selection, from its reply.

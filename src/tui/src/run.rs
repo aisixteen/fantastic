@@ -39,7 +39,7 @@ pub async fn main_loop(opts: Opts) -> Result<()> {
             return crate::share::attach(&paths, pid).await;
         }
     }
-    let mut app = App::new(paths.clone());
+    let mut app = App::new();
     app.want = opts.shows();
 
     if opts.headless {

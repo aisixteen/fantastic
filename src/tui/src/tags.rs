@@ -1,7 +1,6 @@
 //! The five line grammars the kernel writes into row content, parsed back.
 //!
-//! Each mirrors one producer — four in `ai_core`, the monitor header in
-//! `exec_bridge` — and each is ANCHORED: a pattern that
+//! Each mirrors one `ai_core` producer and each is ANCHORED: a pattern that
 //! matched mid-line would message a quoted example inside a message into a fake link.
 //! Nothing here guesses — a field the producer omits comes back `None`, and the
 //! caller decides what that means.
@@ -43,25 +42,6 @@ pub struct ReplyTag {
     pub end: usize,
 }
 
-/// `[monitor 787 · job 514 · from your call 783 · "w5" · job ended]` — the head
-/// of an `exec_bridge` monitor's delivery, the line after the vouched
-/// `[from <runner>]`. The lines below it are what the job printed that matched.
-///
-/// `who` is the producer's own words — `your` when the caller is the one told,
-/// else `<caller>'s` or `the operator's`. `call` is `None` when it wrote `None`.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub struct MonitorTag {
-    pub id: RowId,
-    pub job: RowId,
-    pub who: String,
-    pub call: Option<RowId>,
-    pub label: Option<String>,
-    /// The job ended: this is the monitor's last delivery.
-    pub ended: bool,
-    /// Byte offset (in the whole content) just past the header.
-    pub end: usize,
-}
-
 fn vouched_re() -> &'static Regex {
     static R: OnceLock<Regex> = OnceLock::new();
     R.get_or_init(|| {
@@ -79,16 +59,6 @@ fn reply_re() -> &'static Regex {
             r#"^\[reply to (?P<pid>\S+) · (?P<target>\S+) (?P<verb>[^\]\s]+)(?: · "(?P<title>[^"]*)")?(?: · ↑(?P<up>\S+?))?(?: · (?P<n>\d+) of (?P<m>\d+) in batch (?P<b>\S+?))?\]"#,
         )
         .expect("reply pattern")
-    })
-}
-
-fn monitor_re() -> &'static Regex {
-    static R: OnceLock<Regex> = OnceLock::new();
-    R.get_or_init(|| {
-        Regex::new(
-            r#"^\[monitor (?P<id>\d+) · job (?P<job>\d+) · from (?P<who>.+?) call (?P<call>\S+?)(?: · "(?P<label>[^"]*)")?(?P<ended> · job ended)?\]"#,
-        )
-        .expect("monitor pattern")
     })
 }
 
@@ -126,25 +96,6 @@ pub fn reply(content: &str) -> Option<ReplyTag> {
             _ => None,
         },
         end: c.get(0)?.end(),
-    })
-}
-
-/// A monitor's delivery: the header right after the vouched one (or opening the
-/// row). Anchored there — a monitor header quoted in prose is not a delivery.
-pub fn monitor(content: &str) -> Option<MonitorTag> {
-    let start = vouched(content).map_or(0, |v| {
-        let rest = &content[v.end..];
-        v.end + (rest.len() - rest.trim_start_matches('\n').len())
-    });
-    let c = monitor_re().captures(&content[start..])?;
-    Some(MonitorTag {
-        id: c.name("id")?.as_str().parse().ok()?,
-        job: c.name("job")?.as_str().parse().ok()?,
-        who: c.name("who")?.as_str().to_string(),
-        call: c.name("call").and_then(|m| m.as_str().parse().ok()),
-        label: c.name("label").map(|m| m.as_str().to_string()),
-        ended: c.name("ended").is_some(),
-        end: start + c.get(0)?.end(),
     })
 }
 
@@ -200,95 +151,9 @@ pub fn head_of(content: &str) -> String {
         .to_string()
 }
 
-/// A TOOL REPLY row: one `[reply to …]` block, or a batch of them.
-pub fn is_reply(content: &str) -> bool {
-    let bs = blocks(content);
-    reply(content).is_some() || (bs.len() > 1 && bs.iter().all(|b| reply(b).is_some()))
-}
-
-/// `t` with every `<think>…</think>` span dropped (an unclosed one runs to the end).
-fn without_think(t: &str) -> String {
-    let (mut out, mut s) = (String::new(), t);
-    while let Some(i) = s.find("<think>") {
-        out.push_str(&s[..i]);
-        s = s[i..].find("</think>").map_or("", |e| &s[i + e + "</think>".len()..]);
-    }
-    out.push_str(s);
-    out
-}
-
-/// A row's text AS THE TRANSCRIPT SHOWS IT, whole: the vouched header dropped,
-/// every `<think>…</think>` span dropped (reasoning is not shown — the panel
-/// flashes `thinking` instead), and each `{"name":"X",…}` reduced to
-/// one `▸ X` line (the call's arguments are the model's plumbing, and a reply
-/// row carries what came back). A TOOL REPLY row — `[reply to …]` blocks — is
-/// its one-line head: its body is data, often a whole file.
-pub fn body_of(content: &str) -> String {
-    if is_reply(content) {
-        return head_of(content);
-    }
-    let rest = match vouched(content) {
-        Some(v) => &content[v.end..],
-        None => content,
-    };
-    // the calls are the kernel's own reading (code and thinking are mentions, a call is a
-    // top-level JSON value): each becomes one `▸ name` line; the prose between shows,
-    // its thinking dropped
-    let mut out = String::new();
-    let mut at = 0usize;
-    let prose = |out: &mut String, t: &str| out.push_str(&without_think(t));
-    for f in fantastic_ai::dialect::scan(rest) {
-        prose(&mut out, &rest[at..f.start]);
-        let name = match &f.body {
-            fantastic_ai::dialect::Body::Call(c) => c.name.clone(),
-            _ => "call".to_string(),
-        };
-        if !out.is_empty() && !out.ends_with('\n') {
-            out.push('\n');
-        }
-        out.push_str(&format!("▸ {name}\n"));
-        at = f.end;
-        // the call's own line break: the `▸` line already ended it
-        if rest[at..].starts_with('\n') {
-            at += 1;
-        }
-        if matches!(f.body, fantastic_ai::dialect::Body::Open) {
-            // a call cut off: nothing after it is a message
-            at = rest.len();
-        }
-    }
-    prose(&mut out, &rest[at..]);
-    // Blank-line runs collapse to one; the ends are trimmed.
-    let mut lines: Vec<&str> = Vec::new();
-    for l in out.lines().map(str::trim_end) {
-        if l.is_empty() && lines.last().is_none_or(|p| p.is_empty()) {
-            continue;
-        }
-        lines.push(l);
-    }
-    while lines.last().is_some_and(|l| l.is_empty()) {
-        lines.pop();
-    }
-    lines.join("\n")
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_body_drops_the_header_the_thinking_and_the_call_arguments() {
-        let row = "[from user]\nlook at it\n";
-        assert_eq!(body_of(row), "look at it");
-        let message = "<think>let me see\nhmm</think>The entry point is main.rs.\n\n\n{\"name\":\"send\",\"arguments\":{\"routing\":{\"target_id\":\"files\"},\"payload\":{\"type\":\"read\"}}}\ndone";
-        assert_eq!(body_of(message), "The entry point is main.rs.\n\n▸ send\ndone");
-    }
-
-    #[test]
-    fn a_tool_reply_body_is_its_one_line_head() {
-        let r = "[reply to 12 · files read_stream]\nfn main() {}\n// a whole file";
-        assert_eq!(body_of(r), head_of(r));
-    }
 
     #[test]
     fn a_batch_row_is_headed_by_every_reply_it_holds() {
@@ -297,20 +162,6 @@ mod tests {
         assert_eq!(head_of(row), "2 replies · files read_stream · files list");
         let one = "[reply to 234 · files list · ↑229]\nbody";
         assert_eq!(head_of(one), "[reply to 234 · files list · ↑229]", "a single reply is unchanged");
-    }
-
-    #[test]
-    fn a_monitor_delivery_parses_after_its_vouched_header() {
-        let row = "[from runner]\n[monitor 787 · job 514 · from your call 783 · \"w5\" · job ended]\nFATAL w5: x\nFATAL w5: y";
-        let m = monitor(row).unwrap();
-        assert_eq!((m.id, m.job, m.call), (787, 514, Some(783)));
-        assert_eq!(m.who, "your");
-        assert_eq!(m.label.as_deref(), Some("w5"));
-        assert!(m.ended);
-        assert_eq!(&row[m.end..], "\nFATAL w5: x\nFATAL w5: y");
-        let bare = monitor("[from runner]\n[monitor 9 · job 8 · from the operator's call None]\nl").unwrap();
-        assert_eq!((bare.who.as_str(), bare.call, bare.label, bare.ended), ("the operator's", None, None, false));
-        assert!(monitor("[from ai]\nI saw [monitor 9 · job 8 · from your call 1] once").is_none(), "anchored");
     }
 
     #[test]

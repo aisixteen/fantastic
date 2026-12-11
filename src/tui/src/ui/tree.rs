@@ -5,9 +5,8 @@
 //! and hiding the plumbing would leave a human unable to see why a call was
 //! refused. Selecting any of them changes the right pane to THAT agent's UI.
 //!
-//! Presence is derived and never stored: blocked outranks working, because a
-//! question addressed to the human is more urgent than work in flight, and a
-//! human scanning this pane should see what needs them first.
+//! Presence is derived and never stored: working while the agent holds a task of
+//! its own that is real work, done once it settled something not yet looked at.
 
 use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
@@ -33,8 +32,6 @@ pub struct TreeRow {
     pub has_children: bool,
     pub collapsed: bool,
     pub presence: Presence,
-    /// Open questions this agent has addressed to the human.
-    pub inquiries: usize,
 }
 
 /// What the tree needs in order to be flattened. Everything is borrowed; the pane
@@ -44,7 +41,6 @@ pub struct Src<'a> {
     pub collapsed: &'a std::collections::HashSet<AgentId>,
     pub filter: Option<&'a str>,
     pub tasks: &'a [crate::kern::model::Task],
-    pub waiting: &'a std::collections::HashMap<AgentId, usize>,
     pub done: &'a std::collections::HashSet<AgentId>,
     /// Agents that ship a ratatui view.
     pub ratatui: &'a std::collections::HashSet<AgentId>,
@@ -105,27 +101,16 @@ pub fn flatten(src: &Src<'_>) -> Vec<TreeRow> {
         if collapsed && needle.is_none() {
             hide_below = Some(depth);
         }
-        let inquiries = src.waiting.get(&node.id).copied().unwrap_or(0);
         out.push(TreeRow {
             id: node.id.clone(),
             // A filtered list is flat: there is no parent context to indent under.
             depth: if needle.is_some() { 0 } else { depth },
             label,
-            kind: PanelKind::choose(
-                &node.id,
-                node.handler_module.as_deref().unwrap_or(""),
-                src.ratatui.contains(&node.id),
-            ),
+            kind: PanelKind::for_agent(&node.id, src.ratatui.contains(&node.id)),
             live: node.handler_module.is_some(),
             has_children: !node.children.is_empty(),
             collapsed,
-            presence: crate::presence::of(
-                &node.id,
-                src.tasks,
-                inquiries,
-                src.done.contains(&node.id),
-            ),
-            inquiries,
+            presence: crate::presence::of(&node.id, src.tasks, src.done.contains(&node.id)),
         });
     }
     out
@@ -134,7 +119,6 @@ pub fn flatten(src: &Src<'_>) -> Vec<TreeRow> {
 fn colour(p: Presence) -> ratatui::style::Color {
     match p {
         Presence::Working => theme::WORKING,
-        Presence::Blocked => theme::BLOCKED,
         Presence::Done => theme::DONE,
         Presence::Idle => theme::IDLE,
     }
@@ -210,9 +194,7 @@ pub fn render(
             (true, false) => theme::OPENED,
             _ => ' ',
         };
-        let node = if r.kind == PanelKind::Activity {
-            theme::INQUIRY
-        } else if r.kind == PanelKind::Setup {
+        let node = if r.kind == PanelKind::Setup {
             '+'
         } else if view == SideView::Flat && r.depth > 0 {
             '#'
@@ -224,9 +206,6 @@ pub fn render(
         let mut badge = String::new();
         if r.presence == Presence::Working {
             badge.push(theme::RUNNING);
-        }
-        if r.inquiries > 0 {
-            badge.push_str(&format!("{}{}", theme::INQUIRY, r.inquiries));
         }
         let text = format!(
             "{}{arrow} {node} {}{}",
@@ -288,7 +267,7 @@ mod tests {
         // scrolled: selection 20 of 30 with 9 visible lines
         assert_eq!(row_at(30, 20, area, false, SideView::Tree, 0, 1), Some(12));
     }
-    use std::collections::{HashMap, HashSet};
+    use std::collections::HashSet;
 
     fn node(id: &str, handler: Option<&str>, children: Vec<TreeNode>) -> TreeNode {
         TreeNode {
@@ -325,7 +304,6 @@ mod tests {
 
     struct Bag {
         collapsed: HashSet<AgentId>,
-        waiting: HashMap<AgentId, usize>,
         done: HashSet<AgentId>,
         ratatui: HashSet<AgentId>,
     }
@@ -333,7 +311,6 @@ mod tests {
         fn new() -> Self {
             Self {
                 collapsed: HashSet::new(),
-                waiting: HashMap::new(),
                 done: HashSet::new(),
                 ratatui: HashSet::new(),
             }
@@ -351,7 +328,6 @@ mod tests {
             collapsed: &b.collapsed,
             filter,
             tasks,
-            waiting: &b.waiting,
             done: &b.done,
             ratatui: &b.ratatui,
         })
@@ -377,13 +353,13 @@ mod tests {
     }
 
     #[test]
-    fn every_node_gets_the_panel_its_module_calls_for() {
+    fn a_node_with_no_view_gets_the_generic_panel_whatever_its_module() {
         let t = kernel();
         let b = Bag::new();
         let rows = flat(&t, &b, None, &[]);
         let kind = |id: &str| rows.iter().find(|r| r.id == id).unwrap().kind;
-        assert_eq!(kind("ai"), PanelKind::Ai);
-        assert_eq!(kind("store"), PanelKind::Files);
+        assert_eq!(kind("ai"), PanelKind::Generic);
+        assert_eq!(kind("store"), PanelKind::Generic);
         assert_eq!(kind("rest"), PanelKind::Generic);
     }
 
@@ -444,25 +420,6 @@ mod tests {
     }
 
     #[test]
-    fn blocked_outranks_working_because_a_question_needs_you_first() {
-        use crate::kern::model::Task;
-        let t = kernel();
-        let mut b = Bag::new();
-        b.waiting.insert("ai".into(), 2);
-        let tasks = vec![Task {
-            id: 1,
-            agent: "ai".into(),
-            parent: None,
-            verb: "send".into(),
-            started_at: 0.0,
-        }];
-        let rows = flat(&t, &b, None, &tasks);
-        let ai = rows.iter().find(|r| r.id == "ai").unwrap();
-        assert_eq!(ai.presence, Presence::Blocked);
-        assert_eq!(ai.inquiries, 2);
-    }
-
-    #[test]
     fn an_infra_loop_never_makes_an_agent_look_busy() {
         use crate::kern::model::Task;
         let t = kernel();
@@ -495,7 +452,7 @@ mod tests {
         let kind = |id: &str| flat(&t, &b, None, &[]).into_iter().find(|r| r.id == id).unwrap().kind;
         assert_eq!(kind("mine"), PanelKind::Ratatui);
         assert_eq!(kind("plain"), PanelKind::Generic);
-        assert_eq!(kind("chat"), PanelKind::Ai);
+        assert_eq!(kind("chat"), PanelKind::Ratatui);
     }
 
     #[test]
@@ -506,7 +463,6 @@ mod tests {
             collapsed: &b.collapsed,
             filter: None,
             tasks: &[],
-            waiting: &b.waiting,
             done: &b.done,
             ratatui: &b.ratatui,
         });

@@ -1,8 +1,8 @@
-//! The four states an agent can be in — and never a fifth.
+//! The three states an agent can be in — and never a fourth.
 //!
 //! herdr marks a pane working/blocked/done/idle/**unknown**, because it infers
 //! state from the foreground process and the screen. Here the state is a kernel
-//! FACT: a task table row, an unanswered message, a settled root. There is
+//! FACT: a task table row, a settled root. There is
 //! nothing to guess, so `Unknown` does not exist.
 
 use crate::kern::model::{AgentId, Task};
@@ -11,8 +11,6 @@ use crate::kern::model::{AgentId, Task};
 pub enum Presence {
     /// Has at least one task of its own that is real work.
     Working,
-    /// Someone is waiting on an answer from this agent.
-    Blocked,
     /// Finished something you have not looked at yet.
     Done,
     /// Nothing running, nothing waiting, nothing new.
@@ -41,12 +39,7 @@ pub fn is_work(t: &Task) -> bool {
     !INFRA_VERBS.contains(&t.verb.as_str())
 }
 
-/// `blocked` outranks `working`: an agent that is both computing and waiting on
-/// you is, from your side of the screen, waiting on you.
-pub fn of(agent: &AgentId, tasks: &[Task], waiting_on_me: usize, done: bool) -> Presence {
-    if waiting_on_me > 0 {
-        return Presence::Blocked;
-    }
+pub fn of(agent: &AgentId, tasks: &[Task], done: bool) -> Presence {
     if tasks.iter().any(|t| &t.agent == agent && is_work(t)) {
         return Presence::Working;
     }
@@ -73,16 +66,11 @@ mod tests {
 
     #[test]
     fn never_unknown() {
-        // Every combination lands on one of exactly four.
-        for waiting in [0usize, 1] {
-            for done in [false, true] {
-                for tasks in [vec![], vec![task("ai", "send")]] {
-                    let p = of(&"ai".to_string(), &tasks, waiting, done);
-                    assert!(matches!(
-                        p,
-                        Presence::Working | Presence::Blocked | Presence::Done | Presence::Idle
-                    ));
-                }
+        // Every combination lands on one of exactly three.
+        for done in [false, true] {
+            for tasks in [vec![], vec![task("ai", "send")]] {
+                let p = of(&"ai".to_string(), &tasks, done);
+                assert!(matches!(p, Presence::Working | Presence::Done | Presence::Idle));
             }
         }
     }
@@ -90,26 +78,20 @@ mod tests {
     #[test]
     fn infra_verbs_do_not_mean_working() {
         let t = vec![task("ai", "ws_drain"), task("ai", "ledger_flush")];
-        assert_eq!(of(&"ai".to_string(), &t, 0, false), Presence::Idle);
+        assert_eq!(of(&"ai".to_string(), &t, false), Presence::Idle);
         let t = vec![task("ai", "ws_drain"), task("ai", "send")];
-        assert_eq!(of(&"ai".to_string(), &t, 0, false), Presence::Working);
+        assert_eq!(of(&"ai".to_string(), &t, false), Presence::Working);
     }
 
     #[test]
     fn another_agents_task_is_not_mine() {
         let t = vec![task("other", "send")];
-        assert_eq!(of(&"ai".to_string(), &t, 0, false), Presence::Idle);
-    }
-
-    #[test]
-    fn open_inquiry_beats_running() {
-        let t = vec![task("ai", "send")];
-        assert_eq!(of(&"ai".to_string(), &t, 1, false), Presence::Blocked);
+        assert_eq!(of(&"ai".to_string(), &t, false), Presence::Idle);
     }
 
     #[test]
     fn closed_unseen_is_done_then_idle_once_seen() {
-        assert_eq!(of(&"ai".to_string(), &[], 0, true), Presence::Done);
-        assert_eq!(of(&"ai".to_string(), &[], 0, false), Presence::Idle);
+        assert_eq!(of(&"ai".to_string(), &[], true), Presence::Done);
+        assert_eq!(of(&"ai".to_string(), &[], false), Presence::Idle);
     }
 }

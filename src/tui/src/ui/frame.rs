@@ -528,7 +528,7 @@ pub(crate) mod tests {
 
     /// An app whose tree is [`seeded`].
     pub(crate) fn app() -> App {
-        let mut app = App::new(crate::env::Paths::of("/nonexistent/.fantastic".into(), "/nonexistent".into()));
+        let mut app = App::new();
         app.tree = Some(seeded());
         app.records = crate::ui::sidebar::records_with("sidebar", &["kernels", "agents"]);
         app

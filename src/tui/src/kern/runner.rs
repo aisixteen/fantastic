@@ -126,7 +126,7 @@ impl Runner {
 
     async fn one(&self, cmd: Cmd) {
         match &cmd {
-            Cmd::Quit | Cmd::Jump { .. } => {}
+            Cmd::Quit => {}
 
             Cmd::Watch(agent) => self.watch(agent).await,
 
@@ -285,8 +285,8 @@ impl Runner {
                     .rows(
                         agent,
                         if full { None } else { *after },
-                        done(move |(rows, loaded, next): crate::kern::host::RowsGot| async move {
-                            let _ = tx.send(Ev::Got(Got::Rows { agent: who, rows, full, loaded, next })).await;
+                        done(move |(rows, next): crate::kern::host::RowsGot| async move {
+                            let _ = tx.send(Ev::Got(Got::Rows { agent: who, rows, full, next })).await;
                         }),
                     )
                     .await;
@@ -334,34 +334,6 @@ impl Runner {
                     .operator_then(agent, payload, move |out| async move {
                         if let Err(e) = Host::read(out) {
                             let _ = tx.send(Ev::Note(format!("{who}: subscribe refused: {e}"))).await;
-                        }
-                    })
-                    .await;
-            }
-
-            Cmd::OpenView {
-                bridge,
-                from,
-                kind,
-                path,
-            } => {
-                let payload = json!({"type":"open_view","kind":kind,"path":path});
-                let (host, tx, what, from) = (Arc::clone(&self.host), self.tx.clone(), cmd.what(), from.clone());
-                self.host
-                    .operator_then(bridge, payload, move |out| async move {
-                        match Host::read(out) {
-                            Ok(reply) => {
-                                // a view made just now is in the tree only once it is read again
-                                if reply.get("error").is_none() {
-                                    if let Some(t) = host.tree() {
-                                        let _ = tx.send(Ev::Got(Got::Tree(t))).await;
-                                    }
-                                }
-                                let _ = tx.send(Ev::Got(Got::Opened { from, reply })).await;
-                            }
-                            Err(err) => {
-                                let _ = tx.send(Ev::Got(Got::Refused { what, err })).await;
-                            }
                         }
                     })
                     .await;
@@ -451,8 +423,8 @@ async fn settled(
             host.rows(
                 &target.clone(),
                 None,
-                done(move |(rows, loaded, next): crate::kern::host::RowsGot| async move {
-                    let _ = tx2.send(Ev::Got(Got::Rows { agent: target, rows, full: true, loaded, next })).await;
+                done(move |(rows, next): crate::kern::host::RowsGot| async move {
+                    let _ = tx2.send(Ev::Got(Got::Rows { agent: target, rows, full: true, next })).await;
                     let _ = tx2.send(Ev::Got(Got::Ps(h2.tasks()))).await;
                 }),
             )
@@ -555,8 +527,9 @@ pub async fn spawn_row_watch(host: Arc<Host>, tx: mpsc::Sender<Ev>) {
     let mut rx = host.kernel.ensure_inbox(&w);
     tokio::spawn(async move {
         while let Some(item) = rx.recv().await {
-            let Some(agent) = item.payload.get("source").and_then(Value::as_str) else { continue };
-            let ev = Ev::Link(crate::ev::LinkEv::RowsMoved { agent: agent.to_string() });
+            let Some(agent) = item.payload.get("source").and_then(Value::as_str).map(str::to_string) else { continue };
+            // the agent's own `row` event, as an event of that agent: its view's `on` maps it
+            let ev = Ev::Link(crate::ev::LinkEv::AgentEvent { agent, payload: (*item.payload).clone() });
             if tx.send(ev).await.is_err() {
                 return;
             }

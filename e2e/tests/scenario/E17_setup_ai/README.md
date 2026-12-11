@@ -13,4 +13,4 @@ nothing is guessed. The key is typed into the page and never printed.
 | `init` | a store from the blueprint |
 | `write` | `+ add an ai agent` → the wizard: page 1 → vllm → page 2: the URL, the model, a pasted key (kept plain in the throwaway home), kv_overflow, the advanced budget fields → CREATE & OPEN CHAT → `vllm-1` made and selected, its saved set-up and the agent's record on disk, the stored key the configured one |
 | `answer` | next start: `vllm-1` rehydrates; the human asks for one word, `DELTA`, and it is on screen; the transcript rows grew |
-| `recall` | a restart: boot is lazy, the agent says it has not loaded its history yet |
+| `recall` | a restart: boot is lazy, the agent's chat view opens on its rows (Conversation, Say) |

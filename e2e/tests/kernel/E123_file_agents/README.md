@@ -20,7 +20,7 @@ What it proves (details in `probe.rs`'s docstring):
   folder view emits `added` for an entry made in it and `removed` for that entry deleted.
 
 The canvas drop and the TUI views are the page's, unit-tested in
-`src/tui/web/canvas/tests/file_agents.test.ts` and `src/tui/src/panel/files.rs`; this
+`src/tui/web/canvas/tests/file_agents.test.ts` and, for the TUI's ratatui views, `src/lib/rust/crates/bundles/fantastic-file/src/tests_ratatui.rs`; this
 probe pins the kernel contract they stand on.
 
 ```sh

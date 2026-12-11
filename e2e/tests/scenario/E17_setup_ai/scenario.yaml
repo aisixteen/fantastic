@@ -259,8 +259,8 @@ runs:
       lock_released: true
       rows_grew: true
 
-  # ── a restart: boot is lazy — the agent holds no history until its next pass,
-  #    and the transcript is a view of what it holds (`rows`) ──
+  # ── a restart: boot is lazy — the agent holds no history until its next pass;
+  #    its ratatui view reads what it holds (`rows`) and draws the conversation ──
   - name: recall
     script: |
       wait 2500
@@ -275,7 +275,7 @@ runs:
       key ctrl-c
       exit 8000
     frames:
-      recalled: {contains: ["has not loaded its history yet"]}
+      recalled: {contains: ["Conversation", "Say"]}
     after_exit:
       exit_code: 0
       lock_released: true

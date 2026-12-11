@@ -67,7 +67,7 @@ runs:
       key down
       key down
       key enter
-      until 30000 this agent has not loaded its history yet
+      until 30000 Conversation
       until 20000 · vllm-1 ·
       shot created
       key ctrl-c
@@ -83,7 +83,7 @@ runs:
         contains: ["mock-x", "‹ paste a new key ›", "••••••••", "‹ a 0600 text file (plain) ›", "evict"]
         lacks: ["sk-e2e-1"]
       # its chat is open: the agent is the selected one (the status line names it)
-      created: {contains: [" · vllm-1 · ", "this agent has not loaded its history yet"], lacks: ["✕"]}
+      created: {contains: [" · vllm-1 · ", "Conversation", "Say"], lacks: ["✕"]}
     after_exit:
       exit_code: 0
       lock_released: true
@@ -107,7 +107,7 @@ runs:
       until 20000 ★ default
       shot listed
       key enter
-      until 30000 this agent has not loaded its history yet
+      until 30000 Conversation
       until 30000 · vllm-1-2 ·
       shot made
       key ctrl-c
@@ -116,7 +116,7 @@ runs:
       exit 8000
     frames:
       listed: {contains: ["SAVED", "vllm-1", "★ default", "vllm · mock-x · http://127.0.0.1:8000/v1"]}
-      made: {contains: [" · vllm-1-2 · ", "this agent has not loaded its history yet"], lacks: ["✕"]}
+      made: {contains: [" · vllm-1-2 · ", "Conversation", "Say"], lacks: ["✕"]}
     after_exit:
       exit_code: 0
       lock_released: true

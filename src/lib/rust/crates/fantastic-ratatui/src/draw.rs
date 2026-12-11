@@ -50,7 +50,13 @@ fn span<'a>(s: &RatatuiSpan, root: &Value) -> Span<'a> {
     if let Some(of) = s.style_of.as_ref().and_then(|m| m.get(&text)) {
         style = style.patch(*of);
     }
-    Span::styled(text, style)
+    Span::styled(one_line(&text), style)
+}
+
+/// A value's text on one line: a line break is a space and a tab four, so no control
+/// character reaches a buffer cell.
+fn one_line(text: &str) -> String {
+    text.replace("\r\n", " ").replace(['\n', '\r'], " ").replace('\t', "    ")
 }
 
 fn line<'a>(spans: &[RatatuiSpan], root: &Value) -> Line<'a> {
@@ -83,26 +89,30 @@ fn draw_block(b: &RatatuiBlock, reply: &Value, state: &mut ViewState, focused: b
             let selected = Style::default().add_modifier(Modifier::REVERSED);
             if let Some(cols) = &b.columns {
                 let header = Row::new(cols.iter().map(|c| c.label.clone())).style(Style::default().add_modifier(Modifier::BOLD));
-                let rows: Vec<Row> = array(reply, b.rows.as_deref())
+                let data = array(reply, b.rows.as_deref());
+                state.follow(&b.id, data.len());
+                let rows: Vec<Row> = data
                     .iter()
                     .map(|r| Row::new(cols.iter().map(|c| {
                         let t = text_at(r, &c.path);
                         let st = cell_style(c.style_of.as_ref(), &t);
-                        ratatui::widgets::Cell::from(t).style(st)
+                        ratatui::widgets::Cell::from(one_line(&t)).style(st)
                     })))
                     .collect();
                 let widths: Vec<Constraint> = cols.iter().map(|c| c.width).collect();
                 let table = Table::new(rows, widths).header(header).block(block).row_highlight_style(selected);
                 StatefulWidget::render(table, area, buf, state.tables.entry(b.id.clone()).or_default());
             } else {
-                let rows: Vec<Row> = b.fields.iter().flatten().map(|f| Row::new([f.label.clone(), text_at(reply, &f.path)])).collect();
+                let rows: Vec<Row> = b.fields.iter().flatten().map(|f| Row::new([f.label.clone(), one_line(&text_at(reply, &f.path))])).collect();
                 let table = Table::new(rows, [Constraint::Percentage(30), Constraint::Fill(1)]).block(block).row_highlight_style(selected);
                 StatefulWidget::render(table, area, buf, state.tables.entry(b.id.clone()).or_default());
             }
         }
         Widget::List => {
             let spans = b.item.as_deref().unwrap_or(&[]);
-            let items: Vec<ListItem> = array(reply, b.items.as_deref()).iter().map(|it| ListItem::new(line(spans, it))).collect();
+            let data = array(reply, b.items.as_deref());
+            state.follow(&b.id, data.len());
+            let items: Vec<ListItem> = data.iter().map(|it| ListItem::new(line(spans, it))).collect();
             let list = List::new(items).block(block).highlight_style(Style::default().add_modifier(Modifier::REVERSED));
             StatefulWidget::render(list, area, buf, state.lists.entry(b.id.clone()).or_default());
         }
