@@ -186,11 +186,6 @@ impl Store {
             .flatten()
             .filter_map(move |id| self.rows.get(id))
     }
-
-    /// The conversation: what the model is shown, bookkeeping dropped.
-    pub fn conversation<'a>(&'a self, agent: &AgentId) -> impl Iterator<Item = &'a Row> + 'a {
-        self.rows_of(agent).filter(|r| r.is_conversation())
-    }
 }
 
 #[cfg(test)]
@@ -329,25 +324,5 @@ mod tests {
             ],
         );
         assert_eq!(s.views[&a()].why, "new");
-    }
-
-    #[test]
-    fn conversation_drops_exactly_the_bookkeeping_kinds() {
-        let mut s = Store::default();
-        s.apply_full(
-            &a(),
-            vec![
-                row(json!({"id":1,"agent":"ai","content":"pass"})),
-                row(json!({"id":2,"agent":"ai","kind":"call"})),
-                row(json!({"id":3,"agent":"ai","kind":"task"})),
-                row(json!({"id":4,"agent":"ai","kind":"body"})),
-                row(json!({"id":5,"agent":"ai","kind":"view","ids":[]})),
-                row(json!({"id":6,"agent":"ai","kind":"settle"})),
-                row(json!({"id":7,"agent":"ai","kind":"fold","refs":[1]})),
-                row(json!({"id":8,"agent":"ai","kind":"recall"})),
-            ],
-        );
-        let ids: Vec<_> = s.conversation(&a()).map(|r| r.id).collect();
-        assert_eq!(ids, vec![1, 7, 8]);
     }
 }

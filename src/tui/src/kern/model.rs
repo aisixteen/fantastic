@@ -93,19 +93,9 @@ pub struct Row {
     pub extra: Map<String, Value>,
 }
 
-/// The five bookkeeping kinds the conversation view drops.
-pub const BOOKKEEPING: &[&str] = &["call", "task", "body", "view", "settle"];
-
 impl Row {
     pub fn kind_is(&self, k: &str) -> bool {
         self.kind.as_deref() == Some(k)
-    }
-    /// Is this row part of the CONVERSATION — the set the model is shown?
-    pub fn is_conversation(&self) -> bool {
-        match self.kind.as_deref() {
-            None => true,
-            Some(k) => !BOOKKEEPING.contains(&k),
-        }
     }
 }
 
@@ -275,14 +265,12 @@ mod tests {
         .unwrap();
         assert_eq!(call.verb.as_deref(), Some("send"));
         assert_eq!(call.caller.as_deref(), Some("user"));
-        assert!(!call.is_conversation());
 
         let message: Row = serde_json::from_str(
             r#"{"role":"user","id":4660,"agent":"ai_b","ts":1.0,"content":"do it"}"#,
         )
         .unwrap();
         assert!(message.kind.is_none());
-        assert!(message.is_conversation());
 
         let fold: Row = serde_json::from_str(
             r#"{"role":"user","id":8132,"parent":4660,"kind":"fold","level":1,"agent":"ai_b",
@@ -291,10 +279,6 @@ mod tests {
         .unwrap();
         assert_eq!(fold.refs.as_ref().unwrap().len(), 2);
         assert_eq!(fold.level, Some(1));
-        assert!(
-            fold.is_conversation(),
-            "a fold IS conversation — it replaces what it covers"
-        );
 
         let view: Row = serde_json::from_str(
             r#"{"ts":1.0,"budget":14976,"kind":"view","id":8568,"agent":"ai_b",
@@ -302,7 +286,6 @@ mod tests {
         )
         .unwrap();
         assert_eq!(view.ids.as_ref().unwrap()[1].res, "stub");
-        assert!(!view.is_conversation());
     }
 
     #[test]
@@ -311,7 +294,6 @@ mod tests {
         let r: Row =
             serde_json::from_str(r#"{"id":1,"agent":"a","kind":"telepathy","content":"x"}"#)
                 .unwrap();
-        assert!(r.is_conversation());
         assert_eq!(r.kind.as_deref(), Some("telepathy"));
     }
 

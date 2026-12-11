@@ -69,7 +69,6 @@ pub const TILE_BLUE: Color = Color::Rgb(0x3a, 0x64, 0xa8);
 pub const NODE_LIVE: char = '●';
 pub const NODE_BARE: char = '○';
 pub const RUNNING: char = '*';
-pub const INQUIRY: char = '✉';
 pub const FOLDED: char = '▸';
 pub const OPENED: char = '▾';
 
