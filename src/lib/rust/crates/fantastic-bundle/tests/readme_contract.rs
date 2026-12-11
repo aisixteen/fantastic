@@ -70,27 +70,51 @@ fn read_lossy(path: &Path) -> String {
     std::fs::read(path).map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default()
 }
 
-/// `(readme leaks, sentence leaks, readmes scanned, sentence lines scanned)` over `root`, each
-/// leak as `path[:line] :: what :: token`, paths relative to `base`.
-fn scan(root: &Path, base: &Path) -> (BTreeSet<String>, BTreeSet<String>, usize, usize) {
-    let (mut readmes, mut sentences) = (BTreeSet::new(), BTreeSet::new());
-    let (mut n_readmes, mut n_sentences) = (0, 0);
+/// The fewest non-test bundle sources the scan reads (91 on 2026-12-11) and the fewest `sentence`
+/// lines it checks (29): a wrong root or a symlink that reads none fails here (#928).
+const MIN_SOURCES: usize = 80;
+const MIN_SENTENCES: usize = 25;
+
+/// One file the scan checks: a `readme.md`, or a bundle source that is not a test.
+struct File {
+    /// The path relative to the scan's base.
+    rel: String,
+    text: String,
+}
+
+/// Every `readme.md` and every non-test `.rs` under `root` (`target/` and [`EXEMPT`] left out),
+/// paths relative to `base`.
+fn read_tree(root: &Path, base: &Path) -> Vec<File> {
+    let mut out = Vec::new();
     for f in walk(root) {
         let rel = f.strip_prefix(base).unwrap_or(&f).to_string_lossy().replace('\\', "/");
         if rel.contains("/target/") || EXEMPT.iter().any(|e| rel.contains(e)) {
             continue;
         }
         let name = f.file_name().and_then(|n| n.to_str()).unwrap_or("");
-        if name == "readme.md" {
+        if name == "readme.md" || (name.ends_with(".rs") && !is_test_source(&rel)) {
+            out.push(File { text: read_lossy(&f), rel });
+        }
+    }
+    out
+}
+
+/// `(readme leaks, sentence leaks, readmes scanned, sentence lines scanned)` over `files`, each
+/// leak as `path[:line] :: what :: token`.
+fn scan(files: &[File]) -> (BTreeSet<String>, BTreeSet<String>, usize, usize) {
+    let (mut readmes, mut sentences) = (BTreeSet::new(), BTreeSet::new());
+    let (mut n_readmes, mut n_sentences) = (0, 0);
+    for File { rel, text } in files {
+        if rel.rsplit('/').next() == Some("readme.md") {
             n_readmes += 1;
-            for w in leaks(&read_lossy(&f), is_web(&rel)) {
+            for w in leaks(text, is_web(rel)) {
                 readmes.insert(format!("{rel} :: readme :: {w:?}"));
             }
-        } else if name.ends_with(".rs") && !is_test_source(&rel) {
-            for (i, line) in read_lossy(&f).lines().enumerate() {
+        } else {
+            for (i, line) in text.lines().enumerate() {
                 if line.to_lowercase().contains("sentence") && (line.contains('"') || line.contains('\'')) {
                     n_sentences += 1;
-                    for w in leaks(line, is_web(&rel)) {
+                    for w in leaks(line, is_web(rel)) {
                         sentences.insert(format!("{rel}:{} :: sentence :: {w:?}", i + 1));
                     }
                 }
@@ -100,15 +124,44 @@ fn scan(root: &Path, base: &Path) -> (BTreeSet<String>, BTreeSet<String>, usize,
     (readmes, sentences, n_readmes, n_sentences)
 }
 
-#[test]
-fn host_readmes_and_reflect_sentences_name_no_client_tech() {
+/// The scan's files: everything under `crates/bundles`, paths relative to `crates`.
+fn bundle_files() -> (PathBuf, Vec<File>) {
     let crates = Path::new(env!("CARGO_MANIFEST_DIR")).parent().expect("the crates dir");
     let root = crates.join("bundles");
-    let (readmes, sentences, n_readmes, n_sentences) = scan(&root, crates);
-    println!("scanned {n_readmes} readme.md and {n_sentences} sentence lines under {}", root.display());
-    assert!(n_sentences > 0, "the scan finds the bundles' `sentence` lines (a scan that reads nothing proves nothing)");
+    let files = read_tree(&root, crates);
+    (root, files)
+}
+
+#[test]
+fn host_readmes_and_reflect_sentences_name_no_client_tech() {
+    let (root, files) = bundle_files();
+    let (readmes, sentences, n_readmes, n_sentences) = scan(&files);
+    let n_sources = files.len() - n_readmes;
+    println!("scanned {n_readmes} readme.md, {n_sources} sources and {n_sentences} sentence lines under {}", root.display());
+    assert!(n_sources >= MIN_SOURCES, "the scan read {n_sources} bundle sources, fewer than {MIN_SOURCES} (a scan that reads nothing proves nothing)");
+    assert!(n_sentences >= MIN_SENTENCES, "the scan found {n_sentences} `sentence` lines, fewer than {MIN_SENTENCES} (a scan that reads nothing proves nothing)");
     assert!(readmes.is_empty(), "host readmes are client-agnostic: {readmes:?}");
     assert!(sentences.is_empty(), "reflect sentences are client-agnostic: {sentences:?}");
+}
+
+/// THE NEGATIVE CONTROL of `host_readmes_and_reflect_sentences_name_no_client_tech` (#928): the
+/// real bundle files plus a planted readme and a planted source line that name client tech fail
+/// the scan, and each leak names its planted file, its line and its token. The plants are in
+/// memory, so nothing on disk needs restoring.
+#[test]
+fn planted_client_words_fail_the_scan_by_name() {
+    let (_, mut files) = bundle_files();
+    let (readmes, sentences, ..) = scan(&files);
+    assert!(readmes.is_empty() && sentences.is_empty(), "no leak before the plant");
+    files.push(File { rel: "bundles/fantastic-planted/src/readme.md".into(), text: "Renders in a browser.\n".into() });
+    files.push(File {
+        rel: "bundles/fantastic-planted/src/lib.rs".into(),
+        text: "//! planted\nconst SENTENCE: &str = \"an iframe of the store\";\n".into(),
+    });
+    let (readmes, sentences, n_readmes, _) = scan(&files);
+    assert_eq!(n_readmes, 1, "the planted readme is read");
+    assert_eq!(readmes.into_iter().collect::<Vec<_>>(), vec!["bundles/fantastic-planted/src/readme.md :: readme :: \"browser\"".to_string()]);
+    assert_eq!(sentences.into_iter().collect::<Vec<_>>(), vec!["bundles/fantastic-planted/src/lib.rs:2 :: sentence :: \"iframe\"".to_string()]);
 }
 
 #[test]

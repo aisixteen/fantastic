@@ -391,16 +391,43 @@ mod tests {
         out
     }
 
+    /// The fewest declaration files the mute scan reads (173 on 2026-12-11): a wrong root or a
+    /// symlink that reads none fails here (#928).
+    const MIN_DECLARATIONS: usize = 160;
+
+    /// Every malformed `muted:` among `decls`, as `rel: muted: <value>`.
+    fn malformed_mutes(decls: &[(String, Map<String, Value>)]) -> Vec<String> {
+        decls
+            .iter()
+            .filter_map(|(rel, doc)| doc.get("muted").filter(|m| !mute_form_ok(m)).map(|m| format!("{rel}: muted: {m}")))
+            .collect()
+    }
+
     /// The real suite: the declaration files are read, every `muted:` in them is well formed.
     #[test]
     fn every_muted_in_the_suite_is_well_formed() {
         let decls = declarations(&crate::harness().repo);
-        assert!(!decls.is_empty(), "a scan that reads nothing proves nothing");
-        let bad: Vec<String> = decls
-            .iter()
-            .filter_map(|(rel, doc)| doc.get("muted").filter(|m| !mute_form_ok(m)).map(|m| format!("{rel}: muted: {m}")))
-            .collect();
+        assert!(
+            decls.len() >= MIN_DECLARATIONS,
+            "the scan read {} declaration files, fewer than {MIN_DECLARATIONS}: a scan that reads nothing proves nothing",
+            decls.len()
+        );
+        let bad = malformed_mutes(&decls);
         assert!(bad.is_empty(), "every `muted:` in the suite is well formed: {bad:?}");
+    }
+
+    /// THE NEGATIVE CONTROL of `every_muted_in_the_suite_is_well_formed` (#928): the real
+    /// declarations with one of them given a `muted:` that names no issue fail the scan, and the
+    /// failure names that file and the value. The plant is in memory, so nothing on disk needs
+    /// restoring.
+    #[test]
+    fn a_planted_malformed_mute_fails_the_scan_by_name() {
+        let mut decls = declarations(&crate::harness().repo);
+        assert!(malformed_mutes(&decls).is_empty(), "every mute is well formed before the plant");
+        let (rel, doc) = decls.iter_mut().find(|(_, d)| !d.contains_key("muted")).expect("an unmuted declaration");
+        doc.insert("muted".into(), json!("waits for nothing in particular"));
+        let want = format!("{rel}: muted: \"waits for nothing in particular\"");
+        assert_eq!(malformed_mutes(&decls), vec![want]);
     }
 
     #[test]
