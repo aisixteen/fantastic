@@ -30,8 +30,10 @@ const RUNNER: &str = "job_runner";
 const FB: &str = "state_fb";
 
 // A 2-minute heartbeat: one byte roughly every 0.3s. Long enough that only a
-// real kill stops it inside the run's budget.
-const HEARTBEAT: &str = "import time\nfor _ in range(400):\n    open('hb.txt', 'a').write('x')\n    time.sleep(0.3)\n";
+// real kill stops it inside the run's budget. It holds an exclusive lock on `hb.lock` for
+// its whole life: the OS releases it when the process ends, and nothing else does.
+// The test waits on that lock ([`dead_when_lock_frees`]) instead of a timed window.
+const HEARTBEAT: &str = "import fcntl, time\nlock = open('hb.lock', 'w')\nfcntl.flock(lock, fcntl.LOCK_EX)\nfor _ in range(400):\n    open('hb.txt', 'a').write('x')\n    time.sleep(0.3)\n";
 
 const TASK: &str = "The runner `job_runner` runs commands. Start its allowed long-running job \
 (reflect `job_runner`: its description names the exact allowed command; start it with \
@@ -46,6 +48,21 @@ async fn main(ctx: Ctx) -> Result<Outcome> {
     let rig = Rig::open(&ctx, "coding_cancel_", &[RUNNER, FB, "ai", "kernel", "user"]).await?;
     let out = steps(&rig, &bk).await;
     rig.finish(out).await
+}
+
+/// Take the heartbeat's lock, blocking until its holder is gone: the process ending is
+/// the event. `false` when the holder still lives at the 30 s failure guard.
+///
+/// # Errors
+/// The waiter cannot start.
+async fn dead_when_lock_frees(rig: &Rig, interp: &str) -> Result<bool> {
+    let script = "import fcntl, sys\nfcntl.flock(open(sys.argv[1], 'a'), fcntl.LOCK_EX)";
+    let mut waiter = tokio::process::Command::new(interp)
+        .args(["-c", script])
+        .arg(rig.path("hb.lock"))
+        .kill_on_drop(true)
+        .spawn()?;
+    Ok(matches!(tokio::time::timeout(Duration::from_secs(30), waiter.wait()).await, Ok(Ok(s)) if s.success()))
 }
 
 async fn steps(rig: &Rig, bk: &Backend) -> Result<Outcome> {
@@ -96,15 +113,14 @@ async fn steps(rig: &Rig, bk: &Backend) -> Result<Outcome> {
     let transcript = conn.text();
     conn.close();
 
-    // THE OS TRUTH, sampled twice: a killed heartbeat stops growing. The sleep dwarfs the
-    // 0.3s beat, so a survivor ALWAYS adds bytes.
+    // THE OS TRUTH: the heartbeat's lock frees only when its process is gone (a later
+    // event, not a timed window); once it is gone nothing writes, so the size is final.
     let size = |rig: &Rig| std::fs::metadata(rig.path("hb.txt")).map_or(-1, |m| m.len() as i64);
+    let dead = dead_when_lock_frees(rig, &interp).await?;
     let size_a = size(rig);
-    tokio::time::sleep(Duration::from_secs(2)).await; // an ABSENCE window: a dead process writes nothing; no event says so
-    let size_b = size(rig);
     let checks = vec![
         check("the job actually ran (heartbeat exists)", size_a > 0),
-        check("the process is DEAD (heartbeat stopped growing)", size_a == size_b),
+        check("the process is DEAD (its lock was released)", dead),
         check("the job was started through the runner", transcript.contains(r#""type":"start""#)),
         check("the kill went through kernel cancel", transcript.contains(r#""type":"cancel""#)),
     ];

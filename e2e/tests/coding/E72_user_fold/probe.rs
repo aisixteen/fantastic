@@ -59,6 +59,9 @@ async fn steps(rig: &Rig, bk: &Backend) -> Result<Outcome> {
 
         let aid = def.id;
         let k = &rig.k;
+        // an expired flush guard fails the arm: the restore says so here, the arm returns it
+        let flush_failed = std::sync::Mutex::new(None::<String>);
+        let failed = &flush_failed;
         let restore = async move {
             // EVENT-DRIVEN: the fold lands in one of the agent's passes; re-read on each pass
             // end, once the flusher's marker says its rows are stored (2 s is the guard; an
@@ -69,7 +72,10 @@ async fn steps(rig: &Rig, bk: &Backend) -> Result<Outcome> {
                     Ok(rows) if rows.iter().any(|m| m["kind"] == "fold") => break,
                     _ => {
                         if ends.next(Duration::from_secs(2)).await {
-                            let _ = k.flushed(Duration::from_secs(5)).await;
+                            if let Err(e) = k.flushed(Duration::from_secs(5)).await {
+                                *failed.lock().expect("flush_failed") = Some(e.to_string());
+                                return;
+                            }
                         }
                     }
                 }
@@ -83,7 +89,11 @@ async fn steps(rig: &Rig, bk: &Backend) -> Result<Outcome> {
         let call_id = rows.last().and_then(|r| r["id"].as_i64()).ok_or("the last row has no id")?;
         let tail = read_reply(path, text, call_id, "notes");
         // the agent is created squeezed: its first live pass is the one that folds
-        results.push(alongside(restore, run_arm(rig, bk, FB, &def, &tail, "report.md", RunOpts { via: None, window: Some(SQUEEZED) })).await?);
+        let arm = alongside(restore, run_arm(rig, bk, FB, &def, &tail, "report.md", RunOpts { via: None, window: Some(SQUEEZED) })).await?;
+        if let Some(e) = flush_failed.lock().expect("flush_failed").take() {
+            return Err(e.into());
+        }
+        results.push(arm);
     }
     let (recency, fold) = (&results[0], &results[1]);
     let kept = score_rules(&fold.body, &rules).0;

@@ -15,7 +15,7 @@
 //!      pass fails — the agent goes idle and no further request arrives.
 
 use fantastic_e2e::host::{ensure_runtime, runtime, HostKernel};
-use fantastic_e2e::kernel_fx::{idle, passes_at_least};
+use fantastic_e2e::kernel_fx::{idle, last_user, passes_at_least};
 use fantastic_e2e::lines::{all};
 use fantastic_e2e::fixtures::{provider};
 use fantastic_e2e::mocks::{Mock, DONE};
@@ -62,6 +62,19 @@ async fn say(hk: &HostKernel, c: &mut Checks, text: &str) -> Result<()> {
     Ok(())
 }
 
+/// THE ABSENCE PROOF: a following marker send. Requests reach the model in order, so the
+/// marker's request standing at index `n` means exactly `n` requests came before it: no
+/// stray one in between. Returns that index.
+async fn marker(hk: &HostKernel, c: &mut Checks, m: &Mock, label: &str) -> Result<usize> {
+    let text = format!("marker-{label}");
+    m.reply(&[DONE]);
+    say(hk, c, &text).await?;
+    let landed = m.until(|m| m.passes().iter().any(|p| last_user(p).contains(&text)), B60).await;
+    c.need(landed, format!("{label}: the marker's request reached the model"));
+    c.need(idle(hk, &[AI], B60).await?, format!("{label}: the marker's pass settles"));
+    Ok(m.passes().iter().position(|p| last_user(p).contains(&text)).unwrap_or_else(|| m.pass_count()))
+}
+
 async fn steps(hk: &HostKernel, m: &Mock, c: &mut Checks) -> Result<()> {
     // a provider (the vllm_backend) and the chat (ai_chat.tools) naming it
     let rec = hk
@@ -85,9 +98,9 @@ async fn steps(hk: &HostKernel, m: &Mock, c: &mut Checks) -> Result<()> {
     say(hk, c, "first").await?;
     passes_at_least(m, 2, B60).await;
     c.need(idle(hk, &[AI], B60).await?, "1: the chain settles");
-    tokio::time::sleep(Duration::from_millis(500)).await; // an ABSENCE window: no event says nothing more came, so a short beat is the check
+    let at = marker(hk, c, m, "one").await?;
     let passes = m.passes();
-    c.need(passes.len() == 2, format!("1: the failed request and its link retry: {} requests", passes.len()));
+    c.need(at == 2, format!("1: the failed request and its link retry, then the marker: {at} requests before it"));
     c.need(passes.first().is_some_and(|p| p.answered == 500), "1: the first request was answered with the error");
     let rows = error_rows(hk).await?;
     c.need(rows.is_empty(), format!("1: the retried pass answered, no error row: {}", Value::Array(rows.clone())));
@@ -98,9 +111,8 @@ async fn steps(hk: &HostKernel, m: &Mock, c: &mut Checks) -> Result<()> {
     say(hk, c, "second").await?;
     passes_at_least(m, 1, B60).await;
     c.need(idle(hk, &[AI], B60).await?, "2: the chain settles");
-    tokio::time::sleep(Duration::from_secs(1)).await; // an ABSENCE window: no event says nothing more came, so a short beat is the check
-    let n = m.pass_count();
-    c.need(n == 1, format!("2: a cut is no link failure, one request: {n} requests"));
+    let n = marker(hk, c, m, "two").await?;
+    c.need(n == 1, format!("2: a cut is no link failure, one request before the marker: {n} requests"));
     let rows = error_rows(hk).await?;
     c.need(rows.len() == 1 && rows[0].to_string().contains("max_tokens"),
            format!("2: one error row naming max_tokens: {}", Value::Array(rows.clone())));
@@ -111,12 +123,9 @@ async fn steps(hk: &HostKernel, m: &Mock, c: &mut Checks) -> Result<()> {
     say(hk, c, "third").await?;
     passes_at_least(m, 1 + RETRIES, B60).await;
     c.need(idle(hk, &[AI], B60).await?, "3: the pass ends (the agent has no task in `ps`)");
-    tokio::time::sleep(Duration::from_secs(1)).await; // an ABSENCE window: no event says nothing more came, so a short beat is the check
-    let n = m.pass_count();
-    c.need(n == 1 + RETRIES, format!("3: exactly 1 + transport_retries ({}) requests, no hang: {n}", 1 + RETRIES));
     m.clear_error();
-    let quiet = idle(hk, &[AI], Duration::from_secs(5)).await? && m.pass_count() == n;
-    c.need(quiet, "3: no request follows (the pass failed)");
+    let n = marker(hk, c, m, "three").await?;
+    c.need(n == 1 + RETRIES, format!("3: exactly 1 + transport_retries ({}) requests before the marker, no hang, none after the failure: {n}", 1 + RETRIES));
     let k = error_rows(hk).await?.len();
     c.need(k == 2, format!("3: the failed pass wrote its error row: {k}"));
     Ok(())

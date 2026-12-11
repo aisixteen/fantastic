@@ -39,7 +39,7 @@ use fantastic_e2e::host::{ensure_runtime, runtime, HostKernel};
 use fantastic_e2e::lines::{all, call, is_unknown};
 use fantastic_e2e::fixtures::passes::run_pass;
 use fantastic_e2e::mocks::{Mock, Provider};
-use fantastic_e2e::fixtures::{get, provider as provider_line, rec as record, sleep_ms, text_of, token_hex};
+use fantastic_e2e::fixtures::{get, provider as provider_line, rec as record, text_of, token_hex};
 use fantastic_e2e::probe::{Ctx, Probe};
 use fantastic_e2e::value::{cut, short};
 use fantastic_e2e::verdict::{Checks, Outcome};
@@ -113,7 +113,8 @@ impl Env<'_> {
     async fn failed_pass(&self, c: &mut Checks) -> Result<String> {
         let before = self.stub.passes().len();
         let out = run_pass(&self.hk, "ai", json!({"type": "send", "text": "go"}), 15.0).await?;
-        sleep_ms(300).await; // an ABSENCE window: no request reaches the model; no event says none came
+        // the pass's own `failed` status is the later event: a pass builds its block before
+        // it asks the model, so a request of this pass would stand before that status
         c.need(self.stub.passes().len() == before, "the model was not called on another block");
         Ok(out.error.unwrap_or_default())
     }

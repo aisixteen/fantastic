@@ -346,13 +346,13 @@ const REAL_IDS: &[(&str, &str)] = &[
     ("qwen3-coder-30b", "qwen3coder"),
     ("Qwen/Qwen3-Coder-30B-A3B-Instruct", "qwen3coder"),
     ("Qwen/Qwen3-Coder-480B-A35B-Instruct", "qwen3coder"),
-    ("Qwen/Qwen3-Embedding-0.6B", "json"),
-    ("Qwen/Qwen3-Embedding-8B", "json"),
-    ("Qwen/Qwen3-Reranker-0.6B", "json"),
-    ("qwen3-reranker-4b", "json"),
-    ("Qwen/Qwen2.5-VL-7B-Instruct", "json"),
-    ("Qwen/Qwen2.5-Omni-7B", "json"),
-    ("Qwen/Qwen2.5-Math-7B-Instruct", "json"),
+    ("Qwen/Qwen3-Embedding-0.6B", "qwen3"),
+    ("Qwen/Qwen3-Embedding-8B", "qwen3"),
+    ("Qwen/Qwen3-Reranker-0.6B", "qwen3"),
+    ("qwen3-reranker-4b", "qwen3"),
+    ("Qwen/Qwen2.5-VL-7B-Instruct", "qwen25"),
+    ("Qwen/Qwen2.5-Omni-7B", "qwen25"),
+    ("Qwen/Qwen2.5-Math-7B-Instruct", "qwen25"),
     ("deepseek-ai/DeepSeek-R1-Distill-Qwen-7B", "json"),
     ("deepseek-r1-distill-qwen-32b", "json"),
     ("Qwen/Qwen2-7B-Instruct", "json"),
@@ -621,7 +621,7 @@ fn a_call_form_picks_one_of_our_own_forms() {
     assert_eq!(for_model("claude-sonnet-5-5", Some("json")).id, DEFAULT_ID);
     assert_eq!(for_model("claude-sonnet-5-5", Some("yaml")).id, DEFAULT_ID);
     assert_eq!(for_model("Qwen/Qwen3-8B", Some("xml")).id, "qwen3", "a native dialect wins");
-    assert_eq!(for_model("qwen2.5-vl-7b", Some("xml")).id, DEFAULT_ID, "an id kept on json stays json");
+    assert_eq!(for_model("qwen2.5-vl-7b", Some("xml")).id, "qwen25", "a family's own form wins over `call_form`");
 }
 
 /// THE XML TWIN'S TEXT: each argument one parameter, its value the JSON text with markup
