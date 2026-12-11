@@ -953,11 +953,7 @@ mod tests {
         let leaf = |id: &str| TreeNode { id: id.into(), parent_id: None, handler_module: Some("x.tools".into()), display_name: None, description: None, children: vec![] };
         let mut app = App::new();
         app.screen = ratatui::layout::Rect::new(0, 0, 120, 40);
-        let sidebar = TreeNode {
-            handler_module: Some(fantastic_sidebar::HANDLER_MODULE.into()),
-            children: vec![TreeNode { handler_module: Some(fantastic_agents::HANDLER_MODULE.into()), ..leaf("agents") }],
-            ..leaf("sidebar")
-        };
+        let sidebar = TreeNode { children: vec![leaf("agents")], ..leaf("sidebar") };
         app.tree = Some(TreeNode { children: vec![leaf("a"), leaf("b"), leaf("c"), sidebar], ..leaf("root") });
         app.records = crate::ui::sidebar::records_with("sidebar", &["agents"]);
         app.reflow();
