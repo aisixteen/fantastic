@@ -1,0 +1,68 @@
+@@ record.Record
+The loader's own record fields (the record is open: a product's root fields ride it).
+
+@@ record.Record.root
+A SESSION loader serves a sub-namespace: its disk folder (`@state`, `@self`, or a path); absent, its own address.
+
+@@ record.Record.watch
+`false` runs no auto-flush loop: the loader serves only the verbs.
+
+@@ record.Record.daemon
+On the root: `true` keeps a bare `fantastic-cli` run alive as a daemon serving its agents until stopped; absent or `false`, it boots nothing and exits.
+
+@@ record.Record.store_id
+The `file_bridge` in its own tree that persists its records (its `root` is the loader's folder); absent, its records stay in RAM.
+
+@@ record.Record.web_id
+The web host that serves the tree's pages (an agent id): the one HTTP/WS listener a shell sets `--port`/`--host` on before it boots.
+
+@@ verb.boot
+Start the auto-flush loop and install the record writer, once (a second boot installs nothing). Sent by the kernel at start.
+
+@@ verb.shutdown
+Land the record writer before the kernel stops; sent by the kernel at shutdown.
+
+@@ verb.load_tree
+Read this loader's subtree from disk → {records}.
+
+@@ verb.persist_record
+Merge-write one agent.yaml: the location is the record's place in the tree (an existing agent keeps its position; `parent_id` places only a new one).
+
+@@ verb.persist_record.record
+The agent record: an object that carries the agent's `id` and any other fields.
+
+@@ verb.persist_record.record.id
+The agent's id (one safe path segment).
+
+@@ verb.persist_record.record.parent_id
+Where a new agent sits in the tree.
+
+@@ verb.forget_record
+Remove one agent's folder and everything under it.
+
+@@ verb.forget_record.id
+The agent whose folder goes (one safe path segment: no separator, no `|`, not hidden, no `..`, not all digits).
+
+@@ verb.forget_record.parent_id
+Where an agent that is no longer live sat in the tree (an agent id).
+
+@@ verb.persist_blob
+Persist an agent's sidecar file THROUGH the loader's store: the caller names itself and a filename, never a path.
+
+@@ verb.persist_blob.agent_id
+The agent the file belongs to (one safe path segment).
+
+@@ verb.persist_blob.name
+One bare filename: no separator, not hidden, no `..`.
+
+@@ verb.persist_blob.content
+The file's text.
+
+@@ verb.load_blob
+Read an agent's sidecar file THROUGH the loader's store.
+
+@@ verb.load_blob.agent_id
+The agent the file belongs to (one safe path segment).
+
+@@ verb.load_blob.name
+One bare filename: no separator, not hidden, no `..`.

@@ -1,0 +1,44 @@
+@@ verb.greet
+Say hello to someone, a number of times.
+
+@@ verb.greet.name
+Who to greet.
+
+@@ verb.greet.times
+How many times; one by default.
+
+@@ verb.greet.style
+`loud` shouts.
+
+@@ verb.greet.style.anyOf0
+How a greeting is said.
+
+@@ verb.greet.style.anyOf0.oneOf0
+Plain.
+
+@@ verb.greet.style.anyOf0.oneOf1
+Shouted.
+
+@@ verb.tally
+Count what was said. No arguments.
+
+@@ record.ProbeRecord
+The record of a probe agent.
+
+@@ record.ProbeRecord.word
+The greeting's first word.
+
+@@ record.ProbeRecord.limit
+How many greetings may be said in total.
+
+@@ verb.tools
+What the dynamic probe declares itself: one builtin verb.
+
+@@ record.ToolsRecord
+The record of a dynamic probe agent.
+
+@@ record.ToolsRecord.tools
+The tools this agent offers: `{name, description, schema}` each.
+
+@@ record.OpenRecord
+Free-form record: any field is accepted.

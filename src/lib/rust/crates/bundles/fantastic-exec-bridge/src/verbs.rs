@@ -23,15 +23,11 @@ fn size(_gen: &mut SchemaGenerator) -> Schema {
 /// the rule that a `command` is given unless the job runs on a terminal (the
 /// engine's `anyOf` of `required` lists), so a call naming neither is refused by
 /// the engine.
-fn command_or_pty(gen: &mut SchemaGenerator, description: &str, mut props: Map<String, Value>) -> Schema {
-    let mut pty = serde_json::to_value(gen.subschema_for::<Terminal>()).expect("a terminal schema");
-    if let Some(o) = pty.as_object_mut() {
-        o.insert("description".into(), Value::from("Run it on a terminal of this size."));
-    }
+fn command_or_pty(gen: &mut SchemaGenerator, mut props: Map<String, Value>) -> Schema {
+    let pty = serde_json::to_value(gen.subschema_for::<Terminal>()).expect("a terminal schema");
     props.insert("pty".into(), pty);
     serde_json::from_value(serde_json::json!({
         "type": "object",
-        "description": description,
         "properties": props,
         "anyOf": [{"required": ["command"]}, {"required": ["pty"]}],
         "additionalProperties": false,
@@ -98,12 +94,11 @@ impl JsonSchema for Start {
         let mut props = Map::new();
         props.insert("command".into(), serde_json::json!({
             "type": "string", "pattern": "\\S",
-            "description": "The executable ALONE (e.g. `grep`). On a PTY start, absent = the child's $SHELL, and with no `args` the record's whole shell line (`$SHELL -l` under shell=\"login\").",
         }));
         props.insert("args".into(), serde_json::json!({
-            "type": "array", "items": {"type": "string"}, "description": "Its arguments, one item each.",
+            "type": "array", "items": {"type": "string"},
         }));
-        command_or_pty(gen, "Spawn a command in the BACKGROUND and ack at once with {job_id, status: running, pty}. When the job EXITS the caller gets ONE message, `[exec job N ended]` and run's result {job_id, status, exit_code, lines}, the last 200 lines; a caller with no `send` verb, or the operator, gets none. While it runs, use its job_id with status, tail, grep, write, stop, or cancel. The FULL line (command + args) must fullmatch one of the record's `allowed` regexes, or be the shell line the record's `shell` permits. Where it runs and with what environment are the record's, never the call's.", props)
+        command_or_pty(gen, props)
     }
 }
 
@@ -132,16 +127,15 @@ impl JsonSchema for Run {
     fn json_schema(gen: &mut SchemaGenerator) -> Schema {
         let mut props = Map::new();
         props.insert("command".into(), serde_json::json!({
-            "type": "string", "pattern": "\\S", "description": "The executable ALONE.",
+            "type": "string", "pattern": "\\S",
         }));
         props.insert("args".into(), serde_json::json!({
-            "type": "array", "items": {"type": "string"}, "description": "Its arguments, one item each.",
+            "type": "array", "items": {"type": "string"},
         }));
         props.insert("tail".into(), serde_json::json!({
             "type": "integer", "minimum": 1, "maximum": 500, "default": 200,
-            "description": "How many of its last lines come back.",
         }));
-        command_or_pty(gen, "Start a command; its reply comes when it EXITS: {job_id, status, exit_code, lines}, the last `tail` lines. The call's own deadline bounds it. For a long or interactive job use start. Read files with files.read, not run.", props)
+        command_or_pty(gen, props)
     }
 }
 
@@ -306,14 +300,13 @@ impl JsonSchema for Monitor {
     fn json_schema(_gen: &mut SchemaGenerator) -> Schema {
         serde_json::from_value(serde_json::json!({
             "type": "object",
-            "description": "Watch a running job's output AS IT ARRIVES and SEND what matches to `notify` as a message — it polls nothing. Returns {monitor_id, job_id, notify, match, every, tail, label}; kernel `cancel` (or `unmonitor`) ends it, and it ends with its job.",
             "properties": {
-                "job_id": {"type": "integer", "description": "A RUNNING job of this agent."},
-                "notify": {"type": "string", "minLength": 1, "description": "The agent told."},
-                "match": {"type": "string", "minLength": 1, "description": "A regex; absent = every line."},
-                "every": {"type": "number", "exclusiveMinimum": 0, "description": "Seconds: at most one delivery per window; required without `match`."},
-                "tail": {"type": "integer", "minimum": 1, "default": 100, "description": "The newest lines per delivery."},
-                "label": {"type": "string", "minLength": 1, "description": "A label for the deliveries."},
+                "job_id": {"type": "integer"},
+                "notify": {"type": "string", "minLength": 1},
+                "match": {"type": "string", "minLength": 1},
+                "every": {"type": "number", "exclusiveMinimum": 0},
+                "tail": {"type": "integer", "minimum": 1, "default": 100},
+                "label": {"type": "string", "minLength": 1},
             },
             "required": ["job_id", "notify"],
             "anyOf": [{"required": ["match"]}, {"required": ["every"]}],
@@ -362,6 +355,7 @@ pub struct DeclareVerbs {
 pub use fantastic_kernel::declared::web::WebCall;
 
 fantastic_kernel::verbs! {
+    texts: crate::SCHEMA_TEXTS;
     dynamic;
     "shutdown" => Shutdown,
     "start" => Start,

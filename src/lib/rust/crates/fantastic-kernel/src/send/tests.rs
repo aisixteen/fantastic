@@ -3180,7 +3180,7 @@ async fn reflect_takes_meta_and_sends_nothing() {
 #[test]
 fn web_call_declares_payload_type() {
     use crate::declared::web::{unknown_web, WebCall};
-    let verb = crate::verbs::Verb::of::<WebCall>("web_call");
+    let verb = crate::verbs::Verb::of::<WebCall>("web_call", &crate::test_support::NO_TEXTS);
     let s = verb.schema();
     assert_eq!(s["required"], json!(["payload"]), "{s}");
     let inner = &s["properties"]["payload"];

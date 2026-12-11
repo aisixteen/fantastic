@@ -13,6 +13,7 @@ pub use fantastic_kernel::declared::web::WebCall;
 pub struct Boot {}
 
 fantastic_kernel::verbs! {
+    texts: crate::SCHEMA_TEXTS;
     "boot" => Boot,
     "web_call" => WebCall,
 }

@@ -77,6 +77,7 @@ pub struct Request {
 }
 
 fantastic_kernel::verbs! {
+    texts: crate::SCHEMA_TEXTS;
     "boot" => Boot,
     "shutdown" => Shutdown,
     "stop" => Stop,

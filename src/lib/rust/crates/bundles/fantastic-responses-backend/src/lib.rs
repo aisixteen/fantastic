@@ -712,7 +712,7 @@ pub struct ResponsesRecord {
 }
 
 
-fantastic_kernel::record!(ResponsesRecord);
+fantastic_kernel::record!(texts: crate::SCHEMA_TEXTS; ResponsesRecord);
 
 /// The OpenAI Responses-API backend bundle.
 pub struct ResponsesBundle;
@@ -871,3 +871,7 @@ fn reflect_reply(agent_id: &AgentId, kernel: &Kernel) -> Value {
 
 #[cfg(test)]
 mod tests;
+
+/// The descriptions of this crate's verb and record schemas, by key (#760).
+pub(crate) static SCHEMA_TEXTS: fantastic_kernel::texts::Texts =
+    fantastic_kernel::texts::Texts::new(include_str!("res/schema.txt"));

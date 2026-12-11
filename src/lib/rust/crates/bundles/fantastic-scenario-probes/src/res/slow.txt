@@ -1,0 +1,20 @@
+@@ record.Record
+Freeform.
+
+@@ verb.slow
+Sleep for an hour: in flight until cancelled.
+
+@@ verb.work
+Count one run. Returns {runs}.
+
+@@ verb.fail
+Raise: a failed execution, a dead letter.
+
+@@ verb.started
+How many `slow` calls have started. Returns {started}.
+
+@@ verb.sleep
+Sleep that long, then return {slept}.
+
+@@ verb.sleep.seconds
+How long, in seconds; not negative.

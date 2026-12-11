@@ -633,3 +633,33 @@ async fn slow_sleep_work_and_fail_behave_exactly() {
         "{r}"
     );
 }
+
+// Every key in each probe's resource file names a node of one of that probe's verb or
+// record schemas.
+#[test]
+fn every_schema_text_reaches_a_schema() {
+    use crate::{record, verbs};
+    let unused = fantastic_kernel::verbs::unused_texts(
+        [
+            verbs::dispenser::VERBS,
+            verbs::plant::VERBS,
+            verbs::purchase::VERBS,
+            verbs::user::VERBS,
+            verbs::oracle::VERBS,
+            verbs::slow::VERBS,
+            verbs::vault::VERBS,
+        ]
+        .into_iter()
+        .flatten(),
+        [
+            &record::dispenser::RECORD,
+            &record::plant::RECORD,
+            &record::purchase::RECORD,
+            &record::user::RECORD,
+            &record::oracle::RECORD,
+            &record::slow::RECORD,
+            &record::vault::RECORD,
+        ],
+    );
+    assert!(unused.is_empty(), "keys in src/res/*.txt no schema uses: {unused:?}");
+}

@@ -1246,7 +1246,9 @@ pub struct PingV {}
 
 mod per_instance_verbs {
     use super::PingV;
+    static TEXTS: crate::texts::Texts = crate::texts::Texts::new("@@ verb.ping\nAnswer a ping.\n");
     crate::verbs! {
+        texts: TEXTS;
         dynamic;
         "ping" => PingV,
     }

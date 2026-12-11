@@ -156,14 +156,14 @@ pub struct ProviderCapabilities {
 /// The declaration of a model's image capabilities, for a reader of one entry
 /// ([`fantastic_kernel::RecordDecl::get`]: the entry's value, else the declared default).
 pub mod image_caps {
-    fantastic_kernel::record!(ImageCapabilities);
+    fantastic_kernel::record!(texts: crate::SCHEMA_TEXTS; ImageCapabilities);
     use super::ImageCapabilities;
 }
 
 /// The declaration of the fields every ai_core agent takes, for a reader of one of them
 /// ([`fantastic_kernel::RecordDecl::get`]: the record's value, else the declared default).
 pub mod ai {
-    fantastic_kernel::record!(AiRecord);
+    fantastic_kernel::record!(texts: crate::SCHEMA_TEXTS; AiRecord);
     use super::AiRecord;
 }
 
@@ -375,6 +375,6 @@ pub struct StreamClock {
 /// The declaration of the stream clock, for a reader of it
 /// ([`fantastic_kernel::RecordDecl::get`]: the record's value, else the declared default).
 pub mod clock {
-    fantastic_kernel::record!(StreamClock);
+    fantastic_kernel::record!(texts: crate::SCHEMA_TEXTS; StreamClock);
     use super::StreamClock;
 }

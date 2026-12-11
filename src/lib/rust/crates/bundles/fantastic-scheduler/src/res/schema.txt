@@ -1,0 +1,74 @@
+@@ record.Record
+A scheduler's own record field.
+
+@@ record.Record.paused
+`true` holds every schedule: the tick loop fires nothing until it is `false` again.
+
+@@ verb.boot
+Start the tick loop; idempotent. Persistence is THROUGH the loader. Answers {running:true}.
+
+@@ verb.shutdown
+Stop the tick loop before the kernel stops; sent by the kernel at shutdown.
+
+@@ verb.schedule
+Add a recurring call: every fire runs AS THE SCHEDULER, so it reaches what the scheduler's own lines reach. Persisted THROUGH the loader; refused when no store is wired. Returns {schedule_id, schedule}.
+
+@@ verb.schedule.target
+The agent each fire calls.
+
+@@ verb.schedule.payload
+The call itself: an object whose `type` is any verb `target` answers, with that verb's arguments.
+
+@@ verb.schedule.payload.type
+The verb the target answers.
+
+@@ verb.schedule.interval_seconds
+Seconds between fires.
+
+@@ verb.schedule.fire_timeout
+Seconds each fire may take; absent = wait forever. Not `timeout`, which is a call's own routing field.
+
+@@ verb.unschedule
+Remove one schedule. Returns {removed:bool, schedule_id}.
+
+@@ verb.unschedule.schedule_id
+The schedule to remove.
+
+@@ verb.list
+Every schedule. Returns {schedules:[<schedule record>, ...]}.
+
+@@ verb.pause
+Pause one schedule, or the whole scheduler when no id is given.
+
+@@ verb.pause.schedule_id
+The schedule to pause; absent, the whole scheduler.
+
+@@ verb.resume
+Resume one schedule, or the whole scheduler when no id is given.
+
+@@ verb.resume.schedule_id
+The schedule to resume; absent, the whole scheduler.
+
+@@ verb.tick_now
+Fire one schedule now, as the scheduler: bumps run_count, persists, then fires. Returns {fired:true, schedule_id, result, error} — the fire's outcome as `history` records it: the target's reply, or why the fire failed.
+
+@@ verb.tick_now.schedule_id
+The schedule to fire.
+
+@@ verb.history
+The newest fires of every schedule. Returns {history:[event, ...], count}.
+
+@@ verb.history.limit
+How many of the newest fires.
+
+@@ verb.history.schedule_id
+Keep only this schedule's fires.
+
+@@ verb.web_call
+THE WEB SIDE of this agent: the one way in from its renderer (`agent.call(payload)` in the page). `payload.type` names what the renderer asks; the agent answers only the types it codes, validates its own payload, and refuses the rest. Everything in one page is trusted (the user's responsibility).
+
+@@ verb.web_call.payload
+What the renderer asks: an object whose `type` names it.
+
+@@ verb.web_call.payload.type
+What the renderer asks.

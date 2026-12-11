@@ -1357,7 +1357,7 @@ pub(crate) mod create_tests {
             pub needed: String,
         }
 
-        fantastic_kernel::record!(NeedsField);
+        fantastic_kernel::record!(texts: fantastic_kernel::test_support::NO_TEXTS; NeedsField);
     }
 
     /// A backend whose record is refused at the write (a required field is missing): the make of a pair on it fails.

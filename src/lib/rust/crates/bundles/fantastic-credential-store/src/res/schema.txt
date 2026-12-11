@@ -1,0 +1,62 @@
+@@ record.Record
+The fields a credential_store record carries.
+
+@@ record.Record.backend
+Which store backs the refs; `file` by default.
+
+@@ record.Record.file
+The file of the `file` backend: an absolute path (`/…`, a drive or UNC path) or `~…`; absent, `<home>/user/credentials/<store id>.yaml`.
+
+@@ record.Record.keychain_namespace
+The keychain namespace of the `keychain` backend; `fantastic` by default.
+
+@@ record.Record.refs
+The declared refs by name: each `{host, fields?, env?}` — the host (or list of hosts) the ref's value may be sent to.
+
+@@ record.Record.refs.{}
+One declared ref: the host (or list of hosts) its value may be sent to, and the names of what it holds.
+
+@@ record.Record.refs.{}.host
+The host (or a URL of it) the ref's value may be sent to — the binding — or a non-empty list of them when one ref serves several hosts; a read for any listed host matches.
+
+@@ record.Record.refs.{}.fields
+The names of the stored value's fields.
+
+@@ record.Record.refs.{}.env
+For the `env` backend: each field's environment variable.
+
+@@ verb.set
+Store or rotate the value of a DECLARED ref — its host is the declaration's (refs are declared by update_agent on this store's record; set never creates one and takes no host). Returns {ref, host, fields:[names], stored}.
+
+@@ verb.set.ref
+The declared ref.
+
+@@ verb.set.fields
+The value: a map of field name to string value.
+
+@@ verb.get
+The credential: {ref, host, fields:{name: value}}, read only for the `host` named (required). Send the value ONLY there.
+
+@@ verb.get.ref
+The declared ref.
+
+@@ verb.get.host
+Where you will send it — refused unless the ref is bound to it.
+
+@@ verb.list
+The declared refs — metadata only: {refs:[{ref, host, fields:[names]}]}. Never a value.
+
+@@ verb.forget
+Drop a ref's VALUE from the backend; its declaration (host) stays — update_agent alone undeclares a ref. Returns {forgotten, ref}.
+
+@@ verb.forget.ref
+The declared ref.
+
+@@ verb.web_call
+THE WEB SIDE of this agent: the one way in from its renderer (`agent.call(payload)` in the page). `payload.type` names what the renderer asks; the agent answers only the types it codes, validates its own payload, and refuses the rest. Everything in one page is trusted (the user's responsibility).
+
+@@ verb.web_call.payload
+What the renderer asks: an object whose `type` names it.
+
+@@ verb.web_call.payload.type
+What the renderer asks.

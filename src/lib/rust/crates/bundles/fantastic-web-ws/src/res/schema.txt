@@ -1,0 +1,50 @@
+@@ record.Record
+The fields a web_ws leg's record carries.
+
+@@ record.Record.route
+A literal mount path such as `/page_ws/ws` (starts with `/`, no `{` or `}`): the leg then mounts only that path; absent, the host's catch-all.
+
+@@ verb.get_routes
+Declare this surface's route mounts for the parent `web` agent. Returns {routes:[{kind, path}]}.
+
+@@ verb.inbound_call
+Send `item` onward AS THIS LEG and return the onward call's reply: how an admitted inbound call frame becomes the leg's own call, gated as the leg.
+
+@@ verb.inbound_call.item
+The call to send onward.
+
+@@ verb.inbound_call.item.target
+The agent the call goes to.
+
+@@ verb.inbound_call.item.payload
+The call: a verb frame with its own `type`.
+
+@@ verb.inbound_call.item.id
+The name of the execution; the same name twice is one call.
+
+@@ verb.inbound_call.item.secret
+Paths into `payload` whose values are shown as `[secret]`.
+
+@@ verb.inbound_emit
+Emit `payload` on `target` AS THIS LEG (gated as the leg, verb `emit`): how an admitted inbound emit frame becomes the leg's own emit.
+
+@@ verb.inbound_emit.target
+The agent whose inbox gets the event.
+
+@@ verb.inbound_emit.payload
+The event.
+
+@@ verb.inbound_watch
+Mirror `src`'s traffic into `reader` AS THIS LEG (gated as the leg, verb `watch`). Returns {watching: src} or the refusal.
+
+@@ verb.inbound_watch.src
+The agent to watch.
+
+@@ verb.inbound_watch.reader
+The registered inbox that receives its traffic.
+
+@@ verb.inbound_state_subscribe
+May THIS LEG watch the state stream of `node`'s subtree (gated as the leg, verb `watch` on `node`)? Returns {subscribed: true} or the refusal; the transport then wires the tap, cut to what the leg covers.
+
+@@ verb.inbound_state_subscribe.node
+The agent whose subtree's state is watched.

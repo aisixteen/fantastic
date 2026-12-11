@@ -205,6 +205,7 @@ pub struct ConfigureMcp {
 }
 
 fantastic_kernel::verbs! {
+    texts: crate::SCHEMA_TEXTS;
     "boot" => Boot,
     "web_call" => WebCall,
     "create" => Create,

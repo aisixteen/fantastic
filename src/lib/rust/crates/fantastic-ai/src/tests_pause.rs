@@ -118,7 +118,7 @@ struct GetCount {}
 
 mod registry_verbs {
     use super::GetCount;
-    fantastic_kernel::verbs! { "get_count" => GetCount }
+    fantastic_kernel::verbs! { texts: fantastic_kernel::test_support::NO_TEXTS; "get_count" => GetCount }
 }
 
 #[async_trait]

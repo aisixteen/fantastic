@@ -114,11 +114,10 @@ impl JsonSchema for Prune {
     fn json_schema(_gen: &mut schemars::gen::SchemaGenerator) -> schemars::schema::Schema {
         serde_json::from_value(serde_json::json!({
         "type": "object",
-        "description": "Delete the caller's rows below `before_id`, or exactly `ids`, except kinds in `keep`; every fold ref naming a deleted row goes with it (FK cascade). One of `before_id` and `ids` is required. Returns {pruned}.",
         "properties": {
-            "before_id": {"type": "integer", "description": "Delete rows with an id below this."},
-            "ids": {"type": "array", "items": {"type": "integer"}, "description": "Delete exactly these rows."},
-            "keep": {"type": "array", "items": {}, "description": "Kinds that are kept."}
+            "before_id": {"type": "integer"},
+            "ids": {"type": "array", "items": {"type": "integer"}},
+            "keep": {"type": "array", "items": {}}
         },
         "anyOf": [{"required": ["before_id"]}, {"required": ["ids"]}],
         "additionalProperties": false

@@ -154,7 +154,7 @@ pub struct FoundationRecord {
     pub context_window: Option<i64>,
 }
 
-fantastic_kernel::record!(FoundationRecord);
+fantastic_kernel::record!(texts: crate::SCHEMA_TEXTS; FoundationRecord);
 
 #[async_trait]
 impl Handler for FoundationModelsBackendBundle {
@@ -381,3 +381,7 @@ mod tests;
 mod tests_bridge;
 #[cfg(test)]
 mod tests_fake;
+
+/// The descriptions of this crate's verb and record schemas, by key (#760).
+pub(crate) static SCHEMA_TEXTS: fantastic_kernel::texts::Texts =
+    fantastic_kernel::texts::Texts::new(include_str!("res/schema.txt"));

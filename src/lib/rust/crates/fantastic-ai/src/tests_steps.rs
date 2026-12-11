@@ -242,7 +242,7 @@ struct Ping {}
 
 mod probe_verbs {
     use super::Ping;
-    fantastic_kernel::verbs! { "ping" => Ping }
+    fantastic_kernel::verbs! { texts: fantastic_kernel::test_support::NO_TEXTS; "ping" => Ping }
 }
 
 #[async_trait]
@@ -576,7 +576,7 @@ struct Get {
 
 mod creds_verbs {
     use super::Get;
-    fantastic_kernel::verbs! { "get" => Get }
+    fantastic_kernel::verbs! { texts: fantastic_kernel::test_support::NO_TEXTS; "get" => Get }
 }
 
 #[async_trait]

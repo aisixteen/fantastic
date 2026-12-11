@@ -12,6 +12,7 @@ use serde::Deserialize;
 pub struct GetRoutes {}
 
 fantastic_kernel::verbs! {
+    texts: crate::SCHEMA_TEXTS;
     "get_routes" => GetRoutes,
     "inbound_call" => InboundCall,
     "inbound_emit" => InboundEmit,

@@ -72,7 +72,7 @@ fn default_render_cache_bytes() -> Option<i64> {
     Some(crate::constants::RENDER_CACHE_BYTES as i64)
 }
 
-fantastic_kernel::record!(ChatRecord);
+fantastic_kernel::record!(texts: crate::SCHEMA_TEXTS; ChatRecord);
 
 /// EVERY VERB OF A CHAT, its renderer's `web_call` included ([`crate::web`]):
 /// answered by [`verbs::handle`] with the chat's provider and its own `reflect` extras.

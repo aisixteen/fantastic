@@ -23,6 +23,7 @@ use serde_json::{json, Map, Value};
 use std::sync::OnceLock;
 
 use crate::refusal::{refusal_hint, with, BAD_ARG, MISSING_ARG, RESERVED_ID, UNHANDLED};
+use crate::texts::Texts;
 
 #[doc(hidden)]
 pub use schemars;
@@ -31,29 +32,38 @@ pub use serde;
 #[doc(hidden)]
 pub use serde_json;
 
-/// One declared verb: its name and its arguments' struct, kept as the JSON schema
-/// (the struct's doc comment is the schema's `description`, each field's the
-/// property's).
+/// One declared verb: its name and its arguments' struct, kept as the JSON schema.
+/// The schema's descriptions come from the declaring crate's resource file
+/// ([`described`]), keyed `verb.<name>` and `verb.<name>.<path>`; a doc comment on
+/// the struct reaches no schema.
 pub struct Verb {
     /// The verb's name — `payload["type"]`.
     pub name: &'static str,
     make: fn() -> Value,
+    texts: &'static Texts,
     schema: OnceLock<Value>,
 }
 
 impl Verb {
-    /// Declare `name` as the struct `T`. What [`verbs!`] calls.
-    pub const fn of<T: schemars::JsonSchema>(name: &'static str) -> Verb {
+    /// Declare `name` as the struct `T`, its descriptions in `texts`. What
+    /// [`verbs!`] calls.
+    pub const fn of<T: schemars::JsonSchema>(name: &'static str, texts: &'static Texts) -> Verb {
         Verb {
             name,
             make: schema_of::<T>,
+            texts,
             schema: OnceLock::new(),
         }
     }
 
-    /// The JSON schema of the verb's arguments (subschemas inlined), built once.
+    /// The JSON schema of the verb's arguments (subschemas inlined), its
+    /// descriptions from the resource file, built once.
+    ///
+    /// # Panics
+    /// When the resource file has a `verb.<name>` key the schema has no place for.
     pub fn schema(&self) -> &Value {
-        self.schema.get_or_init(self.make)
+        self.schema
+            .get_or_init(|| described((self.make)(), self.texts, &format!("verb.{}", self.name)))
     }
 
     /// What the verb does — the struct's doc comment.
@@ -63,9 +73,13 @@ impl Verb {
 }
 
 /// The fields a bundle's agents' RECORD may carry, declared as a struct like a
-/// verb's arguments. What [`record!`] builds.
+/// verb's arguments. What [`record!`] builds. Its descriptions come from the
+/// declaring crate's resource file, keyed `record.<name>` and `record.<name>.<path>`
+/// where `<name>` is the struct's name.
 pub struct RecordDecl {
     make: fn() -> Value,
+    texts: &'static Texts,
+    name: &'static str,
     schema: OnceLock<Value>,
     /// `true` when the record is freeform: any field is accepted (a bundle
     /// marks it explicitly — a script agent carries the fields its program reads).
@@ -73,18 +87,30 @@ pub struct RecordDecl {
 }
 
 impl RecordDecl {
-    /// Declare the record as the struct `T`.
-    pub const fn of<T: schemars::JsonSchema>(open: bool) -> Self {
+    /// Declare the record as the struct `T` named `name`, its descriptions in
+    /// `texts`.
+    pub const fn of<T: schemars::JsonSchema>(
+        open: bool,
+        texts: &'static Texts,
+        name: &'static str,
+    ) -> Self {
         RecordDecl {
             make: schema_of::<T>,
+            texts,
+            name,
             schema: OnceLock::new(),
             open,
         }
     }
 
-    /// The JSON schema of the record struct, built once.
+    /// The JSON schema of the record struct, its descriptions from the resource
+    /// file, built once.
+    ///
+    /// # Panics
+    /// When the resource file has a `record.<name>` key the schema has no place for.
     pub fn schema(&self) -> &Value {
-        self.schema.get_or_init(self.make)
+        self.schema
+            .get_or_init(|| described((self.make)(), self.texts, &format!("record.{}", self.name)))
     }
 
     /// One field of a record as an agent reads it: the record's own value when it is
@@ -105,12 +131,134 @@ impl RecordDecl {
     }
 }
 
+/// The kernel's validator texts (#760): the argument lists `reflect` shows and the
+/// refusals the schema check gives, as templates by key.
+static VALIDATOR_TEXTS: Texts = Texts::new(include_str!("res/validator.txt"));
+
+/// The validator text `key` with its `{name}` parameters filled from `params`.
+///
+/// # Panics
+/// When `res/validator.txt` has no `key` or the template names a parameter
+/// `params` lacks.
+pub(crate) fn say(key: &str, params: &[(&str, &str)]) -> String {
+    VALIDATOR_TEXTS.render(key, params)
+}
+
+/// `names` as `a or b or c`.
+pub(crate) fn either(names: &[&str]) -> String {
+    let mut it = names.iter();
+    let first = it.next().map_or_else(String::new, |n| (*n).to_string());
+    it.fold(first, |a, b| say("either", &[("a", &a), ("b", b)]))
+}
+
 fn schema_of<T: schemars::JsonSchema>() -> Value {
     let settings = schemars::gen::SchemaSettings::draft07().with(|s| {
         s.inline_subschemas = true;
     });
     let root = settings.into_generator().into_root_schema_for::<T>();
     serde_json::to_value(root).unwrap_or(Value::Null)
+}
+
+/// `schema` with its descriptions taken from `texts`: the node at key `k` carries
+/// the text of `k`, and no other description (a doc comment's is dropped). The root's
+/// key is `prefix`; a property adds `.<name>`, the item schema of a list `.[]`, the
+/// value schema of a map `.{}`, an alternative of `anyOf`, `oneOf` or `allOf`
+/// `.<keyword><index>`, a definition `.#<name>`. A description stands where schemars
+/// writes one.
+///
+/// # Panics
+/// When `texts` has a key `prefix` or `prefix.…` that names no node of the schema.
+fn described(mut schema: Value, texts: &Texts, prefix: &str) -> Value {
+    let mut used: Vec<String> = Vec::new();
+    describe(&mut schema, prefix.to_string(), texts, &mut used);
+    let below = format!("{prefix}.");
+    let stray: Vec<&str> = texts
+        .keys()
+        .filter(|k| (*k == prefix || k.starts_with(&below)) && !used.iter().any(|u| u == k))
+        .collect();
+    assert!(
+        stray.is_empty(),
+        "resource keys that name no schema node: {stray:?}"
+    );
+    schema
+}
+
+fn describe(node: &mut Value, key: String, texts: &Texts, used: &mut Vec<String>) {
+    let Value::Object(o) = node else {
+        return;
+    };
+    match texts.get(&key) {
+        Some(text) => {
+            used.push(key.clone());
+            let text = Value::String(text.to_string());
+            match o.get_mut("description") {
+                Some(slot) => *slot = text,
+                None => {
+                    // Where schemars writes a description: after `$schema`, `$id` and `title`.
+                    let at = o
+                        .keys()
+                        .take_while(|k| matches!(k.as_str(), "$schema" | "$id" | "title"))
+                        .count();
+                    o.shift_insert(at, "description".to_string(), text);
+                }
+            }
+        }
+        None => {
+            o.shift_remove("description");
+        }
+    }
+    for (k, v) in o.iter_mut() {
+        match (k.as_str(), v) {
+            ("properties" | "definitions", Value::Object(m)) => {
+                let mark = if k == "definitions" { "#" } else { "" };
+                for (name, child) in m.iter_mut() {
+                    describe(child, format!("{key}.{mark}{name}"), texts, used);
+                }
+            }
+            ("items", child @ Value::Object(_)) => describe(child, format!("{key}.[]"), texts, used),
+            ("additionalProperties", child @ Value::Object(_)) => {
+                describe(child, format!("{key}.{{}}"), texts, used);
+            }
+            ("anyOf" | "oneOf" | "allOf", Value::Array(alts)) => {
+                for (i, child) in alts.iter_mut().enumerate() {
+                    describe(child, format!("{key}.{k}{i}"), texts, used);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// The keys of each resource file behind `verbs` and `records` that name no node of
+/// their schemas: a text no model ever sees. A resource file is judged against the
+/// declarations given here only, so a caller passes every verb and record that uses it.
+#[must_use]
+pub fn unused_texts<'a>(
+    verbs: impl IntoIterator<Item = &'a Verb>,
+    records: impl IntoIterator<Item = &'a RecordDecl>,
+) -> Vec<String> {
+    let mut by_file: Vec<(&'static Texts, Vec<String>)> = Vec::new();
+    let mut walk = |texts: &'static Texts, make: fn() -> Value, key: String| {
+        let at = match by_file.iter().position(|(t, _)| std::ptr::eq(*t, texts)) {
+            Some(at) => at,
+            None => {
+                by_file.push((texts, Vec::new()));
+                by_file.len() - 1
+            }
+        };
+        describe(&mut make(), key, texts, &mut by_file[at].1);
+    };
+    for v in verbs {
+        walk(v.texts, v.make, format!("verb.{}", v.name));
+    }
+    for r in records {
+        walk(r.texts, r.make, format!("record.{}", r.name));
+    }
+    let mut unused = Vec::new();
+    for (texts, used) in &by_file {
+        unused.extend(texts.keys().filter(|k| !used.iter().any(|u| u == k)).map(str::to_string));
+    }
+    unused
 }
 
 /// A verb that exists per AGENT INSTANCE, produced at runtime (an MCP client's
@@ -276,9 +424,9 @@ pub trait Parse: Sized + Send + 'static {
 macro_rules! verbs {
     // The kernel's own lists (`declared`): no `Reflect` variant added, nothing
     // dynamic; `Call::parse(agent, payload)` answers `Result<Call, refusal>`.
-    (@own $($name:literal => $ty:ident),+ $(,)?) => {
+    (@own texts: $texts:path; $($name:literal => $ty:ident),+ $(,)?) => {
         $crate::verbs!(
-            @list args
+            @list args $texts
             [&[VERBS]]
             [] []
             $($name => $ty),+
@@ -298,9 +446,9 @@ macro_rules! verbs {
         }
     };
     // A bundle's list with verbs built at runtime.
-    (dynamic; $($name:literal => $ty:ident),+ $(,)?) => {
+    (texts: $texts:path; dynamic; $($name:literal => $ty:ident),+ $(,)?) => {
         $crate::verbs!(
-            @list args
+            @list args $texts
             [&[VERBS, $crate::declared::common::VERBS]]
             [
                 /// The `reflect` verb every agent answers.
@@ -380,9 +528,9 @@ macro_rules! verbs {
         }
 
     };
-    ($($name:literal => $ty:ident),+ $(,)?) => {
+    (texts: $texts:path; $($name:literal => $ty:ident),+ $(,)?) => {
         $crate::verbs!(
-            @list args
+            @list args $texts
             [&[VERBS, $crate::declared::common::VERBS]]
             [
                 /// The `reflect` verb every agent answers.
@@ -422,7 +570,7 @@ macro_rules! verbs {
             }
         }
     };
-    (@list $args:ident
+    (@list $args:ident $texts:path
         [$lists:expr]
         [$($variant:tt)*] [$($arm:tt)*]
         $($name:literal => $ty:ident),+) => {
@@ -432,8 +580,18 @@ macro_rules! verbs {
 
         #[doc(hidden)]
         static __DECLARED_VERBS: [$crate::verbs::Verb; [$($name),+].len()] = [
-            $( $crate::verbs::Verb::of::<$ty>($name) ),+
+            $( $crate::verbs::Verb::of::<$ty>($name, &$texts) ),+
         ];
+
+        // Each schema takes its descriptions from the resource file without a key
+        // left over under its own name ([`Verb::schema`] panics on one).
+        #[cfg(test)]
+        #[test]
+        fn verb_schemas_take_their_texts() {
+            for verb in VERBS {
+                let _ = verb.schema();
+            }
+        }
 
         /// A call of one of this bundle's verbs, its arguments typed.
         #[derive(Debug)]
@@ -482,13 +640,31 @@ macro_rules! verbs {
 /// `record!(Struct, open)` marks it freeform — any field is accepted.
 #[macro_export]
 macro_rules! record {
-    ($ty:ident) => {
+    (texts: $texts:path; $ty:ident) => {
         /// The fields an agent of this bundle's record may carry.
-        pub static RECORD: $crate::verbs::RecordDecl = $crate::verbs::RecordDecl::of::<$ty>(false);
+        pub static RECORD: $crate::verbs::RecordDecl =
+            $crate::verbs::RecordDecl::of::<$ty>(false, &$texts, stringify!($ty));
+
+        // The record's schema takes its descriptions from the resource file without
+        // a key left over under its own name ([`RecordDecl::schema`] panics on one).
+        #[cfg(test)]
+        #[test]
+        fn record_schema_takes_its_texts() {
+            let _ = RECORD.schema();
+        }
     };
-    ($ty:ident, open) => {
+    (texts: $texts:path; $ty:ident, open) => {
         /// The fields an agent of this bundle's record may carry (freeform).
-        pub static RECORD: $crate::verbs::RecordDecl = $crate::verbs::RecordDecl::of::<$ty>(true);
+        pub static RECORD: $crate::verbs::RecordDecl =
+            $crate::verbs::RecordDecl::of::<$ty>(true, &$texts, stringify!($ty));
+
+        // The record's schema takes its descriptions from the resource file without
+        // a key left over under its own name ([`RecordDecl::schema`] panics on one).
+        #[cfg(test)]
+        #[test]
+        fn record_schema_takes_its_texts() {
+            let _ = RECORD.schema();
+        }
     };
 }
 
@@ -548,7 +724,8 @@ fn doc_of(schema: &Value) -> String {
 fn type_label(s: &Value) -> String {
     let mut label = base_label(s);
     if let Some(n) = s.get("exclusiveMinimum").and_then(Value::as_f64) {
-        label.push_str(&format!(" > {n}"));
+        label.push(' ');
+        label.push_str(&say("label.exclusive_minimum", &[("n", &n.to_string())]));
     }
     // an unsigned integer's own floor, 0, says nothing a reader needs
     if let Some(n) = s
@@ -556,25 +733,32 @@ fn type_label(s: &Value) -> String {
         .and_then(Value::as_f64)
         .filter(|n| *n != 0.0)
     {
-        label.push_str(&format!(" >= {n}"));
+        label.push(' ');
+        label.push_str(&say("label.minimum", &[("n", &n.to_string())]));
     }
     if let Some(n) = s.get("maximum").and_then(Value::as_f64) {
-        label.push_str(&format!(" <= {n}"));
+        label.push(' ');
+        label.push_str(&say("label.maximum", &[("n", &n.to_string())]));
     }
     if let Some(n) = s.get("exclusiveMaximum").and_then(Value::as_f64) {
-        label.push_str(&format!(" < {n}"));
+        label.push(' ');
+        label.push_str(&say("label.exclusive_maximum", &[("n", &n.to_string())]));
     }
     if let Some(n) = s.get("minItems").and_then(Value::as_u64) {
-        label.push_str(&format!(" with at least {n} item(s)"));
+        label.push(' ');
+        label.push_str(&say("label.min_items", &[("n", &n.to_string())]));
     }
     if let Some(n) = s.get("maxItems").and_then(Value::as_u64) {
-        label.push_str(&format!(" with at most {n} item(s)"));
+        label.push(' ');
+        label.push_str(&say("label.max_items", &[("n", &n.to_string())]));
     }
     if let Some(n) = s.get("minLength").and_then(Value::as_u64) {
-        label.push_str(&format!(" of at least {n} character(s)"));
+        label.push(' ');
+        label.push_str(&say("label.min_length", &[("n", &n.to_string())]));
     }
     if let Some(p) = s.get("pattern").and_then(Value::as_str) {
-        label.push_str(&format!(" matching /{p}/"));
+        label.push(' ');
+        label.push_str(&say("label.pattern", &[("pattern", p)]));
     }
     label
 }
@@ -636,12 +820,12 @@ fn alternatives_names(groups: &[Vec<&str>]) -> String {
 /// The constraint as `reflect` shows it, when the schema has one.
 fn alternatives_text(schema: &Value) -> Option<String> {
     let (key, groups) = required_alternatives(schema)?;
-    let how = if key == "oneOf" {
-        "exactly one of"
+    let rule = if key == "oneOf" {
+        "rule.exactly_one"
     } else {
-        "one of"
+        "rule.one_of"
     };
-    Some(format!("{how} {} is required", alternatives_names(&groups)))
+    Some(say(rule, &[("names", &alternatives_names(&groups))]))
 }
 
 fn base_label(s: &Value) -> String {
@@ -733,15 +917,14 @@ pub fn args(schema: &Value) -> Vec<Arg> {
 }
 
 fn arg_text(a: &Arg) -> String {
-    let mut s = format!("{}:{}", a.name, a.ty);
+    let s = format!("{}:{}", a.name, a.ty);
     if a.required {
-        s.push_str(" (req)");
+        say("arg.required", &[("arg", &s)])
     } else if let Some(d) = &a.default {
-        s.push_str(&format!(" (default {d})"));
+        say("arg.default", &[("arg", &s), ("value", &d.to_string())])
     } else {
-        s.push('?');
+        say("arg.optional", &[("arg", &s)])
     }
-    s
 }
 
 /// The argument list, one line: `id:string (req), tier:'a'|'b'?` — `No args` when
@@ -751,16 +934,13 @@ pub fn arg_list(schema: &Value) -> String {
     let a = args(schema);
     let rule = alternatives_text(schema);
     if a.is_empty() {
-        return "No args".to_string();
+        return say("args.none", &[]);
     }
-    let mut out = format!(
-        "args: {}",
-        a.iter().map(arg_text).collect::<Vec<_>>().join(", ")
-    );
-    if let Some(r) = rule {
-        out.push_str(&format!("; {r}"));
+    let list = a.iter().map(arg_text).collect::<Vec<_>>().join(", ");
+    match rule {
+        Some(r) => say("args.list_with_rule", &[("args", &list), ("rule", &r)]),
+        None => say("args.list", &[("args", &list)]),
     }
-    out
 }
 
 /// Does the schema accept ANY field it does not name, unchecked? Only
@@ -845,7 +1025,7 @@ pub fn line(row: &Row) -> String {
     if doc.is_empty() {
         list
     } else {
-        format!("{list} — {doc}")
+        say("line.with_doc", &[("args", &list), ("doc", &doc)])
     }
 }
 
@@ -856,18 +1036,24 @@ pub fn detail(row: &Row) -> String {
     let mut out = doc_of(row.schema);
     let a = args(row.schema);
     if a.is_empty() {
-        out.push_str("\n\nNo args.");
+        out.push_str("\n\n");
+        out.push_str(&say("detail.no_args", &[]));
         return out.trim().to_string();
     }
-    out.push_str("\n\nargs:");
+    out.push_str("\n\n");
+    out.push_str(&say("detail.args", &[]));
     for x in &a {
-        out.push_str(&format!("\n  {}", arg_text(x)));
-        if !x.doc.is_empty() {
-            out.push_str(&format!(" — {}", x.doc.replace('\n', " ")));
+        out.push_str("\n  ");
+        if x.doc.is_empty() {
+            out.push_str(&arg_text(x));
+        } else {
+            let doc = x.doc.replace('\n', " ");
+            out.push_str(&say("detail.arg_doc", &[("arg", &arg_text(x)), ("doc", &doc)]));
         }
     }
     if let Some(r) = alternatives_text(row.schema) {
-        out.push_str(&format!("\n  {r}."));
+        out.push_str("\n  ");
+        out.push_str(&say("detail.rule", &[("rule", &r)]));
     }
     out.trim().to_string()
 }
@@ -973,13 +1159,15 @@ fn pattern_matches(pattern: &str, text: &str) -> bool {
 
 fn refuse_arg(verb: &str, code: &str, arg: &str, why: String, schema: &Value) -> Value {
     // the hint: the verb's real argument list, and what the named argument is
-    let mut hint = format!("{verb} takes — {}", arg_list(schema));
-    if let Some(a) = args(schema).into_iter().find(|a| a.name == arg) {
-        if !a.doc.is_empty() {
-            hint.push_str(&format!(". {arg}: {}", a.doc.replace('\n', " ")));
-        }
-    }
-    let mut r = refusal_hint(code, format!("{verb}: {why}"), hint);
+    let list = arg_list(schema);
+    let hint = match args(schema).into_iter().find(|a| a.name == arg && !a.doc.is_empty()) {
+        Some(a) => say(
+            "refuse.hint_with_doc",
+            &[("verb", verb), ("args", &list), ("arg", arg), ("doc", &a.doc.replace('\n', " "))],
+        ),
+        None => say("refuse.hint", &[("verb", verb), ("args", &list)]),
+    };
+    let mut r = refusal_hint(code, say("refuse.reason", &[("verb", verb), ("why", &why)]), hint);
     with(&mut r, "arg", json!(arg));
     with(&mut r, "verb", json!(verb));
     r
@@ -1237,10 +1425,12 @@ fn check_alternatives(
             name,
             BAD_ARG,
             path,
-            format!(
-                "argument {} must match exactly one shape, got {}",
-                fantastic_bundle::quote_str(path),
-                fantastic_bundle::py_type_name(&Value::Object(inner.clone()))
+            say(
+                "check.one_shape",
+                &[
+                    ("arg", &fantastic_bundle::quote_str(path)),
+                    ("got", fantastic_bundle::py_type_name(&Value::Object(inner.clone()))),
+                ],
             ),
             top,
         ));
@@ -1317,11 +1507,13 @@ fn check_value(
             name,
             BAD_ARG,
             path,
-            format!(
-                "argument {} must be {}, got {}",
-                fantastic_bundle::quote_str(path),
-                type_label(schema),
-                fantastic_bundle::py_type_name(v)
+            say(
+                "check.type",
+                &[
+                    ("arg", &fantastic_bundle::quote_str(path)),
+                    ("want", &type_label(schema)),
+                    ("got", fantastic_bundle::py_type_name(v)),
+                ],
             ),
             top,
         ));
@@ -1362,7 +1554,7 @@ fn check_object(
                 name,
                 BAD_ARG,
                 &dotted(k),
-                format!("unknown argument {}", fantastic_bundle::quote_str(&dotted(k))),
+                say("check.unknown", &[("arg", &fantastic_bundle::quote_str(&dotted(k)))]),
                 top,
             ));
         }
@@ -1374,7 +1566,7 @@ fn check_object(
                     name,
                     MISSING_ARG,
                     &dotted(r),
-                    format!("missing argument {}", fantastic_bundle::quote_str(&dotted(r))),
+                    say("check.missing", &[("arg", &fantastic_bundle::quote_str(&dotted(r)))]),
                     top,
                 ));
             }
@@ -1389,7 +1581,7 @@ fn check_object(
                 name,
                 MISSING_ARG,
                 &dotted(&names),
-                format!("one of {names} is required"),
+                say("rule.one_of", &[("names", &names)]),
                 top,
             ));
         }
@@ -1398,7 +1590,7 @@ fn check_object(
                 name,
                 BAD_ARG,
                 &dotted(&names),
-                format!("only one of {names} may be given"),
+                say("check.only_one", &[("names", &names)]),
                 top,
             ));
         }
@@ -1420,7 +1612,7 @@ pub fn call_with_type(_gen: &mut schemars::gen::SchemaGenerator) -> schemars::sc
         "type": "object",
         "required": ["type"],
         "properties": {
-            "type": {"type": "string", "minLength": 1, "description": "The verb the target answers."}
+            "type": {"type": "string", "minLength": 1}
         }
     }))
     .expect("a call schema")
@@ -1593,13 +1785,7 @@ pub fn check_record(
     reserved.sort_unstable();
     for k in ["handler_module", "parent_id"].into_iter().chain(reserved) {
         if fields.contains_key(k) {
-            return Err(crate::refusal::bad(
-                verb,
-                k,
-                "absent — handler_module is fixed at create_agent, parent_id is the \
-                 tree's, and root_path/ctx/parent name substrate wiring: no record \
-                 field carries them",
-            ));
+            return Err(crate::refusal::bad(verb, k, &say("record.reserved.want", &[])));
         }
     }
     let (cs, os) = (common.schema(), own.schema());
@@ -1617,11 +1803,11 @@ pub fn check_record(
         {
             let mut r = refusal_hint(
                 BAD_ARG,
-                format!(
-                    "{verb}: {bundle} has no record field {}",
-                    fantastic_bundle::quote_str(k)
+                say(
+                    "record.unknown",
+                    &[("verb", verb), ("bundle", bundle), ("field", &fantastic_bundle::quote_str(k))],
                 ),
-                format!("a {bundle} record takes — {}", list()),
+                say("record.takes", &[("bundle", bundle), ("fields", &list())]),
             );
             with(&mut r, "arg", json!(k));
             return Err(r);
@@ -1644,13 +1830,16 @@ pub fn check_record(
             if !matches_type(p, v) {
                 let mut r = refusal_hint(
                     BAD_ARG,
-                    format!(
-                        "{verb}: record field {} must be {}, got {}",
-                        fantastic_bundle::quote_str(k),
-                        type_label(p),
-                        fantastic_bundle::py_type_name(v)
+                    say(
+                        "record.type",
+                        &[
+                            ("verb", verb),
+                            ("field", &fantastic_bundle::quote_str(k)),
+                            ("want", &type_label(p)),
+                            ("got", fantastic_bundle::py_type_name(v)),
+                        ],
                     ),
-                    format!("a {bundle} record takes — {}", list()),
+                    say("record.takes", &[("bundle", bundle), ("fields", &list())]),
                 );
                 with(&mut r, "arg", json!(k));
                 return Err(r);
@@ -1665,11 +1854,11 @@ pub fn check_record(
                     if !fields.contains_key(r) {
                         let mut refused = refusal_hint(
                             MISSING_ARG,
-                            format!(
-                                "{verb}: a {bundle} record needs field {}",
-                                fantastic_bundle::quote_str(r)
+                            say(
+                                "record.missing",
+                                &[("verb", verb), ("bundle", bundle), ("field", &fantastic_bundle::quote_str(r))],
                             ),
-                            format!("a {bundle} record takes — {}", list()),
+                            say("record.takes", &[("bundle", bundle), ("fields", &list())]),
                         );
                         with(&mut refused, "arg", json!(r));
                         return Err(refused);
@@ -1776,5 +1965,35 @@ mod borrowed_args {
         let p = json!({"type": "append", "rows": [{"id": 1, "n": 1.5}]});
         let schema = json!({"type": "object", "required": ["rows"], "properties": {"rows": {"type": "array"}}});
         assert!(matches!(check("append", &schema, &p).unwrap(), Args::Borrowed(_)));
+    }
+}
+
+#[cfg(test)]
+mod validator_texts_tests {
+    // The code that says the validator texts: every key it names is in
+    // `res/validator.txt`, and every key there is named by it.
+    const SOURCES: [&str; 3] = [include_str!("verbs.rs"), include_str!("docs.rs"), include_str!("typing.rs")];
+
+    #[test]
+    fn every_validator_text_is_said_and_every_said_key_exists() {
+        let keys: Vec<&str> = super::VALIDATOR_TEXTS.keys().collect();
+        for key in &keys {
+            let quoted = format!("\"{key}\"");
+            assert!(SOURCES.iter().any(|s| s.contains(&quoted)), "res/validator.txt: no code says {key}");
+        }
+        for src in SOURCES {
+            for (at, _) in src.match_indices("say(\"") {
+                let rest = &src[at + 5..];
+                let key = &rest[..rest.find('"').expect("a closing quote")];
+                assert!(keys.contains(&key), "say({key:?}) names no key of res/validator.txt");
+            }
+        }
+    }
+
+    #[test]
+    fn either_joins_with_or() {
+        assert_eq!(super::either(&[]), "");
+        assert_eq!(super::either(&["integer"]), "integer");
+        assert_eq!(super::either(&["integer", "null", "string"]), "integer or null or string");
     }
 }

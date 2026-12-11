@@ -20,5 +20,6 @@ pub struct ReadStream {
 }
 
 fantastic_kernel::verbs! {
+    texts: crate::SCHEMA_TEXTS;
     "read_stream" => ReadStream,
 }

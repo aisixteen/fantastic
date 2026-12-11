@@ -1234,7 +1234,7 @@ fn read_timeout_seconds(_gen: &mut schemars::gen::SchemaGenerator) -> schemars::
     fantastic_ai::record::positive_seconds_of(READ_TIMEOUT)
 }
 
-fantastic_kernel::record!(VllmRecord);
+fantastic_kernel::record!(texts: crate::SCHEMA_TEXTS; VllmRecord);
 
 /// The agent's token usage since its kernel started: requests, prompt_tokens, output_tokens.
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -1249,6 +1249,7 @@ mod declared {
     use fantastic_ai::declared::{Boot, Complete, Models, SetDefaultModel};
 
     fantastic_kernel::verbs! {
+        texts: crate::SCHEMA_TEXTS;
         "boot" => Boot,
         "complete" => Complete,
         "models" => Models,
@@ -1389,3 +1390,7 @@ mod tests;
 
 #[cfg(test)]
 mod tests_server;
+
+/// The descriptions of this crate's verb and record schemas, by key (#760).
+pub(crate) static SCHEMA_TEXTS: fantastic_kernel::texts::Texts =
+    fantastic_kernel::texts::Texts::new(include_str!("res/schema.txt"));

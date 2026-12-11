@@ -1,0 +1,61 @@
+@@ record.Record
+What the human says and does.
+
+@@ record.Record.answer
+What the human answers to every inquiry; without it an inquiry is refused `not_connected`.
+
+@@ record.Record.grants
+Grants the human applies, through the root, BEFORE answering: each one a call to the root.
+
+@@ verb.inquiry
+Ask the human. ACCEPTED at once ({accepted, re, request_id, inquiries, granted}); the answer arrives LATER as this agent's message under the inquiry's pid. Nothing suspends.
+
+An `action` is a PROPOSAL the sender may not perform itself: it is HELD, never run here.
+
+@@ verb.inquiry.text
+The question.
+
+@@ verb.inquiry.kind
+The shape the UI renders; `text` when absent.
+
+@@ verb.inquiry.kind.anyOf0
+The four shapes a UI can render. Advisory for this human: it answers the same way regardless.
+
+@@ verb.inquiry.kind.anyOf0.oneOf0
+Free text.
+
+@@ verb.inquiry.kind.anyOf0.oneOf1
+One option.
+
+@@ verb.inquiry.kind.anyOf0.oneOf2
+Several options.
+
+@@ verb.inquiry.kind.anyOf0.oneOf3
+Yes or no.
+
+@@ verb.inquiry.options
+The choices for `single` and `multi`.
+
+@@ verb.inquiry.action
+A proposal the sender may not perform itself.
+
+@@ verb.inquiry.request_id
+Names this inquiry in the answer.
+
+@@ verb.inquiry.reply_client_id
+The client the answer is addressed to.
+
+@@ verb.inquiries
+How many inquiries this agent has received, and every `action` one handed it. Returns {inquiries, proposals}: the tally, not prose.
+
+@@ verb.send
+Dispatch ANY payload to ANY agent as THIS agent: work, an inquiry of its own, a kernel verb. Gated like any send; the ledger row names this agent as the sender.
+
+@@ verb.send.target
+The agent to send to.
+
+@@ verb.send.payload
+The call: an object naming a `type`.
+
+@@ verb.send.payload.type
+The verb the target answers.

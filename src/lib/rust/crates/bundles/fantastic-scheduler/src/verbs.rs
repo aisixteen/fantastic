@@ -127,6 +127,7 @@ fn hundred() -> u64 {
 pub use fantastic_kernel::declared::web::WebCall;
 
 fantastic_kernel::verbs! {
+    texts: crate::SCHEMA_TEXTS;
     "boot" => Boot,
     "shutdown" => Shutdown,
     "schedule" => Schedule,

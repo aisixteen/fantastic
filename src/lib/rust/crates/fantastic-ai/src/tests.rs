@@ -2383,7 +2383,7 @@ async fn a_dying_handler_comes_back_as_an_error_not_a_dead_chain() {
     #[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
     #[serde(deny_unknown_fields)]
     struct Panic {}
-    fantastic_kernel::verbs! { "panic" => Panic }
+    fantastic_kernel::verbs! { texts: fantastic_kernel::test_support::NO_TEXTS; "panic" => Panic }
     #[async_trait]
     impl Handler for Raiser {
         type Call = Call;
@@ -7886,6 +7886,7 @@ impl Provider for EchoWords {
 mod provider_verbs {
     use crate::declared::{Complete, Models, SetDefaultModel};
     fantastic_kernel::verbs! {
+        texts: fantastic_kernel::test_support::NO_TEXTS;
         "complete" => Complete,
         "models" => Models,
         "set_default_model" => SetDefaultModel,

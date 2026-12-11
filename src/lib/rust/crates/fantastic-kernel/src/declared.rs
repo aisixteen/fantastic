@@ -268,7 +268,7 @@ pub mod kernel {
     }
 
     crate::verbs! {
-        @own
+        @own texts: crate::SCHEMA_TEXTS;
         "create_agent" => CreateAgent,
         "update_agent" => UpdateAgent,
         "delete_agent" => DeleteAgent,
@@ -335,7 +335,7 @@ pub mod common {
     }
 
     crate::verbs! {
-        @own
+        @own texts: crate::SCHEMA_TEXTS;
         "reflect" => Reflect,
     }
 }
@@ -462,7 +462,7 @@ pub mod record {
         }
     }
 
-    crate::record!(CommonRecord);
+    crate::record!(texts: crate::SCHEMA_TEXTS; CommonRecord);
 }
 
 /// THE RECORD OF A BARE AGENT (no `handler_module`): the kernel is its agent, and a
@@ -475,7 +475,7 @@ pub mod bare_record {
     #[derive(Debug, Deserialize, JsonSchema)]
     pub struct BareRecord {}
 
-    crate::record!(BareRecord, open);
+    crate::record!(texts: crate::SCHEMA_TEXTS; BareRecord, open);
 
     /// Judge the fields of an `update_agent` patch on a bare agent: the common record,
     /// open to whatever fields it was given. The agent-side entry for a record with no bundle.
@@ -497,4 +497,20 @@ pub mod bare_record {
 #[must_use]
 pub fn kernel_verbs() -> &'static [crate::verbs::Verb] {
     kernel::VERBS
+}
+
+#[cfg(test)]
+mod texts_tests {
+    use super::{bare_record, common, kernel, record};
+
+    // Every key in the kernel's resource file names a node of one of its verb or
+    // record schemas.
+    #[test]
+    fn every_schema_text_reaches_a_schema() {
+        let unused = crate::verbs::unused_texts(
+            kernel::VERBS.iter().chain(common::VERBS),
+            [&record::RECORD, &bare_record::RECORD],
+        );
+        assert!(unused.is_empty(), "keys in src/res/schema.txt no schema uses: {unused:?}");
+    }
 }

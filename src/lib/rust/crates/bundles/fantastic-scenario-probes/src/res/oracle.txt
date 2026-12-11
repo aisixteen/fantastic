@@ -1,0 +1,14 @@
+@@ record.Record
+What the oracle knows.
+
+@@ record.Record.lines
+The ledger: one fact per line; without it `ask` is refused `not_connected`.
+
+@@ verb.ask
+Keyword search over my ledger: the lines matching the most words of the question come back as {answers:[str], matched:int}. Ask precisely; a vague question returns noise.
+
+@@ verb.ask.question
+The question; every word of three letters or more is a keyword.
+
+@@ verb.ask.limit
+How many lines at most.
