@@ -13,9 +13,8 @@
 //!   `$parent` line, and a `create` line only with `who: *` and every bundle;
 //!   each capping ancestor's hold likewise. Each verb or field must be held, a
 //!   `*` as `*`.
-//! - **A line on an agent the writer itself just made** (a child of the writer
-//!   with no child of its own) is judged at that id alone, on the writer's written
-//!   lines ([`Basis::Written`]): a create line that names bundles holds it.
+//! - **Inside `create_agent`** the creator may also name, in a `call` line, an agent
+//!   its own `create` lines select ([`can_write_in_create`]); `update_agent` never.
 //! - **`update`** includes calling every verb, so an `update` line (an empty
 //!   field list included) also needs every verb held.
 //! - **`create`**: each bundle × `who` must be creatable; the fields and forced
@@ -87,6 +86,39 @@ pub(crate) fn can_write(
     hands_out(kernel, writer, recipient, line)
 }
 
+/// [`can_write`] for a `can` given INSIDE `create_agent` by the creator `writer` of a
+/// new agent under `parent` (#918): the lines are judged by the creator's own lines
+/// as for any hand-out, and a `call` line on an existing agent is also held when the
+/// creator's `create` lines (capped like every hold) select that agent's bundle and
+/// id under its parent: the creator may make such agents, so it may name them.
+/// A line on any other agent needs the creator's own hold. Only `create_agent`
+/// calls this: `update_agent` follows [`check_can_edit`].
+pub(crate) fn can_write_in_create(
+    kernel: &Kernel,
+    writer: &AgentId,
+    parent: &AgentId,
+    line: &Line,
+) -> Result<(), Value> {
+    let refused = match can_write(kernel, writer, Recipient::Pending { parent }, line) {
+        Ok(()) => return Ok(()),
+        Err(r) => r,
+    };
+    if let (Target::Id(t), Level::Call(_)) = (&line.target, &line.level) {
+        if let Some(ta) = agent(kernel, &AgentId::from(t.as_str())) {
+            let (Some(tp), bundle) = (ta.parent_id.clone(), ta.handler_module.clone().unwrap_or_default()) else {
+                return Err(refused);
+            };
+            let selected = capped_holders(kernel, writer, &ta.id)
+                .iter()
+                .all(|h| !matching_create_lines(kernel, h, &tp, &bundle, ta.id.as_str()).is_empty());
+            if selected {
+                return Ok(());
+            }
+        }
+    }
+    Err(refused)
+}
+
 /// Rule 7 on an edit of `recipient`'s `can` from `old` to `new` by `writer`: the
 /// writer holds `update can` on the recipient, and every line of `new` that is not
 /// unchanged or narrowed against a line of `old` goes through [`can_write`]. Both
@@ -98,45 +130,14 @@ pub(crate) fn check_can_edit(
     old: &Value,
     new: &Value,
 ) -> Result<(), Value> {
+    may_write_can(kernel, writer, recipient)?;
     let stored = lines_of(old);
-    if let Err(refused) = may_write_can(kernel, writer, recipient) {
-        // THE CREATOR'S CEILING (#918): a `can` its create line forces is not the
-        // writer's to edit by `update can`, yet it may write it back up to that
-        // forced value: every line of `new` is then unchanged, or within it.
-        let Some(ceiling) = creator_ceiling(kernel, writer, recipient) else {
-            return Err(refused);
-        };
-        for line in lines_of(new) {
-            let held = stored.iter().chain(ceiling.iter()).any(|s| narrows(&line, s));
-            if !held {
-                return Err(refused);
-            }
-        }
-        return Ok(());
-    }
     for line in lines_of(new) {
         if !stored.iter().any(|s| narrows(&line, s)) {
             hands_out(kernel, writer, Recipient::Existing(recipient), &line)?;
         }
     }
     Ok(())
-}
-
-/// The lines `writer`'s own create lines force as the `can` of the existing agent
-/// `child` (every matching line of the writer that forces one, lines together);
-/// `None` when no create line of the writer selects `child` and forces a `can`.
-/// This is what the creator may write back into the child's `can`, never more.
-pub(crate) fn creator_ceiling(kernel: &Kernel, writer: &AgentId, child: &AgentId) -> Option<Vec<Line>> {
-    let c = agent(kernel, child)?;
-    let parent = c.parent_id.clone()?;
-    let bundle = c.handler_module.clone().unwrap_or_default();
-    let mut out: Option<Vec<Line>> = None;
-    for (_, what) in matching_create_lines(kernel, writer, &parent, &bundle, child.as_str()) {
-        if let FieldRule::Forced(v) = field_rule(&what, &bundle, "can") {
-            out.get_or_insert_with(Vec::new).extend(lines_of(&v));
-        }
-    }
-    out
 }
 
 /// Does `writer` hold `update can` on the existing agent `r` by its written lines
@@ -187,13 +188,9 @@ fn hands_out(
             )
         })
     };
-    // a `$parent` line reaches one node; a line on a literal id its whole tree,
-    // except on an agent the writer itself just made (a child of the writer with
-    // no child yet): judged at that id alone, by the writer's written lines
-    let made = ta.parent_id.as_ref() == Some(writer) && ta.child_ids().is_empty();
+    // a `$parent` line reaches one node; a line on a literal id its whole tree
     let basis = match line.target {
         Target::Parent => Basis::Written,
-        Target::Id(_) if made => Basis::Written,
         Target::Id(_) => Basis::Wide,
     };
     let holds = |act: Act| kernel.capped_on(writer, &act, &ta, basis);

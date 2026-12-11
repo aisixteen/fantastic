@@ -24,9 +24,9 @@
 //!   2. the builder rewrites `hour_ai`'s `can` without the key line, then `done`; the
 //!      provider's key line goes with it (#918: a narrowed line takes its children's); a
 //!      tick fails `no agent 'creds'` and reaches `H` not at all (the GPU run's failure);
-//!   3. the builder rewrites it with the line kept, and writes the provider's `can` back
-//!      (its create line forces that `can`; the creator may write it up to that value, #918),
-//!      then `done`; a tick completes on `H` with the key again.
+//!   3. the builder rewrites it with the line kept, and makes the provider again (its
+//!      `can` is forced by the builder's create line, so only a create sets it), then
+//!      `done`; a tick completes on `H` with the key again.
 
 use fantastic_e2e::agentic::new_tool::call;
 use fantastic_e2e::ai::connect::CHAT_MODULE;
@@ -278,7 +278,8 @@ async fn steps(hk: &HostKernel, b: &Mock, h: &Mock, key: &str, c: &mut Checks) -
         c,
         &[
             call("kernel", "update_agent", &[("id", json!(SUB_AI)), ("can", Value::Object(chat_can.clone()))]),
-            call("kernel", "update_agent", &[("id", json!(SUB_PROV)), ("can", Value::Object(key_line()))]),
+            call("kernel", "delete_agent", &[("id", json!(SUB_PROV))]),
+            make_prov(),
             DONE.to_string(),
         ],
     )
@@ -287,7 +288,7 @@ async fn steps(hk: &HostKernel, b: &Mock, h: &Mock, key: &str, c: &mut Checks) -
     c.need(fantastic_e2e::value::same(&got, &Value::Object(chat_can)), format!("the line is back: {}", sh(&got)));
     let prov = wire::send(hk, SUB_PROV, json!({"type": "reflect"})).await?;
     c.need(fantastic_e2e::value::same(&fantastic_e2e::value::or_empty(&prov["can"]), &Value::Object(key_line())),
-           format!("the provider written back holds its key line: {}", sh(&prov["can"])));
+           format!("the provider made again holds its key line: {}", sh(&prov["can"])));
     let (reqs, _) = tick(hk, h, c, false).await?;
     let passes: Vec<&Request> = reqs.iter().filter(|q| q.kind == Kind::Pass).collect();
     c.need(

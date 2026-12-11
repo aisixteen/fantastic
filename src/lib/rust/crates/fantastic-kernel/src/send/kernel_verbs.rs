@@ -256,11 +256,6 @@ fn refused_key(
 ) -> Option<Value> {
     let own = *caller == target.id;
     let (k, why) = patch.keys().find_map(|k| {
-        // the creator's own write of a `can` its create line forces: judged by the
-        // ceiling that line gives ([`crate::authz::glue::check_can_edit`])
-        if k == "can" && !own && crate::authz::glue::creator_ceiling(kernel, caller, &target.id).is_some() {
-            return None;
-        }
         let by_line = if own {
             !NEVER_OWN.contains(&k.as_str())
         } else {

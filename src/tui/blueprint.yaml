@@ -344,8 +344,8 @@ agents:
           # allowed them (the page's, the coding CLI's), and placed by it. The bundles its
           # legs create (the cap above names them), each with the fields the legs set, and
           # `can` where the canvas writes the new cell's lines itself (a chat's, a provider's,
-          # an MCP agent's). A line it hands a chat on the provider it just made is judged at
-          # that id alone, so no create line over every bundle is needed for it.
+          # an MCP agent's). A `call` line it gives a new cell inside the create, on an agent
+          # these bundles name, is judged by these create lines, so none over every bundle is needed.
           canvas_root:
             create:
               who: ["*"]
