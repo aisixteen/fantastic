@@ -427,6 +427,54 @@ function withLine(lines, agent, text, ts) {
   out[agent] = { text: text, ts: ts };
   return out;
 }
+// THE VIEW'S STATE CHANGES (#923): what the mount's handlers change in its state, as pure functions.
+// The view's state after the host's `restore {to?, state}` (null: not for this view): the agent the
+// host shows is selected (no file); `selected: ""` with nothing selected asks for the first agent row;
+// a kept state (it has `folded`) brings back the folds, the open folders, the files switch and full
+function restoredInto(st, m, me) {
+  if (!m || m.type !== "restore" || (m.to !== undefined && m.to !== me)) return null;
+  var r = restoredState(m.state);
+  var out = {};
+  if (r.selected) { out.selected = r.selected; out.selPath = ""; }
+  else if (m.state && m.state.selected === "" && !st.selected) out.first = true;
+  if (m.state && m.state.folded !== undefined) { out.folded = r.folded; out.open = r.open; out.filesOn = r.filesOn; out.full = r.full; }
+  return out;
+}
+// a map of flags with `key` flipped (a fold, an open folder)
+function flipped(map, key) {
+  var out = {};
+  Object.keys(map || {}).forEach(function (k) { out[k] = map[k]; });
+  out[key] = !out[key];
+  return out;
+}
+// the agent selected left the tree (deleted from the CLI or another tab): nothing is selected and the
+// list selects its first agent row (null: the selection stands)
+function treeLost(selected, tree) {
+  return selected && tree && !hasAgent(tree, selected) ? { selected: "", first: true } : null;
+}
+// the watches to start (`add`) and to end (`drop`) for the folders `want`, `watching` held
+function watchPlan(want, watching) {
+  var have = Object.keys(watching || {});
+  return {
+    add: want.filter(function (p) { return !watching[p]; }),
+    drop: have.filter(function (p) { return want.indexOf(p) < 0; })
+  };
+}
+// what an event of the agent list changes (null: nothing): the chats' phases or lines (drawn at
+// once), or what is due to be read (`due`: the tree, the inquiries, the folders)
+function heardInto(st, due, ev) {
+  var what = heardOf(ev);
+  if (what === "status") return sameStatus(st.status, ev.agent, ev.phase) ? null : { status: withPhase(st.status, ev.agent, ev.phase) };
+  if (what === "line") return { lines: withLine(st.lines, ev.agent, ev.text, ev.ts) };
+  if (what === "") return null;
+  var next = { tree: due.tree, inquiries: due.inquiries, dirs: {} };
+  Object.keys(due.dirs).forEach(function (p) { next.dirs[p] = true; });
+  if (what === "files") changedDirs(ev, st.lists).forEach(function (p) { next.dirs[p] = true; });
+  else next[what] = true;
+  return { due: next };
+}
+// something is due to be read
+function isDue(due) { return due.tree || due.inquiries || Object.keys(due.dirs).length > 0; }
 // end pure
 
 // The list is rebuilt whole (an empty host shrinks the box's content and the browser clamps scrollTop
@@ -532,7 +580,7 @@ export function mount(ctx) {
     var w = el("div", "r a" + (row.chat ? "" : " t") + (st.selected === row.id ? " sel" : ""));
     w.setAttribute("role", "treeitem"); w.dataset.id = row.id;
     w.style.paddingLeft = (row.depth * 14) + "px";
-    w.appendChild(foldButton(row, row.foldable, row.folded, function () { st.folded[row.id] = !st.folded[row.id]; keep(); paint(); }));
+    w.appendChild(foldButton(row, row.foldable, row.folded, function () { st.folded = flipped(st.folded, row.id); keep(); paint(); }));
     var b = el("button", "main hov"); b.type = "button"; b.title = row.id;
     var ol = row.chat && row.state ? outlineOf(row.state.kind) : "";
     var g = glyph(row.chat ? ROBOT : row.id === FILES_ID ? FOLDER : TOOL, row.chat ? "ai" + (ol ? " " + row.state.kind + " " + ol : "") : "");
@@ -628,7 +676,7 @@ export function mount(ctx) {
   function paint() { paintHead(); paintTree(); paintPins(); paintWait(); paintSwitch(); }
 
   function toggleDir(path) {
-    st.open[path] = !st.open[path];
+    st.open = flipped(st.open, path);
     keep(); paint(); syncFiles();
   }
   function setFiles(on) {
@@ -643,15 +691,13 @@ export function mount(ctx) {
   // the files agent holds one watch per shown folder (its `watch_path`); what came or went the
   // agent list publishes (`files_changed`)
   function syncFiles() {
-    var want = wantedWatches(st.filesOn, st.open), have = Object.keys(watching);
-    want.forEach(function (p) {
-      if (watching[p]) return;
+    var plan = watchPlan(wantedWatches(st.filesOn, st.open), watching);
+    plan.add.forEach(function (p) {
       watching[p] = true;
       call({ type: "watch_path", path: p });
       readDir(p);
     });
-    have.forEach(function (p) {
-      if (want.indexOf(p) >= 0) return;
+    plan.drop.forEach(function (p) {
       delete watching[p];
       call({ type: "unwatch_path", path: p });
     });
@@ -678,20 +724,20 @@ export function mount(ctx) {
       st.root = rs[0]; st.tree = rs[0].tree && !Array.isArray(rs[0].tree) ? rs[0].tree : null;
       st.chats = failed(rs[1]) ? {} : chatSet(rs[1]);
       // the agent shown (fit) left the tree (deleted from the CLI or another tab): the list selects its first agent row, as a click would
-      if (st.selected && st.tree && !hasAgent(st.tree, st.selected)) { st.selected = ""; st.first = true; }
+      var lost = treeLost(st.selected, st.tree);
+      if (lost) { st.selected = lost.selected; st.first = lost.first; }
     });
   }
   // ONE MODEL, MANY VIEW-MODELS: the view watches ONLY its own agent, which publishes every
   // change the tree shows (`heardOf`); it reads again only what an event names — never on a timer
   var due = { tree: false, inquiries: false, dirs: {} }, reading = false;
   function heard(ev) {
-    var what = heardOf(ev);
-    if (what === "status") { if (sameStatus(st.status, ev.agent, ev.phase)) return; st.status = withPhase(st.status, ev.agent, ev.phase); paintTree(); paintPins(); return; }
-    if (what === "line") { st.lines = withLine(st.lines, ev.agent, ev.text, ev.ts); paintTree(); paintPins(); return; }
-    if (what === "files") changedDirs(ev, st.lists).forEach(function (p) { due.dirs[p] = true; });
-    else if (what !== "") due[what] = true;
-    else return;
-    if (!reading) readDue();
+    var r = heardInto(st, due, ev);
+    if (!r) return;
+    if (r.status) st.status = r.status;
+    if (r.lines) st.lines = r.lines;
+    if (r.due) { due = r.due; if (!reading) readDue(); return; }
+    paintTree(); paintPins();
   }
   // what the events asked for, read once; events heard meanwhile are read right after
   function readDue() {
@@ -699,7 +745,7 @@ export function mount(ctx) {
     var d = due; due = { tree: false, inquiries: false, dirs: {} };
     Promise.all([d.tree ? refreshTree() : null, d.inquiries ? readInquiries() : null].concat(Object.keys(d.dirs).map(readDir))).then(paint, paint).then(function () {
       reading = false;
-      if (due.tree || due.inquiries || Object.keys(due.dirs).length) readDue();
+      if (isDue(due)) readDue();
     });
   }
   // THE CLOCK: the ages ("12m") and which lines are still recent, drawn again from what the view
@@ -707,13 +753,9 @@ export function mount(ctx) {
   function clock() { paintWait(); paintTree(); paintPins(); }
   // the host sends what it kept of the last visit (`restore`, on the same topic), after this view says `ready`
   var offBus = ctx.bus.on(TOPIC, function (m) {
-    if (!m || m.type !== "restore" || (m.to !== undefined && m.to !== ME)) return;
-    var r = restoredState(m.state);
-    // the host names the agent it shows (fit): highlighted, nothing else of the kept state touched
-    if (r.selected) { st.selected = r.selected; st.selPath = ""; }
-    // `selected: ""` (the key present, empty): the host has nothing to show, the list picks its first agent
-    else if (m.state && m.state.selected === "" && !st.selected) st.first = true;
-    if (m.state && m.state.folded !== undefined) { st.folded = r.folded; st.open = r.open; st.filesOn = r.filesOn; st.full = r.full; }
+    var r = restoredInto(st, m, ME);
+    if (!r) return;
+    Object.assign(st, r);
     paint(); syncFiles();
   });
   $("sw").addEventListener("click", function () { setFiles(!st.filesOn); });
