@@ -1,0 +1,10 @@
+# WHAT to measure and HOW LONG to allow — never a model or an endpoint. Scripted: no model.
+id: release_hook
+group: canvas
+title: "the debug page hook (#922): a release build's canvas page has no window.__fantastic (the release page guard); a debug build's page has it (the guard's negative control), its state() answers the canvas and set() switches view mode, viewport and skin in place"
+runner: probe.rs
+costs: free
+# two builds of fantastic-tui, one of them --release
+limits:
+  seconds: 2400
+env: {}

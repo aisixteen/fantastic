@@ -10,12 +10,20 @@
 # output, and the flags its vendors need. Then it checks that the vendors really
 # are inside.
 #
-#   sh scripts/pack.sh [out.zip]   # → dist/canvas.zip  (PACK_PROFILE=debug: unminified)
+#   sh scripts/pack.sh [out.zip]   # → dist/canvas.zip  (PACK_PROFILE=debug: unminified, with the debug page hook)
 set -eu
 
 SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 APP=$(CDPATH= cd -- "$SCRIPT_DIR/.." && pwd)
 cd "$APP"
+
+# THE DEBUG PAGE HOOK (#922, src/bundles/canvas/page_hook.ts) is in a debug pack only:
+# FANTASTIC_DEBUG (src/debug.d.ts) is true when PACK_PROFILE=debug, false otherwise (the
+# packer's default profile is release, minified, so every branch it guards is dropped).
+case "${PACK_PROFILE:-release}" in
+  debug) DEBUG_HOOK=true ;;
+  *) DEBUG_HOOK=false ;;
+esac
 
 # The output zip: arg 1 (build.rs passes a dir under OUT_DIR, so a cargo build
 # writes nothing into the tree); default dist/canvas.zip, relative to the app.
@@ -30,7 +38,8 @@ sh "$SCRIPT_DIR/esbuild_pack.sh" "$ZIP" \
   --alias:@xterm/addon-fit=./src/vendor/addon-fit.js \
   --alias:@xterm/addon-webgl=./src/vendor/addon-webgl.js \
   --loader:.css=text \
-  --loader:.html=text
+  --loader:.html=text \
+  --define:FANTASTIC_DEBUG=$DEBUG_HOOK
 
 # The packer stages in $(dirname ZIP)/pack. Make ZIP absolute the same way it
 # does (POSIX or drive-letter).
@@ -50,6 +59,22 @@ for f in "$BUNDLE" "$CLIENT"; do
     exit 1
   fi
 done
+
+# ── the debug page hook guard (#922): a release pack never names the hook's global
+# `__fantastic` (as a whole name: `__fantasticNoise` is another); a debug pack names it, so the
+# guard is known to look for the name the hook really has.
+HOOK_RE='__fantastic([^A-Za-z0-9_$]|$)'
+for f in "$BUNDLE" "$CLIENT" "$BUNDLE.map" "$CLIENT.map"; do
+  [ -f "$f" ] || continue
+  if [ "$DEBUG_HOOK" = false ] && grep -Eq "$HOOK_RE" "$f"; then
+    echo "pack.sh: the debug page hook (__fantastic) is in the release $(basename "$f")." >&2
+    exit 1
+  fi
+done
+if [ "$DEBUG_HOOK" = true ] && ! grep -Eq "$HOOK_RE" "$BUNDLE"; then
+  echo "pack.sh: the debug page hook (__fantastic) is not in the debug $(basename "$BUNDLE")." >&2
+  exit 1
+fi
 
 # ── sanity: vendors actually inlined in the page (three ~1.2MB + xterm ~0.5MB)
 BYTES=$(wc -c < "$BUNDLE" | tr -d ' ')

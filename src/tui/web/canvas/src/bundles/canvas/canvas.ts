@@ -13,7 +13,7 @@ import { SIDEBAR_TOPIC, VIEW_MODES, cameraAfterCol, columnZoom, fitRect, fitSele
 import type { ViewMode } from "./view_mode.ts";
 import type { Box } from "./frame_controls.ts";
 import { DRAG_MIME, boxCentre, decodeDrag, dropPlan, worldAt, zoomAbout } from "../files/drag.ts";
-import { renderFileTrees, setFilesDeps } from "../files/files_deps.ts";
+import { filesShown, renderFileTrees, setFilesDeps } from "../files/files_deps.ts";
 import { mountFiles } from "../files/files_view.ts";
 import { nameOf } from "../files/paths.ts";
 import { mountPreview } from "../preview/preview_view.ts";
@@ -1158,4 +1158,26 @@ export async function mountCanvas(o: CanvasOptions): Promise<void> {
   take(o.state);
   applyView();
   draw();
+
+  // THE DEBUG PAGE HOOK (#922): debug builds only. The import is inside the branch, so a release
+  // pack, which drops the branch, never bundles `page_hook.ts`.
+  if (FANTASTIC_DEBUG) {
+    const { installPageHook } = await import("./page_hook.ts");
+    installPageHook(window, {
+      canvas: CANVAS,
+      cells: () => [...cells.values()],
+      order: () => order,
+      frames: () => [...frames.keys()],
+      picked: () => fitPicked,
+      chosenMode: () => vs.mode(),
+      shownMode: (width) => vs.shown(width),
+      skin: () => skinNow().name,
+      openFiles: filesShown,
+      setSkin: (name) => {
+        setSkin(name);
+        draw();
+      },
+      setMode: (mode) => vs.set(mode),
+    });
+  }
 }

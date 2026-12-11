@@ -264,4 +264,48 @@ mod tests {
         assert_eq!(head["reason"], json!("not_found"));
         assert!(body.is_none());
     }
+
+    /// The debug page hook's global (#922): `window.__fantastic`.
+    const DEBUG_HOOK: &[u8] = b"__fantastic";
+
+    /// THE RELEASE PAGE GUARD (#922): the page files that name the debug page hook's global as a
+    /// whole name (`__fantasticNoise` and `__fantasticWebgl` are other names), in name order.
+    fn naming_the_debug_hook<'a>(files: impl IntoIterator<Item = (&'a String, &'a Vec<u8>)>) -> Vec<String> {
+        let word = |b: u8| b.is_ascii_alphanumeric() || b == b'_' || b == b'$';
+        let names = |bytes: &[u8]| {
+            bytes.windows(DEBUG_HOOK.len()).enumerate().any(|(i, w)| w == DEBUG_HOOK && bytes.get(i + DEBUG_HOOK.len()).is_none_or(|&b| !word(b)))
+        };
+        let mut out: Vec<String> = files.into_iter().filter(|(_, bytes)| names(bytes)).map(|(name, _)| name.clone()).collect();
+        out.sort();
+        out
+    }
+
+    #[cfg(not(debug_assertions))]
+    #[test]
+    fn the_release_page_has_no_debug_hook() {
+        assert_eq!(naming_the_debug_hook(files()), Vec::<String>::new(), "a release build serves no debug page hook (#922)");
+    }
+
+    /// The negative control of [`the_release_page_has_no_debug_hook`]: on a debug build's page the
+    /// guard fails, and names the page and its map.
+    #[cfg(debug_assertions)]
+    #[test]
+    fn the_debug_page_carries_the_debug_hook_and_the_guard_names_it() {
+        assert_eq!(naming_the_debug_hook(files()), ["bundle.min.js", "bundle.min.js.map"]);
+    }
+
+    #[test]
+    fn the_release_page_guard_names_a_planted_hook_and_passes_the_other_names() {
+        let planted: BTreeMap<String, Vec<u8>> = [
+            ("a.js", &b"x;Object.defineProperty(w,\"__fantastic\",{value:h})"[..]),
+            ("b.js", b"globalThis.__fantasticNoise=1;window.__fantasticWebgl={}"),
+            ("c.js", b"window.__fantastic.state()"),
+            ("d.js", b"ends with __fantastic"),
+            ("e.js", b"__fantastic$x __fantastic_y __fantastic9"),
+        ]
+        .into_iter()
+        .map(|(n, b)| (n.to_string(), b.to_vec()))
+        .collect();
+        assert_eq!(naming_the_debug_hook(&planted), ["a.js", "c.js", "d.js"]);
+    }
 }
