@@ -3,7 +3,7 @@
 //! the profile variables on Windows — and pathlib's parent/name split), and the
 //! OS keychain behind the `keychain` backend — small named functions, one
 //! module per OS family. The file backend's disk calls go through
-//! `fantastic_file::fs`, not here.
+//! `fantastic_fs`, not here.
 
 mod keychain;
 #[cfg(unix)]
