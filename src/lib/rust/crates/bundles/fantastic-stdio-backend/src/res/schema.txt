@@ -4,9 +4,6 @@ The fields a stdio_backend record carries.
 @@ record.StdioRecord.command
 The engine to start: its program, then its arguments. It prints READY, reads GEN lines and answers T lines up to DONE.
 
-@@ record.StdioRecord.command.items
-One word of the engine's command line.
-
 @@ record.StdioRecord.tokenizer
 The tokenizer the engine exported (a tokenizer.json).
 
