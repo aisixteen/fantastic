@@ -1427,7 +1427,7 @@ async fn told(run: Run, why: String, permanent: bool) {
     let mut body = Map::new();
     body.insert(
         "error".to_string(),
-        json!(format!("{}'s pass failed: {why}", self_id.as_str())),
+        json!(crate::route::pass_failed(self_id, &why)),
     );
     let mut clients: Vec<String> = run.tail.iter().map(|a| a.client_id.clone()).collect();
     clients.dedup();

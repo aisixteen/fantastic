@@ -35,7 +35,7 @@ meter tags per test, not per agent).
 
 ## Run it
 
-`MAX_GROUPS` is required and never defaulted. Compare one group against three on the
+`MAX_GROUPS` is required and never defaulted; unset, the test reports SKIP. Compare one group against three on the
 same queue, as two separate runs (each its own kernel and log):
 
 ```sh

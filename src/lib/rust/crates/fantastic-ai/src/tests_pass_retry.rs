@@ -1626,7 +1626,7 @@ async fn thinking_and_prose_are_not_cut() {
 }
 
 /// The harness stop reaches the sender: a peer's `inquiry` to a chat whose every attempt
-/// is foreign is answered with the stop's reason (`close_inquiry`).
+/// is foreign is answered `<agent>'s pass failed: <the stop's reason>` (`close_inquiry`).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_harness_stop_is_told_to_the_asker() {
     let tmp = TempDir::new().unwrap();
@@ -1658,6 +1658,9 @@ async fn a_harness_stop_is_told_to_the_asker() {
     );
     let seen = fb.request(2);
     assert!(seen.contains(&reason), "{seen}");
+    let told = crate::route::pass_failed(&a, &reason);
+    assert_eq!(told, format!("{}'s pass failed: {reason}", a.as_str()));
+    assert!(seen.contains(&told), "the asker is told the pass failed, not the bare give-up: {seen}");
 }
 
 fn was_role_user(role: &serde_json::Value) -> bool {
