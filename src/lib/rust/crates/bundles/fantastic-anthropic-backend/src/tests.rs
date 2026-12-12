@@ -3281,3 +3281,7 @@ fn provider_ratatui_view_draws_default_and_models() {
         assert!(text.contains(want), "{want} missing in:\n{text}");
     }
 }
+
+/// A signed thought folds to its marker on the wire, and the cached prefix only grows (#532).
+#[path = "tests_thought_fold.rs"]
+mod thought_fold;
