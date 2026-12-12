@@ -420,13 +420,14 @@ mod tests {
     #[test]
     fn the_root_names_the_blueprints_memory_store() {
         let f = root_fields().unwrap();
-        // the KERNEL'S store is RAM; the AI store is the sqlite file
+        // the KERNEL'S store and the AI store are sqlite files
         assert_eq!(f["memory_store_id"], json!("kernel_memory"));
         // the records' store is named, not looked for
         assert_eq!(f["store_id"], json!("store"));
         let list = entries(BLUEPRINT).unwrap();
         let km = list.iter().find(|e| e["id"] == json!("kernel_memory")).expect("the kernel's store is a root child");
-        assert_eq!(km["handler_module"], json!(fantastic_ram_store::HANDLER_MODULE));
+        assert_eq!(km["handler_module"], json!(fantastic_sqlite_store::HANDLER_MODULE));
+        assert_eq!(km["synchronous"], json!("off"));
         let kids = list.iter().find(|e| e["id"] == json!(USER)).and_then(|u| u["agents"].as_array()).expect("user holds the tree");
         let mem = kids.iter().find(|e| e["id"] == json!("memory")).expect("the store is in the blueprint");
         assert_eq!(mem["handler_module"], json!(fantastic_sqlite_store::HANDLER_MODULE));

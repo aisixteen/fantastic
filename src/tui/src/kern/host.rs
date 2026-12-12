@@ -123,10 +123,9 @@ fn registry_with(state: &std::path::Path, extras: &[crate::Extra]) -> BundleRegi
     // The one disk surface. Clamped to its declared root; a path outside is
     // refused rather than normalised.
     reg.register("file_bridge.tools", fantastic_file::FileBundle::default());
-    // THE TWO MEMORY STORES (owner 2026-10-09): the KERNEL'S execution rows
-    // (call / settle / task / ack / flush) in RAM — the root's `kernel_memory`,
-    // a ram_store, so a keystroke never touches disk — and every AI agent's
-    // conversation in ONE shared SQLite file (`memory`) that survives the process.
+    // THE TWO MEMORY STORES: the KERNEL'S execution rows (call / settle / task /
+    // ack / flush) in the root's `kernel_memory`, a sqlite_store with `synchronous`
+    // off, and every AI agent's conversation in ONE shared SQLite file (`memory`).
     reg.register(fantastic_ram_store::HANDLER_MODULE, fantastic_ram_store::RamStoreBundle::default());
     // THE SCHEDULER (#507): `scheduler.tools` runs a call on an interval, as itself.
     reg.register(fantastic_scheduler::HANDLER_MODULE, fantastic_scheduler::SchedulerBundle);
@@ -451,7 +450,7 @@ impl Host {
     }
 
     /// The KERNEL'S store — the one the root names in `memory_store_id` (a
-    /// ram_store): its execution rows live there, for this run only.
+    /// sqlite_store): its execution rows live there.
     pub fn kernel_store(&self) -> Result<String, String> {
         self.kernel
             .root()
