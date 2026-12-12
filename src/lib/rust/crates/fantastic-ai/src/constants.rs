@@ -51,33 +51,21 @@ pub const SEND_TIMEOUT_SECS: f64 = 600.0;
 /// long before [`SEND_TIMEOUT_SECS`] instead of asking for the model's maximum.
 pub const DEFAULT_PASS_TOKENS: i64 = 260_000;
 
-/// THE THINKING CAP PER PASS (#782): the most a chat's pass may think. One answer on a
-/// hermes-type model thought 16-18k tokens (227 s) under the old 16000 default, one
-/// repeating a paragraph for 71k characters, and stalled its whole team; a medium-effort
-/// agent pass thinks ~900 tokens, so 8192 only stops a runaway. Fitted below a chat's own
-/// `max_tokens` ([`crate::record::thinking_cap`]); how much a model thinks is its chat's
-/// effort (#965). A server that cannot enforce it is cut by
-/// the harness ([`crate::remote_provider::complete`]).
-pub const DEFAULT_THINKING_BUDGET: i64 = 8192;
-
 /// HIDDEN THINKING ON THE CLOCK (#973): a thinking span that streams no text (a model that
-/// thinks by itself with its display off) has no characters to count against the cap, so
-/// the harness bounds how long it stays open instead, at this many tokens a second: the
-/// cap's tokens over this rate are its seconds (the default cap, 8192 tokens, is about 164
-/// s). A slow rate, so only a runaway is cut: the hermes-type answer of
-/// [`DEFAULT_THINKING_BUDGET`]'s note thought ~75 tokens a second.
+/// thinks by itself with its display off) has no characters to count against the pass's
+/// thinking cap ([`crate::record::thinking_cap`]), so the harness bounds how long it stays
+/// open instead, at this many tokens a second: the cap's tokens over this rate are its
+/// seconds (a cap of 8192 tokens is about 164 s). A pass with no cap (its chat names no
+/// `max_tokens`) has no clock either. A slow rate, so only a runaway is cut: a hermes-type
+/// answer that thought 16-18k tokens in 227 s thought ~75 tokens a second.
 pub const HIDDEN_THINKING_TOKENS_PER_SEC: f64 = 50.0;
 
 /// The default `max_tokens` for a record that names none: [`DEFAULT_PASS_TOKENS`],
-/// plus the pass's thinking cap when it has one (thinking is spent out of
-/// the same budget), never above `model_max` — the model's own maximum.
+/// never above `model_max` — the model's own maximum. Such a pass has no thinking cap
+/// ([`crate::record::thinking_cap`]), so nothing is added for one.
 #[must_use]
-pub fn default_max_tokens(thinking_budget: Option<i64>, model_max: i64) -> i64 {
-    thinking_budget
-        .unwrap_or(0)
-        .max(0)
-        .saturating_add(DEFAULT_PASS_TOKENS)
-        .min(model_max)
+pub fn default_max_tokens(model_max: i64) -> i64 {
+    DEFAULT_PASS_TOKENS.min(model_max)
 }
 
 /// The effective per-`send` ceiling of THIS kernel: the root record's existing
@@ -225,12 +213,10 @@ mod default_max_tokens_tests {
     use super::*;
 
     #[test]
-    fn the_default_is_bounded_grows_with_thinking_and_stops_at_the_models_maximum() {
-        assert_eq!(default_max_tokens(None, 64000), 64000);
-        assert_eq!(default_max_tokens(None, 1_000_000), 260_000);
-        assert_eq!(default_max_tokens(Some(2048), 1_000_000), 2048 + 260_000);
-        assert_eq!(default_max_tokens(None, 8000), 8000);
-        assert_eq!(default_max_tokens(Some(4000), 10000), 10000);
-        assert_eq!(default_max_tokens(Some(i64::MAX), i64::MAX), i64::MAX);
+    fn the_default_is_bounded_and_stops_at_the_models_maximum() {
+        assert_eq!(default_max_tokens(64000), 64000);
+        assert_eq!(default_max_tokens(1_000_000), 260_000);
+        assert_eq!(default_max_tokens(8000), 8000);
+        assert_eq!(default_max_tokens(i64::MAX), 260_000);
     }
 }

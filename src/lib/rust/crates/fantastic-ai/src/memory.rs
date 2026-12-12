@@ -769,7 +769,9 @@ pub(crate) fn cached_view(self_id: &AgentId, kernel: &Kernel) -> Option<Map<Stri
 // (the agent's own gate decides who may call it); a watcher whose inbox is gone is
 // dropped.
 
-/// A content-free digest of one row — `{id, kind, role, bytes}`.
+/// A content-free digest of one row — `{id, kind, role, bytes}`, and the row's
+/// `attributes.cost` as `cost` when it carries one (an assistant row's pass cost and the
+/// chat's running cost, #970).
 #[must_use]
 pub fn row_digest(row: &Value) -> Value {
     let text = match row.get("content") {
@@ -792,6 +794,9 @@ pub fn row_digest(row: &Value) -> Value {
         row.get("role").cloned().unwrap_or(Value::Null),
     );
     d.insert("bytes".to_string(), Value::from(text.chars().count()));
+    if let Some(cost) = row.get("attributes").and_then(|a| a.get("cost")) {
+        d.insert("cost".to_string(), cost.clone());
+    }
     Value::Object(d)
 }
 

@@ -25,7 +25,7 @@ const SIDE: &str = "document.getElementById('side')?.shadowRoot";
 
 /// JS: the part `id` of the sidebar.
 fn part(id: &str) -> String {
-    format!("{SIDE}?.querySelector('.part[data-part=\"{id}\"]')")
+    format!("{SIDE}?.querySelector('.part[data-agent=\"{id}\"]')")
 }
 
 /// JS: a list's own shadow root, drawn in the part's slot.
@@ -249,7 +249,7 @@ mod tests {
     fn a_list_is_read_in_the_slot_of_its_part_in_the_sidebar_shadow_root() {
         let js = list("agents");
         assert!(js.contains("document.getElementById('side')?.shadowRoot"), "{js}");
-        assert!(js.contains(".part[data-part=\"agents\"]"), "{js}");
+        assert!(js.contains(".part[data-agent=\"agents\"]"), "{js}");
         assert!(js.ends_with(".slot')?.shadowRoot"), "{js}");
     }
 }

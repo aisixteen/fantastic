@@ -224,7 +224,20 @@ fn the_record_is_a_store_and_the_window() {
     let declared = fantastic_kernel::verbs::record_fields(&RECORD);
     let fields = declared["fields"].as_array().unwrap();
     let names: Vec<&str> = fields.iter().map(|f| f["name"].as_str().unwrap()).collect();
-    assert_eq!(names, ["caching", "call_form", "memory_store_id", "context_window"]);
+    assert_eq!(names, ["caching", "call_form", "memory_store_id", "context_window", "prices"]);
+}
+
+/// #970: `prices` has Anthropic's shape; an entry missing a base price, or a negative
+/// price, is refused at the write, naming it.
+#[test]
+fn prices_take_anthropics_shape_and_a_bad_entry_is_refused() {
+    let b = bundle(FakeEngine::new());
+    let check = |prices: Value| at_the_write(&b, json!({"memory_store_id": "memory", "prices": prices}));
+    assert_eq!(check(json!({"m": {"input": 0.1, "output": 0.2, "cache_read": 0.01, "cache_write_5m": 0.125}})), None);
+    assert_eq!(check(json!({"m": {"input": 0, "output": 0}})), None);
+    assert!(check(json!({"m": {"input": 0.1}})).is_some_and(|e| e.contains("prices.m.output")));
+    assert!(check(json!({"m": {"input": -1, "output": 0.2}})).is_some_and(|e| e.contains("prices.m.input")));
+    assert!(check(json!({"m": {"input": 0.1, "output": 0.2, "extra": 1}})).is_some());
 }
 
 /// What a write of `meta` to this bundle's record answers: the engine's refusal of a

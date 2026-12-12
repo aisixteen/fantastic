@@ -1,9 +1,10 @@
 //! E52 hydrate_scale — the dara-sized load regression (55 s → 5 s), at 300 cells.
 //!
-//! Why whole product: the time is measured until 300 `.agent-frame`s are drawn in a real browser page against the built host, with the canvas auto-placing the cells at boot; no unit sees the page render.
+//! Why whole product: the time is measured until 300 frames are drawn in a real browser page against the built host, with the canvas auto-placing the cells at boot; no unit sees the page render.
 
 use fantastic_e2e::browser::rig::{Rig, FOLDER};
 use fantastic_e2e::probe::{Ctx, Probe};
+use fantastic_e2e::ui::Ui;
 use fantastic_e2e::verdict::Outcome;
 use fantastic_e2e::Result;
 use serde_json::{json, Value};
@@ -22,9 +23,10 @@ async fn drive(rig: &mut Rig) -> Result<(bool, f64, serde_json::Value)> {
     let render = rig.limits["render_seconds"].as_f64().unwrap_or(0.0);
     let rp = rig.page(1900, 1100, &[]).await?;
     let t0 = Instant::now();
-    let ok = rp.until("document.querySelectorAll('.agent-frame').length >= 300", render).await?;
+    let ui = Ui::new(&rp);
+    let ok = ui.until(render, || async { Ok(ui.canvas().cells().await?.len() >= 300) }).await?;
     let secs = t0.elapsed().as_secs_f64();
-    let n = rp.js("document.querySelectorAll('.agent-frame').length").await?;
+    let n = json!(ui.canvas().cells().await?.len());
     rig.close_page(rp).await?;
     Ok((ok, secs, n))
 }

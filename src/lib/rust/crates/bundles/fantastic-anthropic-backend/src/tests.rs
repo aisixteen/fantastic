@@ -1635,6 +1635,47 @@ fn prices_on_the_record_add_cost_and_saving_in_usd() {
     assert!(s.get("cost_usd").is_none() && s.get("saved_usd").is_none());
 }
 
+/// #970: the usage reply breaks the cost down; the parts sum to `cost_usd`.
+#[test]
+fn the_usage_breakdown_sums_to_the_total_by_hand() {
+    let mut u = Usage::default();
+    u.bump("claude-haiku-5-5", Some("chat_a"), |c| {
+        c.requests += 1;
+        c.input += 1000;
+        c.cache_write += 400;
+        c.cache_write_1h += 100;
+        c.cache_read += 2000;
+        c.output += 300;
+    });
+    let book = PriceBook::of(
+        json!({"prices": {"claude-haiku-5-5": {"input": 1.0, "output": 5.0, "cache_read": 0.1}},
+               "price_cache_write_1h_per_mtok": 2.0})
+        .as_object()
+        .unwrap(),
+    );
+    let s = u.snapshot_priced(&book);
+    // by hand: 1000*1 + (400*1.25 + 100*2) + 2000*0.1 + 300*5, per million
+    let (unc, w, r, o) = (1000.0, 400.0 * 1.25 + 100.0 * 2.0, 200.0, 1500.0);
+    let f = |k: &str| s[k].as_f64().unwrap_or_else(|| panic!("{k} in {s}"));
+    assert!((f("uncached_usd") - unc / 1e6).abs() < 1e-15, "{s}");
+    assert!((f("cache_write_usd") - w / 1e6).abs() < 1e-15, "{s}");
+    assert!((f("cache_read_usd") - r / 1e6).abs() < 1e-15, "{s}");
+    assert!((f("output_usd") - o / 1e6).abs() < 1e-15, "{s}");
+    assert!((f("cost_usd") - (unc + w + r + o) / 1e6).abs() < 1e-15, "{s}");
+    // saved: reads at 0.9 off, writes cost 0.25 and 1.0 over input
+    let saved = 2000.0 * 0.9 - 400.0 * 0.25 - 100.0 * 1.0;
+    assert!((f("saved_usd") - saved / 1e6).abs() < 1e-15, "{s}");
+    // the calling chat's share carries the same breakdown
+    let a = &s["by_agent"]["chat_a"];
+    assert!((a["cost_usd"].as_f64().unwrap() - f("cost_usd")).abs() < 1e-15, "{s}");
+    assert!(a["uncached_usd"].is_number() && a["output_usd"].is_number(), "{s}");
+    // no prices: no cost anywhere, never 0
+    let bare = u.snapshot_priced(&PriceBook::default());
+    for k in ["cost_usd", "uncached_usd", "cache_write_usd", "cache_read_usd", "output_usd", "saved_usd"] {
+        assert!(bare.get(k).is_none(), "{k} in {bare}");
+    }
+}
+
 #[test]
 fn sonnet_cache_reads_bill_at_a_twentieth_of_input() {
     let u = Usage {
@@ -3610,3 +3651,8 @@ async fn a_chats_images_on_the_anthropic_wire_whole_then_anchor_then_alt_and_bac
         assert_eq!(bytes_in_store(&kernel, &chat, r).await, want, "{r}");
     }
 }
+=======
+/// A signed thought folds to its marker on the wire, and the cached prefix only grows (#532).
+#[path = "tests_thought_fold.rs"]
+mod thought_fold;
+>>>>>>> origin/main
