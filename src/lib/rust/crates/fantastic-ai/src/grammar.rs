@@ -19,6 +19,12 @@
 //!
 //! [`Grammar::load`] refuses a set that cannot be read back unambiguously
 //! ([`GrammarError`]).
+//!
+//! RECORD-AWARE (#709): a chat whose record leaves `line_summary` off reads its model's
+//! answers in [`Grammar::offering`]`(false)`, the set without that tool: the name is no
+//! tool there, so the not-a-tool refusal and the call checker do not name it. A stored
+//! text is read in the whole set ([`Grammar::shipped`]), so a call kept in a history
+//! still reads back.
 
 use std::fmt;
 use std::sync::OnceLock;
@@ -125,6 +131,9 @@ pub struct Grammar {
     keys: [String; 4],
     /// The tool names, in [`TOOLS`] order.
     tools: [String; 6],
+    /// Whether each tool is offered, in [`TOOLS`] order: an unoffered tool is spelled
+    /// (its name stays taken) but is no tool when an answer is read ([`Self::without`]).
+    offered: [bool; 6],
     /// The routing names, in [`ROUTING`] order.
     routing: [String; 8],
     /// `{"<name>": "…"` at the start of a text: the name a call gives first.
@@ -170,7 +179,7 @@ impl Grammar {
         let tools = group(root, "tools", TOOLS)?;
         let routing = group(root, "routing", ROUTING)?;
         let named = Regex::new(&format!(r#"^\{{\s*"{}"\s*:\s*"([^"\\]*)""#, regex::escape(&keys[0]))).map_err(|e| GrammarError::Shape(e.to_string()))?;
-        let g = Self { think, xml, keys, tools, routing, named };
+        let g = Self { think, xml, keys, tools, offered: [true; 6], routing, named };
         g.check_markup()?;
         g.check_names()?;
         Ok(g)
@@ -183,6 +192,39 @@ impl Grammar {
     pub fn shipped() -> &'static Self {
         static G: OnceLock<Grammar> = OnceLock::new();
         G.get_or_init(|| Self::load(SHIPPED).unwrap_or_else(|e| panic!("the shipped call grammar: {e}")))
+    }
+
+    /// The shipped set as a chat reads its model's answers: every tool, or, for a chat
+    /// whose record leaves the `line_summary` call off, the set without it (#709).
+    #[must_use]
+    pub fn offering(line_summary: bool) -> &'static Self {
+        static OFF: OnceLock<Grammar> = OnceLock::new();
+        if line_summary {
+            Self::shipped()
+        } else {
+            OFF.get_or_init(|| Self::shipped().without(crate::line_summary::CALL))
+        }
+    }
+
+    /// This set with the tool `id` not offered: its name is no tool when an answer is
+    /// read ([`Self::tool_id`], [`Self::tools`]); it is still spelled ([`Self::tool`]).
+    ///
+    /// # Panics
+    /// `id` is not in [`TOOLS`]: ids are code facts.
+    #[must_use]
+    pub fn without(&self, id: &str) -> Self {
+        let mut g = self.clone();
+        g.offered[TOOLS.iter().position(|k| *k == id).unwrap_or_else(|| panic!("`{id}` is not a tool id"))] = false;
+        g
+    }
+
+    /// Whether the tool `id` is offered in this set.
+    ///
+    /// # Panics
+    /// `id` is not in [`TOOLS`]: ids are code facts.
+    #[must_use]
+    pub fn offers(&self, id: &str) -> bool {
+        self.offered[TOOLS.iter().position(|k| *k == id).unwrap_or_else(|| panic!("`{id}` is not a tool id"))]
     }
 
     /// Every markup entry, `(group.id, text)`.
@@ -329,16 +371,17 @@ impl Grammar {
         &self.tools[TOOLS.iter().position(|k| *k == id).unwrap_or_else(|| panic!("`{id}` is not a tool id"))]
     }
 
-    /// The id of the tool written `name`; `None` for a name that is no tool.
+    /// The id of the tool written `name`; `None` for a name that is no tool, or names
+    /// a tool this set does not offer.
     #[must_use]
     pub fn tool_id(&self, name: &str) -> Option<&'static str> {
-        self.tools.iter().position(|t| t == name).map(|i| TOOLS[i])
+        self.tools.iter().position(|t| t == name).filter(|i| self.offered[*i]).map(|i| TOOLS[i])
     }
 
-    /// Every tool name, in [`TOOLS`] order.
+    /// Every offered tool name, in [`TOOLS`] order.
     #[must_use]
-    pub fn tools(&self) -> &[String] {
-        &self.tools
+    pub fn tools(&self) -> Vec<&str> {
+        self.tools.iter().zip(self.offered).filter(|(_, on)| *on).map(|(t, _)| t.as_str()).collect()
     }
 
     /// The routing name for `id`, one of [`ROUTING`].

@@ -184,7 +184,7 @@ pub async fn pump(
         }
     }
     if let Some(dir) = pty.lock().paste_dir.take() {
-        let _ = fantastic_file::fs::remove(&dir, "", true);
+        let _ = fantastic_fs::remove(&dir, "", true);
     }
     jobs::settle_run(&kernel, &owner, job_id);
     kernel
@@ -409,7 +409,7 @@ pub async fn paste_image_reply(kernel: &Kernel, owner: &AgentId, job_id: i64, mi
     let name = format!("paste_{}.{ext}", crate::rand_hex8());
     // The scratch dir is a system temp dir (outside cwd by design) — written
     // through `fs`, the one disk module.
-    if let Err(e) = fantastic_file::fs::write_bytes(&dir, &name, data, false, None) {
+    if let Err(e) = fantastic_fs::write_bytes(&dir, &name, data, false, None) {
         return refusal(
             TRANSPORT_ERROR,
             format!("exec_bridge: paste_image failed: {e}"),
