@@ -284,6 +284,15 @@ impl Rig {
         Ok(rig)
     }
 
+    /// A rig for one part of the test in `test_dir`, its artifacts in `<id>_<name>` (a test that
+    /// runs several kernels one after another, as a scenario probe does, keeps each one's logs).
+    ///
+    /// # Errors
+    /// As [`Rig::new`].
+    pub fn new_as(test_dir: &Path, live: bool, name: &str) -> crate::Result<Self> {
+        Self::made(test_dir, live, &format!("_{name}"))
+    }
+
     fn made(test_dir: &Path, live: bool, suffix: &str) -> crate::Result<Self> {
         let spec: Value = serde_yaml::from_str(&std::fs::read_to_string(test_dir.join("test.yaml"))?)?;
         let id = spec["id"].as_str().ok_or("test.yaml has no id")?.to_string();
@@ -1380,6 +1389,20 @@ pub async fn ask(rig: &Rig, pg: &Page, x: i64, y: i64, text: &str, total: f64, q
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_rig_made_for_a_part_keeps_its_artifacts_apart() {
+        let dir = std::env::temp_dir().join(format!("rig_new_as_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("a temp test dir");
+        std::fs::write(dir.join("test.yaml"), "id: rig_new_as_unit\n").expect("write test.yaml");
+        let a = super::Rig::new_as(&dir, false, "S01").expect("a rig for S01");
+        let b = super::Rig::new_as(&dir, false, "S02").expect("a rig for S02");
+        assert!(a.art.ends_with("rig_new_as_unit_S01") && b.art.ends_with("rig_new_as_unit_S02"), "{:?} {:?}", a.art, b.art);
+        assert!(a.art.exists() && b.art.exists(), "the second rig leaves the first one's artifacts");
+        let _ = std::fs::remove_dir_all(&a.art);
+        let _ = std::fs::remove_dir_all(&b.art);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     use super::*;
 
     fn scratch(id: &str) -> PathBuf {

@@ -50,6 +50,7 @@ pub mod probe;
 pub mod probe_registry;
 pub mod pyexec;
 pub mod runner;
+pub mod scenarios;
 pub mod stores;
 pub mod suite;
 pub mod system_blocks;
