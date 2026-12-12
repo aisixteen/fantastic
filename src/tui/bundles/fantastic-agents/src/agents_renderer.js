@@ -136,18 +136,21 @@ button:focus-visible,input:focus-visible{outline:2px solid var(--fc-color-accent
 @media (prefers-reduced-motion:reduce){*,.r .gl.ol.ray::before{animation:none!important}}
 `;
 
+// THE PARTS this renderer draws (`data-part`, #921): what the e2e driver addresses. A row
+// stands for an agent (`data-agent`) or a file (`file:<path>`); a row is selected by `aria-selected`.
+var PARTS = ["title", "agents-list", "waiting", "filter", "files-switch", "full-switch", "tree", "pins", "agent-row:", "file:", "row-main", "row-open"];
 var MARKUP = `
-<header class="head"><h1 id="ttl">Agents</h1></header>
+<header class="head"><h1 id="ttl" data-part="title">Agents</h1></header>
 <div class="split">
-<nav class="agents" aria-label="Agents">
-<section class="wait" id="wait" aria-label="Waiting for you" hidden></section>
+<nav class="agents" aria-label="Agents" data-part="agents-list">
+<section class="wait" id="wait" data-part="waiting" aria-label="Waiting for you" hidden></section>
 <div class="tools">
-<label class="fl"><svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5L14 14"/></svg><input id="filter" type="search" placeholder="Filter agents and files" aria-label="Filter agents and files" autocomplete="off"></label>
-<span class="sws"><button class="sw" id="sw" type="button" role="switch" aria-checked="false" aria-label="Show files in the tree"><i></i>Files</button>
-<button class="sw" id="full" type="button" role="switch" aria-checked="false" aria-label="Show the whole kernel tree" title="Compact: each top-level agent heads a group with its subtree. Full: the whole kernel tree."><i></i>Full</button></span>
+<label class="fl"><svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5L14 14"/></svg><input id="filter" data-part="filter" type="search" placeholder="Filter agents and files" aria-label="Filter agents and files" autocomplete="off"></label>
+<span class="sws"><button class="sw" id="sw" data-part="files-switch" type="button" role="switch" aria-checked="false" aria-label="Show files in the tree"><i></i>Files</button>
+<button class="sw" id="full" data-part="full-switch" type="button" role="switch" aria-checked="false" aria-label="Show the whole kernel tree" title="Compact: each top-level agent heads a group with its subtree. Full: the whole kernel tree."><i></i>Full</button></span>
 </div>
-<div class="scroll"><div class="tree" id="tree" role="tree"></div><div class="note err" id="err" hidden></div></div>
-<div class="pins" id="pins" hidden></div>
+<div class="scroll"><div class="tree" id="tree" data-part="tree" role="tree"></div><div class="note err" id="err" hidden></div></div>
+<div class="pins" id="pins" data-part="pins" hidden></div>
 </nav>
 </div>
 `;
@@ -579,9 +582,10 @@ export function mount(ctx) {
   function agentRow(row) {
     var w = el("div", "r a" + (row.chat ? "" : " t") + (st.selected === row.id ? " sel" : ""));
     w.setAttribute("role", "treeitem"); w.dataset.id = row.id;
+    w.dataset.agent = row.id; w.dataset.part = "agent-row:" + (row.chat ? "chat" : "tool"); w.setAttribute("aria-selected", String(st.selected === row.id));
     w.style.paddingLeft = (row.depth * 14) + "px";
     w.appendChild(foldButton(row, row.foldable, row.folded, function () { st.folded = flipped(st.folded, row.id); keep(); paint(); }));
-    var b = el("button", "main hov"); b.type = "button"; b.title = row.id;
+    var b = el("button", "main hov"); b.type = "button"; b.title = row.id; b.dataset.part = "row-main";
     var ol = row.chat && row.state ? outlineOf(row.state.kind) : "";
     var g = glyph(row.chat ? ROBOT : row.id === FILES_ID ? FOLDER : TOOL, row.chat ? "ai" + (ol ? " " + row.state.kind + " " + ol : "") : "");
     if (row.state && row.state.kind === "active") { var now = Date.now(); g.style.setProperty("--sd", animDelay(now, 1100)); g.style.setProperty("--rd", animDelay(now, 1600)); }
@@ -609,15 +613,16 @@ export function mount(ctx) {
   function fileRow(row, base) {
     var w = el("div", "r f" + (row.dir ? " d" : "") + (st.selPath === row.path ? " sel" : ""));
     w.setAttribute("role", "treeitem"); w.dataset.path = row.path;
+    w.dataset.part = "file:" + row.path; w.setAttribute("aria-selected", String(st.selPath === row.path));
     w.style.paddingLeft = (row.depth * 14) + "px";
     for (var d = base + 1; d <= row.depth; d++) { var gd = el("span", "gd"); gd.style.left = (d * 14 - 1) + "px"; w.appendChild(gd); }
     w.appendChild(foldButton(row, row.dir, !row.open, function () { toggleDir(row.path); }));
-    var b = el("button", "main hov"); b.type = "button"; b.title = row.path;
+    var b = el("button", "main hov"); b.type = "button"; b.title = row.path; b.dataset.part = "row-main";
     b.appendChild(glyph(row.dir ? FOLDER : FILE));
     b.appendChild(el("span", "name", row.name));
     b.addEventListener("click", function () { if (row.dir) toggleDir(row.path); else selectPath(row.path); });
     w.appendChild(b);
-    var go = el("button", "go hov", "↗"); go.type = "button"; go.title = "Open " + row.name + " on the canvas"; go.setAttribute("aria-label", "Open " + row.name + " on the canvas");
+    var go = el("button", "go hov", "↗"); go.type = "button"; go.dataset.part = "row-open"; go.title = "Open " + row.name + " on the canvas"; go.setAttribute("aria-label", "Open " + row.name + " on the canvas");
     go.addEventListener("click", function (e) { e.stopPropagation(); post({ type: row.dir ? "open_dir" : "open_file", path: row.path }); });
     w.appendChild(go);
     // a drag out of the panel onto the canvas: the same "open on the canvas" message (the

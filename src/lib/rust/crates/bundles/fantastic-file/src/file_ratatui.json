@@ -9,5 +9,6 @@
      "columns": [{"label": "n", "path": "n", "width": {"Length": 7}},
                  {"label": "text", "path": "text", "width": {"Fill": 1}}]}
   ],
-  "on": {"changed": ["head", "text"]}
+  "on": {"changed": ["head", "text"]},
+  "subscribe": {"verb": "watch"}
 }

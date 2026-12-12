@@ -51,9 +51,8 @@ pub(crate) fn renderer(meta: &Map<String, Value>) -> Option<String> {
 }
 
 /// The ratatui views of this bundle's records: a file view reads and shows its file; a folder
-/// view and the bridge list a directory. These views send no `subscribe`: a
-/// watch hold taken for a view stayed on the bridge after the view was deleted, so the views
-/// refresh only when the page has armed the relay, or on a reload.
+/// view and the bridge list a directory. A file or folder view subscribes to its own change
+/// relay (`watch`), whose hold on the bridge its delete lets go of; the bridge has no such verb.
 const FILE_RATATUI: &str = include_str!("file_ratatui.json");
 const FOLDER_RATATUI: &str = include_str!("folder_ratatui.json");
 const BRIDGE_RATATUI: &str = include_str!("bridge_ratatui.json");
@@ -471,7 +470,15 @@ fn bridge_name(path: &str) -> String {
 /// The views this bundle is running: each view's relay, by view id.
 #[derive(Default, Clone)]
 pub(crate) struct Relays {
-    held: Arc<Mutex<HashMap<String, Relay>>>,
+    held: Arc<Mutex<Table>>,
+}
+
+/// The relays, and the views stopped while a `watch` of theirs may still be on its way
+/// (its relay is not started once the view is stopped).
+#[derive(Default)]
+struct Table {
+    relays: HashMap<String, Relay>,
+    gone: crate::watch::Gone,
 }
 
 struct Relay {
@@ -557,7 +564,7 @@ async fn watch(
     own: &str,
     bridge: &str,
 ) -> Value {
-    if relays.held.lock().expect("relays").contains_key(&view.0) {
+    if relays.held.lock().expect("relays").relays.contains_key(&view.0) {
         return json!({"watching": own, "agent": view.0, "relayed": true});
     }
     let inbox = relay_inbox(&view.0);
@@ -581,12 +588,19 @@ async fn watch(
                 k.remove_inbox(&inbox);
                 return r;
             }
+            let mut table = relays.held.lock().expect("relays");
+            // the view was deleted while the bridge armed: its delete let go of the hold
+            if table.gone.has(&k, &view.0) {
+                drop(table);
+                k.remove_inbox(&inbox);
+                return rf::unknown_agent(&view.0);
+            }
             k.spawn_task(
                 &view,
                 "watch",
                 relay(Arc::clone(&k), view.clone(), rx, kind, own_s.clone()),
             );
-            relays.held.lock().expect("relays").insert(
+            table.relays.insert(
                 view.0.clone(),
                 Relay {
                     inbox,
@@ -602,8 +616,12 @@ async fn watch(
 
 /// The view is going away — its relay ends, and the bridge stops
 /// pushing it changes (its path is let go).
-pub(crate) async fn stop(kernel: &Arc<Kernel>, relays: &Relays, view: &AgentId) {
-    let st = relays.held.lock().expect("relays").remove(&view.0);
+pub(crate) async fn stop(kernel: &Arc<Kernel>, relays: &Relays, view: &Arc<Agent>) {
+    let st = {
+        let mut table = relays.held.lock().expect("relays");
+        table.gone.mark(view);
+        table.relays.remove(&view.id.0)
+    };
     let Some(st) = st else { return };
     kernel.remove_inbox(&st.inbox);
     // A LIFECYCLE HOOK (Q2: a direct kernel run) whose onward call is a call like
@@ -655,7 +673,7 @@ pub(crate) async fn dispatch(
     };
     match (kind, call) {
         (_, Call::Reflect(_)) => {
-            let watching = relays.held.lock().expect("relays").contains_key(&id.0);
+            let watching = relays.held.lock().expect("relays").relays.contains_key(&id.0);
             reflect(kind, id, &meta, watching)
         }
         (FILE, Call::Read(a)) => match scope("read", FILE, &own, a.path.as_deref()) {

@@ -16,6 +16,7 @@ use fantastic_e2e::browser::rig::Rig;
 use fantastic_e2e::browser::term_probe::term_cell;
 use fantastic_e2e::oslayer::read_lossy;
 use fantastic_e2e::probe::{Ctx, Probe};
+use fantastic_e2e::ui::Ui;
 use fantastic_e2e::verdict::Outcome;
 use fantastic_e2e::Result;
 use regex::Regex;
@@ -44,11 +45,9 @@ while True:
     time.sleep(0.05)
 "#;
 const CELL: &str = "cell_paint";
-// the terminal's ON-SCREEN text, from xterm's own buffer
-const TERM_TEXT: &str = "(()=>{const f=document.querySelector('.agent-frame[data-id=\"%s\"] .frame-body'); const t=f&&f.xterm; if(!t) return ''; const b=t.buffer.active; let s=''; for(let i=0;i<b.length;i++){const l=b.getLine(i); if(l) s+=l.translateToString(true)+' ';} return s;})()";
-
-fn term_text() -> String {
-    TERM_TEXT.replace("%s", CELL)
+/// The terminal's on-screen text, from xterm's own buffer ("" before it draws).
+async fn term_text(ui: &Ui<'_>) -> Result<String> {
+    Ok(ui.terminal(CELL).text(None).await?.unwrap_or_default())
 }
 
 fn paints(text: &str) -> i64 {
@@ -58,21 +57,22 @@ fn paints(text: &str) -> i64 {
 
 async fn drive(rig: &mut Rig, r: &mut Vec<(&'static str, bool)>, info: &mut Map<String, Value>) -> Result<()> {
     let pg = rig.page(1400, 900, &[]).await?;
-    let painted = format!("/PAINT-\\d+/.test({})", term_text());
-    r.push(("painted", pg.until(&painted, 20.0).await?));
+    let ui = Ui::new(&pg);
+    let painted = || async { Ok(paints(&term_text(&ui).await?) > 0) };
+    r.push(("painted", ui.until(20.0, painted).await?));
     pg.settled().await?; // the first fit's resizes are answered once the page has drawn and its transitions ended
-    let before = paints(pg.js(&term_text()).await?.as_str().unwrap_or(""));
+    let before = paints(&term_text(&ui).await?);
     info.insert("before".into(), json!(before));
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0.0, |d| d.as_secs_f64());
     info.insert("reload_at".into(), json!(format!("{now:.3}")));
     pg.open(&rig.url).await?;
-    r.push(("reattached", pg.until(&painted, 20.0).await?));
+    r.push(("reattached", ui.until(20.0, painted).await?));
     // the repaint is the painter's next PAINT line past the count read before the reload (the guard bounds a stall)
-    pg.until(&format!("Math.max(0, ...[...String({}).matchAll(/PAINT-(\\d+)/g)].map(m => +m[1])) > {before}", term_text()), 20.0).await?;
-    let text = pg.js(&term_text()).await?.as_str().unwrap_or("").to_string();
+    ui.until(20.0, || async { Ok(paints(&term_text(&ui).await?) > before) }).await?;
+    let text = term_text(&ui).await?;
     let after = paints(&text);
     info.insert("after".into(), json!(after));
-    info.insert("screen".into(), json!(text.trim().chars().take(120).collect::<String>()));
+    info.insert("screen".into(), json!(text.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(120).collect::<String>()));
     r.push(("repainted", after > before));
     info.insert("page_errors".into(), json!(pg.logs().into_iter().filter(|e| e.contains("EXC")).take(3).collect::<Vec<_>>()));
     rig.close_page(pg).await
@@ -119,10 +119,5 @@ mod tests {
     fn the_newest_paint_counts() {
         assert_eq!(paints("PAINT-2 24x80 PAINT-11 x"), 11);
         assert_eq!(paints("nothing"), 0);
-    }
-
-    #[test]
-    fn the_screen_read_names_the_cell() {
-        assert!(term_text().contains("data-id=\"cell_paint\""));
     }
 }

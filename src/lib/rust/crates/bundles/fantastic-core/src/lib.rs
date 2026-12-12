@@ -139,14 +139,22 @@ fn raise_fs(msg: String) -> BundleError {
     format!("{class}: {msg}").into()
 }
 
-/// The fs root, resolved: `dir` clamped to the
-/// state folder (relative ⇒ under it; absolute ⇒ only inside it; `..`/symlink
-/// escapes refused with the `fs` text, raised). A loader folder is never
-/// checked against the work folder.
+/// The fs root, resolved: `dir` clamped to the state folder (only inside it;
+/// `..`/symlink escapes refused with the `fs` text, raised). A loader folder is
+/// never checked against the work folder.
+///
+/// `dir` is an agent's address or a loader folder, which already holds the
+/// state folder, so a relative `dir` is made absolute against the process cwd
+/// (as a relative state folder is), not joined onto the state folder again.
 fn clamp(kernel: &Kernel, dir: &Path) -> Result<PathBuf, BundleError> {
     let base = kernel
         .state_dir()
         .map_err(|e| -> BundleError { format!("RuntimeError: {e}").into() })?;
+    let dir = if dir.is_relative() && !dir.as_os_str().is_empty() {
+        std::path::absolute(dir).map_err(|e| raise_fs(fantastic_bundle::io_error_str(&e, dir)))?
+    } else {
+        dir.to_path_buf()
+    };
     fantastic_fs::resolve_root(&dir.to_string_lossy(), &base).map_err(raise_fs)
 }
 

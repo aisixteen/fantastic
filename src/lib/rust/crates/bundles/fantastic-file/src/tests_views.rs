@@ -884,3 +884,59 @@ async fn a_retargeted_view_lets_go_of_its_old_path_and_a_deleted_one_of_all() {
     }
     assert_eq!(left, json!([]), "the deleted view still holds {left}");
 }
+
+/// The call a view's ratatui view subscribes with, as the shell sends it (the operator's).
+fn subscribe_of(k: &Arc<Kernel>, view: &str) -> Value {
+    let meta = k.resolve_target(view).expect("the view").record().meta;
+    let source = FileBundle::default().ratatui(&meta).expect("a view ships a ratatui view");
+    fantastic_ratatui::parse(&source)
+        .expect("the view parses")
+        .subscribe
+        .expect("a view subscribes")
+        .payload(None)
+}
+
+/// The paths the bridge holds: the `paths` of an `unwatch_path` of a path nobody holds.
+async fn held(k: &Arc<Kernel>) -> Value {
+    call(k, "fb", json!({"type": "unwatch_path", "path": "nobody"})).await["paths"].clone()
+}
+
+/// #1027: a file or folder view's subscribe takes a hold on the bridge for the view, and
+/// deleting the view lets it go.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_subscribed_view_that_is_deleted_leaves_no_hold() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let k = kernel(&tmp).await;
+    std::fs::write(served(&tmp).join("a.txt"), "a\n").unwrap();
+    for (kind, path) in [(FILE, "a.txt"), (FOLDER, ".")] {
+        let v = open(&k, kind, path).await["id"].as_str().unwrap().to_string();
+        let r = call(&k, &v, subscribe_of(&k, &v)).await;
+        assert_eq!(r["watching"], path, "{r}");
+        assert_eq!(held(&k).await, json!([path]));
+        let del = call(&k, "kernel_state", json!({"type": "delete_agent", "id": v})).await;
+        assert_eq!(del["deleted"], true, "{del}");
+        assert_eq!(held(&k).await, json!([]), "the deleted {kind} view still holds its path");
+    }
+}
+
+/// #1027: a subscribe still on its way to the bridge when its view is deleted takes no
+/// hold, whichever of the two reaches the bridge first.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_subscribe_in_flight_when_its_view_is_deleted_takes_no_hold() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let k = kernel(&tmp).await;
+    std::fs::write(served(&tmp).join("a.txt"), "a\n").unwrap();
+    for _ in 0..20 {
+        let v = open(&k, "file", "a.txt").await["id"].as_str().unwrap().to_string();
+        let subscribe = subscribe_of(&k, &v);
+        // one batch: both are launched before either settles
+        let outs = fantastic_kernel::test_support::send_settled(&k, vec![
+            Item::new(AgentId::from(v.as_str()), subscribe),
+            Item::new(AgentId::from("kernel_state"), json!({"type": "delete_agent", "id": v})),
+        ])
+        .await;
+        assert_eq!(outs[1].result["deleted"], true, "{}", outs[1].result);
+        // the subscribe settles once the bridge has answered its `watch_path`
+        assert_eq!(held(&k).await, json!([]), "subscribe answered {}", outs[0].result);
+    }
+}
