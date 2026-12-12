@@ -24,9 +24,11 @@ import type { Bus, ScopedBus } from "./bus.ts";
 //                               source (text) or fn(THREE, scene, t, onFrame, cleanup);
 //                               a GL cell is a py_agent whose renderer runs its gl here
 //   ctx.page.mount(id, el, o?)  ANOTHER agent's renderer into el (chat embed cards, a host's
-//                               panes). `o.open` makes this frame the MOUNTER of it: the
-//                               opens of that renderer (and of what it mounts, when those
-//                               mount with no `open`) come to `o.open(target)`
+//                               panes; an agent already up the chain, or a card past
+//                               EMBED_DEPTH, shows why instead). `o.open` makes this frame
+//                               the MOUNTER of it: the opens of that renderer (and of what
+//                               it mounts, when those mount with no `open`) come to
+//                               `o.open(target)`
 //   ctx.page.open(target)       ask to OPEN an agent (`id`) or a path (`{path}`): it goes to
 //                               the mounter that mounted this frame; with none, to the next
 //                               mounter up; with none, to the page host (`RenderersOptions.open`)
@@ -220,6 +222,19 @@ interface Mounted {
   from: { frame: Mounted; open?: OpenFn } | null;
 }
 
+/** How deep cards may nest under the frame the page mounted: a card, a card in that card, and
+ *  so on (#515). */
+export const EMBED_DEPTH = 3;
+
+/** Why an embed of `id` is refused, under the frames `above` (its mounter first, that one's
+ *  mounter next, up to the frame the page mounted): a LOOP (`id` is already shown up the
+ *  chain: A embeds B embeds A) or past the depth cap. Null: it may mount. */
+export function embedRefusal(above: readonly string[], id: string): string | null {
+  if (above.includes(id)) return `${id} is already shown above this card (an embed loop)`;
+  if (above.length > EMBED_DEPTH) return `${id}: cards nest at most ${EMBED_DEPTH} deep`;
+  return null;
+}
+
 const NAME_CSS = `.name-only{display:flex;align-items:center;justify-content:center;height:100%;box-sizing:border-box;padding:12px;font:600 14px var(--fc-font-family-sans,system-ui,sans-serif);color:var(--fc-color-text-bright,inherit);opacity:.8;text-align:center;word-break:break-word}.view{position:relative;width:100%;height:100%;overflow:auto;box-sizing:border-box}`;
 
 export class Renderers {
@@ -399,7 +414,12 @@ export class Renderers {
    *  `from` is the mount that makes it, and the mounter's `open` if it takes the opens. */
   embed(id: string, el: HTMLElement, from: Mounted["from"] = null): Unmount {
     const key = `${id}#embed${++this.embeds}`;
-    void this.mountAs(key, id, el, { name: id }, from);
+    const above: string[] = [];
+    for (let link = from; link !== null; link = link.frame.from) above.push(link.frame.agent);
+    // a loop or past the cap: the card shows why, and its renderer is never asked for
+    const refused = embedRefusal(above, id);
+    if (refused !== null) console.error(`[renderer] ${refused}`);
+    void this.mountAs(key, id, el, refused === null ? { name: id } : { name: refused, hasRenderer: false }, from);
     return () => this.unmount(key);
   }
 

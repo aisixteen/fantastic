@@ -467,11 +467,14 @@ fn create_denial(
         });
     if bundle_held {
         kernel.lacks(caller, &parent.id, shown, "id", || {
-            format!("holds no create of {} as {} under", repr(bundle), repr(id))
+            crate::refusal::text(
+                "gate.lacks.create_as",
+                &[("bundle", &repr(bundle)), ("id", &repr(id))],
+            )
         })
     } else {
         kernel.lacks(caller, &parent.id, shown, "handler_module", || {
-            format!("holds no create of {} under", repr(bundle))
+            crate::refusal::text("gate.lacks.create", &[("bundle", &repr(bundle))])
         })
     }
 }
@@ -950,7 +953,9 @@ pub(crate) async fn delete_agent(
                     crate::refusal::text("delete_agent.self.hint", &[]),
                 )
             } else {
-                kernel.lacks(c, &target.id, id_str, "delete", || "holds no delete of".to_string())
+                kernel.lacks(c, &target.id, id_str, "delete", || {
+                    crate::refusal::text("gate.lacks.delete", &[])
+                })
             };
             crate::refusal::with(&mut r, "deleted", json!(false));
             return r;

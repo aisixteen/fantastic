@@ -54,7 +54,7 @@ fn json_re(g: &Grammar) -> Regex {
     Regex::new(&format!(
         r#"\{{\s*"(?:{})"\s*:\s*"({})""#,
         quote(keys(g.key("name"), &NAME_KEYS)),
-        quote(g.tools().iter().map(String::as_str).collect())
+        quote(g.tools())
     ))
     .expect("json")
 }

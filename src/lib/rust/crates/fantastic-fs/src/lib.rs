@@ -46,7 +46,11 @@ use fantastic_bundle::{
     io_error_str, is_absolute, os_error_str2, quote_str, realpath, utf8_decode_error_str,
 };
 
-use crate::sys;
+mod sys;
+#[cfg(any(test, feature = "test-support"))]
+pub mod test_support;
+#[cfg(test)]
+mod tests;
 
 /// Clamp `root` to `base` (the folder the kernel's
 /// [`fantastic_kernel::Kernel::record_root`] names: the state folder for `@state`/`@self`,
