@@ -461,6 +461,23 @@ async fn start_meter(logdir: &Path, bk: &Backend, repo: &Path) -> Result<(tokio:
     Err("meter did not come up".into())
 }
 
+/// `picked` narrowed to the run [`crate::ui_registry::RUN_ENV`] names (all of it when none does).
+///
+/// # Errors
+/// The variable names no run, or the registry cannot be read.
+fn ui_run(repo: &Path, picked: Vec<TestCase>) -> Result<Vec<TestCase>> {
+    let Some(run) = crate::ui_registry::Run::current()? else {
+        return Ok(picked);
+    };
+    let names = crate::ui_registry::in_run(&crate::ui_registry::load(repo)?, run);
+    Ok(in_ui_run(picked, &names))
+}
+
+/// The tests of `picked` whose dir is one of `names`.
+fn in_ui_run(picked: Vec<TestCase>, names: &[String]) -> Vec<TestCase> {
+    picked.into_iter().filter(|t| t.dir.file_name().is_some_and(|n| names.iter().any(|x| x.as_str() == n.to_string_lossy()))).collect()
+}
+
 fn refuse(head: &str, lines: &[String]) -> i32 {
     println!("REFUSING TO RUN — {head}");
     for l in lines {
@@ -555,6 +572,14 @@ async fn launch(h: &crate::Harness, argv: &[String], reg: &'static Registry) -> 
     };
     let mut picked = suite::select(&base, &sel);
     std::env::set_var("E2E_EXCLUDE_RUNTIME", a.excluded.join(","));
+    // A UI RUN (#926): `E2E_UI_RUN=wide|narrow|webkit` keeps the UI tests the registry puts in it.
+    picked = match ui_run(&repo, picked) {
+        Ok(p) => p,
+        Err(e) => {
+            println!("REFUSING TO RUN — {e}");
+            return Ok(1);
+        }
+    };
     if let Some(s) = &a.shard {
         picked = match suite::shard(picked, s) {
             Ok(p) => p,
@@ -761,6 +786,26 @@ fn report(results: &BTreeMap<String, Done>, logdir: &Path, wall: f64) -> Result<
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A UI run keeps the tests whose dir the registry puts in it, and nothing else (#926).
+    #[test]
+    fn a_ui_run_keeps_the_tests_the_registry_puts_in_it() {
+        let h = crate::Harness::base();
+        let all = suite::load(&h.repo, &h.test_roots).unwrap();
+        let reg = crate::ui_registry::load(&h.repo).unwrap();
+        for run in crate::ui_registry::Run::ALL {
+            let names = crate::ui_registry::in_run(&reg, run);
+            let kept = in_ui_run(all.clone(), &names);
+            let mut got: Vec<String> = kept.iter().map(|t| t.dir.file_name().unwrap().to_string_lossy().into_owned()).collect();
+            got.sort();
+            got.dedup();
+            let mut want = names.clone();
+            want.sort();
+            assert_eq!(got, want, "the {} run", run.name());
+            assert!(kept.iter().all(|t| suite::CHROME_GROUPS.contains(&t.group.as_str())));
+        }
+        assert!(in_ui_run(all, &[]).is_empty());
+    }
     use crate::probe::{Ctx, ProbeFuture, RosterAgent};
     use crate::verdict::Outcome;
 

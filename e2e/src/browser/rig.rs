@@ -61,6 +61,18 @@ pub const REUSE_MIN_WIDTH: u32 = 800;
 /// A `done` (not awaiting) that holds this long ends the wait.
 pub const ENDED_HOLD_S: f64 = 3.0;
 
+/// The page size a probe's Chrome page takes in `run` ([`Rig::run_page`]).
+///
+/// # Errors
+/// `run` is the webkit run: its pages are WebKitGTK windows, not Chrome pages.
+pub fn run_viewport(run: Option<crate::ui_registry::Run>) -> crate::Result<(u32, u32)> {
+    use crate::ui_registry::Run;
+    match run.unwrap_or(Run::Wide) {
+        Run::Webkit => Err("the webkit run drives WebKitGTK (crate::webdriver); this probe opens a Chrome page".into()),
+        r => Ok(r.viewport()),
+    }
+}
+
 /// The `host[:port]` of a URL, lowercased — as the product's `kern/keys`.
 #[must_use]
 pub fn host_of(endpoint: &str) -> String {
@@ -1026,6 +1038,17 @@ impl Rig {
         Ok(RigPage { pg, chrome })
     }
 
+    /// Open the page at the viewport of the UI run this process is in ([`crate::ui_registry::RUN_ENV`],
+    /// #926): `wide` 1400 x 900, `narrow` 390 x 844 (col forced by the width), with no run `wide`.
+    /// The `webkit` run drives WebKitGTK, which this Chrome page is not: it fails, naming that.
+    ///
+    /// # Errors
+    /// The run variable names no run, the run is `webkit`, or as [`Rig::page`].
+    pub async fn run_page(&mut self, extra: &[String]) -> crate::Result<RigPage> {
+        let (w, h) = run_viewport(crate::ui_registry::Run::current()?)?;
+        self.page(w, h, extra).await
+    }
+
     /// Close a page: its final DOM, its errors and (when kept) its ws log are written; its Chrome stopped.
     ///
     /// # Errors
@@ -1381,6 +1404,17 @@ pub async fn ask(rig: &Rig, pg: &Page, x: i64, y: i64, text: &str, total: f64, q
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A UI run's page size (#926): wide and narrow set theirs, no run is wide, and the webkit
+    /// run refuses a Chrome page instead of passing in the wrong webview.
+    #[test]
+    fn a_ui_run_sets_the_page_size_and_the_webkit_run_refuses_a_chrome_page() {
+        use crate::ui_registry::Run;
+        assert_eq!(run_viewport(None).unwrap(), (1400, 900));
+        assert_eq!(run_viewport(Some(Run::Wide)).unwrap(), (1400, 900));
+        assert_eq!(run_viewport(Some(Run::Narrow)).unwrap(), (390, 844));
+        assert!(run_viewport(Some(Run::Webkit)).unwrap_err().to_string().contains("WebKitGTK"));
+    }
 
     fn scratch(id: &str) -> PathBuf {
         let d = oslayer::mkdtemp("e2e-unit-rig-").unwrap();
