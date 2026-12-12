@@ -21,7 +21,7 @@
 # forced line on its bridge (`fantastic-file` views).
 #
 #   <root>                       (the kernel's own)
-#   ├── kernel_memory              ram_store — the KERNEL'S store, RAM only
+#   ├── kernel_memory              sqlite_store — the KERNEL'S store, no fsync per write
 #   ├── sidebar                    the left column: its children side by side
 #   │   ├── kernels                the kernel list
 #   │   └── agents                 the agent list
@@ -57,10 +57,11 @@
 #
 # `memory_store_id`: the kernel will not start without a memory store — its
 # ledger, dead letters and named-call dedup live there. It is `kernel_memory`, a
-# ram_store (owner 2026-10-09): every call / settle / task / ack / flush row stays
-# in RAM, so no keystroke, output replay or read touches disk. A restart loses
-# named-call dedup, dead letters from a stop and the ledger history (this run
-# only); ids stay unique (the counter is in the root record). The ledger is capped
+# sqlite_store with `synchronous: off` (#1021): WAL, no fsync per write, so no keystroke,
+# output replay or read waits on the disk. A write survives a process crash or kill, and a
+# restart keeps named-call dedup, dead letters and the ledger history; only a power loss or
+# OS crash can lose the last seconds. Ids stay unique (the counter is in the root record).
+# The ledger is capped
 # at 100 000 calls (the shell sets it, `kern/host::LEDGER_CAP`). A flushed call row
 # that is unnamed and not a dead letter keeps a `{type, bytes}` digest of its payload,
 # as an unnamed settle row does of its result (a named call, and a call already dead
@@ -77,10 +78,12 @@ root:
   web_id: web
 
 agents:
-  # THE KERNEL'S STORE — RAM only. The kernel writes as the operator; the shell
+  # THE KERNEL'S STORE — a sqlite file, `synchronous` off (WAL, no fsync per write). The kernel writes as the operator; the shell
   # reads any owner's rows as its admin (`kernel`).
   - id: kernel_memory
-    handler_module: ram_store.tools
+    handler_module: sqlite_store.tools
+    path: "@state/kernel_memory.db"
+    synchronous: "off"
     admins: [kernel]
 
   # THE SIDEBAR (#871): the left column, a container of its children — the kernel list

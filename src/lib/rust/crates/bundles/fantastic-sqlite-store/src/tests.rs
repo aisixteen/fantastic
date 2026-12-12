@@ -181,6 +181,41 @@ async fn boot_opens_the_file_with_its_pragmas() {
     assert_eq!(pragma("secure_delete"), rusqlite::types::Value::Integer(1));
 }
 
+fn add_store_sync(k: &Arc<Kernel>, path: &str, synchronous: &str) {
+    fantastic_kernel::test_support::register(k, agent(
+        "mem",
+        Some(HANDLER_MODULE),
+        Some("kernel_state"),
+        json!({"path": path, "synchronous": synchronous}),
+    ));
+}
+
+/// `synchronous` picks the pragma of the opened file: `off` is 0, `normal` is 1; WAL either way.
+#[tokio::test]
+async fn synchronous_option_sets_the_pragma() {
+    for (opt, want) in [("off", 0), ("normal", 1)] {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let k = kernel(tmp.path());
+        add_store_sync(&k, "mem.db", opt);
+        assert_eq!(call(&k, "mem", json!({"type": "boot"}), None).await, Value::Null);
+        let c = conns(&k).0.lock().unwrap().get("mem").cloned().expect("the open connection");
+        let c = c.lock().unwrap();
+        let sync: i64 = c.query_row("PRAGMA synchronous", [], |r| r.get(0)).unwrap();
+        let wal: String = c.query_row("PRAGMA journal_mode", [], |r| r.get(0)).unwrap();
+        assert_eq!((sync, wal.as_str()), (want, "wal"), "synchronous {opt}");
+    }
+}
+
+/// A value other than `off` / `normal` is refused at boot.
+#[tokio::test]
+async fn synchronous_option_refuses_another_value() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let k = kernel(tmp.path());
+    add_store_sync(&k, "mem.db", "full");
+    let out = call(&k, "mem", json!({"type": "boot"}), None).await;
+    assert!(out.get("error").is_some(), "{out}");
+}
+
 /// The one number the kernel keeps whose text is not JSON (`Infinity`) cannot be
 /// typed into the declared `rows`: the call is refused whole, and the store (its
 /// lock) still answers.

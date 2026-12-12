@@ -37,6 +37,7 @@
 //!
 //! The file: `path` on the record, REQUIRED (no default), relative to the directory
 //! the kernel runs in, never absolute and never climbing out (`..`).
+//! `synchronous` (`normal`, the default, or `off`) sets the file's SQLite `synchronous` pragma; the file is WAL either way.
 
 #![deny(missing_docs)]
 
@@ -544,7 +545,15 @@ impl SqliteStoreBundle {
         // first: switching to WAL takes a lock another opener may hold for a moment
         c.busy_timeout(std::time::Duration::from_secs(5)).map_err(db_err)?;
         c.pragma_update(None, "journal_mode", "WAL").map_err(db_err)?;
-        c.pragma_update(None, "synchronous", "NORMAL").map_err(db_err)?;
+        let sync = match serde_json::from_value::<record::Record>(Value::Object(record(kernel, id))) {
+            Ok(r) => r.synchronous,
+            Err(e) => return Err(refusal(BAD_ARG, format!("sqlite_store: the record: {e}"))),
+        };
+        let sync = match sync.unwrap_or(record::Synchronous::Normal) {
+            record::Synchronous::Normal => "NORMAL",
+            record::Synchronous::Off => "OFF",
+        };
+        c.pragma_update(None, "synchronous", sync).map_err(db_err)?;
         // A deleted row's bytes are zeroed in place, not left in a free page.
         c.pragma_update(None, "secure_delete", "ON").map_err(db_err)?;
         c.execute_batch(SCHEMA).map_err(db_err)?;
