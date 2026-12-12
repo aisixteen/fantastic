@@ -83,10 +83,20 @@ async fn announce(agent_id: &AgentId, kernel: &Arc<Kernel>, phase: &str) {
     .await;
 }
 
+/// Whether the chat is paused now, as its state holds it, never creating the state:
+/// `false` for an agent with no state on this kernel yet. A follower that starts after
+/// the chat said `paused` at its boot reads it here (#709).
+#[must_use]
+pub fn held(kernel: &Kernel, agent_id: &AgentId) -> bool {
+    crate::state::existing(kernel, agent_id)
+        .is_some_and(|s| s.life.lock().expect("life poisoned").paused)
+}
+
 /// AT BOOT, as a step (#795): a chat whose store says it is paused says `paused`. Reads
 /// only the last `pause`/`resume` row since the last clear, straight from the store —
 /// the head is not loaded, so the boot stays lazy for the conversation. The next step
-/// gets whether the store says paused; the boot sets it once its reads ran.
+/// gets whether the store says paused. Paused, the flag is set here, before the
+/// status goes out; the boot sets it again, either way, once its reads ran.
 pub(crate) async fn announce_at_boot<R, F, Fut>(agent_id: &AgentId, kernel: &Arc<Kernel>, rec: R, next: F)
 where
     R: Send + 'static,
@@ -112,6 +122,9 @@ where
             .and_then(Value::as_str)
             == Some(PAUSE);
         if paused {
+            // the flag is set before the status is said: a follower that starts after
+            // the `paused` status went out reads it with [`held`] (#709)
+            crate::life::set_paused(&k, &me, true);
             announce(&me, &k, "paused").await;
         }
         next(rec, Ok(paused)).await;

@@ -15,4 +15,4 @@ pub struct Record {
     pub query_allow: Option<Vec<String>>,
 }
 
-fantastic_kernel::record!(Record);
+fantastic_kernel::record!(texts: crate::SCHEMA_TEXTS; Record);

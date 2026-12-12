@@ -137,7 +137,7 @@ pub(super) async fn handle_kernel_verb(kernel: &Arc<Kernel>, payload: &Value) ->
             let verb = verb_of(payload);
             crate::refusal::refusal(
                 crate::refusal::NOT_ALLOWED,
-                format!("{verb}: operator only"),
+                crate::refusal::text("kernel.operator_only", &[("verb", verb)]),
             )
         }
         // THE START SEQUENCE — see `Kernel::start`. Idempotent.
@@ -275,26 +275,26 @@ fn refused_key(
     Some(if crate::authz::solver::STRUCTURE.contains(&k.as_str()) && seen() {
         crate::refusal::not_allowed(
             k,
-            format!("update_agent: {key} can never be updated"),
-            "id, parent and handler_module are set once, by create_agent",
+            crate::refusal::text("update_agent.structure", &[("key", &key)]),
+            crate::refusal::text("update_agent.structure.hint", &[]),
         )
     } else if matches!(why, Why::Forced) && seen() {
         crate::refusal::not_allowed(
             k,
-            format!("update_agent: {key} on {t} is forced by a create line"),
-            "only the operator changes a forced field",
+            crate::refusal::text("update_agent.forced", &[("key", &key), ("t", &t)]),
+            crate::refusal::text("update_agent.forced.hint", &[]),
         )
     } else if own && k == "can" {
         crate::refusal::not_allowed(
             k,
-            "update_agent: an agent never writes its own can",
-            "ask an agent that holds update can on you",
+            crate::refusal::text("update_agent.own_can", &[]),
+            crate::refusal::text("update_agent.own_can.hint", &[]),
         )
     } else if own {
         crate::refusal::not_allowed(
             k,
-            format!("update_agent: an agent never writes its own {key}"),
-            "it is set once, by create_agent",
+            crate::refusal::text("update_agent.own", &[("key", &key)]),
+            crate::refusal::text("update_agent.own.hint", &[]),
         )
     } else {
         kernel.lacks(caller, &target.id, target.id.as_str(), k, || {
@@ -373,11 +373,11 @@ async fn update_agent(kernel: &Arc<Kernel>, args: crate::declared::kernel::Updat
             if !mine && held < crate::send::gate::Held::Update {
                 return crate::refusal::not_allowed(
                     "meta",
-                    format!(
-                        "update_agent: meta on {} needs an update line on it",
-                        fantastic_bundle::quote_str(id.as_str())
+                    crate::refusal::text(
+                        "update_agent.meta",
+                        &[("id", &fantastic_bundle::quote_str(id.as_str()))],
                     ),
-                    "the agent itself, its parent, or a holder of an update line on it carries meta to its parent",
+                    crate::refusal::text("update_agent.meta.hint", &[]),
                 );
             }
         }
@@ -451,9 +451,9 @@ async fn update_agent(kernel: &Arc<Kernel>, args: crate::declared::kernel::Updat
             None => {
                 let mut r = crate::refusal::refusal(
                     crate::refusal::INVALID_META,
-                    format!(
-                        "update_agent: the can of {} changed during the edit — edit it again",
-                        fantastic_bundle::quote_str(id.as_str())
+                    crate::refusal::text(
+                        "update_agent.can_raced",
+                        &[("id", &fantastic_bundle::quote_str(id.as_str()))],
                     ),
                 );
                 crate::refusal::with(&mut r, "id", json!(id));
@@ -576,9 +576,9 @@ async fn ack_deadletter(kernel: &Arc<Kernel>, id: &IdOrName) -> Result<Value, Va
     let Some(hit) = mine else {
         let mut r = crate::refusal::refusal(
             crate::refusal::NOT_FOUND,
-            format!(
-                "ack_deadletter: no execution {} of yours in the ledger",
-                fantastic_bundle::py_repr_value(&raw)
+            crate::refusal::text(
+                "ack_deadletter.not_found",
+                &[("id", &fantastic_bundle::py_repr_value(&raw))],
             ),
         );
         crate::refusal::with(&mut r, "arg", json!("id"));
@@ -589,10 +589,12 @@ async fn ack_deadletter(kernel: &Arc<Kernel>, id: &IdOrName) -> Result<Value, Va
     if !matches!(status.as_str(), Some("failed" | "timed_out" | "cancelled")) {
         let mut r = crate::refusal::refusal(
             crate::refusal::BAD_ARG,
-            format!(
-                "ack_deadletter: execution {hid} is {}, not a dead letter — only \
-                 failed / timed_out / cancelled work is acknowledged",
-                fantastic_bundle::py_repr_value(&status)
+            crate::refusal::text(
+                "ack_deadletter.not_dead",
+                &[
+                    ("hid", &hid.to_string()),
+                    ("status", &fantastic_bundle::py_repr_value(&status)),
+                ],
             ),
         );
         crate::refusal::with(&mut r, "arg", json!("id"));

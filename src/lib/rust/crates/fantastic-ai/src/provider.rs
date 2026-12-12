@@ -12,7 +12,7 @@
 //! The provider holds no agent state either — the queue / lock / history /
 //! context management all live in the shared machinery. Its ONE protocol duty is
 //! the reasoning channel: read it and wrap it in
-//! [`crate::think::THINK_OPEN`]/[`crate::think::THINK_CLOSE`] once per pass, or a
+//! the grammar's think markers ([`crate::think::ThinkWrap`]) once per pass, or a
 //! reasoning model's whole pass reads as an empty completion.
 
 use async_trait::async_trait;

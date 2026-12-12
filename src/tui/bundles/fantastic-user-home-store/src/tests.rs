@@ -21,7 +21,7 @@ pub struct NeedsModelRecord {
     pub memory_store_id: String,
 }
 
-fantastic_kernel::record!(NeedsModelRecord);
+fantastic_kernel::record!(texts: fantastic_kernel::test_support::NO_TEXTS; NeedsModelRecord);
 
 /// A target bundle whose declared record a saved set-up must pass: it needs a `model`.
 struct NeedsModel;

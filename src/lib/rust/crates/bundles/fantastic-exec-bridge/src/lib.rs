@@ -283,7 +283,7 @@ impl Handler for ExecBridgeBundle {
         &record::RECORD
     }
 
-    /// The page's terminal (`terminal_renderer.js`).
+    /// The page's terminal with the agent's head of live jobs (`terminal_renderer.js`).
     fn renderer(&self, _record: &Map<String, Value>) -> Option<String> {
         Some(RENDERER.to_string())
     }
@@ -1091,3 +1091,7 @@ fn now_secs() -> f64 {
         .map(|d| d.as_secs_f64())
         .unwrap_or(0.0)
 }
+
+/// The descriptions of this crate's verb and record schemas, by key (#760).
+pub(crate) static SCHEMA_TEXTS: fantastic_kernel::texts::Texts =
+    fantastic_kernel::texts::Texts::new(include_str!("res/schema.txt"));

@@ -1021,7 +1021,7 @@ fn consume_sse(
         inner,
         SseState {
             buf: Vec::new(),
-            wrap: ThinkWrap::new(),
+            wrap: ThinkWrap::new(fantastic_ai::grammar::Grammar::shipped()),
             thought_block: None,
             report,
             usage,
@@ -1753,7 +1753,7 @@ pub struct AnthropicRecord {
     pub call_form: Option<fantastic_ai::record::CallForm>,
 }
 
-fantastic_kernel::record!(AnthropicRecord);
+fantastic_kernel::record!(texts: crate::SCHEMA_TEXTS; AnthropicRecord);
 
 /// The agent's token usage since it was created and over this process: requests, input,
 /// cache write and read, output, hit rate, saved tokens, cost by model and by calling chat.
@@ -1766,6 +1766,7 @@ mod declared {
     use fantastic_ai::declared::{Boot, Capabilities, Complete, Models, SetDefaultModel};
 
     fantastic_kernel::verbs! {
+        texts: crate::SCHEMA_TEXTS;
         "boot" => Boot,
         "complete" => Complete,
         "capabilities" => Capabilities,
@@ -1980,3 +1981,7 @@ const KEYS: fantastic_ai::remote_provider::Keys =
 
 #[cfg(test)]
 mod tests;
+
+/// The descriptions of this crate's verb and record schemas, by key (#760).
+pub(crate) static SCHEMA_TEXTS: fantastic_kernel::texts::Texts =
+    fantastic_kernel::texts::Texts::new(include_str!("res/schema.txt"));

@@ -1,0 +1,182 @@
+@@ record.Record
+A file bridge's own record fields.
+
+@@ record.Record.root
+The directory the bridge serves: relative to the work folder, or `@state/…`, `@self/…`; every path is clamped inside it.
+
+@@ record.Record.readonly
+`true` refuses every mutating verb.
+
+@@ record.Record.allow
+What the bridge exposes, relative to `root`: a file, or everything under a directory (`.` is the whole root). No list, or an empty one, exposes nothing.
+
+@@ record.Record.bridge
+A view's bridge: the agent id of the file bridge it shows.
+
+@@ record.Record.path
+A view's path, relative to its bridge's root.
+
+@@ verb.list
+List the exposed entries of a directory and the directories on the way to one. Returns {path, files:[{name, path, type, size?}]}.
+
+@@ verb.list.path
+A directory, relative to the root, no leading `/`; absent, the root.
+
+@@ verb.read
+Read a text page of a file; refuses binary. Returns {path, lines:[{n,text}], total, eof, newline, version, origin}.
+
+@@ verb.read.path
+The file, relative to the root (a bridge needs it; a file view reads its own file).
+
+@@ verb.read.offset
+The first line of the page, counted from 0.
+
+@@ verb.read.limit
+How many lines.
+
+@@ verb.write
+Write a whole document atomically; the document is `bytes`, verbatim. Returns {path, size, version}.
+
+@@ verb.write.path
+The file, relative to the root (a bridge needs it; a file view writes its own file).
+
+@@ verb.write.bytes
+The whole document (text; a binary channel carries it as the request body at `bytes`).
+
+@@ verb.write.if_match
+The version you read; a changed document is refused.
+
+@@ verb.edit
+Apply SEARCH/REPLACE hunks to one or more files as a TRANSACTION: every hunk of every edit is verified before any write, and any failure writes nothing. Returns {edited:true, edits:[{path,hunks,size,version}]}.
+
+@@ verb.edit.edits
+The files, each at most once — even one file rides the list.
+
+@@ verb.edit.edits.[]
+One file of an `edit` transaction.
+
+@@ verb.edit.edits.[].path
+The file, relative to the root.
+
+@@ verb.edit.edits.[].hunks
+How many hunks of the patch belong to this file; left out, with one file every block applies to it, and with named blocks no count is needed.
+
+@@ verb.edit.edits.[].if_match
+The version you read; a changed document is refused.
+
+@@ verb.edit.bytes
+The patch: every hunk of every edit, concatenated in `edits` order (text; a binary channel carries it as the request body at `bytes`).
+
+@@ verb.edit.dry_run
+Verify every hunk and write nothing.
+
+@@ verb.append
+Append one chunk to a file (created when absent); the chunk is `bytes`. Returns {path, size, version}.
+
+@@ verb.append.path
+The file, relative to the root.
+
+@@ verb.append.bytes
+The chunk (text; a binary channel carries it as the request body at `bytes`).
+
+@@ verb.undo
+Swap a document with the bytes the last write, edit or append replaced (a second undo is redo); one slot per path, in RAM, lost on restart. Returns {undone:true, path, version|deleted}.
+
+@@ verb.undo.path
+The file, relative to the root.
+
+@@ verb.read_stream
+The SOURCE half of a stream: read ONE raw chunk, returned as the reply body at `bytes`. Returns {path, offset, bytes, next_offset, eof, size}.
+
+@@ verb.read_stream.path
+The file, relative to the root.
+
+@@ verb.read_stream.offset
+Where the chunk starts, in bytes.
+
+@@ verb.read_stream.length
+The chunk size in bytes.
+
+@@ verb.write_stream
+The SINK half of a stream: write ONE raw chunk, carried as the request body at `bytes`. Returns {path, written, offset, size}.
+
+@@ verb.write_stream.path
+The file, relative to the root.
+
+@@ verb.write_stream.offset
+Where the chunk lands, in bytes; absent, at the end of the file.
+
+@@ verb.write_stream.truncate
+Start the file over with this chunk.
+
+@@ verb.pump
+A server-side stream copy SOURCE to SINK, chunk by chunk, in ONE call; both ends run AS THIS BRIDGE and each gates and clamps itself. Returns {source, sink, bytes, chunks}.
+
+@@ verb.pump.source
+The agent that answers `read_stream`; absent, this bridge.
+
+@@ verb.pump.source_path
+The file to read from the source.
+
+@@ verb.pump.sink
+The agent that answers `write_stream`; absent, this bridge.
+
+@@ verb.pump.sink_path
+The file to write on the sink; absent, `source_path`.
+
+@@ verb.pump.chunk
+The chunk size in bytes.
+
+@@ verb.delete
+Delete a file, an empty directory or (`recursive`) a directory tree; a symlink is unlinked, never followed. Returns {path, deleted:true}.
+
+@@ verb.delete.path
+What goes, relative to the root (never the root itself).
+
+@@ verb.delete.recursive
+Remove a directory with what is in it.
+
+@@ verb.rename
+Rename a file or directory, creating the new parent directories. Returns {old_path, new_path}.
+
+@@ verb.rename.old_path
+What moves, relative to the root.
+
+@@ verb.rename.new_path
+Where it goes, relative to the root.
+
+@@ verb.mkdir
+Make a directory, parents included. Returns {path, created:true}.
+
+@@ verb.mkdir.path
+The directory, relative to the root.
+
+@@ verb.watch_path
+Emit `{type: changed, path, kind}` on this bridge's inbox whenever an exposed file or directory changes on disk, by any writer; WATCH this bridge to receive them. `kind` is `added`, `modified` or `deleted`: treat any `changed` as "read it again". A directory reports its entries (not recursive). Held per caller until `unwatch_path`; RAM only. Returns {watching, paths}.
+
+@@ verb.watch_path.path
+An exposed file or directory, relative to the root.
+
+@@ verb.unwatch_path
+Stop YOUR watch of a path; the disk watch ends when no caller holds a path. Returns {watching:false, paths}.
+
+@@ verb.unwatch_path.path
+The path you watched.
+
+@@ verb.open_view
+Reuse the view of a path or make it: a `file_bridge.tools` record carrying `view`, a child of this bridge, whose grant here is its own verbs only. Returns {id, kind, path, created}.
+
+@@ verb.open_view.kind
+`file` or `folder`.
+
+@@ verb.open_view.kind.oneOf0
+One file.
+
+@@ verb.open_view.kind.oneOf1
+One folder.
+
+@@ verb.open_view.path
+Root-relative, exposed by `allow`; `.` is the whole root, folders only.
+
+@@ verb.open_view.id
+The new view's agent id (one safe path segment: no separator, no `|`, not hidden, no `..`, not all digits), taken only when it is free.

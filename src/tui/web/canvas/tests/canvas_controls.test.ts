@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { dragged, frameControls, trackDrag } from "../src/bundles/canvas/frame_controls.ts";
-import { cellOf, stateOf } from "../src/bundles/canvas/canvas.ts";
+import { cellOf, stateOf } from "../src/bundles/canvas/canvas_state.ts";
 import { ordered, reorder, stack } from "../src/bundles/canvas/layout.ts";
 
 // EACH FRAME CONTROL is the canvas's own web_call (waves §1.3); a move or a resize is

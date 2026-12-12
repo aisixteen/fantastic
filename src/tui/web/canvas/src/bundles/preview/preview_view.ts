@@ -1,6 +1,6 @@
 import { crumbs, kindOf, metaOf, noViewHandler } from "./header_model.ts";
 import { WatchHub, agentBridge, agentChanges } from "../files/file_bridge.ts";
-import { ensureRoster, filesDeps, getRoster, onRender, onSelection, selection } from "../files/files_deps.ts";
+import { ensureRoster, filesDeps, getRoster, onRender, onSelection, selection, showing } from "../files/files_deps.ts";
 import type { Mounted } from "../files/files_deps.ts";
 import type { RendererCtx, ServiceOptions, Unmount } from "../../client/renderers.ts";
 import { extOf, HIGHLIGHT_MAX, human, PAGE_LINES } from "./preview_model.ts";
@@ -332,8 +332,11 @@ export function mountPreview(ctx: RendererCtx, o: ServiceOptions = {}): Unmount 
     });
     draw();
     void ctl.refresh();
+    // the debug page hook's `open_files` (#922): debug builds only
+    const offShown = FANTASTIC_DEBUG ? showing(ctx.id, () => ({ cell: ctx.id, path: ctl.path, follow: "follow" in ctl.binding })) : () => {};
 
     return () => {
+      offShown();
       offSel();
       offRender();
       ctl.dispose();

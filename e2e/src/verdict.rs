@@ -73,10 +73,12 @@ pub fn verdict_line(ok: bool, note: &str) -> String {
 }
 
 /// A probe's running tally: every check printed as it is made (`  ok  …` /
-/// `  BAD …`), the failures kept for the verdict.
+/// `  BAD …` / `  bug …`), the failures kept for the verdict.
 #[derive(Debug, Default)]
 pub struct Checks {
     bad: Vec<String>,
+    /// The issues of the known bugs that still stand, in check order.
+    bugs: Vec<u32>,
 }
 
 impl Checks {
@@ -96,6 +98,26 @@ impl Checks {
         cond
     }
 
+    /// A KNOWN BUG, kept as an expected failure (#928). `fixed` is the check the fixed code
+    /// passes. While it does not, the line reads `  bug #<issue> …`, nothing fails and the
+    /// verdict's note names the issue. Once it does, the check FAILS as
+    /// `known bug #<issue> is fixed: …`, so the fix is seen and the check becomes a plain
+    /// [`Checks::need`]. Returns `fixed`.
+    pub fn known_bug(&mut self, issue: u32, fixed: bool, what: impl Into<String>) -> bool {
+        let what = what.into();
+        if fixed {
+            let why = format!("known bug #{issue} is fixed (make it a plain check): {what}");
+            println!("  BAD {why}");
+            self.bad.push(why);
+        } else {
+            println!("  bug #{issue} {what}");
+            if !self.bugs.contains(&issue) {
+                self.bugs.push(issue);
+            }
+        }
+        fixed
+    }
+
     /// A failure that is not a check (a setup step), kept for the verdict.
     pub fn fail(&mut self, what: impl Into<String>) {
         self.bad.push(what.into());
@@ -107,13 +129,18 @@ impl Checks {
         &self.bad
     }
 
-    /// The verdict: `<prefix>: N failed[ — first: …]`.
+    /// The verdict: `<prefix>: N failed[ — first: …][ · known bugs: #a, #b]`.
     #[must_use]
     pub fn outcome(&self, prefix: &str) -> Outcome {
         let mut note = format!("{prefix}: {} failed", self.bad.len());
         if let Some(first) = self.bad.first() {
             note.push_str(" — first: ");
             note.push_str(first);
+        }
+        if !self.bugs.is_empty() {
+            let bugs: Vec<String> = self.bugs.iter().map(|i| format!("#{i}")).collect();
+            note.push_str(" · known bugs: ");
+            note.push_str(&bugs.join(", "));
         }
         Outcome::of(self.bad.is_empty(), note)
     }
@@ -139,5 +166,22 @@ mod tests {
         assert_eq!(c.outcome("rust"), Outcome::Fail("rust: 2 failed — first: b".into()));
         assert_eq!(Checks::new().outcome("rust"), Outcome::Pass("rust: 0 failed".into()));
         assert_eq!(c.outcome("rust").code(), 1);
+    }
+
+    #[test]
+    fn a_known_bug_passes_while_it_stands_and_fails_once_fixed() {
+        let mut c = Checks::new();
+        c.need(true, "a");
+        assert!(!c.known_bug(763, false, "a peer line is refused"));
+        assert!(!c.known_bug(763, false, "the far pass never runs"));
+        assert_eq!(c.outcome("rust"), Outcome::Pass("rust: 0 failed · known bugs: #763".into()));
+        assert!(c.known_bug(842, true, "the page stores its root view"));
+        assert_eq!(
+            c.outcome("rust"),
+            Outcome::Fail(
+                "rust: 1 failed — first: known bug #842 is fixed (make it a plain check): the page stores its root view · known bugs: #763"
+                    .into()
+            )
+        );
     }
 }

@@ -323,7 +323,7 @@ impl NdjsonState {
     fn new(report: ReportCell) -> Self {
         Self {
             buf: Vec::new(),
-            wrap: ThinkWrap::new(),
+            wrap: ThinkWrap::new(fantastic_ai::grammar::Grammar::shipped()),
             report,
         }
     }
@@ -429,7 +429,7 @@ pub struct OllamaRecord {
     pub provider: ProviderRecord,
 }
 
-fantastic_kernel::record!(OllamaRecord);
+fantastic_kernel::record!(texts: crate::SCHEMA_TEXTS; OllamaRecord);
 
 /// The ollama backend bundle.
 pub struct OllamaBackendBundle;
@@ -573,3 +573,7 @@ mod tests;
 
 #[cfg(test)]
 mod tests_server;
+
+/// The descriptions of this crate's verb and record schemas, by key (#760).
+pub(crate) static SCHEMA_TEXTS: fantastic_kernel::texts::Texts =
+    fantastic_kernel::texts::Texts::new(include_str!("res/schema.txt"));

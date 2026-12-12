@@ -37,4 +37,4 @@ pub struct Record {
     pub starter: Option<String>,
 }
 
-fantastic_kernel::record!(Record, open);
+fantastic_kernel::record!(texts: crate::SCHEMA_TEXTS; Record, open);

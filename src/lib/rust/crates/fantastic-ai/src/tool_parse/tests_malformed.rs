@@ -5,6 +5,7 @@
 //! ([`crate::model_format::read`]) says what is wrong, in words the router delivers
 //! verbatim.
 
+use crate::grammar::Grammar;
 use serde_json::json;
 
 use super::{calls_of, render_call};
@@ -18,7 +19,7 @@ fn bad_of(raw: &str) -> Option<String> {
 }
 
 fn send(arguments: serde_json::Value) -> String {
-    render_call(&Call { name: "send".into(), arguments })
+    render_call(Grammar::shipped(), &Call { name: "send".into(), arguments })
 }
 
 fn reflect_to(target: &str) -> String {
@@ -46,7 +47,7 @@ fn the_report_is_one_composed_sentence_and_the_block() {
     assert!(head.starts_with("call NOT dispatched: a call is not JSON: "), "{head}");
     assert!(head.ends_with(&format!(". Nothing ran. {HINT}")), "{head}");
     assert!(block.contains("oops"), "{block}");
-    assert!(!block.contains("{\"name\"") && crate::tool_parse::calls_of(block).is_empty(), "the block is defanged: {block}");
+    assert!(!block.contains("{\"name\"") && crate::tool_parse::calls_of(Grammar::shipped(), block).is_empty(), "the block is defanged: {block}");
 }
 
 /// PLAIN TEXT, not JSON — the model-harness path carries none in either direction, and a
@@ -65,7 +66,7 @@ fn every_broken_call_gets_its_own_report() {
     let text = format!(
         "{}\n{}",
         send(json!({"routing": {"reply_to": "self"}, "payload": {"type": "reflect"}})),
-        render_call(&Call { name: "nope".into(), arguments: json!({"target_id": "n"}) })
+        render_call(Grammar::shipped(), &Call { name: "nope".into(), arguments: json!({"target_id": "n"}) })
     );
     let bad = bad_of(&text).expect("reported");
     let parts: Vec<&str> = bad.split("\n\n").collect();
@@ -78,7 +79,7 @@ fn every_broken_call_gets_its_own_report() {
 #[test]
 fn a_good_pass_reports_nothing() {
     let text = reflect_to("n");
-    assert_eq!(calls_of(&text).len(), 1);
+    assert_eq!(calls_of(Grammar::shipped(), &text).len(), 1);
     assert_eq!(bad_of(&text), None);
 }
 
@@ -89,7 +90,7 @@ fn a_good_pass_reports_nothing() {
 fn the_reader_words_reach_the_model_verbatim() {
     let no_target = bad_of(&send(json!({"routing": {"reply_to": "self"}, "payload": {"type": "reflect"}}))).expect("reported");
     assert_eq!(no_target, FAULT_NO_TARGET);
-    let not_a_tool = bad_of(&render_call(&Call { name: "nope".into(), arguments: json!({}) })).expect("reported");
+    let not_a_tool = bad_of(&render_call(Grammar::shipped(), &Call { name: "nope".into(), arguments: json!({}) })).expect("reported");
     assert_eq!(not_a_tool, fill(FAULT_NOT_A_TOOL, &[("name", "nope"), ("tools", &super::TOOLS.join(", "))]));
 }
 
@@ -100,9 +101,9 @@ fn a_trailing_fence_after_the_calls_leaves_them_dispatchable() {
     let text = format!(
         "{}\n{}\n```\n",
         send(json!({"routing": {"target_id": "exec"}, "payload": {"type": "tail", "text": "go"}})),
-        render_call(&Call { name: "done".into(), arguments: json!({}) })
+        render_call(Grammar::shipped(), &Call { name: "done".into(), arguments: json!({}) })
     );
-    let calls = calls_of(&text);
+    let calls = calls_of(Grammar::shipped(), &text);
     assert_eq!(calls.len(), 2, "{calls:?}");
     assert_eq!((calls[0].name.as_str(), calls[1].name.as_str()), ("send", "done"));
     assert_eq!(bad_of(&text), None);
@@ -115,9 +116,9 @@ fn a_leading_invoke_block_fails_the_valid_calls_after_it() {
     let text = format!(
         "<invoke name=\"x\"></invoke>\n{}\n{}",
         send(json!({"routing": {"target_id": "exec"}, "payload": {"type": "tail", "text": "go"}})),
-        render_call(&Call { name: "done".into(), arguments: json!({}) })
+        render_call(Grammar::shipped(), &Call { name: "done".into(), arguments: json!({}) })
     );
-    let calls = calls_of(&text);
+    let calls = calls_of(Grammar::shipped(), &text);
     assert_eq!(calls.len(), 2, "{calls:?}");
     assert_eq!((calls[0].name.as_str(), calls[1].name.as_str()), ("send", "done"));
     let bad = bad_of(&text).expect("re-asked");
@@ -131,9 +132,9 @@ fn a_leading_invoke_block_and_a_trailing_fence_together() {
     let text = format!(
         "<invoke name=\"x\"></invoke>\n{}\n{}\n```\n",
         send(json!({"routing": {"target_id": "exec"}, "payload": {"type": "tail", "text": "go"}})),
-        render_call(&Call { name: "done".into(), arguments: json!({}) })
+        render_call(Grammar::shipped(), &Call { name: "done".into(), arguments: json!({}) })
     );
-    let calls = calls_of(&text);
+    let calls = calls_of(Grammar::shipped(), &text);
     assert_eq!(calls.len(), 2, "{calls:?}");
     assert!(bad_of(&text).is_some_and(|b| b.ends_with("your block:\n<invoke name=\"x\"></invoke>")));
 }
@@ -163,7 +164,7 @@ fn a_good_native_pass_reports_nothing() {
         let raw = format!("Looking.\n{}", native(id, std::slice::from_ref(&want)));
         let r = read(&raw, of(id));
         assert_eq!(r.bad, None, "{id}: {raw}");
-        assert_eq!(calls_of(&r.text).len(), 1, "{id}");
+        assert_eq!(calls_of(Grammar::shipped(), &r.text).len(), 1, "{id}");
     }
 }
 
@@ -173,7 +174,7 @@ fn a_native_call_with_no_target_gets_the_readers_sentence() {
     for id in NATIVE {
         let raw = native(id, &[call_of("send", json!({"routing": {"reply_to": "self"}, "payload": {"type": "reflect"}}))]);
         assert_eq!(native_bad(id, &raw).as_deref(), Some(FAULT_NO_TARGET), "{id}: {raw}");
-        assert!(calls_of(&read(&raw, of(id)).text).is_empty(), "{id}");
+        assert!(calls_of(Grammar::shipped(), &read(&raw, of(id)).text).is_empty(), "{id}");
     }
 }
 
@@ -213,7 +214,7 @@ fn every_broken_native_call_gets_its_own_report() {
 fn an_unparsable_native_block_is_reported() {
     let raw = "<tool_call>\n{\"name\": \"send\", \"arguments\": {oops}\n</tool_call>";
     let r = read(raw, of("qwen3"));
-    assert!(calls_of(&r.text).is_empty(), "{r:?}");
+    assert!(calls_of(Grammar::shipped(), &r.text).is_empty(), "{r:?}");
     assert!(!r.open && !r.cut, "{r:?}");
     let bad = r.bad.expect("reported");
     assert!(bad.starts_with("call NOT dispatched: only 0 of 1 call blocks could be read"), "{bad}");
@@ -244,7 +245,7 @@ fn a_cut_section_format_dispatches_its_whole_calls() {
         let r = crate::model_format::read::read_at(&full[..at], of(id), true);
         assert_eq!(r.bad, None, "{id}: {r:?}");
         assert!(r.cut, "{id}: {r:?}");
-        assert_eq!(calls_of(&r.text).len(), 2, "{id}: {r:?}");
+        assert_eq!(calls_of(Grammar::shipped(), &r.text).len(), 2, "{id}: {r:?}");
         assert!(r.text.contains("was not sent]"), "{id}: {r:?}");
     }
 }
@@ -256,6 +257,6 @@ fn a_trailing_fence_after_native_calls_leaves_them_dispatchable() {
         let raw = format!("{}\n```\n", native(id, &[call_of("done", json!({}))]));
         let r = read(&raw, of(id));
         assert_eq!(r.bad, None, "{id}: {raw}");
-        assert_eq!(calls_of(&r.text).len(), 1, "{id}");
+        assert_eq!(calls_of(Grammar::shipped(), &r.text).len(), 1, "{id}");
     }
 }

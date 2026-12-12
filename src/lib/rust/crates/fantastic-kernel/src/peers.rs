@@ -307,10 +307,7 @@ impl Kernel {
         if remote.routes.iter().all(|r| r.watch.is_none()) {
             let mut r = crate::refusal::refusal(
                 crate::refusal::UNHANDLED,
-                format!(
-                    "watch: the peer {} is not a kernel leg — its agents cannot be watched",
-                    remote.guid
-                ),
+                crate::refusal::text("watch.peer_not_kernel", &[("guid", &remote.guid)]),
             );
             crate::refusal::with(&mut r, "src", json!(target.id.0));
             return Some(r);
@@ -481,7 +478,7 @@ impl Drop for AskOnce {
         if let Some(then) = self.then.take() {
             then(crate::refusal::refusal(
                 crate::refusal::TRANSPORT_ERROR,
-                format!("the peer {} disconnected before answering", self.guid),
+                crate::refusal::text("peer.disconnected", &[("guid", &self.guid)]),
             ));
         }
     }

@@ -18,9 +18,14 @@ const SRC = join(APP, "src");
 const CONTENT = new Set(["bundles/backgrounds/stock.ts"]);
 /** The skin's compiler: it writes the colour functions the tokens become. */
 const COMPILER = "bundles/skin/tokens.ts";
+/** The fewest sources the scans read (47 on 2026-12-11): a wrong root or a
+ *  symlink that reads none fails here (#928). */
+const MIN_SOURCES = 40;
 
-function sources(): Array<{ rel: string; text: string }> {
-  const out: Array<{ rel: string; text: string }> = [];
+type Source = { rel: string; text: string };
+
+function sources(): Source[] {
+  const out: Source[] = [];
   const walk = (dir: string): void => {
     for (const n of readdirSync(dir)) {
       const p = join(dir, n);
@@ -43,9 +48,9 @@ function stripComments(text: string): string {
   return text.replace(/\/\*[\s\S]*?\*\//g, blank).replace(/(^|[\s;{}(,])\/\/[^\n]*/gm, (m, lead: string) => lead + blank(m.slice(lead.length)));
 }
 
-function hits(re: RegExp, check?: (m: RegExpExecArray) => string | null): string[] {
+function hits(files: Source[], re: RegExp, check?: (m: RegExpExecArray) => string | null): string[] {
   const out: string[] = [];
-  for (const { rel, text } of sources()) {
+  for (const { rel, text } of files) {
     const lines = stripComments(text).split("\n");
     lines.forEach((line, i) => {
       re.lastIndex = 0;
@@ -64,32 +69,38 @@ const VALUE = String.raw`((?:\$\{[^}]*\}|[^;"'\`}])*)`;
 
 const NAMED = "white|black|red|green|blue|gray|grey|yellow|orange|purple|pink|silver";
 
-test("no colour literal in the canvas sources", () => {
-  const found = [
-    ...hits(/#(?:[0-9a-fA-F]{8}|[0-9a-fA-F]{6}|[0-9a-fA-F]{3,4})(?!\w)/g),
-    ...hits(/\b(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)\(/g).filter((h) => !h.startsWith(`${COMPILER}:`)),
-    ...hits(/\b0x[0-9a-fA-F]{6}(?![0-9a-fA-F])/g),
+/** Every colour literal in `files`, as `rel:line literal`. */
+function colourLiterals(files: Source[]): string[] {
+  return [
+    ...hits(files, /#(?:[0-9a-fA-F]{8}|[0-9a-fA-F]{6}|[0-9a-fA-F]{3,4})(?!\w)/g),
+    ...hits(files, /\b(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)\(/g).filter((h) => !h.startsWith(`${COMPILER}:`)),
+    ...hits(files, /\b0x[0-9a-fA-F]{6}(?![0-9a-fA-F])/g),
     // a named colour as a CSS colour value: after a colour property, in a
     // shadow / gradient / border, or set from JS
-    ...hits(new RegExp(`(?:color|background|border(?:-[a-z]+)?|outline|fill|stroke|box-shadow|text-shadow|caret-color|gradient\\([^)]*)\\s*[:,]?[^;"'\`]*?\\b(${NAMED})\\b`, "gi"), (m) => {
+    ...hits(files, new RegExp(`(?:color|background|border(?:-[a-z]+)?|outline|fill|stroke|box-shadow|text-shadow|caret-color|gradient\\([^)]*)\\s*[:,]?[^;"'\`]*?\\b(${NAMED})\\b`, "gi"), (m) => {
       // `white-space`, a class name or an identifier is no colour
       const before = m[0].slice(0, m[0].length - m[1]!.length);
       if (/[-\w]$/.test(before) || /^-/.test(m[0].slice(before.length + m[1]!.length))) return null;
       return m[1]!;
     }),
   ];
+}
+
+test("no colour literal in the canvas sources", () => {
+  const found = colourLiterals(sources());
   assert.deepEqual(found, [], `colour literals left (use tok()/tint() from bundles/skin/css.ts):\n${found.join("\n")}`);
 });
 
-test("no font stack, radius or duration literal in a CSS declaration", () => {
-  const found = [
+/** Every font stack, radius and duration literal in a CSS declaration of `files`. */
+function styleLiterals(files: Source[]): string[] {
+  return [
     // font-family: / font: — inherit, or a var(--fc-font-…) (built by tok)
-    ...hits(new RegExp(String.raw`\bfont(?:-family)?\s*:\s*` + VALUE, "g"), (m) => {
+    ...hits(files, new RegExp(String.raw`\bfont(?:-family)?\s*:\s*` + VALUE, "g"), (m) => {
       const v = m[1]!.trim();
       if (v === "" || /^inherit\b/.test(v) || v.includes("${tok(\"font.family.") || v.includes("var(--fc-font-")) return null;
       return `font: ${v}`;
     }),
-    ...hits(new RegExp(String.raw`\bborder-radius\s*:\s*` + VALUE, "g"), (m) => {
+    ...hits(files, new RegExp(String.raw`\bborder-radius\s*:\s*` + VALUE, "g"), (m) => {
       const v = m[1]!.trim();
       if (v === "0" || v === "50%" || v === "" || v.includes("${tok(\"radius.") || v.includes("var(--fc-radius-")) {
         // every length in it is a token (or 0 / 50%)
@@ -98,12 +109,22 @@ test("no font stack, radius or duration literal in a CSS declaration", () => {
       }
       return `border-radius: ${v}`;
     }),
-    ...hits(new RegExp(String.raw`\b(?:transition|animation)\s*:\s*` + VALUE, "g"), (m) => (/(?<![\w-])\d*\.?\d+m?s\b/.test(m[1]!) ? m[0] : null)),
+    ...hits(files, new RegExp(String.raw`\b(?:transition|animation)\s*:\s*` + VALUE, "g"), (m) => (/(?<![\w-])\d*\.?\d+m?s\b/.test(m[1]!) ? m[0] : null)),
     // xterm's font
-    ...hits(/\bfontFamily\s*:\s*(["'`])/g),
+    ...hits(files, /\bfontFamily\s*:\s*(["'`])/g),
   ];
+}
+
+test("no font stack, radius or duration literal in a CSS declaration", () => {
+  const found = styleLiterals(sources());
   assert.deepEqual(found, [], `literals left (use tok() from bundles/skin/css.ts):\n${found.join("\n")}`);
 });
+
+/** Every tok()/tint() path in `files` that SKIN_SCHEMA does not hold, as `rel:line path`. */
+function unknownTokenPaths(files: Source[]): string[] {
+  const paths = new Set(SKIN_SCHEMA.map((t) => t.path));
+  return hits(files, /\b(?:tok|tint)\("([^"]+)"/g, (m) => (paths.has(m[1]!) ? null : m[1]!));
+}
 
 test("every tok() and tint() path is in SKIN_SCHEMA and every tinted path is opaque", async () => {
   // importing every module runs its CSS template strings: a bad path throws, and
@@ -119,8 +140,7 @@ test("every tok() and tint() path is in SKIN_SCHEMA and every tinted path is opa
   const opaque = new Set(SKIN_SCHEMA.filter((t) => t.opaque === true).map((t) => t.path));
   for (const p of TINTED) assert.ok(opaque.has(p), `${p} is tinted but not opaque in SKIN_SCHEMA`);
   // and every source's tok/tint paths are schema paths (also the ones not run at import)
-  const paths = new Set(SKIN_SCHEMA.map((t) => t.path));
-  const used = hits(/\b(?:tok|tint)\("([^"]+)"/g, (m) => (paths.has(m[1]!) ? null : m[1]!));
+  const used = unknownTokenPaths(sources());
   assert.deepEqual(used, [], "paths not in SKIN_SCHEMA");
   // both stock skins give every opaque token alpha 1
   for (const s of STOCK_SKINS) {
@@ -129,4 +149,34 @@ test("every tok() and tint() path is in SKIN_SCHEMA and every tinted path is opa
     if (!c.ok) continue;
     for (const p of opaque) assert.equal((c.skin.values.get(p) as ColorValue).alpha, 1, `${s.name}: ${p}`);
   }
+});
+
+test("the scans read the canvas sources", () => {
+  const n = sources().length;
+  assert.ok(n >= MIN_SOURCES, `the scans read ${n} sources, fewer than ${MIN_SOURCES}: a scan that reads nothing proves nothing`);
+});
+
+// THE NEGATIVE CONTROLS (#928): the canvas's own sources plus one planted
+// source with a violation fail each scan, and the failure names the planted
+// file, its line and what it found. The plant is in memory, so nothing on disk
+// needs restoring.
+
+/** The real sources plus one planted source `text`. */
+function planted(text: string): Source[] {
+  return [...sources(), { rel: "planted/x.ts", text }];
+}
+
+test("a planted colour literal fails the colour scan by name", () => {
+  assert.deepEqual(colourLiterals(sources()), [], "no colour literal before the plant");
+  assert.deepEqual(colourLiterals(planted("// planted\nconst css = `a { margin: 0; color: #ff0000; }`;\n")), ["planted/x.ts:2 #ff0000"]);
+});
+
+test("a planted radius literal fails the style scan by name", () => {
+  assert.deepEqual(styleLiterals(sources()), [], "no style literal before the plant");
+  assert.deepEqual(styleLiterals(planted("// planted\nconst css = `a { border-radius: 4px; }`;\n")), ["planted/x.ts:2 border-radius: 4px"]);
+});
+
+test("a planted unknown token path fails the token scan by name", () => {
+  assert.deepEqual(unknownTokenPaths(sources()), [], "no unknown path before the plant");
+  assert.deepEqual(unknownTokenPaths(planted('// planted\nconst c = tok("planted.not.a.token");\n')), ["planted/x.ts:2 planted.not.a.token"]);
 });

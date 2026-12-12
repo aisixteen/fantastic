@@ -2,7 +2,6 @@
 
 use super::*;
 use fantastic_ai::credentials::CredentialError;
-use fantastic_ai::think::{THINK_CLOSE, THINK_OPEN};
 use fantastic_kernel::{Agent, Item};
 use tempfile::TempDir;
 use wiremock::matchers::{method, path};
@@ -320,13 +319,15 @@ async fn the_key_rides_as_x_api_key_only_when_named() {
 
 #[tokio::test]
 async fn the_thought_is_wrapped_once_and_the_usage_reported() {
+    let think_open = fantastic_ai::grammar::Grammar::shipped().think_open();
+    let think_close = fantastic_ai::grammar::Grammar::shipped().think_close();
     let mut events = vec![start(), think("let me "), think("see"), text("done")];
     events.extend(stop("end_turn"));
     let (_srv, ep) = api(200, sse(&events)).await;
     let p = provider(&ep, Arc::new(NoKey));
     assert_eq!(
         drain(&p, None).await,
-        Ok(format!("{THINK_OPEN}let me see{THINK_CLOSE}done"))
+        Ok(format!("{think_open}let me see{think_close}done"))
     );
     let r = p.report();
     assert_eq!(
@@ -360,25 +361,29 @@ fn text_block(index: i64, t: &str) -> Vec<Value> {
 /// after it is read as ever.
 #[tokio::test]
 async fn an_empty_thinking_block_opens_and_closes_the_thought() {
+    let think_open = fantastic_ai::grammar::Grammar::shipped().think_open();
+    let think_close = fantastic_ai::grammar::Grammar::shipped().think_close();
     let mut events = vec![start()];
     events.extend(thought_block(0, &[""]));
     events.extend(text_block(1, "done"));
     events.extend(stop("end_turn"));
     let (_srv, ep) = api(200, sse(&events)).await;
     let p = provider(&ep, Arc::new(NoKey));
-    assert_eq!(drain(&p, None).await, Ok(format!("{THINK_OPEN}{THINK_CLOSE}done")));
+    assert_eq!(drain(&p, None).await, Ok(format!("{think_open}{think_close}done")));
 }
 
 /// With the display summarized the block's text is wrapped once, as before (#973).
 #[tokio::test]
 async fn a_summarized_thinking_block_is_wrapped_once() {
+    let think_open = fantastic_ai::grammar::Grammar::shipped().think_open();
+    let think_close = fantastic_ai::grammar::Grammar::shipped().think_close();
     let mut events = vec![start()];
     events.extend(thought_block(0, &["let me ", "see"]));
     events.extend(text_block(1, "done"));
     events.extend(stop("end_turn"));
     let (_srv, ep) = api(200, sse(&events)).await;
     let p = provider(&ep, Arc::new(NoKey));
-    assert_eq!(drain(&p, None).await, Ok(format!("{THINK_OPEN}let me see{THINK_CLOSE}done")));
+    assert_eq!(drain(&p, None).await, Ok(format!("{think_open}let me see{think_close}done")));
 }
 
 /// A stream that sends its first events and then goes quiet: once the read clock's
@@ -2857,6 +2862,24 @@ fn reflect_names_the_capabilities_of_its_models_and_an_unknown_model_sees_no_ima
     }
 }
 
+/// #622, the key cross-check: every name the chat reads from a model's capability entry
+/// (its declared entry, `images` and the limits) is a key this provider writes for a model
+/// that sees images.
+#[test]
+fn the_capability_names_the_chat_reads_are_keys_this_provider_writes() {
+    let chat = fantastic_ai::record::image_caps::RECORD.schema()["properties"]
+        .as_object()
+        .cloned()
+        .expect("the chat's entry declares its fields");
+    assert!(chat.contains_key("images"), "{chat:?}");
+    for model in IMAGE_MODELS {
+        let ours = static_capability(model);
+        for k in chat.keys() {
+            assert!(ours.get(k).is_some(), "{model}: the chat reads `{k}`, the provider writes {ours}");
+        }
+    }
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn reflect_carries_capabilities_per_model() {
     let tmp = TempDir::new().unwrap();
@@ -3258,6 +3281,8 @@ async fn a_non_positive_chat_max_is_refused_at_the_write() {
 /// with no thinking text.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_empty_thinking_block_shows_thinking_and_the_call_runs() {
+    let think_open = fantastic_ai::grammar::Grammar::shipped().think_open();
+    let think_close = fantastic_ai::grammar::Grammar::shipped().think_close();
     const ID: &str = "hidden_think";
     const ANSWER: &str = "ok {\"name\":\"done\",\"arguments\":{}}";
     let mut events = vec![start()];
@@ -3292,7 +3317,7 @@ async fn an_empty_thinking_block_shows_thinking_and_the_call_runs() {
         }
     }
     assert!(done, "the pass ended on its call");
-    assert_eq!(tokens, format!("{THINK_OPEN}{THINK_CLOSE}{ANSWER}"));
+    assert_eq!(tokens, format!("{think_open}{think_close}{ANSWER}"));
     assert_eq!(parts, ["start thinking", "end", "start text", "end"], "the thought is seen, then the answer");
     let rows = call(&kernel, ID, json!({"type": "rows"})).await;
     let answer = rows["rows"]
@@ -3303,7 +3328,7 @@ async fn an_empty_thinking_block_shows_thinking_and_the_call_runs() {
     assert_eq!(answer["content"], json!(ANSWER), "{rows}");
     // the row says the pass thought: `thinking` present and EMPTY, no text (#973, option C)
     assert_eq!(answer.get("thinking"), Some(&json!("")), "no thinking text is stored, the key says it thought: {answer}");
-    assert!(!answer.to_string().contains(THINK_OPEN), "{answer}");
+    assert!(!answer.to_string().contains(think_open), "{answer}");
 }
 
 /// The provider's ratatui view draws its default model and the models it lists, one read each.
@@ -3320,6 +3345,317 @@ fn provider_ratatui_view_draws_default_and_models() {
     let text = fantastic_ratatui::render_lines(&view, &replies, 40, 10).join("\n");
     for want in ["Default model", "default", "model_a", "model_b"] {
         assert!(text.contains(want), "{want} missing in:\n{text}");
+    }
+}
+
+// ─── images in a chat over this provider (#622) ─────────────────────────────
+
+/// A 1×1 png, opaque red.
+const RED_PNG: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==";
+
+/// A 1×1 png, grey with alpha.
+const GREY_PNG: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=";
+
+/// The model that cannot see images in [`image_chat`].
+const TEXT_MODEL: &str = "claude-text-1";
+
+/// The scripted model of [`image_chat`]: a summary or fold task is answered with a summary,
+/// a context rebuild with an empty choice, every chat pass with the `done` call.
+struct ScriptedModel;
+impl wiremock::Respond for ScriptedModel {
+    fn respond(&self, req: &wiremock::Request) -> ResponseTemplate {
+        let body = String::from_utf8_lossy(&req.body);
+        let answer = if body.contains("You are rebuilding your own working context") {
+            r#"{"expand": [], "why": "fine"}"#.to_string()
+        } else if is_task_body(&body) {
+            "SUMMARY".to_string()
+        } else {
+            json!({"name": "done", "arguments": {}}).to_string()
+        };
+        let mut events = vec![start(), text(&answer)];
+        events.extend(stop("end_turn"));
+        ResponseTemplate::new(200).set_body_raw(sse(&events), "text/event-stream")
+    }
+}
+
+/// Whether a POST body is a task the chat runs for itself (a summary, a fold, a context
+/// rebuild), not one of its passes.
+fn is_task_body(body: &str) -> bool {
+    body.contains("Summarize the conversation excerpt")
+        || body.contains("FOLD this finished piece of work")
+        || body.contains("You are rebuilding your own working context")
+}
+
+/// A chat over this provider whose API is [`ScriptedModel`]: the provider's `capabilities`
+/// setting gives [`MODEL`] one image per request and [`TEXT_MODEL`] none, and the chat's store
+/// holds the bytes of [`RED_PNG`] as `pic-a` and of [`GREY_PNG`] as `pic-b`, put there by the
+/// chat. The kernel, the chat and the server.
+async fn image_chat(tmp: &TempDir, id: &str) -> (Arc<Kernel>, AgentId, MockServer) {
+    let srv = MockServer::start().await;
+    for model in [MODEL, TEXT_MODEL] {
+        Mock::given(method("GET"))
+            .and(path(format!("/v1/models/{model}")))
+            .respond_with(ResponseTemplate::new(200).set_body_string(
+                json!({"id": model, "max_input_tokens": 200_000, "max_tokens": 1000}).to_string(),
+            ))
+            .mount(&srv)
+            .await;
+    }
+    Mock::given(method("POST"))
+        .and(path("/v1/messages"))
+        .respond_with(ScriptedModel)
+        .mount(&srv)
+        .await;
+    let ep = format!("{}/v1/messages", srv.uri());
+    let kernel = mk_unbounded_store(tmp, &ep, id, json!({"model": MODEL})).await;
+    let store = helpers::agent_meta(&AgentId::from(id), &kernel)["memory_store_id"]
+        .as_str()
+        .expect("store")
+        .to_string();
+    let setting = json!({
+        MODEL: {"images": true, "max_images": 1, "max_bytes": 5_000_000, "max_pixels": 1_150_000},
+        TEXT_MODEL: {"images": false},
+    });
+    let r = fantastic_kernel::test_support::as_agent(AgentId::from(id), async {
+        fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+            AgentId::from(store.as_str()),
+            json!({"type": "append", "rows": [{"kind": "setting", "name": "capabilities", "value": setting}]}),
+        )])
+        .await
+        .remove(0)
+        .result
+    })
+    .await;
+    assert!(r.get("error").is_none(), "{r}");
+    let chat = pair_chat(&kernel, &AgentId::from(id)).await;
+    for (r, png) in [("pic-a", RED_PNG), ("pic-b", GREY_PNG)] {
+        let bytes = base64::engine::general_purpose::STANDARD.decode(png).unwrap();
+        let item = Item::new(
+            AgentId::from(store.as_str()),
+            json!({"type": "put_bytes", "ref": r, "media_type": "image/png"}),
+        )
+        .with_binary_key("data", bytes);
+        let put = fantastic_kernel::test_support::as_agent(chat.clone(), async {
+            fantastic_kernel::test_support::send_settled(&kernel, vec![item]).await.remove(0).result
+        })
+        .await;
+        assert!(put.get("error").is_none(), "{put}");
+    }
+    (kernel, chat, srv)
+}
+
+/// One message to the chat (with the images of `images`), then wait until the agents are quiet.
+async fn say_to(kernel: &Arc<Kernel>, chat: &AgentId, text: &str, images: Value) {
+    let mut payload = json!({"type": "send", "text": text, "client_id": "t"});
+    if !images.is_null() {
+        payload["images"] = images;
+    }
+    let r = fantastic_kernel::test_support::send_settled(kernel, vec![Item::new(chat.clone(), payload)])
+        .await
+        .remove(0)
+        .result;
+    assert_eq!(r["accepted"], json!(true), "{r}");
+    assert!(
+        fantastic_ai::state::settle(kernel, Duration::from_secs(20)).await,
+        "the agents never went quiet"
+    );
+}
+
+/// The text of a wire message: its `content` string, or its text blocks joined.
+fn wire_text(m: &Value) -> String {
+    match &m["content"] {
+        Value::String(s) => s.clone(),
+        Value::Array(blocks) => blocks.iter().filter_map(|b| b["text"].as_str()).collect::<Vec<_>>().join(""),
+        _ => String::new(),
+    }
+}
+
+/// The chat's own passes as the API received them (the tasks it ran for itself left out),
+/// each found by the text its last message carries: `label` → the request's `messages`.
+async fn passes(srv: &MockServer, labels: &[&str]) -> Vec<Vec<Value>> {
+    let bodies: Vec<Value> = srv
+        .received_requests()
+        .await
+        .unwrap_or_default()
+        .iter()
+        .filter(|r| r.method.as_str() == "POST" && !is_task_body(&String::from_utf8_lossy(&r.body)))
+        .map(|r| serde_json::from_slice(&r.body).expect("json body"))
+        .collect();
+    labels
+        .iter()
+        .map(|label| {
+            let found = bodies
+                .iter()
+                .find(|b| {
+                    b["messages"]
+                        .as_array()
+                        .and_then(|ms| ms.last())
+                        .is_some_and(|m| wire_text(m).contains(label))
+                })
+                .unwrap_or_else(|| panic!("no pass ends with {label:?}: {bodies:#?}"));
+            found["messages"].as_array().cloned().unwrap_or_default()
+        })
+        .collect()
+}
+
+/// Every image block of a request's messages.
+fn image_blocks(messages: &[Value]) -> Vec<Value> {
+    messages
+        .iter()
+        .filter_map(|m| m["content"].as_array())
+        .flatten()
+        .filter(|b| b["type"] == json!("image"))
+        .cloned()
+        .collect()
+}
+
+/// `messages` as the model reads them, without the cache markers, which move by design: a
+/// marker splits a message's text into blocks whose texts joined are its plain `content`, so
+/// the texts next to each other are joined, and a message of text alone is that text.
+fn unmarked(messages: &[Value]) -> Vec<Value> {
+    messages
+        .iter()
+        .map(|m| {
+            let Some(blocks) = m["content"].as_array() else {
+                return m.clone();
+            };
+            let mut out: Vec<Value> = Vec::new();
+            for b in blocks {
+                match (b["text"].as_str(), out.last_mut()) {
+                    (Some(t), Some(prev)) if prev["type"] == json!("text") => {
+                        let joined = format!("{}{t}", prev["text"].as_str().unwrap_or(""));
+                        prev["text"] = json!(joined);
+                    }
+                    (Some(t), _) => out.push(json!({"type": "text", "text": t})),
+                    (None, _) => out.push(b.clone()),
+                }
+            }
+            let content = match out.as_slice() {
+                [only] if only["type"] == json!("text") => only["text"].clone(),
+                _ => Value::Array(out),
+            };
+            json!({"role": m["role"], "content": content})
+        })
+        .collect()
+}
+
+/// Whether request `next` extends request `prev` on the wire: every message of `prev` but
+/// its last is the same message of `next`, and its last opens the same message of `next`
+/// (the next rows of that role merge into it), the cache markers aside.
+fn extends(prev: &[Value], next: &[Value]) -> bool {
+    let (p, n) = (unmarked(prev), unmarked(next));
+    let Some((last, head)) = p.split_last() else {
+        return true;
+    };
+    if n.len() < p.len() || head.iter().zip(&n).any(|(a, b)| a != b) {
+        return false;
+    }
+    let other = &n[p.len() - 1];
+    let opens = |a: &Value, b: &Value| match (a.as_str(), b.as_str()) {
+        (Some(a), Some(b)) => b.starts_with(a),
+        _ => a == b,
+    };
+    match (&last["content"], &other["content"]) {
+        (Value::Array(a), Value::Array(b)) => {
+            let Some((tail, lead)) = a.split_last() else {
+                return true;
+            };
+            b.len() >= a.len() && b.starts_with(lead) && opens(&tail["text"], &b[a.len() - 1]["text"]) && tail["type"] == b[a.len() - 1]["type"]
+        }
+        (a, b) => opens(a, b),
+    }
+}
+
+/// The bytes the chat's store holds under `image_ref`, read as the chat.
+async fn bytes_in_store(kernel: &Arc<Kernel>, chat: &AgentId, image_ref: &str) -> Vec<u8> {
+    let store = helpers::agent_meta(chat, kernel)["memory_store_id"]
+        .as_str()
+        .expect("store")
+        .to_string();
+    let out = fantastic_kernel::test_support::as_agent(chat.clone(), async {
+        fantastic_kernel::test_support::send_settled(
+            kernel,
+            vec![Item::new(AgentId::from(store.as_str()), json!({"type": "get_bytes", "ref": image_ref}))],
+        )
+        .await
+        .remove(0)
+    })
+    .await;
+    out.body.and_then(|b| b.into_at("data")).expect("the bytes are in the store").to_vec()
+}
+
+/// #622 over the Anthropic wire, with a scripted API: an image a chat attaches reaches the
+/// API as a base64 block before its message's text, the same bytes again in the next request
+/// (whole until a compaction), and a second image past the model's limit of one turns the
+/// first into its anchor line. Switched to a model that cannot see images, no request carries
+/// an image block and both rows stand in as alt text; switched back, the second image is a
+/// block again and the first stays an anchor. Within each model's span every request extends
+/// the one before; the chat's rows and its store never change.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_chats_images_on_the_anthropic_wire_whole_then_anchor_then_alt_and_back() {
+    let tmp = TempDir::new().unwrap();
+    const PROVIDER: &str = "img_wire";
+    let (kernel, chat, srv) = image_chat(&tmp, PROVIDER).await;
+    let b64 = |png: &str| json!({"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": png}});
+    say_to(&kernel, &chat, "L1 look", json!([{"ref": "pic-a"}])).await;
+    say_to(&kernel, &chat, "L2 now", Value::Null).await;
+    say_to(&kernel, &chat, "L3 second", json!([{"ref": "pic-b"}])).await;
+    say_to(&kernel, &chat, "L4 after", Value::Null).await;
+    let rows_before = call(&kernel, PROVIDER, json!({"type": "rows"})).await["rows"].clone();
+    let r = call(&kernel, "kernel_state", json!({"type": "update_agent", "id": chat.as_str(), "model": TEXT_MODEL})).await;
+    assert!(r.get("error").is_none(), "{r}");
+    say_to(&kernel, &chat, "T1 plain", Value::Null).await;
+    say_to(&kernel, &chat, "T2 plain", Value::Null).await;
+    let r = call(&kernel, "kernel_state", json!({"type": "update_agent", "id": chat.as_str(), "model": MODEL})).await;
+    assert!(r.get("error").is_none(), "{r}");
+    say_to(&kernel, &chat, "I1 back", Value::Null).await;
+    say_to(&kernel, &chat, "I2 back", Value::Null).await;
+    let reqs = passes(&srv, &["L1 look", "L2 now", "L3 second", "L4 after", "T1 plain", "T2 plain", "I1 back", "I2 back"]).await;
+    // the image is a base64 block before its message's text, the same block while it is whole
+    let first = &reqs[0];
+    let opening: Vec<&Value> = first[0]["content"].as_array().expect("blocks").iter().collect();
+    assert_eq!(opening[0], &b64(RED_PNG), "{first:#?}");
+    assert!(opening[1]["text"].as_str().is_some_and(|t| t.starts_with("L1 look")), "{first:#?}");
+    assert_eq!(image_blocks(&reqs[1]), vec![b64(RED_PNG)], "an answered image row stays whole");
+    // the second image compacts the first into its anchor line
+    for k in [2, 3] {
+        assert_eq!(image_blocks(&reqs[k]), vec![b64(GREY_PNG)], "request {k}");
+        let anchor = reqs[k].iter().map(wire_text).find(|t| t.contains("L1 look")).expect("the first row");
+        assert!(anchor.contains("<image id="), "request {k}: {anchor}");
+    }
+    // a model that cannot see: alt text for both, no image block
+    for k in [4, 5] {
+        assert!(image_blocks(&reqs[k]).is_empty(), "request {k}: {:#?}", reqs[k]);
+        let all: String = reqs[k].iter().map(wire_text).collect();
+        assert_eq!(all.matches("not shown to this model").count(), 2, "request {k}: {all}");
+        assert!(!all.contains("<image id="), "request {k}: {all}");
+    }
+    // back on the image model: the second image whole, the first still its anchor
+    for k in [6, 7] {
+        assert_eq!(image_blocks(&reqs[k]), vec![b64(GREY_PNG)], "request {k}");
+        let all: String = reqs[k].iter().map(wire_text).collect();
+        assert!(all.contains("<image id="), "request {k}: {all}");
+        assert!(!all.contains("not shown to this model"), "request {k}: {all}");
+    }
+    // the cached prefix holds within each model's span: the breaks are the compaction and the
+    // two model changes
+    let broken: Vec<usize> = (1..reqs.len()).filter(|&k| !extends(&reqs[k - 1], &reqs[k])).collect();
+    assert_eq!(broken, vec![2, 4, 6], "{reqs:#?}");
+    // nothing of it changed the chat's rows or its store
+    let rows_after = call(&kernel, PROVIDER, json!({"type": "rows"})).await["rows"].clone();
+    let parts = |rows: &Value| -> Vec<Value> {
+        rows.as_array().into_iter().flatten().filter_map(|r| r["images"].as_array().cloned()).flatten().collect()
+    };
+    assert_eq!(parts(&rows_after).len(), 2, "{rows_after}");
+    assert_eq!(parts(&rows_after), parts(&rows_before));
+    assert_eq!(
+        parts(&rows_after).iter().map(|p| p["ref"].clone()).collect::<Vec<_>>(),
+        vec![json!("pic-a"), json!("pic-b")],
+        "bytes already in the store keep their ref"
+    );
+    for (r, png) in [("pic-a", RED_PNG), ("pic-b", GREY_PNG)] {
+        let want = base64::engine::general_purpose::STANDARD.decode(png).unwrap();
+        assert_eq!(bytes_in_store(&kernel, &chat, r).await, want, "{r}");
     }
 }
 

@@ -6,6 +6,7 @@
 //! Now every `send` is acked once its message is stored, and a peer answers with its own
 //! `send` back, `re` naming the question's `msg`.
 
+use crate::grammar::Grammar;
 use super::*;
 
 const DONE: &str = "{\"name\":\"done\",\"arguments\":{}}";
@@ -16,7 +17,7 @@ fn send_call(target: &str, text: &str, re: Option<&str>) -> String {
     if let Some(r) = re {
         routing["re"] = json!(r.parse::<i64>().expect("a message id"));
     }
-    crate::dialect::render_one(&crate::dialect::Call {
+    crate::dialect::render_one(Grammar::shipped(), &crate::dialect::Call {
         name: "send".into(),
         arguments: json!({"routing": routing, "payload": {"type": "send", "text": text}}),
     })

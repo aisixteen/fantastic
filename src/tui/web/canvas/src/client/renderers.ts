@@ -35,6 +35,12 @@ import type { Bus, ScopedBus } from "./bus.ts";
 //   ctx.page.skin               the current skin token block (CSS text)
 //   ctx.page.answer(person, re, answer)  the person's answer to question `re`, sent by
 //                               the page's leg to `person` (`answer_inquiry`, its own line)
+//   ctx.page.jobs(id)           exec agent `id`'s job table: the page's leg's `status` on it
+//                               (its own line), not a web_call → Promise<data>
+//   ctx.page.schedules(id)      scheduler `id`'s schedules: the page's leg's `list` on it
+//                               (its own line), not a web_call → Promise<data>
+//   ctx.page.watch(id, fn) -> off  fn(payload) for every event emitted on agent `id` (the
+//                               page's leg's `watch`, its own line); ends with the frame
 //
 // No renderer (or the canvas answers `source: null`): the frame shows the agent's
 // name and nothing else. A `redraw` swaps the module IN PLACE: the old unmount
@@ -49,6 +55,10 @@ export interface Calls {
   watch(src: string, fn: (payload: Record<string, unknown>) => void): () => void;
   /** the person's answer to question `re`: `answer_inquiry` on `person` (not a web_call) */
   answer(person: string, re: number, answer: unknown): Promise<unknown>;
+  /** exec agent `target`'s job table: `status` on it (not a web_call) */
+  status(target: string): Promise<unknown>;
+  /** scheduler `target`'s schedules: `list` on it (not a web_call) */
+  schedules(target: string): Promise<unknown>;
 }
 
 export interface AgentApi {
@@ -94,6 +104,12 @@ export interface PageApi extends PageServices {
   open(target: OpenTarget): void;
   /** the person's answer to question `re`, sent by the page's leg to `person` */
   answer(person: string, re: number, answer: unknown): Promise<unknown>;
+  /** exec agent `id`'s job table, read by the page's leg (`status`, not a web_call) */
+  jobs(id: string): Promise<unknown>;
+  /** scheduler `id`'s schedules, read by the page's leg (`list`, not a web_call) */
+  schedules(id: string): Promise<unknown>;
+  /** every event emitted on agent `id`, heard by the page's leg, until the returned off or the frame's end */
+  watch(id: string, fn: (payload: Record<string, unknown>) => void): () => void;
 }
 
 /** What `ctx.fit` measured (and asked the canvas for). */
@@ -344,6 +360,18 @@ export class Renderers {
       },
       open: (target) => this.open(m, target),
       answer: (person, re, answer) => calls.answer(person, re, answer),
+      jobs: (id) => calls.status(id),
+      schedules: (id) => calls.schedules(id),
+      // a watch ends with the frame that made it, even when its renderer forgets to
+      watch: (id, fn) => {
+        const off = calls.watch(id, fn);
+        const ear = (): void => {
+          m.ears.delete(ear);
+          off();
+        };
+        m.ears.add(ear);
+        return ear;
+      },
       // an embed ends with the frame that made it, even when its renderer forgets to
       mount: (id, el, eo) => {
         const off = this.embed(id, el, { frame: m, ...(eo?.open !== undefined ? { open: eo.open } : {}) });

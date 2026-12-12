@@ -9,6 +9,10 @@
 // to its host on the page bus, topic `sidebar`: `select {id}`, `select_file {path}`,
 // `open_file`/`open_dir {path}`, `ready`, `state {state}` out, and
 // `restore {state, to?}` in.
+// THE HOLDERS' COUNTS (#1002): each exec agent in the tree shows its live jobs on its row ("2 jobs"),
+// each scheduler its schedules and the next one's time; the page's leg reads them from the holder
+// itself (`ctx.page.jobs` = the exec agent's `status`, `ctx.page.schedules` = the scheduler's `list`)
+// and reads again on the holder's own events (`ctx.page.watch`), never on a timer.
 
 var STYLE = `
 *{box-sizing:border-box}
@@ -67,6 +71,7 @@ button:focus-visible,input:focus-visible{outline:2px solid var(--fc-color-accent
 .r .line{display:flex;align-items:center;gap:6px;min-width:0}
 .r .tag{flex:none;font:10px/15px var(--fc-font-family-mono);padding:0 5px;border-radius:var(--fc-radius-chip);color:var(--fc-color-text-muted);background:var(--fc-color-surface-well)}
 .r .age{flex:none;font:500 11px/1 var(--fc-font-family-mono);color:var(--fc-color-status-warn)}
+.r .cnt{flex:none;font:10px/15px var(--fc-font-family-mono);color:var(--fc-color-accent-base);white-space:nowrap}
 .r.f .name{color:var(--fc-color-text-muted)}
 .r.f.d .name{font-weight:500;color:var(--fc-color-text-primary)}
 .r .sub{font-size:12px;line-height:1.3;color:var(--fc-color-text-subtle);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -232,8 +237,9 @@ function fileRows(lists, open, path, depth) {
 // the agent tree as rows: parent order, root first, children nested in the order reflect gives them.
 // `folded` = {id: true}; a folded branch shows its child count and hides what is below it.
 // `files` = {on, lists, open}: with `on`, the project's files are rows INSIDE the tree, under the `files` agent.
-// `opts` = {ages: {id: "12m"}, tools: true, lines: {id: {text, ts}}, now: secs}: the age of an asking
-// agent's oldest question; each chat's latest line, shown while recent at `now`; with `tools`, the list is
+// `opts` = {ages: {id: "12m"}, tools: true, lines: {id: {text, ts}}, counts: {id: "2 jobs"}, now: secs}: the age
+// of an asking agent's oldest question; each chat's latest line, shown while recent at `now`; a holder's count
+// (#1002, `countText`); with `tools`, the list is
 // GROUPED (#915): each top-level agent (a child of the root) heads a group at depth 0, its whole subtree
 // inside it at its depth, every agent in its place (chats, terminals, connectors alike), the root's row left
 // out (the files agent is pinned, see pinRows).
@@ -242,6 +248,7 @@ function treeRows(root, chats, folded, status, asks, files, opts) {
   var fl = files && files.on ? files : null;
   var ages = opts && opts.ages || {};
   var lines = opts && opts.lines || {};
+  var counts = opts && opts.counts || {};
   var now = opts && typeof opts.now === "number" ? opts.now : 0;
   var grouped = {};
   var f = opts && opts.pinned ? filesNode(root) : null;
@@ -261,6 +268,7 @@ function treeRows(root, chats, folded, status, asks, files, opts) {
       below: isFolded ? totalBelow(n) + fileKids.length : 0,
       asksBelow: isFolded ? asksUnder(n, asks) : 0,
       age: typeof ages[n.id] === "string" ? ages[n.id] : "",
+      count: typeof counts[n.id] === "string" ? counts[n.id] : "",
       state: isChat ? stateOf(status[n.id], !!asks[n.id]) : null,
       line: isChat ? recentLine(lines[n.id], now) : ""
     });
@@ -430,6 +438,104 @@ function withLine(lines, agent, text, ts) {
   out[agent] = { text: text, ts: ts };
   return out;
 }
+// THE VIEW'S STATE CHANGES (#923): what the mount's handlers change in its state, as pure functions.
+// The view's state after the host's `restore {to?, state}` (null: not for this view): the agent the
+// host shows is selected (no file); `selected: ""` with nothing selected asks for the first agent row;
+// a kept state (it has `folded`) brings back the folds, the open folders, the files switch and full
+function restoredInto(st, m, me) {
+  if (!m || m.type !== "restore" || (m.to !== undefined && m.to !== me)) return null;
+  var r = restoredState(m.state);
+  var out = {};
+  if (r.selected) { out.selected = r.selected; out.selPath = ""; }
+  else if (m.state && m.state.selected === "" && !st.selected) out.first = true;
+  if (m.state && m.state.folded !== undefined) { out.folded = r.folded; out.open = r.open; out.filesOn = r.filesOn; out.full = r.full; }
+  return out;
+}
+// a map of flags with `key` flipped (a fold, an open folder)
+function flipped(map, key) {
+  var out = {};
+  Object.keys(map || {}).forEach(function (k) { out[k] = map[k]; });
+  out[key] = !out[key];
+  return out;
+}
+// the agent selected left the tree (deleted from the CLI or another tab): nothing is selected and the
+// list selects its first agent row (null: the selection stands)
+function treeLost(selected, tree) {
+  return selected && tree && !hasAgent(tree, selected) ? { selected: "", first: true } : null;
+}
+// the watches to start (`add`) and to end (`drop`) for the folders `want`, `watching` held
+function watchPlan(want, watching) {
+  var have = Object.keys(watching || {});
+  return {
+    add: want.filter(function (p) { return !watching[p]; }),
+    drop: have.filter(function (p) { return want.indexOf(p) < 0; })
+  };
+}
+// what an event of the agent list changes (null: nothing): the chats' phases or lines (drawn at
+// once), or what is due to be read (`due`: the tree, the inquiries, the folders)
+function heardInto(st, due, ev) {
+  var what = heardOf(ev);
+  if (what === "status") return sameStatus(st.status, ev.agent, ev.phase) ? null : { status: withPhase(st.status, ev.agent, ev.phase) };
+  if (what === "line") return { lines: withLine(st.lines, ev.agent, ev.text, ev.ts) };
+  if (what === "") return null;
+  var next = { tree: due.tree, inquiries: due.inquiries, dirs: {} };
+  Object.keys(due.dirs).forEach(function (p) { next.dirs[p] = true; });
+  if (what === "files") changedDirs(ev, st.lists).forEach(function (p) { next.dirs[p] = true; });
+  else next[what] = true;
+  return { due: next };
+}
+// something is due to be read
+function isDue(due) { return due.tree || due.inquiries || Object.keys(due.dirs).length > 0; }
+// THE HOLDERS (#1002): the agents of the tree whose row shows a count, by what they hold:
+// {id: "jobs"} for an exec agent, {id: "schedules"} for a scheduler
+var HOLDS = { "exec_bridge.tools": "jobs", "scheduler.tools": "schedules" };
+function holdersOf(n, out) {
+  if (!n || typeof n.id !== "string") return out;
+  if (typeof n.handler_module === "string" && Object.prototype.hasOwnProperty.call(HOLDS, n.handler_module)) out[n.id] = HOLDS[n.handler_module];
+  (n.children || []).forEach(function (k) { holdersOf(k, out); });
+  return out;
+}
+// an exec agent's live jobs in its `status` reply (`{jobs: [{job_id, status, pty, ...}]}`): running or
+// stopping (an ended job leaves); a PTY job is the terminal itself, drawn by its own view, not counted
+var LIVE_JOB = { running: true, stopping: true };
+function liveJobs(reply) {
+  var jobs = reply && Array.isArray(reply.jobs) ? reply.jobs : [];
+  return jobs.filter(function (j) { return j && j.pty !== true && Object.prototype.hasOwnProperty.call(LIVE_JOB, j.status); });
+}
+// a scheduler's `list` reply (`{schedules: [{next_run, paused, ...}]}`): how many schedules it holds and
+// the earliest next run (seconds) of those not paused (null: none)
+function scheduleSum(reply) {
+  var all = reply && Array.isArray(reply.schedules) ? reply.schedules : [];
+  var next = null;
+  all.forEach(function (s) {
+    if (!s || s.paused === true || typeof s.next_run !== "number") return;
+    if (next === null || s.next_run < next) next = s.next_run;
+  });
+  return { n: all.length, next: next };
+}
+// how long until `ts` (seconds), as the row says it: "now" once due, else whole minutes, hours or days
+function untilText(ts, now) {
+  var s = ts - now;
+  if (s <= 0) return "now";
+  return s < 3600 ? Math.max(1, Math.ceil(s / 60)) + "m" : s < 86400 ? Math.round(s / 3600) + "h" : Math.round(s / 86400) + "d";
+}
+// a holder's count on its row, "" for none: "1 job", "2 jobs"; "3 schedules · next 5m"
+function countText(kind, sum, now) {
+  if (kind === "jobs") {
+    var j = typeof sum === "number" ? sum : 0;
+    return j === 0 ? "" : j + (j === 1 ? " job" : " jobs");
+  }
+  if (kind !== "schedules" || !sum || !sum.n) return "";
+  return sum.n + (sum.n === 1 ? " schedule" : " schedules") + (sum.next === null ? "" : " \u00b7 next " + untilText(sum.next, now));
+}
+// an event of a holder that changes its count: an exec job started or ended; a schedule came, went,
+// paused, resumed or fired. A job's output line (`progress`) and a COPY of a call made to the holder
+// (this page's own `status` / `list` among them) change nothing.
+var HOLDER_EVENTS = { jobs: ["job_started", "job_done"], schedules: ["scheduled", "unscheduled", "paused", "resumed", "schedule_fired"] };
+function holderHeard(kind, ev) {
+  if (!ev || typeof ev !== "object" || typeof ev.type !== "string" || typeof ev.error === "string") return false;
+  return (HOLDER_EVENTS[kind] || []).indexOf(ev.type) >= 0;
+}
 // end pure
 
 // The list is rebuilt whole (an empty host shrinks the box's content and the browser clamps scrollTop
@@ -536,7 +642,7 @@ export function mount(ctx) {
     w.setAttribute("role", "treeitem"); w.dataset.id = row.id;
     w.dataset.agent = row.id; w.dataset.part = "agent-row:" + (row.chat ? "chat" : "tool"); w.setAttribute("aria-selected", String(st.selected === row.id));
     w.style.paddingLeft = (row.depth * 14) + "px";
-    w.appendChild(foldButton(row, row.foldable, row.folded, function () { st.folded[row.id] = !st.folded[row.id]; keep(); paint(); }));
+    w.appendChild(foldButton(row, row.foldable, row.folded, function () { st.folded = flipped(st.folded, row.id); keep(); paint(); }));
     var b = el("button", "main hov"); b.type = "button"; b.title = row.id; b.dataset.part = "row-main";
     var ol = row.chat && row.state ? outlineOf(row.state.kind) : "";
     var g = glyph(row.chat ? ROBOT : row.id === FILES_ID ? FOLDER : TOOL, row.chat ? "ai" + (ol ? " " + row.state.kind + " " + ol : "") : "");
@@ -553,6 +659,7 @@ export function mount(ctx) {
       var line = el("span", "line");
       line.appendChild(el("span", "name tool", row.name));
       if (row.tag) line.appendChild(el("span", "tag", row.tag));
+      if (row.count) line.appendChild(el("span", "cnt", row.count));
       two.appendChild(line);
     }
     b.appendChild(two);
@@ -586,12 +693,51 @@ export function mount(ctx) {
     });
     return w;
   }
+  // THE HOLDERS' COUNTS (#1002): {id: {kind, sum, seq, off}}, one per exec agent and scheduler in the tree
+  var holders = {};
+  var page = ctx.page || {};
+  var reads = typeof page.jobs === "function" && typeof page.schedules === "function" && typeof page.watch === "function";
+  function holderCounts() {
+    var out = {}, now = Date.now() / 1000;
+    Object.keys(holders).forEach(function (id) { var t = countText(holders[id].kind, holders[id].sum, now); if (t) out[id] = t; });
+    return out;
+  }
+  // the holder's count now, from the holder itself; a read that a later one overtook, or a refusal (the
+  // page's leg holds no line on it), draws nothing
+  function readHolder(id) {
+    var h = holders[id];
+    if (!h) return;
+    var my = ++h.seq;
+    Promise.resolve(h.kind === "jobs" ? page.jobs(id) : page.schedules(id)).then(function (r) {
+      if (holders[id] !== h || h.seq !== my) return;
+      h.sum = failed(r) ? null : h.kind === "jobs" ? liveJobs(r).length : scheduleSum(r);
+      paintTree(); paintPins();
+    }, function () {});
+  }
+  // the holders follow the tree: one that came is read and heard, one that left (or changed bundle) is dropped
+  function syncHolders() {
+    if (!reads) return;
+    var want = st.tree ? holdersOf(st.tree, {}) : {};
+    Object.keys(holders).forEach(function (id) {
+      if (want[id] === holders[id].kind) return;
+      holders[id].off();
+      delete holders[id];
+    });
+    Object.keys(want).forEach(function (id) {
+      if (holders[id]) return;
+      var h = { kind: want[id], sum: null, seq: 0, off: function () {} };
+      holders[id] = h;
+      var off = page.watch(id, function (ev) { if (holders[id] === h && holderHeard(h.kind, ev)) readHolder(id); });
+      if (typeof off === "function") h.off = off;
+      readHolder(id);
+    });
+  }
   function paintTree() { rebuilt($("tree").parentNode, paintTreeRows); }
   function paintTreeRows() {
     var host = $("tree"); host.textContent = "";
     if (!st.tree) return;
     var searching = st.filter.trim() !== "";
-    var rows = filterRows(treeRows(st.tree, st.chats, st.folded, st.status, askers(st.inq), { on: st.filesOn, lists: st.lists, open: st.open }, { ages: askAges(st.inq, Date.now() / 1000), tools: !searching && !st.full, pinned: !searching && !st.full, lines: st.lines, now: Date.now() / 1000 }), st.filter);
+    var rows = filterRows(treeRows(st.tree, st.chats, st.folded, st.status, askers(st.inq), { on: st.filesOn, lists: st.lists, open: st.open }, { ages: askAges(st.inq, Date.now() / 1000), tools: !searching && !st.full, pinned: !searching && !st.full, lines: st.lines, counts: holderCounts(), now: Date.now() / 1000 }), st.filter);
     var base = 0;
     rows.forEach(function (row) {
       if (row.kind === "file") host.appendChild(fileRow(row, base));
@@ -619,7 +765,7 @@ export function mount(ctx) {
   function paintPinRows() {
     var host = $("pins"); host.textContent = "";
     var searching = st.filter.trim() !== "" || st.full;
-    var files = !searching && st.tree ? pinRows(st.tree, st.chats, st.folded, st.status, askers(st.inq), { on: st.filesOn, lists: st.lists, open: st.open }, projectName(st.filesRoot), { ages: askAges(st.inq, Date.now() / 1000), lines: st.lines, now: Date.now() / 1000 }) : [];
+    var files = !searching && st.tree ? pinRows(st.tree, st.chats, st.folded, st.status, askers(st.inq), { on: st.filesOn, lists: st.lists, open: st.open }, projectName(st.filesRoot), { ages: askAges(st.inq, Date.now() / 1000), lines: st.lines, counts: holderCounts(), now: Date.now() / 1000 }) : [];
     host.hidden = files.length === 0;
     if (host.hidden) return;
     files.forEach(function (row) {
@@ -633,7 +779,7 @@ export function mount(ctx) {
   function paint() { paintHead(); paintTree(); paintPins(); paintWait(); paintSwitch(); }
 
   function toggleDir(path) {
-    st.open[path] = !st.open[path];
+    st.open = flipped(st.open, path);
     keep(); paint(); syncFiles();
   }
   function setFiles(on) {
@@ -648,15 +794,13 @@ export function mount(ctx) {
   // the files agent holds one watch per shown folder (its `watch_path`); what came or went the
   // agent list publishes (`files_changed`)
   function syncFiles() {
-    var want = wantedWatches(st.filesOn, st.open), have = Object.keys(watching);
-    want.forEach(function (p) {
-      if (watching[p]) return;
+    var plan = watchPlan(wantedWatches(st.filesOn, st.open), watching);
+    plan.add.forEach(function (p) {
       watching[p] = true;
       call({ type: "watch_path", path: p });
       readDir(p);
     });
-    have.forEach(function (p) {
-      if (want.indexOf(p) >= 0) return;
+    plan.drop.forEach(function (p) {
       delete watching[p];
       call({ type: "unwatch_path", path: p });
     });
@@ -683,20 +827,21 @@ export function mount(ctx) {
       st.root = rs[0]; st.tree = rs[0].tree && !Array.isArray(rs[0].tree) ? rs[0].tree : null;
       st.chats = failed(rs[1]) ? {} : chatSet(rs[1]);
       // the agent shown (fit) left the tree (deleted from the CLI or another tab): the list selects its first agent row, as a click would
-      if (st.selected && st.tree && !hasAgent(st.tree, st.selected)) { st.selected = ""; st.first = true; }
+      var lost = treeLost(st.selected, st.tree);
+      if (lost) { st.selected = lost.selected; st.first = lost.first; }
+      syncHolders();
     });
   }
   // ONE MODEL, MANY VIEW-MODELS: the view watches ONLY its own agent, which publishes every
   // change the tree shows (`heardOf`); it reads again only what an event names — never on a timer
   var due = { tree: false, inquiries: false, dirs: {} }, reading = false;
   function heard(ev) {
-    var what = heardOf(ev);
-    if (what === "status") { if (sameStatus(st.status, ev.agent, ev.phase)) return; st.status = withPhase(st.status, ev.agent, ev.phase); paintTree(); paintPins(); return; }
-    if (what === "line") { st.lines = withLine(st.lines, ev.agent, ev.text, ev.ts); paintTree(); paintPins(); return; }
-    if (what === "files") changedDirs(ev, st.lists).forEach(function (p) { due.dirs[p] = true; });
-    else if (what !== "") due[what] = true;
-    else return;
-    if (!reading) readDue();
+    var r = heardInto(st, due, ev);
+    if (!r) return;
+    if (r.status) st.status = r.status;
+    if (r.lines) st.lines = r.lines;
+    if (r.due) { due = r.due; if (!reading) readDue(); return; }
+    paintTree(); paintPins();
   }
   // what the events asked for, read once; events heard meanwhile are read right after
   function readDue() {
@@ -704,21 +849,17 @@ export function mount(ctx) {
     var d = due; due = { tree: false, inquiries: false, dirs: {} };
     Promise.all([d.tree ? refreshTree() : null, d.inquiries ? readInquiries() : null].concat(Object.keys(d.dirs).map(readDir))).then(paint, paint).then(function () {
       reading = false;
-      if (due.tree || due.inquiries || Object.keys(due.dirs).length) readDue();
+      if (isDue(due)) readDue();
     });
   }
-  // THE CLOCK: the ages ("12m") and which lines are still recent, drawn again from what the view
-  // holds; it reads nothing
+  // THE CLOCK: the ages ("12m"), which lines are still recent and when each scheduler's next run
+  // is, drawn again from what the view holds; it reads nothing
   function clock() { paintWait(); paintTree(); paintPins(); }
   // the host sends what it kept of the last visit (`restore`, on the same topic), after this view says `ready`
   var offBus = ctx.bus.on(TOPIC, function (m) {
-    if (!m || m.type !== "restore" || (m.to !== undefined && m.to !== ME)) return;
-    var r = restoredState(m.state);
-    // the host names the agent it shows (fit): highlighted, nothing else of the kept state touched
-    if (r.selected) { st.selected = r.selected; st.selPath = ""; }
-    // `selected: ""` (the key present, empty): the host has nothing to show, the list picks its first agent
-    else if (m.state && m.state.selected === "" && !st.selected) st.first = true;
-    if (m.state && m.state.folded !== undefined) { st.folded = r.folded; st.open = r.open; st.filesOn = r.filesOn; st.full = r.full; }
+    var r = restoredInto(st, m, ME);
+    if (!r) return;
+    Object.assign(st, r);
     paint(); syncFiles();
   });
   $("sw").addEventListener("click", function () { setFiles(!st.filesOn); });
@@ -734,6 +875,8 @@ export function mount(ctx) {
   return function () {
     if (typeof off === "function") off();
     if (typeof offBus === "function") offBus();
+    Object.keys(holders).forEach(function (id) { holders[id].off(); });
+    holders = {};
     clearInterval(ticker);
   };
 }

@@ -23,12 +23,18 @@ use minijinja::{context, Environment, Error, ErrorKind};
 use serde_json::{json, Map, Value};
 use tool_parser::ParserFactory;
 
-/// One call, pure JSON.
+use crate::grammar::Grammar;
+
+mod native;
+pub(crate) use native::native_blocks;
+use native::THOUGHT_TAGS;
+
+/// One call, pure JSON, AS WRITTEN: its names are the grammar's ([`Grammar`]).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Call {
-    /// The tool's name (`send`, `done`, `stop`).
+    /// The tool's name as written (the grammar's `tools`).
     pub name: String,
-    /// Its arguments: `routing` and `payload` for a `send`.
+    /// Its arguments: a `send`'s carry the grammar's `routing` and `payload` keys.
     pub arguments: Value,
 }
 
@@ -49,6 +55,8 @@ pub struct Dialect {
     pub marker: Box<MarkerFn>,
     /// The byte index where each call block of a text starts (a call, whole or cut).
     pub starts: Box<StartsFn>,
+    /// The call grammar it reads and writes.
+    pub grammar: &'static Grammar,
 }
 
 /// Where a declared model's two functions come from.
@@ -60,7 +68,7 @@ enum Source {
     /// whole section of them (empty: the marker opens one call).
     Crate { parser: &'static str, template: &'static str, per_call: &'static str },
     /// A hand-written pair.
-    Custom(fn() -> Dialect),
+    Custom(fn(&'static Grammar) -> Dialect),
 }
 
 /// THE DECLARATIONS: (id, model-id fragments matched case-insensitively, source). Order
@@ -119,10 +127,11 @@ fn built() -> &'static Built {
         DIALECTS
             .iter()
             .map(|(id, frags, src)| {
+                let g = Grammar::shipped();
                 let d = match src {
-                    Source::Default => default_dialect(),
-                    Source::Crate { parser, template, per_call } => crate_dialect(id, parser, template, per_call),
-                    Source::Custom(make) => make(),
+                    Source::Default => default_dialect(g),
+                    Source::Crate { parser, template, per_call } => crate_dialect(id, parser, template, per_call, g),
+                    Source::Custom(make) => make(g),
                 };
                 (*id, *frags, Arc::new(d))
             })
@@ -164,8 +173,8 @@ pub fn ids() -> Vec<&'static str> {
     DIALECTS.iter().map(|(id, _, _)| *id).collect()
 }
 
-/// A hash of everything the layer writes with: ids, fragments, parser names and the bytes
-/// of every bundled template. The render cache's epoch holds it, so editing a template
+/// A hash of everything the layer writes with: the shipped call grammar, ids, fragments,
+/// parser names and the bytes of every bundled template. The render cache's epoch holds it, so editing a template
 /// drops what was cached under the old one.
 pub fn fingerprint() -> [u8; 32] {
     use sha2::{Digest, Sha256};
@@ -174,6 +183,7 @@ pub fn fingerprint() -> [u8; 32] {
         h.update((b.len() as u64).to_le_bytes());
         h.update(b);
     };
+    part(crate::grammar::SHIPPED.as_bytes());
     for (id, frags, src) in DIALECTS {
         part(id.as_bytes());
         for f in *frags {
@@ -203,7 +213,7 @@ impl Dialect {
             return Ok(text.to_string());
         }
         let mut out = String::with_capacity(text.len());
-        for seg in split(text) {
+        for seg in split(self.grammar, text) {
             match seg {
                 Seg::Text(t) => out.push_str(t),
                 Seg::Calls(calls, _) => out.push_str(&(self.render)(&calls)?),
@@ -215,36 +225,32 @@ impl Dialect {
 
 // ─── DEFAULT: our pure JSON ──────────────────────────────────────────────────
 
-/// The name an object starting at `json` gives, when it is written first.
-fn named(json: &str) -> Option<&str> {
-    static R: OnceLock<regex::Regex> = OnceLock::new();
-    let r = R.get_or_init(|| regex::Regex::new(r#"^\{\s*"name"\s*:\s*"([^"\\]*)""#).expect("name"));
-    r.captures(json).and_then(|c| c.get(1)).map(|m| m.as_str())
-}
-
 /// Whether a value starting at `json` that does not parse was written as one of our calls:
 /// it names one of our tools first, or opens with its `arguments`.
-fn ours(json: &str) -> bool {
-    match named(json) {
-        Some(n) => crate::tool_parse::TOOLS.contains(&n),
-        None => json.strip_prefix('{').is_some_and(|r| r.trim_start().starts_with("\"arguments\"")),
+fn ours(g: &Grammar, json: &str) -> bool {
+    match g.named(json) {
+        Some(n) => g.tool_id(n).is_some(),
+        None => json.strip_prefix('{').is_some_and(|r| {
+            r.trim_start().strip_prefix('"').is_some_and(|k| k.strip_prefix(g.key("arguments")).is_some_and(|q| q.starts_with('"')))
+        }),
     }
 }
 
 /// What a whole top-level JSON value is as a call: an object whose FIRST key is `name` or
 /// `arguments`, naming one of our tools, or any name with `arguments` (a wrong tool is a
 /// call attempt: the router names the fault). Anything else is prose.
-fn call_body(v: &Value) -> Option<Body> {
+fn call_body(g: &Grammar, v: &Value) -> Option<Body> {
     let obj = v.as_object()?;
     let first = obj.keys().next()?;
-    if first != "name" && first != "arguments" {
+    let (name_key, args_key) = (g.key("name"), g.key("arguments"));
+    if first != name_key && first != args_key {
         return None;
     }
-    let args = obj.get("arguments");
-    match obj.get("name").and_then(Value::as_str) {
+    let args = obj.get(args_key);
+    match obj.get(name_key).and_then(Value::as_str) {
         Some(n) if args.is_some() => Some(Body::Call(Call { name: n.to_string(), arguments: args.cloned().expect("checked") })),
         // one of our tools with no arguments is a call written wrong, not one with `{}` (no fallback)
-        Some(n) if crate::tool_parse::TOOLS.contains(&n) => Some(Body::Bad(crate::model_format::texts::FAULT_NO_ARGUMENTS.to_string())),
+        Some(n) if g.tool_id(n).is_some() => Some(Body::Bad(crate::model_format::texts::FAULT_NO_ARGUMENTS.to_string())),
         Some(_) => None,
         None if args.is_some() => Some(Body::Bad(crate::model_format::texts::FAULT_NO_TOOL.to_string())),
         None => None,
@@ -268,15 +274,17 @@ fn error_at(json: &str, e: &serde_json::Error) -> usize {
     at
 }
 
-fn default_dialect() -> Dialect {
+/// Our own pure-JSON form, written in the grammar `g`.
+pub fn default_dialect(g: &'static Grammar) -> Dialect {
     Dialect {
         id: DEFAULT_ID,
-        render: Box::new(|calls| Ok(calls.iter().map(render_one).collect::<Vec<_>>().join("\n"))),
-        marker: Box::new(|text| !starts_of(text).is_empty()),
-        starts: Box::new(starts_of),
-        parse: Box::new(|text| {
+        render: Box::new(move |calls| Ok(calls.iter().map(|c| render_one(g, c)).collect::<Vec<_>>().join("\n"))),
+        marker: Box::new(move |text| !starts_of(g, text).is_empty()),
+        starts: Box::new(move |text| starts_of(g, text)),
+        grammar: g,
+        parse: Box::new(move |text| {
             let (mut prose, mut calls, mut at) = (String::new(), vec![], 0usize);
-            for f in scan(text) {
+            for f in scan(g, text) {
                 prose.push_str(&text[at..f.start]);
                 at = f.end;
                 match f.body {
@@ -293,18 +301,21 @@ fn default_dialect() -> Dialect {
 
 /// The first place at or after `from` where a call-shaped value starts (code not
 /// considered): for readers that skip a call's JSON, and for defang.
-pub(crate) fn next_call(text: &str, from: usize) -> Option<usize> {
-    walk(text, from, true).first().map(|f| f.start)
+pub(crate) fn next_call(g: &Grammar, text: &str, from: usize) -> Option<usize> {
+    walk(g, text, from, true).first().map(|f| f.start)
 }
 
 /// Where calls of ours start in `text` (code and thinking excluded).
-fn starts_of(text: &str) -> Vec<usize> {
-    scan(text).into_iter().map(|f| f.start).collect()
+fn starts_of(g: &Grammar, text: &str) -> Vec<usize> {
+    scan(g, text).into_iter().map(|f| f.start).collect()
 }
 
 /// One call as our form writes it: its JSON object, nothing around it.
-pub fn render_one(c: &Call) -> String {
-    json!({"name": c.name, "arguments": c.arguments}).to_string()
+pub fn render_one(g: &Grammar, c: &Call) -> String {
+    let mut m = Map::new();
+    m.insert(g.key("name").to_string(), Value::String(c.name.clone()));
+    m.insert(g.key("arguments").to_string(), c.arguments.clone());
+    Value::Object(m).to_string()
 }
 
 /// What a stretch of text that opened as our form holds.
@@ -332,7 +343,7 @@ pub struct Found {
 /// Every call-shaped TOP-LEVEL JSON value in `text`, code included, in order: the raw
 /// walk. A value nested inside another (`[{"name":…}]`, a record holding a call) is never
 /// a call. `first`: stop at the first one.
-fn walk(text: &str, from: usize, first: bool) -> Vec<Found> {
+fn walk(g: &Grammar, text: &str, from: usize, first: bool) -> Vec<Found> {
     let mut out = Vec::new();
     let mut i = from;
     while let Some(off) = text.get(i..).and_then(|r| r.find(['{', '['])) {
@@ -342,13 +353,13 @@ fn walk(text: &str, from: usize, first: bool) -> Vec<Found> {
         match de.next() {
             Some(Ok(v)) => {
                 let end = start + de.byte_offset();
-                if let Some(body) = call_body(&v) {
+                if let Some(body) = call_body(g, &v) {
                     out.push(Found { start, end, body });
                 }
                 // whatever it holds is inside it
                 i = end;
             }
-            Some(Err(e)) if ours(json) => {
+            Some(Err(e)) if ours(g, json) => {
                 if e.is_eof() {
                     out.push(Found { start, end: text.len(), body: Body::Open });
                     break;
@@ -372,8 +383,8 @@ fn walk(text: &str, from: usize, first: bool) -> Vec<Found> {
 /// of our tools; it ends at its closing brace. One written inside code (a fence, a
 /// backtick span) or inside thinking is a mention, not a call — whatever the form — and
 /// text before a stray `</think>` is thinking too: only the answer holds calls.
-pub fn scan(text: &str) -> Vec<Found> {
-    let found = walk(text, crate::think::stray_end(text), false);
+pub fn scan(g: &Grammar, text: &str) -> Vec<Found> {
+    let found = walk(g, text, crate::think::stray_end(g, text), false);
     if found.is_empty() {
         return found;
     }
@@ -390,7 +401,7 @@ pub fn scan(text: &str) -> Vec<Found> {
     fill.push_str(&text[at..]);
     // a broken or cut call is judged on the same mask, its own text unfilled: a backtick
     // inside an earlier whole call cannot hide it
-    let masked = crate::tool_parse::markup::code_masked(&fill);
+    let masked = crate::tool_parse::markup::code_masked(g, &fill);
     found
         .into_iter()
         .filter(|f| match f.body {
@@ -411,7 +422,7 @@ pub enum Seg<'a> {
 }
 
 /// A stored text as prose and runs of our calls, in order.
-pub fn split<'a>(text: &'a str) -> Vec<Seg<'a>> {
+pub fn split<'a>(g: &Grammar, text: &'a str) -> Vec<Seg<'a>> {
     let mut out = Vec::new();
     let mut at = 0usize;
     // the open run: (first start, last end, calls)
@@ -426,7 +437,7 @@ pub fn split<'a>(text: &'a str) -> Vec<Seg<'a>> {
         }
     };
     // only calls at the top level: one inside a tag (a native `<tool_call>{…}`) is not ours
-    for s in crate::tool_parse::markup::scan(text) {
+    for s in crate::tool_parse::markup::scan(g, text) {
         if s.wrapper.is_some() {
             continue;
         }
@@ -452,44 +463,35 @@ pub fn split<'a>(text: &'a str) -> Vec<Seg<'a>> {
 
 // ─── XML: our own form's exact twin ──────────────────────────────────────────
 
-/// What opens an XML call: `<invoke name="` (the name, then `">`).
-const INVOKE_OPEN: &str = "<invoke name=\"";
-/// What closes it.
-const INVOKE_CLOSE: &str = "</invoke>";
-/// What opens one argument: `<parameter name="` (the key, then `">`).
-const PARAM_OPEN: &str = "<parameter name=\"";
-/// What closes it.
-const PARAM_CLOSE: &str = "</parameter>";
-
-/// One call in XML: each argument its own `parameter`, its value the argument's JSON
-/// text with markup escaped ([`escape_markup`]), so no value holds a tag. A name or a key
-/// holding `"`, `<` or `>` cannot be written.
-fn xml_one(c: &Call) -> Result<String, String> {
-    let bad = |s: &str| s.contains(['"', '<', '>']);
+/// One call in XML, in the grammar `g`: each argument its own parameter, its value the
+/// argument's JSON text with markup escaped ([`Grammar::escape`]), so no value holds a tag.
+/// A name or a key holding `"`, `<` or `>` cannot be written.
+fn xml_one(g: &Grammar, c: &Call) -> Result<String, String> {
+    let bad = |s: &str| s.contains(['"', '<', '>']) || s.contains(g.name_close());
     if bad(&c.name) {
         return Err(format!("xml: the call name `{}` holds markup", c.name));
     }
     let args = c.arguments.as_object().ok_or_else(|| "xml: a call's arguments are not an object".to_string())?;
-    let mut out = format!("{INVOKE_OPEN}{}\">\n", c.name);
+    let mut out = format!("{}{}{}\n", g.call_open(), c.name, g.name_close());
     for (k, v) in args {
         if bad(k) {
             return Err(format!("xml: the argument name `{k}` holds markup"));
         }
-        out.push_str(&format!("{PARAM_OPEN}{k}\">{}{PARAM_CLOSE}\n", escape_markup(&v.to_string())));
+        out.push_str(&format!("{}{k}{}{}{}\n", g.argument_open(), g.name_close(), g.escape(&v.to_string()), g.argument_close()));
     }
-    out.push_str(INVOKE_CLOSE);
+    out.push_str(g.call_close());
     Ok(out)
 }
 
-/// The body of one XML call (the text between `<invoke name="…">` and `</invoke>`) as its
+/// The body of one XML call (the text between the opener's name and the closer) as its
 /// arguments: only parameters and white space, each key once; `None` for any other body.
 /// A value that is no JSON text is kept as its string, as written.
-fn xml_args(body: &str) -> Option<Value> {
+fn xml_args(g: &Grammar, body: &str) -> Option<Value> {
     let mut args = Map::new();
     let mut rest = body.trim_start();
     while !rest.is_empty() {
-        let (key, after) = rest.strip_prefix(PARAM_OPEN)?.split_once("\">")?;
-        let (raw, after) = after.split_once(PARAM_CLOSE)?;
+        let (key, after) = rest.strip_prefix(g.argument_open())?.split_once(g.name_close())?;
+        let (raw, after) = after.split_once(g.argument_close())?;
         let v = serde_json::from_str::<Value>(raw).unwrap_or_else(|_| Value::String(raw.to_string()));
         if args.insert(key.to_string(), v).is_some() {
             return None;
@@ -500,32 +502,34 @@ fn xml_args(body: &str) -> Option<Value> {
 }
 
 /// Where each XML call opens in `text`.
-fn xml_starts(text: &str) -> Vec<usize> {
-    text.match_indices(INVOKE_OPEN).map(|(i, _)| i).collect()
+fn xml_starts(g: &Grammar, text: &str) -> Vec<usize> {
+    text.match_indices(g.call_open()).map(|(i, _)| i).collect()
 }
 
-fn xml_dialect() -> Dialect {
+/// Our own form's XML twin, written in the grammar `g`.
+pub fn xml_dialect(g: &'static Grammar) -> Dialect {
     Dialect {
         id: XML_ID,
-        render: Box::new(|calls| calls.iter().map(xml_one).collect::<Result<Vec<_>, _>>().map(|v| v.join("\n"))),
-        marker: Box::new(|text| text.contains(INVOKE_OPEN)),
-        starts: Box::new(xml_starts),
-        parse: Box::new(|text| {
+        render: Box::new(move |calls| calls.iter().map(|c| xml_one(g, c)).collect::<Result<Vec<_>, _>>().map(|v| v.join("\n"))),
+        marker: Box::new(move |text| text.contains(g.call_open())),
+        starts: Box::new(move |text| xml_starts(g, text)),
+        grammar: g,
+        parse: Box::new(move |text| {
             let (mut prose, mut calls, mut at) = (String::new(), vec![], 0usize);
-            let blocks = xml_starts(text);
+            let blocks = xml_starts(g, text);
             for &o in &blocks {
                 if o < at {
                     continue;
                 }
                 prose.push_str(&text[at..o]);
-                let head = &text[o + INVOKE_OPEN.len()..];
-                let (name, body) = head.split_once("\">").ok_or_else(|| crate::model_format::texts::FAULT_CUT.to_string())?;
-                let end = body.find(INVOKE_CLOSE).ok_or_else(|| crate::model_format::texts::FAULT_CUT.to_string())?;
+                let head = &text[o + g.call_open().len()..];
+                let (name, body) = head.split_once(g.name_close()).ok_or_else(|| crate::model_format::texts::FAULT_CUT.to_string())?;
+                let end = body.find(g.call_close()).ok_or_else(|| crate::model_format::texts::FAULT_CUT.to_string())?;
                 // a block whose body is no parameters is not read, as a native parser leaves it
-                if let Some(arguments) = xml_args(&body[..end]) {
+                if let Some(arguments) = xml_args(g, &body[..end]) {
                     calls.push(Call { name: name.to_string(), arguments });
                 }
-                at = o + INVOKE_OPEN.len() + name.len() + 2 + end + INVOKE_CLOSE.len();
+                at = o + g.call_open().len() + name.len() + g.name_close().len() + end + g.call_close().len();
             }
             prose.push_str(&text[at..]);
             // THE UNREAD BLOCK (decision 10), as for a crate dialect
@@ -540,14 +544,10 @@ fn xml_dialect() -> Dialect {
 
 // ─── CRATE: the crate parses, the model's own template renders ───────────────
 
-/// The argument keys that travel as JSON strings (typed values survive every format).
-const AS_STRING: [&str; 2] = ["routing", "payload"];
-
-/// `<`, `>` and `&` written as JSON escapes: lossless, and a format that unescapes markup
-/// in a value (MiniMax reads `&amp;`) or reads a tag in it (`</think>`, `</parameter>`)
-/// finds none. Compact JSON holds them only inside strings.
-fn escape_markup(json: &str) -> String {
-    json.replace('<', "\\u003c").replace('>', "\\u003e").replace('&', "\\u0026")
+/// The argument keys that travel as JSON strings (typed values survive every format): a
+/// `send`'s `routing` and `payload`, as the grammar `g` writes them.
+fn as_string(g: &Grammar) -> [&str; 2] {
+    [g.key("routing"), g.key("payload")]
 }
 
 /// Our arguments as a native template is given them: `routing`/`payload` as JSON text, and
@@ -555,11 +555,11 @@ fn escape_markup(json: &str) -> String {
 /// that reads or unescapes markup in a value can change it (owner, 2026-12-03).
 /// `routing`/`payload` travel as JSON text, every string argument as a JSON string literal
 /// — all with markup escaped (owner, 2026-12-03). Numbers, booleans and null stay as they are.
-fn encode(args: &Value) -> Result<Value, String> {
+fn encode(g: &Grammar, args: &Value) -> Result<Value, String> {
     let mut m = args.as_object().cloned().ok_or_else(|| "a call's arguments are not an object".to_string())?;
     for (k, v) in m.iter_mut() {
-        if AS_STRING.contains(&k.as_str()) || v.is_string() {
-            *v = Value::String(escape_markup(&v.to_string()));
+        if as_string(g).contains(&k.as_str()) || v.is_string() {
+            *v = Value::String(g.escape(&v.to_string()));
         }
     }
     Ok(Value::Object(m))
@@ -585,14 +585,15 @@ fn mj(v: &Value) -> minijinja::Value {
 
 /// The inverse of [`encode`]: each argument's JSON text back to its value. A value a model
 /// wrote raw (no JSON text) stays as written.
-fn decode(mut args: Value) -> Value {
+fn decode(g: &Grammar, mut args: Value) -> Value {
+    let as_str = as_string(g);
     if let Some(m) = args.as_object_mut() {
         for (k, v) in m.iter_mut() {
             let Value::String(s) = &*v else { continue };
             match serde_json::from_str::<Value>(s) {
-                Ok(o @ Value::Object(_)) if AS_STRING.contains(&k.as_str()) => *v = o,
+                Ok(o @ Value::Object(_)) if as_str.contains(&k.as_str()) => *v = o,
                 // a string literal back to its string (a format that decodes it itself already did)
-                Ok(t @ Value::String(_)) if !AS_STRING.contains(&k.as_str()) => *v = t,
+                Ok(t @ Value::String(_)) if !as_str.contains(&k.as_str()) => *v = t,
                 _ => {}
             }
         }
@@ -600,14 +601,15 @@ fn decode(mut args: Value) -> Value {
     args
 }
 
-/// The tool schema the crate is given: every key a string (the AS_STRING keys) or untyped.
-fn tools() -> Vec<openai_protocol::common::Tool> {
+/// The tool schema the crate is given, in the grammar `g`: every key a string (the
+/// [`as_string`] keys) or untyped.
+fn tools(g: &Grammar) -> Vec<openai_protocol::common::Tool> {
     // the text arguments of the control tools are strings too (`reason`, `answer`, `text`,
     // `summary`, and `of`, the row a `keep` names, which the router reads from a string): a
     // native format must not read `42` or `{"a":1}` in them as a number or an object
     let props: Map<String, Value> =
-        AS_STRING.iter().chain(&["reason", "answer", "text", "summary", "of"]).map(|k| (k.to_string(), json!({"type": "string"}))).collect();
-    crate::tool_parse::TOOLS
+        as_string(g).iter().chain(&crate::grammar::FIELDS[..5]).map(|k| (k.to_string(), json!({"type": "string"}))).collect();
+    g.tools()
         .iter()
         .map(|n| serde_json::from_value(json!({"type": "function", "function": {"name": n, "parameters": {"type": "object", "properties": props}}})).expect("a tool schema"))
         .collect()
@@ -648,35 +650,18 @@ fn strip_hf_tags(t: &str) -> String {
     out
 }
 
-/// The thought tags of the templates: (opener, closer).
-const THOUGHT_TAGS: [(&str, &str); 2] = [(crate::think::THINK_OPEN, crate::think::THINK_CLOSE), ("<mm:think>", "</mm:think>")];
-
-/// The native dialects' call blocks (opener, closer): a `</think>` inside one is a value's
-/// text, never a thought's end ([`crate::think::stray_end`]). The markup of every bundled
-/// format stands here, in the layer, and nowhere else.
-pub(crate) const NATIVE_BLOCKS: [(&str, &str); 9] = [
-    (INVOKE_OPEN, INVOKE_CLOSE),
-    ("<tool_call>", "</tool_call>"),
-    ("<minimax:tool_call>", "</minimax:tool_call>"),
-    ("]<]minimax[>[<tool_call>", "]<]minimax[>[</tool_call>"),
-    ("<|tool_call>", "<tool_call|>"),
-    ("<｜tool▁calls▁begin｜>", "<｜tool▁calls▁end｜>"),
-    ("<|tool_calls_section_begin|>", "<|tool_calls_section_end|>"),
-    ("<|content_invoke_tool_json|>", "<|end_message|>"),
-    ("<|content_invoke_tool_text|>", "<|end_message|>"),
-];
-
 /// Where the call block that starts at `start` of `text` ends, once its end has arrived:
 /// our form's JSON value closed, or a native block's closer (the first after its start;
 /// the pair whose opener stands at `start` when one does, any pair inside a section).
-/// `None` while it is still forming. Every bundled form, the markup of [`NATIVE_BLOCKS`].
+/// `None` while it is still forming. Every bundled form, the markup of [`native_blocks`].
 pub(crate) fn block_end(d: &Dialect, text: &str, start: usize) -> Option<usize> {
     let rest = text.get(start..)?;
     if d.id == DEFAULT_ID {
-        return scan(rest).first().filter(|f| !matches!(f.body, Body::Open)).map(|f| start + f.end);
+        return scan(d.grammar, rest).first().filter(|f| !matches!(f.body, Body::Open)).map(|f| start + f.end);
     }
-    let own: Vec<&(&str, &str)> = NATIVE_BLOCKS.iter().filter(|(open, _)| rest.starts_with(open)).collect();
-    let pairs = if own.is_empty() { NATIVE_BLOCKS.iter().collect() } else { own };
+    let blocks = native_blocks(d.grammar);
+    let own: Vec<&(&str, &str)> = blocks.iter().filter(|(open, _)| rest.starts_with(open)).collect();
+    let pairs = if own.is_empty() { blocks.iter().collect() } else { own };
     pairs
         .into_iter()
         .filter_map(|(open, close)| {
@@ -686,10 +671,10 @@ pub(crate) fn block_end(d: &Dialect, text: &str, start: usize) -> Option<usize> 
         .min()
 }
 
-/// Whether `text` holds the closer of a native call block ([`NATIVE_BLOCKS`]).
+/// Whether `text` holds the closer of a native call block ([`native_blocks`]).
 #[cfg(test)]
-pub(crate) fn closes_block(text: &str) -> bool {
-    NATIVE_BLOCKS.iter().any(|(_, close)| text.contains(close))
+pub(crate) fn closes_block(g: &Grammar, text: &str) -> bool {
+    native_blocks(g).iter().any(|(_, close)| text.contains(close))
 }
 
 /// The start of every tool marker in `text`, in order: the last one is found by bisection
@@ -715,7 +700,7 @@ fn marker_starts(marker: &MarkerFn, text: &str) -> Vec<usize> {
     out
 }
 
-fn crate_dialect(id: &'static str, parser: &'static str, template: &'static str, per_call: &'static str) -> Dialect {
+fn crate_dialect(id: &'static str, parser: &'static str, template: &'static str, per_call: &'static str, g: &'static Grammar) -> Dialect {
     // A JSON-BODIED FORMAT (the `qwen` parser: `<tool_call>{json}</tool_call>`, granite, qwen3,
     // qwen25) keeps every value's type itself: its arguments go to the template as the
     // objects they are, as its own `tojson` writes them, never as JSON text in a string
@@ -725,7 +710,7 @@ fn crate_dialect(id: &'static str, parser: &'static str, template: &'static str,
     // `[user]` written alone is a prefix of `[user, assistant]`; a plain answer written after
     // it gives the assistant turn's HEADER (before its text) and END (after it). Any template
     // that breaks this is a fault of the dialect, never a stand-in.
-    let tl = json!(tools());
+    let tl = json!(tools(g));
     let user = json!({"role": "user", "content": "go"});
     let go = move |env: &Environment<'static>, msgs: Value, gen: bool| -> Result<String, Error> {
         env.get_template("chat")?.render(context! { messages => mj(&msgs), tools => mj(&tl), add_generation_prompt => gen })
@@ -762,7 +747,7 @@ fn crate_dialect(id: &'static str, parser: &'static str, template: &'static str,
             // (key order kept, markup escaped) — whether the template writes a string argument
             // as given (granite) or through `tojson` (qwen)
             .enumerate()
-            .map(|(i, c)| if typed { c.arguments.as_object().map(|_| Value::String(args_marker(i))).ok_or_else(|| "a call's arguments are not an object".to_string()) } else { encode(&c.arguments) })
+            .map(|(i, c)| if typed { c.arguments.as_object().map(|_| Value::String(args_marker(i))).ok_or_else(|| "a call's arguments are not an object".to_string()) } else { encode(g, &c.arguments) })
             .collect::<Result<_, _>>()?;
         let tc = |as_str: bool| -> Value {
             Value::Array(calls.iter().zip(&encoded).enumerate().map(|(i, (c, a))| {
@@ -796,7 +781,7 @@ fn crate_dialect(id: &'static str, parser: &'static str, template: &'static str,
         let mut out = out.to_string();
         if typed {
             for (i, c) in calls.iter().enumerate() {
-                let (m, text) = (args_marker(i), escape_markup(&c.arguments.to_string()));
+                let (m, text) = (args_marker(i), g.escape(&c.arguments.to_string()));
                 let quoted = Value::String(m.clone()).to_string();
                 out = if out.contains(&quoted) { out.replacen(&quoted, &text, 1) } else { out.replacen(&m, &text, 1) };
             }
@@ -834,13 +819,13 @@ fn crate_dialect(id: &'static str, parser: &'static str, template: &'static str,
         // tool-parser is pinned `=1.11.0`; its `parse_complete_with_tools` awaits nothing (every
         // dialect round trip in `tests.rs` finishes at once). A bump re-checks that: a parser that
         // awaits would read as "did not finish" here, and the round trips fail.
-        let out = p.parse_complete_with_tools(text, &tools()).now_or_never().ok_or("the parser did not finish")?;
+        let out = p.parse_complete_with_tools(text, &tools(g)).now_or_never().ok_or("the parser did not finish")?;
         let (prose, items) = out.map_err(|e| e.to_string())?;
         let calls = items
             .into_iter()
             .map(|c| {
                 let args: Value = serde_json::from_str(&c.function.arguments).map_err(|e| format!("{}{e}", crate::model_format::texts::FAULT_ARGS_NOT_JSON))?;
-                Ok(Call { name: c.function.name, arguments: if typed { args } else { decode(args) } })
+                Ok(Call { name: c.function.name, arguments: if typed { args } else { decode(g, args) } })
             })
             .collect::<Result<_, String>>()?;
         Ok((prose, calls))
@@ -870,7 +855,7 @@ fn crate_dialect(id: &'static str, parser: &'static str, template: &'static str,
             Ok((prose, calls))
         }
     };
-    Dialect { id, render: Box::new(render), parse: Box::new(parse), marker: Box::new(marker), starts: Box::new(move |t| starts(t)) }
+    Dialect { id, render: Box::new(render), parse: Box::new(parse), marker: Box::new(marker), starts: Box::new(move |t| starts(t)), grammar: g }
 }
 
 /// A fresh build of the declared dialect `id` (an empty render cache), for tests.
@@ -878,10 +863,12 @@ fn crate_dialect(id: &'static str, parser: &'static str, template: &'static str,
 pub(crate) fn crate_dialect_for_test(id: &str) -> Dialect {
     let (_, _, src) = DIALECTS.iter().find(|(i, _, _)| *i == id).expect("declared");
     match src {
-        Source::Crate { parser, template, per_call } => crate_dialect(DIALECTS.iter().find(|(i, _, _)| *i == id).unwrap().0, parser, template, per_call),
+        Source::Crate { parser, template, per_call } => crate_dialect(DIALECTS.iter().find(|(i, _, _)| *i == id).unwrap().0, parser, template, per_call, Grammar::shipped()),
         _ => panic!("not a crate dialect"),
     }
 }
+
+pub mod prompt;
 
 #[cfg(test)]
 mod tests;

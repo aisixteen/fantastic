@@ -18,7 +18,7 @@ struct MockRead {}
 
 mod mock_verbs {
     use super::{MockRead, MockSet};
-    fantastic_kernel::verbs! { "set" => MockSet, "read" => MockRead }
+    fantastic_kernel::verbs! { texts: fantastic_kernel::test_support::NO_TEXTS; "set" => MockSet, "read" => MockRead }
 }
 
 /// A trivial roster agent — answers reflect, set and read.
@@ -56,7 +56,7 @@ mod mock_record {
     /// The roster agents' record: freeform (a manifest seeds whatever it likes).
     #[derive(schemars::JsonSchema)]
     pub struct MockRecord {}
-    fantastic_kernel::record!(MockRecord, open);
+    fantastic_kernel::record!(texts: fantastic_kernel::test_support::NO_TEXTS; MockRecord, open);
 }
 
 const MANIFEST: &str = r#"

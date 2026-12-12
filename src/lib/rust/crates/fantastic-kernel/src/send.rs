@@ -221,10 +221,12 @@ fn verb_of(payload: &Value) -> &str {
 fn no_handler_module_refusal(id: &str, verb: &str) -> Value {
     let mut r = crate::refusal::refusal(
         crate::refusal::UNHANDLED,
-        format!(
-            "agent {} has no handler_module; cannot answer verb {}",
-            fantastic_bundle::quote_str(id),
-            fantastic_bundle::quote_str(verb)
+        crate::refusal::text(
+            "send.no_handler_module",
+            &[
+                ("id", &fantastic_bundle::quote_str(id)),
+                ("verb", &fantastic_bundle::quote_str(verb)),
+            ],
         ),
     );
     crate::refusal::with(&mut r, "verb", json!(verb));
@@ -237,7 +239,10 @@ fn no_handler_module_refusal(id: &str, verb: &str) -> Value {
 /// bundle is (`No module named 'absent_bundle'` for `absent_bundle.tools`).
 pub(crate) fn no_module_named(hm: &str) -> String {
     let top = hm.split('.').next().unwrap_or(hm);
-    format!("No module named {}", fantastic_bundle::quote_str(top))
+    crate::refusal::text(
+        "send.no_module_named",
+        &[("module", &fantastic_bundle::quote_str(top))],
+    )
 }
 
 /// `agent <id!r>: handler_module <hm!r> cannot be imported in this runtime:
@@ -246,12 +251,13 @@ pub(crate) fn no_module_named(hm: &str) -> String {
 fn not_installed_refusal(id: &str, hm: &str, verb: &str) -> Value {
     let mut r = crate::refusal::refusal(
         crate::refusal::UNHANDLED,
-        format!(
-            "agent {}: handler_module {} cannot be imported in this runtime: \
-             ModuleNotFoundError: {}",
-            fantastic_bundle::quote_str(id),
-            fantastic_bundle::quote_str(hm),
-            no_module_named(hm),
+        crate::refusal::text(
+            "send.not_installed",
+            &[
+                ("id", &fantastic_bundle::quote_str(id)),
+                ("hm", &fantastic_bundle::quote_str(hm)),
+                ("why", &no_module_named(hm)),
+            ],
         ),
     );
     crate::refusal::with(&mut r, "verb", json!(verb));
@@ -284,9 +290,9 @@ fn validate_timeout(item: &Item) -> Result<Option<Deadline>, Value> {
         return Err(crate::refusal::bad(
             "send",
             "timeout",
-            &format!(
-                "a positive number of seconds, got {}",
-                fantastic_bundle::py_repr_value(&json!(t))
+            &crate::refusal::text(
+                "send.timeout.want",
+                &[("got", &fantastic_bundle::py_repr_value(&json!(t)))],
             ),
         ));
     }
@@ -301,11 +307,13 @@ fn validate_timeout(item: &Item) -> Result<Option<Deadline>, Value> {
 fn own_deadline_refusal(target: &AgentId, verb: &str, d: &Deadline, task_id: Value) -> Value {
     let mut r = crate::refusal::refusal(
         crate::refusal::TIMEOUT,
-        format!(
-            "send: {} {} exceeded its {}s timeout; task cancelled",
-            target,
-            fantastic_bundle::quote_str(verb),
-            d.shown(),
+        crate::refusal::text(
+            "send.timeout",
+            &[
+                ("target", &target.to_string()),
+                ("verb", &fantastic_bundle::quote_str(verb)),
+                ("secs", &d.shown()),
+            ],
         ),
     );
     crate::refusal::with(&mut r, "task_id", task_id);
@@ -526,11 +534,7 @@ impl Kernel {
                 if !self.ledger.has(*n) {
                     let mut r = crate::refusal::refusal(
                         crate::refusal::BAD_ARG,
-                        format!(
-                            "send: id {n} names no known execution — ids are \
-                             minted by the kernel and can be joined, never \
-                             created",
-                        ),
+                        crate::refusal::text("send.unknown_execution", &[("n", &n.to_string())]),
                     );
                     crate::refusal::with(&mut r, "arg", json!("id"));
                     return Err(r);
@@ -541,7 +545,11 @@ impl Kernel {
                 let joined = self.ledger.resolve_name(s);
                 Ok((joined, Some(s.clone()), raw))
             }
-            IdOrName::Name(_) => Err(crate::refusal::bad("send", "id", "a non-empty name")),
+            IdOrName::Name(_) => Err(crate::refusal::bad(
+                "send",
+                "id",
+                &crate::refusal::text("send.id.want", &[]),
+            )),
         }
     }
 
@@ -605,11 +613,14 @@ impl Kernel {
                 return Launched::Settled(Outcome::refused(crate::refusal::bad(
                     "send",
                     "binary",
-                    &format!(
-                        "a body path naming a slot of the payload, got {}",
-                        fantastic_bundle::py_repr_value(&fantastic_bundle::path::steps_value(
-                            &blob.path
-                        ))
+                    &crate::refusal::text(
+                        "send.binary.want",
+                        &[(
+                            "got",
+                            &fantastic_bundle::py_repr_value(&fantastic_bundle::path::steps_value(
+                                &blob.path,
+                            )),
+                        )],
                     ),
                 )));
             }
@@ -649,7 +660,7 @@ impl Kernel {
                 };
                 let mut r = crate::refusal::refusal(
                     crate::refusal::BAD_ARG,
-                    format!("send: payload.type must be a non-empty string, got {got}"),
+                    crate::refusal::text("send.payload_type", &[("got", &got)]),
                 );
                 crate::refusal::with(&mut r, "arg", json!("payload.type"));
                 return Launched::Settled(Outcome::refused(r));
@@ -705,8 +716,7 @@ impl Kernel {
             if !control && !inside_live_work {
                 return Launched::Settled(Outcome::refused(crate::refusal::refusal(
                     crate::refusal::DRAINING,
-                    "send: the kernel is draining for shutdown — no new work is \
-                     accepted; in-flight work may finish",
+                    crate::refusal::text("send.draining", &[]),
                 )));
             }
         }
@@ -994,7 +1004,10 @@ impl Kernel {
                 return (
                     Arc::new(Outcome::refused(crate::refusal::refusal(
                         crate::refusal::BAD_ARG,
-                        format!("send: execution {} is joined, not run", j.execution_id),
+                        crate::refusal::text(
+                            "send.joined_not_run",
+                            &[("n", &j.execution_id.to_string())],
+                        ),
                     ))),
                     None,
                 );
@@ -1380,7 +1393,10 @@ impl Kernel {
             Ok(Ok((v, b))) => (v, Status::Completed, b),
             Ok(Err(raised)) => (raised, Status::Failed, None),
             Err(p) => (
-                json!({ "error": format!("panic: {}", panic_message(&p)), "raised": true }),
+                json!({
+                    "error": crate::refusal::text("panic", &[("why", &panic_message(&p))]),
+                    "raised": true,
+                }),
                 Status::Failed,
                 None,
             ),
@@ -1782,7 +1798,7 @@ impl Kernel {
             Err(e) if e.is_panic() => {
                 let why = panic_message(&e.into_panic());
                 (
-                    json!({ "error": format!("panic: {why}"), "raised": true }),
+                    json!({ "error": crate::refusal::text("panic", &[("why", &why)]), "raised": true }),
                     Status::Failed,
                     None,
                 )
@@ -1922,11 +1938,8 @@ impl Kernel {
         let who = fantastic_bundle::quote_str(&watcher_id.0);
         let mut r = crate::refusal::refusal_hint(
             crate::refusal::NO_CONSUMER,
-            format!(
-                "watch: {who} has no registered inbox, so nothing would read \
-                 what is mirrored there"
-            ),
-            format!("register the reader first — ctx.ensure_inbox({who}) — then watch"),
+            crate::refusal::text("watch.no_consumer", &[("who", &who)]),
+            crate::refusal::text("watch.no_consumer.hint", &[("who", &who)]),
         );
         crate::refusal::with(&mut r, "watcher", json!(watcher_id.0));
         crate::refusal::with(&mut r, "src", json!(src_id.0));

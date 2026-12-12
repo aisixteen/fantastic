@@ -30,6 +30,26 @@ test("call_resolves_on_the_matching_settle", async () => {
   ws.close();
 });
 
+// #1002: an exec agent's `status` and a scheduler's `list` are the leg's own verbs on the holder, not web_calls
+test("status_and_schedules_are_plain_verbs_on_the_holder", async () => {
+  const f = fakeSockets();
+  const ws = new Ws({ url: "ws://h/c/ws", canvas: "c", socket: f.factory });
+  const s = f.last();
+  s.open();
+  const a = ws.status("worker_exec");
+  const b = ws.schedules("cadencer");
+  const calls = s.frames("call");
+  assert.deepEqual(calls[0], { type: "call", target: "worker_exec", payload: { type: "status" }, id: calls[0]!["id"] });
+  assert.deepEqual(calls[1], { type: "call", target: "cadencer", payload: { type: "list" }, id: calls[1]!["id"] });
+  s.push({ type: "reply", id: calls[0]!["id"], data: ACK });
+  s.push({ type: "event", payload: { type: "settle", re: calls[0]!["id"], status: "ok", data: { jobs: [] } } });
+  const refusal = { error: "no line", reason: "unauthorized" };
+  s.push({ type: "reply", id: calls[1]!["id"], data: refusal });
+  assert.deepEqual(await a, { jobs: [] });
+  assert.deepEqual(await b, refusal, "a leg with no line on the scheduler: the refusal is the answer");
+  ws.close();
+});
+
 test("a_refusal_at_launch_resolves_as_data", async () => {
   const f = fakeSockets();
   const ws = new Ws({ url: "ws://h/c/ws", canvas: "c", socket: f.factory });

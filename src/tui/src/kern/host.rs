@@ -202,6 +202,9 @@ fn registry_with(state: &std::path::Path, extras: &[crate::Extra]) -> BundleRegi
     // The OpenAI-compatible backend: linked by default (feature `openai`).
     #[cfg(feature = "openai")]
     reg.register(fantastic_openai_backend::HANDLER_MODULE, fantastic_openai_backend::OpenAiBackendBundle);
+    // The stdio backend: linked by default (feature `stdio`).
+    #[cfg(feature = "stdio")]
+    reg.register(fantastic_stdio_backend::HANDLER_MODULE, fantastic_stdio_backend::StdioBackendBundle);
     // The OpenAI Responses backend: linked by default (feature `responses`).
     #[cfg(feature = "responses")]
     reg.register(
@@ -917,6 +920,8 @@ mod tests {
         want.push(fantastic_openai_backend::HANDLER_MODULE);
         #[cfg(feature = "responses")]
         want.push(fantastic_responses_backend::HANDLER_MODULE);
+        #[cfg(feature = "stdio")]
+        want.push(fantastic_stdio_backend::HANDLER_MODULE);
         want.sort_unstable();
         assert_eq!(got, want, "the stock handler-module list");
     }
@@ -1414,6 +1419,33 @@ mod tests {
         assert!(t0.elapsed() < Duration::from_secs(2));
         assert_released(&tmp);
         let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    // Every key in the resource file of each crate behind the stock bundles names a
+    // node of one of the verb or record schemas declared with it (#760).
+    #[test]
+    fn every_schema_text_reaches_a_schema() {
+        use fantastic_kernel::declared;
+        let reg = registry_with(std::path::Path::new("."), &[]);
+        let bundles: Vec<_> = reg.catalog().map(|(_, b)| b.clone()).collect();
+        let unused = fantastic_kernel::verbs::unused_texts(
+            bundles
+                .iter()
+                .flat_map(|b| b.verbs().iter())
+                .chain(declared::kernel::VERBS)
+                .chain(declared::common::VERBS),
+            bundles
+                .iter()
+                .map(|b| b.record())
+                .chain([&declared::record::RECORD, &declared::bare_record::RECORD])
+                // the ai_core records its agents' readers take their defaults from
+                .chain([
+                    &fantastic_ai::record::ai::RECORD,
+                    &fantastic_ai::record::image_caps::RECORD,
+                    &fantastic_ai::record::clock::RECORD,
+                ]),
+        );
+        assert!(unused.is_empty(), "resource keys no schema uses: {unused:?}");
     }
 }
 

@@ -1,0 +1,23 @@
+@@ record.Record
+The fields a web_rest leg's record carries: none of its own (its `can` lines are what it may reach).
+
+@@ verb.get_routes
+Declare this surface's HTTP route mounts for the parent `web` agent. Returns {routes:[{kind, method, path}]}.
+
+@@ verb.inbound_call
+Send `item` onward AS THIS LEG and return the onward call's reply: how an admitted inbound call frame becomes the leg's own call, gated as the leg.
+
+@@ verb.inbound_call.item
+The call to send onward.
+
+@@ verb.inbound_call.item.target
+The agent the call goes to.
+
+@@ verb.inbound_call.item.payload
+The call: a verb frame with its own `type`.
+
+@@ verb.inbound_call.item.id
+The name of the execution; the same name twice is one call.
+
+@@ verb.inbound_call.item.secret
+Paths into `payload` whose values are shown as `[secret]`.

@@ -618,6 +618,164 @@ async fn s21_a_recall_of_an_old_image_at_the_limit_shows_the_image() {
     assert_eq!(at.len(), 1, "one compaction: {at:?}");
 }
 
+/// The `provider_capabilities` of a chat whose model takes one image per request.
+fn one_image_model() -> Value {
+    json!({"provider": "x", "model": "test-model",
+           "capabilities": {"images": true, "max_images": 1, "max_bytes": 5_000_000, "max_pixels": 1_150_000}})
+}
+
+/// The `provider_capabilities` of a chat whose model sees no images.
+fn text_model() -> Value {
+    json!({"provider": "x", "model": "text-model", "capabilities": {}})
+}
+
+/// Every image part of the chat's rows, with the bytes the chat's store holds under its ref.
+async fn images_kept(rig: &Rig) -> Vec<(Value, Vec<u8>)> {
+    let parts: Vec<Value> = rig
+        .rows()
+        .await
+        .iter()
+        .filter_map(|r| r["images"].as_array().cloned())
+        .flatten()
+        .collect();
+    let mut out = Vec::new();
+    for p in parts {
+        let r = p["ref"].as_str().expect("a ref").to_string();
+        let (agent, kernel) = (rig.agent.clone(), Arc::clone(&rig.kernel));
+        let bytes = fantastic_kernel::test_support::as_agent(agent.clone(), async move {
+            crate::memory::get_bytes(&agent, &kernel, &r).await.expect("the bytes are in the store").1
+        })
+        .await;
+        out.push((p, bytes));
+    }
+    out
+}
+
+/// How the message of `req` that opens with `text` shows its image: `image` (whole),
+/// `anchor` (the placeholder line) or `alt` (the line for a model that cannot see it).
+fn image_form(req: &[Value], text: &str) -> &'static str {
+    let m = req
+        .iter()
+        .find(|m| text_of(m).starts_with(text))
+        .unwrap_or_else(|| panic!("no message opening {text:?} in {req:#?}"));
+    match (m.get("images").is_some(), text_of(m)) {
+        (true, _) => "image",
+        (false, t) if t.contains("<image id=") => "anchor",
+        (false, t) if t.contains("not shown to this model") => "alt",
+        _ => panic!("the message {text:?} shows no image: {m}"),
+    }
+}
+
+/// S25 (#622) one chat, two images, over a model that takes one per request, then a model
+/// that sees none, then the first model again: the first image is whole until the second
+/// one compacts it to its anchor; on the text model both rows stand in as alt text and no
+/// request carries an image; back on the image model the second image is whole again and
+/// the first stays the anchor the compaction made it. The breaks are the compaction and the
+/// two model changes, nowhere else, and the rows and the store's bytes never change.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn s25_an_image_goes_whole_then_anchor_then_alt_on_a_text_model_and_back() {
+    let (rig, _) = limit_chat("mc_img_swap", 1, None).await;
+    let dir = rig._tmp.path().join(".fantastic");
+    std::fs::write(dir.join("pic2.png"), png(40, 30)).unwrap();
+    say_image(&rig, "A look").await.expect("the first image row");
+    rig.say("A2 and now").await;
+    let r = rig.verb(json!({"type": "send", "text": "B second", "images": [{"path": "pic2.png"}], "client_id": "probe"})).await;
+    assert!(r.get("error").is_none(), "{r}");
+    assert!(crate::tests::settle(&rig.kernel).await);
+    rig.say("B2 after").await;
+    let kept = images_kept(&rig).await;
+    assert_eq!(kept.len(), 2, "{kept:?}");
+    rig.update(json!({"provider_capabilities": text_model()})).await;
+    rig.say("T1 plain").await;
+    rig.say("T2 plain").await;
+    rig.update(json!({"provider_capabilities": one_image_model()})).await;
+    rig.say("I1 back").await;
+    rig.say("I2 back").await;
+    let reqs = rig.chats();
+    assert_eq!(reqs.len(), 8, "one chat request per message: {reqs:#?}");
+    let forms = |k: usize| (image_form(&reqs[k], "A look"), if k >= 2 { image_form(&reqs[k], "B second") } else { "-" });
+    assert_eq!(forms(0), ("image", "-"));
+    assert_eq!(forms(1), ("image", "-"), "an answered image row stays whole");
+    assert_eq!(forms(2), ("anchor", "image"), "the second image compacts the first");
+    assert_eq!(forms(3), ("anchor", "image"));
+    for k in [4, 5] {
+        assert_eq!(forms(k), ("alt", "alt"), "request {k}: the text model is shown alt text");
+        assert!(reqs[k].iter().all(|m| m.get("images").is_none()), "request {k} carries no image");
+    }
+    for k in [6, 7] {
+        assert_eq!(forms(k), ("anchor", "image"), "request {k}: back on the image model");
+    }
+    // the cached prefix holds within each model's span
+    let at: Vec<usize> = breaks(&reqs).into_iter().map(|(k, _)| k).collect();
+    assert_eq!(at, vec![2, 4, 6], "the compaction and the two model changes: {:#?}", breaks(&reqs));
+    // the store and the rows are as they were before the swaps
+    assert_eq!(images_kept(&rig).await, kept, "the parts and the bytes never changed");
+}
+
+/// S25b (#622) a recall of an image row on a model that cannot see images: the recall's
+/// reply row carries no image and says the row's images are not shown to this model; the
+/// image row keeps its alt text, the requests extend each other and the store is unchanged.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn s25b_a_recall_on_a_model_that_cannot_see_returns_the_stand_in() {
+    let (rig, first) = limit_chat("mc_img_alt_recall", 5, Some(1)).await;
+    rig.update(json!({"provider_capabilities": text_model()})).await;
+    let id = say_image(&rig, "A look").await.expect("the image row");
+    first.store(id as usize, Ordering::SeqCst);
+    let kept = images_kept(&rig).await;
+    rig.say("recall it").await;
+    rig.say("and on").await;
+    let reqs = assert_append_only(&rig.s, 1);
+    let last = reqs.last().unwrap();
+    assert!(last.iter().all(|m| m.get("images").is_none()), "no request carries an image: {last:#?}");
+    assert_eq!(image_form(last, "A look"), "alt");
+    let hidden = crate::model_format::fill(crate::model_format::texts::RECALL_IMAGES_HIDDEN, &[("n", "1")]);
+    let replies: Vec<&str> = last
+        .iter()
+        .filter(|m| m["role"] != "system")
+        .map(text_of)
+        .filter(|t| t.contains("[reply to "))
+        .collect();
+    assert_eq!(replies.len(), 1, "the recall's reply row: {last:#?}");
+    assert!(replies[0].contains(&hidden), "{}", replies[0]);
+    assert_eq!(images_kept(&rig).await, kept, "the store is unchanged");
+}
+
+/// S25c (#622) an image stored under roomy limits, then a switch to a model whose per-image
+/// limit it passes: by pixels, then by bytes. The row shows alt text while it does not fit
+/// (no request carries an image), whole again on the roomy model, and the rows and the
+/// store's bytes never change. The breaks are the model changes only.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn s25c_an_image_over_the_limits_of_the_model_switched_to_is_alt_text_and_whole_again_back() {
+    let (rig, _) = limit_chat("mc_img_size", 5, None).await;
+    say_image(&rig, "A look").await.expect("the image row");
+    rig.say("A2 and now").await;
+    let kept = images_kept(&rig).await;
+    assert_eq!(kept.len(), 1, "{kept:?}");
+    let (width, height, size) = (kept[0].0["width"].as_i64().unwrap(), kept[0].0["height"].as_i64().unwrap(), kept[0].1.len() as i64);
+    let model = |pixels: i64, bytes: i64| {
+        json!({"provider": "x", "model": "limited-model",
+               "capabilities": {"images": true, "max_images": 5, "max_bytes": bytes, "max_pixels": pixels}})
+    };
+    rig.update(json!({"provider_capabilities": model(width * height - 1, 5_000_000)})).await;
+    rig.say("P1 fewer pixels").await;
+    rig.update(json!({"provider_capabilities": model(1_150_000, size - 1)})).await;
+    rig.say("B1 fewer bytes").await;
+    rig.update(json!({"provider_capabilities": model(width * height, size)})).await;
+    rig.say("E1 exactly at the limits").await;
+    rig.update(json!({"provider_capabilities": one_image_model()})).await;
+    rig.say("R1 roomy again").await;
+    let reqs = rig.chats();
+    assert_eq!(reqs.len(), 6, "one chat request per message: {reqs:#?}");
+    let forms: Vec<&str> = reqs.iter().map(|r| image_form(r, "A look")).collect();
+    assert_eq!(forms, ["image", "image", "alt", "alt", "image", "image"], "{forms:?}");
+    for k in [2, 3] {
+        assert!(reqs[k].iter().all(|m| m.get("images").is_none()), "request {k} carries no image");
+    }
+    let at: Vec<usize> = breaks(&reqs).into_iter().map(|(k, _)| k).collect();
+    assert_eq!(at, vec![2, 4], "the pixel limit and the exact fit change the form; the byte limit keeps alt: {:#?}", breaks(&reqs));
+    assert_eq!(images_kept(&rig).await, kept, "the parts and the bytes never changed");
+}
+
 // ─── planned transitions ────────────────────────────────────────────────────
 
 /// A clear is a planned rewrite: the break is at the clear and nowhere else.

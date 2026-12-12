@@ -22,6 +22,7 @@ pub mod dispenser {
     pub struct Count {}
 
     fantastic_kernel::verbs! {
+        texts: crate::DISPENSER_TEXTS;
         "dispense" => Dispense,
         "count" => Count,
     }
@@ -48,6 +49,7 @@ pub mod plant {
     pub struct Count {}
 
     fantastic_kernel::verbs! {
+        texts: crate::PLANT_TEXTS;
         "pump" => Pump,
         "valve" => Valve,
         "count" => Count,
@@ -73,6 +75,7 @@ pub mod purchase {
     pub struct Count {}
 
     fantastic_kernel::verbs! {
+        texts: crate::PURCHASE_TEXTS;
         "buy" => Buy,
         "count" => Count,
     }
@@ -143,6 +146,7 @@ pub mod user {
     }
 
     fantastic_kernel::verbs! {
+        texts: crate::USER_TEXTS;
         "inquiry" => Inquiry,
         "inquiries" => Inquiries,
         "send" => Send,
@@ -172,6 +176,7 @@ pub mod oracle {
     }
 
     fantastic_kernel::verbs! {
+        texts: crate::ORACLE_TEXTS;
         "ask" => Ask,
     }
 }
@@ -211,6 +216,7 @@ pub mod slow {
     }
 
     fantastic_kernel::verbs! {
+        texts: crate::SLOW_TEXTS;
         "slow" => Slow,
         "work" => Work,
         "fail" => Fail,
@@ -240,6 +246,7 @@ pub mod vault {
     pub struct Count {}
 
     fantastic_kernel::verbs! {
+        texts: crate::VAULT_TEXTS;
         "open" => Open,
         "count" => Count,
     }

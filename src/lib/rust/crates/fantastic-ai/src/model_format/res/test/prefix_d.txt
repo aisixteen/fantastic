@@ -1,6 +1,6 @@
 # recorded by model_format::tests_determinism::record_prefix (#766): res/test/history.json, each row's stored text through the dialect
 # dialect: json
-# fingerprint: 0780f9319734d2f41353f67cfd893d9960dcd77aeadcbd1514826c003a6062c5
+# fingerprint: 68d6291cdff4264004bac2227e2f662d5dac66f3542c7dffe3f29ab7b4a231dc
 # commit: ffc687a9137696d24f7299b0b91a9080b855deb4
 == row 1 user ==
 Привіт! Склади, будь ласка, план для нотаток.

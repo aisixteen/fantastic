@@ -29,6 +29,7 @@ fn stopped() -> String {
 }
 
 fantastic_kernel::verbs! {
+    texts: crate::SCHEMA_TEXTS;
     dynamic;
     "boot" => Boot,
     "shutdown" => Shutdown,

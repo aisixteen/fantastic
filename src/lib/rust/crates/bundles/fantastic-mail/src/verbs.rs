@@ -76,6 +76,7 @@ pub struct Send {
 pub use fantastic_kernel::declared::web::WebCall;
 
 fantastic_kernel::verbs! {
+    texts: crate::SCHEMA_TEXTS;
     "list" => List,
     "fetch" => Fetch,
     "mark" => Mark,

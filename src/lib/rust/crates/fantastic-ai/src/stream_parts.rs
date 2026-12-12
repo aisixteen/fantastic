@@ -18,7 +18,6 @@
 //! It is ANIMATION, never action: nothing here dispatches. A call is read once, when the
 //! answer is whole ([`crate::model_format::read`]).
 
-use crate::think::{THINK_CLOSE, THINK_OPEN};
 use crate::dialect::{self, Body};
 use fantastic_bundle::py_strip;
 use serde_json::{json, Map, Value};
@@ -266,7 +265,8 @@ impl PartSplitter {
 
     fn step(&mut self, out: &mut Vec<PartEvent>) -> bool {
         // Look for the next markup that changes the part: the thinking boundary.
-        let opens: &[&str] = if self.in_think { &[THINK_CLOSE] } else { &[THINK_OPEN] };
+        let g = crate::grammar::Grammar::shipped();
+        let opens: &[&str] = if self.in_think { &[g.think_close()] } else { &[g.think_open()] };
         let Some((i, tag)) = self.first_hit(opens) else {
             let cut = self.buf.len() - held_tail(&self.buf, opens);
             let prose = self.buf[..cut].to_string();
@@ -277,7 +277,7 @@ impl PartSplitter {
         let before = self.buf[..i].to_string();
         self.text(out, &before);
         self.close_text_part(out);
-        self.in_think = tag == THINK_OPEN;
+        self.in_think = tag == g.think_open();
         self.buf.drain(..i + tag.len());
         if self.in_think {
             // THE THOUGHT OPENS AT ITS MARKER (#973): a model thinking with no text to show
@@ -294,19 +294,24 @@ impl PartSplitter {
 /// (a call is not prose); and the lines that name each call not sent
 /// (`[a send call to notes was not sent]`).
 fn prose_and_unsent(text: &str) -> (String, Vec<String>) {
+    let g = crate::grammar::Grammar::shipped();
+    let (target_id, to) = (
+        format!("/{}/{}", g.key("routing"), g.route("target_id")),
+        format!("/{}/{}", g.key("routing"), g.route("to")),
+    );
     let (mut prose, mut lines, mut at) = (String::new(), Vec::new(), 0usize);
-    for f in dialect::scan(text) {
+    for f in dialect::scan(g, text) {
         prose.push_str(&text[at..f.start]);
         at = f.end;
         let (name, to) = match &f.body {
             Body::Call(c) => (
                 c.name.clone(),
                 c.arguments
-                    .pointer("/routing/target_id")
+                    .pointer(&target_id)
                     .and_then(Value::as_str)
                     .map(str::to_string)
                     .or_else(|| {
-                        c.arguments.pointer("/routing/to").and_then(Value::as_array).map(|a| {
+                        c.arguments.pointer(&to).and_then(Value::as_array).map(|a| {
                             a.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(", ")
                         })
                     })
@@ -314,7 +319,7 @@ fn prose_and_unsent(text: &str) -> (String, Vec<String>) {
             ),
             Body::Open => {
                 let held = &text[f.start..];
-                (field_of(held, "name").unwrap_or_else(|| "call".to_string()), field_of(held, "target_id"))
+                (field_of(held, g.key("name")).unwrap_or_else(|| "call".to_string()), field_of(held, g.route("target_id")))
             }
             Body::Bad(_) => continue,
         };

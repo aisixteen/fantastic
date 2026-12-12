@@ -209,7 +209,7 @@ impl Kernel {
         rx.await.unwrap_or_else(|_| {
             Outcome::refused(crate::refusal::refusal(
                 crate::refusal::TRANSPORT_ERROR,
-                "lifecycle_call: the settle was never delivered",
+                crate::refusal::text("lifecycle_call.undelivered", &[]),
             ))
         })
     }
@@ -227,20 +227,20 @@ impl Kernel {
         if super::IN_BOOKKEEPING.try_with(|b| *b).unwrap_or(false) {
             return Err(crate::refusal::refusal(
                 crate::refusal::BAD_ARG,
-                "defer: a kernel bookkeeping run answers no call, so it has no settle to defer",
+                crate::refusal::text("defer.bookkeeping", &[]),
             ));
         }
         let Some(pid) = current_task() else {
             return Err(crate::refusal::refusal(
                 crate::refusal::BAD_ARG,
-                "defer: only a running dispatch can defer its settle",
+                crate::refusal::text("defer.not_running", &[]),
             ));
         };
         let mut slots = self.defers.lock();
         if slots.contains_key(&pid.0) {
             return Err(crate::refusal::refusal(
                 crate::refusal::BAD_ARG,
-                format!("defer: execution {pid} already deferred its settle"),
+                crate::refusal::text("defer.twice", &[("pid", &pid.to_string())]),
             ));
         }
         let (tx, rx) = tokio::sync::oneshot::channel();
@@ -399,11 +399,9 @@ impl Kernel {
                         // running; only this caller's delivery gave up.
                         let mut r = crate::refusal::refusal(
                             crate::refusal::TIMEOUT,
-                            format!(
-                                "send: joined execution {execution_id} did not settle \
-                                 within this caller's {}s wait; the execution itself \
-                                 keeps running",
-                                d.shown(),
+                            crate::refusal::text(
+                                "send.join_timeout",
+                                &[("execution_id", &execution_id.to_string()), ("secs", &d.shown())],
                             ),
                         );
                         crate::refusal::with(&mut r, "task_id", json!(execution_id));
@@ -415,7 +413,7 @@ impl Kernel {
             Err((deliver, Some(out))) => deliver(*out),
             Err((deliver, None)) => deliver(Outcome::refused(crate::refusal::refusal(
                 crate::refusal::TRANSPORT_ERROR,
-                "the execution being joined went away",
+                crate::refusal::text("send.join_gone", &[]),
             ))),
         }
     }

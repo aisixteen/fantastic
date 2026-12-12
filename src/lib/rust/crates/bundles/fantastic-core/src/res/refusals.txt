@@ -1,0 +1,36 @@
+@@ raised
+{class}: {message}
+
+@@ loader.outside_state
+loader address {address} is outside the state folder {state}
+
+@@ own_tree
+{verb}: the kernel's own tree is written only by the operator — an agent's record changes through update_agent
+
+@@ own_tree.hint
+update_agent id=<id> …  (needs update_agent granted on the root)
+
+@@ folder.refused
+bundles/{name}: {why}
+
+@@ folder.bad_name
+a bundle folder is named with letters, digits, _ and - (the name is its instances' handler_module)
+
+@@ folder.shadows
+{name} is a built-in bundle — a folder may not shadow it
+
+@@ folder.no_manifest
+no bundle.yaml
+
+@@ folder.manifest_parse
+bundle.yaml does not parse: {e}
+
+@@ folder.manifest_not_mapping
+bundle.yaml is not a mapping
+
+@@ folder.base_required
+base: required — the bundle it extends
+
+@@ folder.sentence_required
+sentence: required — one line saying what it is
+

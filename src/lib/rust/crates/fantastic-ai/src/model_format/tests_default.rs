@@ -4,6 +4,7 @@
 //! a recorded history, and what is not a call (a mention, a quote, a foreign form) is
 //! reported or left alone as before.
 
+use crate::grammar::Grammar;
 use serde_json::{json, Value};
 
 use super::read::{answer_of, read};
@@ -27,7 +28,7 @@ fn send(arguments: Value) -> Call {
 fn round_trip(calls: &[Call]) {
     let text = calls
         .iter()
-        .map(|c| format!("go\n{}", render_call(c)))
+        .map(|c| format!("go\n{}", render_call(Grammar::shipped(), c)))
         .collect::<Vec<_>>()
         .join("\n");
     assert_eq!(of(DEFAULT).dialect.render_text(&text).expect("renders"), text, "the render is the identity");
@@ -35,7 +36,7 @@ fn round_trip(calls: &[Call]) {
     assert_eq!(r.bad, None, "{text}");
     assert!(!r.open && !r.cut, "{text}");
     assert_eq!(r.text, text);
-    let got = calls_of(&r.text);
+    let got = calls_of(Grammar::shipped(), &r.text);
     assert_eq!(got.len(), calls.len(), "{text}");
     for (g, want) in got.iter().zip(calls) {
         assert_eq!(g.name, want.name, "{text}");
@@ -78,7 +79,7 @@ fn roundtrip_bytes() {
     ] {
         let c = send(json!({"routing": {"target_id": "notes"}, "payload": {"type": "write", "path": "a.md", "bytes": body}}));
         round_trip(std::slice::from_ref(&c));
-        let got = calls_of(&render_call(&c));
+        let got = calls_of(Grammar::shipped(), &render_call(Grammar::shipped(), &c));
         assert_eq!(got[0].arguments["payload"]["bytes"], json!(body));
     }
 }
@@ -147,7 +148,7 @@ fn roundtrip_stop() {
 // R9: the not-a-tool refusal lists the tools as `TOOLS` has them
 #[test]
 fn golden_tool_list() {
-    let r = read(&render_call(&call("grep", json!({}))), of(DEFAULT)).bad.expect("a refusal");
+    let r = read(&render_call(Grammar::shipped(), &call("grep", json!({}))), of(DEFAULT)).bad.expect("a refusal");
     assert!(r.contains(&format!("the tools are {}.", TOOLS.join(", "))), "{r}");
     assert_eq!(TOOLS.len(), 6);
     assert_eq!(TOOLS.last(), Some(&"stop"));
@@ -182,13 +183,13 @@ fn hermes_form_is_foreign() {
     let hermes = "<tool_call>\n{\"name\": \"send\", \"arguments\": {\"routing\": {\"target_id\": \"notes\"}, \"payload\": {\"type\": \"read\"}}}\n</tool_call>";
     let r = report_head(hermes).expect("reported");
     assert!(r.starts_with("[malformed call — nothing ran]"), "{r}");
-    assert!(calls_of(hermes).is_empty());
+    assert!(calls_of(Grammar::shipped(), hermes).is_empty());
 }
 
 // S10: a call that is not JSON, a wrapped call, a JSON call in another shape: each reported, none runs
 #[test]
 fn bad_calls_are_reported_and_none_runs() {
-    let good = render_call(&send(json!({"routing": {"target_id": "n"}, "payload": {"type": "reflect"}})));
+    let good = render_call(Grammar::shipped(), &send(json!({"routing": {"target_id": "n"}, "payload": {"type": "reflect"}})));
     for bad in [
         "{\"name\": \"send\", \"arguments\": {oops}".to_string(),
         format!("<tool_use>\n{good}\n</tool_use>"),
@@ -196,18 +197,18 @@ fn bad_calls_are_reported_and_none_runs() {
     ] {
         let r = read(&bad, of(DEFAULT));
         assert!(r.bad.is_some(), "{bad}");
-        assert!(calls_of(&r.text).is_empty(), "{bad}");
+        assert!(calls_of(Grammar::shipped(), &r.text).is_empty(), "{bad}");
     }
 }
 
 // S14: an opener in a fence, in inline code, in a quoted example: a mention, no call
 #[test]
 fn an_opener_in_code_is_a_mention() {
-    let done = render_call(&call("done", json!({})));
+    let done = render_call(Grammar::shipped(), &call("done", json!({})));
     for text in [format!("Write it like this:\n```\n{done}\n```\nThat is all."), format!("Use `{done}` to end.")] {
         let r = read(&text, of(DEFAULT));
         assert_eq!(r.bad, None, "{text}");
-        assert!(calls_of(&answer_of(&r.text)).is_empty(), "a call in code is a mention: {text}");
+        assert!(calls_of(Grammar::shipped(), &answer_of(Grammar::shipped(), &r.text)).is_empty(), "a call in code is a mention: {text}");
     }
 }
 
@@ -215,12 +216,12 @@ fn an_opener_in_code_is_a_mention() {
 #[test]
 fn a_stop_needs_its_reason() {
     for args in [json!({}), json!({"reason": ""}), json!({"reason": "   "})] {
-        let r = read(&render_call(&call("stop", args.clone())), of(DEFAULT));
+        let r = read(&render_call(Grammar::shipped(), &call("stop", args.clone())), of(DEFAULT));
         assert!(r.bad.is_some(), "{args}");
     }
-    let r = read(&render_call(&call("stop", json!({"reason": "cannot go on"}))), of(DEFAULT));
+    let r = read(&render_call(Grammar::shipped(), &call("stop", json!({"reason": "cannot go on"}))), of(DEFAULT));
     assert_eq!(r.bad, None);
-    assert_eq!(calls_of(&r.text).len(), 1);
+    assert_eq!(calls_of(Grammar::shipped(), &r.text).len(), 1);
 }
 
 // S12 (what is written is the guard's own call): a destructive exec call is reported
@@ -229,7 +230,7 @@ fn a_stop_needs_its_reason() {
 fn a_destructive_command_is_left_out_of_the_rewrite() {
     let wrapped = format!(
         "Running it now.\n<tool_call>{}</tool_call>",
-        render_call(&send(json!({
+        render_call(Grammar::shipped(), &send(json!({
             "routing": {"target_id": "sh"},
             "payload": {"type": "run", "command": "git reset --hard origin/main"},
         })))
@@ -249,11 +250,11 @@ fn marker_in_bytes() {
             "routing": {"target_id": "notes"},
             "payload": {"type": "write", "path": "a.md", "bytes": body},
         }));
-        let text = format!("<think>plan</think>{}", render_call(&call));
+        let text = format!("<think>plan</think>{}", render_call(Grammar::shipped(), &call));
         let r = read(&text, of(DEFAULT));
         assert_eq!(r.bad, None, "{body}");
         assert_eq!(r.text, text, "{body}");
-        let got = calls_of(&answer_of(&text));
+        let got = calls_of(Grammar::shipped(), &answer_of(Grammar::shipped(), &text));
         assert_eq!(got.len(), 1, "{body}");
         assert_eq!(got[0].arguments["payload"]["bytes"], json!(body));
     }
@@ -262,7 +263,7 @@ fn marker_in_bytes() {
 // S16: a name that is not a tool: the report lists `TOOLS`, in the resource's words
 #[test]
 fn not_a_tool() {
-    let text = render_call(&call("grep", json!({"query": "x"})));
+    let text = render_call(Grammar::shipped(), &call("grep", json!({"query": "x"})));
     let r = report_head(&text).expect("reported");
     assert!(r.contains("\"grep\" is not a tool"), "{r}");
     let whole = read(&text, of(DEFAULT)).bad.expect("reported");
@@ -273,7 +274,7 @@ fn not_a_tool() {
 // S25: the reason's report is the resource's, and shows the call to write
 #[test]
 fn the_stop_report_shows_the_call_to_write() {
-    let r = read(&render_call(&call("stop", json!({}))), of(DEFAULT)).bad.expect("reported");
+    let r = read(&render_call(Grammar::shipped(), &call("stop", json!({}))), of(DEFAULT)).bad.expect("reported");
     assert!(r.starts_with("[malformed call — nothing ran] "), "{r}");
     assert!(r.contains(r#"{"name":"stop","arguments":{"reason":"#), "{r}");
 }
@@ -326,7 +327,7 @@ fn open_call_names_its_head() {
         let r = read(text, of(DEFAULT));
         assert!(r.open, "{text}");
         assert_eq!(r.bad, None, "{text}");
-        assert!(calls_of(&r.text).is_empty(), "{text}");
+        assert!(calls_of(Grammar::shipped(), &r.text).is_empty(), "{text}");
         let marker = crate::stream_parts::cut_marker(text, "stopped");
         assert!(marker.ends_with(want), "{text}: {marker}");
     }
@@ -350,22 +351,22 @@ fn golden_corpus() {
     let cases: Vec<(String, Vec<&str>, bool)> = vec![
         (String::new(), vec![], false),
         ("plain words, no call".into(), vec![], false),
-        (render_call(&read_a), vec!["send"], false),
-        (format!("first\n{}\nthen\n{}", render_call(&read_a), render_call(&done)), vec!["send", "done"], false),
-        (render_call(&write), vec!["send"], false),
-        (format!("<think>{}</think>\n{}", render_call(&read_a), render_call(&done)), vec!["done"], false),
-        (format!("{}\n```\n", render_call(&done)), vec!["done"], false),
+        (render_call(Grammar::shipped(), &read_a), vec!["send"], false),
+        (format!("first\n{}\nthen\n{}", render_call(Grammar::shipped(), &read_a), render_call(Grammar::shipped(), &done)), vec!["send", "done"], false),
+        (render_call(Grammar::shipped(), &write), vec!["send"], false),
+        (format!("<think>{}</think>\n{}", render_call(Grammar::shipped(), &read_a), render_call(Grammar::shipped(), &done)), vec!["done"], false),
+        (format!("{}\n```\n", render_call(Grammar::shipped(), &done)), vec!["done"], false),
         ("{\"name\":\"done\"".into(), vec![], false),
         // a call without arguments is malformed (no default of {}, owner 2026-12-03)
         ("{\"name\":\"done\"}".into(), vec![], true),
-        (format!("<tool_call>{}</tool_call>", render_call(&done)), vec![], true),
-        (render_call(&call("grep", json!({}))), vec![], true),
+        (format!("<tool_call>{}</tool_call>", render_call(Grammar::shipped(), &done)), vec![], true),
+        (render_call(Grammar::shipped(), &call("grep", json!({}))), vec![], true),
     ];
     for (text, names, bad) in cases {
         let r = read(&text, of(DEFAULT));
         assert_eq!(r.text, text, "{text:?}");
         assert_eq!(r.bad.is_some(), bad, "{text:?}: {:?}", r.bad);
-        let got: Vec<String> = calls_of(&answer_of(&r.text)).into_iter().map(|c| c.name).collect();
+        let got: Vec<String> = calls_of(Grammar::shipped(), &answer_of(Grammar::shipped(), &r.text)).into_iter().map(|c| c.name).collect();
         assert_eq!(got, names, "{text:?}");
     }
 }
@@ -377,7 +378,7 @@ const INVOKE: &str = "<invoke name=\"send\">\n<parameter name=\"routing\">{\"tar
 // re-asked whole, alone or next to a valid call, and the report shows the block
 #[test]
 fn a_native_block_fails_an_answer_of_our_form() {
-    let done = render_call(&call("done", json!({})));
+    let done = render_call(Grammar::shipped(), &call("done", json!({})));
     for text in [format!("Sending.\n{INVOKE}"), format!("{INVOKE}\n{INVOKE}"), format!("Reading it.\n{INVOKE}\n{done}")] {
         let r = read(&text, of(DEFAULT));
         let bad = r.bad.unwrap_or_else(|| panic!("re-asked: {text}"));
@@ -391,7 +392,7 @@ fn a_native_block_fails_an_answer_of_our_form() {
     }
     // a call's argument holding the markup as its text is a value: the answer stands, and a
     // context holding it as a row is not refused either (one test for both)
-    let write = render_call(&send(json!({"routing": {"target_id": "notes"}, "payload": {"type": "write", "path": "a.md", "bytes": "<tool_call>x</tool_call>"}})));
+    let write = render_call(Grammar::shipped(), &send(json!({"routing": {"target_id": "notes"}, "payload": {"type": "write", "path": "a.md", "bytes": "<tool_call>x</tool_call>"}})));
     let text = format!("{write}\n{done}");
     assert_eq!(read(&text, of(DEFAULT)).bad, None, "{text}");
     assert_eq!(super::pass::mixed_forms(of(DEFAULT), &[json!({"role": "assistant", "content": text})], &[]), None);
@@ -403,6 +404,6 @@ fn an_invoke_block_is_the_call_of_an_xml_chat() {
     let text = format!("Reading it.\n{INVOKE}\n<invoke name=\"done\">\n</invoke>");
     let r = read(&text, of(crate::dialect::XML_ID));
     assert_eq!(r.bad, None, "{text}");
-    let got: Vec<String> = calls_of(&r.text).into_iter().map(|c| c.name).collect();
+    let got: Vec<String> = calls_of(Grammar::shipped(), &r.text).into_iter().map(|c| c.name).collect();
     assert_eq!(got, ["send", "done"]);
 }

@@ -7,4 +7,4 @@ use serde::Deserialize;
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct Record {}
 
-fantastic_kernel::record!(Record);
+fantastic_kernel::record!(texts: crate::SCHEMA_TEXTS; Record);

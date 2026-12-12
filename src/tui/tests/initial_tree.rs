@@ -72,3 +72,26 @@ async fn the_booted_tree_equals_the_initial_tree() {
         let _ = std::fs::remove_dir_all(p);
     }
 }
+
+/// THE STDIO FENCE: a `stdio_backend` record names the program the host runs, so only the
+/// person's legs hold a create line on it (the web agent's cap, the page leg `canvas_ws`,
+/// and the canvas that carries out their creates). The coding CLI's leg (`mcp`) and the
+/// open sub-canvas (`canvas_garage`), where model-driven agents work, hold none.
+#[test]
+fn only_the_persons_legs_hold_a_create_line_on_stdio_backend() {
+    fn walk(list: &Value, holders: &mut Vec<String>) {
+        for e in list.as_array().into_iter().flatten() {
+            for line in e.get("can").and_then(Value::as_object).into_iter().flat_map(|m| m.values()) {
+                if line["create"]["what"].get("stdio_backend.tools").is_some() {
+                    holders.push(e["id"].as_str().expect("an id").to_string());
+                }
+            }
+            walk(&e["agents"], holders);
+        }
+    }
+    let doc: Value = serde_yaml::from_str(include_str!("../blueprint.yaml")).expect("the blueprint parses");
+    let mut holders = Vec::new();
+    walk(&doc["agents"], &mut holders);
+    holders.sort();
+    assert_eq!(holders, ["canvas_root", "canvas_ws", "web"]);
+}

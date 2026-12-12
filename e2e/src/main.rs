@@ -45,16 +45,84 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::registry::PROBES;
+    use fantastic_e2e::probe::Probe;
+    use fantastic_e2e::runner::{check_registry, check_rosters};
+    use fantastic_e2e::suite::{check_muted, load, TestCase};
+
+    /// The fewest test cells and compiled-in probes the registry guard reads (161 probes and as
+    /// many test dirs on 2026-12-11): a wrong root or a symlink that reads none fails here (#928).
+    const MIN_TESTS: usize = 150;
+    const MIN_PROBES: usize = 150;
+
+    fn suite() -> Vec<TestCase> {
+        let h = fantastic_e2e::Harness::base();
+        load(&h.repo, &h.test_roots).unwrap()
+    }
 
     /// The tree as checked in: every `runner: probe.rs` test has its probe, each
     /// probe plays its own `test.yaml` id.
     #[test]
     fn the_checked_in_registry_matches_the_suite() {
-        let h = fantastic_e2e::Harness::base();
-        let all = fantastic_e2e::suite::load(&h.repo, &h.test_roots).unwrap();
-        assert!(!all.is_empty(), "no ported tests found");
-        assert_eq!(fantastic_e2e::runner::check_registry(&all, PROBES), Vec::<String>::new());
-        assert!(fantastic_e2e::suite::check_muted(&all).is_empty());
-        assert!(fantastic_e2e::runner::check_rosters(&all, PROBES).is_empty());
+        let all = suite();
+        assert!(all.len() >= MIN_TESTS, "the guard read {} test cells, fewer than {MIN_TESTS}: a scan that reads nothing proves nothing", all.len());
+        assert!(PROBES.len() >= MIN_PROBES, "{} probes are compiled in, fewer than {MIN_PROBES}", PROBES.len());
+        assert_eq!(check_registry(&all, PROBES), Vec::<String>::new());
+        assert!(check_muted(&all).is_empty());
+        assert!(check_rosters(&all, PROBES).is_empty());
+    }
+
+    /// THE NEGATIVE CONTROL of `the_checked_in_registry_matches_the_suite` (#928): the real suite
+    /// and registry, each with one planted violation of each kind, fail the guard, and each
+    /// refusal names its plant. The suite and registry plants are in memory; the roster plant is a
+    /// copy of a real `kernel.yaml` in a temp dir, removed at the end. Nothing in the tree changes.
+    #[test]
+    fn planted_registry_violations_fail_the_guard_by_name() {
+        let all = suite();
+        let base = all[0].clone();
+
+        // a test dir that declares `runner: probe.rs` with no probe compiled in
+        let mut no_probe = base.clone();
+        no_probe.rel = "e2e/tests/planted/P1_no_probe".into();
+        // a probe that plays another id than its dir's `test.yaml`
+        let mut wrong_id = base.clone();
+        wrong_id.id = "planted_id".into();
+        let mut cells = all.clone();
+        cells.extend([no_probe, wrong_id]);
+        // a probe compiled in for a dir that declares no `runner: probe.rs`
+        let mut reg: Vec<(&'static str, &'static Probe)> = PROBES.to_vec();
+        reg.push(("e2e/tests/planted/P2_orphan", PROBES[0].1));
+        assert_eq!(
+            check_registry(&cells, &reg),
+            vec![
+                format!("{}: probe.rs plays id {:?}, test.yaml declares \"planted_id\"", base.rel, base.id.split(':').next().unwrap()),
+                "e2e/tests/planted/P1_no_probe: test.yaml declares runner: probe.rs, but no probe.rs is compiled in".to_string(),
+                "e2e/tests/planted/P2_orphan: probe.rs, but its test.yaml does not declare runner: probe.rs".to_string(),
+            ]
+        );
+
+        // a `muted:` that names no issue
+        let mut mute = base.clone();
+        mute.doc.insert("muted".into(), serde_json::json!("waits for nothing in particular"));
+        assert_eq!(
+            check_muted(&[mute.clone()]),
+            vec![format!("{}/{}: muted: \"waits for nothing in particular\" is not '#<issue>: <one-line reason>'", mute.group, mute.id)]
+        );
+
+        // a `kernel.yaml` that lost the last agent its probe declares
+        let rostered = all
+            .iter()
+            .find(|t| t.dir.join("kernel.yaml").is_file() && PROBES.iter().any(|(rel, p)| *rel == t.rel && !p.roster.is_empty()))
+            .expect("a real test with a kernel.yaml and a probe roster");
+        let n = PROBES.iter().find(|(rel, _)| *rel == rostered.rel).unwrap().1.roster.len();
+        let text = std::fs::read_to_string(rostered.dir.join("kernel.yaml")).unwrap();
+        let mut doc: serde_json::Value = serde_yaml::from_str(&text).unwrap();
+        doc["roster"].as_array_mut().expect("a roster list").pop();
+        let tmp = fantastic_e2e::oslayer::mkdtemp("e2e-unit-planted-roster-").unwrap();
+        std::fs::write(tmp.join("kernel.yaml"), serde_yaml::to_string(&doc).unwrap()).unwrap();
+        let mut planted = rostered.clone();
+        planted.dir = tmp.clone();
+        let got = check_rosters(&[planted], PROBES);
+        std::fs::remove_dir_all(&tmp).unwrap();
+        assert_eq!(got, vec![format!("{}/{}: kernel.yaml declares {} agents, probe.rs declares {n}", rostered.group, rostered.id, n - 1)]);
     }
 }

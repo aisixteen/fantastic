@@ -384,7 +384,7 @@ fn seen() -> &'static Seen {
 
 mod pics_verbs {
     use crate::declared::{Capabilities, Complete};
-    fantastic_kernel::verbs! { "complete" => Complete, "capabilities" => Capabilities }
+    fantastic_kernel::verbs! { texts: fantastic_kernel::test_support::NO_TEXTS; "complete" => Complete, "capabilities" => Capabilities }
 }
 
 #[async_trait]

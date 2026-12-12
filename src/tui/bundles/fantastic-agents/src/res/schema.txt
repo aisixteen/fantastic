@@ -1,0 +1,20 @@
+@@ record.Record
+The agent list's own record fields.
+
+@@ record.Record.person_id
+The person whose open questions it counts and lists (an agent id).
+
+@@ record.Record.files_id
+The files agent whose folder the tree shows and watches (an agent id).
+
+@@ verb.boot
+The kernel starts the agent list: from here on it follows the kernel (agents created, deleted and updated, each chat's call phase, the person's open questions, the project's files added and removed) and publishes each change on its own inbox. Idempotent. Answers {following: true}.
+
+@@ verb.web_call
+THE WEB SIDE of this agent: the one way in from its renderer (`agent.call(payload)` in the page). `payload.type` names what the renderer asks; the agent answers only the types it codes, validates its own payload, and refuses the rest. Everything in one page is trusted (the user's responsibility).
+
+@@ verb.web_call.payload
+What the renderer asks: an object whose `type` names it.
+
+@@ verb.web_call.payload.type
+What the renderer asks.

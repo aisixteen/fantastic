@@ -10,5 +10,6 @@ use serde::Deserialize;
 pub struct Boot {}
 
 fantastic_kernel::verbs! {
+    texts: crate::SCHEMA_TEXTS;
     "boot" => Boot,
 }

@@ -45,7 +45,7 @@ fn loopback() -> String {
     "127.0.0.1".to_string()
 }
 
-static WIRE: Verb = Verb::of::<Wire>("wire");
+static WIRE: Verb = Verb::of::<Wire>("wire", &fantastic_kernel::test_support::NO_TEXTS);
 
 fn call(v: Value) -> Result<Value, Value> {
     validate("wire", WIRE.schema(), &v)
@@ -187,7 +187,7 @@ fn a_running_program_declares_verbs_the_same_engine_checks() {
 #[test]
 fn a_program_cannot_declare_a_reserved_or_repeated_or_malformed_verb() {
     let reg = DynRegistry::new();
-    let reserved: &[&[Verb]] = &[&[Verb::of::<Wire>("wire")]];
+    let reserved: &[&[Verb]] = &[&[Verb::of::<Wire>("wire", &fantastic_kernel::test_support::NO_TEXTS)]];
     for (decl, why) in [
         (json!([{"name":"wire","inputSchema":{}}]), "already a verb"),
         (

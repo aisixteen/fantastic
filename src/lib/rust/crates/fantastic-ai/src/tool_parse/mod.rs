@@ -32,6 +32,7 @@ mod tests_malformed;
 mod tests_render;
 
 use crate::dialect::Body;
+use crate::grammar::Grammar;
 
 pub use render::{render_call, render_reply};
 pub use shape::{mint_call_id, ToolCall};
@@ -39,9 +40,9 @@ pub use shape::{mint_call_id, ToolCall};
 /// The argument a call's BODY rides in: a file's text, a patch.
 pub const BODY: &str = "bytes";
 
-/// The tools. Any other `name` is refused with the shape — a verb is `type` in the
-/// payload of a `send`, never the tool name. `stop` ends the chain as failed, with its
-/// `reason` (#766, 1.8).
+/// The tools' ids (the grammar spells each, [`Grammar::tool`]). Any other `name` is refused
+/// with the shape — a verb is `type` in the payload of a `send`, never the tool name. `stop`
+/// ends the chain as failed, with its `reason` (#766, 1.8).
 pub const TOOLS: [&str; 6] = [
     "send",
     "done",
@@ -51,7 +52,7 @@ pub const TOOLS: [&str; 6] = [
     "stop",
 ];
 
-/// The names `routing` holds: where a `send` goes, where the answer goes, what it is
+/// The ids of the names `routing` holds (the grammar spells each, [`Grammar::route`]): where a `send` goes, where the answer goes, what it is
 /// for, and the kernel's per-item bounds. `id` is the kernel item's caller-chosen
 /// execution name. The verb's arguments are in `payload`, taken whole, so a payload `id`
 /// (`delete_agent`, `update_agent`, …) reaches the target.
@@ -73,12 +74,12 @@ pub const ROUTING: [&str; 8] = [
 /// generating before it closed, so nothing is dispatched — the pass's cut marker names
 /// it as not sent ([`crate::stream_parts::cut_marker`]).
 #[must_use]
-pub fn calls_of(text: &str) -> Vec<ToolCall> {
-    markup::scan(text)
+pub fn calls_of(g: &Grammar, text: &str) -> Vec<ToolCall> {
+    markup::scan(g, text)
         .into_iter()
         .filter(markup::Scanned::dispatchable)
         .filter_map(|s| match s.found.body {
-            Body::Call(c) => from_call::tool_call(&c).ok(),
+            Body::Call(c) => from_call::tool_call(g, &c).ok(),
             _ => None,
         })
         .collect()
@@ -91,10 +92,10 @@ pub fn calls_of(text: &str) -> Vec<ToolCall> {
 /// block verbatim makes the error self-amplifying, each report seeding the next.
 /// Breaking each call's opening brace is enough.
 #[must_use]
-pub fn defang(text: &str) -> String {
+pub fn defang(g: &Grammar, text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut at = 0usize;
-    while let Some(k) = crate::dialect::next_call(text, at) {
+    while let Some(k) = crate::dialect::next_call(g, text, at) {
         out.push_str(&text[at..k]);
         out.push('\u{FF5B}');
         at = k + 1;

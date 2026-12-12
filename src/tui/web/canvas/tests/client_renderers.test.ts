@@ -100,6 +100,14 @@ function rig(sources: Record<string, string | null>, modules: Record<string, { m
       sent.push([person, { type: "answer_inquiry", re, answer }]);
       return { answered: true };
     },
+    status: async (target) => {
+      sent.push([target, { type: "status" }]);
+      return { jobs: [] };
+    },
+    schedules: async (target) => {
+      sent.push([target, { type: "list" }]);
+      return { schedules: [] };
+    },
     reflect: async (target, args) => {
       reflected.push([target, args]);
       return { id: target, sentence: `${target} reflected`, n: reflected.length };
@@ -202,6 +210,35 @@ test("page_answer_goes_to_the_person_not_the_agent", async () => {
   const out = await (ctx as unknown as RendererCtx).page.answer("user", 7, "yes");
   assert.deepEqual(sent[sent.length - 1], ["user", { type: "answer_inquiry", re: 7, answer: "yes" }], "the page's own call on the person, not a web_call on the chat");
   assert.deepEqual(out, { answered: true });
+});
+
+// #1002: the agent list reads an exec agent's jobs and a scheduler's schedules as the page's leg,
+// each its own verb on that agent (`status`, `list`), never a web_call on the list itself
+test("page_jobs_and_schedules_are_the_legs_own_reads_of_the_holder", async () => {
+  let ctx: RendererCtx | null = null;
+  const { r, sent } = rig({ agents: "L" }, { L: { mount: (c) => void (ctx = c) } });
+  await r.mount("agents", new El("div") as unknown as HTMLElement, { name: "agents" });
+  const page = (ctx as unknown as RendererCtx).page;
+  assert.deepEqual(await page.jobs("worker_exec"), { jobs: [] });
+  assert.deepEqual(sent[sent.length - 1], ["worker_exec", { type: "status" }]);
+  assert.deepEqual(await page.schedules("cadencer"), { schedules: [] });
+  assert.deepEqual(sent[sent.length - 1], ["cadencer", { type: "list" }]);
+});
+
+// #1002: a watch of another agent ends with the frame that made it, as its own events' ear does
+test("page_watch_of_another_agent_ends_with_the_frame", async () => {
+  let ctx: RendererCtx | null = null;
+  const { r, watching } = rig({ agents: "L" }, { L: { mount: (c) => void (ctx = c) } });
+  await r.mount("agents", new El("div") as unknown as HTMLElement, { name: "agents" });
+  const page = (ctx as unknown as RendererCtx).page;
+  const off = page.watch("worker_exec", () => {});
+  page.watch("cadencer", () => {});
+  assert.deepEqual([...watching].sort(), ["cadencer", "worker_exec"]);
+  off();
+  assert.deepEqual(watching, ["cadencer"], "its own off ends one watch");
+  r.unmount("agents");
+  await flush();
+  assert.deepEqual(watching, [], "the frame's end ends the rest");
 });
 
 test("ctx_reflect_is_the_plain_reflect_read_before_mount", async () => {

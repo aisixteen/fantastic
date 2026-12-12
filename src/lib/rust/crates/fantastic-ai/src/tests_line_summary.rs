@@ -3,6 +3,7 @@
 //! on the chat's inbox and read back from the history at boot; offered only when the
 //! record sets `line_summaries`; and a stretch's latest line is its fold's title.
 
+use crate::grammar::Grammar;
 use super::*;
 use crate::constants::MAX_TITLE;
 use crate::line_summary::{clean, last_in, of_span, EVENT, FIELD};
@@ -83,7 +84,7 @@ fn lines_published(evs: &[Value]) -> Vec<Value> {
 
 #[test]
 fn the_call_parses_in_our_grammar_and_its_line_is_trimmed_to_one_capped_line() {
-    let calls = crate::tool_parse::calls_of(&line("  reading\n   the   spec  "));
+    let calls = crate::tool_parse::calls_of(Grammar::shipped(), &line("  reading\n   the   spec  "));
     assert_eq!(calls.len(), 1);
     assert_eq!(calls[0].name, "line_summary");
     assert_eq!(calls[0].arguments["text"], "  reading\n   the   spec  ");
@@ -271,6 +272,11 @@ async fn at_boot_the_chat_restores_its_last_line_from_its_history() {
         json!({"text": "the newest line", "ts": 1234.5}),
         "{r}"
     );
+    // a follower that starts after the boot reads the same line from the state
+    assert_eq!(
+        crate::line_summary::held(&kernel, &agent),
+        Some(("the newest line".to_string(), 1234.5))
+    );
     let mut evs = Vec::new();
     while let Some(v) = rx.try_recv() {
         evs.push(v.into_payload());
@@ -407,17 +413,12 @@ async fn a_stretchs_latest_line_is_its_folds_title_and_the_summariser_writes_the
     let (answers, s) = folded(&kernel, &agent).await;
     let rows = store(&kernel, &agent).await;
     let fs = folds(&rows);
-    // a fold over the chains' rows is titled by its stretch's latest line; a fold of
-    // folds holds no answer, so no line: the summariser's title
+    // a fold is titled by the latest line of the answers it covers, through its member
+    // folds: a fold made only of folds is titled by the newest line they cover (#709)
     let mut leaves = 0;
     for f in &fs {
-        let refs: Vec<i64> = f["refs"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .filter_map(Value::as_i64)
-            .collect();
-        let Some(last) = answers.iter().rfind(|(id, _)| refs.contains(id)) else {
+        let covered = covered_ids(&rows, f);
+        let Some(last) = answers.iter().rfind(|(id, _)| covered.contains(id)) else {
             assert_eq!(f["title"], "SUMMARISER TITLE", "{f}");
             continue;
         };
@@ -451,6 +452,18 @@ async fn a_stretchs_latest_line_is_its_folds_title_and_the_summariser_writes_the
     assert_eq!((bodies, titled), (leaves, fs.len() - leaves), "{asks:?}");
 }
 
+/// The ids of the non-fold rows `fold` covers, through its member folds.
+fn covered_ids(rows: &[Value], fold: &Value) -> Vec<i64> {
+    let mut out = Vec::new();
+    for r in fold["refs"].as_array().unwrap().iter().filter_map(Value::as_i64) {
+        match rows.iter().find(|x| x["id"] == r) {
+            Some(m) if m["kind"] == "fold" => out.extend(covered_ids(rows, m)),
+            _ => out.push(r),
+        }
+    }
+    out
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn not_offered_a_fold_keeps_the_summarisers_title() {
     let tmp = TempDir::new().unwrap();
@@ -466,6 +479,40 @@ async fn not_offered_a_fold_keeps_the_summarisers_title() {
     assert!(
         (0..s.passes_served()).all(|n| s.request(n).contains("First line: a one-sentence title"))
     );
+}
+
+/// A fold made only of folds holds no answer row: its title is the newest line the
+/// answers under its folds wrote (#709); a member whose refs are pruned adds none.
+#[tokio::test]
+async fn a_fold_of_folds_is_titled_by_the_newest_line_its_folds_cover() {
+    let tmp = TempDir::new().unwrap();
+    let (kernel, agent) = mk_kernel(&tmp, "ls_fold_of_folds").await;
+    offer(&kernel, &agent).await;
+    let fold = |id: i64, refs: &[i64], title: &str| json!({"role": "user", "id": id, "kind": "fold", "refs": refs, "title": title, "content": format!("[fold {id}] \"{title}\"")});
+    let rows = vec![
+        json!({"role": "user", "id": 1, "content": "task a"}),
+        json!({"role": "assistant", "id": 2, "content": format!("{} {DONE}", line("line a"))}),
+        json!({"role": "user", "id": 3, "content": "task b"}),
+        json!({"role": "assistant", "id": 4, "content": format!("{} {DONE}", line("line b"))}),
+        json!({"role": "user", "id": 5, "content": "task c"}),
+        json!({"role": "assistant", "id": 6, "content": format!("ok {DONE}")}),
+        fold(10, &[1, 2], "line a"),
+        fold(11, &[3, 4], "line b"),
+        fold(12, &[5, 6], "SUMMARISER TITLE"),
+        fold(13, &[10, 11], "line b"),
+        // a member whose refs were pruned from the store
+        fold(14, &[98, 99], "SUMMARISER TITLE"),
+    ];
+    // the newest member with a line titles it, though a newer member has none
+    assert_eq!(of_span(&agent, &kernel, &rows, &[6, 7, 8]).as_deref(), Some("line b"));
+    // nested: a fold of a fold of folds
+    assert_eq!(of_span(&agent, &kernel, &rows, &[9, 8]).as_deref(), Some("line b"));
+    assert_eq!(of_span(&agent, &kernel, &rows, &[6]).as_deref(), Some("line a"));
+    // no line under any member, or only pruned refs: none
+    assert_eq!(of_span(&agent, &kernel, &rows, &[8, 10]), None);
+    // not offered: none
+    set(&kernel, &agent, json!({FIELD: false})).await;
+    assert_eq!(of_span(&agent, &kernel, &rows, &[6, 7]), None);
 }
 
 #[tokio::test]

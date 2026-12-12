@@ -1,6 +1,7 @@
 //! NO FLAKY MAPPINGS (#766, section 2.10): the same input always maps to the same output.
 //! The generator is seeded and written here; a failing seed is printed.
 
+use crate::grammar::Grammar;
 /// A seeded generator (splitmix64): the same seed gives the same sequence everywhere.
 pub(super) struct Seeded(u64);
 
@@ -632,7 +633,6 @@ fn record_prefix() {
 
 use super::cache::RenderCache;
 use super::tests_cache::{plain, run, Opts, Renderer, Tags, QWEN};
-use crate::think::{THINK_CLOSE, THINK_OPEN};
 use crate::tests::call_text as render_call;
 use serde_json::Map;
 
@@ -723,13 +723,13 @@ fn same_reading(decl: &'static super::Decl, got: &str, want: &str) -> bool {
         return got == want;
     }
     let calls = |t: &str| -> Vec<crate::dialect::Call> {
-        crate::dialect::scan(t).into_iter().filter_map(|f| match f.body {
+        crate::dialect::scan(Grammar::shipped(), t).into_iter().filter_map(|f| match f.body {
             crate::dialect::Body::Call(c) => Some(c),
             _ => None,
         }).collect()
     };
     let prose = |t: &str| -> String {
-        crate::dialect::split(t)
+        crate::dialect::split(Grammar::shipped(), t)
             .into_iter()
             .filter_map(|s| match s {
                 crate::dialect::Seg::Text(x) => Some(x.split_whitespace().collect::<Vec<_>>().join(" ")),
@@ -754,7 +754,7 @@ fn same_reading(decl: &'static super::Decl, got: &str, want: &str) -> bool {
 
 /// Whether a call of `text` carries `body` as its payload's `bytes`.
 fn calls_body_kept(text: &str, body: &str) -> bool {
-    crate::tool_parse::calls_of(text).iter().any(|c| c.arguments["payload"]["bytes"] == json!(body))
+    crate::tool_parse::calls_of(Grammar::shipped(), text).iter().any(|c| c.arguments["payload"]["bytes"] == json!(body))
 }
 
 /// A send in the internal form.
@@ -897,7 +897,7 @@ fn key_order() {
     assert_eq!(shown, QWEN.render(routed));
     let back = read_whole(QWEN.decl(), &shown).expect("reads back");
     assert_eq!(
-        crate::tool_parse::calls_of(&back)[0].arguments.get("target_id"),
+        crate::tool_parse::calls_of(Grammar::shipped(), &back)[0].arguments.get("target_id"),
         Some(&json!("notes")),
         "{back}"
     );
@@ -1120,8 +1120,8 @@ const BODIES: &[&str] = &[
     "{\"name\": \"x\", \"arguments\": {}}",
     "\"}",
     "\\\\ back\\slash",
-    THINK_OPEN,
-    THINK_CLOSE,
+    "<think>",
+    "</think>",
     "\r\n",
     "  trailing  ",
     "рядок\n",
@@ -1206,11 +1206,13 @@ impl Seeded {
     }
 
     fn assistant(&mut self) -> String {
+        let think_open = crate::grammar::Grammar::shipped().think_open();
+        let think_close = crate::grammar::Grammar::shipped().think_close();
         let mut s = String::new();
         if self.below(3) == 0 {
-            s.push_str(THINK_OPEN);
+            s.push_str(think_open);
             s.push_str(&self.prose());
-            s.push_str(THINK_CLOSE);
+            s.push_str(think_close);
             s.push('\n');
         }
         if self.below(2) == 0 {

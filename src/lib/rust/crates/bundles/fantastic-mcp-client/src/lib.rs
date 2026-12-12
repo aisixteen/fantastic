@@ -147,7 +147,7 @@ pub struct McpRecord {
     pub credentials: Option<Credentials>,
 }
 
-fantastic_kernel::record!(McpRecord);
+fantastic_kernel::record!(texts: crate::SCHEMA_TEXTS; McpRecord);
 
 /// Ask the server who it is and list its tools — this agent's verbs. Returns {server, protocol_version, tools:[names], skipped?}. Sent again it RE-LISTS (a server's tools changed); a failure keeps the tools already listed and answers why (`reflect` shows it as `last_error`).
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -156,7 +156,7 @@ pub struct Boot {}
 
 mod declared {
     use super::Boot;
-    fantastic_kernel::verbs! { dynamic; "boot" => Boot }
+    fantastic_kernel::verbs! { texts: crate::SCHEMA_TEXTS; dynamic; "boot" => Boot }
 }
 
 /// The agent's renderer (an ES module, `export function mount(ctx)`): its url, the
@@ -609,3 +609,7 @@ impl Handler for McpClientBundle {
 
 #[cfg(test)]
 mod tests;
+
+/// The descriptions of this crate's verb and record schemas, by key (#760).
+pub(crate) static SCHEMA_TEXTS: fantastic_kernel::texts::Texts =
+    fantastic_kernel::texts::Texts::new(include_str!("res/schema.txt"));

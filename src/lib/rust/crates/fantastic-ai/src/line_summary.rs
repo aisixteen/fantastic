@@ -60,16 +60,19 @@ fn line_of(call: &ToolCall) -> Option<String> {
 /// The last line an answer's text writes, if any.
 #[must_use]
 pub fn last_in(text: &str) -> Option<String> {
-    calls_of(text)
+    calls_of(crate::grammar::Grammar::shipped(), text)
         .iter()
         .filter(|c| c.name == CALL)
         .filter_map(line_of)
         .next_back()
 }
 
-/// The latest line among the assistant rows `rows[idxs]` — the title of the stretch
-/// they are when it folds. `None` when the record does not offer the call, or no row
-/// of the stretch writes a line.
+/// The latest line among the assistant rows the stretch `rows[idxs]` covers — the
+/// title of the stretch when it folds. A member fold stands for the rows its `refs`
+/// name, read the same way, down to the answers (#709): a fold made only of folds is
+/// titled by the newest line its folds cover. A ref not in `rows` (pruned by
+/// `context_forget`) adds no line. `None` when the record does not offer the call, or
+/// no answer the stretch covers writes a line.
 #[must_use]
 pub fn of_span(
     agent_id: &AgentId,
@@ -80,11 +83,38 @@ pub fn of_span(
     if !offered(&crate::helpers::agent_meta(agent_id, kernel)) {
         return None;
     }
-    idxs.iter()
-        .map(|&i| &rows[i])
+    covered_leaves(rows, idxs)
+        .into_iter()
+        .map(|i| &rows[i])
         .filter(|r| crate::folds::row_role(r) == "assistant")
         .filter_map(|r| last_in(crate::folds::row_content(r)))
         .next_back()
+}
+
+/// The non-fold rows `rows[idxs]` covers, as indices into `rows`, in order: a fold
+/// member is replaced by the rows its `refs` name, recursively. A ref not in `rows` is
+/// skipped; a row reached twice is read once.
+fn covered_leaves(rows: &[Value], idxs: &[usize]) -> Vec<usize> {
+    let by_id: std::collections::HashMap<i64, usize> = rows
+        .iter()
+        .enumerate()
+        .filter_map(|(i, r)| crate::folds::row_id(r).map(|id| (id, i)))
+        .collect();
+    let mut seen = std::collections::HashSet::new();
+    let mut out = Vec::new();
+    let mut stack: Vec<usize> = idxs.iter().rev().copied().collect();
+    while let Some(i) = stack.pop() {
+        if !seen.insert(i) {
+            continue;
+        }
+        if crate::folds::is_fold(&rows[i]) {
+            let refs = crate::folds::refs_of(&rows[i]);
+            stack.extend(refs.iter().rev().filter_map(|id| by_id.get(id).copied()));
+        } else {
+            out.push(i);
+        }
+    }
+    out
 }
 
 /// The chat's current line, `{text, ts}`, or null when it has none.
@@ -96,6 +126,18 @@ pub fn current(kernel: &Kernel, agent_id: &AgentId) -> Value {
         .expect("line_summary poisoned")
         .as_ref()
         .map_or(Value::Null, |(text, ts)| json!({"text": text, "ts": ts}))
+}
+
+/// The chat's current line `(text, ts)` as its state holds it, never creating the
+/// state: `None` for an agent with no state on this kernel yet, or with no line. A
+/// follower that starts after the chat restored its line reads it here (#709).
+#[must_use]
+pub fn held(kernel: &Kernel, agent_id: &AgentId) -> Option<(String, f64)> {
+    crate::state::existing(kernel, agent_id)?
+        .line_summary
+        .lock()
+        .expect("line_summary poisoned")
+        .clone()
 }
 
 /// `reflect` with the chat's `line_summary` property, when its record offers the call.

@@ -2,26 +2,30 @@
 //! payload}}`, pure JSON) read into the flat [`ToolCall`] the router, the folds and the
 //! projection work on — or refused, by name, with the fault the model is told.
 //!
+//! The call is read in the grammar it was written in ([`Grammar`]): the [`ToolCall`] holds
+//! the ids ([`super::TOOLS`], [`ROUTING`], `payload`), whatever the set spells them.
+//!
 //! A `send`'s `routing` is lifted flat (`target_id`, `to`, `re`, `reply_to`, `title`,
 //! `timeout`, `retries`, `id`) beside its `payload`; every other tool's arguments stay
 //! as they are. Values keep the JSON type the model wrote.
 
 use serde_json::{Map, Value};
 
-use super::{ToolCall, ROUTING, TOOLS};
+use super::{ToolCall, ROUTING};
 use crate::dialect::Call;
+use crate::grammar::Grammar;
 use crate::model_format::fill;
 use crate::model_format::texts::{
     FAULT_ARGS_SHAPE, FAULT_NOT_A_TOOL, FAULT_NO_TARGET, FAULT_PAYLOAD, FAULT_ROUTING, FAULT_ROUTING_KEY,
     FAULT_SEND_ARGS, FAULT_STOP_REASON,
 };
 
-/// `call` as the router's call, or the fault that refuses it.
-pub fn tool_call(call: &Call) -> Result<ToolCall, String> {
-    let name = call.name.as_str();
-    if !TOOLS.contains(&name) {
-        return Err(fill(FAULT_NOT_A_TOOL, &[("name", name), ("tools", &TOOLS.join(", "))]));
-    }
+/// `call`, written in the grammar `g`, as the router's call, or the fault that refuses it.
+pub fn tool_call(g: &Grammar, call: &Call) -> Result<ToolCall, String> {
+    let written = call.name.as_str();
+    let Some(name) = g.tool_id(written) else {
+        return Err(fill(FAULT_NOT_A_TOOL, &[("name", written), ("tools", &g.tools().join(", "))]));
+    };
     let Value::Object(args) = &call.arguments else {
         return Err(FAULT_ARGS_SHAPE.to_string());
     };
@@ -31,24 +35,27 @@ pub fn tool_call(call: &Call) -> Result<ToolCall, String> {
         }
         return Ok(ToolCall::new(name, args.clone()));
     }
-    send(args)
+    send(g, args)
 }
 
-/// A send's arguments, `routing` flat in [`ROUTING`] order, then `payload`.
-fn send(args: &Map<String, Value>) -> Result<ToolCall, String> {
-    if let Some(k) = args.keys().find(|k| *k != "routing" && *k != "payload") {
+/// A send's arguments, `routing` flat in [`ROUTING`] order, then `payload`, under their ids.
+fn send(g: &Grammar, args: &Map<String, Value>) -> Result<ToolCall, String> {
+    let (routing_key, payload_key) = (g.key("routing"), g.key("payload"));
+    if let Some(k) = args.keys().find(|k| *k != routing_key && *k != payload_key) {
         return Err(fill(FAULT_SEND_ARGS, &[("key", k.as_str())]));
     }
-    let Some(Value::Object(routing)) = args.get("routing") else {
+    let Some(Value::Object(written)) = args.get(routing_key) else {
         return Err(FAULT_ROUTING.to_string());
     };
-    if let Some(k) = routing.keys().find(|k| !ROUTING.contains(&k.as_str())) {
+    if let Some(k) = written.keys().find(|k| g.route_id(k).is_none()) {
         return Err(fill(
             FAULT_ROUTING_KEY,
-            &[("key", k.as_str()), ("fields", ROUTING.join(", ").as_str())],
+            &[("key", k.as_str()), ("fields", g.routes().join(", ").as_str())],
         ));
     }
-    let payload = match args.get("payload") {
+    // the routing under its ids
+    let routing: Map<String, Value> = written.iter().filter_map(|(k, v)| g.route_id(k).map(|id| (id.to_string(), v.clone()))).collect();
+    let payload = match args.get(payload_key) {
         None => Map::new(),
         Some(Value::Object(p)) => p.clone(),
         Some(_) => return Err(FAULT_PAYLOAD.to_string()),

@@ -1,0 +1,212 @@
+@@ record.BareRecord
+A bare agent's own fields: none declared, all accepted.
+
+@@ verb.reflect
+What this agent IS: identity, sentence, state, grants, the verbs it answers (one line each) — and, by flags, its subtree, the installable bundles and HOW TO CALL it: `tier`, `verb` or `part` adds the verb docs, `detailed` the full text with every argument, `part` the text (`docs`), each verb's JSON schema (`schema`) or both (`all`, the default once any of the three is given); without `verb` they carry the bundle's short `man` text. Only the verbs you may call are shown.
+
+@@ verb.reflect.detail
+`full` adds the wiring detail (the full tree).
+
+@@ verb.reflect.detail.anyOf0
+How much wiring a `reflect` carries.
+
+@@ verb.reflect.detail.anyOf0.oneOf0
+The roster (the default).
+
+@@ verb.reflect.detail.anyOf0.oneOf1
+The wiring detail: the full tree.
+
+@@ verb.reflect.tree
+`all` (default) the nested tree, `ids` a flat id index, `none` omits it.
+
+@@ verb.reflect.tree.anyOf0
+Which tree a `reflect` carries.
+
+@@ verb.reflect.tree.anyOf0.oneOf0
+The nested tree (the default).
+
+@@ verb.reflect.tree.anyOf0.oneOf1
+A flat index of ids.
+
+@@ verb.reflect.tree.anyOf0.oneOf2
+No tree.
+
+@@ verb.reflect.show_subtrees
+Answer with only these branches (agent ids in this agent's tree).
+
+@@ verb.reflect.ignore_subtrees
+Prune these branches to a stub `{id, pruned}`.
+
+@@ verb.reflect.handler_modules
+List only the agents running one of these handler names (or a role on it).
+
+@@ verb.reflect.bundles
+The installable bundles: `all` with their record schemas, `ids` the names.
+
+@@ verb.reflect.bundles.anyOf0
+Which installable bundles a `reflect` lists.
+
+@@ verb.reflect.bundles.anyOf0.oneOf0
+Each with its record schema.
+
+@@ verb.reflect.bundles.anyOf0.oneOf1
+Their names.
+
+@@ verb.reflect.bundle_names
+With `bundles=all`, only these bundles (names as `bundles=ids` lists them).
+
+@@ verb.reflect.limit
+A page size for `tree=ids` and `bundles`.
+
+@@ verb.reflect.after
+The cursor of the previous page.
+
+@@ verb.reflect.tier
+How much of each verb: `oneliners` (default) or `detailed`.
+
+@@ verb.reflect.tier.anyOf0
+The tier of a reflect's verb docs.
+
+@@ verb.reflect.tier.anyOf0.oneOf0
+One line per verb (the default).
+
+@@ verb.reflect.tier.anyOf0.oneOf1
+The whole text of each verb.
+
+@@ verb.reflect.verb
+One verb's entry only.
+
+@@ verb.reflect.part
+What the verb docs carry: `docs`, `schema` or `all` (default).
+
+@@ verb.reflect.part.anyOf0
+What a reflect's verb docs carry.
+
+@@ verb.reflect.part.anyOf0.oneOf0
+Each verb's text, by `tier`.
+
+@@ verb.reflect.part.anyOf0.oneOf1
+Each verb's JSON schema: what a caller types its arguments by.
+
+@@ verb.reflect.part.anyOf0.oneOf2
+Both (the default).
+
+@@ verb.reflect.meta
+Optional; a read tells the parent nothing, so it is carried no further.
+
+@@ verb.create_agent
+Creates a CHILD OF `parent_id` — any agent you name (your own id grows your own subtree); 'kernel_state' for top-level. No default parent. A handler_module that is a meta bundle (`bundles/<name>/bundle.yaml` with a base and no program) runs its base, with the `record` of the bundle under your fields; The handler must be installed. Every argument beyond these is a field of that bundle's record (`reflect bundles=all` lists them), and a field it does not have is refused.
+
+@@ verb.create_agent.handler_module
+The bundle the agent runs (`file_bridge.tools`, or a bare bundle name such as `file_bridge`).
+
+@@ verb.create_agent.parent_id
+The agent that will OWN the new one: your own id for a tool you keep, `kernel_state` for a top-level agent.
+
+@@ verb.create_agent.id
+Its id (one safe path segment: no separator, no `|`, not hidden, no `..`, not all digits). Absent: minted from the bundle's name.
+
+@@ verb.create_agent.meta
+Optional; passed to the parent; see the parent's docs.
+
+@@ verb.update_agent
+EVERY FIELD YOU NAME IS REPLACED, NOT MERGED (a field you do not name is untouched), so a dict field must be sent WHOLE — `can` included: restate every line you want to keep, or the lines you omit are GONE. Each field needs an `update` (or `create`) line covering it on that agent. Every argument beyond `id` is a field of the agent's bundle's record, and a field it does not have is refused.
+
+@@ verb.update_agent.id
+The agent to update.
+
+@@ verb.update_agent.meta
+Optional; passed to the parent; see the parent's docs.
+
+@@ verb.delete_agent
+CASCADES — deletes that agent AND ITS WHOLE SUBTREE, deepest first; refuses if any descendant carries `delete_lock`. Needs a `create` line selecting that agent.
+
+@@ verb.delete_agent.id
+The agent to delete.
+
+@@ verb.delete_agent.keep_memory
+`true` leaves the persisted memory of the whole subtree alone.
+
+@@ verb.delete_agent.meta
+Optional; passed to the parent; see the parent's docs.
+
+@@ verb.ps
+The live kernel-wide TASK TABLE — {tasks:[{id, agent, parent, verb, started_at}]}, one row per in-flight dispatch. Paged.
+
+@@ verb.ps.limit
+A page size: absent, everything.
+
+@@ verb.ps.after
+The cursor `next` of the previous page.
+
+@@ verb.ledger
+EVERY execution and what it became — named under its id, unnamed under its minted pid — {executions:[{id, target, status, attempts, retries, named, outcome?, acked?}]}, paged, scoped to what YOU originated; read from the kernel's memory store plus what is not yet flushed. `outcome` keeps the RESULT only for a named call; a dead letter keeps its error; anything else is {status, bytes} — the reply itself went to its caller. Failed/timed_out/cancelled rows are the dead-letter queue (announced by the `on_deadletter` event): inspect, retry with a NEW id if you choose, then `ack_deadletter` it — nothing is retried silently.
+
+@@ verb.ledger.limit
+A page size: absent, everything.
+
+@@ verb.ledger.after
+The cursor `next` of the previous page.
+
+@@ verb.ack_deadletter
+Acknowledges a DEAD LETTER (failed/timed_out/cancelled) you originated: recorded in the kernel's store, it may then be pruned. Returns {acked:true, id}.
+
+@@ verb.ack_deadletter.id
+An execution id, or its name.
+
+@@ verb.ack_deadletter.id.anyOf0
+The numeric id.
+
+@@ verb.ack_deadletter.id.anyOf1
+The name the caller gave its own execution (text is never read as a number).
+
+@@ verb.kernel_start
+THE START SEQUENCE — the root must name `memory_store_id` (fail loud otherwise): boots the root, then that store, starts flushing the kernel's execution rows into it, then boots every other agent in registration order. Idempotent. Returns {started, store, booted:[ids]}.
+
+@@ verb.cancel
+Kills that task AND ITS SUBTREE — the id names its own agent. Returns {cancelled:bool, killed:[…]}; the blocked caller's batch item settles as status:'cancelled'. Unknown id ⇒ {cancelled:false}.
+
+@@ verb.cancel.task_id
+The task's id (`ps` lists them), or the name the caller gave its own execution.
+
+@@ verb.cancel.task_id.anyOf0
+The numeric id.
+
+@@ verb.cancel.task_id.anyOf1
+The name the caller gave its own execution (text is never read as a number).
+
+@@ verb.shutdown_agents
+Stops the AGENTS, not the process: drains (new roots refused), sends `shutdown` to every agent advertising it, waits for in-flight work, cancels the rest. Returns {drained, shut:[ids], cancelled:[ids]}.
+
+@@ verb.kernel_stop
+Stops the kernel PROCESS gracefully — drain, every call settles (done, or cancelled into the dead letters), the last rows flush, agents shut down, exit. Under env:'container', the container.
+
+@@ verb.renderer
+The RENDERER of agent `id`: the page script (`export function mount(ctx)`) and the ratatui view its bundle gives for its record, or the record's own `view.ratatui`. Needs a line on that agent (any verb). Returns {id, source, ratatui}: `source` null when its bundle draws nothing in the page, `ratatui` (the JSON view a terminal draws, see fantastic-ratatui) null when it has none.
+
+@@ verb.renderer.id
+The agent whose renderer is read.
+
+@@ record.CommonRecord
+The fields the kernel reads on any agent's record.
+
+@@ record.CommonRecord.display_name
+The name a view draws.
+
+@@ record.CommonRecord.description
+One line saying what the agent is for; every reflect shows it.
+
+@@ record.CommonRecord.can
+What this agent may do outside its own tree: a map of target (an agent id or `$parent`) → one level, `{call: [verbs]}`, `{update: [fields]}` or `{create: {who: [ids], what: "*" | {bundle: {field: value | "*"}}}}`, or `call` and `create` together; `*` means everything in any slot. Sent WHOLE.
+
+@@ record.CommonRecord.delete_lock
+`true` refuses a delete of this agent or an ancestor.
+
+@@ record.CommonRecord.children_dir
+The folder name its children live under on disk (one safe segment: no separator, no `|`, not hidden, no `..`, not all digits).
+
+@@ record.CommonRecord.view
+How a client draws the agent.
+
+@@ record.CommonRecord.memory_store_id
+The agent that stores the kernel's execution rows (the root's).

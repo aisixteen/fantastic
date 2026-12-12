@@ -246,6 +246,7 @@ pub struct Reveal {
 }
 
 fantastic_kernel::verbs! {
+    texts: crate::SCHEMA_TEXTS;
     dynamic;
     "list" => List,
     "read" => Read,

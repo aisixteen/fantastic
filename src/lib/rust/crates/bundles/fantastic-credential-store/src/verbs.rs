@@ -63,6 +63,7 @@ pub struct Forget {
 pub use fantastic_kernel::declared::web::WebCall;
 
 fantastic_kernel::verbs! {
+    texts: crate::SCHEMA_TEXTS;
     "set" => Set,
     "get" => Get,
     "list" => List,

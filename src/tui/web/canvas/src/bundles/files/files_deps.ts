@@ -103,6 +103,28 @@ export function onSelection(fn: (s: Selection | null, from: string) => void): ()
   return () => listeners.delete(fn);
 }
 
+// ─── THE FILES SHOWN (the debug page hook's `open_files`, #922) ─────────────
+
+/** What a previewer shows: its cell, its file or folder (null: none), and whether it follows the tree's selection. */
+export interface Shown {
+  cell: string;
+  path: string | null;
+  follow: boolean;
+}
+
+const shownBy = new Map<string, () => Shown>();
+
+/** Previewer `cell` reports what it shows through `read`; the call returned stops it. */
+export function showing(cell: string, read: () => Shown): () => void {
+  shownBy.set(cell, read);
+  return () => {
+    if (shownBy.get(cell) === read) shownBy.delete(cell);
+  };
+}
+
+/** What every previewer shows now. */
+export const filesShown = (): Shown[] => [...shownBy.values()].map((read) => read());
+
 // ─── DRAWING AGAIN ──────────────────────────────────────────────────────────
 
 const drawers = new Set<() => void>();

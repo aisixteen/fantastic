@@ -619,7 +619,7 @@ pub fn reaction_from(self_id: &str, rows: &[Value]) -> Value {
         // Tool calls live as envelope TEXT inside the assistant content — extract
         // them with the shared parser, which is the one authority on the shapes.
         let content = m.get("content").and_then(Value::as_str).unwrap_or("");
-        for call in crate::tool_parse::calls_of(content) {
+        for call in crate::tool_parse::calls_of(crate::grammar::Grammar::shipped(), content) {
             let args = &call.arguments;
             let target = args.get("target_id").and_then(Value::as_str);
             let ptype = args

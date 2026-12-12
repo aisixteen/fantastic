@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 use async_trait::async_trait;
 use fantastic_kernel::bootstrap::{bootstrap, BootstrapOptions};
 use fantastic_kernel::bundle::{BundleError, BundleRegistry, Handler, Reply};
-use fantastic_kernel::executions::CUT_BY_RESTART;
+use fantastic_kernel::executions::cut_by_restart;
 use fantastic_kernel::test_support::{as_agent, grant, register_root_loader, send_settled};
 use fantastic_kernel::verbs::Parse;
 use fantastic_kernel::{AgentId, Item, Kernel, Outcome, Status};
@@ -386,7 +386,7 @@ async fn a_crash_before_the_store_took_the_settle_told_nobody_and_cuts_the_call(
         .and_then(|a| a.iter().find(|e| e["id"] == json!(pid)).cloned())
         .unwrap_or_else(|| panic!("the cut call is in the ledger: {ledger}"));
     assert_eq!(cut["status"], json!("cancelled"), "{cut}");
-    assert_eq!(cut["outcome"]["error"], json!(CUT_BY_RESTART), "{cut}");
+    assert_eq!(cut["outcome"]["error"], json!(cut_by_restart()), "{cut}");
     // and the dead kernel still told nobody
     assert_eq!(replies(&w), vec![]);
 }

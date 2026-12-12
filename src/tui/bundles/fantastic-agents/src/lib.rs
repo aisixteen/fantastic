@@ -222,6 +222,10 @@ impl Handler for AgentsBundle {
     }
 }
 
+/// The descriptions of this crate's verb and record schemas, by key (#760).
+pub(crate) static SCHEMA_TEXTS: fantastic_kernel::texts::Texts =
+    fantastic_kernel::texts::Texts::new(include_str!("res/schema.txt"));
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -462,6 +466,65 @@ mod tests {
             Map::new()
         };
         fantastic_kernel::test_support::register(kernel, fantastic_kernel::Agent::new(AgentId::from(id), handler, Some(AgentId::from("root")), meta, std::path::PathBuf::new(), false));
+    }
+
+    /// An AI chat `id` (no bundle runs it here: its line is set through the library),
+    /// offering `line_summary` when `offered`.
+    fn chat(kernel: &Arc<Kernel>, id: &str, offered: bool) {
+        let meta = Map::from_iter([(fantastic_ai::line_summary::FIELD.to_string(), json!(offered))]);
+        fantastic_kernel::test_support::register(
+            kernel,
+            fantastic_kernel::Agent::new(AgentId::from(id), Some("ai_chat.tools".to_string()), Some(AgentId::from("root")), meta, std::path::PathBuf::new(), false),
+        );
+    }
+
+    /// After a restart a chat can restore its line before the agent list listens (#709): the
+    /// list reads it when it starts, and the tap's later lines replace it only when newer.
+    #[tokio::test]
+    async fn a_line_a_chat_restored_before_the_agent_list_booted_is_in_its_reflect() {
+        let kernel = world();
+        for id in ["agents", "files", "user"] {
+            agent(&kernel, id);
+        }
+        chat(&kernel, "c1", true);
+        chat(&kernel, "c2", true);
+        let c1 = AgentId::from("c1");
+        // c1 writes its line before the agent list boots: nobody hears the event
+        let call = fantastic_ai::tool_parse::ToolCall::new(
+            fantastic_ai::line_summary::CALL,
+            Map::from_iter([("text".to_string(), json!("reading the spec"))]),
+        );
+        assert_eq!(fantastic_kernel::send::as_operator(fantastic_ai::line_summary::take(&kernel, &c1, &call)).await, None);
+        let (text, ts) = fantastic_ai::line_summary::held(&kernel, &c1).expect("c1 holds its line");
+        assert_eq!(text, "reading the spec");
+        assert_eq!(fantastic_ai::line_summary::held(&kernel, &AgentId::from("c2")), None, "c2 has no state: none is made");
+        assert!(!fantastic_ai::pause::held(&kernel, &c1));
+
+        let me = AgentId::from("agents");
+        let mut rx = kernel.ensure_inbox(&me);
+        let boot = fantastic_kernel::Bundle::handle_binary(&AgentsBundle, &me, Arc::new(json!({"type": "boot"})), None, &kernel)
+            .await
+            .unwrap()
+            .0
+            .unwrap();
+        assert_eq!(boot, json!({"following": true}));
+        assert_eq!(reflect(&kernel).await["line_summaries"], json!({"c1": {"text": "reading the spec", "ts": ts}}));
+        assert_eq!(reflect(&kernel).await["phases"], json!({}), "no chat is paused");
+        assert!(quiet(&mut rx), "what the list read at its start is not published");
+
+        // an older line arriving through the tap is not kept nor published; a newer one is
+        let emit = |p: Value| {
+            let kernel = Arc::clone(&kernel);
+            async move { fantastic_kernel::send::as_operator(kernel.emit(&AgentId::from("c1"), p)).await }
+        };
+        emit(json!({"type": "line_summary_changed", "source": "c1", "text": "older", "ts": ts - 1.0})).await;
+        emit(json!({"type": "line_summary_changed", "source": "c1", "text": "writing the fix", "ts": ts + 1.0})).await;
+        assert_eq!(
+            next(&mut rx).await,
+            json!({"type": "line_summary_changed", "agent": "c1", "text": "writing the fix", "ts": ts + 1.0}),
+            "the older line was not published"
+        );
+        assert_eq!(reflect(&kernel).await["line_summaries"], json!({"c1": {"text": "writing the fix", "ts": ts + 1.0}}));
     }
 
     /// The next event the agent list published on its own inbox: `(type, the whole event)`.

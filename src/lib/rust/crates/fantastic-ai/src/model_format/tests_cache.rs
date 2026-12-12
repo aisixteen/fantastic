@@ -5,6 +5,7 @@
 //! under test, and the chat's bound. The counting renderer wraps a text in its type's
 //! name, so a render is seen and counted.
 
+use crate::grammar::Grammar;
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
@@ -54,7 +55,7 @@ impl Renderer for Qwen {
 /// The stored text a test row holds: ONE call of ours that carries `text`, so a dialect
 /// that renders it (the counting one) sees exactly the text.
 pub(super) fn wrap(text: &str) -> String {
-    crate::dialect::render_one(&Call { name: "x".into(), arguments: json!({"text": text}) })
+    crate::dialect::render_one(Grammar::shipped(), &Call { name: "x".into(), arguments: json!({"text": text}) })
 }
 
 /// The dialect id a model id is read with.
@@ -77,7 +78,7 @@ pub(super) fn call_of(name: &str, args: Value) -> String {
     } else {
         Value::Object(o)
     };
-    crate::dialect::render_one(&Call { name: name.into(), arguments })
+    crate::dialect::render_one(Grammar::shipped(), &Call { name: name.into(), arguments })
 }
 
 /// A dialect (leaked: a test's own) writing each `x` call as `f(its text)`.
@@ -90,6 +91,7 @@ fn dialect_of(name: &'static str, f: impl Fn(&str) -> String + Send + Sync + 'st
         parse: Box::new(|t| Ok((t.to_string(), vec![]))),
         marker: Box::new(|_| false),
             starts: Box::new(|_| vec![]),
+            grammar: Grammar::shipped(),
     }));
     Box::leak(Box::new(Decl { dialect: d }))
 }

@@ -1,0 +1,44 @@
+@@ record.Record
+The program's settings, and what its environment is made of (the record is open).
+
+@@ record.Record.command
+The program: one word (a path, or a name found on PATH); never a shell line.
+
+@@ record.Record.args
+The program's arguments.
+
+@@ record.Record.verbs
+The program's verbs: verb → `{doc, schema}` (`{}` only with a `renderer`).
+
+@@ record.Record.renderer
+The ES module the page mounts, relative to `folder`.
+
+@@ record.Record.folder
+The program's folder: its working directory, and where `renderer` is read.
+
+@@ record.Record.inherit_env
+Names of the kernel's environment variables the program gets (`["*"]` = every one); it gets nothing else.
+
+@@ record.Record.env
+Environment variables set for the program, over what it inherits.
+
+@@ record.Record.starter
+The starter the agent is born from (`python_agent`): at its first boot it writes the starter's files into `folder` (a new folder) and takes the starter's `command`, `args`, `verbs` and `renderer` on its own record.
+
+@@ verb.boot
+Start the instance's program (the kernel sends it when the instance is created); idempotent while the program runs.
+
+@@ verb.shutdown
+Stop the instance's program and answer every call still in flight with the reason; the kernel's stop sends it.
+
+@@ verb.shutdown.reason
+Why the program stops; it is said to the calls in flight.
+
+@@ verb.web_call
+THE WEB SIDE of this agent: the one way in from its renderer (`agent.call(payload)` in the page). `payload.type` names what the renderer asks; the agent answers only the types it codes, validates its own payload, and refuses the rest. Everything in one page is trusted (the user's responsibility).
+
+@@ verb.web_call.payload
+What the renderer asks: an object whose `type` names it.
+
+@@ verb.web_call.payload.type
+What the renderer asks.

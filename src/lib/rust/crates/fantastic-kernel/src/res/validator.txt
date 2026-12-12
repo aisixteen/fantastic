@@ -1,0 +1,116 @@
+@@ label.exclusive_minimum
+> {n}
+
+@@ label.minimum
+>= {n}
+
+@@ label.maximum
+<= {n}
+
+@@ label.exclusive_maximum
+< {n}
+
+@@ label.min_items
+with at least {n} item(s)
+
+@@ label.max_items
+with at most {n} item(s)
+
+@@ label.min_length
+of at least {n} character(s)
+
+@@ label.pattern
+matching /{pattern}/
+
+@@ rule.exactly_one
+exactly one of {names} is required
+
+@@ rule.one_of
+one of {names} is required
+
+@@ arg.required
+{arg} (req)
+
+@@ arg.default
+{arg} (default {value})
+
+@@ arg.optional
+{arg}?
+
+@@ args.none
+No args
+
+@@ args.list
+args: {args}
+
+@@ args.list_with_rule
+args: {args}; {rule}
+
+@@ line.with_doc
+{args} — {doc}
+
+@@ detail.no_args
+No args.
+
+@@ detail.args
+args:
+
+@@ detail.arg_doc
+{arg} — {doc}
+
+@@ detail.rule
+{rule}.
+
+@@ refuse.reason
+{verb}: {why}
+
+@@ refuse.hint
+{verb} takes — {args}
+
+@@ refuse.hint_with_doc
+{verb} takes — {args}. {arg}: {doc}
+
+@@ check.one_shape
+argument {arg} must match exactly one shape, got {got}
+
+@@ check.type
+argument {arg} must be {want}, got {got}
+
+@@ check.unknown
+unknown argument {arg}
+
+@@ check.missing
+missing argument {arg}
+
+@@ check.only_one
+only one of {names} may be given
+
+@@ record.reserved.want
+absent — handler_module is fixed at create_agent, parent_id is the tree's, and root_path/ctx/parent name substrate wiring: no record field carries them
+
+@@ record.unknown
+{verb}: {bundle} has no record field {field}
+
+@@ record.takes
+a {bundle} record takes — {fields}
+
+@@ record.type
+{verb}: record field {field} must be {want}, got {got}
+
+@@ record.missing
+{verb}: a {bundle} record needs field {field}
+
+@@ either
+{a} or {b}
+
+@@ reflect.no_verb
+reflect: {id} has no verb {verb}
+
+@@ reflect.no_verb.hint
+its verbs: {verbs}
+
+@@ reflect.not_in_tree
+reflect: {arg} names {name} — not an agent in {target}'s tree
+
+@@ reflect.not_in_tree.hint
+reflect with tree='ids' lists the ids

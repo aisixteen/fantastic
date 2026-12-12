@@ -1,0 +1,17 @@
+@@ record.Record
+A canvas page's own record field.
+
+@@ record.Record.verbs
+The source verbs the page declares to its `web` host (`read_stream`, as [`crate::read_stream_declared`] declares it); the host serves an agent that declares `read_stream`.
+
+@@ verb.read_stream
+A file of the embedded canvas page as a BINARY reply: the bytes as the body, {path, offset, next_offset, eof, size} as the head.
+
+@@ verb.read_stream.path
+The served file's path, as the page names it (no leading slash).
+
+@@ verb.read_stream.offset
+Where the chunk starts, in bytes.
+
+@@ verb.read_stream.length
+The chunk size in bytes; absent, the rest of the file.
