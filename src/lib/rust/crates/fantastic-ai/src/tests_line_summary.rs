@@ -3,6 +3,7 @@
 //! on the chat's inbox and read back from the history at boot; offered only when the
 //! record sets `line_summaries`; and a stretch's latest line is its fold's title.
 
+use crate::grammar::Grammar;
 use super::*;
 use crate::constants::MAX_TITLE;
 use crate::line_summary::{clean, last_in, of_span, EVENT, FIELD};
@@ -83,7 +84,7 @@ fn lines_published(evs: &[Value]) -> Vec<Value> {
 
 #[test]
 fn the_call_parses_in_our_grammar_and_its_line_is_trimmed_to_one_capped_line() {
-    let calls = crate::tool_parse::calls_of(&line("  reading\n   the   spec  "));
+    let calls = crate::tool_parse::calls_of(Grammar::shipped(), &line("  reading\n   the   spec  "));
     assert_eq!(calls.len(), 1);
     assert_eq!(calls[0].name, "line_summary");
     assert_eq!(calls[0].arguments["text"], "  reading\n   the   spec  ");

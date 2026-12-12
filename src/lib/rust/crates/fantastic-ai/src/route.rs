@@ -672,7 +672,7 @@ fn peer_schemas_wanted(kernel: &Arc<Kernel>, routed: &Routed) -> Vec<(String, St
     if routed.cut {
         return Vec::new();
     }
-    let calls = calls_of(&routed.text);
+    let calls = calls_of(crate::grammar::Grammar::shipped(), &routed.text);
     let mut out: Vec<(String, String)> = Vec::new();
     for call in fan_out(calls, routed.message_id) {
         if CONTROL_CALLS.contains(&call.name.as_str()) {
@@ -737,7 +737,7 @@ async fn route_typed(self_id: AgentId, kernel: Arc<Kernel>, routed: Routed, peer
     // read as thinking — dispatch reads the answer ([`calls_of`]).
     // A malformed or foreign call never reaches this point: the pass re-asked its model
     // inside the attempt loop (#766), so the answer routed is the accepted one.
-    let calls: Vec<crate::tool_parse::ToolCall> = if cut { Vec::new() } else { calls_of(&text) };
+    let calls: Vec<crate::tool_parse::ToolCall> = if cut { Vec::new() } else { calls_of(crate::grammar::Grammar::shipped(), &text) };
     // Everything owed to a destination, in the order the model wrote it: each reply is
     // its own message, tagged with its place in the batch (`k of M`).
     let mut units: Vec<Unit> = Vec::new();
@@ -1481,7 +1481,7 @@ fn acting(call: &crate::tool_parse::ToolCall) -> bool {
 /// Whether an answer (its internal text, thinking marked) acts: one terminated call in
 /// its ANSWER that is not a note. The attempts re-ask one that does not (#795).
 pub(crate) fn acts(text: &str) -> bool {
-    calls_of(text).iter().any(acting)
+    calls_of(crate::grammar::Grammar::shipped(), text).iter().any(acting)
 }
 
 /// The calls that are not dispatches: they end or answer the chain, (`keep`)

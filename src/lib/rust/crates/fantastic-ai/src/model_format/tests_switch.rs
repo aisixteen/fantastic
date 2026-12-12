@@ -5,6 +5,7 @@
 //! model id of a pass runs the real pass path (`run_generation`) over the scripted
 //! endpoint of [`super::tests_trace`].
 
+use crate::grammar::Grammar;
 use serde_json::{json, Map, Value};
 use tempfile::TempDir;
 
@@ -627,7 +628,7 @@ fn stop_call_uniform() {
         assert!(shown.contains("<tool_call>"), "{who}: written in the model's own form: {shown}");
         assert_eq!(read_back(QWEN_TYPE.decl(), &shown), text, "{who}: round trip");
         assert_eq!(read_back(Tags.decl(), &text), text, "{who}: D round trip");
-        let parsed = crate::tool_parse::calls_of(&text);
+        let parsed = crate::tool_parse::calls_of(Grammar::shipped(), &text);
         assert_eq!(parsed.len(), 1, "{who}");
         assert_eq!(parsed[0].name, "stop", "{who}");
         assert_eq!(parsed[0].arguments["reason"], json!(why), "{who}");

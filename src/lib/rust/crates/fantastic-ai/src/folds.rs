@@ -120,7 +120,7 @@ pub fn is_open(rows: &[Value], chain: &[usize]) -> bool {
     if row_role(last) != "assistant" || last.get("kind").and_then(Value::as_str) == Some("attempt") {
         return false;
     }
-    calls_of(row_content(last))
+    calls_of(crate::grammar::Grammar::shipped(), row_content(last))
         .iter()
         .any(|c| c.name == "send")
 }

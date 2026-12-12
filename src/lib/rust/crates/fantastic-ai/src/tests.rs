@@ -3,6 +3,7 @@
 //! handles persistence. Each test uses a unique agent id derived from
 //! its tempdir so the process-global state map doesn't race.
 
+use crate::grammar::Grammar;
 use super::*;
 use crate::agent_loop::BackendConfig;
 use crate::provider::{within, Provider, ProviderError, ProviderEvent, ProviderStream};
@@ -265,7 +266,7 @@ pub(crate) fn call_text(name: &str, args: &Map<String, Value>) -> String {
     } else {
         Value::Object(args.clone())
     };
-    crate::dialect::render_one(&crate::dialect::Call { name: name.into(), arguments })
+    crate::dialect::render_one(Grammar::shipped(), &crate::dialect::Call { name: name.into(), arguments })
 }
 
 /// `text` (prose and our calls, as stored) written for a Qwen 3 model: its own call form.
@@ -946,6 +947,8 @@ async fn send_streams_tokens_and_emits_done() {
 /// `done`, so no reminder starts a second pass.
 #[tokio::test]
 async fn thinking_is_streamed_raw_but_neither_dispatched_nor_persisted() {
+    let think_open = crate::grammar::Grammar::shipped().think_open();
+    let think_close = crate::grammar::Grammar::shipped().think_close();
     let tmp = TempDir::new().unwrap();
     let (kernel, backend) = mk_kernel(&tmp, "think").await;
     // The mid-thought call proves DISPATCH by a real filesystem side effect via
@@ -960,9 +963,9 @@ async fn thinking_is_streamed_raw_but_neither_dispatched_nor_persisted() {
     script(
         &backend,
         vec![vec![
-            ScriptEvent::Token(crate::think::THINK_OPEN.into()),
+            ScriptEvent::Token(think_open.into()),
             ScriptEvent::Token(format!("let me check: {mid_thought_call}")),
-            ScriptEvent::Token(crate::think::THINK_CLOSE.into()),
+            ScriptEvent::Token(think_close.into()),
             ScriptEvent::Token("the answer {\"name\":\"done\",\"arguments\":{}}".into()),
         ]],
         Duration::ZERO,
@@ -989,8 +992,8 @@ async fn thinking_is_streamed_raw_but_neither_dispatched_nor_persisted() {
         .filter(|e| e.get("type").and_then(Value::as_str) == Some("token"))
         .filter_map(|e| e.get("text").and_then(Value::as_str))
         .collect();
-    assert!(streamed.contains(crate::think::THINK_OPEN), "{streamed:?}");
-    assert_eq!(crate::think::without_thinking(&streamed), answer);
+    assert!(streamed.contains(think_open), "{streamed:?}");
+    assert_eq!(crate::think::without_thinking(Grammar::shipped(), &streamed), answer);
 
     // …and the mid-thought call NEVER RAN: it was thinking.
     assert!(crate::tests::settle(&kernel).await, "the agents never went quiet");
@@ -1029,15 +1032,17 @@ async fn thinking_is_streamed_raw_but_neither_dispatched_nor_persisted() {
 /// no-call report.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_thinking_only_pass_is_discarded_and_rerolled() {
+    let think_open = crate::grammar::Grammar::shipped().think_open();
+    let think_close = crate::grammar::Grammar::shipped().think_close();
     let tmp = TempDir::new().unwrap();
     let (kernel, backend) = mk_kernel(&tmp, "thonly").await;
     let s = script(
         &backend,
         vec![
             vec![
-                ScriptEvent::Token(crate::think::THINK_OPEN.into()),
+                ScriptEvent::Token(think_open.into()),
                 ScriptEvent::Token("all 578 tokens went here".into()),
-                ScriptEvent::Token(crate::think::THINK_CLOSE.into()),
+                ScriptEvent::Token(think_close.into()),
             ],
             pass(r#"{"name":"done","arguments":{}}"#),
         ],
@@ -6315,7 +6320,7 @@ fn two_batch_tokens_differ_and_are_four_hex() {
 /// `["type","text","msg"]`.
 #[test]
 fn a_peer_sends_payload_keeps_key_order() {
-    let calls = crate::tool_parse::calls_of(
+    let calls = crate::tool_parse::calls_of(Grammar::shipped(), 
         "{\"name\":\"send\",\"arguments\":{\"routing\":{\"target_id\":\"ai2\"},\"payload\":{\"type\":\"send\",\"text\":\"CASE=noop#1 hello from ai\"}}}",
     );
     assert_eq!(calls.len(), 1, "{calls:?}");

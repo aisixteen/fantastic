@@ -23,7 +23,7 @@
 use super::texts::HINT;
 use super::Decl;
 use crate::dialect::{self, Body, Dialect, DEFAULT_ID};
-use crate::think::{THINK_CLOSE, THINK_OPEN};
+use crate::grammar::Grammar;
 use crate::tool_parse::from_call::tool_call;
 use crate::tool_parse::{defang, markup};
 
@@ -46,7 +46,7 @@ fn malformed(d: &Dialect, fault: &str, block: &str) -> String {
     crate::model_format::texts::REPORT_NOT_DISPATCHED
         .replace("{fault}", fault)
         .replace("{hint}", &crate::model_format::map::in_dialect(d, HINT))
-        .replace("{block}", &defang(fantastic_bundle::py_strip(block)))
+        .replace("{block}", &defang(d.grammar, fantastic_bundle::py_strip(block)))
 }
 
 /// Read the finished answer `raw` for a pass of `decl`.
@@ -75,7 +75,8 @@ pub(crate) fn read_at(raw: &str, decl: &Decl, bound: bool) -> Read {
 /// An answer of our own form: stored as it is, its calls checked where they stand; a
 /// native call block outside code fails it whole (#971).
 fn ours(raw: &str, d: &Dialect) -> Read {
-    let scanned = markup::scan(raw);
+    let g = d.grammar;
+    let scanned = markup::scan(g, raw);
     if scanned.last().is_some_and(|s| matches!(s.found.body, Body::Open)) {
         return Read { text: raw.to_string(), bad: None, open: true, cut: false };
     }
@@ -84,18 +85,18 @@ fn ours(raw: &str, d: &Dialect) -> Read {
         match &s.found.body {
             Body::Bad(fault) => blocks.push(malformed(d, fault, &raw[s.found.start..s.found.end])),
             Body::Call(c) => {
-                if let Err(fault) = tool_call(c) {
+                if let Err(fault) = tool_call(g, c) {
                     blocks.push(fault);
                 }
             }
             Body::Open => {}
         }
     }
-    blocks.extend(crate::call_check::check(&answer_of(raw), 0, d));
+    blocks.extend(crate::call_check::check(&answer_of(g, raw), 0, d));
     // A NATIVE CALL BLOCK (#971): not our form, whatever else the answer holds — none of
     // its calls run, it is re-asked and kept as an attempt, never stored as a plain row
     if blocks.is_empty() {
-        if let Some((_, start, end)) = markup::native_block(raw) {
+        if let Some((_, start, end)) = markup::native_block(g, raw) {
             blocks.push(malformed(d, super::texts::REPORT_OTHER_FORM, &raw[start..end]));
         }
     }
@@ -114,18 +115,19 @@ fn stand_ins(raw: &str) -> (char, char) {
 /// call block is no code of the prose (DeepSeek writes a fenced JSON inside its block): a
 /// block whose opener stands OUTSIDE code is filled before masking, left to right; an
 /// opener inside code (a mention) opens nothing.
-fn guarded(raw: &str, (lt, sq): (char, char)) -> String {
+fn guarded(g: &Grammar, raw: &str, (lt, sq): (char, char)) -> String {
     let mut fill = raw.to_string();
     let mut at = 0usize;
+    let blocks = dialect::native_blocks(g);
     loop {
-        let next = dialect::NATIVE_BLOCKS
+        let next = blocks
             .iter()
             .filter_map(|(o, c)| fill[at..].find(o).map(|r| (at + r, *o, *c)))
             .min_by_key(|(k, _, _)| *k);
         let Some((o, open, close)) = next else { break };
         // the opener counts only where the text before it leaves no code open
         let probe = format!("{}x", &fill[..o]);
-        let outside = crate::tool_parse::markup::code_masked(&probe).ends_with('x');
+        let outside = crate::tool_parse::markup::code_masked(g, &probe).ends_with('x');
         if !outside {
             at = o + open.len();
             continue;
@@ -135,7 +137,7 @@ fn guarded(raw: &str, (lt, sq): (char, char)) -> String {
         fill.replace_range(o..end, &filled);
         at = end;
     }
-    let masked = crate::tool_parse::markup::code_masked(&fill);
+    let masked = crate::tool_parse::markup::code_masked(g, &fill);
     let mb = masked.as_bytes();
     raw.char_indices()
         .map(|(i, c)| match c {
@@ -154,18 +156,19 @@ fn unguarded(s: &str, (lt, sq): (char, char)) -> String {
 /// An answer of a model's own call form: read by its dialect's parser, stored in our form.
 /// Code and thinking are guarded first, so no call block inside them is read.
 fn theirs(raw: &str, d: &Dialect, bound: bool) -> Read {
-    let g = stand_ins(raw);
-    let mut r = theirs_guarded(&guarded(raw, g), d, bound);
-    r.text = unguarded(&r.text, g);
-    r.bad = r.bad.map(|b| unguarded(&b, g));
+    let pair = stand_ins(raw);
+    let mut r = theirs_guarded(&guarded(d.grammar, raw, pair), d, bound);
+    r.text = unguarded(&r.text, pair);
+    r.bad = r.bad.map(|b| unguarded(&b, pair));
     r
 }
 
 fn theirs_guarded(raw: &str, d: &Dialect, bound: bool) -> Read {
     // the thinking split reads only what stands before the first call block: a native
     // call's text may hold a think marker (a file's text), which is no closer
+    let g = d.grammar;
     let (head, tail) = call_split(raw, d);
-    let answer = format!("{}{tail}", crate::think::without_thinking(head));
+    let answer = format!("{}{tail}", crate::think::without_thinking(g, head));
     let parsed = (d.parse)(&answer);
     // THE CUT (owner, 2026-12-03): the provider stopped at its output bound AND a tool
     // marker of the dialect stands after the last call it could read
@@ -174,19 +177,19 @@ fn theirs_guarded(raw: &str, d: &Dialect, bound: bool) -> Read {
         (Some((prose, calls, tail)), _) => (prose, calls, Some(tail)),
         (None, Ok((prose, calls))) => (prose, calls, None),
         (None, Err(fault)) => {
-            let text = stored(head, &answer, &[]);
+            let text = stored(g, head, &answer, &[]);
             return Read { text, bad: Some(malformed(d, &fault, &answer)), open: false, cut: false };
         }
     };
     let (prose, own) = crate::call_check::other_form(d, &prose);
     let mut blocks: Vec<String> = own;
     for c in &calls {
-        if let Err(fault) = tool_call(c) {
+        if let Err(fault) = tool_call(g, c) {
             blocks.push(fault);
         }
     }
     blocks.extend(crate::call_check::check(&prose, 0, d));
-    let mut text = stored(head, &prose, &calls);
+    let mut text = stored(g, head, &prose, &calls);
     if let Some(tail) = &tail {
         if !text.is_empty() && !text.ends_with('\n') {
             text.push('\n');
@@ -232,8 +235,9 @@ fn call_split<'a>(raw: &'a str, d: &Dialect) -> (&'a str, &'a str) {
     }
     let at = ends[lo];
     let head = &raw[..at];
-    let seen = &head[crate::think::stray_end(head)..];
-    let in_thought = seen.rfind(THINK_OPEN).is_some_and(|o| seen.rfind(THINK_CLOSE).is_none_or(|c| c < o));
+    let g = d.grammar;
+    let seen = &head[crate::think::stray_end(g, head)..];
+    let in_thought = seen.rfind(g.think_open()).is_some_and(|o| seen.rfind(g.think_close()).is_none_or(|c| c < o));
     if in_thought {
         (raw, "")
     } else {
@@ -243,22 +247,22 @@ fn call_split<'a>(raw: &'a str, d: &Dialect) -> (&'a str, &'a str) {
 
 /// The stored text of a native answer: its thinking marked, its prose, its calls in our
 /// form one to a line.
-fn stored(thought: &str, prose: &str, calls: &[dialect::Call]) -> String {
+fn stored(g: &Grammar, thought: &str, prose: &str, calls: &[dialect::Call]) -> String {
     let mut out = String::new();
     // an EMPTY thought (`thinking: ""`, #973) writes no empty span into the stored text
-    if let Some(t) = crate::think::thinking_fields(thought).get("thinking").and_then(serde_json::Value::as_str).filter(|t| !t.is_empty()) {
-        out.push_str(THINK_OPEN);
+    if let Some(t) = crate::think::thinking_fields(g, thought).get("thinking").and_then(serde_json::Value::as_str).filter(|t| !t.is_empty()) {
+        out.push_str(g.think_open());
         out.push_str(t);
-        out.push_str(THINK_CLOSE);
+        out.push_str(g.think_close());
         out.push('\n');
     }
     // the prose as the model wrote it; the calls after it — unless the prose leaves code, a
     // thought or a tag open, which would swallow them: then the calls go first, so they
     // always read back (owner, 2026-12-03: the prose is never altered)
     let prose = prose.trim();
-    let calls_text = calls.iter().map(dialect::render_one).collect::<Vec<_>>().join("\n");
+    let calls_text = calls.iter().map(|c| dialect::render_one(g, c)).collect::<Vec<_>>().join("\n");
     let after = if prose.is_empty() { calls_text.clone() } else { format!("{prose}\n{calls_text}") };
-    let reads_back = calls.is_empty() || crate::tool_parse::markup::scan(&after).iter().filter(|s| s.wrapper.is_none() && matches!(s.found.body, Body::Call(_))).count() == calls.len();
+    let reads_back = calls.is_empty() || crate::tool_parse::markup::scan(g, &after).iter().filter(|s| s.wrapper.is_none() && matches!(s.found.body, Body::Call(_))).count() == calls.len();
     if reads_back {
         out.push_str(&after);
     } else {
@@ -273,26 +277,27 @@ fn stored(thought: &str, prose: &str, calls: &[dialect::Call]) -> String {
 /// except a marker inside a call (a file's text may hold `<think>`, S15): a span opens
 /// only outside every call, and one that never closes runs to the end. Text before a stray
 /// `</think>` is thinking. Trimmed.
-pub(crate) fn answer_of(raw: &str) -> String {
+pub(crate) fn answer_of(g: &Grammar, raw: &str) -> String {
     let mut out = String::new();
-    let mut at = crate::think::stray_end(raw);
-    for f in dialect::scan(raw) {
-        out.push_str(&unthought(&raw[at..f.start]));
+    let mut at = crate::think::stray_end(g, raw);
+    for f in dialect::scan(g, raw) {
+        out.push_str(&unthought(g, &raw[at..f.start]));
         out.push_str(&raw[f.start..f.end]);
         at = f.end;
     }
-    out.push_str(&unthought(&raw[at..]));
+    out.push_str(&unthought(g, &raw[at..]));
     fantastic_bundle::py_strip(&out).to_string()
 }
 
 /// `text` without its `<think>` spans (an unclosed one runs to the end).
-fn unthought(text: &str) -> String {
+fn unthought(g: &Grammar, text: &str) -> String {
+    let (open, close) = (g.think_open(), g.think_close());
     let mut out = String::new();
     let mut i = 0usize;
-    while let Some(o) = text[i..].find(THINK_OPEN) {
+    while let Some(o) = text[i..].find(open) {
         out.push_str(&text[i..i + o]);
-        match text[i + o..].find(THINK_CLOSE) {
-            Some(c) => i += o + c + THINK_CLOSE.len(),
+        match text[i + o..].find(close) {
+            Some(c) => i += o + c + close.len(),
             None => return out,
         }
     }

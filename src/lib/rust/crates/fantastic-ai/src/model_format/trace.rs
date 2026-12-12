@@ -130,7 +130,7 @@ pub(crate) fn note_switch(pass: &Pass, from: Option<String>) {
 /// event on `pass`, with no `errors` (those are the harness's, when it wrote the stop).
 /// The first `stop` call counts; one with no non-empty reason is none.
 pub(crate) fn note_model_stop(pass: &Pass, answer: &str) {
-    let Some(reason) = crate::tool_parse::calls_of(answer)
+    let Some(reason) = crate::tool_parse::calls_of(crate::grammar::Grammar::shipped(), answer)
         .into_iter()
         .find(|c| c.name == "stop")
         .and_then(|c| {

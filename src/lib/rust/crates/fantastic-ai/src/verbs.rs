@@ -210,7 +210,7 @@ pub(crate) async fn close_stopped<R, F, Fut>(
             "parent": prev,
         });
         if let Some(m) = row.as_object_mut() {
-            m.extend(crate::think::thinking_fields(&entry.text_so_far));
+            m.extend(crate::think::thinking_fields(crate::grammar::Grammar::shipped(), &entry.text_so_far));
         }
         rows.push(row);
         prev = answer_id;

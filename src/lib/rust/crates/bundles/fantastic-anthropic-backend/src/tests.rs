@@ -2,7 +2,6 @@
 
 use super::*;
 use fantastic_ai::credentials::CredentialError;
-use fantastic_ai::think::{THINK_CLOSE, THINK_OPEN};
 use fantastic_kernel::{Agent, Item};
 use tempfile::TempDir;
 use wiremock::matchers::{method, path};
@@ -320,13 +319,15 @@ async fn the_key_rides_as_x_api_key_only_when_named() {
 
 #[tokio::test]
 async fn the_thought_is_wrapped_once_and_the_usage_reported() {
+    let think_open = fantastic_ai::grammar::Grammar::shipped().think_open();
+    let think_close = fantastic_ai::grammar::Grammar::shipped().think_close();
     let mut events = vec![start(), think("let me "), think("see"), text("done")];
     events.extend(stop("end_turn"));
     let (_srv, ep) = api(200, sse(&events)).await;
     let p = provider(&ep, Arc::new(NoKey));
     assert_eq!(
         drain(&p, None).await,
-        Ok(format!("{THINK_OPEN}let me see{THINK_CLOSE}done"))
+        Ok(format!("{think_open}let me see{think_close}done"))
     );
     let r = p.report();
     assert_eq!(
@@ -360,25 +361,29 @@ fn text_block(index: i64, t: &str) -> Vec<Value> {
 /// after it is read as ever.
 #[tokio::test]
 async fn an_empty_thinking_block_opens_and_closes_the_thought() {
+    let think_open = fantastic_ai::grammar::Grammar::shipped().think_open();
+    let think_close = fantastic_ai::grammar::Grammar::shipped().think_close();
     let mut events = vec![start()];
     events.extend(thought_block(0, &[""]));
     events.extend(text_block(1, "done"));
     events.extend(stop("end_turn"));
     let (_srv, ep) = api(200, sse(&events)).await;
     let p = provider(&ep, Arc::new(NoKey));
-    assert_eq!(drain(&p, None).await, Ok(format!("{THINK_OPEN}{THINK_CLOSE}done")));
+    assert_eq!(drain(&p, None).await, Ok(format!("{think_open}{think_close}done")));
 }
 
 /// With the display summarized the block's text is wrapped once, as before (#973).
 #[tokio::test]
 async fn a_summarized_thinking_block_is_wrapped_once() {
+    let think_open = fantastic_ai::grammar::Grammar::shipped().think_open();
+    let think_close = fantastic_ai::grammar::Grammar::shipped().think_close();
     let mut events = vec![start()];
     events.extend(thought_block(0, &["let me ", "see"]));
     events.extend(text_block(1, "done"));
     events.extend(stop("end_turn"));
     let (_srv, ep) = api(200, sse(&events)).await;
     let p = provider(&ep, Arc::new(NoKey));
-    assert_eq!(drain(&p, None).await, Ok(format!("{THINK_OPEN}let me see{THINK_CLOSE}done")));
+    assert_eq!(drain(&p, None).await, Ok(format!("{think_open}let me see{think_close}done")));
 }
 
 /// A stream that sends its first events and then goes quiet: once the read clock's
@@ -3276,6 +3281,8 @@ async fn a_non_positive_chat_max_is_refused_at_the_write() {
 /// with no thinking text.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_empty_thinking_block_shows_thinking_and_the_call_runs() {
+    let think_open = fantastic_ai::grammar::Grammar::shipped().think_open();
+    let think_close = fantastic_ai::grammar::Grammar::shipped().think_close();
     const ID: &str = "hidden_think";
     const ANSWER: &str = "ok {\"name\":\"done\",\"arguments\":{}}";
     let mut events = vec![start()];
@@ -3310,7 +3317,7 @@ async fn an_empty_thinking_block_shows_thinking_and_the_call_runs() {
         }
     }
     assert!(done, "the pass ended on its call");
-    assert_eq!(tokens, format!("{THINK_OPEN}{THINK_CLOSE}{ANSWER}"));
+    assert_eq!(tokens, format!("{think_open}{think_close}{ANSWER}"));
     assert_eq!(parts, ["start thinking", "end", "start text", "end"], "the thought is seen, then the answer");
     let rows = call(&kernel, ID, json!({"type": "rows"})).await;
     let answer = rows["rows"]
@@ -3321,7 +3328,7 @@ async fn an_empty_thinking_block_shows_thinking_and_the_call_runs() {
     assert_eq!(answer["content"], json!(ANSWER), "{rows}");
     // the row says the pass thought: `thinking` present and EMPTY, no text (#973, option C)
     assert_eq!(answer.get("thinking"), Some(&json!("")), "no thinking text is stored, the key says it thought: {answer}");
-    assert!(!answer.to_string().contains(THINK_OPEN), "{answer}");
+    assert!(!answer.to_string().contains(think_open), "{answer}");
 }
 
 /// The provider's ratatui view draws its default model and the models it lists, one read each.

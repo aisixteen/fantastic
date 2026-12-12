@@ -41,6 +41,7 @@ fn ask(target: &AgentId, payload: Value) -> String {
 /// The asker's next request and its stored rows hold the peer's answer, and none of the
 /// peer's thinking.
 async fn a_peer_answer_reaches_the_asker_without_its_thinking(tag: &str, done: bool) {
+    let think_open = crate::grammar::Grammar::shipped().think_open();
     let tmp = TempDir::new().unwrap();
     let (kernel, peer) = mk_kernel(&tmp, tag).await;
     let asker = add_peer(&kernel, &tmp, &peer).await;
@@ -64,7 +65,7 @@ async fn a_peer_answer_reaches_the_asker_without_its_thinking(tag: &str, done: b
     let seen = a.request(1);
     assert!(seen.contains("Four lamps."), "{seen}");
     assert!(!seen.contains("PEER-SECRET-PLAN"), "{seen}");
-    assert!(!seen.contains(crate::think::THINK_OPEN), "{seen}");
+    assert!(!seen.contains(think_open), "{seen}");
     assert!(crate::tests::settle(&kernel).await, "the agents never went quiet");
     let rows = stored(&kernel, &asker).await;
     assert!(rows.contains("Four lamps."), "{rows}");

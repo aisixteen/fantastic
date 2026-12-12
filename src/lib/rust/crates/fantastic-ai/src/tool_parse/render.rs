@@ -10,11 +10,12 @@
 use serde_json::Value;
 
 use crate::dialect::Call;
+use crate::grammar::Grammar;
 
-/// A call as our form's text: `{"name": …, "arguments": …}`.
+/// A call as our form's text in the grammar `g`: `{"name": …, "arguments": …}`.
 #[must_use]
-pub fn render_call(call: &Call) -> String {
-    crate::dialect::render_one(call)
+pub fn render_call(g: &Grammar, call: &Call) -> String {
+    crate::dialect::render_one(g, call)
 }
 
 /// A reply to the model: an object or a list as compact JSON (keys in the order the

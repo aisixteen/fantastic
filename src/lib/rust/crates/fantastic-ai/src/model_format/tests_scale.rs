@@ -7,6 +7,7 @@
 //! measured apart from the rest of the pass (the digest and compare of every row, the
 //! chain), so the two parts are printed separately.
 
+use crate::grammar::Grammar;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::time::Instant;
 
@@ -45,6 +46,7 @@ impl Timed {
             parse: Box::new(|t| Ok((t.to_string(), vec![]))),
             marker: Box::new(|_| false),
             starts: Box::new(|_| vec![]),
+            grammar: Grammar::shipped(),
         }));
         Self { decl: Box::leak(Box::new(Decl { dialect })), calls, nanos }
     }
@@ -66,13 +68,13 @@ impl Renderer for Timed {
 /// Row `i`: an assistant answer with two calls, or a reply batch of two blocks.
 fn row(i: i64) -> Value {
     if i % 2 == 0 {
-        let send = render_one(&Call {
+        let send = render_one(Grammar::shipped(), &Call {
             name: "send".into(),
             arguments: json!({"routing": {"target_id": "notes"},
                 "payload": {"type": "write", "path": format!("f{i}.rs"),
                    "bytes": format!("fn f{i}() {{\n    let x = \"ї й {i}\";\n}}\n").repeat(12)}}),
         });
-        let line = render_one(&Call { name: "line_summary".into(), arguments: json!({"text": format!("крок {i}")}) });
+        let line = render_one(Grammar::shipped(), &Call { name: "line_summary".into(), arguments: json!({"text": format!("крок {i}")}) });
         json!({"id": i, "role": "assistant", "content": format!("Пишу файл {i}.\n{send}\n{line}")})
     } else {
         let body = format!("рядок {i}: готово, без помилок; ").repeat(20);

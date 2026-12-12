@@ -323,7 +323,7 @@ impl NdjsonState {
     fn new(report: ReportCell) -> Self {
         Self {
             buf: Vec::new(),
-            wrap: ThinkWrap::new(),
+            wrap: ThinkWrap::new(fantastic_ai::grammar::Grammar::shipped()),
             report,
         }
     }

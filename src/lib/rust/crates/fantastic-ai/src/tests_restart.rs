@@ -5,6 +5,7 @@
 //! what the first one flushed. The calls that died are dead letters, every agent they concern
 //! is told once at its boot, and the lead's chain goes on from there.
 
+use crate::grammar::Grammar;
 use super::*;
 
 const DONE: &str = "{\"name\":\"done\",\"arguments\":{}}";
@@ -16,7 +17,7 @@ fn send_call(target: &str, text: &str, ms: Option<u64>) -> String {
     if let Some(m) = ms {
         payload["ms"] = json!(m);
     }
-    crate::dialect::render_one(&crate::dialect::Call {
+    crate::dialect::render_one(Grammar::shipped(), &crate::dialect::Call {
         name: "send".into(),
         arguments: json!({"routing": {"target_id": target, "reply_to": "self"}, "payload": payload}),
     })

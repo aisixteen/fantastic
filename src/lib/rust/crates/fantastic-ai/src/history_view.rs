@@ -477,7 +477,7 @@ mod tests {
 
     /// A send to `ai`, as the model writes it.
     fn send_call(payload: Value) -> String {
-        crate::tool_parse::render_call(&crate::dialect::Call {
+        crate::tool_parse::render_call(crate::grammar::Grammar::shipped(), &crate::dialect::Call {
             name: "send".into(),
             arguments: json!({"routing": {"target_id": "ai"}, "payload": payload}),
         })

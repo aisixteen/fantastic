@@ -383,7 +383,7 @@ impl SseState {
             final_response: None,
             stop: false,
             kinds: Vec::new(),
-            wrap: fantastic_ai::think::ThinkWrap::new(),
+            wrap: fantastic_ai::think::ThinkWrap::new(fantastic_ai::grammar::Grammar::shipped()),
             report,
             bounded,
         }

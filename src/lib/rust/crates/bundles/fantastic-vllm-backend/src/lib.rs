@@ -853,7 +853,7 @@ impl SseState {
     ) -> Self {
         Self {
             buf: Vec::new(),
-            wrap: ThinkWrap::new(),
+            wrap: ThinkWrap::new(fantastic_ai::grammar::Grammar::shipped()),
             report,
             usage,
             saw_finish: false,

@@ -70,7 +70,7 @@
 //! (ollama `message.thinking`, vLLM `reasoning_content`). A provider that reads
 //! only the content channel reports a reasoning pass as an EMPTY completion, so
 //! every provider reads BOTH and wraps the deliberation in
-//! [`think::THINK_OPEN`]/[`think::THINK_CLOSE`] — **once per pass**. Dispatch and
+//! the grammar's think markers ([`grammar::Grammar::think_open`]/[`grammar::Grammar::think_close`]) — **once per pass**. Dispatch and
 //! history then read only the ANSWER (see [`think::without_thinking`]): a call
 //! written inside thinking never runs.
 
@@ -95,6 +95,7 @@ pub mod embed;
 pub mod events;
 pub mod folds;
 pub mod fork;
+pub mod grammar;
 pub mod helpers;
 pub mod history_view;
 mod images;
@@ -127,7 +128,7 @@ pub mod web;
 pub use agent_loop::BackendConfig;
 pub use constants::{CHAT_CARD_MAX_HEIGHT, USAGE_KEYS};
 pub use provider::{Provider, ProviderEvent, ProviderStream};
-pub use think::{without_thinking, ThinkWrap, THINK_CLOSE, THINK_OPEN};
+pub use think::{without_thinking, ThinkWrap};
 pub use verbs::SEND_TIMEOUT_SECS;
 
 /// The descriptions of this crate's verb and record schemas, by key (#760).
