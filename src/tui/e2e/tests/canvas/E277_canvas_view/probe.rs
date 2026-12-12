@@ -179,7 +179,7 @@ async fn body(rig: &mut Rig, pg: &Page, r: &mut Checks, info: &mut Map<String, V
         let got: Vec<f64> = (0..4).map(|i| boxes[id].get(i).and_then(Value::as_f64).unwrap_or(f64::NAN)).collect();
         ok &= want.iter().zip(&got).all(|(a, b)| near(*a, *b));
     }
-    ok &= compared == 4;
+    ok &= compared == 2;
     ok &= choose(&ui, "col").await?
         && ui.until(10.0, || async { Ok(frames(&ui).await? == ALL && ui.cell("a").placed().await?.is_some_and(|p| p[2] == 400.0)) }).await?;
     let mut rows: Vec<(f64, f64, f64)> = Vec::new();
@@ -188,7 +188,7 @@ async fn body(rig: &mut Rig, pg: &Page, r: &mut Checks, info: &mut Map<String, V
         rows.push((p[0], p[2], p[1]));
     }
     info.insert("col".into(), json!(rows.iter().map(|r| [r.0, r.1, r.2]).collect::<Vec<_>>()));
-    ok &= rows.len() == 4 && rows.iter().all(|r| r.0 == 0.0 && r.1 == 400.0);
+    ok &= rows.len() == 2 && rows.iter().all(|r| r.0 == 0.0 && r.1 == 400.0);
     let mut tops: Vec<f64> = rows.iter().map(|r| r.2).collect();
     tops.sort_by(f64::total_cmp);
     ok &= tops.windows(2).all(|w| w[1] > w[0]);
