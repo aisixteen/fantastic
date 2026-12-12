@@ -15,7 +15,8 @@
 //!   loop. `thinking_token_budget` is vLLM's hard stop for it: once spent, vLLM
 //!   injects the end-of-reasoning token and the model continues into the
 //!   answer. It must be BELOW `max_tokens` or it never fires. The pass's cap
-//!   ([`fantastic_ai::record::thinking_cap`], #782) is sent as it.
+//!   ([`fantastic_ai::record::thinking_cap`], #782: half the chat's `max_tokens`, none
+//!   when it names none) is sent as it.
 //! - THE EFFORT (#965): the pass's effort is sent as vLLM's `reasoning_effort`, the
 //!   chat-template input a reasoning model's template reads (`low|medium|high`; our
 //!   `max` is its `high`); no effort, none is sent.
@@ -370,11 +371,47 @@ fn usage_of(kernel: &Kernel, agent_id: &str) -> Arc<Mutex<Usage>> {
     Arc::clone(table.entry(agent_id.to_string()).or_default())
 }
 
-/// The agent's counts as the `usage` verb and `reflect` show them.
+/// The agent's counts as the `usage` verb and `reflect` show them, priced (#970) at the
+/// record's `prices` for its `model` ([`fantastic_ai::prices`]): `cost_usd` and its
+/// breakdown, every prompt token at the input price (the counts hold no cache split).
+/// A record that prices no model reports no cost; one that prices others names this
+/// model in `unpriced_models`. Never $0 for an unpriced model.
 fn usage_now(kernel: &Kernel, agent_id: &str) -> Value {
     let counts = usage_of(kernel, agent_id);
     let u = counts.lock().expect("usage poisoned");
-    json!({"requests": u.requests, "prompt_tokens": u.prompt, "output_tokens": u.output})
+    let mut out = json!({"requests": u.requests, "prompt_tokens": u.prompt, "output_tokens": u.output});
+    let meta = fantastic_ai::helpers::agent_meta(&AgentId::from(agent_id), kernel);
+    let book = fantastic_ai::prices::PriceBook::of(&meta);
+    if book.is_empty() {
+        return out;
+    }
+    let model = meta.get("model").and_then(Value::as_str).unwrap_or_default();
+    let tally = fantastic_ai::prices::Tally {
+        input: u.prompt,
+        output: u.output,
+        ..fantastic_ai::prices::Tally::default()
+    };
+    let cost = book.prices_for(model).and_then(|p| {
+        fantastic_ai::prices::cost_of(
+            model,
+            tally,
+            fantastic_ai::prices::Tally::default(),
+            &p,
+            fantastic_ai::prices::cache_defaults_of(NAME),
+        )
+    });
+    if let Some(m) = out.as_object_mut() {
+        match cost {
+            Some(c) => {
+                m.insert("cost_usd".into(), json!(c.total()));
+                m.extend(c.breakdown());
+            }
+            None => {
+                m.insert("unpriced_models".into(), json!([model]));
+            }
+        }
+    }
+    out
 }
 
 /// The `usage` verb's doc.
@@ -440,7 +477,7 @@ impl VllmProvider {
     /// - otherwise (a main pass bounded at or below it by the server's window, or
     ///   any budget on a bounded SIDE CALL such as a fold summary) it is
     ///   `min(budget, call_max / 2)`, so at least half of the call's output is
-    ///   left for the answer (a rule of thumb, not tuned) — 8192 on a ~2000-token
+    ///   left for the answer (a rule of thumb, not tuned) — a cap of 8192 on a ~2000-token
     ///   fold summary becomes 1000 instead of refusing the fold;
     /// - below [`BUDGET_FLOOR`] NO budget is sent at all: a few tokens of
     ///   thinking is no thinking — the model stops with thinking only and no
@@ -1047,12 +1084,12 @@ fn configure(
         .unwrap_or("vllm")
         .to_string();
     let window = required_int(meta, "context_window")?;
-    // the chat's output budget, else the server's default for it: 260000, plus the pass's
-    // thinking cap, never above the window (#495)
+    // the chat's output budget, else the server's default for it: 260000, never above the
+    // window (#495); a chat with no max_tokens has no thinking cap (#860)
     let max_tokens = meta
         .get("max_tokens")
         .and_then(Value::as_i64)
-        .unwrap_or_else(|| default_max_tokens(budget, window));
+        .unwrap_or_else(|| default_max_tokens(window));
     Ok(VllmProvider {
         kernel: Arc::clone(kernel),
         agent_id: agent_id.as_str().to_string(),
@@ -1204,6 +1241,8 @@ pub struct VllmRecord {
     pub memory_store_id: String,
     /// The models this provider lists.
     pub models: Option<Vec<String>>,
+    /// USD per million tokens by model: {<model>: {input, output, cache_read?, cache_write_5m?}}; a model with no entry is unpriced (never $0).
+    pub prices: Option<std::collections::BTreeMap<String, fantastic_ai::record::ModelPrice>>,
     /// How the conversation is kept in the model's view.
     pub caching: Option<fantastic_ai::record::CachingMode>,
     /// Which of our own call forms a model with no native dialect is written in: `json` (absent) or `xml`.

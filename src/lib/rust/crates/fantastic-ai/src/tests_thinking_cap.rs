@@ -1,9 +1,9 @@
-//! THE THINKING CAP PER PASS (#782): every chat pass is capped at the default, fitted
-//! below its `max_tokens` ([`crate::record::thinking_cap`]); a server that cannot enforce
-//! it is cut by the harness on the stream, and the chat re-asks once for the answer.
+//! THE THINKING CAP PER PASS (#782, #860): a chat pass is capped at half its `max_tokens`,
+//! and not at all when it names none ([`crate::record::thinking_cap`]); a server that
+//! cannot enforce it is cut by the harness on the stream, and the chat re-asks once for the
+//! answer.
 
 use super::*;
-use crate::constants::DEFAULT_THINKING_BUDGET;
 use crate::think::{ThinkMeter, THINK_CLOSE, THINK_OPEN};
 use futures_util::StreamExt;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -15,21 +15,25 @@ fn cap(meta: Value) -> Option<i64> {
     crate::record::thinking_cap(meta.as_object().unwrap())
 }
 
+/// A pass whose chat names no `max_tokens` has no cap: none is sent and the harness cuts
+/// nothing (#860).
 #[test]
-fn a_pass_is_capped_at_the_default() {
-    assert_eq!(cap(json!({})), Some(DEFAULT_THINKING_BUDGET));
-    assert_eq!(DEFAULT_THINKING_BUDGET, 8192);
-    assert_eq!(cap(json!({"max_tokens": 65536})), Some(8192));
+fn a_pass_with_no_max_tokens_has_no_cap() {
+    assert_eq!(cap(json!({})), None);
+    assert_eq!(cap(json!({"max_tokens": null})), None);
 }
 
-/// The cap is fitted below a chat's own `max_tokens`, so it can fire.
+/// The cap is half a chat's own `max_tokens`, with no upper bound, so it sits below it and
+/// can fire.
 #[test]
-fn max_tokens_stays_above_the_cap() {
-    for m in [4000_i64, 8192, 16384, 20000] {
+fn the_cap_is_half_of_max_tokens() {
+    for m in [4000_i64, 8192, 16384, 20000, 65536, 262_144] {
         let b = cap(json!({"max_tokens": m})).unwrap();
         assert!(b < m, "max_tokens={m}: cap {b}");
-        assert_eq!(b, DEFAULT_THINKING_BUDGET.min(m / 2));
+        assert_eq!(b, m / 2);
     }
+    assert_eq!(cap(json!({"max_tokens": 65536})), Some(32768));
+    assert_eq!(cap(json!({"max_tokens": 3})), Some(1));
     assert_eq!(cap(json!({"max_tokens": 1})), None);
 }
 
@@ -182,7 +186,7 @@ async fn complete_cuts_a_thinking_past_the_budget() {
     let (r, pulled) = run(json!({"messages": msgs, "rid": "r3", "max_tokens": 2000, "knobs": {"max_tokens": 20}}), false).await;
     assert_eq!((r["stop_reason"].clone(), pulled), (Value::Null, 103), "a side call: {r}");
     let (r, pulled) = run(json!({"messages": msgs, "rid": "r4"}), false).await;
-    assert_eq!((r["stop_reason"].clone(), pulled), (Value::Null, 103), "under the default cap: {r}");
+    assert_eq!((r["stop_reason"].clone(), pulled), (Value::Null, 103), "no max_tokens, no cap: {r}");
 }
 
 /// An ai_chat on the thinker agent `id`: `extra` lays over its record. The provider's
@@ -340,6 +344,23 @@ async fn complete_cuts_a_hidden_thinking_held_past_the_cap() {
     let r = crate::remote_provider::complete(&AgentId::from("p"), &a, &kernel, p).await;
     assert_eq!(r["stop_reason"], Value::Null, "{r}");
     assert_eq!(r["text"], json!(format!("{THINK_OPEN}{THINK_CLOSE}{ANSWER}")), "{r}");
+}
+
+/// A pass with no cap (its knobs name no `max_tokens`, #860) has no clock either: a span
+/// that opens and streams nothing is never cut by the harness.
+#[tokio::test(start_paused = true)]
+async fn a_hidden_thinking_with_no_cap_is_not_timed() {
+    let tmp = TempDir::new().unwrap();
+    let kernel = base_kernel(&tmp, |k| k.bundles.register("thinker.tools", ThinkerProvider)).await;
+    let a: crate::declared::Complete =
+        serde_json::from_value(json!({"messages": [{"role": "user", "content": "hi"}], "rid": "h2"})).unwrap();
+    let p: Arc<dyn Provider> =
+        Arc::new(Thinker { enforces: false, hidden: true, answer: ANSWER.into(), n: 100, pulled: Arc::default() });
+    // the paused clock runs past any cap's time (a cap of 8192 tokens is about 164 s)
+    let r = tokio::time::timeout(std::time::Duration::from_secs(300), crate::remote_provider::complete(&AgentId::from("p"), &a, &kernel, p)).await;
+    if let Ok(r) = r {
+        assert_ne!(r["stop_reason"], json!(crate::think::THINKING_CUT), "{r}");
+    }
 }
 
 /// THE HARNESS CUT OF A HIDDEN THINKING, end to end: the chat's pass opens a thought and
