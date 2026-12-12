@@ -24,8 +24,8 @@ var STYLE = `
 `;
 
 // THE PARTS this renderer draws (`data-part`, #921): a child's show/hide control and the slot its
-// renderer is mounted in, each with the child's `data-agent`; the part around them is named by the
-// child's id (`data-part="<id>"`, as `reflect` names it).
+// renderer is mounted in, each with the child's `data-agent`; the wrapper around them is the child's
+// `data-agent` alone, as `reflect` names it.
 var PARTS = ["show-hide", "slot"];
 
 export function mount(ctx) {
@@ -40,7 +40,7 @@ export function mount(ctx) {
     id = String(id);
     var part = document.createElement("div");
     part.className = "part";
-    part.setAttribute("data-part", id);
+    part.setAttribute("data-agent", id);
     var tog = document.createElement("button");
     tog.className = "tog";
     tog.setAttribute("type", "button");

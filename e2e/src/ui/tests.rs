@@ -198,3 +198,10 @@ fn the_markup_scan_sees_a_selector() {
     assert_eq!(markup_in("let n = ui.canvas().cells().await?;"), Vec::<&str>::new());
     assert!(markup_in("const B: &str = \"[...document.querySelectorAll('.agent-frame .frame-body')]\";").len() >= 3);
 }
+
+#[test]
+fn a_typed_line_must_show_beyond_what_the_buffer_held() {
+    assert!(!line_is_new("$ echo hi\nhi\n", "$ echo hi\nhi\n", "echo hi"));
+    assert!(line_is_new("$ echo hi\nhi\n", "$ echo hi\nhi\n$ echo hi\n", "echo hi"));
+    assert!(line_is_new("$ \n", "$ echo hi\n", "echo hi"));
+}

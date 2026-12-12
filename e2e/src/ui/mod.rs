@@ -496,7 +496,7 @@ impl<'p> Canvas<'p> {
             .ui
             .run(
                 "canvas.terminals",
-                &format!("opt(() => all({}).filter((f) => deep(f, {}).some((b) => b.xterm)).map((f) => f.dataset.agent)) ?? []", js_path(&[Q::part("frame")]), js::lit(&Q::part("frame-body").css())),
+                &format!("opt(() => all({}).filter((f) => deep(f, {}).length > 0).map((f) => f.dataset.agent)) ?? []", js_path(&[Q::part("frame")]), js::lit(&Q::part("terminal").css())),
             )
             .await?;
         Ok(strings(&v))
@@ -934,7 +934,7 @@ impl<'p> Terminal<'p> {
     /// # Errors
     /// The page's.
     pub async fn present(&self) -> crate::Result<bool> {
-        Ok(self.body().eval("(b) => !!b.xterm").await?.as_bool() == Some(true))
+        self.ui.cell(&self.id).part("terminal").present().await
     }
 
     /// The first `lines` lines of its buffer (all with `None`), one `\n` after each; `None`
@@ -972,12 +972,19 @@ impl<'p> Terminal<'p> {
         if on.as_bool() != Some(true) {
             return Err(format!("ui step `terminal({}).type_line` failed: the focus is not the terminal's input", self.id).into());
         }
+        let before = self.text(None).await?.unwrap_or_default();
         self.ui.pg.cdp("Input.insertText", json!({"text": line})).await?;
         self.ui.pg.enter().await?;
         self.ui
-            .expect(&format!("terminal({}).type_line({line:?})", self.id), ACT_S, || async { Ok(self.text(None).await?.is_some_and(|s| s.contains(line))) })
+            .expect(&format!("terminal({}).type_line({line:?})", self.id), ACT_S, || async { Ok(self.text(None).await?.is_some_and(|after| line_is_new(&before, &after, line))) })
             .await
     }
+}
+
+/// Whether `line` shows in `after` more times than in `before`: text that was already in the
+/// buffer does not count as the typed line.
+fn line_is_new(before: &str, after: &str, line: &str) -> bool {
+    after.matches(line).count() > before.matches(line).count()
 }
 
 /// A JSON array of strings as a `Vec` (anything else is left out).

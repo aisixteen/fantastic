@@ -90,10 +90,10 @@ export interface Tile {
   section: Section;
 }
 
-/** Tiles per row. */
 /** The parts the popup draws (`data-part`, #921; a keyed part is its name and a colon). */
 export const PARTS = ["action-popup", "action-input", "tile:"] as const;
 
+/** Tiles per row. */
 export const COLS = 5;
 
 const KINDS: Array<[string, Pick, Icon, Section]> = [
