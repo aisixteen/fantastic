@@ -1178,6 +1178,35 @@ async fn a_refused_key_says_to_name_credentials() {
     );
 }
 
+/// #970: an optional `prices` of Anthropic's shape; a bad entry is refused at the write.
+#[test]
+fn the_record_takes_optional_prices_of_anthropics_shape() {
+    let declared = fantastic_kernel::verbs::record_fields(&RECORD);
+    let f = declared["fields"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|f| f["name"] == "prices")
+        .cloned()
+        .expect("prices is declared");
+    assert_eq!(f["required"], json!(false));
+    let check = |prices: Value| {
+        let m = json!({"endpoint": "http://x.test/v1", "kv_overflow": "evict", "memory_store_id": "memory", "prices": prices});
+        fantastic_kernel::verbs::check_record(
+            "update_agent",
+            NAME,
+            m.as_object().unwrap(),
+            &fantastic_kernel::declared::record::RECORD,
+            &RECORD,
+        )
+        .err()
+        .map(|r| fantastic_kernel::refusal::error_text(&r).unwrap_or_default())
+    };
+    assert_eq!(check(json!({"m": {"input": 0.2, "output": 1.0, "cache_read": 0.02}})), None);
+    assert!(check(json!({"m": {"input": 0.2}})).is_some_and(|e| e.contains("prices.m.output")));
+    assert!(check(json!({"m": {"input": "x", "output": 1.0}})).is_some_and(|e| e.contains("prices.m.input")));
+}
+
 #[test]
 fn the_record_takes_optional_credentials() {
     let declared = fantastic_kernel::verbs::record_fields(&RECORD);
@@ -1480,6 +1509,56 @@ async fn the_usage_verb_shows_the_counts_reset_zeroes_them_and_delete_drops_them
         .result;
     assert_eq!(gone["deleted"], json!(true), "{gone}");
     assert!(!shared(&kernel).usage.lock().unwrap().contains_key(id.as_str()));
+}
+
+/// #970: the record's `prices` price the usage reply for its model; no entry for the
+/// model, or no `prices` at all, is unpriced, never $0.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_usage_reply_is_priced_from_the_records_prices_and_never_zero_unpriced() {
+    let tmp = TempDir::new().unwrap();
+    let kernel = mk_kernel(&tmp).await;
+    let mk = |id: String, prices: Value| {
+        let kernel = Arc::clone(&kernel);
+        async move {
+            let mut rec = json!({
+                "id": id, "endpoint": format!("http://{id}.test/v1"), "model": "qwen3.8-27b",
+                "kv_slots": 2, "kv_overflow": "evict",
+                "memory_store_id": "memory", "context_window": 262144,
+            });
+            if !prices.is_null() {
+                rec["prices"] = prices;
+            }
+            let r = create(&kernel, rec).await;
+            assert_eq!(r["id"], json!(id), "{r}");
+            let counts = usage_of(&kernel, &id);
+            let mut u = counts.lock().unwrap();
+            (u.requests, u.prompt, u.output) = (2, 1_000_000, 200_000);
+            drop(u);
+            fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(AgentId::from(id.as_str()), json!({"type": "usage"}))])
+                .await
+                .remove(0)
+                .result
+        }
+    };
+    let base = unique_id(&tmp);
+    // a dated form of the served id takes the undated entry
+    let priced = mk(
+        format!("{base}_p"),
+        json!({"qwen3.8": {"input": 0.5, "output": 2.0}, "qwen3.8-27b": {"input": 0.2, "output": 1.0}}),
+    )
+    .await;
+    // by hand: 1e6 * 0.2 + 2e5 * 1.0, per million
+    assert!((priced["cost_usd"].as_f64().unwrap() - 0.4).abs() < 1e-12, "{priced}");
+    assert!((priced["uncached_usd"].as_f64().unwrap() - 0.2).abs() < 1e-12, "{priced}");
+    assert!((priced["output_usd"].as_f64().unwrap() - 0.2).abs() < 1e-12, "{priced}");
+    assert_eq!(priced["cache_read_usd"], json!(0.0), "{priced}");
+    // prices for other models only: this one is named unpriced
+    let other = mk(format!("{base}_o"), json!({"llama-9": {"input": 1.0, "output": 1.0}})).await;
+    assert!(other.get("cost_usd").is_none(), "{other}");
+    assert_eq!(other["unpriced_models"], json!(["qwen3.8-27b"]), "{other}");
+    // no prices at all: no cost, never 0
+    let none = mk(format!("{base}_n"), Value::Null).await;
+    assert_eq!(none, json!({"requests": 2, "prompt_tokens": 1_000_000, "output_tokens": 200_000}));
 }
 
 // ─── transport: the LINK, not the model (#198) ──────────────────────────────

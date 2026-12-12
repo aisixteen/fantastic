@@ -648,9 +648,14 @@ async fn cost_from_total() {
     );
     answers(&kernel, &a, &p).await;
     let row = last_row(&kernel, &a).await;
+    // unpriced, never 0; the chat's running cost keeps the priced pass and counts this one
+    let cost = &row["attributes"]["cost"];
+    assert_eq!(cost["unpriced"], json!(true), "{row}");
+    assert!(cost.get("usd").is_none(), "{row}");
+    assert!((cost["running"]["usd"].as_f64().unwrap() - usd).abs() < 1e-15, "{row}");
     assert_eq!(
-        row["attributes"]["cost"],
-        json!({"unpriced": true}),
+        (&cost["running"]["priced_passes"], &cost["running"]["unpriced_passes"]),
+        (&json!(1), &json!(1)),
         "{row}"
     );
 }

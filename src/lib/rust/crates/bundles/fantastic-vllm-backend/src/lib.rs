@@ -371,11 +371,47 @@ fn usage_of(kernel: &Kernel, agent_id: &str) -> Arc<Mutex<Usage>> {
     Arc::clone(table.entry(agent_id.to_string()).or_default())
 }
 
-/// The agent's counts as the `usage` verb and `reflect` show them.
+/// The agent's counts as the `usage` verb and `reflect` show them, priced (#970) at the
+/// record's `prices` for its `model` ([`fantastic_ai::prices`]): `cost_usd` and its
+/// breakdown, every prompt token at the input price (the counts hold no cache split).
+/// A record that prices no model reports no cost; one that prices others names this
+/// model in `unpriced_models`. Never $0 for an unpriced model.
 fn usage_now(kernel: &Kernel, agent_id: &str) -> Value {
     let counts = usage_of(kernel, agent_id);
     let u = counts.lock().expect("usage poisoned");
-    json!({"requests": u.requests, "prompt_tokens": u.prompt, "output_tokens": u.output})
+    let mut out = json!({"requests": u.requests, "prompt_tokens": u.prompt, "output_tokens": u.output});
+    let meta = fantastic_ai::helpers::agent_meta(&AgentId::from(agent_id), kernel);
+    let book = fantastic_ai::prices::PriceBook::of(&meta);
+    if book.is_empty() {
+        return out;
+    }
+    let model = meta.get("model").and_then(Value::as_str).unwrap_or_default();
+    let tally = fantastic_ai::prices::Tally {
+        input: u.prompt,
+        output: u.output,
+        ..fantastic_ai::prices::Tally::default()
+    };
+    let cost = book.prices_for(model).and_then(|p| {
+        fantastic_ai::prices::cost_of(
+            model,
+            tally,
+            fantastic_ai::prices::Tally::default(),
+            &p,
+            fantastic_ai::prices::cache_defaults_of(NAME),
+        )
+    });
+    if let Some(m) = out.as_object_mut() {
+        match cost {
+            Some(c) => {
+                m.insert("cost_usd".into(), json!(c.total()));
+                m.extend(c.breakdown());
+            }
+            None => {
+                m.insert("unpriced_models".into(), json!([model]));
+            }
+        }
+    }
+    out
 }
 
 /// The `usage` verb's doc.
@@ -1205,6 +1241,8 @@ pub struct VllmRecord {
     pub memory_store_id: String,
     /// The models this provider lists.
     pub models: Option<Vec<String>>,
+    /// USD per million tokens by model: {<model>: {input, output, cache_read?, cache_write_5m?}}; a model with no entry is unpriced (never $0).
+    pub prices: Option<std::collections::BTreeMap<String, fantastic_ai::record::ModelPrice>>,
     /// How the conversation is kept in the model's view.
     pub caching: Option<fantastic_ai::record::CachingMode>,
     /// Which of our own call forms a model with no native dialect is written in: `json` (absent) or `xml`.
