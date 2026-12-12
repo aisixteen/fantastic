@@ -298,7 +298,7 @@ fn refused_key(
         )
     } else {
         kernel.lacks(caller, &target.id, target.id.as_str(), k, || {
-            format!("holds no update {key} on")
+            crate::refusal::text("gate.lacks.update_key", &[("key", &key)])
         })
     })
 }
@@ -351,7 +351,7 @@ async fn update_agent(kernel: &Arc<Kernel>, args: crate::declared::kernel::Updat
             // An empty patch has no key for `refused_key` to refuse: holding nothing
             // refuses it here; `covers` only picks the wording (named or unknown).
             return kernel.lacks(caller, &target.id, id.as_str(), "update", || {
-                "holds no update on".into()
+                crate::refusal::text("gate.lacks.update", &[])
             });
         }
         if let Some(refused) = refused_key(kernel, caller, &target, &patch) {
