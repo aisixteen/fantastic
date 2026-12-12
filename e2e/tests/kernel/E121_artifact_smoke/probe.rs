@@ -96,7 +96,7 @@ const EXPECTED: &[(&str, &[&str], &[&str])] = &[
     ("scheduler", &["boot", "history", "list", "pause", "reflect", "resume", "schedule", "shutdown", "tick_now", "unschedule", "web_call"],
      &["paused"]),
     ("sqlite_store", &["append", "boot", "copy", "dump", "get_bytes", "inject", "prune", "put_bytes", "query", "read", "reflect", "search"],
-     &["path", "query_allow"]),
+     &["path", "query_allow", "synchronous"]),
     ("static_loader", &["boot", "reflect"],
      &["manifest"]),
     ("vllm_backend", &["boot", "complete", "models", "reflect", "set_default_model", "usage"],
