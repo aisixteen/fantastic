@@ -160,7 +160,8 @@ fn no_thinking_on_the_wire(posts: &[Value], secrets: &[&str]) {
             "request {n} sends the signature: {wire}",
         );
         assert!(
-            !wire.contains(THINK_OPEN) && !wire.contains(THINK_CLOSE),
+            !wire.contains(fantastic_ai::grammar::Grammar::shipped().think_open())
+                && !wire.contains(fantastic_ai::grammar::Grammar::shipped().think_close()),
             "request {n} sends think markers: {wire}",
         );
         for s in secrets {
