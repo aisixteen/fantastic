@@ -529,6 +529,26 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn the_agent_list_removed_the_kernel_list_still_draws_and_the_page_moves_up_to_it() {
+        let mut app = app();
+        app.tree = Some(node("kernel", None, vec![node("sidebar", Some(fantastic_sidebar::HANDLER_MODULE), vec![node("kernels", Some(fantastic_kernels::HANDLER_MODULE), vec![])])]));
+        app.reflects.insert("kernels".into(), serde_json::json!({"kernels": [{"guid": "g", "name": "demo", "here": true}]}));
+        let a = areas(&app, Rect::new(0, 0, 120, 40));
+        let kb = a.part_box(Renderer::Kernels).expect("the kernel list still draws");
+        assert_eq!((kb.x, kb.width, a.part_box(Renderer::Agents)), (0, crate::ui::left::kernels::KERNELS_W, None));
+        assert_eq!(a.page_box.x, crate::ui::left::kernels::KERNELS_W, "the page beside it");
+        assert_eq!(hit(&a, kb.x + 2, kb.y + 2), Hit::Left(0));
+        // and it is drawn: this kernel's tile, its mark inside the column's border
+        let area = Rect::new(0, 0, 100, 30);
+        layout(&mut app, area, true);
+        let mut t = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 30)).unwrap();
+        let buf = t.draw(|f| draw(f, &app)).unwrap().buffer.clone();
+        let kb = areas(&app, area).part_box(Renderer::Kernels).expect("laid out");
+        let column: String = (kb.y..kb.y + kb.height).flat_map(|y| (kb.x..kb.x + kb.width).map(move |x| (x, y))).map(|p| buf[p].symbol().to_string()).collect();
+        assert!(column.contains("DE") && column.contains('◆'), "this kernel's tile: {column:?}");
+    }
+
+    #[test]
     fn every_panel_is_boxed_and_a_click_names_the_panel_under_it() {
         let app = app();
         let a = areas(&app, Rect::new(0, 0, 120, 40));

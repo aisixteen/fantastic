@@ -104,6 +104,11 @@ mod tests {
     /// A root, `sidebar` under it with `parts` on its record, and its children `agents` then
     /// `kernels` (the disk walk's alphabetical order).
     fn world(parts: Value) -> Arc<Kernel> {
+        world_with(parts, &["agents", "kernels"])
+    }
+
+    /// [`world`] with only the children in `present` under the sidebar.
+    fn world_with(parts: Value, present: &[&str]) -> Arc<Kernel> {
         let mut kernel = Kernel::new();
         kernel.bundles.register(HANDLER_MODULE, SidebarBundle);
         kernel.bundles.register(fantastic_kernels::HANDLER_MODULE, fantastic_kernels::KernelsBundle);
@@ -116,7 +121,10 @@ mod tests {
             ("sidebar", HANDLER_MODULE, "root"),
             ("agents", fantastic_agents::HANDLER_MODULE, "sidebar"),
             ("kernels", fantastic_kernels::HANDLER_MODULE, "sidebar"),
-        ] {
+        ]
+        .into_iter()
+        .filter(|(id, _, _)| *id == "sidebar" || present.contains(id))
+        {
             let mut meta = Map::new();
             if id == "sidebar" && !parts.is_null() {
                 meta.insert("parts".to_string(), parts.clone());
@@ -153,6 +161,21 @@ mod tests {
         let kernel = world(Value::Null);
         let r = op(&kernel, "sidebar", json!({"type": "reflect"})).await;
         assert_eq!(r["parts"], json!([]), "no parts named, none drawn: {r}");
+    }
+
+    #[tokio::test]
+    async fn each_named_child_is_a_part_while_present_and_not_once_absent() {
+        let named = json!(["kernels", "agents"]);
+        for (present, want) in [
+            (&["agents", "kernels"][..], json!(["kernels", "agents"])),
+            (&["agents"][..], json!(["agents"])),
+            (&["kernels"][..], json!(["kernels"])),
+            (&[][..], json!([])),
+        ] {
+            let kernel = world_with(named.clone(), present);
+            let r = op(&kernel, "sidebar", json!({"type": "reflect"})).await;
+            assert_eq!(r["parts"], want, "children {present:?}: {r}");
+        }
     }
 
     /// The sidebar's renderer: an ES module the page mounts, putting each child's renderer in a part.

@@ -18,6 +18,8 @@ FANTASTIC_BIN=/path/to/fantastic FANTASTIC_TUI_RIG=/path/to/screenshot cargo run
 | `sidebar` | `v` flat (`# name` channels, `+ 2 system`), `<` the rail of tiles, `>` back, `v` the tree again |
 | `setup` | `+ add an ai agent` opens the four-field page; with no backend linked it says so, and WRITE THE RECORD is refused in place (`missing: id, handler, model`) |
 | `mouse` | the rig sends a real SGR mouse click on a sidebar row; the row is selected and opened (panels are boxed) |
+| `kernels_removed` | the kernel list's record removed (the sidebar still names it): the agent list still draws, and no kernel tile does (#871) |
+| `agents_removed` | the kernel list back, the agent list's record removed: the kernel list still draws its tiles, and no tree row does (#871) |
 
 `FANTASTIC_BIN` / `FANTASTIC_TUI_RIG` run any binary and rig; otherwise the runner builds
 `src/tui` (the binary and the rig) into `src/target/e2e`. The runner is `e2e/src/tui/`;

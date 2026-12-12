@@ -204,4 +204,25 @@ mod tests {
         assert!(parts(Some(&t), &records_with("sidebar", &["agents"])).is_empty(), "a list with no sidebar over it: no pane");
         assert!(parts(None, &BTreeMap::new()).is_empty(), "the tree not read yet");
     }
+
+    #[test]
+    fn a_named_child_draws_while_present_and_once_removed_the_other_still_draws() {
+        let mut app = crate::ui::frame::tests::app();
+        assert_eq!(parts_of(&app), vec![Part::Kernels("kernels".into()), Part::Agents("agents".into())], "both present");
+        let without = |app: &mut App, gone: &str| {
+            let tree = app.tree.as_mut().expect("a tree");
+            let side = tree.children.iter_mut().find(|c| c.id == "sidebar").expect("the sidebar");
+            side.children.retain(|c| c.id != gone);
+        };
+        // the sidebar still names both: the one removed is not drawn, the other is
+        without(&mut app, "kernels");
+        assert_eq!((parts_of(&app), width(&app)), (vec![Part::Agents("agents".into())], crate::ui::layout::TREE_W));
+        app.tree = Some(crate::ui::frame::tests::seeded());
+        without(&mut app, "agents");
+        assert_eq!((parts_of(&app), width(&app)), (vec![Part::Kernels("kernels".into())], kernels::KERNELS_W));
+        app.focus = Focus::Kernels;
+        assert_eq!(focused(&app), Some(Part::Kernels("kernels".into())), "the one left keeps its focus");
+        without(&mut app, "kernels");
+        assert_eq!((parts_of(&app), width(&app)), (Vec::new(), 0), "both removed: no pane");
+    }
 }
