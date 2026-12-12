@@ -1539,8 +1539,6 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
- "tempfile",
- "tokio",
  "windows-sys 0.61.2",
 ]
 
