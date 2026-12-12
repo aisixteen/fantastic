@@ -1531,9 +1531,10 @@ async fn the_usage_reply_is_priced_from_the_records_prices_and_never_zero_unpric
             let r = create(&kernel, rec).await;
             assert_eq!(r["id"], json!(id), "{r}");
             let counts = usage_of(&kernel, &id);
-            let mut u = counts.lock().unwrap();
-            (u.requests, u.prompt, u.output) = (2, 1_000_000, 200_000);
-            drop(u);
+            {
+                let mut u = counts.lock().unwrap();
+                (u.requests, u.prompt, u.output) = (2, 1_000_000, 200_000);
+            }
             fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(AgentId::from(id.as_str()), json!({"type": "usage"}))])
                 .await
                 .remove(0)
