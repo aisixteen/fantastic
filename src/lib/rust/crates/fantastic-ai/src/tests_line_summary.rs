@@ -194,9 +194,14 @@ async fn not_offered_the_call_is_refused_reflect_has_no_line_and_the_prompt_no_l
     let mut rx = rebind_backend_inbox(&kernel, &agent);
     say(&kernel, &agent, "go").await;
     assert!(until_passes(&s, 2).await);
+    // record-aware reading (#709 item 2): the answer is read in the grammar without the
+    // call, so it is no tool there, and the refusal lists only the offered tools
+    let off = crate::model_format::fill(
+        crate::model_format::texts::FAULT_NOT_A_TOOL,
+        &[("name", "line_summary"), ("tools", "send, done, inquiry_answer, keep, stop")],
+    );
     assert!(
-        s.request(1)
-            .contains("line_summary: this chat does not offer it"),
+        s.request(1).contains(&crate::tests::json_text(&off)),
         "{}",
         s.request(1)
     );
