@@ -591,6 +591,36 @@ fn an_edit_is_seen_by_the_next_call_and_racing_edits_end_at_the_last() {
     check(&k, "after the race");
 }
 
+/// U2 under stress (#1066): the race of U2 repeated round after round. A
+/// compile reads `p`'s `can` twice (its sets, then its probe literals); a write
+/// landing between the two reads used to leave the view on the other writer's
+/// verb, and the last writer's recompile skipped it as unchanged. Every round
+/// must end at the last written `can`.
+#[test]
+fn racing_edits_end_at_the_last_written_can_round_after_round() {
+    let k = small();
+    set_can(&k, "home", json!({"t": {"call": ["*"]}}));
+    let k = Arc::new(k);
+    for round in 0..100 {
+        std::thread::scope(|s| {
+            for verb in ["go", "stop"] {
+                let k = Arc::clone(&k);
+                s.spawn(move || {
+                    for _ in 0..20 {
+                        set_can(&k, "p", json!({"t": {"call": [verb]}}));
+                    }
+                });
+            }
+        });
+        let last = agent(&k, "p").meta.read().expect("meta").get("can").cloned().expect("can");
+        let verb = last["t"]["call"][0].as_str().expect("verb");
+        let other = if verb == "go" { "stop" } else { "go" };
+        assert!(may(&k, "p", verb, "x"), "round {round}: the last written can: {last}");
+        assert!(!may(&k, "p", other, "x"), "round {round}: the other writer's verb: {last}");
+    }
+    check(&k, "after the rounds");
+}
+
 /// U3: a deleted principal's id created again without lines holds nothing;
 /// no entry is keyed by it.
 #[test]

@@ -340,7 +340,10 @@ impl Kernel {
     /// Edit agent `id`'s `can` as the operator (the shell, the cold boot, the
     /// kernel's own bookkeeping): `edit` gets the `can` map (empty when absent) and
     /// the record, and answers whether it changed it (or refuses). It runs as ONE
-    /// step under the record's lock. The write-time checks run on the edited `can`:
+    /// step under the record's lock, and the write and the recompile of the
+    /// grants are one step under the grants writer lock
+    /// ([`Kernel::grants_write_can`]), so `edit` must not reach the gate. The
+    /// write-time checks run on the edited `can`:
     /// its legal shape ([`crate::lifecycle::bad_can`]), the common record's shape
     /// and the bundle's `validate_meta`. A change publishes `updated` with
     /// `changed: ["can"]`, which drives the root loader's persist, and the lines
@@ -383,15 +386,20 @@ impl Kernel {
             }
             Ok(())
         };
-        let changed = agent.edit_can(|can, meta| {
-            if !edit(can, meta)? {
-                return Ok(false);
-            }
-            judge(can, meta)?;
-            Ok(true)
+        // the write and the recompile are one step under the grants writer
+        // lock (#1066)
+        let changed = self.grants_write_can(id, || {
+            let r = agent.edit_can(|can, meta| {
+                if !edit(can, meta)? {
+                    return Ok(false);
+                }
+                judge(can, meta)?;
+                Ok(true)
+            });
+            let changed = r == Ok(true);
+            (r, changed)
         })?;
         if changed {
-            self.grants_can_changed(id);
             let mut ev = serde_json::Map::new();
             ev.insert("agent_id".to_string(), Value::String(id.0.clone()));
             ev.insert("kind".to_string(), Value::String("updated".to_string()));
