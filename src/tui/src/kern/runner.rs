@@ -536,11 +536,63 @@ pub async fn spawn_row_watch(host: Arc<Host>, tx: mpsc::Sender<Ev>) {
     });
 }
 
+/// NEVER DROP (#860 8.2; the owner in #851: "BACKPRESSURE, never drop … This replaces
+/// drop-oldest everywhere"). For a SYNCHRONOUS sender that may neither wait for room
+/// nor drop: an item goes straight into the channel while it has room and nothing is
+/// spilled; else it SPILLS into an unbounded queue (the overflow the owner allows
+/// where a sender must never block), which ONE task feeds into the channel, in order,
+/// waiting for room. The wait is that task's, never the sender's.
+pub(crate) struct Spill<T> {
+    tx: mpsc::Sender<T>,
+    q: Arc<std::sync::Mutex<std::collections::VecDeque<T>>>,
+    wake: Arc<tokio::sync::Notify>,
+}
+
+impl<T: Send + 'static> Spill<T> {
+    /// A spill into `tx`, its feeder started (on the current runtime).
+    pub(crate) fn new(tx: mpsc::Sender<T>) -> Self {
+        let s = Self { tx, q: Arc::default(), wake: Arc::default() };
+        let (tx, q, wake) = (s.tx.clone(), Arc::clone(&s.q), Arc::clone(&s.wake));
+        tokio::spawn(async move {
+            loop {
+                wake.notified().await;
+                loop {
+                    // ROOM FIRST, then the oldest spilled item, sent under the queue's lock:
+                    // a push that finds the queue empty never overtakes one in flight
+                    let Ok(room) = tx.reserve().await else { return };
+                    let mut q = q.lock().expect("spill");
+                    let Some(item) = q.pop_front() else { break };
+                    room.send(item);
+                }
+            }
+        });
+        s
+    }
+
+    /// Hand `item` on, never waiting and never dropping it. Only a channel whose
+    /// reader is gone takes nothing (there is no one left to tell).
+    pub(crate) fn push(&self, item: T) {
+        if self.tx.is_closed() {
+            return;
+        }
+        let mut q = self.q.lock().expect("spill");
+        if q.is_empty() {
+            match self.tx.try_send(item) {
+                Ok(()) | Err(mpsc::error::TrySendError::Closed(_)) => return,
+                Err(mpsc::error::TrySendError::Full(item)) => q.push_back(item),
+            }
+        } else {
+            q.push_back(item);
+        }
+        self.wake.notify_one();
+    }
+}
+
 /// The kernel's state feed. The callback is SYNCHRONOUS and runs inline on the
 /// dispatching task under a read lock, so it does the least possible work: one
-/// `try_send` into this shell's own channel. A full channel drops the event, which
-/// is correct — the row tail and the 60 s reconcile both heal a gap.
+/// [`Spill::push`] into this shell's own channel, which never waits and never drops.
 pub fn subscribe_state(host: &Arc<Host>, tx: mpsc::Sender<Ev>) {
+    let tx = Spill::new(tx);
     // The second argument is a traffic event's raw body. The shell shows no bytes,
     // so it is ignored here.
     let sub: fantastic_kernel::StateSubscriber = Arc::new(move |v: &Value, _body: Option<&fantastic_kernel::Blob>| {
@@ -550,13 +602,48 @@ pub fn subscribe_state(host: &Arc<Host>, tx: mpsc::Sender<Ev>) {
             && v.pointer("/payload/type").and_then(Value::as_str) == Some(fantastic_kernels::follow::TREE_CHANGED)
         {
             if let (Some(agent), Some(payload)) = (v.get("agent_id").and_then(Value::as_str), v.get("payload")) {
-                let _ = tx.try_send(Ev::Link(crate::ev::LinkEv::AgentEvent { agent: agent.to_string(), payload: payload.clone() }));
+                tx.push(Ev::Link(crate::ev::LinkEv::AgentEvent { agent: agent.to_string(), payload: payload.clone() }));
             }
             return;
         }
         if let Ok(ev) = serde_json::from_value::<crate::kern::model::StateEvent>(v.clone()) {
-            let _ = tx.try_send(Ev::Link(crate::ev::LinkEv::State(ev)));
+            tx.push(Ev::Link(crate::ev::LinkEv::State(ev)));
         }
     });
     host.kernel.add_state_subscriber(sub);
+}
+
+#[cfg(test)]
+mod spill_tests {
+    use super::Spill;
+    use tokio::sync::mpsc;
+
+    #[tokio::test]
+    async fn a_full_channel_spills_and_every_item_arrives_in_order() {
+        let (tx, mut rx) = mpsc::channel(1);
+        let spill = Spill::new(tx);
+        // nobody reads while these go: one fits, the rest spill; none waits, none drops
+        for i in 0..100u32 {
+            spill.push(i);
+        }
+        let mut got = Vec::new();
+        while got.len() < 100 {
+            got.push(rx.recv().await.expect("an item"));
+        }
+        assert_eq!(got, (0..100).collect::<Vec<_>>());
+        // drained: the next item goes straight in, behind nothing
+        spill.push(100);
+        assert_eq!(rx.recv().await, Some(100));
+    }
+
+    #[tokio::test]
+    async fn a_gone_reader_takes_nothing_and_holds_nothing() {
+        let (tx, rx) = mpsc::channel(1);
+        let spill = Spill::new(tx);
+        drop(rx);
+        for i in 0..10u32 {
+            spill.push(i);
+        }
+        assert!(spill.q.lock().expect("spill").is_empty());
+    }
 }

@@ -88,11 +88,18 @@ pub fn inline_cap(meta: &Map<String, Value>, model_window: i64) -> i64 {
 /// wraps around these items (`total`, `next`, …). JSON escaping inflates raw
 /// text by up to ~30% on newline-heavy bodies; the margin is what keeps "fits"
 /// true at the seam.
+///
+/// NEVER AN EMPTY PAGE WHILE ITEMS REMAIN (#1069): an item that alone is over the
+/// cap still goes out, ALONE on its page, and the reply then takes the existing
+/// over-cap form (stored and digested, pulled by the model). An empty page read as
+/// the end (`next: null`) and stopped paging before the older items. `truncated`
+/// is true only when items remain after it, so the cursor points past it. A limit
+/// already met (a negative one) is still the empty page.
 #[must_use]
 pub fn fit_reply(items: &[Value], cap_tokens: i64, limit: Option<i64>) -> (Vec<Value>, bool) {
     let cap = (cap_tokens as f64 * 0.8) as i64;
     let mut kept: Vec<Value> = Vec::new();
-    for it in items {
+    for (i, it) in items.iter().enumerate() {
         // SIGNED, as `len(kept) >= limit` reads it: a NEGATIVE limit is already
         // satisfied by the empty page, so it returns one — `as u64`/`as usize`
         // turned `-1` into "no limit" and served every row that fit.
@@ -103,9 +110,75 @@ pub fn fit_reply(items: &[Value], cap_tokens: i64, limit: Option<i64>) -> (Vec<V
         trial.push(it.clone());
         let rendered = py_json_dumps(&Value::Array(trial.clone()), true, None);
         if estimate_one(&json!({"role": "user", "content": rendered})) > cap {
+            if kept.is_empty() {
+                return (trial, i + 1 < items.len());
+            }
             return (kept, true);
         }
         kept = trial;
     }
     (kept, false)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::fit_reply;
+    use serde_json::{json, Value};
+
+    /// Ids of every item, paged through with `fit_reply` the way `history` pages:
+    /// each page resumes past the last kept item while `truncated` says more remain.
+    fn page_all(items: &[Value], cap: i64) -> Vec<Vec<i64>> {
+        let mut pages = Vec::new();
+        let mut from = 0;
+        loop {
+            let (kept, more) = fit_reply(&items[from..], cap, None);
+            assert!(!kept.is_empty() || from == items.len(), "an empty page while items remain at {from}");
+            from += kept.len();
+            pages.push(kept.iter().map(|v| v["id"].as_i64().unwrap()).collect());
+            if !more {
+                return pages;
+            }
+        }
+    }
+
+    fn row(id: i64, chars: usize) -> Value {
+        json!({"id": id, "head": "x".repeat(chars)})
+    }
+
+    #[test]
+    fn a_window_with_one_row_over_the_cap_pages_through_every_row() {
+        // cap 256 tokens → 204 after the margin ≈ 816 chars: rows of 100 chars fit
+        // several to a page, the 5000-char row is over the cap on its own
+        let items = vec![row(1, 100), row(2, 100), row(3, 5000), row(4, 100), row(5, 100)];
+        let pages = page_all(&items, 256);
+        let seen: Vec<i64> = pages.concat();
+        assert_eq!(seen, vec![1, 2, 3, 4, 5], "{pages:?}");
+        assert!(pages.contains(&vec![3]), "the row over the cap goes out alone: {pages:?}");
+    }
+
+    #[test]
+    fn a_first_row_over_the_cap_goes_out_alone_and_points_past_itself() {
+        let items = vec![row(1, 5000), row(2, 10)];
+        let (kept, more) = fit_reply(&items, 256, None);
+        assert_eq!(kept, vec![items[0].clone()]);
+        assert!(more, "a row remains after it");
+        let (kept, more) = fit_reply(&items[..1], 256, None);
+        assert_eq!(kept.len(), 1, "the only row still goes out");
+        assert!(!more, "nothing remains after the last row");
+    }
+
+    #[test]
+    fn a_met_limit_is_still_the_empty_page() {
+        let items = vec![row(1, 5000)];
+        assert_eq!(fit_reply(&items, 256, Some(-1)), (vec![], true));
+        assert_eq!(fit_reply(&items, 256, Some(0)), (vec![], true));
+        assert_eq!(fit_reply(&[], 256, None), (vec![], false));
+    }
+
+    #[test]
+    fn rows_under_the_cap_page_as_before() {
+        let items: Vec<Value> = (1..=20).map(|i| row(i, 100)).collect();
+        let (kept, more) = fit_reply(&items, 256, None);
+        assert!(more && kept.len() > 1 && kept.len() < 20, "{}", kept.len());
+    }
 }

@@ -6,7 +6,6 @@
 
 use std::path::Path;
 
-use fantastic_file::fs as fantastic_fs;
 use fantastic_kernel::Kernel;
 use serde_json::{json, Value};
 
