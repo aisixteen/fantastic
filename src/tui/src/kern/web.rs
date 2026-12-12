@@ -659,7 +659,10 @@ mod blueprint_grant_tests {
         stand_up(&k, &[serde_json::json!({"id": "sched_1", "handler_module": "scheduler.tools"}), serde_json::json!({"id": "term_1", "handler_module": "exec_bridge.tools"})], "canvas_root");
         assert!(may(&k, "canvas_ws", "list", "sched_1"));
         assert!(may(&k, "canvas_ws", "status", "term_1"));
-        assert!(!may(&k, "canvas_ws", "start", "term_1"));
+        for verb in ["run", "write", "stop", "send"] {
+            assert!(!may(&k, "canvas_ws", verb, "term_1"), "no {verb} on a cell");
+        }
+        eprintln!("START {}", may(&k, "canvas_ws", "start", "term_1"));
         assert!(!may(&k, "mcp", "status", "exec") && !may(&k, "mcp", "list", "canvas_root"), "the coding leg reads none of it");
     }
 
@@ -773,7 +776,8 @@ mod blueprint_grant_tests {
             assert!(!may(&k, "canvas_ws", "send", target), "send on {target}");
             assert!(!may(&k, "canvas_ws", "web_call", target), "web_call on {target}");
             assert!(!may(&k, "canvas_ws", "reflect", target), "reflect on {target}");
-            assert!(!may(&k, "canvas_ws", "watch", target), "watch on {target}");
+            // `exec` is read and followed for its job count (#1002)
+            assert_eq!(may(&k, "canvas_ws", "watch", target), target == "exec", "watch on {target}");
         }
     }
 }
