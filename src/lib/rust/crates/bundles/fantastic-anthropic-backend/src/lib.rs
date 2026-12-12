@@ -44,6 +44,7 @@ use fantastic_ai::provider::{
     ReportCell, Unconfigured,
 };
 use fantastic_ai::record::{effort_of, Credentials, Effort};
+use fantastic_ai::prices::{Cost, PriceBook, Prices, Tally};
 use fantastic_ai::think::ThinkWrap;
 use fantastic_ai::USAGE_KEYS;
 use fantastic_ai::{agent_loop::BackendConfig, helpers, verbs};
@@ -344,99 +345,6 @@ pub fn saved_tokens(cache_read: i64, cache_write: i64) -> i64 {
     q
 }
 
-/// The record's prices, USD per million tokens; `None` = unset. The base input and
-/// output prices price the base bucket, the `_long` ones the long-context bucket (unset,
-/// the base). The cache prices are optional: unset, the model's default rates apply.
-#[derive(Default, Clone, Copy)]
-struct Prices {
-    input: Option<f64>,
-    output: Option<f64>,
-    input_long: Option<f64>,
-    output_long: Option<f64>,
-    cache_read: Option<f64>,
-    cache_write_5m: Option<f64>,
-    cache_write_1h: Option<f64>,
-}
-
-/// The three cache rates of one bucket, USD per million tokens.
-#[derive(Clone, Copy)]
-struct CacheRates {
-    read: f64,
-    write_5m: f64,
-    write_1h: f64,
-}
-
-/// The default cache rates of `model` at the input price `price_in`: a 5-minute write
-/// 1.25x, a 1-hour write 2x, a read 0.1x; Sonnet 5.5 and Opus 5.5 read at 0.05x. A
-/// model matches by its id or a dated form of it (`claude-sonnet-5-5-<date>`).
-#[must_use]
-fn model_cache_rates(model: &str, price_in: f64) -> CacheRates {
-    const CHEAP_READ: [&str; 2] = ["claude-sonnet-5-5", "claude-opus-5-5"];
-    let cheap_read = CHEAP_READ.iter().any(|id| {
-        model == *id
-            || model
-                .strip_prefix(id)
-                .is_some_and(|rest| rest.starts_with('-'))
-    });
-    CacheRates {
-        read: price_in * if cheap_read { 0.05 } else { 0.1 },
-        write_5m: price_in * 1.25,
-        write_1h: price_in * 2.0,
-    }
-}
-
-/// The rates one bucket bills at: the record's explicit cache price when set, else the
-/// model default at the bucket's input price `bucket_in`. An explicit price is USD at
-/// the base input price `base_in`, so the long-context bucket scales it by `bucket_in`
-/// over `base_in`.
-fn bucket_rates(model: &str, bucket_in: f64, base_in: f64, prices: &Prices) -> CacheRates {
-    let default = model_cache_rates(model, bucket_in);
-    let scale = |explicit: f64| {
-        if base_in > 0.0 {
-            explicit * bucket_in / base_in
-        } else {
-            explicit
-        }
-    };
-    CacheRates {
-        read: prices.cache_read.map_or(default.read, scale),
-        write_5m: prices.cache_write_5m.map_or(default.write_5m, scale),
-        write_1h: prices.cache_write_1h.map_or(default.write_1h, scale),
-    }
-}
-
-/// One price bucket's token counts.
-#[derive(Clone, Copy)]
-struct Tally {
-    input: i64,
-    write_5m: i64,
-    write_1h: i64,
-    read: i64,
-    output: i64,
-}
-
-/// A bucket's cost and saving in USD: every token at its rate, and the saving against
-/// the same tokens uncached (reads at the input price, writes at the input price).
-fn bucket_cost(
-    model: &str,
-    t: Tally,
-    pi: f64,
-    po: f64,
-    base_in: f64,
-    prices: &Prices,
-) -> (f64, f64) {
-    let r = bucket_rates(model, pi, base_in, prices);
-    let cost = t.input as f64 * pi
-        + t.write_5m as f64 * r.write_5m
-        + t.write_1h as f64 * r.write_1h
-        + t.read as f64 * r.read
-        + t.output as f64 * po;
-    let saved = t.read as f64 * (pi - r.read)
-        - t.write_5m as f64 * (r.write_5m - pi)
-        - t.write_1h as f64 * (r.write_1h - pi);
-    (cost / 1e6, saved / 1e6)
-}
-
 /// One agent's token counts: since this kernel process booted (RAM), or the running
 /// total a sidecar carries. `input` is the uncached remainder; the two cache counts
 /// are what the API reports for the prompt.
@@ -464,83 +372,6 @@ struct Usage {
     /// The counts of each calling chat, keyed by its id, each with its own `by_model`
     /// (so its cost can be priced per model). Kept after the chat is deleted.
     by_agent: std::collections::BTreeMap<String, Usage>,
-}
-
-/// One model's prices, USD per million tokens: the entry of the record's `prices`.
-#[derive(Clone, Copy)]
-struct ModelPrice {
-    input: f64,
-    output: f64,
-    cache_read: Option<f64>,
-    cache_write_5m: Option<f64>,
-}
-
-/// The record's price list: `prices` by model, and the long-context and 1-hour prices
-/// that apply to every model in it.
-#[derive(Default)]
-struct PriceBook {
-    models: std::collections::BTreeMap<String, ModelPrice>,
-    input_long: Option<f64>,
-    output_long: Option<f64>,
-    cache_write_1h: Option<f64>,
-}
-
-impl PriceBook {
-    /// The book of a record. An entry without a numeric `input` and `output` is no entry.
-    fn of(meta: &Map<String, Value>) -> PriceBook {
-        let price = |k: &str| meta.get(k).and_then(Value::as_f64);
-        let models = meta
-            .get("prices")
-            .and_then(Value::as_object)
-            .map(|m| {
-                m.iter()
-                    .filter_map(|(name, e)| {
-                        let n = |k: &str| e.get(k).and_then(Value::as_f64);
-                        Some((
-                            name.clone(),
-                            ModelPrice {
-                                input: n("input")?,
-                                output: n("output")?,
-                                cache_read: n("cache_read"),
-                                cache_write_5m: n("cache_write_5m"),
-                            },
-                        ))
-                    })
-                    .collect()
-            })
-            .unwrap_or_default();
-        PriceBook {
-            models,
-            input_long: price("price_input_long_per_mtok"),
-            output_long: price("price_output_long_per_mtok"),
-            cache_write_1h: price("price_cache_write_1h_per_mtok"),
-        }
-    }
-
-    /// `model`'s prices: its own entry, else the entry of the id it is a dated form of
-    /// (the longest); none = the model is unpriced.
-    fn prices_for(&self, model: &str) -> Option<Prices> {
-        let entry = self.models.get(model).or_else(|| {
-            self.models
-                .iter()
-                .filter(|(id, _)| {
-                    model
-                        .strip_prefix(id.as_str())
-                        .is_some_and(|rest| rest.starts_with('-'))
-                })
-                .max_by_key(|(id, _)| id.len())
-                .map(|(_, p)| p)
-        })?;
-        Some(Prices {
-            input: Some(entry.input),
-            output: Some(entry.output),
-            input_long: self.input_long,
-            output_long: self.output_long,
-            cache_read: entry.cache_read,
-            cache_write_5m: entry.cache_write_5m,
-            cache_write_1h: self.cache_write_1h,
-        })
-    }
 }
 
 /// The sidecar's keys, in the order [`Usage::counters`] lists the counts.
@@ -708,12 +539,10 @@ impl Usage {
         }
     }
 
-    /// The cost and saving in USD of these counts at `prices`, when BOTH base prices are
-    /// set (USD per million tokens); `model` picks the default cache rates.
-    fn cost_of(&self, model: &str, prices: &Prices) -> Option<(f64, f64)> {
-        let (pin, pout) = (prices.input?, prices.output?);
-        let lin = prices.input_long.unwrap_or(pin);
-        let lout = prices.output_long.unwrap_or(pout);
+    /// What these counts cost at `prices`, when BOTH base prices are set (USD per million
+    /// tokens): the shared computation ([`fantastic_ai::prices::cost_of`]), an unset cache
+    /// price taking Anthropic's default rate for `model`.
+    fn cost_of(&self, model: &str, prices: &Prices) -> Option<Cost> {
         let base = Tally {
             input: self.input,
             write_5m: self.cache_write,
@@ -728,39 +557,37 @@ impl Usage {
             read: self.long_cache_read,
             output: self.long_output,
         };
-        let (c1, s1) = bucket_cost(model, base, pin, pout, pin, prices);
-        let (c2, s2) = bucket_cost(model, long, lin, lout, pin, prices);
-        Some((c1 + c2, s1 + s2))
+        fantastic_ai::prices::cost_of(model, base, long, prices, cache_defaults())
     }
 
-    /// The cost and saving of the models in `by_model` at the book's prices, and the
-    /// models with no entry (unpriced, never $0). The sum is `None` when the book is
-    /// empty, or when every model that spent is unpriced.
-    fn cost_by_model(&self, book: &PriceBook) -> (Option<(f64, f64)>, Vec<String>) {
-        let (mut sum, mut priced, mut unpriced) = ((0.0, 0.0), 0, Vec::new());
+    /// The cost of the models in `by_model` at the book's prices, and the models with no
+    /// entry (unpriced, never $0). The sum is `None` when the book is empty, or when every
+    /// model that spent is unpriced.
+    fn cost_by_model(&self, book: &PriceBook) -> (Option<Cost>, Vec<String>) {
+        let (mut sum, mut priced, mut unpriced) = (Cost::default(), 0, Vec::new());
         for (m, u) in &self.by_model {
             match book.prices_for(m).and_then(|p| u.cost_of(m, &p)) {
-                Some((c, s)) => {
-                    sum = (sum.0 + c, sum.1 + s);
+                Some(c) => {
+                    sum = sum.plus(c);
                     priced += 1;
                 }
                 None => unpriced.push(m.clone()),
             }
         }
-        let known = !book.models.is_empty() && (priced > 0 || unpriced.is_empty());
+        let known = !book.is_empty() && (priced > 0 || unpriced.is_empty());
         (known.then_some(sum), unpriced)
     }
 
-    /// [`Usage::snapshot`] with the record's per-model prices: `cost_usd` and
-    /// `saved_usd` are the sums over `by_model`, each model carries its `cost_usd` (or
-    /// `unpriced`), and `by_agent` holds each calling chat's counts and cost.
+    /// [`Usage::snapshot`] with the record's per-model prices: `cost_usd` (the total) and
+    /// its breakdown ([`fantastic_ai::prices::Cost::breakdown`], `saved_usd` included) are
+    /// the sums over `by_model`, each model carries its `cost_usd` (or `unpriced`), and
+    /// `by_agent` holds each calling chat's counts and cost.
     fn snapshot_priced(&self, book: &PriceBook) -> Value {
         let mut out = self.snapshot("", &Prices::default());
-        let priced = !book.models.is_empty();
+        let priced = !book.is_empty();
         let (sum, unpriced) = self.cost_by_model(book);
-        if let Some((cost, saved)) = sum {
-            out["cost_usd"] = json!(cost);
-            out["saved_usd"] = json!(saved);
+        if let Some(cost) = sum {
+            priced_into(&mut out, &cost);
         }
         if !unpriced.is_empty() && priced {
             out["unpriced_models"] = json!(unpriced);
@@ -772,7 +599,7 @@ impl Usage {
                 let mut v = u.model_snapshot();
                 if priced {
                     match book.prices_for(m).and_then(|p| u.cost_of(m, &p)) {
-                        Some((c, _)) => v["cost_usd"] = json!(c),
+                        Some(c) => priced_into(&mut v, &c),
                         None => v["unpriced"] = json!(true),
                     }
                 }
@@ -790,8 +617,8 @@ impl Usage {
     }
 
     /// One calling chat's counts for `by_agent`: requests, input, cache write and read,
-    /// output, and `cost_usd` when a model it used is priced (`unpriced_models` names the
-    /// ones that are not).
+    /// output, and `cost_usd` with its breakdown when a model it used is priced
+    /// (`unpriced_models` names the ones that are not).
     fn agent_snapshot(&self, book: &PriceBook) -> Value {
         let mut v = json!({
             "requests": self.requests + self.long_requests,
@@ -801,10 +628,10 @@ impl Usage {
             "output": self.output + self.long_output,
         });
         let (sum, unpriced) = self.cost_by_model(book);
-        if let Some((cost, _)) = sum {
-            v["cost_usd"] = json!(cost);
+        if let Some(cost) = sum {
+            priced_into(&mut v, &cost);
         }
-        if !unpriced.is_empty() && !book.models.is_empty() {
+        if !unpriced.is_empty() && !book.is_empty() {
             v["unpriced_models"] = json!(unpriced);
         }
         v
@@ -840,9 +667,9 @@ impl Usage {
         if let Some(e) = &self.log_error {
             out.insert("usage_log_error".into(), json!(e));
         }
-        if let Some((cost, saved)) = self.cost_of(model, prices) {
-            out.insert("cost_usd".into(), json!(cost));
-            out.insert("saved_usd".into(), json!(saved));
+        if let Some(cost) = self.cost_of(model, prices) {
+            out.insert("cost_usd".into(), json!(cost.total()));
+            out.extend(cost.breakdown());
         }
         let models: Map<String, Value> = self
             .by_model
@@ -877,6 +704,20 @@ impl Usage {
             "hit_rate": hit_rate,
             "saved_tokens": saved_tokens(cache_read, cache_write),
         })
+    }
+}
+
+/// This bundle's default cache rates ([`fantastic_ai::prices::cache_defaults_of`]): an
+/// entry's unset cache price bills at them.
+fn cache_defaults() -> Option<fantastic_ai::prices::CacheDefaults> {
+    fantastic_ai::prices::cache_defaults_of(NAME)
+}
+
+/// `cost` into a usage object: `cost_usd` (the total) and the breakdown.
+fn priced_into(v: &mut Value, cost: &Cost) {
+    if let Some(m) = v.as_object_mut() {
+        m.insert("cost_usd".into(), json!(cost.total()));
+        m.extend(cost.breakdown());
     }
 }
 

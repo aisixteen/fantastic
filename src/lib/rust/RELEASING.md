@@ -42,7 +42,7 @@ All steps run from the repo root, on `main`, with a clean tree.
    `.github/workflows/release.yml` refuses a ref that is not a tag on `main`, has
    no `## [X.Y.Z]` CHANGELOG section, or has no green CI run on its commit; it
    publishes that run's archives as the GitHub Release, with `SHA256SUMS`
-   (`scripts/build/checksum.sh fantastic`, run in `dist/`) and the CHANGELOG
+   (of the archives) and the CHANGELOG
    section as the notes.
 4. **crates.io** (local — the registry token never goes to GitHub).
    ```sh
@@ -234,9 +234,11 @@ All steps run from the repo root, on `main`, with a clean tree.
   builds it with `--locked --release` in a fixed environment (SOURCE_DATE_EPOCH
   from the commit, TZ, locale, umask, no incremental build, the workspace and
   CARGO_HOME paths remapped) and prints the executable's path;
-  `scripts/build/checksum.sh <binary>` writes `SHA256SUMS` over `<binary>`,
-  `<binary>.*` and `<binary>-*` in the current directory;
+  `scripts/build/checksum.sh <binary>` writes `SHA256SUMS` over the raw binary
+  (`<binary>` or `<binary>.exe`, no archives) in the current directory;
   `scripts/build/verify.sh <binary> <SHA256SUMS> [cargo args]` rebuilds and
   compares. `scripts/build/tests/repro.sh` checks them on a scratch crate. The
-  release archives are built by `cli.sh`, not by `fixed-env.sh`, so the
-  Release's `SHA256SUMS` names archives that `verify.sh` does not rebuild.
+  release archives are built by `cli.sh`, not by `fixed-env.sh`, and the
+  release workflow writes its own `SHA256SUMS` over the archives, so that file
+  names archives that `verify.sh` does not rebuild (open: `cli.sh` on the fixed
+  environment). Nothing in CI runs `repro.sh`; it is run by hand.

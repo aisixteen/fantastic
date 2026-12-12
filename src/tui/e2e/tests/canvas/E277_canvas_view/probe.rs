@@ -11,6 +11,7 @@ use fantastic_e2e::browser::ordered_checks::{page_errors, Checks};
 use fantastic_e2e::browser::rig::Rig;
 use fantastic_e2e::cdp::Page;
 use fantastic_e2e::probe::{Ctx, Probe};
+use fantastic_e2e::ui::Ui;
 use fantastic_e2e::verdict::Outcome;
 use fantastic_e2e::Result;
 use serde_json::{json, Map, Value};
@@ -27,20 +28,6 @@ const FIRST: &str = "a_provider";
 /// Every cell the canvas draws, sorted, joined.
 const ALL: &str = "a,a_provider,b,b_provider";
 
-const SIDE: &str = "document.getElementById('side')?.shadowRoot";
-
-fn part(id: &str) -> String {
-    format!("{SIDE}?.querySelector('.part[data-part=\"{id}\"]')")
-}
-
-fn agents_list() -> String {
-    format!("{}?.querySelector('.slot')?.shadowRoot", part("agents"))
-}
-
-fn box_of(el: &str) -> String {
-    format!("(()=>{{const e={el}; if(!e) return null; const r=e.getBoundingClientRect(); return {{x:r.left, y:r.top, r:r.right, b:r.bottom, w:r.width, h:r.height}}}})()")
-}
-
 fn n(v: &Value, k: &str) -> f64 {
     v.get(k).and_then(Value::as_f64).unwrap_or(f64::NAN)
 }
@@ -49,189 +36,202 @@ fn near(a: f64, b: f64) -> bool {
     (a - b).abs() <= 1.0
 }
 
-fn frame(id: &str) -> String {
-    format!("document.querySelector('.agent-frame[data-id=\"{id}\"]')")
+/// The frames drawn, sorted, joined.
+async fn frames(ui: &Ui<'_>) -> Result<String> {
+    let mut ids = ui.canvas().cells().await?;
+    ids.sort();
+    Ok(ids.join(","))
 }
 
-/// JS: the ids of the frames drawn, sorted, joined.
-const FRAMES: &str = "[...document.querySelectorAll('.agent-frame')].map(f=>f.dataset.id).sort().join(',')";
-
-/// JS: the pane (the canvas element).
-const PANE: &str = "document.getElementById('canvas')";
-
-fn view_is(mode: &str) -> String {
-    format!("{PANE}?.dataset.view === '{mode}' && document.querySelector('.view-switch button[data-mode=\"{mode}\"]')?.getAttribute('aria-pressed') === 'true'")
-}
-
-/// A real click on the switch's button, then the wait for the page to draw that mode.
-async fn choose(pg: &Page, mode: &str) -> Result<bool> {
-    let b = pg.js(&box_of(&format!("document.querySelector('.view-switch button[data-mode=\"{mode}\"]')"))).await?;
-    pg.click_at(n(&b, "x") + n(&b, "w") / 2.0, n(&b, "y") + n(&b, "h") / 2.0).await?;
-    pg.until(&view_is(mode), 10.0).await
+/// A click on the switch's button, then the wait for the page to draw that mode (pressed too).
+async fn choose(ui: &Ui<'_>, mode: &str) -> Result<bool> {
+    ui.canvas().switch(mode).click().await?;
+    ui.until(10.0, || async { ui.canvas().is_mode(mode).await }).await
 }
 
 /// The wait for fit to fill the pane with frame `id` alone (less the switch's strip).
-async fn fit_fills(pg: &Page, id: &str) -> Result<bool> {
-    let f = frame(id);
-    let js = format!(
-        "(()=>{{const p={PANE}, f={f}; if(!p||!f||{FRAMES}!=='{id}') return false; const a=p.getBoundingClientRect(), b=f.getBoundingClientRect(); return Math.abs(b.left-a.left)<1 && Math.abs(b.width-a.width)<1 && Math.abs(b.top-a.top-{STRIP})<1 && Math.abs(b.bottom-a.bottom)<1}})()"
-    );
-    pg.until(&js, 10.0).await
+async fn fit_fills(ui: &Ui<'_>, id: &str) -> Result<bool> {
+    ui.until(10.0, || async {
+        if frames(ui).await? != id {
+            return Ok(false);
+        }
+        let (Some(a), Some(b)) = (ui.canvas().pane().rect().await?, ui.cell(id).frame().rect().await?) else { return Ok(false) };
+        Ok((b.x - a.x).abs() < 1.0 && (b.w - a.w).abs() < 1.0 && (b.y - a.y - STRIP).abs() < 1.0 && (b.y + b.h - (a.y + a.h)).abs() < 1.0)
+    })
+    .await
 }
 
-async fn toggle(pg: &Page, id: &str, to: &str) -> Result<bool> {
-    let b = pg.js(&box_of(&format!("{}?.querySelector('.tog')", part(id)))).await?;
-    pg.click_at(n(&b, "x") + n(&b, "w") / 2.0, n(&b, "y") + n(&b, "h") / 2.0).await?;
-    pg.until(&format!("{}?.getAttribute('data-open') === '{to}'", part(id)), 10.0).await
+/// The pane's width on the screen (NaN when absent).
+async fn pane_w(ui: &Ui<'_>) -> Result<f64> {
+    Ok(ui.canvas().pane().rect().await?.map_or(f64::NAN, |r| r.w))
 }
 
-async fn skin_ok(pg: &Page, rig: &Rig, name: &str, light: bool) -> Result<bool> {
+/// A click on a sidebar child's show/hide control, then the wait for it to say `to`.
+async fn toggle(ui: &Ui<'_>, id: &str, to: bool) -> Result<bool> {
+    ui.sidebar().toggle(id).click().await?;
+    ui.until(10.0, || async { Ok(ui.sidebar().shown(id).await? == Some(to)) }).await
+}
+
+/// The relative luminance of a CSS `rgb(…)` colour (NaN when it reads none).
+fn lum(c: &str) -> f64 {
+    let m: Vec<f64> = c.split(|ch: char| !(ch.is_ascii_digit() || ch == '.')).filter(|t| !t.is_empty()).filter_map(|t| t.parse().ok()).collect();
+    if m.len() < 3 {
+        return f64::NAN;
+    }
+    (0.2126 * m[0] + 0.7152 * m[1] + 0.0722 * m[2]) / 255.0
+}
+
+async fn skin_ok(ui: &Ui<'_>, rig: &Rig, name: &str, light: bool) -> Result<bool> {
     let set = rig.web_call(CANVAS, CANVAS, json!({"type": "skin", "name": name})).await?;
     if set.get("error").is_some() {
         return Ok(false);
     }
-    pg.until(&format!("document.documentElement.dataset.skin === '{name}'"), 10.0).await?;
-    let drawn = pg.until(&format!("(()=>{{const f={}; return !!f && (f.querySelector('.frame-body')?.shadowRoot?.childElementCount ?? 0) > 0}})()", frame("b")), 20.0).await?;
-    let lum = "(c=>{const m=c.match(/[\\d.]+/g).map(Number); return (0.2126*m[0]+0.7152*m[1]+0.0722*m[2])/255})";
-    let readable = pg
-        .js_true(&format!(
-            "(()=>{{const lum={lum}; const t=lum(getComputedStyle(document.querySelector('.view-switch button[data-mode=\"col\"]')).color); const p=lum(getComputedStyle(document.body).backgroundColor); return {}}})()",
-            if light { "t < p - 0.3" } else { "t > p + 0.3" }
-        ))
-        .await?;
+    ui.until(10.0, || async { Ok(ui.skin().await?.as_deref() == Some(name)) }).await?;
+    let drawn = ui.until(20.0, || async { ui.cell("b").drawn().await }).await?;
+    let t = lum(&ui.canvas().switch("col").style("color").await?.unwrap_or_default());
+    let p = lum(&ui.backdrop().await?);
+    let readable = if light { t < p - 0.3 } else { t > p + 0.3 };
     Ok(drawn && readable)
 }
 
 async fn body(rig: &mut Rig, pg: &Page, r: &mut Checks, info: &mut Map<String, Value>) -> Result<()> {
-    pg.until("!!document.getElementById('canvas') && !!document.querySelector('.view-switch')", 30.0).await?;
+    let ui = Ui::new(pg);
+    let canvas = ui.canvas();
+    let list = ui.agents_list();
+    ui.until(30.0, || async { Ok(canvas.present().await? && canvas.view_switch().present().await?) }).await?;
     // 1: fit at the start; the switch moves between the three
     // the page is laid out (the sidebar drawn beside the canvas) before a control is pointed at
-    pg.until(&format!("!document.getElementById('side')?.hidden && !!{}?.querySelector('.r')", agents_list()), 30.0).await?;
-    let mut ok = pg.until(&view_is("fit"), 30.0).await?;
-    let names = pg.js("[...document.querySelectorAll('.view-switch button')].map(b=>b.textContent).join('|')").await?;
-    ok &= names.as_str() == Some("fit|col|spatial");
-    ok &= choose(pg, "col").await? && choose(pg, "spatial").await? && choose(pg, "fit").await?;
+    ui.until(30.0, || async { Ok(list.shown().await? && !list.rows().await?.is_empty()) }).await?;
+    let mut ok = ui.until(30.0, || canvas.is_mode("fit")).await?;
+    let names = canvas.view_modes().await?.join("|");
+    ok &= names == "fit|col|spatial";
+    ok &= choose(&ui, "col").await? && choose(&ui, "spatial").await? && choose(&ui, "fit").await?;
     r.set("1 fit at the start; the switch moves fit, col, spatial", ok);
     // 2: the browser keeps the choice
-    let mut ok = choose(pg, "spatial").await?;
+    let mut ok = choose(&ui, "spatial").await?;
     pg.open(&rig.url).await?;
-    ok &= pg.until(&view_is("spatial"), 30.0).await?;
+    ok &= ui.until(30.0, || canvas.is_mode("spatial")).await?;
     ok &= pg.js(&format!("localStorage.getItem('{KEY}')")).await?.as_str() == Some("spatial");
-    ok &= choose(pg, "col").await?;
+    ok &= choose(&ui, "col").await?;
     pg.open(&rig.url).await?;
-    ok &= pg.until(&view_is("col"), 30.0).await?;
+    ok &= ui.until(30.0, || canvas.is_mode("col")).await?;
     r.set("2 a reload keeps the choice", ok);
     // 3: fit: the first agent alone fills the pane, no chrome
-    let mut ok = choose(pg, "fit").await? && fit_fills(pg, FIRST).await?;
-    let chrome = pg
-        .js(&format!(
-            "(()=>{{const f={}; const hd=getComputedStyle(f.querySelector(':scope > .frame-head')).display, rs=getComputedStyle(f.querySelector(':scope > .resize-handle')).display, hint=document.querySelector('.full-hint'); return hd==='none' && rs==='none' && (!hint || hint.hidden)}})()",
-            frame(FIRST)
-        ))
-        .await?;
-    ok &= chrome.as_bool() == Some(true);
+    let mut ok = choose(&ui, "fit").await? && fit_fills(&ui, FIRST).await?;
+    let first = ui.cell(FIRST);
+    let head = first.part("frame-head").style("display").await?;
+    let resize = first.part("resize:se").style("display").await?;
+    let hint = canvas.full_hint().shown().await?;
+    ok &= head.as_deref() == Some("none") && resize.as_deref() == Some("none") && !hint;
     r.set("3 fit: the first agent fills the pane, no head, no back", ok);
     // the list shows the whole kernel (its Full switch): the agent fit shows, and the sidebar's own row, are rows then
-    let full = format!("{}?.querySelector('#full')", agents_list());
-    pg.until(&format!("!!{full}"), 20.0).await?;
-    let fb = pg.js(&box_of(&full)).await?;
-    pg.click_at(n(&fb, "x") + n(&fb, "w") / 2.0, n(&fb, "y") + n(&fb, "h") / 2.0).await?;
-    pg.until(&format!("{full}?.getAttribute('aria-checked') === 'true'"), 10.0).await?;
+    // the page was reloaded in step 2: the list is drawn again before its switch is pointed at
+    ui.until(30.0, || async { Ok(list.shown().await? && !list.rows().await?.is_empty()) }).await?;
+    list.set_full(true).await?;
     // 10: the list highlights the agent fit shows at start (it was not clicked)
-    let hl = pg.until(&format!("{}?.querySelector('.r.a.sel')?.dataset.id === '{FIRST}'", agents_list()), 20.0).await?;
+    let hl = ui.until(20.0, || async { Ok(list.selected().await?.as_deref() == Some(FIRST)) }).await?;
     r.set("10 fit: the first agent is highlighted in the list at start", hl);
     // 4: the agents list selects
-    let found = pg.until(&format!("!!{}?.querySelector('.r.a[data-id=\"b\"] .main')", agents_list()), 30.0).await?;
-    info.insert("agent_rows".into(), pg.js(&format!("[...({}?.querySelectorAll('.r') ?? [])].map(r=>r.className+':'+(r.dataset.id||r.dataset.path||''))", agents_list())).await?);
+    let found = ui.until(30.0, || async { list.row("b").present().await }).await?;
+    info.insert("agent_rows".into(), json!(list.rows().await?));
     if !found {
         return Ok(());
     }
-    let row = pg.js(&box_of(&format!("{}?.querySelector('.r.a[data-id=\"b\"] .main')", agents_list()))).await?;
-    pg.click_at(n(&row, "x") + n(&row, "w") / 2.0, n(&row, "y") + n(&row, "h") / 2.0).await?;
-    let ok = fit_fills(pg, "b").await?;
+    list.click("b").await?;
+    let ok = fit_fills(&ui, "b").await?;
     r.set("4 fit: a click on b in the agents list shows b", ok);
     // 11: the sidebar's own row is no agent to show: the side column stays
-    let sb_row = format!("{}?.querySelector('.r.a[data-id=\"sidebar\"] .main')", agents_list());
-    let mut ok = pg.until(&format!("!!{sb_row}"), 20.0).await?;
+    let mut ok = ui.until(20.0, || async { list.row("sidebar").present().await }).await?;
     if ok {
-        let sb = pg.js(&box_of(&sb_row)).await?;
-        pg.click_at(n(&sb, "x") + n(&sb, "w") / 2.0, n(&sb, "y") + n(&sb, "h") / 2.0).await?;
-        ok &= pg.until(&format!("{}?.querySelector('.r.a.sel')?.dataset.id === 'sidebar'", agents_list()), 10.0).await?;
+        list.click("sidebar").await?;
+        ok &= ui.until(10.0, || async { Ok(list.selected().await?.as_deref() == Some("sidebar")) }).await?;
         pg.settled().await?;
-        ok &= pg.js_true(&format!("!document.getElementById('side')?.hidden && !!{}?.querySelector('.r')", agents_list())).await?;
-        ok &= pg.js(FRAMES).await?.as_str() == Some("b");
+        ok &= list.shown().await? && !list.rows().await?.is_empty();
+        ok &= frames(&ui).await? == "b";
     }
     r.set("11 fit: a click on the sidebar's own row keeps the side column", ok);
     // 5: a collapsed column refits the agent
-    let pane0 = pg.js(&box_of(PANE)).await?;
-    ok = toggle(pg, "kernels", "false").await?;
-    ok &= fit_fills(pg, "b").await?;
-    let pane1 = pg.js(&box_of(PANE)).await?;
-    ok &= n(&pane1, "w") > n(&pane0, "w") + 10.0;
-    ok &= toggle(pg, "agents", "false").await? && fit_fills(pg, "b").await?;
-    let pane2 = pg.js(&box_of(PANE)).await?;
-    ok &= n(&pane2, "w") > n(&pane1, "w") + 10.0;
-    ok &= toggle(pg, "kernels", "true").await? && toggle(pg, "agents", "true").await? && fit_fills(pg, "b").await?;
-    ok &= near(n(&pg.js(&box_of(PANE)).await?, "w"), n(&pane0, "w"));
-    info.insert("pane_widths".into(), json!([n(&pane0, "w"), n(&pane1, "w"), n(&pane2, "w")]));
+    let pane0 = pane_w(&ui).await?;
+    ok = toggle(&ui, "kernels", false).await?;
+    ok &= fit_fills(&ui, "b").await?;
+    let pane1 = pane_w(&ui).await?;
+    ok &= pane1 > pane0 + 10.0;
+    ok &= toggle(&ui, "agents", false).await? && fit_fills(&ui, "b").await?;
+    let pane2 = pane_w(&ui).await?;
+    ok &= pane2 > pane1 + 10.0;
+    ok &= toggle(&ui, "kernels", true).await? && toggle(&ui, "agents", true).await? && fit_fills(&ui, "b").await?;
+    ok &= near(pane_w(&ui).await?, pane0);
+    info.insert("pane_widths".into(), json!([pane0, pane1, pane2]));
     r.set("5 fit: hiding a column refits the agent to the wider pane; showing it gives it back", ok);
     // 6: spatial and col draw as before
     let places = rig.rects(CANVAS).await?;
-    let mut ok = choose(pg, "spatial").await? && pg.until(&format!("{FRAMES} === '{ALL}'"), 10.0).await?;
-    let boxes = pg
-        .js("Object.fromEntries([...document.querySelectorAll('.agent-frame')].map(f=>[f.dataset.id,[parseFloat(f.style.left),parseFloat(f.style.top),parseFloat(f.style.width),parseFloat(f.style.height)]]))")
-        .await?;
-    info.insert("spatial".into(), boxes.clone());
+    let mut ok = choose(&ui, "spatial").await? && ui.until(10.0, || async { Ok(frames(&ui).await? == ALL) }).await?;
+    let mut boxes = Map::new();
+    for id in canvas.cells().await? {
+        boxes.insert(id.clone(), json!(ui.cell(&id).placed().await?));
+    }
+    info.insert("spatial".into(), Value::Object(boxes.clone()));
     let mut compared = 0;
-    for (id, p) in places.iter().filter(|(id, _)| boxes.get(id.as_str()).is_some()) {
+    for (id, p) in places.iter().filter(|(id, _)| boxes.get(id.as_str()).is_some_and(|b| !b.is_null())) {
         compared += 1;
         let want = [n(p, "x"), n(p, "y"), n(p, "w"), n(p, "h")];
         let got: Vec<f64> = (0..4).map(|i| boxes[id].get(i).and_then(Value::as_f64).unwrap_or(f64::NAN)).collect();
         ok &= want.iter().zip(&got).all(|(a, b)| near(*a, *b));
     }
     ok &= compared == 4;
-    ok &= choose(pg, "col").await? && pg.until(&format!("{FRAMES} === '{ALL}' && parseFloat({}.style.width) === 400", frame("a")), 10.0).await?;
-    let col = pg.js("[...document.querySelectorAll('.agent-frame')].map(f=>[parseFloat(f.style.left),parseFloat(f.style.width),parseFloat(f.style.top)])").await?;
-    info.insert("col".into(), col.clone());
-    let rows: Vec<(f64, f64, f64)> = col.as_array().into_iter().flatten().map(|v| (v[0].as_f64().unwrap_or(f64::NAN), v[1].as_f64().unwrap_or(f64::NAN), v[2].as_f64().unwrap_or(f64::NAN))).collect();
+    ok &= choose(&ui, "col").await?
+        && ui.until(10.0, || async { Ok(frames(&ui).await? == ALL && ui.cell("a").placed().await?.is_some_and(|p| p[2] == 400.0)) }).await?;
+    let mut rows: Vec<(f64, f64, f64)> = Vec::new();
+    for id in canvas.cells().await? {
+        let p = ui.cell(&id).placed().await?.unwrap_or([f64::NAN; 4]);
+        rows.push((p[0], p[2], p[1]));
+    }
+    info.insert("col".into(), json!(rows.iter().map(|r| [r.0, r.1, r.2]).collect::<Vec<_>>()));
     ok &= rows.len() == 4 && rows.iter().all(|r| r.0 == 0.0 && r.1 == 400.0);
     let mut tops: Vec<f64> = rows.iter().map(|r| r.2).collect();
     tops.sort_by(f64::total_cmp);
     ok &= tops.windows(2).all(|w| w[1] > w[0]);
     r.set("6 spatial and col draw as before", ok);
     // 12: on a wide pane col keeps the column at its 400px, centred
-    let (fb, pb) = (pg.js(&box_of(&frame("a"))).await?, pg.js(&box_of(PANE)).await?);
-    r.set("12 col on a wide pane: the column is 400px wide and centred", near(n(&fb, "w"), 400.0) && near(n(&fb, "x") - n(&pb, "x"), (n(&pb, "w") - 400.0) / 2.0));
+    let (fb, pb) = (ui.cell("a").frame().rect().await?, canvas.pane().rect().await?);
+    let centred = fb.zip(pb).is_some_and(|(f, p)| near(f.w, 400.0) && near(f.x - p.x, (p.w - 400.0) / 2.0));
+    r.set("12 col on a wide pane: the column is 400px wide and centred", centred);
     // 7 needs the choice kept as something other than col: spatial
-    choose(pg, "spatial").await?;
+    choose(&ui, "spatial").await?;
     // 13: leaving col gives spatial the camera it held before
-    let cam = pg.until("document.querySelector('.canvas-world')?.style.transform === 'translate(0px, 0px) scale(1)'", 10.0).await?;
+    let cam = ui.until(10.0, || async { Ok(canvas.camera().await?.as_deref() == Some("translate(0px, 0px) scale(1)")) }).await?;
     r.set("13 leaving col gives spatial its camera back", cam);
     // 9 comes with the skins on this page
-    let light = skin_ok_in_fit(pg, rig, "day", true).await?;
-    let dark = skin_ok_in_fit(pg, rig, "dark", false).await?;
+    let light = skin_ok_in_fit(&ui, rig, "day", true).await?;
+    let dark = skin_ok_in_fit(&ui, rig, "dark", false).await?;
     info.insert("skins".into(), json!({"day": light, "dark": dark}));
     r.set("8 both skins draw the fit agent with a readable switch", light && dark);
     Ok(())
 }
 
 /// The skins are read in fit (the default view), on the agent the list selected (b): the choice goes to fit, then back to spatial.
-async fn skin_ok_in_fit(pg: &Page, rig: &Rig, name: &str, light: bool) -> Result<bool> {
-    let fit = choose(pg, "fit").await? && fit_fills(pg, "b").await?;
-    let ok = skin_ok(pg, rig, name, light).await?;
-    let back = choose(pg, "spatial").await?;
+async fn skin_ok_in_fit(ui: &Ui<'_>, rig: &Rig, name: &str, light: bool) -> Result<bool> {
+    let fit = choose(ui, "fit").await? && fit_fills(ui, "b").await?;
+    let ok = skin_ok(ui, rig, name, light).await?;
+    let back = choose(ui, "spatial").await?;
     Ok(fit && ok && back)
 }
 
 async fn narrow(rig: &mut Rig, r: &mut Checks, mut errs: Vec<String>) -> Result<()> {
     let pg = rig.page(700, 800, &[]).await?;
     let res: Result<bool> = async {
-        pg.until("!!document.getElementById('canvas')", 30.0).await?;
+        let ui = Ui::new(&pg);
+        let canvas = ui.canvas();
+        ui.until(30.0, || canvas.present()).await?;
         // the choice kept in this browser is spatial; the phone-wide tab draws the column all the same
         let kept = pg.js(&format!("localStorage.getItem('{KEY}')")).await?;
         let mut ok = kept.as_str() == Some("spatial");
-        ok &= pg.until(&format!("{PANE}?.dataset.view === 'col' && {FRAMES} === '{ALL}' && parseFloat({}.style.width) === 400", frame("a")), 30.0).await?;
-        ok &= pg.js_true("document.querySelector('.view-switch')?.hidden === true").await?;
+        ok &= ui
+            .until(30.0, || async {
+                Ok(canvas.shown_mode().await?.as_deref() == Some("col") && frames(&ui).await? == ALL && ui.cell("a").placed().await?.is_some_and(|p| p[2] == 400.0))
+            })
+            .await?;
+        ok &= canvas.view_switch().present().await? && !canvas.view_switch().shown().await?;
         ok &= pg.js(&format!("localStorage.getItem('{KEY}')")).await?.as_str() == Some("spatial");
         Ok(ok)
     }
@@ -288,10 +288,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_checks_read_the_switch_and_the_pane() {
-        assert!(view_is("fit").contains("dataset.view === 'fit'"));
-        assert!(view_is("col").contains("button[data-mode=\"col\"]"));
-        assert!(part("agents").contains(".part[data-part=\"agents\"]"));
-        assert!(frame("a").contains("data-id=\"a\""));
+    fn a_colour_reads_its_luminance() {
+        assert!(near(lum("rgb(255, 255, 255)") * 100.0, 100.0));
+        assert_eq!(lum("rgb(0, 0, 0)"), 0.0);
+        assert!(lum("none").is_nan());
     }
 }

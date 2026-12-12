@@ -97,6 +97,12 @@ cp "$T/main.rs" "$T/checkout-b/src/main.rs"
 if (cd "$T/checkout-b" && sh "$BUILD/verify.sh" hello "$T/out-a/SHA256SUMS" 2>/dev/null); then fail changed_source_byte_fails_verify
 else ok changed_source_byte_fails_verify; fi
 
+# 6b. checksum.sh hashes the raw binary only: an archive beside it gets no line.
+mkdir "$T/out-d" && cp "$T/out-a/hello" "$T/out-d/hello" && : > "$T/out-d/hello-x86_64.tar.gz"
+( cd "$T/out-d" && sh "$BUILD/checksum.sh" hello > /dev/null )
+if [ "$(wc -l < "$T/out-d/SHA256SUMS")" -eq 1 ] && ! grep -q tar.gz "$T/out-d/SHA256SUMS"; then ok checksum_raw_binary_only
+else fail checksum_raw_binary_only; fi
+
 # 7. a checksum file with no line for the binary fails verify.
 printf '%064d  other\n' 0 > "$T/other.sums"
 if (cd "$T/a" && sh "$BUILD/verify.sh" hello "$T/other.sums" 2>/dev/null); then fail missing_line_fails_verify

@@ -93,7 +93,9 @@ jobs:
           done
       - name: SHA256SUMS
         working-directory: dist
-        run: sh ../scripts/build/checksum.sh fantastic
+        run: |
+          sha256sum fantastic-* > SHA256SUMS
+          cat SHA256SUMS
       - name: the notes — this version's CHANGELOG section
         run: |
           awk -v v="${{ needs.guard.outputs.version }}" '
