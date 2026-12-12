@@ -180,7 +180,7 @@ fn every_shape_round_trips_under_each_set_and_form() {
             for d in [json_of(g), xml_of(g)] {
                 let text = (d.render)(std::slice::from_ref(&call)).unwrap_or_else(|e| panic!("{}: {e}", d.id));
                 let (prose, back) = (d.parse)(&text).unwrap_or_else(|e| panic!("{} {}: {e}\n{text}", d.id, call.name));
-                assert_eq!(back, [call.clone()], "{}: {text}", d.id);
+                assert_eq!(back, std::slice::from_ref(&call), "{}: {text}", d.id);
                 assert!(prose.trim().is_empty(), "{}: {prose:?}", d.id);
                 let reports = check(&text, 1, d);
                 assert!(reports.is_empty(), "{}: {text}\n{reports:?}", d.id);
