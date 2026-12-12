@@ -9,9 +9,10 @@ use std::sync::{Arc, Mutex};
 use fantastic_kernel::{AgentId, Kernel, SubscriberToken};
 use serde_json::{json, Value};
 
-/// The event the kernel list publishes on its own inbox (the agent list's name for a change of
-/// what it lists: one word for the views of both).
-pub const TREE_CHANGED: &str = fantastic_agents::follow::TREE_CHANGED;
+/// The event the kernel list publishes on its own inbox: the same word the agent list
+/// publishes for a change of what it lists, so the views of both read one word. The sidebar's
+/// units check that the two stay one word.
+pub const TREE_CHANGED: &str = "tree_changed";
 
 /// The events of other agents that say a connected kernel came or went.
 pub const KERNEL_EMITS: [&str; 4] = ["peer_connected", "socket_closed", "bridge_up", "bridge_down"];
@@ -74,5 +75,14 @@ mod tests {
         assert!(!is_change(&emit("c1", json!({"type": "status", "source": "c1", "phase": "thinking"}))));
         assert!(!is_change(&json!({"agent_id": "web", "kind": "send", "payload": {"type": "peer_connected"}})), "a copy of a call");
         assert!(!is_change(&emit("kernels", json!({"type": TREE_CHANGED}))), "its own publication");
+    }
+
+    /// The word the kernel list publishes is the word its own renderer reads again on (#920:
+    /// the kernel list names its own event, with no reach into the agent list's code).
+    #[test]
+    fn the_published_word_is_the_word_the_renderer_reads_again_on() {
+        assert_eq!(TREE_CHANGED, "tree_changed");
+        let on = format!("ev.type === \"{TREE_CHANGED}\"");
+        assert!(crate::RENDERER.contains(&on), "the renderer reads again on {TREE_CHANGED}");
     }
 }
