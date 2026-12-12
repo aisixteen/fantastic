@@ -45,13 +45,12 @@ pub const HANDLER_MODULE: &str = "kernel_state.tools";
 const MAN: &str = include_str!("res/man.txt");
 
 /// This bundle's refusal and error texts (`res/refusals.txt`, #760).
-static TEXTS: std::sync::LazyLock<fantastic_kernel::refusal::Texts> = std::sync::LazyLock::new(|| {
-    fantastic_kernel::refusal::Texts::load("fantastic-core", include_str!("res/refusals.txt"))
-});
+static TEXTS: fantastic_kernel::texts::Texts =
+    fantastic_kernel::texts::Texts::new(include_str!("res/refusals.txt"));
 
 /// This bundle's text `key` with its parameters filled.
 pub(crate) fn text(key: &str, params: &[(&str, &str)]) -> String {
-    TEXTS.fill(key, params)
+    TEXTS.render(key, params)
 }
 
 /// `<Class>: <message>`, the text of a raised error.

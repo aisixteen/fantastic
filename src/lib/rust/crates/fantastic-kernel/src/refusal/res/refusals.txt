@@ -1,135 +1,310 @@
-# The kernel's refusal and error texts (#760 item 4): `key = text`, one per line;
-# `{name}` is a parameter. Format: `refusal/text.rs`.
+@@ missing_arg
+{verb}: {arg} required
 
-# refusal.rs
-missing_arg = {verb}: {arg} required
-bad_arg = {verb}: {arg} must be {want}
-not_here = {verb} is a kernel verb — {id} does not answer it
-not_here.hint = address the kernel root ('kernel'); name the agent you mean in `parent_id` / `id`
-unknown_agent = no agent {id}
-unknown_agent.placeholder_hint = {id} is a PLACEHOLDER from an example, not an id.
+@@ bad_arg
+{verb}: {arg} must be {want}
 
-# send.rs
-send.no_handler_module = agent {id} has no handler_module; cannot answer verb {verb}
-send.no_module_named = No module named {module}
-send.not_installed = agent {id}: handler_module {hm} cannot be imported in this runtime: ModuleNotFoundError: {why}
-send.timeout.want = a positive number of seconds, got {got}
-send.timeout = send: {target} {verb} exceeded its {secs}s timeout; task cancelled
-send.unknown_execution = send: id {n} names no known execution — ids are minted by the kernel and can be joined, never created
-send.id.want = a non-empty name
-send.binary.want = a body path naming a slot of the payload, got {got}
-send.payload_type = send: payload.type must be a non-empty string, got {got}
-send.draining = send: the kernel is draining for shutdown — no new work is accepted; in-flight work may finish
-send.joined_not_run = send: execution {n} is joined, not run
-panic = panic: {why}
-watch.no_consumer = watch: {who} has no registered inbox, so nothing would read what is mirrored there
-watch.no_consumer.hint = register the reader first — ctx.ensure_inbox({who}) — then watch
+@@ not_here
+{verb} is a kernel verb — {id} does not answer it
 
-# send/kernel_verbs.rs
-kernel.operator_only = {verb}: operator only
-update_agent.structure = update_agent: {key} can never be updated
-update_agent.structure.hint = id, parent and handler_module are set once, by create_agent
-update_agent.forced = update_agent: {key} on {t} is forced by a create line
-update_agent.forced.hint = only the operator changes a forced field
-update_agent.own_can = update_agent: an agent never writes its own can
-update_agent.own_can.hint = ask an agent that holds update can on you
-update_agent.own = update_agent: an agent never writes its own {key}
-update_agent.own.hint = it is set once, by create_agent
-update_agent.meta = update_agent: meta on {id} needs an update line on it
-update_agent.meta.hint = the agent itself, its parent, or a holder of an update line on it carries meta to its parent
-update_agent.can_raced = update_agent: the can of {id} changed during the edit — edit it again
-ack_deadletter.not_found = ack_deadletter: no execution {id} of yours in the ledger
-ack_deadletter.not_dead = ack_deadletter: execution {hid} is {status}, not a dead letter — only failed / timed_out / cancelled work is acknowledged
+@@ not_here.hint
+address the kernel root ('kernel'); name the agent you mean in `parent_id` / `id`
 
-# send/deliver.rs
-lifecycle_call.undelivered = lifecycle_call: the settle was never delivered
-defer.bookkeeping = defer: a kernel bookkeeping run answers no call, so it has no settle to defer
-defer.not_running = defer: only a running dispatch can defer its settle
-defer.twice = defer: execution {pid} already deferred its settle
-send.join_timeout = send: joined execution {execution_id} did not settle within this caller's {secs}s wait; the execution itself keeps running
-send.join_gone = the execution being joined went away
+@@ unknown_agent
+no agent {id}
 
-# lifecycle.rs
-create_agent.forced_twice = create_agent: two lines force different values on {field}
-create_agent.field_unnamed = create_agent: no create line names field {field} of {bundle}
-create_agent.forced_asker = create_agent: the asker's line and the creator's line force different values on {field}
-create_agent.not_installed = create_agent: handler_module {hm} is not installed in this kernel
-create_agent.not_installed.hint = `reflect` with bundles=ids lists the installed bundles
-create_agent.id.want = a name other than the reserved {reserved}
-create_agent.exists = agent {id} exists
-create_agent.exists.hint = pick another id, or update the existing agent
-delete_agent.self = delete_agent: {id} is {caller} or an ancestor of it
-delete_agent.self.hint = nothing deletes itself or an ancestor; ask whoever created it
-delete_agent.root = delete_agent: {id} is the ROOT — it owns persistence and answers the kernel verbs; deleting it would leave no kernel
-delete_agent.locked = delete_agent: {id} blocked by delete_lock on {blocker}; clear it via update_agent before deleting
-delete_agent.locked.hint = clear the lock with update_agent, then delete again
+@@ unknown_agent.placeholder_hint
+{id} is a PLACEHOLDER from an example, not an id.
 
-# executions.rs
-cut_by_restart = the kernel stopped before this call settled; it was cut by the restart, so no reply will come
-raised = {class}: {message}
-executions.abandoned = the kernel stopped before the row was stored
-kernel.no_root = kernel: no root agent registered
-kernel_start.no_store = kernel_start: the root record names no `memory_store_id` — the kernel keeps its execution rows (ledger, dead letters, named-call dedup) in a memory store and will not start without one
-kernel_start.no_store.hint = a memory store is needed — create a ram_store and name it in memory_store_id if you have none: `create_agent parent_id={root} handler_module=ram_store.tools id=memory`, then `update_agent id={root} memory_store_id=memory`
-kernel_start.boot_failed = kernel_start: boot of {id} did not complete ({status}): {result}
-kernel_start.store_refuses.hint = the store must answer the operator's `read` — check {store}
-kernel_start.store_refuses = kernel_start: the memory store {store} refuses the kernel: {err}
-kernel.store_gone = kernel: memory store {store} is gone
-kernel.store_read_failed = kernel: memory store read failed: {res}
+@@ send.no_handler_module
+agent {id} has no handler_module; cannot answer verb {verb}
 
-# verbs.rs
-declare.bad = declare verbs: {why}
-declare.bad.hint = declare a list of {name, description, inputSchema}
-declare.taken = {name} is empty or already a verb of this agent
-unparsed = {verb}: the arguments do not parse ({why})
-unparsed.hint = reflect tier=detailed verb={verb} lists the arguments
-unknown_verb = unknown verb {verb}; {agent} answers: {answers}
-unknown_verb.hint_create = create_agent goes to `{root}`, with parent_id={agent}
-unknown_verb.hint_update = update_agent goes to `{root}`, with id={agent}
-unknown_verb.hint_delete = delete_agent goes to `{root}`, with id={agent}
-unknown_verb.hint = reflect {agent} tier=detailed lists each verb's arguments
+@@ send.no_module_named
+No module named {module}
 
-# inquiry.rs
-inquiry.malformed = {who}: the record's {field} is malformed: {e}
-inquiry.no_task = {who}: inquiry outside a task — nothing to answer under
-answer_inquiry.not_open = {who}: answer_inquiry: no open inquiry {re}
-answer_inquiry.no_asker = {who}: answer_inquiry: the inquiry has no asker to answer
-answer_inquiry.reply = [reply to {re} · {who} inquiry]\n{answer}
-answer_inquiry.undelivered = {me}: answer_inquiry: the answer did not reach {asker}: {e}
+@@ send.not_installed
+agent {id}: handler_module {hm} cannot be imported in this runtime: ModuleNotFoundError: {why}
 
-# persistence/blob.rs, persistence.rs
-blob.name.want = a name other than a kernel-managed file
-blob.no_store = {verb}: no store wired — persistence not available
-persist_blob.refused = persist_blob: {e}
-load_blob.not_utf8 = load_blob: {name} is not utf-8 at byte {at}
-load_blob.stalled = load_blob: {name} stalled at offset {offset} — the store returned no forward progress
-load_blob.refused = load_blob: {e}
-load_blob.refused.default = unauthorized
-persist.allow_hides_records = the store's `allow` does not expose the records (add them, or `.`): allow={allow}
+@@ send.timeout.want
+a positive number of seconds, got {got}
 
-# peers.rs
-watch.peer_not_kernel = watch: the peer {guid} is not a kernel leg — its agents cannot be watched
-peer.disconnected = the peer {guid} disconnected before answering
+@@ send.timeout
+send: {target} {verb} exceeded its {secs}s timeout; task cancelled
 
-# tasks.rs
-cancel.service_task = cancel: task {task_id} ({verb}) is a kernel service task — not cancellable
-cancel.service_task.hint = it runs for the life of the kernel and stays listed in ps; kernel_stop ends it
+@@ send.unknown_execution
+send: id {n} names no known execution — ids are minted by the kernel and can be joined, never created
 
-# secret.rs
-secret.want = a list of dotted paths into the payload, got {got}
-secret.type.want = a list of paths that leave out `type` (the verb is not data)
+@@ send.id.want
+a non-empty name
 
-# ledger.rs
-send.id_bound_elsewhere = send: id {id} already names an execution on {bound}, not {target} — an id is bound to its first execution; a retry aimed elsewhere needs a new id
+@@ send.binary.want
+a body path naming a slot of the payload, got {got}
 
-# declared.rs
-web_call.unknown_type = web_call: {agent} answers no payload type {ty}
-web_call.unknown_type.hint = payload.type is one of: {known}
+@@ send.payload_type
+send: payload.type must be a non-empty string, got {got}
 
-# bundle.rs
-meta_bundle.record = record: must be a mapping of the fields every instance inherits
-meta_bundle.base_unknown = base: {base} is no bundle of this kernel — a folder extends a registered handler_module or another meta bundle
-meta_bundle.base_cycle = base: {base} leads back to {name} — a meta bundle cannot extend itself
-meta_bundle.of = {name}: {e}
-meta_bundle.base_required = {name}: base: required — the bundle it extends
-meta_bundle.sentence_required = {name}: sentence: required — one line saying what it is
+@@ send.draining
+send: the kernel is draining for shutdown — no new work is accepted; in-flight work may finish
+
+@@ send.joined_not_run
+send: execution {n} is joined, not run
+
+@@ panic
+panic: {why}
+
+@@ watch.no_consumer
+watch: {who} has no registered inbox, so nothing would read what is mirrored there
+
+@@ watch.no_consumer.hint
+register the reader first — ctx.ensure_inbox({who}) — then watch
+
+@@ kernel.operator_only
+{verb}: operator only
+
+@@ update_agent.structure
+update_agent: {key} can never be updated
+
+@@ update_agent.structure.hint
+id, parent and handler_module are set once, by create_agent
+
+@@ update_agent.forced
+update_agent: {key} on {t} is forced by a create line
+
+@@ update_agent.forced.hint
+only the operator changes a forced field
+
+@@ update_agent.own_can
+update_agent: an agent never writes its own can
+
+@@ update_agent.own_can.hint
+ask an agent that holds update can on you
+
+@@ update_agent.own
+update_agent: an agent never writes its own {key}
+
+@@ update_agent.own.hint
+it is set once, by create_agent
+
+@@ update_agent.meta
+update_agent: meta on {id} needs an update line on it
+
+@@ update_agent.meta.hint
+the agent itself, its parent, or a holder of an update line on it carries meta to its parent
+
+@@ update_agent.can_raced
+update_agent: the can of {id} changed during the edit — edit it again
+
+@@ ack_deadletter.not_found
+ack_deadletter: no execution {id} of yours in the ledger
+
+@@ ack_deadletter.not_dead
+ack_deadletter: execution {hid} is {status}, not a dead letter — only failed / timed_out / cancelled work is acknowledged
+
+@@ lifecycle_call.undelivered
+lifecycle_call: the settle was never delivered
+
+@@ defer.bookkeeping
+defer: a kernel bookkeeping run answers no call, so it has no settle to defer
+
+@@ defer.not_running
+defer: only a running dispatch can defer its settle
+
+@@ defer.twice
+defer: execution {pid} already deferred its settle
+
+@@ send.join_timeout
+send: joined execution {execution_id} did not settle within this caller's {secs}s wait; the execution itself keeps running
+
+@@ send.join_gone
+the execution being joined went away
+
+@@ create_agent.forced_twice
+create_agent: two lines force different values on {field}
+
+@@ create_agent.field_unnamed
+create_agent: no create line names field {field} of {bundle}
+
+@@ create_agent.forced_asker
+create_agent: the asker's line and the creator's line force different values on {field}
+
+@@ create_agent.not_installed
+create_agent: handler_module {hm} is not installed in this kernel
+
+@@ create_agent.not_installed.hint
+`reflect` with bundles=ids lists the installed bundles
+
+@@ create_agent.id.want
+a name other than the reserved {reserved}
+
+@@ create_agent.exists
+agent {id} exists
+
+@@ create_agent.exists.hint
+pick another id, or update the existing agent
+
+@@ delete_agent.self
+delete_agent: {id} is {caller} or an ancestor of it
+
+@@ delete_agent.self.hint
+nothing deletes itself or an ancestor; ask whoever created it
+
+@@ delete_agent.root
+delete_agent: {id} is the ROOT — it owns persistence and answers the kernel verbs; deleting it would leave no kernel
+
+@@ delete_agent.locked
+delete_agent: {id} blocked by delete_lock on {blocker}; clear it via update_agent before deleting
+
+@@ delete_agent.locked.hint
+clear the lock with update_agent, then delete again
+
+@@ cut_by_restart
+the kernel stopped before this call settled; it was cut by the restart, so no reply will come
+
+@@ raised
+{class}: {message}
+
+@@ executions.abandoned
+the kernel stopped before the row was stored
+
+@@ kernel.no_root
+kernel: no root agent registered
+
+@@ kernel_start.no_store
+kernel_start: the root record names no `memory_store_id` — the kernel keeps its execution rows (ledger, dead letters, named-call dedup) in a memory store and will not start without one
+
+@@ kernel_start.no_store.hint
+a memory store is needed — create a ram_store and name it in memory_store_id if you have none: `create_agent parent_id={root} handler_module=ram_store.tools id=memory`, then `update_agent id={root} memory_store_id=memory`
+
+@@ kernel_start.boot_failed
+kernel_start: boot of {id} did not complete ({status}): {result}
+
+@@ kernel_start.store_refuses.hint
+the store must answer the operator's `read` — check {store}
+
+@@ kernel_start.store_refuses
+kernel_start: the memory store {store} refuses the kernel: {err}
+
+@@ kernel.store_gone
+kernel: memory store {store} is gone
+
+@@ kernel.store_read_failed
+kernel: memory store read failed: {res}
+
+@@ declare.bad
+declare verbs: {why}
+
+@@ declare.bad.hint
+declare a list of {{name, description, inputSchema}}
+
+@@ declare.taken
+{name} is empty or already a verb of this agent
+
+@@ unparsed
+{verb}: the arguments do not parse ({why})
+
+@@ unparsed.hint
+reflect tier=detailed verb={verb} lists the arguments
+
+@@ unknown_verb
+unknown verb {verb}; {agent} answers: {answers}
+
+@@ unknown_verb.hint_create
+create_agent goes to `{root}`, with parent_id={agent}
+
+@@ unknown_verb.hint_update
+update_agent goes to `{root}`, with id={agent}
+
+@@ unknown_verb.hint_delete
+delete_agent goes to `{root}`, with id={agent}
+
+@@ unknown_verb.hint
+reflect {agent} tier=detailed lists each verb's arguments
+
+@@ inquiry.malformed
+{who}: the record's {field} is malformed: {e}
+
+@@ inquiry.no_task
+{who}: inquiry outside a task — nothing to answer under
+
+@@ answer_inquiry.not_open
+{who}: answer_inquiry: no open inquiry {re}
+
+@@ answer_inquiry.no_asker
+{who}: answer_inquiry: the inquiry has no asker to answer
+
+@@ answer_inquiry.reply
+[reply to {re} · {who} inquiry]
+{answer}
+
+@@ answer_inquiry.undelivered
+{me}: answer_inquiry: the answer did not reach {asker}: {e}
+
+@@ blob.name.want
+a name other than a kernel-managed file
+
+@@ blob.no_store
+{verb}: no store wired — persistence not available
+
+@@ persist_blob.refused
+persist_blob: {e}
+
+@@ load_blob.not_utf8
+load_blob: {name} is not utf-8 at byte {at}
+
+@@ load_blob.stalled
+load_blob: {name} stalled at offset {offset} — the store returned no forward progress
+
+@@ load_blob.refused
+load_blob: {e}
+
+@@ load_blob.refused.default
+unauthorized
+
+@@ persist.allow_hides_records
+the store's `allow` does not expose the records (add them, or `.`): allow={allow}
+
+@@ watch.peer_not_kernel
+watch: the peer {guid} is not a kernel leg — its agents cannot be watched
+
+@@ peer.disconnected
+the peer {guid} disconnected before answering
+
+@@ cancel.service_task
+cancel: task {task_id} ({verb}) is a kernel service task — not cancellable
+
+@@ cancel.service_task.hint
+it runs for the life of the kernel and stays listed in ps; kernel_stop ends it
+
+@@ secret.want
+a list of dotted paths into the payload, got {got}
+
+@@ secret.type.want
+a list of paths that leave out `type` (the verb is not data)
+
+@@ send.id_bound_elsewhere
+send: id {id} already names an execution on {bound}, not {target} — an id is bound to its first execution; a retry aimed elsewhere needs a new id
+
+@@ web_call.unknown_type
+web_call: {agent} answers no payload type {ty}
+
+@@ web_call.unknown_type.hint
+payload.type is one of: {known}
+
+@@ meta_bundle.record
+record: must be a mapping of the fields every instance inherits
+
+@@ meta_bundle.base_unknown
+base: {base} is no bundle of this kernel — a folder extends a registered handler_module or another meta bundle
+
+@@ meta_bundle.base_cycle
+base: {base} leads back to {name} — a meta bundle cannot extend itself
+
+@@ meta_bundle.of
+{name}: {e}
+
+@@ meta_bundle.base_required
+{name}: base: required — the bundle it extends
+
+@@ meta_bundle.sentence_required
+{name}: sentence: required — one line saying what it is
+

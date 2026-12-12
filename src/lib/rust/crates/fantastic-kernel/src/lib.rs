@@ -53,6 +53,7 @@ pub mod state;
 pub mod storage;
 mod sys;
 pub mod tasks;
+pub mod texts;
 pub mod typing;
 pub mod verbs;
 pub mod yaml_io;

@@ -30,20 +30,19 @@
 //! that cannot be acted on costs the same as no reply.
 
 use fantastic_bundle::quote_str;
+use crate::texts::Texts;
 use serde_json::{Map, Value};
-use std::sync::LazyLock;
 
-mod text;
-pub use text::Texts;
+#[cfg(any(test, feature = "test-support"))]
+pub mod check;
 
 /// The kernel's refusal and error texts (`refusal/res/refusals.txt`).
-static TEXTS: LazyLock<Texts> =
-    LazyLock::new(|| Texts::load("fantastic-kernel", include_str!("refusal/res/refusals.txt")));
+pub static TEXTS: Texts = Texts::new(include_str!("refusal/res/refusals.txt"));
 
-/// The kernel text `key` with its parameters filled ([`Texts::fill`]).
+/// The kernel text `key` with its parameters filled ([`Texts::render`]).
 #[must_use]
 pub fn text(key: &str, params: &[(&str, &str)]) -> String {
-    TEXTS.fill(key, params)
+    TEXTS.render(key, params)
 }
 
 /// The call gate said no (carries `side`).
