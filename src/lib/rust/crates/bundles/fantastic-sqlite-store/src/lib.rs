@@ -104,6 +104,9 @@ CREATE INDEX IF NOT EXISTS fold_refs_member ON fold_refs (owner, member);
 -- planner preferred the primary key's owner range — the whole history.
 CREATE INDEX IF NOT EXISTS rows_by_name ON rows (owner, json_extract(doc, '$."name"'));
 CREATE INDEX IF NOT EXISTS rows_by_parent ON rows (owner, json_extract(doc, '$."parent"'));
+-- The shell's view of an agent reads the kernel's rows `about` it (`match {agent}`) on every
+-- refresh: on a store that keeps its history across restarts that is a scan of every row.
+CREATE INDEX IF NOT EXISTS rows_by_agent ON rows (owner, json_extract(doc, '$."agent"'));
 -- `put_bytes` / `get_bytes`: raw bytes per (owner, ref). Not rows: no text index, never in `dump`.
 CREATE TABLE IF NOT EXISTS blobs (
   owner TEXT NOT NULL, ref TEXT NOT NULL, media_type TEXT NOT NULL, data BLOB NOT NULL,
@@ -227,6 +230,8 @@ impl Db<'_> {
             " INDEXED BY rows_by_name"
         } else if pushed("parent") {
             " INDEXED BY rows_by_parent"
+        } else if pushed("agent") {
+            " INDEXED BY rows_by_agent"
         } else {
             ""
         };
