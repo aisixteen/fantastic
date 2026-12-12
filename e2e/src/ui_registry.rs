@@ -2,11 +2,9 @@
 //! browser group, [`crate::suite::CHROME_GROUPS`]) and every scenario folder (`e2e/scenarios/`,
 //! #924) with a tag, a reason and the issue it guards.
 //!
-//! * [`Tag::Layout`]: it depends on the page's size or geometry, so it runs in every [`Run`];
-//!   [`Tag::Independent`]: it does not, so it runs in [`Run::Wide`] only.
-//! * The runs are RUNS of one suite, picked by [`RUN_ENV`] (`wide`, `narrow`, `webkit`): the
-//!   launcher keeps the UI tests of that run ([`in_run`]) and each run sets its viewport
-//!   explicitly ([`Run::viewport`]), never the browser's default.
+//! * [`Tag::Layout`]: it depends on the page's size or geometry; [`Tag::Independent`]: it does
+//!   not. The registry's `tags:` map lists the [`Run`]s of each tag, and its `runs:` map gives
+//!   each run its viewport and driver ([`Config`]): no variable or flag picks a run.
 //! * [`check`] is the guard: a test or scenario missing from the registry, an entry naming
 //!   nothing, a tag or guard out of form, an empty reason, or a run with no test.
 //! * [`step`] names a journey step by its registry entry, so a failure names the old test the
@@ -16,8 +14,6 @@ use serde_json::{Map, Value};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
-/// The variable that picks a run: `wide`, `narrow` or `webkit`.
-pub const RUN_ENV: &str = "E2E_UI_RUN";
 /// The registry, repo-relative.
 pub const FILE: &str = "e2e/ui_registry.yaml";
 /// The scenario folders (#924), repo-relative: each `S<nn>-<slug>/` is a scenario.
@@ -26,9 +22,9 @@ pub const SCENARIOS: &str = "e2e/scenarios";
 /// What a test depends on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tag {
-    /// The page's size or geometry: every run.
+    /// The page's size or geometry.
     Layout,
-    /// Neither: the wide run only.
+    /// Neither.
     Independent,
 }
 
@@ -41,24 +37,24 @@ impl Tag {
         }
     }
 
-    /// The runs a test of this tag is in.
+    /// Its name in the registry's `tags:` map.
     #[must_use]
-    pub fn runs(self) -> &'static [Run] {
+    pub fn name(self) -> &'static str {
         match self {
-            Self::Layout => &Run::ALL,
-            Self::Independent => &[Run::Wide],
+            Self::Layout => "layout",
+            Self::Independent => "independent",
         }
     }
 }
 
-/// One run of the UI suite.
+/// One run of the UI suite, named in the registry's `runs:` map.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Run {
-    /// Chrome at 1400 x 900: the free canvas, fit by default.
+    /// The free canvas, fit by default.
     Wide,
-    /// Chrome in portrait at 390 x 844: under the 768 px breakpoint, so col is forced.
+    /// Portrait, under the 768 px breakpoint, so col is forced.
     Narrow,
-    /// WebKitGTK (Linux), the app's webview, at 1400 x 900.
+    /// WebKitGTK (Linux), the app's webview.
     Webkit,
 }
 
@@ -66,7 +62,7 @@ impl Run {
     /// Every run.
     pub const ALL: [Run; 3] = [Run::Wide, Run::Narrow, Run::Webkit];
 
-    /// Its name, as [`RUN_ENV`] spells it.
+    /// Its name in the registry.
     #[must_use]
     pub fn name(self) -> &'static str {
         match self {
@@ -75,37 +71,86 @@ impl Run {
             Self::Webkit => "webkit",
         }
     }
+}
 
-    /// The run `s` names.
+/// What drives a run's page.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Driver {
+    /// Chrome over CDP.
+    Chrome,
+    /// WebKitGTK over WebDriver (`crate::webdriver`).
+    Webkitgtk,
+}
+
+/// The registry's config: each run's viewport and driver, and the runs each tag is in. The
+/// runs are not picked by a variable or a flag: a test is in the runs its tag lists.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Config {
+    runs: [(Run, (u32, u32), Driver); 3],
+    layout: Vec<Run>,
+    independent: Vec<Run>,
+}
+
+impl Config {
+    /// The config of the registry document `doc` (its `runs:` and `tags:` maps).
     ///
     /// # Errors
-    /// No run has that name (the names are listed).
-    pub fn parse(s: &str) -> crate::Result<Self> {
-        Self::ALL.into_iter().find(|r| r.name() == s).ok_or_else(|| format!("{RUN_ENV}={s:?} names no run (wide, narrow, webkit)").into())
+    /// A run, viewport, driver or tag missing or out of form.
+    pub fn parse(doc: &Value) -> crate::Result<Self> {
+        let runs_map = doc.get("runs").and_then(Value::as_object).ok_or("the UI registry has no `runs:` map")?;
+        let tags_map = doc.get("tags").and_then(Value::as_object).ok_or("the UI registry has no `tags:` map")?;
+        for k in runs_map.keys().filter(|k| !Run::ALL.iter().any(|r| r.name() == k.as_str())) {
+            return Err(format!("runs: {k:?} is not a run (wide, narrow, webkit)").into());
+        }
+        let mut runs = Vec::new();
+        for run in Run::ALL {
+            let r = runs_map.get(run.name()).ok_or_else(|| format!("runs: no {} run", run.name()))?;
+            let dim = |i: usize| {
+                r.get("viewport").and_then(Value::as_array).filter(|a| a.len() == 2).and_then(|a| a[i].as_u64()).filter(|n| *n > 0).and_then(|n| u32::try_from(n).ok())
+            };
+            let (Some(w), Some(h)) = (dim(0), dim(1)) else {
+                return Err(format!("runs.{}: viewport is not [width, height]", run.name()).into());
+            };
+            let driver = match r.get("driver").and_then(Value::as_str) {
+                Some("chrome") => Driver::Chrome,
+                Some("webkitgtk") => Driver::Webkitgtk,
+                d => return Err(format!("runs.{}: driver {d:?} is neither chrome nor webkitgtk", run.name()).into()),
+            };
+            runs.push((run, (w, h), driver));
+        }
+        for k in tags_map.keys().filter(|k| Tag::parse(k).is_none()) {
+            return Err(format!("tags: {k:?} is neither layout nor independent").into());
+        }
+        let tag_runs = |tag: Tag| -> crate::Result<Vec<Run>> {
+            let list = tags_map.get(tag.name()).and_then(Value::as_array).ok_or_else(|| format!("tags: no {} list", tag.name()))?;
+            list.iter()
+                .map(|v| {
+                    let n = v.as_str().unwrap_or("");
+                    Run::ALL.into_iter().find(|r| r.name() == n).ok_or_else(|| format!("tags.{}: {n:?} is not a run", tag.name()).into())
+                })
+                .collect()
+        };
+        Ok(Self { runs: [runs[0], runs[1], runs[2]], layout: tag_runs(Tag::Layout)?, independent: tag_runs(Tag::Independent)? })
     }
 
-    /// The run [`RUN_ENV`] picks in `raw` (`None`: unset or empty, no run).
-    ///
-    /// # Errors
-    /// As [`Run::parse`].
-    pub fn of(raw: Option<&str>) -> crate::Result<Option<Self>> {
-        raw.map(str::trim).filter(|s| !s.is_empty()).map(Self::parse).transpose()
-    }
-
-    /// The run this process is in.
-    ///
-    /// # Errors
-    /// As [`Run::parse`].
-    pub fn current() -> crate::Result<Option<Self>> {
-        Self::of(std::env::var(RUN_ENV).ok().as_deref())
-    }
-
-    /// The page size the run sets, width x height.
+    /// The page size `run` sets, width x height.
     #[must_use]
-    pub fn viewport(self) -> (u32, u32) {
-        match self {
-            Self::Wide | Self::Webkit => (1400, 900),
-            Self::Narrow => (390, 844),
+    pub fn viewport(&self, run: Run) -> (u32, u32) {
+        self.runs.iter().find(|r| r.0 == run).map_or((0, 0), |r| r.1)
+    }
+
+    /// What drives `run`'s page.
+    #[must_use]
+    pub fn driver(&self, run: Run) -> Driver {
+        self.runs.iter().find(|r| r.0 == run).map_or(Driver::Chrome, |r| r.2)
+    }
+
+    /// The runs a test of `tag` is in.
+    #[must_use]
+    pub fn runs(&self, tag: Tag) -> &[Run] {
+        match tag {
+            Tag::Layout => &self.layout,
+            Tag::Independent => &self.independent,
         }
     }
 }
@@ -136,6 +181,14 @@ pub fn path(repo: &Path) -> PathBuf {
 pub fn parse(text: &str) -> crate::Result<Map<String, Value>> {
     let doc: Value = serde_yaml::from_str(text)?;
     doc.get("tests").and_then(Value::as_object).cloned().ok_or_else(|| "the UI registry has no `tests:` map".into())
+}
+
+/// The registry's [`Config`] from `text`.
+///
+/// # Errors
+/// Not YAML, or as [`Config::parse`].
+pub fn config(text: &str) -> crate::Result<Config> {
+    Config::parse(&serde_yaml::from_str::<Value>(text)?)
 }
 
 fn guard_ok(g: &str) -> bool {
@@ -174,7 +227,7 @@ pub fn entries(tests: &Map<String, Value>) -> (Vec<Entry>, Vec<String>) {
 /// THE GUARD: every problem of the registry `tests` against the UI tests and scenarios that
 /// exist (`ui`, by name). Empty: the registry is whole.
 #[must_use]
-pub fn check(tests: &Map<String, Value>, ui: &BTreeSet<String>) -> Vec<String> {
+pub fn check(cfg: &Config, tests: &Map<String, Value>, ui: &BTreeSet<String>) -> Vec<String> {
     let (all, mut bad) = entries(tests);
     for name in ui.iter().filter(|n| !tests.contains_key(*n)) {
         bad.push(format!("{name}: a UI test or scenario missing from {FILE}"));
@@ -183,7 +236,7 @@ pub fn check(tests: &Map<String, Value>, ui: &BTreeSet<String>) -> Vec<String> {
         bad.push(format!("{name}: the registry names no UI test or scenario"));
     }
     for run in Run::ALL {
-        if in_run(&all, run).is_empty() {
+        if in_run(&all, cfg, run).is_empty() {
             bad.push(format!("the {} run would contain no test", run.name()));
         }
     }
@@ -192,8 +245,8 @@ pub fn check(tests: &Map<String, Value>, ui: &BTreeSet<String>) -> Vec<String> {
 
 /// The names of the entries in `run`, in registry order.
 #[must_use]
-pub fn in_run(all: &[Entry], run: Run) -> Vec<String> {
-    all.iter().filter(|e| e.tag.runs().contains(&run)).map(|e| e.name.clone()).collect()
+pub fn in_run(all: &[Entry], cfg: &Config, run: Run) -> Vec<String> {
+    all.iter().filter(|e| cfg.runs(e.tag).contains(&run)).map(|e| e.name.clone()).collect()
 }
 
 /// The UI tests that exist: the dir name of every test of a browser group in `suite`.
@@ -229,14 +282,15 @@ pub fn step(all: &[Entry], entry: &str, what: &str) -> crate::Result<String> {
 /// The registry under `repo`, read and checked whole.
 ///
 /// # Errors
-/// It cannot be read, or [`entries`] finds an entry out of form.
-pub fn load(repo: &Path) -> crate::Result<Vec<Entry>> {
+/// It cannot be read, the config is out of form, or [`entries`] finds an entry out of form.
+pub fn load(repo: &Path) -> crate::Result<(Config, Vec<Entry>)> {
     let text = std::fs::read_to_string(path(repo)).map_err(|e| format!("{FILE}: {e}"))?;
+    let cfg = config(&text)?;
     let (all, bad) = entries(&parse(&text)?);
     if !bad.is_empty() {
         return Err(format!("{FILE}:\n  {}", bad.join("\n  ")).into());
     }
-    Ok(all)
+    Ok((cfg, all))
 }
 
 #[cfg(test)]

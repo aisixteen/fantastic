@@ -1,12 +1,21 @@
 # THE UI TEST REGISTRY (#926): every UI test (each test of a browser group: canvas, home,
 # canvas_user) and every scenario folder (e2e/scenarios/, #924), with
-#   tag:    layout       it depends on the page's size or geometry: it runs in the wide, narrow
-#                        and webkit runs
-#           independent  it does not: it runs in the wide run only
+#   tag:    layout       it depends on the page's size or geometry
+#           independent  it does not
+#           (the `tags:` map below lists the runs of each tag)
 #   reason: why that tag, in a line
 #   guards: the issue it guards (`#N`), or `none: <why>` where no issue names it
 # The guard test (`ui_registry::tests::the_checked_in_registry_names_every_ui_test`) fails on a
 # test or scenario missing here, an entry naming nothing, a bad tag or guard, or an empty run.
+# The runs: each one's page size and what drives it. No variable or flag picks a run.
+runs:
+  wide: {viewport: [1400, 900], driver: chrome}
+  narrow: {viewport: [390, 844], driver: chrome}
+  webkit: {viewport: [1400, 900], driver: webkitgtk}
+# The runs of each tag.
+tags:
+  layout: [wide, narrow, webkit]
+  independent: [wide]
 tests:
   E138_headless_web: {tag: independent, guards: "#560", reason: "no page: the recorded web host's routes over HTTP"}
   E139_ws_route: {tag: independent, guards: "#559", reason: "no page: the canvas's sockets, called directly"}
