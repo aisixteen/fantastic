@@ -8,17 +8,15 @@ calls:
       type: create
       record: {id: a, handler_module: vllm_backend.tools, endpoint: "http://127.0.0.1:9", model: none, context_window: 32768, max_tokens: 4096, kv_slots: 4, kv_overflow: evict}
       meta: {x: 40, y: 40, w: 520, h: 360}
-    expect: {id: a}
   - target: canvas_root
     payload:
       type: create
       record: {id: b, handler_module: vllm_backend.tools, endpoint: "http://127.0.0.1:9", model: none, context_window: 32768, max_tokens: 4096, kv_slots: 4, kv_overflow: evict}
       meta: {x: 600, y: 40, w: 520, h: 360}
-    expect: {id: b}
   - target: canvas_root
     payload: {type: new_canvas, name: second}
-    expect: {id: canvas_second}
 expect:
+  settles: [{id: a}, {id: b}, {id: canvas_second}]
   state:
     canvas_second: {canvas: canvas_second, cells: []}
   page:

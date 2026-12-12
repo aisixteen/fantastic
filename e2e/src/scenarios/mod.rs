@@ -4,8 +4,8 @@
 //! - `README.md`: `## Problem`, `## Issue` (the issue it came from, `#N`), `## Tested`, and
 //!   `## Negative control` (which wrong value or broken line makes it fail, and the proof that
 //!   it did);
-//! - `data.yaml` ([`Data`]): the records, the calls in order with the answers they must give,
-//!   the canvas state they must leave, and the page state the page must show;
+//! - `data.yaml` ([`Data`]): the records, the calls in order with the answers they must settle with (`expect.settles`),
+//!   the canvas state they must leave, the agents list's rows and the page state the page must show;
 //! - its kernel-level part is [`run::kernel`] driven by `data.yaml` (no browser);
 //! - its UI step, only where the page is the input path, is a function in [`steps`] keyed by
 //!   the scenario id: it uses the driver ([`crate::ui::Ui`]) and only data and ids.
@@ -36,18 +36,22 @@ pub struct Call {
     pub target: String,
     /// what it sends
     pub payload: Value,
-    /// what its answer must hold (a subset, [`subset`]); none: any answer that is no error
-    #[serde(default)]
-    pub expect: Option<Value>,
 }
 
 /// What a scenario leaves, and what the page must show.
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Expect {
+    /// the answer each call settles with, in the calls' order (each a subset, [`subset`]; `~`:
+    /// any answer that is no error); empty: every call is held to "no error"
+    #[serde(default)]
+    pub settles: Vec<Option<Value>>,
     /// canvas id → what its `state` must hold (a subset)
     #[serde(default)]
     pub state: Map<String, Value>,
+    /// the agent ids the page's agents list shows after the UI step, in its order
+    #[serde(default)]
+    pub rows: Option<Vec<String>>,
     /// what the page's semantic state (`window.__fantastic.state()`) must hold, after the UI step
     #[serde(default)]
     pub page: Option<Value>,
@@ -169,6 +173,10 @@ pub fn load(dir: &Path) -> crate::Result<Scenario> {
     let md = std::fs::read_to_string(dir.join("README.md")).map_err(|e| format!("{id}: no README.md ({e})"))?;
     let raw = std::fs::read_to_string(dir.join("data.yaml")).map_err(|e| format!("{id}: no data.yaml ({e})"))?;
     let data: Data = serde_yaml::from_str(&raw).map_err(|e| format!("{id}: data.yaml: {e}"))?;
+    let n = data.expect.settles.len();
+    if n != 0 && n != data.calls.len() {
+        return Err(format!("{id}: data.yaml: expect.settles has {n} entries for {} calls (none, or one per call)", data.calls.len()).into());
+    }
     let readme = sections(&md);
     let problems = readme_problems(&readme, data.issue);
     if !problems.is_empty() {

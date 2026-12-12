@@ -19,7 +19,8 @@ pub async fn kernel(rig: &Rig, s: &Scenario) -> crate::Result<Vec<String>> {
     for (i, c) in s.data.calls.iter().enumerate() {
         let what = format!("call {} ({} {})", i + 1, c.target, c.payload.get("type").and_then(Value::as_str).unwrap_or("?"));
         let reply = rig.web_call(&c.canvas, &c.target, c.payload.clone()).await?;
-        out.extend(answer_problem(&s.id, &what, c.expect.as_ref(), &reply));
+        let want = s.data.expect.settles.get(i).and_then(Option::as_ref);
+        out.extend(answer_problem(&s.id, &what, want, &reply));
     }
     for (canvas, want) in &s.data.expect.state {
         let got = rig.canvas_state(canvas).await?;
@@ -31,7 +32,7 @@ pub async fn kernel(rig: &Rig, s: &Scenario) -> crate::Result<Vec<String>> {
 }
 
 /// What is wrong with a call's answer: an error where none was expected, or an answer that does
-/// not hold `expect`.
+/// not hold its `expect.settles` entry.
 #[must_use]
 pub fn answer_problem(id: &str, what: &str, expect: Option<&Value>, reply: &Value) -> Option<String> {
     match expect {
@@ -41,7 +42,7 @@ pub fn answer_problem(id: &str, what: &str, expect: Option<&Value>, reply: &Valu
 }
 
 /// THE UI PART: the page opens on `data.page` at `data.viewport`, the scenario's UI step runs
-/// (when it has one), and the page's semantic state must then hold `expect.page`. The rig's CLI
+/// (when it has one), and the agents list must show `expect.rows` (when given) and the page's semantic state must then hold `expect.page`. The rig's CLI
 /// must be a debug build (the page hook is in debug builds only). The failures, each naming the scenario.
 ///
 /// # Errors
@@ -66,6 +67,13 @@ pub async fn ui(rig: &mut Rig, s: &Scenario) -> crate::Result<Vec<String>> {
             if let Err(e) = step(&ui, s).await {
                 out.push(format!("{} UI step: {e}", s.id));
                 return Ok(out);
+            }
+        }
+        if let Some(want) = &s.data.expect.rows {
+            let list = ui.agents_list();
+            let held = ui.until(20.0, || async { Ok(list.rows().await? == *want) }).await?;
+            if !held {
+                out.push(format!("{} UI: the agents list's rows: want {want:?}, got {:?}", s.id, list.rows().await?));
             }
         }
         if let Some(want) = &s.data.expect.page {

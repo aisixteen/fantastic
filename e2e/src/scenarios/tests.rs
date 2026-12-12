@@ -110,3 +110,18 @@ fn the_index_is_generated_and_current() {
     assert_eq!(got, want, "e2e/scenarios/README.md is not the generated index: run `UPDATE_SCENARIO_INDEX=1 cargo test --lib scenarios` in e2e/");
     assert_eq!(want.lines().filter(|l| l.starts_with("- [S")).count(), all.len(), "one line per scenario");
 }
+
+#[test]
+fn settles_and_rows_are_data_and_settles_match_the_calls() {
+    let d: Data = serde_yaml::from_str("issue: 1\ncalls:\n  - {target: t, payload: {type: x}}\n  - {target: t, payload: {type: y}}\nexpect:\n  settles: [{id: a}, ~]\n  rows: [a, b]\n").expect("parses");
+    assert_eq!(d.expect.settles, vec![Some(json!({"id": "a"})), None]);
+    assert_eq!(d.expect.rows, Some(vec!["a".to_string(), "b".to_string()]));
+    assert_eq!(s01().data.expect.settles.len(), s01().data.calls.len());
+    let dir = std::env::temp_dir().join(format!("scenario_settles_{}", std::process::id())).join("S98-settles");
+    std::fs::create_dir_all(&dir).expect("a temp dir");
+    std::fs::write(dir.join("README.md"), "## Problem\np\n## Issue\n#1\n## Tested\nt\n## Negative control\nn\n").expect("write");
+    std::fs::write(dir.join("data.yaml"), "issue: 1\ncalls:\n  - {target: t, payload: {type: x}}\nexpect:\n  settles: [~, ~]\n").expect("write");
+    let e = load(&dir).expect_err("two settles for one call").to_string();
+    assert!(e.contains("expect.settles has 2 entries for 1 calls"), "{e}");
+    let _ = std::fs::remove_dir_all(dir.parent().expect("parent"));
+}
