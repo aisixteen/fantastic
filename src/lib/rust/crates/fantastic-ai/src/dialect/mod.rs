@@ -883,5 +883,7 @@ pub(crate) fn crate_dialect_for_test(id: &str) -> Dialect {
     }
 }
 
+pub mod prompt;
+
 #[cfg(test)]
 mod tests;

@@ -1,0 +1,1 @@
+A local engine driven over its stdin and stdout: it renders the chat with the model's own template, sends the engine token ids and streams the raw text the model writes, special tokens kept, for a chat that names it.
