@@ -3651,8 +3651,7 @@ async fn a_chats_images_on_the_anthropic_wire_whole_then_anchor_then_alt_and_bac
         assert_eq!(bytes_in_store(&kernel, &chat, r).await, want, "{r}");
     }
 }
-=======
+
 /// A signed thought folds to its marker on the wire, and the cached prefix only grows (#532).
 #[path = "tests_thought_fold.rs"]
 mod thought_fold;
->>>>>>> origin/main

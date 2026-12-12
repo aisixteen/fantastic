@@ -740,6 +740,42 @@ async fn s25b_a_recall_on_a_model_that_cannot_see_returns_the_stand_in() {
     assert_eq!(images_kept(&rig).await, kept, "the store is unchanged");
 }
 
+/// S25c (#622) an image stored under roomy limits, then a switch to a model whose per-image
+/// limit it passes: by pixels, then by bytes. The row shows alt text while it does not fit
+/// (no request carries an image), whole again on the roomy model, and the rows and the
+/// store's bytes never change. The breaks are the model changes only.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn s25c_an_image_over_the_limits_of_the_model_switched_to_is_alt_text_and_whole_again_back() {
+    let (rig, _) = limit_chat("mc_img_size", 5, None).await;
+    say_image(&rig, "A look").await.expect("the image row");
+    rig.say("A2 and now").await;
+    let kept = images_kept(&rig).await;
+    assert_eq!(kept.len(), 1, "{kept:?}");
+    let (width, height, size) = (kept[0].0["width"].as_i64().unwrap(), kept[0].0["height"].as_i64().unwrap(), kept[0].1.len() as i64);
+    let model = |pixels: i64, bytes: i64| {
+        json!({"provider": "x", "model": "limited-model",
+               "capabilities": {"images": true, "max_images": 5, "max_bytes": bytes, "max_pixels": pixels}})
+    };
+    rig.update(json!({"provider_capabilities": model(width * height - 1, 5_000_000)})).await;
+    rig.say("P1 fewer pixels").await;
+    rig.update(json!({"provider_capabilities": model(1_150_000, size - 1)})).await;
+    rig.say("B1 fewer bytes").await;
+    rig.update(json!({"provider_capabilities": model(width * height, size)})).await;
+    rig.say("E1 exactly at the limits").await;
+    rig.update(json!({"provider_capabilities": one_image_model()})).await;
+    rig.say("R1 roomy again").await;
+    let reqs = rig.chats();
+    assert_eq!(reqs.len(), 6, "one chat request per message: {reqs:#?}");
+    let forms: Vec<&str> = reqs.iter().map(|r| image_form(r, "A look")).collect();
+    assert_eq!(forms, ["image", "image", "alt", "alt", "image", "image"], "{forms:?}");
+    for k in [2, 3] {
+        assert!(reqs[k].iter().all(|m| m.get("images").is_none()), "request {k} carries no image");
+    }
+    let at: Vec<usize> = breaks(&reqs).into_iter().map(|(k, _)| k).collect();
+    assert_eq!(at, vec![2, 4], "the pixel limit and the exact fit change the form; the byte limit keeps alt: {:#?}", breaks(&reqs));
+    assert_eq!(images_kept(&rig).await, kept, "the parts and the bytes never changed");
+}
+
 // ─── planned transitions ────────────────────────────────────────────────────
 
 /// A clear is a planned rewrite: the break is at the clear and nowhere else.
