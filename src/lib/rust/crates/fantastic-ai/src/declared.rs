@@ -299,7 +299,7 @@ pub struct ForkPoints {
     pub filter: Option<ForkFilter>,
 }
 
-/// Announce every row this agent appends to YOUR inbox as {type:'row', source, row:{id, kind, role, bytes}} — content-free; with `body` the row's `content` too. Needs a registered inbox. Returns {watching, watcher, body}.
+/// Announce every row this agent appends to YOUR inbox as {type:'row', source, row:{id, kind, role, bytes}} — content-free; an assistant row adds its `cost` (the pass's and the chat's running cost); with `body` the row's `content` too. Needs a registered inbox. Returns {watching, watcher, body}.
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Watch {

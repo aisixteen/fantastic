@@ -1,4 +1,4 @@
-//! THE LEFT PANE: the whole kernel, as a tree.
+//! THE AGENT LIST's TREE look: the whole kernel, as a tree.
 //!
 //! Every agent, not only the ones that talk. A transport leg, a loader, a file
 //! surface and a model all appear, because the tree is the kernel's actual shape
@@ -18,7 +18,7 @@ use crate::kern::model::{AgentId, TreeNode};
 use crate::panel::PanelKind;
 use crate::presence::Presence;
 use crate::theme;
-use crate::ui::side::SideView;
+use crate::ui::left::agents::side::SideView;
 
 /// One rendered line of the tree.
 #[derive(Debug, Clone, PartialEq)]
@@ -131,7 +131,7 @@ pub fn row_at(n: usize, sel: usize, area: Rect, filter: bool, view: SideView, fo
         return None;
     }
     if view == SideView::Rail {
-        return crate::ui::side::rail_row_at(n, sel, area, y);
+        return crate::ui::left::agents::side::rail_row_at(n, sel, area, y);
     }
     let head = usize::from(filter);
     let footer = 1 + usize::from(view == SideView::Flat && folded > 0);
@@ -154,7 +154,7 @@ pub fn render(
     folded: usize,
 ) {
     if view == SideView::Rail {
-        crate::ui::side::render_rail(f.buffer_mut(), area, rows, sel);
+        crate::ui::left::agents::side::render_rail(f.buffer_mut(), area, rows, sel);
         return;
     }
     let mut lines: Vec<Line> = Vec::new();

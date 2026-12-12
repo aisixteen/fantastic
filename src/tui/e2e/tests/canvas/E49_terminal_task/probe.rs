@@ -2,8 +2,9 @@
 //!
 //! Why whole product: a real model types a task into an xterm in a real browser and the answer is read from the terminal.
 
-use fantastic_e2e::browser::rig::{ask, spot, Rig, DEFAULT_SIZE};
+use fantastic_e2e::browser::rig::{ask, Rig, DEFAULT_SIZE};
 use fantastic_e2e::probe::{Ctx, Probe};
+use fantastic_e2e::ui::Ui;
 use fantastic_e2e::value::{py_bool};
 use fantastic_e2e::verdict::Outcome;
 use fantastic_e2e::Result;
@@ -30,11 +31,20 @@ async fn git(proj: &std::path::Path, args: &[&str]) -> Result<()> {
 
 async fn drive(rig: &mut Rig) -> Result<String> {
     let rp = rig.page(DEFAULT_SIZE.0, DEFAULT_SIZE.1, &[]).await?;
-    spot(&rp, 1100.0, 250.0, "terminal").await?;
-    // the terminal's xterm, on its frame body (the renderer draws it in the shadow root)
-    rp.until("[...document.querySelectorAll('.agent-frame .frame-body')].some(b=>b.xterm)", 20.0).await?;
+    let ui = Ui::new(&rp);
+    ui.popup().spot(1100.0, 250.0, "terminal").await?;
+    // the terminal the popup placed
+    ui.until(20.0, || async { Ok(!ui.canvas().terminals().await?.is_empty()) }).await?;
     // the shell's prompt is text in the terminal's buffer: the shell reads keys once it is drawn
-    rp.until("[...document.querySelectorAll('.agent-frame .frame-body')].some(b=>b.xterm && b.xterm.buffer.active.getLine(0)?.translateToString().trim())", 20.0).await?;
+    ui.until(20.0, || async {
+        for id in ui.canvas().terminals().await? {
+            if ui.terminal(&id).first_line().await?.is_some_and(|l| !l.is_empty()) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    })
+    .await?;
     let total = rig.limits["total_seconds"].as_f64().unwrap_or(0.0);
     let quiet = rig.limits["quiet_seconds"].as_f64().unwrap_or(0.0);
     let (_done, said) = ask(
