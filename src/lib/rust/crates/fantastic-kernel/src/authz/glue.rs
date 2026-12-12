@@ -13,8 +13,8 @@
 //!   `$parent` line, and a `create` line only with `who: *` and every bundle;
 //!   each capping ancestor's hold likewise. Each verb or field must be held, a
 //!   `*` as `*`.
-//! - **Inside `create_agent`** the creator may also name, in a `call` line, an agent
-//!   its own `create` lines select ([`can_write_in_create`]); `update_agent` never.
+//! - **Inside `create_agent`** a line may also name an agent that same call makes
+//!   ([`can_write_in_create`]); `update_agent` never.
 //! - **`update`** includes calling every verb, so an `update` line (an empty
 //!   field list included) also needs every verb held.
 //! - **`create`**: each bundle × `who` must be creatable; the fields and forced
@@ -87,36 +87,23 @@ pub(crate) fn can_write(
 }
 
 /// [`can_write`] for a `can` given INSIDE `create_agent` by the creator `writer` of a
-/// new agent under `parent` (#918): the lines are judged by the creator's own lines
-/// as for any hand-out, and a `call` line on an existing agent is also held when the
-/// creator's `create` lines (capped like every hold) select that agent's bundle and
-/// id under its parent: the creator may make such agents, so it may name them.
-/// A line on any other agent needs the creator's own hold. Only `create_agent`
-/// calls this: `update_agent` follows [`check_can_edit`].
+/// new agent under `parent` (#918): a line on an id in `made` (the ids that same call
+/// makes) passes; a line on any other agent follows the writer rule, so the creator
+/// must hold it itself. Only `create_agent` calls this: `update_agent` follows
+/// [`check_can_edit`].
 pub(crate) fn can_write_in_create(
     kernel: &Kernel,
     writer: &AgentId,
     parent: &AgentId,
     line: &Line,
+    made: &std::collections::HashSet<String>,
 ) -> Result<(), Value> {
-    let refused = match can_write(kernel, writer, Recipient::Pending { parent }, line) {
-        Ok(()) => return Ok(()),
-        Err(r) => r,
-    };
-    if let (Target::Id(t), Level::Call(_)) = (&line.target, &line.level) {
-        if let Some(ta) = agent(kernel, &AgentId::from(t.as_str())) {
-            let (Some(tp), bundle) = (ta.parent_id.clone(), ta.handler_module.clone().unwrap_or_default()) else {
-                return Err(refused);
-            };
-            let selected = capped_holders(kernel, writer, &ta.id)
-                .iter()
-                .all(|h| !matching_create_lines(kernel, h, &tp, &bundle, ta.id.as_str()).is_empty());
-            if selected {
-                return Ok(());
-            }
+    if let Target::Id(t) = &line.target {
+        if made.contains(t.as_str()) {
+            return Ok(());
         }
     }
-    Err(refused)
+    can_write(kernel, writer, Recipient::Pending { parent }, line)
 }
 
 /// Rule 7 on an edit of `recipient`'s `can` from `old` to `new` by `writer`: the

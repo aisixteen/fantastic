@@ -2556,68 +2556,98 @@ fn chat_in_create(id: &str, can: Value) -> Value {
     json!({"type": "create_agent", "parent_id": "maker", "handler_module": "counting.tools", "id": id, "can": can})
 }
 
-/// A line inside the create on an agent the create line selects passes; a line beyond the
-/// create line (an agent of a bundle it does not select, a verb-level `update`, an agent that
-/// is none of the creator's kind) is refused and nothing is made.
+/// RULE C (#918): a line given inside a create reaches only agents made in that same call;
+/// a line on any other agent follows the writer rule (the writer holds it itself). `maker`
+/// holds no call line on anything, so a new agent carrying a call line on the EXISTING `prov`
+/// or `odd2` (though `maker`'s create line selects their bundles), on `outsider`, or an
+/// `update` line, is refused and nothing is made.
 #[tokio::test]
-async fn a_line_inside_create_within_the_create_line_passes_and_beyond_it_is_refused() {
-    let tmp = tempfile::TempDir::new().unwrap();
-    let k = creator_kernel(&tmp).await;
-    let r = send_as(&k, "maker", "kernel", chat_in_create("chat", json!({"prov": {"call": ["reflect"]}}))).await;
-    assert_eq!(r["id"], "chat", "{r}");
-    assert_eq!(meta_of(&k, "chat")["can"], json!({"prov": {"call": ["reflect"]}}));
-    // beyond: `outsider` is not made under maker, so no create line of maker selects it
-    let r = send_as(&k, "maker", "kernel", chat_in_create("c2", json!({"outsider": {"call": ["reflect"]}}))).await;
-    assert!(r.get("error").is_some(), "{r}");
-    assert!(!k.exists("c2"));
-    // beyond: an `update` line is never handed out by a create line
-    let r = send_as(&k, "maker", "kernel", chat_in_create("c3", json!({"prov": {"update": ["x"]}}))).await;
-    assert!(r.get("error").is_some(), "{r}");
-    assert!(!k.exists("c3"));
-    // within: `asker.tools` is selected by the create line too
-    op_create(&k, "maker", "odd2", "asker.tools", Value::Null).await;
-    let r = send_as(&k, "maker", "kernel", chat_in_create("c4", json!({"odd2": {"call": ["reflect"]}}))).await;
-    assert_eq!(r["id"], "c4", "{r}");
-}
-
-/// RULE C (#918, owner 2026-12-11): a line given inside a create reaches only agents made
-/// in that same create call; a line on any other agent follows the writer rule (the writer
-/// holds it itself). `maker` holds no call line on anything, so a new agent carrying a call
-/// line on the EXISTING `prov` or `odd2` is refused, though `maker`'s create line selects
-/// their bundles, and nothing is made. Today both pass (`can_write_in_create`, the
-/// create-line branch): this test pins the hole until `create_agent` can make a chat and
-/// its provider in one call (the open question on the PR).
-#[tokio::test]
-#[ignore = "#918 rule C: waits on the owner's answer on how one create_agent call makes the chat and its provider"]
 async fn rule_c_a_line_inside_create_on_an_existing_agent_is_refused() {
     let tmp = tempfile::TempDir::new().unwrap();
     let k = creator_kernel(&tmp).await;
-    let r = send_as(&k, "maker", "kernel", chat_in_create("chat", json!({"prov": {"call": ["reflect"]}}))).await;
-    assert!(r.get("error").is_some(), "a line on the existing `prov`: {r}");
-    assert!(!k.exists("chat"));
+    for (id, can) in [
+        ("chat", json!({"prov": {"call": ["reflect"]}})),
+        ("c2", json!({"outsider": {"call": ["reflect"]}})),
+        ("c3", json!({"prov": {"update": ["x"]}})),
+    ] {
+        let r = send_as(&k, "maker", "kernel", chat_in_create(id, can.clone())).await;
+        assert!(r.get("error").is_some(), "{can}: {r}");
+        assert!(!k.exists(id), "{can}");
+    }
     op_create(&k, "maker", "odd2", "asker.tools", Value::Null).await;
     let r = send_as(&k, "maker", "kernel", chat_in_create("c4", json!({"odd2": {"call": ["reflect"]}}))).await;
     assert!(r.get("error").is_some(), "a line on the existing `odd2`: {r}");
     assert!(!k.exists("c4"));
 }
 
-/// After its own create, `maker` holds no line on `prov`: `update_agent` adding one the
-/// writer does not hold itself is refused, as is a line on any agent it holds nothing on.
+fn chat_with_kid(id: &str, kid: &str, can: Value) -> Value {
+    let mut c = chat_in_create(id, can);
+    c["agents"] = json!([{"handler_module": "counting.tools", "id": kid}]);
+    c
+}
+
+/// A line on an id the same call makes passes: the new agent is made with its child `kid`
+/// under it, a line on `kid` stored, `kid` a child of the new agent, though `maker` holds no
+/// line on `kid`.
+#[tokio::test]
+async fn a_line_on_an_id_made_in_the_same_call_passes() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let k = creator_kernel(&tmp).await;
+    let r = send_as(&k, "maker", "kernel", chat_with_kid("chat", "kid", json!({"kid": {"call": ["reflect"]}}))).await;
+    assert_eq!(r["id"], "chat", "{r}");
+    assert_eq!(meta_of(&k, "chat")["can"], json!({"kid": {"call": ["reflect"]}}));
+    let kid = k.resolve_target("kid").expect("kid made");
+    assert_eq!(kid.parent_id.as_ref().map(|p| p.as_str()), Some("chat"));
+    // the child's own line may reach the new agent made in the call
+    let mut c = chat_with_kid("chat2", "kid2", Value::Null);
+    c.as_object_mut().unwrap().remove("can");
+    c["agents"][0]["can"] = json!({"chat2": {"call": ["reflect"]}});
+    let r = send_as(&k, "maker", "kernel", c).await;
+    assert_eq!(r["id"], "chat2", "{r}");
+    assert_eq!(meta_of(&k, "kid2")["can"], json!({"chat2": {"call": ["reflect"]}}));
+}
+
+/// Each entry is checked like a create of its own and a refusal of any makes nothing: an
+/// entry of a bundle `maker` may not create, an entry with a line on an existing agent, an
+/// entry that already exists, and an entry with no id each leave neither the new agent nor
+/// the entries before it.
+#[tokio::test]
+async fn a_refused_entry_makes_nothing() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let k = creator_kernel(&tmp).await;
+    let good = json!({"handler_module": "counting.tools", "id": "kid"});
+    for bad in [
+        json!({"handler_module": "ram_store.tools", "id": "bad"}),
+        json!({"handler_module": "counting.tools", "id": "bad", "can": {"prov": {"call": ["reflect"]}}}),
+        json!({"handler_module": "counting.tools", "id": "prov"}),
+        json!({"handler_module": "counting.tools"}),
+        json!({"handler_module": "counting.tools", "id": "kid"}),
+    ] {
+        let mut c = chat_in_create("chat", json!({"kid": {"call": ["reflect"]}}));
+        c["agents"] = json!([good.clone(), bad.clone()]);
+        let r = send_as(&k, "maker", "kernel", c).await;
+        assert!(r.get("error").is_some(), "{bad}: {r}");
+        assert!(!k.exists("chat") && !k.exists("kid") && !k.exists("bad"), "{bad}: something was made");
+    }
+}
+
+/// After its own create, `maker` holds no line on `kid`: `update_agent` adding one the writer
+/// does not hold itself is refused, as is a line on any agent it holds nothing on.
 #[tokio::test]
 async fn update_agent_follows_the_writers_own_holdings_even_right_after_its_create() {
     let tmp = tempfile::TempDir::new().unwrap();
     let k = creator_kernel(&tmp).await;
-    let r = send_as(&k, "maker", "kernel", chat_in_create("chat", json!({"prov": {"call": ["reflect"]}}))).await;
+    let r = send_as(&k, "maker", "kernel", chat_with_kid("chat", "kid", json!({"kid": {"call": ["reflect"]}}))).await;
     assert_eq!(r["id"], "chat", "{r}");
     let upd = |can: Value| json!({"type": "update_agent", "id": "chat", "can": can});
     for wider in [
-        json!({"prov": {"call": ["reflect", "watch"]}}),
-        json!({"prov": {"call": ["reflect"]}, "outsider": {"call": ["reflect"]}}),
+        json!({"kid": {"call": ["reflect", "watch"]}}),
+        json!({"kid": {"call": ["reflect"]}, "outsider": {"call": ["reflect"]}}),
     ] {
         let r = send_as(&k, "maker", "kernel", upd(wider.clone())).await;
         assert!(r.get("error").is_some() && r.get("updated").is_none(), "{wider}: {r}");
     }
-    assert_eq!(meta_of(&k, "chat")["can"], json!({"prov": {"call": ["reflect"]}}));
+    assert_eq!(meta_of(&k, "chat")["can"], json!({"kid": {"call": ["reflect"]}}));
 }
 
 /// The hierarchy cap holds: `hub2`'s create line on `shared` selects `counting.tools` only,

@@ -434,7 +434,7 @@ impl Kernel {
                     return Err(crate::refusal::refusal(crate::refusal::INVALID_META, &why));
                 }
                 for line in crate::authz::solver::lines_of(can) {
-                    crate::authz::glue::can_write_in_create(self, &asker, &p.id, &line)?;
+                    crate::authz::glue::can_write_in_create(self, &asker, &p.id, &line, &std::collections::HashSet::new())?;
                 }
             }
         }
@@ -493,11 +493,15 @@ fn create_denial(
 /// of the caller and of every capping ancestor (rule 8); then every line of the
 /// new `can` (the bundle's default lines included) must be held by the caller's
 /// own written lines (rule 7), unless a line forced it.
-pub(crate) async fn create_agent(
+///
+/// Stages one agent (see [`create_agent`]): every check of a create, then wired in
+/// and silent.
+fn stage(
     kernel: &Arc<Kernel>,
     caller: Option<&AgentId>,
     args: crate::declared::kernel::CreateAgent,
-) -> Value {
+    made: &std::collections::HashSet<String>,
+) -> Result<Staged, Value> {
     let pid = args.parent_id.clone();
     let supplied_id = args.id.clone();
     // THE BUNDLE'S FIELDS go under the arguments' (`crate::inherit`).
@@ -510,7 +514,7 @@ pub(crate) async fn create_agent(
     // `parent_id` NAMES THE OWNER. It is a real, REQUIRED argument — resolved
     // like a send target (the reserved `kernel` address included), never defaulted.
     let Some(parent) = kernel.resolve_target(pid) else {
-        return crate::refusal::unknown_agent(pid);
+        return Err(crate::refusal::unknown_agent(pid));
     };
     let parent = &parent;
 
@@ -534,7 +538,7 @@ pub(crate) async fn create_agent(
             new_id: id.clone(),
         };
         if hm.is_empty() || !kernel.allowed(c, &act, parent) {
-            return create_denial(kernel, c, parent, pid, hm, &id);
+            return Err(create_denial(kernel, c, parent, pid, hm, &id));
         }
     }
 
@@ -553,7 +557,7 @@ pub(crate) async fn create_agent(
             crate::refusal::text("create_agent.not_installed.hint", &[]),
         );
         crate::refusal::with(&mut r, "arg", json!("handler_module"));
-        return r;
+        return Err(r);
     };
 
     // NO FIELD, NO SET (rule 8): the lines' forced values over the bundle's and the
@@ -562,7 +566,7 @@ pub(crate) async fn create_agent(
     if let Some(c) = caller {
         match apply_create_lines(kernel, c, &parent.id, hm, &id, &mut meta) {
             Ok(forced) => can_forced = forced.contains_key("can"),
-            Err(refused) => return refused,
+            Err(refused) => return Err(refused),
         }
     }
 
@@ -573,10 +577,10 @@ pub(crate) async fn create_agent(
     // shared entry (the declared shape of `can` included); the kernel only routes
     // the refusal. Then the `can` lines against the legal shape.
     if let Err(refused) = bundle.check_write("create_agent", &meta, &Map::new(), None) {
-        return refused;
+        return Err(refused);
     }
     if let Some(why) = bad_can(&meta) {
-        return crate::refusal::refusal(crate::refusal::INVALID_META, &why);
+        return Err(crate::refusal::refusal(crate::refusal::INVALID_META, &why));
     }
     // RULE 7: the new agent's first `can` (the creator's and the bundle's default
     // lines alike) holds only what the creator's own written lines hold, cap
@@ -585,8 +589,8 @@ pub(crate) async fn create_agent(
     if let (Some(c), false) = (caller, can_forced) {
         if let Some(can) = meta.get("can") {
             for line in crate::authz::solver::lines_of(can) {
-                if let Err(refused) = crate::authz::glue::can_write_in_create(kernel, c, &parent.id, &line) {
-                    return refused;
+                if let Err(refused) = crate::authz::glue::can_write_in_create(kernel, c, &parent.id, &line, made) {
+                    return Err(refused);
                 }
             }
         }
@@ -598,10 +602,10 @@ pub(crate) async fn create_agent(
     // line trims).
     if let Some(can) = meta.get("can").cloned() {
         if caller.is_some() {
-            if let Err(why) = crate::authz::glue::check_live(kernel, &id, Some(&parent.id), &can, None) {
+            if let Err(why) = crate::authz::glue::check_live(kernel, &id, Some(&parent.id), &can, Some(made)) {
                 let mut r = crate::refusal::refusal(crate::refusal::NOT_ALLOWED, why);
                 crate::refusal::with(&mut r, "arg", json!("can"));
-                return r;
+                return Err(r);
             }
         } else {
             meta.insert("can".to_string(), crate::authz::glue::within_cap(kernel, &id, Some(&parent.id), &can));
@@ -612,14 +616,14 @@ pub(crate) async fn create_agent(
     // the mint, so every consumer inherits it rather than each remembering.
     // The id's shape is the declaration's (`CreateAgent.id`); `kernel` is the operator's.
     if id == crate::refusal::RESERVED_ID {
-        return crate::refusal::bad(
+        return Err(crate::refusal::bad(
             "create_agent",
             "id",
             &crate::refusal::text(
                 "create_agent.id.want",
                 &[("reserved", &fantastic_bundle::quote_str(crate::refusal::RESERVED_ID))],
             ),
-        );
+        ));
     }
     if kernel.agents.contains_key(&AgentId::from(id.as_str())) {
         let mut r = crate::refusal::refusal(
@@ -632,7 +636,7 @@ pub(crate) async fn create_agent(
             json!(crate::refusal::text("create_agent.exists.hint", &[])),
         );
         crate::refusal::with(&mut r, "id", json!(id));
-        return r;
+        return Err(r);
     }
 
     // In Disk mode the agent's `root_path` is also where bundles can
@@ -657,6 +661,146 @@ pub(crate) async fn create_agent(
     kernel.register(Arc::clone(&new_agent));
     parent.add_child(Arc::clone(&new_agent));
 
+    Ok(Staged {
+        agent: new_agent,
+        parent: Arc::clone(parent),
+        carried,
+    })
+}
+
+/// An agent a call has checked and wired into the tree, not yet announced.
+struct Staged {
+    agent: Arc<Agent>,
+    parent: Arc<Agent>,
+    carried: Option<Map<String, Value>>,
+}
+
+/// One entry of `agents`, typed: `under` is the id of the entry above it, `None`
+/// when its parent is the call's own new agent.
+struct Entry {
+    args: crate::declared::kernel::CreateAgent,
+    under: Option<String>,
+}
+
+/// The entries of `agents` (nested ones after the entry they sit under), each
+/// parsed as a `create_agent` of its own, so the declaration judges it as it judges
+/// a call. Every entry names a string `id`; ids are unique within the call.
+fn flatten_entries(
+    entries: Vec<Map<String, Value>>,
+    under: Option<&str>,
+    out: &mut Vec<Entry>,
+) -> Result<(), Value> {
+    for mut entry in entries {
+        let want = || {
+            crate::refusal::bad("create_agent", "agents", &crate::refusal::text("create_agent.entry.want", &[]))
+        };
+        if entry.contains_key("parent_id") || !entry.get("id").is_some_and(Value::is_string) {
+            return Err(want());
+        }
+        entry.insert("type".to_string(), json!("create_agent"));
+        entry.insert("parent_id".to_string(), json!(under.unwrap_or("_")));
+        let crate::declared::kernel::Call::CreateAgent(mut args) =
+            crate::declared::kernel::Call::parse("kernel", &Value::Object(entry))?
+        else {
+            return Err(want());
+        };
+        let nested = args.agents.take().unwrap_or_default();
+        let id = args.id.clone().unwrap_or_default();
+        if out.iter().any(|e| e.args.id.as_deref() == Some(id.as_str())) {
+            return Err(crate::refusal::bad(
+                "create_agent",
+                "agents",
+                &crate::refusal::text(
+                    "create_agent.entry.dup",
+                    &[("id", &fantastic_bundle::quote_str(&id))],
+                ),
+            ));
+        }
+        out.push(Entry { args, under: under.map(str::to_string) });
+        flatten_entries(nested, Some(&id), out)?;
+    }
+    Ok(())
+}
+
+/// Unwire staged agents, last first: no event was published and nothing booted.
+fn unstage(kernel: &Kernel, staged: &[Staged]) {
+    for s in staged.iter().rev() {
+        s.parent.remove_child(&s.agent.id);
+        kernel.unregister(&s.agent.id);
+    }
+}
+
+/// The `create_agent` body, for the kernel verb alone (crate-private). With an
+/// agent caller each agent made is checked by [`stage`]; `caller` is `None` for
+/// the operator, which no line limits.
+///
+/// `args.agents` makes more agents in the same call, each a child of the new agent
+/// (an entry's own `agents` nest). Every agent is first STAGED — checked as a create
+/// of its own, in order, with the creator's lines, then wired into the tree but
+/// silent — and only when all of them are staged do the `added` events and boots run;
+/// a refusal of any one unwires the staged ones and makes nothing. A `can` line given
+/// in the call reaches, besides what the creator holds, the ids the call makes.
+pub(crate) async fn create_agent(
+    kernel: &Arc<Kernel>,
+    caller: Option<&AgentId>,
+    mut args: crate::declared::kernel::CreateAgent,
+) -> Value {
+    let mut entries = Vec::new();
+    if let Err(refused) = flatten_entries(args.agents.take().unwrap_or_default(), None, &mut entries) {
+        return refused;
+    }
+    // the ids this call makes, for the lines it carries
+    let mut ids: std::collections::HashSet<String> = entries
+        .iter()
+        .filter_map(|e| e.args.id.clone())
+        .collect();
+    let mut staged: Vec<Staged> = Vec::new();
+    let top = match stage(kernel, caller, args, &ids) {
+        Ok(s) => s,
+        Err(refused) => return refused,
+    };
+    let top_id = top.agent.id.0.clone();
+    if ids.contains(&top_id) {
+        unstage(kernel, &[top]);
+        return crate::refusal::bad(
+            "create_agent",
+            "agents",
+            &crate::refusal::text(
+                "create_agent.entry.dup",
+                &[("id", &fantastic_bundle::quote_str(&top_id))],
+            ),
+        );
+    }
+    staged.push(top);
+    ids.insert(top_id.clone());
+    for mut e in entries {
+        e.args.parent_id = e.under.unwrap_or_else(|| top_id.clone());
+        let own = e.args.id.clone().unwrap_or_default();
+        let mut made = ids.clone();
+        made.remove(&own);
+        match stage(kernel, caller, e.args, &made) {
+            Ok(s) => staged.push(s),
+            Err(refused) => {
+                unstage(kernel, &staged);
+                return refused;
+            }
+        }
+    }
+    let mut reply = Value::Null;
+    for (i, s) in staged.into_iter().enumerate() {
+        let rec = announce(kernel, s).await;
+        if i == 0 {
+            reply = rec;
+        }
+    }
+    reply
+}
+
+/// The rest of a create: the `added` event, the boot, the parent's `agent_created`.
+/// Answers the new record.
+async fn announce(kernel: &Arc<Kernel>, staged: Staged) -> Value {
+    let Staged { agent: new_agent, parent, carried } = staged;
+    let parent = &parent;
     // NO INLINE PERSIST. The record reaches disk through the ROOT LOADER's
     // `persist_writer`, which consumes the `added` event published below and
     // debounces it. A kernel with no loader booted (or no store

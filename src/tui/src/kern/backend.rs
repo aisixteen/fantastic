@@ -300,8 +300,29 @@ where
         return by.own(host, "kernel", Value::Object(spec), move |out| then(out.result)).await;
     }
     let parent = AgentId::from(spec.get("parent_id").and_then(Value::as_str).unwrap_or(""));
+    // the entries of `agents` (#918) are the asker's creates too: each checked as the asker
+    // under the same parent (the new agent's subtree is under it), its id and forced
+    // values written into the entry
+    let mut entries = match spec.remove("agents") {
+        Some(Value::Array(a)) => a,
+        _ => Vec::new(),
+    };
+    for entry in &mut entries {
+        let Some(e) = entry.as_object_mut() else { continue };
+        let record: Map<String, Value> = e.iter().filter(|(k, _)| !matches!(k.as_str(), "can" | "meta" | "agents")).map(|(k, v)| (k.clone(), v.clone())).collect();
+        match by.within(async { host.kernel.check_asker_create(&parent, &record) }).await {
+            Err(refused) => return then(refused).await,
+            Ok(ok) => {
+                e.insert("id".into(), json!(ok.id));
+                e.extend(ok.forced);
+            }
+        }
+    }
+    if !entries.is_empty() {
+        spec.insert("agents".into(), Value::Array(entries));
+    }
     // `meta` is the parent's to read, never a record field
-    let mut record: Map<String, Value> = spec.iter().filter(|(k, _)| !matches!(k.as_str(), "type" | "parent_id" | "can" | "meta")).map(|(k, v)| (k.clone(), v.clone())).collect();
+    let mut record: Map<String, Value> = spec.iter().filter(|(k, _)| !matches!(k.as_str(), "type" | "parent_id" | "can" | "meta" | "agents")).map(|(k, v)| (k.clone(), v.clone())).collect();
     if let Some(can) = asked.filter(|c| c.as_object().is_none_or(|m| !m.is_empty())) {
         record.insert("can".into(), can);
     }
@@ -315,16 +336,6 @@ where
             by.own(host, "kernel", Value::Object(spec), move |out| then(out.result)).await;
         }
     }
-}
-
-/// Undo a create [`create_child`] made, as its creator: the operator, or the canvas
-/// node itself for [`By::Asker`] (it made the child). `then` gets the reply.
-async fn undo_create<F, Fut>(host: &Host, by: &By, id: &str, then: F)
-where
-    F: FnOnce(Value) -> Fut + Send + 'static,
-    Fut: std::future::Future<Output = ()> + Send + 'static,
-{
-    by.own(host, "kernel", json!({"type": "delete_agent", "id": id}), move |out| then(out.result)).await;
 }
 
 /// The provider's id of the AI `ai` that [`BackendBundle::make_ai`] makes.
@@ -547,16 +558,16 @@ impl BackendBundle {
         .await;
     }
 
-    /// Make AI `ai` as `me`'s direct children: a PROVIDER (`<ai>_provider`: the spec's backend
-    /// handler, endpoint, models, key, prices) and the CHAT `ai` (`ai_chat.tools`, `provider_id`
-    /// naming the provider), both on the project's memory store from the first pass (owner D4).
+    /// Make AI `ai` under `me`: the CHAT `ai` (`ai_chat.tools`, `provider_id` naming the
+    /// provider) and its PROVIDER (`<ai>_provider`: the spec's backend handler, endpoint,
+    /// models, key, prices) as the chat's child, in ONE create (#918 rule C), both on the
+    /// project's memory store from the first pass (owner D4).
     /// The chat's record holds its lines on the store and on the provider's `complete` / `watch`;
     /// the provider's its line on the store (and its key's `get`). A spec whose handler is
     /// `ai_chat.tools` makes the chat alone, on the provider it names (#632: the caller names the
-    /// provider; a new one is made only when none is named). A chat refused deletes the provider
-    /// just made. Its creates go as `by` ([`create_child`]: for an asker, checked as the asker
-    /// with the lines the asker supplied, then made by the canvas node `me`), and that delete
-    /// as their creator.
+    /// provider; a new one is made only when none is named). A refused create makes neither.
+    /// Its create goes as `by` ([`create_child`]: for an asker, checked as the asker with the
+    /// lines the asker supplied, then made by the canvas node `me`).
     /// `from` is the record naming the chats' store, system block and person ([`ChatFields`]):
     /// a canvas's own, or the main canvas's for the shell's flows.
     #[allow(clippy::too_many_arguments)]
@@ -580,7 +591,6 @@ impl BackendBundle {
     ) {
         let handler = spec.get("handler_module").and_then(Value::as_str).unwrap_or("").to_string();
         let alone = handler == CHAT_HANDLER;
-        let prov = provider_id(ai);
         // the store the spec names, else the one `from` names
         let named = spec.get("memory_store_id").and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_string);
         let mut fields = match ChatFields::of(host, from.as_str()) {
@@ -611,33 +621,21 @@ impl BackendBundle {
                 }
             }
         }
-        // the chat is made when the provider's create settled; a chat refused deletes the provider
-        let (h, by2) = (host.clone(), by.clone());
-        let make_chat = move |done: Done<Result<(), String>>| async move {
-            let (h2, by3) = (h.clone(), by2.clone());
-            create_child(&h, &by2, chat, Some(Value::Object(asked)), move |r| async move {
-                let Some(e) = r.get("error").and_then(Value::as_str).map(str::to_string) else {
-                    return done(Ok(())).await;
-                };
-                if alone {
-                    return done(Err(e)).await;
-                }
-                undo_create(&h2, &by3, &prov, move |_| async move { done(Err(e)).await }).await;
-            })
-            .await;
-        };
-        match provider {
-            Some(provider) => {
-                create_child(host, by, provider, None, move |r| async move {
-                    match r.get("error").and_then(Value::as_str) {
-                        Some(e) => done(Err(e.to_string())).await,
-                        None => make_chat(done).await,
-                    }
-                })
-                .await;
-            }
-            None => make_chat(done).await,
+        // ONE create (#918, rule C): the chat with its provider under `agents`, so the
+        // chat's line on the provider names an agent the same call makes; a refusal of
+        // either makes neither
+        if let Some(mut provider) = provider {
+            provider.remove("type");
+            provider.remove("parent_id");
+            chat.insert("agents".into(), json!([provider]));
         }
+        create_child(host, by, chat, Some(Value::Object(asked)), move |r| async move {
+            match r.get("error").and_then(Value::as_str) {
+                Some(e) => done(Err(e.to_string())).await,
+                None => done(Ok(())).await,
+            }
+        })
+        .await;
     }
 
     /// A chat names a provider: an agent here that is not one (its handler is no
@@ -804,8 +802,8 @@ impl BackendBundle {
         .await;
     }
 
-    /// `delete {id}` — an agent of this node's subtree, and its own subtree. A provider is an
-    /// agent like any other (#632): it stays when a chat on it goes, until it is deleted itself.
+    /// `delete {id}` — an agent of this node's subtree, and its own subtree: a chat takes the
+    /// provider that is its child with it (#918).
     async fn delete(host: &Host, by: &By, me: &AgentId, id: &str, done: Done<Value>) {
         if !Self::below(host, me, id) {
             return done(fantastic_kernel::refusal(fantastic_kernel::refusal::NOT_FOUND, format!("delete: no {id:?} under `{}`", me.0))).await;
@@ -1159,7 +1157,7 @@ impl BackendBundle {
                 }
                 let mut spec: Map<String, Value> = d.get("record").and_then(Value::as_object).cloned().unwrap_or_default();
                 let mut handler = spec.get("handler_module").cloned();
-                // the provider made with the AI stays when the AI goes (#632): the AI is re-made on it
+                // a provider named `<ai>_provider` that is still here (one made on its own) is the AI's again: the chat is re-made on it
                 let kept = provider_id(&ai);
                 if handler.as_ref().and_then(Value::as_str) != Some(CHAT_HANDLER) && h.kernel.exists(&kept) {
                     spec = chat_part(&spec);
@@ -1516,9 +1514,10 @@ pub(crate) mod create_tests {
         let me = AgentId::from("canvas_root");
         let out = create_rec(&h, &me, &json!({"record": rec_ai(json!({}))})).await;
         assert_eq!(out, json!({"id": "helper"}), "{out}");
-        for id in ["helper", "helper_provider"] {
+        // one create (#918 rule C): the chat is the canvas's child, its provider the chat's
+        for (id, parent) in [("helper", "canvas_root"), ("helper_provider", "helper")] {
             let rec = h.kernel.resolve_target(id).unwrap().record();
-            assert_eq!(rec.parent_id.as_deref(), Some("canvas_root"), "{id} is a child of the canvas");
+            assert_eq!(rec.parent_id.as_deref(), Some(parent), "{id} sits under {parent}");
         }
         let handler = |id: &str| h.kernel.resolve_target(id).unwrap().record().handler_module;
         assert_eq!(handler("helper").as_deref(), Some("ai_chat.tools"));
@@ -1613,6 +1612,7 @@ pub(crate) mod create_tests {
         assert_eq!(chat["provider_id"], json!("pg_provider"));
         assert_eq!(chat["can"], json!({"user": {"call": USER_VERBS}, "memory": {"call": STORE_VERBS}, "pg_provider": {"call": PV}}));
         assert_eq!(prov["can"], json!({"memory": {"call": STORE_VERBS}}));
+        assert_eq!(h.kernel.resolve_target("pg_provider").unwrap().record().parent_id.as_deref(), Some("pg"), "the provider is the chat's child");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -1645,14 +1645,11 @@ pub(crate) mod create_tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// RULE C (#918, owner 2026-12-11): a chat the page makes on the main canvas may carry
-    /// lines only on agents made in the same create call. An EXISTING `ai_chat` cell (`pg`)
-    /// or provider (`pg_provider`) under `canvas_root` is no such agent: a new chat naming
-    /// either in a line is refused and nothing of the pair is made. Today it passes (the
-    /// canvas's create line selects their bundles): this test pins the hole until
-    /// `create_agent` can make the chat and its provider in one call (the PR's open question).
+    /// RULE C (#918): a chat the page makes on the main canvas may carry lines only on
+    /// agents made in the same create call, or ones the canvas holds itself. An EXISTING
+    /// `ai_chat` cell (`pg`) or provider (`pg_provider`) under `canvas_root` is neither: a
+    /// new chat naming either in a line is refused and nothing of the pair is made.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    #[ignore = "#918 rule C: waits on the owner's answer on how one create_agent call makes the chat and its provider"]
     async fn rule_c_a_new_chat_naming_an_existing_chat_or_provider_is_refused() {
         let (h, dir) = blueprint_world("blueprint-rule-c").await;
         let r = as_page(&h, json!({"type": "create", "record": rec_ai(json!({"id": "pg"}))})).await;
@@ -1833,22 +1830,28 @@ pub(crate) mod create_tests {
     }
 
     #[tokio::test]
-    async fn a_chat_refused_deletes_the_provider_just_made() {
+    async fn a_chat_refused_makes_no_provider() {
         let (h, dir) = host("refused").await;
         let me = AgentId::from("canvas_root");
         let first = cps::run(|d| BackendBundle::make_ai(&h, &By::Operator, &me, &me, "taken", rec_ai(json!({})).as_object().unwrap().clone(), Map::new(), d)).await;
         assert!(first.is_ok(), "{first:?}");
-        // the chat id is taken now: the second chat is refused, the provider it made first goes
-        cps::op(&h, "kernel", json!({"type": "delete_agent", "id": "taken_provider"})).await;
-        let second = cps::run(|d| BackendBundle::make_ai(&h, &By::Operator, &me, &me, "taken", rec_ai(json!({})).as_object().unwrap().clone(), Map::new(), d)).await;
+        // the chat id is taken now: the second make is refused whole, and `taken_provider`
+        // (the first chat's child) is not replaced
+        let before = record_of(&h, "taken_provider");
+        let second = cps::run(|d| BackendBundle::make_ai(&h, &By::Operator, &me, &me, "taken", rec_ai(json!({"endpoint": "http://other/v1"})).as_object().unwrap().clone(), Map::new(), d)).await;
         assert!(second.is_err(), "the chat `taken` exists");
-        assert!(!h.kernel.exists("taken_provider"), "the provider of the refused chat is gone");
+        assert_eq!(record_of(&h, "taken_provider"), before, "the provider is the first one");
         assert!(h.kernel.exists("taken"), "the first chat is untouched");
+        // a provider id that is taken refuses the chat with it
+        let r = cps::op(&h, "kernel", json!({"type": "create_agent", "parent_id": "kernel", "id": "free_provider", "handler_module": "vllm_backend.tools"})).await;
+        assert!(r.result.get("error").is_none(), "{:?}", r.result);
+        let third = cps::run(|d| BackendBundle::make_ai(&h, &By::Operator, &me, &me, "free", rec_ai(json!({})).as_object().unwrap().clone(), Map::new(), d)).await;
+        assert!(third.is_err() && !h.kernel.exists("free"), "no chat without its provider: {third:?}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[tokio::test]
-    async fn delete_takes_the_chat_and_its_provider_stays() {
+    async fn delete_takes_the_chat_and_its_provider() {
         let (h, dir) = host("delete").await;
         let me = AgentId::from("canvas_root");
         let made = create_rec(&h, &me, &json!({"record": rec_ai(json!({}))})).await;
@@ -1856,15 +1859,15 @@ pub(crate) mod create_tests {
         let out = cps::run(|d| BackendBundle::delete(&h, &By::Operator, &me, "helper", d)).await;
         assert!(out.get("error").is_none(), "{out}");
         assert!(!h.kernel.exists("helper"), "the chat is gone");
-        assert!(h.kernel.exists("helper_provider"), "its provider stays until it is deleted itself");
+        assert!(!h.kernel.exists("helper_provider"), "its provider, the chat's child, goes with it");
         // a new pair is made the same way
         let again = cps::run(|d| BackendBundle::make_ai(&h, &By::Operator, &me, &me, "again", rec_ai(json!({})).as_object().unwrap().clone(), Map::new(), d)).await;
         assert!(again.is_ok(), "{again:?}");
         assert!(h.kernel.exists("again_provider"));
-        // the provider itself is deleted like any agent
-        let out = cps::run(|d| BackendBundle::delete(&h, &By::Operator, &me, "helper_provider", d)).await;
+        // the provider itself is deleted like any agent, the chat stays
+        let out = cps::run(|d| BackendBundle::delete(&h, &By::Operator, &me, "again_provider", d)).await;
         assert!(out.get("error").is_none(), "{out}");
-        assert!(!h.kernel.exists("helper_provider"));
+        assert!(!h.kernel.exists("again_provider") && h.kernel.exists("again"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

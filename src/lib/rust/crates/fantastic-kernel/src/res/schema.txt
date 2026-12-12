@@ -109,6 +109,9 @@ Its id (one safe path segment: no separator, no `|`, not hidden, no `..`, not al
 @@ verb.create_agent.meta
 Optional; passed to the parent; see the parent's docs.
 
+@@ verb.create_agent.agents
+Optional: agents made in this same call, each a child of the new agent, as `{handler_module, id, ...fields}` (an entry may carry its own `agents`). Each entry is checked like a create of its own (create line, record fields, lines, live at birth); one refusal makes nothing. A `can` line given in this call reaches only ids made in this call; a line on any other agent needs the writer's own hold.
+
 @@ verb.update_agent
 EVERY FIELD YOU NAME IS REPLACED, NOT MERGED (a field you do not name is untouched), so a dict field must be sent WHOLE — `can` included: restate every line you want to keep, or the lines you omit are GONE. Each field needs an `update` (or `create`) line covering it on that agent. Every argument beyond `id` is a field of the agent's bundle's record, and a field it does not have is refused.
 
