@@ -621,7 +621,7 @@ mod blueprint_grant_tests {
         let k = blueprint_kernel();
         for caller in ["canvas_ws", "canvas_root"] {
             assert!(may(&k, caller, "run", "programs"), "{caller}");
-            for verb in ["start", "write", "stop", "status"] {
+            for verb in ["start", "write", "stop"] {
                 assert!(!may(&k, caller, verb, "programs"), "{caller}: no {verb}");
             }
         }
@@ -637,6 +637,30 @@ mod blueprint_grant_tests {
             assert!(fantastic_exec_bridge::command_permitted(&meta, &line(other)).is_some(), "{other:?}");
         }
         assert_eq!(meta.get("shell"), Some(&Value::Bool(false)), "no shell line beside it");
+    }
+
+    /// The page's leg reads the exec agents the agent list shows (`status`, `watch`: the job
+    /// counts and the exec head, #1002), the schedulers (`list`) and the cells of the main
+    /// canvas (`status`, `list`), and does not start, write or stop a job on the seeded exec agents;
+    /// the coding CLI's leg gets none of it.
+    #[test]
+    fn the_page_reads_exec_status_and_scheduler_lists_and_follows_their_events() {
+        let k = blueprint_kernel();
+        for target in ["exec", "programs"] {
+            for verb in ["status", "watch"] {
+                assert!(may(&k, "canvas_ws", verb, target), "canvas_ws: {verb} on {target}");
+            }
+            for verb in ["start", "write", "stop"] {
+                assert!(!may(&k, "canvas_ws", verb, target), "canvas_ws: no {verb} on {target}");
+            }
+        }
+        assert!(!may(&k, "canvas_ws", "web_call", "exec"), "no web_call on user/exec");
+        // a scheduler or an exec agent the canvas holds, by the canvas's line
+        stand_up(&k, &[serde_json::json!({"id": "sched_1", "handler_module": "scheduler.tools"}), serde_json::json!({"id": "term_1", "handler_module": "exec_bridge.tools"})], "canvas_root");
+        assert!(may(&k, "canvas_ws", "list", "sched_1"));
+        assert!(may(&k, "canvas_ws", "status", "term_1"));
+        assert!(!may(&k, "canvas_ws", "start", "term_1"));
+        assert!(!may(&k, "mcp", "status", "exec") && !may(&k, "mcp", "list", "canvas_root"), "the coding leg reads none of it");
     }
 
     /// The coding CLI's leg holds one create line on the main canvas, naming file bridges
