@@ -6,7 +6,8 @@
 //! provider, `ai_provider`: a chat completes through its provider).
 //! a) SIGTERM: the kernel's clean stop runs (waits the quiet period), exits 0 inside
 //!    the 15 s grace, the lock and the run file gone.
-//! b) SIGTERM, then SIGTERM again: the second exits 1 at once, lock and run file gone.
+//! b) SIGTERM, then, once a call is refused (the stop has begun), SIGTERM again: the second
+//!    exits 1 at once, lock and run file gone.
 
 use fantastic_e2e::browser::canvas::tail_of;
 use fantastic_e2e::browser::host_proc::Proc;
@@ -42,6 +43,34 @@ async fn in_flight(rig: &Rig, stub: &Mock, n: usize) -> Result<Proc> {
     Ok(p)
 }
 
+/// The `mcp` leg's lines `held`, plus a line to call `complete` on the provider.
+fn with_complete(held: &Value) -> Value {
+    let mut can = if held.is_object() { held.clone() } else { json!({}) };
+    can["ai_provider"] = json!({"call": ["complete"]});
+    can
+}
+
+/// A cheap call (the leg reflects itself).
+fn ping() -> Value {
+    json!({"target": "mcp", "payload": {"type": "reflect"}})
+}
+
+/// `fantastic send` of [`ping`] again and again, each a round trip, until one is not
+/// accepted or `guard` passes: whether it was refused as draining (the stop has begun), and
+/// what it said.
+async fn until_refused(rig: &Rig, guard: Duration) -> Result<(bool, String)> {
+    let t0 = Instant::now();
+    let mut said = String::new();
+    while t0.elapsed() < guard {
+        let out = Command::new(&rig.binary).arg("send").arg(ping().to_string()).current_dir(&rig.proj).envs(rig.env()).stdin(Stdio::null()).output().await?;
+        said = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+        if !out.status.success() {
+            return Ok((said.contains("draining"), said));
+        }
+    }
+    Ok((false, said))
+}
+
 async fn reap(mut p: Proc) {
     if p.wait(10.0).await.is_none() {
         p.stop().await;
@@ -56,6 +85,13 @@ async fn run(rig: &mut Rig, stub: &Mock, senders: &mut Vec<Proc>, r: &mut Checks
     let mut first = rig.launch(&args).await?;
     first.stop().await;
     rig.patch_host_agent("ai_provider", &json!({"model": "stub", "context_window": 32768, "kv_slots": 4, "kv_overflow": "evict"}))?;
+    // `send` speaks as the `mcp` leg, which holds no line on the provider (#752): the
+    // operator writes it one, beside the lines it holds, and its parent `web` the same
+    // (a line is capped by the parent's, #842)
+    for leg in ["web", "mcp"] {
+        let held = rig.host_record(leg).map(|r| r["can"].clone()).ok_or("no web or mcp record")?;
+        rig.patch_host_agent(leg, &json!({"can": with_complete(&held)}))?;
+    }
 
     // a) a clean stop with a call in flight
     let mut host = rig.launch(&["canvas".to_string()]).await?;
@@ -83,9 +119,11 @@ async fn run(rig: &mut Rig, stub: &Mock, senders: &mut Vec<Proc>, r: &mut Checks
     senders.push(in_flight(rig, stub, n).await?);
     r.set("b0 the model call is in flight (a POST arrived)", stub.posts() > n);
     host.term();
-    // NO EVENT: the host writes no mark when it takes the first signal (its clean stop shows
-    // nothing in its log until it ends), and the second must land after the first was taken
-    tokio::time::sleep(Duration::from_secs(1)).await;
+    // the second must land after the first was taken: the kernel's own answer is the mark
+    // (once its clean stop runs it drains, and a call is no longer accepted, #842)
+    let taken = until_refused(rig, Duration::from_secs(10)).await?;
+    info.insert("b taken".into(), json!(tail_of(&taken.1, 300)));
+    r.set("b0b the first signal is taken (a call is refused)", taken.0);
     let t1 = Instant::now();
     host.term();
     let rc2 = host.wait(30.0).await.ok_or("the host did not exit in 30 s")?;
@@ -129,6 +167,20 @@ async fn main(ctx: Ctx) -> Result<Outcome> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_leg_keeps_its_lines_and_gains_complete_on_the_provider() {
+        let held = json!({"cli_credentials": {"call": ["set"]}});
+        let can = with_complete(&held);
+        assert_eq!(can["cli_credentials"], held["cli_credentials"]);
+        assert_eq!(can["ai_provider"], json!({"call": ["complete"]}));
+        assert_eq!(with_complete(&Value::Null), json!({"ai_provider": {"call": ["complete"]}}));
+    }
+
+    #[test]
+    fn the_ping_is_a_reflect_of_the_leg_itself() {
+        assert_eq!(ping(), json!({"target": "mcp", "payload": {"type": "reflect"}}));
+    }
 
     #[test]
     fn the_call_in_flight_is_a_complete_to_the_provider() {
