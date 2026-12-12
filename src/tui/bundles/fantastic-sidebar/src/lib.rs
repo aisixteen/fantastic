@@ -84,6 +84,10 @@ impl Handler for SidebarBundle {
     }
 }
 
+/// The descriptions of this crate's verb and record schemas, by key (#760).
+pub(crate) static SCHEMA_TEXTS: fantastic_kernel::texts::Texts =
+    fantastic_kernel::texts::Texts::new(include_str!("res/schema.txt"));
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -162,7 +166,3 @@ mod tests {
         assert!(!source.contains("fantastic."), "no page global: only ctx");
     }
 }
-
-/// The descriptions of this crate's verb and record schemas, by key (#760).
-pub(crate) static SCHEMA_TEXTS: fantastic_kernel::texts::Texts =
-    fantastic_kernel::texts::Texts::new(include_str!("res/schema.txt"));
