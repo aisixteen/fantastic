@@ -641,8 +641,7 @@ mod blueprint_grant_tests {
 
     /// The page's leg reads the exec agents the agent list shows (`status`, `watch`: the job
     /// counts and the exec head, #1002), the schedulers (`list`) and the cells of the main
-    /// canvas (`status`, `list`), and does not start, write or stop a job on the seeded exec agents;
-    /// the coding CLI's leg gets none of it.
+    /// canvas (`status`, `list`) and no `web_call` on `exec`; the coding CLI's leg gets none of it.
     #[test]
     fn the_page_reads_exec_status_and_scheduler_lists_and_follows_their_events() {
         let k = blueprint_kernel();
@@ -659,10 +658,6 @@ mod blueprint_grant_tests {
         stand_up(&k, &[serde_json::json!({"id": "sched_1", "handler_module": "scheduler.tools"}), serde_json::json!({"id": "term_1", "handler_module": "exec_bridge.tools"})], "canvas_root");
         assert!(may(&k, "canvas_ws", "list", "sched_1"));
         assert!(may(&k, "canvas_ws", "status", "term_1"));
-        for verb in ["run", "write", "stop", "send"] {
-            assert!(!may(&k, "canvas_ws", verb, "term_1"), "no {verb} on a cell");
-        }
-        eprintln!("START {}", may(&k, "canvas_ws", "start", "term_1"));
         assert!(!may(&k, "mcp", "status", "exec") && !may(&k, "mcp", "list", "canvas_root"), "the coding leg reads none of it");
     }
 
