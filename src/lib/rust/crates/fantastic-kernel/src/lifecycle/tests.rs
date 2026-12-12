@@ -2580,6 +2580,27 @@ async fn a_line_inside_create_within_the_create_line_passes_and_beyond_it_is_ref
     assert_eq!(r["id"], "c4", "{r}");
 }
 
+/// RULE C (#918, owner 2026-12-11): a line given inside a create reaches only agents made
+/// in that same create call; a line on any other agent follows the writer rule (the writer
+/// holds it itself). `maker` holds no call line on anything, so a new agent carrying a call
+/// line on the EXISTING `prov` or `odd2` is refused, though `maker`'s create line selects
+/// their bundles, and nothing is made. Today both pass (`can_write_in_create`, the
+/// create-line branch): this test pins the hole until `create_agent` can make a chat and
+/// its provider in one call (the open question on the PR).
+#[tokio::test]
+#[ignore = "#918 rule C: waits on the owner's answer on how one create_agent call makes the chat and its provider"]
+async fn rule_c_a_line_inside_create_on_an_existing_agent_is_refused() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let k = creator_kernel(&tmp).await;
+    let r = send_as(&k, "maker", "kernel", chat_in_create("chat", json!({"prov": {"call": ["reflect"]}}))).await;
+    assert!(r.get("error").is_some(), "a line on the existing `prov`: {r}");
+    assert!(!k.exists("chat"));
+    op_create(&k, "maker", "odd2", "asker.tools", Value::Null).await;
+    let r = send_as(&k, "maker", "kernel", chat_in_create("c4", json!({"odd2": {"call": ["reflect"]}}))).await;
+    assert!(r.get("error").is_some(), "a line on the existing `odd2`: {r}");
+    assert!(!k.exists("c4"));
+}
+
 /// After its own create, `maker` holds no line on `prov`: `update_agent` adding one the
 /// writer does not hold itself is refused, as is a line on any agent it holds nothing on.
 #[tokio::test]
