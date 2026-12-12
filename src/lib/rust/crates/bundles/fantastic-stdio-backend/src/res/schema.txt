@@ -1,0 +1,69 @@
+@@ record.StdioRecord
+The fields a stdio_backend record carries.
+
+@@ record.StdioRecord.command
+The engine to start: its program, then its arguments. It prints READY, reads GEN lines and answers T lines up to DONE.
+
+@@ record.StdioRecord.command.items
+One word of the engine's command line.
+
+@@ record.StdioRecord.tokenizer
+The tokenizer the engine exported (a tokenizer.json).
+
+@@ record.StdioRecord.model
+The model name: it picks the chat template the prompt is written with.
+
+@@ record.StdioRecord.caching
+How the conversation is kept in the model's view.
+
+@@ record.StdioRecord.caching.anyOf0
+How the conversation is kept in the model's view. Absent: `provider_cache`.
+
+@@ record.StdioRecord.caching.anyOf0.oneOf0
+Every stored row, in order: no autofold, no cache marks.
+
+@@ record.StdioRecord.caching.anyOf0.oneOf1
+Every stored row, in order, autofolded, with the provider's cache marks where the backend places them.
+
+@@ record.StdioRecord.call_form
+Which of our own call forms a model with no native dialect is written in: `json` (absent) or `xml`.
+
+@@ record.StdioRecord.call_form.anyOf0
+Which of our own call forms a model with no native dialect is written in (#944). Absent: `json`. A model with a native dialect keeps it.
+
+@@ record.StdioRecord.call_form.anyOf0.oneOf0
+`{"name": …, "arguments": {…}}`.
+
+@@ record.StdioRecord.call_form.anyOf0.oneOf1
+`<invoke name="…"><parameter name="…">…</parameter></invoke>`, the same calls.
+
+@@ record.StdioRecord.memory_store_id
+The memory store agent that keeps this agent's settings (e.g. a ram_store).
+
+@@ record.StdioRecord.stream_idle_seconds
+The read clock on the answer stream: seconds with no byte from the server (headers included) before the pass is judged stalled and ends with an error row. A bound BETWEEN bytes, never a widened send ceiling.
+
+@@ record.StdioRecord.models
+The names this provider lists in `models`.
+
+@@ record.StdioRecord.prices
+What each model costs, by model name; a model with no entry is unpriced (never $0).
+
+@@ record.StdioRecord.prices.{}
+What one model costs, USD per million tokens.
+
+@@ record.StdioRecord.prices.{}.input
+Per million input tokens.
+
+@@ record.StdioRecord.prices.{}.output
+Per million output tokens.
+
+@@ record.StdioRecord.prices.{}.cache_read
+Per million cache-read input tokens.
+
+@@ record.StdioRecord.prices.{}.cache_write_5m
+Per million 5-minute cache-write input tokens.
+
+@@ record.StdioRecord.context_window
+The model's window (tokens).
+

@@ -390,7 +390,7 @@ pub struct StdioRecord {
     pub provider: ProviderRecord,
 }
 
-fantastic_kernel::record!(StdioRecord);
+fantastic_kernel::record!(texts: crate::SCHEMA_TEXTS; StdioRecord);
 
 /// The stdio backend bundle.
 pub struct StdioBackendBundle;
@@ -518,6 +518,10 @@ fn reflect_reply(agent_id: &AgentId, kernel: &Kernel) -> Value {
     out.insert("effort".to_string(), json!(EFFORT_IGNORED));
     Value::Object(out)
 }
+
+/// The descriptions of this crate's record schema, by key (#760).
+pub(crate) static SCHEMA_TEXTS: fantastic_kernel::texts::Texts =
+    fantastic_kernel::texts::Texts::new(include_str!("res/schema.txt"));
 
 #[cfg(test)]
 mod tests;

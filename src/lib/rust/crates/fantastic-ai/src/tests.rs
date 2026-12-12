@@ -2372,18 +2372,12 @@ async fn a_projection_refusal_fails_the_pass_in_the_seams_words() {
     );
 }
 
-/// A handler that DIES must reach the model as `{"error": …}`.
-///
-/// Two shapes, one contract. A bundle returning `Err` is already mapped to an
-/// error reply by the kernel's dispatch, so it routes back on its own; a PANIC is
-/// re-raised into the caller, which is why the router catches it. Unguarded, a
-/// handler that raises (a `file_bridge` whose root cannot be resolved) leaves
-/// the model with no reply, no error and no further pass — the run stops and
-/// looks finished. An exception is a result; the model can act on one and cannot
-/// act on silence.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_dying_handler_comes_back_as_an_error_not_a_dead_chain() {
-    struct Raiser;
+/// The handler of the dying-handler test: its `verbs!` declaration carries a test of its own,
+/// which cannot sit inside a function body.
+mod raiser {
+    use super::*;
+
+    pub struct Raiser;
     /// The one verb the raiser declares beside `reflect`: it dies outright.
     #[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
     #[serde(deny_unknown_fields)]
@@ -2416,7 +2410,20 @@ async fn a_dying_handler_comes_back_as_an_error_not_a_dead_chain() {
             }
         }
     }
+}
+use raiser::Raiser;
 
+/// A handler that DIES must reach the model as `{"error": …}`.
+///
+/// Two shapes, one contract. A bundle returning `Err` is already mapped to an
+/// error reply by the kernel's dispatch, so it routes back on its own; a PANIC is
+/// re-raised into the caller, which is why the router catches it. Unguarded, a
+/// handler that raises (a `file_bridge` whose root cannot be resolved) leaves
+/// the model with no reply, no error and no further pass — the run stops and
+/// looks finished. An exception is a result; the model can act on one and cannot
+/// act on silence.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_dying_handler_comes_back_as_an_error_not_a_dead_chain() {
     let tmp = TempDir::new().unwrap();
     let kernel = base_kernel(&tmp, |k| k.bundles.register("raiser.tools", Raiser)).await;
     let backend_id = id_for(&tmp, "rt_raise");
