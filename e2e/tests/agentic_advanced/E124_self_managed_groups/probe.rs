@@ -7,14 +7,14 @@
 //! Why whole product: a real master model runs worker groups against Exercism tasks through the product's agents and the work is scored on the files they leave.
 //!
 //! `MAX_GROUPS`, `EXERCISES` and `MASTER_INPUT_CHARS_MAX` are the operator's to name and
-//! never defaulted. Without a ready plug or without the polyglot clone the probe is a
-//! SKIP, never a FAIL.
+//! never defaulted. Without a ready plug, without the polyglot clone or without `MAX_GROUPS`
+//! the probe is a SKIP, never a FAIL.
 
 use fantastic_e2e::agentic::common::Env;
 use fantastic_e2e::agentic::groups;
 use fantastic_e2e::agentic::self_managed::{self, Required};
 use fantastic_e2e::ai::backends::backend;
-use fantastic_e2e::probe::{require_env, Ctx, Probe};
+use fantastic_e2e::probe::{knob, require_env, Ctx, Probe};
 use fantastic_e2e::verdict::Outcome;
 use fantastic_e2e::Result;
 
@@ -32,6 +32,9 @@ async fn main(ctx: Ctx) -> Result<Outcome> {
     };
     if let Some(why) = self_managed::skip_reason(&bk, &groups::practice()) {
         return Ok(Outcome::Skip(why));
+    }
+    if knob("MAX_GROUPS").is_none() {
+        return Ok(Outcome::Skip("MAX_GROUPS is unset: the operator names it (e.g. MAX_GROUPS=1, then MAX_GROUPS=3)".into()));
     }
     let max_groups = required_int::<u64>("MAX_GROUPS")?;
     let exercises: Vec<String> = require_env("EXERCISES")
