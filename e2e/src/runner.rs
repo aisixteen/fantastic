@@ -15,6 +15,11 @@
 //!   `no_progress_seconds`) is stopped, its group killed 20 s later, and scored
 //!   `FAIL — NO PROGRESS: <its last line>`. There is no wall-clock cap: a test that
 //!   keeps writing runs as long as it needs.
+//! * NOTHING A TEST STARTED OUTLIVES IT (Linux): the launcher and every lane are child
+//!   subreapers, so a process a lane started stays below the lane while it runs and
+//!   becomes the launcher's child when it exits, whatever group or session it moved
+//!   to. When a lane ends (it exited, or was stopped or killed), every such child of
+//!   the launcher is killed with everything below it; an interrupt kills them all.
 
 use crate::probe::Probe;
 use crate::suite::{self, Selection, TestCase};
@@ -281,6 +286,7 @@ struct Run {
     exe: PathBuf,
     bk: Backend,
     meter: Option<String>,
+    meter_pid: Option<u32>,
     lanes: Semaphore,
     long: Semaphore,
     chrome: Semaphore,
@@ -347,17 +353,33 @@ async fn spawn_and_wait(t: &TestCase, name: &str, log: &Path, run: &Run) -> Resu
             }
         }
     }
-    let mut child = oslayer::group_tokio(&mut cmd).spawn()?;
-    let pid = child.id().ok_or("the probe exited at spawn")?;
-    run.running.lock().expect("running").insert(pid);
+    // the spawn and the entry in `running` are one step under the lock `end_lane`
+    // holds: a live lane is never a child of this process outside `running`
+    let (mut child, pid) = {
+        let mut running = run.running.lock().expect("running");
+        let child = oslayer::lane_tokio(&mut cmd).spawn()?;
+        let pid = child.id().ok_or("the probe exited at spawn")?;
+        running.insert(pid);
+        (child, pid)
+    };
     let window = Duration::from_secs(t.no_progress_secs());
-    let (rc, stalled) = wait_no_progress(&mut child, pid, log, window, STOP_GRACE).await?;
+    let waited = wait_no_progress(&mut child, pid, log, window, STOP_GRACE).await;
+    end_lane(run, pid);
+    let (rc, stalled) = waited?;
     if let Some(last) = stalled {
         writeln!(fh, "\n{MARKER} FAIL — NO PROGRESS: {last}")?;
         fh.flush()?;
     }
-    run.running.lock().expect("running").remove(&pid);
     Ok(rc)
+}
+
+/// Lane `pid` has ended (reaped): drop it from `running` and kill every process it
+/// left behind ([`oslayer::kill_strays`]), keeping the live lanes and the meter.
+fn end_lane(run: &Run, pid: u32) {
+    let mut running = run.running.lock().expect("running");
+    running.remove(&pid);
+    let keep: HashSet<u32> = running.iter().copied().chain(run.meter_pid).collect();
+    oslayer::kill_strays(&keep);
 }
 
 /// Between a stop and the kill of its group.
@@ -606,6 +628,7 @@ async fn launch(h: &crate::Harness, argv: &[String], reg: &'static Registry) -> 
     if built {
         println!();
     }
+    oslayer::become_subreaper()?;
     let chrome = std::env::var("E2E_CHROME_LANES").ok().and_then(|v| v.parse().ok()).unwrap_or(12usize);
     let run = Arc::new(Run {
         logdir: logdir.clone(),
@@ -613,6 +636,7 @@ async fn launch(h: &crate::Harness, argv: &[String], reg: &'static Registry) -> 
         exe: std::env::current_exe()?,
         bk,
         meter: meter.as_ref().map(|(_, u)| u.clone()),
+        meter_pid: meter.as_ref().and_then(|(c, _)| c.id()),
         lanes: Semaphore::new(a.lanes),
         long: Semaphore::new(LONG_LANES.min(a.lanes)),
         chrome: Semaphore::new(chrome.min(a.lanes)),
@@ -648,6 +672,8 @@ async fn launch(h: &crate::Harness, argv: &[String], reg: &'static Registry) -> 
         for p in &pids {
             oslayer::kill_group(*p);
         }
+        // what the lanes started, in groups and sessions of their own
+        oslayer::kill_strays(&run.meter_pid.into_iter().collect());
         println!("\n═══ interrupted: {} lanes stopped", pids.len());
         return Ok(130);
     }
@@ -738,13 +764,13 @@ mod tests {
     use crate::probe::{Ctx, ProbeFuture, RosterAgent};
     use crate::verdict::Outcome;
 
-    /// Run `script` as a probe would run: its group, its output into a log.
+    /// Run `script` as a probe would run: a lane, its output into a log.
     async fn spawn_script(script: &str, tag: &str) -> (tokio::process::Child, u32, PathBuf) {
         let log = std::env::temp_dir().join(format!("e2e-noprogress-{}-{tag}.log", std::process::id()));
         let fh = std::fs::File::create(&log).unwrap();
         let mut cmd = tokio::process::Command::new("sh");
         cmd.args(["-c", script]).stdout(fh.try_clone().unwrap()).stderr(fh).kill_on_drop(true);
-        let child = oslayer::group_tokio(&mut cmd).spawn().unwrap();
+        let child = oslayer::lane_tokio(&mut cmd).spawn().unwrap();
         let pid = child.id().unwrap();
         (child, pid, log)
     }
@@ -787,6 +813,65 @@ mod tests {
         assert_eq!(stalled.as_deref(), Some("stuck"));
         assert!(began.elapsed() < Duration::from_secs(10), "{:?}", began.elapsed());
         let _ = std::fs::remove_file(&log);
+    }
+
+    /// The scenario of [`a_stalled_lane_leaves_no_process_behind`]: it makes the process
+    /// it runs in a subreaper and kills that process's children, so it runs only in a
+    /// test process of its own, which that test starts.
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    #[ignore = "run by a_stalled_lane_leaves_no_process_behind, in a process of its own"]
+    async fn a_stalled_lane_scenario() {
+        if std::env::var("E2E_UNIT_STALLED_LANE").as_deref() != Ok("1") {
+            return;
+        }
+        oslayer::become_subreaper().unwrap();
+        // the lane starts a child in a session (and group) of its own, which starts a
+        // grandchild in a session of its own: neither is in the lane's group, as a
+        // `fantastic canvas` and its jobs are not in the probe's
+        let (mut child, lane, log) = spawn_script(
+            "setsid sh -c 'setsid sleep 300 & echo \"grandchild $!\"; wait' & echo \"child $!\"; wait",
+            "strays",
+        )
+        .await;
+        let (_, stalled) = wait_no_progress(&mut child, lane, &log, Duration::from_secs(2), Duration::from_secs(5))
+            .await
+            .unwrap();
+        assert!(stalled.is_some(), "the watchdog stopped the lane");
+        let body = oslayer::read_lossy(&log);
+        let pid_of = |tag: &str| -> u32 {
+            body.lines()
+                .find_map(|l| l.strip_prefix(tag).and_then(|r| r.trim().parse().ok()))
+                .unwrap_or_else(|| panic!("no `{tag}` line in the lane's log:\n{body}"))
+        };
+        let (kid, grandkid) = (pid_of("child "), pid_of("grandchild "));
+        assert!(crate::app::proc_stat(kid).is_some() && crate::app::proc_stat(grandkid).is_some(), "both outlived the stop of the lane's group");
+        assert!(oslayer::kill_strays(&HashSet::new()) >= 2);
+        // every process is reaped: no /proc entry, not even a zombie; the lane's group is empty
+        for (what, pid) in [("lane", lane), ("child", kid), ("grandchild", grandkid)] {
+            assert!(crate::app::proc_stat(pid).is_none(), "the {what} {pid} is still there");
+        }
+        // SAFETY: signal 0 to a process group probes existence only.
+        let r = unsafe { libc::killpg(libc::pid_t::try_from(lane).unwrap(), 0) };
+        assert!(r == -1 && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH), "the lane's group still has a member");
+        let _ = std::fs::remove_file(&log);
+        println!("STALLED-LANE-SCENARIO: OK");
+    }
+
+    /// A LANE STOPPED BY THE WATCHDOG LEAVES NO PROCESS: what it started in other groups
+    /// and sessions is killed and reaped. The scenario runs in a test process of its own;
+    /// this waits on that process's exit.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_stalled_lane_leaves_no_process_behind() {
+        let out = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["runner::tests::a_stalled_lane_scenario", "--exact", "--ignored", "--nocapture", "--test-threads=1"])
+            .env("E2E_UNIT_STALLED_LANE", "1")
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+        assert!(out.status.success() && text.contains("STALLED-LANE-SCENARIO: OK"), "{text}");
     }
 
     #[test]
@@ -899,6 +984,7 @@ mod tests {
             exe: PathBuf::from("/nonexistent/would-fail-loudly"),
             bk: Backend { name: "none".into(), model: "-".into() },
             meter: None,
+            meter_pid: None,
             lanes: Semaphore::new(1),
             long: Semaphore::new(1),
             chrome: Semaphore::new(1),

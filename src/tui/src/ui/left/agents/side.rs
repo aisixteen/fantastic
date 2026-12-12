@@ -1,12 +1,12 @@
-//! THE SIDEBAR'S THREE VIEWS of the same rows.
+//! THE AGENT LIST'S THREE VIEWS of the same rows.
 //!
 //!   TREE — the kernel's real hierarchy, for when WHERE an agent sits matters
-//!          (`ui/tree.rs`, the default).
+//!          (`tree.rs`, the default).
 //!   FLAT — a channel list: the kernel as a header, then every
 //!          agent as `# name`, one level. Plumbing (the root's loaders and the
 //!          persistence provider) folds into one `+ N system` line: collapsed,
 //!          not hidden.
-//!   RAIL — the sidebar collapsed to one column of square tiles. A tile says
+//!   RAIL — the agent list collapsed to one column of square tiles. A tile says
 //!          three things: the LETTER and COLOUR (who, stable per agent), the
 //!          LEFT MARK (▐ selected, ◆ this kernel), the STATUS DOT (● working).
 //!
@@ -19,7 +19,7 @@ use ratatui::style::{Color, Modifier, Style};
 use crate::panel::PanelKind;
 use crate::presence::Presence;
 use crate::theme;
-use crate::ui::tree::TreeRow;
+use crate::ui::left::agents::tree::TreeRow;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum SideView {

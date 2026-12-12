@@ -6,6 +6,7 @@ use fantastic_e2e::browser::dev_surface::{frame_urls, py};
 use fantastic_e2e::browser::rig::{ask, Rig, DEFAULT_SIZE};
 use fantastic_e2e::host::free_port;
 use fantastic_e2e::probe::{Ctx, Probe};
+use fantastic_e2e::ui::Ui;
 use fantastic_e2e::value::{py_bool};
 use fantastic_e2e::verdict::Outcome;
 use fantastic_e2e::Result;
@@ -22,9 +23,6 @@ fn srcs_with(html: &str, prefix: &str) -> Vec<String> {
     re.captures_iter(html).map(|m| m[1].to_string()).filter(|m| m.starts_with(prefix)).collect()
 }
 
-/// Every frame body's shadow-root html: what each renderer drew.
-const BODIES: &str = "[...document.querySelectorAll('.agent-frame .frame-body')].map(b=>b.shadowRoot ? b.shadowRoot.innerHTML : '')";
-
 async fn drive(rig: &mut Rig, url: &str) -> Result<(String, Vec<String>, Vec<String>)> {
     let rp = rig.page(DEFAULT_SIZE.0, DEFAULT_SIZE.1, &[]).await?;
     let total = rig.limits["total_seconds"].as_f64().unwrap_or(0.0);
@@ -34,7 +32,12 @@ async fn drive(rig: &mut Rig, url: &str) -> Result<(String, Vec<String>, Vec<Str
     rp.until_fn(10.0, || async { Ok(!frame_urls(&rp).await?.is_empty()) }).await?;
     rp.settled().await?;
     let urls = frame_urls(&rp).await?;
-    let bodies: Vec<String> = rp.js(BODIES).await?.as_array().into_iter().flatten().filter_map(|h| h.as_str().map(str::to_string)).collect();
+    // every frame's renderer markup: what each renderer drew
+    let ui = Ui::new(&rp);
+    let mut bodies = Vec::new();
+    for id in ui.canvas().cells().await? {
+        bodies.extend(ui.cell(&id).html().await?);
+    }
     rig.close_page(rp).await?;
     Ok((said, urls, bodies))
 }

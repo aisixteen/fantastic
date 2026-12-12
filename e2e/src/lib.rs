@@ -19,6 +19,7 @@
 //! * [`ai`] — the model side: the plug, the AI connector, the drive loop, scoring.
 //! * [`ci`] — the CI checks that drive a built image or OS from outside (container, QEMU);
 //! * [`agentic`] — the shared code of the `agentic` and `agentic_advanced` groups.
+//! * [`ui`] — the semantic UI driver: the only code that knows the page's markup (#921).
 
 // The lib is the one place the environment is read (limits, the staged binaries, the
 // operator's variables behind `Ctx::endpoint` / `probe::require_env`); `clippy.toml` bans
@@ -53,6 +54,7 @@ pub mod stores;
 pub mod suite;
 pub mod system_blocks;
 pub mod tui;
+pub mod ui;
 pub mod value;
 pub mod verdict;
 pub mod webdriver;

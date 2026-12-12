@@ -115,16 +115,13 @@ fn scoped_path(call: &verbs::Call) -> Option<&str> {
 
 impl FileBundle {
     /// Let go of every watch `view` holds on its bridge.
-    fn release_holds(&self, kernel: &Arc<Kernel>, view: &AgentId) {
-        let Some(bridge) = kernel
-            .resolve_target(view.as_str())
-            .and_then(|a| a.record().meta.get("bridge").and_then(Value::as_str).map(str::to_string))
-        else {
+    fn release_holds(&self, kernel: &Arc<Kernel>, view: &Arc<fantastic_kernel::Agent>) {
+        let Some(bridge) = view.record().meta.get("bridge").and_then(Value::as_str).map(str::to_string) else {
             return;
         };
         let Some(b) = kernel.resolve_target(&bridge) else { return };
         let Ok(root) = clamp_root(&b.record().meta, kernel, &b.root_path) else { return };
-        self.watch.release_holder(&AgentId::from(bridge.as_str()), &view.0, &root, kernel);
+        self.watch.release_holder(&AgentId::from(bridge.as_str()), view, &root, kernel);
     }
 }
 
@@ -307,12 +304,12 @@ impl Handler for FileBundle {
     /// The bridge is going away — its undo slots and its disk watch go with it. A
     /// VIEW going away ends its own relay and lets go of its bridge's watch.
     async fn on_delete(&self, agent_id: &AgentId, kernel: &Arc<Kernel>) -> Result<(), BundleError> {
-        let is_view = kernel.resolve_target(agent_id.as_str())
-            .is_some_and(|a| a.record().meta.get("view").is_some());
-        if is_view {
-            views::stop(kernel, &self.views, agent_id).await;
+        let view = kernel.resolve_target(agent_id.as_str())
+            .filter(|a| a.record().meta.get("view").is_some());
+        if let Some(view) = view {
+            views::stop(kernel, &self.views, &view).await;
             // every hold the view took on its bridge (a retargeted view holds more than its relay's path)
-            self.release_holds(kernel, agent_id);
+            self.release_holds(kernel, &view);
             return Ok(());
         }
         self.text.drop_slots(&agent_id.0);
