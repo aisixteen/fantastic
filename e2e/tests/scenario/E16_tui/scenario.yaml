@@ -110,7 +110,7 @@ runs:
       key ctrl-c
       exit 8000
     frames:
-      # `kernel_memory` (the kernel's RAM store), `sidebar` (with `kernels` and `agents`, #871) and `user` sit under the kernel's row; mcp is the last row of user's tree above `mcp_config`: twenty-one down (cli_credentials and page_credentials are two rows; pinned against the frame, 2026-12-07)
+      # `kernel_memory` (the kernel's sqlite store), `sidebar` (with `kernels` and `agents`, #871) and `user` sit under the kernel's row; mcp is the last row of user's tree above `mcp_config`: twenty-one down (cli_credentials and page_credentials are two rows; pinned against the frame, 2026-12-07)
       live: {contains: [exec, files, user], contains_block_title: false}
       # mcp has no specific view: who it is, the lines it holds, its verbs
       default_view:
