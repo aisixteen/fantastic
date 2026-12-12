@@ -1016,10 +1016,14 @@ mod tests {
     }
 
     /// The same contract on every free muted test of the real suite (none is a particular one).
+    /// The floor is on the suite it reads (161 test dirs on 2026-12-11), not on the mutes, which
+    /// go as tests are unmuted (#928).
     #[tokio::test]
     async fn every_muted_free_test_of_the_suite_is_skipped_with_its_note() {
         let h = crate::harness();
-        for t in suite::load(&h.repo, &h.test_roots).unwrap().into_iter().filter(|t| t.muted().is_some() && t.free()) {
+        let all = suite::load(&h.repo, &h.test_roots).unwrap();
+        assert!(all.len() >= 150, "the suite read {} test cells, fewer than 150: a scan that reads nothing proves nothing", all.len());
+        for t in all.into_iter().filter(|t| t.muted().is_some() && t.free()) {
             let want = t.mute_note().unwrap();
             assert_muted_is_skipped(t, &want).await;
         }
