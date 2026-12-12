@@ -4296,6 +4296,57 @@ async fn the_history_digest_pages_forward() {
     );
 }
 
+/// #1069: in a small window, ONE row whose digest is over the inline cap still
+/// goes out (alone on its page), so `history` pages through EVERY row: the page
+/// before was empty, `next` was null, and paging stopped before the older rows.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn history_pages_through_a_row_whose_digest_is_over_the_cap() {
+    let tmp = TempDir::new().unwrap();
+    let (kernel, backend) = mk_kernel(&tmp, "hbig").await;
+    // the smallest window: the inline cap is the floor
+    let _ = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+            AgentId::from("kernel_state"),
+            json!({"type": "update_agent", "id": backend.as_str(), "context_window": 300}),
+        )])
+        .await;
+    let big = json!({"note": "z".repeat(4000)});
+    let ids = store_append(
+        &kernel,
+        &backend,
+        json!([
+            {"role": "user", "content": "one"},
+            {"role": "assistant", "content": "two", "attributes": big},
+            {"role": "user", "content": "three"},
+            {"role": "assistant", "content": "four"},
+        ]),
+    )
+    .await;
+    let mut seen: Vec<i64> = Vec::new();
+    let mut after: Option<i64> = None;
+    for _ in 0..10 {
+        let mut args = json!({"type": "history"});
+        if let Some(a) = after {
+            args["after"] = json!(a);
+        }
+        let page = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(backend.clone(), args)])
+            .await
+            .remove(0)
+            .result;
+        let rows = page["rows"].as_array().unwrap_or_else(|| panic!("{page:#?}"));
+        seen.extend(rows.iter().filter_map(|r| r["id"].as_i64()));
+        match page["next"].as_i64() {
+            Some(n) => {
+                assert!(!rows.is_empty(), "a cursor with an empty page: {page:#?}");
+                after = Some(n);
+            }
+            None => break,
+        }
+    }
+    for id in &ids {
+        assert!(seen.contains(id), "row {id} never paged: seen {seen:?}, appended {ids:?}");
+    }
+}
+
 /// PER-CLIENT EVENTS LAND ON THE AGENT'S INBOX, tagged with `client_id` — never
 /// on an inbox named after the client.
 ///
