@@ -60,14 +60,19 @@ async fn run(
         .await;
     let ep = format!("{}/v1/messages", srv.uri());
     let tmp = TempDir::new().unwrap();
-    let kernel = mk_with_store_id(&tmp, &ep, json!({"thinking_display": "summarized"}), chat_extra, id).await;
+    let kernel =
+        mk_with_store_id(&tmp, &ep, json!({"thinking_display": "summarized"}), chat_extra, id)
+            .await;
     // the model's maximum is taken as read, so no models GET is sent
     let kept = server::kept_key(&AgentId::from(id), &rec(json!({"endpoint": ep})));
     crate::shared(&kernel).budgets.lock().expect("budgets poisoned").insert(kept, 64000);
     for t in texts {
         let r = call(&kernel, id, json!({"type": "send", "text": t, "client_id": "c"})).await;
         assert_eq!(r["accepted"], json!(true), "{r}");
-        assert!(fantastic_ai::state::settle(&kernel, Duration::from_secs(20)).await, "the agents never went quiet");
+        assert!(
+            fantastic_ai::state::settle(&kernel, Duration::from_secs(20)).await,
+            "the agents never went quiet",
+        );
     }
     let posts = srv
         .received_requests()
@@ -143,12 +148,21 @@ fn no_thinking_on_the_wire(posts: &[Value], secrets: &[&str]) {
         for m in b["messages"].as_array().cloned().unwrap_or_default() {
             for block in m["content"].as_array().cloned().unwrap_or_default() {
                 let kind = block["type"].as_str().unwrap_or("");
-                assert!(!matches!(kind, "thinking" | "redacted_thinking"), "request {n} sends a {kind} block: {b}");
+                assert!(
+                    !matches!(kind, "thinking" | "redacted_thinking"),
+                    "request {n} sends a {kind} block: {b}",
+                );
             }
         }
         let wire = b.to_string();
-        assert!(!wire.contains("\"signature\"") && !wire.contains("c2ln"), "request {n} sends the signature: {wire}");
-        assert!(!wire.contains(THINK_OPEN) && !wire.contains(THINK_CLOSE), "request {n} sends think markers: {wire}");
+        assert!(
+            !wire.contains("\"signature\"") && !wire.contains("c2ln"),
+            "request {n} sends the signature: {wire}",
+        );
+        assert!(
+            !wire.contains(THINK_OPEN) && !wire.contains(THINK_CLOSE),
+            "request {n} sends think markers: {wire}",
+        );
         for s in secrets {
             assert!(!wire.contains(s), "request {n} sends the thought {s}: {wire}");
         }
@@ -170,8 +184,16 @@ async fn a_signed_thought_goes_out_as_its_marker_and_recall_returns_it_whole() {
     .await;
     assert_eq!(posts.len(), 2, "{posts:?}");
     let rows = answers(&kernel, ID).await;
-    let thought_row = rows.iter().find(|r| r["thinking"].is_string()).cloned().expect("the answer row");
-    assert_eq!(thought_row["thinking"], json!("SECRET-PLAN-ONE"), "the store keeps the thought whole: {rows:?}");
+    let thought_row = rows
+        .iter()
+        .find(|r| r["thinking"].is_string())
+        .cloned()
+        .expect("the answer row");
+    assert_eq!(
+        thought_row["thinking"],
+        json!("SECRET-PLAN-ONE"),
+        "the store keeps the thought whole: {rows:?}",
+    );
     let row_id = thought_row["id"].clone();
     assert!(row_id.is_i64(), "{thought_row}");
 
@@ -184,7 +206,10 @@ async fn a_signed_thought_goes_out_as_its_marker_and_recall_returns_it_whole() {
     assert!(next[at].0.ends_with(":assistant"), "{next:?}");
     let after = &next[at + 1];
     assert!(after.0.ends_with(":user"), "{next:?}");
-    assert!(after.1.starts_with(&marker(&row_id)), "the marker opens the next user-side message: {after:?}");
+    assert!(
+        after.1.starts_with(&marker(&row_id)),
+        "the marker opens the next user-side message: {after:?}",
+    );
     assert!(
         after.1.contains(&format!("\"payload\":{{\"type\":\"recall\",\"id\":{row_id}}}")),
         "the marker names the recall that returns the thought: {after:?}"
@@ -252,6 +277,12 @@ async fn folding_a_thought_keeps_every_byte_before_the_cache_mark_and_only_appen
         }
         let (a, b) = (texts(&posts[n]), texts(&posts[n + 1]));
         assert!(b.len() > a.len(), "request {} appends: {b:?}", n + 2);
-        assert_eq!(b[..a.len()], a[..], "request {} extends request {} byte for byte", n + 2, n + 1);
+        assert_eq!(
+            b[..a.len()],
+            a[..],
+            "request {} extends request {} byte for byte",
+            n + 2,
+            n + 1,
+        );
     }
 }
