@@ -6,7 +6,7 @@
 //!
 //! On the web its renderer (`sidebar_renderer.js`, compiled in) mounts each child's own renderer
 //! side by side, in the order its `reflect` gives as `parts`. In the TUI the left pane draws it in
-//! the same order: each child by the renderer for its `handler_module` (`ui/sidebar.rs`).
+//! the same order: each child by the renderer for its `handler_module` (`src/tui/src/ui/left/sidebar.rs`).
 
 use std::sync::Arc;
 

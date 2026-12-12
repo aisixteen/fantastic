@@ -430,55 +430,129 @@ pub(crate) fn seed_used(rows: &[Value]) -> Option<crate::used::Used> {
     crate::used::Used::from_value(newest_attributes(rows)?.get("used")?.get("running")?)
 }
 
-/// `model`'s entry in a provider record's `prices`: its own, else the entry of the id
-/// it is a dated form of (the longest).
-fn price_entry<'a>(meta: &'a Map<String, Value>, model: &str) -> Option<&'a Value> {
-    let prices = meta.get("prices")?.as_object()?;
-    prices.get(model).or_else(|| {
-        prices
-            .iter()
-            .filter(|(id, _)| {
-                model
-                    .strip_prefix(id.as_str())
-                    .is_some_and(|rest| rest.starts_with('-'))
-            })
-            .max_by_key(|(id, _)| id.len())
-            .map(|(_, v)| v)
-    })
+/// The cost of one row's pass ([`cost`]).
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum PassCost {
+    /// Priced from `entry`, the serving provider's price entry for the model.
+    Priced { cost: crate::prices::Cost, entry: Value },
+    /// No entry for the model, or a count that needs a price the entry lacks.
+    Unpriced,
 }
 
-/// The cost of one row's pass, priced from its counts (`used.pass.total`, #766 1.7):
-/// `{usd, prices}`, the price entry of the serving provider's record kept with it (USD
-/// per million tokens: `input` for `prompt`, `output` for `completion`, `cache_read`,
-/// and `cache_write_5m` for `cache_write`), or `{unpriced: true}` when a price a
-/// non-zero count needs is missing: never 0. `None` when the pass counted nothing.
+/// The cost of one row's pass, priced from its counts (`used.pass.total`, #766 1.7) with
+/// the serving provider's `prices` ([`crate::prices`], #970): `prompt` at `input`,
+/// `completion` at `output`, `cache_read` at `cache_read` and `cache_write` at
+/// `cache_write_5m`, an unset cache price taking the provider's `defaults`. `None` when
+/// the pass counted nothing.
 pub(crate) fn cost(
     counts: Option<&crate::used::Counts>,
     provider_meta: &Map<String, Value>,
     model: &str,
-) -> Option<Value> {
+    defaults: Option<crate::prices::CacheDefaults>,
+) -> Option<PassCost> {
     let counts = counts.filter(|c| !c.is_zero())?;
-    let unpriced = json!({"unpriced": true});
-    let Some(entry) = price_entry(provider_meta, model) else {
-        return Some(unpriced);
+    let Some(entry) = crate::prices::entry(provider_meta, model) else {
+        return Some(PassCost::Unpriced);
     };
-    let p = |k: &str| entry.get(k).and_then(Value::as_f64);
-    // a count of 0 costs nothing, whatever the entry prices
-    let paid = |count: i64, price: Option<f64>| match count {
-        0 => Some(0.0),
-        c => price.map(|p| c as f64 * p),
+    let tally = crate::prices::Tally {
+        input: counts.prompt,
+        write_5m: counts.cache_write,
+        write_1h: 0,
+        read: counts.cache_read,
+        output: counts.completion,
     };
-    let sum = (|| {
-        let input = paid(counts.prompt, p("input"))?;
-        let output = paid(counts.completion, p("output"))?;
-        let read = paid(counts.cache_read, p("cache_read"))?;
-        let write = paid(counts.cache_write, p("cache_write_5m"))?;
-        Some((input + output + read + write) / 1e6)
-    })();
-    Some(match sum {
-        Some(usd) => json!({"usd": usd, "prices": entry}),
-        None => unpriced,
+    let priced = crate::prices::PriceBook::of(provider_meta)
+        .prices_for(model)
+        .and_then(|p| crate::prices::cost_of(model, tally, crate::prices::Tally::default(), &p, defaults));
+    Some(match priced {
+        Some(cost) => PassCost::Priced { cost, entry: entry.clone() },
+        None => PassCost::Unpriced,
     })
+}
+
+/// A chat's cost since its first pass (#970): the sum of its priced passes, and how many
+/// passes were priced and unpriced.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct Running {
+    /// The sum of the priced passes.
+    pub(crate) cost: crate::prices::Cost,
+    /// Passes priced.
+    pub(crate) priced: i64,
+    /// Passes unpriced.
+    pub(crate) unpriced: i64,
+}
+
+impl Running {
+    /// These totals with `pass` added.
+    #[must_use]
+    pub(crate) fn plus(self, pass: &PassCost) -> Self {
+        match pass {
+            PassCost::Priced { cost, .. } => Running {
+                cost: self.cost.plus(*cost),
+                priced: self.priced + 1,
+                ..self
+            },
+            PassCost::Unpriced => Running {
+                unpriced: self.unpriced + 1,
+                ..self
+            },
+        }
+    }
+
+    /// `cost.running`: `usd` and the breakdown when a pass was priced (never 0 for none),
+    /// and `priced_passes` / `unpriced_passes`.
+    #[must_use]
+    pub(crate) fn to_value(self) -> Value {
+        let mut m = Map::new();
+        if self.priced > 0 {
+            m.insert("usd".into(), json!(self.cost.total()));
+            m.extend(self.cost.breakdown());
+        }
+        m.insert("priced_passes".into(), json!(self.priced));
+        m.insert("unpriced_passes".into(), json!(self.unpriced));
+        Value::Object(m)
+    }
+
+    /// The totals `cost.running` holds, `None` when it is not one.
+    #[must_use]
+    pub(crate) fn from_value(v: &Value) -> Option<Self> {
+        let priced = v.get("priced_passes")?.as_i64()?;
+        let unpriced = v.get("unpriced_passes")?.as_i64()?;
+        Some(Running {
+            cost: crate::prices::Cost::from_breakdown(v).unwrap_or_default(),
+            priced,
+            unpriced,
+        })
+    }
+}
+
+/// `attributes.cost`: the pass's `usd` (the total), its breakdown and the `prices` entry
+/// it was priced at, or `unpriced: true` (never 0); with `running`, the chat's totals
+/// with this pass.
+#[must_use]
+pub(crate) fn cost_value(pass: &PassCost, running: Running) -> Value {
+    let mut m = Map::new();
+    match pass {
+        PassCost::Priced { cost, entry } => {
+            m.insert("usd".into(), json!(cost.total()));
+            m.extend(cost.breakdown());
+            m.insert("prices".into(), entry.clone());
+        }
+        PassCost::Unpriced => {
+            m.insert("unpriced".into(), json!(true));
+        }
+    }
+    m.insert("running".into(), running.to_value());
+    Value::Object(m)
+}
+
+/// The chat's cost totals as the newest assistant row among `rows` that carries
+/// `cost.running` keeps them: a restart keeps counting.
+pub(crate) fn seed_cost(rows: &[Value]) -> Option<Running> {
+    rows.iter()
+        .rev()
+        .filter(|r| r.get("role").and_then(Value::as_str) == Some("assistant"))
+        .find_map(|r| Running::from_value(r.get("attributes")?.get("cost")?.get("running")?))
 }
 
 /// `row` with `attributes.source` set to `source` (the agent that sent it; a peer

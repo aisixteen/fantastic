@@ -3,14 +3,21 @@
 //! (its colour from its guid, its mark from its short guid). The list is the agent's: its
 //! `reflect` carries `kernels` (`kern/kernels`), re-read when it publishes `tree_changed`.
 //! The same shaping as its web renderer's `kernelRows` (`kern/kernels_renderer.js`).
+//! Its keys and clicks move its own highlight (`App::ksel`); Enter opens the list agent's
+//! panel on the right. Switching to a kernel waits for #763.
 
+use crossterm::event::{KeyCode, KeyEvent};
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
+use ratatui::Frame;
 use serde_json::Value;
 
+use crate::app::{App, Focus};
+use crate::kern::model::AgentId;
 use crate::theme;
-use crate::ui::side::{rail_row_at, rail_y, tile_colour, TILE_H};
+use crate::ui::left::agents::side::{rail_row_at, rail_y, tile_colour, TILE_H};
+use crate::ui::left::sidebar::{parts_of, Part};
 
 /// The column's width, its border included: a 5-cell tile, its left mark, a gap.
 pub const KERNELS_W: u16 = 9;
@@ -57,6 +64,60 @@ pub fn rows(reflect: Option<&Value>) -> Vec<KernelRow> {
         out.push(KernelRow { mark: mark_of(&name), name, guid, here: false, via: s("via") });
     }
     out
+}
+
+/// The kernel list the left pane draws, if it draws one.
+#[must_use]
+pub fn id(app: &App) -> Option<AgentId> {
+    parts_of(app).into_iter().find_map(|p| match p {
+        Part::Kernels(id) => Some(id),
+        Part::Agents(_) => None,
+    })
+}
+
+/// The app's kernel rows: its kernel list agent's last `reflect` (none read yet: none).
+#[must_use]
+pub fn rows_of(app: &App) -> Vec<KernelRow> {
+    rows(id(app).and_then(|id| app.reflects.get(&id)))
+}
+
+/// Enter on a kernel: the kernel list agent's own panel opens on the right — the list with
+/// each kernel's guid and how it is connected.
+pub fn open(app: &mut App) {
+    let Some(id) = id(app) else { return };
+    if app.reveal(&id) {
+        app.focus = Focus::Panel;
+    }
+}
+
+/// The column inside its border (`area`), the highlight kept within the list.
+pub fn draw(f: &mut Frame, app: &App, area: Rect, focused: bool) {
+    let rows = rows_of(app);
+    let sel = app.ksel.min(rows.len().saturating_sub(1));
+    render(f.buffer_mut(), area, &rows, sel, focused);
+}
+
+/// A key while the kernel list has the focus.
+pub fn key(app: &mut App, k: KeyEvent) {
+    let n = rows_of(app).len();
+    // the list may have shrunk since the highlight was set
+    app.ksel = app.ksel.min(n.saturating_sub(1));
+    match k.code {
+        KeyCode::Down | KeyCode::Char('j') => app.ksel = (app.ksel + 1).min(n.saturating_sub(1)),
+        KeyCode::Up | KeyCode::Char('k') => app.ksel = app.ksel.saturating_sub(1),
+        KeyCode::Char('g') => app.ksel = 0,
+        KeyCode::Char('G') => app.ksel = n.saturating_sub(1),
+        KeyCode::Enter => open(app),
+        _ => return,
+    }
+    app.dirty = true;
+}
+
+/// A left click at screen row `y` inside the column (`area`): the tile under it is highlighted.
+pub fn click(app: &mut App, area: Rect, y: u16) {
+    if let Some(i) = row_at(rows_of(app).len(), app.ksel, area, y) {
+        app.ksel = i;
+    }
 }
 
 /// Which tile a click at screen row `y` lands on.

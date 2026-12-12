@@ -34,6 +34,56 @@ import type { Bus } from "../../client/bus.ts";
 // the page holds no records, no grants, no agents. A frame's body is its agent's
 // RENDERER, in a shadow root (`client/renderers.ts`); with none, the agent's name.
 // The DOM, the pan / zoom, the frame and its buttons are as they were.
+//
+// THE PAGE'S SEMANTIC IDS (#921): an element a test needs carries `data-part="<name>"`
+// (what it is) and, where it stands for an agent, `data-agent="<id>"`. A part one of a
+// set keyed by a value is `<name>:<key>` (`view:fit`). The e2e driver (`e2e/src/ui/`)
+// queries only these two attributes; classes stay free for styling.
+
+/** The parts this page draws (a keyed part is its name and a colon). */
+export const PARTS = [
+  "canvas",
+  "world",
+  "view-switch",
+  "view:",
+  "full-hint",
+  "frame",
+  "frame-head",
+  "frame-title",
+  "frame-body",
+  "grip",
+  "pin",
+  "lock",
+  "reload",
+  "min",
+  "max",
+  "close",
+  "resize:",
+  "cell-menu",
+  "menu:",
+] as const;
+
+/** A frame's inner markup: its head (name, grip, pin, lock, reload, min, max, close),
+ * its body (the renderer's shadow host) and a handle on each corner. */
+export const frameHtml = (locked: boolean): string => `
+      <div class="frame-head" data-part="frame-head">
+        <span class="id" data-part="frame-title"></span>
+        <span class="grip" data-part="grip" title="drag to reorder">⠿</span>
+        <span class="actions">
+          <span class="pin" data-part="pin" title="pin to the screen's bottom (mobile)">📌</span>
+          <span class="lock ${locked ? "locked" : ""}" data-part="lock" title="${locked ? "unlock (allow delete)" : "lock (refuse delete)"}">${locked ? "🔒" : "🔓"}</span>
+          <span class="reload" data-part="reload" title="reload">⟳</span>
+          <span class="min" data-part="min" title="minimize to its bar (again: back)">▁</span>
+          <span class="max" data-part="max" title="view full (again: back)">⤢</span>
+          <span class="close" data-part="close" title="hide — the agent keeps running (Shift+×: delete it)">×</span>
+        </span>
+      </div>
+      <div class="frame-body" data-part="frame-body"></div>
+      <div class="resize-handle se" data-part="resize:se" data-corner="se"></div>
+      <div class="resize-handle sw" data-part="resize:sw" data-corner="sw"></div>
+      <div class="resize-handle ne" data-part="resize:ne" data-corner="ne"></div>
+      <div class="resize-handle nw" data-part="resize:nw" data-corner="nw"></div>
+    `;
 
 /** A cell's placement, as the canvas keeps it. */
 export interface Place {
@@ -227,12 +277,16 @@ export async function mountCanvas(o: CanvasOptions): Promise<void> {
   const canvas = document.createElement("div");
   canvas.id = "canvas";
   canvas.dataset["canvas"] = CANVAS;
+  canvas.dataset["agent"] = CANVAS;
+  canvas.dataset["part"] = "canvas";
   const world = document.createElement("div");
   world.className = "canvas-world";
+  world.dataset["part"] = "world";
   canvas.appendChild(world);
   // THE SWITCH, beside the sidebar's show/hide controls (the same strip): one button a mode
   const switchEl = document.createElement("div");
   switchEl.className = "view-switch";
+  switchEl.dataset["part"] = "view-switch";
   switchEl.setAttribute("role", "group");
   switchEl.setAttribute("aria-label", "view");
   const switchBtns = new Map<ViewMode, HTMLButtonElement>();
@@ -240,6 +294,7 @@ export async function mountCanvas(o: CanvasOptions): Promise<void> {
     const b = document.createElement("button");
     b.type = "button";
     b.dataset["mode"] = m;
+    b.dataset["part"] = `view:${m}`;
     b.textContent = m;
     b.addEventListener("click", () => vs.set(m));
     switchBtns.set(m, b);
@@ -264,6 +319,7 @@ export async function mountCanvas(o: CanvasOptions): Promise<void> {
   // the label of an agent viewed full: "<name> · press Esc to return to the canvas"
   const fullHint = document.createElement("div");
   fullHint.className = "full-hint";
+  fullHint.dataset["part"] = "full-hint";
   fullHint.hidden = true;
   const fullName = document.createElement("b");
   fullHint.append(fullName, " · press ", Object.assign(document.createElement("kbd"), { textContent: "Esc" }), " to return to the canvas");
@@ -677,32 +733,15 @@ export async function mountCanvas(o: CanvasOptions): Promise<void> {
     const el = document.createElement("div");
     el.className = "agent-frame";
     el.dataset.id = cell.id; // the cell's agent id, for anyone addressing the DOM
+    el.dataset["agent"] = cell.id;
+    el.dataset["part"] = "frame";
     // every cell is an agent of the host now
     el.dataset.side = "host";
     el.style.left = `${rect.x}px`;
     el.style.top = `${rect.y}px`;
     el.style.width = `${rect.width}px`;
     el.style.height = `${rect.height}px`;
-    const locked = cell.delete_lock;
-    el.innerHTML = `
-      <div class="frame-head">
-        <span class="id"></span>
-        <span class="grip" title="drag to reorder">⠿</span>
-        <span class="actions">
-          <span class="pin" title="pin to the screen's bottom (mobile)">📌</span>
-          <span class="lock ${locked ? "locked" : ""}" title="${locked ? "unlock (allow delete)" : "lock (refuse delete)"}">${locked ? "🔒" : "🔓"}</span>
-          <span class="reload" title="reload">⟳</span>
-          <span class="min" title="minimize to its bar (again: back)">▁</span>
-          <span class="max" title="view full (again: back)">⤢</span>
-          <span class="close" title="hide — the agent keeps running (Shift+×: delete it)">×</span>
-        </span>
-      </div>
-      <div class="frame-body"></div>
-      <div class="resize-handle se" data-corner="se"></div>
-      <div class="resize-handle sw" data-corner="sw"></div>
-      <div class="resize-handle ne" data-corner="ne"></div>
-      <div class="resize-handle nw" data-corner="nw"></div>
-    `;
+    el.innerHTML = frameHtml(cell.delete_lock);
     drawHead(el, cell);
     world.appendChild(el);
     const id = cell.id;
@@ -782,12 +821,14 @@ export async function mountCanvas(o: CanvasOptions): Promise<void> {
     closeCellMenu();
     const menu = document.createElement("div");
     menu.className = "cell-menu";
+    menu.dataset["part"] = "cell-menu";
     menu.setAttribute("role", "menu");
     for (const item of CELL_MENU) {
       const b = document.createElement("button");
       b.type = "button";
       b.setAttribute("role", "menuitem");
       b.dataset["intent"] = item.intent;
+      b.dataset["part"] = `menu:${item.intent}`;
       b.textContent = item.label;
       b.title = item.title;
       b.addEventListener("click", (e) => {

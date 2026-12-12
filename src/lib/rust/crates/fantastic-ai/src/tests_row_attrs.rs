@@ -517,6 +517,7 @@ fn the_totals_count_bytes_per_part_and_the_folds_recalls_and_refolds() {
 
 #[test]
 fn a_pass_is_priced_from_the_serving_providers_prices_and_never_as_zero() {
+    use crate::row_attrs::{cost, cost_value, PassCost, Running};
     let meta = |v: Value| v.as_object().unwrap().clone();
     let priced = meta(
         json!({"prices": {"m-a": {"input": 3.0, "output": 15.0, "cache_read": 0.3, "cache_write_5m": 3.75}}}),
@@ -528,29 +529,71 @@ fn a_pass_is_priced_from_the_serving_providers_prices_and_never_as_zero() {
         cache_write,
     };
     let usage = counts(200, 50, 600, 200);
-    let c = crate::row_attrs::cost(Some(&usage), &priced, "m-a").unwrap();
-    assert!((c["usd"].as_f64().unwrap() - 0.00228).abs() < 1e-12, "{c}");
-    assert_eq!(c["prices"]["input"], json!(3.0));
+    let c = cost(Some(&usage), &priced, "m-a", None).unwrap();
+    let v = cost_value(&c, Running::default().plus(&c));
+    // by hand: 200*3 + 50*15 + 600*0.3 + 200*3.75 = 600 + 750 + 180 + 750, per million
+    assert!((v["usd"].as_f64().unwrap() - 0.00228).abs() < 1e-12, "{v}");
+    assert!((v["uncached_usd"].as_f64().unwrap() - 0.0006).abs() < 1e-12, "{v}");
+    assert!((v["output_usd"].as_f64().unwrap() - 0.00075).abs() < 1e-12, "{v}");
+    assert!((v["cache_read_usd"].as_f64().unwrap() - 0.00018).abs() < 1e-12, "{v}");
+    assert!((v["cache_write_usd"].as_f64().unwrap() - 0.00075).abs() < 1e-12, "{v}");
+    let parts: f64 = ["uncached_usd", "cache_write_usd", "cache_read_usd", "output_usd"]
+        .iter()
+        .map(|k| v[*k].as_f64().unwrap())
+        .sum();
+    assert!((parts - v["usd"].as_f64().unwrap()).abs() < 1e-15, "{v}");
+    assert_eq!(v["prices"]["input"], json!(3.0));
+    assert_eq!(v["running"]["usd"], v["usd"], "{v}");
+    assert_eq!(v["running"]["priced_passes"], json!(1), "{v}");
     // a dated form of the id takes the entry of the id
-    assert!(
-        crate::row_attrs::cost(Some(&usage), &priced, "m-a-20261111").unwrap()["usd"].is_number()
-    );
-    // no entry for the model, or a cache count with no cache price: unpriced
+    assert!(matches!(
+        cost(Some(&usage), &priced, "m-a-20261111", None),
+        Some(PassCost::Priced { .. })
+    ));
+    // no entry for the model: unpriced, and the running totals say so without a 0
+    let none = cost(Some(&usage), &priced, "m-b", None).unwrap();
+    assert_eq!(none, PassCost::Unpriced);
     assert_eq!(
-        crate::row_attrs::cost(Some(&usage), &priced, "m-b").unwrap(),
-        json!({"unpriced": true})
+        cost_value(&none, Running::default().plus(&none)),
+        json!({"unpriced": true, "running": {"priced_passes": 0, "unpriced_passes": 1}})
     );
+    // a cache count with no cache price and no provider default: unpriced
     let no_cache = meta(json!({"prices": {"m-a": {"input": 3.0, "output": 15.0}}}));
-    assert_eq!(
-        crate::row_attrs::cost(Some(&usage), &no_cache, "m-a").unwrap(),
-        json!({"unpriced": true})
-    );
+    assert_eq!(cost(Some(&usage), &no_cache, "m-a", None).unwrap(), PassCost::Unpriced);
+    // the provider's default rates price it (anthropic_backend's: a read 0.1x, a write 1.25x)
+    let defaults = crate::prices::cache_defaults_of("anthropic_backend");
+    let PassCost::Priced { cost: d, .. } = cost(Some(&usage), &no_cache, "m-a", defaults).unwrap() else {
+        panic!("the defaults price it");
+    };
+    assert!((d.total() - (600.0 + 750.0 + 600.0 * 0.3 + 200.0 * 3.75) / 1e6).abs() < 1e-12);
     // the same pass without cache counts is priced
     let plain = counts(200, 50, 0, 0);
-    assert!(crate::row_attrs::cost(Some(&plain), &no_cache, "m-a").unwrap()["usd"].is_number());
+    assert!(matches!(cost(Some(&plain), &no_cache, "m-a", None), Some(PassCost::Priced { .. })));
     // no usage reported: no cost either
-    assert!(crate::row_attrs::cost(None, &priced, "m-a").is_none());
-    assert!(crate::row_attrs::cost(Some(&counts(0, 0, 0, 0)), &priced, "m-a").is_none());
+    assert!(cost(None, &priced, "m-a", None).is_none());
+    assert!(cost(Some(&counts(0, 0, 0, 0)), &priced, "m-a", None).is_none());
+}
+
+#[test]
+fn the_running_cost_sums_priced_passes_and_is_seeded_from_the_newest_row() {
+    use crate::row_attrs::{cost_value, seed_cost, PassCost, Running};
+    let pass = |usd: f64| PassCost::Priced {
+        cost: crate::prices::Cost { uncached: usd, ..Default::default() },
+        entry: json!({}),
+    };
+    let r = Running::default().plus(&pass(0.5)).plus(&PassCost::Unpriced).plus(&pass(0.25));
+    assert_eq!((r.priced, r.unpriced), (2, 1));
+    assert!((r.cost.total() - 0.75).abs() < 1e-15);
+    // a restart reads the newest assistant row that carries the totals
+    let row = |cost: Value| json!({"role": "assistant", "attributes": {"cost": cost}});
+    let rows = vec![
+        row(cost_value(&pass(0.1), Running::default().plus(&pass(0.1)))),
+        row(cost_value(&pass(0.2), r)),
+        json!({"role": "assistant", "attributes": {}}),
+        json!({"role": "user", "content": "x"}),
+    ];
+    assert_eq!(seed_cost(&rows), Some(r));
+    assert_eq!(seed_cost(&[]), None);
 }
 
 #[tokio::test]
@@ -673,6 +716,10 @@ async fn the_totals_of_a_scripted_run_validate_against_the_request_and_the_provi
     )
     .await;
     let s = script(&agent, passes(6), Duration::ZERO);
+    // a frontend watching the chat (#970): the row event carries each pass's cost
+    let mut rx = kernel.ensure_inbox(&AgentId::from("ui_cost_probe"));
+    let w = ask(&kernel, &agent, json!({"type": "watch", "watcher": "ui_cost_probe"})).await;
+    assert_eq!(w["watching"], json!(true), "{w}");
     // two providers, three models; cache figures scripted per pass (absent, zero, set)
     let run = [
         pass_of("prov_a", "m-one", 1000, 50, Some(600), Some(200)),
@@ -814,6 +861,33 @@ async fn the_totals_of_a_scripted_run_validate_against_the_request_and_the_provi
         json!(3.75)
     );
 
+    // 4b. THE CHAT'S RUNNING COST (#970): each row's is the row before's plus its pass;
+    //     an unpriced pass is counted, never added as 0
+    let mut so_far = 0.0;
+    for (i, a) in answers.iter().enumerate() {
+        so_far += a["attributes"]["cost"]["usd"].as_f64().unwrap_or(0.0);
+        let r = &a["attributes"]["cost"]["running"];
+        near(r["usd"].as_f64().unwrap(), so_far);
+        let unpriced_so_far = usize::from(i >= 4);
+        assert_eq!(r["unpriced_passes"], json!(unpriced_so_far), "row {i}: {r}");
+        assert_eq!(r["priced_passes"], json!(i + 1 - unpriced_so_far), "row {i}: {r}");
+    }
+
+    // 4c. THE ROW EVENT (#970): once per pass, with the row's cost and running totals
+    let mut seen: Vec<Value> = Vec::new();
+    while let Some(item) = rx.try_recv() {
+        let ev = item.into_payload();
+        if ev["type"] == "row" && ev["row"]["role"] == "assistant" && ev["row"]["kind"] == "assistant" {
+            seen.push(ev["row"].clone());
+        }
+    }
+    assert_eq!(seen.len(), 6, "{seen:?}");
+    for (ev, a) in seen.iter().zip(&answers) {
+        assert_eq!(ev["id"], a["id"]);
+        assert_eq!(ev["cost"], a["attributes"]["cost"], "{ev}");
+        assert!(ev.get("content").is_none(), "still content-free: {ev}");
+    }
+
     // 5. `history` and `rows` return it whole; the request holds none of it
     let h = ask(&kernel, &agent, json!({"type": "history"})).await;
     let digests: Vec<&Value> = h["rows"]
@@ -902,6 +976,36 @@ async fn a_restart_and_a_compaction_each_start_a_checkpoint_and_the_totals_go_on
     let fifth = last_answer(&kernel, &agent).await;
     assert!(full_of(&fifth), "{fifth}");
     assert_eq!(fifth["attributes"]["totals"]["requests"], 5);
+}
+
+/// #970: the chat's running cost goes on after a restart, read from the newest row.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_running_cost_continues_after_a_restart() {
+    let tmp = TempDir::new().unwrap();
+    let (kernel, agent) = mk_kernel(&tmp, "ra_cost_restart").await;
+    provider_agent(&kernel, "prov_r", json!({"m-r": {"input": 2.0, "output": 10.0}})).await;
+    let r = ask(
+        &kernel,
+        &AgentId::from("kernel_state"),
+        json!({"type": "update_agent", "id": agent.as_str(), "provider_id": "prov_r"}),
+    )
+    .await;
+    assert!(r.get("error").is_none(), "{r}");
+    let s = script(&agent, passes(3), Duration::ZERO);
+    *s.report.lock().unwrap() = pass_of("prov_r", "m-r", 1000, 100, None, None).report;
+    *s.model.lock().unwrap() = "m-r".to_string();
+    let state = crate::state::state_for(&kernel, &agent);
+    say(&kernel, &agent, "one").await;
+    say(&kernel, &agent, "two").await;
+    // A RESTART: the chat holds no running totals in RAM
+    *state.cost_running.lock().unwrap() = None;
+    *state.used_running.lock().unwrap() = None;
+    say(&kernel, &agent, "three").await;
+    let third = last_answer(&kernel, &agent).await;
+    let one = (1000.0 * 2.0 + 100.0 * 10.0) / 1e6;
+    let running = &third["attributes"]["cost"]["running"];
+    assert!((running["usd"].as_f64().unwrap() - 3.0 * one).abs() < 1e-12, "{third}");
+    assert_eq!(running["priced_passes"], json!(3), "{running}");
 }
 
 /// The chat's OWN model asking `rows` or `history` on its own chat gets only the visible
