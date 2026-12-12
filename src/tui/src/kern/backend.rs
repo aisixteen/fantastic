@@ -1645,6 +1645,27 @@ pub(crate) mod create_tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// RULE C (#918, owner 2026-12-11): a chat the page makes on the main canvas may carry
+    /// lines only on agents made in the same create call. An EXISTING `ai_chat` cell (`pg`)
+    /// or provider (`pg_provider`) under `canvas_root` is no such agent: a new chat naming
+    /// either in a line is refused and nothing of the pair is made. Today it passes (the
+    /// canvas's create line selects their bundles): this test pins the hole until
+    /// `create_agent` can make the chat and its provider in one call (the PR's open question).
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    #[ignore = "#918 rule C: waits on the owner's answer on how one create_agent call makes the chat and its provider"]
+    async fn rule_c_a_new_chat_naming_an_existing_chat_or_provider_is_refused() {
+        let (h, dir) = blueprint_world("blueprint-rule-c").await;
+        let r = as_page(&h, json!({"type": "create", "record": rec_ai(json!({"id": "pg"}))})).await;
+        assert_eq!(r, json!({"id": "pg"}), "{r}");
+        for target in ["pg", "pg_provider"] {
+            let id = format!("c_{target}");
+            let r = as_page(&h, json!({"type": "create", "record": rec_ai(json!({"id": id, "can": {target: {"call": ["complete"]}}}))})).await;
+            assert!(r.get("error").is_some(), "{target}: {r}");
+            assert!(!h.kernel.exists(&id) && !h.kernel.exists(&format!("{id}_provider")), "{target}: nothing of the pair is made");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// gm rule 7, Q39: the canvas `create` and `delete` act for the asker, so the kernel checks
     /// them as the asker. A call line on the canvas node gives no create; the asker's own create
     /// line is what lets it delete an agent it selects; rule 5 holds through the verb.
