@@ -565,7 +565,7 @@ impl Prep {
                 .map(|(pid, body)| {
                     let msgs = [json!({"role": "user", "content": format!("{ask}{body}")})];
                     crate::strategies::summarize(pass, &msgs, None)
-                        .map(|(text, _cut)| (*pid, crate::think::without_thinking(&text).trim().to_string()))
+                        .map(|(text, _cut)| (*pid, crate::think::without_thinking(crate::grammar::Grammar::shipped(), &text).trim().to_string()))
                 })
                 .collect::<Result<Vec<(i64, String)>, crate::model_format::pass::Pending>>()
         };
@@ -1025,7 +1025,7 @@ async fn settled(mut rec: Box<PassRec>, r: Result<String, ProviderError>) {
     }
     discard(&rec.run, &rec.parts, Some((attempt, &error))).await;
     // the re-ask pair holds the answer the model wrote, its thinking dropped
-    let answer = crate::model_format::read::answer_of(&raw);
+    let answer = crate::model_format::read::answer_of(crate::grammar::Grammar::shipped(), &raw);
     // a cut pass or a thinking-only answer is mostly thinking: an empty answer is no
     // message
     if !answer.trim().is_empty() {
@@ -1062,8 +1062,9 @@ async fn stopped(rec: Box<PassRec>) {
             &[("n", &rec.errors.len().to_string())],
         )
     });
-    let content = crate::tool_parse::render_call(&crate::dialect::Call {
-        name: "stop".to_string(),
+    let g = crate::grammar::Grammar::shipped();
+    let content = crate::tool_parse::render_call(g, &crate::dialect::Call {
+        name: g.tool("stop").to_string(),
         arguments: json!({"reason": reason}),
     });
     let mut fields = Map::new();
@@ -1206,9 +1207,9 @@ async fn answered(
         "content": if cut {
             cut_marker(&last_text, crate::model_format::texts::CUT_WHY)
         } else if native_cut {
-            format!("{}\n{}", crate::stream_parts::cut_head(crate::model_format::texts::CUT_WHY), crate::model_format::read::answer_of(&last_text))
+            format!("{}\n{}", crate::stream_parts::cut_head(crate::model_format::texts::CUT_WHY), crate::model_format::read::answer_of(crate::grammar::Grammar::shipped(), &last_text))
         } else {
-            crate::model_format::read::answer_of(&last_text)
+            crate::model_format::read::answer_of(crate::grammar::Grammar::shipped(), &last_text)
         },
         "id": message_id,
         "parent": run.parent,
@@ -1218,7 +1219,7 @@ async fn answered(
         crate::model_format::trace::note_model_stop(rec.cur(), row["content"].as_str().unwrap_or_default());
     }
     if let Some(m) = row.as_object_mut() {
-        m.extend(crate::think::thinking_fields(&last_text));
+        m.extend(crate::think::thinking_fields(crate::grammar::Grammar::shipped(), &last_text));
     }
     let mut landing = crate::used::land(&run.state, Some(accepted));
     let next = assistant_attributes(

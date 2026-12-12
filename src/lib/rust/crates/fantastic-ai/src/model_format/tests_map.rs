@@ -2,6 +2,7 @@
 //! pieces with facts and writes no model text; the map writes every model-visible text
 //! from the type's declaration ([`super::Decl`]).
 
+use crate::grammar::Grammar;
 use std::sync::Arc;
 
 use fantastic_kernel::test_support::as_agent;
@@ -347,7 +348,7 @@ fn unfold_call(decl: &Decl, marker: &str) -> String {
     let (_, calls) = (decl.dialect.parse)(marker)
         .unwrap_or_else(|e| panic!("{}: the unfold call is refused: {e} in {marker}", decl.name()));
     assert_eq!(calls.len(), 1, "{}: one call in {marker}", decl.name());
-    crate::dialect::render_one(&calls[0])
+    crate::dialect::render_one(Grammar::shipped(), &calls[0])
 }
 
 #[test]
@@ -373,7 +374,7 @@ fn every_marker_names_its_id_and_the_recall_call() {
                 );
             }
             let call = unfold_call(decl, &m);
-            let parsed = crate::tool_parse::calls_of(&call);
+            let parsed = crate::tool_parse::calls_of(Grammar::shipped(), &call);
             assert_eq!(parsed.len(), 1, "{} {kind}: {call}", decl.name());
             let a = &parsed[0].arguments;
             assert_eq!(
@@ -555,9 +556,9 @@ fn every_dialect_writes_the_sections_that_show_a_call_in_its_own_form() {
                 assert_eq!(shown, t, "{} {s:?}: a shared text is one text for every dialect", decl.name());
             }
             if decl.name() != DEFAULT && t.contains("{\"name\"") {
-                for f in crate::dialect::scan(t) {
+                for f in crate::dialect::scan(Grammar::shipped(), t) {
                     if let crate::dialect::Body::Call(c) = f.body {
-                        let ours = crate::dialect::render_one(&c);
+                        let ours = crate::dialect::render_one(Grammar::shipped(), &c);
                         assert!(!shown.contains(&ours), "{} {s:?}: a call of ours is left in {shown}", decl.name());
                     }
                 }

@@ -2,6 +2,7 @@
 //! slow NON-AI target; a send to an AI never times out (it is acked at once); the
 //! deadline the model is told; and `status` counting the messages not read yet.
 
+use crate::grammar::Grammar;
 use super::*;
 use fantastic_kernel::test_support::as_agent;
 
@@ -168,7 +169,7 @@ fn send_call(target: &str, text: &str, timeout: Option<&str>) -> String {
         // a number when it reads as one: the model's own types are kept
         routing["timeout"] = t.parse::<f64>().map_or_else(|_| json!(t), |n| json!(n));
     }
-    crate::dialect::render_one(&crate::dialect::Call {
+    crate::dialect::render_one(Grammar::shipped(), &crate::dialect::Call {
         name: "send".into(),
         arguments: json!({"routing": routing, "payload": {"type": "send", "text": text}}),
     })

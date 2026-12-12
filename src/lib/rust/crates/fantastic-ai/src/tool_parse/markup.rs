@@ -8,6 +8,7 @@ use regex::Regex;
 use std::sync::OnceLock;
 
 use crate::dialect::{self, Body, Found};
+use crate::grammar::Grammar;
 
 /// A tag the model opened and has not closed yet: its byte span and its name.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -39,32 +40,32 @@ fn tag_re() -> &'static Regex {
 /// newline stays), so positions in the masked text are positions in the answer. A
 /// span needs its closing backticks of the same run length before a blank line; an
 /// unmatched backtick is a plain character.
-pub fn code_masked(text: &str) -> String {
-    blank_spans(&blank_fences(&blank_thinking(text)))
+pub fn code_masked(g: &Grammar, text: &str) -> String {
+    blank_spans(&blank_fences(&blank_thinking(g, text)))
 }
 
-/// Blanks the inside of every `<think>` region and keeps its tags, so a backtick in
-/// thinking cannot open a code span that runs across `</think>` and hides it. The
-/// region stays an open `<think>` tag, so a call inside thinking is still wrapped
+/// Blanks the inside of every think region (the grammar's markers) and keeps its tags, so
+/// a backtick in thinking cannot open a code span that runs across its closer and hides it.
+/// The region stays an open tag, so a call inside thinking is still wrapped
 /// in raw content (folds, projection), as route never dispatches it. An unclosed
 /// region runs to the end of the text.
-fn blank_thinking(text: &str) -> String {
-    use crate::think::{THINK_CLOSE, THINK_OPEN};
+fn blank_thinking(g: &Grammar, text: &str) -> String {
+    let (open, close) = (g.think_open(), g.think_close());
     let mut out = String::with_capacity(text.len());
     let mut at = 0usize;
-    while let Some(off) = text[at..].find(THINK_OPEN) {
-        let body = at + off + THINK_OPEN.len();
+    while let Some(off) = text[at..].find(open) {
+        let body = at + off + open.len();
         out.push_str(&text[at..body]);
         let stop = text[body..]
-            .find(THINK_CLOSE)
+            .find(close)
             .map_or(text.len(), |e| body + e);
         out.push_str(&blank(&text[body..stop]));
         at = stop;
         if at == text.len() {
             break;
         }
-        out.push_str(THINK_CLOSE);
-        at += THINK_CLOSE.len();
+        out.push_str(close);
+        at += close.len();
     }
     out.push_str(&text[at..]);
     out
@@ -202,9 +203,9 @@ impl Scanned {
 /// the call (`<tool_call>`, `<function_calls>`, any name); the call is refused and
 /// reported by [`crate::call_check`] until it is written at the top level. A tag closed
 /// before the call (`<b>x</b> {"name":…}`) wraps nothing.
-pub fn scan(text: &str) -> Vec<Scanned> {
-    let found = dialect::scan(text);
-    let masked = code_masked(&blank_found(text, &found));
+pub fn scan(g: &Grammar, text: &str) -> Vec<Scanned> {
+    let found = dialect::scan(g, text);
+    let masked = code_masked(g, &blank_found(text, &found));
     let mut out = Vec::new();
     let mut open: Vec<OpenTag> = Vec::new();
     let mut at = 0usize;
@@ -213,7 +214,7 @@ pub fn scan(text: &str) -> Vec<Scanned> {
         at = f.end;
         // a native call marker still open before it wraps it too (`<|tool_call>`,
         // `<|content_invoke_tool_json|>`, `<｜tool▁calls▁begin｜>`: no tag by the tag rule)
-        let wrapper = open.first().cloned().or_else(|| native_open(&masked[..f.start]));
+        let wrapper = open.first().cloned().or_else(|| native_open(g, &masked[..f.start]));
         out.push(Scanned { found: f, wrapper });
     }
     out
@@ -225,11 +226,11 @@ pub fn scan(text: &str) -> Vec<Scanned> {
 /// one-form rule: an answer of our form holding one is re-asked
 /// ([`crate::model_format::read`]), and a context of our form holding one is refused
 /// ([`crate::model_format::pass::mixed_forms`]).
-pub(crate) fn native_block(text: &str) -> Option<(&'static str, usize, usize)> {
-    let masked = code_masked(&blank_found(text, &dialect::scan(text)));
-    let (opener, closer, start) = dialect::NATIVE_BLOCKS
-        .iter()
-        .filter_map(|(o, c)| masked.find(o).map(|at| (*o, *c, at)))
+pub(crate) fn native_block<'g>(g: &'g Grammar, text: &str) -> Option<(&'g str, usize, usize)> {
+    let masked = code_masked(g, &blank_found(text, &dialect::scan(g, text)));
+    let (opener, closer, start) = dialect::native_blocks(g)
+        .into_iter()
+        .filter_map(|(o, c)| masked.find(o).map(|at| (o, c, at)))
         .min_by_key(|(_, _, at)| *at)?;
     let body = start + opener.len();
     let end = masked[body..].find(closer).map_or(text.len(), |r| body + r + closer.len());
@@ -237,12 +238,12 @@ pub(crate) fn native_block(text: &str) -> Option<(&'static str, usize, usize)> {
 }
 
 /// The earliest native call marker opened in `before` and not closed after it.
-fn native_open(before: &str) -> Option<OpenTag> {
-    dialect::NATIVE_BLOCKS
-        .iter()
+fn native_open(g: &Grammar, before: &str) -> Option<OpenTag> {
+    dialect::native_blocks(g)
+        .into_iter()
         .filter_map(|(o, c)| {
             let at = before.rfind(o)?;
-            before[at + o.len()..].find(c).is_none().then(|| OpenTag { start: at, end: at + o.len(), name: (*o).to_string() })
+            before[at + o.len()..].find(c).is_none().then(|| OpenTag { start: at, end: at + o.len(), name: o.to_string() })
         })
         .min_by_key(|t| t.start)
 }
@@ -264,8 +265,8 @@ pub fn blank_found(text: &str, found: &[Found]) -> String {
 
 /// The tags still open at the end of `text`, outermost first, code excluded (see
 /// [`code_masked`]). Meant for a text with no call in it.
-pub fn open_tags(text: &str) -> Vec<OpenTag> {
-    let masked = code_masked(text);
+pub fn open_tags(g: &Grammar, text: &str) -> Vec<OpenTag> {
+    let masked = code_masked(g, text);
     let mut open = Vec::new();
     track(&masked, 0, masked.len(), &mut open);
     open

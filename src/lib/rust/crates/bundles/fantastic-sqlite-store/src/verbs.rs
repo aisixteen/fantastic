@@ -33,6 +33,7 @@ pub struct Query {
 }
 
 fantastic_kernel::verbs! {
+    texts: crate::SCHEMA_TEXTS;
     "boot" => Boot,
     "append" => Append,
     "read" => Read,

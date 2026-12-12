@@ -20,6 +20,13 @@
 //!
 //! The tap reads only events the kernel publishes: a copy of a call made to an agent is a
 //! `send`, never an `emit`, so none of the agent list's (or its view's) own reads come back.
+//!
+//! WHAT A CHAT SAID BEFORE THE TAP (#709): after a restart the kernel boots agents in its
+//! roster order, so a chat that boots before the agent list may restore its line, or say
+//! `paused`, before the tap listens. When it starts following, the agent list reads what
+//! each AI chat already holds ([`fantastic_ai::line_summary::held`],
+//! [`fantastic_ai::pause::held`]) and keeps it ([`seed`]); what the tap hears after that
+//! is newer. Nothing is published for it: a view reads the agent list's `reflect` on open.
 
 use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex};
@@ -136,6 +143,56 @@ pub fn lines(kernel: &Kernel, me: &AgentId) -> Value {
     json!(all.get(me.as_str()).cloned().unwrap_or_default())
 }
 
+/// The `handler_module` of an AI chat: the agents whose line and pause the list reads.
+const AI_CHAT: &str = "ai_chat.tools";
+
+/// What an AI chat holds when the agent list starts following it: its current line
+/// `(text, ts)` and whether it is paused.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Held {
+    pub agent: String,
+    pub line: Option<(String, f64)>,
+    pub paused: bool,
+}
+
+/// What each AI chat of `kernel` holds now, in roster order.
+fn held_now(kernel: &Kernel) -> Vec<Held> {
+    kernel
+        .agent_ids()
+        .into_iter()
+        .filter(|id| kernel.resolve_target(id.as_str()).is_some_and(|a| a.handler_module.as_deref() == Some(AI_CHAT)))
+        .map(|id| Held {
+            agent: id.as_str().to_string(),
+            line: fantastic_ai::line_summary::held(kernel, &id),
+            paused: fantastic_ai::pause::held(kernel, &id),
+        })
+        .collect()
+}
+
+/// A chat's line kept, unless the list already keeps a newer one: `true` when it is
+/// kept. A line the tap queued before the list read the chat's state can arrive after
+/// that read; it is older and is not kept.
+fn keep_line(mine: &mut BTreeMap<String, Value>, agent: &str, text: &str, ts: f64) -> bool {
+    let newer = mine.get(agent).and_then(|l| l.get("ts")).and_then(Value::as_f64).is_some_and(|kept| kept > ts);
+    if !newer {
+        mine.insert(agent.to_string(), json!({"text": text, "ts": ts}));
+    }
+    !newer
+}
+
+/// What the chats held when the list started, kept: each line unless a newer one is kept,
+/// and `paused` for a paused chat the tap has not yet heard move.
+fn seed(lines: &mut BTreeMap<String, Value>, phases: &mut BTreeMap<String, String>, held: Vec<Held>) {
+    for h in held {
+        if let Some((text, ts)) = &h.line {
+            keep_line(lines, &h.agent, text, *ts);
+        }
+        if h.paused {
+            phases.entry(h.agent).or_insert_with(|| "paused".to_string());
+        }
+    }
+}
+
 /// A chat's `status` kept: its phase is its last until the next one; `idle` (a resume with
 /// nothing held) leaves it with none.
 fn keep_phase(mine: &mut BTreeMap<String, String>, agent: &str, phase: &str) {
@@ -184,19 +241,27 @@ pub fn start(kernel: &Arc<Kernel>, me: &AgentId) {
             }
             Change::Line { agent, text, ts } => {
                 let f = follow(k);
-                f.lines
-                    .lock()
-                    .expect("lines poisoned")
-                    .entry(me.as_str().to_string())
-                    .or_default()
-                    .insert(agent.clone(), json!({"text": text, "ts": ts}));
+                let kept = keep_line(
+                    f.lines.lock().expect("lines poisoned").entry(me.as_str().to_string()).or_default(),
+                    &agent,
+                    &text,
+                    ts,
+                );
+                if !kept {
+                    return None;
+                }
                 json!({"type": LINE_SUMMARY_CHANGED, "agent": agent, "text": text, "ts": ts})
             }
             Change::Inquiries => json!({"type": INQUIRIES_CHANGED, "open": open_questions(k, &me)}),
             Change::File { path, change } => json!({"type": FILES_CHANGED, "path": path, "change": change}),
         })
     });
-    taps.insert(me_key, token);
+    taps.insert(me_key.clone(), token);
+    // after the tap listens: what each chat said before it (#709)
+    let held = held_now(kernel);
+    let mut lines = f.lines.lock().expect("lines poisoned");
+    let mut phases = f.phases.lock().expect("phases poisoned");
+    seed(lines.entry(me_key.clone()).or_default(), phases.entry(me_key).or_default(), held);
 }
 
 /// Stop following (the agent list is deleted, or the kernel stops).
@@ -277,6 +342,33 @@ mod tests {
             mine,
             BTreeMap::from([("c2".to_string(), "done".to_string())])
         );
+    }
+
+    #[test]
+    fn what_a_chat_held_before_the_tap_is_kept_and_only_a_newer_line_replaces_it() {
+        let (mut lines, mut phases) = (BTreeMap::new(), BTreeMap::new());
+        seed(
+            &mut lines,
+            &mut phases,
+            vec![
+                Held { agent: "c1".into(), line: Some(("reading the spec".into(), 10.0)), paused: true },
+                Held { agent: "c2".into(), line: None, paused: false },
+            ],
+        );
+        assert_eq!(lines, BTreeMap::from([("c1".to_string(), json!({"text": "reading the spec", "ts": 10.0}))]));
+        assert_eq!(phases, BTreeMap::from([("c1".to_string(), "paused".to_string())]));
+        // a line the tap queued before the read is older: not kept
+        assert!(!keep_line(&mut lines, "c1", "opening the spec", 9.0));
+        assert_eq!(lines["c1"], json!({"text": "reading the spec", "ts": 10.0}));
+        // a newer one (or one of the same time) is
+        assert!(keep_line(&mut lines, "c1", "writing the fix", 11.0));
+        assert!(keep_line(&mut lines, "c1", "testing the fix", 11.0));
+        assert_eq!(lines["c1"], json!({"text": "testing the fix", "ts": 11.0}));
+        // a phase the tap already heard is newer than the paused flag read after it
+        keep_phase(&mut phases, "c1", "thinking");
+        seed(&mut lines, &mut phases, vec![Held { agent: "c1".into(), line: Some(("reading the spec".into(), 10.0)), paused: true }]);
+        assert_eq!(phases["c1"], "thinking");
+        assert_eq!(lines["c1"], json!({"text": "testing the fix", "ts": 11.0}), "the older held line does not replace it");
     }
 
     #[test]

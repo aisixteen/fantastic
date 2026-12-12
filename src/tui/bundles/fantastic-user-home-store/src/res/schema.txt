@@ -1,0 +1,107 @@
+@@ record.Record
+A user store's own record fields.
+
+@@ record.Record.register_home_folder
+The switch: `true` keeps this fantastic's folder in the home on every start; absent or `false`, off.
+
+@@ record.Record.home_folder_name
+This fantastic's folder name in the home; absent, its guid.
+
+@@ verb.boot
+The kernel starts the store. With the switch on, this fantastic's folder is written again (a home that cannot be written answers its refusal); off, a folder of this guid left behind is removed. Answers {stored} | {unstored:true} | nothing.
+
+@@ verb.shutdown
+The kernel stops the store, at a clean stop: with the switch on, this fantastic's folder gets pid and canvas null. Returns {stopped}.
+
+@@ verb.shutdown.reason
+Why it stops.
+
+@@ verb.list
+What the home holds. Returns {home, here:{path, guid, name, folder, stored, register_home_folder}, keys:[{ref, host}] (never values), saved:[name], locations:[{folder, guid, name, path, pid, canvas, stored_at, last_seen, here, exists}]}.
+
+@@ verb.register_home_folder
+The switch: on records it and writes this fantastic's folder (`<home>/fantastics/<name or guid>/fantastic.yaml`), written again on every start while on; off records it and removes the folder. Off until switched on. Returns {register_home_folder, stored | unstored}.
+
+@@ verb.register_home_folder.value
+`true` registers, `false` unregisters.
+
+@@ verb.name_home_folder
+Record the folder's name; with the switch on the folder is renamed now. Returns {name, folder, stored?}.
+
+@@ verb.name_home_folder.name
+Letters, digits, '-' and '_', starting with a letter or digit, at most 64; absent, the guid.
+
+@@ verb.set_canvas
+The canvas this run serves, written into the folder when the switch is on. Returns {canvas, stored?}.
+
+@@ verb.set_canvas.url
+The canvas URL; absent, none is served.
+
+@@ verb.unstore
+Remove another fantastic's folder (this one follows `register_home_folder`); a folder holding anything else is refused. Returns {unstored}.
+
+@@ verb.unstore.guid
+The other fantastic's guid.
+
+@@ verb.unstore_others
+Remove every fantastic's folder but this one's. Returns {unstored:[guid]}.
+
+@@ verb.persist_record
+Save a set-up under a name: the target bundle's declared record must accept it (every field known and of its type, the required ones present). A set-up carries no identity, wiring or grants. Returns {name, version, path}.
+
+@@ verb.persist_record.name
+The set-up's name.
+
+@@ verb.persist_record.record
+The set-up: `handler_module` plus that bundle's own record fields.
+
+@@ verb.persist_record.record.handler_module
+The bundle the set-up is for.
+
+@@ verb.persist_record.record.id
+Never saved: the creator adds identity, wiring and authority.
+
+@@ verb.persist_record.record.parent_id
+Never saved: the creator adds identity, wiring and authority.
+
+@@ verb.persist_record.record.guid
+Never saved: the creator adds identity, wiring and authority.
+
+@@ verb.persist_record.record.agents
+Never saved: the creator adds identity, wiring and authority.
+
+@@ verb.persist_record.record.memory_store_id
+Never saved: the creator adds identity, wiring and authority.
+
+@@ verb.persist_record.record.can
+Never saved: the creator adds identity, wiring and authority.
+
+@@ verb.persist_record.if_match
+The version you read; the save is refused when the file changed since.
+
+@@ verb.forget_record
+Delete a saved set-up. Returns {name, forgotten}.
+
+@@ verb.forget_record.name
+The set-up's name.
+
+@@ verb.forget_record.if_match
+The version you read; the delete is refused when the file changed since.
+
+@@ verb.load_tree
+Every saved set-up. Returns {saved:[{name, version, record}], preferred, dir}.
+
+@@ verb.prefer
+The owner's default set-up for new AI agents; no name clears it. Returns {preferred}.
+
+@@ verb.prefer.name
+The saved set-up to prefer; absent, none.
+
+@@ verb.web_call
+THE WEB SIDE of this agent: the one way in from its renderer (`agent.call(payload)` in the page). `payload.type` names what the renderer asks; the agent answers only the types it codes, validates its own payload, and refuses the rest. Everything in one page is trusted (the user's responsibility).
+
+@@ verb.web_call.payload
+What the renderer asks: an object whose `type` names it.
+
+@@ verb.web_call.payload.type
+What the renderer asks.

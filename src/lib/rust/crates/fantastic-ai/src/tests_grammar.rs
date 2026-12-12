@@ -1,0 +1,303 @@
+//! The call grammar (#760): the shipped set loads, a bad set is refused by name, every
+//! tool's call round-trips under each set and form, a call written in one set is refused by
+//! the other's reader, and no tag or delimiter literal is left in the reader's code.
+
+use serde_json::{json, Map, Value};
+
+use super::sets::{call_in, in_set, json_of, set_b, sets, xml_of};
+use super::{Grammar, GrammarError, FIELDS, SHIPPED};
+use crate::call_check::check;
+use crate::dialect::{render_one, Call};
+use crate::model_format::texts::REPORT_JSON;
+use crate::tool_parse::from_call::tool_call;
+use crate::tool_parse::{calls_of, ROUTING, TOOLS};
+
+// ─── the two sets ─────────────────────────────────────────────────────────────
+
+#[test]
+fn the_shipped_set_loads_and_writes_todays_form() {
+    let g = Grammar::load(SHIPPED).expect("the shipped set loads");
+    assert_eq!((g.think_open(), g.think_close()), ("<think>", "</think>"));
+    assert_eq!(
+        [g.call_open(), g.name_close(), g.call_close(), g.argument_open(), g.argument_close()],
+        ["<invoke name=\"", "\">", "</invoke>", "<parameter name=\"", "</parameter>"]
+    );
+    assert_eq!(g.tools(), TOOLS);
+    assert_eq!(g.routes(), ROUTING);
+    assert_eq!(render_one(&g, &Call { name: "done".into(), arguments: json!({}) }), r#"{"name":"done","arguments":{}}"#);
+}
+
+/// Set B writes every entry otherwise but `send` and `">`: a suite that passes under both
+/// sets reads none of the others from a literal.
+#[test]
+fn set_b_differs_from_the_shipped_set_in_every_other_entry() {
+    let (a, b) = (Grammar::shipped(), set_b());
+    let entries = |g: &'static Grammar| g.markup().into_iter().chain(g.names()).collect::<Vec<_>>();
+    let same: Vec<String> = entries(a).into_iter().zip(entries(b)).filter(|((_, x), (_, y))| x == y).map(|((e, _), _)| e).collect();
+    assert_eq!(same, ["xml.name_close", "tools.send"]);
+}
+
+// ─── set validation: one refusal per case ─────────────────────────────────────
+
+/// The shipped file with `entry` (`group.id`) set to `v`.
+fn with(entry: &str, v: Value) -> String {
+    let mut root: Value = serde_json::from_str(SHIPPED).expect("json");
+    let (group, id) = entry.split_once('.').expect("group.id");
+    root[group][id] = v;
+    root.to_string()
+}
+
+fn refused(text: &str) -> GrammarError {
+    Grammar::load(text).expect_err("refused")
+}
+
+#[test]
+fn an_empty_tag_is_refused() {
+    assert_eq!(refused(&with("think.open", json!(""))), GrammarError::Empty("think.open".into()));
+    assert_eq!(refused(&with("xml.call_close", json!(""))), GrammarError::Empty("xml.call_close".into()));
+    assert_eq!(refused(&with("tools.done", json!(""))), GrammarError::Empty("tools.done".into()));
+}
+
+#[test]
+fn a_duplicated_tag_is_refused() {
+    assert_eq!(
+        refused(&with("xml.argument_close", json!("</invoke>"))),
+        GrammarError::Duplicate("xml.call_close".into(), "xml.argument_close".into())
+    );
+}
+
+#[test]
+fn a_tag_that_is_a_prefix_of_another_is_refused() {
+    assert_eq!(refused(&with("think.open", json!("<invoke"))), GrammarError::Prefix("think.open".into(), "xml.call_open".into()));
+}
+
+#[test]
+fn colliding_open_and_close_tags_are_refused() {
+    assert_eq!(refused(&with("think.close", json!("<think>/"))), GrammarError::Collide("think.open".into(), "think.close".into()));
+}
+
+#[test]
+fn a_char_that_breaks_escaping_is_refused() {
+    for (entry, v, c) in [
+        ("think.open", "<th\\ink>", '\\'),
+        ("xml.call_close", "</inv`oke>", '`'),
+        ("xml.argument_close", "</param{>", '{'),
+        // a value is searched for this tag: compact JSON writes `a` outside a string
+        ("xml.call_open", "a<invoke name=\"", 'a'),
+        // a name runs up to this delimiter, and a name may hold `x`
+        ("xml.name_close", "x>", 'x'),
+        // a name is an identifier
+        ("tools.done", "all-done", '-'),
+    ] {
+        assert_eq!(refused(&with(entry, json!(v))), GrammarError::Escaping(entry.into(), c), "{entry}");
+    }
+}
+
+#[test]
+fn a_name_that_clashes_with_a_field_or_a_verb_is_refused() {
+    for f in FIELDS {
+        assert_eq!(refused(&with("tools.keep", json!(f))), GrammarError::Clash("tools.keep".into(), format!("field `{f}`")));
+    }
+    for v in fantastic_kernel::declared::kernel_verbs() {
+        assert_eq!(
+            refused(&with("routing.title", json!(v.name))),
+            GrammarError::Clash("routing.title".into(), format!("verb `{}`", v.name))
+        );
+    }
+}
+
+#[test]
+fn two_names_spelled_alike_are_refused() {
+    assert_eq!(refused(&with("tools.stop", json!("done"))), GrammarError::SameName("tools.done".into(), "tools.stop".into()));
+}
+
+#[test]
+fn a_file_of_another_shape_is_refused_by_entry() {
+    assert!(matches!(refused("[]"), GrammarError::Shape(_)));
+    assert!(matches!(refused("{"), GrammarError::Shape(_)));
+    let mut root: Value = serde_json::from_str(SHIPPED).expect("json");
+    root["xml"].as_object_mut().expect("xml").remove("call_open");
+    assert_eq!(refused(&root.to_string()), GrammarError::Missing("xml.call_open".into()));
+    assert_eq!(refused(&with("keys.extra", json!("x"))), GrammarError::Unknown("keys.extra".into()));
+    assert_eq!(refused(&with("keys.name", json!(7))), GrammarError::NotText("keys.name".into()));
+}
+
+// ─── round trip ───────────────────────────────────────────────────────────────
+
+/// A value holding every markup entry of `g`, a whole call written in `g`, and the chars
+/// escaping works on.
+fn tags_of(g: &Grammar) -> String {
+    let done = render_one(g, &call_in(g, &Call { name: "done".into(), arguments: json!({}) }));
+    format!(
+        "{} a {} {}x{} {} {}k{}v{} {done} & \\ \" `",
+        g.think_open(),
+        g.think_close(),
+        g.call_open(),
+        g.name_close(),
+        g.call_close(),
+        g.argument_open(),
+        g.name_close(),
+        g.argument_close(),
+    )
+}
+
+/// One call of every tool, written in the shipped set, its text values holding `tags`.
+fn every_shape(tags: &str) -> Vec<Call> {
+    let routing = json!({
+        "target_id": "files", "to": ["files", "notes"], "re": tags, "reply_to": "r1",
+        "title": tags, "timeout": 30, "retries": 2, "id": tags,
+    });
+    assert_eq!(routing.as_object().map(Map::len), Some(ROUTING.len()), "every routing name");
+    TOOLS
+        .iter()
+        .map(|t| {
+            let arguments = match *t {
+                "send" => json!({"routing": routing, "payload": {"type": "write", "text": tags, "n": 1.5, "on": true, "none": null, "list": [tags]}}),
+                "done" => json!({}),
+                "inquiry_answer" => json!({"answer": tags}),
+                "keep" => json!({"of": [1, 2], "summary": tags}),
+                "line_summary" => json!({"text": tags}),
+                "stop" => json!({"reason": tags}),
+                other => panic!("a tool with no shape here: {other}"),
+            };
+            Call { name: (*t).into(), arguments }
+        })
+        .collect()
+}
+
+/// Every tool's call is assembled, rendered, parsed back and checked under each set and
+/// form, its values holding the set's own tags: the call read back is the call written,
+/// the router reads it as under the shipped set, and the checker reports nothing.
+#[test]
+fn every_shape_round_trips_under_each_set_and_form() {
+    for g in sets() {
+        let tags = tags_of(g);
+        for shipped in every_shape(&tags) {
+            let call = call_in(g, &shipped);
+            let routed = tool_call(g, &call).unwrap_or_else(|e| panic!("{}: {e}", call.name));
+            let want = tool_call(Grammar::shipped(), &shipped).expect("the shipped call reads");
+            assert_eq!((routed.name.as_str(), &routed.arguments), (want.name.as_str(), &want.arguments), "the router reads the same call");
+            for d in [json_of(g), xml_of(g)] {
+                let text = (d.render)(std::slice::from_ref(&call)).unwrap_or_else(|e| panic!("{}: {e}", d.id));
+                let (prose, back) = (d.parse)(&text).unwrap_or_else(|e| panic!("{} {}: {e}\n{text}", d.id, call.name));
+                assert_eq!(back, std::slice::from_ref(&call), "{}: {text}", d.id);
+                assert!(prose.trim().is_empty(), "{}: {prose:?}", d.id);
+                let reports = check(&text, 1, d);
+                assert!(reports.is_empty(), "{}: {text}\n{reports:?}", d.id);
+            }
+            let text = render_one(g, &call);
+            let read = calls_of(g, &text);
+            assert_eq!(read.len(), 1, "{text}");
+            assert_eq!((read[0].name.as_str(), &read[0].arguments), (want.name.as_str(), &want.arguments));
+        }
+    }
+}
+
+// ─── mixing sets ──────────────────────────────────────────────────────────────
+
+/// A call written in one set, read by the other: no call is read, and the checker refuses
+/// the call by name and writes it in the reader's form. Never a partial read.
+#[test]
+fn a_call_written_in_one_set_is_refused_by_the_other() {
+    let send = Call { name: "send".into(), arguments: json!({"routing": {"target_id": "files"}, "payload": {"type": "reflect"}}) };
+    for (from, to) in [(sets()[0], sets()[1]), (sets()[1], sets()[0])] {
+        let text = render_one(from, &call_in(from, &send));
+        assert!(calls_of(to, &text).is_empty(), "{text}");
+        let (_, read) = (json_of(to).parse)(&text).expect("parses");
+        assert!(read.is_empty(), "{text}: {read:?}");
+        let reports = check(&text, 0, json_of(to));
+        assert_eq!(reports.len(), 1, "{text}: {reports:?}");
+        assert!(reports[0].contains(REPORT_JSON), "{}", reports[0]);
+        let own = format!("write it as:\n{{\"{}\":\"send\",\"{}\":", to.key("name"), to.key("arguments"));
+        assert!(reports[0].contains(&own), "{}\nwant: {own}", reports[0]);
+    }
+}
+
+/// The XML twin of one set, read by the other's: no call is read from it, whole or in part.
+#[test]
+fn an_xml_call_written_in_one_set_reads_no_call_in_the_other() {
+    let done = Call { name: "done".into(), arguments: json!({}) };
+    for (from, to) in [(sets()[0], sets()[1]), (sets()[1], sets()[0])] {
+        let text = (xml_of(from).render)(&[call_in(from, &done)]).expect("renders");
+        let (_, read) = (xml_of(to).parse)(&text).expect("parses");
+        assert!(read.is_empty(), "{text}: {read:?}");
+        assert!(calls_of(to, &text).is_empty(), "{text}");
+    }
+}
+
+/// The translation the two-set suites read set B through writes a text of the shipped
+/// set in set B: markup, an XML opener's name, and names in quotes, plain or escaped.
+#[test]
+fn a_shipped_text_reads_in_set_b() {
+    let b = set_b();
+    assert_eq!(
+        in_set(b, r#"<think>x</think> {"name":"send","arguments":{"routing":{"target_id":"a"},"payload":{"type":"t","id":"\"done\""}}}"#),
+        r#"<ponder>x</ponder> {"tool_name":"send","args":{"route":{"dest":"a"},"body":{"type":"t","ref":"\"finish\""}}}"#
+    );
+    assert_eq!(
+        in_set(b, "<invoke name=\"done\">\n<parameter name=\"routing\">{}</parameter>\n</invoke>"),
+        "<call tool=\"finish\">\n<arg key=\"route\">{}</arg>\n</call>"
+    );
+    let shipped = "<think>{\"name\":\"done\"}</think>";
+    assert_eq!(in_set(Grammar::shipped(), shipped), shipped);
+}
+
+// ─── no literals ──────────────────────────────────────────────────────────────
+
+/// The reader's code: the files #760 lists, at today's paths, and the ones that took their
+/// literals over.
+const READER: [&str; 17] = [
+    "tool_parse/mod.rs",
+    "tool_parse/markup.rs",
+    "tool_parse/from_call.rs",
+    "tool_parse/render.rs",
+    "tool_parse/shape.rs",
+    "tool_parse/typed.rs",
+    "dialect/mod.rs",
+    "call_check.rs",
+    "think.rs",
+    "assembly.rs",
+    "route.rs",
+    "projection.rs",
+    "history_view.rs",
+    "stream_parts.rs",
+    "strategies/mod.rs",
+    "model_format/read.rs",
+    "model_format/pass.rs",
+];
+
+/// `src` up to its first inline test module, without comment lines: the code that runs.
+fn code_of(src: &str) -> String {
+    let inline_tests = regex::Regex::new(r"#\[cfg\(test\)\]\s*mod \w+ \{").expect("regex");
+    let end = inline_tests.find(src).map_or(src.len(), |m| m.start());
+    src[..end].lines().filter(|l| !l.trim_start().starts_with("//")).collect::<Vec<_>>().join("\n")
+}
+
+/// No tag or delimiter of the shipped set is written in the reader's code, plain or as a
+/// Rust string literal escapes it: every one comes from the loaded set. `">` is left out:
+/// it ends any HTML attribute.
+#[test]
+fn no_tag_or_delimiter_literal_is_left_in_the_readers_code() {
+    let g = Grammar::shipped();
+    let mut tags: Vec<String> = g.markup().into_iter().map(|(_, t)| t.to_string()).filter(|t| t != g.name_close()).collect();
+    let escaped: Vec<String> = tags.iter().filter(|t| t.contains('"')).map(|t| t.replace('"', "\\\"")).collect();
+    tags.extend(escaped);
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut found: Vec<String> = Vec::new();
+    for file in READER {
+        let src = std::fs::read_to_string(dir.join(file)).unwrap_or_else(|e| panic!("{file}: {e}"));
+        for line in code_of(&src).lines() {
+            found.extend(tags.iter().filter(|t| line.contains(t.as_str())).map(|t| format!("{file}: `{t}` in: {}", line.trim())));
+        }
+    }
+    assert!(found.is_empty(), "tag literals in the reader's code:\n{}", found.join("\n"));
+}
+
+/// The source check sees a literal: it is not passing on files it cannot read.
+#[test]
+fn the_source_check_finds_a_planted_literal() {
+    let planted = "fn f() -> &'static str {\n    \"</invoke>\"\n}\n// \"<think>\" in a comment\n#[cfg(test)]\nmod tests {\n    const T: &str = \"<think>\";\n}\n";
+    let code = code_of(planted);
+    assert!(code.contains("</invoke>"));
+    assert!(!code.contains("<think>"));
+}

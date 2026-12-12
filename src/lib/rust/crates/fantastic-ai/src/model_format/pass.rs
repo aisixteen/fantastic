@@ -460,7 +460,7 @@ impl Pass {
             let report = self.report(Mode::Task);
             crate::used::task(&self.state, &report);
             Task {
-                text: crate::think::without_thinking(&text),
+                text: crate::think::without_thinking(crate::grammar::Grammar::shipped(), &text),
                 report,
             }
         });
@@ -621,7 +621,7 @@ pub(crate) fn mixed_forms(decl: &super::Decl, messages: &[Value], attempts: &[bo
         }
         let Some(text) = m.get("content").and_then(Value::as_str) else { continue };
         if native {
-            let ours = crate::tool_parse::markup::scan(text)
+            let ours = crate::tool_parse::markup::scan(decl.dialect.grammar, text)
                 .into_iter()
                 .find(|s| s.wrapper.is_none() && matches!(s.found.body, crate::dialect::Body::Call(_)));
             if let Some(s) = ours {
@@ -630,7 +630,7 @@ pub(crate) fn mixed_forms(decl: &super::Decl, messages: &[Value], attempts: &[bo
                 return Some(format!("{}: our call form in message {i} ({role}): {shown}", decl.dialect.id));
             }
         } else if matches!(m.get("role").and_then(Value::as_str), Some("system" | "assistant")) {
-            if let Some((o, _, _)) = crate::tool_parse::markup::native_block(text) {
+            if let Some((o, _, _)) = crate::tool_parse::markup::native_block(decl.dialect.grammar, text) {
                 return Some(format!("a native call block ({o}) in message {i}"));
             }
         }

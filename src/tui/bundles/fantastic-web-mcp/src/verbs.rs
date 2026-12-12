@@ -83,11 +83,12 @@ impl SendBatch {
 }
 
 /// The `reflect` tool, declared like a verb: its schema is the tool's input schema.
-pub static REFLECT_TOOL: fantastic_kernel::Verb = fantastic_kernel::Verb::of::<ReflectTool>("reflect");
+pub static REFLECT_TOOL: fantastic_kernel::Verb = fantastic_kernel::Verb::of::<ReflectTool>("reflect", &crate::SCHEMA_TEXTS);
 /// The `send` tool.
-pub static SEND_TOOL: fantastic_kernel::Verb = fantastic_kernel::Verb::of::<SendBatch>("send");
+pub static SEND_TOOL: fantastic_kernel::Verb = fantastic_kernel::Verb::of::<SendBatch>("send", &crate::SCHEMA_TEXTS);
 
 fantastic_kernel::verbs! {
+    texts: crate::SCHEMA_TEXTS;
     "boot" => Boot,
     "inbound_send" => SendBatch,
     "inquiry" => Inquiry,

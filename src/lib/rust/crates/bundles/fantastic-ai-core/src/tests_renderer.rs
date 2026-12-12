@@ -50,7 +50,7 @@ fn chat_ratatui_view_draws_rows_and_subscribes() {
     let mut replies = fantastic_ratatui::Replies::new();
     replies.insert("rows".into(), serde_json::json!({"rows": [{"role": "user", "content": "hello there"}, {"role": "assistant", "content": "hi back"}]}));
     replies.insert("live".into(), serde_json::json!({"generating": true, "current": {"phase": "streaming"}}));
-    let text = fantastic_ratatui::render_lines(&view, &replies, 40, 12).join("\n");
+    let text = fantastic_ratatui::render_lines(&view, &replies, 40, 14).join("\n");
     for want in ["Conversation", "user  hello there", "assistant  hi back", "Pass", "generating true  phase streaming", "Say"] {
         assert!(text.contains(want), "{want} missing in:\n{text}");
     }
@@ -71,7 +71,7 @@ fn chat_ratatui_view_flattens_a_row_and_sends_the_composer_text() {
 }
 
 /// A row, the end of a part or of a pass read the conversation again; a part's delta
-/// reads nothing; a status and a part's start read the pass.
+/// reads nothing; a status and a part's start read the pass (and empty its streamed text).
 #[test]
 fn chat_ratatui_view_reads_on_the_events_that_move_the_conversation() {
     let source = AiChatBundle.ratatui(&Map::new()).expect("the chat ships a ratatui view");
@@ -83,4 +83,26 @@ fn chat_ratatui_view_reads_on_the_events_that_move_the_conversation() {
     assert_eq!(ids("status"), ["live"]);
     assert_eq!(ids("part_start"), ["live"]);
     assert!(!view.on.contains_key("part_delta") && !view.on.contains_key("*"), "a token never reads");
+}
+
+/// #1026: the pass block appends each `part_delta`'s text after the status line, so a pass's
+/// text shows while it streams; status is read as before.
+#[test]
+fn chat_ratatui_view_appends_the_streamed_part_text_to_the_pass() {
+    let source = AiChatBundle.ratatui(&Map::new()).expect("the chat ships a ratatui view");
+    let view = fantastic_ratatui::parse(&source).expect("the view parses");
+    let live = view.block("live").expect("the pass block");
+    let append = live.append.as_ref().expect("the pass appends");
+    assert_eq!((append.event.as_str(), append.path.as_str()), ("part_delta", "text"));
+    assert_eq!(live.read.as_ref().map(|r| (r.verb.as_str(), r.args.is_empty())), Some(("status", true)), "status unchanged");
+    let mut replies = fantastic_ratatui::Replies::new();
+    replies.insert("rows".into(), serde_json::json!({"rows": []}));
+    replies.insert("live".into(), serde_json::json!({"generating": true, "current": {"phase": "streaming"}}));
+    let mut state = fantastic_ratatui::ViewState::default();
+    state.append("live", "The answer so ");
+    state.append("live", "far");
+    let text = fantastic_ratatui::render_lines_in(&view, &replies, &mut state, 40, 14).join("\n");
+    for want in ["generating true  phase streaming", "The answer so far"] {
+        assert!(text.contains(want), "{want} missing in:\n{text}");
+    }
 }

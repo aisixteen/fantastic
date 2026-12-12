@@ -144,7 +144,13 @@ fn open(kernel: &Arc<Kernel>, who: &AgentId) -> Result<Vec<Held>, Value> {
         .and_then(|m| m.get(OPEN_FIELD).cloned());
     let Some(v) = stored else { return Ok(Vec::new()) };
     serde_json::from_value(v).map_err(|e| {
-        let mut r = refusal(refusal::BAD_ARG, format!("{who}: the record's {OPEN_FIELD} is malformed: {e}"));
+        let mut r = refusal(
+            refusal::BAD_ARG,
+            refusal::text(
+                "inquiry.malformed",
+                &[("who", &who.to_string()), ("field", OPEN_FIELD), ("e", &e.to_string())],
+            ),
+        );
         refusal::with(&mut r, "arg", json!(OPEN_FIELD));
         r
     })
@@ -183,7 +189,10 @@ async fn publish(kernel: &Arc<Kernel>, who: &AgentId, kind: &str, re: i64, asker
 /// `inquiry`: held as open; the pid it runs under is its `re`.
 pub async fn ask(who: &AgentId, a: Inquiry, kernel: &Arc<Kernel>) -> Value {
     let Some(re) = crate::current_task().map(|t| t.0) else {
-        return refusal(refusal::NOT_CONNECTED, format!("{who}: inquiry outside a task — nothing to answer under"));
+        return refusal(
+            refusal::NOT_CONNECTED,
+            refusal::text("inquiry.no_task", &[("who", &who.to_string())]),
+        );
     };
     let ts = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -245,7 +254,13 @@ pub async fn answer(who: &AgentId, a: AnswerInquiry, kernel: &Arc<Kernel>) -> Va
             Err(e) => return e,
         };
         let Some(at) = list.iter().position(|q| q.re == re) else {
-            let mut r = refusal(refusal::NOT_FOUND, format!("{who}: answer_inquiry: no open inquiry {re}"));
+            let mut r = refusal(
+                refusal::NOT_FOUND,
+                refusal::text(
+                    "answer_inquiry.not_open",
+                    &[("who", &who.to_string()), ("re", &re.to_string())],
+                ),
+            );
             refusal::with(&mut r, "arg", json!("re"));
             return r;
         };
@@ -254,13 +269,19 @@ pub async fn answer(who: &AgentId, a: AnswerInquiry, kernel: &Arc<Kernel>) -> Va
         (at, q)
     };
     let Some(asker) = q.asker.clone() else {
-        return refusal(refusal::NOT_FOUND, format!("{who}: answer_inquiry: the inquiry has no asker to answer"));
+        return refusal(
+            refusal::NOT_FOUND,
+            refusal::text("answer_inquiry.no_asker", &[("who", &who.to_string())]),
+        );
     };
     let rid = q.request_id.as_deref().unwrap_or("");
-    let body = format!(
-        "[reply to {re} · {} inquiry]\n{}",
-        who.as_str(),
-        json!({"answer": text, "request_id": rid})
+    let body = refusal::text(
+        "answer_inquiry.reply",
+        &[
+            ("re", &re.to_string()),
+            ("who", who.as_str()),
+            ("answer", &json!({"answer": text, "request_id": rid}).to_string()),
+        ],
     );
     let d = match kernel.defer() {
         Ok(d) => d,
@@ -283,7 +304,13 @@ pub async fn answer(who: &AgentId, a: AnswerInquiry, kernel: &Arc<Kernel>) -> Va
             Some(e) => {
                 let e = e.to_string();
                 reopen(&k, &me, at, q);
-                refusal(refusal::TRANSPORT_ERROR, format!("{me}: answer_inquiry: the answer did not reach {asker}: {e}"))
+                refusal(
+                    refusal::TRANSPORT_ERROR,
+                    refusal::text(
+                        "answer_inquiry.undelivered",
+                        &[("me", &me.to_string()), ("asker", &asker), ("e", &e)],
+                    ),
+                )
             }
             None => {
                 publish(&k, &me, "inquiry_closed", re, Some(asker.as_str())).await;

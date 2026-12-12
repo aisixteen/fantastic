@@ -279,13 +279,18 @@ pub fn is_known_strategy(name: &str) -> bool {
 /// a summary excerpt carries no call syntax of any form, so a task pass never mixes forms
 /// (owner, 2026-12-03).
 fn neutral_calls(text: &str) -> String {
+    let g = crate::grammar::Grammar::shipped();
+    let (to, verb) = (
+        format!("/{}/{}", g.key("routing"), g.route("target_id")),
+        format!("/{}/type", g.key("payload")),
+    );
     let (mut out, mut at) = (String::new(), 0usize);
-    for f in crate::dialect::scan(text) {
+    for f in crate::dialect::scan(g, text) {
         out.push_str(&text[at..f.start]);
         let line = match &f.body {
             crate::dialect::Body::Call(c) => {
-                let to = c.arguments.pointer("/routing/target_id").and_then(Value::as_str);
-                let verb = c.arguments.pointer("/payload/type").and_then(Value::as_str);
+                let to = c.arguments.pointer(&to).and_then(Value::as_str);
+                let verb = c.arguments.pointer(&verb).and_then(Value::as_str);
                 match (to, verb) {
                     (Some(t), Some(v)) => format!("[call {} → {t}: {v}]", c.name),
                     (Some(t), None) => format!("[call {} → {t}]", c.name),

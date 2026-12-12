@@ -42,4 +42,4 @@ pub struct Record {
     pub open_inquiries: Option<Vec<fantastic_kernel::inquiry::Held>>,
 }
 
-fantastic_kernel::record!(Record);
+fantastic_kernel::record!(texts: crate::SCHEMA_TEXTS; Record);

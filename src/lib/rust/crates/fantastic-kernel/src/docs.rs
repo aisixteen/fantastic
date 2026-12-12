@@ -15,6 +15,7 @@ use crate::declared::common::Reflect;
 use crate::declared::{Part, Tier};
 use crate::kernel::Kernel;
 use crate::refusal::{refusal_hint, with, BAD_ARG};
+use crate::verbs::say;
 use serde_json::{json, Map, Value};
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -67,11 +68,8 @@ pub(crate) fn section(
             let names: Vec<&str> = rows.iter().map(|r| r.name).collect();
             let mut r = refusal_hint(
                 BAD_ARG,
-                format!(
-                    "reflect: {id} has no verb {}",
-                    fantastic_bundle::quote_str(v)
-                ),
-                format!("its verbs: {}", names.join(", ")),
+                say("reflect.no_verb", &[("id", id), ("verb", &fantastic_bundle::quote_str(v))]),
+                say("reflect.no_verb.hint", &[("verbs", &names.join(", "))]),
             );
             with(&mut r, "arg", json!("verb"));
             return Err(r);
@@ -219,12 +217,11 @@ pub(crate) fn subtree_filter(
             if !ok {
                 let mut r = refusal_hint(
                     BAD_ARG,
-                    format!(
-                        "reflect: {arg} names {} — not an agent in {}'s tree",
-                        fantastic_bundle::quote_str(x),
-                        target.id.0
+                    say(
+                        "reflect.not_in_tree",
+                        &[("arg", arg), ("name", &fantastic_bundle::quote_str(x)), ("target", &target.id.0)],
                     ),
-                    "reflect with tree='ids' lists the ids",
+                    say("reflect.not_in_tree.hint", &[]),
                 );
                 with(&mut r, "arg", json!(arg));
                 return Err(r);

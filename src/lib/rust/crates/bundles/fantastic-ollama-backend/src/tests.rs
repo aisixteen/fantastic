@@ -4,7 +4,6 @@
 //! / state / assembly behaviour is tested in `fantastic-ai-core`.
 
 use super::*;
-use fantastic_ai::think::{THINK_CLOSE, THINK_OPEN};
 use fantastic_kernel::Agent;
 use fantastic_kernel::Item;
 use serde_json::Map;
@@ -270,7 +269,7 @@ async fn an_envelope_dispatches_and_streams_verbatim() {
 
 /// Join a decoded pass into the text ai-core would see.
 fn decoded_text(chunks: &[Value]) -> String {
-    let mut wrap = ThinkWrap::new();
+    let mut wrap = ThinkWrap::new(fantastic_ai::grammar::Grammar::shipped());
     let mut out: VecDeque<Result<ProviderEvent, ProviderError>> = VecDeque::new();
     for c in chunks {
         decode_chunk_into(c, &mut wrap, &mut out);
@@ -287,6 +286,8 @@ fn decoded_text(chunks: &[Value]) -> String {
 
 #[test]
 fn reasoning_channel_is_wrapped_once_per_pass() {
+    let think_open = fantastic_ai::grammar::Grammar::shipped().think_open();
+    let think_close = fantastic_ai::grammar::Grammar::shipped().think_close();
     // ollama streams a reasoning model's tokens as `message.thinking` and only its
     // conclusion as `message.content`. THREE thinking chunks + one content chunk
     // must produce exactly ONE open and ONE close — per chunk it would be a
@@ -297,21 +298,23 @@ fn reasoning_channel_is_wrapped_once_per_pass() {
         json!({"message": {"thinking": "step three"}}),
         json!({"message": {"content": "the answer"}, "done": true}),
     ]);
-    assert_eq!(text.matches(THINK_OPEN).count(), 1, "one open: {text:?}");
-    assert_eq!(text.matches(THINK_CLOSE).count(), 1, "one close: {text:?}");
+    assert_eq!(text.matches(think_open).count(), 1, "one open: {text:?}");
+    assert_eq!(text.matches(think_close).count(), 1, "one close: {text:?}");
     assert_eq!(
         text,
-        format!("{THINK_OPEN}step one step two step three{THINK_CLOSE}the answer")
+        format!("{think_open}step one step two step three{think_close}the answer")
     );
 }
 
 #[test]
 fn a_thinking_only_chunk_is_not_an_empty_completion() {
+    let think_open = fantastic_ai::grammar::Grammar::shipped().think_open();
+    let think_close = fantastic_ai::grammar::Grammar::shipped().think_close();
     // A model can spend every generated token on `thinking`; reading only
     // `content`, the pass would look like the server wedged. The span closes at
     // end-of-stream even though content never started.
     let text = decoded_text(&[json!({"message": {"thinking": "all of it"}, "done": true})]);
-    assert_eq!(text, format!("{THINK_OPEN}all of it{THINK_CLOSE}"));
+    assert_eq!(text, format!("{think_open}all of it{think_close}"));
     // An explicit `null` on either channel is shape, not content.
     let none = decoded_text(&[json!({"message": {"thinking": null, "content": null}})]);
     assert_eq!(none, "");
@@ -940,6 +943,8 @@ async fn a_body_cut_mid_stream_raises_in_ollamas_words() {
 /// A last NDJSON line with no trailing newline is still a line.
 #[tokio::test]
 async fn a_final_ndjson_line_without_a_newline_still_counts() {
+    let think_open = fantastic_ai::grammar::Grammar::shipped().think_open();
+    let think_close = fantastic_ai::grammar::Grammar::shipped().think_close();
     let tmp = TempDir::new().unwrap();
     let server = MockServer::start().await;
     let body = "{\"message\":{\"content\":\"Hello\"}}\n{\"message\":{\"content\":\" world {\\\"name\\\":\\\"done\\\",\\\"arguments\\\":{}}\"},\"done\":true,\"done_reason\":\"stop\"}";
@@ -983,7 +988,7 @@ async fn a_final_ndjson_line_without_a_newline_still_counts() {
         .filter_map(|e| e.get("text").and_then(Value::as_str))
         .collect();
     assert!(
-        streamed.starts_with(&format!("{THINK_OPEN}hm{THINK_CLOSE}")),
+        streamed.starts_with(&format!("{think_open}hm{think_close}")),
         "{streamed:?}"
     );
 }
@@ -1215,7 +1220,7 @@ async fn http_errors_are_classed_by_the_shared_classifier() {
 
 /// A token streams, then the chunk `error` (issue #945): the errors raised.
 fn error_after_tokens(error: Value) -> ProviderError {
-    let mut wrap = ThinkWrap::new();
+    let mut wrap = ThinkWrap::new(fantastic_ai::grammar::Grammar::shipped());
     let mut out: VecDeque<Result<ProviderEvent, ProviderError>> = VecDeque::new();
     decode_chunk_into(&json!({"message": {"content": "par"}}), &mut wrap, &mut out);
     decode_chunk_into(&error, &mut wrap, &mut out);

@@ -5,7 +5,8 @@
 #      absolute (build.rs hands it D:/… on Windows);
 #   2. the canvas pack.sh packs the page and the base thin client, checks both
 #      where the packer stages them, and fails when one is missing, the page is
-#      tiny, or either still imports a vendor.
+#      tiny, either still imports a vendor, a release pack names the debug page
+#      hook (`__fantastic`, #922) or a debug pack does not.
 # A stub packer stands in for esbuild_pack.sh and writes the files where the
 # real one stages them: $(dirname ZIP)/pack/{bundle,client}.min.js.
 # Run from anywhere: sh src/tui/bundles/fantastic-canvas-page/tests/pack_paths.sh
@@ -61,11 +62,11 @@ fi
 : > "$Z"
 STUB
 
-# run_pack <zip arg> <want exit> <want text in log or -> <label> [stub mode] [stub bytes] [stub tail] [client tail]
-# stub mode: write (both files) | noclient (the page only) | skip (neither)
+# run_pack <zip arg> <want exit> <want text in log or -> <label> [stub mode] [stub bytes] [stub tail] [client tail] [profile]
+# stub mode: write (both files) | noclient (the page only) | skip (neither); profile: PACK_PROFILE (default release)
 run_pack() {
   rc=0
-  (export STUB_MODE=${5:-write} STUB_BYTES=${6:-600000} STUB_TAIL=${7:-} STUB_CLIENT_TAIL=${8:-}
+  (export STUB_MODE=${5:-write} STUB_BYTES=${6:-600000} STUB_TAIL=${7:-} STUB_CLIENT_TAIL=${8:-} PACK_PROFILE=${9:-release}
    cd "$T/src/tui/web/canvas" && sh scripts/pack.sh "$1") > "$T/log" 2>&1 || rc=$?
   if [ "$rc" != "$2" ]; then
     echo "FAIL: $4: exit $rc, want $2" >&2; cat "$T/log" >&2; FAIL=1; return 0
@@ -98,6 +99,21 @@ run_pack "$T/out-f/canvas.zip" 1 "no bundle at .*client.min.js" "missing client 
 
 # (g) a residual bare vendor import in the client is a hard failure.
 run_pack "$T/out-g/canvas.zip" 1 "residual bare vendor import in client.min.js" "residual import in client fails" write 600000 '' 'import("@xterm/xterm")'
+
+# (h) the debug page hook guard (#922): a release page that names the hook fails, naming it.
+run_pack "$T/out-h/canvas.zip" 1 "debug page hook (__fantastic) is in the release bundle.min.js" "release page with the hook fails" write 600000 'Object.defineProperty(w,"__fantastic",{value:h})'
+
+# (i) the same in the release client.
+run_pack "$T/out-i/canvas.zip" 1 "debug page hook (__fantastic) is in the release client.min.js" "release client with the hook fails" write 600000 '' 'window.__fantastic'
+
+# (j) other names that start with it are not the hook: a release page with them packs.
+run_pack "$T/out-j/canvas.zip" 0 - "release page with __fantasticNoise packs" write 600000 'globalThis.__fantasticNoise=1;window.__fantasticWebgl={}'
+
+# (k) a debug page that does not name the hook fails (the guard would be looking for a stale name).
+run_pack "$T/out-k/canvas.zip" 1 "debug page hook (__fantastic) is not in the debug bundle.min.js" "debug page without the hook fails" write 600000 'globalThis.__fantasticNoise=1' '' debug
+
+# (l) a debug page that names the hook packs.
+run_pack "$T/out-l/canvas.zip" 0 - "debug page with the hook packs" write 600000 'Object.defineProperty(w,"__fantastic",{value:h})' '' debug
 
 if [ "$FAIL" != 0 ]; then echo "pack_paths: FAILED" >&2; exit 1; fi
 echo "ok: pack paths and bundle checks"

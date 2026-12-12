@@ -1,0 +1,17 @@
+@@ verb.boot
+Ask the server who it is and list its tools — this agent's verbs. Returns {server, protocol_version, tools:[names], skipped?}. Sent again it RE-LISTS (a server's tools changed); a failure keeps the tools already listed and answers why (`reflect` shows it as `last_error`).
+
+@@ record.McpRecord
+The fields an mcp_client record carries.
+
+@@ record.McpRecord.url
+The MCP server's endpoint: an absolute http(s) URL with a host and no fragment, e.g. https://mcp.example.com/mcp.
+
+@@ record.McpRecord.credentials
+The credential store and ref holding `api_key`, sent as a Bearer key to that host only; absent = keyless.
+
+@@ record.McpRecord.credentials.store
+The credential store agent.
+
+@@ record.McpRecord.credentials.ref
+The ref in that store.

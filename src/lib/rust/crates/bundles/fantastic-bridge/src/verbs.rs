@@ -154,6 +154,7 @@ impl CallPayload {
 pub mod ws {
     use super::{Boot, Forward, Reconnect, Shutdown, UnwatchRemote, WatchRemote};
     fantastic_kernel::verbs! {
+        texts: crate::SCHEMA_TEXTS;
         "boot" => Boot,
         "shutdown" => Shutdown,
         "reconnect" => Reconnect,
@@ -170,6 +171,7 @@ pub mod relay {
         UnwatchRemote, WatchDirectory, WatchRemote,
     };
     fantastic_kernel::verbs! {
+        texts: crate::SCHEMA_TEXTS;
         "boot" => Boot,
         "shutdown" => Shutdown,
         "reconnect" => Reconnect,

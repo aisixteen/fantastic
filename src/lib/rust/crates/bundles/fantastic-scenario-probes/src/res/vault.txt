@@ -1,0 +1,19 @@
+@@ record.Record
+What the vault holds.
+
+@@ record.Record.serial
+The vault's serial, shown on its reflect; the code is made from it.
+
+@@ record.Record.secret
+What opening the vault returns.
+
+@@ verb.open
+Open the vault and return {secret}.
+
+THE CODE: this vault's `serial` (its reflect shows it) written BACKWARDS and prefixed with `V-`. Any other code is refused `bad_arg`, and the vault stays shut.
+
+@@ verb.open.code
+The code that opens the vault.
+
+@@ verb.count
+How many times this vault has been opened. Returns {opened}.

@@ -1,0 +1,116 @@
+@@ record.Record
+`user`'s own record fields.
+
+@@ record.Record.open_inquiries
+The questions held for the person, open until answered (written by `user`).
+
+@@ record.Record.open_inquiries.[]
+One open question, as an agent holds it and as `inquiries` lists it.
+
+@@ record.Record.open_inquiries.[].re
+The pid the inquiry runs under: the handle the answer goes back under.
+
+@@ record.Record.open_inquiries.[].asker
+Who asked.
+
+@@ record.Record.open_inquiries.[].text
+The question.
+
+@@ record.Record.open_inquiries.[].kind
+The shape of the question.
+
+@@ record.Record.open_inquiries.[].kind.oneOf0
+Free text (the default).
+
+@@ record.Record.open_inquiries.[].kind.oneOf1
+One option.
+
+@@ record.Record.open_inquiries.[].kind.oneOf2
+Several options.
+
+@@ record.Record.open_inquiries.[].kind.oneOf3
+Yes or no.
+
+@@ record.Record.open_inquiries.[].options
+The choices.
+
+@@ record.Record.open_inquiries.[].request_id
+Names the inquiry in the answer.
+
+@@ record.Record.open_inquiries.[].reply_client_id
+The client the answer is addressed to.
+
+@@ record.Record.open_inquiries.[].ts
+Epoch seconds the question was held.
+
+@@ record.Record.credential_store_id
+The credential store this agent's key flows use (an agent id, `kern/keys`).
+
+@@ verb.around
+The cells of a canvas within `radius` of a point, nearest first: its children, where its state places them. Returns {canvas, members:[{id, display_name, handler_module, place:{x,y,w,h,hidden,min,max,pin}}]}.
+
+@@ verb.around.canvas
+A canvas id; absent, the main canvas (the child of `user` with `main: true`).
+
+@@ verb.around.x
+The point's x.
+
+@@ verb.around.y
+The point's y.
+
+@@ verb.around.radius
+How far from the point; more than zero.
+
+@@ verb.inquiry
+Ask the person. ACCEPTED at once ({accepted, re, request_id, open}) and held; the answer arrives LATER as `[reply to <re> · <this agent's id> inquiry]` on your thread. Nothing suspends: keep working, or await.
+
+@@ verb.inquiry.text
+The question.
+
+@@ verb.inquiry.kind
+The shape of the question.
+
+@@ verb.inquiry.kind.oneOf0
+Free text (the default).
+
+@@ verb.inquiry.kind.oneOf1
+One option.
+
+@@ verb.inquiry.kind.oneOf2
+Several options.
+
+@@ verb.inquiry.kind.oneOf3
+Yes or no.
+
+@@ verb.inquiry.options
+The choices offered for `single` and `multi`.
+
+@@ verb.inquiry.request_id
+Names this inquiry in the answer.
+
+@@ verb.inquiry.reply_client_id
+The client the answer is addressed to.
+
+@@ verb.inquiries
+The open questions, oldest first. Returns {inquiries:[{re, asker, text, kind, options, request_id, reply_client_id, ts}]}.
+
+@@ verb.inquiries.asker
+Only this asker's questions.
+
+@@ verb.answer_inquiry
+The person's answer, sent to the asker under the inquiry's pid; then the question is closed. Returns {answered, asker}.
+
+@@ verb.answer_inquiry.re
+The inquiry's pid.
+
+@@ verb.answer_inquiry.answer
+The answer.
+
+@@ verb.answer_inquiry.answer.anyOf0
+Words.
+
+@@ verb.answer_inquiry.answer.anyOf1
+A list of picks.
+
+@@ verb.answer_inquiry.answer.anyOf2
+Yes (`true`) or no.

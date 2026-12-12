@@ -41,8 +41,9 @@ All steps run from the repo root, on `main`, with a clean tree.
    for every target, runs the model-free e2e on them and keeps them for 30 days.
    `.github/workflows/release.yml` refuses a ref that is not a tag on `main`, has
    no `## [X.Y.Z]` CHANGELOG section, or has no green CI run on its commit; it
-   publishes that run's archives as the GitHub Release, with `SHA256SUMS` and the
-   CHANGELOG section as the notes.
+   publishes that run's archives as the GitHub Release, with `SHA256SUMS`
+   (of the archives) and the CHANGELOG
+   section as the notes.
 4. **crates.io** (local — the registry token never goes to GitHub).
    ```sh
    CARGO_REGISTRY_TOKEN=… sh scripts/build/crate.sh --publish
@@ -227,3 +228,17 @@ All steps run from the repo root, on `main`, with a clean tree.
   next patch.
 - The registry token is read from the environment and never written into the
   repo or printed.
+- Reproducible rebuild (#599): three generic scripts take a binary name and work
+  in any cargo workspace (the current directory's), so a program built on the
+  crates uses them as they are. `scripts/build/fixed-env.sh <binary> [cargo args]`
+  builds it with `--locked --release` in a fixed environment (SOURCE_DATE_EPOCH
+  from the commit, TZ, locale, umask, no incremental build, the workspace and
+  CARGO_HOME paths remapped) and prints the executable's path;
+  `scripts/build/checksum.sh <binary>` writes `SHA256SUMS` over the raw binary
+  (`<binary>` or `<binary>.exe`, no archives) in the current directory;
+  `scripts/build/verify.sh <binary> <SHA256SUMS> [cargo args]` rebuilds and
+  compares. `scripts/build/tests/repro.sh` checks them on a scratch crate. The
+  release archives are built by `cli.sh`, not by `fixed-env.sh`, and the
+  release workflow writes its own `SHA256SUMS` over the archives, so that file
+  names archives that `verify.sh` does not rebuild (open: `cli.sh` on the fixed
+  environment). Nothing in CI runs `repro.sh`; it is run by hand.

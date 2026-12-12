@@ -13,6 +13,7 @@ pub use fantastic_io_bridge::leg::InboundCall;
 pub struct GetRoutes {}
 
 fantastic_kernel::verbs! {
+    texts: crate::SCHEMA_TEXTS;
     "get_routes" => GetRoutes,
     "inbound_call" => InboundCall,
 }

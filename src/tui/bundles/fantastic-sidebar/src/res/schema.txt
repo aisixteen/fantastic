@@ -1,0 +1,5 @@
+@@ record.Record
+The sidebar's own record fields.
+
+@@ record.Record.parts
+The ids of its children, left to right: the order the page and the TUI draw them in. A child it does not name is not drawn.

@@ -1,7 +1,7 @@
 //! The CALL CHECKER — what a model wrote as a call that is not one.
 //!
 //! A call is `{json}` in OUR form (or the model's own dialect's form, read by
-//! [`crate::dialect`]); the call names ([`TOOLS`]) are known. The checker looks in the
+//! [`crate::dialect`]); the call names (the dialect grammar's [`Grammar::tools`]) are known. The checker looks in the
 //! answer for what carries that vocabulary and is NOT a call of the model's dialect:
 //!
 //! - a call written INSIDE a wrapper tag (`<tool_call>{…}</tool_call>`): the
@@ -20,12 +20,13 @@
 //! columns are counted in characters.
 
 use crate::dialect::{self, Body, Call, Dialect};
+use crate::grammar::Grammar;
 use crate::model_format::fill;
 use crate::model_format::texts::{
     FORM, REPORT_FINISHED, REPORT_HEAD, REPORT_JSON, REPORT_OTHER_FORM, REPORT_WRAPPED, REPORT_WRAPPER_ONLY,
 };
 use crate::tool_parse::markup::{blank_found, open_tags, scan, OpenTag};
-use crate::tool_parse::{defang, TOOLS};
+use crate::tool_parse::defang;
 use regex::Regex;
 use serde_json::{Map, Value};
 use std::sync::OnceLock;
@@ -37,15 +38,25 @@ const SHOWN: usize = 160;
 // The words of a report, the form included, are resource files
 // (`model_format/res/texts/`, #760).
 
-fn json_re() -> &'static Regex {
-    static R: OnceLock<Regex> = OnceLock::new();
-    R.get_or_init(|| {
-        Regex::new(&format!(
-            r#"\{{\s*"(?:name|tool|tool_name|function)"\s*:\s*"({})""#,
-            TOOLS.join("|")
-        ))
-        .expect("json")
-    })
+/// The keys other call shapes name a tool under; the grammar's own name key is read too.
+const NAME_KEYS: [&str; 4] = ["name", "tool", "tool_name", "function"];
+/// The keys other call shapes hold arguments under; the grammar's own arguments key is read too.
+const ARGS_KEYS: [&str; 2] = ["arguments", "parameters"];
+
+/// `key` first, then every entry of `others` that is not `key`.
+fn keys<'k>(key: &'k str, others: &[&'k str]) -> Vec<&'k str> {
+    std::iter::once(key).chain(others.iter().copied().filter(|k| *k != key)).collect()
+}
+
+/// A JSON object opening with a name key and one of `g`'s tool names.
+fn json_re(g: &Grammar) -> Regex {
+    let quote = |v: Vec<&str>| v.into_iter().map(regex::escape).collect::<Vec<_>>().join("|");
+    Regex::new(&format!(
+        r#"\{{\s*"(?:{})"\s*:\s*"({})""#,
+        quote(keys(g.key("name"), &NAME_KEYS)),
+        quote(g.tools().iter().map(String::as_str).collect())
+    ))
+    .expect("json")
 }
 
 /// The placeholder for a destructive command's `command` and `args` (#255).
@@ -175,10 +186,12 @@ fn written(d: &Dialect, call: &Call) -> Option<String> {
 /// The lines for one call's rewrite: the form to write, or, for a destructive exec
 /// call, a `careful:` line with its command left out (#255).
 fn rewrite(d: &Dialect, call: &Call) -> Vec<String> {
+    let g = d.grammar;
+    let (send, payload) = (g.tool("send"), g.key("payload"));
     let payload_of = |c: &Call| -> Args {
-        let obj = match (&c.name[..], &c.arguments) {
-            ("send", Value::Object(a)) => a.get("payload").and_then(Value::as_object).cloned(),
-            (_, Value::Object(a)) => Some(a.clone()),
+        let obj = match &c.arguments {
+            Value::Object(a) if c.name == send => a.get(payload).and_then(Value::as_object).cloned(),
+            Value::Object(a) => Some(a.clone()),
             _ => None,
         };
         obj.map(|o| o.into_iter().collect()).unwrap_or_default()
@@ -188,8 +201,8 @@ fn rewrite(d: &Dialect, call: &Call) -> Vec<String> {
         Some((careful, shown)) => {
             let mut c = call.clone();
             if let Value::Object(a) = &mut c.arguments {
-                let target = if c.name == "send" {
-                    a.get_mut("payload").and_then(Value::as_object_mut)
+                let target = if c.name == send {
+                    a.get_mut(payload).and_then(Value::as_object_mut)
                 } else {
                     Some(a)
                 };
@@ -217,7 +230,7 @@ fn newlines(s: &str, upto: usize) -> usize {
 /// (line, col, the quoted line, its caret) — 1-based, the line windowed to [`SHOWN`]
 /// chars around the span, defanged so the quote cannot arm the reader (`defang` swaps
 /// one char for one, so the caret still lines up).
-fn place(text: &str, start: usize, end: usize) -> (usize, usize, String, String) {
+fn place(g: &Grammar, text: &str, start: usize, end: usize) -> (usize, usize, String, String) {
     let line_start = text[..start].rfind('\n').map_or(0, |i| i + 1);
     let line_end = text[start..].find('\n').map_or(text.len(), |i| i + start);
     let line: Vec<char> = text[line_start..line_end].chars().collect();
@@ -235,7 +248,7 @@ fn place(text: &str, start: usize, end: usize) -> (usize, usize, String, String)
     (
         newlines(text, start) + 1,
         col + 1,
-        format!("{lead}{}", defang(&shown)),
+        format!("{lead}{}", defang(g, &shown)),
         caret,
     )
 }
@@ -252,8 +265,8 @@ fn head(line: usize, col: usize) -> String {
 }
 
 /// The report's three lines: where, the quoted line, the caret and why.
-fn pointed(text: &str, start: usize, end: usize, why: &str) -> Vec<String> {
-    let (line, col, quoted, caret) = place(text, start, end);
+fn pointed(g: &Grammar, text: &str, start: usize, end: usize, why: &str) -> Vec<String> {
+    let (line, col, quoted, caret) = place(g, text, start, end);
     vec![head(line, col), format!("  {quoted}"), format!("  {caret} {why}")]
 }
 
@@ -261,7 +274,7 @@ fn pointed(text: &str, start: usize, end: usize, why: &str) -> Vec<String> {
 /// dispatched; the caret sits under the wrapper, and the call is shown bare — the form to
 /// write.
 fn wrapped_report(d: &Dialect, text: &str, call: &Call, wrapper: &OpenTag) -> String {
-    let mut out = pointed(text, wrapper.start, wrapper.end, REPORT_WRAPPED);
+    let mut out = pointed(d.grammar, text, wrapper.start, wrapper.end, REPORT_WRAPPED);
     out.extend(rewrite(d, call));
     out.push(crate::model_format::map::in_dialect(d, FORM));
     out.join("\n")
@@ -273,16 +286,17 @@ fn wrapped_report(d: &Dialect, text: &str, call: &Call, wrapper: &OpenTag) -> St
 /// call-shaped text, so a call that ran is never followed by a report about its own
 /// wrapper.
 fn wrapper_only(d: &Dialect, answer: &str) -> Option<(OpenTag, String)> {
-    if !scan(answer).is_empty() {
+    let g = d.grammar;
+    if !scan(g, answer).is_empty() {
         return None;
     }
-    let outer = open_tags(answer).into_iter().next()?;
-    let why = fill(REPORT_WRAPPER_ONLY, &[("tag", defang(&answer[outer.start..outer.end]).as_str())]);
-    let mut out = pointed(answer, outer.start, outer.end, &why);
-    out.extend(rewrite(d, &Call { name: "send".into(), arguments: skeleton() }));
+    let outer = open_tags(g, answer).into_iter().next()?;
+    let why = fill(REPORT_WRAPPER_ONLY, &[("tag", defang(g, &answer[outer.start..outer.end]).as_str())]);
+    let mut out = pointed(g, answer, outer.start, outer.end, &why);
+    out.extend(rewrite(d, &Call { name: g.tool("send").into(), arguments: skeleton(g) }));
     // The done path stays open: a finished answer that only wrote a wrapper still ends
     // the chain, as the no-call reminder says.
-    if let Some(done) = written(d, &Call { name: "done".into(), arguments: Value::Object(Map::new()) }) {
+    if let Some(done) = written(d, &Call { name: g.tool("done").into(), arguments: Value::Object(Map::new()) }) {
         out.push(fill(REPORT_FINISHED, &[("done", done.as_str())]));
     }
     out.push(crate::model_format::map::in_dialect(d, FORM));
@@ -290,19 +304,29 @@ fn wrapper_only(d: &Dialect, answer: &str) -> Option<(OpenTag, String)> {
 }
 
 /// The arguments of the call a report shows when the model's own cannot be read.
-fn skeleton() -> Value {
-    serde_json::json!({"routing": {"target_id": "agent id"}, "payload": {"type": "verb"}})
+fn skeleton(g: &Grammar) -> Value {
+    let mut routing = Map::new();
+    routing.insert(g.route("target_id").into(), Value::from("agent id"));
+    let mut payload = Map::new();
+    payload.insert("type".into(), Value::from("verb"));
+    let mut args = Map::new();
+    args.insert(g.key("routing").into(), Value::Object(routing));
+    args.insert(g.key("payload").into(), Value::Object(payload));
+    Value::Object(args)
 }
 
 /// The JSON objects that name a tool, outside every call of the answer: `(start, end, report)`.
 fn foreign(d: &Dialect, answer: &str, covered: &[(usize, usize)]) -> Vec<(usize, String)> {
-    let found: Vec<dialect::Found> = dialect::scan(answer);
+    let g = d.grammar;
+    let found: Vec<dialect::Found> = dialect::scan(g, answer);
     // our calls are blanked, and so is code: a JSON object written in code is shown, not run
-    let masked = crate::tool_parse::markup::code_masked(&blank_found(answer, &found));
+    let masked = crate::tool_parse::markup::code_masked(g, &blank_found(answer, &found));
+    let re = json_re(g);
+    let (name_keys, args_keys) = (keys(g.key("name"), &NAME_KEYS), keys(g.key("arguments"), &ARGS_KEYS));
     let inside = |at: usize| covered.iter().any(|(a, b)| at >= *a && at < *b);
     let mut out: Vec<(usize, usize, String)> = Vec::new();
     let mut at = 0usize;
-    while let Some(m) = json_re().find_at(&masked, at) {
+    while let Some(m) = re.find_at(&masked, at) {
         let mut de = serde_json::Deserializer::from_str(&masked[m.start()..]).into_iter::<Value>();
         let parsed = de.next().and_then(Result::ok);
         let end = m.start() + de.byte_offset().max(m.len());
@@ -311,11 +335,11 @@ fn foreign(d: &Dialect, answer: &str, covered: &[(usize, usize)]) -> Vec<(usize,
             continue;
         }
         let Some(Value::Object(obj)) = parsed else { continue };
-        let name = ["name", "tool", "tool_name", "function"].iter().find_map(|k| obj.get(*k).and_then(Value::as_str));
+        let name = name_keys.iter().find_map(|k| obj.get(*k).and_then(Value::as_str));
         let Some(name) = name else { continue };
-        let args = ["arguments", "parameters"].iter().find_map(|k| obj.get(*k).cloned()).unwrap_or_else(|| Value::Object(Map::new()));
+        let args = args_keys.iter().find_map(|k| obj.get(*k).cloned()).unwrap_or_else(|| Value::Object(Map::new()));
         let call = Call { name: name.to_string(), arguments: args };
-        let mut lines = pointed(answer, m.start(), m.end(), REPORT_JSON);
+        let mut lines = pointed(g, answer, m.start(), m.end(), REPORT_JSON);
         lines.extend(rewrite(d, &call));
         lines.push(crate::model_format::map::in_dialect(d, FORM));
         out.push((m.start(), end, lines.join("\n")));
@@ -327,10 +351,10 @@ fn foreign(d: &Dialect, answer: &str, covered: &[(usize, usize)]) -> Vec<(usize,
 /// rewritten in the model's dialect. Returns the prose without them, and the reports.
 pub(crate) fn other_form(d: &Dialect, prose: &str) -> (String, Vec<String>) {
     let (mut kept, mut reports, mut at) = (String::new(), Vec::new(), 0usize);
-    for f in dialect::scan(prose) {
+    for f in dialect::scan(d.grammar, prose) {
         kept.push_str(&prose[at..f.start]);
         at = f.end;
-        let mut lines = pointed(prose, f.start, f.end, REPORT_OTHER_FORM);
+        let mut lines = pointed(d.grammar, prose, f.start, f.end, REPORT_OTHER_FORM);
         // a whole call is rewritten in the model's form; a broken or cut one is named only
         if let Body::Call(call) = &f.body {
             lines.extend(rewrite(d, call));
@@ -345,7 +369,7 @@ pub(crate) fn other_form(d: &Dialect, prose: &str) -> (String, Vec<String>) {
 /// Every malformed call of the answer with where it starts, in document order,
 /// unbounded. [`check`] reports the first [`MAX_REPORTS`].
 fn found_all(d: &Dialect, answer: &str) -> Vec<(usize, String)> {
-    let scanned = scan(answer);
+    let scanned = scan(d.grammar, answer);
     let mut found: Vec<(usize, String)> = Vec::new();
     let mut covered: Vec<(usize, usize)> = scanned.iter().map(|s| (s.found.start, s.found.end)).collect();
     for s in &scanned {
@@ -357,7 +381,7 @@ fn found_all(d: &Dialect, answer: &str) -> Vec<(usize, String)> {
             // a wrapped call with a fault inside: refused too, and the fault named
             (Some(w), Body::Bad(fault)) => {
                 covered.push((w.start, s.found.end));
-                let mut out = pointed(answer, w.start, w.end, REPORT_WRAPPED);
+                let mut out = pointed(d.grammar, answer, w.start, w.end, REPORT_WRAPPED);
                 out.push(format!("also: the call inside does not parse — {fault}"));
                 out.push(crate::model_format::map::in_dialect(d, FORM));
                 found.push((s.found.start, out.join("\n")));

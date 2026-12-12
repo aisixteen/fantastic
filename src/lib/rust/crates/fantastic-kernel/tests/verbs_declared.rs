@@ -13,6 +13,10 @@ use serde_json::{json, Map, Value};
 use std::sync::Arc;
 use tempfile::TempDir;
 
+/// The descriptions of this file's verb and record schemas, by key.
+static TEXTS: fantastic_kernel::texts::Texts =
+    fantastic_kernel::texts::Texts::new(include_str!("res/verbs_declared.txt"));
+
 /// Say hello to someone, a number of times.
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -48,6 +52,7 @@ pub struct Tally {}
 mod probe_verbs {
     use super::*;
     fantastic_kernel::verbs! {
+        texts: crate::TEXTS;
         "greet" => Greet,
         "tally" => Tally,
     }
@@ -64,7 +69,7 @@ pub struct ProbeRecord {
 
 mod probe_record {
     use super::*;
-    fantastic_kernel::record!(ProbeRecord);
+    fantastic_kernel::record!(texts: crate::TEXTS; ProbeRecord);
 }
 
 struct Probe;
@@ -94,6 +99,7 @@ pub struct Tools0 {}
 mod tools_verbs {
     use super::*;
     fantastic_kernel::verbs! {
+        texts: crate::TEXTS;
         dynamic;
         "tools" => Tools0,
     }
@@ -107,7 +113,7 @@ pub struct ToolsRecord {
 }
 mod tools_record {
     use super::*;
-    fantastic_kernel::record!(ToolsRecord);
+    fantastic_kernel::record!(texts: crate::TEXTS; ToolsRecord);
 }
 
 #[async_trait]
@@ -207,7 +213,7 @@ impl Handler for Probe {
 pub struct OpenRecord {}
 mod open_record {
     use super::*;
-    fantastic_kernel::record!(OpenRecord, open);
+    fantastic_kernel::record!(texts: crate::TEXTS; OpenRecord, open);
 }
 
 struct Open;

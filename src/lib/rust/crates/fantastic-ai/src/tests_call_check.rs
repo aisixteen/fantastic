@@ -3,9 +3,16 @@
 //! a call inside a wrapper tag, a wrapper that holds no call
 //! and a bare JSON call object, each with the call to write instead, in the model's own
 //! dialect.
+//!
+//! The tests of our own form run under both call grammars (#760): each answer and each
+//! call in an expected text is written in the shipped set and read through [`t`]; the
+//! report texts (`REPORT_*`, `FORM`) are resource texts and stay as they are. The tests of
+//! a native dialect run under the shipped set only.
 
+use crate::grammar::sets::{call_in, in_set, json_of, sets};
+use crate::grammar::Grammar;
 use super::{check, risky, MAX_REPORTS};
-use crate::dialect::{by_id, Dialect, DEFAULT_ID};
+use crate::dialect::by_id;
 use crate::model_format::texts::{FORM, REPORT_JSON, REPORT_WRAPPED};
 use crate::think::without_thinking;
 use crate::tool_parse::calls_of;
@@ -14,54 +21,64 @@ use serde_json::json;
 const SEND: &str = "{\"name\":\"send\",\"arguments\":{\"routing\":{\"target_id\":\"files\"},\"payload\":{\"type\":\"reflect\"}}}";
 const DONE: &str = "{\"name\":\"done\",\"arguments\":{}}";
 
-fn ours() -> &'static Dialect {
-    by_id(DEFAULT_ID)
+/// `text`, written in the shipped set, as `g` writes it.
+fn t(g: &Grammar, text: &str) -> String {
+    in_set(g, text)
 }
 
-fn check_ours(answer: &str, ran: usize) -> Vec<String> {
-    check(answer, ran, ours())
+/// The reports on `answer` (written in the shipped set) in our own form under `g`.
+fn check_ours(g: &'static Grammar, answer: &str, ran: usize) -> Vec<String> {
+    check(&t(g, answer), ran, json_of(g))
 }
 
 #[test]
 fn a_call_inside_a_wrapper_is_refused_with_the_bare_rewrite() {
-    let answer = format!("I'll look at the files agent.\n<tool_call>{SEND}</tool_call>");
-    assert!(calls_of(&answer).is_empty(), "a wrapped call is not dispatched");
-    let r = check_ours(&answer, 0);
-    assert_eq!(r.len(), 1, "{r:?}");
-    let want_caret = format!("  ^~~~~~~~~~~ {REPORT_WRAPPED}");
-    assert!(r[0].starts_with("[malformed call — nothing ran] line 2, col 1:\n  <tool_call>"), "{}", r[0]);
-    assert!(r[0].contains(&want_caret), "{}", r[0]);
-    assert!(r[0].contains(&format!("write it as:\n{SEND}")), "{}", r[0]);
-    assert!(r[0].ends_with(FORM), "{}", r[0]);
-    // the quote in the report cannot arm the reader
-    assert!(calls_of(&r[0]).is_empty() || !r[0].contains("<tool_call>{\"name\""), "{}", r[0]);
+    for g in sets() {
+        let answer = t(g, &format!("I'll look at the files agent.\n<tool_call>{SEND}</tool_call>"));
+        assert!(calls_of(g, &answer).is_empty(), "a wrapped call is not dispatched");
+        let r = check_ours(g, &answer, 0);
+        assert_eq!(r.len(), 1, "{r:?}");
+        let want_caret = format!("  ^~~~~~~~~~~ {REPORT_WRAPPED}");
+        assert!(r[0].starts_with("[malformed call — nothing ran] line 2, col 1:\n  <tool_call>"), "{}", r[0]);
+        assert!(r[0].contains(&want_caret), "{}", r[0]);
+        assert!(r[0].contains(&t(g, &format!("write it as:\n{SEND}"))), "{}", r[0]);
+        assert!(r[0].ends_with(FORM), "{}", r[0]);
+        // the quote in the report cannot arm the reader
+        assert!(calls_of(g, &r[0]).is_empty() || !r[0].contains(&t(g, "<tool_call>{\"name\"")), "{}", r[0]);
+    }
 }
 
 /// The wrapper is any tag, not a fixed list of names.
 #[test]
 fn a_call_inside_an_arbitrary_tag_is_refused() {
-    let r = &check_ours(&format!("<foo>\n{SEND}\n</foo>"), 0)[0];
-    assert!(r.starts_with("[malformed call — nothing ran] line 1, col 1:\n  <foo>\n  ^~~~~ "), "{r}");
-    assert!(r.contains(&format!("write it as:\n{SEND}")), "{r}");
+    for g in sets() {
+        let r = &check_ours(g, &format!("<foo>\n{SEND}\n</foo>"), 0)[0];
+        assert!(r.starts_with("[malformed call — nothing ran] line 1, col 1:\n  <foo>\n  ^~~~~ "), "{r}");
+        assert!(r.contains(&t(g, &format!("write it as:\n{SEND}"))), "{r}");
+    }
 }
 
 /// The form to write keeps each argument where the model wrote it: a routing name inside
 /// the payload is the target's argument and stays in the payload.
 #[test]
 fn a_wrapped_call_keeps_a_payload_routing_name_in_its_payload() {
-    let call = "{\"name\":\"send\",\"arguments\":{\"routing\":{\"target_id\":\"kernel\",\"title\":\"drop worker\"},\"payload\":{\"type\":\"delete_agent\",\"id\":\"worker\",\"title\":\"old\"}}}";
-    let r = &check_ours(&format!("<tool_call>{call}</tool_call>"), 0)[0];
-    assert!(r.contains(&format!("write it as:\n{call}")), "{r}");
+    for g in sets() {
+        let call = "{\"name\":\"send\",\"arguments\":{\"routing\":{\"target_id\":\"kernel\",\"title\":\"drop worker\"},\"payload\":{\"type\":\"delete_agent\",\"id\":\"worker\",\"title\":\"old\"}}}";
+        let r = &check_ours(g, &format!("<tool_call>{call}</tool_call>"), 0)[0];
+        assert!(r.contains(&t(g, &format!("write it as:\n{call}"))), "{r}");
+    }
 }
 
 /// The call to write instead is written in the model's own dialect.
 /// A wrapped call with a fault inside is refused too, and the fault is named.
 #[test]
 fn a_malformed_call_inside_a_wrapper_names_its_fault() {
-    let answer = "<tool_call>{\"name\":\"send\",\"arguments\":{\"routing\":</tool_call>";
-    let r = &check_ours(answer, 0)[0];
-    assert!(r.contains("also: the call inside does not parse"), "{r}");
-    assert!(!r.contains("write it as:"), "{r}");
+    for g in sets() {
+        let answer = "<tool_call>{\"name\":\"send\",\"arguments\":{\"routing\":</tool_call>";
+        let r = &check_ours(g, answer, 0)[0];
+        assert!(r.contains("also: the call inside does not parse"), "{r}");
+        assert!(!r.contains("write it as:"), "{r}");
+    }
 }
 
 /// A native model that writes OUR form in its prose: reported, rewritten in its dialect,
@@ -92,152 +109,181 @@ fn the_rewrite_is_in_the_models_own_dialect() {
 
 #[test]
 fn a_json_call_in_another_shape_is_reported_with_the_form_to_write() {
-    let r = &check_ours(
-        "{\"tool\": \"send\", \"parameters\": {\"routing\": {\"target_id\": \"files\"}, \"payload\": {\"type\": \"list\", \"path\": \".\"}}}",
-        0,
-    )[0];
-    assert!(r.contains(REPORT_JSON), "{r}");
-    assert!(
-        r.contains("write it as:\n{\"name\":\"send\",\"arguments\":{\"routing\":{\"target_id\":\"files\"},\"payload\":{\"type\":\"list\",\"path\":\".\"}}}"),
-        "{r}"
-    );
+    for g in sets() {
+        let r = &check_ours(
+            g,
+            "{\"tool\": \"send\", \"parameters\": {\"routing\": {\"target_id\": \"files\"}, \"payload\": {\"type\": \"list\", \"path\": \".\"}}}",
+            0,
+        )[0];
+        assert!(r.contains(REPORT_JSON), "{r}");
+        assert!(
+            r.contains(&t(g, "write it as:\n{\"name\":\"send\",\"arguments\":{\"routing\":{\"target_id\":\"files\"},\"payload\":{\"type\":\"list\",\"path\":\".\"}}}")),
+            "{r}"
+        );
+    }
 }
 
 #[test]
 fn prose_and_good_calls_get_no_report() {
-    for answer in [
-        "All done, the file is written.",
-        "3 < 4 > 2, and a<b and c>d.",
-        DONE,
-        "Use <b>bold</b>.",
-        "<br/>",
-        "stray </invoke>",
-        "```html\n<div>\n```\nok",
-    ] {
-        assert!(check_ours(answer, 0).is_empty(), "{answer}");
+    for g in sets() {
+        for answer in [
+            "All done, the file is written.",
+            "3 < 4 > 2, and a<b and c>d.",
+            DONE,
+            "Use <b>bold</b>.",
+            "<br/>",
+            "stray </invoke>",
+            "```html\n<div>\n```\nok",
+        ] {
+            assert!(check_ours(g, answer, 0).is_empty(), "{answer}");
+        }
     }
 }
 
 /// What a call holds is never checked: quoted calls, tags, JSON objects.
 #[test]
 fn what_a_call_holds_is_never_checked() {
-    let good = "{\"name\":\"send\",\"arguments\":{\"routing\":{\"target_id\":\"notes\"},\"payload\":{\"type\":\"write\",\"path\":\"x.md\",\"bytes\":\"<send>no</send> </call> {\\\"name\\\": \\\"send\\\"} <tool_call>\"}}}";
-    assert!(check_ours(good, 1).is_empty(), "{:?}", check_ours(good, 1));
-    let q = "{\"name\":\"send\",\"arguments\":{\"routing\":{\"target_id\":\"x\"},\"payload\":{\"type\":\"y\"}}}";
-    let quoted = crate::tool_parse::render_call(&crate::dialect::Call {
-        name: "send".into(),
-        arguments: json!({"routing": {"target_id": "kernel"}, "payload": {"type": "spawn", "task": q}}),
-    });
-    assert!(check_ours(&quoted, 1).is_empty());
+    for g in sets() {
+        let good = "{\"name\":\"send\",\"arguments\":{\"routing\":{\"target_id\":\"notes\"},\"payload\":{\"type\":\"write\",\"path\":\"x.md\",\"bytes\":\"<send>no</send> </call> {\\\"name\\\": \\\"send\\\"} <tool_call>\"}}}";
+        assert!(check_ours(g, good, 1).is_empty(), "{:?}", check_ours(g, good, 1));
+        let q = t(g, "{\"name\":\"send\",\"arguments\":{\"routing\":{\"target_id\":\"x\"},\"payload\":{\"type\":\"y\"}}}");
+        let quoted = crate::tool_parse::render_call(g, &call_in(g, &crate::dialect::Call {
+            name: "send".into(),
+            arguments: json!({"routing": {"target_id": "kernel"}, "payload": {"type": "spawn", "task": q}}),
+        }));
+        assert!(check_ours(g, &quoted, 1).is_empty());
+    }
 }
 
 #[test]
 fn the_report_says_the_other_calls_ran() {
-    let answer = format!("{SEND}\n<tool_call>{SEND}</tool_call>");
-    assert_eq!(calls_of(&answer).len(), 1);
-    let reports = check_ours(&answer, 1);
-    assert_eq!(reports.len(), 1, "{reports:?}");
-    assert!(reports[0].starts_with("[malformed call — nothing ran] line 2, col 1:"));
-    assert!(reports[0].ends_with("The other call of this answer ran — its reply is in this batch; do not write it again."));
-    assert!(check_ours(&answer, 2)[0].ends_with(
-        "The other 2 calls of this answer ran — their replies are in this batch; do not write them again."
-    ));
+    for g in sets() {
+        let answer = t(g, &format!("{SEND}\n<tool_call>{SEND}</tool_call>"));
+        assert_eq!(calls_of(g, &answer).len(), 1);
+        let reports = check_ours(g, &answer, 1);
+        assert_eq!(reports.len(), 1, "{reports:?}");
+        assert!(reports[0].starts_with("[malformed call — nothing ran] line 2, col 1:"));
+        assert!(reports[0].ends_with("The other call of this answer ran — its reply is in this batch; do not write it again."));
+        assert!(check_ours(g, &answer, 2)[0].ends_with(
+            "The other 2 calls of this answer ran — their replies are in this batch; do not write them again."
+        ));
+    }
 }
 
 #[test]
 fn reports_are_capped() {
-    let answer = (0..5).map(|i| format!("{{\"tool\":\"done\",\"parameters\":{{\"n\":{i}}}}}")).collect::<Vec<_>>().join("\n");
-    let reports = check_ours(&answer, 0);
-    assert_eq!(reports.len(), MAX_REPORTS);
-    assert!(reports[MAX_REPORTS - 1].ends_with("(2 more malformed calls not shown.)"));
+    for g in sets() {
+        let answer = (0..5).map(|i| format!("{{\"tool\":\"done\",\"parameters\":{{\"n\":{i}}}}}")).collect::<Vec<_>>().join("\n");
+        let reports = check_ours(g, &answer, 0);
+        assert_eq!(reports.len(), MAX_REPORTS);
+        assert!(reports[MAX_REPORTS - 1].ends_with("(2 more malformed calls not shown.)"));
+    }
 }
 
 #[test]
 fn a_long_line_is_windowed_and_the_caret_follows() {
-    let answer = format!("{}{{\"tool\":\"done\",\"parameters\":{{}}}}", "x".repeat(100));
-    let r = &check_ours(&answer, 0)[0];
-    let lines: Vec<&str> = r.split('\n').collect();
-    let (quoted, caret) = (lines[1], lines[2]);
-    assert!(quoted.starts_with("  …") && caret.trim_start().starts_with('^'));
-    let q = quoted.chars().position(|c| c == '{').expect("the object's {");
-    let k = caret.chars().position(|c| c == '^').expect("^");
-    assert_eq!(q, k, "{quoted}\n{caret}");
+    for g in sets() {
+        let answer = t(g, &format!("{}{{\"tool\":\"done\",\"parameters\":{{}}}}", "x".repeat(100)));
+        let r = &check_ours(g, &answer, 0)[0];
+        let lines: Vec<&str> = r.split('\n').collect();
+        let (quoted, caret) = (lines[1], lines[2]);
+        assert!(quoted.starts_with("  …") && caret.trim_start().starts_with('^'));
+        let q = quoted.chars().position(|c| c == '{').expect("the object's {");
+        let k = caret.chars().position(|c| c == '^').expect("^");
+        assert_eq!(q, k, "{quoted}\n{caret}");
+    }
 }
 
 #[test]
 fn a_multibyte_line_keeps_the_caret_under_the_token() {
-    // byte offsets differ from char columns here; the report counts chars
-    let r = &check_ours("é→ {\"tool\":\"done\",\"parameters\":{}}", 0)[0];
-    assert!(r.starts_with("[malformed call — nothing ran] line 1, col 4:\n  é→ "), "{r}");
-    assert!(r.contains("\n     ^~~~~"), "{r}");
+    for g in sets() {
+        // byte offsets differ from char columns here; the report counts chars
+        let r = &check_ours(g, "é→ {\"tool\":\"done\",\"parameters\":{}}", 0)[0];
+        assert!(r.starts_with("[malformed call — nothing ran] line 1, col 4:\n  é→ "), "{r}");
+        assert!(r.contains("\n     ^~~~~"), "{r}");
+    }
 }
 
 /// An answer with no call at all whose tag is left open names the wrapper and shows the
 /// form to write and the done line.
 #[test]
 fn an_empty_wrapper_gets_the_wrapper_report() {
-    let r = check_ours("<tool_call>\n<function_calls>\n<function_calls>\n</function_calls>", 0);
-    assert_eq!(r.len(), 1, "{r:?}");
-    assert!(r[0].starts_with("[malformed call — nothing ran] line 1, col 1:\n  <tool_call>\n  ^~~~~~~~~~~ "), "{}", r[0]);
-    assert!(r[0].contains("`<tool_call>` holds no call"), "{}", r[0]);
-    assert!(r[0].contains("write it as:\n{\"name\":\"send\""), "{}", r[0]);
-    assert!(r[0].contains(&format!("If it is finished, end the chain explicitly: {DONE}")), "{}", r[0]);
+    for g in sets() {
+        let r = check_ours(g, "<tool_call>\n<function_calls>\n<function_calls>\n</function_calls>", 0);
+        assert_eq!(r.len(), 1, "{r:?}");
+        assert!(r[0].starts_with("[malformed call — nothing ran] line 1, col 1:\n  <tool_call>\n  ^~~~~~~~~~~ "), "{}", r[0]);
+        assert!(r[0].contains("`<tool_call>` holds no call"), "{}", r[0]);
+        assert!(r[0].contains(&t(g, "write it as:\n{\"name\":\"send\"")), "{}", r[0]);
+        assert!(r[0].contains(&format!("If it is finished, end the chain explicitly: {}", t(g, DONE))), "{}", r[0]);
+    }
 }
 
 #[test]
 fn an_open_wrapper_after_prose_is_named() {
-    let r = &check_ours("I'll look at the files.\n<tool_call>", 0)[0];
-    assert!(r.starts_with("[malformed call — nothing ran] line 2, col 1:\n  <tool_call>"), "{r}");
+    for g in sets() {
+        let r = &check_ours(g, "I'll look at the files.\n<tool_call>", 0)[0];
+        assert!(r.starts_with("[malformed call — nothing ran] line 2, col 1:\n  <tool_call>"), "{r}");
+    }
 }
 
 /// A wrapper is only a wrapper while it is open: a closed one with no call in it is
 /// nothing to report.
 #[test]
 fn a_closed_empty_wrapper_is_not_reported() {
-    assert!(check_ours("<tool_call></tool_call>", 0).is_empty());
+    for g in sets() {
+        assert!(check_ours(g, "<tool_call></tool_call>", 0).is_empty());
+    }
 }
 
 /// A closed tag before a call wraps nothing: the call runs and nothing is reported.
 #[test]
 fn a_call_after_a_closed_tag_is_not_wrapped() {
-    let answer = format!("<b>x</b> {SEND}");
-    assert_eq!(calls_of(&answer).len(), 1);
-    assert!(check_ours(&answer, 1).is_empty());
+    for g in sets() {
+        let answer = t(g, &format!("<b>x</b> {SEND}"));
+        assert_eq!(calls_of(g, &answer).len(), 1);
+        assert!(check_ours(g, &answer, 1).is_empty());
+    }
 }
 
 /// Thinking is stripped before the answer is read: a call after `</think>` runs, and one
 /// inside `<think>` is not an answer call at all.
 #[test]
 fn a_call_after_think_runs_and_one_inside_think_does_not() {
-    let answer = format!("<think>plan {SEND}</think>\n{SEND}");
-    let stripped = without_thinking(&answer);
-    assert_eq!(calls_of(&stripped).len(), 1);
-    assert!(check_ours(&stripped, 1).is_empty());
+    for g in sets() {
+        let answer = t(g, &format!("<think>plan {SEND}</think>\n{SEND}"));
+        let stripped = without_thinking(g, &answer);
+        assert_eq!(calls_of(g, &stripped).len(), 1);
+        assert!(check_ours(g, &stripped, 1).is_empty());
+    }
 }
 
 /// A tag-shaped token in inline code or a fence is code, not a wrapper.
 #[test]
 fn code_is_not_a_wrapper() {
-    for prose in ["The helper returns `Vec<String>`.", "```html\n<div>\n```", "if a<b and c>d then", "line `line<br>` ends"] {
-        let answer = format!("{prose}\n{SEND}");
-        assert_eq!(calls_of(&answer).len(), 1, "{prose}");
-        assert!(check_ours(&answer, 1).is_empty(), "{prose}: {:?}", check_ours(&answer, 1));
+    for g in sets() {
+        for prose in ["The helper returns `Vec<String>`.", "```html\n<div>\n```", "if a<b and c>d then", "line `line<br>` ends"] {
+            let answer = t(g, &format!("{prose}\n{SEND}"));
+            assert_eq!(calls_of(g, &answer).len(), 1, "{prose}");
+            assert!(check_ours(g, &answer, 1).is_empty(), "{prose}: {:?}", check_ours(g, &answer, 1));
+        }
+        assert!(check_ours(g, "returns `Vec<String>` and nothing else", 0).is_empty());
     }
-    assert!(check_ours("returns `Vec<String>` and nothing else", 0).is_empty());
 }
 
 /// A backtick inside a call's argument must not open a code span that runs on past the
 /// call and hides a wrapper after it.
 #[test]
 fn a_backtick_inside_a_call_argument_does_not_hide_a_wrapper_after_it() {
-    let answer = format!(
-        "{{\"name\":\"send\",\"arguments\":{{\"routing\":{{\"target_id\":\"a\"}},\"payload\":{{\"type\":\"run\",\"cmd\":\"echo `x\"}}}}}}\n<tool_call>`y` {SEND}</tool_call>"
-    );
-    assert_eq!(calls_of(&answer).len(), 1);
-    let r = check_ours(&answer, 1);
-    assert_eq!(r.len(), 1, "{r:?}");
-    assert!(r[0].starts_with("[malformed call — nothing ran] line 2, col 1:\n  <tool_call>"), "{}", r[0]);
-    assert!(r[0].ends_with("The other call of this answer ran — its reply is in this batch; do not write it again."), "{}", r[0]);
+    for g in sets() {
+        let answer = t(g, &format!(
+            "{{\"name\":\"send\",\"arguments\":{{\"routing\":{{\"target_id\":\"a\"}},\"payload\":{{\"type\":\"run\",\"cmd\":\"echo `x\"}}}}}}\n<tool_call>`y` {SEND}</tool_call>"
+        ));
+        assert_eq!(calls_of(g, &answer).len(), 1);
+        let r = check_ours(g, &answer, 1);
+        assert_eq!(r.len(), 1, "{r:?}");
+        assert!(r[0].starts_with("[malformed call — nothing ran] line 2, col 1:\n  <tool_call>"), "{}", r[0]);
+        assert!(r[0].ends_with("The other call of this answer ran — its reply is in this batch; do not write it again."), "{}", r[0]);
+    }
 }
 
 /// #255: each destructive pattern is named; benign commands and other verbs are not.
@@ -275,31 +321,37 @@ fn risky_names_each_destructive_pattern() {
 /// #255: a wrapped exec call that stashes is not rewritten ready to run.
 #[test]
 fn a_wrapped_exec_call_that_stashes_is_not_rewritten_ready_to_run() {
-    let answer = "<tool_call>{\"name\":\"send\",\"arguments\":{\"routing\":{\"target_id\":\"exec\"},\"payload\":{\"type\":\"start\",\"command\":\"sh\",\"args\":[\"-c\",\"cd wt && git stash && cargo test\"]}}}</tool_call>";
-    let r = &check_ours(answer, 0)[0];
-    assert!(r.contains("careful: this command runs `git stash`"), "{r}");
-    let form = r.split_once("write it as:\n").unwrap().1;
-    assert!(!form.contains("git stash"), "{r}");
-    assert!(form.contains("\"command\":\"LEFT OUT — write the command yourself\""), "{r}");
-    assert!(form.contains("\"routing\":{\"target_id\":\"exec\"}"), "{r}");
+    for g in sets() {
+        let answer = "<tool_call>{\"name\":\"send\",\"arguments\":{\"routing\":{\"target_id\":\"exec\"},\"payload\":{\"type\":\"start\",\"command\":\"sh\",\"args\":[\"-c\",\"cd wt && git stash && cargo test\"]}}}</tool_call>";
+        let r = &check_ours(g, answer, 0)[0];
+        assert!(r.contains("careful: this command runs `git stash`"), "{r}");
+        let form = r.split_once("write it as:\n").unwrap().1;
+        assert!(!form.contains("git stash"), "{r}");
+        assert!(form.contains("\"command\":\"LEFT OUT — write the command yourself\""), "{r}");
+        assert!(form.contains(&t(g, "\"routing\":{\"target_id\":\"exec\"}")), "{r}");
+    }
 }
 
 /// #255: an exec call with rm -rf is shown without its command, also from a bare JSON call.
 #[test]
 fn a_json_exec_call_in_another_shape_with_rm_rf_is_shown_without_its_command() {
-    let answer = "{\"tool\": \"send\", \"parameters\": {\"routing\": {\"target_id\": \"exec\"}, \"payload\": {\"type\": \"run\", \"command\": \"rm\", \"args\": [\"-rf\", \"/tmp/x\"]}}}";
-    let r = &check_ours(answer, 0)[0];
-    assert!(r.contains("careful: this command runs `rm -rf`,"), "{r}");
-    let form = r.split_once("write it as:\n").unwrap().1;
-    assert!(!form.contains("-rf"), "{r}");
+    for g in sets() {
+        let answer = "{\"tool\": \"send\", \"parameters\": {\"routing\": {\"target_id\": \"exec\"}, \"payload\": {\"type\": \"run\", \"command\": \"rm\", \"args\": [\"-rf\", \"/tmp/x\"]}}}";
+        let r = &check_ours(g, answer, 0)[0];
+        assert!(r.contains("careful: this command runs `rm -rf`,"), "{r}");
+        let form = r.split_once("write it as:\n").unwrap().1;
+        assert!(!form.contains("-rf"), "{r}");
+    }
 }
 
 /// #255: a harmless exec call is still rewritten whole, with no careful line.
 #[test]
 fn a_harmless_exec_call_is_still_rewritten_whole() {
-    let answer = "<tool_call>{\"name\":\"send\",\"arguments\":{\"routing\":{\"target_id\":\"exec\"},\"payload\":{\"type\":\"start\",\"command\":\"sh\",\"args\":[\"-c\",\"cargo test -p fantastic-ai-core\"]}}}</tool_call>";
-    let r = &check_ours(answer, 0)[0];
-    assert!(!r.contains("careful:"), "{r}");
-    let form = r.split_once("write it as:\n").unwrap().1;
-    assert!(form.contains("cargo test -p fantastic-ai-core"), "{r}");
+    for g in sets() {
+        let answer = "<tool_call>{\"name\":\"send\",\"arguments\":{\"routing\":{\"target_id\":\"exec\"},\"payload\":{\"type\":\"start\",\"command\":\"sh\",\"args\":[\"-c\",\"cargo test -p fantastic-ai-core\"]}}}</tool_call>";
+        let r = &check_ours(g, answer, 0)[0];
+        assert!(!r.contains("careful:"), "{r}");
+        let form = r.split_once("write it as:\n").unwrap().1;
+        assert!(form.contains("cargo test -p fantastic-ai-core"), "{r}");
+    }
 }

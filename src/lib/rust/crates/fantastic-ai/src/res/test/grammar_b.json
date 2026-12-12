@@ -1,0 +1,5 @@
+{"think":{"open":"<ponder>","close":"</ponder>"},
+ "xml":{"call_open":"<call tool=\"","name_close":"\">","call_close":"</call>","argument_open":"<arg key=\"","argument_close":"</arg>"},
+ "keys":{"name":"tool_name","arguments":"args","routing":"route","payload":"body"},
+ "tools":{"send":"send","done":"finish","inquiry_answer":"reply_inquiry","keep":"pin","line_summary":"status_line","stop":"halt"},
+ "routing":{"target_id":"dest","to":"dests","re":"about","reply_to":"answer_to","title":"subject","timeout":"wait_s","retries":"attempts","id":"ref"}}

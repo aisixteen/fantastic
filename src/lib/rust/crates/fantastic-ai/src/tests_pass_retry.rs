@@ -4,6 +4,7 @@
 //! tag is no longer cut and corrected by the router, it fails the attempt and is
 //! re-asked inside the pass.
 
+use crate::grammar::Grammar;
 use super::*;
 use crate::agent_loop::{run_generation, GenFailure, Generation};
 use crate::tests::{qwen_text, H_BAD, H_DONE};
@@ -1042,7 +1043,7 @@ async fn held_call_emits_once() {
     );
     let steps = Steps::new(vec![Step::says(&sent, QWEN)]);
     let (text, _) = answered(generate(&kernel, &backend, &steps).await);
-    assert_eq!(crate::tool_parse::calls_of(&text).len(), 1, "{text}");
+    assert_eq!(crate::tool_parse::calls_of(Grammar::shipped(), &text).len(), 1, "{text}");
     assert!(text.contains(&internal), "{text}");
     assert!(!text.contains("tool_call"), "{text}");
 }

@@ -10,4 +10,4 @@ pub struct Record {
     pub paused: Option<bool>,
 }
 
-fantastic_kernel::record!(Record);
+fantastic_kernel::record!(texts: crate::SCHEMA_TEXTS; Record);

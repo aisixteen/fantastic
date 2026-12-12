@@ -721,10 +721,11 @@ impl Kernel {
         {
             let mut r = crate::refusal::refusal_hint(
                 crate::refusal::BAD_ARG,
-                format!(
-                    "cancel: task {task_id} ({verb}) is a kernel service task — not cancellable"
+                crate::refusal::text(
+                    "cancel.service_task",
+                    &[("task_id", &task_id.to_string()), ("verb", &verb.to_string())],
                 ),
-                "it runs for the life of the kernel and stays listed in ps; kernel_stop ends it",
+                crate::refusal::text("cancel.service_task.hint", &[]),
             );
             crate::refusal::with(&mut r, "arg", json!("task_id"));
             return r;

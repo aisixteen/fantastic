@@ -26,6 +26,7 @@ impl Provider for Words {
 mod provider_verbs {
     use crate::declared::{Complete, Models, SetDefaultModel};
     fantastic_kernel::verbs! {
+        texts: fantastic_kernel::test_support::NO_TEXTS;
         "complete" => Complete,
         "models" => Models,
         "set_default_model" => SetDefaultModel,

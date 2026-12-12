@@ -6,6 +6,11 @@
 //! whole page and nothing is written beside it.
 //!
 //! A failed pack FAILS THE BUILD — a binary without its page is not a build.
+//!
+//! The page follows the binary's profile: a build with debug assertions packs
+//! `PACK_PROFILE=debug` (unminified, with the debug page hook `window.__fantastic`, #922),
+//! any other `PACK_PROFILE=release` (minified, no hook; `pack.sh` fails a release pack that
+//! names it).
 
 use std::path::PathBuf;
 use std::process::Command;
@@ -24,11 +29,14 @@ fn main() {
     let pack_dir = PathBuf::from(std::env::var("OUT_DIR").expect("cargo sets it")).join("canvas-pack");
     std::fs::create_dir_all(&pack_dir).expect("create the pack dir under OUT_DIR");
     let zip = pack_dir.join("canvas.zip");
+    // cargo sets CARGO_CFG_DEBUG_ASSERTIONS for a build script when the profile has debug assertions
+    let profile = if std::env::var_os("CARGO_CFG_DEBUG_ASSERTIONS").is_some() { "debug" } else { "release" };
     let out = Command::new("sh")
         .arg("scripts/pack.sh")
         // Forward slashes: Git-for-Windows sh mangles `D:\…` (esbuild_pack.sh makes it absolute).
         .arg(zip.to_string_lossy().replace('\\', "/"))
         .current_dir(&app)
+        .env("PACK_PROFILE", profile)
         .output()
         .expect("sh runs");
     if !out.status.success() {

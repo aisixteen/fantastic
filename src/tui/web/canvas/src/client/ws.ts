@@ -194,6 +194,18 @@ export class Ws {
     return this.sendCall(target, { type: "run", command: argv[0], args: argv.slice(1) });
   }
 
+  /** The exec agent `target`'s job table now: `status` on it (not a web method), sent as the
+   *  page's leg under its own line (#1002). Never rejects. */
+  status(target: string): Promise<Answer> {
+    return this.sendCall(target, { type: "status" });
+  }
+
+  /** The scheduler `target`'s schedules now: `list` on it (not a web method), sent as the
+   *  page's leg under its own line (#1002). Never rejects. */
+  schedules(target: string): Promise<Answer> {
+    return this.sendCall(target, { type: "list" });
+  }
+
   /** The kernel's own `reflect` of `target` (not a web method): what the page hands a
    *  renderer as `ctx.reflect`. `args` are the reflect's own flags. Never rejects. */
   reflect(target: string, args: Record<string, unknown> = {}): Promise<Answer> {

@@ -39,7 +39,7 @@ pub struct Boot {}
 
 mod declared {
     use super::Boot;
-    fantastic_kernel::verbs! { "boot" => Boot }
+    fantastic_kernel::verbs! { texts: crate::SCHEMA_TEXTS; "boot" => Boot }
 }
 
 /// The fields a static_loader record carries.
@@ -50,7 +50,7 @@ pub struct LoaderRecord {
     pub manifest: Option<String>,
 }
 
-fantastic_kernel::record!(LoaderRecord);
+fantastic_kernel::record!(texts: crate::SCHEMA_TEXTS; LoaderRecord);
 
 /// What the bundle is for — its one short man text.
 const MAN: &str = include_str!("res/man.txt");
@@ -404,3 +404,7 @@ impl Handler for StaticLoaderBundle {
 
 #[cfg(test)]
 mod tests;
+
+/// The descriptions of this crate's verb and record schemas, by key (#760).
+pub(crate) static SCHEMA_TEXTS: fantastic_kernel::texts::Texts =
+    fantastic_kernel::texts::Texts::new(include_str!("res/schema.txt"));

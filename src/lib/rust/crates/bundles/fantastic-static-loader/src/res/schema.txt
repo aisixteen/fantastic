@@ -1,0 +1,8 @@
+@@ verb.boot
+Hydrate the declared roster — kernel bookkeeping at boot.
+
+@@ record.LoaderRecord
+The fields a static_loader record carries.
+
+@@ record.LoaderRecord.manifest
+The path of the YAML manifest that declares the roster.

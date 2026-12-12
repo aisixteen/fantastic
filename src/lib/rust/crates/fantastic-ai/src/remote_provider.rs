@@ -35,7 +35,7 @@ use serde_json::{json, Map, Value};
 
 use crate::declared::{Complete, SetDefaultModel};
 use crate::provider::{Provider, ProviderError, ProviderEvent, ProviderReport, ProviderStream, Unconfigured};
-use crate::think::{ThinkMeter, THINKING_CUT, THINK_CLOSE};
+use crate::think::{ThinkMeter, THINKING_CUT};
 
 /// The event type a provider's tokens carry on its stream.
 pub const TOKEN_EVENT: &str = "provider_token";
@@ -497,9 +497,10 @@ pub async fn complete(agent_id: &AgentId, args: &Complete, kernel: &Arc<Kernel>,
 /// The thinking ends here, past the cap: its span is closed (on the stream too) and the
 /// request is dropped by the caller.
 async fn cut_thinking(agent_id: &AgentId, kernel: &Arc<Kernel>, rid: &str, whole: &mut String) {
-    whole.push_str(THINK_CLOSE);
+    let close = crate::grammar::Grammar::shipped().think_close();
+    whole.push_str(close);
     kernel
-        .emit_quiet(agent_id, json!({"type": TOKEN_EVENT, "rid": rid, "text": THINK_CLOSE}))
+        .emit_quiet(agent_id, json!({"type": TOKEN_EVENT, "rid": rid, "text": close}))
         .await;
 }
 
@@ -525,7 +526,7 @@ fn harness_meter(args: &Complete, provider: &dyn Provider) -> Option<ThinkMeter>
         Some(Ok(Value::Object(m))) => m,
         _ => Map::new(),
     };
-    crate::record::thinking_cap(&knobs).map(ThinkMeter::new)
+    crate::record::thinking_cap(&knobs).map(|budget| ThinkMeter::new(crate::grammar::Grammar::shipped(), budget))
 }
 
 fn failed(rid: &str, e: &ProviderError) -> Value {

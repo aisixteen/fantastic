@@ -10,7 +10,7 @@ use std::time::Duration;
 use async_trait::async_trait;
 use fantastic_kernel::bootstrap::{bootstrap, BootstrapOptions};
 use fantastic_kernel::bundle::{BundleError, BundleRegistry, Handler, Reply};
-use fantastic_kernel::executions::{CutCall, CUT_BY_RESTART};
+use fantastic_kernel::executions::{CutCall, cut_by_restart};
 use fantastic_kernel::test_support::{as_agent, register_root_loader, grant};
 use fantastic_kernel::{AgentId, Item, Kernel, Outcome};
 use fantastic_ram_store::RamStoreBundle;
@@ -170,7 +170,7 @@ async fn a_call_cut_by_a_restart_is_a_dead_letter_told_once_to_its_caller_and_ta
         .find(|e| e["id"] == json!(hung))
         .unwrap_or_else(|| panic!("the cut call is in the ledger: {entries:?}"));
     assert_eq!(cut["status"], json!("cancelled"), "{cut}");
-    assert_eq!(cut["outcome"]["error"], json!(CUT_BY_RESTART), "{cut}");
+    assert_eq!(cut["outcome"]["error"], json!(cut_by_restart()), "{cut}");
     // (the one in flight is this `ledger` read itself, on the root)
     assert!(
         entries

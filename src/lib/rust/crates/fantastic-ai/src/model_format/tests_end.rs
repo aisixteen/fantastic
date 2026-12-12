@@ -2,6 +2,7 @@
 //! block, or the same call three times in a row ends it, in every call form; the live
 //! reader reads only the stable prefix and drops the stream there.
 
+use crate::grammar::Grammar;
 use super::end::{end_of, settle, End, Live};
 use super::of;
 use crate::dialect::{DEFAULT_ID, XML_ID};
@@ -127,7 +128,7 @@ fn send(id: &str) -> String {
 fn closing_forms() -> Vec<&'static str> {
     let ids: Vec<&'static str> = crate::dialect::ids()
         .into_iter()
-        .filter(|id| *id == DEFAULT_ID || crate::dialect::closes_block(&nope(id)))
+        .filter(|id| *id == DEFAULT_ID || crate::dialect::closes_block(Grammar::shipped(), &nope(id)))
         .collect();
     let skipped: Vec<_> = crate::dialect::ids().into_iter().filter(|id| !ids.contains(id)).collect();
     assert_eq!(skipped, ["inkling"], "only a form whose block ends with its message has no closer");
@@ -140,8 +141,8 @@ fn unclosed(id: &str, block: &str) -> String {
     if id == DEFAULT_ID {
         return b.strip_suffix('}').expect("a JSON call ends with }").to_string();
     }
-    let (_, close) = crate::dialect::NATIVE_BLOCKS
-        .iter()
+    let (_, close) = crate::dialect::native_blocks(Grammar::shipped())
+        .into_iter()
         .filter(|(_, c)| b.ends_with(c))
         .max_by_key(|(_, c)| c.len())
         .expect("a native block ends with its closer");
