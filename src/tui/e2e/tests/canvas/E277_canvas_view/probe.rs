@@ -125,6 +125,8 @@ async fn body(rig: &mut Rig, pg: &Page, r: &mut Checks, info: &mut Map<String, V
     ok &= head.as_deref() == Some("none") && resize.as_deref() == Some("none") && !hint;
     r.set("3 fit: the first agent fills the pane, no head, no back", ok);
     // the list shows the whole kernel (its Full switch): the agent fit shows, and the sidebar's own row, are rows then
+    // the page was reloaded in step 2: the list is drawn again before its switch is pointed at
+    ui.until(30.0, || async { Ok(list.shown().await? && !list.rows().await?.is_empty()) }).await?;
     list.set_full(true).await?;
     // 10: the list highlights the agent fit shows at start (it was not clicked)
     let hl = ui.until(20.0, || async { Ok(list.selected().await?.as_deref() == Some(FIRST)) }).await?;
