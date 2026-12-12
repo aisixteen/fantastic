@@ -30,7 +30,20 @@
 //! that cannot be acted on costs the same as no reply.
 
 use fantastic_bundle::quote_str;
+use crate::texts::Texts;
 use serde_json::{Map, Value};
+
+#[cfg(any(test, feature = "test-support"))]
+pub mod check;
+
+/// The kernel's refusal and error texts (`refusal/res/refusals.txt`).
+pub static TEXTS: Texts = Texts::new(include_str!("refusal/res/refusals.txt"));
+
+/// The kernel text `key` with its parameters filled ([`Texts::render`]).
+#[must_use]
+pub fn text(key: &str, params: &[(&str, &str)]) -> String {
+    TEXTS.render(key, params)
+}
 
 /// The call gate said no (carries `side`).
 pub const UNAUTHORIZED: &str = "unauthorized";
@@ -205,7 +218,10 @@ pub const RESERVED_ID: &str = "kernel";
 /// `<verb>: <arg> required` — the commonest refusal, spelled once.
 #[must_use]
 pub fn missing(verb: &str, arg: &str) -> Value {
-    let mut v = refusal(MISSING_ARG, format!("{verb}: {arg} required"));
+    let mut v = refusal(
+        MISSING_ARG,
+        text("missing_arg", &[("verb", verb), ("arg", arg)]),
+    );
     with(&mut v, "arg", Value::String(arg.to_string()));
     v
 }
@@ -213,7 +229,10 @@ pub fn missing(verb: &str, arg: &str) -> Value {
 /// Present but unusable — say what was WANTED, not just that it was wrong.
 #[must_use]
 pub fn bad(verb: &str, arg: &str, want: &str) -> Value {
-    let mut v = refusal(BAD_ARG, format!("{verb}: {arg} must be {want}"));
+    let mut v = refusal(
+        BAD_ARG,
+        text("bad_arg", &[("verb", verb), ("arg", arg), ("want", want)]),
+    );
     with(&mut v, "arg", Value::String(arg.to_string()));
     v
 }
@@ -228,9 +247,8 @@ pub fn bad(verb: &str, arg: &str, want: &str) -> Value {
 pub fn not_here(verb: &str, id: &str) -> Value {
     let mut v = refusal_hint(
         NOT_HERE,
-        format!("{verb} is a kernel verb — {id} does not answer it"),
-        "address the kernel root ('kernel'); name the agent you mean in \
-         `parent_id` / `id`",
+        text("not_here", &[("verb", verb), ("id", id)]),
+        text("not_here.hint", &[]),
     );
     with(&mut v, "verb", Value::String(verb.to_string()));
     v
@@ -256,7 +274,8 @@ pub fn not_allowed(arg: &str, error: impl Into<String>, hint: impl Into<String>)
 /// by the one path.
 #[must_use]
 pub fn unknown_agent(agent_id: &str) -> Value {
-    let mut v = refusal(UNKNOWN_AGENT, format!("no agent {}", quote_str(agent_id)));
+    let quoted = quote_str(agent_id);
+    let mut v = refusal(UNKNOWN_AGENT, text("unknown_agent", &[("id", &quoted)]));
     // An id wrapped in angle brackets is structurally a SLOT, not a name — no id
     // this kernel mints can contain them (`{bundle}_{hex6}` or a bundle name), so
     // this costs no guessing.
@@ -264,10 +283,7 @@ pub fn unknown_agent(agent_id: &str) -> Value {
         with(
             &mut v,
             "hint",
-            Value::String(format!(
-                "{} is a PLACEHOLDER from an example, not an id.",
-                quote_str(agent_id)
-            )),
+            Value::String(text("unknown_agent.placeholder_hint", &[("id", &quoted)])),
         );
     }
     v

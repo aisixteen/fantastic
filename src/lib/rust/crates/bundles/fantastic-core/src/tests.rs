@@ -988,3 +988,20 @@ async fn a_loader_root_outside_the_state_folder_is_refused() {
     assert!(text.contains("escapes"), "{out:?}");
     fantastic_kernel::bootstrap::shutdown(&tmp.path().join(".fantastic")).unwrap();
 }
+
+/// The bundle's resource file loads, and every call names a key it holds with
+/// exactly its parameters (#760).
+#[test]
+fn the_refusal_texts_match_their_calls() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let problems = fantastic_kernel::refusal::check::check_sources(&TEXTS, &root);
+    assert!(problems.is_empty(), "{problems:#?}");
+}
+
+/// No refusal prose stays inline in the bundle's error calls (#760).
+#[test]
+fn no_refusal_prose_stays_in_the_code() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let problems = fantastic_kernel::refusal::check::inline_prose(&root);
+    assert!(problems.is_empty(), "{problems:#?}");
+}

@@ -656,26 +656,25 @@ impl BundleRegistry {
             None | Some(Value::Null) => Value::Object(serde_json::Map::new()),
             Some(r @ Value::Object(_)) => r.clone(),
             Some(_) => {
-                return Err(
-                    "record: must be a mapping of the fields every instance inherits".to_string(),
-                )
+                return Err(crate::refusal::text("meta_bundle.record", &[]))
             }
         };
         let Some(handler) = self.handler_of(base) else {
-            return Err(format!(
-                "base: {} is no bundle of this kernel — a folder extends a registered \
-                 handler_module or another meta bundle",
-                fantastic_bundle::quote_str(base),
+            return Err(crate::refusal::text(
+                "meta_bundle.base_unknown",
+                &[("base", &fantastic_bundle::quote_str(base))],
             ));
         };
         // no cycle: following the bases from `base` never comes back to `name`
         let mut at = handler.clone();
         for _ in 0..17 {
             if at == name {
-                return Err(format!(
-                    "base: {} leads back to {} — a meta bundle cannot extend itself",
-                    fantastic_bundle::quote_str(base),
-                    fantastic_bundle::quote_str(name)
+                return Err(crate::refusal::text(
+                    "meta_bundle.base_cycle",
+                    &[
+                        ("base", &fantastic_bundle::quote_str(base)),
+                        ("name", &fantastic_bundle::quote_str(name)),
+                    ],
                 ));
             }
             match self.meta_base(&at) {
@@ -695,22 +694,24 @@ impl BundleRegistry {
     /// folder's ([`Self::meta_row`]) and held in RAM — nothing is written to a folder;
     /// a folder bundle of the same name overrides it. Register its base first.
     pub fn register_meta_yaml(&self, name: &str, yaml: &str) -> Result<(), String> {
-        let spec = crate::yaml_io::load(yaml).map_err(|e| format!("{name}: {e}"))?;
+        let spec = crate::yaml_io::load(yaml).map_err(|e| {
+            crate::refusal::text("meta_bundle.of", &[("name", name), ("e", &e.to_string())])
+        })?;
         let base = spec
             .get("base")
             .and_then(Value::as_str)
             .filter(|s| !s.is_empty())
-            .ok_or_else(|| format!("{name}: base: required — the bundle it extends"))?;
+            .ok_or_else(|| crate::refusal::text("meta_bundle.base_required", &[("name", name)]))?;
         let sentence = spec
             .get("sentence")
             .and_then(Value::as_str)
             .map(str::trim)
             .filter(|s| !s.is_empty())
-            .ok_or_else(|| format!("{name}: sentence: required — one line saying what it is"))?;
+            .ok_or_else(|| crate::refusal::text("meta_bundle.sentence_required", &[("name", name)]))?;
         let row = serde_json::json!({"name": name, "handler_module": name});
         let row = self
             .meta_row(name, base, sentence, &spec, row)
-            .map_err(|e| format!("{name}: {e}"))?;
+            .map_err(|e| crate::refusal::text("meta_bundle.of", &[("name", name), ("e", &e)]))?;
         self.embedded
             .write()
             .expect("embedded poisoned")
