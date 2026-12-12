@@ -564,10 +564,7 @@ fn stage(
     // creator's, and every key named by the caller's lines and the cap's.
     let mut can_forced = false;
     if let Some(c) = caller {
-        match apply_create_lines(kernel, c, &parent.id, hm, &id, &mut meta) {
-            Ok(forced) => can_forced = forced.contains_key("can"),
-            Err(refused) => return Err(refused),
-        }
+        can_forced = apply_create_lines(kernel, c, &parent.id, hm, &id, &mut meta)?.contains_key("can");
     }
 
     // WRITE-TIME VALIDATION, same gate as `update_agent` (py-canonical), so a
@@ -576,9 +573,7 @@ fn stage(
     // bundle's own check first: the target's bundle judges them through its
     // shared entry (the declared shape of `can` included); the kernel only routes
     // the refusal. Then the `can` lines against the legal shape.
-    if let Err(refused) = bundle.check_write("create_agent", &meta, &Map::new(), None) {
-        return Err(refused);
-    }
+    bundle.check_write("create_agent", &meta, &Map::new(), None)?;
     if let Some(why) = bad_can(&meta) {
         return Err(crate::refusal::refusal(crate::refusal::INVALID_META, &why));
     }
@@ -589,9 +584,7 @@ fn stage(
     if let (Some(c), false) = (caller, can_forced) {
         if let Some(can) = meta.get("can") {
             for line in crate::authz::solver::lines_of(can) {
-                if let Err(refused) = crate::authz::glue::can_write_in_create(kernel, c, &parent.id, &line, made) {
-                    return Err(refused);
-                }
+                crate::authz::glue::can_write_in_create(kernel, c, &parent.id, &line, made)?;
             }
         }
     }
