@@ -253,5 +253,6 @@ What does need attention is the **budget**. A reasoning model can spend an entir
 turn thinking and come back cut at `max_tokens` — thought present, answer empty.
 That is a budget problem wearing a model failure's clothes. `max_tokens` is ONE
 constant for every test (`suite::THINK_BUDGET`); `MAX_TOKENS=…` overrides it for
-one deliberate run. Every pass is also capped in its thinking: 8192 tokens, below
-`max_tokens` (#782); how much it thinks is the chat's `effort` (#965).
+one deliberate run. Every pass is also capped in its thinking: half its `max_tokens`
+(#782, #860; 32768 at the suite's 65536); a chat with no `max_tokens` has no cap. How
+much it thinks is the chat's `effort` (#965).

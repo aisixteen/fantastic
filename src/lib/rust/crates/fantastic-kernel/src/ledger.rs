@@ -168,13 +168,13 @@ impl Ledger {
             if &row.target != target {
                 let mut r = crate::refusal::refusal(
                     crate::refusal::BAD_ARG,
-                    format!(
-                        "send: id {} already names an execution on {}, not {} \
-                         — an id is bound to its first execution; a retry \
-                         aimed elsewhere needs a new id",
-                        fantastic_bundle::py_repr_value(caller_id),
-                        fantastic_bundle::quote_str(&row.target.0),
-                        fantastic_bundle::quote_str(&target.0),
+                    crate::refusal::text(
+                        "send.id_bound_elsewhere",
+                        &[
+                            ("id", &fantastic_bundle::py_repr_value(caller_id)),
+                            ("bound", &fantastic_bundle::quote_str(&row.target.0)),
+                            ("target", &fantastic_bundle::quote_str(&target.0)),
+                        ],
                     ),
                 );
                 crate::refusal::with(&mut r, "arg", json!("id"));

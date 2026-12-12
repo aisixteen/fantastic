@@ -286,8 +286,15 @@ impl Landed {
 }
 
 /// `running` seeded once per state, before the chat's first row of this process: the
-/// newest assistant row's `used.running`, else nothing yet.
+/// newest assistant row's `used.running`, else nothing yet. The cost totals likewise, from
+/// the newest assistant row that carries `cost.running` (#970).
 pub(crate) fn seed(state: &BackendState, rows: &[Value]) {
+    {
+        let mut c = state.cost_running.lock().expect("cost_running poisoned");
+        if c.is_none() {
+            *c = Some(crate::row_attrs::seed_cost(rows).unwrap_or_default());
+        }
+    }
     if state
         .used_running
         .lock()
@@ -318,11 +325,17 @@ pub(crate) fn land(state: &Arc<BackendState>, accepted: Option<Accepted>) -> Lan
         .expect("used_running poisoned")
         .unwrap_or_default()
         .plus(pass);
+    let cost_running = state
+        .cost_running
+        .lock()
+        .expect("cost_running poisoned")
+        .unwrap_or_default();
     Landing {
         state: Arc::clone(state),
         accepted,
         pending,
         landed: Landed { pass, running },
+        cost_running,
         done: false,
     }
 }
@@ -334,6 +347,8 @@ pub(crate) struct Landing {
     pending: Pending,
     /// What the row carries.
     pub(crate) landed: Landed,
+    /// The chat's cost totals with this row's pass, once its cost is added (#970).
+    pub(crate) cost_running: crate::row_attrs::Running,
     done: bool,
 }
 
@@ -355,6 +370,11 @@ impl Landing {
             .used_running
             .lock()
             .expect("used_running poisoned") = Some(self.landed.running);
+        *self
+            .state
+            .cost_running
+            .lock()
+            .expect("cost_running poisoned") = Some(self.cost_running);
     }
 }
 

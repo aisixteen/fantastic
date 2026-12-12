@@ -9,8 +9,6 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
-use crate::constants::DEFAULT_THINKING_BUDGET;
-
 /// How the conversation is fitted into the window.
 #[derive(Debug, JsonSchema)]
 #[serde(rename_all = "lowercase")]
@@ -328,16 +326,15 @@ pub fn knobs_of(meta: &Map<String, Value>) -> Map<String, Value> {
         .collect()
 }
 
-/// THE THINKING CAP (#782) of a pass whose knobs (or record) are `meta`:
-/// [`DEFAULT_THINKING_BUDGET`], half its `max_tokens` when that is lower, so the cap can
-/// fire; `None` when that leaves nothing.
+/// THE THINKING CAP (#782, #860) of a pass whose knobs (or record) are `meta`: half its
+/// `max_tokens`, so the cap sits below it and can fire; `None` when it names no
+/// `max_tokens`, or when half of it is under one token.
 #[must_use]
 pub fn thinking_cap(meta: &Map<String, Value>) -> Option<i64> {
-    let fitted = match meta.get("max_tokens").and_then(Value::as_i64) {
-        Some(m) => DEFAULT_THINKING_BUDGET.min(m.div_euclid(2)),
-        None => DEFAULT_THINKING_BUDGET,
-    };
-    (fitted >= 1).then_some(fitted)
+    meta.get("max_tokens")
+        .and_then(Value::as_i64)
+        .map(|m| m.div_euclid(2))
+        .filter(|half| *half >= 1)
 }
 
 /// The schema of a positive number of seconds, or none, with its declared `default`.

@@ -1,7 +1,7 @@
 //! THE AGENT LIST's agent (`agents`, #871): the agent tree with each chat's state, what waits
 //! for the person, and the project's files — one of the sidebar's two children (`kernels` |
 //! `agents`), drawn on the web by ONE renderer (`agents_renderer.js`, compiled in, no record
-//! field) and in the TUI by the renderer for its `handler_module` (`ui/tree.rs`, `ui/side.rs`).
+//! field) and in the TUI by the renderer for its `handler_module` (`src/tui/src/ui/left/agents/`).
 //! THE AGENT IS THE MODEL: from its `boot` it follows the kernel and publishes every
 //! change its tree shows on its own inbox ([`follow`]); its renderer hears it alone. The
 //! renderer reads the agent list's own state with its plain `reflect` (`ctx.agent.reflect`);

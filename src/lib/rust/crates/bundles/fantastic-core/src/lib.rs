@@ -44,6 +44,20 @@ pub const HANDLER_MODULE: &str = "kernel_state.tools";
 /// its declared verbs (`docs`, `reflect`).
 const MAN: &str = include_str!("res/man.txt");
 
+/// This bundle's refusal and error texts (`res/refusals.txt`, #760).
+static TEXTS: fantastic_kernel::texts::Texts =
+    fantastic_kernel::texts::Texts::new(include_str!("res/refusals.txt"));
+
+/// This bundle's text `key` with its parameters filled.
+pub(crate) fn text(key: &str, params: &[(&str, &str)]) -> String {
+    TEXTS.render(key, params)
+}
+
+/// `<Class>: <message>`, the text of a raised error.
+fn raised(class: &str, message: &str) -> BundleError {
+    text("raised", &[("class", class), ("message", message)]).into()
+}
+
 /// Per-loader process state — what `boot` installed, so a second `boot` is a
 /// no-op and `on_shutdown` can tear it down.
 /// The bundle's per-loader handles. The `boot` SEQUENCE lives in the kernel
@@ -66,8 +80,7 @@ pub struct KernelStateBundle {
 /// follows the one record-path rule (`@state`, `@self`, else the work folder).
 /// Unchecked here — every disk touch goes through [`clamp`] first.
 fn loader_root(kernel: &Kernel, agent: &Arc<Agent>) -> Result<PathBuf, BundleError> {
-    persistence::loader_dir(kernel, agent)
-        .map_err(|e| -> BundleError { format!("RuntimeError: {e}").into() })
+    persistence::loader_dir(kernel, agent).map_err(|e| raised("RuntimeError", &e.to_string()))
 }
 
 /// The loader's `root` meta when it is a non-empty
@@ -93,17 +106,21 @@ fn reported_root(agent: &Arc<Agent>, kernel: &Kernel) -> Result<String, BundleEr
         None => {
             let base = kernel
                 .state_dir()
-                .map_err(|e| -> BundleError { format!("RuntimeError: {e}").into() })?;
+                .map_err(|e| raised("RuntimeError", &e.to_string()))?;
             agent
                 .root_path
                 .strip_prefix(&base)
-                .map_err(|_| -> BundleError {
-                    format!(
-                        "RuntimeError: loader address {} is outside the state folder {}",
-                        agent.root_path.display(),
-                        base.display()
+                .map_err(|_| {
+                    raised(
+                        "RuntimeError",
+                        &text(
+                            "loader.outside_state",
+                            &[
+                                ("address", &agent.root_path.display().to_string()),
+                                ("state", &base.display().to_string()),
+                            ],
+                        ),
                     )
-                    .into()
                 })?
                 .to_path_buf()
         }
@@ -136,17 +153,25 @@ fn raise_fs(msg: String) -> BundleError {
         .and_then(|r| r.split(']').next())
         .and_then(|n| n.parse::<i32>().ok())
         .map_or("ValueError", fantastic_bundle::os_error_class);
-    format!("{class}: {msg}").into()
+    raised(class, &msg)
 }
 
-/// The fs root, resolved: `dir` clamped to the
-/// state folder (relative ⇒ under it; absolute ⇒ only inside it; `..`/symlink
-/// escapes refused with the `fs` text, raised). A loader folder is never
-/// checked against the work folder.
+/// The fs root, resolved: `dir` clamped to the state folder (only inside it;
+/// `..`/symlink escapes refused with the `fs` text, raised). A loader folder is
+/// never checked against the work folder.
+///
+/// `dir` is an agent's address or a loader folder, which already holds the
+/// state folder, so a relative `dir` is made absolute against the process cwd
+/// (as a relative state folder is), not joined onto the state folder again.
 fn clamp(kernel: &Kernel, dir: &Path) -> Result<PathBuf, BundleError> {
     let base = kernel
         .state_dir()
-        .map_err(|e| -> BundleError { format!("RuntimeError: {e}").into() })?;
+        .map_err(|e| raised("RuntimeError", &e.to_string()))?;
+    let dir = if dir.is_relative() && !dir.as_os_str().is_empty() {
+        std::path::absolute(dir).map_err(|e| raise_fs(fantastic_bundle::io_error_str(&e, dir)))?
+    } else {
+        dir.to_path_buf()
+    };
     fantastic_fs::resolve_root(&dir.to_string_lossy(), &base).map_err(raise_fs)
 }
 
@@ -434,11 +459,8 @@ fn guard_own_tree(verb: &str, agent: &Arc<Agent>) -> Option<Value> {
     }
     let mut r = fantastic_kernel::refusal::refusal_hint(
         fantastic_kernel::refusal::UNAUTHORIZED,
-        format!(
-            "{verb}: the kernel's own tree is written only by the operator — \
-             an agent's record changes through update_agent"
-        ),
-        "update_agent id=<id> …  (needs update_agent granted on the root)",
+        text("own_tree", &[("verb", verb)]),
+        text("own_tree.hint", &[]),
     );
     fantastic_kernel::refusal::with(&mut r, "side", json!("store"));
     Some(r)

@@ -105,6 +105,7 @@ pub(crate) mod machine;
 pub mod memory;
 mod model_format;
 pub mod pause;
+pub mod prices;
 pub mod projection;
 pub mod prompt_file;
 pub mod provider;

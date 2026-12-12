@@ -307,9 +307,9 @@ pub fn check_store_allow(kernel: &Kernel, loader: &Agent) {
             &loader.id,
             &store_id,
             &missing.join(", "),
-            &Value::String(format!(
-                "the store's `allow` does not expose the records (add them, or `.`): allow={}",
-                fantastic_bundle::py_repr_value(allow.as_ref().unwrap_or(&Value::Null))
+            &Value::String(crate::refusal::text(
+                "persist.allow_hides_records",
+                &[("allow", &fantastic_bundle::py_repr_value(allow.as_ref().unwrap_or(&Value::Null)))],
             )),
         );
     }

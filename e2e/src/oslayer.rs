@@ -67,6 +67,96 @@ pub fn group_tokio(cmd: &mut tokio::process::Command) -> &mut tokio::process::Co
     }
 }
 
+/// [`group_tokio`] for a lane: on Linux the child is also a child subreaper
+/// (`PR_SET_CHILD_SUBREAPER`, kept across `exec`), so a process below it whose parent
+/// exits is re-parented to the lane, not to pid 1, while the lane lives.
+pub fn lane_tokio(cmd: &mut tokio::process::Command) -> &mut tokio::process::Command {
+    #[cfg(target_os = "linux")]
+    // SAFETY: the closure runs in the forked child before exec and makes one
+    // async-signal-safe syscall; it touches no memory of the parent.
+    unsafe {
+        cmd.pre_exec(|| {
+            if libc::prctl(libc::PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0) == -1 {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
+    group_tokio(cmd)
+}
+
+/// Make this process a child subreaper (Linux): an orphan below it is re-parented to
+/// it, not to pid 1. Elsewhere a no-op.
+///
+/// # Errors
+/// The `prctl` was refused.
+pub fn become_subreaper() -> std::io::Result<()> {
+    #[cfg(target_os = "linux")]
+    {
+        // SAFETY: a process attribute set by syscall; no memory involved.
+        if unsafe { libc::prctl(libc::PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0) } == -1 {
+            return Err(std::io::Error::last_os_error());
+        }
+    }
+    Ok(())
+}
+
+/// KILL WHAT A FINISHED LANE LEFT: every child of this process whose pid is not in
+/// `keep`, and every process below it, by SIGKILL; each child is reaped. With this
+/// process a subreaper ([`become_subreaper`]) and each lane one ([`lane_tokio`]), the
+/// processes a lane started become children of this process when the lane exits,
+/// whatever group or session they moved to. Linux only (`/proc`); elsewhere a no-op.
+/// Returns how many processes were signalled.
+pub fn kill_strays(keep: &std::collections::HashSet<u32>) -> usize {
+    #[cfg(target_os = "linux")]
+    {
+        let me = std::process::id();
+        let mut signalled = 0;
+        loop {
+            let parents: Vec<(u32, u32)> = std::fs::read_dir("/proc")
+                .map(|d| {
+                    d.flatten()
+                        .filter_map(|e| e.file_name().to_str().and_then(|n| n.parse::<u32>().ok()))
+                        .filter_map(|p| crate::app::proc_stat(p).map(|(_, pp)| (p, pp)))
+                        .collect()
+                })
+                .unwrap_or_default();
+            let top: Vec<u32> = parents.iter().filter(|(p, pp)| *pp == me && !keep.contains(p)).map(|(p, _)| *p).collect();
+            if top.is_empty() {
+                return signalled;
+            }
+            // the whole tree read in this pass is signalled; a process forked after the
+            // read is re-parented to this process when its parent dies, and the next pass
+            // finds it
+            let mut tree = top.clone();
+            let mut i = 0;
+            while i < tree.len() {
+                let p = tree[i];
+                tree.extend(parents.iter().filter(|(_, pp)| *pp == p).map(|(c, _)| *c));
+                i += 1;
+            }
+            for p in &tree {
+                kill_one(*p);
+            }
+            signalled += tree.len();
+            for p in &top {
+                if let Ok(p) = libc::pid_t::try_from(*p) {
+                    let mut status = 0;
+                    // SAFETY: a wait on one pid that is this process's child; `status` is a local.
+                    unsafe {
+                        libc::waitpid(p, &mut status, 0);
+                    }
+                }
+            }
+        }
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = keep;
+        0
+    }
+}
+
 /// Ask the group `pid` leads to stop: SIGTERM, or CTRL_BREAK on Windows. A group
 /// already gone is not an error.
 pub fn stop_group(pid: u32) {

@@ -42,7 +42,10 @@ fn blob_reldir(kernel: &Arc<Kernel>, loader: &Agent, aid: &str) -> Result<String
         None => super::RecordPlaces::new(
             kernel,
             super::loader_dir(kernel, loader)
-                .map_err(|e| -> BundleError { format!("RuntimeError: {e}").into() })?,
+                .map_err(|e| -> BundleError {
+                    crate::refusal::text("raised", &[("class", "RuntimeError"), ("message", &e.to_string())])
+                        .into()
+                })?,
             super::loader_children(loader),
             loader.id.0.clone(),
         )
@@ -55,7 +58,7 @@ fn blob_reldir(kernel: &Arc<Kernel>, loader: &Agent, aid: &str) -> Result<String
                 .and_then(|r| r.split(']').next())
                 .and_then(|n| n.parse::<i32>().ok())
                 .map_or("ValueError", fantastic_bundle::os_error_class);
-            format!("{class}: {e}").into()
+            crate::refusal::text("raised", &[("class", class), ("message", &e.to_string())]).into()
         })?,
     };
     Ok(super::loader_reldir(kernel, loader, &abs))
@@ -76,14 +79,14 @@ fn resolve(
         return Ok(Err(crate::refusal::bad(
             verb,
             "name",
-            "a name other than a kernel-managed file",
+            &crate::refusal::text("blob.name.want", &[]),
         )));
     }
     // THE ADDRESSED LOADER's store, never another's.
     let Some(store) = super::find_store_for(kernel, loader) else {
         return Ok(Err(crate::refusal::refusal(
             crate::refusal::NOT_FOUND,
-            format!("{verb}: no store wired — persistence not available"),
+            crate::refusal::text("blob.no_store", &[("verb", verb)]),
         )));
     };
     let reldir = blob_reldir(kernel, loader, aid)?;
@@ -122,7 +125,7 @@ pub async fn persist_blob(
     .await;
     if let Some(e) = crate::refusal::error_text(&reply) {
         let mut out = json!({
-            "error": format!("persist_blob: {e}"),
+            "error": crate::refusal::text("persist_blob.refused", &[("e", &e)]),
         });
         // Carry the provider's own machine fields through — a gate denial on the
         // store must not be relabelled, and each is copied only when truthy.
@@ -148,9 +151,9 @@ fn decoded_blob(name: &Value, raw: Vec<u8>) -> Value {
     match String::from_utf8(raw) {
         Ok(text) => json!({ "name": name, "content": text }),
         Err(e) => json!({
-            "error": format!(
-                "load_blob: {name} is not utf-8 at byte {}",
-                e.utf8_error().valid_up_to()
+            "error": crate::refusal::text(
+                "load_blob.not_utf8",
+                &[("name", &name.to_string()), ("at", &e.utf8_error().valid_up_to().to_string())],
             ),
             "reason": "bad_encoding",
             "name": name,
@@ -205,9 +208,9 @@ pub async fn load_blob(
             Some(n) if n > offset => offset = n,
             _ => {
                 return Ok(json!({
-                    "error": format!(
-                        "load_blob: {name} stalled at offset {offset} — the store \
-                         returned no forward progress"
+                    "error": crate::refusal::text(
+                        "load_blob.stalled",
+                        &[("name", &name.to_string()), ("offset", &offset.to_string())],
                     ),
                     "name": name,
                     "content": Value::Null,
@@ -219,12 +222,10 @@ pub async fn load_blob(
         return Ok(decoded_blob(&name, chunks));
     }
     if last.get("reason").and_then(Value::as_str) == Some("unauthorized") {
+        let e = crate::refusal::error_text(&last)
+            .unwrap_or_else(|| crate::refusal::text("load_blob.refused.default", &[]));
         let mut out = json!({
-            "error": format!(
-                "load_blob: {}",
-                crate::refusal::error_text(&last)
-                    .unwrap_or_else(|| "unauthorized".to_string())
-            ),
+            "error": crate::refusal::text("load_blob.refused", &[("e", &e)]),
             "reason": "unauthorized",
         });
         if let Some(h) = last.get("hint").filter(|v| !v.is_null() && v.as_str() != Some("")) {

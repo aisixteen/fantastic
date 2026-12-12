@@ -13,8 +13,15 @@ const to = src.indexOf("// end pure");
 assert.ok(from >= 0 && to > from, "the renderer marks its pure block");
 type Obj = Record<string, unknown>;
 const ctx = vm.createContext({});
-vm.runInContext(`${src.slice(from, to)}\nthis.api = { shapeRows, thoughtsOf };`, ctx);
-const api = (ctx as { api: { shapeRows(rows: unknown[]): Obj[]; thoughtsOf(rows: unknown[]): Map<number, Obj> } }).api;
+vm.runInContext(`${src.slice(from, to)}\nthis.api = { shapeRows, thoughtsOf, historyTail, readHead };`, ctx);
+type Call = (args: Obj) => Promise<Obj | null>;
+type Api = {
+  shapeRows(rows: unknown[]): Obj[];
+  thoughtsOf(rows: unknown[]): Map<number, Obj>;
+  historyTail(call: Call, keep?: number): Promise<Obj>;
+  readHead(call: Call, pageSize?: number): Promise<Obj[]>;
+};
+const api = (ctx as { api: Api }).api;
 const plain = (v: unknown): Obj[] => JSON.parse(JSON.stringify(v)) as Obj[];
 const row = (id: number, role: string, head: string): Obj => ({ id, role, head, kind: "msg" });
 
@@ -56,4 +63,90 @@ test("a row whose thinking is EMPTY (the pass thought, text hidden, #973) gets n
   assert.equal(m.has(1), false, "an empty thinking draws no box");
   assert.equal(m.get(2)?.["text"], "plan");
   assert.equal(m.has(3), false);
+});
+
+// AN AI CELL SHOWS THE TAIL (#217): the newest history rows over every page, and a run of one
+// report collapsed into one row.
+
+const MALFORMED = "[malformed call — nothing ran]";
+
+test("historyTail keeps the newest rows over every page, oldest first, and counts the earlier ones", async () => {
+  const pages: Obj[][] = [0, 1, 2].map((p) => Array.from({ length: 200 }, (_, i) => ({ id: p * 200 + i + 1, role: "user", head: "m", bytes: 2 })));
+  const asked: Obj[] = [];
+  const call: Call = async (args) => {
+    asked.push(args);
+    const p = args["after"] === undefined ? 0 : (args["after"] as number) / 200;
+    return { rows: pages[p], next: p < 2 ? (p + 1) * 200 : null };
+  };
+  const t = plain([await api.historyTail(call, 300)])[0]!;
+  const ids = (t["rows"] as Obj[]).map((r) => r["id"]);
+  assert.equal(ids.length, 300);
+  assert.equal(ids[0], 301, "the 300 newest of 600");
+  assert.equal(ids[299], 600, "oldest first, the newest last");
+  assert.equal(t["lastId"], 600);
+  assert.equal(t["bytes"], 1200, "the bytes of every row read");
+  assert.equal(t["earlier"], 300, "the rows not kept");
+  assert.deepEqual(plain(asked), [{ type: "history" }, { type: "history", after: 200 }, { type: "history", after: 400 }]);
+});
+
+test("historyTail stops on a null answer and keeps what it read", async () => {
+  let n = 0;
+  const call: Call = async () => (n++ === 0 ? { rows: [{ id: 1, head: "a" }, { id: 2, head: "b" }], next: 2 } : null);
+  const t = plain([await api.historyTail(call)])[0]!;
+  assert.equal(n, 2, "one page, then the null answer");
+  assert.deepEqual((t["rows"] as Obj[]).map((r) => r["id"]), [1, 2]);
+  assert.equal(t["earlier"], 0);
+});
+
+test("ten identical malformed-call reports draw as ONE report row, x10", () => {
+  const rows = Array.from({ length: 10 }, (_, i) => row(i + 1, "user", `${MALFORMED} drop the wrapper`));
+  const out = plain(api.shapeRows(rows));
+  assert.equal(out.length, 1);
+  assert.deepEqual([out[0]!["kind"], out[0]!["text"]], ["report", `${MALFORMED} drop the wrapper ×10`]);
+});
+
+test("reports with another head, or after a message, are not folded into the run", () => {
+  const out = plain(
+    api.shapeRows([
+      row(1, "user", `${MALFORMED} a`),
+      row(2, "user", `${MALFORMED} a`),
+      row(3, "user", `${MALFORMED} b`),
+      row(4, "user", "hello"),
+      row(5, "user", `${MALFORMED} b`),
+    ]),
+  );
+  assert.deepEqual(
+    out.map((r) => [r["kind"], r["text"]]),
+    [
+      ["report", `${MALFORMED} a ×2`],
+      ["report", `${MALFORMED} b`],
+      ["msg", "hello"],
+      ["report", `${MALFORMED} b`],
+    ],
+  );
+});
+
+// THE HEAD READER (#687): the thoughts kept on rows come from the `rows` verb read from the head.
+
+test("readHead pages the rows verb from the head, follows next, stops on a null next; thoughtsOf finds the thoughts", async () => {
+  const asked: Obj[] = [];
+  const call: Call = async (args) => {
+    asked.push(args);
+    return args["after"] === undefined
+      ? { rows: [{ id: 1, thinking: "first" }, { id: 2 }], next: 2 }
+      : { rows: [{ id: 3, thinking: "third", thinking_cut: 40 }], next: null };
+  };
+  const rows = await api.readHead(call, 2);
+  assert.deepEqual(plain(asked), [{ type: "rows", limit: 2 }, { type: "rows", limit: 2, after: 2 }]);
+  assert.deepEqual(plain(rows).map((r) => r["id"]), [1, 2, 3]);
+  const m = api.thoughtsOf(rows);
+  assert.deepEqual([...m.keys()], [1, 3]);
+  assert.deepEqual(plain([m.get(3)])[0], { text: "third", cut: 40 });
+});
+
+test("readHead stops on a null answer and keeps the rows read", async () => {
+  let n = 0;
+  const call: Call = async () => (n++ === 0 ? { rows: [{ id: 1 }], next: 1 } : null);
+  assert.deepEqual(plain(await api.readHead(call)).map((r) => r["id"]), [1]);
+  assert.equal(n, 2);
 });

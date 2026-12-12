@@ -73,17 +73,14 @@ pub fn check(marks: &[String]) -> Result<Vec<String>, Value> {
         return Err(crate::refusal::bad(
             "send",
             "secret",
-            &format!(
-                "a list of dotted paths into the payload, got {}",
-                fantastic_bundle::quote_str(m)
-            ),
+            &crate::refusal::text("secret.want", &[("got", &fantastic_bundle::quote_str(m))]),
         ));
     }
     if marks.iter().any(|m| m == "type") {
         return Err(crate::refusal::bad(
             "send",
             "secret",
-            "a list of paths that leave out `type` (the verb is not data)",
+            &crate::refusal::text("secret.type.want", &[]),
         ));
     }
     Ok(marks.to_vec())

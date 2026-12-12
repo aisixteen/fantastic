@@ -11,6 +11,7 @@ use fantastic_e2e::browser::ordered_checks::{page_errors, Checks};
 use fantastic_e2e::browser::rig::Rig;
 use fantastic_e2e::cdp::Page;
 use fantastic_e2e::probe::{Ctx, Probe};
+use fantastic_e2e::ui::Ui;
 use fantastic_e2e::verdict::Outcome;
 use fantastic_e2e::Result;
 use serde_json::{json, Map, Value};
@@ -18,38 +19,37 @@ use serde_json::{json, Map, Value};
 pub const PROBE: Probe = Probe { id: "canvas_fit_start", endpoints: &[], roster: &[], run: |ctx| Box::pin(main(ctx)) };
 
 const PEER: &str = "canvas_second";
-const SIDE: &str = "document.getElementById('side')?.shadowRoot";
-const FRAMES: &str = "[...document.querySelectorAll('.agent-frame')].map(f=>f.dataset.id).sort().join(',')";
-
-fn agents_list() -> String {
-    format!("{SIDE}?.querySelector('.part[data-part=\"agents\"]')?.querySelector('.slot')?.shadowRoot")
+/// The cell frames on the page, sorted and joined.
+async fn frames(ui: &Ui<'_>) -> Result<String> {
+    let mut ids = ui.canvas().cells().await?;
+    ids.sort();
+    Ok(ids.join(","))
 }
 
 async fn body(rig: &mut Rig, pg: &Page, r: &mut Checks, info: &mut Map<String, Value>) -> Result<()> {
-    pg.until("!!document.getElementById('canvas')", 30.0).await?;
-    let ok = pg.until("document.getElementById('canvas')?.dataset.view === 'fit'", 30.0).await?;
+    let ui = Ui::new(pg);
+    let canvas = ui.canvas();
+    let list = ui.agents_list();
+    ui.until(30.0, || async { canvas.present().await }).await?;
+    let ok = ui.until(30.0, || async { Ok(canvas.shown_mode().await?.as_deref() == Some("fit")) }).await?;
     // the canvas has no cell: the page draws no cell frame of its own beyond what fit shows
     let cells = rig.canvas_state(PEER).await?;
     r.set("1 the page starts in fit, on a canvas with no cell", ok && cells["cells"].as_array().is_some_and(Vec::is_empty));
-    // 2: the first chat agent row of the list (`.r.a` without `.t`) is shown, alone
-    let first = pg.until(&format!("!!{}?.querySelector('.r.a:not(.t)')", agents_list()), 30.0).await?;
-    let id = pg.js(&format!("{}?.querySelector('.r.a:not(.t)')?.dataset.id ?? ''", agents_list())).await?;
-    let id = id.as_str().unwrap_or("").to_string();
+    // 2: the first chat agent row of the list is shown, alone
+    let first = ui.until(30.0, || async { Ok(!list.chats().await?.is_empty()) }).await?;
+    let id = list.chats().await?.into_iter().next().unwrap_or_default();
     info.insert("first_agent".into(), json!(id));
-    let shown = first && !id.is_empty() && id != "root" && pg.until(&format!("{FRAMES} === '{id}'"), 30.0).await?;
+    let shown = first && !id.is_empty() && id != "root" && ui.until(30.0, || async { Ok(frames(&ui).await? == id) }).await?;
     r.set("2 fit shows the list's first chat agent row, alone (not the root)", shown);
     // 3: highlighted, and it is that first row
-    let hl = shown && pg.until(&format!("{}?.querySelector('.r.a.sel')?.dataset.id === '{id}'", agents_list()), 20.0).await?;
+    let hl = shown && ui.until(20.0, || async { Ok(list.selected().await?.as_deref() == Some(id.as_str())) }).await?;
     r.set("3 the list highlights it", hl);
     // 4: a click on another chat agent shows that one
-    let other = pg.js(&format!("[...({}?.querySelectorAll('.r.a:not(.t)') ?? [])].map(r=>r.dataset.id).find(i=>i!=='{id}') ?? ''", agents_list())).await?;
-    let other = other.as_str().unwrap_or("").to_string();
+    let other = list.chats().await?.into_iter().find(|i| *i != id).unwrap_or_default();
     let mut ok = !other.is_empty();
     if ok {
-        let sel = format!("{}?.querySelector('.r.a[data-id=\"{other}\"] .main')", agents_list());
-        let b = pg.js(&format!("(()=>{{const e={sel}; if(!e) return null; const r=e.getBoundingClientRect(); return {{x:r.left+r.width/2,y:r.top+r.height/2}}}})()")).await?;
-        pg.click_at(b["x"].as_f64().unwrap_or(0.0), b["y"].as_f64().unwrap_or(0.0)).await?;
-        ok = pg.until(&format!("{FRAMES} === '{other}'"), 20.0).await?;
+        list.click(&other).await?;
+        ok = ui.until(20.0, || async { Ok(frames(&ui).await? == other) }).await?;
     }
     r.set("4 a click on another agent shows that one", ok);
     Ok(())

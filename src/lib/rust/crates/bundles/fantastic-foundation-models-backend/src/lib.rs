@@ -106,7 +106,7 @@ impl FoundationModelsBackendBundle {
             max_tokens: Some(
                 meta.get("max_tokens")
                     .and_then(Value::as_i64)
-                    .unwrap_or_else(|| default_max_tokens(None, engine.context_size())),
+                    .unwrap_or_else(|| default_max_tokens(engine.context_size())),
             ),
             refusal,
             report: ReportCell::default(),
@@ -152,6 +152,8 @@ pub struct FoundationRecord {
     /// The model's window (tokens), no larger than the on-device model's.
     #[schemars(range(min = 1))]
     pub context_window: Option<i64>,
+    /// USD per million tokens by model: {<model>: {input, output, cache_read?, cache_write_5m?}}; a model with no entry is unpriced (never $0).
+    pub prices: Option<std::collections::BTreeMap<String, fantastic_ai::record::ModelPrice>>,
 }
 
 fantastic_kernel::record!(texts: crate::SCHEMA_TEXTS; FoundationRecord);
