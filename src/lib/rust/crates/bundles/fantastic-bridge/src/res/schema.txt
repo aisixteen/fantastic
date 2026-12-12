@@ -7,9 +7,6 @@ The transport this bridge dials.
 @@ record.WsRecord.transport.oneOf0
 A WebSocket to the far kernel's `web_ws` leg.
 
-@@ record.WsRecord.transport.oneOf1
-An in-process pair, for tests.
-
 @@ record.WsRecord.host
 The far kernel's host (the `ws` transport; nothing is guessed).
 
