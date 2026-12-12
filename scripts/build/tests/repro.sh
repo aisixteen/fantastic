@@ -97,11 +97,14 @@ cp "$T/main.rs" "$T/checkout-b/src/main.rs"
 if (cd "$T/checkout-b" && sh "$BUILD/verify.sh" hello "$T/out-a/SHA256SUMS" 2>/dev/null); then fail changed_source_byte_fails_verify
 else ok changed_source_byte_fails_verify; fi
 
-# 6b. checksum.sh hashes the raw binary only: an archive beside it gets no line.
-mkdir "$T/out-d" && cp "$T/out-a/hello" "$T/out-d/hello" && : > "$T/out-d/hello-x86_64.tar.gz"
+# 6b. checksum.sh hashes the raw binary and its release archives (owner 2026-12-12):
+# hello, hello-<target>.tar.gz and hello-<target>.zip get a line each; other files none.
+mkdir "$T/out-d" && cp "$T/out-a/hello" "$T/out-d/hello"
+printf a > "$T/out-d/hello-x86_64.tar.gz"; printf b > "$T/out-d/hello-x86_64.zip"; printf c > "$T/out-d/notes.md"
 ( cd "$T/out-d" && sh "$BUILD/checksum.sh" hello > /dev/null )
-if [ "$(wc -l < "$T/out-d/SHA256SUMS")" -eq 1 ] && ! grep -q tar.gz "$T/out-d/SHA256SUMS"; then ok checksum_raw_binary_only
-else fail checksum_raw_binary_only; fi
+if [ "$(wc -l < "$T/out-d/SHA256SUMS")" -eq 3 ] && grep -q '  hello-x86_64.tar.gz$' "$T/out-d/SHA256SUMS" \
+   && grep -q '  hello-x86_64.zip$' "$T/out-d/SHA256SUMS" && ! grep -q notes.md "$T/out-d/SHA256SUMS"; then ok checksum_binary_and_archives
+else fail checksum_binary_and_archives; cat "$T/out-d/SHA256SUMS" >&2; fi
 
 # 7. a checksum file with no line for the binary fails verify.
 printf '%064d  other\n' 0 > "$T/other.sums"
