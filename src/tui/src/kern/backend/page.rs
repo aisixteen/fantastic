@@ -30,8 +30,8 @@ use serde_json::{json, Map, Value};
 use super::follow::{self, CANVAS, FRAME};
 use super::state::{self, Doc, TERMINAL_RENDERERS};
 use super::{verbs, BackendBundle, By};
-use crate::kern::cps::Done;
-use crate::kern::host::Host;
+use fantastic_host::cps::Done;
+use fantastic_host::Host;
 
 /// The canvas's own verbs the page reaches through `web_call` (their schemas still judge).
 const VERB_TYPES: [&str; 10] = ["create", "spawn", "presets", "new_canvas", "add_mcp", "configure_mcp", "keep", "rename", "dialogs", "reopen"];

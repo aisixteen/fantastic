@@ -14,7 +14,7 @@
 
 use serde_json::Value;
 
-use crate::kern::model::{AgentId, KernelErr, Record, Row, StateEvent, TreeNode};
+use fantastic_host::model::{AgentId, KernelErr, Record, Row, StateEvent, TreeNode};
 
 /// Everything the main loop selects over.
 #[derive(Debug)]
@@ -83,14 +83,14 @@ pub enum Got {
     Agents {
         records: Vec<Record>,
     },
-    Ps(Vec<crate::kern::model::Task>),
+    Ps(Vec<fantastic_host::model::Task>),
     /// `full` tells the store to rebuild its order rather than append.
     Rows {
         agent: AgentId,
         rows: Vec<Row>,
         full: bool,
         /// Where the next read of the agent goes on from.
-        next: crate::kern::model::RowsAfter,
+        next: fantastic_host::model::RowsAfter,
     },
     Reflect {
         agent: AgentId,
@@ -159,7 +159,7 @@ pub enum Cmd {
     Rows {
         agent: AgentId,
         full: bool,
-        after: Option<crate::kern::model::RowsAfter>,
+        after: Option<fantastic_host::model::RowsAfter>,
     },
     Reflect {
         agent: AgentId,

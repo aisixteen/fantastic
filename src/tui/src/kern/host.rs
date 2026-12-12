@@ -20,7 +20,7 @@
 //!
 //! IDENTITY COMES ONLY FROM DISPATCH. THE SHELL IS THE OPERATOR: every call it
 //! makes goes through [`Host::operator_then`] (ungated): the ack at once, the rest of
-//! the work in the continuation that runs with the settle (#795, `kern/cps`). A call
+//! the work in the continuation that runs with the settle (#795, `fantastic_host::cps`). A call
 //! made inside a bundle's handler is that agent's ([`Host::agent_then`]) or its
 //! asker's ([`Host::asker_then`]). THE ONE EXCEPTION is the kernel's own lifecycle: the
 //! boot's fields set before the listeners boot (`set_web_field`, the root's fields) go
@@ -40,77 +40,17 @@ pub(crate) const STOP_GRACE: Duration = Duration::from_secs(15);
 
 use fantastic_kernel::{
     bootstrap::{self, BootstrapOptions},
-    AgentId, BundleRegistry, Item, Kernel, Outcome,
+    AgentId, BundleRegistry, Item, Kernel,
 };
 use serde_json::{json, Value};
 
-use crate::env::{ClientCfg, Paths};
-use crate::kern::cps::Done;
-use crate::kern::model::{AgentId as MyId, KernelErr, Record, Row, RowsAfter, Task, TreeNode};
+use crate::env::Paths;
+use fantastic_host::model::KernelErr;
+use fantastic_host::{ClientCfg, Host};
 
 /// The ledger cap: calls kept before the kernel prunes its store (owner 2026-10-09).
 pub const LEDGER_CAP: usize = 100_000;
 
-
-/// The kernel, plus who this terminal is when it speaks. Cheap to clone: a flow's
-/// continuations each hold one.
-#[derive(Clone)]
-pub struct Host {
-    pub kernel: Arc<Kernel>,
-    pub cfg: ClientCfg,
-    /// The root's id as the kernel reports it — `core` on rust, and DISCOVERED
-    /// rather than assumed, because the same shell should not lie on a runtime
-    /// whose root is named something else.
-    pub root: MyId,
-}
-
-/// The kernel's execution rows about one agent being read ([`Host::rows`]).
-struct RowsRead {
-    host: Host,
-    agent: String,
-    after: RowsAfter,
-    store: String,
-    next: RowsAfter,
-}
-
-/// What [`Host::rows`] delivers: the rows and the cursor the next read of the agent goes
-/// on from.
-pub type RowsGot = (Vec<Row>, RowsAfter);
-
-impl RowsRead {
-    /// The kernel's execution rows about the agent: the store's, then the RAM ones.
-    fn store(self, done: Done<RowsGot>) -> futures_util::future::BoxFuture<'static, ()> {
-        Box::pin(async move {
-            let mut q = json!({"type": "read", "match": {"agent": self.agent}});
-            if let Some(a) = self.after.exec {
-                q["after"] = json!(a);
-            }
-            let host = self.host.clone();
-            let store = self.store.clone();
-            host.operator_then(&store, q, move |out| async move {
-                let mut st = self;
-                let exec = out.result;
-                let ram = st.host.kernel.rows.all().into_iter().map(Value::Object);
-                let mut by = std::collections::BTreeMap::new();
-                for r in exec["rows"].as_array().cloned().unwrap_or_default().into_iter().chain(ram) {
-                    if r.get("agent").and_then(Value::as_str) != Some(st.agent.as_str()) {
-                        continue;
-                    }
-                    if let Some(id) = r.get("id").and_then(Value::as_i64) {
-                        if st.after.exec.is_some_and(|a| id <= a) {
-                            continue;
-                        }
-                        st.next.exec = st.next.exec.max(Some(id));
-                        by.insert(id, r);
-                    }
-                }
-                let rows = by.into_values().filter_map(|v| serde_json::from_value(v).ok()).collect();
-                done((rows, st.next)).await;
-            })
-            .await;
-        })
-    }
-}
 
 /// Every bundle this shell's roster can name. Deliberately short: the set of
 /// agents is the user's to grow, and registering a bundle nobody declared only
@@ -335,326 +275,117 @@ async fn boot_the_rest(kernel: &Arc<Kernel>, done: &[String], web_port: Option<u
     notes
 }
 
-impl Host {
-    /// Boot over `paths.store` (the state) and `paths.work`, with the stock bundles plus `extras`. Acquires the directory
-    /// lock, so a second shell in the same directory fails here rather than corrupting the
-    /// store.
-    ///
-    /// `web_port`: `--port` — a recorded `web` on another port is set to it
-    /// BEFORE its listener boots (nothing runs here yet, so it is the user's to
-    /// overwrite). `web_bind`: `--host`, set on the record the same way.
-    pub async fn boot(
-        paths: &Paths,
-        extras: &[crate::Extra],
-        web_port: Option<u16>,
-        web_bind: Option<String>,
-    ) -> Result<Self, KernelErr> {
-        let booted = bootstrap::bootstrap(
-            registry_with(&paths.store, extras),
-            BootstrapOptions::daemon(&paths.store, &paths.work),
-        )
-        .map_err(|e| KernelErr::Boot(format!("{e}")))?;
-        let kernel = Arc::clone(&booted.kernel);
-        // THE LEDGER CAP (owner 2026-10-09): 100 000 calls; past it the kernel
-        // prunes its store to 90% — oldest settled first, unnamed before named,
-        // never in-flight work or unacked dead letters. In-proc, the cap is
-        // this shell's to set (the headless kernel binary parses `--ledger-cap`).
-        kernel.set_ledger_cap(Some(LEDGER_CAP));
-        let root = kernel
-            .root()
-            .map(|r| r.id.0.clone())
-            .ok_or_else(|| KernelErr::Boot("the kernel booted with no root".into()))?;
+/// Boot over `paths.store` (the state) and `paths.work`, with the stock bundles plus `extras`. Acquires the directory
+/// lock, so a second shell in the same directory fails here rather than corrupting the
+/// store.
+///
+/// `web_port`: `--port` — a recorded `web` on another port is set to it
+/// BEFORE its listener boots (nothing runs here yet, so it is the user's to
+/// overwrite). `web_bind`: `--host`, set on the record the same way.
+pub async fn boot(
+    paths: &Paths,
+    extras: &[crate::Extra],
+    web_port: Option<u16>,
+    web_bind: Option<String>,
+) -> Result<Host, KernelErr> {
+    let booted = bootstrap::bootstrap(
+        registry_with(&paths.store, extras),
+        BootstrapOptions::daemon(&paths.store, &paths.work),
+    )
+    .map_err(|e| KernelErr::Boot(format!("{e}")))?;
+    let kernel = Arc::clone(&booted.kernel);
+    // THE LEDGER CAP (owner 2026-10-09): 100 000 calls; past it the kernel
+    // prunes its store to 90% — oldest settled first, unnamed before named,
+    // never in-flight work or unacked dead letters. In-proc, the cap is
+    // this shell's to set (the headless kernel binary parses `--ledger-cap`).
+    kernel.set_ledger_cap(Some(LEDGER_CAP));
+    let root = kernel
+        .root()
+        .map(|r| r.id.0.clone())
+        .ok_or_else(|| KernelErr::Boot("the kernel booted with no root".into()))?;
 
-        // The blueprint's root fields, each only while the root lacks it.
-        let mut patch = serde_json::Map::new();
-        {
-            let r = kernel.root().expect("root checked above");
-            let meta = r.record().meta;
-            for (k, v) in crate::boot::seed::root_fields().map_err(KernelErr::Boot)? {
-                if !meta.contains_key(&k) {
-                    patch.insert(k, v);
-                }
-            }
-            // The root keeps the work folder: set on the first start, and again when a
-            // `--workdir` was given while no kernel runs (`Paths::resolve`).
-            let work = paths.work.display().to_string();
-            if meta.get("workdir").and_then(Value::as_str) != Some(work.as_str()) {
-                patch.insert("workdir".into(), json!(work));
-            }
-        }
-        if !patch.is_empty() {
-            let mut p = json!({"type": "update_agent", "id": root});
-            for (k, v) in patch {
-                p[k] = v;
-            }
-            // THE SHELL'S BOOT (Q2, the lifecycle boundary): the start below reads these
-            let r = kernel.lifecycle_call(Item::new(AgentId::from("kernel"), p)).await.result;
-            if let Some(e) = r.get("error").and_then(Value::as_str) {
-                return Err(KernelErr::Boot(format!("could not set the root's fields: {e}")));
-            }
-        }
-
-        // THE KERNEL'S START: root, then its memory store, then the flusher.
-        let started = kernel.start(false).await;
-        if started.get("started") != Some(&json!(true)) {
-            let why = started.get("error").and_then(Value::as_str).unwrap_or("kernel_start refused");
-            let hint = started.get("hint").and_then(Value::as_str).map(|h| format!(" — {h}")).unwrap_or_default();
-            return Err(KernelErr::Boot(format!("{why}{hint}")));
-        }
-        let done: Vec<String> = serde_json::from_value(started["booted"].clone()).unwrap_or_default();
-
-        // Everyone else: the agent and kernel lists, then the rest in registration order. A failure is logged and
-        // skipped: one bundle refusing must not take the shell down with it.
-        let mut notes = boot_the_rest(&kernel, &done, web_port, web_bind.as_deref()).await;
-
-        let host = Self {
-            kernel,
-            cfg: ClientCfg::here(),
-            root,
-        };
-        // THE PROJECT'S SYSTEM BLOCK: `prompt.md` in the state folder, its file
-        // written when missing, read by every AI through its view (`kern/prompt`).
-        // What the steps below call (#795) says its trouble when the call settles:
-        // boot waits for none of it.
-        if let Err(e) = crate::kern::prompt::ensure(&host).await {
-            notes.push(e);
-        }
-        // THE PROJECT'S `.mcp.json`: written by the `mcp` leg's boot, through its
-        // bridge (`kern/mcp_config`) — its write error, if any
-        crate::kern::mcp_config::check(&host, crate::kern::cps::done(|r: Result<(), String>| async move {
-            if let Err(e) = r {
-                tracing::warn!("{e}");
-            }
-        }))
-        .await;
-        // the state folder's readme, rewritten from the live values
-        match (host.kernel.state_dir(), host.kernel.work_dir()) {
-            (Ok(state), Ok(work)) => {
-                if let Err(e) = crate::kern::orient::write_readme(&host, &state, &work).await {
-                    notes.push(e);
-                }
-            }
-            (Err(e), _) | (_, Err(e)) => notes.push(e),
-        }
-        for n in notes {
-            tracing::warn!("{n}");
-        }
-        // Every credential store's backend, as the user's key mode says (none until chosen).
-        crate::kern::keys::ensure_stores(&host, crate::kern::cps::done(|r: Result<(), String>| async move {
-            if let Err(e) = r {
-                tracing::warn!("{e}");
-            }
-        }))
-        .await;
-        Ok(host)
-    }
-
-    /// The KERNEL'S store — the one the root names in `memory_store_id` (a
-    /// sqlite_store): its execution rows live there.
-    pub fn kernel_store(&self) -> Result<String, String> {
-        self.kernel
-            .root()
-            .and_then(|r| r.record().meta.get("memory_store_id")?.as_str().map(str::to_string))
-            .ok_or_else(|| "the root names no `memory_store_id`".to_string())
-    }
-
-    /// The call an agent's ratatui view makes when this shell shows it (`subscribe`): the
-    /// agent's own `watch` of its rows, for the chat. Asked of the kernel's gated `renderer`
-    /// verb as the operator, like the page does; `then` runs once with `None` when the agent
-    /// ships no view, the view does not parse, or it subscribes to nothing.
-    pub async fn subscribe_then<F, Fut>(&self, agent: &str, then: F)
-    where
-        F: FnOnce(Option<fantastic_ratatui::Call>) -> Fut + Send + 'static,
-        Fut: std::future::Future<Output = ()> + Send + 'static,
+    // The blueprint's root fields, each only while the root lacks it.
+    let mut patch = serde_json::Map::new();
     {
-        let root = self.root.clone();
-        self.operator_then(&root, json!({"type": "renderer", "id": agent}), move |out| async move {
-            let call = Host::read(out)
-                .ok()
-                .and_then(|r| r.get("ratatui").and_then(Value::as_str).and_then(|s| fantastic_ratatui::parse(s).ok()))
-                .and_then(|v| v.subscribe);
-            then(call).await;
-        })
-        .await;
-    }
-
-    // ── acting ───────────────────────────────────────────────────────────
-
-    /// THE OPERATOR'S CALL (#795; the shell is the operator, ungated): the ack comes at
-    /// once and `then` runs EXACTLY ONCE — with the settle, or at once with the launch's
-    /// refusal. Nothing waits for it. For the shell's own code only: inside a bundle's
-    /// handler the sender stays that agent, so code there says whose call it makes with
-    /// [`Host::agent_then`] (the agent's own) or [`Host::asker_then`] (its asker's).
-    pub async fn operator_then<F, Fut>(&self, target: &str, payload: Value, then: F)
-    where
-        F: FnOnce(Outcome) -> Fut + Send + 'static,
-        Fut: std::future::Future<Output = ()> + Send + 'static,
-    {
-        let item = Item::new(AgentId::from(target), payload);
-        fantastic_kernel::send::as_operator(self.kernel.call_then(item, then)).await;
-    }
-
-    /// [`Host::operator_then`] with SECRET MARKS (`secret`, paths into `payload`): the
-    /// values reach the target's handler and show as `[secret]` in every row,
-    /// event and mirror.
-    pub async fn operator_secret_then<F, Fut>(&self, target: &str, payload: Value, secret: &[&str], then: F)
-    where
-        F: FnOnce(Outcome) -> Fut + Send + 'static,
-        Fut: std::future::Future<Output = ()> + Send + 'static,
-    {
-        let item = Item::new(AgentId::from(target), payload).with_secret(secret.iter().map(|m| (*m).to_string()));
-        fantastic_kernel::send::as_operator(self.kernel.call_then(item, then)).await;
-    }
-
-    /// THE CALL OF THE AGENT WHOSE CODE RUNS HERE: inside a bundle's handler (or a
-    /// continuation run under the handler's captured identity, `Inherited::scope`) that
-    /// agent's own call, checked against its own lines like every call made there. With
-    /// no origin scope at all (a bare spawn) it is nobody's, and refused as
-    /// [`Kernel::call`] refuses it: lost identity is never the operator. `then` runs
-    /// exactly once, as for [`Host::operator_then`].
-    pub async fn agent_then<F, Fut>(&self, target: &str, payload: Value, then: F)
-    where
-        F: FnOnce(Outcome) -> Fut + Send + 'static,
-        Fut: std::future::Future<Output = ()> + Send + 'static,
-    {
-        let item = Item::new(AgentId::from(target), payload);
-        self.kernel.call_then(item, then).await;
-    }
-
-    /// THE ASKER'S CALL, for a handler acting for whoever asked for the running verb
-    /// (`asker` is [`fantastic_kernel::Asker::current`], taken when the verb began):
-    /// checked as that asker (the operator when the asker is the operator). With no
-    /// asker at all the launch is refused: `then` runs at once with the refusal.
-    pub async fn asker_then<F, Fut>(&self, asker: &Option<fantastic_kernel::Asker>, target: &str, payload: Value, then: F)
-    where
-        F: FnOnce(Outcome) -> Fut + Send + 'static,
-        Fut: std::future::Future<Output = ()> + Send + 'static,
-    {
-        let item = Item::new(AgentId::from(target), payload);
-        match asker {
-            Some(a) => self.kernel.call_for_then(a, item, then).await,
-            None => then(Outcome::refused(fantastic_kernel::unknown_agent(target))).await,
-        }
-    }
-
-    /// [`Self::asker_then`] of a payload whose values at `secret` are secret: recorded as
-    /// `[secret]`, handed to the handler as sent.
-    pub async fn asker_secret_then<F, Fut>(&self, asker: &Option<fantastic_kernel::Asker>, target: &str, payload: Value, secret: &[&str], then: F)
-    where
-        F: FnOnce(Outcome) -> Fut + Send + 'static,
-        Fut: std::future::Future<Output = ()> + Send + 'static,
-    {
-        let item = Item::new(AgentId::from(target), payload).with_secret(secret.iter().map(|m| (*m).to_string()));
-        match asker {
-            Some(a) => self.kernel.call_for_then(a, item, then).await,
-            None => then(Outcome::refused(fantastic_kernel::unknown_agent(target))).await,
-        }
-    }
-
-    /// An outcome as this shell reads it: the reply, or the refusal as data.
-    pub fn read(out: Outcome) -> Result<Value, KernelErr> {
-        if let Some(obj) = out.result.as_object() {
-            if obj.get("error").and_then(Value::as_str).is_some() {
-                let r = serde_json::from_value(out.result.clone())
-                    .map_err(|e| KernelErr::Decode(e.to_string()))?;
-                return Err(KernelErr::Refused(Box::new(r)));
+        let r = kernel.root().expect("root checked above");
+        let meta = r.record().meta;
+        for (k, v) in crate::boot::seed::root_fields().map_err(KernelErr::Boot)? {
+            if !meta.contains_key(&k) {
+                patch.insert(k, v);
             }
         }
-        Ok(out.result)
+        // The root keeps the work folder: set on the first start, and again when a
+        // `--workdir` was given while no kernel runs (`Paths::resolve`).
+        let work = paths.work.display().to_string();
+        if meta.get("workdir").and_then(Value::as_str) != Some(work.as_str()) {
+            patch.insert("workdir".into(), json!(work));
+        }
     }
-
-    // ── reading ──────────────────────────────────────────────────────────
-
-    /// The kernel's execution rows ABOUT an agent, oldest id first: flushed ones read back
-    /// from the store under the operator's own key, the rest still in RAM. An agent's own
-    /// conversation is not read here: its ratatui view reads it through the agent's verbs.
-    /// `after`: where the caller's last read ended ([`RowsAfter`]); `None` = all. `done` gets
-    /// the cursor the next read goes on from.
-    ///
-    /// ONE CONTINUATION (#795): the store's `read` goes out, and `done` gets the rows from
-    /// its settle. Nothing waits.
-    pub async fn rows(&self, agent: &str, after: Option<RowsAfter>, done: Done<RowsGot>) {
-        let after = after.unwrap_or_default();
-        let Ok(store) = self.kernel_store() else {
-            return done((Vec::new(), after)).await;
-        };
-        let st = RowsRead { host: self.clone(), agent: agent.to_string(), after, store, next: after };
-        RowsRead::store(st, done).await;
-    }
-
-    /// What is running right now.
-    pub fn tasks(&self) -> Vec<Task> {
-        self.kernel
-            .tasks
-            .rows()
-            .into_iter()
-            .filter_map(|v| serde_json::from_value(v).ok())
-            .collect()
-    }
-
-    /// The persistence bridge: the agent the root's `store_id` names (the blueprint's
-    /// file_bridge over the state folder), if any.
-    #[must_use]
-    pub fn store_id(&self) -> Option<String> {
-        self.kernel.root()?.record().meta.get("store_id").and_then(Value::as_str).map(str::to_string)
-    }
-
-    /// The whole tree, built from the kernel's own agent index. `handler_module`
-    /// is what selects a panel, and it is right here on the record — there is no
-    /// reflect round-trip to make.
-    pub fn tree(&self) -> Option<TreeNode> {
-        let root = self.kernel.root()?;
-        Some(self.node(&root))
-    }
-
-    fn node(&self, agent: &Arc<fantastic_kernel::Agent>) -> TreeNode {
-        let mut children: Vec<TreeNode> = agent
-            .child_ids()
-            .into_iter()
-            .filter_map(|id| self.kernel.resolve_target(id.as_str()).map(|e| self.node(&e)))
-            .collect();
-        // Deterministic order, so the tree pane never reshuffles under the cursor.
-        children.sort_by(|a, b| a.id.cmp(&b.id));
-        TreeNode {
-            id: agent.id.0.clone(),
-            parent_id: agent.parent_id.as_ref().map(|p| p.0.clone()),
-            handler_module: agent.handler_module.clone(),
-            display_name: None,
-            description: None,
-            children,
+    if !patch.is_empty() {
+        let mut p = json!({"type": "update_agent", "id": root});
+        for (k, v) in patch {
+            p[k] = v;
+        }
+        // THE SHELL'S BOOT (Q2, the lifecycle boundary): the start below reads these
+        let r = kernel.lifecycle_call(Item::new(AgentId::from("kernel"), p)).await.result;
+        if let Some(e) = r.get("error").and_then(Value::as_str) {
+            return Err(KernelErr::Boot(format!("could not set the root's fields: {e}")));
         }
     }
 
-    /// Every agent's record, for the grant maps a pane shows.
-    pub fn records(&self) -> Vec<Record> {
-        let mut out: Vec<Record> = self
-            .kernel
-            .agent_ids()
-            .into_iter()
-            .filter_map(|aid| self.kernel.resolve_target(aid.as_str()))
-            .filter_map(|a| {
-                let mut m = a.record().meta.clone();
-                m.insert("id".into(), json!(a.id.0));
-                if let Some(h) = &a.handler_module {
-                    m.insert("handler_module".into(), json!(h));
-                }
-                if let Some(p) = &a.parent_id {
-                    m.insert("parent_id".into(), json!(p.0));
-                }
-                serde_json::from_value(Value::Object(m)).ok()
-            })
-            .collect();
-        out.sort_by(|a: &Record, b: &Record| a.id.cmp(&b.id));
-        out
+    // THE KERNEL'S START: root, then its memory store, then the flusher.
+    let started = kernel.start(false).await;
+    if started.get("started") != Some(&json!(true)) {
+        let why = started.get("error").and_then(Value::as_str).unwrap_or("kernel_start refused");
+        let hint = started.get("hint").and_then(Value::as_str).map(|h| format!(" — {h}")).unwrap_or_default();
+        return Err(KernelErr::Boot(format!("{why}{hint}")));
     }
+    let done: Vec<String> = serde_json::from_value(started["booted"].clone()).unwrap_or_default();
 
-    /// TRUE when the records have nowhere durable to go. `find_store` looks for
-    /// a file surface rooted at `.fantastic`; without one every record stays in
-    /// RAM, and the statusline must say so rather than implying the tree survives
-    /// a restart.
-    pub fn volatile(&self) -> bool {
-        fantastic_kernel::persistence::find_store(&self.kernel).is_none()
+    // Everyone else: the agent and kernel lists, then the rest in registration order. A failure is logged and
+    // skipped: one bundle refusing must not take the shell down with it.
+    let mut notes = boot_the_rest(&kernel, &done, web_port, web_bind.as_deref()).await;
+
+    let host = Host {
+        kernel,
+        cfg: ClientCfg::here(),
+        root,
+    };
+    // THE PROJECT'S SYSTEM BLOCK: `prompt.md` in the state folder, its file
+    // written when missing, read by every AI through its view (`kern/prompt`).
+    // What the steps below call (#795) says its trouble when the call settles:
+    // boot waits for none of it.
+    if let Err(e) = crate::kern::prompt::ensure(&host).await {
+        notes.push(e);
     }
+    // THE PROJECT'S `.mcp.json`: written by the `mcp` leg's boot, through its
+    // bridge (`kern/mcp_config`) — its write error, if any
+    crate::kern::mcp_config::check(&host, fantastic_host::cps::done(|r: Result<(), String>| async move {
+        if let Err(e) = r {
+            tracing::warn!("{e}");
+        }
+    }))
+    .await;
+    // the state folder's readme, rewritten from the live values
+    match (host.kernel.state_dir(), host.kernel.work_dir()) {
+        (Ok(state), Ok(work)) => {
+            if let Err(e) = crate::kern::orient::write_readme(&host, &state, &work).await {
+                notes.push(e);
+            }
+        }
+        (Err(e), _) | (_, Err(e)) => notes.push(e),
+    }
+    for n in notes {
+        tracing::warn!("{n}");
+    }
+    // Every credential store's backend, as the user's key mode says (none until chosen).
+    crate::kern::keys::ensure_stores(&host, fantastic_host::cps::done(|r: Result<(), String>| async move {
+        if let Err(e) = r {
+            tracing::warn!("{e}");
+        }
+    }))
+    .await;
+    Ok(host)
 }
 
 /// Shut down IN THE KERNEL'S ORDER, on the runtime that booted it:
@@ -682,7 +413,7 @@ pub async fn stop(kernel: &Arc<Kernel>) {
     }
 }
 
-/// THE ONE BOOT, every mode's and an embedder's: [`Host::boot`] (the stock bundles plus
+/// THE ONE BOOT, every mode's and an embedder's: [`boot`] (the stock bundles plus
 /// `extras`), then, when `canvas` asks for it, the canvas ([`crate::kern::web::ensure`], its
 /// URLs returned). Every line is in the records; nothing writes one here. With `web_port`/`web_bind` and no canvas, the folder must hold a
 /// `web` record to set them on; none is refused. A refusal after the kernel is up stops it
@@ -696,7 +427,7 @@ pub async fn boot_all(
 ) -> Result<(Arc<Host>, Option<crate::kern::web::Urls>), String> {
     let asked = web_port.is_some() || web_bind.is_some();
     let bind = web_bind.clone();
-    let host = Arc::new(Host::boot(paths, extras, web_port, web_bind).await.map_err(|e| format!("{e}"))?);
+    let host = Arc::new(boot(paths, extras, web_port, web_bind).await.map_err(|e| format!("{e}"))?);
     let has_web = web_id(&host.kernel).is_some();
     if asked && !canvas && !has_web {
         stop(&host.kernel).await;
@@ -937,7 +668,7 @@ mod tests {
     }
 
     /// `main_with` sets the process's extras; the registry built from `crate::extras()` —
-    /// what the modes pass `Host::boot` — runs them. (The only test that sets them: the first set wins.)
+    /// what the modes pass `kern::host::boot` — runs them. (The only test that sets them: the first set wins.)
     #[test]
     fn the_extras_main_with_sets_reach_the_host_registry() {
         crate::set_extras(&[probe_extra]);
@@ -1220,29 +951,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    #[test]
-    fn a_refusal_reads_back_as_a_refusal_not_a_reply() {
-        let out = Outcome::refused(json!({
-            "error": "user -> exec: not permitted",
-            "reason": "unauthorized",
-            "side": "egress",
-            "hint": "name exec in a can line",
-        }));
-        match Host::read(out) {
-            Err(KernelErr::Refused(r)) => {
-                assert_eq!(r.side.as_deref(), Some("egress"));
-                assert!(r.line().contains("name exec in a can line"));
-            }
-            other => panic!("a refusal must not read as a reply: {other:?}"),
-        }
-    }
-
-    #[test]
-    fn an_ordinary_reply_reads_through_verbatim() {
-        let mut out = Outcome::refused(json!({"lines": [], "total": 0}));
-        out.result = json!({"lines": [], "total": 0});
-        assert_eq!(Host::read(out).unwrap(), json!({"lines": [], "total": 0}));
-    }
     /// A bundle whose `hang` call never answers: an in-flight call at the stop.
     struct StopHang;
 
@@ -1465,7 +1173,7 @@ mod set_web_field_tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let h = harness(&dir);
-        crate::kern::cps::op(&h,
+        fantastic_host::cps::op(&h,
             "kernel",
             json!({"type": "create_agent", "parent_id": "kernel", "id": "web",
                 "handler_module": fantastic_core::HANDLER_MODULE, "port": 8088}),
@@ -1520,7 +1228,7 @@ mod set_web_bind_tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let h = harness(&dir);
-        crate::kern::cps::op(&h,
+        fantastic_host::cps::op(&h,
             "kernel",
             json!({"type": "create_agent", "parent_id": "kernel", "id": "web",
                 "handler_module": fantastic_core::HANDLER_MODULE, "port": 8088}),
@@ -1546,7 +1254,7 @@ mod set_web_bind_tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let h = harness(&dir);
-        crate::kern::cps::op(&h,
+        fantastic_host::cps::op(&h,
             "kernel",
             json!({"type": "create_agent", "parent_id": "kernel", "id": "web",
                 "handler_module": fantastic_core::HANDLER_MODULE, "port": 8088}),
@@ -1577,7 +1285,7 @@ mod set_web_bind_tests {
 #[cfg(test)]
 mod call_tests {
     use super::*;
-    use crate::kern::cps;
+    use fantastic_host::cps;
     use crate::kern::web::canvas_tree_tests::harness;
     use std::sync::atomic::{AtomicUsize, Ordering};
 

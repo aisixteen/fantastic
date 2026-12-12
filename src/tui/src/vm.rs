@@ -32,7 +32,7 @@ use tokio::sync::{mpsc, watch};
 use crate::app::{App, Link};
 use crate::env::Paths;
 use crate::ev::{BootStep, Cmd, Ev};
-use crate::kern::host::Host;
+use fantastic_host::Host;
 
 /// 60 Hz: the most often a CHANGE is drawn (requests between ticks coalesce).
 const FRAME: Duration = Duration::from_millis(16);
@@ -238,7 +238,7 @@ async fn run(
                         crate::kern::user_store::set_canvas(
                             &h,
                             &urls.canvas,
-                            crate::kern::cps::done(move |r: Result<(), String>| async move {
+                            fantastic_host::cps::done(move |r: Result<(), String>| async move {
                                 if let Err(e) = r {
                                     let _ = tx2.send(Ev::Note(e)).await;
                                 }
@@ -254,7 +254,7 @@ async fn run(
                         crate::kern::root_ai::run(
                             &h,
                             b,
-                            crate::kern::cps::done(move |result: Result<String, String>| async move {
+                            fantastic_host::cps::done(move |result: Result<String, String>| async move {
                                 let _ = tx2.send(Ev::Boot { step: BootStep::Ai, result }).await;
                             }),
                         )
@@ -267,7 +267,7 @@ async fn run(
                             crate::kern::terminal::canvas_cell(
                                 &h,
                                 argv,
-                                crate::kern::cps::done(move |r: Result<String, String>| async move {
+                                fantastic_host::cps::done(move |r: Result<String, String>| async move {
                                     let result = r.map(|cell| format!("`{line}` runs in the canvas cell `{cell}`"));
                                     let _ = tx2.send(Ev::Boot { step: BootStep::Run, result }).await;
                                 }),
@@ -277,7 +277,7 @@ async fn run(
                             crate::kern::terminal::prepare_run(
                                 &h,
                                 argv,
-                                crate::kern::cps::done(move |r: Result<(), String>| async move {
+                                fantastic_host::cps::done(move |r: Result<(), String>| async move {
                                     let result = r.map(|()| format!("`{line}` runs in the terminal"));
                                     let _ = tx2.send(Ev::Boot { step: BootStep::Run, result }).await;
                                 }),

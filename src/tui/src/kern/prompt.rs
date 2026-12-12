@@ -18,7 +18,7 @@
 
 use serde_json::{json, Map, Value};
 
-use crate::kern::host::Host;
+use fantastic_host::Host;
 
 /// The file, in the state folder (the `store` bridge's root), the view's own `path`.
 pub const FILE: &str = "prompt.md";

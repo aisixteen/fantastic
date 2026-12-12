@@ -28,8 +28,8 @@
 use fantastic_user_home_store::secrets::{Mode, Secrets};
 use serde_json::{json, Map, Value};
 
-use crate::kern::cps::Done;
-use crate::kern::host::Host;
+use fantastic_host::cps::Done;
+use fantastic_host::Host;
 
 /// The record field naming the credential store a holder's flows use (an agent
 /// id), as `memory_store_id` names a memory store.
@@ -128,7 +128,7 @@ fn ensure_each(h: Host, mut left: Vec<String>, done: Done<Result<(), String>>) -
         ensure_store(
             &h,
             &store,
-            crate::kern::cps::done(move |r: Result<(), String>| async move {
+            fantastic_host::cps::done(move |r: Result<(), String>| async move {
                 match r {
                     Ok(()) => ensure_each(h2, left, done).await,
                     Err(e) => done(Err(e)).await,
@@ -212,7 +212,7 @@ pub async fn set_mode(h: &Host, m: Mode, done: Done<Result<String, String>>) {
     }
     ensure_stores(
         h,
-        crate::kern::cps::done(move |r: Result<(), String>| async move {
+        fantastic_host::cps::done(move |r: Result<(), String>| async move {
             done(r.map(|()| secrets().describe(Some(m)))).await;
         }),
     )
@@ -262,7 +262,7 @@ pub async fn store(h: &Host, by: &crate::kern::backend::By, store: &str, module:
     ensure_store(
         h,
         &store.clone(),
-        crate::kern::cps::done(move |res: Result<(), String>| async move {
+        fantastic_host::cps::done(move |res: Result<(), String>| async move {
             if let Err(e) = res {
                 return done(Err(e)).await;
             }
@@ -273,7 +273,7 @@ pub async fn store(h: &Host, by: &crate::kern::backend::By, store: &str, module:
                 &store.clone(),
                 &r.clone(),
                 &host.clone(),
-                crate::kern::cps::done(move |res: Result<(), String>| async move {
+                fantastic_host::cps::done(move |res: Result<(), String>| async move {
                     if let Err(e) = res {
                         return done(Err(e)).await;
                     }

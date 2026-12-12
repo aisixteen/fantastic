@@ -55,13 +55,13 @@ use serde_json::{json, Map, Value};
 use fantastic_ai_core::chat_bundle::HANDLER_MODULE as CHAT_HANDLER;
 use fantastic_ai::remote_provider::PROVIDER_FIELD;
 
-use crate::env::ClientCfg;
+use fantastic_host::ClientCfg;
 
 /// What [`BackendBundle::pair_specs`] makes of a spec: the provider's spec (none for a spec
 /// that is already a chat), the chat's, and the lines the asker supplied.
 type PairSpecs = (Option<Map<String, Value>>, Map<String, Value>, Map<String, Value>);
-use crate::kern::cps::{self, Done};
-use crate::kern::host::Host;
+use fantastic_host::cps::{self, Done};
+use fantastic_host::Host;
 
 /// The `handler_module` this bundle answers to.
 pub const HANDLER_MODULE: &str = "canvas.tools";
@@ -1243,7 +1243,7 @@ impl Handler for BackendBundle {
         // once ([`By::here`]); each call of the chain is made under it.
         let by = By::here();
         let me = agent_id.clone();
-        let reply = crate::kern::cps::reply_later(kernel, |done| async move {
+        let reply = fantastic_host::cps::reply_later(kernel, |done| async move {
             match call {
                 verbs::Call::WebCall(a) => page::web_call(&host, &by, &me, a.payload, done).await,
                 call => Self::run(&host, &by, &me, call, None, done).await,
@@ -1479,13 +1479,13 @@ pub(crate) mod create_tests {
             json!({"parent_id": "kernel", "id": "memory", "handler_module": fantastic_core::HANDLER_MODULE}),
             // the key store each trust area names (#918)
             json!({"parent_id": "kernel", "id": "creds", "handler_module": fantastic_core::HANDLER_MODULE}),
-            json!({"parent_id": "kernel", "id": crate::env::HUMAN, "handler_module": "user.tools",
+            json!({"parent_id": "kernel", "id": fantastic_host::HUMAN, "handler_module": "user.tools",
                    "credential_store_id": "creds"}),
             // the canvas holds the lines its agents are given, as the blueprint's does:
             // a line over its cap is trimmed at the write (#918)
             json!({"parent_id": "kernel", "id": "canvas_root", "handler_module": HANDLER_MODULE,
-                   "credential_store_id": "creds", "memory_store_id": "memory", "person_id": crate::env::HUMAN,
-                   "can": {"memory": {"call": STORE_VERBS}, crate::env::HUMAN: {"call": ["inquiry", "inquiries"]}}}),
+                   "credential_store_id": "creds", "memory_store_id": "memory", "person_id": fantastic_host::HUMAN,
+                   "can": {"memory": {"call": STORE_VERBS}, fantastic_host::HUMAN: {"call": ["inquiry", "inquiries"]}}}),
         ] {
             let mut payload = spec.as_object().unwrap().clone();
             payload.insert("type".into(), json!("create_agent"));
@@ -1922,7 +1922,7 @@ pub(crate) mod create_tests {
         let store = cps::op(&h, "kernel", json!({"type": "create_agent", "parent_id": "kernel", "id": "memory", "handler_module": "fake_store.tools"}))
             .await;
         assert!(store.result.get("error").is_none(), "{:?}", store.result);
-        fantastic_kernel::test_support::grant(&h.kernel, crate::env::HUMAN, "memory", json!({"call": ["*"]}));
+        fantastic_kernel::test_support::grant(&h.kernel, fantastic_host::HUMAN, "memory", json!({"call": ["*"]}));
         // the shell's own calls: the operator's
         let out = fantastic_kernel::send::as_operator(cps::run(|d| BackendBundle::keep(&h, &By::Operator, &me, verbs::Keep { id: "helper".into(), name: Some("kept".into()) }, d))).await;
         assert_eq!(out["kept"], json!("helper"), "{out}");
@@ -1946,7 +1946,7 @@ pub(crate) mod create_tests {
         let store = cps::op(&h, "kernel", json!({"type": "create_agent", "parent_id": "kernel", "id": "memory", "handler_module": "fake_store.tools"}))
             .await;
         assert!(store.result.get("error").is_none(), "{:?}", store.result);
-        fantastic_kernel::test_support::grant(&h.kernel, crate::env::HUMAN, "memory", json!({"call": ["*"]}));
+        fantastic_kernel::test_support::grant(&h.kernel, fantastic_host::HUMAN, "memory", json!({"call": ["*"]}));
         // what `spawn` hands over: the set-up's name, kept on the row (ai_settings reads it from here)
         // the shell's own calls: the operator's
         let out = fantastic_kernel::send::as_operator(cps::run(|d| BackendBundle::keep_with(&h, &By::Operator, &me, "helper".into(), None, Some("mine".into()), d))).await;
@@ -2130,15 +2130,15 @@ pub(crate) mod create_tests {
     async fn a_canvas_names_its_chats_store_person_and_system_block() {
         let (h, dir) = host("chatfields").await;
         let f = ChatFields::of(&h, "canvas_root").unwrap();
-        assert_eq!(f, ChatFields { store: "memory".into(), prompt: None, person: Some(crate::env::HUMAN.into()) }, "no view in the tree: no block");
+        assert_eq!(f, ChatFields { store: "memory".into(), prompt: None, person: Some(fantastic_host::HUMAN.into()) }, "no view in the tree: no block");
         let named = cps::op(&h, "kernel", json!({"type": "update_agent", "id": "canvas_root", "file_bridge_id": "creds", "system_prompt_file": "p.md"})).await;
         assert!(named.result.get("error").is_none(), "{:?}", named.result);
         assert_eq!(ChatFields::of(&h, "canvas_root").unwrap().prompt, Some(("creds".into(), "p.md".into())));
-        let err = ChatFields::of(&h, crate::env::HUMAN).unwrap_err();
+        let err = ChatFields::of(&h, fantastic_host::HUMAN).unwrap_err();
         assert!(err.contains("memory_store_id"), "{err}");
         // what `pair_specs` writes: the person's questions line and the block, on the chat
         let (_, chat, _) = BackendBundle::pair_specs(&AgentId::from("canvas_root"), "c", &ChatFields::of(&h, "canvas_root").unwrap(), json!({"handler_module": "vllm_backend.tools"}).as_object().unwrap().clone(), Map::new());
-        assert_eq!(chat["can"][crate::env::HUMAN], json!({"call": USER_VERBS}));
+        assert_eq!(chat["can"][fantastic_host::HUMAN], json!({"call": USER_VERBS}));
         assert_eq!((chat["file_bridge_id"].clone(), chat["system_prompt_file"].clone()), (json!("creds"), json!("p.md")));
         let _ = std::fs::remove_dir_all(&dir);
     }

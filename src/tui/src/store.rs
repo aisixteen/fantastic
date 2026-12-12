@@ -11,7 +11,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use crate::kern::model::{AgentId, Outcome, Row, RowId};
+use fantastic_host::model::{AgentId, Outcome, Row, RowId};
 
 /// An agent's newest `view` row, projected: what the MODEL was last given.
 #[derive(Debug, Clone, Default, PartialEq)]

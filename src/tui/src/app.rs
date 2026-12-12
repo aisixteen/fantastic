@@ -14,9 +14,9 @@ use std::time::Instant;
 
 use serde_json::{json, Value};
 
-use crate::env::ClientCfg;
+use fantastic_host::ClientCfg;
 use crate::ev::{Cmd, Ev, Got, LinkEv, What};
-use crate::kern::model::{AgentId, KernelErr, Record, RowId, Task, TreeNode};
+use fantastic_host::model::{AgentId, KernelErr, Record, RowId, Task, TreeNode};
 use crate::panel::ratatui_panel::RatatuiPanel;
 use crate::panel::setup::{SetupPanel, SETUP_ID};
 use crate::panel::{self, Cx, Panel, PanelKind};
@@ -130,11 +130,11 @@ pub struct App {
     out: Vec<Cmd>,
     last_rows: HashMap<AgentId, Instant>,
     /// Per agent, where the last read that RETURNED ended — the cursor the next
-    /// incremental read continues from ([`crate::kern::model::RowsAfter`]: the
+    /// incremental read continues from ([`fantastic_host::model::RowsAfter`]: the
     /// agent's own rows by position, the execution rows by id). Kept apart from the
     /// pane store, which drops rows it does not show (execution rows), so an agent
     /// with none shown would otherwise be re-read from row zero on every tick.
-    row_cursor: HashMap<AgentId, crate::kern::model::RowsAfter>,
+    row_cursor: HashMap<AgentId, fantastic_host::model::RowsAfter>,
     /// Agents whose row read is in flight: no second read is issued until its
     /// answer lands (a slow first read would otherwise be repeated, cursorless,
     /// on every tick — measured 3× a 9 MB read while a canvas loaded).
@@ -989,7 +989,7 @@ fn is_part(payload: &Value) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::kern::model::TreeNode;
+    use fantastic_host::model::TreeNode;
 
     fn app_on(id: &str) -> App {
         let leaf = |id: &str| TreeNode {
@@ -1130,7 +1130,7 @@ mod tests {
     /// The execution rows moved are read from the newest id any read returned.
     #[test]
     fn a_row_event_rereads_from_the_newest_execution_row_read() {
-        use crate::kern::model::RowsAfter;
+        use fantastic_host::model::RowsAfter;
         let mut app = app_on("worker");
         app.link = Link::Up;
         let rows = |next| Got::Rows { agent: "worker".into(), rows: vec![], full: false, next };
@@ -1152,7 +1152,7 @@ mod tests {
     /// answer does not stamp the agent read, so the next tick reads it again.
     #[test]
     fn a_row_event_during_a_read_has_it_read_again() {
-        use crate::kern::model::RowsAfter;
+        use fantastic_host::model::RowsAfter;
         let mut app = app_on("worker");
         app.link = Link::Up;
         let asks = |app: &mut App| {

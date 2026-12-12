@@ -17,8 +17,8 @@
 
 use serde_json::{json, Map, Value};
 
-use crate::kern::cps::Done;
-use crate::kern::host::Host;
+use fantastic_host::cps::Done;
+use fantastic_host::Host;
 
 /// The home store's agent id (the blueprint's).
 pub const HOME_ID: &str = "home";
@@ -136,19 +136,19 @@ pub async fn save(host: &Host, name: &str, record: Value, done: Done<Result<Stri
         host,
         name,
         Value::Object(provider),
-        crate::kern::cps::done(move |r: Result<String, String>| async move {
+        fantastic_host::cps::done(move |r: Result<String, String>| async move {
             let path = match r {
                 Ok(p) => p,
                 Err(e) => return done(Err(e)).await,
             };
             if has_chat {
                 chat.insert("handler_module".into(), json!(fantastic_ai_core::chat_bundle::HANDLER_MODULE));
-                persist(&h, &chat_name, Value::Object(chat), crate::kern::cps::done(move |r: Result<String, String>| async move {
+                persist(&h, &chat_name, Value::Object(chat), fantastic_host::cps::done(move |r: Result<String, String>| async move {
                     done(r.map(|_| path)).await;
                 }))
                 .await;
             } else {
-                forget_one(&h, &chat_name, true, crate::kern::cps::done(move |r: Result<(), String>| async move {
+                forget_one(&h, &chat_name, true, fantastic_host::cps::done(move |r: Result<(), String>| async move {
                     done(r.map(|()| path)).await;
                 }))
                 .await;

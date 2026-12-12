@@ -17,11 +17,11 @@ use std::sync::Arc;
 
 use serde_json::{json, Map, Value};
 
-use crate::kern::cps::Done;
-use crate::kern::host::Host;
+use fantastic_host::cps::Done;
+use fantastic_host::Host;
 
 /// Where a new agent goes: under the one user.
-pub const PARENT: &str = crate::env::HUMAN;
+pub const PARENT: &str = fantastic_host::HUMAN;
 
 /// Fields the WRITE sets itself — never asked for on the page. `credentials`
 /// names the key stored for the backend at its endpoint (`kern/keys`).
@@ -250,7 +250,7 @@ pub async fn write(host: &Host, rec: &Record, done: Done<Result<String, String>>
         &id.clone(),
         spec,
         peer,
-        crate::kern::cps::done(move |r: Result<(), String>| async move {
+        fantastic_host::cps::done(move |r: Result<(), String>| async move {
             if let Err(e) = r {
                 return done(Err(e)).await;
             }
@@ -333,7 +333,7 @@ mod tests {
         // the real backend: its record declares the fields (the shared test host's is a stand-in)
         let mut kernel = fantastic_kernel::Kernel::new();
         kernel.bundles.register(fantastic_vllm_backend::HANDLER_MODULE, fantastic_vllm_backend::VllmBundle);
-        let h = Host { kernel: std::sync::Arc::new(kernel), cfg: crate::env::ClientCfg::here(), root: "kernel".to_string() };
+        let h = Host { kernel: std::sync::Arc::new(kernel), cfg: fantastic_host::ClientCfg::here(), root: "kernel".to_string() };
         let listed = backends(&h);
         let names: Vec<&str> = listed[0].fields.iter().map(|f| f.name.as_str()).collect();
         let at = |n: &str| names.iter().position(|x| *x == n).unwrap_or_else(|| panic!("{n} in {names:?}"));
@@ -353,7 +353,7 @@ mod tests {
             fields,
             may_call: vec![],
         };
-        let at = crate::kern::cps::run(|d| write(&h, &rec, d)).await.unwrap();
+        let at = fantastic_host::cps::run(|d| write(&h, &rec, d)).await.unwrap();
         assert!(std::path::Path::new(&at).ends_with("agents/mine/agent.yaml"), "{at}");
         assert!(at.starts_with(&h.kernel.state_dir().unwrap().display().to_string()), "{at}");
         for id in ["mine", "mine_provider"] {

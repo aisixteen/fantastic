@@ -1238,6 +1238,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "fantastic-host"
+version = "0.1.0"
+dependencies = [
+ "fantastic-core",
+ "fantastic-kernel",
+ "fantastic-ratatui",
+ "futures-util",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.18",
+ "tokio",
+]
+
+[[package]]
 name = "fantastic-io-bridge"
 version = "0.1.0"
 dependencies = [
@@ -1478,6 +1492,7 @@ dependencies = [
  "fantastic-file",
  "fantastic-foundation-models-backend",
  "fantastic-home",
+ "fantastic-host",
  "fantastic-kernel",
  "fantastic-kernels",
  "fantastic-mcp-client",

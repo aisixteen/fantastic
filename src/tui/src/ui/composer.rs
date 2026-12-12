@@ -51,7 +51,7 @@ pub struct Composer {
     /// The row this message will answer, if the human picked one. Answering is an
     /// ordinary send with `re`; there is no answer verb, because nothing was
     /// parked.
-    pub re: Option<crate::kern::model::RowId>,
+    pub re: Option<fantastic_host::model::RowId>,
 }
 
 impl Default for Composer {

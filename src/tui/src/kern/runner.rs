@@ -16,8 +16,8 @@ use serde_json::{json, Value};
 use tokio::sync::mpsc;
 
 use crate::ev::{Cmd, Ev, Got};
-use crate::kern::cps::done;
-use crate::kern::host::Host;
+use fantastic_host::cps::done;
+use fantastic_host::Host;
 
 pub struct Runner {
     host: Arc<Host>,
@@ -285,7 +285,7 @@ impl Runner {
                     .rows(
                         agent,
                         if full { None } else { *after },
-                        done(move |(rows, next): crate::kern::host::RowsGot| async move {
+                        done(move |(rows, next): fantastic_host::RowsGot| async move {
                             let _ = tx.send(Ev::Got(Got::Rows { agent: who, rows, full, next })).await;
                         }),
                     )
@@ -351,7 +351,7 @@ impl Runner {
         fantastic_kernel::AgentId::from(format!("{}#watch:{agent}", self.host.cfg.user).as_str())
     }
 
-    async fn watch(&self, agent: &crate::kern::model::AgentId) {
+    async fn watch(&self, agent: &fantastic_host::model::AgentId) {
         if self.watches.lock().expect("watches").contains_key(agent) {
             return;
         }
@@ -378,7 +378,7 @@ impl Runner {
         self.watches.lock().expect("watches").insert(agent.clone(), task);
     }
 
-    async fn unwatch(&self, agent: &crate::kern::model::AgentId) {
+    async fn unwatch(&self, agent: &fantastic_host::model::AgentId) {
         let Some(task) = self.watches.lock().expect("watches").remove(agent) else {
             return;
         };
@@ -391,7 +391,7 @@ impl Runner {
     /// One act (#795): the call goes out from the shell, the operator, and is ACKED at
     /// once; its settle comes later as a message to the shell ([`settled`]), and the
     /// agent's log is re-read then. A refusal at launch is the answer now.
-    async fn act_send(&self, cmd: &Cmd, target: &crate::kern::model::AgentId, payload: Value) {
+    async fn act_send(&self, cmd: &Cmd, target: &fantastic_host::model::AgentId, payload: Value) {
         let (host, tx, what, to) = (Arc::clone(&self.host), self.tx.clone(), cmd.what(), target.clone());
         self.host
             .operator_then(target, payload, move |out| async move {
@@ -408,7 +408,7 @@ async fn settled(
     host: Arc<Host>,
     tx: mpsc::Sender<Ev>,
     what: crate::ev::What,
-    target: crate::kern::model::AgentId,
+    target: fantastic_host::model::AgentId,
     out: fantastic_kernel::Outcome,
 ) {
     let failed = out.status != fantastic_kernel::Status::Completed;
@@ -423,7 +423,7 @@ async fn settled(
             host.rows(
                 &target.clone(),
                 None,
-                done(move |(rows, next): crate::kern::host::RowsGot| async move {
+                done(move |(rows, next): fantastic_host::RowsGot| async move {
                     let _ = tx2.send(Ev::Got(Got::Rows { agent: target, rows, full: true, next })).await;
                     let _ = tx2.send(Ev::Got(Got::Ps(h2.tasks()))).await;
                 }),
@@ -554,7 +554,7 @@ pub fn subscribe_state(host: &Arc<Host>, tx: mpsc::Sender<Ev>) {
             }
             return;
         }
-        if let Ok(ev) = serde_json::from_value::<crate::kern::model::StateEvent>(v.clone()) {
+        if let Ok(ev) = serde_json::from_value::<fantastic_host::model::StateEvent>(v.clone()) {
             let _ = tx.try_send(Ev::Link(crate::ev::LinkEv::State(ev)));
         }
     });

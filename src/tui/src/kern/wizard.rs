@@ -11,8 +11,8 @@
 
 use serde_json::{json, Map, Value};
 
-use crate::kern::cps::{self, Done};
-use crate::kern::host::Host;
+use fantastic_host::cps::{self, Done};
+use fantastic_host::Host;
 use crate::kern::saved::Shelf;
 
 /// A key pasted on page 2: its value, and where keys are kept when that is not
@@ -217,8 +217,8 @@ mod tests {
     use fantastic_user_home_store::user_store::{self, UserStore};
     use serde_json::{json, Map, Value};
 
-    use crate::env::ClientCfg;
-    use crate::kern::host::Host;
+    use fantastic_host::ClientCfg;
+    use fantastic_host::Host;
 
     const VLLM: &str = fantastic_vllm_backend::HANDLER_MODULE;
 
@@ -254,7 +254,7 @@ mod tests {
         let mut named = Map::new();
         named.insert(crate::kern::keys::STORE_FIELD.into(), json!("creds"));
         let human = Agent::new(
-            AgentId::from(crate::env::HUMAN),
+            AgentId::from(fantastic_host::HUMAN),
             None,
             Some(AgentId::from("kernel_state")),
             named,
@@ -266,8 +266,8 @@ mod tests {
         let canvas = Agent::new(
             AgentId::from(crate::kern::web::CANVAS_NODE_ID),
             None,
-            Some(AgentId::from(crate::env::HUMAN)),
-            Map::from_iter([("person_id".to_string(), json!(crate::env::HUMAN)), ("memory_store_id".to_string(), json!("memory"))]),
+            Some(AgentId::from(fantastic_host::HUMAN)),
+            Map::from_iter([("person_id".to_string(), json!(fantastic_host::HUMAN)), ("memory_store_id".to_string(), json!("memory"))]),
             dir.to_path_buf(),
             false,
         );
@@ -277,7 +277,7 @@ mod tests {
             agent(
                 crate::kern::saved::HOME_ID,
                 Some(user_store::HANDLER_MODULE),
-                Some(crate::env::HUMAN),
+                Some(fantastic_host::HUMAN),
             ),
         );
         Host {
@@ -308,7 +308,7 @@ mod tests {
         .as_object()
         .unwrap()
         .clone();
-        crate::kern::cps::run(|d| super::save_edit(&h, "vllm-1", VLLM, &texts, None, d))
+        fantastic_host::cps::run(|d| super::save_edit(&h, "vllm-1", VLLM, &texts, None, d))
             .await
             .expect("the set-up is saved");
         let read = |n: &str| {
@@ -322,14 +322,14 @@ mod tests {
             assert!(chat.contains(k), "{k} on the chat's record: {chat}");
             assert!(!provider.contains(k), "{k} leaked to the provider: {provider}");
         }
-        let shelf = crate::kern::cps::run(|d| crate::kern::saved::shelf(&h, d)).await.unwrap();
+        let shelf = fantastic_host::cps::run(|d| crate::kern::saved::shelf(&h, d)).await.unwrap();
         assert_eq!(shelf.saved.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(), vec!["vllm-1"], "one set-up");
         let saved = &shelf.saved[0].record;
         assert_eq!(
             (saved["effort"].clone(), saved["min_p"].clone(), saved["max_tokens"].clone(), saved["handler_module"].clone()),
             (json!("medium"), json!(0.05), json!(4096), json!(VLLM))
         );
-        assert!(crate::kern::cps::run(|d| crate::kern::saved::save(&h, "x__chat", json!({"handler_module": VLLM}), d)).await.is_err(), "the suffix is reserved");
+        assert!(fantastic_host::cps::run(|d| crate::kern::saved::save(&h, "x__chat", json!({"handler_module": VLLM}), d)).await.is_err(), "the suffix is reserved");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
