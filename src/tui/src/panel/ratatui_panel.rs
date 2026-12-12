@@ -1,7 +1,8 @@
 //! THE RATATUI PANEL: an agent that ships a ratatui view (`fantastic-ratatui`) draws
 //! itself here. The view comes from the kernel's `renderer` reply (the bundle's own, or
 //! the record's `view.ratatui`); this panel performs the reads the view names, keeps the
-//! latest reply of each block, and draws them with the crate's `draw`.
+//! latest reply of each block and the event text each `append` block was given, and draws
+//! them with the crate's `draw`.
 //!
 //! Reads only go to the agent's OWN verbs, one at a time (a reply is the answer of the
 //! call sent before it). A block is read again on show, on `r`, and on the events the
@@ -12,7 +13,7 @@ use std::cell::RefCell;
 use std::collections::VecDeque;
 
 use crossterm::event::{KeyCode as K, KeyEvent, KeyModifiers};
-use fantastic_ratatui::{Call, draw, draw_refusal, fill_row, value_at, RatatuiBlock, RatatuiView, Replies, ViewState, Widget};
+use fantastic_ratatui::{Call, draw, draw_refusal, fill_row, text_at, value_at, RatatuiBlock, RatatuiView, Replies, ViewState, Widget};
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Style};
 use ratatui::widgets::Paragraph;
@@ -286,8 +287,24 @@ impl Panel for RatatuiPanel {
                 }
             }
         }
-        if ids.is_empty() {
+        // the blocks that append this event's text (the parse keeps them out of `ids`)
+        let appends: Vec<(String, String)> = v
+            .blocks
+            .iter()
+            .filter_map(|b| b.append.as_ref().filter(|a| ty == Some(a.event.as_str())).map(|a| (b.id.clone(), text_at(event, &a.path))))
+            .collect();
+        if ids.is_empty() && appends.is_empty() {
             return false;
+        }
+        {
+            let mut st = self.state.borrow_mut();
+            // a block read again starts its appended text over
+            for id in &ids {
+                st.clear_appended(id);
+            }
+            for (id, text) in &appends {
+                st.append(id, text);
+            }
         }
         for id in &ids {
             self.want(id);
@@ -552,6 +569,55 @@ mod tests {
         let text = drawn(&p);
         assert!(text.contains("ratatui view"), "{text}");
         with_cx(|cx| assert_eq!(p.on_key(key(K::Char('r')), cx, &mut out), Handled::No));
+    }
+
+    #[test]
+    fn an_append_block_takes_each_delta_text_without_a_read_and_a_mapped_event_empties_it() {
+        const LIVE_VIEW: &str = r#"{
+          "layout": {"direction": "Vertical", "constraints": [{"Length": 4}, {"Length": 6}]},
+          "blocks": [
+            {"id": "rows", "widget": "list", "title": "Rows", "read": {"verb": "rows"}, "items": "rows", "item": [{"path": "content"}]},
+            {"id": "live", "widget": "paragraph", "title": "Pass", "read": {"verb": "status"},
+             "lines": [[{"text": "phase "}, {"path": "current.phase"}]],
+             "append": {"event": "part_delta", "path": "text"}}
+          ],
+          "on": {"part_start": ["live"], "part_end": ["rows", "live"]}
+        }"#;
+        let mut p = RatatuiPanel::new("chat".into());
+        let mut out = Vec::new();
+        p.set_view(fantastic_ratatui::parse(LIVE_VIEW), &mut out);
+        p.on_reply(&json!({"rows": []}), &mut Vec::new());
+        p.on_reply(&json!({"current": {"phase": "thinking"}}), &mut Vec::new());
+        // the part opens: the pass is read again
+        let mut out = Vec::new();
+        assert!(p.on_event(&json!({"type": "part_start", "kind": "text"}), &mut out));
+        assert_eq!(sent(&out), vec![json!({"type": "status"})]);
+        // deltas land before that read's reply and send nothing
+        let mut out = Vec::new();
+        assert!(p.on_event(&json!({"type": "part_delta", "text": "streamed_"}), &mut out));
+        assert!(p.on_event(&json!({"type": "part_delta", "text": "words"}), &mut out));
+        assert!(out.is_empty(), "a delta reads nothing");
+        p.on_reply(&json!({"current": {"phase": "streaming"}}), &mut Vec::new());
+        let text = drawn(&p);
+        assert!(text.contains("phase streaming") && text.contains("streamed_words"), "{text}");
+        // the part ends: its text is emptied and the conversation and the pass are read
+        let mut out = Vec::new();
+        assert!(p.on_event(&json!({"type": "part_end"}), &mut out));
+        assert_eq!(sent(&out), vec![json!({"type": "rows"})]);
+        assert!(!drawn(&p).contains("streamed_words"));
+        p.on_reply(&json!({"rows": [{"content": "streamed_words"}]}), &mut Vec::new());
+        p.on_reply(&json!({"current": {"phase": "done"}}), &mut Vec::new());
+        let text = drawn(&p);
+        assert_eq!(text.matches("streamed_words").count(), 1, "the row only:\n{text}");
+        // the next part starts from nothing; a new view starts from nothing too
+        p.on_event(&json!({"type": "part_delta", "text": "left_over"}), &mut Vec::new());
+        p.on_event(&json!({"type": "part_start"}), &mut Vec::new());
+        assert!(!drawn(&p).contains("left_over"));
+        p.on_event(&json!({"type": "part_delta", "text": "left_over"}), &mut Vec::new());
+        p.set_view(fantastic_ratatui::parse(&LIVE_VIEW.replace("\"Pass\"", "\"Now\"")), &mut Vec::new());
+        assert!(!drawn(&p).contains("left_over"));
+        // an event no block maps or appends is not taken
+        assert!(!p.on_event(&json!({"type": "token", "text": "x"}), &mut Vec::new()));
     }
 
     #[test]

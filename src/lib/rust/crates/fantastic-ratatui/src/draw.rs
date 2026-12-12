@@ -59,6 +59,31 @@ fn one_line(text: &str) -> String {
     text.replace("\r\n", " ").replace(['\n', '\r'], " ").replace('\t', "    ")
 }
 
+/// `text` cut into rows of at most `width` cells: a line break starts a row, a tab is four
+/// spaces, and any other control character is dropped, so none reaches a buffer cell.
+fn wrapped(text: &str, width: u16) -> Vec<String> {
+    let width = usize::from(width.max(1));
+    let mut rows = Vec::new();
+    if text.is_empty() {
+        return rows;
+    }
+    for src in text.split('\n') {
+        let mut row = String::new();
+        let mut used = 0;
+        for c in src.replace('\t', "    ").chars().filter(|c| !c.is_control()) {
+            let w = Span::raw(c.to_string()).width();
+            if used + w > width && !row.is_empty() {
+                rows.push(std::mem::take(&mut row));
+                used = 0;
+            }
+            row.push(c);
+            used += w;
+        }
+        rows.push(row);
+    }
+    rows
+}
+
 fn line<'a>(spans: &[RatatuiSpan], root: &Value) -> Line<'a> {
     Line::from(spans.iter().map(|s| span(s, root)).collect::<Vec<_>>())
 }
@@ -76,13 +101,26 @@ fn draw_block(b: &RatatuiBlock, reply: &Value, state: &mut ViewState, focused: b
     match b.widget {
         Widget::Paragraph => {
             let mut lines: Vec<Line> = b.lines.iter().flatten().map(|l| line(l, reply)).collect();
+            let mut input = None;
             if b.input.is_some() {
                 let mut text = state.input_text(&b.id).to_string();
                 if focused {
                     text.push('\u{258F}');
                 }
-                lines.push(Line::from(text));
+                input = Some(Line::from(text));
             }
+            if b.append.is_some() {
+                // the rows left inside the border after the other lines: the end of the
+                // appended text is drawn, its start scrolls off the top
+                let inner = block.inner(area);
+                let width = usize::from(inner.width.max(1));
+                let taken: usize = lines.iter().chain(input.as_ref()).map(|l| l.width().div_ceil(width).max(1)).sum();
+                let room = usize::from(inner.height).saturating_sub(taken);
+                let rows = wrapped(state.appended_text(&b.id), inner.width);
+                let from = rows.len().saturating_sub(room);
+                lines.extend(rows.into_iter().skip(from).map(Line::from));
+            }
+            lines.extend(input);
             Paragraph::new(Text::from(lines)).block(block).wrap(Wrap { trim: false }).render(area, buf);
         }
         Widget::Table => {
