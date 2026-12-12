@@ -7520,25 +7520,25 @@ fn standing_pins_the_task_the_live_root_and_the_newest_fold() {
         json!({"role":"user","id":7,"content":"a later note"}),
         json!({"role":"assistant","id":8,"parent":7,"content":"ok"}),
     ];
-    assert_eq!(crate::retrieval::standing(&view), vec![1, 6, 5, 4]);
+    assert_eq!(crate::machine::standing(&view), vec![1, 6, 5, 4]);
     let short = vec![
         json!({"role":"user","id":1,"content":"TASK"}),
         json!({"role":"assistant","id":2,"parent":1,"content":"ok"}),
     ];
-    assert!(crate::retrieval::standing(&short).is_empty());
+    assert!(crate::machine::standing(&short).is_empty());
     // one root past index 0: the first and the last root are the same row, pinned once
     let single = vec![
         json!({"role":"assistant","id":1,"content":"ok"}),
         json!({"role":"user","id":2,"content":"ONLY ROOT"}),
         json!({"role":"assistant","id":3,"parent":2,"content":"ok"}),
     ];
-    assert_eq!(crate::retrieval::standing(&single), vec![1]);
+    assert_eq!(crate::machine::standing(&single), vec![1]);
     // no root past index 0 (a reply and a non-root only): nothing is standing
     let no_roots = vec![
         json!({"role":"assistant","id":1,"content":"ok"}),
         json!({"role":"user","id":2,"parent":1,"content":"[reply to 9 · exec status]\nrunning"}),
     ];
-    assert!(crate::retrieval::standing(&no_roots).is_empty());
+    assert!(crate::machine::standing(&no_roots).is_empty());
 }
 
 /// The restart, then the first pass after it: the model-view request of that pass.

@@ -10,13 +10,13 @@
 //!
 
 use crate::assembly::system_content;
-use crate::assembly::{listed_entries, render_history};
 use crate::constants::{BUDGET_FLOOR, NOTICE_ENVELOPE_RESERVE};
 use crate::context::{
     budget as agent_budget, estimate_one, fit_reply, inline_cap, recent_n as cfg_recent_n,
 };
-use crate::machine::{is_boundary, is_task_root, recalls_first, PIN_SHARE};
-pub(crate) use crate::machine::standing;
+use crate::machine::{
+    is_boundary, is_task_root, listed_entries, recalls_first, render_history, standing, PIN_SHARE,
+};
 use crate::events::to_caller;
 use crate::folds::member_anchor;
 use crate::folds::{expand_ids, quoted_title, render as fold_render, row_content, row_id};

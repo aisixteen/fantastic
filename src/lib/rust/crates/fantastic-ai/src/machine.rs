@@ -359,3 +359,36 @@ pub(crate) fn render(mut message: Value, info: &[Value], row_id: Option<i64>, fo
     }
     message
 }
+
+#[cfg(test)]
+mod tests_one_home {
+    /// The machine's rules have one home (#916): no other module re-exports them, so every
+    /// caller names `crate::machine` and there is no second path to the same item.
+    #[test]
+    fn no_module_re_exports_the_machine() {
+        fn walk(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+            for e in std::fs::read_dir(dir).unwrap().flatten() {
+                let p = e.path();
+                if p.is_dir() {
+                    walk(&p, out);
+                } else if p.extension().is_some_and(|x| x == "rs") {
+                    out.push(p);
+                }
+            }
+        }
+        let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut files = Vec::new();
+        walk(&src, &mut files);
+        let mut found = Vec::new();
+        for f in files {
+            let text = std::fs::read_to_string(&f).unwrap();
+            for line in text.lines() {
+                let t = line.trim_start();
+                if t.starts_with("pub") && t.contains("use crate::machine") {
+                    found.push(format!("{}: {}", f.display(), t));
+                }
+            }
+        }
+        assert!(found.is_empty(), "re-exports of the machine:\n{}", found.join("\n"));
+    }
+}
