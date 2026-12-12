@@ -2906,7 +2906,11 @@ async fn run_refuses_bad_arguments() {
 #[test]
 fn renderer_is_declared() {
     let src = Handler::renderer(&ExecBridgeBundle, &Map::new()).expect("a renderer");
-    assert!(src.contains("export const mount = (ctx) => ctx.page.terminal(ctx);"), "{src}");
+    assert!(src.contains("ctx.page.terminal(ctx)"), "{src}");
+    // the agent's head (#1002): its jobs from its own `status`, live on its own job events
+    for kept in ["type: \"status\"", "\"job_started\"", "\"progress\"", "\"job_done\""] {
+        assert!(src.contains(kept), "{kept}: {src}");
+    }
 }
 
 #[tokio::test]
