@@ -77,13 +77,21 @@ struct RowsRead {
 /// on from.
 pub type RowsGot = (Vec<Row>, RowsAfter);
 
+/// How many of an agent's newest rows its first read ([`Host::rows`]) takes.
+const FIRST_READ_ROWS: i64 = 1000;
+
 impl RowsRead {
     /// The kernel's execution rows about the agent: the store's, then the RAM ones.
     fn store(self, done: Done<RowsGot>) -> futures_util::future::BoxFuture<'static, ()> {
         Box::pin(async move {
             let mut q = json!({"type": "read", "match": {"agent": self.agent}});
-            if let Some(a) = self.after.exec {
-                q["after"] = json!(a);
+            match self.after.exec {
+                Some(a) => q["after"] = json!(a),
+                // The first read of an agent: its newest rows only. The kernel's store keeps its history across restarts, and a read of every row about the agent would grow with it.
+                None => {
+                    q["order"] = json!("desc");
+                    q["limit"] = json!(FIRST_READ_ROWS);
+                }
             }
             let host = self.host.clone();
             let store = self.store.clone();
