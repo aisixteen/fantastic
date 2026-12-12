@@ -8,6 +8,7 @@ resolver = "2"
 members = [
     "crates/fantastic-kernel",
     "crates/fantastic-io-bridge",
+    "crates/fantastic-fs",
     "crates/fantastic-exec",
     "crates/fantastic-memory-rows",
     "crates/fantastic-ratatui",
@@ -38,6 +39,7 @@ members = [
     "crates/bundles/fantastic-stdio-backend",
     "crates/bundles/fantastic-scenario-probes",
     "crates/bundles/fantastic-exec-bridge",
+    "crates/bundles/fantastic-user-home-store",
 ]
 
 [workspace.package]

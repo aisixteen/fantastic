@@ -1441,12 +1441,13 @@ fn holds(k: &Kernel, id: &str, can: Value) {
 /// an ancestor's cap), so what refuses it is the cap at use.
 fn stale_can(k: &Kernel, id: &str, can: Value) {
     let a = k.agents.get(&AgentId::from(id)).map(|e| Arc::clone(&e)).expect("agent exists");
-    a.edit_can(|c, _| {
-        *c = can.as_object().cloned().unwrap_or_default();
-        Ok(true)
-    })
-    .expect("agent exists");
-    k.grants_can_changed(&AgentId::from(id));
+    k.grants_write_can(&AgentId::from(id), || {
+        let r = a.edit_can(|c, _| {
+            *c = can.as_object().cloned().unwrap_or_default();
+            Ok(true)
+        });
+        (r.expect("agent exists"), true)
+    });
 }
 
 /// `update_agent` of `r`'s `can`.

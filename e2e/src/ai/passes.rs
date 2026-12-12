@@ -192,6 +192,27 @@ impl Passes {
         tokio::time::timeout(Duration::from_secs_f64(seconds.max(0.0)), rx.changed()).await.is_ok_and(|r| r.is_ok())
     }
 
+    /// Wait until `n` passes have ENDED, on the pass events themselves (no poll); at
+    /// most `bound`, the guard. Whether they did.
+    pub async fn ended(&self, n: u64, bound: Duration) -> bool {
+        let mut rx = self.inner.changed.subscribe();
+        let wait = async {
+            loop {
+                // MARK SEEN BEFORE READING: an end landing between the read and the wait
+                // then wakes the wait instead of being cleared away
+                rx.borrow_and_update();
+                if self.ends() >= n {
+                    return;
+                }
+                if rx.changed().await.is_err() {
+                    // the follower is gone: no end can come any more
+                    std::future::pending::<()>().await;
+                }
+            }
+        };
+        tokio::time::timeout(bound, wait).await.is_ok()
+    }
+
     /// Wait until a pass ended after the `after`-th end, none is live, and none started
     /// for `grace` seconds (a call's result wakes the next pass as a message). `false`
     /// when `timeout` passes first.
@@ -726,6 +747,31 @@ mod tests {
         assert!(!idle.quiet(0, 0.1, 0.3).await);
         // an end that already happened is not "after" itself
         assert!(!p.quiet(2, 0.1, 0.3).await);
+    }
+
+    #[tokio::test]
+    async fn ended_moves_on_the_nth_end_event_and_not_before() {
+        let p = Passes::new();
+        // two ends already landed: a wait for them returns at once, even with no time left
+        p.note(&status("thinking"));
+        p.note(&status("done"));
+        p.note(&status("thinking"));
+        p.note(&status("done"));
+        assert!(p.ended(2, Duration::ZERO).await);
+        // a third has not: with no time left the guard answers no
+        assert!(!p.ended(3, Duration::ZERO).await);
+        // a start is not an end
+        p.note(&status("thinking"));
+        assert!(!p.ended(3, Duration::ZERO).await);
+        // the third end, played by another task, wakes a wait parked on it
+        let waiter = tokio::spawn({
+            let p = p.clone();
+            async move { p.ended(3, Duration::from_secs(30)).await }
+        });
+        let feeder = p.clone();
+        tokio::spawn(async move { feeder.note(&status("done")) });
+        assert!(waiter.await.expect("waiter"));
+        assert_eq!(p.ends(), 3);
     }
 
     #[tokio::test]
