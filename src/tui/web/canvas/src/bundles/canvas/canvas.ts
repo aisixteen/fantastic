@@ -1002,16 +1002,16 @@ export async function mountCanvas(o: CanvasOptions): Promise<void> {
     const { installPageHook } = await import("./page_hook.ts");
     installPageHook(window, {
       canvas: CANVAS,
-      cells: () => [...cells.values()],
-      order: () => order,
+      cells: () => [...m.cells.values()],
+      order: () => m.order,
       frames: () => [...frames.keys()],
-      picked: () => fitPicked,
+      picked: () => m.picked,
       chosenMode: () => vs.mode(),
       shownMode: (width) => vs.shown(width),
       skin: () => skinNow().name,
       openFiles: filesShown,
       setSkin: (name) => {
-        setSkin(name);
+        adopt({ ...m, skin: name });
         draw();
       },
       setMode: (mode) => vs.set(mode),

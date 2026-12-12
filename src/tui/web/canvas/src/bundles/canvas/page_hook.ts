@@ -17,7 +17,7 @@ import type { ViewMode } from "./view_mode.ts";
 import { layoutFor, ordered } from "./layout.ts";
 import type { Layout } from "./layout.ts";
 import { STOCK_SKINS } from "../skin/stock.ts";
-import type { Cell } from "./canvas.ts";
+import type { Cell } from "./canvas_state.ts";
 import type { Shown } from "../files/files_deps.ts";
 
 /** The global the hook is installed under. */
