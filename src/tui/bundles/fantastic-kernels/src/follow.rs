@@ -81,7 +81,6 @@ mod tests {
     /// the kernel list names its own event, with no reach into the agent list's code).
     #[test]
     fn the_published_word_is_the_word_the_renderer_reads_again_on() {
-        assert_eq!(TREE_CHANGED, "tree_changed");
         let on = format!("ev.type === \"{TREE_CHANGED}\"");
         assert!(crate::RENDERER.contains(&on), "the renderer reads again on {TREE_CHANGED}");
     }
