@@ -136,6 +136,12 @@ create_agent: handler_module {hm} is not installed in this kernel
 @@ create_agent.id.want
 a name other than the reserved {reserved}
 
+@@ create_agent.entry.want
+each entry of agents is an object with a string id and no parent_id (its parent is the agent above it)
+
+@@ create_agent.entry.dup
+agents names id {id} twice
+
 @@ create_agent.exists
 agent {id} exists
 

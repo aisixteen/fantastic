@@ -174,6 +174,8 @@ pub mod kernel {
         pub id: Option<String>,
         /// Optional; passed to the parent; see the parent's docs.
         pub meta: Option<Map<String, Value>>,
+        /// Agents made in the same call, each a child of the new agent.
+        pub agents: Option<Vec<Map<String, Value>>>,
         /// The fields of the new agent's record — whatever its bundle's record declares.
         #[serde(flatten)]
         pub fields: Map<String, Value>,

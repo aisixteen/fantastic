@@ -167,7 +167,9 @@ pub async fn run(h: &Host, b: &Backend, done: Done<Result<String, String>>) {
     if had_chat.is_some() {
         deletes.push((json!({"type": "delete_agent", "id": ROOT_AI}), format!("removing the old `{ROOT_AI}`")));
     }
-    if let (Some(p), Some(_)) = (&provider, &old_provider) {
+    // a provider that is the chat's child goes with the chat
+    let under_chat = |p: &str| h.kernel.resolve_target(p).and_then(|a| a.record().parent_id).is_some_and(|q| q == ROOT_AI);
+    if let (Some(p), Some(_), false) = (&provider, &old_provider, provider.as_deref().is_some_and(under_chat)) {
         deletes.push((json!({"type": "delete_agent", "id": p}), format!("removing the old `{p}`")));
     }
     let remake = Remake { h: h.clone(), b: b.clone(), old_provider, old_chat, had, had_chat: had_chat.clone() };
@@ -235,8 +237,9 @@ impl Remake {
     /// Whatever the failed make left is removed, then the old pair is put back (provider first).
     async fn restore(self, e: String, done: Done<Result<String, String>>) {
         let mut calls: Vec<Value> = Vec::new();
+        // the chat first: a provider under it goes with it
         for id in [ROOT_AI.to_string(), crate::kern::backend::provider_id(ROOT_AI)] {
-            if self.h.kernel.exists(&id) {
+            if self.h.kernel.exists(&id) && !(id != ROOT_AI && self.h.kernel.resolve_target(&id).and_then(|a| a.record().parent_id).is_some_and(|q| q == ROOT_AI)) {
                 calls.push(json!({"type": "delete_agent", "id": id}));
             }
         }
@@ -245,7 +248,19 @@ impl Remake {
             // no old AI to put back: the cleanup, then the refusal
             return crate::kern::cps::chain(&self.h, calls, crate::kern::cps::done(move |_| async move { done(Err(e)).await })).await;
         };
-        for rec in self.old_provider.into_iter().chain([chat]) {
+        // a provider that was the chat's child is put back in the chat's create (its line
+        // on it names an agent that call makes); any other first, as before
+        let (mut chat, mut first) = (chat, Vec::new());
+        match self.old_provider {
+            Some(mut p) if p.get("parent_id").and_then(Value::as_str) == Some(ROOT_AI) => {
+                p.remove("type");
+                p.remove("parent_id");
+                chat.insert("agents".into(), json!([p]));
+            }
+            Some(p) => first.push(p),
+            None => {}
+        }
+        for rec in first.into_iter().chain([chat]) {
             calls.push(Value::Object(rec));
         }
         let left = self.had.unwrap_or_else(|| self.had_chat.unwrap_or_default());
