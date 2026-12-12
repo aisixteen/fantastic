@@ -32,6 +32,9 @@ export function termLook(skin: CompiledSkin): { theme: { background: string; for
 // NOTHING STARTS ON ITS OWN (`last_cmd.ts`): a terminal this page placed just now
 // starts its program; any other with no live job waits STOPPED for the human's ▶.
 
+/** The parts the terminal draws (`data-part`, #921). */
+export const PARTS = ["terminal", "terminal-input"] as const;
+
 const ACK_SIZE = 5000; // CHAR_COUNT_ACK_SIZE — VSCode's AckDataBufferer
 /** What an off-screen terminal holds before backpressure takes over (chars). */
 const HOLD_MAX = 2_000_000;
@@ -187,6 +190,9 @@ async function startTerminal(ctx: RendererCtx, env: TerminalEnv): Promise<Unmoun
   await useRenderer();
   // the frame's terminal, for a probe that reads what it shows (E65/E66)
   (frameBody as unknown as { xterm?: XTerm }).xterm = term;
+  // the parts a test addresses (#921): the terminal and the textarea xterm reads keys from
+  mount.dataset["part"] = "terminal";
+  (term as unknown as { textarea?: HTMLElement }).textarea?.setAttribute("data-part", "terminal-input");
 
   const fonts = (document as unknown as { fonts?: { ready: Promise<unknown> } }).fonts;
   if (fonts?.ready) {

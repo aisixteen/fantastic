@@ -541,6 +541,7 @@ export function mount(ctx) {
     if (tail) return tail;
     var t = groupEl(newGroup());
     dialog.appendChild(t.box);
+    live.push(t.box);
     tail = t;
     return t;
   }
@@ -583,9 +584,12 @@ export function mount(ctx) {
   var pending = []; // my queued sends: {el, sendId}
   var inflight = null;
   var drafts = {};
+  // the nodes this view's running call drew live (its parts): not stored yet, so a redraw
+  // keeps them after the rows it draws; they become plain nodes when the call ends
+  var live = [];
   var anyRunning = false; // a call of the agent runs, whoever made it (its `status` says)
   function busy() { return inflight !== null || pending.length > 0 || anyRunning; }
-  function refresh() { $("stop").hidden = !busy(); }
+  function refresh() { if (!gone) $("stop").hidden = !busy(); }
   var curPhase = "idle", lastReason = "", asks = 0, askTs = 0, curLine = null;
   function phase(p, reason) {
     curPhase = p;
@@ -630,6 +634,7 @@ export function mount(ctx) {
   // THE AGENT'S STATE, read again on its events: whether a call runs (any client's), and its
   // phase while none of this view's own runs
   function followStatus() {
+    if (gone) return Promise.resolve();
     return call({ type: "status", client_id: me }).then(function (snap) {
       if (gone || !snap || typeof snap !== "object" || typeof snap.error === "string") return;
       var cur = snap.current && typeof snap.current === "object" ? snap.current : null;
@@ -645,7 +650,7 @@ export function mount(ctx) {
   function follow() {
     if (following) { followAgain = true; return; }
     following = true;
-    followStatus().then(function () { following = false; if (followAgain) { followAgain = false; follow(); } });
+    followStatus().then(function () { following = false; if (followAgain && !gone) { followAgain = false; follow(); } });
   }
   var mine = function (p) { return (!s(p, "client_id") || s(p, "client_id") === me) && (!s(p, "source") || s(p, "source") === AGENT); };
   var toMe = function (p) { return s(p, "client_id") === me && (!s(p, "source") || s(p, "source") === AGENT); };
@@ -670,7 +675,9 @@ export function mount(ctx) {
     if (d.kind === "text") { d.el.classList.add("not-sent"); d.el.title = "not sent — " + why; }
   }
   function onEvent(p) {
-    if (!p || typeof p !== "object") return;
+    // the socket hands an event to every listener it held when the event came, one that
+    // went during that event included
+    if (gone || !p || typeof p !== "object") return;
     if (typeof p.error === "string") { notice("✕ " + p.error, "error"); return; }
     var d;
     switch (p.type) {
@@ -692,6 +699,7 @@ export function mount(ctx) {
         else if (ph === "tool_calling") { tool(o(det, "tool")); phase(ph); }
         else if (endsCall(ph)) {
           if (inflight && (!sid || inflight.sendId === sid)) inflight = null;
+          live = [];
           // the text it streamed is drawn again from its stored row, once that row is read
           if (streamed) { streamed = false; settling = true; }
           refresh();
@@ -708,6 +716,7 @@ export function mount(ctx) {
         var node = kind === "thinking" ? el("details", "think live") : bubble("assistant", "");
         if (kind === "thinking") { node.append(el("summary", "", "thinking"), el("div", "body")); node.dataset.t0 = String(Date.now()); }
         push(node);
+        live.push(node);
         drafts[s(p, "stream_id")] = { el: kind === "thinking" ? node : node.querySelector(".msg"), kind: kind, text: "" };
         break;
       }
@@ -766,6 +775,7 @@ export function mount(ctx) {
       heldRe[re] = true;
       // the person answers: the page's own call on the person's agent, never through the chat
       ctx.page.answer(PERSON, re, answer).then(function (r) {
+        if (gone) return;
         if (r && typeof r.error === "string") { st.textContent = "✕ " + r.error; lock(false); answered.splice(answered.indexOf(card), 1); delete heldRe[re]; return; }
         card.classList.add("answered");
         row.textContent = "";
@@ -797,6 +807,7 @@ export function mount(ctx) {
     return card;
   }
   async function inquiries() {
+    if (gone) return;
     var r = await call({ type: "inquiries" }).catch(function () { return null; });
     if (gone) return;
     var open = r && Array.isArray(r.inquiries) ? r.inquiries : [];
@@ -824,6 +835,7 @@ export function mount(ctx) {
   // streamed: this view's call drew text live; settling: that call ended, its answer row not read yet
   var lastRow = 0, stale = false, streamed = false, settling = false;
   async function newRows() {
+    if (gone) return;
     var read = function (a) { return call(Object.assign({ type: "history" }, a)).catch(function () { return null; }); };
     var rowsOf = function (h) { return h && Array.isArray(h.rows) ? h.rows : []; };
     var fresh = lastRow > 0 ? rowsOf(await read({ after: lastRow })) : [];
@@ -849,7 +861,7 @@ export function mount(ctx) {
     }
   }
   var timer = null, rowTimer = null;
-  function soon() { if (timer) return; timer = setTimeout(function () { timer = null; followStatus().then(function () { inquiries(); newRows(); }); }, 250); }
+  function soon() { if (timer) return; timer = setTimeout(function () { timer = null; followStatus().then(function () { if (gone) return; inquiries(); newRows(); }); }, 250); }
   function rowsSoon() { if (rowTimer) return; rowTimer = setTimeout(function () { rowTimer = null; newRows(); }, 60); }
 
   // SEND / STOP / CLEAR
@@ -867,8 +879,9 @@ export function mount(ctx) {
     refresh();
     var drop = function () { b.remove(); var i = pending.indexOf(q); if (i >= 0) pending.splice(i, 1); refresh(); };
     call({ type: "send", text: typed, client_id: me }).then(function (r) {
+      if (gone) return;
       if (r && typeof r.error === "string") { notice("✕ " + r.error + (typeof r.hint === "string" && r.hint ? " — " + r.hint : ""), "error"); drop(); }
-    }).catch(function (e) { notice("✕ " + e.message, "error"); drop(); });
+    }).catch(function (e) { if (!gone) { notice("✕ " + e.message, "error"); drop(); } });
   }
   function stop() { call({ type: "stop" }); }
   $("send").onclick = function () { if (inflight) stop(); else submit(); };
@@ -879,6 +892,7 @@ export function mount(ctx) {
   window.addEventListener("keydown", onKey);
   $("clear").onclick = function () {
     call({ type: "context_clear", why: "cleared from the chat" }).then(function (r) {
+      if (gone) return;
       if (r && typeof r.error === "string") notice("✕ " + r.error, "error");
       else notice("— cleared: a new thread starts here (the earlier one is kept, recall pages back) —");
     });
@@ -894,15 +908,20 @@ export function mount(ctx) {
     var head = long || tl.rows.some(function (m) { return m.has_thinking === true; })
       ? await readHead(function (p) { return call(p).catch(function () { return null; }); }, 200) : [];
     if (gone) return false;
-    // a redraw on the way (soft) never takes this view's live call or queued sends away
-    // (another client's call draws nothing live here: its rows are what it shows)
-    if (soft && (inflight !== null || pending.length > 0 || Object.keys(drafts).length > 0)) return false;
+    // a redraw on the way (soft) waits for this view's queued sends: their rows are stored
+    // while their bubbles sit in #queue (another client's call draws nothing live here)
+    if (soft && pending.length > 0) return false;
+    // this view's running call keeps what it drew live: its rows are not stored yet
+    var kept = live.filter(function (n) { return n.parentNode === dialog; });
+    var keptTail = tail && kept[kept.length - 1] === tail.box ? tail : null;
     tail = null;
     var kids = Array.prototype.slice.call(dialog.children, 1);
-    kids.forEach(function (k) { release(k); k.remove(); });
+    kids.forEach(function (k) { if (kept.indexOf(k) < 0) { release(k); k.remove(); } });
     drawItems(shapeRows(tl.rows, thoughtsOf(head), textsOf(head)));
     answered.forEach(push);
     Object.keys(shown).forEach(function (re) { if (answered.indexOf(shown[re]) < 0) push(shown[re]); });
+    kept.forEach(push);
+    tail = keptTail;
     lastRow = tl.lastId;
     var more = $("earlier");
     more.hidden = tl.earlier <= 0;
@@ -913,12 +932,13 @@ export function mount(ctx) {
   $("earlier").onclick = function () {
     if (busy()) return;
     $("earlier").disabled = true;
-    drawHistory(keepRows + 300).catch(function (e) { notice("✕ " + (e && e.message ? e.message : e), "error"); });
+    drawHistory(keepRows + 300).catch(function (e) { if (!gone) notice("✕ " + (e && e.message ? e.message : e), "error"); });
   };
   // BOOT: head, history, live snapshot, then the watch
   async function boot() {
     off = ctx.agent.on(onEvent);
     var rf = await ctx.agent.reflect();
+    if (gone) return;
     title = s(rf, "display_name") || s(rf, "id") || AGENT;
     var ln = o(rf, "line_summary");
     if (typeof ln.text === "string" && typeof ln.ts === "number") { curLine = { text: ln.text, ts: ln.ts }; drawState(); }
@@ -926,15 +946,16 @@ export function mount(ctx) {
     text.placeholder = "Message " + title;
     var prov = s(rf, "provider_id");
     if (!prov) notice("No model set", "warn");
-    await drawHistory(300);
+    if (!(await drawHistory(300))) return;
     var snap = await call({ type: "status", client_id: me });
+    if (gone) return;
     if (snap && typeof snap === "object") {
       var cur = o(snap, "current");
       anyRunning = Object.keys(cur).length > 0;
       if (anyRunning && cur.is_mine !== true && s(cur, "phase")) phase(s(cur, "phase"));
       if (cur.is_mine === true) {
         push(bubble("user", s(cur, "text"), ""));
-        if (s(cur, "text_so_far")) push(bubble("assistant", s(cur, "text_so_far"), ""));
+        if (s(cur, "text_so_far")) live.push(push(bubble("assistant", s(cur, "text_so_far"), "")));
         inflight = { sendId: s(cur, "send_id") };
         var lt = o(cur, "last_tool");
         if (Object.keys(lt).length > 0) tool(lt);

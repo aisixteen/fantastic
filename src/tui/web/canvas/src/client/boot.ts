@@ -1,6 +1,7 @@
 import { agentUrl, connect, openAgentPage } from "./index.ts";
 import type { PageServices } from "./index.ts";
-import { mountCanvas, stateOf } from "../bundles/canvas/canvas.ts";
+import { mountCanvas } from "../bundles/canvas/canvas.ts";
+import { stateOf } from "../bundles/canvas/canvas_state.ts";
 import { readShell } from "../bundles/shell.ts";
 import { bootSkin, installSkin } from "../bundles/skin/apply.ts";
 import { tok } from "../bundles/skin/css.ts";

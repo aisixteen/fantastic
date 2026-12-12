@@ -1,7 +1,7 @@
 //! THE KERNEL LIST's agent (`kernels`, #871): this kernel first, then each kernel connected to it
 //! (the kernel's peers, `<guid>|<agent>` addressable) — one of the sidebar's two children
 //! (`kernels` | `agents`), drawn on the web by its renderer (`kernels_renderer.js`, compiled in,
-//! no record field) and in the TUI by the renderer for its `handler_module` (`ui/kernels.rs`).
+//! no record field) and in the TUI by the renderer for its `handler_module` (`src/tui/src/ui/left/kernels.rs`).
 //! THE AGENT IS THE MODEL: its `reflect` carries the list; from its `boot` it publishes
 //! `tree_changed` on its own inbox when a kernel came or went ([`follow`]), and its renderer reads
 //! the list again on it. Seeded under `sidebar` by `blueprint.yaml`.
