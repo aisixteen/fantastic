@@ -34,7 +34,7 @@ use crate::provider::{Provider, ProviderError};
 use crate::state::{state_for, Arrival, BackendState, CurrentEntry};
 use crate::stream_parts::{cut_marker, PartSplitter};
 use crate::think::THINKING_CUT;
-use crate::used::{Counts, Landed, Window};
+use crate::used::{Counts, Window};
 use async_trait::async_trait;
 use fantastic_kernel::{AgentId, Kernel};
 use serde_json::{json, Map, Value};
@@ -1085,13 +1085,13 @@ async fn stopped(rec: Box<PassRec>) {
         "id": message_id,
         "parent": run.parent,
     });
-    let landing = crate::used::land(&run.state, None);
+    let mut landing = crate::used::land(&run.state, None);
     let next = assistant_attributes(
         &mut row,
         &run.self_id,
         &run.kernel,
         &run.provider,
-        &landing.landed,
+        &mut landing,
         window,
         rec.prev_request.as_ref(),
         rec.seed.clone(),
@@ -1221,13 +1221,13 @@ async fn answered(
     if let Some(m) = row.as_object_mut() {
         m.extend(crate::think::thinking_fields(crate::grammar::Grammar::shipped(), &last_text));
     }
-    let landing = crate::used::land(&run.state, Some(accepted));
+    let mut landing = crate::used::land(&run.state, Some(accepted));
     let next = assistant_attributes(
         &mut row,
         &run.self_id,
         &run.kernel,
         &run.provider,
-        &landing.landed,
+        &mut landing,
         window,
         rec.prev_request.as_ref(),
         rec.seed.clone(),
@@ -1589,7 +1589,8 @@ impl crate::provider::Live for LiveView {
 /// shown to the model (a request carries a row's content only, [`crate::model_format::map`]): what served it (the provider agent, the chat itself
 /// when it names none, and the model it ran), its token counts (`used`, #766 1.7), the
 /// `window` of the request its view was built for when the endpoint reported one, the
-/// price of `used.pass.total`, and the request's `parts` and `totals`. What the chat
+/// price of `used.pass.total` with the chat's running cost (#970; added to `landing`), and
+/// the request's `parts` and `totals`. What the chat
 /// remembers of the request is handed back.
 #[allow(clippy::too_many_arguments)]
 fn assistant_attributes(
@@ -1597,7 +1598,7 @@ fn assistant_attributes(
     self_id: &AgentId,
     kernel: &Arc<Kernel>,
     provider: &Arc<dyn Provider>,
-    used: &Landed,
+    landing: &mut crate::used::Landing,
     window: Option<Window>,
     prev_request: Option<&crate::row_attrs::PrevRequest>,
     seed: Option<Value>,
@@ -1611,12 +1612,20 @@ fn assistant_attributes(
         .filter(|s| !s.is_empty())
         .map_or_else(|| self_id.as_str().to_string(), String::from);
     let model = provider.model();
+    let used = landing.landed;
+    // the serving provider's bundle names its default cache rates (#970)
+    let defaults = kernel
+        .resolve_target(&provider_id)
+        .and_then(|a| a.handler_module.clone())
+        .and_then(|hm| crate::prices::cache_defaults_of(&hm));
     if let Some(c) = crate::row_attrs::cost(
         Some(&used.pass.total),
         &crate::helpers::agent_meta(&AgentId::from(provider_id.as_str()), kernel),
         &model,
+        defaults,
     ) {
-        attrs.insert("cost".to_string(), c);
+        landing.cost_running = landing.cost_running.plus(&c);
+        attrs.insert("cost".to_string(), crate::row_attrs::cost_value(&c, landing.cost_running));
     }
     attrs.insert("used".to_string(), used.to_value());
     if let Some(w) = window {

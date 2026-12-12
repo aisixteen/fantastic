@@ -10,6 +10,7 @@ use fantastic_e2e::browser::ordered_checks::Checks;
 use fantastic_e2e::browser::rig::Rig;
 use fantastic_e2e::cdp::Page;
 use fantastic_e2e::probe::{Ctx, Probe};
+use fantastic_e2e::ui::Ui;
 use fantastic_e2e::verdict::Outcome;
 use fantastic_e2e::Result;
 use serde_json::{json, Map, Value};
@@ -23,8 +24,9 @@ const ID: &str = "e92_drawn";
 const BUNDLE: &str = "e93_drawn";
 const CANVAS: &str = "canvas_root";
 
+/// The renderer's one part, `e92`, showing `text`.
 fn body(text: &str) -> String {
-    format!("<p id='e92'>{text}</p>")
+    format!("<p data-part='e92'>{text}</p>")
 }
 
 /// The renderer module that draws `body(text)`.
@@ -32,13 +34,11 @@ fn renderer(text: &str) -> String {
     format!("export function mount(ctx) {{\n  ctx.body.innerHTML = {};\n  return () => {{}};\n}}\n", serde_json::to_string(&body(text)).unwrap_or_default())
 }
 
-/// Whether some frame of the page shows `text` in its renderer's `#e92` (each frame body's shadow root).
+/// Whether the agent's frame shows `text` in its renderer's part `e92`.
 async fn drawn(pg: &Page, text: &str, secs: f64) -> Result<bool> {
-    let expr = format!(
-        "[...document.querySelectorAll('.agent-frame .frame-body')].some(b=>(b.shadowRoot?.getElementById('e92')?.textContent||'')==={})",
-        json!(text)
-    );
-    pg.until(&expr, secs).await
+    let ui = Ui::new(pg);
+    let part = ui.cell(ID).part("e92");
+    ui.until(secs, || async { Ok(part.text().await?.as_deref() == Some(text)) }).await
 }
 
 async fn run(rig: &mut Rig, r: &mut Checks, info: &mut Map<String, Value>) -> Result<()> {
@@ -84,14 +84,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_body_carries_the_text_in_its_probe_id() {
-        assert_eq!(body("x"), "<p id='e92'>x</p>");
+    fn the_body_carries_the_text_in_its_part() {
+        assert_eq!(body("x"), "<p data-part='e92'>x</p>");
     }
 
     #[test]
     fn the_renderer_draws_the_body() {
         let js = renderer("x");
         assert!(js.starts_with("export function mount(ctx)"));
-        assert!(js.contains(r#"ctx.body.innerHTML = "<p id='e92'>x</p>";"#));
+        assert!(js.contains(r#"ctx.body.innerHTML = "<p data-part='e92'>x</p>";"#));
     }
 }

@@ -658,6 +658,26 @@ mod blueprint_grant_tests {
         assert!(!may(&k, "mcp", "run", "exec"), "no command runner by position either");
     }
 
+    /// The main canvas's create line names bundles (#917), never `*`: every bundle the page's
+    /// leg or the coding CLI's leg creates on it is named there, and each field those legs
+    /// name is a field of that bundle in the canvas's line.
+    #[test]
+    fn the_main_canvas_creates_only_the_bundles_its_legs_name() {
+        let k = blueprint_kernel();
+        let line = |id: &str| k.resolve_target(id).unwrap().record().meta["can"]["canvas_root"]["create"]["what"].clone();
+        let own = line("canvas_root");
+        let own = own.as_object().expect("the main canvas names its bundles");
+        assert!(!own.contains_key("*"), "no `*` bundle");
+        for leg in ["canvas_ws", "mcp"] {
+            for (bundle, fields) in line(leg).as_object().expect("named bundles") {
+                let held = own.get(bundle).and_then(Value::as_object).unwrap_or_else(|| panic!("{leg}: {bundle} is not in the main canvas's line"));
+                for f in fields.as_object().unwrap().keys() {
+                    assert!(held.contains_key(f), "{leg}: {bundle}.{f} is not in the main canvas's line");
+                }
+            }
+        }
+    }
+
     #[test]
     fn the_main_canvas_loads_a_tree_from_home() {
         let k = blueprint_kernel();
