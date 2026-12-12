@@ -98,6 +98,7 @@ pub mod fork;
 pub mod grammar;
 pub mod helpers;
 pub mod history_view;
+pub mod image_bytes;
 mod images;
 mod life;
 pub mod steps;

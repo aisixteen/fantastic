@@ -1,6 +1,7 @@
 //! anthropic_backend tests.
 
 use super::*;
+use base64::Engine as _;
 use fantastic_ai::credentials::CredentialError;
 use fantastic_kernel::{Agent, Item};
 use tempfile::TempDir;
@@ -158,7 +159,6 @@ fn provider_idle(
         file_bridge_id: None,
         agent_id: "a1".into(),
         caller: None,
-        images: Images::default(),
     }
 }
 
@@ -2267,7 +2267,7 @@ async fn pass(kernel: &Arc<Kernel>, id: &str) {
             })
             .await;
         let key = rx.await.expect("the key read ran its next step");
-        let p = build_provider_with(&AgentId::from(id), kernel, pass, key, None, Images::default());
+        let p = build_provider_with(&AgentId::from(id), kernel, pass, key, None);
         let msgs = [json!({"role": "user", "content": "hi"})];
         let mut s = p
             .chat(&msgs, None)
@@ -2782,22 +2782,16 @@ fn an_imageless_request_body_is_byte_identical_to_before_images() {
     assert_eq!(body, GOLDEN_BODY);
 }
 
-fn one_image(r: i64, media: &str, bytes: &[u8]) -> Images {
-    let mut i = Images::default();
-    i.0.insert(r.to_string(), (media.to_string(), bytes.to_vec().into()));
-    i
-}
-
 #[test]
 fn an_image_part_becomes_a_base64_block_before_the_text_of_its_message() {
     let messages = [
         json!({"role": "system", "content": "s"}),
         json!({"role": "user", "content": "before"}),
         json!({"role": "user", "content": "look", "images": [
-            {"type": "image", "ref": 7, "media_type": "image/png", "width": 2, "height": 1}]}),
+            {"type": "image", "ref": 7, "media_type": "image/png", "width": 2, "height": 1, "data": "iVBORw=="}]}),
         json!({"role": "assistant", "content": "ok"}),
     ];
-    let (system, _, messages) = to_wire(&messages, true, &one_image(7, "image/png", b"\x89PNG"));
+    let (system, _, messages) = to_wire(&messages, true);
     assert_eq!(system, "s");
     assert_eq!(
         messages,
@@ -2816,13 +2810,10 @@ fn an_image_part_becomes_a_base64_block_before_the_text_of_its_message() {
 #[test]
 fn an_image_row_with_no_text_sends_no_blank_text_block_and_keeps_its_mark() {
     let messages = [
-        json!({"role": "user", "content": "", "images": [{"ref": "a"}]}),
+        json!({"role": "user", "content": "", "images": [{"ref": "a", "media_type": "image/jpeg", "data": "AQID"}]}),
         json!({"role": "user", "content": "x", "cache_mark": true}),
     ];
-    let mut imgs = Images::default();
-    imgs.0
-        .insert("a".into(), ("image/jpeg".into(), vec![1, 2, 3].into()));
-    let (_, _, messages) = to_wire(&messages, true, &imgs);
+    let (_, _, messages) = to_wire(&messages, true);
     let blocks = messages[0]["content"].as_array().expect("blocks");
     assert_eq!(blocks[0]["type"], json!("image"));
     assert_eq!(blocks[1]["text"], json!("\n\nx"));
@@ -2831,15 +2822,13 @@ fn an_image_row_with_no_text_sends_no_blank_text_block_and_keeps_its_mark() {
 }
 
 #[test]
-fn a_message_without_images_renders_as_before_with_or_without_the_images_in_hand() {
+fn a_message_without_images_renders_as_before() {
     let messages = [
         json!({"role": "user", "content": "u1"}),
         json!({"role": "user", "content": "u2", "cache_mark": true}),
         json!({"role": "assistant", "content": "x", "images": []}),
     ];
-    let plain = to_wire(&messages, true, &Images::default());
-    let held = to_wire(&messages, true, &one_image(1, "image/png", b"zz"));
-    assert_eq!(plain, held);
+    let plain = to_wire(&messages, true);
     assert_eq!(plain.2[0]["content"][0]["text"], json!("u1\n\nu2"));
     assert_eq!(plain.2[1]["content"], json!("x"));
 }
@@ -3013,12 +3002,9 @@ async fn image_bytes_on_the_binary_path_reach_the_wire_as_base64() {
     );
 }
 
+/// Whether the bytes of the request `rid` are still kept (taken out by this look).
 fn stashed(kernel: &Kernel, agent: &str, rid: &str) -> bool {
-    shared(kernel)
-        .stash
-        .lock()
-        .unwrap()
-        .contains_key(&(agent.to_string(), rid.to_string()))
+    !fantastic_ai::image_bytes::take(kernel, agent, rid).is_empty()
 }
 
 async fn send_image(kernel: &Arc<Kernel>, agent: &str, rid: &str) {
@@ -3029,7 +3015,6 @@ async fn send_image(kernel: &Arc<Kernel>, agent: &str, rid: &str) {
     .with_binary_key("data", vec![1, 2, 3]);
     let r = fantastic_kernel::test_support::send_settled(kernel, vec![item]).await.remove(0).result;
     assert_eq!(r["bytes"], json!(3), "{r}");
-    assert!(stashed(kernel, agent, rid));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -3082,25 +3067,6 @@ async fn a_complete_that_errors_releases_its_images() {
     .await;
     assert!(r.get("error").is_some(), "{r}");
     assert!(!stashed(&kernel, "img4", "c~4"));
-}
-
-#[test]
-fn an_entry_whose_complete_never_comes_is_dropped_after_the_request_timeout() {
-    let old = Instant::now()
-        .checked_sub(Duration::from_secs_f64(
-            fantastic_ai::constants::SEND_TIMEOUT_SECS + 1.0,
-        ))
-        .expect("an instant that far back");
-    let kernel = Kernel::new();
-    shared(&kernel)
-        .stash
-        .lock()
-        .unwrap()
-        .insert(("img5".into(), "c~old".into()), (old, Images::default()));
-    stash_image(&kernel, "img5", "c~new", &json!(1), "image/png", vec![1].into());
-    assert!(!stashed(&kernel, "img5", "c~old"));
-    assert!(stashed(&kernel, "img5", "c~new"));
-    take_images(&kernel, "img5", "c~new");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

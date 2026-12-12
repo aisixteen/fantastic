@@ -287,3 +287,64 @@ async fn a_refused_key_on_the_model_read_is_permanent() {
         fantastic_kernel::refusal::UNAUTHORIZED
     );
 }
+
+/// IMAGES (#622) on ollama's wire: a message whose image parts carry their bytes is sent
+/// with ollama's `images`, each its base64 bytes, its text staying `content`; a message
+/// with no image has no `images`, and one whose image went as alt text stays plain text.
+#[test]
+fn an_image_is_sent_as_ollama_s_images_field_beside_the_text() {
+    let m = json!({"role": "user", "content": "look", "cache_mark": true, "images": [
+        {"type": "image", "ref": 5, "media_type": "image/png", "data": "/wAQ"},
+        {"type": "image", "ref": 6, "media_type": "image/jpeg", "data": "AAEC"},
+    ]});
+    assert_eq!(
+        ollama_message(&m),
+        json!({"role": "user", "content": "look", "images": ["/wAQ", "AAEC"]})
+    );
+    let plain = json!({"role": "user", "content": "[image 6: a red door]"});
+    assert_eq!(ollama_message(&plain), plain);
+}
+
+/// The binary path end to end (#622): the image's bytes arrive as a `complete` with
+/// `image` and the body at `data` (answered `{rid, image, bytes}`, no call to the
+/// server); the request's `complete` then sends them in `images`; a second `complete`
+/// naming the same image finds none (taken once) and is refused naming the ref.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn image_bytes_on_the_binary_path_reach_the_wire_as_base64() {
+    let tmp = TempDir::new().unwrap();
+    let srv = ollama(tags(&["m"]), 200).await;
+    Mock::given(method("POST"))
+        .and(path("/api/chat"))
+        .respond_with(ResponseTemplate::new(200).set_body_string("{\"message\":{\"content\":\"ok\"},\"done\":true}\n"))
+        .mount(&srv)
+        .await;
+    let kernel = mk(&tmp, &srv.uri()).await;
+    let item = Item::new(
+        AgentId::from("o1"),
+        json!({"type": "complete", "rid": "c~1", "image": {"ref": "5", "media_type": "image/png"}}),
+    )
+    .with_binary_key("data", vec![0xff, 0x00, 0x10]);
+    let r = fantastic_kernel::test_support::send_settled(&kernel, vec![item]).await.remove(0).result;
+    assert_eq!(r, json!({"rid": "c~1", "image": "5", "bytes": 3}));
+    assert!(seen(&srv).await.is_empty(), "the bytes call reaches no server");
+    let r = call(
+        &kernel,
+        "o1",
+        json!({"type": "complete", "rid": "c~1", "model": "m", "messages": [
+            {"role": "user", "content": "what", "images": [{"type": "image", "ref": 5}]}]}),
+    )
+    .await;
+    assert!(r.get("error").is_none(), "{r}");
+    let reqs = srv.received_requests().await.unwrap();
+    let chat = reqs.iter().find(|q| q.url.path() == "/api/chat").expect("a chat");
+    let body: Value = serde_json::from_slice(&chat.body).unwrap();
+    assert_eq!(body["messages"], json!([{"role": "user", "content": "what", "images": ["/wAQ"]}]));
+    let r = call(
+        &kernel,
+        "o1",
+        json!({"type": "complete", "rid": "c~1", "model": "m", "messages": [
+            {"role": "user", "content": "again", "images": [{"type": "image", "ref": 5}]}]}),
+    )
+    .await;
+    assert!(r["error"].as_str().unwrap_or_default().contains("image ref 5"), "{r}");
+}

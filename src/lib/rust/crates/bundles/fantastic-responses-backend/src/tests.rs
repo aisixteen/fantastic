@@ -1196,3 +1196,57 @@ fn provider_ratatui_view_draws_default_and_models() {
         assert!(text.contains(want), "{want} missing in:\n{text}");
     }
 }
+
+/// IMAGES (#622) on the Responses wire: a user message whose image parts carry their
+/// bytes gets an `input_image` part per image, a `data:` URL each, before its
+/// `input_text`; an image with no text sends no text part; a message with no image is
+/// as before, and one whose image went as alt text stays plain text.
+#[test]
+fn an_image_is_an_input_image_part_before_the_text() {
+    let (_, items) = to_responses(&[
+        json!({"role": "user", "content": "look", "images": [
+            {"type": "image", "ref": 5, "media_type": "image/png", "data": "/wAQ"},
+            {"type": "image", "ref": 6, "media_type": "image/jpeg", "data": "AAEC"},
+        ]}),
+        json!({"role": "user", "content": "", "images": [{"ref": 7, "media_type": "image/png", "data": "AAEC"}]}),
+        json!({"role": "user", "content": "[image 8: a red door]"}),
+    ]);
+    assert_eq!(
+        items,
+        vec![
+            json!({"type": "message", "role": "user", "content": [
+                {"type": "input_image", "image_url": "data:image/png;base64,/wAQ"},
+                {"type": "input_image", "image_url": "data:image/jpeg;base64,AAEC"},
+                {"type": "input_text", "text": "look"},
+            ]}),
+            json!({"type": "message", "role": "user", "content": [
+                {"type": "input_image", "image_url": "data:image/png;base64,AAEC"},
+            ]}),
+            json!({"type": "message", "role": "user", "content": [{"type": "input_text", "text": "[image 8: a red door]"}]}),
+        ]
+    );
+}
+
+/// The binary entry (#622): a `complete` with `image` keeps its bytes for the request's
+/// `complete`, answers `{rid, image, bytes}` and calls no server; without the bytes it is
+/// refused naming `data`.
+#[tokio::test]
+async fn an_image_on_the_binary_path_is_kept_for_its_request() {
+    use fantastic_kernel::bundle::Handler as _;
+    let kernel = Arc::new(Kernel::new());
+    let agent = AgentId::from("r1");
+    let call = || {
+        provider::Call::Complete(
+            serde_json::from_value(json!({"rid": "c~1", "image": {"ref": "5", "media_type": "image/png"}})).unwrap(),
+        )
+    };
+    let body = fantastic_kernel::outcome::Blob::key("data", vec![0xff, 0x00, 0x10]);
+    let (r, out) = ResponsesBundle.handle_binary(&agent, call(), Some(body), &kernel).await.unwrap();
+    assert_eq!(r, Some(json!({"rid": "c~1", "image": "5", "bytes": 3})));
+    assert!(out.is_none());
+    assert!(!fantastic_ai::image_bytes::take(&kernel, "r1", "c~1").is_empty());
+    let (r, _) = ResponsesBundle.handle_binary(&agent, call(), None, &kernel).await.unwrap();
+    let r = r.unwrap();
+    assert_eq!(r["arg"], "data", "{r}");
+    assert_eq!(r["reason"], fantastic_kernel::refusal::MISSING_ARG, "{r}");
+}

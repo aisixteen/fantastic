@@ -238,10 +238,13 @@ pub async fn complete_verb<B>(
 ) where
     B: FnOnce(Map<String, Value>, Arc<dyn crate::credentials::KeySource>) -> Arc<dyn Provider> + Send + 'static,
 {
+    // THE REQUEST'S IMAGES (#622): taken out of the stash before any path that can refuse
+    // or fail the pass, so none keeps them ([`crate::image_bytes`])
+    let images = crate::image_bytes::take(kernel, agent_id.as_str(), &args.rid);
     // THE MODEL OF A PASS: the user's (the chat's `model`, sent with the call), else the
     // provider's `default_model`; neither, the server's own (a vLLM or ollama server reads
     // the one it serves), which becomes the default. Nothing anywhere: refused by name.
-    let pass = PassCall { me: agent_id.clone(), kernel: Arc::clone(kernel), keys, prepare, build, settle };
+    let pass = PassCall { me: agent_id.clone(), kernel: Arc::clone(kernel), keys, prepare, build, images, settle };
     match args.model.clone().filter(|s| !s.is_empty()) {
         Some(m) => pass.keyed(args, Some(m)).await,
         None => {
@@ -257,6 +260,8 @@ struct PassCall<B> {
     keys: Option<Keys>,
     prepare: Option<Prepare>,
     build: B,
+    /// The bytes of the request's images, from the binary path.
+    images: crate::image_bytes::RequestImages,
     settle: crate::steps::Settle,
 }
 
@@ -275,7 +280,7 @@ where
 
     /// THE PASS, the provider's own I/O, in a task under this execution.
     fn run(self, args: Complete, chosen: Option<String>, key: Arc<dyn crate::credentials::KeySource>) {
-        let Self { me, kernel, keys: _, prepare, build, settle } = self;
+        let Self { me, kernel, keys: _, prepare, build, images, settle } = self;
         let forker = settle.forker();
         let owner = me.clone();
         let again = forker.clone();
@@ -288,7 +293,7 @@ where
                 None => (args, Map::new()),
             };
             if write.is_empty() {
-                return Self::stream(me, kernel, build, settle, args, chosen, key).await;
+                return Self::stream(me, kernel, (build, images), settle, args, chosen, key).await;
             }
             // what the read found is the backend's own record first (a step); the pass
             // runs once it is written, in a task under this execution again
@@ -299,22 +304,30 @@ where
                         return settle.reply(written);
                     }
                     let owner = m.clone();
-                    again.run(&owner, "complete", Self::stream(m, k, build, settle, args, chosen, key));
+                    again.run(&owner, "complete", Self::stream(m, k, (build, images), settle, args, chosen, key));
                 })
                 .await;
         });
     }
 
     /// The pass's request and stream, once the backend's record holds what it needs.
+    /// Each image part of the messages carries its bytes ([`crate::image_bytes::with_data`]);
+    /// one whose bytes did not arrive fails the pass, naming its ref.
     async fn stream(
         me: AgentId,
         kernel: Arc<Kernel>,
-        build: B,
+        (build, images): (B, crate::image_bytes::RequestImages),
         settle: crate::steps::Settle,
-        args: Complete,
+        mut args: Complete,
         chosen: Option<String>,
         key: Arc<dyn crate::credentials::KeySource>,
     ) {
+        if let Some(Err(r)) = args.messages.as_mut().map(|m| crate::image_bytes::with_data(m, &images)) {
+            let e = ProviderError::raised(format!(
+                "complete: image ref {r} of this request did not arrive on the binary path"
+            ));
+            return settle.reply(failed(&args.rid, &e));
+        }
         {
             let mut over = crate::helpers::agent_meta(&me, &kernel);
             over.remove("model");

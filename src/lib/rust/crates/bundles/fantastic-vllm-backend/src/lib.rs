@@ -22,6 +22,9 @@
 //!   `max` is its `high`); no effort, none is sent.
 //! - ONE system message, at index 0 — Qwen's chat template raises "System
 //!   message must be at the beginning" otherwise.
+//! - IMAGES (#622): a request's image bytes come on the binary path
+//!   ([`fantastic_ai::image_bytes`]); a message with images is sent with `content` as
+//!   parts, each image an `image_url` with a `data:` URL before the text.
 //! - A stream that ends with NO `finish_reason` means vLLM died mid-answer;
 //!   that is an error, never a completion.
 //! - The KV-cache SESSION TABLE ([`SessionTable`]): vLLM's prefix cache makes a
@@ -300,7 +303,9 @@ pub fn prompt_bound(messages: &[Value]) -> i64 {
 }
 
 /// Every system message merged into ONE at index 0 (Qwen's template refuses a
-/// system message anywhere else); the other messages keep their order.
+/// system message anywhere else); the other messages keep their order, a message's
+/// images as `image_url` parts of its content (#622,
+/// [`fantastic_ai::image_bytes::to_openai_content`]).
 #[must_use]
 pub fn one_system_message(messages: &[Value]) -> Vec<Value> {
     let systems: Vec<String> = messages
@@ -317,6 +322,7 @@ pub fn one_system_message(messages: &[Value]) -> Vec<Value> {
             if let Some(o) = m.as_object_mut() {
                 o.remove(fantastic_ai::caching::CACHE_MARK);
             }
+            fantastic_ai::image_bytes::to_openai_content(&mut m);
             m
         });
     if systems.is_empty() {
@@ -1395,6 +1401,25 @@ impl Handler for VllmBundle {
             }
         };
         Ok((!reply.is_null()).then_some(reply))
+    }
+
+    /// An image's bytes for a request (#622): a `complete` with `image`, the bytes the
+    /// body at `data`, kept for the `complete` of its `rid`
+    /// ([`fantastic_ai::image_bytes::on_binary`]). Every other call is `handle`'s.
+    async fn handle_binary(
+        &self,
+        agent_id: &AgentId,
+        call: Self::Call,
+        body: Option<fantastic_kernel::outcome::Blob>,
+        kernel: &Arc<Kernel>,
+    ) -> Result<(Reply, Option<fantastic_kernel::outcome::Blob>), BundleError> {
+        if let declared::Call::Complete(a) = &call {
+            let image = a.image.as_ref();
+            if let Some(r) = fantastic_ai::image_bytes::on_binary(kernel, agent_id.as_str(), NAME, &a.rid, image, body) {
+                return Ok((Some(r), None));
+            }
+        }
+        Ok((Handler::handle(self, agent_id, call, kernel).await?, None))
     }
 
     async fn on_delete(&self, agent_id: &AgentId, kernel: &Arc<Kernel>) -> Result<(), BundleError> {

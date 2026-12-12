@@ -17,6 +17,10 @@
 //! (`fantastic_ai::think`). RAW MODE: NO `tools` array is sent and NO
 //! `tool_calls` are read — ai-core reads the calls from the finished
 //! content text through the dialect layer.
+//!
+//! IMAGES (#622): a request's image bytes come on the binary path
+//! ([`fantastic_ai::image_bytes`]); a message with images is sent with `content` as
+//! parts, each image an `image_url` with a `data:` URL before the text.
 
 #![deny(missing_docs)]
 
@@ -101,7 +105,8 @@ impl Provider for OpenAiProvider {
                  Name a model on the agent record (model=...).",
             ));
         }
-        // the agent's cache marks are anthropic's; the OpenAI wire takes role and content only
+        // the agent's cache marks are anthropic's; the OpenAI wire takes role and content
+        // only, a message's images as `image_url` parts of its content (#622)
         let messages: Vec<Value> = messages
             .iter()
             .map(|m| {
@@ -109,6 +114,7 @@ impl Provider for OpenAiProvider {
                 if let Some(o) = m.as_object_mut() {
                     o.remove(fantastic_ai::caching::CACHE_MARK);
                 }
+                fantastic_ai::image_bytes::to_openai_content(&mut m);
                 m
             })
             .collect();
@@ -394,6 +400,25 @@ impl Handler for OpenAiBackendBundle {
             || reflect_reply(agent_id, kernel),
         )
         .await
+    }
+
+    /// An image's bytes for a request (#622): a `complete` with `image`, the bytes the
+    /// body at `data`, kept for the `complete` of its `rid`
+    /// ([`fantastic_ai::image_bytes::on_binary`]). Every other call is `handle`'s.
+    async fn handle_binary(
+        &self,
+        agent_id: &AgentId,
+        call: Self::Call,
+        body: Option<fantastic_kernel::outcome::Blob>,
+        kernel: &Arc<Kernel>,
+    ) -> Result<(Reply, Option<fantastic_kernel::outcome::Blob>), BundleError> {
+        if let provider::Call::Complete(a) = &call {
+            let image = a.image.as_ref();
+            if let Some(r) = fantastic_ai::image_bytes::on_binary(kernel, agent_id.as_str(), BACKEND, &a.rid, image, body) {
+                return Ok((Some(r), None));
+            }
+        }
+        Ok((Handler::handle(self, agent_id, call, kernel).await?, None))
     }
 
     async fn on_delete(&self, agent_id: &AgentId, kernel: &Arc<Kernel>) -> Result<(), BundleError> {
