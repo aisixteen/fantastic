@@ -1489,7 +1489,13 @@ pub(crate) fn acts(text: &str) -> bool {
 /// (`stop`) end the chain as failed with a reason.
 const CONTROL_CALLS: [&str; 5] = ["done", "inquiry_answer", "keep", "line_summary", "stop"];
 
-/// The give-up tail: say so in the status and close the inquiry.
+/// What the asker of an inquiry is told of a failed pass: the agent and why.
+pub(crate) fn pass_failed(self_id: &AgentId, why: &str) -> String {
+    crate::model_format::fill(crate::model_format::texts::PASS_FAILED, &[("agent", self_id.as_str()), ("reason", why)])
+}
+
+/// The give-up tail: say so in the status and close the inquiry, telling the asker
+/// the pass failed (the one wording of a failed pass).
 pub(crate) async fn give_up(kernel: &Arc<Kernel>, self_id: &AgentId, client_id: &str, gave_up: &str) {
     let st = state_for(kernel, self_id);
     let mut detail = Map::new();
@@ -1497,7 +1503,7 @@ pub(crate) async fn give_up(kernel: &Arc<Kernel>, self_id: &AgentId, client_id: 
     detail.insert("error".to_string(), json!(gave_up));
     emit_status(kernel, &st, self_id, client_id, "failed", detail).await;
     let mut body = Map::new();
-    body.insert("error".to_string(), json!(gave_up));
+    body.insert("error".to_string(), json!(pass_failed(self_id, gave_up)));
     close_inquiry(kernel, self_id.as_str(), client_id, body).await;
 }
 
