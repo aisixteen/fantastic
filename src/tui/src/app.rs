@@ -20,17 +20,16 @@ use crate::kern::model::{AgentId, KernelErr, Record, RowId, Task, TreeNode};
 use crate::panel::ratatui_panel::RatatuiPanel;
 use crate::panel::setup::{SetupPanel, SETUP_ID};
 use crate::panel::{self, Cx, Panel, PanelKind};
-use crate::presence::Presence;
 use crate::kern::terminal::TERM_ID;
-use crate::ui::layout::{COMPOSER_H, STATUS_H, TITLE_H, TREE_W};
+use crate::ui::layout::{COMPOSER_H, STATUS_H, TITLE_H};
 use crate::store::Store;
 use crate::ui::composer::{Composer, Mode};
-use crate::ui::tree::{self, TreeRow};
+use crate::ui::left::agents::tree::TreeRow;
 
 /// Where keys go.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Focus {
-    /// The kernel list beside the agent list (`ui/kernels.rs`).
+    /// The kernel list beside the agent list (`ui/left/kernels.rs`).
     Kernels,
     Tree,
     Panel,
@@ -62,10 +61,10 @@ pub struct App {
     pub reflects: HashMap<AgentId, Value>,
     /// The whole screen as the last frame laid it out.
     pub screen: ratatui::layout::Rect,
-    /// Which of the sidebar's three views is on (`ui/side.rs`).
-    pub side: crate::ui::side::SideView,
+    /// Which of the agent list's three views is on (`ui/left/agents/side.rs`).
+    pub side: crate::ui::left::agents::side::SideView,
     /// The view the rail collapsed from, for `>`.
-    pub side_before_rail: crate::ui::side::SideView,
+    pub side_before_rail: crate::ui::left::agents::side::SideView,
     /// FLAT: how many plumbing agents fold into `+ N system`.
     pub system_folded: usize,
     /// The persistence provider's id, from the root reflect: plumbing, so FLAT
@@ -235,7 +234,7 @@ impl App {
 
     /// Select agent `agent` in the tree: a filter that hides it is dropped, a collapsed
     /// ancestor opened. False (and said) when it is not in the tree.
-    fn reveal(&mut self, agent: &AgentId) -> bool {
+    pub(crate) fn reveal(&mut self, agent: &AgentId) -> bool {
         let agent = agent.clone();
         if !self.trows.iter().any(|r| r.id == agent) {
             self.filter = None;
@@ -285,7 +284,7 @@ impl App {
     }
 
     /// Every agent's handler module, from the tree.
-    fn modules(&self) -> HashMap<AgentId, String> {
+    pub(crate) fn modules(&self) -> HashMap<AgentId, String> {
         let mut flat = Vec::new();
         if let Some(t) = &self.tree {
             t.walk(0, &mut flat);
@@ -293,68 +292,6 @@ impl App {
         flat.into_iter()
             .filter_map(|(n, _)| n.handler_module.clone().map(|m| (n.id.clone(), m)))
             .collect()
-    }
-
-    /// The left pane: the tree's sidebar agent's children it draws (`ui/sidebar.rs`), in order.
-    pub fn side_parts(&self) -> Vec<crate::ui::sidebar::Part> {
-        crate::ui::sidebar::parts(self.tree.as_ref(), &self.records)
-    }
-
-    /// The width of one part of the left pane: the kernel list's column, or the agent list in
-    /// its current view.
-    pub fn part_w(&self, p: &crate::ui::sidebar::Part) -> u16 {
-        match p {
-            crate::ui::sidebar::Part::Kernels(_) => crate::ui::kernels::KERNELS_W,
-            crate::ui::sidebar::Part::Agents(_) if self.side == crate::ui::side::SideView::Rail => crate::ui::side::RAIL_W,
-            crate::ui::sidebar::Part::Agents(_) => TREE_W,
-        }
-    }
-
-    /// The left pane's width: its parts side by side (none: no pane).
-    pub fn side_w(&self) -> u16 {
-        self.side_parts().iter().map(|p| self.part_w(p)).sum()
-    }
-
-    /// The kernel list the left pane draws, if it draws one.
-    pub fn kernels_id(&self) -> Option<AgentId> {
-        self.side_parts().into_iter().find_map(|p| match p {
-            crate::ui::sidebar::Part::Kernels(id) => Some(id),
-            crate::ui::sidebar::Part::Agents(_) => None,
-        })
-    }
-
-    /// The kernel list's rows: its agent's last `reflect` (none read yet: none).
-    pub fn kernel_rows(&self) -> Vec<crate::ui::kernels::KernelRow> {
-        crate::ui::kernels::rows(self.kernels_id().and_then(|id| self.reflects.get(&id)))
-    }
-
-    /// Enter on a kernel: the kernel list agent's own panel opens on the right — the list with
-    /// each kernel's guid and how it is connected. Switching to a kernel waits for #763.
-    pub fn open_kernels(&mut self) {
-        let Some(id) = self.kernels_id() else { return };
-        if self.reveal(&id) {
-            self.focus = Focus::Panel;
-        }
-    }
-
-    /// `v`: tree ↔ flat. From the rail it expands to the other one.
-    pub fn toggle_side(&mut self) {
-        use crate::ui::side::SideView::*;
-        let from = if self.side == Rail { self.side_before_rail } else { self.side };
-        self.side = if from == Flat { Tree } else { Flat };
-        self.reflow();
-    }
-
-    /// `<` collapses to the rail, `>` expands back to the view it came from.
-    pub fn rail(&mut self, collapse: bool) {
-        use crate::ui::side::SideView::*;
-        if collapse && self.side != Rail {
-            self.side_before_rail = self.side;
-            self.side = Rail;
-        } else if !collapse && self.side == Rail {
-            self.side = self.side_before_rail;
-        }
-        self.reflow();
     }
 
     /// Is the in-app terminal an agent in the tree right now?
@@ -378,7 +315,7 @@ impl App {
     fn term_size(&self) -> (u16, u16) {
         let body = self.screen.height.saturating_sub(COMPOSER_H + STATUS_H + TITLE_H);
         let rows = (body * 45 / 100).max(8).min(body.saturating_sub(4)).saturating_sub(1).max(1);
-        let cols = self.screen.width.saturating_sub(self.side_w()).max(20);
+        let cols = self.screen.width.saturating_sub(crate::ui::left::sidebar::width(self)).max(20);
         (cols, rows)
     }
 
@@ -583,50 +520,7 @@ impl App {
     /// that no longer exists.
     pub fn reflow(&mut self) {
         let keep = self.selected().cloned();
-        self.trows = tree::flatten(&tree::Src {
-            tree: self.tree.as_ref(),
-            collapsed: &self.collapsed,
-            filter: self.filter.as_deref(),
-            tasks: &self.tasks,
-            done: &self.done,
-            ratatui: &self.ratatui,
-        });
-        use crate::ui::side::SideView;
-        self.system_folded = 0;
-        if self.side != SideView::Tree && !self.trows.is_empty() {
-            // One level. A collapse means nothing here, so it is not applied.
-            let all = tree::flatten(&tree::Src {
-                tree: self.tree.as_ref(),
-                collapsed: &HashSet::new(),
-                filter: self.filter.as_deref(),
-                tasks: &self.tasks,
-                done: &self.done,
-                ratatui: &self.ratatui,
-            });
-            let modules = self.modules();
-            let provider = self.provider.clone();
-            let root = self.root_id.clone();
-            let (rows, folded) = crate::ui::side::flatten(all, |r| {
-                r.id == root
-                    || provider.as_deref() == Some(r.id.as_str())
-                    || modules.get(&r.id).is_some_and(|m| m == "static_loader.tools")
-            });
-            self.trows = rows;
-            self.system_folded = folded;
-        }
-        // THE SET-UP ROW, last: how a new ai agent gets written.
-        if self.filter.is_none() && !self.trows.is_empty() {
-            self.trows.push(TreeRow {
-                id: SETUP_ID.into(),
-                depth: 1,
-                label: "add an ai agent".into(),
-                kind: PanelKind::Setup,
-                live: false,
-                has_children: false,
-                collapsed: false,
-                presence: Presence::Idle,
-            });
-        }
+        (self.trows, self.system_folded) = crate::ui::left::agents::rows(self);
         // The selection follows the AGENT, not the index: a new agent appearing
         // above it must not move the human's cursor onto something else. A
         // filter that hides it lands on the best match: the exact id, else the
@@ -687,7 +581,7 @@ impl App {
                 self.last_ps = None;
             }
             LinkEv::AgentEvent { agent, payload } if payload.get("type").and_then(Value::as_str) == Some(fantastic_kernels::follow::TREE_CHANGED)
-                && self.kernels_id().as_ref() == Some(&agent) =>
+                && crate::ui::left::kernels::id(self).as_ref() == Some(&agent) =>
             {
                 self.reflect_asked.remove(&agent);
             }
@@ -982,7 +876,7 @@ impl App {
 
         // the kernel list the left pane draws: read once, and again when it says a kernel came
         // or went (`on_link`)
-        if let Some(k) = self.kernels_id() {
+        if let Some(k) = crate::ui::left::kernels::id(self) {
             if self.reflect_asked.insert(k.clone()) {
                 cmds.push(Cmd::Reflect { agent: k });
             }

@@ -12,6 +12,7 @@
 use fantastic_e2e::browser::rig::Rig;
 use fantastic_e2e::cdp::Page;
 use fantastic_e2e::probe::{Ctx, Probe};
+use fantastic_e2e::ui::Ui;
 use fantastic_e2e::verdict::Outcome;
 use fantastic_e2e::Result;
 use serde_json::{json, Map, Value};
@@ -19,10 +20,6 @@ use serde_json::{json, Map, Value};
 pub const PROBE: Probe = Probe { id: "fit", endpoints: &[], roster: &[], run: |ctx| Box::pin(main(ctx)) };
 
 const BOX: &str = "<div style='width:640px;height:360px;background:#246'>box</div>";
-// the frame's size on the page, and whether what its renderer drew still overflows the frame body
-const FRAME: &str = "(id)=>{const f=document.querySelector('.agent-frame[data-id='+JSON.stringify(id)+']'); return f?[f.offsetWidth,f.offsetHeight]:null}";
-const OVER: &str = "(id)=>{const d=document.querySelector('.agent-frame[data-id='+JSON.stringify(id)+'] .frame-body'); return d&&d.shadowRoot?[d.scrollWidth>d.clientWidth+1, d.scrollHeight>d.clientHeight+1]:null}";
-
 const VERBS: &str = "fit: {doc: \"Asks the renderer to size the frame to its content. Returns {asked}.\", schema: {type: object, properties: {max_width: {type: integer}}, additionalProperties: false}}\n\
 fitted: {doc: \"What the last fit measured: {width, height, overflowed}, or {} before one.\", schema: {type: object, properties: {}, additionalProperties: false}}\n";
 const PROGRAM: &str = "import fantastic_agent as fa\n\
@@ -92,13 +89,22 @@ fn held(rs: &Map<String, Value>, info: &Map<String, Value>) -> bool {
 
 async fn run(rig: &mut Rig, r: &mut Vec<(String, bool)>, info: &mut Map<String, Value>) -> Result<()> {
     let pg = rig.page(1800, 1100, &[]).await?;
-    pg.until("[...document.querySelectorAll('.agent-frame .frame-body')].filter(b=>b.shadowRoot?.querySelector('.view')?.children.length).length === 3", 20.0).await?;
+    let ui = Ui::new(&pg);
+    // each panel's renderer has drawn its content
+    ui.until(20.0, || async {
+        for cid in ["sb", "tb", "tx"] {
+            if ui.cell(cid).text().await?.is_none_or(|t| t.trim().is_empty()) {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    })
+    .await?;
     for cid in ["sb", "tb"] {
         let rep = fit(rig, &pg, cid, json!({"type": "fit"})).await;
         info.insert(format!("{cid}_reply"), rep.clone());
         pg.settled().await?;
-        let fr = pg.js(&format!("({FRAME})({})", json!(cid))).await?;
-        let fr = if fr.is_null() { json!([0, 0]) } else { fr };
+        let fr = json!(ui.cell(cid).size().await?.unwrap_or([0.0, 0.0]));
         info.insert(format!("{cid}_frame"), fr.clone());
         let (w, h) = (num(&rep, "width", 0.0), num(&rep, "height", 0.0));
         // the box plus the panel body's 8px margins
@@ -106,12 +112,12 @@ async fn run(rig: &mut Rig, r: &mut Vec<(String, bool)>, info: &mut Map<String, 
         let (fw, fh) = (fr[0].as_f64().unwrap_or(0.0), fr[1].as_f64().unwrap_or(0.0));
         r.push((format!("{cid}: the frame on the page is that size"), near(fw, num(&rep, "width", -99.0)) && near(fh, num(&rep, "height", -99.0))));
     }
-    info.insert("tb_overflow".into(), pg.js(&format!("({OVER})('tb')")).await?);
+    info.insert("tb_overflow".into(), json!(ui.cell("tb").overflows().await?));
     r.push(("tb: its document no longer overflows".into(), info["tb_overflow"] == json!([false, false])));
     let rep = fit(rig, &pg, "tx", json!({"type": "fit", "max_width": 400})).await;
     info.insert("tx_reply".into(), rep.clone());
     pg.settled().await?;
-    info.insert("tx_overflow".into(), pg.js(&format!("({OVER})('tx')")).await?);
+    info.insert("tx_overflow".into(), json!(ui.cell("tx").overflows().await?));
     r.push((
         "tx: the paragraph wraps at the max width, its height fitted".into(),
         rep.get("width").and_then(Value::as_f64) == Some(400.0) && num(&rep, "height", 0.0) > 120.0 && rep.get("overflowed") == Some(&json!(false)),
