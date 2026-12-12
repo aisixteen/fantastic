@@ -33,6 +33,7 @@ pub mod artifacts;
 pub mod coding;
 pub mod fixtures;
 pub mod fswatch;
+pub mod group;
 pub mod gym;
 pub mod browser;
 pub mod build_out;
