@@ -465,6 +465,40 @@ async fn a_boot_says_paused_when_the_store_says_paused_and_loads_no_head() {
     assert!(phases(&mut rx).is_empty());
 }
 
+/// A follower that starts after a boot said `paused` reads the pause with
+/// [`crate::pause::held`] (#709): the flag is set before the status goes out, while the
+/// boot's other reads are still to run.
+#[tokio::test]
+async fn a_boot_sets_the_pause_before_it_says_paused() {
+    let tmp = TempDir::new().unwrap();
+    let (kernel, id) = setup(&tmp, "bootpausedflag").await;
+    send(&kernel, &id, json!({"type": "pause"})).await;
+    // a new process: its state holds no pause until the boot reads the store
+    crate::life::set_paused(&kernel, &id, false);
+    assert!(!crate::pause::held(&kernel, &id));
+    let seen: Arc<Mutex<Vec<bool>>> = Arc::default();
+    let (weak, me, log) = (Arc::downgrade(&kernel), id.clone(), Arc::clone(&seen));
+    let token = kernel.add_state_subscriber(Arc::new(move |ev: &Value, _| {
+        let paused_said = ev["kind"] == "emit"
+            && ev["agent_id"] == me.as_str()
+            && ev["payload"]["type"] == "status"
+            && ev["payload"]["phase"] == "paused";
+        if let (true, Some(k)) = (paused_said, weak.upgrade()) {
+            log.lock().unwrap().push(crate::pause::held(&k, &me));
+        }
+    }));
+    let b = send(&kernel, &id, json!({"type": "boot"})).await;
+    kernel.remove_state_subscriber(token);
+    assert!(b.get("error").is_none(), "{b}");
+    assert_eq!(*seen.lock().unwrap(), [true], "the pause is held when `paused` is said");
+    assert!(crate::pause::held(&kernel, &id));
+    // an agent with no state on this kernel: none is made by the read
+    let ghost = AgentId::from("no_such_chat");
+    assert!(!crate::pause::held(&kernel, &ghost));
+    assert!(crate::line_summary::held(&kernel, &ghost).is_none());
+    assert!(crate::state::existing(&kernel, &ghost).is_none(), "the reads made no state");
+}
+
 /// THE BOOT'S READS ARE STEPS (#795): a boot of an agent whose store says paused keeps
 /// it paused once they ran, a message sent after it is held (no pass), and the resume
 /// runs it.

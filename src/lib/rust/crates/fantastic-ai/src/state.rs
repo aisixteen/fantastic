@@ -280,7 +280,7 @@ pub fn state_for(kernel: &Kernel, agent_id: &AgentId) -> Arc<BackendState> {
 }
 
 /// The state the agent already has, never creating one.
-fn existing(kernel: &Kernel, agent_id: &AgentId) -> Option<Arc<BackendState>> {
+pub(crate) fn existing(kernel: &Kernel, agent_id: &AgentId) -> Option<Arc<BackendState>> {
     states(kernel)
         .backends
         .lock()
