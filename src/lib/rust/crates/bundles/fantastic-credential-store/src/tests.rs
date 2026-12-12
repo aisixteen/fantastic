@@ -6,7 +6,7 @@
 
 use super::*;
 use crate::keychain::MemoryKeychain;
-use fantastic_file::test_support::{mode_of, own_uid, set_mode};
+use fantastic_fs::test_support::{mode_of, own_uid, set_mode};
 use fantastic_kernel::agent::Agent;
 use fantastic_kernel::bootstrap::{bootstrap, BootstrapOptions};
 use fantastic_kernel::bundle::BundleRegistry;

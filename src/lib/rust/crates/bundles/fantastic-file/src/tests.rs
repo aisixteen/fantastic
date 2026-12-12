@@ -1,7 +1,6 @@
 //! Unit tests for this bundle crate. Every text pinned here is exact.
 
 use super::*;
-use crate::test_support::{mode_of, own_uid, set_mode};
 use fantastic_kernel::test_support::symlink;
 use fantastic_kernel::{Agent, Item};
 use serde_json::json;
@@ -16,122 +15,13 @@ fn at(root: &Path) -> Result<PathBuf, String> {
     fantastic_bundle::realpath(root)
 }
 
+/// An absolute path is refused by the clamp ([`fantastic_fs::resolve`]), and
+/// the agent layer answers that refusal as a transport error.
 #[test]
-fn resolve_refuses_escape() {
+fn an_absolute_path_is_a_transport_error_at_the_agent_layer() {
     let tmp = tempfile::TempDir::new().unwrap();
-    let err = fs::resolve(tmp.path(), "../escape").unwrap_err();
-    assert!(
-        err.starts_with("fs: path '../escape' escapes root"),
-        "{err}"
-    );
-}
-
-#[test]
-fn resolve_keeps_subpath() {
-    let tmp = tempfile::TempDir::new().unwrap();
-    let p = fs::resolve(tmp.path(), "sub/inner.txt").unwrap();
-    assert!(p.starts_with(fantastic_bundle::realpath(tmp.path()).unwrap()));
-    assert!(p.ends_with("sub/inner.txt"));
-}
-
-#[test]
-fn resolve_refuses_absolute_path() {
-    // Resolution refuses ANY leading '/', re-rooting nothing.
-    let tmp = tempfile::TempDir::new().unwrap();
-    let err = fs::resolve(tmp.path(), "/etc/passwd").unwrap_err();
-    assert!(
-        err.starts_with("fs: path '/etc/passwd' escapes root"),
-        "{err}"
-    );
-    // The agent layer answers the same refusal as a transport error.
     let r = read_stream_reply(&fb(), &at(tmp.path()), &args(json!({"path": "/etc/passwd"}))).0;
     assert_eq!(r["reason"], "transport_error");
-}
-
-#[test]
-fn an_atomic_write_with_a_mode_creates_exactly_those_bits() {
-    let tmp = tempfile::TempDir::new().unwrap();
-    fs::write_bytes(tmp.path(), "d/secret.yaml", b"k: v\n", true, Some(0o600)).unwrap();
-    let p = tmp.path().join("d/secret.yaml");
-    assert_eq!(std::fs::read(&p).unwrap(), b"k: v\n");
-    assert_eq!(mode_of(&p).unwrap() & 0o777, 0o600);
-    let names = |d: &std::path::Path| -> Vec<String> {
-        let mut v: Vec<String> = std::fs::read_dir(d)
-            .unwrap()
-            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
-            .collect();
-        v.sort();
-        v
-    };
-    assert_eq!(names(&tmp.path().join("d")), ["secret.yaml"], "no tmp left");
-    // a rewrite replaces it, the bits held
-    fs::write_bytes(tmp.path(), "d/secret.yaml", b"k: w\n", true, Some(0o600)).unwrap();
-    assert_eq!(std::fs::read(&p).unwrap(), b"k: w\n");
-    assert_eq!(mode_of(&p).unwrap() & 0o777, 0o600);
-    // `ValueError("fs: `mode` needs an atomic write")`
-    assert_eq!(
-        fs::write_bytes(tmp.path(), "x", b"", false, Some(0o600)).unwrap_err(),
-        "fs: `mode` needs an atomic write"
-    );
-}
-
-/// `read_private` opens ONCE (`O_NOFOLLOW`) and judges
-/// the open descriptor — regular, this user's, no group/other bits — before
-/// reading it, so no swap can land between the check and the read. A symlink in
-/// the leaf's place, a widened mode and a FIFO ([`read_private_refuses_a_fifo`])
-/// are refused (`NotPrivate`, nothing read); an absent file gives the
-/// `FileNotFoundError` text.
-#[test]
-fn read_private_judges_the_open_descriptor_it_reads() {
-    let tmp = tempfile::TempDir::new().unwrap();
-    let secret = tmp.path().join("s.yaml");
-    std::fs::write(&secret, b"k: v\n").unwrap();
-    let chmod = |m: u32| set_mode(&secret, m).unwrap();
-    chmod(0o600);
-    assert_eq!(fs::read_private(tmp.path(), "s.yaml").unwrap(), b"k: v\n");
-    chmod(0o644);
-    match fs::read_private(tmp.path(), "s.yaml") {
-        Err(fs::PrivateReadError::NotPrivate(np)) => {
-            assert_eq!((np.mode, np.uid), (0o644, own_uid()));
-        }
-        other => panic!("a widened mode is refused: {other:?}"),
-    }
-    chmod(0o600);
-    symlink(&secret, tmp.path().join("link.yaml")).unwrap();
-    assert!(matches!(
-        fs::read_private(tmp.path(), "link.yaml"),
-        Err(fs::PrivateReadError::NotPrivate(_))
-    ));
-    match fs::read_private(tmp.path(), "absent.yaml") {
-        Err(fs::PrivateReadError::Os(e)) => {
-            assert!(
-                e.starts_with("[Errno 2] No such file or directory: "),
-                "{e}"
-            );
-        }
-        other => panic!("an absent file: {other:?}"),
-    }
-}
-
-/// A FIFO in the leaf's place is judged and refused, never a hang on the open
-/// (`O_NONBLOCK`). Unix only: Windows has no FIFO in a directory.
-#[cfg(unix)]
-#[test]
-fn read_private_refuses_a_fifo() {
-    let tmp = tempfile::TempDir::new().unwrap();
-    sys::mkfifo(&tmp.path().join("pipe")).unwrap();
-    assert!(matches!(
-        fs::read_private(tmp.path(), "pipe"),
-        Err(fs::PrivateReadError::NotPrivate(_))
-    ));
-}
-
-#[test]
-fn resolve_dot_dot_after_descent_is_ok() {
-    // a/b/.. resolves to root/a — still inside.
-    let tmp = tempfile::TempDir::new().unwrap();
-    let p = fs::resolve(tmp.path(), "a/b/../leaf.txt").unwrap();
-    assert!(p.starts_with(fantastic_bundle::realpath(tmp.path()).unwrap()));
 }
 
 #[test]
@@ -232,50 +122,6 @@ fn write_stream_without_bytes_writes_an_empty_chunk() {
         json!({"path": "e.txt", "written": 0, "offset": 0, "size": 0})
     );
     assert!(served.join("e.txt").exists());
-}
-
-#[test]
-fn root_escape_error_text_is_exact() {
-    // The running-dir law, in its fixed words, quoting the CONFIGURED root.
-    let base = tempfile::TempDir::new().unwrap();
-    let b = base.path();
-    assert!(fs::resolve_root(".fantastic", b).is_ok());
-    assert!(fs::resolve_root("sub/dir", b).is_ok());
-    assert!(fs::resolve_root(&b.join("served").display().to_string(), b).is_ok());
-    assert_eq!(
-        fs::resolve_root("/", b).unwrap_err(),
-        "fs: root '/' escapes the running dir"
-    );
-    assert_eq!(
-        fs::resolve_root("../x", b).unwrap_err(),
-        "fs: root '../x' escapes the running dir"
-    );
-}
-
-#[test]
-fn root_symlink_pointing_outside_the_running_dir_refuses() {
-    // The clamp resolves symlinks on BOTH sides; a lexical compare used
-    // to admit an outward symlinked root.
-    let base = tempfile::TempDir::new().unwrap();
-    let outside = tempfile::TempDir::new().unwrap();
-    symlink(outside.path(), base.path().join("out")).unwrap();
-    assert_eq!(
-        fs::resolve_root("out", base.path()).unwrap_err(),
-        "fs: root 'out' escapes the running dir"
-    );
-}
-
-#[test]
-fn tilde_root_is_literal_not_home() {
-    // `fs` never expands `~`; the name is a directory.
-    let base = tempfile::TempDir::new().unwrap();
-    let resolved = fs::resolve_root("~/projects", base.path()).unwrap();
-    assert_eq!(
-        resolved,
-        fantastic_bundle::realpath(base.path())
-            .unwrap()
-            .join("~/projects")
-    );
 }
 
 // ─── kernel-driven ───────────────────────────────────────────────────
@@ -1595,22 +1441,5 @@ async fn a_leg_that_is_not_registered_says_no_agent_on_both_channels() {
             "{verb}"
         );
         assert_eq!(body, None, "{verb}");
-    }
-}
-
-#[test]
-fn an_atomic_write_never_follows_a_planted_tmp_link() {
-    // A symlink at `<name>.tmp` pointing outside the root is never written
-    // through: each write stages in a fresh, exclusively created tmp.
-    let tmp = tempfile::TempDir::new().unwrap();
-    let outside = tmp.path().join("outside.txt");
-    std::fs::write(&outside, b"keep").unwrap();
-    let root = tmp.path().join("root");
-    std::fs::create_dir(&root).unwrap();
-    symlink(&outside, root.join("f.txt.tmp")).unwrap();
-    for mode in [None, Some(0o600)] {
-        fs::write_bytes(&root, "f.txt", b"new", true, mode).unwrap();
-        assert_eq!(std::fs::read(&outside).unwrap(), b"keep");
-        assert_eq!(std::fs::read(root.join("f.txt")).unwrap(), b"new");
     }
 }

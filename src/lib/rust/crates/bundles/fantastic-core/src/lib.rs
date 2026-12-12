@@ -23,7 +23,6 @@
 #![deny(missing_docs)]
 
 use async_trait::async_trait;
-use fantastic_file::fs as fantastic_fs;
 use serde_json::{json, Map, Value};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
