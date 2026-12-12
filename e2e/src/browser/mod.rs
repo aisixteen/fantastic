@@ -6,7 +6,9 @@
 //! * [`rig`] — the canvas rig every canvas test shares: placing, panels, the chat helpers;
 //! * [`canvas_user`] — the canvas user scenario (E21);
 //! * the wave 5b pieces: [`host_proc`] (the process guard), [`ordered_checks`] (the checks and
-//!   the verdict tail), [`export_probe`], [`term_probe`].
+//!   the verdict tail), [`export_probe`], [`term_probe`];
+//! * [`page_hook`] — the debug page hook `window.__fantastic` (#922): state, in-place switches,
+//!   and the release page guard.
 
 pub mod builds;
 pub mod canvas;
@@ -17,5 +19,6 @@ pub mod kiosk;
 pub mod host_proc;
 pub mod host_view;
 pub mod ordered_checks;
+pub mod page_hook;
 pub mod rig;
 pub mod term_probe;
