@@ -353,7 +353,7 @@ impl Part8<'_> {
 }
 
 /// Part 8 (#714): the design's agent states on two scripted chats, each drawn as its badge.
-async fn states(rig: &mut Rig, pg: &Page, stub_url: &str, tree: &str, shots: &Shots, r: &mut Checks, info: &mut Map<String, Value>) -> Result<()> {
+async fn states(rig: &mut Rig, pg: &Page, tree: &str, shots: &Shots, r: &mut Checks, info: &mut Map<String, Value>) -> Result<()> {
     let port = rig.port;
     let p8 = Part8 { pg, tree, shots };
     side(pg, "(()=>{const i=document.getElementById('filter'); i.value=''; i.dispatchEvent(new Event('input')); return true})()").await?;
@@ -362,13 +362,6 @@ async fn states(rig: &mut Rig, pg: &Page, stub_url: &str, tree: &str, shots: &Sh
             click(pg, tree, sw).await?;
         }
     }
-    // the chats, made as the canvas makes every AI (its `create`, the page's web_call); A may hand B work
-    let asks = json!({"call": ["inquiry", "inquiries"]});
-    let made = vec![
-        rig.web_call("canvas_root", "canvas_root", json!({"type": "create", "record": chat_record(B, stub_url, &json!({"user": asks}))})).await?,
-        rig.web_call("canvas_root", "canvas_root", json!({"type": "create", "record": chat_record(A, stub_url, &json!({"user": asks, B: {"call": ["send"]}}))})).await?,
-    ];
-    info.insert("made".into(), json!(made));
     let row = format!("#tree [data-id=\"{A}\"]");
     r.set(
         "8a the two chats are rows of the tree, at rest: no badge, no word",
@@ -483,7 +476,7 @@ async fn states(rig: &mut Rig, pg: &Page, stub_url: &str, tree: &str, shots: &Sh
     Ok(())
 }
 
-async fn drive(rig: &mut Rig, pg: &Page, stub_url: &str, shots: &Shots, r: &mut Checks, info: &mut Map<String, Value>) -> Result<()> {
+async fn drive(rig: &mut Rig, pg: &Page, shots: &Shots, r: &mut Checks, info: &mut Map<String, Value>) -> Result<()> {
     let a = pg.until(&format!("!!({TREE_BODY})"), 30.0).await? && until(pg, "!!document.querySelector('.head h1')", 40.0).await?;
     r.set("1a the tree cell is drawn on the fresh canvas and the view has drawn in it", a);
     let tree_cell = pg.js(TREE).await?;
@@ -552,13 +545,32 @@ async fn drive(rig: &mut Rig, pg: &Page, stub_url: &str, shots: &Shots, r: &mut 
     r.set("6a the filter narrows the tree", f == json!(true));
     r.set("6b to the match and the rows above it", until(pg, "(()=>{const t=[...document.querySelectorAll('#tree [role=treeitem]')]; return t.length >= 2 && t.length < 12 && !!document.querySelector('#tree [data-path=\"docs/a.md\"]') && !document.querySelector('#tree [data-path=\"notes.txt\"]')})()", 10.0).await?);
 
-    states(rig, pg, stub_url, &tree, shots, r, info).await?;
+    states(rig, pg, &tree, shots, r, info).await?;
 
     let errs = page_errors(&pg.logs());
     r.set("7 no page error", errs.is_empty());
     info.insert("page_errors".into(), json!(errs));
     shots.mock_shots(pg, info).await?;
     Ok(())
+}
+
+/// The two chats, made as the canvas makes every AI (its `create`, the page's web_call). A may
+/// hand B work, so A holds a `send` line on B: the page's create hands out only lines on agents it
+/// holds or that the same call makes (#918), so the line is written by the holder, the operator,
+/// on A's record with the host stopped, before the page loads.
+async fn make_chats(rig: &mut Rig, stub_url: &str, info: &mut Map<String, Value>) -> Result<()> {
+    let asks = json!({"call": ["inquiry", "inquiries"]});
+    let made = vec![
+        rig.web_call("canvas_root", "canvas_root", json!({"type": "create", "record": chat_record(B, stub_url, &json!({"user": asks}))})).await?,
+        rig.web_call("canvas_root", "canvas_root", json!({"type": "create", "record": chat_record(A, stub_url, &json!({"user": asks}))})).await?,
+    ];
+    info.insert("made".into(), json!(made));
+    let mut can = rig.host_record(A).and_then(|rec| rec.get("can").cloned()).unwrap_or_else(|| json!({}));
+    can[B] = json!({"call": ["send"]});
+    rig.stop().await;
+    rig.patch_host_agent(A, &json!({"can": can}))?;
+    rig.start().await?;
+    rig.touch().await
 }
 
 async fn run(rig: &mut Rig, stub_url: &str, shots: &Shots, r: &mut Checks, info: &mut Map<String, Value>) -> Result<()> {
@@ -568,8 +580,9 @@ async fn run(rig: &mut Rig, stub_url: &str, shots: &Shots, r: &mut Checks, info:
     rig.init(&[], &[], true).await?;
     // the sidebar sees only the canvas: the project's `files` agent is placed inside it
     rig.adopt(&["files"]).await?;
+    make_chats(rig, stub_url, info).await?;
     let rp = rig.page(1400, 900, &[]).await?;
-    let res = drive(rig, &rp, stub_url, shots, r, info).await;
+    let res = drive(rig, &rp, shots, r, info).await;
     rig.close_page(rp).await?;
     res
 }
