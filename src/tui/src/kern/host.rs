@@ -202,6 +202,9 @@ fn registry_with(state: &std::path::Path, extras: &[crate::Extra]) -> BundleRegi
     // The OpenAI-compatible backend: linked by default (feature `openai`).
     #[cfg(feature = "openai")]
     reg.register(fantastic_openai_backend::HANDLER_MODULE, fantastic_openai_backend::OpenAiBackendBundle);
+    // The stdio backend: linked by default (feature `stdio`).
+    #[cfg(feature = "stdio")]
+    reg.register(fantastic_stdio_backend::HANDLER_MODULE, fantastic_stdio_backend::StdioBackendBundle);
     // The OpenAI Responses backend: linked by default (feature `responses`).
     #[cfg(feature = "responses")]
     reg.register(
@@ -917,6 +920,8 @@ mod tests {
         want.push(fantastic_openai_backend::HANDLER_MODULE);
         #[cfg(feature = "responses")]
         want.push(fantastic_responses_backend::HANDLER_MODULE);
+        #[cfg(feature = "stdio")]
+        want.push(fantastic_stdio_backend::HANDLER_MODULE);
         want.sort_unstable();
         assert_eq!(got, want, "the stock handler-module list");
     }
