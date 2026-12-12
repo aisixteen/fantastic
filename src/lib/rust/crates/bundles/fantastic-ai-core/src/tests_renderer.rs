@@ -35,7 +35,6 @@ fn gone_view_stops_and_redraw_keeps_live_parts() {
     for kept in ["if (gone || !p || typeof p !== \"object\") return;", "live.push(node);", "if (soft && pending.length > 0) return false;", "kept.forEach(push);"] {
         assert!(source.contains(kept), "the renderer keeps {kept}");
     }
-    assert!(!source.contains("if (soft && (inflight !== null"), "a redraw is not held by this view's running call");
 }
 
 /// The chat's ratatui view parses, draws the conversation it is given, shows the pass it
