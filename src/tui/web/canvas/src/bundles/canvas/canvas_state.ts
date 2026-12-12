@@ -265,6 +265,14 @@ export interface FrameView {
   max: "⤡" | "⤢";
 }
 
+/** The head controls a frame shows pressed (`aria-pressed`), as the plan says: its pin chip on,
+ * minimized, viewed full. The page's state of the frame, said where a test reads it (#921). */
+export const pressedOf = (v: FrameView): readonly (readonly ["pin" | "min" | "max", boolean])[] => [
+  ["pin", v.pinOn],
+  ["min", v.minimized],
+  ["max", v.full],
+];
+
 /** What `draw` puts on the page. */
 export interface Plan {
   mode: ViewMode;
