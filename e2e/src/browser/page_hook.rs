@@ -19,6 +19,23 @@ pub async fn ready(pg: &Page, secs: f64) -> crate::Result<bool> {
     pg.until(PRESENT, secs).await
 }
 
+/// Wait, at most `secs` s, for the hook, and fail loudly when it never comes.
+///
+/// # Errors
+/// The hook never came (the error says why it may be missing), or the page could not be read.
+pub async fn hooked(pg: &Page, secs: f64) -> crate::Result<()> {
+    if ready(pg, secs).await? {
+        return Ok(());
+    }
+    Err(no_hook(secs).into())
+}
+
+/// The error when the hook never came: a probe that reads the page state sets `Rig::page_hook`,
+/// so its CLI is a debug build even over a prebuilt release one.
+fn no_hook(secs: f64) -> String {
+    format!("ui step `the page hook` failed: no window.__fantastic after {secs} s (a release build has none: set rig.page_hook before rig.build)")
+}
+
 /// `window.__fantastic.state()`.
 ///
 /// # Errors
@@ -169,6 +186,13 @@ mod tests {
             "skin": "night",
             "viewport": {"class": "column", "width": 390, "forced": true}
         })
+    }
+
+    #[test]
+    fn a_page_with_no_hook_fails_the_step_and_says_how_a_probe_gets_one() {
+        let e = no_hook(30.0);
+        assert!(e.starts_with("ui step `the page hook` failed"), "{e}");
+        assert!(e.contains("release build") && e.contains("rig.page_hook"), "{e}");
     }
 
     #[test]

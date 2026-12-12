@@ -263,6 +263,29 @@ pub struct Rig {
     /// drawn for the free canvas keeps the stock `spatial`; the view probe sets `None` (the
     /// page's default) and chooses by the switch.
     pub view: Option<String>,
+    /// The probe reads the page's semantic state through the debug page hook (#922: `Ui::state()`):
+    /// [`Rig::build`] then builds a debug CLI here even when the run gives a prebuilt
+    /// `FANTASTIC_BIN` (the CI e2e run's is a release build, whose page has no hook).
+    pub page_hook: bool,
+}
+
+/// Where [`Rig::build`] takes the CLI from: the run's prebuilt `FANTASTIC_BIN`, or a debug build here.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BinSource {
+    /// the prebuilt binary at this path
+    Prebuilt(PathBuf),
+    /// a debug build of `fantastic-tui` in the e2e target
+    DebugBuild,
+}
+
+/// The CLI a probe runs: a probe that reads the page hook needs a debug build whatever the run
+/// prebuilt; any other takes the prebuilt one when there is one.
+#[must_use]
+pub fn bin_source(page_hook: bool, prebuilt: Option<PathBuf>) -> BinSource {
+    match prebuilt {
+        Some(p) if !page_hook => BinSource::Prebuilt(p),
+        _ => BinSource::DebugBuild,
+    }
 }
 
 impl Rig {
@@ -316,6 +339,7 @@ impl Rig {
             summary: Map::from_iter([("id".to_string(), json!(id))]),
             misses: Vec::new(),
             view: Some("spatial".to_string()),
+            page_hook: false,
         })
     }
 
@@ -372,9 +396,9 @@ impl Rig {
         }
         // the build AND the copy under one lock: another test's build (other features) cannot land in between
         let _lock = builds::build_lock(&builds::e2e_target()).await?;
-        let src = match builds::prebuilt("FANTASTIC_BIN") {
-            Some(p) => p,
-            None => {
+        let src = match bin_source(self.page_hook, builds::prebuilt("FANTASTIC_BIN")) {
+            BinSource::Prebuilt(p) => p,
+            BinSource::DebugBuild => {
                 let a: Vec<&str> = args.iter().map(String::as_str).collect();
                 builds::cargo(&a).await?;
                 builds::bin()
@@ -1380,6 +1404,17 @@ pub async fn ask(rig: &Rig, pg: &Page, x: i64, y: i64, text: &str, total: f64, q
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_probe_that_reads_the_page_hook_gets_a_debug_build_even_over_a_prebuilt_binary() {
+        use super::{bin_source, BinSource};
+        use std::path::PathBuf;
+        let pre = PathBuf::from("/x/release/fantastic");
+        assert_eq!(bin_source(false, Some(pre.clone())), BinSource::Prebuilt(pre.clone()));
+        assert_eq!(bin_source(true, Some(pre)), BinSource::DebugBuild, "the prebuilt one may be a release build: no hook");
+        assert_eq!(bin_source(false, None), BinSource::DebugBuild);
+        assert_eq!(bin_source(true, None), BinSource::DebugBuild);
+    }
+
     use super::*;
 
     fn scratch(id: &str) -> PathBuf {

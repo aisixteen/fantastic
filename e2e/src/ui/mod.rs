@@ -240,6 +240,15 @@ impl<'p> Ui<'p> {
         crate::browser::page_hook::page_state(self.pg).await
     }
 
+    /// Wait, at most `secs` s, for the debug page hook that [`Ui::state`] reads (the canvas
+    /// installs it at the end of its mount).
+    ///
+    /// # Errors
+    /// The hook never came (the error says why it may be missing), or the page's.
+    pub async fn hooked(&self, secs: f64) -> crate::Result<()> {
+        crate::browser::page_hook::hooked(self.pg, secs).await
+    }
+
     /// The page's own background colour (the document body's computed `background-color`).
     ///
     /// # Errors
