@@ -25,9 +25,6 @@ The transport this connector dials.
 @@ record.RelayRecord.transport.oneOf0
 A WebSocket to the relay kernel.
 
-@@ record.RelayRecord.transport.oneOf1
-An in-process pair, for tests.
-
 @@ record.RelayRecord.relay_url
 The relay's WebSocket URL.
 
