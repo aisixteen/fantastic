@@ -141,6 +141,25 @@ async fn a_row_flushed_before_the_tail_reads_it_is_still_delivered() {
     assert_eq!(got, ids, "N appended, flushed, then drained: N rows");
 }
 
+#[tokio::test]
+async fn every_tail_shares_the_held_row_and_none_copies_it() {
+    let s = RowStore::new();
+    let mut tails: Vec<RowTail> = (0..3).map(|_| s.subscribe(0)).collect();
+    let (id, _) = s.put(&aid("probe"), row("call")).unwrap();
+    let held = Arc::clone(s.lock().rows.get(&id).unwrap());
+    // the table, this test and the three tails hold ONE row: no tail made a copy
+    assert_eq!(Arc::strong_count(&held), 5);
+    // flushed out of RAM before any tail read it: the tails still hold that one row
+    s.remove_many(&[id]);
+    assert_eq!(Arc::strong_count(&held), 4);
+    let want = held.render(id);
+    for t in &mut tails {
+        assert_eq!(t.recv_row().await.unwrap(), (id, want.clone()));
+    }
+    // read by every tail: nothing of it is left but this test's own handle
+    assert_eq!(Arc::strong_count(&held), 1);
+}
+
 // ─── typed rows render the bytes an open row had ────────────────────────────
 
 /// What `put` made of an open row before rows were typed: its own keys, then
