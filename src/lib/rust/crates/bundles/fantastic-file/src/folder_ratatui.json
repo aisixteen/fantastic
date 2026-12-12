@@ -8,5 +8,6 @@
                  {"label": "size", "path": "size", "width": {"Length": 10}}],
      "enter": {"verb": "list", "args": {"path": "$row.path"}, "into": "entries"}}
   ],
-  "on": {"added": ["entries"], "changed": ["entries"], "removed": ["entries"]}
+  "on": {"added": ["entries"], "changed": ["entries"], "removed": ["entries"]},
+  "subscribe": {"verb": "watch"}
 }

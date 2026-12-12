@@ -433,9 +433,8 @@ impl Kernel {
                 if let Some(why) = crate::authz::parse_can(can).err() {
                     return Err(crate::refusal::refusal(crate::refusal::INVALID_META, &why));
                 }
-                let recipient = crate::authz::glue::Recipient::Pending { parent: &p.id };
                 for line in crate::authz::solver::lines_of(can) {
-                    crate::authz::glue::can_write(self, &asker, recipient, &line)?;
+                    crate::authz::glue::can_write_in_create(self, &asker, &p.id, &line)?;
                 }
             }
         }
@@ -585,9 +584,8 @@ pub(crate) async fn create_agent(
     // written, and is not checked again as the creator's hand-out.
     if let (Some(c), false) = (caller, can_forced) {
         if let Some(can) = meta.get("can") {
-            let recipient = crate::authz::glue::Recipient::Pending { parent: &parent.id };
             for line in crate::authz::solver::lines_of(can) {
-                if let Err(refused) = crate::authz::glue::can_write(kernel, c, recipient, &line) {
+                if let Err(refused) = crate::authz::glue::can_write_in_create(kernel, c, &parent.id, &line) {
                     return refused;
                 }
             }

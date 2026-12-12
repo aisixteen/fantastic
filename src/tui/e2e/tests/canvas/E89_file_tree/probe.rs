@@ -17,7 +17,7 @@
 //! j) collapsing `src` drops its watch from the bridge;
 //! k) once the cells close, the file bridge holds no watch of theirs, except a file or
 //!    folder view's own relay (the views outlive the cells, #150);
-//! l) deleting those exempted views releases their relays (#157): check 10 exempts
+//! l) deleting the views the probe placed releases their relays (#157): check 10 exempts
 //!    their paths, so this one proves the exemption is not a leak; no page error.
 //!
 //! Thin client: the three cells are file_bridge VIEW agents (`view:
@@ -58,6 +58,21 @@ fn cell_rec(cid: &str, view: &str, path: &str) -> Value {
 /// Every record on the canvas (the views this probe placed, and any a drop made).
 fn view_records(proj: &Path) -> Vec<std::path::PathBuf> {
     oslayer::walk(&proj.join(".fantastic").join(FOLDER)).into_iter().filter(|p| p.file_name().is_some_and(|n| n == "agent.yaml")).collect()
+}
+
+/// The paths of every file and folder view record still on the canvas.
+fn view_paths(proj: &Path) -> BTreeSet<String> {
+    let mut out = BTreeSet::new();
+    for f in view_records(proj) {
+        let Ok(text) = std::fs::read_to_string(&f) else { continue };
+        let rec: Value = serde_yaml::from_str(&text).unwrap_or(Value::Null);
+        if rec["handler_module"] == "file_bridge.tools" && (rec["view"] == "file" || rec["view"] == "folder") {
+            if let Some(path) = rec["path"].as_str() {
+                out.insert(path.to_string());
+            }
+        }
+    }
+    out
 }
 
 /// The live file and folder views on the canvas as `{path: id}` (#150).
@@ -173,24 +188,31 @@ async fn run(rig: &mut Rig, r: &mut Checks, info: &mut Map<String, Value>) -> Re
         r.set("10 no watch of the cells' is left", !held.iter().any(|p| leaks.contains(p)));
         info.insert("10_paths".into(), json!(held));
         info.insert("10_views".into(), json!(views));
-        // 12 deleting the views the check above exempted releases their relays (#157)
-        let ids = view_ids(&rig.proj);
-        let exempt: Vec<&str> = LEAKS.iter().copied().filter(|p| ids.contains_key(*p)).collect();
-        info.insert("12_exempt".into(), json!(exempt));
-        for p in &exempt {
-            rig.remove_cell(&ids[*p]).await?;
+        // 12 deleting the three views this probe placed releases their relays (#157). Other views of
+        // the same paths (the canvas's own `static_files` of `.`) keep their own relays: a path one of
+        // them still shows is theirs, so only a held path no remaining view shows is a leak.
+        let on_disk: Vec<String> = view_records(&rig.proj).iter().filter_map(|f| f.parent().and_then(Path::file_name).map(|n| n.to_string_lossy().into_owned())).collect();
+        let placed: Vec<&str> = [TREE, PIN, FOLLOW].into_iter().filter(|c| on_disk.iter().any(|d| d == c)).collect();
+        info.insert("12_placed".into(), json!(placed));
+        for c in &placed {
+            rig.remove_cell(c).await?;
         }
+        let alive: BTreeSet<String> = view_paths(&rig.proj);
         let mut held12: Vec<String> = Vec::new();
         let end = Instant::now() + Duration::from_secs(10);
         while Instant::now() < end {
             held12 = held_paths(rig).await?;
-            if !held12.iter().any(|p| exempt.contains(&p.as_str())) {
+            if !held12.iter().any(|p| LEAKS.contains(&p.as_str()) && !alive.contains(p)) {
                 break;
             }
             // NO EVENT: the bridge's held paths are read by a call; its unwatch gives no notice to the run
             tokio::time::sleep(Duration::from_millis(250)).await;
         }
-        r.set("12 deleting the exempted views releases their relays", !exempt.is_empty() && !held12.iter().any(|p| exempt.contains(&p.as_str())));
+        r.set(
+            "12 deleting the exempted views releases their relays",
+            placed.len() == 3 && !held12.iter().any(|p| LEAKS.contains(&p.as_str()) && !alive.contains(p)),
+        );
+        info.insert("12_alive".into(), json!(alive));
         info.insert("12_held".into(), json!(held12));
         let errors: Vec<String> = pg.logs().into_iter().filter(|x| !x.contains("WebGL")).take(8).collect();
         r.set("11 no page errors", errors.is_empty());
