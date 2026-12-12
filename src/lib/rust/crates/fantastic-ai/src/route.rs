@@ -1491,7 +1491,7 @@ const CONTROL_CALLS: [&str; 5] = ["done", "inquiry_answer", "keep", "line_summar
 
 /// What the asker of an inquiry is told of a failed pass: the agent and why.
 pub(crate) fn pass_failed(self_id: &AgentId, why: &str) -> String {
-    crate::model_format::texts::PASS_FAILED.replace("{agent}", self_id.as_str()).replace("{reason}", why)
+    crate::model_format::fill(crate::model_format::texts::PASS_FAILED, &[("agent", self_id.as_str()), ("reason", why)])
 }
 
 /// The give-up tail: say so in the status and close the inquiry, telling the asker
