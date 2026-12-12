@@ -274,8 +274,8 @@ fn vllm(env: Env<'_>, params: &Map<String, Value>) -> Result<Backend> {
         b.extra.insert("server_dialect".into(), json!(d));
     }
     // The runner knobs: `no_repeat_ngram_size` and `repetition_penalty` are the
-    // measured fix for the CoT-repetition loop. The thinking cap is ai-core's default
-    // (#782).
+    // measured fix for the CoT-repetition loop. The thinking cap is ai-core's: half the
+    // chat's `max_tokens` (#782, #860).
     for knob in ["no_repeat_ngram_size", "repetition_penalty"] {
         if let Some(v) = params.get(knob) {
             b.extra.insert(knob.into(), v.clone());

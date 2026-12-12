@@ -300,30 +300,9 @@ fn key(app: &mut App, k: KeyEvent) {
         return;
     }
 
-    // ── the tree filter is a text field while it is open ─────────────────
+    // ── the agent list's filter is a text field while it is open ─────────
     if app.filtering {
-        match k.code {
-            KeyCode::Esc => {
-                app.filtering = false;
-                app.filter = None;
-                app.reflow();
-            }
-            KeyCode::Enter => {
-                app.filtering = false;
-                app.dirty = true;
-            }
-            KeyCode::Backspace => {
-                if let Some(f) = app.filter.as_mut() {
-                    f.pop();
-                }
-                app.reflow();
-            }
-            KeyCode::Char(c) => {
-                app.filter.get_or_insert_with(String::new).push(c);
-                app.reflow();
-            }
-            _ => {}
-        }
+        crate::ui::left::agents::filter_key(app, k);
         return;
     }
 
@@ -360,8 +339,11 @@ fn key(app: &mut App, k: KeyEvent) {
         app.focus = next_focus(app, true);
     }
     match app.focus {
-        Focus::Kernels => kernels_key(app, k),
-        Focus::Tree => tree_key(app, k),
+        Focus::Kernels | Focus::Tree => {
+            if let Some(p) = crate::ui::left::sidebar::focused(app) {
+                p.key(app, k);
+            }
+        }
         Focus::Panel => panel_key(app, k),
         Focus::Composer => composer_key(app, k),
         Focus::Term => term_key(app, k),
@@ -372,14 +354,7 @@ fn key(app: &mut App, k: KeyEvent) {
 /// then the panel and the composer. From the terminal both ways go to the agent list (or the
 /// ring's first stop when there is none).
 pub fn focus_ring(app: &App) -> Vec<Focus> {
-    let mut ring: Vec<Focus> = app
-        .side_parts()
-        .iter()
-        .map(|p| match p {
-            crate::ui::sidebar::Part::Kernels(_) => Focus::Kernels,
-            crate::ui::sidebar::Part::Agents(_) => Focus::Tree,
-        })
-        .collect();
+    let mut ring: Vec<Focus> = crate::ui::left::sidebar::parts_of(app).iter().map(crate::ui::left::sidebar::Part::focus).collect();
     ring.extend([Focus::Panel, Focus::Composer]);
     ring
 }
@@ -394,22 +369,6 @@ pub fn next_focus(app: &App, forward: bool) -> Focus {
     let Some(i) = ring.iter().position(|f| *f == app.focus) else { return home };
     let n = ring.len();
     ring[if forward { (i + 1) % n } else { (i + n - 1) % n }]
-}
-
-/// A key while the kernel list has the focus.
-fn kernels_key(app: &mut App, k: KeyEvent) {
-    let n = app.kernel_rows().len();
-    // the list may have shrunk since the highlight was set
-    app.ksel = app.ksel.min(n.saturating_sub(1));
-    match k.code {
-        KeyCode::Down | KeyCode::Char('j') => app.ksel = (app.ksel + 1).min(n.saturating_sub(1)),
-        KeyCode::Up | KeyCode::Char('k') => app.ksel = app.ksel.saturating_sub(1),
-        KeyCode::Char('g') => app.ksel = 0,
-        KeyCode::Char('G') => app.ksel = n.saturating_sub(1),
-        KeyCode::Enter => app.open_kernels(),
-        _ => return,
-    }
-    app.dirty = true;
 }
 
 /// A key while the terminal below the page has the keyboard.
@@ -485,74 +444,6 @@ fn quit_gesture(app: &mut App, k: KeyEvent, now: std::time::Instant) -> bool {
         }
     }
     false
-}
-
-fn tree_key(app: &mut App, k: KeyEvent) {
-    let n = app.trows.len();
-    match k.code {
-        KeyCode::Down | KeyCode::Char('j') => {
-            if n > 0 {
-                app.sel = (app.sel + 1).min(n - 1);
-            }
-        }
-        KeyCode::Up | KeyCode::Char('k') => app.sel = app.sel.saturating_sub(1),
-        KeyCode::Char('g') => app.sel = 0,
-        KeyCode::Char('G') => app.sel = n.saturating_sub(1),
-        KeyCode::Right | KeyCode::Char('l') => {
-            if let Some(id) = app.selected().cloned() {
-                app.collapsed.remove(&id);
-                app.reflow();
-            }
-        }
-        KeyCode::Left | KeyCode::Char('h') => {
-            if let Some(id) = app.selected().cloned() {
-                app.collapsed.insert(id);
-                app.reflow();
-            }
-        }
-        KeyCode::Char('t') => app.toggle_term(),
-        KeyCode::Char('v') => app.toggle_side(),
-        KeyCode::Char('<') => app.rail(true),
-        KeyCode::Char('>') => app.rail(false),
-        KeyCode::Char('T') if app.term_open() => {
-            app.focus = Focus::Term;
-            let id: crate::kern::model::AgentId = crate::kern::terminal::TERM_ID.into();
-            if let Some(p) = app.panels.get_mut(&id) {
-                if let Some(t) = p.as_any_mut().downcast_mut::<crate::panel::terminal::TerminalPanel>() {
-                    t.takeover = true;
-                }
-            }
-        }
-        KeyCode::Char('/') => {
-            app.filtering = true;
-            app.filter = Some(String::new());
-        }
-        // A committed filter is still a filter. Esc in the tree drops it rather
-        // than leaving the human with a pane that hides most of the kernel.
-        KeyCode::Esc if app.filter.is_some() => {
-            app.filter = None;
-            app.reflow();
-        }
-        KeyCode::Enter => {
-            if let Some(id) = app.selected().cloned() {
-                let kind = app.selected_kind();
-                app.select(id.clone(), kind);
-                app.focus = Focus::Panel;
-                // The terminal's own row: straight into it, so Ctrl-C and the
-                // rest reach the program rather than the shell's keymap.
-                if id == crate::kern::terminal::TERM_ID {
-                    app.focus = Focus::Term;
-                    if let Some(p) = app.panels.get_mut(&id) {
-                        if let Some(t) = p.as_any_mut().downcast_mut::<crate::panel::terminal::TerminalPanel>() {
-                            t.takeover = true;
-                        }
-                    }
-                }
-            }
-        }
-        _ => {}
-    }
-    app.dirty = true;
 }
 
 /// Tab (`forward`) or Shift-Tab with the panel focused: the panel's own inner focus moved.
@@ -787,7 +678,11 @@ pub fn wheel(app: &mut App, x: u16, y: u16, up: bool) {
     let k = KeyEvent::new(if up { KeyCode::Up } else { KeyCode::Down }, crossterm::event::KeyModifiers::NONE);
     let a = areas(app, app.screen);
     match hit(&a, x, y) {
-        Hit::Tree => tree_key(app, k),
+        Hit::Left(i) => {
+            if !a.left[i].0.wheel(app, up) {
+                return;
+            }
+        }
         Hit::Page if app.selected().is_some_and(|id| app.panels.contains_key(id)) => panel_key(app, k),
         _ => return,
     }
@@ -804,28 +699,10 @@ pub fn click(app: &mut App, x: u16, y: u16) {
     }
     let a = areas(app, app.screen);
     match hit(&a, x, y) {
-        Hit::Kernels => {
-            app.focus = Focus::Kernels;
-            if let Some(i) = crate::ui::kernels::row_at(app.kernel_rows().len(), app.ksel, a.kernels, y) {
-                app.ksel = i;
-            }
-        }
-        Hit::Tree => {
-            app.focus = Focus::Tree;
-            let row = crate::ui::tree::row_at(
-                app.trows.len(),
-                app.sel,
-                a.tree,
-                app.filter.is_some(),
-                app.side,
-                app.system_folded,
-                y,
-            );
-            if let Some(i) = row {
-                app.sel = i;
-                let (id, kind) = (app.trows[i].id.clone(), app.trows[i].kind);
-                app.select(id, kind);
-            }
+        Hit::Left(i) => {
+            let (p, b) = &a.left[i];
+            app.focus = p.focus();
+            p.click(app, crate::ui::frame::inner(*b), y);
         }
         Hit::Page => app.focus = Focus::Panel,
         Hit::Term => {
@@ -894,18 +771,18 @@ mod tests {
         app.reflects.insert("kernels".into(), serde_json::json!({"kernels": [{"guid": "g1", "name": "demo", "here": true}, {"guid": "g2aabb", "via": "ws"}]}));
         app.focus = Focus::Kernels;
         let sel = app.sel;
-        kernels_key(&mut app, key(KeyCode::Down));
-        kernels_key(&mut app, key(KeyCode::Down));
+        crate::ui::left::kernels::key(&mut app, key(KeyCode::Down));
+        crate::ui::left::kernels::key(&mut app, key(KeyCode::Down));
         assert_eq!((app.ksel, app.sel), (1, sel), "the highlight stops at the last kernel; the agent selection stays");
-        kernels_key(&mut app, key(KeyCode::Char('g')));
+        crate::ui::left::kernels::key(&mut app, key(KeyCode::Char('g')));
         assert_eq!(app.ksel, 0);
-        kernels_key(&mut app, key(KeyCode::Enter));
+        crate::ui::left::kernels::key(&mut app, key(KeyCode::Enter));
         assert_eq!(app.selected().map(String::as_str), Some("kernels"), "the kernel list's panel is on the right");
         assert_eq!(app.focus, Focus::Panel);
         // the list shrank under the highlight: the next key starts from its last row
         app.focus = Focus::Kernels;
         app.ksel = 5;
-        kernels_key(&mut app, key(KeyCode::Up));
+        crate::ui::left::kernels::key(&mut app, key(KeyCode::Up));
         assert_eq!(app.ksel, 0, "from the last of two rows, one up");
     }
 
@@ -923,9 +800,11 @@ mod tests {
         app.screen = ratatui::layout::Rect::new(0, 0, 120, 40);
         app.reflects.insert("kernels".into(), serde_json::json!({"kernels": [{"guid": "g1", "name": "demo", "here": true}, {"guid": "g2aabb", "via": "ws"}]}));
         let a = crate::ui::frame::areas(&app, app.screen);
-        click(&mut app, a.kernels.x + 2, a.kernels.y + crate::ui::side::rail_y(1) + 1);
+        let kb = a.part_box(crate::ui::left::Renderer::Kernels).unwrap();
+        let k = crate::ui::frame::inner(kb);
+        click(&mut app, k.x + 2, k.y + crate::ui::left::agents::side::rail_y(1) + 1);
         assert_eq!((app.focus, app.ksel), (Focus::Kernels, 1));
-        click(&mut app, a.kernels_box.x + 2, a.kernels_box.y);
+        click(&mut app, kb.x + 2, kb.y);
         assert_eq!((app.focus, app.ksel), (Focus::Kernels, 1), "the border row: focus, no tile");
     }
 
@@ -959,11 +838,12 @@ mod tests {
             ..leaf("sidebar")
         };
         app.tree = Some(TreeNode { children: vec![leaf("a"), leaf("b"), leaf("c"), sidebar], ..leaf("root") });
-        app.records = crate::ui::sidebar::records_with("sidebar", &["agents"]);
+        app.records = crate::ui::left::sidebar::records_with("sidebar", &["agents"]);
         app.reflow();
         app.focus = Focus::Composer;
         let a = crate::ui::frame::areas(&app, app.screen);
-        let (x, y) = (a.tree.x + 2, a.tree.y + 2);
+        let t = crate::ui::frame::inner(a.part_box(crate::ui::left::Renderer::Agents).unwrap());
+        let (x, y) = (t.x + 2, t.y + 2);
         let before = app.sel;
         wheel(&mut app, x, y, false);
         assert_eq!(app.sel, before + 1, "a notch down moves the selection one row");

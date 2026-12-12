@@ -134,6 +134,9 @@ pub struct BackendState {
     /// The chat's token counts since its first pass (#766, 1.7): RAM, `None` until seeded
     /// from the newest assistant row ([`crate::used::seed`]).
     pub(crate) used_running: Mutex<Option<crate::used::Used>>,
+    /// The chat's cost since its first pass (#970): RAM, `None` until seeded from the
+    /// newest assistant row that carries `cost.running` ([`crate::used::seed`]).
+    pub(crate) cost_running: Mutex<Option<crate::row_attrs::Running>>,
     /// Token counts with no row yet (#766, 1.7): they land on the next stored assistant
     /// row ([`crate::used::land`]); a process that dies loses them.
     pub(crate) used_pending: Mutex<crate::used::Pending>,
@@ -242,6 +245,7 @@ impl BackendState {
             model_key: Mutex::new(None),
             render_cache: Arc::new(crate::model_format::cache::RenderCache::new()),
             used_running: Mutex::new(None),
+            cost_running: Mutex::new(None),
             used_pending: Mutex::new(crate::used::Pending::default()),
             last_type: Mutex::new(None),
             trace_count: Mutex::new(None),
