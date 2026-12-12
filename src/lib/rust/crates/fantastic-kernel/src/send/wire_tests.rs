@@ -278,6 +278,20 @@ async fn a_line_is_checked_at_the_write() {
     assert_eq!(r, unknown("nobody_here"));
 }
 
+/// A delete the caller's lines do not hold is named in the kernel texts' words
+/// (`gate.lacks`, `gate.lacks.delete`, `gate.lacks.hint`), byte for byte as before.
+#[tokio::test]
+async fn a_delete_its_lines_do_not_hold_is_named_with_whom_to_ask() {
+    let (k, _t) = gate_tree().await;
+    holds(&k, "a", json!({"kernel": call(&["delete_agent"]), "b": call(&["reflect"])}));
+    let r = send_as(&k, "a", "kernel", json!({"type": "delete_agent", "id": "b"})).await;
+    assert!(is_not_allowed(&r, "delete"), "{r}");
+    assert_eq!(r["error"], "'a' holds no delete of 'b'", "{r}");
+    assert_eq!(r["hint"], "your lines on 'b' do not hold it; ask whoever holds a wider line", "{r}");
+    assert_eq!(r["deleted"], false, "{r}");
+    assert!(k.exists("b"));
+}
+
 #[tokio::test]
 async fn ids_are_reusable_and_a_delete_takes_the_lines_and_the_subtree() {
     let (k, _t) = gate_tree().await;

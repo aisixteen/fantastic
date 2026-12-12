@@ -70,3 +70,97 @@ fn inline_prose_finds_a_sentence_in_an_error_call_outside_the_tests() {
     let p = dir.join("a.rs").display().to_string();
     assert_eq!(problems, [format!("{p}: \"a number\"")]);
 }
+
+#[test]
+fn prose_literals_reads_only_what_a_model_may_read() {
+    let dir = std::env::temp_dir().join(format!("prose-literals-{}", std::process::id()));
+    std::fs::create_dir_all(dir.join("tests")).unwrap();
+    std::fs::create_dir_all(dir.join("sub")).unwrap();
+    std::fs::write(
+        dir.join("a.rs"),
+        "fn f() -> Value {\n\
+         \x20   let q = '\"'; let l: &'static str = \"x\";\n\
+         \x20   eprintln!(\"a log line {}\", g(\"seen nowhere\"));\n\
+         \x20   v.expect(\"never in a reply\");\n\
+         \x20   assert_eq!(a, \"an assert text\");\n\
+         \x20   // \"a comment line\"\n\
+         \x20   lacks(|| format!(\"holds no call {} on\", x));\n\
+         \x20   Err(r#\"a raw \"quoted\" text\"#);\n\
+         \x20   Err(\"joined \\\n\
+         \x20        over lines\")\n\
+         }\n\
+         #[doc = \"an attribute text\"]\n\
+         #[cfg(test)]\n\
+         mod tests { fn t() { Err(\"a test text\"); } }\n\
+         #[cfg(test)]\n\
+         fn helper() { Err(\"a test helper\"); }\n\
+         fn g() { not_allowed(\"v\", \"after the tests\", \"x\") }\n",
+    )
+    .unwrap();
+    std::fs::write(dir.join("sub/b.rs"), "fn h() { Err(\"in a skipped file\") }").unwrap();
+    std::fs::write(dir.join("a_tests.rs"), "fn t() { Err(\"in a test file\"); }").unwrap();
+    std::fs::write(dir.join("tests/c.rs"), "fn t() { Err(\"in a test folder\"); }").unwrap();
+    let found = prose_literals(&dir, &["sub/b.rs"]);
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert_eq!(
+        found,
+        [
+            "a.rs: holds no call {} on",
+            "a.rs: a raw \"quoted\" text",
+            "a.rs: joined over lines",
+            "a.rs: after the tests",
+        ]
+    );
+}
+
+/// The prose the kernel's code still builds for a reply, one `<path>: <literal>` a
+/// line (`#` lines are notes): the debt of #760 item 4. A literal that is not on it
+/// fails [`no_new_prose_stays_in_the_kernel_code`]; so does a line whose literal has
+/// left the code.
+const PROSE_IN_CODE: &str = include_str!("prose_in_code.txt");
+
+/// The kernel files whose prose no model reads: the checks themselves, the test
+/// support, and the resource file reader (its errors are panics of a bad file).
+const NO_MODEL_READS: [&str; 3] = ["refusal/check.rs", "test_support.rs", "texts.rs"];
+
+/// THE GENERIC CHECK on the kernel (#760): no prose a model may read is built from a
+/// literal in the kernel's code beyond the listed debt. New prose goes in
+/// `refusal/res/refusals.txt` and is read with `refusal::text`.
+#[test]
+fn no_new_prose_stays_in_the_kernel_code() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut count = std::collections::BTreeMap::<String, i64>::new();
+    for f in prose_literals(&root, &NO_MODEL_READS) {
+        *count.entry(f).or_default() += 1;
+    }
+    for l in PROSE_IN_CODE.lines().filter(|l| !l.is_empty() && !l.starts_with('#')) {
+        *count.entry(l.to_string()).or_default() -= 1;
+    }
+    let new: Vec<_> = count.iter().filter(|(_, n)| **n > 0).map(|(f, _)| f).collect();
+    let gone: Vec<_> = count.iter().filter(|(_, n)| **n < 0).map(|(f, _)| f).collect();
+    assert!(
+        new.is_empty(),
+        "prose built in the kernel's code; put it in refusal/res/refusals.txt and read it \
+         with refusal::text: {new:#?}"
+    );
+    assert!(gone.is_empty(), "no longer in the code; drop it from refusal/prose_in_code.txt: {gone:#?}");
+}
+
+/// The gate's denials are on the kernel's texts: none of their words is a literal
+/// in the code that builds them.
+#[test]
+fn the_gate_denials_build_no_prose_in_code() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let found = prose_literals(&root, &NO_MODEL_READS);
+    let stray: Vec<_> = found
+        .iter()
+        .filter(|f| {
+            f.starts_with("send/gate.rs: ")
+                || f.starts_with("send/kernel_verbs.rs: ")
+                || f.contains("holds no create")
+                || f.contains("holds no delete")
+                || f.contains("do not hold it")
+        })
+        .collect();
+    assert!(stray.is_empty(), "{stray:#?}");
+}
