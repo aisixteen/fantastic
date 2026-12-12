@@ -104,6 +104,9 @@ CREATE INDEX IF NOT EXISTS fold_refs_member ON fold_refs (owner, member);
 -- planner preferred the primary key's owner range — the whole history.
 CREATE INDEX IF NOT EXISTS rows_by_name ON rows (owner, json_extract(doc, '$."name"'));
 CREATE INDEX IF NOT EXISTS rows_by_parent ON rows (owner, json_extract(doc, '$."parent"'));
+-- A restart reads the kernel's whole history by `kind`, a page at a time: the ids of a kind
+-- come from this index, and only the page's rows are decoded.
+CREATE INDEX IF NOT EXISTS rows_by_kind ON rows (owner, json_extract(doc, '$."kind"'));
 -- `put_bytes` / `get_bytes`: raw bytes per (owner, ref). Not rows: no text index, never in `dump`.
 CREATE TABLE IF NOT EXISTS blobs (
   owner TEXT NOT NULL, ref TEXT NOT NULL, media_type TEXT NOT NULL, data BLOB NOT NULL,
@@ -204,6 +207,22 @@ impl Db<'_> {
     fn ids_between(&self, owner: &str, lo: Option<i64>, hi: Option<i64>) -> rusqlite::Result<Vec<i64>> {
         let mut st = self.0.prepare_cached("SELECT id FROM rows WHERE owner = ?1 AND id > ?2 AND id < ?3 ORDER BY id")?;
         let out = st.query_map(params![owner, lo.unwrap_or(i64::MIN), hi.unwrap_or(i64::MAX)], |r| r.get::<_, i64>(0))?.collect();
+        out
+    }
+
+    /// The ids of one owner strictly between `lo` and `hi` (either open) whose `kind` is one of
+    /// `kinds`, from the `kind` index: no row is decoded.
+    fn ids_of_kinds(&self, owner: &str, lo: Option<i64>, hi: Option<i64>, kinds: &[String]) -> rusqlite::Result<Vec<i64>> {
+        let marks = vec!["?"; kinds.len()].join(",");
+        let sql = format!(
+            "SELECT id FROM rows INDEXED BY rows_by_kind WHERE owner = ? AND json_extract(doc, '$.\"kind\"') IN ({marks}) AND id > ? AND id < ? ORDER BY id"
+        );
+        let mut args: Vec<rusqlite::types::Value> = vec![owner.to_string().into()];
+        args.extend(kinds.iter().map(|k| rusqlite::types::Value::from(k.clone())));
+        args.push(lo.unwrap_or(i64::MIN).into());
+        args.push(hi.unwrap_or(i64::MAX).into());
+        let mut st = self.0.prepare_cached(&sql)?;
+        let out = st.query_map(rusqlite::params_from_iter(args), |r| r.get::<_, i64>(0))?.collect();
         out
     }
 
@@ -863,7 +882,17 @@ impl SqliteStoreBundle {
             let needs_rows = flk.is_some()
                 || a.kinds.is_some()
                 || a.r#match.as_ref().is_some_and(|m| !m.is_empty());
-            let (mut ids, rows) = if !needs_rows {
+            let kinds: Option<Vec<String>> = a.kinds.as_ref().and_then(|k| {
+                let s: Vec<String> = k.iter().filter_map(|x| x.as_str().map(str::to_string)).collect();
+                (s.len() == k.len() && !s.is_empty()).then_some(s)
+            });
+            let no_match = a.r#match.as_ref().is_none_or(|m| m.is_empty());
+            // `kinds` alone (every kind a string): the ids come from the index and the filter is exact.
+            let kinds_exact = flk.is_none() && no_match && kinds.is_some();
+            let (mut ids, rows) = if kinds_exact {
+                let ids = db.ids_of_kinds(&owner, lo, hi, kinds.as_deref().unwrap_or_default()).map_err(db_err)?;
+                (ids, HashMap::new())
+            } else if !needs_rows {
                 (db.ids_between(&owner, lo, hi).map_err(db_err)?, HashMap::new())
             } else if flk.is_some() {
                 let rows = db.all_rows(&owner).map_err(db_err)?;
@@ -880,10 +909,6 @@ impl SqliteStoreBundle {
                     .as_ref()
                     .map(|m| m.iter().map(|(k, v)| (k.clone(), v.clone())).collect())
                     .unwrap_or_default();
-                let kinds: Option<Vec<String>> = a.kinds.as_ref().and_then(|k| {
-                    let s: Vec<String> = k.iter().filter_map(|x| x.as_str().map(str::to_string)).collect();
-                    (s.len() == k.len() && !s.is_empty()).then_some(s)
-                });
                 let rows = db.rows_between(&owner, lo, hi, &eq, kinds.as_deref()).map_err(db_err)?;
                 let mut ids: Vec<i64> = rows.keys().copied().collect();
                 ids.sort_unstable();
@@ -900,7 +925,7 @@ impl SqliteStoreBundle {
                     ids.retain(|i| *i >= last);
                 }
             }
-            if let Some(kinds) = a.kinds.as_ref() {
+            if let Some(kinds) = a.kinds.as_ref().filter(|_| !kinds_exact) {
                 ids.retain(|i| kinds.contains(&row_of(i).get("kind").cloned().unwrap_or(Value::Null)));
             }
             if let Some(m) = a.r#match.as_ref() {
