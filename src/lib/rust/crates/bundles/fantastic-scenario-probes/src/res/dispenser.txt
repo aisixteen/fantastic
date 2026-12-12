@@ -1,0 +1,11 @@
+@@ record.Record
+No fields of its own.
+
+@@ verb.dispense
+Issue ONE coin; returns {coin, receipt, job}. Issuing is a side effect: calling twice dispenses twice.
+
+@@ verb.dispense.job
+The job the coin is for.
+
+@@ verb.count
+How many coins have ever been dispensed. Returns {count}.

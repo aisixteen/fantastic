@@ -1,0 +1,257 @@
+@@ record.Record
+An exec_bridge's own record fields.
+
+@@ record.Record.allowed
+Regexes a command line (command + args, shell-joined) must fullmatch to run; none runs nothing.
+
+@@ record.Record.cwd
+Where commands run: a folder under the work folder, or `@state/…`; required to start anything.
+
+@@ record.Record.env
+Extra environment of the child: NAME to value.
+
+@@ record.Record.inherit_env
+The kernel's environment variables the child inherits (`["*"]` = all).
+
+@@ record.Record.shell
+The shell line permitted without an `allowed` entry: `true` (the child's `$SHELL`), `"login"` (`$SHELL -l`) or `false`.
+
+@@ record.Record.last_cmd
+The command its login-shell terminal last launched, written by the agent itself.
+
+@@ verb.shutdown
+Tear down every job of this agent before the kernel stops; sent by the kernel at shutdown.
+
+@@ verb.start
+Spawn a command in the BACKGROUND and ack at once with {job_id, status: running, pty}. When the job EXITS the caller gets ONE message, `[exec job N ended]` and run's result {job_id, status, exit_code, lines}, the last 200 lines; a caller with no `send` verb, or the operator, gets none. While it runs, use its job_id with status, tail, grep, write, stop, or cancel. The FULL line (command + args) must fullmatch one of the record's `allowed` regexes, or be the shell line the record's `shell` permits. Where it runs and with what environment are the record's, never the call's.
+
+@@ verb.start.command
+The executable ALONE (e.g. `grep`). On a PTY start, absent = the child's $SHELL, and with no `args` the record's whole shell line (`$SHELL -l` under shell="login").
+
+@@ verb.start.args
+Its arguments, one item each.
+
+@@ verb.start.pty
+Run it on a terminal of this size.
+
+@@ verb.start.pty.cols
+Width in columns.
+
+@@ verb.start.pty.rows
+Height in rows.
+
+@@ verb.run
+Start a command; its reply comes when it EXITS: {job_id, status, exit_code, lines}, the last `tail` lines. The call's own deadline bounds it. For a long or interactive job use start. Read files with files.read, not run.
+
+@@ verb.run.command
+The executable ALONE.
+
+@@ verb.run.args
+Its arguments, one item each.
+
+@@ verb.run.tail
+How many of its last lines come back.
+
+@@ verb.run.pty
+Run it on a terminal of this size.
+
+@@ verb.run.pty.cols
+Width in columns.
+
+@@ verb.run.pty.rows
+Height in rows.
+
+@@ verb.status
+One job (with its `cwd`; read its output with `tail`/`grep`), or, with no job_id, every job of this agent, short: {job_id, status, exit_code, started_at, pty} (its command and output are asked by its job_id). A job's id is its kernel task id: `ps` lists it, `cancel task_id=` kills it. Returns {jobs:[…]}.
+
+@@ verb.status.job_id
+The job; absent, every job of this agent, short.
+
+@@ verb.stop
+SIGKILL one job (its whole session: the command and everything it launched) or ALL running jobs on this agent. Returns {killed}.
+
+@@ verb.stop.job_id
+The job; absent, every running job.
+
+@@ verb.interrupt
+SIGINT one job or ALL running jobs on this agent. Returns {interrupted}.
+
+@@ verb.interrupt.job_id
+The job; absent, every running job.
+
+@@ verb.clear
+Drop finished jobs (one, or all non-running) from the RAM. Returns {cleared}.
+
+@@ verb.clear.job_id
+The job; absent, every finished job.
+
+@@ verb.write
+Keystrokes or paste into a PTY job, written IN FULL and serialized per job (a bracketed paste is never truncated or interleaved). Exactly one of `data` or `bytes`; `bytes` is written VERBATIM, a trailing newline (Enter) survives. Returns {written}.
+
+@@ verb.write.job_id
+The PTY job.
+
+@@ verb.write.data
+Text to type.
+
+@@ verb.write.bytes
+Bytes to write verbatim (the binary channel carries them as the request body).
+
+@@ verb.resize
+Set a PTY job's window size (the tty sends SIGWINCH, so a TUI redraws). Returns {resized, cols, rows}.
+
+@@ verb.resize.job_id
+The PTY job.
+
+@@ verb.resize.cols
+Width in columns.
+
+@@ verb.resize.rows
+Height in rows.
+
+@@ verb.ack
+Flow control from a streaming consumer (an xterm acks each `output` chunk after parsing it): the reader pauses past 100K unacked chars and resumes under 5K. After an `output` replay the reader does not pause for the backlog until this viewer's first ack or its stream ends. Returns {unacked, paused}.
+
+@@ verb.ack.job_id
+The PTY job.
+
+@@ verb.ack.chars
+How many chars the consumer has parsed.
+
+@@ verb.output
+The PTY job's recent output — what a client re-attaching replays before the live `output` events; it clears the unacked backlog and opens a re-attach grace. Returns {job_id, output}.
+
+@@ verb.output.job_id
+The PTY job.
+
+@@ verb.output.max_bytes
+The newest this many bytes; absent, the whole 256 KiB ring.
+
+@@ verb.tail
+The last lines a job has printed SO FAR — running or ended, pipe or PTY. Returns {job_id, status, lines:[{n, stream, line}], printed, dropped}.
+
+@@ verb.tail.job_id
+The job.
+
+@@ verb.tail.lines
+How many lines.
+
+@@ verb.tail.stream
+Which stream.
+
+@@ verb.tail.stream.oneOf0
+Standard output.
+
+@@ verb.tail.stream.oneOf1
+Standard error.
+
+@@ verb.tail.stream.oneOf2
+Both (a PTY job has one stream).
+
+@@ verb.grep
+Search what a job has printed SO FAR — running or ended, pipe or PTY; lines older than the 256 KiB ring are gone (`dropped` says how many). Each hit names its source: `line` (the job's line number) and `stream`, in print order. Returns {job_id, status, matches:[{line, stream, text}], total, scanned, dropped}.
+
+@@ verb.grep.job_id
+The job.
+
+@@ verb.grep.match
+A regex, searched in each line.
+
+@@ verb.grep.lines
+The most matches returned (the LAST ones).
+
+@@ verb.grep.stream
+Which stream.
+
+@@ verb.grep.stream.oneOf0
+Standard output.
+
+@@ verb.grep.stream.oneOf1
+Standard error.
+
+@@ verb.grep.stream.oneOf2
+Both (a PTY job has one stream).
+
+@@ verb.paste_image
+Save a pasted image to a per-job scratch file and type its path into the PTY (a drag-drop — a program like claude in a browser xterm cannot reach the browser clipboard). The image is the request body at `data`. Returns {path, bytes}.
+
+@@ verb.paste_image.job_id
+The PTY job.
+
+@@ verb.paste_image.data
+The image (the binary channel carries it as the request body).
+
+@@ verb.paste_image.mime
+The image's format.
+
+@@ verb.paste_image.mime.oneOf0
+PNG.
+
+@@ verb.paste_image.mime.oneOf1
+JPEG.
+
+@@ verb.paste_image.mime.oneOf2
+GIF.
+
+@@ verb.paste_image.mime.oneOf3
+WebP.
+
+@@ verb.connector
+The reference wire client SOURCE (python): paste `source` verbatim at the top of your program and it gets a `kernel` global (send/emit/watch/on_message). Returns {source}.
+
+@@ verb.monitor
+Watch a running job's output AS IT ARRIVES and SEND what matches to `notify` as a message — it polls nothing. Returns {monitor_id, job_id, notify, match, every, tail, label}; kernel `cancel` (or `unmonitor`) ends it, and it ends with its job.
+
+@@ verb.monitor.job_id
+A RUNNING job of this agent.
+
+@@ verb.monitor.notify
+The agent told.
+
+@@ verb.monitor.match
+A regex; absent = every line.
+
+@@ verb.monitor.every
+Seconds: at most one delivery per window; required without `match`.
+
+@@ verb.monitor.tail
+The newest lines per delivery.
+
+@@ verb.monitor.label
+A label for the deliveries.
+
+@@ verb.monitors
+This agent's monitors: {monitors:[{monitor_id, job_id, notify, match, every, tail, label, delivered, pending, status, error}]}. `status` is running, or dead once `notify` REFUSED a delivery (`error` says why; nothing more is sent) — `unmonitor` clears it.
+
+@@ verb.unmonitor
+End one of this agent's monitors (kernel `cancel` on its id does the same). Returns {unmonitored, monitor_id}.
+
+@@ verb.unmonitor.monitor_id
+The id `monitor` returned.
+
+@@ verb.declare_verbs
+The running program declares the verbs of its own: mail to this agent is then a call of one of them, checked against the schema declared here (a verb the agent already answers cannot be redeclared). Replaces the program's earlier declaration; it ends with the program. Sent by the program itself, to its own agent, over its control fd.
+
+@@ verb.declare_verbs.verbs
+The verbs, each `{name, description?, inputSchema?}`.
+
+@@ verb.declare_verbs.verbs.[]
+One verb a running program declares.
+
+@@ verb.declare_verbs.verbs.[].name
+The verb's name.
+
+@@ verb.declare_verbs.verbs.[].description
+What the verb does.
+
+@@ verb.declare_verbs.verbs.[].inputSchema
+The JSON schema of its arguments (`type: object`, `properties`, `required`).
+
+@@ verb.web_call
+THE WEB SIDE of this agent: the one way in from its renderer (`agent.call(payload)` in the page). `payload.type` names what the renderer asks; the agent answers only the types it codes, validates its own payload, and refuses the rest. Everything in one page is trusted (the user's responsibility).
+
+@@ verb.web_call.payload
+What the renderer asks: an object whose `type` names it.
+
+@@ verb.web_call.payload.type
+What the renderer asks.

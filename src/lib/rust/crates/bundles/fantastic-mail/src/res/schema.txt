@@ -1,0 +1,173 @@
+@@ record.Record
+The fields a mail record carries.
+
+@@ record.Record.imap
+The IMAP server mail is read from.
+
+@@ record.Record.imap.host
+The server's host name.
+
+@@ record.Record.imap.port
+The server's port.
+
+@@ record.Record.imap.tls
+`true` (the default) encrypts the connection: IMAP over TLS from the first byte, SMTP over TLS on port 465 or STARTTLS on any other port. `false` sends in the clear: only for a server on this machine.
+
+@@ record.Record.smtp
+The SMTP server mail is sent through.
+
+@@ record.Record.smtp.host
+The server's host name.
+
+@@ record.Record.smtp.port
+The server's port.
+
+@@ record.Record.smtp.tls
+`true` (the default) encrypts the connection: IMAP over TLS from the first byte, SMTP over TLS on port 465 or STARTTLS on any other port. `false` sends in the clear: only for a server on this machine.
+
+@@ record.Record.credentials
+The credential store and ref holding the login: the fields `username` and `password` (an app password where the provider needs one).
+
+@@ record.Record.credentials.store
+The credential store agent.
+
+@@ record.Record.credentials.ref
+The ref in that store.
+
+@@ record.Record.mailboxes
+The folders the agent may read or mark, by name; none listed, none allowed.
+
+@@ record.Record.send_allow
+The recipients `send` may mail: a full address, or a domain (`example.com`, which allows its addresses and not its subdomains); none listed, none allowed.
+
+@@ record.Record.open_inquiries
+The sends waiting for a person's answer (the kernel's inquiry list).
+
+@@ record.Record.open_inquiries.[]
+One open question, as an agent holds it and as `inquiries` lists it.
+
+@@ record.Record.open_inquiries.[].re
+The pid the inquiry runs under: the handle the answer goes back under.
+
+@@ record.Record.open_inquiries.[].asker
+Who asked.
+
+@@ record.Record.open_inquiries.[].text
+The question.
+
+@@ record.Record.open_inquiries.[].kind
+The shape of the question.
+
+@@ record.Record.open_inquiries.[].kind.oneOf0
+Free text (the default).
+
+@@ record.Record.open_inquiries.[].kind.oneOf1
+One option.
+
+@@ record.Record.open_inquiries.[].kind.oneOf2
+Several options.
+
+@@ record.Record.open_inquiries.[].kind.oneOf3
+Yes or no.
+
+@@ record.Record.open_inquiries.[].options
+The choices.
+
+@@ record.Record.open_inquiries.[].request_id
+Names the inquiry in the answer.
+
+@@ record.Record.open_inquiries.[].reply_client_id
+The client the answer is addressed to.
+
+@@ record.Record.open_inquiries.[].ts
+Epoch seconds the question was held.
+
+@@ verb.list
+The headers of the messages in a mailbox, newest last. Returns {mailbox, messages:[{uid, from, to, subject, date, flags}]}.
+
+@@ verb.list.mailbox
+The mailbox; it must be in the record's `mailboxes`.
+
+@@ verb.list.unseen
+`true` lists only messages not yet seen.
+
+@@ verb.list.since
+Only messages on or after this day, `YYYY-MM-DD`.
+
+@@ verb.list.limit
+At most this many (the newest); default 20.
+
+@@ verb.fetch
+One message: headers, text body, and the names and sizes of its attachments; with `attachment`, also that attachment's bytes (at most 1 MiB, larger is refused). Returns {mailbox, uid, from, to, subject, date, flags, text, attachments:[{name, size}], attachment?:{name, size, base64}}.
+
+@@ verb.fetch.mailbox
+The mailbox; it must be in the record's `mailboxes`.
+
+@@ verb.fetch.uid
+The message's uid, as `list` gave it.
+
+@@ verb.fetch.attachment
+The name of one attachment (as `attachments` lists it) whose bytes to return, base64.
+
+@@ verb.mark
+Mark a message seen or unseen, flagged or unflagged. A write. Returns {mailbox, uid, flags}.
+
+@@ verb.mark.mailbox
+The mailbox; it must be in the record's `mailboxes`.
+
+@@ verb.mark.uid
+The message's uid.
+
+@@ verb.mark.seen
+`true` marks it seen, `false` unseen.
+
+@@ verb.mark.flag
+`true` flags it, `false` removes the flag.
+
+@@ verb.send
+Send a mail, only to recipients in the record's `send_allow`, and only after a person says yes to an inquiry showing the recipients, subject and text. A write; a sent mail cannot be taken back. Waits for the answer. Returns {sent: true, message_id, to} (nothing is sent on no: {sent: false}).
+
+@@ verb.send.to
+The recipients, plain addresses.
+
+@@ verb.send.subject
+The subject line.
+
+@@ verb.send.text
+The plain-text body.
+
+@@ verb.send.reply_to_uid
+The uid of a message in the first allowed mailbox this one answers: its Message-ID becomes In-Reply-To.
+
+@@ verb.inquiries
+The open questions, oldest first. Returns {inquiries:[{re, asker, text, kind, options, request_id, reply_client_id, ts}]}.
+
+@@ verb.inquiries.asker
+Only this asker's questions.
+
+@@ verb.answer_inquiry
+The person's answer, sent to the asker under the inquiry's pid; then the question is closed. Returns {answered, asker}.
+
+@@ verb.answer_inquiry.re
+The inquiry's pid.
+
+@@ verb.answer_inquiry.answer
+The answer.
+
+@@ verb.answer_inquiry.answer.anyOf0
+Words.
+
+@@ verb.answer_inquiry.answer.anyOf1
+A list of picks.
+
+@@ verb.answer_inquiry.answer.anyOf2
+Yes (`true`) or no.
+
+@@ verb.web_call
+THE WEB SIDE of this agent: the one way in from its renderer (`agent.call(payload)` in the page). `payload.type` names what the renderer asks; the agent answers only the types it codes, validates its own payload, and refuses the rest. Everything in one page is trusted (the user's responsibility).
+
+@@ verb.web_call.payload
+What the renderer asks: an object whose `type` names it.
+
+@@ verb.web_call.payload.type
+What the renderer asks.

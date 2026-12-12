@@ -372,6 +372,7 @@ pub mod chat {
     use fantastic_kernel::declared::web::WebCall;
 
     fantastic_kernel::verbs! {
+        texts: crate::SCHEMA_TEXTS;
         "boot" => Boot,
         "send" => Send,
         "stop" => Stop,
@@ -406,6 +407,7 @@ pub mod provider {
     use super::*;
 
     fantastic_kernel::verbs! {
+        texts: crate::SCHEMA_TEXTS;
         "boot" => Boot,
         "complete" => Complete,
         "models" => Models,

@@ -83,3 +83,7 @@ pub use state::KernelState;
 pub use storage::StorageMode;
 pub use tasks::{current_killed, current_task, spawn_inherit, Inherited, TaskId, TaskTable, CURRENT_TASK};
 pub use verbs::{DynRegistry, DynVerb, Parse, RecordDecl, Verb};
+
+/// The descriptions of this crate's verb and record schemas, by key (#760).
+pub(crate) static SCHEMA_TEXTS: crate::texts::Texts =
+    crate::texts::Texts::new(include_str!("res/schema.txt"));

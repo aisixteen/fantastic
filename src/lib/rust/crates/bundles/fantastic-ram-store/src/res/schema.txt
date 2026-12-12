@@ -1,0 +1,131 @@
+@@ record.Record
+A RAM store's own record fields: none.
+
+@@ verb.append
+Append rows under the CALLER's key, all or none. A row carries the kernel id it was minted with, or none and the next id is taken from the kernel's counter; `refs` must name rows of the same owner (this batch included). Returns {ids:[int], appended:int}.
+
+@@ verb.append.rows
+The rows to add: each an object.
+
+@@ verb.append.rows.[]
+One row of an `append`: `id` and `refs` are the reserved keys, every other key is the row's own.
+
+@@ verb.append.rows.[].id
+The kernel id the row was minted with; absent, the next id is taken from the kernel's counter.
+
+@@ verb.append.rows.[].refs
+Row ids this row folds (rows of the same owner, this batch included).
+
+@@ verb.read
+Read the caller's rows whole, oldest first by default. Returns {rows, next, total}.
+
+@@ verb.read.after
+Only rows after this id.
+
+@@ verb.read.before
+Only rows before this id.
+
+@@ verb.read.limit
+Page size; absent, every row.
+
+@@ verb.read.order
+`desc` reads newest first.
+
+@@ verb.read.order.anyOf0
+Which end of the id order `read` starts from.
+
+@@ verb.read.order.anyOf0.oneOf0
+Oldest first.
+
+@@ verb.read.order.anyOf0.oneOf1
+Newest first.
+
+@@ verb.read.kinds
+Only rows whose `kind` is one of these.
+
+@@ verb.read.match
+Only rows whose fields equal these (exact equality).
+
+@@ verb.read.ids
+Only these row ids.
+
+@@ verb.read.from_last_kind
+Start at the newest row of this kind.
+
+@@ verb.search
+Find every matching LINE with its row id and line number. Returns {matches:[{id, line, text}], total, truncated}.
+
+@@ verb.search.query
+The text to find, case-insensitive substring.
+
+@@ verb.search.ids
+The rows to search; a fold id includes its members. Absent, every row.
+
+@@ verb.search.limit
+How many matches to return.
+
+@@ verb.search.width
+Characters kept per matching line.
+
+@@ verb.prune
+Delete the caller's rows below `before_id`, or exactly `ids`, except kinds in `keep`; every fold ref naming a deleted row goes with it (FK cascade). One of `before_id` and `ids` is required. Returns {pruned}.
+
+@@ verb.prune.before_id
+Delete rows with an id below this.
+
+@@ verb.prune.ids
+Delete exactly these rows.
+
+@@ verb.prune.keep
+Kinds that are kept.
+
+@@ verb.inject
+Replace the WHOLE store with the given tables, every key and FK checked; nothing changes on a refusal. Returns {rows}.
+
+@@ verb.inject.tables
+A `dump`: {rows:[{owner, row}], fold_refs:[{owner, fold, members}]}.
+
+@@ verb.inject.tables.rows
+The rows: [{owner, row}].
+
+@@ verb.inject.tables.fold_refs
+The folds: [{owner, fold, members}].
+
+@@ verb.dump
+The whole store as tables — {rows:[{owner, row}], fold_refs:[{owner, fold, members}]} — exactly what `inject` takes back. Returns {tables}.
+
+@@ verb.put_bytes
+Store raw bytes under the CALLER's key and `ref`; the bytes are the request body at `data` (a second put to the same ref replaces them). They are not rows: `read`, `search` and `dump` never show them. Returns {ref, media_type, bytes} (the byte count).
+
+@@ verb.put_bytes.ref
+The name the bytes are kept under.
+
+@@ verb.put_bytes.media_type
+What the bytes are.
+
+@@ verb.get_bytes
+The bytes the caller put under `ref`, as the reply body at `data`. Returns {ref, media_type, bytes} (the byte count), or not_found.
+
+@@ verb.get_bytes.ref
+The name the bytes were kept under.
+
+@@ verb.copy
+Copy the rows owned by `from` to `to`, ids and folds kept, all or none: only when the kernel says the caller may read `from` and holds create or update over `to`. `ids` copies only those rows (a fold's members must come with it). Returns {ids:[int], copied:int}.
+
+@@ verb.copy.from
+The agent whose rows are copied.
+
+@@ verb.copy.to
+The agent the rows are copied to.
+
+@@ verb.copy.ids
+Only these row ids; absent, every row of `from`.
+
+@@ verb.web_call
+THE WEB SIDE of this agent: the one way in from its renderer (`agent.call(payload)` in the page). `payload.type` names what the renderer asks; the agent answers only the types it codes, validates its own payload, and refuses the rest. Everything in one page is trusted (the user's responsibility).
+
+@@ verb.web_call.payload
+What the renderer asks: an object whose `type` names it.
+
+@@ verb.web_call.payload.type
+What the renderer asks.

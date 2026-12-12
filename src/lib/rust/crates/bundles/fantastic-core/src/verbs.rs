@@ -38,8 +38,8 @@ fn record_with_id(_gen: &mut schemars::gen::SchemaGenerator) -> schemars::schema
         "type": "object",
         "required": ["id"],
         "properties": {
-            "id": {"type": "string", "pattern": fantastic_kernel::verbs::AGENT_ID_PATTERN, "description": "The agent's id (one safe path segment)."},
-            "parent_id": {"type": ["string", "null"], "pattern": fantastic_kernel::verbs::AGENT_ID_PATTERN, "description": "Where a new agent sits in the tree."}
+            "id": {"type": "string", "pattern": fantastic_kernel::verbs::AGENT_ID_PATTERN},
+            "parent_id": {"type": ["string", "null"], "pattern": fantastic_kernel::verbs::AGENT_ID_PATTERN}
         }
     }))
     .expect("a record schema")
@@ -84,6 +84,7 @@ pub struct LoadBlob {
 }
 
 fantastic_kernel::verbs! {
+    texts: crate::SCHEMA_TEXTS;
     "boot" => Boot,
     "shutdown" => Shutdown,
     "load_tree" => LoadTree,

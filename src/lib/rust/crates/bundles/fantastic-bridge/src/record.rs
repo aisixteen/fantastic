@@ -102,12 +102,12 @@ pub struct RelayRecord {
 
 /// The ws_bridge's record declaration.
 pub mod ws {
-    fantastic_kernel::record!(WsRecord);
+    fantastic_kernel::record!(texts: crate::SCHEMA_TEXTS; WsRecord);
     use super::WsRecord;
 }
 
 /// The relay_connector's record declaration.
 pub mod relay {
-    fantastic_kernel::record!(RelayRecord);
+    fantastic_kernel::record!(texts: crate::SCHEMA_TEXTS; RelayRecord);
     use super::RelayRecord;
 }

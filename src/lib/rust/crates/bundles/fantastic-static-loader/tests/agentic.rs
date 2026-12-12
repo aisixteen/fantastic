@@ -130,8 +130,8 @@ struct ProbeRecord {}
 
 mod probe {
     use super::{ProbeRecord, Slow};
-    fantastic_kernel::verbs! { "slow" => Slow }
-    fantastic_kernel::record!(ProbeRecord, open);
+    fantastic_kernel::verbs! { texts: fantastic_kernel::test_support::NO_TEXTS; "slow" => Slow }
+    fantastic_kernel::record!(texts: fantastic_kernel::test_support::NO_TEXTS; ProbeRecord, open);
 }
 
 #[async_trait::async_trait]

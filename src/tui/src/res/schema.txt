@@ -1,0 +1,176 @@
+@@ record.Record
+The canvas node's own record fields.
+
+@@ record.Record.main
+`true` marks the main canvas, listed first.
+
+@@ record.Record.credential_store_id
+The credential store this agent's key flows use (an agent id, `kern/keys`).
+
+@@ record.Record.memory_store_id
+The memory store its chats, kept dialogs and document live in (an agent id), named on each chat it makes.
+
+@@ record.Record.file_bridge_id
+The file view the system block of its chats is read through (an agent id), named on each chat it makes that names none of its own.
+
+@@ record.Record.system_prompt_file
+The system block's file in that view, named with it.
+
+@@ record.Record.person_id
+The person its chats ask their questions of (an agent id): their line on it.
+
+@@ verb.boot
+The kernel starts the canvas: it checks its state against its children (entries with no child dropped, children with no entry placed) and from here on follows its children's create, update and delete on its own inbox. Idempotent. Answers {following: true}.
+
+@@ verb.web_call
+THE WEB SIDE of this agent: the one way in from its renderer (`agent.call(payload)` in the page). `payload.type` names what the renderer asks; the agent answers only the types it codes, validates its own payload, and refuses the rest. Everything in one page is trusted (the user's responsibility).
+
+@@ verb.web_call.payload
+What the renderer asks: an object whose `type` names it.
+
+@@ verb.web_call.payload.type
+What the renderer asks.
+
+@@ verb.create
+One direct child of this agent; asking for an existing child of the same handler again answers it. An AI (its handler names a memory store) is made as every AI is: on the project's memory store, granted that store and the human's chat verbs. Returns {id, …}.
+
+@@ verb.create.record
+The child: `handler_module`, `id` (optional) and its own record fields; no parent or grants of the caller's.
+
+@@ verb.create.record.handler_module
+The bundle the child runs.
+
+@@ verb.create.record.type
+Structural: not the caller's to set.
+
+@@ verb.create.record.parent_id
+Structural: not the caller's to set.
+
+@@ verb.create.record.guid
+Structural: not the caller's to set.
+
+@@ verb.create.record.agents
+Structural: not the caller's to set.
+
+@@ verb.delete
+Delete an agent under this one, and its subtree.
+
+@@ verb.delete.id
+The agent to delete: one under this node.
+
+@@ verb.presets
+The default AI set-up, the coding agents found on PATH, and the canvas's presets: the records the page makes and the ids it names. Returns {preferred, executables, records: {terminal, file}, sidebar}.
+
+@@ verb.spawn
+Make one AI cell's backend from a saved set-up (else the default; none and no name is refused, naming how to set one), or place a starter: `bundle` makes a NEW python agent (a `py_agent.tools` agent with its program folder) from that starter. Returns {id, root, saved, handler_module, model}.
+
+@@ verb.spawn.saved
+The saved set-up to make the AI from; absent, the owner's default.
+
+@@ verb.spawn.bundle
+A starter to make a NEW python agent from.
+
+@@ verb.spawn.stamp
+The caller's own fields for the backend root, copied unread; the agent's own structure (parent, id, handler) is set after it.
+
+@@ verb.spawn.stamp.type
+Structural: not the caller's to set.
+
+@@ verb.spawn.stamp.id
+Structural: not the caller's to set.
+
+@@ verb.spawn.stamp.parent_id
+Structural: not the caller's to set.
+
+@@ verb.spawn.stamp.guid
+Structural: not the caller's to set.
+
+@@ verb.spawn.stamp.handler_module
+Structural: not the caller's to set.
+
+@@ verb.spawn.stamp.agents
+Structural: not the caller's to set.
+
+@@ verb.spawn.peer_grants
+Any grant key: more egress for the AI.
+
+@@ verb.keep
+Record the dialog of a cell's AI (its rows are already in the project's memory store); it outlives the cell. Returns {kept, name}.
+
+@@ verb.keep.id
+The cell's AI.
+
+@@ verb.keep.name
+The dialog's name; absent, the AI's id.
+
+@@ verb.rename
+Name a kept dialog. Returns {id, name}.
+
+@@ verb.rename.id
+The kept dialog's AI.
+
+@@ verb.rename.name
+The new name.
+
+@@ verb.dialogs
+The kept dialogs. Returns {dialogs:[{id, name, saved, live}]}.
+
+@@ verb.reopen
+Bind a new cell to a kept dialog: the live AI when another cell has it, else the same AI re-made here, its history intact. Returns {id, root, saved, name, shared}.
+
+@@ verb.reopen.id
+The kept dialog's AI.
+
+@@ verb.reopen.stamp
+As `spawn`'s.
+
+@@ verb.reopen.stamp.type
+Structural: not the caller's to set.
+
+@@ verb.reopen.stamp.id
+Structural: not the caller's to set.
+
+@@ verb.reopen.stamp.parent_id
+Structural: not the caller's to set.
+
+@@ verb.reopen.stamp.guid
+Structural: not the caller's to set.
+
+@@ verb.reopen.stamp.handler_module
+Structural: not the caller's to set.
+
+@@ verb.reopen.stamp.agents
+Structural: not the caller's to set.
+
+@@ verb.reopen.peer_grants
+As `spawn`'s.
+
+@@ verb.new_canvas
+A CHILD canvas `canvas_<name>` of this one, shown here as a cell: deleting this canvas deletes it. Its own cells and its own state. Open it at the page URL with `?canvas=<id>`. Returns {id}.
+
+@@ verb.new_canvas.name
+The canvas's name: lowercase letters, digits and `_`; the node is `canvas_<name>`.
+
+@@ verb.canvases
+Every canvas, the main one first. Returns {canvases:[{id, main, name}]}.
+
+@@ verb.add_mcp
+One remote MCP server as an agent under this canvas: its tools are its verbs. The key is stored in the credential store (choose where keys are kept first). Returns {id}.
+
+@@ verb.add_mcp.url
+The server's MCP endpoint.
+
+@@ verb.add_mcp.key
+A static API key, sent as Bearer to that host only.
+
+@@ verb.configure_mcp
+An MCP agent's settings changed (a new key stored for the url's host and named), then it connects and lists its tools again (`boot`). Neither given: a reset, it reconnects as it is. Returns {id, url}.
+
+@@ verb.configure_mcp.id
+An MCP agent of this canvas.
+
+@@ verb.configure_mcp.url
+A new endpoint.
+
+@@ verb.configure_mcp.key
+A new key.

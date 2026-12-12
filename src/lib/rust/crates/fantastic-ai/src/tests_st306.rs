@@ -195,7 +195,7 @@ struct TailJob {
 
 mod exec_verbs {
     use super::{JobStatus, RunJob, TailJob};
-    fantastic_kernel::verbs! { "run" => RunJob, "status" => JobStatus, "tail" => TailJob }
+    fantastic_kernel::verbs! { texts: fantastic_kernel::test_support::NO_TEXTS; "run" => RunJob, "status" => JobStatus, "tail" => TailJob }
 }
 
 #[async_trait]

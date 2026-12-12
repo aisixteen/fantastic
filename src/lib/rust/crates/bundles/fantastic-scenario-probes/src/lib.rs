@@ -773,3 +773,25 @@ impl Handler for VaultProbe {
         Ok(Some(reply))
     }
 }
+
+/// The descriptions of `dispenser_probe`'s verb and record schemas, by key (#760).
+pub(crate) static DISPENSER_TEXTS: fantastic_kernel::texts::Texts =
+    fantastic_kernel::texts::Texts::new(include_str!("res/dispenser.txt"));
+/// The descriptions of `oracle_probe`'s verb and record schemas, by key (#760).
+pub(crate) static ORACLE_TEXTS: fantastic_kernel::texts::Texts =
+    fantastic_kernel::texts::Texts::new(include_str!("res/oracle.txt"));
+/// The descriptions of `plant_probe`'s verb and record schemas, by key (#760).
+pub(crate) static PLANT_TEXTS: fantastic_kernel::texts::Texts =
+    fantastic_kernel::texts::Texts::new(include_str!("res/plant.txt"));
+/// The descriptions of `purchase_probe`'s verb and record schemas, by key (#760).
+pub(crate) static PURCHASE_TEXTS: fantastic_kernel::texts::Texts =
+    fantastic_kernel::texts::Texts::new(include_str!("res/purchase.txt"));
+/// The descriptions of `slow_probe`'s verb and record schemas, by key (#760).
+pub(crate) static SLOW_TEXTS: fantastic_kernel::texts::Texts =
+    fantastic_kernel::texts::Texts::new(include_str!("res/slow.txt"));
+/// The descriptions of `user_probe`'s verb and record schemas, by key (#760).
+pub(crate) static USER_TEXTS: fantastic_kernel::texts::Texts =
+    fantastic_kernel::texts::Texts::new(include_str!("res/user.txt"));
+/// The descriptions of `vault_probe`'s verb and record schemas, by key (#760).
+pub(crate) static VAULT_TEXTS: fantastic_kernel::texts::Texts =
+    fantastic_kernel::texts::Texts::new(include_str!("res/vault.txt"));

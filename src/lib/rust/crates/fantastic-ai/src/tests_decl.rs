@@ -11,7 +11,7 @@ pub mod any {
     #[derive(JsonSchema)]
     pub struct AnyRecord {}
 
-    fantastic_kernel::record!(AnyRecord, open);
+    fantastic_kernel::record!(texts: fantastic_kernel::test_support::NO_TEXTS; AnyRecord, open);
 }
 
 /// The declarations a stand-in CHAT carries inside its `impl Handler`.

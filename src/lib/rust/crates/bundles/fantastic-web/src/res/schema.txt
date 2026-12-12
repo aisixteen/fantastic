@@ -1,0 +1,80 @@
+@@ record.Record
+The fields a web host's record carries.
+
+@@ record.Record.port
+The TCP port to listen on; required to boot (no default). `0` asks the OS for a free one, and `reflect` reports the port it got.
+
+@@ record.Record.host
+The name the Host/Origin guard knows this host by; loopback when absent.
+
+@@ record.Record.bind
+The address the listener binds when it differs from `host` (`0.0.0.0` publishes the host).
+
+@@ record.Record.allowed_origins
+Further browser origins (exact strings) a page may call this host from.
+
+@@ record.Record.request_allow
+The hosts `request` may call, each `scheme://host[:port]` (a leading `*.` on the host admits its subdomains); absent or empty = no outbound call.
+
+@@ record.Record.credential_store_id
+The credential store `request` reads a host's key from (an agent id); absent = no key is read.
+
+@@ verb.boot
+Build the host on the record's `port` (required), mount every child's surface, then start listening. Idempotent. Returns {running, surfaces}.
+
+@@ verb.shutdown
+Release the listener before the kernel stops; sent by the kernel at shutdown.
+
+@@ verb.stop
+Stop listening and cancel the serve task. Returns {stopped}.
+
+@@ verb.mount
+Pull `get_routes` from the named child and (re)mount its routes onto the live host; any prior routes of the child go first. Returns {mounted}.
+
+@@ verb.mount.child_id
+The child agent whose surface is mounted.
+
+@@ verb.unmount
+Remove every route that belongs to the named child. Returns {unmounted}.
+
+@@ verb.unmount.child_id
+The child agent whose routes go.
+
+@@ verb.fetch_file
+One `read_stream` chunk of a file on `agent_id`, read AS THIS HOST: the file route hands every browser fetch here, so the served agent's gates judge `web`. Returns that agent's reply.
+
+@@ verb.fetch_file.agent_id
+The agent that serves the file.
+
+@@ verb.fetch_file.path
+The file's path on that agent.
+
+@@ verb.fetch_file.offset
+Where the chunk starts.
+
+@@ verb.fetch_file.length
+How many bytes the chunk holds at most.
+
+@@ verb.request
+One outbound HTTP call to a host in the record's `request_allow` (scheme, host and port must match; a redirect is followed only inside the list). A credential-store ref bound to the host supplies the Authorization header; the caller never passes one. A method other than GET/HEAD is a write (the kernel's call row records it). The reply body is capped at 1048576 bytes. Returns {status, headers, json | text | bytes (base64), truncated}.
+
+@@ verb.request.method
+GET, HEAD, POST, PUT, PATCH, DELETE or OPTIONS.
+
+@@ verb.request.url
+The absolute http(s) URL; refused unless its scheme, host and port are in `request_allow`.
+
+@@ verb.request.headers
+Request headers (authorization, proxy-authorization, cookie and host are refused).
+
+@@ verb.request.query
+Query parameters appended to the URL (text, number or boolean values).
+
+@@ verb.request.json
+A JSON request body (sent as application/json); not with `body`.
+
+@@ verb.request.body
+A text request body; not with `json`.
+
+@@ verb.request.timeout
+Seconds the whole call (redirects included) may take; 30 when absent, at most 120.

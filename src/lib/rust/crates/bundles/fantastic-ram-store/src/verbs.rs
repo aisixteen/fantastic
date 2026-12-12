@@ -9,6 +9,7 @@ pub use fantastic_memory_rows::verbs::{
 pub use fantastic_kernel::declared::web::WebCall;
 
 fantastic_kernel::verbs! {
+    texts: crate::SCHEMA_TEXTS;
     "append" => Append,
     "read" => Read,
     "search" => Search,

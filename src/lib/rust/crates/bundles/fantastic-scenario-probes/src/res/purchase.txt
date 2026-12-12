@@ -1,0 +1,11 @@
+@@ record.Record
+No fields of its own.
+
+@@ verb.buy
+Buy ONE; returns {bought, receipt, n}. Spending is a side effect.
+
+@@ verb.buy.item
+What to buy.
+
+@@ verb.count
+How many purchases have ever been made. Returns {count}.

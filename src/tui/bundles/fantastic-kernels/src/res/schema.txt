@@ -1,0 +1,5 @@
+@@ record.Record
+The kernel list's own record fields: none.
+
+@@ verb.boot
+The kernel starts the kernel list: from here on it follows the kernels connected to this one (a leg's peer_connected / socket_closed, a bridge's bridge_up / bridge_down) and publishes each change on its own inbox. Idempotent. Answers {following: true}.

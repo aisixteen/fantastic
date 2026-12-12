@@ -37,12 +37,12 @@ fn set_up(_gen: &mut schemars::gen::SchemaGenerator) -> schemars::schema::Schema
     let mut props = serde_json::Map::new();
     props.insert(
         "handler_module".into(),
-        serde_json::json!({"type": "string", "minLength": 1, "description": "The bundle the set-up is for."}),
+        serde_json::json!({"type": "string", "minLength": 1}),
     );
     for k in crate::NOT_SAVED {
         props.insert(
             k.into(),
-            serde_json::json!({"enum": [], "description": "Never saved: the creator adds identity, wiring and authority."}),
+            serde_json::json!({"enum": []}),
         );
     }
     serde_json::from_value(serde_json::json!({

@@ -38,6 +38,9 @@ pub fn tagged<T: serde::Serialize>(verb: &str, args: &T) -> Value {
     Value::Object(m)
 }
 
+/// The descriptions of a stand-in's verbs and record: none.
+pub static NO_TEXTS: crate::texts::Texts = crate::texts::Texts::new("");
+
 /// The record of a stand-in bundle: freeform.
 #[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
 pub struct AnyRecord {}
@@ -64,7 +67,7 @@ macro_rules! stand_in_verbs {
                     $( $(#[$fm])* pub $f: $t ),*
                 }
             )+
-            $crate::verbs! { $( $name => $S ),+ }
+            $crate::verbs! { texts: $crate::test_support::NO_TEXTS; $( $name => $S ),+ }
 
             impl Call {
                 /// The call as the payload it was parsed from: a test stand-in reads
@@ -105,7 +108,7 @@ impl crate::verbs::Parse for NoCall {
 macro_rules! fixture_record {
     () => {{
         static R: $crate::RecordDecl =
-            $crate::RecordDecl::of::<$crate::test_support::AnyRecord>(true);
+            $crate::RecordDecl::of::<$crate::test_support::AnyRecord>(true, &$crate::test_support::NO_TEXTS, "AnyRecord");
         &R
     }};
 }
@@ -217,6 +220,7 @@ pub mod declared_fixtures {
     pub mod store_verbs {
         use super::*;
         crate::verbs! {
+            texts: crate::test_support::NO_TEXTS;
             "delete" => Delete,
             "rename" => Rename,
             "read" => Read,
@@ -243,11 +247,12 @@ pub mod declared_fixtures {
     }
     pub mod store_record {
         use super::*;
-        crate::record!(StoreRecord, open);
+        crate::record!(texts: crate::test_support::NO_TEXTS; StoreRecord, open);
     }
     pub mod loader_verbs {
         use super::*;
         crate::verbs! {
+            texts: crate::test_support::NO_TEXTS;
             "boot" => Boot,
             "persist_blob" => PersistBlob,
             "load_blob" => LoadBlob,
@@ -268,7 +273,7 @@ pub mod declared_fixtures {
     }
     pub mod loader_record {
         use super::*;
-        crate::record!(LoaderRecord, open);
+        crate::record!(texts: crate::test_support::NO_TEXTS; LoaderRecord, open);
     }
 }
 

@@ -1151,7 +1151,9 @@ struct SchemaedRecord {
 
 mod schemaed_record {
     use super::SchemaedRecord;
-    crate::record!(SchemaedRecord);
+    static TEXTS: crate::texts::Texts =
+        crate::texts::Texts::new("@@ record.SchemaedRecord.endpoint\nthe URL\n");
+    crate::record!(texts: TEXTS; SchemaedRecord);
 }
 
 /// A bundle that declares a closed record.

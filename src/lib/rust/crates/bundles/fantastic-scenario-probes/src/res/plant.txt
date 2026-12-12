@@ -1,0 +1,11 @@
+@@ record.Record
+No fields of its own.
+
+@@ verb.pump
+Run the pump. It fails intermittently.
+
+@@ verb.valve
+Operate the valve.
+
+@@ verb.count
+How many times the plant has been called. Returns {count}.

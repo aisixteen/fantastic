@@ -130,6 +130,10 @@ pub use provider::{Provider, ProviderEvent, ProviderStream};
 pub use think::{without_thinking, ThinkWrap, THINK_CLOSE, THINK_OPEN};
 pub use verbs::SEND_TIMEOUT_SECS;
 
+/// The descriptions of this crate's verb and record schemas, by key (#760).
+pub(crate) static SCHEMA_TEXTS: fantastic_kernel::texts::Texts =
+    fantastic_kernel::texts::Texts::new(include_str!("res/schema.txt"));
+
 #[cfg(test)]
 mod tests;
 #[cfg(test)]

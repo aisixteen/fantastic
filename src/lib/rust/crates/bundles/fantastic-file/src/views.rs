@@ -122,9 +122,9 @@ async fn forward_bridge(kernel: &Arc<Kernel>, bridge: &str, payload: Value) -> V
 }
 
 /// The verbs only a view answers, declared like any other (`watch`, `reveal`).
-static WATCH: Verb = Verb::of::<verbs::Watch>("watch");
-static REVEAL: Verb = Verb::of::<verbs::Reveal>("reveal");
-static WEB_CALL: Verb = Verb::of::<fantastic_kernel::declared::web::WebCall>("web_call");
+static WATCH: Verb = Verb::of::<verbs::Watch>("watch", &crate::SCHEMA_TEXTS);
+static REVEAL: Verb = Verb::of::<verbs::Reveal>("reveal", &crate::SCHEMA_TEXTS);
+static WEB_CALL: Verb = Verb::of::<fantastic_kernel::declared::web::WebCall>("web_call", &crate::SCHEMA_TEXTS);
 
 fn dynamic(v: &Verb) -> DynVerb {
     DynVerb::new(

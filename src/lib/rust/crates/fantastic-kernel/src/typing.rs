@@ -78,7 +78,7 @@ fn read(schema: &Value, s: &str) -> Result<Value, String> {
             return Ok(Value::Number(n));
         }
     }
-    Err(ks.join(" or "))
+    Err(crate::verbs::either(&ks))
 }
 
 /// Whether some string alternative of `schema` accepts `s`: a string schema with no
@@ -154,7 +154,7 @@ fn operator_text(verb: &str, name: &str, schema: &Value, text: &str) -> Result<V
     }
     if (wants("object") && !wants("string")) || (wants("array") && !wants("string")) {
         let parsed = serde_json::from_str::<Value>(text)
-            .map_err(|_| crate::refusal::bad(verb, name, &ks.join(" or ")))?;
+            .map_err(|_| crate::refusal::bad(verb, name, &crate::verbs::either(&ks)))?;
         return read_value(verb, name, schema, &parsed);
     }
     read_value(verb, name, schema, &Value::String(text.to_string()))

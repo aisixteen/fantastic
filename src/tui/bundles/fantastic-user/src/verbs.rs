@@ -32,6 +32,7 @@ fn positive_number(_gen: &mut schemars::gen::SchemaGenerator) -> schemars::schem
 }
 
 fantastic_kernel::verbs! {
+    texts: crate::SCHEMA_TEXTS;
     "around" => Around,
     "inquiry" => Inquiry,
     "inquiries" => Inquiries,

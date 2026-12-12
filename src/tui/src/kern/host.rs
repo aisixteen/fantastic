@@ -1420,6 +1420,33 @@ mod tests {
         assert_released(&tmp);
         let _ = std::fs::remove_dir_all(&tmp);
     }
+
+    // Every key in the resource file of each crate behind the stock bundles names a
+    // node of one of the verb or record schemas declared with it (#760).
+    #[test]
+    fn every_schema_text_reaches_a_schema() {
+        use fantastic_kernel::declared;
+        let reg = registry_with(std::path::Path::new("."), &[]);
+        let bundles: Vec<_> = reg.catalog().map(|(_, b)| b.clone()).collect();
+        let unused = fantastic_kernel::verbs::unused_texts(
+            bundles
+                .iter()
+                .flat_map(|b| b.verbs().iter())
+                .chain(declared::kernel::VERBS)
+                .chain(declared::common::VERBS),
+            bundles
+                .iter()
+                .map(|b| b.record())
+                .chain([&declared::record::RECORD, &declared::bare_record::RECORD])
+                // the ai_core records its agents' readers take their defaults from
+                .chain([
+                    &fantastic_ai::record::ai::RECORD,
+                    &fantastic_ai::record::image_caps::RECORD,
+                    &fantastic_ai::record::clock::RECORD,
+                ]),
+        );
+        assert!(unused.is_empty(), "resource keys no schema uses: {unused:?}");
+    }
 }
 
 /// `set_web_field`: a `--port` / `--host` lands on the `web` record before its listener

@@ -347,7 +347,7 @@ fn default_max_tokens() -> Option<i64> {
     Some(DEFAULT_PASS_TOKENS)
 }
 
-fantastic_kernel::record!(OpenAiRecord);
+fantastic_kernel::record!(texts: crate::SCHEMA_TEXTS; OpenAiRecord);
 
 /// The OpenAI-compatible backend bundle.
 pub struct OpenAiBackendBundle;
@@ -462,3 +462,7 @@ fn reflect_reply(agent_id: &AgentId, kernel: &Kernel) -> Value {
 
 #[cfg(test)]
 mod tests;
+
+/// The descriptions of this crate's verb and record schemas, by key (#760).
+pub(crate) static SCHEMA_TEXTS: fantastic_kernel::texts::Texts =
+    fantastic_kernel::texts::Texts::new(include_str!("res/schema.txt"));
