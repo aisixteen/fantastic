@@ -18,6 +18,7 @@ use fantastic_e2e::browser::rig::Rig;
 use fantastic_e2e::browser::term_probe::term_cell;
 use fantastic_e2e::cdp::Page;
 use fantastic_e2e::probe::{Ctx, Probe};
+use fantastic_e2e::ui::Ui;
 use fantastic_e2e::verdict::Outcome;
 use fantastic_e2e::Result;
 use regex::Regex;
@@ -54,10 +55,9 @@ const BOUND: i64 = HIGH_WATERMARK - (REPAINT_WAIT_MS / 50) * TICK_CHARS;
 // once the attach finishes the count must fall to about one ack batch (5 000) plus frames in flight
 const SETTLED: i64 = 20_000;
 const SETTLE_S: f64 = 10.0; // drain deadline; a stuck backlog never meets it and FAILS "backlog_settles". Neither bound is widened.
-const SCREEN: &str = "(()=>{const f=document.querySelector('.agent-frame[data-id=\"%s\"] .frame-body'); const t=f&&f.xterm; if(!t) return ''; const b=t.buffer.active; let s=''; for(let i=0;i<b.length;i++){const l=b.getLine(i); if(l) s+=l.translateToString(true)+' ';} return s;})()";
-
-fn screen() -> String {
-    SCREEN.replace("%s", CELL)
+/// The terminal's text, from xterm's own buffer ("" before it draws).
+async fn screen(ui: &Ui<'_>) -> Result<String> {
+    Ok(ui.terminal(CELL).text(None).await?.unwrap_or_default())
 }
 
 fn last_tick(text: &str) -> i64 {
@@ -99,17 +99,19 @@ async fn settled(rig: &Rig, pg: &Page) -> Result<(Value, Value, bool, bool)> {
 
 async fn drive(rig: &mut Rig, r: &mut Vec<(&'static str, bool)>, info: &mut Map<String, Value>) -> Result<()> {
     let pg = rig.page(1400, 900, &[]).await?;
-    let drawing = format!("/TICK \\d+/.test({})", screen());
-    r.push(("drawing", pg.until(&drawing, 20.0).await?));
+    let ui = Ui::new(&pg);
+    let drawing = || async { Ok(last_tick(&screen(&ui).await?) > 0) };
+    r.push(("drawing", ui.until(20.0, drawing).await?));
     let (mut paused, mut all_settled) = (false, true);
     let (mut peaks, mut settles): (Vec<Value>, Vec<Value>) = (Vec::new(), Vec::new());
     for i in 0..RELOADS {
         pg.open(&rig.url).await?;
-        pg.until(&drawing, 15.0).await?;
+        ui.until(15.0, drawing).await?;
         // a reload lands mid-batch: the measure starts once the ticker has written 8, 11 or 14
         // more lines past the first the new page drew (the ticker's own output is the clock)
-        let t0 = last_tick(pg.js(&screen()).await?.as_str().unwrap_or(""));
-        pg.until(&format!("(()=>{{const m=[...String({}).matchAll(/TICK (\\d+)/g)].map(x=>+x[1]); return m.length>0 && Math.max(...m) >= {};}})()", screen(), t0 + 8 + (i as i64 % 3) * 3), 15.0).await?;
+        let t0 = last_tick(&screen(&ui).await?);
+        let want = t0 + 8 + (i as i64 % 3) * 3;
+        ui.until(15.0, || async { Ok(last_tick(&screen(&ui).await?) >= want) }).await?;
         let (peak, c, was_paused, ok_s) = settled(rig, &pg).await?;
         all_settled = all_settled && ok_s;
         peaks.push(peak.get("unacked").cloned().unwrap_or(Value::Null));
@@ -124,10 +126,10 @@ async fn drive(rig: &mut Rig, r: &mut Vec<(&'static str, bool)>, info: &mut Map<
     r.push(("count_bounded", ints.len() == RELOADS && max_peak.is_some_and(|m| m < BOUND)));
     info.insert("peaks".into(), json!(peaks));
     info.insert("settled".into(), json!(settles));
-    let a = last_tick(pg.js(&screen()).await?.as_str().unwrap_or(""));
+    let a = last_tick(&screen(&ui).await?);
     // still drawing: the ticker's next lines reach the screen (the guard bounds a stall)
-    pg.until(&format!("(()=>{{const m=[...String({}).matchAll(/TICK (\\d+)/g)].map(x=>+x[1]); return m.length>0 && Math.max(...m) > {a};}})()", screen()), 10.0).await?;
-    let b = last_tick(pg.js(&screen()).await?.as_str().unwrap_or(""));
+    ui.until(10.0, || async { Ok(last_tick(&screen(&ui).await?) > a) }).await?;
+    let b = last_tick(&screen(&ui).await?);
     info.insert("ticks".into(), json!([a, b]));
     r.push(("still_drawing", b > a));
     info.insert("page_errors".into(), json!(pg.logs().into_iter().filter(|e| e.contains("EXC")).take(3).collect::<Vec<_>>()));
@@ -183,6 +185,5 @@ mod tests {
     #[test]
     fn the_newest_tick_counts() {
         assert_eq!(last_tick("TICK 3 x TICK 120 y"), 120);
-        assert!(screen().contains("cell_tick"));
     }
 }
