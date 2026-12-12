@@ -445,25 +445,33 @@ async fn update_agent(kernel: &Arc<Kernel>, args: crate::declared::kernel::Updat
             patch.insert("can".to_string(), live);
         }
     }
-    let rec = match checked_can {
-        Some(old) => match target.update_meta_if_can(patch, &old) {
-            Some(rec) => rec,
-            None => {
-                let mut r = crate::refusal::refusal(
-                    crate::refusal::INVALID_META,
-                    crate::refusal::text(
-                        "update_agent.can_raced",
-                        &[("id", &fantastic_bundle::quote_str(id.as_str()))],
-                    ),
-                );
-                crate::refusal::with(&mut r, "id", json!(id));
-                return r;
-            }
-        },
-        None => target.update_meta(patch),
+    let write = || match &checked_can {
+        Some(old) => target.update_meta_if_can(patch, old),
+        None => Some(target.update_meta(patch)),
+    };
+    // a `can` write and the recompile of the grants are one step under the
+    // grants writer lock (#1066)
+    let written = if can_written {
+        kernel.grants_write_can(&target.id, || {
+            let w = write();
+            let changed = w.is_some();
+            (w, changed)
+        })
+    } else {
+        write()
+    };
+    let Some(rec) = written else {
+        let mut r = crate::refusal::refusal(
+            crate::refusal::INVALID_META,
+            crate::refusal::text(
+                "update_agent.can_raced",
+                &[("id", &fantastic_bundle::quote_str(id.as_str()))],
+            ),
+        );
+        crate::refusal::with(&mut r, "id", json!(id));
+        return r;
     };
     if can_written {
-        kernel.grants_can_changed(&target.id);
         crate::authz::glue::prune_below(kernel, &target.id);
     }
     // NO INLINE PERSIST: the `updated` event published below is what the root
