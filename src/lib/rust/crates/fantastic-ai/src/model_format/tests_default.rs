@@ -407,3 +407,45 @@ fn an_invoke_block_is_the_call_of_an_xml_chat() {
     let got: Vec<String> = calls_of(Grammar::shipped(), &r.text).into_iter().map(|c| c.name).collect();
     assert_eq!(got, ["send", "done"]);
 }
+
+// #709 item 2: a chat's answers are read in the grammar its record offers. Off, a
+// `line_summary` call is no tool: the answer is re-asked with the not-a-tool fault, which
+// lists only the offered tools. On, it reads as any call.
+#[test]
+fn a_line_summary_call_reads_as_a_tool_only_where_the_record_offers_it() {
+    let text = "{\"name\":\"line_summary\",\"arguments\":{\"text\":\"reading\"}}\n{\"name\":\"done\",\"arguments\":{}}";
+    let on = read(text, super::offering(DEFAULT, true));
+    assert_eq!(on.bad, None, "on");
+    let off = read(text, super::offering(DEFAULT, false));
+    let bad = off.bad.expect("off: the answer is re-asked");
+    assert!(bad.contains("\"line_summary\" is not a tool"), "{bad}");
+    assert!(bad.contains("the tools are send, done, inquiry_answer, keep, stop."), "{bad}");
+    // the whole set is still `of`'s: a stored text reads every tool
+    assert!(std::ptr::eq(of(DEFAULT), super::offering(DEFAULT, true)));
+}
+
+// #709 item 2, every dialect: the set without `line_summary` writes a request byte for
+// byte as the whole set does (a stored line is rendered the same), and reads a native
+// `line_summary` call as no call of ours.
+#[test]
+fn every_dialect_renders_the_same_on_and_off() {
+    let text = format!(
+        "go\n{}\n{}",
+        render_call(Grammar::shipped(), &call("line_summary", json!({"text": "reading"}))),
+        render_call(Grammar::shipped(), &call("done", json!({})))
+    );
+    for id in dialect::ids() {
+        let (on, off) = (super::offering(id, true), super::offering(id, false));
+        assert!(std::ptr::eq(on.dialect.grammar, Grammar::offering(true)), "{id}");
+        assert!(std::ptr::eq(off.dialect.grammar, Grammar::offering(false)), "{id}");
+        assert_eq!(on.dialect.render_text(&text), off.dialect.render_text(&text), "{id}");
+        // the model's own form of the call: on it reads as our call, off it does not run
+        let native = on.dialect.render_text(&text).expect("renders");
+        let read_on = super::read::read(&native, on);
+        assert_eq!(read_on.bad, None, "{id}: on: {native}");
+        assert_eq!(calls_of(Grammar::shipped(), &read_on.text).len(), 2, "{id}: on");
+        let read_off = super::read::read(&native, off);
+        let ran: Vec<String> = calls_of(Grammar::offering(false), &read_off.text).into_iter().map(|c| c.name).collect();
+        assert!(read_off.bad.is_some() || !ran.contains(&"line_summary".to_string()), "{id}: off: {read_off:?}");
+    }
+}

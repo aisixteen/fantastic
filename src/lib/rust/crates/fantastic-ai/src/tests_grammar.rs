@@ -301,3 +301,44 @@ fn the_source_check_finds_a_planted_literal() {
     assert!(code.contains("</invoke>"));
     assert!(!code.contains("<think>"));
 }
+
+// ─── record-aware: the set a chat reads in (#709 item 2) ──────────────────────
+
+#[test]
+fn a_record_without_line_summary_reads_in_the_set_without_it() {
+    let (on, off) = (Grammar::offering(true), Grammar::offering(false));
+    assert!(std::ptr::eq(on, Grammar::shipped()), "on: the whole shipped set");
+    assert_eq!(on.tools(), TOOLS);
+    assert_eq!(off.tools(), ["send", "done", "inquiry_answer", "keep", "stop"]);
+    assert!(on.offers("line_summary") && !off.offers("line_summary"));
+    assert_eq!(on.tool_id("line_summary"), Some("line_summary"));
+    assert_eq!(off.tool_id("line_summary"), None, "off: the name is no tool");
+    // still spelled: a stored call renders and the name stays taken
+    assert_eq!(off.tool("line_summary"), "line_summary");
+    assert_eq!(off.tool_id("done"), Some("done"));
+}
+
+#[test]
+fn off_the_not_a_tool_refusal_names_only_the_offered_tools() {
+    let call = Call { name: "line_summary".into(), arguments: json!({"text": "reading"}) };
+    let on = tool_call(Grammar::offering(true), &call).expect("on: a tool");
+    assert_eq!(on.name, "line_summary");
+    let off = tool_call(Grammar::offering(false), &call).expect_err("off: no tool");
+    assert!(off.contains("\"line_summary\" is not a tool"), "{off}");
+    assert!(off.contains("the tools are send, done, inquiry_answer, keep, stop."), "{off}");
+}
+
+#[test]
+fn off_the_checker_does_not_take_a_foreign_line_summary_object_for_a_call() {
+    let answer = r#"Here: {"tool": "line_summary", "parameters": {"text": "x"}}"#;
+    let d_on = crate::dialect::offering(crate::dialect::DEFAULT_ID, true);
+    let d_off = crate::dialect::offering(crate::dialect::DEFAULT_ID, false);
+    assert_eq!(check(answer, 0, d_on).len(), 1, "on: a call in another shape");
+    assert!(check(answer, 0, d_off).is_empty(), "off: no tool is named, so it is prose");
+}
+
+#[test]
+#[should_panic(expected = "is not a tool id")]
+fn without_an_unknown_id_panics() {
+    let _ = Grammar::shipped().without("write");
+}
