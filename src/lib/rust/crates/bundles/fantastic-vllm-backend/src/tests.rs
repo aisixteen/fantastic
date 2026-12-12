@@ -663,7 +663,7 @@ async fn every_system_message_becomes_one_at_index_0() {
 
 #[tokio::test]
 async fn a_budget_not_below_the_pass_halves_and_none_below_the_floor() {
-    // the chat's default 8192 on a pass the window bounds at 8000 could never fire
+    // a cap of 8192 on a pass the window bounds at 8000 could never fire
     let (server, endpoint) = server_with(sse(&[delta(Some("stop"), json!({}))], true), 200).await;
     let mut p = provider(&endpoint);
     p.budget = Some(8192);
@@ -811,8 +811,8 @@ fn validate_refuses_a_bad_dialect_and_the_harness_caps_a_llamacpp_pass() {
 
 /// THE PASS'S KNOBS (#632): `configure` reads the sampling and the output budget from the
 /// map `complete` builds — the provider's record with the calling chat's knobs over it — and
-/// a chat that names no max_tokens gets the server's default (260000 plus the pass's thinking
-/// cap, never above the window).
+/// a chat that names no max_tokens gets the server's default (260000, never above the
+/// window) and no thinking cap (#860).
 #[test]
 fn a_pass_takes_the_chats_knobs_and_leaves_the_rest_to_the_server() {
     let base = json!({"endpoint": "http://x/v1", "model": "m", "context_window": 32768, "kv_slots": 2, "kv_overflow": "evict"});
@@ -825,7 +825,7 @@ fn a_pass_takes_the_chats_knobs_and_leaves_the_rest_to_the_server() {
     assert_eq!(p.sampling["seed"], json!(11), "a passthrough knob");
     assert_eq!(p.budget, Some(2048), "the cap, half the chat's max_tokens");
     let p = configure(&Arc::new(Kernel::new()), &AgentId::from("a"), &obj(base), Arc::new(NoKey)).expect("configured");
-    assert_eq!((p.budget, p.max_tokens), (Some(8192), 32768), "the default cap, 260000 bounded by the window");
+    assert_eq!((p.budget, p.max_tokens), (None, 32768), "no cap, 260000 bounded by the window");
     assert!(p.sampling.get("temperature").is_none(), "no default temperature");
 }
 
@@ -1271,6 +1271,15 @@ async fn the_last_budget_is_per_agent_and_freed_on_delete() {
         }
     };
     let chat = pair_chat(&kernel, &AgentId::from(id.as_str())).await;
+    // the chat names max_tokens, so its pass carries a cap: half of it (#860)
+    let set = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+            AgentId::from("kernel_state"),
+            json!({"type": "update_agent", "id": chat.as_str(), "max_tokens": 16384}),
+        )])
+        .await
+        .remove(0)
+        .result;
+    assert!(set.get("error").is_none(), "{set}");
     let out = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
             chat.clone(),
             json!({"type": "send", "text": "hi", "client_id": "t"}),
@@ -1314,12 +1323,7 @@ async fn the_last_budget_is_per_agent_and_freed_on_delete() {
     }
     assert!(quiet >= 5, "the chain never settled");
     let mine = last(id.clone()).await;
-    // the chat names no max_tokens: its pass carries ai-core's default cap (#782)
-    assert_eq!(
-        mine,
-        json!(fantastic_ai::constants::DEFAULT_THINKING_BUDGET),
-        "the pass recorded what it sent"
-    );
+    assert_eq!(mine, json!(8192), "the pass recorded what it sent");
     assert_eq!(
         last(sib.clone()).await,
         Value::Null,
