@@ -16,7 +16,7 @@
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
-/// Client-intent tokens a HOST readme or sentence must not contain.
+/// Client-intent tokens a HOST sentence must not contain.
 const DENY: [&str; 21] = [
     "xterm", "iframe", "ai_chat_webapp", "chat_ui", "settings_ui", "html_agent", "gl_agent", "telemetry_pane",
     "terminal_webapp", "canvas_webapp", "the ui", "chat ui", "ui state", "ui,", "browser frame", "browser-pastable",
