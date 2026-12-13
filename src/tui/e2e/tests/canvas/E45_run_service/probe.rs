@@ -62,8 +62,8 @@ async fn drive(rig: &mut Rig) -> Result<(String, Option<u32>, bool)> {
             if down {
                 break;
             }
-            // NO EVENT: the stopped server's port closes with no notice to the run; a refused GET is the only read
-            tokio::time::sleep(Duration::from_millis(200)).await;
+            // the port closing is an OS fact with no notice: the page's own next change paces the next read
+            rp.changed(Duration::from_millis(200)).await?;
         }
     }
     rig.close_page(rp).await?;

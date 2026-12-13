@@ -28,7 +28,7 @@ pub const PROBE: Probe = Probe { id: "terminal_renderer", endpoints: &[], roster
 
 const N: usize = 4;
 const ROUNDS: usize = 8;
-const GAP_S: f64 = 0.15;
+const GAP_FRAMES: u32 = 9;
 const UNANSWERED_MS: f64 = 5000.0;
 const CANVAS: &str = "canvas_root";
 const SHELL: &str = r#"window.__FANTASTIC_SHELL__ = Object.freeze({name: "probe", os: "linux", webview: "webkitgtk", backdrop: "web"});"#;
@@ -105,7 +105,7 @@ fn num(v: &Value) -> f64 {
     v.as_f64().unwrap_or(f64::NAN)
 }
 
-/// ROUNDS x the terminals, GAP_S apart: each sample's keystroke -> the first render that
+/// ROUNDS x the terminals, GAP_FRAMES frames apart: each sample's keystroke -> the first render that
 /// shows its echo (`render`), and -> that render presented, two frames later
 /// (p50/p95/max). One unanswered after UNANSWERED_MS counts as that. And one 1 s
 /// frame-rate sample.
@@ -119,8 +119,8 @@ async fn measure(page: &mut Lane<'_>, cids: &[String]) -> Result<Value> {
                 return Err(format!("no terminal {cid} to measure").into());
             }
             sent.push((mk, Instant::now()));
-            // NO EVENT: GAP_S is the pacing of the samples (the subject: latency under a steady keystroke rate)
-            tokio::time::sleep(Duration::from_secs_f64(GAP_S)).await;
+            // the samples are paced by the page's own frames (about GAP_FRAMES frames apart)
+            page.js(&term::frames_wait_expr(GAP_FRAMES)).await?;
         }
     }
     let mut got: Map<String, Value> = Map::new();
@@ -137,8 +137,8 @@ async fn measure(page: &mut Lane<'_>, cids: &[String]) -> Result<Value> {
                 got.insert(mk.clone(), json!([UNANSWERED_MS, UNANSWERED_MS]));
             }
         }
-        // NO EVENT: an unanswered marker is a CLOCK (UNANSWERED_MS) by definition; the poll reads two maps the page fills
-        tokio::time::sleep(Duration::from_millis(50)).await;
+        // an unanswered marker is a CLOCK (UNANSWERED_MS) by definition; the page's frames pace the read of the two maps it fills
+        page.js(&term::frames_wait_expr(3)).await?;
     }
     let presented: Vec<f64> = sent.iter().map(|(mk, _)| num(&got[mk][1])).collect();
     let rendered: Vec<f64> = sent.iter().map(|(mk, _)| num(&got[mk][0])).collect();
@@ -246,8 +246,8 @@ impl Scene<'_> {
         let detail = lane.js(&term::dom_detail_expr()).await?;
         self.info.insert("3_detail".into(), detail);
         let g0 = num(&lane.js(&term::webgl_renders_expr()).await?);
-        // NO EVENT: the count of webgl renders over a fixed 1 s window is the subject (none may happen after the switch)
-        tokio::time::sleep(Duration::from_secs(1)).await;
+        // the count of webgl renders over about 1 s of the page's frames is the subject (none may happen after the switch)
+        lane.js(&term::frames_wait_expr(60)).await?;
         let g1 = num(&lane.js(&term::webgl_renders_expr()).await?);
         self.info.insert("3_webgl_renders_over_1s".into(), json!(g1 - g0));
         let no_reload = lane.js("window.__rProbe === 1").await? == json!(true);

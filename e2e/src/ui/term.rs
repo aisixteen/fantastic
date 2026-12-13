@@ -436,3 +436,9 @@ pub fn css_experiments() -> Vec<(&'static str, &'static str)> {
 pub fn noblur_expr() -> String {
     css_expr("[data-part=\"frame\"],[data-part=\"frame-head\"]{backdrop-filter:none!important;-webkit-backdrop-filter:none!important}")
 }
+
+/// Resolves after the page has drawn `n` animation frames: the page's own pace, on any lane.
+#[must_use]
+pub fn frames_wait_expr(n: u32) -> String {
+    format!("new Promise((r) => {{ let n = 0; const t = () => (++n >= {n} ? r(true) : requestAnimationFrame(t)); requestAnimationFrame(t); }})")
+}

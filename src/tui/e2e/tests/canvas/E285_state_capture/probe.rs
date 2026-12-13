@@ -80,13 +80,11 @@ fn preview(pg: &Page) -> Fut<'_> {
         // the open makes a cell on the canvas; fit draws the agent the list selects, so the
         // new cell is picked in the list as a person would
         let mut made = None;
-        for _ in 0..100 {
+        ui.until(20.0, || async {
             made = page_hook::page_state(pg).await?.cells.into_iter().map(|c| c.id).find(|id| !had.contains(id));
-            if made.is_some() {
-                break;
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(200)).await;
-        }
+            Ok(made.is_some())
+        })
+        .await?;
         let id = made.ok_or_else(|| format!("opening {row} made no cell in 20 s"))?;
         list.click(&id).await?;
         if !ui.until(20.0, || async { Ok(ui.canvas().cells().await?.contains(&id)) }).await? {

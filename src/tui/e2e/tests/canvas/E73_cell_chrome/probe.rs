@@ -80,8 +80,8 @@ async fn sample(pg: &Page, profile: &str, sweep: bool, secs: f64, cpu: &mut Vec<
         if k % 10 == 0 {
             cpu.push(gpu_cpu(profile).await);
         }
-        // MEASUREMENT WINDOW: the pointer sweeps and the GPU process is sampled at this pace; the span is the quantity measured
-        tokio::time::sleep(Duration::from_millis(30)).await;
+        // the pointer sweeps and the GPU process is sampled at the page's own pace: two frames a step
+        pg.frames(2).await?;
     }
     let fps = f(&pg.js("Math.round(window.__n * 1000 / (performance.now() - window.__t0))").await?).round_ties_even() as i64;
     let mean = cpu.iter().sum::<f64>() / cpu.len().max(1) as f64;
