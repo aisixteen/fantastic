@@ -40,6 +40,9 @@ pub(crate) enum ScriptEvent {
         idle: Duration,
         endpoint: String,
     },
+    /// The stream sends what came before it, then nothing and never ends (a reply still being
+    /// written when the test cuts it).
+    Hang,
 }
 
 /// One agent's scripted generation: the passes it will serve IN ORDER, plus the
@@ -167,6 +170,7 @@ impl Provider for MockProvider {
             ScriptEvent::Stall { idle, endpoint } => Some((*idle, endpoint.clone())),
             _ => None,
         });
+        let hang = pass.iter().any(|e| matches!(e, ScriptEvent::Hang));
         let evs: Vec<Result<ProviderEvent, ProviderError>> = pass
             .into_iter()
             .filter_map(|e| match e {
@@ -180,9 +184,15 @@ impl Provider for MockProvider {
                 ScriptEvent::InStream(err) => {
                     Some(Err(ProviderError::in_stream_error("mock_backend", &err)))
                 }
-                ScriptEvent::Stall { .. } => None,
+                ScriptEvent::Stall { .. } | ScriptEvent::Hang => None,
             })
             .collect();
+        if hang {
+            return Ok(Box::pin(futures_util::StreamExt::chain(
+                futures_util::stream::iter(evs),
+                futures_util::stream::pending(),
+            )));
+        }
         let Some((idle, endpoint)) = stall else {
             return Ok(Box::pin(futures_util::stream::iter(evs)));
         };

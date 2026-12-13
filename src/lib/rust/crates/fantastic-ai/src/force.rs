@@ -73,7 +73,7 @@ where
     crate::steps::append(agent_id, kernel, &rows, (rec, parts_guard), move |(rec, guard), r| async move {
         emit_status(&k, &state_for(&k, &me), &me, &client_id, "done", detail).await;
         drop(guard);
-        if let (Ok(()), Some(pid)) = (r, partial_id) {
+        if let (Ok(_), Some(pid)) = (r, partial_id) {
             return fold(&me, &k, pid, rec, next).await;
         }
         next(rec).await;
