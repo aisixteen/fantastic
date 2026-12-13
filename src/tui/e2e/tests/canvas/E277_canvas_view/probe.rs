@@ -55,7 +55,7 @@ async fn modes(ui: &Ui<'_>) -> Result<(String, String)> {
 /// A click on the switch's button, then the wait for the page to draw that mode (pressed too).
 async fn choose(ui: &Ui<'_>, mode: &str) -> Result<bool> {
     ui.canvas().switch(mode).click().await?;
-    ui.until(10.0, || async { ui.canvas().is_mode(mode).await }).await
+    ui.until(10.0, || async { ui.mode_is(mode).await }).await
 }
 
 /// The wait for fit to fill the pane with frame `id` alone (less the switch's strip).
@@ -111,7 +111,7 @@ async fn body(rig: &mut Rig, pg: &Page, r: &mut Checks, info: &mut Map<String, V
     // 1: fit at the start; the switch moves between the three
     // the page is laid out (the sidebar drawn beside the canvas) before a control is pointed at
     ui.until(30.0, || async { Ok(list.shown().await? && !list.rows().await?.is_empty()) }).await?;
-    let mut ok = ui.until(30.0, || canvas.is_mode("fit")).await?;
+    let mut ok = ui.until(30.0, || ui.mode_is("fit")).await?;
     let names = canvas.view_modes().await?.join("|");
     ok &= names == "fit|col|spatial";
     ok &= choose(&ui, "col").await? && choose(&ui, "spatial").await? && choose(&ui, "fit").await?;
@@ -119,11 +119,11 @@ async fn body(rig: &mut Rig, pg: &Page, r: &mut Checks, info: &mut Map<String, V
     // 2: the browser keeps the choice
     let mut ok = choose(&ui, "spatial").await?;
     pg.open(&rig.url).await?;
-    ok &= ui.until(30.0, || canvas.is_mode("spatial")).await?;
+    ok &= ui.until(30.0, || ui.mode_is("spatial")).await?;
     ok &= modes(&ui).await?.0 == "spatial";
     ok &= choose(&ui, "col").await?;
     pg.open(&rig.url).await?;
-    ok &= ui.until(30.0, || canvas.is_mode("col")).await?;
+    ok &= ui.until(30.0, || ui.mode_is("col")).await?;
     r.set("2 a reload keeps the choice", ok);
     // 3: fit: the first agent alone fills the pane, no chrome
     let mut ok = choose(&ui, "fit").await? && fit_fills(&ui, FIRST).await?;

@@ -85,7 +85,7 @@ fn preview(pg: &Page) -> Fut<'_> {
         let made = new_cell().await?;
         let id = made.ok_or_else(|| format!("opening {row} made no cell in 20 s"))?;
         list.click(&id).await?;
-        if !ui.until(20.0, || async { Ok(ui.canvas().cells().await?.contains(&id)) }).await? {
+        if !ui.until(20.0, || async { Ok(ui.frames().await?.contains(&id)) }).await? {
             return Err(format!("{id} (opened from {row}) is not drawn once picked").into());
         }
         Ok(())

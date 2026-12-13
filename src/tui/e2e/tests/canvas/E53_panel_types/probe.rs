@@ -24,7 +24,7 @@ const GL_JS: &str = "export function mount(ctx) {
 ";
 
 async fn sorted_ids(ui: &Ui<'_>) -> Result<Vec<String>> {
-    let mut v = ui.canvas().cells().await?;
+    let mut v = ui.frames().await?;
     v.sort();
     Ok(v)
 }
@@ -69,7 +69,7 @@ async fn drive(rig: &mut Rig, fit: bool) -> Result<(Value, Vec<Value>, Vec<Strin
     for _ in 0..2 {
         rp.open(&url).await?;
         let ui = Ui::new(&rp);
-        ui.until(seconds, || async { Ok(ui.canvas().cells().await?.len() >= n_before) }).await?;
+        ui.until(seconds, || async { Ok(ui.frames().await?.len() >= n_before) }).await?;
         if !fit {
             ui.until(seconds, || async { Ok(!ui.terminals_text().await?.trim().is_empty()) }).await?;
         }
@@ -99,6 +99,7 @@ async fn main(ctx: Ctx) -> Result<Outcome> {
 
 async fn pass(ctx: &Ctx, fit: bool) -> Result<Outcome> {
     let mut rig = if fit { Rig::new_fit(&ctx.dir, false)? } else { Rig::new(&ctx.dir, false)? };
+    rig.page_hook = true;
     rig.build(&[], None).await?;
     rig.make_home(None, "plug")?;
     rig.init(&[], &[], false).await?;

@@ -35,7 +35,7 @@ async fn drive(rig: &mut Rig, url: &str) -> Result<(String, Vec<String>, Vec<Str
     // every frame's renderer markup: what each renderer drew
     let ui = Ui::new(&rp);
     let mut bodies = Vec::new();
-    for id in ui.canvas().cells().await? {
+    for id in ui.frames().await? {
         bodies.extend(ui.cell(&id).html().await?);
     }
     rig.close_page(rp).await?;
@@ -47,6 +47,7 @@ async fn main(ctx: Ctx) -> Result<Outcome> {
     if let Some(why) = rig.plug_or_refusal()? {
         return Ok(rig.finish(false, &why));
     }
+    rig.page_hook = true;
     rig.build(&[], None).await?;
     let record = rig.plug_record();
     rig.make_home(Some(&record), "plug")?;

@@ -250,6 +250,25 @@ impl<'p> Ui<'p> {
         crate::browser::page_hook::page_state(self.pg).await
     }
 
+    /// The frames the page draws now, read from the debug page hook (#922: not the DOM), sorted.
+    ///
+    /// # Errors
+    /// As [`Ui::hooked`] and [`Ui::state`].
+    pub async fn frames(&self) -> crate::Result<Vec<String>> {
+        self.hooked(30.0).await?;
+        Ok(self.state().await?.frames)
+    }
+
+    /// Whether the canvas has chosen view mode `mode` and draws it, read from the debug page hook (#922).
+    ///
+    /// # Errors
+    /// As [`Ui::hooked`] and [`Ui::state`].
+    pub async fn mode_is(&self, mode: &str) -> crate::Result<bool> {
+        self.hooked(30.0).await?;
+        let m = self.state().await?.view_mode;
+        Ok(m.chosen == mode && m.shown == mode)
+    }
+
     /// Wait, at most `secs` s, for the debug page hook that [`Ui::state`] reads (the canvas
     /// installs it at the end of its mount).
     ///

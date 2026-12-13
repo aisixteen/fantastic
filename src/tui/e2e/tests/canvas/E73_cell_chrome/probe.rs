@@ -121,7 +121,7 @@ fn best(v: &[(i64, i64)]) -> (i64, i64) {
 async fn run(rig: &mut Rig, info: &mut Map<String, Value>) -> Result<()> {
     let pg = rig.page(1400, 900, &[]).await?;
     let ui = Ui::new(&pg);
-    ui.until(20.0, || async { Ok(ui.canvas().cells().await?.len() == 6) }).await?;
+    ui.until(20.0, || async { Ok(ui.frames().await?.len() == 6) }).await?;
     // the sidebar comes after the frames (the presets name it; its box shows before its renderer
     // fills it) and moves the canvas over once drawn: measure after it is drawn
     let list = ui.agents_list();
@@ -133,7 +133,7 @@ async fn run(rig: &mut Rig, info: &mut Map<String, Value>) -> Result<()> {
     let body = c0.rect().await?.ok_or("no c0 body")?;
     info.insert("c0".into(), json!({"x": body.x, "y": body.y, "w": body.w, "h": body.h}));
     let mut at_measure = Vec::new();
-    for id in ui.canvas().cells().await? {
+    for id in ui.frames().await? {
         at_measure.push(format!("{id}:{}", ui.cell(&id).body().present().await?));
     }
     info.insert("frames_at_measure".into(), json!(at_measure));
@@ -243,6 +243,7 @@ fn checks(info: &Map<String, Value>) -> Vec<(&'static str, bool)> {
 
 async fn main(ctx: Ctx) -> Result<Outcome> {
     let mut rig = Rig::new(&ctx.dir, false)?;
+    rig.page_hook = true;
     rig.build(&[], None).await?;
     rig.make_home(None, "plug")?;
     let mut info: Map<String, Value> = Map::new();

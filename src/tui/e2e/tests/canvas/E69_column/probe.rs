@@ -51,7 +51,7 @@ fn left_bottom_width(r: Option<Rect>) -> Value {
 
 /// The page draws `n` frames.
 async fn frames(ui: &Ui<'_>, n: usize) -> Result<bool> {
-    ui.until(20.0, || async { Ok(ui.canvas().cells().await?.len() == n) }).await
+    ui.until(20.0, || async { Ok(ui.frames().await?.len() == n) }).await
 }
 
 async fn phone(rig: &mut Rig, info: &mut Map<String, Value>) -> Result<()> {
@@ -116,6 +116,7 @@ fn num_of(v: &Value, k: &str) -> f64 {
 
 async fn main(ctx: Ctx) -> Result<Outcome> {
     let mut rig = Rig::new(&ctx.dir, false)?;
+    rig.page_hook = true;
     rig.build(&[], None).await?;
     rig.make_home(None, "plug")?;
     let mut r: Vec<(&str, bool)> = Vec::new();
