@@ -60,12 +60,14 @@ async fn run(rig: &mut Rig, r: &mut Checks, info: &mut Map<String, Value>) -> Re
         let drawn = ui.until(30.0, || async { Ok(ui.canvas().cells().await?.len() >= 3) }).await?;
         r.set("a0 the three cells draw", drawn);
         // a) tabs
+        pg.js("window.__errs = []; window.addEventListener('error', (e) => window.__errs.push(String(e.message))); window.addEventListener('unhandledrejection', (e) => window.__errs.push(String(e.reason)))").await?;
         drag(&pg, &ui, "g_b", point(&ui, "g_a", 0.5, 0.5).await?).await?;
         let _ = ui.until(3.0, || async { Ok(pg.js("document.querySelector('.canvas-toast') !== null").await? == json!(true)) }).await?;
         info.insert("a_toasts".into(), pg.js("[...document.body.children].filter((e) => e.className === 'canvas-toast').map((e) => e.textContent)").await?);
         let tabs = ui.until(20.0, || async { Ok(ui.at(&[fantastic_e2e::ui::Q::part("dock")]).present().await? && ui.at(&[fantastic_e2e::ui::Q::keyed("tab:")]).present().await?) }).await?;
         r.set("a1 a centre drop makes a dock with tabs", tabs);
         info.insert("a_logs".into(), json!(pg.logs()));
+        info.insert("a_errs".into(), pg.js("window.__errs").await?);
         info.insert("a_rects".into(), json!([ui.cell("g_a").frame().rect().await?.map(|x| [x.x, x.y, x.w, x.h]), ui.cell("g_b").frame().rect().await?.map(|x| [x.x, x.y, x.w, x.h])]));
         info.insert("a_cells".into(), json!(ui.canvas().cells().await?));
         let st = rig.canvas_state(CANVAS).await?;
