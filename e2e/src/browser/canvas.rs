@@ -271,6 +271,18 @@ fn first_cell(cwd: &Path) -> Option<String> {
     members(cwd).first().and_then(|m| m["id"].as_str().map(str::to_string))
 }
 
+/// The scenario cell the page draws a frame for (an older cell may sit hidden on disk first); the first member when none is drawn.
+async fn shown_cell(page: &Page, cwd: &Path) -> String {
+    let frames = Ui::new(page).frames().await.unwrap_or_default();
+    members(cwd)
+        .iter()
+        .filter_map(|m| m["id"].as_str())
+        .find(|id| frames.iter().any(|f| f == id))
+        .map(str::to_string)
+        .or_else(|| first_cell(cwd))
+        .unwrap_or_default()
+}
+
 /// Where `cell` sits on the main canvas: its `place` in the canvas's state (`{}` when the
 /// canvas holds none for it or does not answer).
 pub async fn rect_of(port: u16, cell: &str) -> Value {
@@ -485,7 +497,7 @@ pub async fn step(run: &Value, page: &Page, host: &mut Host, cwd: &Path, url: &s
     }
     if let Some(d) = run.get("drag") {
         let ui = Ui::new(page);
-        let id = first_cell(cwd).unwrap_or_default();
+        let id = shown_cell(page, cwd).await;
         match ui.cell(&id).part("frame-head").rect().await? {
             None => bad.push("no frame head to drag".into()),
             Some(r) => {
@@ -508,7 +520,7 @@ pub async fn step(run: &Value, page: &Page, host: &mut Host, cwd: &Path, url: &s
     }
     // ✕ HIDES the cell (the agent lives on); "delete" is Shift+✕ (the agent goes too)
     if crate::value::truthy(&run["close"]) {
-        let cell = Ui::new(page).cell(&first_cell(cwd).unwrap_or_default());
+        let cell = Ui::new(page).cell(&shown_cell(page, cwd).await);
         // a cell under another one: a click on its head raises it first
         if let Some(h) = cell.part("frame-head").rect().await? {
             page.mouse("mouseMoved", h.x + h.w / 2.0 - 40.0, h.y + h.h / 2.0, 0, 0).await?;
@@ -529,7 +541,7 @@ pub async fn step(run: &Value, page: &Page, host: &mut Host, cwd: &Path, url: &s
     if let Some(part) = run.get("click").and_then(Value::as_str) {
         state.prev_backend = Some(members(cwd).first().map_or(Value::Null, |m| m["id"].clone()));
         let ui = Ui::new(page);
-        let id = first_cell(cwd).unwrap_or_default();
+        let id = shown_cell(page, cwd).await;
         // after a restart the page draws the terminal anew: its part is waited for
         let target = ui.cell(&id).part(part);
         ui.until(30.0, || async { target.present().await }).await?;
