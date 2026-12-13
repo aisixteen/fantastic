@@ -279,6 +279,15 @@ pub fn step(all: &[Entry], entry: &str, what: &str) -> crate::Result<String> {
     Ok(format!("{entry}: {what}"))
 }
 
+/// The runs the test or scenario `name` is in: the runs its tag lists in the registry's config.
+///
+/// # Errors
+/// `name` is not in the registry.
+pub fn runs_of(cfg: &Config, all: &[Entry], name: &str) -> crate::Result<Vec<Run>> {
+    let e = all.iter().find(|e| e.name == name).ok_or_else(|| format!("{name:?} is not in {FILE}"))?;
+    Ok(cfg.runs(e.tag).to_vec())
+}
+
 /// The registry under `repo`, read and checked whole.
 ///
 /// # Errors

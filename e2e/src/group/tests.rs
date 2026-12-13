@@ -44,6 +44,11 @@ fn reset<'a>(w: &'a mut World, c: &'a Case) -> Fut<'a, ()> {
     })
 }
 
+/// The end of a launch: nothing to stop.
+fn end(_: World) -> Fut<'static, ()> {
+    Box::pin(async { Ok(()) })
+}
+
 /// No reset: what a group would be without one.
 fn no_reset<'a>(_: &'a mut World, _: &'a Case) -> Fut<'a, ()> {
     Box::pin(async { Ok(()) })
@@ -84,7 +89,7 @@ fn cases_with_one_launch_state_share_one_launch_in_the_order_first_named() {
 #[tokio::test]
 async fn a_group_launches_once_per_launch_state_and_resets_each_case_by_calls() {
     take();
-    let out = run(&cases(&[("A", "l1"), ("B", "l2"), ("C", "l1")]), launch, reset, play).await;
+    let out = run(&cases(&[("A", "l1"), ("B", "l2"), ("C", "l1")]), launch, reset, play, end).await;
     assert!(out.iter().all(|o| o.ok), "{out:?}");
     assert_eq!(
         take(),
@@ -96,7 +101,7 @@ async fn a_group_launches_once_per_launch_state_and_resets_each_case_by_calls() 
 /// second case on the first one's leftovers, and the note names that case.
 #[tokio::test]
 async fn without_the_reset_a_case_meets_the_last_ones_leftovers() {
-    let out = run(&cases(&[("A", "l1"), ("C", "l1")]), launch, no_reset, play).await;
+    let out = run(&cases(&[("A", "l1"), ("C", "l1")]), launch, no_reset, play, end).await;
     assert_eq!(out[0], Outcome { id: "A".into(), ok: true, note: "A: passed".into() });
     assert_eq!(out[1].note, "C: the canvas still holds [\"A_chat\"]");
     take();
@@ -106,7 +111,7 @@ async fn without_the_reset_a_case_meets_the_last_ones_leftovers() {
 async fn one_failure_does_not_hide_the_others_and_every_note_starts_with_its_case() {
     let mut cs = cases(&[("A", "l1"), ("bad", "l1"), ("rbad", "l1"), ("slow", "l1"), ("Z", "l1")]);
     cs[3].budget = Duration::from_millis(50);
-    let out = run(&cs, launch, reset, play).await;
+    let out = run(&cs, launch, reset, play, end).await;
     let notes: Vec<&str> = out.iter().map(|o| o.note.as_str()).collect();
     assert_eq!(&notes[..3], ["A: passed", "bad: the frame never drew", "rbad: the reset failed: delete_agent answered no"]);
     assert!(notes[3].starts_with("slow: no result within its 0.1 s budget"), "{}", notes[3]);
@@ -120,7 +125,7 @@ async fn one_failure_does_not_hide_the_others_and_every_note_starts_with_its_cas
 
 #[tokio::test]
 async fn a_failed_launch_fails_its_cases_and_the_other_launches_still_run() {
-    let out = run(&cases(&[("A", "broken"), ("B", "l2"), ("C", "broken")]), launch, reset, play).await;
+    let out = run(&cases(&[("A", "broken"), ("B", "l2"), ("C", "broken")]), launch, reset, play, end).await;
     let notes: Vec<&str> = out.iter().map(|o| o.note.as_str()).collect();
     assert_eq!(
         notes,

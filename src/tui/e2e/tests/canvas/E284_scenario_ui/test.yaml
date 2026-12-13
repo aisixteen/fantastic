@@ -6,4 +6,4 @@ runner: probe.rs
 costs: free
 limits: {seconds: 600}
 env: {}
-muted: "#922: reads the debug page hook, which the CI e2e run's release CLI lacks; unmute once rig.page_hook (draft PR 1075) lands and this probe sets it"
+cases: [S01]
