@@ -79,12 +79,10 @@ fn preview(pg: &Page) -> Fut<'_> {
         files.open(&row).await?;
         // the open makes a cell on the canvas; fit draws the agent the list selects, so the
         // new cell is picked in the list as a person would
-        let mut made = None;
-        ui.until(20.0, || async {
-            made = page_hook::page_state(pg).await?.cells.into_iter().map(|c| c.id).find(|id| !had.contains(id));
-            Ok(made.is_some())
-        })
-        .await?;
+        let new_cell = || async { Ok::<_, Box<dyn std::error::Error + Send + Sync>>(page_hook::page_state(pg).await?.cells.into_iter().map(|c| c.id).find(|id| !had.contains(id))) };
+        let nc = &new_cell;
+        ui.until(20.0, move || async move { Ok(nc().await?.is_some()) }).await?;
+        let made = new_cell().await?;
         let id = made.ok_or_else(|| format!("opening {row} made no cell in 20 s"))?;
         list.click(&id).await?;
         if !ui.until(20.0, || async { Ok(ui.canvas().cells().await?.contains(&id)) }).await? {

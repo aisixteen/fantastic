@@ -16,7 +16,7 @@ use fantastic_e2e::ui::Ui;
 use fantastic_e2e::verdict::Outcome;
 use fantastic_e2e::Result;
 use serde_json::{json, Map, Value};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 pub const PROBE: Probe = Probe { id: "cell_chrome", endpoints: &[], roster: &[], run: |ctx| Box::pin(main(ctx)) };
 
