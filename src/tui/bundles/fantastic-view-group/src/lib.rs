@@ -57,7 +57,7 @@ async fn apply(kernel: &Arc<Kernel>, id: &AgentId, next: Option<Node>) -> Value 
         _ => {
             // nothing deletes itself ... but its own call to the kernel is judged as any is
             let item = Item::new(AgentId::from("kernel"), json!({"type": "delete_agent", "id": id.as_str()}));
-            kernel.call_then(item, |_| async {}).await;
+            kernel.call_then(item, |out| async move { eprintln!("DELDBG {}", out.result) }).await;
             json!({"deleted": true, "layout": null})
         }
     }

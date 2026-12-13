@@ -121,8 +121,18 @@ async fn the_page_edits_its_layout_through_web_call_and_the_group_hears_it_on_it
     let r = op(&kernel, "g", json!({"type": "web_call", "payload": {"type": "update_agent", "layout": next}})).await;
     assert_eq!(r["layout"], next, "{r}");
     layout_is(&kernel, &next).await;
-    let got = tokio::time::timeout(std::time::Duration::from_secs(60), rx.recv()).await.expect("published").expect("open");
-    assert_eq!(*got.payload, json!({"type": "layout", "layout": next}));
+    // the call itself is on the inbox first; the event is waited for, the timeout only ends a test that would hang
+    let heard = tokio::time::timeout(std::time::Duration::from_secs(60), async {
+        loop {
+            let got = rx.recv().await.expect("open");
+            if got.payload["type"] == "layout" {
+                return (*got.payload).clone();
+            }
+        }
+    })
+    .await
+    .expect("published");
+    assert_eq!(heard, json!({"type": "layout", "layout": next}));
     // anything but `layout` is not the page's to change, and a type the group does not code is refused
     let r = op(&kernel, "g", json!({"type": "web_call", "payload": {"type": "update_agent", "layout": next, "display_name": "x"}})).await;
     assert_eq!(r["reason"], "bad_arg", "{r}");

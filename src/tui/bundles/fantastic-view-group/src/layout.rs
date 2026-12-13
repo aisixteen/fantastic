@@ -321,7 +321,9 @@ mod tests {
     #[test]
     fn normalize_drops_a_repeated_agent_and_clamps_the_active_tab() {
         let t = Node::Tabs { active: 9, items: vec![Node::leaf("a"), Node::leaf("a"), Node::leaf("b")] };
-        assert_eq!(t.normalize(), Some(tabs(&["a", "b"], 1)));
+        assert_eq!(t.normalize(), Some(tabs(&["a", "b"], 0)), "an active tab that is none is the first");
+        let t = Node::Tabs { active: 2, items: vec![Node::leaf("a"), Node::leaf("a"), Node::leaf("b")] };
+        assert_eq!(t.normalize(), Some(tabs(&["a", "b"], 1)), "the shown one stays shown");
         assert_eq!(Node::of(Some(&serde_json::json!({"kind": "nope"}))), None);
     }
 }
