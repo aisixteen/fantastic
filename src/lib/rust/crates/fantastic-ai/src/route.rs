@@ -675,7 +675,7 @@ fn peer_schemas_wanted(kernel: &Arc<Kernel>, routed: &Routed) -> Vec<(String, St
     let calls = calls_of(crate::grammar::Grammar::shipped(), &routed.text);
     let mut out: Vec<(String, String)> = Vec::new();
     for call in fan_out(calls, routed.message_id) {
-        if CONTROL_CALLS.contains(&call.name.as_str()) {
+        if control(&call.name) {
             continue;
         }
         let args = &call.arguments;
@@ -815,7 +815,7 @@ async fn route_typed(self_id: AgentId, kernel: Arc<Kernel>, routed: Routed, peer
     }
 
     for call in calls {
-        if CONTROL_CALLS.contains(&call.name.as_str()) {
+        if control(&call.name) {
             // CONTROL CALLS, not dispatches. `done` ends the answer: nothing more
             // now, the next message wakes the agent; `inquiry_answer` hands this
             // pass's answer back to whoever sent the inquiry (the `inquiry` verb
@@ -1484,10 +1484,14 @@ pub(crate) fn acts(text: &str) -> bool {
     calls_of(crate::grammar::Grammar::shipped(), text).iter().any(acting)
 }
 
-/// The calls that are not dispatches: they end or answer the chain, (`keep`)
-/// note a reply for its fold, (`line_summary`) say in one line what the chat does now, or
-/// (`stop`) end the chain as failed with a reason.
-const CONTROL_CALLS: [&str; 5] = ["done", "inquiry_answer", "keep", "line_summary", "stop"];
+/// Whether `name` is a control call, not a dispatch: every tool but `send` ends or answers
+/// the chain, (`keep`) notes a reply for its fold, (`line_summary`) says in one line what
+/// the chat does now, or (`stop`) ends the chain as failed with a reason. A call's name is
+/// a tool id ([`crate::tool_parse::TOOLS`]); which tools a chat is offered is its grammar's
+/// (#709), so no second list is kept here.
+fn control(name: &str) -> bool {
+    name != "send"
+}
 
 /// What the asker of an inquiry is told of a failed pass: the agent and why.
 pub(crate) fn pass_failed(self_id: &AgentId, why: &str) -> String {
@@ -1510,6 +1514,15 @@ pub(crate) async fn give_up(kernel: &Arc<Kernel>, self_id: &AgentId, client_id: 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #709 item 2: no second list of control calls is kept; every tool but `send` is one,
+    /// `line_summary` included, whatever a chat is offered.
+    #[test]
+    fn every_tool_but_send_is_a_control_call() {
+        for t in crate::tool_parse::TOOLS {
+            assert_eq!(control(t), t != "send", "{t}");
+        }
+    }
 
     #[test]
     fn no_payload_error_is_quoted() {

@@ -8,10 +8,35 @@
 
 use serde_json::{json, Value};
 
+/// The product's call grammar, as shipped (`fantastic-ai/src/res/grammar.json`): the
+/// harness reads its thought tags from the same resource file the product loads, and
+/// still never links the product (#760).
+const SHIPPED_GRAMMAR: &str = include_str!("../../../src/lib/rust/crates/fantastic-ai/src/res/grammar.json");
+
+/// The thought tags of [`SHIPPED_GRAMMAR`]: `think.open`, `think.close`.
+fn think_tags() -> &'static (String, String) {
+    static T: std::sync::OnceLock<(String, String)> = std::sync::OnceLock::new();
+    T.get_or_init(|| {
+        let g: Value = serde_json::from_str(SHIPPED_GRAMMAR).expect("the shipped grammar is JSON");
+        let tag = |k: &str| match g["think"][k].as_str() {
+            Some(t) if !t.is_empty() => t.to_string(),
+            _ => panic!("the shipped grammar has no think.{k}"),
+        };
+        (tag("open"), tag("close"))
+    })
+}
+
 /// A thought opener.
-pub const THINK_OPEN: &str = concat!("<", "think", ">");
+#[must_use]
+pub fn think_open() -> &'static str {
+    &think_tags().0
+}
+
 /// A thought closer.
-pub const THINK_CLOSE: &str = concat!("</", "think", ">");
+#[must_use]
+pub fn think_close() -> &'static str {
+    &think_tags().1
+}
 
 /// Blank a string, keeping its newlines and its byte length.
 fn blank(s: &str) -> String {
@@ -24,17 +49,17 @@ fn blank(s: &str) -> String {
 pub fn blank_thinking(text: &str) -> String {
     let mut out = String::new();
     let mut at = 0;
-    while let Some(off) = text[at..].find(THINK_OPEN) {
-        let body = at + off + THINK_OPEN.len();
+    while let Some(off) = text[at..].find(think_open()) {
+        let body = at + off + think_open().len();
         out.push_str(&text[at..body]);
-        let stop = text[body..].find(THINK_CLOSE).map_or(text.len(), |p| body + p);
+        let stop = text[body..].find(think_close()).map_or(text.len(), |p| body + p);
         out.push_str(&blank(&text[body..stop]));
         at = stop;
         if at == text.len() {
             return out;
         }
-        out.push_str(THINK_CLOSE);
-        at += THINK_CLOSE.len();
+        out.push_str(think_close());
+        at += think_close().len();
     }
     out.push_str(&text[at..]);
     out
@@ -147,8 +172,8 @@ fn is_call(v: &Value) -> bool {
 fn stray_end(text: &str) -> usize {
     let (mut i, mut start) = (0usize, 0usize);
     loop {
-        let open = text[i..].find(THINK_OPEN).map(|r| i + r);
-        let close = text[i..].find(THINK_CLOSE).map(|r| i + r);
+        let open = text[i..].find(think_open()).map(|r| i + r);
+        let close = text[i..].find(think_close()).map(|r| i + r);
         let marker = open.into_iter().chain(close).min();
         // a native block or a call before the next marker is skipped whole
         let native = NATIVE.iter().filter_map(|(o, c)| text[i..].find(o).map(|r| (i + r, o.len(), *c))).min_by_key(|(k, _, _)| *k);
@@ -171,12 +196,12 @@ fn stray_end(text: &str) -> usize {
             continue;
         }
         match (open, close) {
-            (Some(o), Some(c)) if o < c => match text[o + THINK_OPEN.len()..].find(THINK_CLOSE) {
-                Some(r) => i = o + THINK_OPEN.len() + r + THINK_CLOSE.len(),
+            (Some(o), Some(c)) if o < c => match text[o + think_open().len()..].find(think_close()) {
+                Some(r) => i = o + think_open().len() + r + think_close().len(),
                 None => return start,
             },
             (_, Some(c)) => {
-                start = c + THINK_CLOSE.len();
+                start = c + think_close().len();
                 i = start;
             }
             _ => return start,
@@ -312,10 +337,20 @@ mod tests {
         let done = render("done", &json!({}));
         assert!(scan(&format!("```\n{done}\n```")).is_empty(), "a call in a fence is a mention");
         assert!(scan(&format!("use `{done}` to end")).is_empty(), "a call in backticks is a mention");
-        assert!(scan(&format!("<think>{done}</think>")).is_empty(), "a call in thinking is thinking");
+        assert!(scan(&format!("{}{done}{}", think_open(), think_close())).is_empty(), "a call in thinking is thinking");
         assert!(scan(r#"{"name":"Bob","age":3}"#).is_empty(), "an object naming no tool is prose");
         assert_eq!(scan(&format!("ok {done}")).len(), 1);
         let cut = r#"{"name":"send","arguments":{"routing""#;
         assert!(!scan(cut)[0].closed);
     }
+
+    #[test]
+    fn the_think_tags_are_the_shipped_grammar_s() {
+        let g: Value = serde_json::from_str(SHIPPED_GRAMMAR).unwrap();
+        assert_eq!(think_open(), g["think"]["open"]);
+        assert_eq!(think_close(), g["think"]["close"]);
+        let t = format!("{}x{}y", think_open(), think_close());
+        assert_eq!(blank_thinking(&t), format!("{} {}y", think_open(), think_close()));
+    }
+
 }
