@@ -4,7 +4,7 @@
 //! the tree only names ids, the agent tree stays as it is.
 //!
 //! Two verbs, coarse only: `dock {id, target, zone}` and `undock {id}`. With one member left
-//! the group deletes itself and that agent's own cell is drawn again. The page's own edits (a
+ The page's own edits (a
 //! resized split, a tab clicked) come through its `web_call` as `update_agent {layout}`. Every
 //! change of the layout is announced on the group's own inbox (`layout {layout}`), which the
 //! page view and the canvas read; the view itself is `view_group_renderer.js`, compiled in.
@@ -14,7 +14,7 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use fantastic_kernel::bundle::{BundleError, Handler, Reply};
 use fantastic_kernel::refusal::{refusal, BAD_ARG, NOT_FOUND};
-use fantastic_kernel::{AgentId, Item, Kernel};
+use fantastic_kernel::{AgentId, Kernel};
 use serde_json::{json, Map, Value};
 
 /// The `handler_module` this bundle answers to.
@@ -43,24 +43,17 @@ fn current(kernel: &Kernel, id: &AgentId) -> Option<Node> {
 }
 
 /// Make `next` the group's layout: written as the group's own record, announced on its inbox.
-/// Fewer than two members left (or none): the group is no group, and is deleted.
+/// With fewer than two members the group is no group: it says so (`alone`), and whoever drew it
+/// deletes it. A group cannot delete itself (`delete_agent` refuses an agent that deletes
+/// itself: "ask whoever created it"), and the canvas that made it is the page's to ask.
 async fn apply(kernel: &Arc<Kernel>, id: &AgentId, next: Option<Node>) -> Value {
-    match next {
-        Some(tree) if tree.members().len() >= 2 => {
-            let layout = tree.json();
-            let mut patch = Map::new();
-            patch.insert("layout".to_string(), layout.clone());
-            kernel.write_own(id, patch, |_| async {}).await;
-            kernel.emit(id, json!({"type": "layout", "layout": layout})).await;
-            json!({"layout": layout})
-        }
-        _ => {
-            // nothing deletes itself ... but its own call to the kernel is judged as any is
-            let item = Item::new(AgentId::from("kernel"), json!({"type": "delete_agent", "id": id.as_str()}));
-            kernel.call_then(item, |out| async move { eprintln!("DELDBG {}", out.result) }).await;
-            json!({"deleted": true, "layout": null})
-        }
-    }
+    let layout = next.as_ref().map_or(Value::Null, Node::json);
+    let alone = next.as_ref().map_or(true, |t| t.members().len() < 2);
+    let mut patch = Map::new();
+    patch.insert("layout".to_string(), layout.clone());
+    kernel.write_own(id, patch, |_| async {}).await;
+    kernel.emit(id, json!({"type": "layout", "layout": layout})).await;
+    json!({"layout": layout, "alone": alone})
 }
 
 /// `dock`.

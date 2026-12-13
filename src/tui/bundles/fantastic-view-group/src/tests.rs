@@ -2,6 +2,7 @@
 //! itself with one member left.
 
 use super::*;
+use fantastic_kernel::Item;
 use serde_json::json;
 
 /// A test call as the operator: the settle's reply.
@@ -47,15 +48,6 @@ async fn layout_is(kernel: &Arc<Kernel>, want: &Value) {
     assert!(waited.is_ok(), "the record never held {want}");
 }
 
-async fn gone(kernel: &Arc<Kernel>) {
-    let waited = tokio::time::timeout(std::time::Duration::from_secs(60), async {
-        while kernel.exists("g") {
-            tokio::task::yield_now().await;
-        }
-    })
-    .await;
-    assert!(waited.is_ok(), "the group was not deleted");
-}
 
 #[tokio::test]
 async fn reflect_names_the_layout_and_its_members_and_carries_no_view() {
@@ -106,11 +98,15 @@ async fn undock_takes_one_out_and_the_group_stays_while_two_remain() {
 }
 
 #[tokio::test]
-async fn with_one_member_left_the_group_deletes_itself() {
+async fn with_one_member_left_the_reply_says_alone_and_the_group_is_not_left_to_delete_itself() {
     let kernel = world(two()).await;
     let r = op(&kernel, "g", json!({"type": "undock", "id": "t1"})).await;
+    let lone = json!({"kind": "leaf", "id": "t2"});
+    assert_eq!((&r["alone"], &r["layout"]), (&json!(true), &lone), "{r}");
+    layout_is(&kernel, &lone).await;
+    // an agent cannot delete itself (the kernel refuses): whoever made it deletes it
+    let r = op(&kernel, "kernel", json!({"type": "delete_agent", "id": "g"})).await;
     assert_eq!(r["deleted"], json!(true), "{r}");
-    gone(&kernel).await;
 }
 
 #[tokio::test]

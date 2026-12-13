@@ -6,7 +6,7 @@ use serde::Deserialize;
 
 use crate::layout::Zone;
 
-/// Dock agent `id` onto `target`, one of the group's members: the centre is a tab beside it, an edge a split on that side. An agent already among the target's tabs is only shown. The agent keeps its place in the agent tree. Answers {layout}; the group with one member left deletes itself, answering {deleted: true}.
+/// Dock agent `id` onto `target`, one of the group's members: the centre is a tab beside it, an edge a split on that side. An agent already among the target's tabs is only shown. The agent keeps its place in the agent tree. Answers {layout, alone}; `alone` is true when fewer than two members are left: the group is then no group, and the canvas deletes it.
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Dock {
@@ -20,7 +20,7 @@ pub struct Dock {
     pub zone: Zone,
 }
 
-/// Take agent `id` out of the group; its own cell is drawn again. The group with one member left deletes itself. Answers {layout}, or {deleted: true}.
+/// Take agent `id` out of the group; its own cell is drawn again. Answers {layout, alone}; `alone` is true when fewer than two members are left: the group is then no group, and the canvas deletes it.
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Undock {
