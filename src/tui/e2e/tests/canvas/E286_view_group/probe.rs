@@ -79,7 +79,9 @@ async fn run(rig: &mut Rig, r: &mut Checks, info: &mut Map<String, Value>) -> Re
         let dock = ui.at(&[fantastic_e2e::ui::Q::part("dock")]);
         let Some(dr) = dock.rect().await? else { return Ok(()) };
         drag(&pg, &ui, "g_c", (dr.x + dr.w * 0.95, dr.y + dr.h * 0.5)).await?;
-        let split = ui.until(20.0, || async { ui.at(&[fantastic_e2e::ui::Q::part("leaf")]).present().await }).await?;
+        let leaf_c = ui.at(&[fantastic_e2e::ui::Q::of("g_c", "leaf")]);
+        let split = ui.until(20.0, || leaf_c.present()).await?;
+        eprintln!("TOAST {}", pg.js("[...document.body.children].filter((e) => e.className === 'canvas-toast').map((e) => e.textContent)").await?);
         r.set("b1 an edge drop makes a split", split);
         // c) a click on the second tab shows it
         let tab = ui.at(&[fantastic_e2e::ui::Q::keyed("tab")]);
