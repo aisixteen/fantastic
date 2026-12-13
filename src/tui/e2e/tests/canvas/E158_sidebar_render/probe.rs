@@ -10,7 +10,7 @@
 
 use fantastic_e2e::browser::canvas::web_call;
 use fantastic_e2e::browser::ordered_checks::{page_errors, Checks};
-use fantastic_e2e::browser::rig::Rig;
+use fantastic_e2e::browser::rig::{Rig, FOLDER};
 use fantastic_e2e::cdp::Page;
 use fantastic_e2e::mocks::{newest_message, Mock, Plan, DONE};
 use fantastic_e2e::probe::{Ctx, Probe};
@@ -63,15 +63,6 @@ fn responder(req: &Value) -> (String, Plan) {
     }
     (format!("ok {DONE}"), Plan::default())
 }
-
-/// A vllm chat on the stub. `transport_retries` 1: a dropped stream is retried once
-/// (Working, retrying), then the call fails (Failed), so the badge stays to be looked at.
-fn chat_record(cid: &str, stub_url: &str) -> Value {
-    json!({"id": cid, "handler_module": "vllm_backend.tools", "endpoint": stub_url, "model": "stub",
-           "context_window": 32768, "max_tokens": 4096, "kv_slots": 4, "kv_overflow": "evict",
-           "transport_retries": 1})
-}
-
 
 fn starts(v: &Value, p: &str) -> bool {
     v.as_str().is_some_and(|s| s.starts_with(p))
@@ -384,35 +375,26 @@ async fn drive(rig: &mut Rig, pg: &Page, r: &mut Checks, info: &mut Map<String, 
     Ok(())
 }
 
-/// The two chats, made as the canvas makes every AI (its `create`, the page's web_call). Their
-/// lines (the person's `inquiry` and `inquiries`, A's `send` on B) are the holder's to hand out,
-/// not the page's (#918): the operator writes them on the records with the host stopped, before
-/// the page loads.
+/// The two chats, SEEDED as record files under the canvas, as products declare agents: each chat
+/// (`ai_chat.tools`), its provider beneath it, every line declared in the record itself (the person's
+/// `inquiry` and `inquiries`, the peer's `send`, the chat's memory, prompt file and provider). The
+/// host is down while they are written and boots on them.
 async fn make_chats(rig: &mut Rig, stub_url: &str, info: &mut Map<String, Value>) -> Result<()> {
-    let b = rig.web_call("canvas_root", "canvas_root", json!({"type": "create", "record": chat_record(B, stub_url)})).await?;
-    let a = rig.web_call("canvas_root", "canvas_root", json!({"type": "create", "record": chat_record(A, stub_url)})).await?;
-    info.insert("made".into(), json!([b, a]));
     let asks = json!({"call": ["inquiry", "inquiries"]});
-    // a chat's own lines (its memory, its provider) land on its record a moment after the create answers
-    for id in [A, B] {
-        let held = |rig: &Rig| rig.host_record(id).is_some_and(|rec| rec["can"]["memory"].is_object());
-        let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
-        while !held(rig) && std::time::Instant::now() < end {
-            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-        }
-        if !held(rig) {
-            return Err(format!("{id}: the record never got its own lines").into());
-        }
-    }
-    let mut can_a = rig.host_record(A).and_then(|rec| rec.get("can").cloned()).unwrap_or_else(|| json!({}));
-    let mut can_b = rig.host_record(B).and_then(|rec| rec.get("can").cloned()).unwrap_or_else(|| json!({}));
-    can_a["user"] = asks.clone();
-    can_a[B] = json!({"call": ["send"]});
-    can_b["user"] = asks;
-    can_b[A] = json!({"call": ["send"]});
+    let mem = json!({"call": ["append", "read", "copy", "search"]});
     rig.stop().await;
-    rig.patch_host_agent(B, &json!({"can": can_b}))?;
-    rig.patch_host_agent(A, &json!({"can": can_a}))?;
+    for (id, peer) in [(B, A), (A, B)] {
+        let provider = format!("{id}_provider");
+        let chat = json!({"id": id, "handler_module": "ai_chat.tools", "model": "stub", "context_window": 32768, "max_tokens": 4096,
+            "transport_retries": 1, "memory_store_id": "memory", "file_bridge_id": "prompt_file", "system_prompt_file": "prompt.md",
+            "provider_id": provider,
+            "can": {"user": asks, "memory": mem, "prompt_file": {"call": ["read", "watch"]}, provider.as_str(): {"call": ["complete", "watch", "capabilities"]}, peer: {"call": ["send"]}}});
+        let backend = json!({"id": provider, "handler_module": "vllm_backend.tools", "endpoint": stub_url, "model": "stub", "context_window": 32768,
+            "kv_slots": 4, "kv_overflow": "evict", "memory_store_id": "memory", "can": {"memory": mem}});
+        rig.seed_host_agent(FOLDER, &chat)?;
+        rig.seed_host_agent(&format!("{FOLDER}/agents/{id}"), &backend)?;
+    }
+    info.insert("seeded".into(), json!([A, B]));
     rig.start().await
 }
 
