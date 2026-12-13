@@ -575,6 +575,23 @@ impl<'p> Canvas<'p> {
         self.ui.expect(&format!("canvas.set_view_mode({mode})"), ACT_S, || self.is_mode(mode)).await
     }
 
+    /// A spot on the bare canvas near (x, y) (page coordinates): nothing but the canvas under it, with room for a cell to the right and below it. `None` when there is none.
+    ///
+    /// # Errors
+    /// The page's.
+    pub async fn free_spot(&self, x: f64, y: f64) -> crate::Result<Option<(f64, f64)>> {
+        let body = format!(
+            "(() => {{ const pane = one({}); const inFrame = (e) => {{ for (let n = e; n; n = n.parentNode || n.host) if (n.dataset && n.dataset.part === 'frame') return true; return false; }}; \
+             const ok = (x, y) => {{ if (x < 20 || y < 20 || x > innerWidth - 520 || y > innerHeight - 420) return false; const t = top(x, y); return !!t && within(pane, t) && !inFrame(t); }}; \
+             const pts = []; for (let gx = 20; gx < innerWidth - 520; gx += 40) for (let gy = 20; gy < innerHeight - 420; gy += 40) pts.push([gx, gy]); \
+             pts.sort((a, b) => Math.hypot(a[0] - {x}, a[1] - {y}) - Math.hypot(b[0] - {x}, b[1] - {y})); \
+             if (ok({x}, {y})) return [{x}, {y}]; return pts.find((p) => ok(p[0], p[1])) || null; }})()",
+            js_path(&[Q::part("canvas")])
+        );
+        let v = self.ui.run("canvas.free_spot", &body).await?;
+        Ok(v.as_array().and_then(|a| Some((a.first()?.as_f64()?, a.get(1)?.as_f64()?))))
+    }
+
     /// The agents with a frame on the canvas, in page order.
     ///
     /// # Errors
@@ -1006,7 +1023,7 @@ impl<'p> AgentsList<'p> {
     /// # Errors
     /// The page's.
     pub async fn has_title(&self) -> crate::Result<bool> {
-        self.ui.at(&[Self::root(), Q::part("title")]).present().await
+        self.ui.at(&[Q::part("title")]).present().await
     }
 
     /// Whether the list has its filter box.

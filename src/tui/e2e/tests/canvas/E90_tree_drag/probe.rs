@@ -117,6 +117,8 @@ async fn run(rig: &mut Rig, r: &mut Checks, info: &mut Map<String, Value>, revea
         // the page opens in fit (#905); the drops land on the free canvas, which a person picks with the view switch
         ui.expect("the canvas", 30.0, || async { ui.canvas().present().await }).await?;
         ui.canvas().set_view_mode("spatial").await?;
+        // the cells move to their own places when the view changes: the click lands once they are still
+        pg.frames(30).await?;
 
         // a) the tree lists both agents; both cells draw
         // the tree cell is on screen before its first verb: a verb to a cell not yet mounted is refused

@@ -15,7 +15,6 @@ use fantastic_e2e::browser::ordered_checks::{page_errors, Checks};
 use fantastic_e2e::browser::rig::Rig;
 use fantastic_e2e::cdp::Page;
 use fantastic_e2e::fixtures::line_fold::DONE;
-use fantastic_e2e::fixtures::provider;
 use fantastic_e2e::mocks::Mock;
 use fantastic_e2e::probe::{Ctx, Probe};
 use fantastic_e2e::ui::Ui;
@@ -26,7 +25,6 @@ use serde_json::{json, Map, Value};
 pub const PROBE: Probe = Probe { id: "embed_cards", endpoints: &[], roster: &[], run: |ctx| Box::pin(main(ctx)) };
 
 const CANVAS: &str = "canvas_root";
-const PROV: &str = "prov_e298";
 const CHAT: &str = "chat_e298";
 const OTHER: &str = "other_e298";
 const TERM: &str = "term_e298";
@@ -35,9 +33,9 @@ fn call(name: &str, args: &Value) -> String {
     json!({"name": name, "arguments": args}).to_string()
 }
 
-fn chat_record(id: &str, x: i64) -> Value {
-    json!({"id": id, "handler_module": "ai_chat.tools", "provider_id": PROV, "model": "stub", "max_tokens": 4096, "context_window": 32768,
-           "system_prompt": "You are a test chat.", "can": {PROV: provider()}, "x": x, "y": 40, "w": 440, "h": 520})
+fn chat_record(id: &str, endpoint: &str, x: i64) -> Value {
+    json!({"id": id, "handler_module": "vllm_backend.tools", "endpoint": endpoint, "model": "stub", "context_window": 32768, "max_tokens": 4096,
+           "kv_slots": 4, "kv_overflow": "evict", "x": x, "y": 40, "w": 440, "h": 520})
 }
 
 async fn drive(stub: &Mock, pg: &Page, r: &mut Checks, info: &mut Map<String, Value>) -> Result<()> {
@@ -64,9 +62,8 @@ async fn drive(stub: &Mock, pg: &Page, r: &mut Checks, info: &mut Map<String, Va
 
 async fn run(rig: &mut Rig, stub: &Mock, r: &mut Checks, info: &mut Map<String, Value>) -> Result<()> {
     rig.init(&[], &[], false).await?;
-    rig.seed(CANVAS, &json!({"id": PROV, "handler_module": "vllm_backend.tools", "endpoint": stub.url(), "model": "stub", "context_window": 32768, "kv_slots": 4, "kv_overflow": "evict"})).await?;
-    rig.seed(CANVAS, &chat_record(CHAT, 40)).await?;
-    rig.seed(CANVAS, &chat_record(OTHER, 520)).await?;
+    rig.seed(CANVAS, &chat_record(CHAT, &stub.url(), 40)).await?;
+    rig.seed(CANVAS, &chat_record(OTHER, &stub.url(), 520)).await?;
     rig.seed(CANVAS, &json!({"id": TERM, "handler_module": "exec_bridge.tools", "cwd": ".", "inherit_env": ["*"], "shell": "login", "x": 1000, "y": 40, "w": 480, "h": 320})).await?;
     let st = rig.cell_call(TERM, json!({"type": "start", "pty": {"cols": 80, "rows": 24}})).await?;
     if let Some(e) = st.get("error") {

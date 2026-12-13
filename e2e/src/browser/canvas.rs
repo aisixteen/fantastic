@@ -467,6 +467,12 @@ pub async fn step(run: &Value, page: &Page, host: &mut Host, cwd: &Path, url: &s
         let ui = Ui::new(page);
         let before = kind_cells(&ui, kind).await?;
         let (x, y) = (num(&d["x"]), num(&d["y"]));
+        // the scenario's spot is the canvas pane's own; the nearest bare spot is the one used (columns and docks may cover the rest)
+        let origin = ui.canvas().pane().rect().await?.map_or((0.0, 0.0), |r| (r.x, r.y));
+        let Some((x, y)) = ui.canvas().free_spot(origin.0 + x, origin.1 + y).await? else {
+            bad.push(format!("no bare spot on the canvas for the {kind}"));
+            return Ok(bad);
+        };
         // the double click opens the SPOT INPUT (after the presets' host call): `kind` is typed into it and Enter placed
         if let Err(e) = ui.popup().spot(x, y, kind).await {
             bad.push(format!("no {kind} placed from the action popup: {e}"));
@@ -502,7 +508,14 @@ pub async fn step(run: &Value, page: &Page, host: &mut Host, cwd: &Path, url: &s
     }
     // ✕ HIDES the cell (the agent lives on); "delete" is Shift+✕ (the agent goes too)
     if crate::value::truthy(&run["close"]) {
-        let close = Ui::new(page).cell(&first_cell(cwd).unwrap_or_default()).part("close");
+        let cell = Ui::new(page).cell(&first_cell(cwd).unwrap_or_default());
+        // a cell under another one: a click on its head raises it first
+        if let Some(h) = cell.part("frame-head").rect().await? {
+            page.mouse("mouseMoved", h.x + h.w / 2.0 - 40.0, h.y + h.h / 2.0, 0, 0).await?;
+            page.mouse("mousePressed", h.x + h.w / 2.0 - 40.0, h.y + h.h / 2.0, 1, 0).await?;
+            page.mouse("mouseReleased", h.x + h.w / 2.0 - 40.0, h.y + h.h / 2.0, 1, 0).await?;
+        }
+        let close = cell.part("close");
         if run["close"] == "delete" {
             close.click_shift().await?;
         } else {
@@ -517,7 +530,10 @@ pub async fn step(run: &Value, page: &Page, host: &mut Host, cwd: &Path, url: &s
         state.prev_backend = Some(members(cwd).first().map_or(Value::Null, |m| m["id"].clone()));
         let ui = Ui::new(page);
         let id = first_cell(cwd).unwrap_or_default();
-        if let Err(e) = ui.cell(&id).part(part).click().await {
+        // after a restart the page draws the terminal anew: its part is waited for
+        let target = ui.cell(&id).part(part);
+        ui.until(30.0, || async { target.present().await }).await?;
+        if let Err(e) = target.click().await {
             bad.push(format!("nothing shown to click at {part}: {e}"));
         }
     }

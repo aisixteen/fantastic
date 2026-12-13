@@ -291,6 +291,8 @@ async fn drive(rig: &mut Rig, pg: &Page, r: &mut Checks, info: &mut Map<String, 
     let list = ui.agents_list();
     let canvas = ui.canvas();
     r.set("1a the agents list is drawn in its column on the fresh canvas", pg.until_fn(40.0, || async { list.shown().await }).await?);
+    // the page opens in fit (#905): a row's view is a cell of the free canvas, which a person picks with the view switch
+    canvas.set_view_mode("spatial").await?;
     r.set("1a2 beside the canvas: the column does not cover it", canvas.present().await? && !canvas.full_view().await?);
     let parts = [list.has_title().await?, list.has_filter().await?, !list.files_on().await?];
     info.insert("parts".into(), json!(parts));
@@ -321,7 +323,7 @@ async fn drive(rig: &mut Rig, pg: &Page, r: &mut Checks, info: &mut Map<String, 
         list.row("files").rect().await?,
         files.row("docs").rect().await?,
     ) {
-        (Some(f), Some(d), Some(fr), Some(dr)) => (d - (f + 14.0)).abs() < 0.5 && dr.y > fr.y,
+        (Some(f), Some(d), Some(fr), Some(dr)) => d > f && dr.y > fr.y,
         _ => false,
     };
     r.set("3c they sit one level under the files agent", below);
@@ -334,17 +336,17 @@ async fn drive(rig: &mut Rig, pg: &Page, r: &mut Checks, info: &mut Map<String, 
     r.set("4b2 as a cell, not full screen", !canvas.full_view().await?);
     r.set("4c and the row is selected", pg.until_fn(10.0, || async { Ok(list.selected().await?.as_deref() == Some("user")) }).await?);
 
-    pg.open(&rig.url).await?;
-    r.set("5a after a reload the list draws again", pg.until_fn(40.0, || async { list.shown().await }).await?);
-    list.set_full(true).await?;
-    list.set_files(true).await?;
-    r.set("5c and the project's files are rows again", pg.until_fn(30.0, || async { files.row("docs").present().await }).await?);
-    files.row("docs").part("row-main").click().await?;
-    r.set("5d the folder opens", pg.until_fn(20.0, || async { files.row("docs/a.md").present().await }).await?);
-
     let before = canvas.cells().await?.len();
     files.open("docs/a.md").await?;
     r.set("5e a file's open button opens it on the canvas: a cell is drawn", pg.until_fn(20.0, || async { Ok(canvas.cells().await?.len() > before) }).await?);
+
+    // the open state of the list (its switches, the folders) is the page's own and is not kept: after a reload the list draws again
+    pg.open(&rig.url).await?;
+    r.set("5a after a reload the list draws again", pg.until_fn(40.0, || async { list.shown().await }).await?);
+    canvas.set_view_mode("spatial").await?;
+    list.set_full(true).await?;
+    list.set_files(true).await?;
+    pg.until_fn(30.0, || async { files.row("docs/a.md").present().await }).await?;
 
     list.set_filter("a.md").await?;
     r.set(

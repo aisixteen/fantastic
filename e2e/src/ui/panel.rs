@@ -284,10 +284,12 @@ impl<'p> Ui<'p> {
         set(&mut r, "build_clicked", c);
         let v = get(&r, "build_clicked") && pg.until_fn(20.0, || has("built: Hello v1")).await?;
         set(&mut r, "build_logged", v);
+        println!("reactive build_logged: {v}");
         let c = self.press_panel_button("run", 8.0).await?;
         set(&mut r, "run_clicked", c);
         let v = get(&r, "run_clicked") && pg.until_fn(20.0, || has(r"(?i)\brunning\b")).await?;
         set(&mut r, "run_status", v);
+        println!("reactive run_status: {v}");
         let v = get(&r, "run_clicked") && pg.until_fn(25.0, || app_shows("Hello v1")).await?;
         set(&mut r, "app_shown", v);
         if get(&r, "run_clicked") && !get(&r, "app_shown") {
@@ -304,13 +306,16 @@ impl<'p> Ui<'p> {
         set(&mut r, "stop_clicked", c);
         let v = get(&r, "stop_clicked") && pg.until_fn(20.0, || has(r"(?i)\bstopped\b|\bexited\b|\bdone\b")).await?;
         set(&mut r, "stop_status", v);
+        println!("reactive stop_status: {v}");
         std::fs::write(proj.join("app").join("title.txt"), "Hello v2")?;
         let rebuild = self.press_panel_button("build", 8.0).await?;
         let v = rebuild && pg.until_fn(20.0, || has("built: Hello v2")).await?;
         set(&mut r, "rebuilt", v);
+        println!("reactive rebuilt: {v}");
         let rerun = self.press_panel_button("run", 8.0).await?;
         let v = rerun && pg.until_fn(25.0, || app_shows("Hello v2")).await?;
         set(&mut r, "app_changed", v);
+        println!("reactive app_changed: {v}");
         self.press_panel_button("stop", 8.0).await?;
         Ok(r)
     }
