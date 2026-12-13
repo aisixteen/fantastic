@@ -148,8 +148,6 @@ mod tests_credentials;
 #[cfg(test)]
 mod tests_folds;
 #[cfg(test)]
-mod tests_force;
-#[cfg(test)]
 mod tests_model_window;
 #[cfg(test)]
 mod tests_pause;

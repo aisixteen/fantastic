@@ -6835,6 +6835,9 @@ mod autofold;
 mod keep;
 #[path = "tests_stall.rs"]
 mod stall;
+/// A `send` with `force` (#1103).
+#[path = "tests_force.rs"]
+mod force;
 /// The `stop` call: the harness's and the model's (#766).
 #[path = "tests_stopped.rs"]
 mod stopped;
