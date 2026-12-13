@@ -117,6 +117,8 @@ async fn world(name: &str) -> (Host, PathBuf) {
     kernel.bundles.register("painted.tools", Painted);
     kernel.bundles.register("late.tools", Late);
     kernel.bundles.register("plain.tools", Plain);
+    // a stand-in under the view group's bundle name: the canvas reads only its `layout`
+    kernel.bundles.register("view_group.tools", Plain);
     kernel.bundles.register("keyer.tools", Keyer);
     let kernel = Arc::new(kernel);
     let mut meta = Map::new();
@@ -660,5 +662,23 @@ async fn a_page_key_is_set_only_when_the_leg_holds_the_store_line() {
     // the keyer holds no line of its own on `creds`: the call is the page leg's
     let r = ask().await;
     assert_eq!(r["pong"], true, "the line lets the call reach the store: {r}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_view_group_left_with_one_member_is_deleted_by_its_canvas() {
+    let (h, dir) = world("lonegroup").await;
+    let two = json!({"type": "tabs", "active": 0, "items": [{"id": "a"}, {"id": "b"}]});
+    make(&h, MAIN, "g1", "view_group.tools", json!({"layout": two})).await;
+    until("g1 placed", || place(&h, MAIN, "g1")).await;
+    // two members: an update keeps the group
+    let r = op(&h, "kernel", json!({"type": "update_agent", "id": "g1", "layout": two})).await;
+    assert!(r.get("error").is_none(), "{r}");
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    assert!(h.kernel.exists("g1"), "a group of two stays");
+    // one member left: its canvas deletes it
+    let r = op(&h, "kernel", json!({"type": "update_agent", "id": "g1", "layout": {"id": "a"}})).await;
+    assert!(r.get("error").is_none(), "{r}");
+    until("g1 deleted", || (!h.kernel.exists("g1")).then_some(())).await;
     let _ = std::fs::remove_dir_all(&dir);
 }

@@ -6,7 +6,7 @@
 
 import { insert, members, normalize } from "./dock.js";
 import { createDnd } from "./dock_dnd.js";
-import { bookWith, columnsKey, columnsOf, columnsRead, dockedOf, dropSteps, isGroup, lonely, marksOf, onlyAgent, outSteps, releaseSteps, swept } from "./dock_state.js";
+import { bookWith, columnsKey, columnsOf, columnsRead, dockedOf, dropSteps, isGroup, marksOf, onlyAgent, outSteps, releaseSteps, swept } from "./dock_state.js";
 import { mountDock } from "./dock_view.js";
 
 /** The strip at the canvas's top the view switch sits in. */
@@ -28,11 +28,6 @@ export function createDocking(o) {
     if (!quiet) o.redraw();
     o.tell(marksOf(docked));
   };
-  const dissolve = (group) => {
-    if (issued.has(group)) return;
-    issued.add(group);
-    void o.ask({ type: "delete", id: group });
-  };
   const watch = (group) => {
     const off = o.ws.watch(group, (p) => p["type"] === "layout" && setTree(group, normalize(p["layout"]), false));
     watching.set(group, off);
@@ -50,12 +45,13 @@ export function createDocking(o) {
     docked = dockedOf(book, cells);
     for (const [group, kept] of swept(book, cells)) {
       const key = `${group}:${JSON.stringify(kept)}`;
-      if (kept !== null && members(kept).length > 1 && !issued.has(key)) {
+      // the layout without the gone member is written; a group left with fewer than two
+      // members is deleted by its canvas on that update (the page deletes nothing itself)
+      if (!issued.has(key)) {
         issued.add(key);
-        void o.ws.call(group, { type: "update_agent", layout: kept });
-      } else if (kept === null || members(kept).length < 2) dissolve(group);
+        void o.ws.call(group, { type: "update_agent", layout: kept ?? {} });
+      }
     }
-    for (const group of lonely(book, cells)) dissolve(group);
     return docked;
   };
 

@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { leaf, members } from "../src/bundles/canvas/dock.js";
-import { GROUP, bookWith, columnsOf, columnsRead, dockedOf, dropSteps, isGroup, lonely, marksOf, onlyAgent, outSteps, pickTarget, releaseSteps, shownAs, swept } from "../src/bundles/canvas/dock_state.js";
+import { GROUP, bookWith, columnsOf, columnsRead, dockedOf, dropSteps, isGroup, marksOf, onlyAgent, outSteps, pickTarget, releaseSteps, shownAs, swept } from "../src/bundles/canvas/dock_state.js";
 
 // THE DOCK'S PAGE STATE (#1099): which cells a group hides, where a drop lands and what it does.
 
@@ -22,9 +22,8 @@ test("a group hides its members' cells; one with a single member left hides none
   assert.deepEqual([...dockedOf(bookWith(book, "g1", null), cells("g1", "a", "b"))], [], "the group's record gone");
 });
 
-test("a group with fewer than two members is lonely; a member deleted elsewhere is swept out of the layout", () => {
+test("a member deleted elsewhere is swept out of the layout", () => {
   const book = new Map([["g1", tabs(["a", "b", "c"], 1)], ["g2", leaf("x")]]);
-  assert.deepEqual(lonely(book, cells("g1", "g2", "a", "b", "c", "x")), ["g2"]);
   const out = swept(book, cells("g1", "g2", "a", "c", "x"));
   assert.deepEqual(out, [["g1", tabs(["a", "c"], 0)]]);
   assert.deepEqual(swept(book, new Map()), [], "no cell known yet: nothing swept");

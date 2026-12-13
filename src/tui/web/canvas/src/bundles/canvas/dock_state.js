@@ -42,10 +42,6 @@ export const shownAs = (docked, id) => docked.get(id) ?? id;
 /** The agents list's marks: `{member: group}`. */
 export const marksOf = (docked) => Object.fromEntries(docked);
 
-/** The groups with fewer than two members: no group, to be deleted by the canvas. */
-export function lonely(book, cells) {
-  return [...book].filter(([group, tree]) => cells.has(group) && members(tree).length < 2).map(([group]) => group);
-}
 
 /** The layouts to write because a member is no cell any more: `[group, tree]`, the tree as
  *  `normalize` leaves it (null: nothing left). Only once the cells are known. */

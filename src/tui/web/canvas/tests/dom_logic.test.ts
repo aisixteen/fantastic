@@ -83,7 +83,7 @@ const STATE = [
 const BUDGET: Record<string, number> = {
   "bundles/files/tree_panel.ts": 51,
   "bundles/canvas/canvas.ts": 148,
-  "bundles/canvas/dock_page.js": 33,
+  "bundles/canvas/dock_page.js": 29,
   "bundles/canvas/dock_view.js": 25,
   "bundles/canvas/dock_dnd.js": 4,
 };
