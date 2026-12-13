@@ -58,8 +58,6 @@ pub const PY_HELPER: &str = "src/lib/rust/crates/bundles/fantastic-py-agent/res/
 pub const DEFAULT_SIZE: (u32, u32) = (1500, 950);
 /// The narrowest page that takes over the Chrome `init()` left up.
 pub const REUSE_MIN_WIDTH: u32 = 800;
-/// A `done` (not awaiting) that holds this long ends the wait.
-pub const ENDED_HOLD_S: f64 = 3.0;
 
 /// The page size a probe's Chrome page takes in `run`, from the registry's `runs:` config.
 ///
@@ -1252,143 +1250,6 @@ pub async fn reveal(pg: &Page, log: &mut Vec<Value>, cell: &str, agent: &str, se
     Ok(shown)
 }
 
-// THE CHAT is its agent's renderer (`fantastic-ai-core` `chat_renderer.js`), drawn in the
-// shadow root of its frame's body: the dialog `#dialog` (a bubble is `.who.user > .msg` or
-// `.who.assistant > .msg`, a tool-call run `details.tools`, an inquiry `.inq`), the input
-// `#text`, `#send`, and the header state `#state` (`data-state`, `data-phase`,
-// `data-reason`; its text is the label, hidden while idle). `cell` is the chat's frame by
-// order on the page: the frames whose shadow root holds a `#dialog`.
-/// JS: the chat frames' shadow roots, in page order.
-pub const CHAT_ROOTS: &str = "[...document.querySelectorAll('.agent-frame .frame-body')].map(b=>b.shadowRoot).filter(r=>r&&r.getElementById('dialog'))";
-
-/// `expr` (JS; `d` is the chat's shadow root) evaluated against chat cell #cell; `Null`
-/// when that chat has not drawn.
-///
-/// # Errors
-/// As [`Page::js`].
-pub async fn chat_eval(pg: &Page, expr: &str, cell: usize) -> crate::Result<Value> {
-    let got = pg.js(&format!("(()=>{{const d={CHAT_ROOTS}[{cell}]; if(!d) return null; return {{v:({expr})}};}})()")).await?;
-    Ok(if got.is_object() { got["v"].clone() } else { Value::Null })
-}
-
-/// Until chat cell #cell has drawn its dialog, at most `secs`.
-///
-/// # Errors
-/// As [`chat_eval`].
-pub async fn chat_drawn(pg: &Page, secs: f64, cell: usize) -> crate::Result<bool> {
-    pg.until(&format!("!!({CHAT_ROOTS})[{cell}]"), secs).await
-}
-
-/// Send a message in chat cell #cell: type into its input and press Send.
-///
-/// # Errors
-/// As [`chat_eval`].
-pub async fn say(pg: &Page, text: &str, cell: usize) -> crate::Result<()> {
-    chat_eval(
-        pg,
-        &format!(
-            "(()=>{{const i=d.getElementById('text'); i.value={}; i.dispatchEvent(new Event('input',{{bubbles:true}})); d.getElementById('send').click(); return true;}})()",
-            serde_json::to_string(text)?
-        ),
-        cell,
-    )
-    .await?;
-    Ok(())
-}
-
-/// Until chat cell #cell's chain is OVER — its header state says idle with a reason that
-/// names no work still awaited — or, when that never arrives, until it has answered in
-/// words and gone QUIET `quiet` s.
-///
-/// # Errors
-/// As [`chat_eval`].
-pub async fn wait_quiet(pg: &Page, total: f64, quiet: f64, cell: usize) -> crate::Result<bool> {
-    let deadline = Instant::now() + Duration::from_secs_f64(total);
-    let (mut last_n, mut since) = (-1_i64, Instant::now());
-    let mut seen_live = false;
-    let mut ended: Option<Instant> = None;
-    let look = "({n: d.querySelectorAll('#dialog .msg').length, said: [...d.querySelectorAll('#dialog .who.assistant .msg')].some(m=>m.textContent.trim()), phase: d.getElementById('state')?.dataset.phase || '', reason: d.getElementById('state')?.dataset.reason || ''})";
-    while Instant::now() < deadline {
-        let got = chat_eval(pg, look, cell).await?;
-        let n = got["n"].as_i64().unwrap_or(0);
-        let said = got["said"].as_bool().unwrap_or(false);
-        let phase = got["phase"].as_str().unwrap_or("");
-        let reason = got["reason"].as_str().unwrap_or("");
-        let thinking = ["thinking", "streaming", "tool_calling"].contains(&phase);
-        if thinking {
-            seen_live = true;
-        }
-        if seen_live && said && !thinking && !reason.is_empty() {
-            let at = *ended.get_or_insert_with(Instant::now);
-            if at.elapsed().as_secs_f64() >= ENDED_HOLD_S {
-                return Ok(true);
-            }
-        } else {
-            ended = None;
-        }
-        if n != last_n || thinking {
-            last_n = n;
-            since = Instant::now();
-        } else if said && since.elapsed().as_secs_f64() >= quiet {
-            return Ok(true);
-        }
-        // NO EVENT: going QUIET is the absence of one, measured on this grain
-        tokio::time::sleep(Duration::from_millis(500)).await;
-    }
-    Ok(false)
-}
-
-/// The AI's last WORDS: its last assistant message with text, skipping one that is only
-/// call markup (a malformed call shows as text but is no answer).
-///
-/// # Errors
-/// As [`chat_eval`].
-pub async fn answer(pg: &Page, cell: usize) -> crate::Result<String> {
-    let v = chat_eval(
-        pg,
-        "(()=>{const m=[...d.querySelectorAll('#dialog .who.assistant .msg')].filter(x=>{const t=x.textContent.trim(); return t && !/^(<?\\/?call\\b[^>]*>\\s*)+$/.test(t);}); return m.length ? m[m.length-1].textContent : '';})()",
-        cell,
-    )
-    .await?;
-    Ok(v.as_str().unwrap_or("").to_string())
-}
-
-/// What chat cell #cell shows: its person and agent bubbles (text), its tool-call runs
-/// (title and verbs), its inquiry cards (question, option labels, answered) and the header's state.
-///
-/// # Errors
-/// As [`chat_eval`].
-pub async fn chat_rows(pg: &Page, cell: usize) -> crate::Result<Value> {
-    let v = chat_eval(
-        pg,
-        r#"(()=>({
-      user: [...d.querySelectorAll('#dialog .who.user .msg')].map(m=>m.textContent),
-      agent: [...d.querySelectorAll('#dialog .who.assistant .msg')].map(m=>m.textContent),
-      code: [...d.querySelectorAll('#dialog .who.assistant .msg code')].map(m=>m.textContent),
-      tools: [...d.querySelectorAll('#dialog details.tools')].map(g=>({n:g.querySelector('.n')?.textContent||'', verbs:g.querySelector('.verbs')?.textContent||'', calls:g.querySelectorAll('.call').length})),
-      inquiries: [...d.querySelectorAll('#dialog .inq')].map(q=>({q:q.querySelector('.q')?.textContent||'', options:[...q.querySelectorAll('.row > button')].map(b=>b.textContent), answered:q.classList.contains('answered'), status:q.querySelector('.st')?.textContent||''})),
-      state: {badge: d.getElementById('badge')?.dataset.state||'', badge_hidden: !!d.getElementById('badge')?.hidden, pill: d.getElementById('state')?.textContent||'', pill_hidden: !!d.getElementById('state')?.hidden},
-      name: d.getElementById('name')?.textContent||'',
-    }))()"#,
-        cell,
-    )
-    .await?;
-    Ok(if v.is_null() { json!({}) } else { v })
-}
-
-/// Evaluate `expr` against cell `cell_id`'s renderer: `doc` is its frame body's shadow
-/// root (`.frame-body.shadowRoot`); `Null` when the cell has no frame or no root.
-///
-/// # Errors
-/// As [`Page::js`].
-pub async fn in_frame(pg: &Page, cell_id: &str, expr: &str) -> crate::Result<Value> {
-    pg.js(&format!(
-        "(()=>{{const doc=document.querySelector('.agent-frame[data-id='+JSON.stringify({})+'] .frame-body')?.shadowRoot; if(!doc) return null; return ({expr});}})()",
-        serde_json::to_string(cell_id)?
-    ))
-    .await
-}
-
 /// `(status, body)` of a loopback GET; `(0, "")` on any failure.
 pub async fn http_get(url: &str, timeout: f64) -> (u16, String) {
     let Some(rest) = url.strip_prefix("http://") else { return (0, String::new()) };
@@ -1416,7 +1277,7 @@ pub async fn open_chat(rig: &Rig, pg: &Page, x: i64, y: i64) -> crate::Result<St
     if made.get("id").is_none() {
         return Err(format!("open_chat: the AI was not made: {made}").into());
     }
-    if !chat_drawn(pg, 30.0, 0).await? {
+    if !crate::ui::Ui::new(pg).chat(0).wait_drawn(30.0).await? {
         return Err("open_chat: the chat view never drew".into());
     }
     Ok(made["id"].as_str().map_or_else(|| made["id"].to_string(), str::to_string))
@@ -1428,9 +1289,10 @@ pub async fn open_chat(rig: &Rig, pg: &Page, x: i64, y: i64) -> crate::Result<St
 /// As [`open_chat`].
 pub async fn ask(rig: &Rig, pg: &Page, x: i64, y: i64, text: &str, total: f64, quiet: f64) -> crate::Result<(bool, String)> {
     open_chat(rig, pg, x, y).await?;
-    say(pg, text, 0).await?;
-    let done = wait_quiet(pg, total, quiet, 0).await?;
-    Ok((done, answer(pg, 0).await?))
+    let chat = crate::ui::Ui::new(pg).chat(0);
+    chat.say(text).await?;
+    let done = chat.wait_quiet(total, quiet).await?;
+    Ok((done, chat.answer().await?))
 }
 
 #[cfg(test)]

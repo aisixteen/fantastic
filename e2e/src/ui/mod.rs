@@ -17,6 +17,7 @@
 //! shadow roots), then clicks there with a real mouse event. A READ answers what the page
 //! shows now; what can be absent is an `Option` (`None`: not on the page).
 
+pub mod chat;
 pub mod js;
 
 use std::future::Future;
@@ -40,6 +41,10 @@ pub const PAGE_PARTS: &[(&str, &[&str])] = &[
     ("src/tui/bundles/fantastic-agents/src/agents_renderer.js", &["agents-list", "agent-row:", "row-main", "row-open", "file:", "files-switch", "full-switch"]),
     ("src/tui/bundles/fantastic-kernels/src/kernels_renderer.js", &["kernels-list", "kernel:"]),
     ("src/tui/bundles/fantastic-sidebar/src/sidebar_renderer.js", &["show-hide", "slot"]),
+    (
+        "src/lib/rust/crates/bundles/fantastic-ai-core/src/chat_renderer.js",
+        &["dialog", "msg:", "tools", "tools-name", "tools-verbs", "tool-call", "tool-text", "think", "think-body", "inquiry", "inquiry-question", "inquiry-option", "inquiry-status", "state", "badge", "name", "text", "send", "code"],
+    ),
 ];
 
 /// A read of an element: whether it holds the page's focus.

@@ -17,7 +17,8 @@
 //! "ok" to everything in plain text (a pass ends).
 
 use fantastic_e2e::browser::canvas::yaml_or_empty;
-use fantastic_e2e::browser::rig::{open_chat, say, Rig};
+use fantastic_e2e::browser::rig::{open_chat, Rig};
+use fantastic_e2e::ui::Ui;
 use fantastic_e2e::mocks::{Mock, Request};
 use fantastic_e2e::probe::{Ctx, Probe};
 use fantastic_e2e::value::truthy;
@@ -79,7 +80,7 @@ async fn drive(rig: &mut Rig, mock: &Mock, r: &mut Map<String, Value>, info: &mu
     let seeded = if prompt.exists() { std::fs::read_to_string(&prompt)? } else { String::new() };
     r.insert("seeded".into(), json!(seeded.starts_with("{self}\n\n{howto}\n\n## Building here\n") && seeded.contains("create_agent")));
     open_chat(rig, &rp, 400, 300).await?;
-    say(&rp, "hello", 0).await?;
+    Ui::new(&rp).chat(0).say("hello").await?;
     r.insert("pass1".into(), json!(passes(mock, secs, 1).await));
     let s1 = seen(mock).first().map(|p| p.0.clone()).unwrap_or_default();
     info.insert("pass1".into(), json!(head(&s1, 300)));
@@ -97,15 +98,19 @@ async fn drive(rig: &mut Rig, mock: &Mock, r: &mut Map<String, Value>, info: &mu
     r.insert("records_persist".into(), json!(!String::from_utf8_lossy(&klog).contains("persist through 'prompt_file' failed")));
     // c) an edit is the block after a restart: the pass that answers "again"
     // the first pass's chain is over when the chat's header leaves its working phases
-    rp.until(&format!("(()=>{{const d=({})[0]; const p=d?.getElementById('state')?.dataset.phase||''; return !['thinking','streaming','tool_calling'].includes(p);}})()", fantastic_e2e::browser::rig::CHAT_ROOTS), 30.0).await?;
+    let chat = Ui::new(&rp).chat(0);
+    chat.wait_drawn(30.0).await?;
+    Ui::new(&rp).until(30.0, || async { Ok(!["thinking", "streaming", "tool_calling"].contains(&chat.phase().await?.0.as_str())) }).await?;
     let before = seen(mock).len();
     rig.close_page(rp).await?;
     rig.stop().await;
     std::fs::write(&prompt, format!("{MARK} — you are on a test canvas.\n\n{{self}}\n"))?;
     rig.start().await?;
     let rp = rig.page(1600, 1000, &[]).await?;
-    r.insert("chat_back".into(), json!(fantastic_e2e::browser::rig::chat_drawn(&rp, 30.0, 0).await?));
-    say(&rp, "again", 0).await?;
+    let chat = Ui::new(&rp).chat(0);
+    let back = chat.wait_drawn(30.0).await?;
+    r.insert("chat_back".into(), json!(back));
+    chat.say("again").await?;
     let at = pass_of(mock, secs, "again", before).await;
     r.insert("pass2".into(), json!(at.is_some()));
     let s2 = at.map(|i| seen(mock)[i].0.clone()).unwrap_or_default();
