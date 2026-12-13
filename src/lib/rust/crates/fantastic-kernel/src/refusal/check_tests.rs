@@ -113,6 +113,17 @@ fn prose_literals_reads_only_what_a_model_may_read() {
     );
 }
 
+/// A literal over several lines is ONE finding, its line breaks written `\n`.
+#[test]
+fn a_literal_over_lines_is_one_finding() {
+    let dir = std::env::temp_dir().join(format!("prose-lines-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("a.rs"), "fn f() -> &'static str { r#\"first line\nsecond line\"# }").unwrap();
+    let found = prose_literals(&dir, &[]);
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert_eq!(found, ["a.rs: first line\\nsecond line"]);
+}
+
 /// The prose the kernel's code still builds for a reply, one `<path>: <literal>` a
 /// line (`#` lines are notes): the debt of #760 item 4. A literal that is not on it
 /// fails [`no_new_prose_stays_in_the_kernel_code`]; so does a line whose literal has
@@ -129,21 +140,8 @@ const NO_MODEL_READS: [&str; 3] = ["refusal/check.rs", "test_support.rs", "texts
 #[test]
 fn no_new_prose_stays_in_the_kernel_code() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-    let mut count = std::collections::BTreeMap::<String, i64>::new();
-    for f in prose_literals(&root, &NO_MODEL_READS) {
-        *count.entry(f).or_default() += 1;
-    }
-    for l in PROSE_IN_CODE.lines().filter(|l| !l.is_empty() && !l.starts_with('#')) {
-        *count.entry(l.to_string()).or_default() -= 1;
-    }
-    let new: Vec<_> = count.iter().filter(|(_, n)| **n > 0).map(|(f, _)| f).collect();
-    let gone: Vec<_> = count.iter().filter(|(_, n)| **n < 0).map(|(f, _)| f).collect();
-    assert!(
-        new.is_empty(),
-        "prose built in the kernel's code; put it in refusal/res/refusals.txt and read it \
-         with refusal::text: {new:#?}"
-    );
-    assert!(gone.is_empty(), "no longer in the code; drop it from refusal/prose_in_code.txt: {gone:#?}");
+    let problems = prose_debt_problems(&root, &NO_MODEL_READS, PROSE_IN_CODE, "refusal/prose_in_code.txt");
+    assert!(problems.is_empty(), "{problems:#?}");
 }
 
 /// The gate's denials are on the kernel's texts: none of their words is a literal
@@ -163,4 +161,37 @@ fn the_gate_denials_build_no_prose_in_code() {
         })
         .collect();
     assert!(stray.is_empty(), "{stray:#?}");
+}
+
+/// THE GENERIC CHECK on every other crate of the workspace (#760): the crates under
+/// `crates/` and `crates/bundles/` beside this one, each held to its own list in
+/// `refusal/prose_debt/<crate>.txt` (no list: nothing is owed). Skipped when the
+/// crates are not beside this one (a packaged copy of the kernel).
+#[test]
+fn no_new_prose_stays_in_any_crate() {
+    let here = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let crates = here.join("..");
+    let mut problems = Vec::new();
+    let mut checked = 0;
+    for dir in [crates.clone(), crates.join("bundles")] {
+        let Ok(entries) = std::fs::read_dir(&dir) else { continue };
+        let mut found: Vec<_> = entries.map(|e| e.expect("dir entry").path()).collect();
+        found.sort();
+        for krate in found {
+            let name = krate.file_name().expect("a crate dir").to_string_lossy().into_owned();
+            let src = krate.join("src");
+            if name == "fantastic-kernel" || !src.is_dir() {
+                continue;
+            }
+            let debt_file = here.join("src/refusal/prose_debt").join(format!("{name}.txt"));
+            let debt = std::fs::read_to_string(&debt_file).unwrap_or_default();
+            checked += 1;
+            problems.extend(
+                prose_debt_problems(&src, &[], &debt, &format!("refusal/prose_debt/{name}.txt"))
+                    .into_iter()
+                    .map(|p| format!("{name}: {p}")),
+            );
+        }
+    }
+    assert!(problems.is_empty(), "{checked} crates checked: {problems:#?}");
 }

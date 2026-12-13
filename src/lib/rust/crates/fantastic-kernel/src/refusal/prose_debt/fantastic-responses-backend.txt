@@ -1,0 +1,16 @@
+# Prose fantastic-responses-backend still builds from a literal (#760): one `<path under src>: <literal>` a line.
+# The test no_new_prose_stays_in_any_crate (refusal/check_tests.rs) holds the crate to this list:
+# a literal not here fails it, and so does a line here whose literal has left the code. Move a
+# text to a resource file and drop its line; never add one.
+lib.rs: build client: {e}
+lib.rs: (no content)
+lib.rs: responses_backend: no `endpoint` set — this connector does not guess a host. Name the full …/v1/responses URL on the agent record (endpoint=...).
+lib.rs: responses_backend: no `model` set — this connector does not guess one. Name a model on the agent record (model=...).
+lib.rs: api_key has illegal header chars: {e}
+lib.rs: no content-type
+lib.rs:  (no terminal event — connection cut mid-stream)
+lib.rs: responses stream ended without completing: status={} reason={} items={}{tail}
+lib.rs: responses stream carried a native function_call item ({}): the model wrote a JSON tool call, which this kernel does not parse — calls are `{{json}}` text
+lib.rs: responses stream failed: {}
+lib.rs: responses stream error: {}
+lib.rs: responses_backend: `sampling` may not set {} — those are the pass's (`model`, the chat's `max_tokens` and `effort`) or the provider's own

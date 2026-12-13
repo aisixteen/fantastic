@@ -1,0 +1,28 @@
+# Prose fantastic-py-agent still builds from a literal (#760): one `<path under src>: <literal>` a line.
+# The test no_new_prose_stays_in_any_crate (refusal/check_tests.rs) holds the crate to this list:
+# a literal not here fails it, and so does a line here whose literal has left the code. Move a
+# text to a resource file and drop its line; never add one.
+lib.rs: a py_agent program runs with the user's OS rights — its own subprocesses, files and network never pass a gate
+lib.rs: command: required — the program, one word (a path or a name found on PATH), its arguments in `args`
+lib.rs: args: a list of strings
+lib.rs: args: a list of strings
+lib.rs: folder: required — the program's folder (its cwd; the renderer is read from it)
+lib.rs: verbs: required — a map of verb → {doc: <text>, schema: <JSON schema of the call's arguments, an object>}; `{}` only when `renderer` names a renderer
+lib.rs: verbs: {} — answered by the kernel; name the program's verbs otherwise
+lib.rs: not started
+lib.rs: {}: {} is a bare command and the program gets no PATH to find it in — the kernel's own PATH is not the child's
+lib.rs: the agent's record: inherit_env [PATH] (or an absolute command)
+lib.rs: {}: spawn failed: {}
+lib.rs: {name}: the program serves {got} but the record declares {} — they must match
+lib.rs: {}: its program exited (code {shown})
+lib.rs: {}: its program is not running
+lib.rs: nothing respawns: delete the agent and create it again
+lib.rs: {}: its program stopped
+lib.rs: {}: its program stopped
+lib.rs: {}: the kernel stopped
+starter.rs: starter: no starter `{name}` — the starters are {}
+starter.rs: starter: `{k}` is not a field a starter sets — only {}
+starter.rs: starter: a starter's name
+starter.rs: folder: required — the new folder the starter's program files go in
+starter.rs: {} already exists — a starter goes in a new folder
+verbs.rs: the kernel stopped

@@ -33,6 +33,7 @@ use super::line::{parse_can, Level, Line, Target, What};
 use super::solver::{lines_of, Act, Basis, Slot};
 use crate::agent::{Agent, AgentId};
 use crate::kernel::Kernel;
+use crate::refusal::text;
 use crate::lifecycle::{field_rule, matching_create_lines, what_selects, FieldRule};
 use crate::send::gate::{sample_id, Held, PROBE};
 use serde_json::{json, Map, Value};
@@ -69,7 +70,7 @@ fn refuse(kernel: &Kernel, writer: &AgentId, id: &AgentId, why: impl FnOnce() ->
     crate::refusal::not_allowed(
         "can",
         why(),
-        format!("ask whoever holds a wider line on {}", repr(id.as_str())),
+        text("can.ask_wider", &[("id", &repr(id.as_str()))]),
     )
 }
 
@@ -137,7 +138,7 @@ fn may_write_can(kernel: &Kernel, writer: &AgentId, r: &AgentId) -> Result<(), V
         return Ok(());
     }
     Err(refuse(kernel, writer, r, || {
-        format!("{} holds no update of can on {}", repr(writer.as_str()), repr(r.as_str()))
+        text("can.no_update_can", &[("writer", &repr(writer.as_str())), ("id", &repr(r.as_str()))])
     }))
 }
 
@@ -156,7 +157,7 @@ fn hands_out(
                 Some(p) => p,
                 None => {
                     return Err(refuse(kernel, writer, r, || {
-                        format!("can[$parent]: {} has no parent", repr(r.as_str()))
+                        text("can.no_parent", &[("id", &repr(r.as_str()))])
                     }));
                 }
             }
@@ -168,10 +169,9 @@ fn hands_out(
     };
     let lacks = |what: String| {
         refuse(kernel, writer, &t, || {
-            format!(
-                "{} holds no {what} on {} — a writer hands out only what its own can holds",
-                repr(writer.as_str()),
-                repr(t.as_str())
+            text(
+                "can.holds_no",
+                &[("writer", &repr(writer.as_str())), ("what", &what), ("id", &repr(t.as_str()))],
             )
         })
     };
@@ -198,9 +198,7 @@ fn hands_out(
         Level::Update(fields) => {
             // `update` includes `call` on every verb: held in writing too
             if !holds_all(Slot::Verb) {
-                return Err(lacks(
-                    "call '*' (an update line calls every verb)".to_string(),
-                ));
+                return Err(lacks(text("can.what_call_all", &[])));
             }
             for f in fields {
                 let held = if f == "*" {
@@ -232,7 +230,7 @@ fn hands_out(
                         new_id: new_id.clone(),
                     };
                     if !kernel.allowed_written(writer, &act, &ta) {
-                        return Err(lacks(format!("create of {} for {}", repr(b), repr(w))));
+                        return Err(lacks(text("can.what_create_for", &[("bundle", &repr(b)), ("who", &repr(w))])));
                     }
                     for h in &holders {
                         let hold = matching_create_lines(kernel, h, &ta.id, sent, &new_id);
@@ -300,11 +298,7 @@ pub(crate) fn check_live(
         let here = kernel.agents.contains_key(&tid);
         let named = here || known.is_some_and(|k| k.contains(t.as_str()));
         if !named {
-            return Err(format!(
-                "record {}: can[{}] names no agent",
-                repr(holder),
-                repr(t)
-            ));
+            return Err(text("can.names_no_agent", &[("holder", &repr(holder)), ("target", &repr(t))]));
         }
         let Some(p) = parent else { continue };
         if !here || kernel.in_tree(&tid, p) {
@@ -312,14 +306,13 @@ pub(crate) fn check_live(
         }
         if let Err(refused) = hands_out(kernel, p, Recipient::Pending { parent: p }, line) {
             let why = if refused == crate::refusal::unknown_agent(t) {
-                format!("{} holds no line on {}", repr(p.as_str()), repr(t))
+                text("can.holds_no_line", &[("holder", &repr(p.as_str())), ("target", &repr(t))])
             } else {
                 crate::refusal::error_text(&refused).unwrap_or_default()
             };
-            return Err(format!(
-                "record {}: can[{}] is over its parent's cap — {why}",
-                repr(holder),
-                repr(t)
+            return Err(text(
+                "can.over_cap",
+                &[("holder", &repr(holder)), ("target", &repr(t)), ("why", &why)],
             ));
         }
     }
@@ -434,11 +427,9 @@ fn fields_within(
                     continue;
                 };
                 if fields.get(f) != Some(&v) {
-                    return Err(format!(
-                        "create of {} with {} other than forced to {}",
-                        repr(b),
-                        repr(f),
-                        fantastic_bundle::py_repr_value(&v)
+                    return Err(text(
+                        "can.forced",
+                        &[("bundle", &repr(b)), ("field", &repr(f)), ("value", &fantastic_bundle::py_repr_value(&v))],
                     ));
                 }
             }
@@ -459,7 +450,7 @@ fn fields_within(
             given.as_str() != Some("*") && forced.iter().all(|v| *v == given)
         };
         if !ok {
-            return Err(format!("create of {} with field {}", repr(b), repr(f)));
+            return Err(text("can.field_not_free", &[("bundle", &repr(b)), ("field", &repr(f))]));
         }
     }
     Ok(())

@@ -1,0 +1,18 @@
+# Prose fantastic-foundation-models-backend still builds from a literal (#760): one `<path under src>: <literal>` a line.
+# The test no_new_prose_stays_in_any_crate (refusal/check_tests.rs) holds the crate to this list:
+# a literal not here fails it, and so does a line here whose literal has left the code. Move a
+# text to a resource file and drop its line; never add one.
+engine.rs: fm_availability answered something that is not {{available, reason}}: {raw}
+engine.rs: device not eligible — this device cannot run Apple Intelligence
+engine.rs: Apple Intelligence is not enabled — turn it on in System Settings > Apple Intelligence & Siri
+engine.rs: model not ready — the on-device model is still downloading or preparing; retry once it is ready
+engine.rs: platform not macOS 26+ — this is {what}
+engine.rs: the on-device model is unavailable: {reason}
+lib.rs: ignored: the on-device model has no reasoning control
+lib.rs: context_window must be a positive int no larger than the on-device model's window ({size} tokens)
+lib.rs: {NAME}: the last message is not a user message (role {r}) — the on-device session answers a prompt
+lib.rs: the on-device stream ended without a result
+system.rs: the on-device stream sent a delta that is not UTF-8 ({e})
+system.rs: request_json carries a NUL byte — the C ABI takes a NUL-terminated string
+system.rs: fm_stream refused to start (handle 0: a NULL callback)
+system.rs: fm_availability returned NULL
