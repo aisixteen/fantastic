@@ -68,6 +68,8 @@ async fn run(rig: &mut Rig, info: &mut Map<String, Value>, throttle: f64) -> Res
     pg.cdp("Emulation.setCPUThrottlingRate", json!({"rate": throttle})).await?;
     for round in 0..3 {
         // the page enters full view by the cell's own full control (no address hash is read)
+        // the pointer comes onto the button first: an unhovered head takes none
+        ui.cell("a").part("max").hover().await?;
         ui.cell("a").control("max").await?;
         ui.expect("the full view", 10.0, || async { ui.canvas().full_view().await }).await?;
         pg.settled().await?;

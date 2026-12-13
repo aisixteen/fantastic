@@ -180,7 +180,13 @@ export function mountTreePanel(o: TreePanelOptions): TreePanel {
   const visibleKeys = (): string[] => ctl.model.rows(filter.value).map((r) => r.path);
   /** the marks, drawn on the rows already on screen (no redraw: a drag's source must stay in the DOM) */
   const paintMarks = (): void => {
-    for (const li of list.querySelectorAll<HTMLElement>(".ft-row")) li.classList.toggle("marked", marks.includes(li.dataset["key"] ?? ""));
+    for (const li of list.querySelectorAll<HTMLElement>(".ft-row")) {
+      const on = marks.includes(li.dataset["key"] ?? "");
+      li.classList.toggle("marked", on);
+      // the row's flags (`data-flags`, what the driver reads) follow its class
+      const flags = (li.dataset["flags"] ?? "").split(" ").filter((f) => f !== "" && f !== "marked");
+      li.dataset["flags"] = (on ? [...flags, "marked"] : flags).join(" ");
+    }
   };
   /** a drag source row as the item it drags (`tree_view.ts` `dragItemOf`) */
   const itemOf = (li: HTMLElement): DragItem | null => dragItemOf(li.dataset["kind"], li.dataset["path"], li.dataset["agent"]);
