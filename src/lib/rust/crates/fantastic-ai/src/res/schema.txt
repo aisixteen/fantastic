@@ -401,7 +401,7 @@ Every recipient of the message this one is a copy of.
 The stream this message was previewed as.
 
 @@ verb.send.force
-Cut the reply in flight now instead of queueing behind it: what it had written is kept as a folded reply that says it was cut off and how to read it whole, this message follows, and a new reply starts. Without it a message that lands while a reply runs waits for the next one.
+Cut the reply in flight now instead of queueing behind it: this message goes in before it, what the reply had written follows as a folded reply that says it was cut off and how to read it whole, and a new reply starts. Without it a message that lands while a reply runs waits for the next one.
 
 @@ verb.send._call_stack
 The ids of the agents that sent this call on, for the recursion guard.
