@@ -25,7 +25,6 @@ export interface Place {
   hidden: boolean;
   min: boolean;
   max: boolean;
-  pin: boolean;
 }
 
 /** A child of the canvas, as its `state` and `frame` say. */
@@ -72,7 +71,6 @@ export function cellOf(raw: unknown): Cell | null {
       hidden: p["hidden"] === true,
       min: p["min"] === true,
       max: p["max"] === true,
-      pin: p["pin"] === true,
     },
   };
 }
@@ -239,7 +237,7 @@ export function headOf(c: Cell): { name: string; id: string | null; locked: bool
 }
 
 /** An agent the list selected that is no cell of this canvas: drawn for fit only. */
-export const guestOf = (id: string): Cell => ({ id, display_name: "", handler_module: "", has_renderer: true, delete_lock: false, place: { x: 0, y: 0, w: 480, h: 320, hidden: false, min: false, max: false, pin: false } });
+export const guestOf = (id: string): Cell => ({ id, display_name: "", handler_module: "", has_renderer: true, delete_lock: false, place: { x: 0, y: 0, w: 480, h: 320, hidden: false, min: false, max: false } });
 
 /** The key `id`'s renderer is mounted under: its own id for a cell, `guest:<id>` for a guest. */
 export const keyOf = (m: Model, id: string): string => (m.cells.has(id) ? id : guestKey(id));

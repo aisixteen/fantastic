@@ -1,7 +1,7 @@
 # WHAT to measure and HOW LONG to allow — never a model or an endpoint. Scripted: no model.
 id: column
 group: canvas
-title: "the one-column layout: a phone-wide tab (under 768px) stacks the cells in one column, with its pin, wheel and chrome; a desktop tab keeps the free canvas rects; the cells are untouched"
+title: "the column view: a phone-wide tab (under 768px) draws the cells as the columns of one dock; a desktop tab keeps the free canvas rects; the cells are untouched"
 runner: probe.rs
 costs: free
 limits:

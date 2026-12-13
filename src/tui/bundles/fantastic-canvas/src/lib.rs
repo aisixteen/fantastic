@@ -10,7 +10,7 @@
 //!
 //! THE PAGE IS ITS WEB SIDE: the page calls nothing but this canvas's `web_call`
 //! ([`page`]); the canvas does the kernel calls a frame control asks for, as itself,
-//! under its own lines, and keeps what is its own (places, hide/min/max/pin, order,
+//! under its own lines, and keeps what is its own (places, hide/min/max, order,
 //! background) in the memory store ([`state`]). It follows its children's create,
 //! update and delete on its own inbox from its `boot` on ([`follow`]) and tells the
 //! page `frame`, `redraw`, `drop` and `canvas` there. What an AI reads of all this is

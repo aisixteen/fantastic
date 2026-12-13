@@ -413,7 +413,7 @@ async fn web_call_lock_sets_and_clears_delete_lock() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn web_call_hide_min_max_pin_order_bg_persist_in_memory() {
+async fn web_call_hide_min_max_bg_persist_in_memory() {
     let (h, dir) = world("web-flags").await;
     for id in ["f1", "f2"] {
         make(&h, MAIN, id, "plain.tools", json!({})).await;
@@ -426,9 +426,6 @@ async fn web_call_hide_min_max_pin_order_bg_persist_in_memory() {
     // max clears min; max again toggles it off
     let r = web(&h, MAIN, json!({"type": "max", "id": "f1"})).await;
     assert_eq!((r["place"]["min"].clone(), r["place"]["max"].clone()), (json!(false), json!(true)), "{r}");
-    web(&h, MAIN, json!({"type": "pin", "id": "f2"})).await;
-    let r = web(&h, MAIN, json!({"type": "order", "ids": ["f2", "nobody", "f1"]})).await;
-    assert_eq!(r, json!({"order": ["f2", "f1"]}));
     let r = web(&h, MAIN, json!({"type": "bg", "source": "void main() {}"})).await;
     assert_eq!(r, json!({"bg": {"source": "void main() {}"}}));
     let r = web(&h, MAIN, json!({"type": "skin", "name": "paper"})).await;
@@ -440,9 +437,7 @@ async fn web_call_hide_min_max_pin_order_bg_persist_in_memory() {
     // all of it in the memory store, under this canvas's own key
     let d = stored_until(&h, MAIN, "the flags", |d| d.terminal_renderer == "dom").await;
     let f1 = &d.cells["f1"];
-    assert!(f1.hidden && f1.max && !f1.min && !f1.pin, "{f1:?}");
-    assert!(d.cells["f2"].pin);
-    assert_eq!(d.order, vec!["f2", "f1"]);
+    assert!(f1.hidden && f1.max && !f1.min, "{f1:?}");
     assert_eq!(d.bg.source.as_deref(), Some("void main() {}"));
     assert_eq!(d.skin.as_deref(), Some("paper"));
     // a second canvas's state is its own: untouched
@@ -451,10 +446,10 @@ async fn web_call_hide_min_max_pin_order_bg_persist_in_memory() {
     // the page reads it back
     let s = web(&h, MAIN, json!({"type": "state"})).await;
     assert_eq!(s["canvas"], MAIN, "{s}");
-    assert_eq!(s["order"], json!(["f2", "f1"]), "{s}");
+    assert_eq!(s["order"], json!(["f1", "f2"]), "{s}");
     let ids: Vec<&str> = s["cells"].as_array().unwrap().iter().filter_map(|c| c["id"].as_str()).collect();
-    assert_eq!(ids, vec!["f2", "f1"], "{s}");
-    assert_eq!(s["cells"][1]["place"]["hidden"], true, "{s}");
+    assert_eq!(ids, vec!["f1", "f2"], "{s}");
+    assert_eq!(s["cells"][0]["place"]["hidden"], true, "{s}");
     assert_eq!((s["bg"]["source"].clone(), s["skin"].clone(), s["terminal_renderer"].clone()), (json!("void main() {}"), json!("paper"), json!("dom")));
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -530,9 +525,9 @@ async fn the_state_survives_a_restart() {
     let (h, dir) = world("restart").await;
     make(&h, MAIN, "s1", "plain.tools", json!({"meta": {"x": 70, "y": 80, "w": 90, "h": 100}})).await;
     until("s1 placed", || place(&h, MAIN, "s1")).await;
-    web(&h, MAIN, json!({"type": "pin", "id": "s1"})).await;
+    web(&h, MAIN, json!({"type": "max", "id": "s1"})).await;
     web(&h, MAIN, json!({"type": "bg", "source": "kept"})).await;
-    stored_until(&h, MAIN, "pin and bg", |d| d.bg.source.as_deref() == Some("kept") && d.cells.get("s1").is_some_and(|p| p.pin)).await;
+    stored_until(&h, MAIN, "max and bg", |d| d.bg.source.as_deref() == Some("kept") && d.cells.get("s1").is_some_and(|p| p.max)).await;
     // the canvas stops (its RAM is gone) and boots again: it reads its state back
     let me = AgentId::from(MAIN);
     CanvasBundle.on_shutdown(&me, &h.kernel).await.unwrap();
@@ -541,7 +536,7 @@ async fn the_state_survives_a_restart() {
     let s = web(&h, MAIN, json!({"type": "state"})).await;
     assert_eq!(s["bg"]["source"], "kept", "{s}");
     let s1 = s["cells"].as_array().unwrap().iter().find(|c| c["id"] == "s1").cloned().unwrap_or_default();
-    assert_eq!(s1["place"], json!({"x": 70.0, "y": 80.0, "w": 90.0, "h": 100.0, "hidden": false, "min": false, "max": false, "pin": true}), "{s}");
+    assert_eq!(s1["place"], json!({"x": 70.0, "y": 80.0, "w": 90.0, "h": 100.0, "hidden": false, "min": false, "max": true}), "{s}");
     let _ = std::fs::remove_dir_all(&dir);
 }
 

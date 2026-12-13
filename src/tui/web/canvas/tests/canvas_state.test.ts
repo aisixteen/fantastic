@@ -57,7 +57,7 @@ const cell = (id: string, place: Partial<Place> = {}, more: Partial<Cell> = {}):
   handler_module: "h",
   has_renderer: true,
   delete_lock: false,
-  place: { x: 0, y: 0, w: 480, h: 320, hidden: false, min: false, max: false, pin: false, ...place },
+  place: { x: 0, y: 0, w: 480, h: 320, hidden: false, min: false, max: false, ...place },
   ...more,
 });
 
@@ -243,7 +243,7 @@ test("a frame's key: the id for a cell, guest:<id> otherwise; a guest has a rend
   assert.equal(keyOf(m, "g"), "guest:g");
   const g = guestOf("g");
   assert.equal(g.has_renderer, true);
-  assert.deepEqual(g.place, { x: 0, y: 0, w: 480, h: 320, hidden: false, min: false, max: false, pin: false });
+  assert.deepEqual(g.place, { x: 0, y: 0, w: 480, h: 320, hidden: false, min: false, max: false });
 });
 
 test("a frame is made again when its key changes, its renderer comes or goes, or a name-only frame's name changes", () => {
@@ -341,7 +341,7 @@ test("the head controls a frame shows pressed: minimized, full; each both ways",
 
 test("full view (spatial or col): the maximized cell alone at its own place; the hint names it; the hash is its id", () => {
   for (const mode of ["spatial", "col"] as const) {
-    const m = model([cell("a"), cell("b c", { max: true, min: true, pin: true, x: 7 }, { display_name: "Bee" })]);
+    const m = model([cell("a"), cell("b c", { max: true, min: true, x: 7 }, { display_name: "Bee" })]);
     const p = planOf(m, mode, PANE);
     assert.deepEqual(ids(p), ["b c"], mode);
     assert.equal(p.fullId, "b c");

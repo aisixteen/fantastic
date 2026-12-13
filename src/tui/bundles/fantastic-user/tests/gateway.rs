@@ -41,7 +41,7 @@ impl Handler for Canvas {
         call: Self::Call,
         _k: &Arc<Kernel>,
     ) -> Result<Reply, BundleError> {
-        let place = |x: i32, y: i32, hidden: bool| json!({"x": x, "y": y, "w": 100, "h": 50, "hidden": hidden, "min": false, "max": false, "pin": false});
+        let place = |x: i32, y: i32, hidden: bool| json!({"x": x, "y": y, "w": 100, "h": 50, "hidden": hidden, "min": false, "max": false});
         Ok(Some(match call {
             canvas_verbs::Call::WebCall(w) if w.payload["type"] == "state" => json!({
                 "canvas": id.as_str(),
@@ -209,7 +209,7 @@ async fn around_answers_the_cells_of_a_canvas_near_a_point_nearest_first() {
     assert_eq!(
         r["members"][1],
         json!({"id": "near", "display_name": "Near", "handler_module": "x.tools",
-            "place": {"x": 0, "y": 0, "w": 100, "h": 50, "hidden": false, "min": false, "max": false, "pin": false}}),
+            "place": {"x": 0, "y": 0, "w": 100, "h": 50, "hidden": false, "min": false, "max": false}}),
         "{r}"
     );
     // a canvas named: its own cells
