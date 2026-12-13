@@ -70,6 +70,8 @@ tests:
   E80_terminal_zoom_click: {tag: layout, guards: "none: added with the terminal zoom click", reason: "a click lands on the cell under the pointer at every zoom"}
   E81_terminal_input_box: {tag: independent, guards: "none: added with the terminal input box", reason: "what the hidden input box holds"}
   E82_reload_backlog: {tag: independent, guards: "none: added with the re-attach ack fix", reason: "no output is left unacked across reloads"}
+  E286_view_group: {tag: layout, guards: "#1099", reason: "drop zones are where the pointer is over a cell; tabs and splits are sized by the pane"}
+  E287_column_dock: {tag: layout, guards: "#1099", reason: "the column view is a dock drawn at the pane width"}
   E87_skins: {tag: independent, guards: "#905", reason: "the skin's tokens and the canvas state's skin"}
   E88_terminal_renderer: {tag: layout, guards: "#913", reason: "the renderer per webview; its WebKitGTK half broke when the canvas opened in fit at landscape width"}
   E89_file_tree: {tag: independent, guards: "#150", reason: "the file tree follows the disk"}

@@ -536,7 +536,7 @@ export async function mountCanvas(o: CanvasOptions): Promise<void> {
     document.body.classList.add("dragging-frame");
     const origin = boxOf(el);
     // over another cell the zone shows (#1099); a drop there docks it, and the cell does not move
-    const move = dock.dragCell(id, (b) => controls.moved(id, b));
+    const move = dock.dragCell(id, (b: Box) => controls.moved(id, b));
     trackDrag(window, e.clientX, e.clientY, origin, view.z, null, (b) => setBox(el, b), (b) => {
       el.classList.remove("dragging");
       document.body.classList.remove("dragging-frame");
@@ -979,10 +979,10 @@ export async function mountCanvas(o: CanvasOptions): Promise<void> {
     cells: () => m.cells,
     ask,
     toast,
-    embed: (id, el) => renderers.embed(id, el),
+    embed: (id: string, el: HTMLElement) => renderers.embed(id, el),
     land,
     redraw: draw,
-    tell: (marks) => bus.post(SIDEBAR_TOPIC, { type: "groups", marks }),
+    tell: (marks: unknown) => bus.post(SIDEBAR_TOPIC, { type: "groups", marks }),
   });
 
   // THE DROP (#134, #135): tree rows dragged onto the canvas land where they are

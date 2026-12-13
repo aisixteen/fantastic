@@ -62,6 +62,7 @@ export async function boot(): Promise<void> {
       const services: PageServices = {
         terminal: () => nope("terminal"),
         gl: () => nope("gl"),
+        dock: () => nope("dock"),
         files: () => nope("files"),
         preview: () => nope("preview"),
         skin: first.skin.text,

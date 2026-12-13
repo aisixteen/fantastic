@@ -37,7 +37,9 @@ pub const PAGE_PARTS: &[(&str, &[&str])] = &[
     ),
     ("src/tui/web/canvas/src/bundles/canvas/action_popup.ts", &["action-popup", "action-input", "tile:"]),
     ("src/tui/web/canvas/src/bundles/terminal_view/terminal_view.ts", &["terminal", "terminal-input"]),
-    ("src/tui/bundles/fantastic-agents/src/agents_renderer.js", &["agents-list", "agent-row:", "row-main", "row-open", "file:", "files-switch", "full-switch"]),
+    ("src/tui/bundles/fantastic-agents/src/agents_renderer.js", &["agents-list", "agent-row:", "row-main", "row-open", "file:", "files-switch", "full-switch", "in-group"]),
+    ("src/tui/web/canvas/src/bundles/canvas/dock_view.js", &["dock", "leaf", "leaf-head", "tab:", "dock-handle"]),
+    ("src/tui/web/canvas/src/bundles/canvas/dock_dnd.js", &["dock-overlay"]),
     ("src/tui/bundles/fantastic-kernels/src/kernels_renderer.js", &["kernels-list", "kernel:"]),
     ("src/tui/bundles/fantastic-sidebar/src/sidebar_renderer.js", &["show-hide", "slot"]),
 ];
