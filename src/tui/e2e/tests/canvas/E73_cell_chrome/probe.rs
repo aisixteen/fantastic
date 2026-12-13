@@ -48,6 +48,15 @@ async fn mv(pg: &Page, x: f64, y: f64) -> Result<()> {
     Ok(())
 }
 
+/// A user's click on a head control: the pointer comes to the button first, which hovers the
+/// cell and shows its chrome (unhovered, the head takes no pointer), then the click.
+async fn press(pg: &Page, cell: &fantastic_e2e::ui::Cell<'_>, name: &str) -> Result<()> {
+    let r = cell.part(name).rect().await?.ok_or_else(|| format!("no {name} button"))?;
+    mv(pg, r.x + r.w / 2.0, r.y + r.h / 2.0).await?;
+    cell.control(name).await?;
+    Ok(())
+}
+
 fn f(v: &Value) -> f64 {
     v.as_f64().unwrap_or(f64::NAN)
 }
@@ -182,16 +191,16 @@ async fn run(rig: &mut Rig, info: &mut Map<String, Value>) -> Result<()> {
     // 4. the ▁ and ⤢ buttons on c1
     let mut steps = Map::new();
     let c1 = ui.cell(BUTTONS);
-    c1.control("min").await?;
+    press(&pg, &c1, "min").await?;
     ui.until(5.0, || c1.minimized()).await?;
     steps.insert("min".into(), state(&ui).await?);
-    c1.control("min").await?;
+    press(&pg, &c1, "min").await?;
     ui.until(5.0, || async { Ok(!c1.minimized().await?) }).await?;
     steps.insert("unmin".into(), state(&ui).await?);
-    c1.control("max").await?;
+    press(&pg, &c1, "max").await?;
     ui.until(5.0, || c1.full()).await?;
     steps.insert("max".into(), state(&ui).await?);
-    c1.control("max").await?;
+    press(&pg, &c1, "max").await?;
     ui.until(5.0, || async { Ok(!ui.canvas().full_view().await?) }).await?;
     steps.insert("back".into(), state(&ui).await?);
     info.insert("buttons".into(), Value::Object(steps));
