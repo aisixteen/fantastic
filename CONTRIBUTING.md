@@ -67,6 +67,16 @@ temporary `ci/batch-<n>` branch and run once. A bug fix gets the units
 full run (`gh workflow run ci.yml --ref <branch> -f e2e=true`). Lint is not in CI: run the lint commands above for every runtime you touched,
 locally, before opening a PR.
 
+## Every bug starts as a scenario
+
+A reported bug is first a scenario folder `e2e/scenarios/SNN-<slug>/`: its `README.md` (the
+problem, the issue, what is tested, and the negative control: which wrong value or broken
+line makes it fail, with proof that it did) and its `data.yaml` (the records, the calls in
+order, the expected settles and rows, the expected page state). The fix lands with the scenario
+green and its negative control recorded. The kernel part runs without a browser (E283); a UI
+step is added only where the page is the input path (E284). List the scenario under `cases:`
+in both tests' `test.yaml`. `e2e/scenarios/README.md` is the generated index.
+
 ## How issues and PRs run
 
 - **Specs live in GitHub issues**, not in markdown files in the repo. The

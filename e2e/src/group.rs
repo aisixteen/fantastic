@@ -22,11 +22,13 @@ use std::pin::Pin;
 use std::time::{Duration, Instant};
 
 /// A boxed future borrowing what it runs on.
-pub type Fut<'a, T> = Pin<Box<dyn Future<Output = crate::Result<T>> + 'a>>;
+pub type Fut<'a, T> = Pin<Box<dyn Future<Output = crate::Result<T>> + Send + 'a>>;
 /// A reset or a play: one step of a case on the group's world `S`.
 pub type Step<S> = for<'a> fn(&'a mut S, &'a Case) -> Fut<'a, ()>;
 /// A launch: the group's world for a launch state.
 pub type Launch<S> = for<'a> fn(&'a str) -> Fut<'a, S>;
+/// The end of a launch: the world is stopped when its cases are done.
+pub type End<S> = fn(S) -> Fut<'static, ()>;
 
 /// One case of a group.
 #[derive(Debug, Clone, PartialEq)]
@@ -119,9 +121,9 @@ pub fn split(cases: &[Case], max: usize) -> Vec<Vec<Case>> {
 }
 
 /// Run `cases`: one `launch` per launch state ([`launches`]), then for each case `reset` and
-/// `play` under its budget. Each case is its own pass or fail; a failed launch fails every case
+/// `play` under its budget, then `end` on the world. Each case is its own pass or fail; a failed launch fails every case
 /// of that launch state and the others still run.
-pub async fn run<S>(cases: &[Case], launch: Launch<S>, reset: Step<S>, play: Step<S>) -> Vec<Outcome> {
+pub async fn run<S: Send>(cases: &[Case], launch: Launch<S>, reset: Step<S>, play: Step<S>, end: End<S>) -> Vec<Outcome> {
     let mut out = Vec::new();
     for (state, group) in launches(cases) {
         let mut world = match launch(&state).await {
@@ -134,12 +136,15 @@ pub async fn run<S>(cases: &[Case], launch: Launch<S>, reset: Step<S>, play: Ste
         for c in &group {
             out.push(one(&mut world, c, reset, play).await);
         }
+        if let Err(e) = end(world).await {
+            out.push(Outcome::fail(&group[0].id, &format!("the launch `{state}` did not end: {e}")));
+        }
     }
     out
 }
 
 /// One case on a launched world: its reset, then its play, both inside its budget.
-pub async fn one<S>(world: &mut S, c: &Case, reset: Step<S>, play: Step<S>) -> Outcome {
+pub async fn one<S: Send>(world: &mut S, c: &Case, reset: Step<S>, play: Step<S>) -> Outcome {
     let began = Instant::now();
     let both = async {
         reset(world, c).await.map_err(|e| format!("the reset failed: {e}"))?;

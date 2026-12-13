@@ -2,7 +2,7 @@
 //!
 //! Why whole product: the calls go to a real `fantastic canvas` host over the canvas's own socket, as the page sends them.
 //!
-//! For each folder under `e2e/scenarios/` (one host each, its logs in `<id>_<scenario>`): the
+//! For the folders its `test.yaml` lists under `cases:` (ONE host for all, each scenario reset by calls, each its own pass or fail, #925): the
 //! calls of its `data.yaml` in order, each answer held to its `expect`, then each canvas's state
 //! held to `expect.state` ([`scenarios::run::kernel`]). One check per scenario; its failures,
 //! each starting with the scenario id, go into the summary.
@@ -17,28 +17,15 @@ use serde_json::{json, Map};
 
 pub const PROBE: Probe = Probe { id: "scenario_kernel", endpoints: &[], roster: &[], run: |ctx| Box::pin(main(ctx)) };
 
-async fn one(ctx: &Ctx, s: &scenarios::Scenario) -> Result<Vec<String>> {
-    let mut rig = Rig::new_as(&ctx.dir, false, &s.id)?;
-    rig.build(&[], None).await?;
-    rig.make_home(None, "plug")?;
-    let res = async {
-        rig.start().await?;
-        scenarios::run::kernel(&rig, s).await
-    }
-    .await;
-    rig.stop().await;
-    res
-}
-
 async fn main(ctx: Ctx) -> Result<Outcome> {
-    let all = scenarios::load_all(&scenarios::root_dir())?;
     let mut rig = Rig::new(&ctx.dir, false)?;
     let (mut r, mut info) = (Checks::default(), Map::new());
-    for s in &all {
-        let fails = one(&ctx, s).await.unwrap_or_else(|e| vec![format!("{}: {e}", s.id)]);
-        info.insert(s.id.clone(), json!(fails));
-        r.set(&format!("{} {}: the kernel part", s.id, s.slug), fails.is_empty());
+    // one launch for all the scenarios: each reset by calls, each its own pass or fail
+    let outcomes = scenarios::run::group(&ctx.dir, scenarios::run::KERNEL).await?;
+    for o in &outcomes {
+        info.insert(o.id.clone(), json!(o.note));
+        r.set(&format!("{}: the kernel part", o.id), o.ok);
     }
-    r.set("the scenarios folder holds a scenario", !all.is_empty());
+    r.set("the scenarios folder holds a scenario", !outcomes.is_empty());
     Ok(r.finish(&mut rig, info, 3000))
 }

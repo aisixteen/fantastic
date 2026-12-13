@@ -6,4 +6,4 @@ title: "the canvas's one user — a tab places a cell (a child of the canvas)"
 runner: probe.rs
 runtimes: [canvas_user]
 costs: free
-muted: "#842: the canvas root-view path (the page never stores its root view); validated in the canvas phase"
+muted: "#842: run on integ/1213 on 12-13: tab-gets-in fails (tab A shows 0 cells, want 1: the page opens in fit with its agents list, not a cell frame); the twin must be rewritten for the fit/col/spatial page (#905)"

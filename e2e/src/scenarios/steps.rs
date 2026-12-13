@@ -28,7 +28,7 @@ fn s01_click_second_chat<'a>(ui: &'a Ui<'a>, s: &'a Scenario) -> StepFuture<'a> 
     Box::pin(async move {
         let chat = clicked_chat(s)?;
         let list = ui.agents_list();
-        ui.expect(&format!("the agents list shows chat {chat}"), 30.0, || async { Ok(list.chats().await?.iter().any(|c| *c == chat)) }).await?;
+        ui.expect(&format!("the agents list shows chat {chat}"), 30.0, || async { Ok(list.chats().await?.contains(&chat)) }).await?;
         list.click(&chat).await
     })
 }
