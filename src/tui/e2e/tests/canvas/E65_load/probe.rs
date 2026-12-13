@@ -47,6 +47,10 @@ onFrame(t => { m.uniforms.u.value = t; g.rotation.y = t*0.1; g.children.forEach(
 cleanup(() => { q.geometry.dispose(); m.dispose(); });
 "#;
 
+const TICKER: &str = "import sys, threading, time\n\
+threading.Thread(target=lambda: [None for _ in sys.stdin], daemon=True).start()\n\
+while True:\n    print(f'{time.time():.6f}', flush=True)\n    time.sleep(0.2)\n";
+
 struct Cfg {
     n: usize,
     seconds: f64,

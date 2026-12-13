@@ -9,6 +9,7 @@
 
 use fantastic_e2e::browser::ordered_checks::{page_errors, Checks};
 use fantastic_e2e::browser::rig::Rig;
+use fantastic_e2e::cdp::Page;
 use fantastic_e2e::ui::Ui;
 use fantastic_e2e::probe::{Ctx, Probe};
 use fantastic_e2e::verdict::Outcome;
