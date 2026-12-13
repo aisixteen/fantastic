@@ -100,7 +100,9 @@ pub async fn ready(p: &Page) -> crate::Result<bool> {
 /// # Errors
 /// As [`Page::cdp`].
 pub async fn place(p: &Page, kind: &str, x: i64, y: i64) -> crate::Result<bool> {
-    Ok(Ui::new(p).popup().spot(x as f64, y as f64, kind).await.is_ok())
+    // (x, y) are the canvas pane's own: its left columns (kernels, agents) take the page's left
+    let origin = Ui::new(p).canvas().pane().rect().await?.map_or((0.0, 0.0), |r| (r.x, r.y));
+    Ok(Ui::new(p).popup().spot(origin.0 + x as f64, origin.1 + y as f64, kind).await.is_ok())
 }
 
 /// A cell of this scenario's: not the tree cell, nor a nested canvas (the blueprint's garage).

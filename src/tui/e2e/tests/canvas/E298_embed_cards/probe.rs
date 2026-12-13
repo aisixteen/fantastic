@@ -83,7 +83,7 @@ async fn run(rig: &mut Rig, stub: &Mock, r: &mut Checks, info: &mut Map<String, 
 
 async fn main(ctx: Ctx) -> Result<Outcome> {
     let mut rig = Rig::new(&ctx.dir, false)?;
-    rig.build(&[], None).await?;
+    rig.build(&["vllm"], None).await?;
     let stub = Mock::vllm("stub").await?;
     rig.make_home(None, "plug")?;
     let (mut r, mut info) = (Checks::default(), Map::new());

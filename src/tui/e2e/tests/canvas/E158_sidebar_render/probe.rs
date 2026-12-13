@@ -360,23 +360,15 @@ async fn drive(rig: &mut Rig, pg: &Page, r: &mut Checks, info: &mut Map<String, 
     Ok(())
 }
 
-/// The two chats, made as the canvas makes every AI (its `create`, the page's web_call). A may
-/// hand B work, so A holds a `send` line on B: the page's create hands out only lines on agents it
-/// holds or that the same call makes (#918), so the line is written by the holder, the operator,
-/// on A's record with the host stopped, before the page loads.
+/// The two chats, seeded under the canvas. A may hand B work, so A holds a `send` line on B:
+/// the page's create hands out only lines on agents it holds or that the same call makes (#918),
+/// so the line is part of A's seeded record.
 async fn make_chats(rig: &mut Rig, stub_url: &str, info: &mut Map<String, Value>) -> Result<()> {
     let asks = json!({"call": ["inquiry", "inquiries"]});
-    let made = vec![
-        rig.web_call("canvas_root", "canvas_root", json!({"type": "create", "record": chat_record(B, stub_url, &json!({"user": asks}))})).await?,
-        rig.web_call("canvas_root", "canvas_root", json!({"type": "create", "record": chat_record(A, stub_url, &json!({"user": asks}))})).await?,
-    ];
-    info.insert("made".into(), json!(made));
-    let mut can = rig.host_record(A).and_then(|rec| rec.get("can").cloned()).unwrap_or_else(|| json!({}));
-    can[B] = json!({"call": ["send"]});
-    rig.stop().await;
-    rig.patch_host_agent(A, &json!({"can": can}))?;
-    rig.start().await?;
-    rig.touch().await
+    let b = rig.seed("canvas_root", &chat_record(B, stub_url, &json!({"user": asks}))).await?;
+    let a = rig.seed("canvas_root", &chat_record(A, stub_url, &json!({"user": asks, B: {"call": ["send"]}}))).await?;
+    info.insert("made".into(), json!([b, a]));
+    Ok(())
 }
 
 async fn run(rig: &mut Rig, stub_url: &str, r: &mut Checks, info: &mut Map<String, Value>) -> Result<()> {
@@ -395,7 +387,7 @@ async fn run(rig: &mut Rig, stub_url: &str, r: &mut Checks, info: &mut Map<Strin
 
 async fn main(ctx: Ctx) -> Result<Outcome> {
     let mut rig = Rig::new(&ctx.dir, false)?;
-    rig.build(&[], None).await?;
+    rig.build(&["vllm"], None).await?;
     let stub = Mock::vllm("stub").await?;
     stub.set_script(responder);
     let stub_url = stub.url();
