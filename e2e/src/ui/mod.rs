@@ -37,10 +37,10 @@ pub const ACT_S: f64 = 10.0;
 pub const PAGE_PARTS: &[(&str, &[&str])] = &[
     (
         "src/tui/web/canvas/src/bundles/canvas/canvas.ts",
-        &["canvas", "world", "view-switch", "view:", "full-hint", "frame", "frame-head", "frame-title", "frame-body", "resize:"],
+        &["canvas", "world", "view-switch", "view:", "full-hint", "frame", "frame-head", "frame-title", "frame-body", "resize:", "close", "cell-menu", "menu:"],
     ),
     ("src/tui/web/canvas/src/bundles/canvas/action_popup.ts", &["action-popup", "action-input", "tile:", "tile-label"]),
-    ("src/tui/web/canvas/src/bundles/terminal_view/terminal_view.ts", &["terminal", "terminal-input"]),
+    ("src/tui/web/canvas/src/bundles/terminal_view/terminal_view.ts", &["terminal", "terminal-input", "terminal-stopped", "terminal-start"]),
     ("src/tui/bundles/fantastic-agents/src/agents_renderer.js", &["agents-list", "agents-scroll", "agent-row:", "row-main", "row-open", "file:", "files-switch", "full-switch"]),
     ("src/tui/bundles/fantastic-kernels/src/kernels_renderer.js", &["kernels-list", "kernel:"]),
     ("src/tui/bundles/fantastic-sidebar/src/sidebar_renderer.js", &["show-hide", "slot"]),
@@ -419,6 +419,36 @@ impl<'p> Part<'p> {
     /// Absent, not drawn, outside the viewport or covered (the error names the step and why).
     pub async fn click(&self) -> crate::Result<()> {
         self.ui.click(&format!("click {}", self.name), &self.path).await
+    }
+
+    /// Click it with Shift held (a Shift-click is a different intent: Shift+close deletes).
+    ///
+    /// # Errors
+    /// As [`Part::click`].
+    pub async fn click_shift(&self) -> crate::Result<()> {
+        let at = self.ui.run(&format!("click_shift {}", self.name), &format!("hit(one({}))", js_path(&self.path))).await?;
+        let (x, y) = (at["x"].as_f64().unwrap_or(f64::NAN), at["y"].as_f64().unwrap_or(f64::NAN));
+        if !x.is_finite() || !y.is_finite() {
+            return Err(format!("ui step `click_shift {}` failed: no point to click ({at})", self.name).into());
+        }
+        self.ui.pg.mouse("mousePressed", x, y, 1, 8).await?;
+        self.ui.pg.mouse("mouseReleased", x, y, 1, 8).await
+    }
+
+    /// Right-click its centre (a context menu).
+    ///
+    /// # Errors
+    /// As [`Part::click`].
+    pub async fn right_click(&self) -> crate::Result<()> {
+        let at = self.ui.run(&format!("right_click {}", self.name), &format!("hit(one({}))", js_path(&self.path))).await?;
+        let (x, y) = (at["x"].as_f64().unwrap_or(f64::NAN), at["y"].as_f64().unwrap_or(f64::NAN));
+        if !x.is_finite() || !y.is_finite() {
+            return Err(format!("ui step `right_click {}` failed: no point ({at})", self.name).into());
+        }
+        for typ in ["mousePressed", "mouseReleased"] {
+            self.ui.pg.cdp("Input.dispatchMouseEvent", json!({"type": typ, "x": x, "y": y, "button": "right", "clickCount": 1})).await?;
+        }
+        Ok(())
     }
 
     /// The pointer onto its centre, as a user's comes before a click (hover-only controls show).

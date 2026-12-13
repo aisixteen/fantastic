@@ -23,6 +23,7 @@ use crate::cdp::chrome::{chrome_path, launch_argv};
 use crate::cdp::{attach, Chrome, Page};
 use crate::host::free_port;
 use crate::oslayer;
+use crate::ui::Ui;
 use crate::verdict::Outcome;
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{json, Value};
@@ -31,10 +32,6 @@ use std::process::Stdio;
 use std::time::{Duration, Instant};
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::Message;
-
-// a terminal's text, from its BUFFER (the WebGL renderer leaves no text in the DOM)
-/// JS: the first terminal's buffer as text.
-pub const XTERM_TEXT: &str = r#"((()=>{const t=[...document.querySelectorAll('.agent-frame .frame-body')].map(b=>b.xterm).find(Boolean); if(!t) return ''; const b=t.buffer.active; let s=''; for(let i=0;i<b.length;i++){const l=b.getLine(i); if(l) s+=l.translateToString(true)+'\n';} return s;})())"#;
 
 /// The main canvas: the page opened without `?canvas`.
 pub const CANVAS: &str = "canvas_root";
@@ -260,11 +257,18 @@ pub fn members(cwd: &Path) -> Vec<Value> {
     records(cwd).into_iter().filter(|m| ![TREE_MODULE, CANVAS_MODULE].contains(&m["handler_module"].as_str().unwrap_or(""))).collect()
 }
 
-/// The page's cell frames but the tree cell's and a nested canvas's (the scenario's cells: [`members`]).
-#[must_use]
-pub fn cell_sel(cwd: &Path) -> String {
-    let skip = records(cwd).into_iter().filter(|m| [TREE_MODULE, CANVAS_MODULE].contains(&m["handler_module"].as_str().unwrap_or(""))).filter_map(|m| m["_dir"].as_str().map(str::to_string));
-    format!(".agent-frame{}", skip.map(|i| format!(":not([data-id=\"{i}\"])")).collect::<String>())
+/// The agent ids of the scenario's cells on the page: the frames but the tree cell's and a nested canvas's ([`members`]).
+///
+/// # Errors
+/// The page's.
+pub async fn cell_frames(page: &Page, cwd: &Path) -> crate::Result<Vec<String>> {
+    let skip: Vec<String> = records(cwd).into_iter().filter(|m| [TREE_MODULE, CANVAS_MODULE].contains(&m["handler_module"].as_str().unwrap_or(""))).filter_map(|m| m["_dir"].as_str().map(str::to_string)).collect();
+    Ok(Ui::new(page).canvas().cells().await?.into_iter().filter(|c| !skip.contains(c)).collect())
+}
+
+/// The first scenario cell's agent id.
+fn first_cell(cwd: &Path) -> Option<String> {
+    members(cwd).first().and_then(|m| m["id"].as_str().map(str::to_string))
 }
 
 /// Where `cell` sits on the main canvas: its `place` in the canvas's state (`{}` when the
@@ -317,7 +321,7 @@ where
 /// The shell is up: its prompt is on the screen (a login shell started a moment ago —
 /// after a restart's ▶ — can take seconds; keys typed before it reads them are its to lose).
 pub async fn prompt(page: &Page, bad: &mut Vec<String>) -> crate::Result<()> {
-    if !page.until(&format!("{XTERM_TEXT}.trim().length > 0"), 20.0).await? {
+    if !Ui::new(page).until(20.0, || async { Ok(!Ui::new(page).terminals_text().await?.trim().is_empty()) }).await? {
         bad.push("the shell drew no prompt".into());
     }
     // NO EVENT: the shell drew its prompt, but when it starts READING keys shows nowhere
@@ -395,83 +399,37 @@ pub async fn restart(spec: &Value, page: &Page, host: &mut Host, cwd: &Path, url
     page.open(url).await
 }
 
-/// Click the middle of `sel` (Shift held when `shift`), once it is shown.
-pub async fn click(page: &Page, sel: &str, bad: &mut Vec<String>, shift: bool) -> crate::Result<()> {
-    // a target SHOWN a moment after the page: a stopped terminal's ▶ is in the DOM from
-    // the start, hidden (0×0 at the corner) until its attach finds the program stopped —
-    // a click at that rect lands on nothing
-    // in the page, else in a frame body's shadow root (what a renderer drew)
-    let q = serde_json::to_string(sel)?;
-    let find = format!("((s)=>document.querySelector(s) || [...document.querySelectorAll('.agent-frame .frame-body')].map(b=>b.shadowRoot&&b.shadowRoot.querySelector(s)).find(Boolean) || null)({q})");
-    page.until(&format!("(()=>{{const e={find};if(!e) return false; const r=e.getBoundingClientRect(); return r.width>0&&r.height>0;}})()"), 10.0).await?;
-    let b = page.js(&format!("(()=>{{const e={find};if(!e) return null; const r=e.getBoundingClientRect(); return [r.x,r.y,r.width,r.height];}})()")).await?;
-    let n = |i: usize| b.get(i).and_then(Value::as_f64).unwrap_or(0.0);
-    if !b.is_array() || n(2) <= 0.0 || n(3) <= 0.0 {
-        bad.push(format!("nothing shown to click at {sel}"));
-        return Ok(());
-    }
-    let mods = if shift { 8 } else { 0 }; // CDP modifier bit 8: Shift
-    let (x, y) = (n(0) + n(2) / 2.0, n(1) + n(3) / 2.0);
-    page.mouse("mousePressed", x, y, 1, mods).await?;
-    page.mouse("mouseReleased", x, y, 1, mods).await
-}
-
-/// JS: every element matching `inner` inside the frames matching `frames` — in each
-/// frame's light DOM (its head) and in its body's shadow root (what its renderer drew).
-#[must_use]
-pub fn deep_all(frames: &str, inner: &str) -> String {
-    format!(
-        "((f,s)=>[...document.querySelectorAll(f)].flatMap(a=>{{const r=a.querySelector('.frame-body')?.shadowRoot; return [...a.querySelectorAll(s), ...(r?r.querySelectorAll(s):[])];}}))({},{})",
-        js_str(frames),
-        js_str(inner)
-    )
-}
-
-/// The first element [`deep_all`] finds, its box; `None` when there is none.
-///
-/// # Errors
-/// As [`Page::js`].
-pub async fn deep_rect(page: &Page, frames: &str, inner: &str) -> crate::Result<Option<crate::cdp::Rect>> {
-    let v = page.js(&format!("(()=>{{const e={}[0]; if(!e) return null; const r=e.getBoundingClientRect(); return {{x:r.x,y:r.y,w:r.width,h:r.height}};}})()", deep_all(frames, inner))).await?;
-    Ok(crate::cdp::page::rect_of(&v))
-}
-
-/// Click the middle of `inner` inside the frames `frames` (shadow roots included), once it is shown.
-///
-/// # Errors
-/// As [`Page::cdp`].
-pub async fn click_in(page: &Page, frames: &str, inner: &str, bad: &mut Vec<String>) -> crate::Result<()> {
-    page.until(&format!("(()=>{{const e={}[0]; if(!e) return false; const r=e.getBoundingClientRect(); return r.width>0&&r.height>0;}})()", deep_all(frames, inner)), 10.0).await?;
-    let Some(r) = deep_rect(page, frames, inner).await?.filter(crate::cdp::Rect::shown) else {
-        bad.push(format!("nothing shown to click at {frames} {inner}"));
-        return Ok(());
-    };
-    let (x, y) = r.center();
-    page.mouse("mousePressed", x, y, 1, 0).await?;
-    page.mouse("mouseReleased", x, y, 1, 0).await
-}
-
-/// Type `text` into the first terminal (its xterm lives in a frame's shadow root) and press Enter.
+/// Type `text` into the first terminal and press Enter.
 ///
 /// # Errors
 /// As [`Page::cdp`].
 pub async fn type_term(page: &Page, text: &str) -> crate::Result<()> {
-    page.js(&format!("{}[0]?.focus()", deep_all(".agent-frame", ".xterm-helper-textarea"))).await?;
-    page.cdp("Input.insertText", json!({"text": text})).await?;
-    page.enter().await
+    let ui = Ui::new(page);
+    let Some(id) = ui.canvas().terminals().await?.into_iter().next() else { return Err("type_term: no terminal on the page".into()) };
+    ui.terminal(&id).type_raw(text).await
 }
 
 /// Right-click a cell's head, then pick `intent` (`hide` | `delete`) from the menu it opens.
 pub async fn head_menu(page: &Page, cwd: &Path, intent: &str, bad: &mut Vec<String>) -> crate::Result<()> {
-    let Some(r) = page.rect(&format!("{} .frame-head", cell_sel(cwd))).await?.filter(crate::cdp::Rect::shown) else {
-        bad.push("no frame head to right-click".into());
+    let ui = Ui::new(page);
+    let Some(id) = first_cell(cwd) else {
+        bad.push("no cell to right-click".into());
         return Ok(());
     };
-    let (x, y) = r.center();
-    for typ in ["mousePressed", "mouseReleased"] {
-        page.cdp("Input.dispatchMouseEvent", json!({"type": typ, "x": x, "y": y, "button": "right", "clickCount": 1})).await?;
+    ui.cell(&id).part("frame-head").right_click().await?;
+    ui.at(&[crate::ui::Q::part("cell-menu"), crate::ui::Q::part(&format!("menu:{intent}"))]).click().await
+}
+
+/// How many cells of `kind` (`terminal`, the file tree) the page draws.
+async fn kind_cells(ui: &Ui<'_>, kind: &str) -> crate::Result<usize> {
+    if kind == "terminal" {
+        return Ok(ui.canvas().terminals().await?.len());
     }
-    click(page, &format!(".cell-menu button[data-intent=\"{intent}\"]"), bad, false).await
+    let mut n = 0;
+    for c in ui.canvas().cells().await? {
+        n += usize::from(ui.tree(&c).drawn().await?);
+    }
+    Ok(n)
 }
 
 fn js_str(s: &str) -> String {
@@ -499,47 +457,29 @@ pub async fn step(run: &Value, page: &Page, host: &mut Host, cwd: &Path, url: &s
     if let Some(d) = run.get("dblclick") {
         // the kind placed from the popup: a terminal (default) or the file tree
         let kind = d["kind"].as_str().unwrap_or("terminal");
-        let shown_sel = if kind == "terminal" { ".xterm-helper-textarea" } else { ".files-view" };
-        let before = page.js(&format!("{}.length", deep_all(".agent-frame", shown_sel))).await?;
+        let ui = Ui::new(page);
+        let before = kind_cells(&ui, kind).await?;
         let (x, y) = (num(&d["x"]), num(&d["y"]));
-        for c in [1, 2] {
-            page.mouse("mousePressed", x, y, c, 0).await?;
-            page.mouse("mouseReleased", x, y, c, 0).await?;
-        }
-        // the double click opens the SPOT INPUT (after the presets' host call): pick
-        // `terminal` in it once the popup's input HAS FOCUS (Input.insertText goes to the
-        // focused element), and Enter only once its one `terminal` tile is drawn; with no
-        // popup there is nothing to type into
-        if !page.until("document.activeElement === document.querySelector('.action-popup input')", 10.0).await? {
-            bad.push("no action popup after the double click".into());
+        // the double click opens the SPOT INPUT (after the presets' host call): `kind` is typed into it and Enter placed
+        if let Err(e) = ui.popup().spot(x, y, kind).await {
+            bad.push(format!("no {kind} placed from the action popup: {e}"));
             return Ok(bad);
         }
-        page.cdp("Input.insertText", json!({"text": kind})).await?;
-        if page
-            .until(
-                &format!("(()=>{{const t=[...document.querySelectorAll('.action-popup .tile')];return t.length === 1 && t[0].querySelector('.lb').textContent === {};}})()", js_str(kind)),
-                5.0,
-            )
-            .await?
-        {
-            page.cdp("Input.dispatchKeyEvent", json!({"type": "keyDown", "key": "Enter", "code": "Enter", "windowsVirtualKeyCode": 13})).await?;
-            page.cdp("Input.dispatchKeyEvent", json!({"type": "keyUp", "key": "Enter", "code": "Enter", "windowsVirtualKeyCode": 13})).await?;
-        } else {
-            bad.push(format!("the action popup drew no single `{kind}` tile"));
-        }
-        if !page.until(&format!("{}.length > {}", deep_all(".agent-frame", shown_sel), before), 10.0).await? {
+        if !ui.until(10.0, || async { Ok(kind_cells(&ui, kind).await? > before) }).await? {
             bad.push(format!("no {kind} appeared after the double click"));
         }
         wait_disk(cwd, || !members(cwd).is_empty(), 15.0).await;
     }
     if let Some(d) = run.get("drag") {
-        match page.rect(&format!("{} .frame-head", cell_sel(cwd))).await? {
+        let ui = Ui::new(page);
+        let id = first_cell(cwd).unwrap_or_default();
+        match ui.cell(&id).part("frame-head").rect().await? {
             None => bad.push("no frame head to drag".into()),
             Some(r) => {
                 let (x0, y0) = (r.x + r.w / 2.0 - 40.0, r.y + r.h / 2.0);
                 // the head shows while the pointer is on the cell: point at the content
                 // first, then up onto the head, as a hand does
-                if let Some(body) = page.rect(&format!("{} .frame-body", cell_sel(cwd))).await? {
+                if let Some(body) = ui.cell(&id).body().rect().await? {
                     page.cdp("Input.dispatchMouseEvent", json!({"type": "mouseMoved", "x": body.x + body.w / 2.0, "y": body.y + 20.0})).await?;
                     page.cdp("Input.dispatchMouseEvent", json!({"type": "mouseMoved", "x": x0, "y": y0})).await?;
                 }
@@ -555,20 +495,30 @@ pub async fn step(run: &Value, page: &Page, host: &mut Host, cwd: &Path, url: &s
     }
     // ✕ HIDES the cell (the agent lives on); "delete" is Shift+✕ (the agent goes too)
     if crate::value::truthy(&run["close"]) {
-        click(page, &format!("{} .close", cell_sel(cwd)), &mut bad, run["close"] == "delete").await?;
+        let close = Ui::new(page).cell(&first_cell(cwd).unwrap_or_default()).part("close");
+        if run["close"] == "delete" {
+            close.click_shift().await?;
+        } else {
+            close.click().await?;
+        }
     }
     if let Some(intent) = run.get("contextmenu").and_then(Value::as_str) {
         head_menu(page, cwd, intent, &mut bad).await?;
     }
-    if let Some(sel) = run.get("click").and_then(Value::as_str) {
+    // a part of the cell: `terminal-start` (the human's ▶ on a stopped terminal)
+    if let Some(part) = run.get("click").and_then(Value::as_str) {
         state.prev_backend = Some(members(cwd).first().map_or(Value::Null, |m| m["id"].clone()));
-        click(page, sel, &mut bad, false).await?;
+        let ui = Ui::new(page);
+        let id = first_cell(cwd).unwrap_or_default();
+        if let Err(e) = ui.cell(&id).part(part).click().await {
+            bad.push(format!("nothing shown to click at {part}: {e}"));
+        }
     }
     if pick_hidden {
         pick_hidden_step(page, host.port, cwd, state, &mut bad).await?;
     }
     if let Some(t) = run.get("type") {
-        if !page.until(&format!("{}.length > 0", deep_all(".agent-frame", ".xterm-helper-textarea")), 10.0).await? {
+        if !Ui::new(page).until(10.0, || async { Ok(!Ui::new(page).canvas().terminals().await?.is_empty()) }).await? {
             bad.push("no terminal to type into".into());
         }
         prompt(page, &mut bad).await?;
@@ -576,7 +526,7 @@ pub async fn step(run: &Value, page: &Page, host: &mut Host, cwd: &Path, url: &s
     }
     if let Some(w) = run.get("before_reload_xterm").and_then(Value::as_str) {
         // a login shell under load can take a while to answer; this returns on the hit
-        if !page.until(&format!("{XTERM_TEXT}.includes({})", js_str(w)), 30.0).await? {
+        if !Ui::new(page).until(30.0, || async { Ok(Ui::new(page).terminals_text().await?.contains(w)) }).await? {
             bad.push(format!("the shell never answered {w:?} before the reload"));
         }
     }
@@ -584,7 +534,7 @@ pub async fn step(run: &Value, page: &Page, host: &mut Host, cwd: &Path, url: &s
         page.open(url).await?;
     }
     if let Some(t) = run.get("type_after") {
-        if !page.until(&format!("{}.length > 0", deep_all(".agent-frame", ".xterm-helper-textarea")), 10.0).await? {
+        if !Ui::new(page).until(10.0, || async { Ok(!Ui::new(page).canvas().terminals().await?.is_empty()) }).await? {
             bad.push("no terminal to type into after the reload".into());
         }
         prompt(page, &mut bad).await?;
@@ -609,12 +559,16 @@ async fn pick_hidden_step(page: &Page, port: u16, cwd: &Path, state: &mut State,
     if answer.get("error").is_some() || answer.get("place").is_none() {
         bad.push(format!("the canvas did not show {bid}: {answer}"));
     }
-    let frame = format!(".agent-frame[data-id=\"{bid}\"]");
-    if !page.until(&format!("(()=>{{const f=document.querySelector({}); if(!f) return false; const r=f.getBoundingClientRect(); return r.width>0&&r.height>0;}})()", js_str(&frame)), 10.0).await? {
+    let ui = Ui::new(page);
+    if !ui.until(10.0, || async { ui.cell(&bid).frame().shown().await }).await? {
         bad.push(format!("the frame of {bid} is not shown"));
     }
     // the shown terminal takes the keys
-    click_in(page, &cell_sel(cwd), ".xterm-screen", bad).await
+    if let Err(e) = ui.cell(&bid).part("terminal").click().await {
+        bad.push(format!("nothing shown to click in the terminal: {e}"));
+    }
+    let _ = cwd;
+    Ok(())
 }
 
 fn matches_stream_line(l: &str) -> bool {
@@ -640,9 +594,10 @@ async fn checks(exp: &Value, page: &Page, host: &Host, cwd: &Path, url: &str, st
         }
     }
     for word in list("xterm_contains") {
-        if !page.until(&format!("{XTERM_TEXT}.includes({})", js_str(&word)), 10.0).await? {
-            let txt = page.js(XTERM_TEXT).await?;
-            bad.push(format!("xterm lacks {word:?}: {:?}", tail_of(txt.as_str().unwrap_or(""), 200)));
+        let ui = Ui::new(page);
+        if !ui.until(10.0, || async { Ok(ui.terminals_text().await?.contains(&word)) }).await? {
+            let txt = ui.terminals_text().await?;
+            bad.push(format!("xterm lacks {word:?}: {:?}", tail_of(&txt, 200)));
         }
     }
     for p in list("files_exist") {
@@ -792,13 +747,14 @@ async fn checks(exp: &Value, page: &Page, host: &Host, cwd: &Path, url: &str, st
     }
     if let Some(n) = exp.get("page_frames") {
         // the frame count lands at `n` the moment the page draws it; the guard bounds a miss
-        page.until(&format!("document.querySelectorAll({}).length === {n}", js_str(&cell_sel(cwd))), 5.0).await?;
+        let want = n.as_u64().unwrap_or(0) as usize;
+        page.until_fn(5.0, || async { Ok(cell_frames(page, cwd).await?.len() == want) }).await?;
         // No event says "nothing more will be drawn": the count is read after the page has
         // drawn six more frames, so an extra frame drawn late (got = n + 1) is caught
-        page.js("new Promise((r) => { let n = 0; const t = () => (++n >= 6 ? r(true) : requestAnimationFrame(t)); requestAnimationFrame(t); })").await?;
-        let got = page.js(&format!("document.querySelectorAll({}).length", js_str(&cell_sel(cwd)))).await?;
-        if &got != n {
-            bad.push(format!("{got} frames on the page, want {n}"));
+        page.frames(6).await?;
+        let got = cell_frames(page, cwd).await?.len();
+        if got != want {
+            bad.push(format!("{got} frames on the page, want {want}"));
         }
     }
     let _ = url;
@@ -840,14 +796,16 @@ pub async fn run_all(sc: &Value, tmp: &Path) -> crate::Result<bool> {
         page.viewport(i64::from(ww), i64::from(wh)).await?;
         page.open(&url).await?;
         // the page drew its canvas (it read the canvas's state first) before a run acts on it
-        page.until("!!document.getElementById('canvas')", 30.0).await?;
+        Ui::new(&page).expect("the canvas", 30.0, || async { Ui::new(&page).canvas().present().await }).await?;
+        // the page opens in fit (#905); the scenario places, drags and closes cells on the free canvas, which a person picks with the view switch
+        Ui::new(&page).canvas().set_view_mode("spatial").await?;
         // the blueprint's garage is a cell of the main canvas: hidden, as the frame's own
         // control hides it, so the runs' clicks land on the bare canvas (`Rig::hide_garage`)
         let hid = web_call(port, CANVAS, CANVAS, json!({"type": "hide", "id": super::rig::GARAGE}), 30.0).await?;
         if hid.get("error").is_some() {
             return Err(format!("{CANVAS} hide {}: {hid}", super::rig::GARAGE).into());
         }
-        page.until(&format!("!document.querySelector('.agent-frame[data-id=\"{}\"]')", super::rig::GARAGE), 10.0).await?;
+        Ui::new(&page).expect("the garage hidden", 10.0, || async { Ok(!Ui::new(&page).cell(super::rig::GARAGE).present().await?) }).await?;
         let mut state = State::default();
         for run in sc["runs"].as_array().into_iter().flatten() {
             let bad = step(run, &page, &mut host, &cwd, &url, &mut state).await?;
@@ -925,7 +883,6 @@ mod tests {
         assert_eq!(ms.iter().map(|m| m["_dir"].clone()).collect::<Vec<_>>(), vec![json!("p2"), json!("t1")]);
         assert_eq!(ms[0]["id"], "p2", "an id-less record takes its folder's name");
         assert_eq!(tree_cells(&d), vec!["tree".to_string()]);
-        assert_eq!(cell_sel(&d), ".agent-frame:not([data-id=\"canvas_garage\"]):not([data-id=\"tree\"])");
         assert_eq!(group_ids(&d), vec!["p2".to_string(), "t1".to_string()]);
         assert!(host_record(&d, "t1").is_some() && host_record(&d, "p2").is_some() && host_record(&d, "zz").is_none());
         let _ = std::fs::remove_dir_all(d);
@@ -938,16 +895,5 @@ mod tests {
         assert_eq!(f["target"], "canvas_root");
         assert_eq!(f["payload"], json!({"type": "web_call", "payload": {"type": "state"}}));
         assert!(f["id"].as_str().is_some_and(|i| !i.is_empty()));
-    }
-
-    #[test]
-    fn deep_queries_reach_into_the_shadow_roots() {
-        let js = deep_all(".agent-frame", ".xterm-helper-textarea");
-        assert!(js.contains("shadowRoot") && js.ends_with("(\".agent-frame\",\".xterm-helper-textarea\")"), "{js}");
-    }
-
-    #[test]
-    fn xterm_text_keeps_its_newline_escape() {
-        assert!(XTERM_TEXT.contains("+'\\n';}"), "{XTERM_TEXT}");
     }
 }
