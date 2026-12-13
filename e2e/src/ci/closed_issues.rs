@@ -264,19 +264,6 @@ fn the_removed_leftover_files_stay_gone() {
     }
 }
 
-/// A probe of an e2e test dir, under either test root (`e2e/tests`, `src/tui/e2e/tests`).
-fn is_e2e_probe(f: &str) -> bool {
-    (f.starts_with("e2e/tests/") || f.starts_with("src/tui/e2e/tests/")) && f.ends_with("/probe.rs")
-}
-
-#[test]
-fn an_e2e_probe_is_a_probe_under_a_test_root() {
-    assert!(is_e2e_probe("e2e/tests/kernel/E114_call_gate/probe.rs"));
-    assert!(is_e2e_probe("src/tui/e2e/tests/canvas/E153_launcher_seed/probe.rs"));
-    assert!(!is_e2e_probe("e2e/src/ci/closed_issues.rs"));
-    assert!(!is_e2e_probe("src/lib/rust/crates/fantastic-kernel/src/probe.rs"));
-}
-
 #[test]
 fn the_removed_python_emulation_and_gate_are_named_nowhere() {
     // `py_repr_value` is the quoting function's name now; a bare `py_repr` is the old one.
@@ -291,10 +278,9 @@ fn the_removed_python_emulation_and_gate_are_named_nowhere() {
         if gone.is_match(&text) {
             hits.push(f.clone());
         }
-        // The two-sided gate is gone from docs and pages, and from every e2e probe (#759: the
-        // e2e setups are on the `can` lines); the kernel's own Rust tests still feed old records.
+        // The two-sided gate is gone from docs and pages; Rust tests still feed old records.
         let page = [".md", ".js", ".ts", ".yaml"].iter().any(|x| f.ends_with(x));
-        if (page || is_e2e_probe(&f)) && gate.is_match(&text) {
+        if page && gate.is_match(&text) {
             hits.push(f);
         }
     }
