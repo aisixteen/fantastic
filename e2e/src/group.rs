@@ -9,9 +9,9 @@
 //!   the next case still runs, so one failure does not hide the others.
 //! * Every failure note starts with the case id ([`Outcome::note`]); [`verdict`] folds the
 //!   outcomes into the group's one pass or fail, every failure on its own line.
-//! * [`pick`] narrows a group to the ids a run asked for (`--id <case>`: the launcher sets
-//!   [`CASES_ENV`] for the test whose `test.yaml` lists that case under `cases:`), and refuses an
-//!   id the group does not have, naming the ones it has.
+//! * [`pick`] narrows a group to the ids it is given, and refuses an id the group does not have,
+//!   naming the ones it has. `--id <case>` picks the test whose `test.yaml` lists that case under
+//!   `cases:` (config); no env var or flag carries the case ids to the probe.
 //! * [`split`] cuts a big group into balanced parts, each its own launch: groups are the unit of
 //!   parallelism.
 //!
@@ -20,9 +20,6 @@
 use std::future::Future;
 use std::pin::Pin;
 use std::time::{Duration, Instant};
-
-/// The variable the launcher passes a probe: the comma-separated case ids `--id` asked for.
-pub const CASES_ENV: &str = "E2E_CASES";
 
 /// A boxed future borrowing what it runs on.
 pub type Fut<'a, T> = Pin<Box<dyn Future<Output = crate::Result<T>> + 'a>>;
@@ -99,20 +96,6 @@ pub fn pick(cases: &[Case], want: &[String]) -> crate::Result<Vec<Case>> {
         return Err(format!("no case {} in this group (it has {})", unknown.join(", "), have.join(", ")).into());
     }
     Ok(cases.iter().filter(|c| want.contains(&c.id)).cloned().collect())
-}
-
-/// The ids [`CASES_ENV`] names, from its raw value (`None`: unset).
-#[must_use]
-pub fn wanted(raw: Option<&str>) -> Vec<String> {
-    raw.unwrap_or("").split(',').map(str::trim).filter(|s| !s.is_empty()).map(str::to_string).collect()
-}
-
-/// [`pick`] by this process's [`CASES_ENV`].
-///
-/// # Errors
-/// As [`pick`].
-pub fn picked(cases: &[Case]) -> crate::Result<Vec<Case>> {
-    pick(cases, &wanted(std::env::var(CASES_ENV).ok().as_deref()))
 }
 
 /// `cases` cut into balanced parts of at most `max` cases each, per launch state: a launch state

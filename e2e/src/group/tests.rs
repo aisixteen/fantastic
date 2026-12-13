@@ -142,8 +142,6 @@ fn an_id_filter_keeps_group_order_and_refuses_an_id_the_group_lacks() {
     assert_eq!(ids(&pick(&cs, &["C".into(), "A".into()]).unwrap()), ["A", "C"]);
     let e = pick(&cs, &["C".into(), "Q".into()]).unwrap_err().to_string();
     assert_eq!(e, "no case Q in this group (it has A, B, C)");
-    assert_eq!(wanted(Some(" S01, ,S07 ")), ["S01", "S07"]);
-    assert!(wanted(None).is_empty() && wanted(Some("")).is_empty());
 }
 
 #[test]

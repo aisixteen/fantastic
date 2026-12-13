@@ -303,22 +303,8 @@ pub fn select(tests: &[TestCase], s: &Selection) -> Vec<TestCase> {
         })
         .filter(|t| t.doc.get("only_backend").and_then(Value::as_str).is_none_or(|b| b == s.backend))
         .filter(|t| s.include_free || !t.free())
-        .map(|t| narrowed(t, &s.ids))
+        .cloned()
         .collect()
-}
-
-/// `t`, and when `--id` picked it by cases of its group rather than by its own id, those
-/// cases in its env ([`crate::group::CASES_ENV`]): the group runs, filtered to them (#925).
-fn narrowed(t: &TestCase, ids: &[String]) -> TestCase {
-    let mut t = t.clone();
-    let stem = t.id.split(':').next().unwrap_or("").to_string();
-    let bare = stem.split_once('_').map_or(stem.as_str(), |(_, b)| b).to_string();
-    let whole = ids.iter().any(|i| i == &t.id || *i == stem || *i == bare);
-    let cases = t.cases_named(ids);
-    if !whole && !cases.is_empty() {
-        t.env.insert(crate::group::CASES_ENV.to_string(), cases.join(","));
-    }
-    t
 }
 
 /// Every `i`-th of `n` slices (1-based): every n-th test from the i-th.
@@ -386,21 +372,21 @@ mod tests {
         std::fs::remove_dir_all(&repo).unwrap();
     }
 
-    /// `--id <case>` (#925): the group test that lists the case under `cases:` is picked, with
-    /// that case (and only the cases asked) in its env; a test picked by its own id runs whole,
-    /// and a case no test lists picks nothing.
+    /// `--id <case>` (#925): the group test that lists the case under `cases:` is picked, whole
+    /// (no env var carries the ids); a test picked by its own id is picked too, and a case no
+    /// test lists picks nothing.
     #[test]
-    fn an_id_naming_a_case_picks_its_group_filtered_to_it() {
+    fn an_id_naming_a_case_picks_its_group() {
         let group = case("E284_scenario_ui", json!({"costs": "free", "cases": ["S01", "S02", "S03"]}));
         let other = case("E61_empty", json!({"costs": "free"}));
         let all = [group, other];
         let by = |ids: &[&str]| {
             let s = Selection { ids: ids.iter().map(|s| (*s).to_string()).collect(), include_free: true, ..Selection::default() };
-            select(&all, &s).into_iter().map(|t| (t.id, t.env.get(crate::group::CASES_ENV).cloned())).collect::<Vec<_>>()
+            select(&all, &s).into_iter().map(|t| t.id).collect::<Vec<_>>()
         };
-        assert_eq!(by(&["S03", "S01"]), [("E284_scenario_ui".to_string(), Some("S01,S03".to_string()))]);
-        assert_eq!(by(&["E284_scenario_ui", "S01"]), [("E284_scenario_ui".to_string(), None)]);
-        assert_eq!(by(&["S01", "empty"]), [("E284_scenario_ui".to_string(), Some("S01".to_string())), ("E61_empty".to_string(), None)]);
+        assert_eq!(by(&["S03", "S01"]), ["E284_scenario_ui"]);
+        assert_eq!(by(&["E284_scenario_ui", "S01"]), ["E284_scenario_ui"]);
+        assert_eq!(by(&["S01", "empty"]), ["E284_scenario_ui", "E61_empty"]);
         assert!(by(&["S99"]).is_empty());
         assert_eq!(all[0].cases_named(&["S02".into()]), ["S02"]);
         assert!(all[1].cases().is_empty());
