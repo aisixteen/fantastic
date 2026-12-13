@@ -80,7 +80,7 @@ async fn run(rig: &mut Rig, info: &mut Map<String, Value>, fit: bool) -> Result<
         }
         // 1-2: dark, the web default
         info.insert("1_skin".into(), skin(&pg).await?);
-        info.insert("1_backdrop".into(), json!(ui.backdrop().await?));
+        info.insert("1_backdrop".into(), pg.js("document.documentElement.dataset.backdrop ?? null").await?);
         info.insert("2_body".into(), ui.body_color().await?);
         info.insert("2_bezel".into(), ui.bezel("a").await?);
         info.insert("2_accent".into(), ui.accent().await?);
@@ -112,7 +112,7 @@ async fn run(rig: &mut Rig, info: &mut Map<String, Value>, fit: bool) -> Result<
         }
         ui.until(10.0, || async { Ok(ui.bg_drawn().await? == "none") }).await?;
         info.insert("6_skin".into(), skin(&pg).await?);
-        info.insert("6_backdrop".into(), json!(ui.backdrop().await?));
+        info.insert("6_backdrop".into(), pg.js("document.documentElement.dataset.backdrop ?? null").await?);
         info.insert("6_body".into(), ui.body_color().await?);
         info.insert("6_bezel".into(), ui.bezel("a").await?);
         info.insert("6_drawn".into(), ui.bg_drawn().await?);

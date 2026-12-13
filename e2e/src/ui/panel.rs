@@ -451,7 +451,7 @@ impl<'p> Sidebar<'p> {
     pub async fn readable(&self, id: &str, light: bool) -> crate::Result<bool> {
         let cmp = if light { "t < p - 0.3" } else { "t > p + 0.3" };
         let f = format!(
-            "(e) => {{ const lum = (c) => {{ const m = c.match(/[\\\\d.]+/g).map(Number); return (0.2126 * m[0] + 0.7152 * m[1] + 0.0722 * m[2]) / 255; }}; const t = lum(getComputedStyle(e).color); const p = lum(getComputedStyle(document.body).backgroundColor); return {cmp}; }}"
+            "(e) => {{ const lum = (c) => {{ const m = c.match(/[\\d.]+/g).map(Number); return (0.2126 * m[0] + 0.7152 * m[1] + 0.0722 * m[2]) / 255; }}; const t = lum(getComputedStyle(e).color); const p = lum(getComputedStyle(document.body).backgroundColor); return {cmp}; }}"
         );
         Ok(self.toggle(id).eval(&f).await?.as_bool() == Some(true))
     }
