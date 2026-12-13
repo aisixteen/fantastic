@@ -192,7 +192,8 @@ runs:
   # ── a hidden cell is shown again (the canvas's `show`, the page's control), where it
   #    was, and the agent's stream re-attaches live (#133): typed output lands
   - name: show-picked
-    dblclick: {x: 500, y: 350, kind: file tree}
+    # the tree is placed clear of the hidden terminal's old place, where `show` brings that terminal back
+    dblclick: {x: 20, y: 100, kind: file tree}
     pick: hidden
     type: {posix: "echo shown-$((5*5))", nt: "set /a z=5*5>nul & call echo shown-%z%"}
     # the file tree placed and the shown terminal are the frames on the page; the
