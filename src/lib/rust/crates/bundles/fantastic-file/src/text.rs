@@ -2,11 +2,11 @@
 //! edit, append, undo.
 //!
 //! A text document is edited HERE, with the caller's OWN grants on this bridge.
-//! Every byte goes through [`crate::fs`] under this bridge's clamp, `allow` list
-//! and `readonly`; a commit is [`crate::fs::write_bytes`] (tmp sibling + atomic
+//! Every byte goes through [`fantastic_fs`] under this bridge's clamp, `allow` list
+//! and `readonly`; a commit is [`fantastic_fs::write_bytes`] (tmp sibling + atomic
 //! replace), the tmp judged by the TARGET path's exposure.
 
-use crate::{allow_list, clamped, fs, gate_path, norm, readonly_refusal, verbs};
+use crate::{allow_list, clamped, gate_path, norm, readonly_refusal, verbs};
 use fantastic_bundle::quote_str;
 use fantastic_kernel::refusal as rf;
 use serde_json::{json, Map, Value};
@@ -135,8 +135,8 @@ fn doc(verb: &str, bytes: Option<&str>, blob: Option<&[u8]>, what: &str) -> Resu
 
 /// The document's bytes, or `None` when no file is there.
 fn current(root: &Path, path: &str) -> Result<Option<Vec<u8>>, String> {
-    if fs::is_file(root, path)? {
-        fs::read_bytes(root, path).map(Some)
+    if fantastic_fs::is_file(root, path)? {
+        fantastic_fs::read_bytes(root, path).map(Some)
     } else {
         Ok(None)
     }
@@ -183,7 +183,7 @@ fn transport(e: String) -> Value {
 }
 
 fn not_found(root: &std::path::Path, path: &str) -> Value {
-    let hint = crate::fs::not_found_hint(root, path);
+    let hint = fantastic_fs::not_found_hint(root, path);
     let mut v = rf::refusal(
         rf::NOT_FOUND,
         format!("file {} not found{hint}", quote_str(path)),
@@ -301,7 +301,7 @@ async fn write(
             return err;
         }
     }
-    if let Err(e) = fs::write_bytes(root, path, &data, true, None) {
+    if let Err(e) = fantastic_fs::write_bytes(root, path, &data, true, None) {
         return transport(e);
     }
     st.slots().insert((bridge.to_string(), key), before);
@@ -332,11 +332,11 @@ async fn append(
         Ok(b) => b,
         Err(e) => return transport(e),
     };
-    let size = match fs::write_chunk(root, path, &data, None, false) {
+    let size = match fantastic_fs::write_chunk(root, path, &data, None, false) {
         Ok((_, size)) => size,
         Err(e) => return transport(e),
     };
-    let whole = match fs::read_bytes(root, path) {
+    let whole = match fantastic_fs::read_bytes(root, path) {
         Ok(w) => w,
         Err(e) => return transport(e),
     };
@@ -652,10 +652,10 @@ fn edit_txn(
     }
     let mut written: Vec<usize> = Vec::new();
     for (i, e) in plan.iter().enumerate() {
-        if let Err(err) = fs::write_bytes(root, &e.path, &e.new, true, None) {
+        if let Err(err) = fantastic_fs::write_bytes(root, &e.path, &e.new, true, None) {
             // ROLL BACK what already landed — every pre-image is in hand.
             for &w in &written {
-                let _ = fs::write_bytes(root, &plan[w].path, &plan[w].before, true, None);
+                let _ = fantastic_fs::write_bytes(root, &plan[w].path, &plan[w].before, true, None);
             }
             let mut out = transport(err);
             rf::with(
@@ -726,10 +726,10 @@ async fn undo(
     };
     let done = match &slot {
         None => match now {
-            Some(_) => fs::remove(root, path, false),
+            Some(_) => fantastic_fs::remove(root, path, false),
             None => Ok(()),
         },
-        Some(bytes) => fs::write_bytes(root, path, bytes, true, None),
+        Some(bytes) => fantastic_fs::write_bytes(root, path, bytes, true, None),
     };
     if let Err(e) = done {
         return transport(e);

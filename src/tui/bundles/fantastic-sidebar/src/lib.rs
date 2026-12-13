@@ -93,6 +93,12 @@ mod tests {
     use super::*;
     use fantastic_kernel::Item;
 
+    /// The kernel list and the agent list publish one word for a change of what they list.
+    #[test]
+    fn the_kernel_list_and_the_agent_list_publish_one_tree_changed_word() {
+        assert_eq!(fantastic_kernels::follow::TREE_CHANGED, fantastic_agents::follow::TREE_CHANGED);
+    }
+
     /// A test call as the operator: the settle's reply.
     async fn op(kernel: &Arc<Kernel>, target: &str, payload: Value) -> Value {
         fantastic_kernel::send::as_operator(fantastic_kernel::test_support::settled(kernel, vec![Item::new(AgentId::from(target), payload)]))

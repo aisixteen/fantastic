@@ -281,7 +281,10 @@ impl Kernel {
             return None;
         }
         Some(self.lacks(sender_id, &target.id, target.id.as_str(), verb, || {
-            format!("holds no call {} on", fantastic_bundle::quote_str(verb))
+            crate::refusal::text(
+                "gate.lacks.call",
+                &[("verb", &fantastic_bundle::quote_str(verb))],
+            )
         }))
     }
 
@@ -290,7 +293,9 @@ impl Kernel {
     /// the target ([`Self::covers`]; a missing or remote one included) gets the
     /// unknown answer for `shown`, byte-identical to a missing id. One that does gets
     /// `not_allowed` naming `arg` (the verb, the field, what a create lacked):
-    /// `<caller> <what> <target>`, and whom to ask.
+    /// `<caller> <what> <target>`, and whom to ask. `what` is a kernel text
+    /// (`gate.lacks.*` in `refusal/res/refusals.txt`); the frame and the hint are
+    /// `gate.lacks` and `gate.lacks.hint`.
     pub(crate) fn lacks(
         &self,
         caller: &AgentId,
@@ -305,8 +310,15 @@ impl Kernel {
         let t = fantastic_bundle::quote_str(target.as_str());
         crate::refusal::not_allowed(
             arg,
-            format!("{} {} {t}", fantastic_bundle::quote_str(caller.as_str()), what()),
-            format!("your lines on {t} do not hold it; ask whoever holds a wider line"),
+            crate::refusal::text(
+                "gate.lacks",
+                &[
+                    ("caller", &fantastic_bundle::quote_str(caller.as_str())),
+                    ("what", &what()),
+                    ("target", &t),
+                ],
+            ),
+            crate::refusal::text("gate.lacks.hint", &[("target", &t)]),
         )
     }
 
@@ -355,7 +367,41 @@ impl Kernel {
             return crate::verbs::unknown_verb(target.id.as_str(), &json!(verb), &callable);
         }
         self.lacks(caller, &target.id, shown, verb, || {
-            format!("holds no call {} on", fantastic_bundle::quote_str(verb))
+            crate::refusal::text(
+                "gate.lacks.call",
+                &[("verb", &fantastic_bundle::quote_str(verb))],
+            )
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::refusal::text;
+
+    /// Each denial text renders the words the gate built in code before (#760).
+    #[test]
+    fn the_denial_texts_render_the_words_the_code_built() {
+        let lacks = |what: String| {
+            text("gate.lacks", &[("caller", "'a'"), ("what", &what), ("target", "'b'")])
+        };
+        let cases = [
+            (text("gate.lacks.call", &[("verb", "'ping'")]), "'a' holds no call 'ping' on 'b'"),
+            (
+                text("gate.lacks.create_as", &[("bundle", "'x'"), ("id", "'y'")]),
+                "'a' holds no create of 'x' as 'y' under 'b'",
+            ),
+            (text("gate.lacks.create", &[("bundle", "'x'")]), "'a' holds no create of 'x' under 'b'"),
+            (text("gate.lacks.delete", &[]), "'a' holds no delete of 'b'"),
+            (text("gate.lacks.update_key", &[("key", "'k'")]), "'a' holds no update 'k' on 'b'"),
+            (text("gate.lacks.update", &[]), "'a' holds no update on 'b'"),
+        ];
+        for (what, want) in cases {
+            assert_eq!(lacks(what), want);
+        }
+        assert_eq!(
+            text("gate.lacks.hint", &[("target", "'b'")]),
+            "your lines on 'b' do not hold it; ask whoever holds a wider line"
+        );
     }
 }

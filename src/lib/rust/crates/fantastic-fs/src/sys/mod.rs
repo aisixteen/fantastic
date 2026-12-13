@@ -1,6 +1,6 @@
-//! sys — the OS boundary of the clamped disk surface ([`crate::fs`]).
+//! sys — the OS boundary of the clamped disk surface ([`crate`]).
 //!
-//! Everything [`crate::fs`] needs beyond portable `std::fs`: the order a
+//! Everything [`crate`] needs beyond portable `std::fs`: the order a
 //! listing's paths sort in, `unlink`, the exclusive no-follow
 //! create with a permission mode, and the private-file open — ONE open that
 //! never follows a link in the leaf's place, judged on its own handle. Plus the

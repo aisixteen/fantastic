@@ -221,3 +221,12 @@ async fn every_verb_is_checked_by_its_declaration() {
     let r = call(&k, "user", json!({"type": "reflect"})).await;
     assert_eq!(r["handler_module"], user_store::HANDLER_MODULE, "{r}");
 }
+
+/// #845: the home store is a base bundle, beside the others in the kernel workspace, so every
+/// host (the CLI, the kiosk, the team app) depends on this one crate and copies none of it.
+#[test]
+fn the_home_store_lives_with_the_base_bundles() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let up: Vec<&str> = dir.ancestors().skip(1).take(4).filter_map(|p| p.file_name()?.to_str()).collect();
+    assert_eq!(up, ["bundles", "crates", "rust", "lib"], "{}", dir.display());
+}
