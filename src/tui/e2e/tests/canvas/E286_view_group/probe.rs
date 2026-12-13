@@ -67,6 +67,7 @@ async fn run(rig: &mut Rig, r: &mut Checks, info: &mut Map<String, Value>) -> Re
         let tabs = ui.until(20.0, || async { Ok(ui.at(&[fantastic_e2e::ui::Q::part("dock")]).present().await? && ui.at(&[fantastic_e2e::ui::Q::keyed("tab:")]).present().await?) }).await?;
         r.set("a1 a centre drop makes a dock with tabs", tabs);
         info.insert("a_logs".into(), json!(pg.logs()));
+        info.insert("a_targets".into(), pg.js("[...(globalThis.__dnd ?? [])].map((t) => [t.id, t.el.isConnected, getComputedStyle(t.el).visibility, getComputedStyle(t.el).display, JSON.stringify(t.el.getBoundingClientRect())])").await?);
         info.insert("a_errs".into(), pg.js("window.__errs").await?);
         info.insert("a_rects".into(), json!([ui.cell("g_a").frame().rect().await?.map(|x| [x.x, x.y, x.w, x.h]), ui.cell("g_b").frame().rect().await?.map(|x| [x.x, x.y, x.w, x.h])]));
         info.insert("a_cells".into(), json!(ui.canvas().cells().await?));
