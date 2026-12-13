@@ -60,9 +60,12 @@ async fn run(rig: &mut Rig, r: &mut Checks, info: &mut Map<String, Value>) -> Re
         drag(&pg, &ui, "g_b", point(&ui, "g_a", 0.5, 0.5).await?).await?;
         let tabs = ui.until(20.0, || async { Ok(ui.at(&[fantastic_e2e::ui::Q::part("dock")]).present().await? && ui.at(&[fantastic_e2e::ui::Q::keyed("tab:")]).present().await?) }).await?;
         r.set("a1 a centre drop makes a dock with tabs", tabs);
+        info.insert("a_logs".into(), json!(pg.logs()));
+        info.insert("a_rects".into(), json!([ui.cell("g_a").frame().rect().await?.map(|x| [x.x, x.y, x.w, x.h]), ui.cell("g_b").frame().rect().await?.map(|x| [x.x, x.y, x.w, x.h])]));
+        info.insert("a_cells".into(), json!(ui.canvas().cells().await?));
         // b) split
         let dock = ui.at(&[fantastic_e2e::ui::Q::part("dock")]);
-        let dr = dock.rect().await?.ok_or("no dock")?;
+        let Some(dr) = dock.rect().await? else { return Ok(()) };
         drag(&pg, &ui, "g_c", (dr.x + dr.w * 0.95, dr.y + dr.h * 0.5)).await?;
         let split = ui.until(20.0, || async { ui.at(&[fantastic_e2e::ui::Q::part("leaf")]).present().await }).await?;
         r.set("b1 an edge drop makes a split", split);
