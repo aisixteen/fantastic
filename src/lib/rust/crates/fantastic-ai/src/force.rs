@@ -8,6 +8,8 @@
 //! prefix up to `user2` is never rewritten and later requests carry the same bytes. The new
 //! pass then starts as for any message that arrived while a pass worked.
 
+use std::future::Future;
+use std::pin::Pin;
 use std::sync::Arc;
 
 use fantastic_kernel::{AgentId, Kernel, TaskId};
@@ -17,17 +19,21 @@ use crate::events::emit_status;
 use crate::folds::row_id;
 use crate::state::state_for;
 
-/// Cut the pass in flight, when one runs with a request out, then run `next` with `rec`:
+/// Cut the pass in flight, when one runs with a request out, then run `next`:
 /// the open parts abort, the cut reply is kept (and folded in the view), the pass's request
 /// is cancelled. The messages not read yet stay on the unread list.
-pub(crate) async fn cut<R, F, Fut>(kernel: &Arc<Kernel>, agent_id: &AgentId, rec: R, next: F)
-where
-    R: Send + 'static,
-    F: FnOnce(R) -> Fut + Send + 'static,
-    Fut: std::future::Future<Output = ()> + Send + 'static,
-{
+/// What runs after the cut, type-erased: the cut sits inside the send path it calls back into,
+/// so a generic continuation would nest the send's future type into itself.
+pub(crate) type Next = Box<dyn FnOnce() -> Pin<Box<dyn Future<Output = ()> + Send>> + Send>;
+
+pub(crate) fn cut(kernel: &Arc<Kernel>, agent_id: &AgentId, next: Next) -> Pin<Box<dyn Future<Output = ()> + Send>> {
+    let (kernel, agent_id) = (Arc::clone(kernel), agent_id.clone());
+    Box::pin(async move { cut_now(&kernel, &agent_id, next).await })
+}
+
+async fn cut_now(kernel: &Arc<Kernel>, agent_id: &AgentId, next: Next) {
     let Some(entry) = crate::state::take_current(kernel, agent_id) else {
-        return next(rec).await;
+        return next().await;
     };
     crate::life::supersede(kernel, agent_id);
     // the request in flight: an in-process provider's read drops its stream on the abort;
@@ -70,37 +76,33 @@ where
         rows.push(row);
     }
     let (me, k) = (agent_id.clone(), Arc::clone(kernel));
-    crate::steps::append(agent_id, kernel, &rows, (rec, parts_guard), move |(rec, guard), r| async move {
+    crate::steps::append(agent_id, kernel, &rows, parts_guard, move |guard, r| async move {
         emit_status(&k, &state_for(&k, &me), &me, &client_id, "done", detail).await;
         drop(guard);
         if let (Ok(_), Some(pid)) = (r, partial_id) {
-            return Box::pin(fold(&me, &k, pid, rec, next)).await;
+            return fold(&me, &k, pid, next).await;
         }
-        next(rec).await;
+        next().await;
     })
     .await;
 }
 
 /// The cut reply `partial_id` (the newest row of the view) folded: its fold row and the view
 /// that lists it in the reply's place, one append; then `next`.
-async fn fold<R, F, Fut>(agent_id: &AgentId, kernel: &Arc<Kernel>, partial_id: i64, rec: R, next: F)
-where
-    R: Send + 'static,
-    F: FnOnce(R) -> Fut + Send + 'static,
-    Fut: std::future::Future<Output = ()> + Send + 'static,
-{
+fn fold(agent_id: &AgentId, kernel: &Arc<Kernel>, partial_id: i64, next: Next) -> Pin<Box<dyn Future<Output = ()> + Send>> {
     let (me, k) = (agent_id.clone(), Arc::clone(kernel));
-    crate::steps::history(agent_id, kernel, rec, move |rec, rows| async move {
-        let Ok(rows) = rows else { return next(rec).await };
+    let (a, kk) = (agent_id.clone(), Arc::clone(kernel));
+    Box::pin(async move { crate::steps::history(&a, &kk, (), move |(), rows| async move {
+        let Ok(rows) = rows else { return next().await };
         let view_doc = crate::memory::cached_view(&me, &k);
         let listed = crate::machine::listed_entries(&rows, view_doc.as_ref());
         let view = crate::machine::render_history(&rows, listed.as_deref());
         let Some(at) = view.iter().position(|r| row_id(&rows[r.idx]) == Some(partial_id)) else {
-            return next(rec).await;
+            return next().await;
         };
         let span = [view[at].idx];
         let Ok(anchor) = crate::folds::member_anchor(&rows, &span) else {
-            return next(rec).await;
+            return next().await;
         };
         let body = crate::model_format::fill(
             crate::model_format::texts::FORCE_FOLD_BODY,
@@ -129,13 +131,13 @@ where
             .as_ref()
             .map_or(crate::constants::DEFAULT_CONTEXT_WINDOW, |m| m.cfg.model_window);
         let budget = crate::context::budget(&crate::helpers::agent_meta(&me, &k), window);
-        crate::steps::save_view(&me, &k, std::slice::from_ref(&fold), &ids, budget, "force", rec, move |rec, r| async move {
+        crate::steps::save_view(&me, &k, std::slice::from_ref(&fold), &ids, budget, "force", (), move |(), r| async move {
             if let Err(e) = r {
                 eprintln!("  [force] the fold of the cut reply was not stored: {}", e.0);
             }
-            next(rec).await;
+            next().await;
         })
         .await;
     })
-    .await;
+    .await })
 }

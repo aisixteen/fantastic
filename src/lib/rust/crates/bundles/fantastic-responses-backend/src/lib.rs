@@ -33,7 +33,6 @@
 //! `input_image` part per image (a `data:` URL) before its `input_text`.
 
 #![deny(missing_docs)]
-#![recursion_limit = "256"]
 
 use async_trait::async_trait;
 use fantastic_ai::credentials::KeySource;

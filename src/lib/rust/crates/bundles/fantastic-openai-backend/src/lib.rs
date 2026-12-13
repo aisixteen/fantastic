@@ -23,7 +23,6 @@
 //! parts, each image an `image_url` with a `data:` URL before the text.
 
 #![deny(missing_docs)]
-#![recursion_limit = "256"]
 
 use async_trait::async_trait;
 use fantastic_ai::constants::DEFAULT_PASS_TOKENS;

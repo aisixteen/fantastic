@@ -34,7 +34,6 @@
 //!   `usage` verb and `reflect` read them.
 
 #![deny(missing_docs)]
-#![recursion_limit = "256"]
 
 use async_trait::async_trait;
 use fantastic_ai::caching;

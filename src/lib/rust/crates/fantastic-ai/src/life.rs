@@ -138,7 +138,7 @@ pub(crate) async fn arrive_with<R, F, Fut>(
             next(rec, r).await;
         };
         if wake_mode == Wake::Force {
-            Box::pin(crate::force::cut(&k, &me, (rec, m, owed), land)).await;
+            crate::force::cut(&k, &me, Box::new(move || Box::pin(land((rec, m, owed))))).await;
         } else {
             land((rec, m, owed)).await;
         }

@@ -75,7 +75,6 @@
 //! written inside thinking never runs.
 
 #![deny(missing_docs)]
-#![recursion_limit = "256"]
 
 /// THE RATATUI VIEW every provider backend ships ([`fantastic_kernel::Handler::ratatui`]): the default model and the models the provider lists, read through its own `models` verb.
 pub const PROVIDER_RATATUI: &str = include_str!("provider_ratatui.json");
