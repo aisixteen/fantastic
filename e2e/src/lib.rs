@@ -36,6 +36,7 @@ pub mod fswatch;
 pub mod group;
 pub mod gym;
 pub mod browser;
+pub mod capture;
 pub mod build_out;
 pub mod ci;
 pub mod cdp;

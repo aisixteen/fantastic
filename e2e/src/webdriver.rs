@@ -259,6 +259,16 @@ impl Session {
         Ok(())
     }
 
+    /// The window's picture: the PNG bytes of the WebDriver screenshot endpoint (`GET /screenshot`,
+    /// a base64 string).
+    ///
+    /// # Errors
+    /// The command failed, or the driver answered no base64 PNG.
+    pub async fn screenshot(&self) -> crate::Result<Vec<u8>> {
+        let v = self.call("GET", "/screenshot", None, 120).await?;
+        crate::capture::png::base64(v.as_str().ok_or_else(|| format!("WebDriver: /screenshot answered {v}"))?)
+    }
+
     /// The window handles.
     ///
     /// # Errors
@@ -365,6 +375,14 @@ impl WebKitGtk {
         self.session.eval(expr).await
     }
 
+    /// The window's picture (PNG bytes), through the WebDriver screenshot endpoint.
+    ///
+    /// # Errors
+    /// The driver failed.
+    pub async fn screenshot(&self) -> crate::Result<Vec<u8>> {
+        self.session.screenshot().await
+    }
+
     /// Wait until `expr` is true, at most `timeout` s; a wait that runs out is kept in `misses`.
     ///
     /// # Errors
@@ -468,6 +486,19 @@ mod tests {
         let seen = h.await.unwrap();
         assert!(seen[0].starts_with("POST /session HTTP/1.1") && seen[0].contains("alwaysMatch"));
         assert!(seen[1].starts_with("POST /session/s1/elements HTTP/1.1") && seen[1].contains("css selector"));
+    }
+
+    #[tokio::test]
+    async fn a_screenshot_is_the_decoded_base64_of_the_endpoint() {
+        let start = reply("200 OK", r#"{"value":{"sessionId":"s1","capabilities":{}}}"#);
+        // "abc" in base64
+        let shot = reply("200 OK", r#"{"value":"YWJj"}"#);
+        let (port, h) = serve(vec![start, shot]).await;
+        let mut s = Session::new(port);
+        s.start(json!({})).await.unwrap();
+        assert_eq!(s.screenshot().await.unwrap(), b"abc");
+        let seen = h.await.unwrap();
+        assert!(seen[1].starts_with("GET /session/s1/screenshot HTTP/1.1"), "{}", seen[1]);
     }
 
     #[test]
