@@ -66,7 +66,8 @@ async fn run(rig: &mut Rig, r: &mut Checks, info: &mut Map<String, Value>) -> Re
         let drawn = ui.until(30.0, || async { Ok(ui.canvas().cells().await?.len() >= 3) }).await?;
         r.set("a0 the three cells draw", drawn);
         // the lists beside the canvas draw after the cells and shift them: the drags are read after that
-        ui.until(30.0, || ui.agents_list().present()).await?;
+        let list = ui.agents_list();
+        ui.until(30.0, || list.present()).await?;
         // a) tabs
         pg.js("window.__errs = []; window.addEventListener('error', (e) => window.__errs.push(String(e.message))); window.addEventListener('unhandledrejection', (e) => window.__errs.push(String(e.reason)))").await?;
         drag_on(&pg, &ui, "g_b", "g_a", 0.5, 0.5).await?;
