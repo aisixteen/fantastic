@@ -1,8 +1,9 @@
 // THE TAB MODEL (#149): which agents share one frame, as pure functions. A frame is a HOST cell
 // with a tab strip; each tab is one agent of the canvas (agents only, maintainer 2026-10-20); the
-// host's own agent is its first tab. No DOM, no socket, nothing persisted here: the tab set has
-// no record field yet and the canvas has no `tab`/`untab`/`select_tab` verbs (see #149's PR),
-// so `canvas.ts` binds none of this until the owner approves them.
+// host's own agent is its first tab. No DOM, no socket, nothing persisted here. There are no
+// `tab`/`untab`/`select_tab` verbs (owner, 2026-12-13): the tab set is to be saved in the canvas
+// record's config and changed with the existing `update_agent`; these functions compute the next
+// set and `canvas.ts` binds none of them yet (see #149 for what is open).
 
 /** One frame's tabs: the agents it shows, in strip order, and the one shown. */
 export interface TabSet {
