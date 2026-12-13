@@ -67,7 +67,8 @@ async fn run(rig: &mut Rig, info: &mut Map<String, Value>, throttle: f64) -> Res
     // a slow machine: the CPU throttled (the order must hold however long each step takes)
     pg.cdp("Emulation.setCPUThrottlingRate", json!({"rate": throttle})).await?;
     for round in 0..3 {
-        pg.js("location.hash='#view=a'").await?;
+        // the page enters full view by the cell's own full control (no address hash is read)
+        ui.cell("a").control("max").await?;
         ui.expect("the full view", 10.0, || async { ui.canvas().full_view().await }).await?;
         pg.settled().await?;
         // the draws counted over a window of the page's own frames are the quantity (`full_view_bg_draws_per_300ms`)
