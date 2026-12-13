@@ -27,7 +27,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use super::By;
-use crate::kern::host::Host;
+use fantastic_host::Host;
 
 /// The ref the canvas's document is stored under (one per canvas: the store keys by caller).
 pub const REF: &str = "canvas";
@@ -263,7 +263,7 @@ pub async fn with_doc(host: &Host, by: &By, me: &AgentId, edit: Edit) {
         host,
         by,
         me,
-        crate::kern::cps::done(move |loaded: Result<Doc, String>| async move {
+        fantastic_host::cps::done(move |loaded: Result<Doc, String>| async move {
             let afters: Vec<BoxFuture<'static, ()>> = {
                 let d = docs(&k);
                 let mut all = d.0.lock().expect("canvas docs poisoned");
@@ -300,8 +300,8 @@ pub async fn with_doc(host: &Host, by: &By, me: &AgentId, edit: Edit) {
 /// `by`): no store, no row (`not_found`) or bytes that are no document is an empty
 /// canvas. Any other refusal (the store not up yet, a timeout, a refused line) is the
 /// error: never an empty canvas, which a save would write over the stored one.
-pub async fn load(host: &Host, by: &By, me: &AgentId, done: crate::kern::cps::Done<Result<Doc, String>>) {
-    let Ok(store) = super::chat_store(host, me) else {
+pub async fn load(host: &Host, by: &By, me: &AgentId, done: fantastic_host::cps::Done<Result<Doc, String>>) {
+    let Ok(store) = fantastic_setup::ai::chat_store(host, me) else {
         return done(Ok(Doc::default())).await;
     };
     let item = Item::new(AgentId::from(store.as_str()), json!({"type": "get_bytes", "ref": REF}));
@@ -324,8 +324,8 @@ fn read_doc(result: &Value, bytes: Option<&[u8]>) -> Result<Doc, String> {
 /// WRITE `me`'s document as it is in RAM now (`put_bytes {ref: "canvas", media_type}`,
 /// the JSON as the body, as `by`). Nothing loaded, or no store: nothing is written.
 /// `done` gets the store's refusal, if any.
-pub async fn save(host: &Host, by: &By, me: &AgentId, done: crate::kern::cps::Done<Result<(), String>>) {
-    if cached(&host.kernel, me).is_none() || super::chat_store(host, me).is_err() {
+pub async fn save(host: &Host, by: &By, me: &AgentId, done: fantastic_host::cps::Done<Result<(), String>>) {
+    if cached(&host.kernel, me).is_none() || fantastic_setup::ai::chat_store(host, me).is_err() {
         return done(Ok(())).await;
     }
     {
@@ -348,7 +348,7 @@ pub async fn save(host: &Host, by: &By, me: &AgentId, done: crate::kern::cps::Do
 pub struct Saves(Mutex<HashMap<String, Vec<Saved>>>);
 
 /// What a save answers when its write lands: the store's refusal, if any.
-type Saved = crate::kern::cps::Done<Result<(), String>>;
+type Saved = fantastic_host::cps::Done<Result<(), String>>;
 
 fn saves(kernel: &Kernel) -> Arc<Saves> {
     kernel.extension::<Saves>("canvas.saves")
@@ -359,7 +359,7 @@ fn saves(kernel: &Kernel) -> Arc<Saves> {
 fn write(host: Host, by: By, me: AgentId, dones: Vec<Saved>) -> BoxFuture<'static, ()> {
     use futures_util::FutureExt;
     async move {
-        let (Some(doc), Ok(store)) = (cached(&host.kernel, &me), super::chat_store(&host, &me)) else {
+        let (Some(doc), Ok(store)) = (cached(&host.kernel, &me), fantastic_setup::ai::chat_store(&host, &me)) else {
             let _ = saves(&host.kernel).0.lock().expect("canvas saves poisoned").remove(me.as_str());
             for d in dones {
                 d(Ok(())).await;
@@ -399,7 +399,7 @@ fn write(host: Host, by: By, me: AgentId, dones: Vec<Saved>) -> BoxFuture<'stati
 
 /// [`save`], its answer let go (the document in RAM stays what the canvas shows).
 pub async fn save_quiet(host: &Host, by: &By, me: &AgentId) {
-    save(host, by, me, crate::kern::cps::done(|_r: Result<(), String>| async {})).await;
+    save(host, by, me, fantastic_host::cps::done(|_r: Result<(), String>| async {})).await;
 }
 
 #[cfg(test)]

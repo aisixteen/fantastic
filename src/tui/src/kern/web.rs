@@ -31,19 +31,17 @@
 //! `web`; later runs read it from the record, and a different `--port` overwrites it
 //! (only when no kernel runs here — a running one refuses every argument, `run.rs`).
 //!
-//! `web` is the core listener: it listens in every mode (`Host::boot`); `fantastic
+//! `web` is the core listener: it listens in every mode (`kern::host::boot`); `fantastic
 //! canvas` only checks the canvas's agents are here and names its URL.
 
 use serde_json::{json, Map, Value};
 
-use crate::kern::cps::Done;
-use crate::kern::host::Host;
+use fantastic_host::cps::Done;
+use fantastic_host::Host;
 
 pub const WEB_ID: &str = "web";
 pub const CANVAS_PAGE_ID: &str = "canvas_page";
 pub const CANVAS_WS_ID: &str = "canvas_ws";
-/// The main canvas, under `user`: the one the page opens with no `?canvas`.
-pub const CANVAS_NODE_ID: &str = "canvas_root";
 /// The canvas's one file view, under `files`: every view's cells load
 /// `GET /static_files/file/<path>` from it.
 pub const STATIC_FILES_ID: &str = "static_files";
@@ -79,7 +77,7 @@ pub fn child_canvas_lines(parent_can: &Value, parent: &str, node: &str) -> Value
 /// (`new_canvas` on it), at any depth. Sorted.
 pub fn canvases(h: &Host) -> Vec<String> {
     let mut out = Vec::new();
-    let mut parents = vec![crate::env::HUMAN.to_string()];
+    let mut parents = vec![fantastic_host::HUMAN.to_string()];
     while let Some(parent) = parents.pop() {
         for a in h.kernel.agent_ids().into_iter().filter_map(|aid| h.kernel.resolve_target(aid.as_str())) {
             let r = a.record();
@@ -101,7 +99,7 @@ pub fn canvases(h: &Host) -> Vec<String> {
 /// sends the create AS ITSELF (`by`'s own call): its create line and its cap judge the
 /// child and every line it hands out, so a canvas whose create line does not name
 /// `canvas.tools` makes none. Returns its node id. A name taken anywhere is refused.
-pub(crate) async fn new_canvas(h: &Host, by: &crate::kern::backend::By, parent: &str, name: &str, done: Done<Result<String, String>>) {
+pub(crate) async fn new_canvas(h: &Host, by: &fantastic_setup::ai::By, parent: &str, name: &str, done: Done<Result<String, String>>) {
     let canvas_parent = h
         .kernel
         .resolve_target(parent)
@@ -122,7 +120,7 @@ pub(crate) async fn new_canvas(h: &Host, by: &crate::kern::backend::By, parent: 
     ]
     .into_iter()
     .collect();
-    if let Err(refused) = crate::kern::backend::asker_may_create(h, by, &fantastic_kernel::AgentId::from(parent), &asked).await {
+    if let Err(refused) = fantastic_setup::ai::asker_may_create(h, by, &fantastic_kernel::AgentId::from(parent), &asked).await {
         return done(Err(fantastic_kernel::refusal::error_text(&refused).unwrap_or_else(|| "refused".into()))).await;
     }
     // a line on the new canvas itself names an id that is not there yet, so no writer holds
@@ -219,7 +217,7 @@ pub fn remove_run_file(state: &std::path::Path) {
 }
 
 /// Check the canvas's agents are in the tree and the `--port`/`--host` asked for are
-/// what `web` holds (`Host::boot` set them before the listener booted), and return the
+/// what `web` holds (`kern::host::boot` set them before the listener booted), and return the
 /// page's URL: the main canvas. Creates no agent and writes no line: they are the
 /// blueprint's records.
 pub async fn ensure(h: &Host, port: Option<u16>, bind: Option<&str>) -> Result<Urls, String> {
@@ -237,7 +235,7 @@ pub async fn ensure(h: &Host, port: Option<u16>, bind: Option<&str>) -> Result<U
     let port = match (recorded, port) {
         // Repeating the recorded port changes nothing, so it is not a conflict.
         (Some(r), Some(p)) if r == p => p,
-        // `Host::boot` already set a new --port on the record before the
+        // `kern::host::boot` already set a new --port on the record before the
         // listener booted; a mismatch here means that write was refused.
         (r, Some(p)) => {
             return Err(format!(
@@ -248,12 +246,12 @@ pub async fn ensure(h: &Host, port: Option<u16>, bind: Option<&str>) -> Result<U
         (Some(r), None) => r,
         (None, None) => return Err("the `web` record has no port".into()),
     };
-    for id in [WEB_ID, CANVAS_PAGE_ID, CANVAS_WS_ID, CANVAS_NODE_ID, STATIC_FILES_ID] {
+    for id in [WEB_ID, CANVAS_PAGE_ID, CANVAS_WS_ID, fantastic_setup::CANVAS_NODE_ID, STATIC_FILES_ID] {
         if !h.kernel.exists(id) {
             return Err(format!("the canvas's `{id}` is not in the tree (the blueprint seeds it)"));
         }
     }
-    Ok(Urls { canvas: page_url(&canvas_authority(&bound, port), CANVAS_NODE_ID), port })
+    Ok(Urls { canvas: page_url(&canvas_authority(&bound, port), fantastic_setup::CANVAS_NODE_ID), port })
 }
 
 #[cfg(test)]
@@ -263,7 +261,7 @@ mod tests {
     #[test]
     fn the_page_url_opens_one_canvas_by_its_query() {
         assert_eq!(
-            page_url("127.0.0.1:8123", CANVAS_NODE_ID),
+            page_url("127.0.0.1:8123", fantastic_setup::CANVAS_NODE_ID),
             "http://127.0.0.1:8123/canvas_page/file/index.html?canvas=canvas_root"
         );
         assert_eq!(
@@ -290,7 +288,7 @@ mod tests {
         let d = std::env::temp_dir().join(format!("fc-runfile-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         let urls = Urls {
-            canvas: page_url("127.0.0.1:8123", CANVAS_NODE_ID),
+            canvas: page_url("127.0.0.1:8123", fantastic_setup::CANVAS_NODE_ID),
             port: 8123,
         };
         write_run_file(&d, &urls).unwrap();
@@ -312,7 +310,7 @@ mod tests {
 #[cfg(test)]
 pub(crate) mod canvas_tree_tests {
     use super::*;
-    use crate::env::ClientCfg;
+    use fantastic_host::ClientCfg;
     use fantastic_kernel::{Agent, AgentId as KernelId, Kernel};
     use std::path::{Path, PathBuf};
     use std::sync::Arc;
@@ -370,27 +368,27 @@ pub(crate) mod canvas_tree_tests {
     async fn canvas_world(dir: &Path) -> Host {
         let h = harness(dir);
         for spec in [
-            json!({"parent_id": "kernel", "id": crate::env::HUMAN, "handler_module": "user.tools"}),
+            json!({"parent_id": "kernel", "id": fantastic_host::HUMAN, "handler_module": "user.tools"}),
             json!({"parent_id": "kernel", "id": CANVAS_PAGE_ID, "handler_module": "canvas_page.tools"}),
         ] {
-            crate::kern::cps::run(|d| create(&h, spec, d)).await.unwrap();
+            fantastic_host::cps::run(|d| create(&h, spec, d)).await.unwrap();
         }
-        let main = json!({"parent_id": crate::env::HUMAN, "id": CANVAS_NODE_ID,
+        let main = json!({"parent_id": fantastic_host::HUMAN, "id": fantastic_setup::CANVAS_NODE_ID,
             "handler_module": crate::kern::backend::HANDLER_MODULE, "main": true, "can": blueprint_lines()});
-        crate::kern::cps::run(|d| create(&h, main, d)).await.unwrap();
+        fantastic_host::cps::run(|d| create(&h, main, d)).await.unwrap();
         h
     }
 
     /// The main canvas's lines, as the blueprint seeds them.
     fn blueprint_lines() -> Value {
         json!({
-            CANVAS_NODE_ID: {"create": {"who": ["*"], "what": "*"}},
+            fantastic_setup::CANVAS_NODE_ID: {"create": {"who": ["*"], "what": "*"}},
             "memory": {"call": ["append", "read", "copy", "put_bytes", "get_bytes"]},
         })
     }
 
     async fn new_canvas(h: &Host, parent: &str, name: &str, done: Done<Result<String, String>>) {
-        super::new_canvas(h, &crate::kern::backend::By::Operator, parent, name, done).await;
+        super::new_canvas(h, &fantastic_setup::ai::By::Operator, parent, name, done).await;
     }
 
     fn parent_of(h: &Host, id: &str) -> Option<String> {
@@ -402,9 +400,9 @@ pub(crate) mod canvas_tree_tests {
     async fn a_canvas_makes_its_new_canvas_as_its_child_holding_its_own_lines() {
         let dir = scratch("nested");
         let h = canvas_world(&dir).await;
-        let node = crate::kern::cps::run(|d| new_canvas(&h, CANVAS_NODE_ID, "research", d)).await.unwrap();
+        let node = fantastic_host::cps::run(|d| new_canvas(&h, fantastic_setup::CANVAS_NODE_ID, "research", d)).await.unwrap();
         assert_eq!(node, "canvas_research");
-        assert_eq!(parent_of(&h, &node).as_deref(), Some(CANVAS_NODE_ID), "a CHILD of the calling canvas");
+        assert_eq!(parent_of(&h, &node).as_deref(), Some(fantastic_setup::CANVAS_NODE_ID), "a CHILD of the calling canvas");
         let rec = h.kernel.resolve_target(node.as_str()).unwrap().record();
         assert_eq!(rec.handler_module.as_deref(), Some(crate::kern::backend::HANDLER_MODULE));
         // its PARENT's create line, keyed to itself, and nothing else
@@ -412,7 +410,7 @@ pub(crate) mod canvas_tree_tests {
         let deeper_lines = child_canvas_lines(&rec.meta["can"], "canvas_research", "canvas_deeper");
         assert_eq!(deeper_lines["canvas_deeper"], json!({"create": {"who": ["*"], "what": "*"}}));
         // a canvas made by that child nests one level deeper
-        let deeper = crate::kern::cps::run(|d| new_canvas(&h, &node, "deeper", d)).await.unwrap();
+        let deeper = fantastic_host::cps::run(|d| new_canvas(&h, &node, "deeper", d)).await.unwrap();
         assert_eq!(parent_of(&h, &deeper).as_deref(), Some("canvas_research"));
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -422,13 +420,13 @@ pub(crate) mod canvas_tree_tests {
     async fn a_new_canvas_names_its_parents_chat_store_block_and_person() {
         let dir = scratch("fields");
         let h = canvas_world(&dir).await;
-        let fields = json!({"memory_store_id": "memory", "file_bridge_id": "prompt_file", "system_prompt_file": "prompt.md", "person_id": crate::env::HUMAN});
+        let fields = json!({"memory_store_id": "memory", "file_bridge_id": "prompt_file", "system_prompt_file": "prompt.md", "person_id": fantastic_host::HUMAN});
         let mut p = fields.as_object().unwrap().clone();
         p.insert("type".into(), json!("update_agent"));
-        p.insert("id".into(), json!(CANVAS_NODE_ID));
-        let r = crate::kern::cps::op(&h, "kernel", Value::Object(p)).await;
+        p.insert("id".into(), json!(fantastic_setup::CANVAS_NODE_ID));
+        let r = fantastic_host::cps::op(&h, "kernel", Value::Object(p)).await;
         assert!(r.result.get("error").is_none(), "{:?}", r.result);
-        let node = crate::kern::cps::run(|d| new_canvas(&h, CANVAS_NODE_ID, "named", d)).await.unwrap();
+        let node = fantastic_host::cps::run(|d| new_canvas(&h, fantastic_setup::CANVAS_NODE_ID, "named", d)).await.unwrap();
         let m = meta(&h, &node);
         for (k, v) in fields.as_object().unwrap() {
             assert_eq!(m.get(k), Some(v), "{k}");
@@ -440,22 +438,22 @@ pub(crate) mod canvas_tree_tests {
     async fn a_name_taken_anywhere_in_the_tree_is_refused_and_nothing_is_made() {
         let dir = scratch("clash");
         let h = canvas_world(&dir).await;
-        crate::kern::cps::run(|d| new_canvas(&h, CANVAS_NODE_ID, "research", d)).await.unwrap();
+        fantastic_host::cps::run(|d| new_canvas(&h, fantastic_setup::CANVAS_NODE_ID, "research", d)).await.unwrap();
         // the same name under the same canvas
-        let err = crate::kern::cps::run(|d| new_canvas(&h, CANVAS_NODE_ID, "research", d)).await
+        let err = fantastic_host::cps::run(|d| new_canvas(&h, fantastic_setup::CANVAS_NODE_ID, "research", d)).await
             .unwrap_err();
         assert!(
             err.contains("canvas_research") && err.contains("already exists"),
             "{err}"
         );
         // a name the main canvas already holds, asked from a nested canvas
-        let err = crate::kern::cps::run(|d| new_canvas(&h, "canvas_research", "root", d)).await.unwrap_err();
+        let err = fantastic_host::cps::run(|d| new_canvas(&h, "canvas_research", "root", d)).await.unwrap_err();
         assert!(
             err.contains("canvas_root") && err.contains("already exists"),
             "{err}"
         );
         // sorted
-        assert_eq!(canvases(&h), vec!["canvas_research".to_string(), CANVAS_NODE_ID.to_string()]);
+        assert_eq!(canvases(&h), vec!["canvas_research".to_string(), fantastic_setup::CANVAS_NODE_ID.to_string()]);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -466,7 +464,7 @@ pub(crate) mod canvas_tree_tests {
         for (k, v) in extra.as_object().cloned().unwrap_or_default() {
             spec[k] = v;
         }
-        crate::kern::cps::run(|d| create(h, spec, d)).await.unwrap();
+        fantastic_host::cps::run(|d| create(h, spec, d)).await.unwrap();
     }
 
     #[tokio::test]
@@ -510,7 +508,7 @@ pub(crate) mod canvas_tree_tests {
     async fn only_a_canvas_spawns_a_canvas_and_a_name_is_required() {
         let dir = scratch("refuse");
         let h = canvas_world(&dir).await;
-        let err = crate::kern::cps::run(|d| new_canvas(&h, CANVAS_PAGE_ID, "x", d)).await.unwrap_err();
+        let err = fantastic_host::cps::run(|d| new_canvas(&h, CANVAS_PAGE_ID, "x", d)).await.unwrap_err();
         assert!(err.contains("is not a canvas"), "{err}");
         assert!(!h.kernel.exists(KernelId::from("canvas_x").as_str()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -520,15 +518,15 @@ pub(crate) mod canvas_tree_tests {
     async fn deleting_a_canvas_deletes_the_canvases_it_spawned() {
         let dir = scratch("cascade");
         let h = canvas_world(&dir).await;
-        let node = crate::kern::cps::run(|d| new_canvas(&h, CANVAS_NODE_ID, "research", d)).await.unwrap();
-        let deeper = crate::kern::cps::run(|d| new_canvas(&h, &node, "deeper", d)).await.unwrap();
-        let out = crate::kern::cps::op(&h, "kernel", json!({"type": "delete_agent", "id": node})).await;
+        let node = fantastic_host::cps::run(|d| new_canvas(&h, fantastic_setup::CANVAS_NODE_ID, "research", d)).await.unwrap();
+        let deeper = fantastic_host::cps::run(|d| new_canvas(&h, &node, "deeper", d)).await.unwrap();
+        let out = fantastic_host::cps::op(&h, "kernel", json!({"type": "delete_agent", "id": node})).await;
         assert!(out.result.get("error").is_none(), "{:?}", out.result);
         for gone in [&node, &deeper] {
             assert!(!h.kernel.exists(KernelId::from(gone.as_str()).as_str()), "{gone} is gone");
         }
-        assert!(h.kernel.exists(KernelId::from(CANVAS_NODE_ID).as_str()), "the main canvas stays");
-        assert_eq!(canvases(&h), vec![CANVAS_NODE_ID.to_string()]);
+        assert!(h.kernel.exists(KernelId::from(fantastic_setup::CANVAS_NODE_ID).as_str()), "the main canvas stays");
+        assert_eq!(canvases(&h), vec![fantastic_setup::CANVAS_NODE_ID.to_string()]);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -536,9 +534,9 @@ pub(crate) mod canvas_tree_tests {
     async fn the_listing_reaches_the_main_canvas_and_every_nested_one() {
         let dir = scratch("listing");
         let h = canvas_world(&dir).await;
-        let nested = crate::kern::cps::run(|d| new_canvas(&h, CANVAS_NODE_ID, "research", d)).await.unwrap();
-        let nested_deeper = crate::kern::cps::run(|d| new_canvas(&h, &nested, "deeper", d)).await.unwrap();
-        let mut expect = vec![CANVAS_NODE_ID.to_string(), nested, nested_deeper];
+        let nested = fantastic_host::cps::run(|d| new_canvas(&h, fantastic_setup::CANVAS_NODE_ID, "research", d)).await.unwrap();
+        let nested_deeper = fantastic_host::cps::run(|d| new_canvas(&h, &nested, "deeper", d)).await.unwrap();
+        let mut expect = vec![fantastic_setup::CANVAS_NODE_ID.to_string(), nested, nested_deeper];
         expect.sort();
         assert_eq!(canvases(&h), expect);
         let _ = std::fs::remove_dir_all(&dir);
@@ -549,7 +547,7 @@ pub(crate) mod canvas_tree_tests {
         let dir = scratch("unlisted");
         let h = canvas_world(&dir).await;
         // a canvas.tools node under the root, not under `user` or any canvas
-        crate::kern::cps::run(|d| create(&h, json!({"parent_id": "kernel", "id": "stray", "handler_module": crate::kern::backend::HANDLER_MODULE}), d)).await.unwrap();
+        fantastic_host::cps::run(|d| create(&h, json!({"parent_id": "kernel", "id": "stray", "handler_module": crate::kern::backend::HANDLER_MODULE}), d)).await.unwrap();
         assert!(!canvases(&h).iter().any(|n| n == "stray"));
         let _ = std::fs::remove_dir_all(&dir);
     }

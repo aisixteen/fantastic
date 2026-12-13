@@ -9,7 +9,7 @@ use std::path::Path;
 
 use serde_json::{json, Value};
 
-use crate::kern::host::Host;
+use fantastic_host::Host;
 
 /// `- <id> (<handler_module>) <display name>` for each child of node `id` in the reflected
 /// `tree`, sorted.
@@ -64,7 +64,7 @@ fn body_of(tree: &Value, root: &str, mcp: &str, state: &Path, work: &Path) -> St
         state = state.display(),
         work = work.display(),
     );
-    for (title, parent) in [("The root's agents", root), ("`user`'s agents", crate::env::HUMAN)] {
+    for (title, parent) in [("The root's agents", root), ("`user`'s agents", fantastic_host::HUMAN)] {
         body.push_str(&format!("\n## {title}\n"));
         for r in children_of(tree, parent) {
             body.push_str(&r);

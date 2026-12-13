@@ -8,7 +8,7 @@
 use regex::Regex;
 use std::sync::OnceLock;
 
-use crate::kern::model::RowId;
+use fantastic_host::model::RowId;
 
 /// `[from solver_1 · to solver_2, solver_3 · msg 412 · re 398]`
 ///

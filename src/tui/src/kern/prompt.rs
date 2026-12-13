@@ -16,9 +16,9 @@
 //!   appended. A missing or EMPTY file FAILS the pass loud (the lib: no fallback
 //!   to the default block) — the file is re-seeded at the next boot.
 
-use serde_json::{json, Map, Value};
+use serde_json::{json, Value};
 
-use crate::kern::host::Host;
+use fantastic_host::Host;
 
 /// The file, in the state folder (the `store` bridge's root), the view's own `path`.
 pub const FILE: &str = "prompt.md";
@@ -66,12 +66,6 @@ fn is_missing(r: &Value) -> bool {
     r.get("reason").and_then(Value::as_str) == Some(fantastic_kernel::refusal::NOT_FOUND)
 }
 
-/// Does a chat's record name a file, or a bridge, of its own (left as it is)?
-#[must_use]
-pub fn names_own(record: &Map<String, Value>) -> bool {
-    ["system_prompt_file", "file_bridge_id"].iter().any(|k| record.get(*k).is_some_and(|v| !v.is_null()))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -81,14 +75,5 @@ mod tests {
         assert!(is_missing(&json!({"error": "file 'prompt.md' not found", "reason": "not_found"})));
         assert!(!is_missing(&json!({"error": "denied", "reason": "transport_error"})));
         assert!(!is_missing(&json!({"error": "no reason"})));
-    }
-
-    #[test]
-    fn a_chat_that_names_a_file_or_a_bridge_keeps_its_own() {
-        let rec = |v: Value| v.as_object().cloned().unwrap();
-        assert!(!names_own(&rec(json!({}))));
-        assert!(!names_own(&rec(json!({"system_prompt_file": null}))));
-        assert!(names_own(&rec(json!({"system_prompt_file": "mine.md"}))));
-        assert!(names_own(&rec(json!({"file_bridge_id": "elsewhere"}))));
     }
 }

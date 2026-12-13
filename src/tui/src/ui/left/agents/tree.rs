@@ -14,7 +14,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 use ratatui::Frame;
 
-use crate::kern::model::{AgentId, TreeNode};
+use fantastic_host::model::{AgentId, TreeNode};
 use crate::panel::PanelKind;
 use crate::presence::Presence;
 use crate::theme;
@@ -40,7 +40,7 @@ pub struct Src<'a> {
     pub tree: Option<&'a TreeNode>,
     pub collapsed: &'a std::collections::HashSet<AgentId>,
     pub filter: Option<&'a str>,
-    pub tasks: &'a [crate::kern::model::Task],
+    pub tasks: &'a [fantastic_host::model::Task],
     pub done: &'a std::collections::HashSet<AgentId>,
     /// Agents that ship a ratatui view.
     pub ratatui: &'a std::collections::HashSet<AgentId>,
@@ -321,7 +321,7 @@ mod tests {
         t: &TreeNode,
         b: &Bag,
         filter: Option<&str>,
-        tasks: &[crate::kern::model::Task],
+        tasks: &[fantastic_host::model::Task],
     ) -> Vec<TreeRow> {
         flatten(&Src {
             tree: Some(t),
@@ -421,7 +421,7 @@ mod tests {
 
     #[test]
     fn an_infra_loop_never_makes_an_agent_look_busy() {
-        use crate::kern::model::Task;
+        use fantastic_host::model::Task;
         let t = kernel();
         let b = Bag::new();
         let tasks = vec![Task {

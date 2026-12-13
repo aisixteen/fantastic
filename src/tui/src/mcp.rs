@@ -49,7 +49,7 @@ use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader
 use tokio::sync::{mpsc, OnceCell};
 
 use crate::env::Paths;
-use crate::kern::host::Host;
+use fantastic_host::Host;
 
 /// The leg's id. Its parent is `web`; its handler is `web_mcp.tools`.
 pub const LEG: &str = "mcp";

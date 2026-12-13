@@ -373,7 +373,7 @@ pub fn next_focus(app: &App, forward: bool) -> Focus {
 
 /// A key while the terminal below the page has the keyboard.
 fn term_key(app: &mut App, k: KeyEvent) {
-    let id: crate::kern::model::AgentId = crate::kern::terminal::TERM_ID.into();
+    let id: fantastic_host::model::AgentId = crate::kern::terminal::TERM_ID.into();
     let Some(mut p) = app.panels.remove(&id) else {
         app.focus = Focus::Tree;
         return;
@@ -707,7 +707,7 @@ pub fn click(app: &mut App, x: u16, y: u16) {
         Hit::Page => app.focus = Focus::Panel,
         Hit::Term => {
             app.focus = Focus::Term;
-            let id: crate::kern::model::AgentId = crate::kern::terminal::TERM_ID.into();
+            let id: fantastic_host::model::AgentId = crate::kern::terminal::TERM_ID.into();
             if let Some(p) = app.panels.get_mut(&id) {
                 if let Some(t) = p.as_any_mut().downcast_mut::<crate::panel::terminal::TerminalPanel>() {
                     t.takeover = true;
@@ -828,7 +828,7 @@ mod tests {
 
     #[test]
     fn the_wheel_moves_the_selection_under_the_pointer_and_never_the_focus() {
-        use crate::kern::model::TreeNode;
+        use fantastic_host::model::TreeNode;
         let leaf = |id: &str| TreeNode { id: id.into(), parent_id: None, handler_module: Some("x.tools".into()), display_name: None, description: None, children: vec![] };
         let mut app = App::new();
         app.screen = ratatui::layout::Rect::new(0, 0, 120, 40);
@@ -857,7 +857,7 @@ mod tests {
 
     #[test]
     fn an_open_text_field_takes_every_character_no_shortcut_swallows_one() {
-        use crate::kern::model::TreeNode;
+        use fantastic_host::model::TreeNode;
         use crossterm::event::{KeyEvent, KeyEventKind, KeyEventState};
         let leaf = |id: &str| TreeNode { id: id.into(), parent_id: None, handler_module: Some("x.tools".into()), display_name: None, description: None, children: vec![] };
         let mut app = App::new();
@@ -874,7 +874,7 @@ mod tests {
             let k = KeyEvent { code: KeyCode::Char(c), modifiers: KeyModifiers::NONE, kind: KeyEventKind::Press, state: KeyEventState::NONE };
             handle(&mut app, Event::Key(k));
         }
-        let p = app.panels.get_mut(&crate::kern::model::AgentId::from("s")).unwrap();
+        let p = app.panels.get_mut(&fantastic_host::model::AgentId::from("s")).unwrap();
         let p = p.as_any_mut().downcast_mut::<crate::panel::setup::SetupPanel>().unwrap();
         assert_eq!(p.key_typed(), Some(typed), "every character reaches the field");
         assert!(!app.help && !app.stale, "no shortcut fired");

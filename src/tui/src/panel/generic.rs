@@ -22,7 +22,7 @@ use ratatui::Frame;
 use serde_json::Value;
 
 use crate::ev::Cmd;
-use crate::kern::model::AgentId;
+use fantastic_host::model::AgentId;
 use crate::panel::{Cx, Handled, Needs, Panel, PanelKind};
 use crate::theme;
 

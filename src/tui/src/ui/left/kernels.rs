@@ -14,7 +14,7 @@ use ratatui::Frame;
 use serde_json::Value;
 
 use crate::app::{App, Focus};
-use crate::kern::model::AgentId;
+use fantastic_host::model::AgentId;
 use crate::theme;
 use crate::ui::left::agents::side::{rail_row_at, rail_y, tile_colour, TILE_H};
 use crate::ui::left::sidebar::{parts_of, Part};

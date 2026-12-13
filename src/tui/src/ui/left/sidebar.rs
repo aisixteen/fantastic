@@ -12,7 +12,7 @@ use ratatui::layout::Rect;
 use ratatui::Frame;
 
 use crate::app::{App, Focus};
-use crate::kern::model::{AgentId, Record, TreeNode};
+use fantastic_host::model::{AgentId, Record, TreeNode};
 use crate::ui::left::{agents, kernels, Renderer};
 
 /// One child the pane draws.

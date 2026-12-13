@@ -32,7 +32,7 @@ use tokio::sync::{mpsc, watch};
 use crate::app::{App, Link};
 use crate::env::Paths;
 use crate::ev::{BootStep, Cmd, Ev};
-use crate::kern::host::Host;
+use fantastic_host::Host;
 
 /// 60 Hz: the most often a CHANGE is drawn (requests between ticks coalesce).
 const FRAME: Duration = Duration::from_millis(16);
@@ -94,8 +94,8 @@ pub struct Boot {
     pub port: Option<u16>,
     /// `--host`: the address `web` binds, stored on its record like `port`.
     pub bind: Option<String>,
-    /// `ai BACKEND …`: the root AI's backend (`kern/root_ai`).
-    pub ai: Option<crate::kern::root_ai::Backend>,
+    /// `ai BACKEND …`: the root AI's backend (`fantastic-setup/root_ai`).
+    pub ai: Option<fantastic_setup::root_ai::Backend>,
     /// `run COMMAND…`: the program the terminal (or a canvas cell) runs.
     pub run: Option<Vec<String>>,
     /// A terminal View is attached (it sizes the ViewModel).
@@ -238,7 +238,7 @@ async fn run(
                         crate::kern::user_store::set_canvas(
                             &h,
                             &urls.canvas,
-                            crate::kern::cps::done(move |r: Result<(), String>| async move {
+                            fantastic_host::cps::done(move |r: Result<(), String>| async move {
                                 if let Err(e) = r {
                                     let _ = tx2.send(Ev::Note(e)).await;
                                 }
@@ -251,10 +251,10 @@ async fn run(
                     // each says how it ended when its calls settled (an `Ev::Boot`, said below)
                     if let Some(b) = &boot.ai {
                         let tx2 = tx.clone();
-                        crate::kern::root_ai::run(
+                        fantastic_setup::root_ai::run(
                             &h,
                             b,
-                            crate::kern::cps::done(move |result: Result<String, String>| async move {
+                            fantastic_host::cps::done(move |result: Result<String, String>| async move {
                                 let _ = tx2.send(Ev::Boot { step: BootStep::Ai, result }).await;
                             }),
                         )
@@ -267,7 +267,7 @@ async fn run(
                             crate::kern::terminal::canvas_cell(
                                 &h,
                                 argv,
-                                crate::kern::cps::done(move |r: Result<String, String>| async move {
+                                fantastic_host::cps::done(move |r: Result<String, String>| async move {
                                     let result = r.map(|cell| format!("`{line}` runs in the canvas cell `{cell}`"));
                                     let _ = tx2.send(Ev::Boot { step: BootStep::Run, result }).await;
                                 }),
@@ -277,7 +277,7 @@ async fn run(
                             crate::kern::terminal::prepare_run(
                                 &h,
                                 argv,
-                                crate::kern::cps::done(move |r: Result<(), String>| async move {
+                                fantastic_host::cps::done(move |r: Result<(), String>| async move {
                                     let result = r.map(|()| format!("`{line}` runs in the terminal"));
                                     let _ = tx2.send(Ev::Boot { step: BootStep::Run, result }).await;
                                 }),

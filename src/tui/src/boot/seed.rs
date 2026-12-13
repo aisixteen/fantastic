@@ -51,7 +51,7 @@ fn entries(text: &str) -> Result<Vec<Value>, String> {
 }
 
 /// The blueprint's `root:` fields — set on the kernel's own root at boot, each
-/// only while the root does not carry it (see `Host::boot`).
+/// only while the root does not carry it (see `kern::host::boot`).
 pub fn root_fields() -> Result<Map<String, Value>, String> {
     let doc: Value = serde_yaml::from_str(BLUEPRINT).map_err(|e| format!("blueprint: {e}"))?;
     match doc.get("root") {

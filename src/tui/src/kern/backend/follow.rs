@@ -21,7 +21,7 @@ use serde_json::{json, Map, Value};
 
 use super::state::{self, Doc, Place};
 use super::By;
-use crate::kern::host::Host;
+use fantastic_host::Host;
 
 /// The events a canvas emits on its own inbox (bundle data, read by the page).
 pub const FRAME: &str = "frame";

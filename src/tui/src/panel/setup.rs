@@ -14,7 +14,7 @@
 //!
 //! Keys: ↑ ↓ pick · enter edit / go · ← → choose (key, where keys go, an enum
 //! field) · esc back (page 2) or leave (page 1). The pure part is `wizard.rs`;
-//! the acts are `kern/wizard`'s, one call each.
+//! the acts are `fantastic-setup/wizard`'s, one call each.
 
 use crossterm::event::{KeyCode, KeyEvent};
 use ratatui::layout::Rect;
@@ -25,8 +25,8 @@ use ratatui::Frame;
 use serde_json::Value;
 
 use crate::ev::Cmd;
-use crate::kern::saved::{Saved, Shelf};
-use crate::kern::setup::Backend;
+use fantastic_setup::saved::{Saved, Shelf};
+use fantastic_setup::setup::Backend;
 use crate::panel::wizard::{own, provider_of, Details, KeySource, PROVIDERS};
 use crate::panel::{Cx, Handled, Needs, Panel, PanelKind};
 use crate::theme;
@@ -587,7 +587,7 @@ mod tests {
 
     fn drive(p: &mut SetupPanel, keys: &[KeyCode]) -> Vec<Cmd> {
         let store = crate::store::Store::default();
-        let a: crate::kern::model::AgentId = SETUP_ID.into();
+        let a: fantastic_host::model::AgentId = SETUP_ID.into();
         let cx = Cx { agent: &a, store: &store, reflect: None };
         let mut out = Vec::new();
         for k in keys {
@@ -752,7 +752,7 @@ mod tests {
         drive(&mut p, &[KeyCode::Down, KeyCode::Down, KeyCode::Down, KeyCode::Enter, KeyCode::Esc]);
         assert!(matches!(&p.page, Page::One { .. }));
         let store = crate::store::Store::default();
-        let a: crate::kern::model::AgentId = SETUP_ID.into();
+        let a: fantastic_host::model::AgentId = SETUP_ID.into();
         let cx = Cx { agent: &a, store: &store, reflect: None };
         assert!(matches!(p.on_key(key(KeyCode::Esc), &cx, &mut Vec::new()), Handled::No), "page 1: esc is the app's — leave");
     }
