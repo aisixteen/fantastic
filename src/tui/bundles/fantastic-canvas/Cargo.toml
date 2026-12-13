@@ -21,6 +21,7 @@ schemars = { version = "0.8", features = ["preserve_order"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 serde_yaml = "0.9"
 futures-util = "0.3"
+tracing = "0.1"
 tokio = { version = "1.40", features = ["sync", "time"] }
 
 [features]
@@ -31,6 +32,7 @@ test-support = ["fantastic-setup/test-support"]
 fantastic-core = { path = "../../../lib/rust/crates/bundles/fantastic-core" }
 fantastic-user = { path = "../fantastic-user" }
 fantastic-user-home-store = { path = "../../../lib/rust/crates/bundles/fantastic-user-home-store" }
+fantastic-sqlite-store = { path = "../../../lib/rust/crates/bundles/fantastic-sqlite-store" }
 fantastic-setup = { path = "../../crates/fantastic-setup", features = ["test-support"] }
 fantastic-host = { path = "../../crates/fantastic-host", features = ["test-support"] }
 fantastic-kernel = { path = "../../../lib/rust/crates/fantastic-kernel", features = ["test-support"] }

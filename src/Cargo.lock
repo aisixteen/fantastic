@@ -1132,6 +1132,7 @@ dependencies = [
  "fantastic-mcp-client",
  "fantastic-py-agent",
  "fantastic-setup",
+ "fantastic-sqlite-store",
  "fantastic-user",
  "fantastic-user-home-store",
  "futures-util",
@@ -1141,6 +1142,7 @@ dependencies = [
  "serde_json",
  "serde_yaml",
  "tokio",
+ "tracing",
 ]
 
 [[package]]
