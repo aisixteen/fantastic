@@ -8,7 +8,8 @@
 //!    writes nothing: no `.fantastic` in the folder.
 //! c) the test-only embedder (`examples/embedder.rs`: the launcher plus ONE extra blueprint, public API
 //!    only), `--headless --statedir <far> --workdir <work>` run from another folder: the stock tree and the
-//!    embedder's record are in the state folder and in the kernel's live `list_agents`; nothing is
+//!    embedder's record are in the state folder and in the kernel's live tree, read as the page reads it
+//!    (the agent list's `tree` over the recorded web host's socket); nothing is
 //!    written in the cwd or the work folder (the check fails when the blueprint pass is skipped or the seed
 //!    goes to the cwd).
 
@@ -19,7 +20,6 @@ use fantastic_e2e::browser::rig::Rig;
 use fantastic_e2e::host::free_port;
 use fantastic_e2e::mcp::client::exit_code;
 use fantastic_e2e::oslayer::has_all;
-use fantastic_e2e::mcp::session::result_of;
 use fantastic_e2e::probe::{Ctx, Probe};
 use fantastic_e2e::verdict::Outcome;
 use fantastic_e2e::Result;
@@ -41,6 +41,8 @@ const STOCK: [&str; 5] = [
     "agents/user/agents/memory/agent.yaml",
 ];
 const EXTRA: &str = "agents/user/agents/embedder_store/agent.yaml";
+/// The web host's record: the port it bound, once it serves.
+const WEB_RECORD: &str = "agents/user/agents/web/agent.yaml";
 /// The page-loader records the thin client dropped: the stock tree has none.
 const GONE: [&str; 2] = ["web_loader", "canvas_garage_loader"];
 
@@ -50,6 +52,33 @@ fn no_loaders(state: &Path) -> bool {
         .into_iter()
         .filter(|p| p.file_name().is_some_and(|n| n == "agent.yaml"))
         .all(|p| !p.parent().and_then(Path::file_name).is_some_and(|n| GONE.iter().any(|g| n == *g)))
+}
+
+/// The port the web host recorded (`port`, past 0), when its record holds one.
+fn web_port(record: &Path) -> Option<u16> {
+    let v = fantastic_e2e::browser::canvas::yaml_or_empty(record);
+    v["port"].as_u64().filter(|p| *p > 0).and_then(|p| u16::try_from(p).ok())
+}
+
+/// Every agent id in a reflect answer, sorted: each object's `id`, at any depth.
+fn ids_in(v: &Value) -> Vec<String> {
+    fn walk(v: &Value, out: &mut BTreeSet<String>) {
+        match v {
+            Value::Object(m) => {
+                if let Some(id) = m.get("id").and_then(Value::as_str) {
+                    out.insert(id.to_string());
+                }
+                for x in m.values() {
+                    walk(x, out);
+                }
+            }
+            Value::Array(a) => a.iter().for_each(|x| walk(x, out)),
+            _ => {}
+        }
+    }
+    let mut out = BTreeSet::new();
+    walk(v, &mut out);
+    out.into_iter().collect()
 }
 
 fn fresh(rig: &Rig, name: &str) -> Result<PathBuf> {
@@ -148,29 +177,35 @@ async fn run(rig: &mut Rig, r: &mut Checks, info: &mut Map<String, Value>) -> Re
         r.set("c1 the stock tree and the embedder's record are in the state folder; the kernel runs on it", up);
         let mut listed: Vec<String> = Vec::new();
         if up {
-            // `send --statedir` acks (#795): its exit code says the call was accepted
-            let list = json!({"target": "kernel_state", "payload": {"type": "reflect", "tree": "ids"}}).to_string();
-            let sargv: Vec<String> = ["send", "--statedir", &state.to_string_lossy(), &list].iter().map(|s| (*s).to_string()).collect();
+            // `send --statedir` acks (#795): its exit code says the far kernel accepted the call.
+            // The sender is the `mcp` leg, which reaches its own tree by position and holds no
+            // line on the root (#752): it reflects itself.
+            let own = json!({"target": "mcp", "payload": {"type": "reflect"}}).to_string();
+            let sargv: Vec<String> = ["send", "--statedir", &state.to_string_lossy(), &own].iter().map(|s| (*s).to_string()).collect();
             let (rc, so, se) = one_shot(rig, &example, &sargv, &cwd, 60.0).await?;
             info.insert("send ack".into(), json!(tail_of(&format!("{so}{se}"), 400)));
             r.set("c2a send --statedir is accepted by the embedder's kernel", rc == 0);
-            // the result: the session's settle notification
-            let got = result_of(&state, "kernel_state", json!({"type": "reflect", "tree": "ids"}), 60.0).await;
-            // `list_agents` is folded into `reflect tree=ids`: the flat id index of the root's tree
-            match got["tree"].as_array() {
-                Some(a) => {
-                    let mut ids: Vec<String> = a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect();
-                    ids.sort();
-                    listed = ids;
+            // THE LIVE TREE, read as the page reads it (#842): the agent list's `tree` (the
+            // kernel's reflect, made as the agent list, which holds the line on the root) over
+            // the page socket of the web host the far state folder records
+            let web = state.join(WEB_RECORD);
+            let recorded = until(&state, || web_port(&web).is_some(), 60.0, &mut proc).await;
+            match web_port(&web).filter(|_| recorded) {
+                Some(port) => {
+                    let got = fantastic_e2e::browser::canvas::web_call(port, "canvas_root", "agents", json!({"type": "tree"}), 30.0).await?;
+                    listed = ids_in(&got);
+                    if listed.is_empty() {
+                        info.insert("tree".into(), got);
+                    }
                 }
                 None => {
-                    info.insert("send".into(), got);
+                    info.insert("web".into(), json!("the far state folder records no web port"));
                 }
             }
         }
         info.insert("agents".into(), json!(listed));
         let have: BTreeSet<&str> = listed.iter().map(String::as_str).collect();
-        r.set("c2 the live list_agents holds the stock agents and the embedder's", ["files", "exec", "store", "memory", "embedder_store"].iter().all(|a| have.contains(a)));
+        r.set("c2 the live tree (the page's agent list) holds the stock agents and the embedder's", ["files", "exec", "store", "memory", "embedder_store"].iter().all(|a| have.contains(a)));
         Ok(())
     }
     .await;
@@ -194,6 +229,26 @@ async fn main(ctx: Ctx) -> Result<Outcome> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ids_in_finds_every_id_at_any_depth() {
+        let v = json!({"id": "kernel", "agents": [{"id": "files"}, {"id": "user", "agents": [{"id": "embedder_store"}]}], "ids": ["x"]});
+        assert_eq!(ids_in(&v), ["embedder_store", "files", "kernel", "user"]);
+        assert!(ids_in(&json!({"error": "no agent"})).is_empty());
+    }
+
+    #[test]
+    fn web_port_reads_a_bound_port_and_not_zero() {
+        let d = std::env::temp_dir().join(format!("e153_web_port_{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let rec = d.join("agent.yaml");
+        assert_eq!(web_port(&rec), None);
+        std::fs::write(&rec, "id: web\nport: 0\n").unwrap();
+        assert_eq!(web_port(&rec), None);
+        std::fs::write(&rec, "id: web\nport: 41234\n").unwrap();
+        assert_eq!(web_port(&rec), Some(41234));
+        std::fs::remove_dir_all(&d).unwrap();
+    }
 
     #[test]
     fn the_stock_tree_and_the_extra_record_are_distinct_paths() {
