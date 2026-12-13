@@ -48,7 +48,7 @@ pub const PAGE_PARTS: &[(&str, &[&str])] = &[
     ("src/tui/web/canvas/src/bundles/preview/preview_view.ts", &["preview-code"]),
     (
         "src/lib/rust/crates/bundles/fantastic-ai-core/src/chat_renderer.js",
-        &["dialog", "msg:", "tools", "tools-name", "tools-verbs", "tool-call", "tool-text", "think", "think-body", "inquiry", "inquiry-question", "inquiry-option", "inquiry-status", "state", "badge", "name", "text", "send", "code"],
+        &["card", "dialog", "msg:", "tools", "tools-name", "tools-verbs", "tool-call", "tool-text", "think", "think-body", "inquiry", "inquiry-question", "inquiry-option", "inquiry-status", "state", "badge", "name", "text", "send", "code"],
     ),
 ];
 

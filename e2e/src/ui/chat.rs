@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
-use super::{js, strings, Q, Ui};
+use super::{js, strings, Part, Q, Ui};
 
 /// How long a chain must be over before [`Chat::wait_quiet`] takes it for ended.
 pub const ENDED_HOLD_S: f64 = 3.0;
@@ -162,6 +162,18 @@ impl<'p> Chat<'p> {
             Scope::Nth(0) => Ok(vec![Q::part(part)]),
             Scope::Nth(n) => Err(format!("ui step `chat({n}) {part}` failed: only the first chat by order can be acted on (use chat_of)").into()),
         }
+    }
+
+    /// The card of embedded agent `agent` (an `embed` row drawn by that agent's own renderer).
+    #[must_use]
+    pub fn card(&self, agent: &str) -> Part<'p> {
+        self.ui.at(&[Q::of(agent, "card")])
+    }
+
+    /// A part drawn inside the card of embedded agent `agent` (what its own renderer drew).
+    #[must_use]
+    pub fn card_part(&self, agent: &str, part: &str) -> Part<'p> {
+        self.ui.at(&[Q::of(agent, "card"), Q::part(part)])
     }
 
     /// Click the option `label` of the first open inquiry card.
