@@ -183,6 +183,8 @@ impl Pass {
         call_form: Option<String>,
     ) -> Self {
         let kind = crate::dialect::for_model(model.as_deref().unwrap_or_default(), call_form.as_deref()).id;
+        // the answers are read in the grammar the record offers (#709)
+        let decl = super::offering(kind, crate::line_summary::offered(meta));
         let provider_id = meta
             .get(crate::remote_provider::PROVIDER_FIELD)
             .and_then(Value::as_str)
@@ -191,7 +193,7 @@ impl Pass {
         Self::of(
             provider,
             Arc::clone(state),
-            kind,
+            decl,
             model,
             provider_id,
             call_form,
@@ -199,17 +201,16 @@ impl Pass {
         )
     }
 
-    /// A pass of the registered type `kind` for the chat `own`.
+    /// A pass of the registered type `decl` for the chat `own`.
     fn of(
         provider: Arc<dyn Provider>,
         state: Arc<BackendState>,
-        kind: &str,
+        decl: &'static Decl,
         model: Option<String>,
         provider_id: Option<String>,
         call_form: Option<String>,
         own: &str,
     ) -> Self {
-        let decl = super::of(kind);
         Self {
             provider,
             state,
@@ -232,7 +233,7 @@ impl Pass {
         let n = N.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         let own = format!("pass_test_{n}");
         let state = crate::state::BackendState::new();
-        Self::of(provider, state, super::DEFAULT, None, None, None, &own)
+        Self::of(provider, state, super::of(super::DEFAULT), None, None, None, &own)
     }
 
     /// A pass of type `kind` over `provider` on `state`, for model `model` (tests).
@@ -246,7 +247,7 @@ impl Pass {
         Self::of(
             provider,
             state,
-            kind,
+            super::of(kind),
             model.map(str::to_string),
             Some("p".to_string()),
             None,
@@ -281,7 +282,7 @@ impl Pass {
         let next = Self::of(
             Arc::clone(&self.provider),
             Arc::clone(&self.state),
-            kind,
+            super::offering(kind, self.decl.dialect.grammar.offers(crate::line_summary::CALL)),
             Some(model.to_string()),
             self.provider_id.clone(),
             self.call_form.clone(),

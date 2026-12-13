@@ -525,6 +525,13 @@ impl Kernel {
     /// rendered once into the `append`. A flush mints no row of its own.
     /// `(rows, pruned)`, `None` when nothing is held below `upto`, or the store's
     /// refusal.
+    ///
+    /// A ROW THE STORE ALREADY HOLDS IS WRITTEN (#860 8.4). A write that landed
+    /// though its answer did not (cut, timed out) leaves rows in RAM that the store
+    /// holds, and every later `append` of them is refused for good (an id twice):
+    /// the flusher would retry forever and every settle behind them would wait,
+    /// stalling the kernel. So a refused batch asks the store which of its rows it
+    /// holds; those leave RAM as written, and the rest go in the next batch.
     async fn flush_batch(
         self: &Arc<Self>,
         store: &Arc<crate::agent::Agent>,
@@ -536,15 +543,12 @@ impl Kernel {
         if held.is_empty() {
             return Ok(None);
         }
-        let mut calls = 0;
-        let mut settled: Vec<i64> = Vec::new();
-        let mut ids: Vec<i64> = Vec::with_capacity(held.len());
+        // each row's id, whether it is a call, and what its settle closes
+        let mut rows: Vec<(i64, bool, Option<i64>)> = Vec::with_capacity(held.len());
         let mut batch: Vec<Value> = Vec::with_capacity(held.len());
         for (id, h) in held {
-            calls += usize::from(h.row().is_call());
-            settled.extend(h.row().settles());
+            rows.push((id, h.row().is_call(), h.row().settles()));
             batch.push(Value::Object(h.render_stored(id)));
-            ids.push(id);
         }
         let mut payload = Map::new();
         payload.insert("type".to_string(), Value::from("append"));
@@ -556,7 +560,24 @@ impl Kernel {
         let out = crate::send::STATE_QUIET.scope(true, write).await;
         let refused = crate::refusal::is_refused(&out.result);
         if out.status != Status::Completed || refused {
-            return Err(out.result);
+            let all: Vec<i64> = rows.iter().map(|r| r.0).collect();
+            let there = self.held_by_store(&all).await;
+            if there.is_empty() {
+                return Err(out.result);
+            }
+            eprintln!(
+                "  [kernel] the store {} already holds {} of the {} execution rows it refused: written",
+                quote_str(&store.id.0),
+                there.len(),
+                all.len(),
+            );
+            rows.retain(|r| there.contains(&r.0));
+        }
+        let (mut calls, mut ids, mut settled) = (0, Vec::with_capacity(rows.len()), Vec::new());
+        for (id, call, settles) in rows {
+            calls += usize::from(call);
+            ids.push(id);
+            settled.extend(settles);
         }
         // the rows leave RAM; the settles that waited for them are RELEASED (in
         // settle-row order); and a settled execution whose settle row landed
@@ -578,6 +599,23 @@ impl Kernel {
             pruned = self.prune_executions().await;
         }
         Ok(Some((ids.len(), pruned)))
+    }
+
+    /// Of `ids`, the rows the store ALREADY holds under the kernel's key, read
+    /// inside the flush like its write (nothing in it waits for a flush); none
+    /// when the read fails.
+    async fn held_by_store(self: &Arc<Self>, ids: &[i64]) -> HashSet<i64> {
+        let mut q = Map::new();
+        q.insert("ids".to_string(), json!(ids));
+        let asked: HashSet<i64> = ids.iter().copied().collect();
+        match crate::send::FLUSH_WRITE.scope(true, self.store_read(q)).await {
+            Ok(rows) => rows
+                .iter()
+                .filter_map(|r| r.get("id").and_then(Value::as_i64))
+                .filter(|i| asked.contains(i))
+                .collect(),
+            Err(_) => HashSet::new(),
+        }
     }
 
     /// THE STORE-SIDE RETENTION WINDOW (`ledger_cap`). Over the cap, the OLDEST
@@ -1196,5 +1234,141 @@ mod quiet_reservation_tests {
         );
         assert_eq!(w.pending(), vec![root.id.clone()]);
         k.remove_state_subscriber(token);
+    }
+}
+
+#[cfg(test)]
+mod a_row_the_store_holds_tests {
+    use crate::bootstrap::{bootstrap, BootstrapOptions};
+    use crate::{AgentId, BundleError, BundleRegistry, Handler, Item, Kernel, Reply};
+    use serde_json::{json, Value};
+    use std::collections::BTreeMap;
+    use std::sync::{Arc, Mutex};
+
+    crate::stand_in_verbs!(strict_store_verbs {
+        Read "read" {
+            limit: Option<i64>,
+            after: Option<serde_json::Value>,
+            kinds: Option<serde_json::Value>,
+            ids: Option<Vec<i64>>,
+            r#match: Option<serde_json::Value>,
+        },
+        Append "append" { rows: Vec<serde_json::Value> },
+        Prune "prune" { ids: Vec<serde_json::Value> },
+    });
+
+    /// A store that keeps rows by id and refuses, all or none, an `append` naming an
+    /// id it already holds (as `ram_store` does).
+    struct Strict {
+        held: Arc<Mutex<BTreeMap<i64, Value>>>,
+        /// Refuse every `append` (a store down for good).
+        refuse_all: bool,
+    }
+
+    #[async_trait::async_trait]
+    impl Handler for Strict {
+        type Call = strict_store_verbs::Call;
+        fn name(&self) -> &str {
+            "store"
+        }
+        fn man(&self) -> &'static str {
+            "A test store that refuses an id twice."
+        }
+        fn verbs(&self) -> &'static [crate::Verb] {
+            strict_store_verbs::VERBS
+        }
+        fn record(&self) -> &'static crate::RecordDecl {
+            crate::fixture_record!()
+        }
+        async fn handle(&self, _id: &AgentId, call: Self::Call, _k: &Arc<Kernel>) -> Result<Reply, BundleError> {
+            use strict_store_verbs::Call;
+            let mut held = self.held.lock().unwrap();
+            Ok(Some(match call {
+                Call::Read(a) => {
+                    let rows: Vec<Value> = held
+                        .iter()
+                        .filter(|(id, _)| a.ids.as_ref().is_none_or(|ids| ids.contains(id)))
+                        .map(|(_, r)| r.clone())
+                        .collect();
+                    json!({"rows": rows, "next": null})
+                }
+                Call::Append(a) => {
+                    let id = |r: &Value| r["id"].as_i64().unwrap_or(0);
+                    if self.refuse_all {
+                        return Ok(Some(json!({"error": "append: the disk is full"})));
+                    }
+                    if let Some(twice) = a.rows.iter().map(id).find(|i| held.contains_key(i)) {
+                        return Ok(Some(json!({"error": format!("append: row {twice} already exists for this owner")})));
+                    }
+                    let n = a.rows.len();
+                    held.extend(a.rows.into_iter().map(|r| (id(&r), r)));
+                    json!({"appended": n})
+                }
+                Call::Prune(a) => json!({"pruned": a.ids.len()}),
+                Call::Reflect(_) => json!({"sentence": "store"}),
+            }))
+        }
+    }
+
+    /// #860 8.4: a write that landed though its answer did not leaves rows in RAM the
+    /// store holds. The next flush is refused (an id twice), and before this fix every
+    /// retry was refused the same way: the rows never left RAM and the settles behind
+    /// them waited for good. The rows the store holds count as written; the rest land.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_refused_batch_whose_rows_the_store_holds_is_written_not_stalled() {
+        let held = Arc::new(Mutex::new(BTreeMap::new()));
+        let mut reg = BundleRegistry::new();
+        reg.register("strict.store", Strict { held: Arc::clone(&held), refuse_all: false });
+        crate::test_support::register_root_loader(&mut reg);
+        let k = Arc::clone(&bootstrap(reg, BootstrapOptions::in_memory()).expect("boot").kernel);
+        let made = crate::test_support::send_settled(
+            &k,
+            vec![Item::new("kernel", json!({"type": "create_agent", "parent_id": "kernel", "handler_module": "strict.store", "id": "memory"}))],
+        )
+        .await
+        .remove(0);
+        assert!(made.result.get("error").is_none(), "{}", made.result);
+        crate::test_support::use_memory_store(&k, &AgentId::from("memory"));
+        for _ in 0..3 {
+            crate::test_support::send_settled(&k, vec![Item::new("memory", json!({"type": "reflect"}))]).await;
+        }
+        // an earlier write of the first rows LANDED, but the kernel never heard
+        let in_ram: Vec<i64> = k.rows.batch().into_iter().map(|(id, _)| id).collect();
+        assert!(in_ram.len() >= 4, "{in_ram:?}");
+        for id in &in_ram[..2] {
+            held.lock().unwrap().insert(*id, json!({"id": id, "kind": "landed earlier"}));
+        }
+
+        let out = k.flush_executions().await;
+        assert!(out.get("error").is_none(), "the flush is not stalled: {out}");
+        assert!(k.rows.is_empty(), "every row left RAM");
+        let stored: Vec<i64> = held.lock().unwrap().keys().copied().collect();
+        assert_eq!(stored, in_ram, "each row is in the store once");
+        // the two held before keep what landed then: nothing is written twice
+        assert_eq!(held.lock().unwrap()[&in_ram[0]]["kind"], "landed earlier");
+    }
+
+    /// A refusal of rows the store does NOT hold stays a refusal: they stay in RAM.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_refused_batch_the_store_does_not_hold_stays_in_ram() {
+        let held = Arc::new(Mutex::new(BTreeMap::new()));
+        let mut reg = BundleRegistry::new();
+        reg.register("strict.store", Strict { held: Arc::clone(&held), refuse_all: true });
+        crate::test_support::register_root_loader(&mut reg);
+        let k = Arc::clone(&bootstrap(reg, BootstrapOptions::in_memory()).expect("boot").kernel);
+        crate::test_support::send_settled(
+            &k,
+            vec![Item::new("kernel", json!({"type": "create_agent", "parent_id": "kernel", "handler_module": "strict.store", "id": "memory"}))],
+        )
+        .await;
+        crate::test_support::use_memory_store(&k, &AgentId::from("memory"));
+        crate::test_support::send_settled(&k, vec![Item::new("memory", json!({"type": "reflect"}))]).await;
+        let in_ram: Vec<i64> = k.rows.batch().into_iter().map(|(id, _)| id).collect();
+        assert!(!in_ram.is_empty());
+        let out = k.flush_executions().await;
+        assert!(out.get("error").is_some(), "{out}");
+        let still: Vec<i64> = k.rows.batch().into_iter().map(|(id, _)| id).collect();
+        assert_eq!(still, in_ram, "nothing left RAM unwritten");
+        assert!(held.lock().unwrap().is_empty());
     }
 }

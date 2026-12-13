@@ -19,7 +19,7 @@
 //!     record carries one past the write). It is written 0600 and READ ONLY IF it
 //!     is a regular file owned by this user with no group/other bits — anything
 //!     else is refused, loud. It is judged on the ONE open it is read from
-//!     ([`fs::read_private`]: `O_NOFOLLOW`, then `fstat` of that descriptor), so no
+//!     ([`fantastic_fs::read_private`]: `O_NOFOLLOW`, then `fstat` of that descriptor), so no
 //!     swap can land between the check and the read. The document is
 //!     `{refs: {ref: {host, fields: {field: value}}}}`, keys
 //!     sorted, block style, written through the kernel's own YAML writer so other
@@ -81,7 +81,6 @@ use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 use fantastic_bundle::{py_json_dumps, py_repr_value, py_strip, quote_str};
-use fantastic_file::fs;
 use fantastic_kernel::bundle::{BundleError, Handler, Reply};
 use serde::Deserialize;
 use fantastic_kernel::refusal::{refusal, with, BAD_ARG, NOT_FOUND};
@@ -328,15 +327,15 @@ impl FileBackend {
     }
 
     fn load(&self) -> Result<Map<String, Value>, BundleError> {
-        if !fs::exists(&self.base, &self.name).map_err(raise_fs)? {
+        if !fantastic_fs::exists(&self.base, &self.name).map_err(raise_fs)? {
             return Ok(Map::new());
         }
-        // ONE open, judged on its own descriptor (`fs::read_private`): checking the
+        // ONE open, judged on its own descriptor (`fantastic_fs::read_private`): checking the
         // path and then reading the path again leaves a window a swapped leaf
         // slips through.
-        let raw = match fs::read_private(&self.base, &self.name) {
+        let raw = match fantastic_fs::read_private(&self.base, &self.name) {
             Ok(raw) => raw,
-            Err(fs::PrivateReadError::NotPrivate(np)) => {
+            Err(fantastic_fs::PrivateReadError::NotPrivate(np)) => {
                 return Err(raise(
                     "PermissionError",
                     format!(
@@ -346,7 +345,7 @@ impl FileBackend {
                     ),
                 ));
             }
-            Err(fs::PrivateReadError::Os(e)) => return Err(raise_fs(e)),
+            Err(fantastic_fs::PrivateReadError::Os(e)) => return Err(raise_fs(e)),
         };
         let text = String::from_utf8(raw).map_err(|e| {
             raise_fs(fantastic_bundle::utf8_decode_error_str(
@@ -372,7 +371,7 @@ impl FileBackend {
         let mut doc = Map::new();
         doc.insert("refs".to_string(), Value::Object(refs));
         let text = fantastic_kernel::yaml_io::dump(&sorted(&Value::Object(doc)));
-        fs::write_bytes(&self.base, &self.name, text.as_bytes(), true, Some(0o600))
+        fantastic_fs::write_bytes(&self.base, &self.name, text.as_bytes(), true, Some(0o600))
             .map_err(raise_fs)
     }
 
