@@ -567,7 +567,7 @@ pub async fn step(run: &Value, page: &Page, host: &mut Host, cwd: &Path, url: &s
         let target = ui.cell(&id).part(part);
         ui.until(30.0, || async { target.shown().await }).await?;
         // a press that lands while the page re-attaches to the restarted host is lost (the stopped
-        // overlay stays up): the person presses again, until the button goes away
+        // overlay stays up; #1108): the person presses again, until the button goes away
         for _ in 0..3 {
             if let Err(e) = target.click().await {
                 bad.push(format!("nothing shown to click at {part}: {e}"));
