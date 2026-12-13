@@ -2,12 +2,15 @@
 //! [`scenario`] for both. Every failure starts with the scenario id; a kernel pass with a UI
 //! failure says that the page's input path is broken.
 
-use super::{steps, subset, Scenario};
+use super::{load_all, root_dir, steps, subset, Scenario};
+use crate::group::{self, Case, Fut};
 use crate::browser::ordered_checks::page_errors;
 use crate::browser::page_hook;
 use crate::browser::rig::Rig;
 use crate::ui::Ui;
-use serde_json::Value;
+use serde_json::{json, Value};
+use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 /// The KERNEL PART: the scenario's calls in order, each answer held to its `expect`, then each
 /// canvas's state held to `expect.state`. No browser. The failures, each naming the scenario.
@@ -65,7 +68,10 @@ pub async fn ui(rig: &mut Rig, s: &Scenario) -> crate::Result<Vec<String>> {
         let mut out = Vec::new();
         if let Some(step) = step {
             if let Err(e) = step(&ui, s).await {
-                out.push(format!("{} UI step: {e}", s.id));
+                // the step carries its registry name, so the failure names the entry it stands for (#926)
+                let (_, entries) = crate::ui_registry::load(&crate::repo_root())?;
+                let named = crate::ui_registry::step(&entries, &format!("{}-{}", s.id, s.slug), "UI step")?;
+                out.push(format!("{named}: {e}"));
                 return Ok(out);
             }
         }
@@ -124,4 +130,110 @@ pub async fn scenario(rig: &mut Rig, s: &Scenario) -> crate::Result<Vec<String>>
     let k = kernel(rig, s).await?;
     let u = ui(rig, s).await?;
     Ok(verdict(&s.id, k, u))
+}
+
+/// Each scenario's own time budget in a group, the reset and the play together.
+pub const CASE_SECS: f64 = 240.0;
+/// The launch state of the scenarios' kernel parts (no browser).
+pub const KERNEL: &str = "kernel";
+/// The launch state of the scenarios' page parts.
+pub const PAGE: &str = "page";
+
+static DIR: OnceLock<PathBuf> = OnceLock::new();
+
+/// ONE LAUNCH FOR THE SCENARIOS (#925): a host, started once; each scenario is reset by calls
+/// (the agents the last one made are deleted), never by a relaunch.
+pub struct World {
+    rig: Rig,
+    all: Vec<Scenario>,
+    /// What the last case made: (canvas, the agent that holds it, its id).
+    made: Vec<(String, String, String)>,
+}
+
+/// The agents `s`'s calls create: (canvas, the holder, id), in call order.
+#[must_use]
+pub fn made_by(s: &Scenario) -> Vec<(String, String, String)> {
+    s.data
+        .calls
+        .iter()
+        .filter(|c| c.payload.get("type").and_then(Value::as_str) == Some("create"))
+        .filter_map(|c| c.payload.pointer("/record/id").and_then(Value::as_str).map(|id| (c.canvas.clone(), c.target.clone(), id.to_string())))
+        .collect()
+}
+
+fn launch(state: &str) -> Fut<'_, World> {
+    Box::pin(async move {
+        let dir = DIR.get().ok_or("the scenarios' test dir is not set")?;
+        let page = state == PAGE;
+        let mut rig = Rig::new_as(dir, false, "scenarios")?;
+        if page {
+            // the page's own default view (no remembered choice), and the debug page hook
+            rig.view = None;
+            rig.page_hook = true;
+        }
+        rig.build(&[], None).await?;
+        rig.make_home(None, "plug")?;
+        let up = if page { rig.init(&[], &[], false).await } else { rig.start().await };
+        if let Err(e) = up {
+            rig.stop().await;
+            return Err(e);
+        }
+        Ok(World { rig, all: load_all(&root_dir())?, made: Vec::new() })
+    })
+}
+
+fn reset<'a>(w: &'a mut World, _: &'a Case) -> Fut<'a, ()> {
+    Box::pin(async move {
+        for (canvas, holder, id) in std::mem::take(&mut w.made) {
+            let gone = w.rig.web_call(&canvas, &holder, json!({"type": "delete", "id": id})).await?;
+            if let Some(e) = gone.get("error") {
+                return Err(format!("delete {id}: {e}").into());
+            }
+        }
+        Ok(())
+    })
+}
+
+fn play<'a>(w: &'a mut World, c: &'a Case) -> Fut<'a, ()> {
+    Box::pin(async move {
+        let s = w.all.iter().find(|s| s.id == c.id).ok_or_else(|| format!("{}: no such scenario", c.id))?.clone();
+        w.made = made_by(&s);
+        let fails = if w.rig.page_hook { scenario(&mut w.rig, &s).await? } else { kernel(&w.rig, &s).await? };
+        if fails.is_empty() {
+            Ok(())
+        } else {
+            Err(fails.join("\n").into())
+        }
+    })
+}
+
+fn end(mut w: World) -> Fut<'static, ()> {
+    Box::pin(async move {
+        w.rig.stop().await;
+        Ok(())
+    })
+}
+
+/// The scenarios named by the `cases:` of `dir`'s `test.yaml` on ONE launch of `state` ([`KERNEL`] or
+/// [`PAGE`]): each its own pass or fail. A case that is not a scenario
+/// folder is a failure of that case.
+///
+/// # Errors
+/// The scenarios do not load.
+pub async fn group(dir: &Path, state: &str) -> crate::Result<Vec<group::Outcome>> {
+    let _ = DIR.set(dir.to_path_buf());
+    let spec: Value = serde_yaml::from_str(&std::fs::read_to_string(dir.join("test.yaml"))?)?;
+    let cases: Vec<String> = spec.get("cases").and_then(Value::as_array).map(|v| v.iter().filter_map(Value::as_str).map(str::to_string).collect()).unwrap_or_default();
+    let all = load_all(&root_dir())?;
+    let mut run = Vec::new();
+    let mut out = Vec::new();
+    for id in &cases {
+        if all.iter().any(|s| &s.id == id) {
+            run.push(Case::new(id, state, CASE_SECS));
+        } else {
+            out.push(group::Outcome { id: id.clone(), ok: false, note: format!("{id}: `cases:` names no scenario folder") });
+        }
+    }
+    out.extend(group::run(&run, launch, reset, play, end).await);
+    Ok(out)
 }

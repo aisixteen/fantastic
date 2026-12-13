@@ -136,3 +136,11 @@ fn scenario_folders_are_read_when_there_are_some() {
     assert_eq!(scenarios(&repo), set(&["S01-fit-start-click", "S02-col"]));
     std::fs::remove_dir_all(&repo).unwrap();
 }
+
+#[test]
+fn a_test_is_in_the_runs_its_tag_lists() {
+    let (cfg, all) = load(&crate::Harness::base().repo).unwrap();
+    assert_eq!(runs_of(&cfg, &all, "E281_chat_long_text_badge_gone").unwrap(), [Run::Wide, Run::Narrow, Run::Webkit]);
+    assert_eq!(runs_of(&cfg, &all, "E283_scenario_kernel").unwrap(), [Run::Wide]);
+    assert!(runs_of(&cfg, &all, "E1_nothing").unwrap_err().to_string().contains("not in"));
+}

@@ -1,0 +1,22 @@
+# Prose fantastic-ratatui still builds from a literal (#760): one `<path under src>: <literal>` a line.
+# The test no_new_prose_stays_in_any_crate (refusal/check_tests.rs) holds the crate to this list:
+# a literal not here fails it, and so does a line here whose literal has left the code. Move a
+# text to a resource file and drop its line; never add one.
+draw.rs: ratatui view
+lib.rs: ratatui view: {e}
+types.rs: ratatui view: layout has {} constraints for {} blocks
+types.rs: ratatui view: block id `{}` appears twice
+types.rs: ratatui view: `on.{event}` names no block `{id}`
+types.rs: ratatui view: block `{}` appends `{}` text, and no `on` entry names it to empty it
+types.rs: ratatui view: block `{}` appends `{}` text, and `on` empties it on that same event
+types.rs: ratatui view: block `{}` enter.into names no block `{into}`
+types.rs: ratatui view: block `{}` input.into names no block `{into}`
+types.rs: ratatui view: block `{id}` ({:?}): {why}
+types.rs: needs `rows` with `columns`, or `fields`, and not both
+types.rs: holds a key of another widget
+types.rs: holds a key of another widget
+types.rs: holds a key of another widget
+types.rs: needs `ratio` alone, or `value` with `max`, and not both
+types.rs: a label span takes no `style` or `style_of` (the label is one text)
+types.rs: holds a key of another widget
+types.rs: a span has exactly one of `text` and `path`

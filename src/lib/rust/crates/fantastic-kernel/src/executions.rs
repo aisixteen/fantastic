@@ -321,7 +321,7 @@ impl Kernel {
             crate::refusal::with(
                 &mut r,
                 "hint",
-                json!("the root's `memory_store_id` names no agent in this tree"),
+                json!(crate::refusal::text("executions.store_names_no_agent", &[])),
             );
             return r;
         };

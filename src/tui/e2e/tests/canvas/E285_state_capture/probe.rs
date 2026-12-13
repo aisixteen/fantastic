@@ -75,10 +75,22 @@ fn preview(pg: &Page) -> Fut<'_> {
         let files = ui.files();
         let ok = ui.until(20.0, || async { Ok(files.rows().await?.iter().any(|r| r.ends_with(NOTE))) }).await?;
         let row = files.rows().await?.into_iter().find(|r| r.ends_with(NOTE)).ok_or_else(|| format!("no {NOTE} row in the files ({ok})"))?;
-        let before = ui.canvas().cells().await?.len();
+        let had: Vec<String> = page_hook::page_state(pg).await?.cells.into_iter().map(|c| c.id).collect();
         files.open(&row).await?;
-        if !ui.until(20.0, || async { Ok(ui.canvas().cells().await?.len() > before) }).await? {
-            return Err(format!("opening {row} drew no new cell").into());
+        // the open makes a cell on the canvas; fit draws the agent the list selects, so the
+        // new cell is picked in the list as a person would
+        let mut made = None;
+        for _ in 0..100 {
+            made = page_hook::page_state(pg).await?.cells.into_iter().map(|c| c.id).find(|id| !had.contains(id));
+            if made.is_some() {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        }
+        let id = made.ok_or_else(|| format!("opening {row} made no cell in 20 s"))?;
+        list.click(&id).await?;
+        if !ui.until(20.0, || async { Ok(ui.canvas().cells().await?.contains(&id)) }).await? {
+            return Err(format!("{id} (opened from {row}) is not drawn once picked").into());
         }
         Ok(())
     })

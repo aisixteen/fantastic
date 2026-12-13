@@ -125,3 +125,22 @@ fn settles_and_rows_are_data_and_settles_match_the_calls() {
     assert!(e.contains("expect.settles has 2 entries for 1 calls"), "{e}");
     let _ = std::fs::remove_dir_all(dir.parent().expect("parent"));
 }
+
+#[test]
+fn the_scenario_tests_list_every_scenario_folder_as_a_case() {
+    let h = crate::Harness::base();
+    let all = load_all(&root_dir()).expect("the scenarios load");
+    let ids: Vec<String> = all.iter().map(|s| s.id.clone()).collect();
+    let suite = crate::suite::load(&h.repo, &h.test_roots).expect("the suite loads");
+    for t in ["scenario_kernel", "scenario_ui"] {
+        let t = suite.iter().find(|x| x.id == t).unwrap_or_else(|| panic!("no test {t}"));
+        assert_eq!(t.cases(), ids, "{}: `cases:` must list every scenario folder", t.id);
+    }
+}
+
+#[test]
+fn a_scenario_made_agents_are_the_ones_its_create_calls_name() {
+    let d: Data = serde_yaml::from_str("issue: 1\ncalls:\n  - {target: canvas_root, payload: {type: create, record: {id: a}}}\n  - {target: canvas_root, payload: {type: new_canvas, name: n}}\n  - {canvas: c2, target: c2, payload: {type: create, record: {id: b}}}\n").expect("parses");
+    let s = Scenario { id: "S99".into(), slug: "x".into(), dir: PathBuf::new(), readme: Vec::new(), data: d };
+    assert_eq!(super::run::made_by(&s), [("canvas_root".into(), "canvas_root".into(), "a".into()), ("c2".into(), "c2".into(), "b".into())]);
+}

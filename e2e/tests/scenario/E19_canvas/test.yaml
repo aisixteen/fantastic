@@ -6,4 +6,4 @@ title: "the canvas — every cell an agent under the canvas, its place the canva
 runner: probe.rs
 runtimes: [canvas]
 costs: free
-muted: "#842: the canvas root-view path (the page never stores its root view); validated in the canvas phase"
+muted: "#842: run on integ/1213 on 12-13: first-load, spawn-terminal, page-reload, restart, lost-backend and spawn-again pass; move (x stays 99.0: the page opens in fit, where a drag does not move a cell), close (no .close control in fit), and every double-click popup step (no action popup) fail; the twin must be rewritten for the fit/col/spatial page (#905)"

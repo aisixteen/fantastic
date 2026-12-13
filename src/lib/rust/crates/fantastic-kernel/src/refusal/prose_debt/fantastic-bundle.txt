@@ -1,0 +1,26 @@
+# Prose fantastic-bundle still builds from a literal (#760): one `<path under src>: <literal>` a line.
+# The test no_new_prose_stays_in_any_crate (refusal/check_tests.rs) holds the crate to this list:
+# a literal not here fails it, and so does a line here whose literal has left the code. Move a
+# text to a resource file and drop its line; never add one.
+oserror.rs: unexpected end of data
+oserror.rs: invalid start byte
+oserror.rs: invalid continuation byte
+oserror.rs: 'utf-8' codec can't decode byte 0x{:02x} in position {start}: {reason}
+oserror.rs: 'utf-8' codec can't decode bytes in position {start}-{}: {reason}
+path.rs: not a list of steps
+path.rs: an empty path names no slot
+path.rs: step {} at an object is not a string key
+path.rs: no key {}
+path.rs: step {} at a list is not a non-negative integer index
+path.rs: index {i} is past the end of a list of {len}
+path.rs: step {} goes into a {}, not a container
+path.rs: an empty path names no slot
+path.rs: no key {}
+path.rs: index {i} is past the end of a list of {len}
+path.rs: step {} does not resolve in a {}
+path.rs: no key {}
+path.rs: index {i} is past the end of a list of {len}
+path.rs: step {} does not resolve in a {}
+sys/unix.rs: Unknown error {errno}
+sys/windows.rs:  (os error {errno})
+sys/windows.rs: Unknown error {errno}

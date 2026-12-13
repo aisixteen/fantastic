@@ -6,3 +6,4 @@ runner: probe.rs
 costs: free
 limits: {seconds: 300}
 env: {}
+cases: [S01]

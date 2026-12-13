@@ -282,9 +282,9 @@ pub fn reflect_identity(target: &Arc<Agent>) -> Value {
 
 fn sentence_for(target: &Arc<Agent>) -> &'static str {
     if target.parent_id.is_none() {
-        "Fantastic kernel. Everything is reachable by sending messages to agents."
+        crate::refusal::TEXTS.text("reflect.kernel_sentence")
     } else {
-        "Bare agent (no handler_module) — answers substrate verbs only."
+        crate::refusal::TEXTS.text("reflect.bare_sentence")
     }
 }
 

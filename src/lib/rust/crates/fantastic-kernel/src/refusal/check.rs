@@ -313,11 +313,38 @@ pub fn prose_literals(root: &Path, skip: &[&str]) -> Vec<String> {
             .join("\n");
         for lit in literals_outside(&src, &unseen_spans(&src)) {
             if is_prose(&lit) {
-                found.push(format!("{rel}: {lit}"));
+                found.push(format!("{rel}: {}", lit.replace('\n', "\\n")));
             }
         }
     }
     found
+}
+
+/// THE GENERIC CHECK as a crate runs it (#760): the prose a model may read that the
+/// `.rs` files under `root` still build from a literal ([`prose_literals`], `skip` as
+/// there) held against `debt`, the crate's list of what is left, one `<path relative to
+/// root>: <literal>` a line (`#` lines are notes; a literal in `n` places is `n` lines).
+/// Each problem is one line: a literal not on the list (put its text in the crate's
+/// resource file), or a listed one that has left the code (drop its line from `debt_file`,
+/// the list's name, said in the message).
+#[must_use]
+pub fn prose_debt_problems(root: &Path, skip: &[&str], debt: &str, debt_file: &str) -> Vec<String> {
+    let mut count = std::collections::BTreeMap::<String, i64>::new();
+    for f in prose_literals(root, skip) {
+        *count.entry(f).or_default() += 1;
+    }
+    for l in debt.lines().filter(|l| !l.is_empty() && !l.starts_with('#')) {
+        *count.entry(l.to_string()).or_default() -= 1;
+    }
+    let mut problems = Vec::new();
+    for (f, n) in count {
+        if n > 0 {
+            problems.push(format!("prose built in code, put it in the crate's resource file: {f}"));
+        } else if n < 0 {
+            problems.push(format!("no longer in the code, drop it from {debt_file}: {f}"));
+        }
+    }
+    problems
 }
 
 /// The byte spans of `src` no model reads: each attribute (`#[..]`, `#![..]`; the

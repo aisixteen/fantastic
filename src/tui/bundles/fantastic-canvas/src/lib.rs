@@ -14,7 +14,7 @@
 //! background) in the memory store ([`state`]). It follows its children's create,
 //! update and delete on its own inbox from its `boot` on ([`follow`]) and tells the
 //! page `frame`, `redraw`, `drop` and `canvas` there. What an AI reads of all this is
-//! its man text (`backend/docs.md`).
+//! its man text (`docs.md`).
 //!
 //! `create {record}` makes one direct child; `delete {id}` removes an agent of its
 //! subtree.
@@ -60,6 +60,10 @@ use fantastic_setup::ai::{chat_part, chat_store, create_child, key_store, make_a
 use fantastic_host::cps::{self, Done};
 use fantastic_host::Host;
 
+/// The descriptions of this crate's verb and record schemas, by key (#760).
+pub(crate) static SCHEMA_TEXTS: fantastic_kernel::texts::Texts =
+    fantastic_kernel::texts::Texts::new(include_str!("res/schema.txt"));
+
 /// The `handler_module` this bundle answers to.
 pub const HANDLER_MODULE: &str = "canvas.tools";
 
@@ -67,27 +71,28 @@ pub mod follow;
 pub mod page;
 pub mod record;
 pub mod state;
+pub mod tree;
 pub mod verbs;
 #[cfg(test)]
 mod tests;
 
 /// What the bundle is for, and how an AI places, views and connects what it makes on a
 /// canvas; how to call it is rendered from its declared verbs (`docs`, `reflect`).
-const MAN: &str = include_str!("backend/docs.md");
+const MAN: &str = include_str!("docs.md");
 
 /// THE RENDERER of a canvas shown on another one: its name and a link that opens it.
-const CANVAS_RENDERER: &str = include_str!("backend/canvas_renderer.js");
+const CANVAS_RENDERER: &str = include_str!("canvas_renderer.js");
 
 
 
-/// THE CANVAS'S PRESETS (`backend/presets.yaml`): the records the page makes (a terminal,
+/// THE CANVAS'S PRESETS (`presets.yaml`): the records the page makes (a terminal,
 /// a file view) and the ids it names (the sidebar). Parsed when asked; a broken file is
 /// the verb's refusal.
-const PRESETS: &str = include_str!("backend/presets.yaml");
+const PRESETS: &str = include_str!("presets.yaml");
 
 /// [`PRESETS`], parsed.
 fn stock_presets() -> Result<Map<String, Value>, String> {
-    serde_yaml::from_str(PRESETS).map_err(|e| format!("backend/presets.yaml: {e}"))
+    serde_yaml::from_str(PRESETS).map_err(|e| format!("presets.yaml: {e}"))
 }
 
 
@@ -102,15 +107,15 @@ const NOT_SNAPSHOT: [&str; 6] = ["id", "parent_id", "guid", "agents", "memory_st
 
 /// The bundle.
 #[derive(Default)]
-pub struct BackendBundle;
+pub struct CanvasBundle;
 
-pub(crate) fn hex8() -> String {
+pub fn hex8() -> String {
     let mut b = [0u8; 4];
     let _ = getrandom::getrandom(&mut b);
     b.iter().map(|x| format!("{x:02x}")).collect()
 }
 
-impl BackendBundle {
+impl CanvasBundle {
     fn host(kernel: &Arc<Kernel>) -> Option<Host> {
         let root = kernel.root()?.id.0.clone();
         Some(Host { kernel: Arc::clone(kernel), cfg: ClientCfg::here(), root })
@@ -489,7 +494,7 @@ impl BackendBundle {
 
     /// `canvases` — every canvas, the main one (declarative `main: true`) first.
     fn canvases(host: &Host) -> Value {
-        let mut out: Vec<Value> = crate::kern::web::canvases(host)
+        let mut out: Vec<Value> = tree::canvases(host)
             .into_iter()
             .map(|id| {
                 let m = Self::meta_of(host, &id).unwrap_or_default();
@@ -737,7 +742,7 @@ impl BackendBundle {
 }
 
 #[async_trait]
-impl Handler for BackendBundle {
+impl Handler for CanvasBundle {
     type Call = verbs::Call;
 
     fn name(&self) -> &str {
@@ -806,7 +811,7 @@ impl Handler for BackendBundle {
     }
 }
 
-impl BackendBundle {
+impl CanvasBundle {
     /// One of the canvas's own verbs, asked directly or through `web_call` ([`page`]);
     /// `meta` places what `create`, `spawn` and `reopen` make.
     pub(crate) async fn run(host: &Host, by: &By, me: &AgentId, call: verbs::Call, meta: Option<Map<String, Value>>, done: Done<Value>) {
@@ -823,7 +828,7 @@ impl BackendBundle {
             verbs::Call::Dialogs(_) => Self::dialogs(host, by, me, done).await,
             verbs::Call::Reopen(a) => Self::reopen(host, by, me, a, meta, done).await,
             verbs::Call::NewCanvas(a) => {
-                crate::kern::web::new_canvas(
+                tree::new_canvas(
                     host,
                     by,
                     &me.0,
@@ -847,6 +852,19 @@ impl BackendBundle {
 
 /// The canvas's `create` of an AI record, on a real kernel (the memory store the AI names,
 /// its grants, and the spec it is made from).
+/// A test host with the canvas registered: for this crate's tests and the host's.
+#[cfg(any(test, feature = "test-support"))]
+pub mod testing {
+    use super::*;
+    use std::path::PathBuf;
+
+    /// A host on a kernel whose root is `kernel`, the human `user`, a canvas `canvas_root`
+    /// and the memory store `memory`.
+    pub async fn host(name: &str) -> (Host, PathBuf) {
+        fantastic_setup::testing::host_on(name, HANDLER_MODULE, |k| k.bundles.register(HANDLER_MODULE, CanvasBundle)).await
+    }
+}
+
 #[cfg(test)]
 pub(crate) mod create_tests {
     use super::*;
@@ -855,13 +873,13 @@ pub(crate) mod create_tests {
 
     /// `create` of a `{record}` payload.
     async fn create_rec(h: &Host, me: &AgentId, p: &Value) -> Value {
-        cps::run(|d| BackendBundle::create(h, &By::Operator, me, serde_json::from_value(p["record"].clone()).expect("a child record"), None, d)).await
+        cps::run(|d| CanvasBundle::create(h, &By::Operator, me, serde_json::from_value(p["record"].clone()).expect("a child record"), None, d)).await
     }
 
     /// A host on a kernel whose root is `kernel`, the human `user`, a canvas `canvas_root`
     /// and the memory store `memory`. The test drives it as the operator.
     pub(crate) async fn host(name: &str) -> (Host, PathBuf) {
-        fantastic_setup::testing::host_on(name, HANDLER_MODULE, |k| k.bundles.register(HANDLER_MODULE, BackendBundle)).await
+        super::testing::host(name).await
     }
 
     pub(crate) fn record_of(h: &Host, id: &str) -> Map<String, Value> {
@@ -916,6 +934,11 @@ pub(crate) mod create_tests {
     }
 
     /// The `can` the blueprint writes on agent `id` (the `@root` line left out).
+    /// The host's blueprint, read from its file: the lines the canvas holds there.
+    const BLUEPRINT: &str = include_str!("../../../blueprint.yaml");
+    /// The blueprint's stand-in for the kernel root.
+    const ROOT_PLACEHOLDER: &str = "@root";
+
     fn blueprint_can(id: &str) -> Map<String, Value> {
         fn find(list: &[Value], id: &str) -> Option<Value> {
             for e in list {
@@ -928,9 +951,9 @@ pub(crate) mod create_tests {
             }
             None
         }
-        let doc: Value = serde_yaml::from_str(crate::boot::seed::BLUEPRINT).expect("the blueprint parses");
+        let doc: Value = serde_yaml::from_str(BLUEPRINT).expect("the blueprint parses");
         let mut can = find(doc["agents"].as_array().expect("agents"), id).expect("the agent is in the blueprint")["can"].as_object().expect("a can").clone();
-        can.remove(crate::boot::seed::ROOT_PLACEHOLDER);
+        can.remove(ROOT_PLACEHOLDER);
         can
     }
 
@@ -1225,7 +1248,7 @@ pub(crate) mod create_tests {
         let me = AgentId::from("canvas_root");
         let made = create_rec(&h, &me, &json!({"record": rec_ai(json!({}))})).await;
         assert_eq!(made, json!({"id": "helper"}), "{made}");
-        let out = cps::run(|d| BackendBundle::delete(&h, &By::Operator, &me, "helper", d)).await;
+        let out = cps::run(|d| CanvasBundle::delete(&h, &By::Operator, &me, "helper", d)).await;
         assert!(out.get("error").is_none(), "{out}");
         assert!(!h.kernel.exists("helper"), "the chat is gone");
         assert!(!h.kernel.exists("helper_provider"), "its provider, the chat's child, goes with it");
@@ -1234,7 +1257,7 @@ pub(crate) mod create_tests {
         assert!(again.is_ok(), "{again:?}");
         assert!(h.kernel.exists("again_provider"));
         // the provider itself is deleted like any agent, the chat stays
-        let out = cps::run(|d| BackendBundle::delete(&h, &By::Operator, &me, "again_provider", d)).await;
+        let out = cps::run(|d| CanvasBundle::delete(&h, &By::Operator, &me, "again_provider", d)).await;
         assert!(out.get("error").is_none(), "{out}");
         assert!(!h.kernel.exists("again_provider") && h.kernel.exists("again"));
         let _ = std::fs::remove_dir_all(&dir);
@@ -1293,9 +1316,9 @@ pub(crate) mod create_tests {
         assert!(store.result.get("error").is_none(), "{:?}", store.result);
         fantastic_kernel::test_support::grant(&h.kernel, fantastic_host::HUMAN, "memory", json!({"call": ["*"]}));
         // the shell's own calls: the operator's
-        let out = fantastic_kernel::send::as_operator(cps::run(|d| BackendBundle::keep(&h, &By::Operator, &me, verbs::Keep { id: "helper".into(), name: Some("kept".into()) }, d))).await;
+        let out = fantastic_kernel::send::as_operator(cps::run(|d| CanvasBundle::keep(&h, &By::Operator, &me, verbs::Keep { id: "helper".into(), name: Some("kept".into()) }, d))).await;
         assert_eq!(out["kept"], json!("helper"), "{out}");
-        let rows = fantastic_kernel::send::as_operator(cps::run(|d| BackendBundle::dialogs_map(&h, &By::Operator, &me, d))).await.unwrap();
+        let rows = fantastic_kernel::send::as_operator(cps::run(|d| CanvasBundle::dialogs_map(&h, &By::Operator, &me, d))).await.unwrap();
         let rec = &rows["helper"]["record"];
         assert_eq!(rec["handler_module"], json!("vllm_backend.tools"), "the provider's handler, not the chat's");
         assert_eq!(rec["endpoint"], json!("http://box.example:8000/v1"), "the provider's fields");
@@ -1318,9 +1341,9 @@ pub(crate) mod create_tests {
         fantastic_kernel::test_support::grant(&h.kernel, fantastic_host::HUMAN, "memory", json!({"call": ["*"]}));
         // what `spawn` hands over: the set-up's name, kept on the row (ai_settings reads it from here)
         // the shell's own calls: the operator's
-        let out = fantastic_kernel::send::as_operator(cps::run(|d| BackendBundle::keep_with(&h, &By::Operator, &me, "helper".into(), None, Some("mine".into()), d))).await;
+        let out = fantastic_kernel::send::as_operator(cps::run(|d| CanvasBundle::keep_with(&h, &By::Operator, &me, "helper".into(), None, Some("mine".into()), d))).await;
         assert_eq!(out["kept"], json!("helper"), "{out}");
-        let rows = fantastic_kernel::send::as_operator(cps::run(|d| BackendBundle::dialogs_map(&h, &By::Operator, &me, d))).await.unwrap();
+        let rows = fantastic_kernel::send::as_operator(cps::run(|d| CanvasBundle::dialogs_map(&h, &By::Operator, &me, d))).await.unwrap();
         assert_eq!(rows["helper"]["saved"], json!("mine"), "{rows:?}");
         assert!(rows["helper"]["record"].get("saved").is_none(), "{rows:?}");
         assert!(meta_has_no_saved(&h, "helper"));
@@ -1328,7 +1351,7 @@ pub(crate) mod create_tests {
     }
 
     fn meta_has_no_saved(h: &Host, id: &str) -> bool {
-        BackendBundle::meta_of(h, id).is_some_and(|m| !m.contains_key("saved"))
+        CanvasBundle::meta_of(h, id).is_some_and(|m| !m.contains_key("saved"))
     }
 
     #[tokio::test]
@@ -1393,7 +1416,7 @@ pub(crate) mod create_tests {
             }
         }
         // the record declares `main` and no other field
-        let bundle = &BackendBundle as &dyn fantastic_kernel::Bundle;
+        let bundle = &CanvasBundle as &dyn fantastic_kernel::Bundle;
         let fields = |v: Value| v.as_object().unwrap().clone();
         assert!(bundle.check_record("update_agent", &fields(json!({"main": true}))).is_ok());
         assert!(bundle.check_record("update_agent", &fields(json!({"main": "yes"}))).is_err());

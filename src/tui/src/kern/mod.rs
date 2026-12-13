@@ -8,7 +8,6 @@
 pub mod mcp_config;
 pub mod orient;
 pub mod prompt;
-pub mod backend;
 pub mod host;
 pub mod runner;
 pub mod user_store;

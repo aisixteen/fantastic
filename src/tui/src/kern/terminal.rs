@@ -203,7 +203,7 @@ pub async fn canvas_cell(host: &Host, argv: &[String], done: Done<Result<String,
     let Some((cmd, args)) = argv.split_first() else {
         return done(Err("run: no command".to_string())).await;
     };
-    let exec = format!("run_{}", crate::kern::backend::hex8());
+    let exec = format!("run_{}", fantastic_canvas::hex8());
     let mut create = exec_spec(fantastic_setup::CANVAS_NODE_ID, &exec, argv);
     let (x, y, w, h) = CELL_META;
     create["meta"] = json!({"x": x, "y": y, "w": w, "h": h});
@@ -327,7 +327,7 @@ mod tests {
     /// `close` is a call: its refusal (no such agent) is the answer it gives, from the settle.
     #[tokio::test]
     async fn close_answers_from_its_call() {
-        let (h, dir) = crate::kern::backend::create_tests::host("term-close").await;
+        let (h, dir) = fantastic_canvas::testing::host("term-close").await;
         let r = fantastic_host::cps::run(|d| close(&h, d)).await;
         assert!(r.is_err(), "no `term` here to close: {r:?}");
         let _ = std::fs::remove_dir_all(&dir);

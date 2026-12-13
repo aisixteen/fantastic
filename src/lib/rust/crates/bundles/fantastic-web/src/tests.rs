@@ -7,14 +7,20 @@ use serde_json::Map;
 use std::time::Duration;
 use tempfile::TempDir;
 
-/// Acquire a free local port — bind to 127.0.0.1:0 and read back the
-/// assigned port. We close the listener before the test boots web; a
-/// rebind race is theoretically possible but vanishingly rare in
-/// practice.
-fn free_port() -> u16 {
-    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind 0");
-    let port = listener.local_addr().expect("local addr").port();
-    drop(listener);
+/// A web host's record asks for port 0 (#1071): the OS picks the port at the web's own bind,
+/// so no parallel test or process can take it between a pick and the bind. The port it got is
+/// read back from its `reflect` with [`bound`].
+const ANY_PORT: u16 = 0;
+
+/// The port web `web_id` bound at boot (its `reflect`), once it accepts connections.
+async fn bound(kernel: &Arc<Kernel>, web_id: &str) -> u16 {
+    let r = fantastic_kernel::test_support::send_settled(kernel, vec![Item::new(AgentId::from(web_id), json!({"type": "reflect"}))])
+        .await
+        .remove(0)
+        .result;
+    let port = r["port"].as_u64().and_then(|p| u16::try_from(p).ok()).filter(|p| *p != 0);
+    let port = port.unwrap_or_else(|| panic!("{web_id} reflects no bound port: {r}"));
+    wait_until_port_accepts(port).await;
     port
 }
 
@@ -101,7 +107,6 @@ async fn wait_until_port_accepts(port: u16) {
 async fn web_alone_has_no_ws_endpoint() {
     let tmp = TempDir::new().unwrap();
     let kernel = mk_kernel(&tmp, false, false);
-    let port = free_port();
     let web_id = "web_alone";
 
     // create + boot web
@@ -111,7 +116,7 @@ async fn web_alone_has_no_ws_endpoint() {
                 "type": "create_agent", "parent_id": "kernel",
                 "handler_module": HANDLER_MODULE,
                 "id": web_id,
-                "port": port,
+                "port": ANY_PORT,
             }),
         )])
         .await
@@ -130,7 +135,7 @@ async fn web_alone_has_no_ws_endpoint() {
         .remove(0)
         .result;
     assert_eq!(boot_reply["running"], true, "boot: {boot_reply}");
-    wait_until_port_accepts(port).await;
+    let port = bound(&kernel, web_id).await;
 
     // HTTP GET on /<id>/ws should NOT 101-upgrade; should 404.
     let url = format!("http://127.0.0.1:{port}/{web_id}/ws");
@@ -163,7 +168,6 @@ async fn web_with_ws_child_serves_ws() {
 
     let tmp = TempDir::new().unwrap();
     let kernel = mk_kernel(&tmp, true, false);
-    let port = free_port();
     let web_id = "web_with_ws";
 
     let _ = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
@@ -172,7 +176,7 @@ async fn web_with_ws_child_serves_ws() {
                 "type": "create_agent", "parent_id": "kernel",
                 "handler_module": HANDLER_MODULE,
                 "id": web_id,
-                "port": port,
+                "port": ANY_PORT,
             }),
         )])
         .await
@@ -202,7 +206,7 @@ async fn web_with_ws_child_serves_ws() {
         .remove(0)
         .result;
     assert_eq!(boot_reply["running"], true, "boot: {boot_reply}");
-    wait_until_port_accepts(port).await;
+    let port = bound(&kernel, web_id).await;
 
     // Open a WS to /<web_id>/ws and round-trip a `call` frame.
     let url = format!("ws://127.0.0.1:{port}/{web_id}/ws");
@@ -234,7 +238,6 @@ async fn web_with_ws_child_serves_ws() {
 async fn web_with_rest_child_serves_rest() {
     let tmp = TempDir::new().unwrap();
     let kernel = mk_kernel(&tmp, false, true);
-    let port = free_port();
     let web_id = "web_with_rest";
     let rest_id = "wr_child";
 
@@ -244,7 +247,7 @@ async fn web_with_rest_child_serves_rest() {
                 "type": "create_agent", "parent_id": "kernel",
                 "handler_module": HANDLER_MODULE,
                 "id": web_id,
-                "port": port,
+                "port": ANY_PORT,
             }),
         )])
         .await
@@ -276,7 +279,7 @@ async fn web_with_rest_child_serves_rest() {
         .remove(0)
         .result;
     assert_eq!(boot_reply["running"], true, "boot: {boot_reply}");
-    wait_until_port_accepts(port).await;
+    let port = bound(&kernel, web_id).await;
 
     // A WATCHER OF THE LEG, before the POST: the settle is told there (#795)
     let reader = AgentId::from("rest_settle_reader");
@@ -344,10 +347,9 @@ async fn web_with_rest_child_serves_rest() {
 /// is what a bare leg means everywhere else in this kernel.
 async fn stage_web_with_ws_leg(
     tmp: &TempDir,
-    port: u16,
     web_id: &str,
     open_leg: bool,
-) -> Arc<Kernel> {
+) -> (Arc<Kernel>, u16) {
     let kernel = mk_kernel(tmp, true, false);
     let _ = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
             AgentId::from("kernel_state"),
@@ -355,7 +357,7 @@ async fn stage_web_with_ws_leg(
                 "type": "create_agent", "parent_id": "kernel",
                 "handler_module": HANDLER_MODULE,
                 "id": web_id,
-                "port": port,
+                "port": ANY_PORT,
             }),
         )])
         .await
@@ -386,13 +388,13 @@ async fn stage_web_with_ws_leg(
         .remove(0)
         .result;
     assert_eq!(r["running"], true, "boot: {r}");
-    wait_until_port_accepts(port).await;
-    kernel
+    let port = bound(&kernel, web_id).await;
+    (kernel, port)
 }
 
 /// The common case: an OPEN leg.
-async fn stage_web_with_ws(tmp: &TempDir, port: u16, web_id: &str) -> Arc<Kernel> {
-    stage_web_with_ws_leg(tmp, port, web_id, true).await
+async fn stage_web_with_ws(tmp: &TempDir, web_id: &str) -> (Arc<Kernel>, u16) {
+    stage_web_with_ws_leg(tmp, web_id, true).await
 }
 
 /// Build a binary WS frame: 4B big-endian header_len + JSON header + blob.
@@ -605,9 +607,8 @@ async fn make_file_bridge(kernel: &Arc<Kernel>, id: &str, root: &std::path::Path
 async fn a_text_write_stream_keeps_the_clients_bytes_value() {
     use tokio_tungstenite::tungstenite::Message as TMessage;
     let tmp = TempDir::new().unwrap();
-    let port = free_port();
     let web_id = "web_ws_text_bytes";
-    let kernel = stage_web_with_ws(&tmp, port, web_id).await;
+    let (kernel, port) = stage_web_with_ws(&tmp, web_id).await;
     let files = tmp.path().join("files");
     std::fs::create_dir_all(&files).unwrap();
     make_file_bridge(&kernel, "fb_txt", &files, "web_ws_text_bytes_ws").await;
@@ -658,9 +659,8 @@ async fn a_text_write_stream_keeps_the_clients_bytes_value() {
 async fn binary_ws_frame_routes_like_a_text_call() {
     use tokio_tungstenite::tungstenite::Message as TMessage;
     let tmp = TempDir::new().unwrap();
-    let port = free_port();
     let web_id = "web_bin_route";
-    let kernel = stage_web_with_ws(&tmp, port, web_id).await;
+    let (kernel, port) = stage_web_with_ws(&tmp, web_id).await;
     let files = tmp.path().join("files");
     std::fs::create_dir_all(&files).unwrap();
     make_file_bridge(&kernel, "fb_bin", &files, "web_bin_route_ws").await;
@@ -741,9 +741,8 @@ async fn binary_ws_frame_routes_like_a_text_call() {
 async fn malformed_frames_answer_the_frame_error_and_keep_the_socket() {
     use tokio_tungstenite::tungstenite::Message as TMessage;
     let tmp = TempDir::new().unwrap();
-    let port = free_port();
     let web_id = "web_bad_frames";
-    let kernel = stage_web_with_ws(&tmp, port, web_id).await;
+    let (kernel, port) = stage_web_with_ws(&tmp, web_id).await;
     let url = format!("ws://127.0.0.1:{port}/{web_id}/ws");
     let (mut ws, _) = tokio_tungstenite::connect_async(&url)
         .await
@@ -812,9 +811,8 @@ async fn malformed_frames_answer_the_frame_error_and_keep_the_socket() {
 async fn open_leg_autowatches_and_calls_run_as_the_leg() {
     use tokio_tungstenite::tungstenite::Message as TMessage;
     let tmp = TempDir::new().unwrap();
-    let port = free_port();
     let web_id = "web_open_ws";
-    let kernel = stage_web_with_ws(&tmp, port, web_id).await;
+    let (kernel, port) = stage_web_with_ws(&tmp, web_id).await;
     // The leg holds its host only: a line on the root would reach every agent of
     // the tree, the private one included.
     let r = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
@@ -886,9 +884,8 @@ async fn open_leg_autowatches_and_calls_run_as_the_leg() {
 async fn call_frame_without_id_or_payload_replies_exactly() {
     use tokio_tungstenite::tungstenite::Message as TMessage;
     let tmp = TempDir::new().unwrap();
-    let port = free_port();
     let web_id = "web_frame_defaults";
-    let kernel = stage_web_with_ws(&tmp, port, web_id).await;
+    let (kernel, port) = stage_web_with_ws(&tmp, web_id).await;
     let url = format!("ws://127.0.0.1:{port}/{web_id}/ws");
     let (mut ws, _) = tokio_tungstenite::connect_async(&url)
         .await
@@ -936,9 +933,8 @@ async fn a_call_frame_answers_its_ack_then_its_settle_event() {
     use futures_util::{SinkExt, StreamExt};
     use tokio_tungstenite::tungstenite::Message as TMessage;
     let tmp = TempDir::new().unwrap();
-    let port = free_port();
     let web_id = "web_ack_settle";
-    let kernel = stage_web_with_ws(&tmp, port, web_id).await;
+    let (kernel, port) = stage_web_with_ws(&tmp, web_id).await;
     let url = format!("ws://127.0.0.1:{port}/{web_id}/ws");
     let (mut ws, _) = tokio_tungstenite::connect_async(&url).await.expect("ws connect");
     let frame = json!({"type": "call", "target": "kernel", "id": "as-1", "payload": {"type": "reflect", "tree": "ids"}});
@@ -1018,7 +1014,6 @@ async fn web_rest_octet_leg_edit_and_read_stream() {
     std::fs::create_dir_all(&served).unwrap();
     std::fs::write(served.join("greeting.txt"), "hello world\n").unwrap();
 
-    let port = free_port();
     let web_id = "web_octet";
     let rest_id = "wr_octet";
     let fb_id = "fb_octet";
@@ -1028,7 +1023,7 @@ async fn web_rest_octet_leg_edit_and_read_stream() {
             AgentId::from("kernel_state"),
             json!({
                 "type": "create_agent", "parent_id": "kernel",
-                "handler_module": HANDLER_MODULE, "id": web_id, "port": port,
+                "handler_module": HANDLER_MODULE, "id": web_id, "port": ANY_PORT,
             }),
         )])
         .await
@@ -1069,7 +1064,7 @@ async fn web_rest_octet_leg_edit_and_read_stream() {
         .remove(0)
         .result;
     assert_eq!(boot_reply["running"], true, "boot: {boot_reply}");
-    wait_until_port_accepts(port).await;
+    let port = bound(&kernel, web_id).await;
 
     let url = format!("http://127.0.0.1:{port}/{rest_id}/{fb_id}");
     let client = reqwest::Client::new();
@@ -1190,14 +1185,13 @@ async fn a_host_asked_for_port_zero_reports_the_port_it_bound() {
 async fn open_rest_leg_dispatches_including_the_reflect_routes() {
     let tmp = TempDir::new().unwrap();
     let kernel = mk_kernel(&tmp, false, true);
-    let port = free_port();
     let web_id = "web_open_rest";
     let rest_id = "wr_open";
 
     let _ = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
             AgentId::from("kernel_state"),
             json!({"type": "create_agent", "parent_id": "kernel",
-                   "handler_module": HANDLER_MODULE, "id": web_id, "port": port}),
+                   "handler_module": HANDLER_MODULE, "id": web_id, "port": ANY_PORT}),
         )])
         .await
         .remove(0)
@@ -1221,7 +1215,7 @@ async fn open_rest_leg_dispatches_including_the_reflect_routes() {
         .remove(0)
         .result;
     assert_eq!(boot_reply["running"], true, "boot: {boot_reply}");
-    wait_until_port_accepts(port).await;
+    let port = bound(&kernel, web_id).await;
 
     let client = reqwest::Client::new();
     let resp = client
@@ -1297,11 +1291,10 @@ async fn finished_call_handles_are_pruned_before_the_next_push() {
 /// every HTTP-envelope twin below needs.
 async fn stage_host(
     tmp: &TempDir,
-    port: u16,
     web_id: &str,
     rest_id: &str,
     fb_id: &str,
-) -> Arc<Kernel> {
+) -> (Arc<Kernel>, u16) {
     let mut kernel = Kernel::with_storage(fantastic_kernel::StorageMode::Disk {
         state_dir: tmp.path().join(".fantastic"),
         work_dir: tmp.path().to_path_buf(),
@@ -1337,7 +1330,7 @@ async fn stage_host(
 
     for item in [
         json!({"type": "create_agent", "parent_id": "kernel",
-               "handler_module": HANDLER_MODULE, "id": web_id, "port": port}),
+               "handler_module": HANDLER_MODULE, "id": web_id, "port": ANY_PORT}),
         json!({"type": "create_agent", "parent_id": "kernel_state",
                "handler_module": "file_bridge.tools", "allow": ["."], "id": fb_id, "root": "served"}),
         json!({"type": "update_agent", "id": web_id, "can": {"$parent": {"call": ["*"]},
@@ -1361,8 +1354,8 @@ async fn stage_host(
         .remove(0)
         .result;
     assert_eq!(boot["running"], true, "boot: {boot}");
-    wait_until_port_accepts(port).await;
-    kernel
+    let port = bound(&kernel, web_id).await;
+    (kernel, port)
 }
 
 /// The file proxy types through the `mimetypes` table, with
@@ -1433,8 +1426,7 @@ fn server_pings_and_closes_1011_without_pong() {
 #[tokio::test]
 async fn render_route_is_absent() {
     let tmp = TempDir::new().unwrap();
-    let port = free_port();
-    let kernel = stage_host(&tmp, port, "web_d11", "wr_d11", "fb_d11").await;
+    let (kernel, port) = stage_host(&tmp, "web_d11", "wr_d11", "fb_d11").await;
     let client = reqwest::Client::new();
     for gone in [
         "/",
@@ -1484,8 +1476,7 @@ async fn render_route_is_absent() {
 #[tokio::test]
 async fn unmatched_paths_and_methods_answer_fastapi_json() {
     let tmp = TempDir::new().unwrap();
-    let port = free_port();
-    let kernel = stage_host(&tmp, port, "web_404", "rest", "fb_404").await;
+    let (kernel, port) = stage_host(&tmp, "web_404", "rest", "fb_404").await;
     let client = reqwest::Client::new();
 
     let resp = client
@@ -1554,8 +1545,7 @@ async fn unmatched_paths_and_methods_answer_fastapi_json() {
 #[tokio::test]
 async fn post_to_reflect_literal_dispatches_to_that_target() {
     let tmp = TempDir::new().unwrap();
-    let port = free_port();
-    let kernel = stage_host(&tmp, port, "web_ord", "rest", "fb_ord").await;
+    let (kernel, port) = stage_host(&tmp, "web_ord", "rest", "fb_ord").await;
     let client = reqwest::Client::new();
     let mut settles = RestSettles::new(&kernel, "rest").await;
 
@@ -1586,8 +1576,7 @@ async fn post_to_reflect_literal_dispatches_to_that_target() {
 #[tokio::test]
 async fn trailing_slash_answers_307_with_location() {
     let tmp = TempDir::new().unwrap();
-    let port = free_port();
-    let kernel = stage_host(&tmp, port, "web_307", "rest", "fb_307").await;
+    let (kernel, port) = stage_host(&tmp, "web_307", "rest", "fb_307").await;
     let client = reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
         .build()
@@ -1613,8 +1602,7 @@ async fn trailing_slash_answers_307_with_location() {
 #[tokio::test]
 async fn rest_post_accepts_bodies_over_2mb() {
     let tmp = TempDir::new().unwrap();
-    let port = free_port();
-    let kernel = stage_host(&tmp, port, "web_big", "rest", "fb_big").await;
+    let (kernel, port) = stage_host(&tmp, "web_big", "rest", "fb_big").await;
     let mut settles = RestSettles::new(&kernel, "rest").await;
     let blob = vec![b'x'; 3_000_000];
     let resp = reqwest::Client::new()
@@ -1654,8 +1642,7 @@ async fn stop(kernel: &Arc<Kernel>, web_id: &str) {
 async fn rest_response_header_order_is_fixed() {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     let tmp = TempDir::new().unwrap();
-    let port = free_port();
-    let kernel = stage_host(&tmp, port, "web_hdr", "rest", "fb_hdr").await;
+    let (kernel, port) = stage_host(&tmp, "web_hdr", "rest", "fb_hdr").await;
 
     async fn header_names(port: u16, request: &str) -> (String, Vec<String>) {
         let mut sock = tokio::net::TcpStream::connect(("127.0.0.1", port))
@@ -1738,8 +1725,7 @@ fn a_null_reply_is_204_with_date_and_server_only() {
 #[tokio::test]
 async fn octet_leg_header_contract_is_exact() {
     let tmp = TempDir::new().unwrap();
-    let port = free_port();
-    let kernel = stage_host(&tmp, port, "web_oct", "rest", "fb_oct").await;
+    let (kernel, port) = stage_host(&tmp, "web_oct", "rest", "fb_oct").await;
     let client = reqwest::Client::new();
     let mut settles = RestSettles::new(&kernel, "rest").await;
     let url = format!("http://127.0.0.1:{port}/rest/fb_oct");
@@ -1907,8 +1893,7 @@ async fn get_reflect_query_flags_are_exact() {
     // ...and over the wire: a flag `reflect` does not take is dropped, not refused
     // (never 400 "invalid digit found in string"), and a null reply is a 404.
     let tmp = TempDir::new().unwrap();
-    let port = free_port();
-    let kernel = stage_host(&tmp, port, "web_q", "rest", "fb_q").await;
+    let (kernel, port) = stage_host(&tmp, "web_q", "rest", "fb_q").await;
     let client = reqwest::Client::new();
     for q in ["?readme=true", "?readme=1", "?tree=ids", ""] {
         let resp = client
@@ -1925,8 +1910,7 @@ async fn get_reflect_query_flags_are_exact() {
 #[tokio::test]
 async fn reflect_sentence_and_verbs_are_exact() {
     let tmp = TempDir::new().unwrap();
-    let port = free_port();
-    let kernel = stage_host(&tmp, port, "web_r", "rest", "fb_r").await;
+    let (kernel, port) = stage_host(&tmp, "web_r", "rest", "fb_r").await;
     let reply = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
             AgentId::from("web_r"),
             json!({"type": "reflect"}),
@@ -2029,8 +2013,7 @@ fn the_record_declaration_refuses_an_empty_host_or_bind_and_a_text_port() {
 #[tokio::test]
 async fn a_reflect_flag_value_that_is_not_listed_is_refused_by_the_target() {
     let tmp = TempDir::new().unwrap();
-    let port = free_port();
-    let kernel = stage_host(&tmp, port, "web_qr", "rest", "fb_qr").await;
+    let (kernel, _) = stage_host(&tmp, "web_qr", "rest", "fb_qr").await;
     for q in ["tree=deep", "bundles=none"] {
         let r = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
                 AgentId::from("web_qr"),
@@ -2050,8 +2033,7 @@ async fn a_reflect_flag_value_that_is_not_listed_is_refused_by_the_target() {
 #[tokio::test]
 async fn boot_and_stop_replies_are_exact() {
     let tmp = TempDir::new().unwrap();
-    let port = free_port();
-    let kernel = stage_host(&tmp, port, "web_b", "rest", "fb_b").await;
+    let (kernel, _) = stage_host(&tmp, "web_b", "rest", "fb_b").await;
     host_holds_legs_lines(&kernel, "web_b");
     let boot = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
             AgentId::from("web_b"),
@@ -2107,8 +2089,7 @@ async fn boot_and_stop_replies_are_exact() {
 #[tokio::test]
 async fn mount_unmount_and_unknown_verb_replies_are_exact() {
     let tmp = TempDir::new().unwrap();
-    let port = free_port();
-    let kernel = stage_host(&tmp, port, "web_m", "rest", "fb_m").await;
+    let (kernel, _) = stage_host(&tmp, "web_m", "rest", "fb_m").await;
     let call = |payload: Value| {
         let kernel = Arc::clone(&kernel);
         async move {
@@ -2166,8 +2147,7 @@ async fn mount_unmount_and_unknown_verb_replies_are_exact() {
 #[tokio::test]
 async fn a_reboot_replaces_a_legs_routes_and_unmount_removes_them_all() {
     let tmp = TempDir::new().unwrap();
-    let port = free_port();
-    let kernel = stage_host(&tmp, port, "web_rb", "rest_rb", "fb_rb").await;
+    let (kernel, _) = stage_host(&tmp, "web_rb", "rest_rb", "fb_rb").await;
     let table = SERVERS
         .lock()
         .get(&AgentId::from("web_rb"))
@@ -2212,11 +2192,10 @@ async fn a_reboot_replaces_a_legs_routes_and_unmount_removes_them_all() {
 #[tokio::test]
 async fn a_child_created_after_boot_mounts_only_through_mount() {
     let tmp = TempDir::new().unwrap();
-    let port = free_port();
     let kernel = mk_kernel(&tmp, true, false);
     let web_id = "web_hot";
     for item in [json!({"type": "create_agent", "parent_id": "kernel",
-               "handler_module": HANDLER_MODULE, "id": web_id, "port": port})]
+               "handler_module": HANDLER_MODULE, "id": web_id, "port": ANY_PORT})]
     {
         let _ = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(AgentId::from("kernel_state"), item)])
             .await
@@ -2249,7 +2228,7 @@ async fn a_child_created_after_boot_mounts_only_through_mount() {
         .await
         .remove(0)
         .result;
-    wait_until_port_accepts(port).await;
+    let port = bound(&kernel, web_id).await;
 
     // A child created AFTER boot is not routed until it is mounted.
     let _ = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
@@ -2329,12 +2308,11 @@ async fn boot_announces_say_to_cli() {
     );
     fantastic_kernel::test_support::register(&kernel, Arc::clone(&root));
     kernel.set_root(Arc::clone(&root));
-    let port = free_port();
     for item in [
         json!({"type": "create_agent", "parent_id": "kernel",
                "handler_module": "cli_probe.tools", "id": "cli"}),
         json!({"type": "create_agent", "parent_id": "kernel",
-               "handler_module": HANDLER_MODULE, "id": "web_say", "port": port,
+               "handler_module": HANDLER_MODULE, "id": "web_say", "port": ANY_PORT,
                "can": {"$parent": {"call": ["*"]}, "cli": {"call": ["*"]}}}),
     ] {
         let reply = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(AgentId::from("kernel_state"), item)])
@@ -2351,6 +2329,7 @@ async fn boot_announces_say_to_cli() {
         .await
         .remove(0)
         .result;
+    let port = bound(&kernel, "web_say").await;
     let said = SAID.lock().expect("said").clone();
     assert!(
         said.iter().any(|s| s
@@ -2384,12 +2363,11 @@ async fn boot_announces_the_bound_host() {
     );
     fantastic_kernel::test_support::register(&kernel, Arc::clone(&root));
     kernel.set_root(Arc::clone(&root));
-    let port = free_port();
     for item in [
         json!({"type": "create_agent", "parent_id": "kernel",
                "handler_module": "cli_probe.tools", "id": "cli"}),
         json!({"type": "create_agent", "parent_id": "kernel",
-               "handler_module": HANDLER_MODULE, "id": "web_host", "port": port,
+               "handler_module": HANDLER_MODULE, "id": "web_host", "port": ANY_PORT,
                "host": "localhost",
                "can": {"$parent": {"call": ["*"]}, "cli": {"call": ["*"]}}}),
     ] {
@@ -2407,6 +2385,7 @@ async fn boot_announces_the_bound_host() {
         .await
         .remove(0)
         .result;
+    let port = bound(&kernel, "web_host").await;
     let said = SAID.lock().expect("said").clone();
     assert!(
         said.iter().any(|s| s
@@ -2465,12 +2444,11 @@ async fn client_close_is_echoed_with_its_code() {
     use tokio_tungstenite::tungstenite::Message as TMessage;
 
     let tmp = TempDir::new().unwrap();
-    let port = free_port();
     let kernel = mk_kernel(&tmp, true, false);
     let web_id = "web_close";
     for item in [
         json!({"type": "create_agent", "parent_id": "kernel",
-               "handler_module": HANDLER_MODULE, "id": web_id, "port": port}),
+               "handler_module": HANDLER_MODULE, "id": web_id, "port": ANY_PORT}),
         json!({"type": "create_agent", "parent_id": web_id,
                "handler_module": "web_ws.tools", "can": {"$parent": {"call": ["watch"]}}, "id": "ws_close"}),
     ] {
@@ -2487,7 +2465,7 @@ async fn client_close_is_echoed_with_its_code() {
         .await
         .remove(0)
         .result;
-    wait_until_port_accepts(port).await;
+    let port = bound(&kernel, web_id).await;
 
     let (mut sock, resp) =
         tokio_tungstenite::connect_async(format!("ws://127.0.0.1:{port}/{web_id}/ws"))
@@ -2551,9 +2529,8 @@ async fn ws_watcher_gets_a_binary_frame_for_a_bytes_payload() {
     use tokio_tungstenite::tungstenite::Message as TMessage;
 
     let tmp = TempDir::new().unwrap();
-    let port = free_port();
     let web_id = "web_watch_bin";
-    let kernel = stage_web_with_ws(&tmp, port, web_id).await;
+    let (kernel, port) = stage_web_with_ws(&tmp, web_id).await;
 
     // The connection AUTO-WATCHES the host agent it connected to.
     let url = format!("ws://127.0.0.1:{port}/{web_id}/ws");
@@ -2603,8 +2580,7 @@ async fn ws_watcher_gets_a_binary_frame_for_a_bytes_payload() {
 #[tokio::test]
 async fn json_leg_read_stream_settles_with_its_chunk_including_an_empty_one() {
     let tmp = TempDir::new().unwrap();
-    let port = free_port();
-    let kernel = stage_host(&tmp, port, "web_jsonoct", "rest", "fb_jsonoct").await;
+    let (kernel, port) = stage_host(&tmp, "web_jsonoct", "rest", "fb_jsonoct").await;
     let client = reqwest::Client::new();
     let mut settles = RestSettles::new(&kernel, "rest").await;
     let url = format!("http://127.0.0.1:{port}/rest/fb_jsonoct");
@@ -2641,8 +2617,7 @@ async fn json_leg_read_stream_settles_with_its_chunk_including_an_empty_one() {
 #[tokio::test]
 async fn json_leg_write_stream_string_bytes_is_bad_arg() {
     let tmp = TempDir::new().unwrap();
-    let port = free_port();
-    let kernel = stage_host(&tmp, port, "web_jsonwr", "rest", "fb_jsonwr").await;
+    let (kernel, port) = stage_host(&tmp, "web_jsonwr", "rest", "fb_jsonwr").await;
     let client = reqwest::Client::new();
     let mut settles = RestSettles::new(&kernel, "rest").await;
     let url = format!("http://127.0.0.1:{port}/rest/fb_jsonwr");
@@ -2675,8 +2650,7 @@ async fn json_leg_write_stream_string_bytes_is_bad_arg() {
 #[tokio::test]
 async fn octet_leg_names_executions_and_validates_type() {
     let tmp = TempDir::new().unwrap();
-    let port = free_port();
-    let kernel = stage_host(&tmp, port, "web_octid", "rest", "fb_octid").await;
+    let (kernel, port) = stage_host(&tmp, "web_octid", "rest", "fb_octid").await;
     let client = reqwest::Client::new();
     let mut settles = RestSettles::new(&kernel, "rest").await;
     let url = format!("http://127.0.0.1:{port}/rest/fb_octid");
@@ -2756,8 +2730,7 @@ async fn octet_leg_names_executions_and_validates_type() {
 #[tokio::test]
 async fn a_missing_or_refused_file_is_a_bare_404() {
     let tmp = TempDir::new().unwrap();
-    let port = free_port();
-    let kernel = stage_host(&tmp, port, "web_fp", "rest", "fb_fp").await;
+    let (kernel, port) = stage_host(&tmp, "web_fp", "rest", "fb_fp").await;
     let client = reqwest::Client::new();
 
     // A served file streams.
@@ -2825,8 +2798,7 @@ async fn a_missing_or_refused_file_is_a_bare_404() {
 #[tokio::test]
 async fn the_web_serves_only_what_the_list_exposes() {
     let tmp = TempDir::new().unwrap();
-    let port = free_port();
-    let kernel = stage_host(&tmp, port, "web_al", "rest", "fb_al").await;
+    let (kernel, port) = stage_host(&tmp, "web_al", "rest", "fb_al").await;
     let served = tmp.path().join("served");
     std::fs::create_dir_all(served.join("docs")).unwrap();
     std::fs::write(served.join("docs/a.pdf"), b"%PDF-a").unwrap();
@@ -2863,8 +2835,7 @@ async fn the_web_serves_only_what_the_list_exposes() {
 #[tokio::test]
 async fn file_proxy_404_for_missing_agent() {
     let tmp = TempDir::new().unwrap();
-    let port = free_port();
-    let kernel = stage_host(&tmp, port, "web_fpm", "rest", "fb_fpm").await;
+    let (kernel, port) = stage_host(&tmp, "web_fpm", "rest", "fb_fpm").await;
     let resp = reqwest::get(format!("http://127.0.0.1:{port}/no_such_agent/file/x.txt"))
         .await
         .expect("get");
@@ -2885,8 +2856,7 @@ async fn file_proxy_404_for_missing_agent() {
 #[tokio::test]
 async fn json_body_encoding_is_detected_from_bom_and_null_pattern() {
     let tmp = TempDir::new().unwrap();
-    let port = free_port();
-    let kernel = stage_host(&tmp, port, "web_jsonenc", "rest", "fb_jsonenc").await;
+    let (kernel, port) = stage_host(&tmp, "web_jsonenc", "rest", "fb_jsonenc").await;
     let client = reqwest::Client::new();
     let url = format!("http://127.0.0.1:{port}/rest/fb_jsonenc");
     let doc = r#"{"type":"list","path":""}"#;
@@ -2988,9 +2958,8 @@ async fn json_body_encoding_is_detected_from_bom_and_null_pattern() {
 async fn open_ws_shows_ws_drain_in_ps() {
     use tokio_tungstenite::tungstenite::Message as TMessage;
     let tmp = TempDir::new().unwrap();
-    let port = free_port();
     let web_id = "web_psrows";
-    let kernel = stage_web_with_ws(&tmp, port, web_id).await;
+    let (kernel, port) = stage_web_with_ws(&tmp, web_id).await;
     let url = format!("ws://127.0.0.1:{port}/{web_id}/ws");
     let (mut ws, _) = tokio_tungstenite::connect_async(&url)
         .await
@@ -3032,9 +3001,8 @@ async fn the_watch_event_always_precedes_its_reply() {
     use futures_util::{SinkExt, StreamExt};
     use tokio_tungstenite::tungstenite::Message as TMessage;
     let tmp = TempDir::new().expect("tmp");
-    let port = free_port();
     let web_id = "web_order";
-    let _kernel = stage_web_with_ws(&tmp, port, web_id).await;
+    let (_kernel, port) = stage_web_with_ws(&tmp, web_id).await;
     let url = format!("ws://127.0.0.1:{port}/{web_id}/ws");
     let (mut ws, _) = tokio_tungstenite::connect_async(&url)
         .await
@@ -3104,8 +3072,7 @@ fn ws_client_ids_are_random_3_byte_hex() {
 #[tokio::test]
 async fn foreign_post_is_403_own_and_originless_pass_get_is_not_gated() {
     let tmp = TempDir::new().unwrap();
-    let port = free_port();
-    let kernel = stage_host(&tmp, port, "web_og", "rest_og", "fb_og").await;
+    let (kernel, port) = stage_host(&tmp, "web_og", "rest_og", "fb_og").await;
     let c = reqwest::Client::new();
     let url = format!("http://127.0.0.1:{port}/rest_og/kernel_state");
     let body = json!({"type": "reflect"});
@@ -3167,8 +3134,7 @@ async fn foreign_websocket_upgrade_is_refused_listed_origin_passes() {
     use tokio_tungstenite::tungstenite::client::IntoClientRequest;
     use tokio_tungstenite::tungstenite::Error as WsError;
     let tmp = TempDir::new().unwrap();
-    let port = free_port();
-    let kernel = stage_web_with_ws(&tmp, port, "web_ow").await;
+    let (kernel, port) = stage_web_with_ws(&tmp, "web_ow").await;
     let _ = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
             AgentId::from("kernel_state"),
             json!({"type": "update_agent", "id": "web_ow",
@@ -3324,7 +3290,6 @@ impl fantastic_kernel::Handler for OddSource {
 #[tokio::test]
 async fn the_file_proxy_reads_on_until_a_truthy_eof() {
     let tmp = TempDir::new().unwrap();
-    let port = free_port();
     let mut kernel = Kernel::with_storage(fantastic_kernel::StorageMode::Disk {
         state_dir: tmp.path().join(".fantastic"),
         work_dir: tmp.path().to_path_buf(),
@@ -3344,7 +3309,7 @@ async fn the_file_proxy_reads_on_until_a_truthy_eof() {
     kernel.set_root(Arc::clone(&root));
     for item in [
         json!({"type": "create_agent", "parent_id": "kernel", "handler_module": HANDLER_MODULE,
-               "id": "web_odd", "port": port,
+               "id": "web_odd", "port": ANY_PORT,
                "can": {"$parent": {"call": ["*"]}, "chunked": {"call": ["*"]}, "broken": {"call": ["*"]}}}),
         json!({"type": "create_agent", "parent_id": "kernel", "handler_module": "odd_source.tools",
                "id": "chunked"}),
@@ -3366,7 +3331,7 @@ async fn the_file_proxy_reads_on_until_a_truthy_eof() {
         .remove(0)
         .result;
     assert_eq!(boot["running"], true, "boot: {boot}");
-    wait_until_port_accepts(port).await;
+    let port = bound(&kernel, "web_odd").await;
 
     let ok = reqwest::get(format!("http://127.0.0.1:{port}/chunked/file/x.bin"))
         .await
@@ -3449,18 +3414,17 @@ async fn an_unknown_verb_echoes_the_raw_type() {
 #[tokio::test]
 async fn deleting_one_web_agent_frees_only_its_own_listener() {
     let tmp = TempDir::new().unwrap();
-    let (pa, pb) = (free_port(), free_port());
-    let kernel = stage_host(&tmp, pa, "web_s4a", "rest_s4a", "fb_s4a").await;
+    let (kernel, pa) = stage_host(&tmp, "web_s4a", "rest_s4a", "fb_s4a").await;
     let r = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
             AgentId::from("kernel_state"),
             json!({"type": "create_agent", "parent_id": "kernel",
-                   "handler_module": HANDLER_MODULE, "id": "web_s4b", "port": pb}),
+                   "handler_module": HANDLER_MODULE, "id": "web_s4b", "port": ANY_PORT}),
         )])
         .await
         .remove(0)
         .result;
     assert!(r.get("error").is_none(), "{r}");
-    wait_until_port_accepts(pb).await;
+    let pb = bound(&kernel, "web_s4b").await;
     let reflect = |id: &'static str| {
         let kernel = Arc::clone(&kernel);
         async move {

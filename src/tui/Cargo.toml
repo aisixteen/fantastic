@@ -66,6 +66,8 @@ fantastic-user = { path = "bundles/fantastic-user" }
 fantastic-agents = { path = "bundles/fantastic-agents" }
 fantastic-kernels = { path = "bundles/fantastic-kernels" }
 fantastic-sidebar = { path = "bundles/fantastic-sidebar" }
+# `canvas.tools` (#932, #845): the canvas node's agent, moved out of `kern/backend`.
+fantastic-canvas = { path = "bundles/fantastic-canvas" }
 fantastic-sqlite-store = { path = "../lib/rust/crates/bundles/fantastic-sqlite-store" }
 fantastic-ram-store = { path = "../lib/rust/crates/bundles/fantastic-ram-store" }
 # `scheduler.tools` (#507): interval calls an agent can schedule; registered like the stores.
@@ -161,6 +163,7 @@ fantastic-exec-bridge = { path = "../lib/rust/crates/bundles/fantastic-exec-brid
 fantastic-kernel = { path = "../lib/rust/crates/fantastic-kernel", features = ["test-support"] }
 fantastic-host = { path = "crates/fantastic-host", features = ["test-support"] }
 fantastic-setup = { path = "crates/fantastic-setup", features = ["test-support"] }
+fantastic-canvas = { path = "bundles/fantastic-canvas", features = ["test-support"] }
 portable-pty = "0.8"
 
 [[example]]

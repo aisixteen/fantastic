@@ -57,7 +57,7 @@ fn code_spans(cell: &str) -> Vec<&str> {
 }
 
 #[test]
-fn every_row_has_a_known_status_and_a_missing_row_has_a_gap_line() {
+fn every_row_has_a_known_status_none_is_missing_and_an_accepted_row_has_a_gap_line() {
     let text = doc();
     let all = rows(&text);
     assert!(!all.is_empty(), "the table has no issue rows");
@@ -70,11 +70,16 @@ fn every_row_has_a_known_status_and_a_missing_row_has_a_gap_line() {
             "{}: status `{status}` is not one of {STATUSES:?}",
             row[0]
         );
-        if status == "missing" {
+        assert_ne!(
+            status, "missing",
+            "{} is a closed issue whose row says `missing`: write its test, or the owner accepts the gap (`owner-accepted`, with a gap line)",
+            row[0]
+        );
+        if status == "owner-accepted" {
             let gap = format!("| {} |", row[0]);
             assert!(
                 gaps.iter().any(|l| l.starts_with(&gap)),
-                "{} is `missing` but the gap list has no row for it",
+                "{} is `owner-accepted` but the gap list has no row giving the reason",
                 row[0]
             );
         }
@@ -82,14 +87,14 @@ fn every_row_has_a_known_status_and_a_missing_row_has_a_gap_line() {
 }
 
 #[test]
-fn every_gap_line_belongs_to_a_missing_row() {
+fn every_gap_line_belongs_to_an_owner_accepted_row() {
     let text = doc();
     let all = rows(&text);
     for line in section(&text, "Gap list").into_iter().filter(|l| l.starts_with("| #")) {
         let issue = line.trim_start_matches("| ").split(' ').next().unwrap_or("");
         assert!(
-            all.iter().any(|r| r[0] == issue && r[5] == "missing"),
-            "the gap list names {issue}, whose row is not `missing`"
+            all.iter().any(|r| r[0] == issue && r[5] == "owner-accepted"),
+            "the gap list names {issue}, whose row is not `owner-accepted`"
         );
     }
 }
@@ -131,4 +136,19 @@ fn named_e2e_folders_exist() {
         }
     }
     assert!(seen > 0, "the table cites no e2e folder");
+}
+
+/// A `units only` row says why no e2e is named: one is owed (user-visible behaviour),
+/// the behaviour is a kernel or library one, or the change was too wide for one folder.
+#[test]
+fn a_units_only_row_says_why_it_has_no_e2e() {
+    let ok = ["deferred to the e2e phase", "n/a (", "bulk change touched"];
+    for row in rows(&doc()).iter().filter(|r| r[5] == "units only") {
+        assert!(
+            ok.iter().any(|p| row[4].starts_with(p)),
+            "{} is `units only` and its e2e cell `{}` starts with none of {ok:?}",
+            row[0],
+            row[4]
+        );
+    }
 }

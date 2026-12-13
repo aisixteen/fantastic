@@ -619,3 +619,23 @@ test("every place flag both ways changes the plan and back", () => {
     }
   }
 });
+
+test("the agents list's open button asks for a file or folder; anything else, or another tab's, is no ask", async () => {
+  const { openedItems } = await import("../src/bundles/files/drag.ts");
+  assert.deepEqual(openedItems({ type: "open_file", path: "notes.md" }, false), [{ kind: "file", path: "notes.md" }]);
+  assert.deepEqual(openedItems({ type: "open_dir", path: "docs" }, false), [{ kind: "dir", path: "docs" }]);
+  assert.deepEqual(openedItems({ type: "open_file", path: "notes.md" }, true), [], "another tab's list opens nothing here");
+  for (const m of [null, {}, { type: "open_file" }, { type: "open_file", path: "" }, { type: "select_file", path: "a" }, { type: "open_dir", path: 3 }]) {
+    assert.deepEqual(openedItems(m, false), [], JSON.stringify(m));
+  }
+});
+
+test("a landing with nothing in it asks the canvas for no presets; one with an item does", async () => {
+  const { landSteps } = await import("../src/bundles/canvas/canvas_state.ts");
+  let asked = 0;
+  const presets = async () => (asked++, NO_PRESETS);
+  assert.deepEqual(await landSteps(EMPTY, [], presets), []);
+  assert.equal(asked, 0, "no item, no call");
+  await landSteps(EMPTY, [{ item: { kind: "file", path: "a.md" }, x: 0, y: 0 }], presets);
+  assert.equal(asked, 1);
+});

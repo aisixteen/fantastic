@@ -1120,6 +1120,32 @@ dependencies = [
 ]
 
 [[package]]
+name = "fantastic-canvas"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "fantastic-ai",
+ "fantastic-ai-core",
+ "fantastic-core",
+ "fantastic-host",
+ "fantastic-kernel",
+ "fantastic-mcp-client",
+ "fantastic-py-agent",
+ "fantastic-setup",
+ "fantastic-sqlite-store",
+ "fantastic-user",
+ "fantastic-user-home-store",
+ "futures-util",
+ "getrandom 0.2.17",
+ "schemars 0.8.22",
+ "serde",
+ "serde_json",
+ "serde_yaml",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
 name = "fantastic-canvas-page"
 version = "0.1.0"
 dependencies = [
@@ -1515,6 +1541,7 @@ dependencies = [
  "fantastic-ai-core",
  "fantastic-anthropic-backend",
  "fantastic-bridge",
+ "fantastic-canvas",
  "fantastic-canvas-page",
  "fantastic-core",
  "fantastic-credential-store",

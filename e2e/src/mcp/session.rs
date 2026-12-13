@@ -245,7 +245,9 @@ mod tests {
     async fn a_call_is_an_ack_then_a_settle() {
         let dir = crate::oslayer::mkdtemp("e2e-unit-session-").unwrap();
         std::fs::create_dir_all(dir.join("cli")).unwrap();
-        std::fs::create_dir_all(channel_folder()).unwrap();
+        // the real channel folder, made 0o700 the way the product makes it (a plain
+        // create_dir_all leaves it 0o775, and every later bind refuses it)
+        channel_watch(&dir).unwrap();
         let at = channel(&dir, "mcp.sock");
         let _ = std::fs::remove_file(&at);
         let lis = tokio::net::UnixListener::bind(&at).unwrap();

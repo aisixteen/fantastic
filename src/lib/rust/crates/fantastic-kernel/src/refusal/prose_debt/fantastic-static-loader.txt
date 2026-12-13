@@ -1,0 +1,16 @@
+# Prose fantastic-static-loader still builds from a literal (#760): one `<path under src>: <literal>` a line.
+# The test no_new_prose_stays_in_any_crate (refusal/check_tests.rs) holds the crate to this list:
+# a literal not here fails it, and so does a line here whose literal has left the code. Move a
+# text to a resource file and drop its line; never add one.
+lib.rs: static_loader: no {} path on the record
+lib.rs: static_loader: cannot read manifest {}: {e}
+lib.rs: static_loader: manifest {} is not valid YAML: {e}
+lib.rs: static_loader: manifest {} must be a mapping with `agents:`
+lib.rs: static_loader: `agents:` in {} must be a list
+lib.rs: static_loader: each roster entry needs a handler_module: {}
+lib.rs: static_loader: roster entry needs an explicit id: {}
+lib.rs: static_loader: {} exists outside this loader — a manifest re-applies only the agents it placed
+lib.rs: static_loader: {} exists as {} but the manifest declares {} — a handler_module is fixed at create; delete the agent to re-declare it
+lib.rs: static_loader: create failed for {}: {}
+lib.rs: static_loader: {MANIFEST_FIELD} must be a non-empty path string
+lib.rs: no agent {agent_id}

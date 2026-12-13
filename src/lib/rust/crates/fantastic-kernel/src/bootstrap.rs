@@ -179,9 +179,9 @@ fn boot_disk(
     if seeded && root_file.exists() {
         // A root record that is THERE but did not parse is never written over —
         // the seed would lose its other keys.
-        return Err(KernelError::InvalidSnapshot(format!(
-            "{} is unreadable — fix or remove it; the root is not re-seeded over it",
-            root_file.display()
+        return Err(KernelError::InvalidSnapshot(crate::refusal::text(
+            "bootstrap.unreadable_root",
+            &[("path", &root_file.display().to_string())],
         )));
     }
     if seeded {
@@ -212,8 +212,9 @@ fn boot_disk(
     // The root weak-loads like any record: a runtime without its loader bundle
     // has no tree to run. Said, not papered over with a root it cannot serve.
     let Some(root) = kernel.root() else {
-        return Err(KernelError::InvalidSnapshot(format!(
-            "the root's bundle {root_hm} is not installed in this runtime"
+        return Err(KernelError::InvalidSnapshot(crate::refusal::text(
+            "bootstrap.root_bundle_missing",
+            &[("bundle", &root_hm.to_string())],
         )));
     };
 

@@ -546,6 +546,17 @@ export type DropStep =
   /** a toast, and no more steps */
   | { kind: "stop"; text: string };
 
+/** The steps of a landing (a drop, the list's open button), asking the canvas for its presets
+ * only when something lands: a message that opens nothing costs no call. */
+export async function landSteps(
+  m: Model,
+  plan: ReadonlyArray<{ item: DragItem; x: number; y: number }>,
+  presets: () => Promise<Presets | null>,
+): Promise<DropStep[]> {
+  if (plan.length === 0) return [];
+  return dropSteps(m, plan, (await presets())?.records);
+}
+
 /** The steps a drop takes: each planned item where `dropPlan` put it. */
 export function dropSteps(m: Model, plan: ReadonlyArray<{ item: DragItem; x: number; y: number }>, records: Presets["records"]): DropStep[] {
   const out: DropStep[] = [];

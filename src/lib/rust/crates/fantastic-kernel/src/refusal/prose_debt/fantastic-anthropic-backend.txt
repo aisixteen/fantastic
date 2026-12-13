@@ -1,0 +1,27 @@
+# Prose fantastic-anthropic-backend still builds from a literal (#760): one `<path under src>: <literal>` a line.
+# The test no_new_prose_stays_in_any_crate (refusal/check_tests.rs) holds the crate to this list:
+# a literal not here fails it, and so does a line here whose literal has left the code. Move a
+# text to a resource file and drop its line; never add one.
+lib.rs: {NAME}: http client: {e}
+lib.rs: {NAME}: no answer from {} within {CONNECT_TIMEOUT}s
+lib.rs: {NAME}: could not connect to {}
+lib.rs:  — the API wants a key: name it in `credentials` ({store, ref})
+lib.rs: {NAME}: {} answered HTTP {status}{why}: {detail}
+lib.rs: {NAME}: {} dropped the stream mid-answer; this pass is NOT complete
+lib.rs: {NAME}: {} stream error: {}: {}
+lib.rs: {path}: usage_log is set and the record has no file_bridge_id
+lib.rs: {NAME}: the stream from {} ended without message_stop; this pass is NOT complete
+lib.rs: {NAME}: the pass was cut at max_tokens={bound} (stop_reason=max_tokens) — it did not finish; raise the chat's max_tokens, or lower its effort
+lib.rs: {NAME}: the chat names no `max_tokens`, a positive int, and it was not read from the API (update_agent <chat> max_tokens=…)
+lib.rs: {} is left to the API, but the endpoint '{endpoint}' does not end in /messages, so the model list is not known — set {}
+server.rs: the endpoint {endpoint} does not end in /messages, so the model list is not known
+server.rs: GET {url} failed — the API is not reachable there
+server.rs:  — the API wants a key: name it in `credentials` ({store, ref})
+server.rs: GET {url} answered HTTP {code}{why}
+server.rs: GET {url} answered HTTP 200 without a `data` list — not a model list
+server.rs: {first}: the endpoint {endpoint} does not end in /messages, so the model list is not known — set {first} on the record
+server.rs: {first}: GET {url} failed — the API is not reachable there; set {first} on the record
+server.rs:  — the API wants a key: name it in `credentials` ({store, ref})
+server.rs: {first}: GET {url} answered HTTP {code}{why}; set {first} on the record
+server.rs: {f}: {url} names no {src}; set {f} on the record
+server.rs: the API's values do not fit the record: {bad}
