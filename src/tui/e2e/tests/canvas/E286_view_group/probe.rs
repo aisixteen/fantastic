@@ -69,6 +69,7 @@ async fn run(rig: &mut Rig, r: &mut Checks, info: &mut Map<String, Value>) -> Re
         info.insert("a_logs".into(), json!(pg.logs()));
         info.insert("a_targets".into(), pg.js("[...(globalThis.__dnd ?? [])].map((t) => [t.id, t.el.isConnected, getComputedStyle(t.el).visibility, getComputedStyle(t.el).display, JSON.stringify(t.el.getBoundingClientRect())])").await?);
         info.insert("a_hit".into(), pg.js("(() => { const r = document.querySelector('.agent-frame[data-id=g_a]').getBoundingClientRect(); const x = r.x + r.width / 2, y = r.y + r.height / 2; return [x, y, JSON.stringify(globalThis.__hit(x, y, 'g_b'))]; })()").await?);
+        info.insert("a_dl".into(), pg.js("globalThis.__dl").await?);
         info.insert("a_errs".into(), pg.js("window.__errs").await?);
         info.insert("a_rects".into(), json!([ui.cell("g_a").frame().rect().await?.map(|x| [x.x, x.y, x.w, x.h]), ui.cell("g_b").frame().rect().await?.map(|x| [x.x, x.y, x.w, x.h])]));
         info.insert("a_cells".into(), json!(ui.canvas().cells().await?));
