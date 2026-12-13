@@ -1566,6 +1566,7 @@ dependencies = [
  "fantastic-stdio-backend",
  "fantastic-user",
  "fantastic-user-home-store",
+ "fantastic-view-group",
  "fantastic-vllm-backend",
  "fantastic-web",
  "fantastic-web-mcp",
@@ -1613,6 +1614,19 @@ dependencies = [
  "serde_json",
  "sha2",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "fantastic-view-group"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "fantastic-core",
+ "fantastic-kernel",
+ "schemars 0.8.22",
+ "serde",
+ "serde_json",
+ "tokio",
 ]
 
 [[package]]

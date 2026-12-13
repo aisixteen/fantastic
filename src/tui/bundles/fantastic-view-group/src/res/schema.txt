@@ -1,0 +1,29 @@
+@@ record.Record
+The view group's own record field.
+
+@@ record.Record.layout
+The tree of the agents it shows: `leaf {id}`, `tabs {active, items}` or `split {dir, sizes, items}`.
+
+@@ verb.dock
+Dock agent `id` onto `target`, one of the group's members: the centre is a tab beside it, an edge a split on that side. An agent already among the target's tabs is only shown. The agent keeps its place in the agent tree. Answers {layout}; the group with one member left deletes itself, answering {deleted: true}.
+
+@@ verb.dock.id
+The agent to dock.
+
+@@ verb.dock.target
+The member it is dropped on.
+
+@@ verb.dock.zone
+Where on the target: center, left, right, top or bottom.
+
+@@ verb.undock
+Take agent `id` out of the group; its own cell is drawn again. The group with one member left deletes itself. Answers {layout}, or {deleted: true}.
+
+@@ verb.undock.id
+The member to take out.
+
+@@ verb.web_call
+THE WEB SIDE of this agent: the one way in from its renderer (`agent.call(payload)` in the page). `payload.type` names what the renderer asks; the agent answers only the types it codes, validates its own payload, and refuses the rest. Everything in one page is trusted (the user's responsibility).
+
+@@ verb.web_call.payload
+What the renderer asks: an object whose `type` names it.
