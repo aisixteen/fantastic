@@ -1047,6 +1047,7 @@ name = "fantastic-ai"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "base64 0.22.1",
  "fantastic-bundle",
  "fantastic-kernel",
  "futures-util",
@@ -1080,7 +1081,6 @@ name = "fantastic-anthropic-backend"
 version = "0.1.0"
 dependencies = [
  "async-trait",
- "base64 0.22.1",
  "fantastic-ai",
  "fantastic-bundle",
  "fantastic-kernel",
