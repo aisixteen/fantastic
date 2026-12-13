@@ -36,6 +36,7 @@
 
 use serde_json::{json, Map, Value};
 
+#[cfg(test)]
 use fantastic_host::cps::Done;
 use fantastic_host::Host;
 

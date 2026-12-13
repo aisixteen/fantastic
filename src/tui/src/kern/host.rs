@@ -120,7 +120,7 @@ fn registry_with(state: &std::path::Path, extras: &[crate::Extra]) -> BundleRegi
     #[cfg(feature = "foundation-models")]
     reg.register(
         fantastic_foundation_models_backend::HANDLER_MODULE,
-        fantastic_foundation_models_backend::FoundationModelsCanvasBundle::system(),
+        fantastic_foundation_models_backend::FoundationModelsBackendBundle::system(),
     );
     // PYTHON CODE AS AN AGENT (`py_agent.tools`): the agent's own record names its
     // program (`command`, `verbs`, `renderer`, `folder`).
@@ -137,13 +137,13 @@ fn registry_with(state: &std::path::Path, extras: &[crate::Extra]) -> BundleRegi
     reg.register(fantastic_anthropic_backend::HANDLER_MODULE, fantastic_anthropic_backend::AnthropicBundle);
     // The Ollama backend: linked by default (feature `ollama`).
     #[cfg(feature = "ollama")]
-    reg.register(fantastic_ollama_backend::HANDLER_MODULE, fantastic_ollama_backend::OllamaCanvasBundle);
+    reg.register(fantastic_ollama_backend::HANDLER_MODULE, fantastic_ollama_backend::OllamaBackendBundle);
     // The OpenAI-compatible backend: linked by default (feature `openai`).
     #[cfg(feature = "openai")]
-    reg.register(fantastic_openai_backend::HANDLER_MODULE, fantastic_openai_backend::OpenAiCanvasBundle);
+    reg.register(fantastic_openai_backend::HANDLER_MODULE, fantastic_openai_backend::OpenAiBackendBundle);
     // The stdio backend: linked by default (feature `stdio`).
     #[cfg(feature = "stdio")]
-    reg.register(fantastic_stdio_backend::HANDLER_MODULE, fantastic_stdio_backend::StdioCanvasBundle);
+    reg.register(fantastic_stdio_backend::HANDLER_MODULE, fantastic_stdio_backend::StdioBackendBundle);
     // The OpenAI Responses backend: linked by default (feature `responses`).
     #[cfg(feature = "responses")]
     reg.register(
