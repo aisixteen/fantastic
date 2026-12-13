@@ -63,6 +63,9 @@ async fn run(rig: &mut Rig, r: &mut Checks, info: &mut Map<String, Value>) -> Re
         info.insert("a_logs".into(), json!(pg.logs()));
         info.insert("a_rects".into(), json!([ui.cell("g_a").frame().rect().await?.map(|x| [x.x, x.y, x.w, x.h]), ui.cell("g_b").frame().rect().await?.map(|x| [x.x, x.y, x.w, x.h])]));
         info.insert("a_cells".into(), json!(ui.canvas().cells().await?));
+        info.insert("a_toasts".into(), pg.js("[...document.body.children].filter((e) => e.className === 'canvas-toast').map((e) => e.textContent)").await?);
+        let st = rig.canvas_state(CANVAS).await?;
+        info.insert("a_state".into(), json!(st["cells"].as_array().map(|c| c.iter().map(|x| json!([x["id"], x["handler_module"], x["layout"]])).collect::<Vec<_>>())));
         // b) split
         let dock = ui.at(&[fantastic_e2e::ui::Q::part("dock")]);
         let Some(dr) = dock.rect().await? else { return Ok(()) };
