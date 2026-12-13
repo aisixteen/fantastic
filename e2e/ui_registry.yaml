@@ -33,6 +33,8 @@ tests:
   E280_chat_hidden_thinking: {tag: independent, guards: "#973", reason: "what the chat view shows while a model thinks"}
   E281_chat_long_text_badge_gone: {tag: layout, guards: "#1001", reason: "a long string wraps inside its bubble and column"}
   E282_release_hook: {tag: independent, guards: "#922", reason: "whether the page has the debug hook; it sets the viewport itself"}
+  E283_scenario_kernel: {tag: independent, guards: "#924", reason: "no page: each scenario folder's kernel part over the canvas socket"}
+  E284_scenario_ui: {tag: independent, guards: "#924", reason: "each scenario folder sets its own page size in its data.yaml"}
   E285_state_capture: {tag: layout, guards: "#927", reason: "its states are pictures and manifests of where the page draws things, at each size and in WebKitGTK"}
   E41_deck_order: {tag: independent, guards: "none: from the first live canvas suite (E41-E57)", reason: "a model reads a deck through calls"}
   E42_lay_out: {tag: independent, guards: "none: from the first live canvas suite (E41-E57)", reason: "a model arranges slides in canvas coordinates, not the tab's"}
@@ -74,3 +76,4 @@ tests:
   E90_tree_drag: {tag: layout, guards: "#608", reason: "a drag from the tree drops where the pointer is"}
   E91_system_views: {tag: independent, guards: "#842", reason: "the kiosk's system cells and the calls their controls make"}
   E93_reflect_view: {tag: independent, guards: "#483", reason: "a bundle agent's view draws its reflect"}
+  S01-fit-start-click: {tag: independent, guards: "#905", reason: "its page size is fixed in its data.yaml (1400 x 900)"}
