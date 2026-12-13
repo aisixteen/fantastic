@@ -119,7 +119,7 @@ agents:
 
   - id: user
     handler_module: user.tools
-    # the key store of the shell's own flows (the terminal's set-up wizard, `kern/keys`)
+    # the key store of the shell's own flows (the terminal's set-up wizard, `fantastic-setup/keys`)
     credential_store_id: cli_credentials
     can:
       # the kernel tree, read only: the cap for the line the main canvas holds on the root
@@ -163,7 +163,7 @@ agents:
       # them, never under them: the page's (its leg, the main canvas and its cells) and
       # the shell's and the coding CLI's. A flow uses the store its asker or its canvas
       # names in `credential_store_id`. Each one's backend is the user's key mode, set at
-      # boot from the user's home (`kern/keys`); a value is kept per store. They hold no
+      # boot from the user's home (`fantastic-setup/keys`); a value is kept per store. They hold no
       # lines, their readers hold theirs.
       - id: page_credentials
         handler_module: credential_store.tools
@@ -218,7 +218,7 @@ agents:
       - id: web
         handler_module: web.tools
         # the key store of the page: its `request` reads a host's key there, and the page
-        # leg's flows store keys there (`kern/keys`)
+        # leg's flows store keys there (`fantastic-setup/keys`)
         credential_store_id: page_credentials
         can:
           # the cap of its legs' lines on the key stores: the `set` of a key a leg's flow
@@ -315,7 +315,7 @@ agents:
             handler_module: web_mcp.tools
             file_bridge_id: mcp_config
             mcp_config_file: .mcp.json
-            # the key store of the coding CLI's flows (`kern/keys`)
+            # the key store of the coding CLI's flows (`fantastic-setup/keys`)
             credential_store_id: cli_credentials
             can:
               # what a coding CLI makes on the main canvas: file bridges and MCP servers;

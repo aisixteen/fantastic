@@ -24,7 +24,7 @@ use fantastic_host::Host;
 pub const PARENT: &str = fantastic_host::HUMAN;
 
 /// Fields the WRITE sets itself — never asked for on the page. `credentials`
-/// names the key stored for the backend at its endpoint (`kern/keys`).
+/// names the key stored for the backend at its endpoint (`fantastic-setup/keys`).
 pub const WRITE_OWNED: [&str; 2] = ["memory_store_id", "credentials"];
 
 /// One field of a backend's record schema.
@@ -78,7 +78,7 @@ pub struct Backend {
     /// The page's fields (the write-owned ones left out), in schema order.
     pub fields: Vec<Field>,
     /// Whether its record takes a key (`Some(required)`): the key is stored
-    /// with `k` and named on the record by the write (`kern/keys`).
+    /// with `k` and named on the record by the write (`fantastic-setup/keys`).
     pub key: Option<bool>,
 }
 
@@ -242,11 +242,11 @@ pub async fn write(host: &Host, rec: &Record, done: Done<Result<String, String>>
     let mut spec = rec.fields.clone();
     spec.insert("handler_module".into(), json!(rec.handler));
     let (h, id) = (host.clone(), id.to_string());
-    crate::kern::backend::BackendBundle::make_ai(
+    crate::ai::make_ai(
         host,
-        &crate::kern::backend::By::Operator,
+        &crate::ai::By::Operator,
         &fantastic_kernel::AgentId::from(PARENT),
-        &fantastic_kernel::AgentId::from(crate::kern::web::CANVAS_NODE_ID),
+        &fantastic_kernel::AgentId::from(crate::CANVAS_NODE_ID),
         &id.clone(),
         spec,
         peer,
@@ -254,7 +254,7 @@ pub async fn write(host: &Host, rec: &Record, done: Done<Result<String, String>>
             if let Err(e) = r {
                 return done(Err(e)).await;
             }
-            let agents = [crate::kern::backend::provider_id(&id), id.clone()];
+            let agents = [crate::ai::provider_id(&id), id.clone()];
             boot_each(h, id, agents.into_iter().collect(), done).await;
         }),
     )
@@ -312,7 +312,7 @@ mod tests {
     }
 
     use super::*;
-    use crate::kern::backend::create_tests::{host, record_of};
+    use crate::testing::{host, record_of};
 
     #[test]
     fn a_fields_enum_set_comes_from_its_schema_plain_or_documented() {

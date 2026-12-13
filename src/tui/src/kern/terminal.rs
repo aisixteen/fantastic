@@ -204,7 +204,7 @@ pub async fn canvas_cell(host: &Host, argv: &[String], done: Done<Result<String,
         return done(Err("run: no command".to_string())).await;
     };
     let exec = format!("run_{}", crate::kern::backend::hex8());
-    let mut create = exec_spec(crate::kern::web::CANVAS_NODE_ID, &exec, argv);
+    let mut create = exec_spec(fantastic_setup::CANVAS_NODE_ID, &exec, argv);
     let (x, y, w, h) = CELL_META;
     create["meta"] = json!({"x": x, "y": y, "w": w, "h": h});
     create["display_name"] = json!(argv.join(" "));

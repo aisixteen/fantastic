@@ -123,12 +123,12 @@ pub async fn save(host: &Host, name: &str, record: Value, done: Done<Result<Stri
         return persist(host, name, record, done).await;
     };
     let handler = record.get("handler_module").and_then(Value::as_str).unwrap_or("").to_string();
-    let is_ai = host.kernel.bundles.catalog().any(|(m, b)| m == handler && crate::kern::setup::is_backend(b));
+    let is_ai = host.kernel.bundles.catalog().any(|(m, b)| m == handler && crate::setup::is_backend(b));
     if !is_ai {
         return persist(host, name, Value::Object(record), done).await;
     }
     record.remove("handler_module");
-    let (mut provider, mut chat) = crate::kern::backend::split(&record);
+    let (mut provider, mut chat) = crate::ai::split(&record);
     let has_chat = chat.keys().any(|k| !provider.contains_key(k));
     provider.insert("handler_module".into(), json!(handler));
     let (h, chat_name) = (host.clone(), chat_name(name));

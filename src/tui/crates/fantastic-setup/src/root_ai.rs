@@ -121,7 +121,7 @@ pub async fn run(h: &Host, b: &Backend, done: Done<Result<String, String>>) {
         return done(Err(format!("this build has no {} backend — build with `--features {}`", b.handler(), b.feature()))).await;
     }
     let had_chat = handler_of(h, ROOT_AI);
-    let provider = crate::kern::backend::provider_of(h, ROOT_AI);
+    let provider = crate::ai::provider_of(h, ROOT_AI);
     let had = provider.as_deref().and_then(|p| handler_of(h, p));
     let (handler, endpoint) = (b.handler(), b.endpoint());
     let said = move |did: &str| format!("the root AI `{ROOT_AI}` ({did}, {handler}) speaks to {endpoint}");
@@ -132,7 +132,7 @@ pub async fn run(h: &Host, b: &Backend, done: Done<Result<String, String>>) {
         }
         // the model and the window are on the chat too: cleared with the provider's, the new
         // server is read
-        let chat_up = crate::kern::backend::chat_part(&up);
+        let chat_up = crate::ai::chat_part(&up);
         up.insert("type".into(), json!("update_agent"));
         up.insert("id".into(), json!(p));
         let (host, p) = (h.clone(), p.clone());
@@ -216,11 +216,11 @@ impl Remake {
         spec.insert("handler_module".into(), json!(self.b.handler()));
         let user = fantastic_kernel::AgentId::from(self.h.cfg.user.as_str());
         let h = self.h.clone();
-        crate::kern::backend::BackendBundle::make_ai(
+        crate::ai::make_ai(
             &h,
-            &crate::kern::backend::By::Operator,
+            &crate::ai::By::Operator,
             &user,
-            &fantastic_kernel::AgentId::from(crate::kern::web::CANVAS_NODE_ID),
+            &fantastic_kernel::AgentId::from(crate::CANVAS_NODE_ID),
             ROOT_AI,
             spec,
             Map::new(),
@@ -238,7 +238,7 @@ impl Remake {
     async fn restore(self, e: String, done: Done<Result<String, String>>) {
         let mut calls: Vec<Value> = Vec::new();
         // the chat first: a provider under it goes with it
-        for id in [ROOT_AI.to_string(), crate::kern::backend::provider_id(ROOT_AI)] {
+        for id in [ROOT_AI.to_string(), crate::ai::provider_id(ROOT_AI)] {
             if self.h.kernel.exists(&id) && !(id != ROOT_AI && self.h.kernel.resolve_target(&id).and_then(|a| a.record().parent_id).is_some_and(|q| q == ROOT_AI)) {
                 calls.push(json!({"type": "delete_agent", "id": id}));
             }
@@ -284,7 +284,7 @@ impl Remake {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::kern::backend::create_tests::{host, record_of};
+    use crate::testing::{host, record_of};
 
     fn vllm(port: u16) -> Backend {
         Backend::Vllm {

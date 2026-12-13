@@ -7,9 +7,9 @@ use std::collections::BTreeMap;
 
 use serde_json::{Map, Value};
 
-use crate::kern::saved::Saved;
-use crate::kern::setup::{text_of, Backend, Field};
-use crate::kern::wizard::KeyIn;
+use fantastic_setup::saved::Saved;
+use fantastic_setup::setup::{text_of, Backend, Field};
+use fantastic_setup::wizard::KeyIn;
 
 /// A provider page 1 offers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -112,7 +112,7 @@ impl Details {
 
     /// The stored key's ref that fits this provider at the URL's host, if any.
     pub fn fit(&self, keys: &[(String, String)]) -> Option<String> {
-        let r = crate::kern::keys::ref_for(&self.module, self.url.trim()).ok()?;
+        let r = fantastic_setup::keys::ref_for(&self.module, self.url.trim()).ok()?;
         keys.iter().any(|(k, _)| *k == r).then_some(r)
     }
 

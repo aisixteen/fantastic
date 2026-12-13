@@ -114,7 +114,7 @@ fn registry_with(state: &std::path::Path, extras: &[crate::Extra]) -> BundleRegi
     // the cells' backends and spawns AI cells from the user's
     // saved set-ups (`kern/backend`).
     reg.register(crate::kern::backend::HANDLER_MODULE, crate::kern::backend::BackendBundle);
-    // KEYS: the credential store (`kern/keys`) — every provider key, by ref.
+    // KEYS: the credential store (`fantastic-setup/keys`) — every provider key, by ref.
     reg.register(fantastic_credential_store::HANDLER_MODULE, fantastic_credential_store::CredentialStoreBundle::default());
     // Apple's on-device model: linked by `--features foundation-models`.
     #[cfg(feature = "foundation-models")]
@@ -379,7 +379,7 @@ pub async fn boot(
         tracing::warn!("{n}");
     }
     // Every credential store's backend, as the user's key mode says (none until chosen).
-    crate::kern::keys::ensure_stores(&host, fantastic_host::cps::done(|r: Result<(), String>| async move {
+    fantastic_setup::keys::ensure_stores(&host, fantastic_host::cps::done(|r: Result<(), String>| async move {
         if let Err(e) = r {
             tracing::warn!("{e}");
         }

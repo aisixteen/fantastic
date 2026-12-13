@@ -107,12 +107,12 @@ pub enum Got {
         reply: Value,
     },
     /// The backends this build links.
-    Backends(Vec<crate::kern::setup::Backend>),
+    Backends(Vec<fantastic_setup::setup::Backend>),
     /// Where provider keys are kept: the mode (`None` until chosen) and where
     /// that is, in words — or why it cannot be read.
     KeyMode(Result<(Option<String>, String), String>),
     /// The user's saved set-ups, or why they cannot be read.
-    Saved(Result<crate::kern::saved::Shelf, String>),
+    Saved(Result<fantastic_setup::saved::Shelf, String>),
     /// What the set-up page's last act came to (a saved edit, a default).
     Setup(Result<String, String>),
     /// The stored keys' refs and hosts (never values), for the set-up page.
@@ -209,24 +209,24 @@ pub enum Cmd {
     CloseTerminal,
     /// The backends this build links, for the set-up page.
     Backends,
-    /// Where provider keys are kept (`kern/keys`).
+    /// Where provider keys are kept (`fantastic-setup/keys`).
     KeyMode,
-    /// The stored keys' refs (`kern/keys`), for the set-up page's key choice.
+    /// The stored keys' refs (`fantastic-setup/keys`), for the set-up page's key choice.
     Keys,
-    /// The user's saved set-ups (`kern/saved`).
+    /// The user's saved set-ups (`fantastic-setup/saved`).
     Saved,
     /// Make saved set-up `name` the default for new AI agents; `None` clears it.
     Prefer {
         name: Option<String>,
     },
-    /// THE WIZARD (`kern/wizard`): a NEW provider's details → its key, saved
+    /// THE WIZARD (`fantastic-setup/wizard`): a NEW provider's details → its key, saved
     /// set-up `name`, and an AI agent from it.
     WizardCreate {
         name: String,
         module: String,
         /// field texts by name (`endpoint`, `model`, the backend's own)
         texts: serde_json::Map<String, Value>,
-        key: Option<crate::kern::wizard::KeyIn>,
+        key: Option<fantastic_setup::wizard::KeyIn>,
     },
     /// An AI agent from saved set-up `name`.
     WizardFromSaved {
@@ -237,7 +237,7 @@ pub enum Cmd {
         name: String,
         module: String,
         texts: serde_json::Map<String, Value>,
-        key: Option<crate::kern::wizard::KeyIn>,
+        key: Option<fantastic_setup::wizard::KeyIn>,
     },
     Quit,
 }

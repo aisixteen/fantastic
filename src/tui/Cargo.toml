@@ -81,6 +81,7 @@ fantastic-web = { path = "../lib/rust/crates/bundles/fantastic-web" }
 fantastic-home = { path = "crates/fantastic-home" }
 # THE HOST'S CALL SURFACE (#932): `Host` and its continuations (`cps`), the kernel's wire types.
 fantastic-host = { path = "crates/fantastic-host" }
+fantastic-setup = { path = "crates/fantastic-setup" }
 # The terminal pane's screen: a real vt100 emulator, so a full-screen CLI
 # (an AI coder, an editor) draws correctly instead of as a line log.
 vt100 = "0.15"
@@ -159,6 +160,7 @@ fantastic-bridge = { path = "../lib/rust/crates/bundles/fantastic-bridge", featu
 fantastic-exec-bridge = { path = "../lib/rust/crates/bundles/fantastic-exec-bridge", features = ["test-support"] }
 fantastic-kernel = { path = "../lib/rust/crates/fantastic-kernel", features = ["test-support"] }
 fantastic-host = { path = "crates/fantastic-host", features = ["test-support"] }
+fantastic-setup = { path = "crates/fantastic-setup", features = ["test-support"] }
 portable-pty = "0.8"
 
 [[example]]

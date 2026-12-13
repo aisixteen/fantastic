@@ -8,14 +8,9 @@
 pub mod mcp_config;
 pub mod orient;
 pub mod prompt;
-pub mod root_ai;
 pub mod backend;
 pub mod host;
-pub mod keys;
 pub mod runner;
-pub mod setup;
-pub mod saved;
-pub mod wizard;
 pub mod user_store;
 pub mod terminal;
 pub mod web;

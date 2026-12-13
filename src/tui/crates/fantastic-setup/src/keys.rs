@@ -37,7 +37,7 @@ pub const STORE_FIELD: &str = "credential_store_id";
 /// The agent whose `credential_store_id` the shell's own flows (the terminal's
 /// set-up wizard) use: the person the main canvas names (`person_id`).
 pub fn shell_holder(h: &Host) -> Result<String, String> {
-    let canvas = crate::kern::web::CANVAS_NODE_ID;
+    let canvas = crate::CANVAS_NODE_ID;
     h.kernel
         .resolve_target(canvas)
         .and_then(|a| a.record().meta.get("person_id").and_then(serde_json::Value::as_str).map(str::to_string))
@@ -245,8 +245,8 @@ async fn declare(h: &Host, store: &str, r: &str, host: &str, done: Done<Result<(
 ///
 /// The store's record and the ref's declaration are the shell's (the ref names are derived
 /// from `module` and `endpoint`; no value in them); the value's `set` goes as `by`: checked
-/// against the asker's lines, or the operator's for [`By::Operator`](crate::kern::backend::By).
-pub async fn store(h: &Host, by: &crate::kern::backend::By, store: &str, module: &str, endpoint: &str, secret: &str, done: Done<Result<String, String>>) {
+/// against the asker's lines, or the operator's for [`By::Operator`](crate::ai::By).
+pub async fn store(h: &Host, by: &crate::ai::By, store: &str, module: &str, endpoint: &str, secret: &str, done: Done<Result<String, String>>) {
     let s = secrets();
     match s.mode() {
         Ok(Some(_)) => {}

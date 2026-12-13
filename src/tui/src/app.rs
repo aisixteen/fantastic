@@ -264,8 +264,8 @@ impl App {
         use crate::recipe::Recipe;
         let (target, focus) = match r {
             Recipe::Canvas => (self.trows.iter().position(|t| t.id == crate::kern::web::WEB_ID), Focus::Panel),
-            // the ROOT AI first (`kern/root_ai`), else any
-            Recipe::Ai => match self.trows.iter().position(|t| t.id == crate::kern::root_ai::ROOT_AI) {
+            // the ROOT AI first (`fantastic-setup/root_ai`), else any
+            Recipe::Ai => match self.trows.iter().position(|t| t.id == fantastic_setup::root_ai::ROOT_AI) {
                 Some(i) => (Some(i), Focus::Composer),
                 None => (self.trows.iter().position(|t| t.id == SETUP_ID), Focus::Panel),
             },

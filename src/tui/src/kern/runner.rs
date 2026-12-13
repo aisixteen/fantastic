@@ -164,16 +164,16 @@ impl Runner {
                 )
                 .await;
             }
-            Cmd::Backends => self.got(Got::Backends(crate::kern::setup::backends(&self.host))).await,
+            Cmd::Backends => self.got(Got::Backends(fantastic_setup::setup::backends(&self.host))).await,
             Cmd::KeyMode => {
-                let r = crate::kern::keys::mode().map(|(m, w)| (m.map(|m| m.name().to_string()), w));
+                let r = fantastic_setup::keys::mode().map(|(m, w)| (m.map(|m| m.name().to_string()), w));
                 self.got(Got::KeyMode(r)).await
             }
-            Cmd::Keys => self.got(Got::Keys(crate::kern::keys::shell_stored(&self.host))).await,
+            Cmd::Keys => self.got(Got::Keys(fantastic_setup::keys::shell_stored(&self.host))).await,
             Cmd::Saved => send_shelf(Arc::clone(&self.host), self.tx.clone(), false).await,
             Cmd::Prefer { name } => {
                 let (host, tx) = (Arc::clone(&self.host), self.tx.clone());
-                crate::kern::saved::prefer(
+                fantastic_setup::saved::prefer(
                     &self.host.clone(),
                     name.as_deref(),
                     done(move |r: Result<Option<String>, String>| async move {
@@ -189,7 +189,7 @@ impl Runner {
             }
             Cmd::WizardCreate { name, module, texts, key } => {
                 let (host, tx) = (Arc::clone(&self.host), self.tx.clone());
-                crate::kern::wizard::create(
+                fantastic_setup::wizard::create(
                     &self.host.clone(),
                     name,
                     module,
@@ -201,7 +201,7 @@ impl Runner {
             }
             Cmd::WizardFromSaved { name } => {
                 let (host, tx) = (Arc::clone(&self.host), self.tx.clone());
-                crate::kern::wizard::from_saved(
+                fantastic_setup::wizard::from_saved(
                     &self.host.clone(),
                     name,
                     done(move |r: Result<String, String>| async move { made_shelf(host, tx, r).await }),
@@ -210,7 +210,7 @@ impl Runner {
             }
             Cmd::WizardSaveEdit { name, module, texts, key } => {
                 let (host, tx, name2) = (Arc::clone(&self.host), self.tx.clone(), name.clone());
-                crate::kern::wizard::save_edit(
+                fantastic_setup::wizard::save_edit(
                     &self.host.clone(),
                     name,
                     module,
@@ -444,11 +444,11 @@ async fn made_shelf(host: Arc<Host>, tx: mpsc::Sender<Ev>, r: Result<String, Str
         }
     }
     let h = Arc::clone(&host);
-    crate::kern::saved::shelf(
+    fantastic_setup::saved::shelf(
         &h,
-        done(move |s: Result<crate::kern::saved::Shelf, String>| async move {
+        done(move |s: Result<fantastic_setup::saved::Shelf, String>| async move {
             let _ = tx.send(Ev::Got(Got::Saved(s))).await;
-            let _ = tx.send(Ev::Got(Got::Keys(crate::kern::keys::shell_stored(&host)))).await;
+            let _ = tx.send(Ev::Got(Got::Keys(fantastic_setup::keys::shell_stored(&host)))).await;
             let _ = tx.send(Ev::Got(Got::Created(r))).await;
         }),
     )
@@ -458,12 +458,12 @@ async fn made_shelf(host: Arc<Host>, tx: mpsc::Sender<Ev>, r: Result<String, Str
 /// The shelf, read (a call), then told to the shell; the keys with it when `keys`.
 async fn send_shelf(host: Arc<Host>, tx: mpsc::Sender<Ev>, keys: bool) {
     let h = Arc::clone(&host);
-    crate::kern::saved::shelf(
+    fantastic_setup::saved::shelf(
         &h,
-        done(move |s: Result<crate::kern::saved::Shelf, String>| async move {
+        done(move |s: Result<fantastic_setup::saved::Shelf, String>| async move {
             let _ = tx.send(Ev::Got(Got::Saved(s))).await;
             if keys {
-                let _ = tx.send(Ev::Got(Got::Keys(crate::kern::keys::shell_stored(&host)))).await;
+                let _ = tx.send(Ev::Got(Got::Keys(fantastic_setup::keys::shell_stored(&host)))).await;
             }
         }),
     )
