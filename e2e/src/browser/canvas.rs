@@ -396,7 +396,14 @@ pub async fn restart(spec: &Value, page: &Page, host: &mut Host, cwd: &Path, url
     let st = canvas_state(host.port, CANVAS).await?;
     state.tree = st["cells"].as_array().cloned().unwrap_or_default();
     state.tree_canvas = st["canvas"].clone();
-    page.open(url).await
+    reopen(page, url).await
+}
+
+/// Open the page again: it opens in fit (#905), so the free canvas is picked again with the view switch.
+async fn reopen(page: &Page, url: &str) -> crate::Result<()> {
+    page.open(url).await?;
+    super::canvas_user::ready(page).await?;
+    Ok(())
 }
 
 /// Type `text` into the first terminal and press Enter.
@@ -531,7 +538,7 @@ pub async fn step(run: &Value, page: &Page, host: &mut Host, cwd: &Path, url: &s
         }
     }
     if crate::value::truthy(&run["reload_page"]) {
-        page.open(url).await?;
+        reopen(page, url).await?;
     }
     if let Some(t) = run.get("type_after") {
         if !Ui::new(page).until(10.0, || async { Ok(!Ui::new(page).canvas().terminals().await?.is_empty()) }).await? {

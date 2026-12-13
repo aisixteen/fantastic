@@ -55,12 +55,15 @@ async fn run(rig: &mut Rig, info: &mut Map<String, Value>, throttle: f64) -> Res
     let ui = Ui::new(&pg);
     pg.cdp("Page.addScriptToEvaluateOnNewDocument", json!({"source": term::COUNT_DRAWS})).await?;
     ui.expect("two cells", 20.0, || async { Ok(ui.canvas().cells().await?.len() == 2) }).await?;
+    // the page opens in fit (#905); the full view and the cells' background are read on the free canvas
+    ui.canvas().set_view_mode("spatial").await?;
     // the canvas's own background (its state), set through its `web_call` as the page does
     let bg = rig.web_call(CANVAS, CANVAS, json!({"type": "bg", "source": BG})).await?;
     info.insert("bg_set".into(), json!(bg.get("bg").is_some() && bg.get("error").is_none()));
     // the old document is marked, so the new one (its mark gone) is told from it
     pg.js("window.__stale = true; location.reload()").await?;
     ui.expect("the reloaded page", 20.0, || async { Ok(pg.js("!window.__stale && window.__draws > 0").await? == json!(true) && ui.canvas().cells().await?.len() == 2) }).await?;
+    ui.canvas().set_view_mode("spatial").await?;
     // a slow machine: the CPU throttled (the order must hold however long each step takes)
     pg.cdp("Emulation.setCPUThrottlingRate", json!({"rate": throttle})).await?;
     for round in 0..3 {

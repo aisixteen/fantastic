@@ -113,6 +113,9 @@ fn surface(port: u16) -> Vec<Panel> {
 async fn drive(rig: &mut Rig, port: u16) -> Result<Map<String, Value>> {
     let rp = rig.page(1900, 1100, &[]).await?;
     let ui = Ui::new(&rp);
+    // the page opens in fit (#905): the panels' logs are read on the free canvas, where each cell has its own box
+    ui.expect("the canvas", 30.0, || async { ui.canvas().present().await }).await?;
+    ui.canvas().set_view_mode("spatial").await?;
     // every panel's frame body holds its renderer's view
     rp.until_fn(20.0, || async { ui.headings_drawn(5).await }).await?;
     let r = ui.reactive_check(&rig.proj, port).await?;

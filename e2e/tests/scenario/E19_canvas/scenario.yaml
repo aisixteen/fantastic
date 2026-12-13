@@ -18,7 +18,7 @@ runtimes: [canvas]
 costs: free
 
 port_base: 18830
-window: {width: 1280, height: 800}
+window: {width: 1800, height: 1000}
 
 runs:
   - name: first-load
