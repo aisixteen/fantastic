@@ -7,7 +7,7 @@ import { DRAG_MIME, encodeDrag, rangeOf, toggled } from "./drag.ts";
 import type { DragItem } from "./drag.ts";
 import { inRoot, norm } from "./paths.ts";
 import { ensureFilesStyle } from "./styles.ts";
-import { activationOf, agentRowInput, agentsGroupOf, decoOf, dragItemOf, hostLabelOf, newBadgeOf, rowView, treeRowInput } from "./tree_view.ts";
+import { activationOf, agentRowInput, flagsMarked, agentsGroupOf, decoOf, dragItemOf, hostLabelOf, newBadgeOf, rowView, treeRowInput } from "./tree_view.ts";
 import type { Deco, RowInput } from "./tree_view.ts";
 import { isFocusClick } from "../canvas/viewer.ts";
 
@@ -184,8 +184,7 @@ export function mountTreePanel(o: TreePanelOptions): TreePanel {
       const on = marks.includes(li.dataset["key"] ?? "");
       li.classList.toggle("marked", on);
       // the row's flags (`data-flags`, what the driver reads) follow its class
-      const flags = (li.dataset["flags"] ?? "").split(" ").filter((f) => f !== "" && f !== "marked");
-      li.dataset["flags"] = (on ? [...flags, "marked"] : flags).join(" ");
+      li.dataset["flags"] = flagsMarked(li.dataset["flags"], on);
     }
   };
   /** a drag source row as the item it drags (`tree_view.ts` `dragItemOf`) */

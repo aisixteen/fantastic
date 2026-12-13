@@ -261,3 +261,9 @@ export function dragItemOf(kind: string | undefined, path: string | undefined, a
   if ((kind === "file" || kind === "dir") && path !== undefined) return { kind, path };
   return null;
 }
+
+/** A row's `data-flags` with `marked` set or cleared, the others kept. */
+export function flagsMarked(flags: string | undefined, on: boolean): string {
+  const rest = (flags ?? "").split(" ").filter((f) => f !== "" && f !== "marked");
+  return (on ? [...rest, "marked"] : rest).join(" ");
+}
