@@ -154,8 +154,8 @@ async fn run(rig: &mut Rig, r: &mut Checks, info: &mut Map<String, Value>, revea
             "c1 both rows are marked",
             pg.until_fn(10.0, || async { Ok(Tree::has_flag(&tree.agent_row(CELL_A), "marked").await? && Tree::has_flag(&tree.agent_row(CELL_B), "marked").await?) }).await?,
         );
-        // d) drag the marked rows onto the canvas, at a spot of their own
-        let dropped = json!(ui.drag_to_canvas(&tree.agent_row(CELL_A), 760, 420).await?);
+        // d) drag the marked rows onto the canvas, at a spot of their own (below the rows the probe clicks next)
+        let dropped = json!(ui.drag_to_canvas(&tree.agent_row(CELL_A), 1000, 800).await?);
         r.set("d1 the drop carried the tree's payload", dropped == json!(true));
         info.insert("d_drop".into(), dropped);
         r.set("d2 both cells come back", pg.until_fn(20.0, || cells_are(&pg, &[CELL_A, CELL_B], false)).await?);
