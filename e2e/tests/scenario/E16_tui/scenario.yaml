@@ -275,7 +275,7 @@ runs:
         record: {id: kernels, handler_module: kernels.tools}
     remove: [.fantastic/agents/sidebar/agents/agents]
     script: |
-      wait 2500
+      until 20000 ▄▄▄▄▄
       shot left
       key ctrl-c
       wait 150
