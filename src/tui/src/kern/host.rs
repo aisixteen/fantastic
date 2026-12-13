@@ -113,7 +113,7 @@ fn registry_with(state: &std::path::Path, extras: &[crate::Extra]) -> BundleRegi
     // THE CANVAS, host side: its node `canvas_root` — creates and deletes its
     // the cells' backends and spawns AI cells from the user's
     // saved set-ups (`kern/backend`).
-    reg.register(crate::kern::backend::HANDLER_MODULE, crate::kern::backend::BackendBundle);
+    reg.register(fantastic_canvas::HANDLER_MODULE, fantastic_canvas::CanvasBundle);
     // KEYS: the credential store (`fantastic-setup/keys`) — every provider key, by ref.
     reg.register(fantastic_credential_store::HANDLER_MODULE, fantastic_credential_store::CredentialStoreBundle::default());
     // Apple's on-device model: linked by `--features foundation-models`.

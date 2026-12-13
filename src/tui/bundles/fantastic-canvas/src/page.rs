@@ -29,7 +29,7 @@ use serde_json::{json, Map, Value};
 
 use super::follow::{self, CANVAS, FRAME};
 use super::state::{self, Doc, TERMINAL_RENDERERS};
-use super::{verbs, BackendBundle, By};
+use super::{verbs, CanvasBundle, By};
 use fantastic_host::cps::Done;
 use fantastic_host::Host;
 
@@ -147,7 +147,7 @@ pub async fn web_call(host: &Host, by: &By, me: &AgentId, payload: WebPayload, d
             }
             // below the canvas: its own cell, read as the canvas. Elsewhere (the sidebar's
             // lists): read as the asking leg, whose line on it the kernel judges (its refusal is the answer)
-            let own = BackendBundle::below(host, me, &a.id);
+            let own = CanvasBundle::below(host, me, &a.id);
             renderer_reply(host, by, own, a.id, done).await;
         }
         "move" => {
@@ -238,7 +238,7 @@ pub async fn web_call(host: &Host, by: &By, me: &AgentId, payload: WebPayload, d
             p.insert("type".into(), json!(t));
             // the verb's own declaration judges the arguments, as for a direct call
             match <verbs::Call as fantastic_kernel::Parse>::parse(me.as_str(), &Value::Object(p), &[]) {
-                Ok(call) => BackendBundle::run(host, by, me, call, meta, done).await,
+                Ok(call) => CanvasBundle::run(host, by, me, call, meta, done).await,
                 Err(refused) => done(refused).await,
             }
         }

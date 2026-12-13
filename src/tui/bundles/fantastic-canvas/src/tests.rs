@@ -111,7 +111,7 @@ async fn world(name: &str) -> (Host, PathBuf) {
     std::fs::create_dir_all(dir.join(".fantastic")).unwrap();
     let mut kernel = Kernel::with_storage(fantastic_kernel::StorageMode::Disk { state_dir: dir.join(".fantastic"), work_dir: dir.clone() });
     kernel.bundles.register(fantastic_core::HANDLER_MODULE, fantastic_core::KernelStateBundle::default());
-    kernel.bundles.register(HANDLER_MODULE, BackendBundle);
+    kernel.bundles.register(HANDLER_MODULE, CanvasBundle);
     kernel.bundles.register(fantastic_sqlite_store::HANDLER_MODULE, fantastic_sqlite_store::SqliteStoreBundle);
     kernel.bundles.register(fantastic_user::HANDLER_MODULE, fantastic_user::UserBundle);
     kernel.bundles.register("painted.tools", Painted);
@@ -533,7 +533,7 @@ async fn the_state_survives_a_restart() {
     stored_until(&h, MAIN, "pin and bg", |d| d.bg.source.as_deref() == Some("kept") && d.cells.get("s1").is_some_and(|p| p.pin)).await;
     // the canvas stops (its RAM is gone) and boots again: it reads its state back
     let me = AgentId::from(MAIN);
-    BackendBundle.on_shutdown(&me, &h.kernel).await.unwrap();
+    CanvasBundle.on_shutdown(&me, &h.kernel).await.unwrap();
     assert!(state::cached(&h.kernel, &me).is_none());
     assert_eq!(op(&h, MAIN, json!({"type": "boot"})).await, json!({"following": true}));
     let s = web(&h, MAIN, json!({"type": "state"})).await;
@@ -549,7 +549,7 @@ async fn the_state_survives_a_restart() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_page_leg_creates_only_what_its_own_lines_allow() {
     let (h, dir) = world("web-leg-create").await;
-    let ws = crate::kern::web::CANVAS_WS_ID;
+    let ws = "canvas_ws";
     let r = op(&h, "kernel", json!({"type": "create_agent", "parent_id": "kernel", "id": ws, "handler_module": "plain.tools"})).await;
     assert!(r.get("error").is_none(), "{r}");
     let ask = |payload: Value| {
@@ -641,7 +641,7 @@ impl Handler for Keyer {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_page_key_is_set_only_when_the_leg_holds_the_store_line() {
     let (h, dir) = world("web-leg-key").await;
-    let ws = crate::kern::web::CANVAS_WS_ID;
+    let ws = "canvas_ws";
     for (id, module) in [(ws, "plain.tools"), ("creds", "plain.tools"), ("keyer", "keyer.tools")] {
         let r = op(&h, "kernel", json!({"type": "create_agent", "parent_id": "kernel", "id": id, "handler_module": module})).await;
         assert!(r.get("error").is_none(), "{r}");
