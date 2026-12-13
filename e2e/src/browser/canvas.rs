@@ -439,10 +439,11 @@ pub async fn type_term(page: &Page, text: &str) -> crate::Result<()> {
 /// Right-click a cell's head, then pick `intent` (`hide` | `delete`) from the menu it opens.
 pub async fn head_menu(page: &Page, cwd: &Path, intent: &str, bad: &mut Vec<String>) -> crate::Result<()> {
     let ui = Ui::new(page);
-    let Some(id) = first_cell(cwd) else {
+    let id = shown_cell(page, cwd).await;
+    if id.is_empty() {
         bad.push("no cell to right-click".into());
         return Ok(());
-    };
+    }
     ui.cell(&id).part("frame-head").right_click().await?;
     ui.at(&[crate::ui::Q::part("cell-menu"), crate::ui::Q::part(&format!("menu:{intent}"))]).click().await
 }
@@ -552,7 +553,7 @@ pub async fn step(run: &Value, page: &Page, host: &mut Host, cwd: &Path, url: &s
         let id = shown_cell(page, cwd).await;
         // after a restart the page draws the terminal anew: its part is waited for
         let target = ui.cell(&id).part(part);
-        ui.until(30.0, || async { target.present().await }).await?;
+        ui.until(30.0, || async { target.shown().await }).await?;
         if let Err(e) = target.click().await {
             bad.push(format!("nothing shown to click at {part}: {e}"));
         }

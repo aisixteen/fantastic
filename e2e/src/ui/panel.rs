@@ -285,7 +285,9 @@ impl<'p> Ui<'p> {
         let v = get(&r, "build_clicked") && pg.until_fn(20.0, || has("built: Hello v1")).await?;
         set(&mut r, "build_logged", v);
         if !v {
-            println!("panel text after build: {}", self.panel_text().await?.chars().take(1500).collect::<String>());
+            for t in self.panel_texts().await? {
+                println!("panel ({} chars): {}", t.len(), t.chars().take(120).collect::<String>().replace('\n', " | "));
+            }
         }
         println!("reactive build_logged: {v}");
         let c = self.press_panel_button("run", 8.0).await?;
