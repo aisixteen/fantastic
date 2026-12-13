@@ -315,11 +315,11 @@ pub fn seed(cwd: &Path, items: &Value, subst: &[(String, String)]) -> crate::Res
 /// A path that is not there fails, so a moved record is named rather than silently kept.
 ///
 /// # Errors
-/// A path that is absolute, climbs out of the work dir, or is not there.
+/// A path that is empty, absolute, climbs out of the work dir, or is not there.
 pub fn remove(cwd: &Path, items: &Value) -> crate::Result<()> {
     for rel in list(items) {
         let p = Path::new(&rel);
-        if !p.components().all(|c| matches!(c, std::path::Component::Normal(_))) {
+        if p.as_os_str().is_empty() || !p.components().all(|c| matches!(c, std::path::Component::Normal(_))) {
             return Err(format!("remove: {rel:?} is not a path under the work dir").into());
         }
         let at = cwd.join(p);
@@ -631,7 +631,7 @@ mod tests {
         assert!(cwd.join(".fantastic/agents/sidebar").is_dir(), "its parent stays");
         let err = remove(&cwd, &json!([".fantastic/agents/sidebar/agents/kernels"])).unwrap_err().to_string();
         assert!(err.contains("is not there"), "{err}");
-        for bad in ["../outside", "/etc", ".fantastic/../../x"] {
+        for bad in ["", ".", "../outside", "/etc", ".fantastic/../../x"] {
             let err = remove(&cwd, &json!([bad])).unwrap_err().to_string();
             assert!(err.contains("not a path under the work dir"), "{bad}: {err}");
         }
