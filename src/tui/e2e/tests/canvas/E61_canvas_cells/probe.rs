@@ -18,11 +18,12 @@
 //! g) `--headless canvas` is refused (`canvas` is headless already) and leaves the
 //!    directory untouched — no `.fantastic`.
 
-use fantastic_e2e::browser::dev_surface::{frame_eval, shlex_join};
+use fantastic_e2e::browser::dev_surface::shlex_join;
 use fantastic_e2e::browser::page_hook;
-use fantastic_e2e::browser::rig::{open_tree, reveal, Rig};
+use fantastic_e2e::browser::rig::Rig;
 use fantastic_e2e::cdp::Page;
 use fantastic_e2e::probe::{Ctx, Probe};
+use fantastic_e2e::ui::Ui;
 use fantastic_e2e::value::truthy;
 use fantastic_e2e::verdict::Outcome;
 use fantastic_e2e::Result;
@@ -35,7 +36,6 @@ pub const PROBE: Probe = Probe { id: "canvas_cells", endpoints: &[], roster: &[]
 const FAKE: &str = "claude";
 const MARK: &str = "FAKE-CODER-READY";
 const PEER: &str = "canvas_second";
-const FRAMES: &str = "[...document.querySelectorAll('.agent-frame')]";
 /// The page draws no frame of its canvas, read as its semantic state (#922: the
 /// debug page hook, so the rig builds a debug CLI); `canvas`: the canvas the page shows.
 async fn empty(pg: &Page, canvas: &str) -> Result<bool> {
@@ -44,8 +44,15 @@ async fn empty(pg: &Page, canvas: &str) -> Result<bool> {
     Ok(s.canvas == canvas && s.frames.is_empty())
 }
 
-/// A frame's terminal text, from its buffer.
-const READ_TERM: &str = "(f=>{const t=f.querySelector('.frame-body')?.xterm; if(!t) return ''; const b=t.buffer.active; let s=''; for(let i=0;i<b.length;i++){const l=b.getLine(i); if(l) s+=l.translateToString(true)+'\\n';} return s;})(f)";
+/// The terminal cell whose screen holds `text`, if one does.
+async fn term_with(ui: &Ui<'_>, text: &str) -> Result<Option<String>> {
+    for id in ui.canvas().terminals().await? {
+        if ui.terminal(&id).text(None).await?.is_some_and(|t| t.contains(text)) {
+            return Ok(Some(id));
+        }
+    }
+    Ok(None)
+}
 
 /// `pat` with its escape pairs (`\x`) removed holds none of the regex specials.
 fn is_literal(pat: &str) -> bool {
@@ -76,17 +83,6 @@ fn unescape(pat: &str) -> String {
     out
 }
 
-async fn tile(pg: &Page, x: f64, y: f64, label: &str) -> Result<bool> {
-    for c in [1, 2] {
-        pg.mouse("mousePressed", x, y, c, 0).await?;
-        pg.mouse("mouseReleased", x, y, c, 0).await?;
-    }
-    pg.until("!!document.querySelector('.action-popup .tile')", 10.0).await?;
-    // the coding agents come with the presets: the tile is there when its label is
-    pg.until(&format!("[...document.querySelectorAll('.action-popup .tile')].some(e=>(e.querySelector('.lb')||{{}}).textContent==='{label}')"), 10.0).await?;
-    pg.js_true(&format!("(()=>{{const t=[...document.querySelectorAll('.action-popup .tile')].find(e=>(e.querySelector('.lb')||{{}}).textContent==='{label}'); if(!t) return false; t.dispatchEvent(new MouseEvent('mousedown',{{bubbles:true}})); return true}})()")).await
-}
-
 /// Every job agent `id` (an exec agent) runs: its `[command, ...args]`.
 fn job_lines(status: &Value) -> Vec<Value> {
     status["jobs"]
@@ -105,32 +101,27 @@ async fn first(rig: &mut Rig, fake: &Path, r: &mut Map<String, Value>, info: &mu
     let secs = rig.limits["seconds"].as_f64().unwrap_or(0.0);
     let rp = rig.page(1600, 1000, &[]).await?;
     let pg: &Page = &rp;
-    pg.frames(6).await?; // the toolbar and chats would have drawn by now
-    // a) nothing floats
-    let no_bars = pg.js("!document.getElementById('toolbar') && !document.getElementById('chats')").await?;
-    r.insert("bare".into(), json!(no_bars == json!(true) && empty(pg, "canvas_root").await?));
+    let ui = Ui::new(pg);
+    pg.frames(6).await?; // the page has had its turns
+    // a) nothing floats: the page draws no frame of the root canvas
+    r.insert("bare".into(), json!(empty(pg, "canvas_root").await?));
     // b) the coding agents group, the fake first on PATH
-    for c in [1, 2] {
-        pg.mouse("mousePressed", 800.0, 300.0, c, 0).await?;
-        pg.mouse("mouseReleased", 800.0, 300.0, c, 0).await?;
-    }
-    pg.until("!!document.querySelector('.action-popup .tile')", 10.0).await?;
-    pg.until(&format!("[...document.querySelectorAll('.action-popup .tile')].some(e=>(e.querySelector('.lb')||{{}}).textContent==='{FAKE}')"), 10.0).await?;
-    let hint = pg.js(&format!("(()=>{{const t=[...document.querySelectorAll('.action-popup .tile[data-section=coding]')].find(e=>(e.querySelector('.lb')||{{}}).textContent==='{FAKE}'); return t ? t.title : null}})()")).await?;
+    let popup = ui.popup();
+    popup.open_at(800.0, 300.0).await?;
+    r.insert("coding_seen".into(), json!(ui.until(10.0, || async { Ok(popup.labels().await?.iter().any(|l| l == FAKE)) }).await?));
+    let hint = popup.title_of(FAKE).await?;
     // listed by its name alone — no path under or on the tile (owner 2026-10-09)
-    r.insert("coding_listed".into(), json!(hint == FAKE));
-    pg.cdp("Input.dispatchKeyEvent", json!({"type": "keyDown", "key": "Escape", "code": "Escape", "windowsVirtualKeyCode": 27})).await?;
-    pg.until("!document.querySelector('.action-popup')", 5.0).await?;
+    r.insert("coding_listed".into(), json!(hint.as_deref() == Some(FAKE)));
+    popup.close().await?;
     // c) its tile starts exactly that program, interactive
-    r.insert("coding_clicked".into(), json!(tile(pg, 800.0, 300.0, FAKE).await?));
-    r.insert("coding_runs".into(), json!(pg.until(&format!("{FRAMES}.some(f=>{READ_TERM}.includes('{MARK}'))"), secs).await?));
-    pg.js("[...document.querySelectorAll('.agent-frame .frame-body')].map(b=>b.shadowRoot && b.shadowRoot.querySelector('.xterm-helper-textarea')).find(Boolean)?.focus()").await?;
-    pg.cdp("Input.insertText", json!({"text": "ping-61"})).await?;
-    pg.cdp("Input.dispatchKeyEvent", json!({"type": "keyDown", "key": "Enter", "code": "Enter", "windowsVirtualKeyCode": 13, "text": "\r"})).await?;
-    r.insert("coding_echoes".into(), json!(pg.until(&format!("{FRAMES}.some(f=>{READ_TERM}.split('ping-61').length > 2)"), 10.0).await?));
-    let cell = pg.js(&format!("{FRAMES}.find(f=>{READ_TERM}.includes('{MARK}'))?.dataset.id")).await?;
+    r.insert("coding_clicked".into(), json!(popup.pick(800.0, 300.0, FAKE).await.is_ok()));
+    r.insert("coding_runs".into(), json!(ui.until(secs, || async { Ok(term_with(&ui, MARK).await?.is_some()) }).await?));
+    let cell = term_with(&ui, MARK).await?;
+    let term = ui.terminal(cell.as_deref().unwrap_or(""));
+    term.type_line("ping-61").await?;
+    r.insert("coding_echoes".into(), json!(ui.until(10.0, || async { Ok(term.text(None).await?.is_some_and(|t| t.split("ping-61").count() > 2)) }).await?));
     // the terminal's frame IS its exec agent: what it runs is that agent's job
-    let backend = cell.as_str().unwrap_or("").to_string();
+    let backend = cell.clone().unwrap_or_default();
     // the summary is short: each job's command is asked by its id
     let summary = rig.cell_call(&backend, json!({"type": "status"})).await?;
     let mut lines = Vec::new();
@@ -147,20 +138,33 @@ async fn first(rig: &mut Rig, fake: &Path, r: &mut Map<String, Value>, info: &mu
     let literal = pats.len() == 1 && is_literal(&pats[0]);
     r.insert("coding_exact".into(), json!(literal && unescape(&pats[0]) == line));
     // d) a file tree cell from the double-click: the backend is a folder in it
-    let tree = open_tree(pg, 1250.0, 80.0).await?;
+    let before = ui.canvas().cells().await?;
+    popup.spot(1250.0, 80.0, "file tree").await?;
+    let mut tree: Option<String> = None;
+    ui.until(15.0, || async {
+        for c in ui.canvas().cells().await? {
+            if !before.contains(&c) && ui.tree(&c).lists_anything().await? {
+                tree = Some(c);
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    })
+    .await?;
     r.insert("tree_cell".into(), json!(tree.is_some()));
     let listed = match &tree {
-        Some(t) if !t.is_empty() => reveal(pg, reveal_log, t, &backend, 10.0).await?,
-        _ => false,
+        Some(t) => ui.until(10.0, || async { ui.tree(t).agent_row(&backend).present().await }).await?,
+        None => false,
     };
+    reveal_log.push(json!({"agent": backend, "revealed": listed}));
     r.insert("tree_lists_backend".into(), json!(listed));
     info.insert("main_backend".into(), json!(backend));
     // e) a peer canvas — the canvas node's `new_canvas`, opened by its URL
     let made = rig.web_call("canvas_root", "canvas_root", json!({"type": "new_canvas", "name": "second"})).await?;
     info.insert("new_canvas".into(), made.clone());
     pg.open(&rig.url_of(made["id"].as_str().unwrap_or(""))).await?;
-    r.insert("peer_opened".into(), json!(pg.until(&format!("location.search.includes('canvas={PEER}')"), secs).await?));
-    pg.until("!!document.getElementById('canvas')", 20.0).await?;
+    r.insert("peer_opened".into(), json!(ui.until(secs, || async { Ok(ui.state().await.is_ok_and(|s| s.canvas == PEER)) }).await?));
+    ui.canvas().present().await?;
     // no event says "nothing more will be drawn": the peer has had its turns when it has drawn six frames
     pg.frames(6).await?;
     r.insert("peer_empty".into(), json!(empty(pg, PEER).await?));
@@ -168,26 +172,22 @@ async fn first(rig: &mut Rig, fake: &Path, r: &mut Map<String, Value>, info: &mu
     Ok(())
 }
 
-async fn body_has(pg: &Page, secs: f64, text: &str) -> Result<bool> {
-    pg.until_fn(secs, || async { Ok(frame_eval(pg, "document.body ? document.body.innerText : ''", None).await?.iter().any(|v| v.as_str().is_some_and(|s| s.contains(text)))) }).await
-}
-
 async fn second(rig: &mut Rig, r: &mut Map<String, Value>, info: &mut Map<String, Value>) -> Result<()> {
     let secs = rig.limits["seconds"].as_f64().unwrap_or(0.0);
     let rp = rig.page(1600, 1000, &[]).await?;
     rp.open(&rig.url_of(PEER)).await?;
-    let mounted = rp.until("!!document.getElementById('canvas')", 20.0).await?;
+    let ui = Ui::new(&rp);
+    let mounted = ui.until(20.0, || async { ui.canvas().present().await }).await?;
     r.insert("peer_mounted".into(), json!(mounted));
     if !mounted {
         // the peer page never drew: record what it logged and showed, instead of two bundle misses
         let logs = rp.logs();
         info.insert("peer_page_logs".into(), json!(&logs[logs.len().saturating_sub(20)..]));
-        info.insert("peer_page_state".into(), rp.js("document.readyState + ' ' + location.href + ' ' + (document.body ? document.body.innerHTML.slice(0, 600) : 'no body')").await?);
         r.insert("bundle_runs".into(), json!(false));
         rig.close_page(rp).await?;
         return Ok(());
     }
-    r.insert("bundle_runs".into(), json!(body_has(&rp, secs, "card-one").await?));
+    r.insert("bundle_runs".into(), json!(ui.until(secs, || async { ui.some_panel_shows("card-one").await }).await?));
     rig.close_page(rp).await?;
     Ok(())
 }

@@ -3,7 +3,6 @@
 //! those, and the REACTIVE CHECK both score it with (`Ui::reactive_check`).
 
 use serde_json::{json, Value};
-use regex::Regex;
 use std::path::Path;
 
 /// The interpreter a test PROGRAM runs under, by absolute path ([`crate::pyexec`] owns it).
@@ -84,6 +83,7 @@ pub fn exec_record(port: u16) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use regex::Regex;
 
     #[test]
     fn the_exec_record_allows_exactly_the_two_steps() {
