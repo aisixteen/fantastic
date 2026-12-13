@@ -26,9 +26,7 @@ const live = (el) => {
 export function createDnd() {
   const targets = new Set();
   let overlay = null;
-  globalThis.__dnd = targets; // DEBUG-REMOVE
   const hit = (x, y, skip) => pickTarget([...targets].filter((t) => live(t.el)).map((t) => ({ id: t.id, rect: rectOf(t.el) })), { x, y }, skip);
-  globalThis.__hit = hit; // DEBUG-REMOVE
   const end = () => {
     overlay?.remove();
     overlay = null;

@@ -76,13 +76,11 @@ export function createDocking(o) {
    *  called with the box, and not called when a dock took the drop. */
   const dragCell = (id, moved) => {
     let took = false;
-    globalThis.__dl = [`start ${id}`]; // DEBUG-REMOVE
-    const move = (e) => (globalThis.__dl.push(`move ${e.clientX},${e.clientY} ${JSON.stringify(dnd.over(e.clientX, e.clientY, id))}`), undefined);
+    const move = (e) => dnd.over(e.clientX, e.clientY, id);
     const up = (e) => {
       window.removeEventListener("mousemove", move);
       window.removeEventListener("mouseup", up, true);
       const h = dnd.hit(e.clientX, e.clientY, id);
-      globalThis.__dl.push(`up ${e.clientX},${e.clientY} ${JSON.stringify(h)}`); // DEBUG-REMOVE
       dnd.end();
       took = h !== null;
       if (took) void drop(id, h.id, h.zone);

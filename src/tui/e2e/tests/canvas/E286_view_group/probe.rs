@@ -30,6 +30,12 @@ async fn tick(ui: &Ui<'_>, id: &str) -> Result<i64> {
 }
 
 /// A real drag: press on the head of `from`, move in steps to (x, y), release.
+async fn drag_on(pg: &Page, ui: &Ui<'_>, from: &str, onto: &str, fx: f64, fy: f64) -> Result<()> {
+    // the point is read as the drag starts: the page has settled by now (its lists draw after the cells)
+    let to = point(ui, onto, fx, fy).await?;
+    drag(pg, ui, from, to).await
+}
+
 async fn drag(pg: &Page, ui: &Ui<'_>, from: &str, to: (f64, f64)) -> Result<()> {
     let r = ui.cell(from).part("frame-head").rect().await?.ok_or("no head to drag")?;
     let (sx, sy) = (r.x + r.w / 2.0, r.y + r.h / 2.0);
@@ -59,17 +65,16 @@ async fn run(rig: &mut Rig, r: &mut Checks, info: &mut Map<String, Value>) -> Re
         ui.until(30.0, || canvas.present()).await?;
         let drawn = ui.until(30.0, || async { Ok(ui.canvas().cells().await?.len() >= 3) }).await?;
         r.set("a0 the three cells draw", drawn);
+        // the lists beside the canvas draw after the cells and shift them: the drags are read after that
+        ui.until(30.0, || ui.agents_list().present()).await?;
         // a) tabs
         pg.js("window.__errs = []; window.addEventListener('error', (e) => window.__errs.push(String(e.message))); window.addEventListener('unhandledrejection', (e) => window.__errs.push(String(e.reason)))").await?;
-        drag(&pg, &ui, "g_b", point(&ui, "g_a", 0.5, 0.5).await?).await?;
+        drag_on(&pg, &ui, "g_b", "g_a", 0.5, 0.5).await?;
         let _ = ui.until(3.0, || async { Ok(pg.js("document.querySelector('.canvas-toast') !== null").await? == json!(true)) }).await?;
         info.insert("a_toasts".into(), pg.js("[...document.body.children].filter((e) => e.className === 'canvas-toast').map((e) => e.textContent)").await?);
         let tabs = ui.until(20.0, || async { Ok(ui.at(&[fantastic_e2e::ui::Q::part("dock")]).present().await? && ui.at(&[fantastic_e2e::ui::Q::keyed("tab:")]).present().await?) }).await?;
         r.set("a1 a centre drop makes a dock with tabs", tabs);
         info.insert("a_logs".into(), json!(pg.logs()));
-        info.insert("a_targets".into(), pg.js("[...(globalThis.__dnd ?? [])].map((t) => [t.id, t.el.isConnected, getComputedStyle(t.el).visibility, getComputedStyle(t.el).display, JSON.stringify(t.el.getBoundingClientRect())])").await?);
-        info.insert("a_hit".into(), pg.js("(() => { const r = document.querySelector('.agent-frame[data-id=g_a]').getBoundingClientRect(); const x = r.x + r.width / 2, y = r.y + r.height / 2; return [x, y, JSON.stringify(globalThis.__hit(x, y, 'g_b'))]; })()").await?);
-        info.insert("a_dl".into(), pg.js("globalThis.__dl").await?);
         info.insert("a_errs".into(), pg.js("window.__errs").await?);
         info.insert("a_rects".into(), json!([ui.cell("g_a").frame().rect().await?.map(|x| [x.x, x.y, x.w, x.h]), ui.cell("g_b").frame().rect().await?.map(|x| [x.x, x.y, x.w, x.h])]));
         info.insert("a_cells".into(), json!(ui.canvas().cells().await?));
@@ -124,7 +129,7 @@ async fn main(ctx: Ctx) -> Result<Outcome> {
         rig.init(&[], &[], false).await?;
         let mut argvs = Vec::new();
         for (i, c) in CELLS.iter().enumerate() {
-            let (rec, argv) = term_cell(c, "ticker.py", [40 + 440 * i as i64, 60, 420, 300]);
+            let (rec, argv) = term_cell(c, "ticker.py", [40 + 300 * i as i64, 60, 280, 300]);
             rig.seed(CANVAS, &with(rec, json!({}))).await?;
             argvs.push((*c, argv));
         }
