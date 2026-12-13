@@ -341,7 +341,8 @@ where
 /// The shell is up: its prompt is on the screen (a login shell started a moment ago —
 /// after a restart's ▶ — can take seconds; keys typed before it reads them are its to lose).
 pub async fn prompt(page: &Page, bad: &mut Vec<String>) -> crate::Result<()> {
-    if !Ui::new(page).until(20.0, || async { Ok(!Ui::new(page).terminals_text().await?.trim().is_empty()) }).await? {
+    // a login shell under load (a busy machine) takes a while: the wait ends on the prompt
+    if !Ui::new(page).until(60.0, || async { Ok(!Ui::new(page).terminals_text().await?.trim().is_empty()) }).await? {
         bad.push("the shell drew no prompt".into());
     }
     // NO EVENT: the shell drew its prompt, but when it starts READING keys shows nowhere
@@ -353,6 +354,9 @@ pub async fn prompt(page: &Page, bad: &mut Vec<String>) -> crate::Result<()> {
 /// What a scenario's runs carry from one to the next.
 #[derive(Default)]
 pub struct State {
+    /// The agent a `close: hide` step hid: the one a later `pick: hidden` shows again (another agent
+    /// may sit hidden too: a shell that exited has its view closed).
+    pub hid: Option<String>,
     /// The hidden cell's agent, read before anything else is placed.
     pub pick_bid: Option<String>,
     /// The first cell's agent before the last `click`.
@@ -477,7 +481,7 @@ pub async fn step(run: &Value, page: &Page, host: &mut Host, cwd: &Path, url: &s
     // anything else is placed (a placed file tree is a member too) (#133)
     let pick_hidden = run["pick"] == "hidden";
     if pick_hidden {
-        state.pick_bid = members(cwd).first().and_then(|m| m["id"].as_str().map(str::to_string));
+        state.pick_bid = state.hid.clone().or_else(|| members(cwd).first().and_then(|m| m["id"].as_str().map(str::to_string)));
     }
     if crate::value::truthy(&run["restart"]) {
         restart(&run["restart"], page, host, cwd, url, state, &exp, &mut bad).await?;
@@ -529,7 +533,15 @@ pub async fn step(run: &Value, page: &Page, host: &mut Host, cwd: &Path, url: &s
     }
     // ✕ HIDES the cell (the agent lives on); "delete" is Shift+✕ (the agent goes too)
     if crate::value::truthy(&run["close"]) {
-        let cell = Ui::new(page).cell(&shown_cell(page, cwd).await);
+        let id = shown_cell(page, cwd).await;
+        if run["close"] == "hide" {
+            state.hid = Some(id.clone());
+        }
+        let cell = Ui::new(page).cell(&id);
+        // the agent that stays behind a hidden cell is a running shell: hidden before it has started, it would come back stopped
+        if run["close"] == "hide" {
+            prompt(page, &mut bad).await?;
+        }
         // a cell under another one: a click on its head raises it first
         if let Some(h) = cell.part("frame-head").rect().await? {
             page.mouse("mouseMoved", h.x + h.w / 2.0 - 40.0, h.y + h.h / 2.0, 0, 0).await?;
@@ -554,8 +566,16 @@ pub async fn step(run: &Value, page: &Page, host: &mut Host, cwd: &Path, url: &s
         // after a restart the page draws the terminal anew: its part is waited for
         let target = ui.cell(&id).part(part);
         ui.until(30.0, || async { target.shown().await }).await?;
-        if let Err(e) = target.click().await {
-            bad.push(format!("nothing shown to click at {part}: {e}"));
+        // a press that lands while the page re-attaches to the restarted host is lost (the stopped
+        // overlay stays up): the person presses again, until the button goes away
+        for _ in 0..3 {
+            if let Err(e) = target.click().await {
+                bad.push(format!("nothing shown to click at {part}: {e}"));
+                break;
+            }
+            if part != "terminal-start" || ui.until(15.0, || async { Ok(!target.shown().await?) }).await? {
+                break;
+            }
         }
     }
     if pick_hidden {
@@ -607,7 +627,11 @@ async fn pick_hidden_step(page: &Page, port: u16, cwd: &Path, state: &mut State,
     if !ui.until(10.0, || async { ui.cell(&bid).frame().shown().await }).await? {
         bad.push(format!("the frame of {bid} is not shown"));
     }
-    // the shown terminal takes the keys
+    // the shown terminal takes the keys: its renderer draws a moment after the frame is shown
+    let drawn = ui.until(20.0, || async { Ok(ui.canvas().terminals().await?.contains(&bid)) }).await?;
+    if !drawn {
+        bad.push(format!("the terminal of {bid} is not drawn in its frame"));
+    }
     if let Err(e) = ui.cell(&bid).part("terminal").click().await {
         bad.push(format!("nothing shown to click in the terminal: {e}"));
     }

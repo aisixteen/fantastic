@@ -1093,6 +1093,8 @@ impl<'p> AgentsList<'p> {
         if sw.attr("aria-checked").await?.as_deref() == Some(want.as_str()) {
             return Ok(());
         }
+        // the list redraws after a switch: the next one is clicked once it has its box again
+        self.ui.expect(&format!("agents_list.{part} shown"), ACT_S, || async { sw.shown().await }).await?;
         sw.click().await?;
         self.ui.expect(&format!("agents_list.{part}({on})"), ACT_S, || async { Ok(sw.attr("aria-checked").await?.as_deref() == Some(want.as_str())) }).await
     }

@@ -26,7 +26,8 @@ const ASK: &str = r#"{"name":"send","arguments":{"routing":{"target_id":"user"},
 /// The two chats: A drives the states, B is the work A waits on.
 const A: &str = "c714a";
 const B: &str = "c714b";
-/// A hands B a slow message and ends its answer (#795: `done`, B's answer wakes it), B thinking
+/// A hands B a slow message and ends its answer (#795: `done`); B's answer to it is a message to A,
+/// which wakes A (an ack of a message to another AI wakes nothing, so B hands its answer back).
 fn handoff() -> String {
     format!(r#"{{"name":"send","arguments":{{"routing":{{"target_id":"{B}"}},"payload":{{"type":"send","text":"S_SLOWB"}}}}}}{{"name":"done","arguments":{{}}}}"#)
 }
@@ -38,7 +39,7 @@ fn responder(req: &Value) -> (String, Plan) {
         return (format!("noted {DONE}"), Plan::default());
     }
     if last.contains("S_SLOWB") {
-        return (format!("slow b {DONE}"), Plan::stalled(8.0));
+        return (format!(r#"slow b {{"name":"send","arguments":{{"routing":{{"target_id":"{A}"}},"payload":{{"type":"send","text":"S_BACK"}}}}}}{DONE}"#), Plan::stalled(8.0));
     }
     if last.contains("S_SLOW") {
         return (format!("slow {DONE}"), Plan::stalled(6.0));
@@ -46,8 +47,8 @@ fn responder(req: &Value) -> (String, Plan) {
     if last.contains("S_WRITE") {
         return (format!("line one\nthe rest {DONE}"), Plan::stalled_mid(6.0));
     }
-    // the link retry re-sends the same request: it dies again
-    if last.contains("S_RETRY") {
+    // the link retry asks again with the harness's own `[retry n/m]` note after the message: it dies again
+    if last.contains("S_RETRY") || last.starts_with("[retry ") {
         return ("a stream that dies".to_string(), Plan::cut());
     }
     // an empty answer is re-asked inside its pass (#795): it stays empty
@@ -65,10 +66,10 @@ fn responder(req: &Value) -> (String, Plan) {
 
 /// A vllm chat on the stub. `transport_retries` 1: a dropped stream is retried once
 /// (Working, retrying), then the call fails (Failed), so the badge stays to be looked at.
-fn chat_record(cid: &str, stub_url: &str, can: &Value) -> Value {
+fn chat_record(cid: &str, stub_url: &str) -> Value {
     json!({"id": cid, "handler_module": "vllm_backend.tools", "endpoint": stub_url, "model": "stub",
            "context_window": 32768, "max_tokens": 4096, "kv_slots": 4, "kv_overflow": "evict",
-           "transport_retries": 1, "can": can})
+           "transport_retries": 1})
 }
 
 
@@ -264,7 +265,8 @@ async fn states(rig: &mut Rig, pg: &Page, r: &mut Checks, info: &mut Map<String,
     let wait = spawn_send(port, "S_HANDOFF");
     r.set("8i the chat it handed work to is Working, thinking", p8.state(B, "active", Some("thinking"), 20.0).await?);
     info.insert("handoff".into(), joined(wait).await);
-    r.set("8i2 A ended its answer (Done), then B's answer woke it: Working, then Done", p8.ends(n, &["done:done", "active:thinking", "done:done"], 30.0).await?);
+    let woke = p8.ends(n, &["done:done", "active:thinking", "done:done"], 30.0).await?;
+    r.set("8i2 A ended its answer (Done), then B's answer woke it: Working, then Done", woke);
 
     // Asks you: the chat's question to the person; the answer takes the badge away
     let n = p8.seen().await?.len();
@@ -330,23 +332,43 @@ async fn drive(rig: &mut Rig, pg: &Page, r: &mut Checks, info: &mut Map<String, 
     files.row("docs").part("row-main").click().await?;
     r.set("3d a folder opens in place", pg.until_fn(20.0, || async { files.row("docs/a.md").present().await }).await?);
 
-    let before = canvas.cells().await?.len();
+    // a row click selects the agent; the view mode decides what that draws: fit shows it in the pane
+    canvas.set_view_mode("fit").await?;
     list.click(B).await?;
-    r.set("4b a click on a chat row opens its view: a cell is drawn", pg.until_fn(20.0, || async { Ok(canvas.cells().await?.len() > before) }).await?);
+    r.set(
+        "4b a click on a chat row opens its view: the page selects the chat and draws its cell",
+        pg.until_fn(20.0, || async {
+            let st = ui.state().await?;
+            Ok(st.selected.as_deref() == Some(B) && st.frames.iter().any(|f| f == B))
+        })
+        .await?,
+    );
     r.set("4b2 as a cell, not full screen", !canvas.full_view().await?);
     r.set("4c and the row is selected", pg.until_fn(10.0, || async { Ok(list.selected().await?.as_deref() == Some(B)) }).await?);
+    canvas.set_view_mode("spatial").await?;
 
-    let before = canvas.cells().await?.len();
     files.open("docs/a.md").await?;
-    r.set("5e a file's open button opens it on the canvas: a cell is drawn", pg.until_fn(20.0, || async { Ok(canvas.cells().await?.len() > before) }).await?);
+    r.set(
+        "5e a file's open button opens it on the canvas: a previewer of the file is a cell, drawn",
+        pg.until_fn(20.0, || async {
+            let st = ui.state().await?;
+            Ok(st.open_files.iter().any(|f| f.path.as_deref().is_some_and(|p| p.ends_with("docs/a.md")) && st.frames.contains(&f.cell)))
+        })
+        .await?,
+    );
 
     // the open state of the list (its switches, the folders) is the page's own and is not kept: after a reload the list draws again
     pg.open(&rig.url).await?;
     r.set("5a after a reload the list draws again", pg.until_fn(40.0, || async { list.shown().await }).await?);
     canvas.set_view_mode("spatial").await?;
+    // the list draws its agents first; its switches are set on the drawn list, and the folders opened again
+    pg.until_fn(30.0, || async { list.row("files").present().await }).await?;
     list.set_full(true).await?;
     list.set_files(true).await?;
-    pg.until_fn(30.0, || async { files.row("docs/a.md").present().await }).await?;
+    pg.until_fn(30.0, || async { files.row("docs").present().await }).await?;
+    files.row("docs").part("row-main").click().await?;
+    let opened = pg.until_fn(30.0, || async { files.row("docs/a.md").present().await }).await?;
+    info.insert("after_reload".into(), json!({"opened": opened, "files": files.rows().await?, "files_on": list.files_on().await?, "full_on": list.full_on().await?}));
 
     list.set_filter("a.md").await?;
     r.set(
@@ -362,14 +384,36 @@ async fn drive(rig: &mut Rig, pg: &Page, r: &mut Checks, info: &mut Map<String, 
     Ok(())
 }
 
-/// The two chats, made as the canvas makes every AI (its `create`, the page's web_call). A may
-/// hand B work, so A's record holds a `send` line on B: B is made first, by the same canvas.
+/// The two chats, made as the canvas makes every AI (its `create`, the page's web_call). Their
+/// lines (the person's `inquiry` and `inquiries`, A's `send` on B) are the holder's to hand out,
+/// not the page's (#918): the operator writes them on the records with the host stopped, before
+/// the page loads.
 async fn make_chats(rig: &mut Rig, stub_url: &str, info: &mut Map<String, Value>) -> Result<()> {
-    let asks = json!({"call": ["inquiry", "inquiries"]});
-    let b = rig.web_call("canvas_root", "canvas_root", json!({"type": "create", "record": chat_record(B, stub_url, &json!({"user": asks}))})).await?;
-    let a = rig.web_call("canvas_root", "canvas_root", json!({"type": "create", "record": chat_record(A, stub_url, &json!({"user": asks, B: {"call": ["send"]}}))})).await?;
+    let b = rig.web_call("canvas_root", "canvas_root", json!({"type": "create", "record": chat_record(B, stub_url)})).await?;
+    let a = rig.web_call("canvas_root", "canvas_root", json!({"type": "create", "record": chat_record(A, stub_url)})).await?;
     info.insert("made".into(), json!([b, a]));
-    Ok(())
+    let asks = json!({"call": ["inquiry", "inquiries"]});
+    // a chat's own lines (its memory, its provider) land on its record a moment after the create answers
+    for id in [A, B] {
+        let held = |rig: &Rig| rig.host_record(id).is_some_and(|rec| rec["can"]["memory"].is_object());
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        while !held(rig) && std::time::Instant::now() < end {
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        }
+        if !held(rig) {
+            return Err(format!("{id}: the record never got its own lines").into());
+        }
+    }
+    let mut can_a = rig.host_record(A).and_then(|rec| rec.get("can").cloned()).unwrap_or_else(|| json!({}));
+    let mut can_b = rig.host_record(B).and_then(|rec| rec.get("can").cloned()).unwrap_or_else(|| json!({}));
+    can_a["user"] = asks.clone();
+    can_a[B] = json!({"call": ["send"]});
+    can_b["user"] = asks;
+    can_b[A] = json!({"call": ["send"]});
+    rig.stop().await;
+    rig.patch_host_agent(B, &json!({"can": can_b}))?;
+    rig.patch_host_agent(A, &json!({"can": can_a}))?;
+    rig.start().await
 }
 
 async fn run(rig: &mut Rig, stub_url: &str, r: &mut Checks, info: &mut Map<String, Value>) -> Result<()> {
@@ -388,6 +432,7 @@ async fn run(rig: &mut Rig, stub_url: &str, r: &mut Checks, info: &mut Map<Strin
 
 async fn main(ctx: Ctx) -> Result<Outcome> {
     let mut rig = Rig::new(&ctx.dir, false)?;
+    rig.page_hook = true;
     rig.build(&["vllm"], None).await?;
     let stub = Mock::vllm("stub").await?;
     stub.set_script(responder);
@@ -414,8 +459,10 @@ mod tests {
     fn the_marker_picks_the_answer() {
         assert_eq!(pick("S_SLOW").1, Plan::stalled(6.0));
         assert_eq!(pick("S_SLOWB").1, Plan::stalled(8.0));
+        assert!(pick("S_SLOWB").0.contains(A) && pick("S_SLOWB").0.contains("S_BACK"));
         assert_eq!(pick("S_WRITE").1, Plan::stalled_mid(6.0));
         assert!(pick("S_RETRY").1.cut);
+        assert!(pick("[retry 1/1] the link dropped").1.cut);
         assert_eq!(pick("S_DEAD").0, "");
         assert_eq!(pick("[no call was dispatched]\nx").0, "");
         assert_eq!(pick("[reply to 1]").0, format!("noted {DONE}"));
