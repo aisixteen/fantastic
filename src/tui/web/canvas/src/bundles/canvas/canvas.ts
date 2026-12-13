@@ -4,7 +4,6 @@ import type { Pick, Presets } from "./action_popup.ts";
 import { onMac } from "./viewer.ts";
 import { createGlHost } from "./gl_host.ts";
 import type { GlHost, GlPart } from "./gl_host.ts";
-import { layoutFor } from "./layout.ts";
 import type { Layout, Rect } from "./layout.ts";
 import { CELL_MENU, closeIntent } from "./cell_menu.ts";
 import { frameControls, trackDrag } from "./frame_controls.ts";
@@ -16,14 +15,12 @@ import {
   EMPTY,
   bgOf,
   centreOn,
-  columnCamera,
   deleted,
   landSteps,
   escapes,
   fitPicked,
   headOf,
   heard,
-  keptBox,
   layoutCamera,
   listTold,
   makeOf,
@@ -31,13 +28,11 @@ import {
   menuAt,
   modelOf,
   moveToOf,
-  pinnedBox,
   planOf,
   presetsOf,
   pressedOf,
   refitOf,
   remade,
-  reordered,
   sideHidden,
   stateOf,
   switchOf,
@@ -89,8 +84,6 @@ export const PARTS = [
   "frame-head",
   "frame-title",
   "frame-body",
-  "grip",
-  "pin",
   "lock",
   "reload",
   "min",
@@ -101,14 +94,12 @@ export const PARTS = [
   "menu:",
 ] as const;
 
-/** A frame's inner markup: its head (name, grip, pin, lock, reload, min, max, close; `drawHead` fills the lock),
+/** A frame's inner markup: its head (name, lock, reload, min, max, close; `drawHead` fills the lock),
  * its body (the renderer's shadow host) and a handle on each corner. */
 export const frameHtml = (): string => `
       <div class="frame-head" data-part="frame-head">
         <span class="id" data-part="frame-title"></span>
-        <span class="grip" data-part="grip" title="drag to reorder">⠿</span>
         <span class="actions">
-          <span class="pin" data-part="pin" title="pin to the screen's bottom (mobile)">📌</span>
           <span class="lock" data-part="lock"></span>
           <span class="reload" data-part="reload" title="reload">⟳</span>
           <span class="min" data-part="min" title="minimize to its bar (again: back)">▁</span>
@@ -267,22 +258,12 @@ export async function mountCanvas(o: CanvasOptions): Promise<void> {
   let targetZ = view.z;
   let glHost: GlHost | null = null;
   let glMaking: Promise<GlHost> | null = null;
-  let columnBottom = 0; // the column's last cell's bottom, view coordinates
-  let pinnedId: string | null = null; // mobile: the cell held on the screen
   let drawnRects: Record<string, Rect> = {};
   const pane = (): { width: number; height: number } => ({ width: canvas.clientWidth, height: canvas.clientHeight });
-  const lockMobile = (): void => {
-    if (!canvas.classList.contains("column")) return;
-    const pinnedHeight = pinnedId !== null ? (drawnRects[pinnedId]?.height ?? 320) : null;
-    Object.assign(view, columnCamera(pane(), view.oy, layoutFor(innerWidth) !== "column", pinnedHeight, columnBottom));
-    targetZ = view.z;
-  };
   const applyView = (): void => {
-    lockMobile();
     // WHOLE PIXELS (owner 2026-10-13, the flicker)
     world.style.transform = `translate(${Math.round(view.ox)}px, ${Math.round(view.oy)}px) scale(${view.z})`;
     glHost?.applyCamera();
-    placePinned();
   };
 
   // The GL host (shared THREE renderer/scene) is made on the first GL part, so a
@@ -344,28 +325,9 @@ export async function mountCanvas(o: CanvasOptions): Promise<void> {
     ticking = true;
     requestAnimationFrame(tick);
   };
-  // can the element under the pointer (or one of its boxes up to its frame) still scroll by `dy`?
-  const scrollsItself = (el: Element | null, dy: number): boolean => {
-    for (let e = el; e !== null && e !== canvas; e = e.parentElement) {
-      if (!(e instanceof HTMLElement)) continue;
-      const oy = getComputedStyle(e).overflowY;
-      if ((oy === "auto" || oy === "scroll") && e.scrollHeight > e.clientHeight) {
-        if (dy > 0 ? e.scrollTop + e.clientHeight < e.scrollHeight - 1 : e.scrollTop > 0) return true;
-      }
-      if (e.classList.contains("agent-frame")) break;
-    }
-    return false;
-  };
   canvas.addEventListener(
     "wheel",
     (e) => {
-      if (canvas.classList.contains("column")) {
-        if (scrollsItself(e.target as Element, e.deltaY)) return;
-        e.preventDefault();
-        view.oy -= e.deltaY;
-        applyView();
-        return;
-      }
       if ((e.target as Element).closest(".agent-frame")) return;
       e.preventDefault();
       // BACK TO 1 EXACTLY (owner 2026-10-13, the flicker): `wheelZoom` snaps to 1
@@ -374,20 +336,6 @@ export async function mountCanvas(o: CanvasOptions): Promise<void> {
     },
     { passive: false },
   );
-  let touchY: number | null = null;
-  canvas.addEventListener("touchstart", (e) => {
-    touchY = e.touches.length === 1 && !(e.target as Element).closest(".grip") ? e.touches[0]!.clientY : null;
-  }, { passive: true });
-  canvas.addEventListener("touchmove", (e) => {
-    if (touchY === null || !canvas.classList.contains("column") || e.touches.length !== 1) return;
-    const y = e.touches[0]!.clientY;
-    const dy = y - touchY;
-    touchY = y;
-    if (scrollsItself(e.target as Element, -dy)) return;
-    e.preventDefault();
-    view.oy += dy;
-    applyView();
-  }, { passive: false });
   canvas.addEventListener("mousedown", (e) => {
     if ((e.target as Element).closest(".agent-frame")) return;
     if (e.button !== 0 && e.button !== 1) return;
@@ -531,7 +479,6 @@ export async function mountCanvas(o: CanvasOptions): Promise<void> {
 
   const startDrag = (e: MouseEvent, id: string, el: HTMLElement): void => {
     e.preventDefault();
-    if (el.classList.contains("pinned")) return; // held on the screen, not the world
     el.classList.add("dragging");
     document.body.classList.add("dragging-frame");
     const origin = boxOf(el);
@@ -547,50 +494,15 @@ export async function mountCanvas(o: CanvasOptions): Promise<void> {
   const startResize = (e: MouseEvent, id: string, el: HTMLElement, corner: string): void => {
     e.preventDefault();
     e.stopPropagation();
-    if (el.classList.contains("pinned")) return;
     el.classList.add("resizing");
     document.body.classList.add("dragging-frame");
     const origin = boxOf(el);
     trackDrag(window, e.clientX, e.clientY, origin, view.z, corner, (b) => setBox(el, b), (b) => {
       el.classList.remove("resizing");
       document.body.classList.remove("dragging-frame");
-      // in the column a frame's box is drawn, not the cell's own: a resize keeps its x/y/w
-      if (!same(b, origin)) controls.moved(id, keptBox(layoutShown, m.cells.get(id)?.place, b));
+      if (!same(b, origin)) controls.moved(id, b);
     });
   };
-  // MOBILE REORDER (owner 2026-10-12): the grip drags a cell up or down the column;
-  // dropped, it takes the slot its centre is in — the canvas's `order`
-  const startReorder = (e: PointerEvent, id: string, el: HTMLElement, grip: HTMLElement): void => {
-    e.preventDefault();
-    e.stopPropagation();
-    if (el.classList.contains("pinned")) return;
-    grip.setPointerCapture(e.pointerId);
-    el.classList.add("dragging");
-    document.body.classList.add("dragging-frame");
-    const sy = e.clientY;
-    const oy = parseFloat(el.style.top);
-    const move = (ev: PointerEvent): void => {
-      el.style.top = `${oy + (ev.clientY - sy) / view.z}px`;
-    };
-    const up = (): void => {
-      grip.removeEventListener("pointermove", move);
-      grip.removeEventListener("pointerup", up);
-      grip.removeEventListener("pointercancel", up);
-      el.classList.remove("dragging");
-      document.body.classList.remove("dragging-frame");
-      const next = reordered(m, drawnRects, id, parseFloat(el.style.top));
-      if (next === null) {
-        const me = drawnRects[id];
-        if (me !== undefined) el.style.top = `${me.y}px`;
-        return;
-      }
-      controls.order(next);
-    };
-    grip.addEventListener("pointermove", move);
-    grip.addEventListener("pointerup", up);
-    grip.addEventListener("pointercancel", up);
-  };
-
   // THE AGENTS LIST SELECTS (bus topic `sidebar`, `select {id}`): fit shows it
   const selectFit = (id: string): void => {
     const r = fitPicked(m, id, vs.shown(innerWidth));
@@ -634,7 +546,7 @@ export async function mountCanvas(o: CanvasOptions): Promise<void> {
     lockEl.title = h.lockTitle;
   };
 
-  // THE FRAME, as it always was: its head (name, grip, pin, lock, reload, min, max,
+  // THE FRAME, as it always was: its head (name, lock, reload, min, max,
   // close), its body (the renderer's shadow host) and a handle on each corner
   const makeShell = (cell: Cell, key: string, rect: Rect): Frame => {
     const el = document.createElement("div");
@@ -656,12 +568,11 @@ export async function mountCanvas(o: CanvasOptions): Promise<void> {
     head.addEventListener("mousedown", (e) => {
       if (e.button !== 0) return; // a right click opens the head's menu
       if ((e.target as Element).closest(".actions")) return;
-      if (canvas.classList.contains("column")) return; // mobile: the grip reorders
       startDrag(e, id, el);
     });
     // MINIMIZE TO ITS BAR (owner 2026-10-12): a double click on the head; again: back
     head.addEventListener("dblclick", (e) => {
-      if ((e.target as Element).closest(".actions, .grip")) return;
+      if ((e.target as Element).closest(".actions")) return;
       e.stopPropagation();
       controls.min(id);
     });
@@ -673,15 +584,12 @@ export async function mountCanvas(o: CanvasOptions): Promise<void> {
     on(".min", () => controls.min(id));
     on(".max", () => controls.max(id));
     on(".reload", () => void renderers.redraw(id)); // page-only: the renderer mounts again
-    on(".pin", () => controls.pin(id, m.cells.get(id)?.place.pin !== true));
     on(".lock", () => controls.lock(id, m.cells.get(id)?.delete_lock !== true));
     // ✕ HIDES the frame; Shift+✕ deletes the agent (`cell_menu.ts`)
     on(".close", (e) => {
       if (closeIntent(e.shiftKey) === "delete") deleteCell(id);
       else controls.hide(id);
     });
-    const grip = el.querySelector(":scope > .frame-head .grip") as HTMLElement;
-    grip.addEventListener("pointerdown", (e) => startReorder(e, id, el, grip));
     for (const h of el.querySelectorAll<HTMLElement>(":scope > .resize-handle")) {
       h.addEventListener("mousedown", (e) => startResize(e, id, el, h.dataset.corner ?? "se"));
     }
@@ -757,19 +665,6 @@ export async function mountCanvas(o: CanvasOptions): Promise<void> {
   let modeShown: ViewMode | null = null;
   let beforeCol: { z: number; ox: number; oy: number } | null = null; // the camera spatial held when col began
   let fitFrame: HTMLElement | null = null; // the frame fit fills the pane with
-  // the pinned cell stays in the world, placed against the camera: full width, on the
-  // screen's bottom, at screen scale, half the screen at most
-  function placePinned(): void {
-    const f = pinnedId !== null ? frames.get(pinnedId) : undefined;
-    if (f === undefined) return;
-    const b = pinnedBox(drawnRects[f.cell.id]?.height, canvas.getBoundingClientRect(), view);
-    f.el.style.transformOrigin = "0 0";
-    f.el.style.transform = `scale(${b.scale})`;
-    f.el.style.left = `${b.left}px`;
-    f.el.style.top = `${b.top}px`;
-    f.el.style.width = `${b.width}px`;
-    f.el.style.height = `${b.height}px`;
-  }
   const applyRect = (el: HTMLElement, r: Rect | undefined): void => {
     if (r === undefined) return;
     el.style.left = `${r.x}px`;
@@ -798,7 +693,6 @@ export async function mountCanvas(o: CanvasOptions): Promise<void> {
     m = { ...m, docked: dock.track(m.cells) };
     const plan = planOf(m, vs.shown(innerWidth), pane());
     dock.columns(plan.dock);
-    columnBottom = plan.columnBottom;
     drawnRects = plan.rects;
     modeShown = plan.mode;
     // col takes the camera for its own; leaving it gives spatial back what it held before
@@ -816,7 +710,7 @@ export async function mountCanvas(o: CanvasOptions): Promise<void> {
       }
       const was = f.cell;
       f.cell = v.cell;
-      if (!f.el.classList.contains("pinned")) applyRect(f.el, v.rect);
+      applyRect(f.el, v.rect);
       drawHead(f.el, v.cell);
       if (remade(was, f.key, v.cell, v.key)) {
         removeFrame(v.id);
@@ -829,17 +723,8 @@ export async function mountCanvas(o: CanvasOptions): Promise<void> {
     const want = members.map((id) => frames.get(id)?.el).filter((el): el is HTMLElement => el !== undefined);
     const have = [...world.children].filter((el) => el.classList.contains("agent-frame"));
     if (want.some((el, i) => have[i] !== el)) for (const el of want) world.appendChild(el);
-    canvas.classList.toggle("column", plan.column);
-    pinnedId = plan.pinnedId;
     for (const v of plan.frames) {
       const f = frames.get(v.id)!;
-      if (!v.pinned && f.el.classList.contains("pinned")) {
-        f.el.classList.remove("pinned");
-        f.el.style.transform = "";
-        applyRect(f.el, v.rect);
-      }
-      f.el.classList.toggle("pinned", v.pinned);
-      f.el.querySelector(":scope > .frame-head .pin")?.classList.toggle("on", v.pinOn);
       f.el.classList.toggle("minimized", v.minimized);
       f.el.classList.toggle("full", v.full);
       for (const [part, on] of pressedOf(v)) f.el.querySelector(`:scope > .frame-head [data-part="${part}"]`)?.setAttribute("aria-pressed", String(on));

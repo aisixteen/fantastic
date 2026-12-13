@@ -39,6 +39,9 @@ pub const FEATURES: [(&str, &str); 5] = [
 ];
 /// Where a run's key comes from, per provider (the plug's own environment).
 pub const KEY_VARS: [(&str, &str); 2] = [("vllm", "VLLM_API_KEY"), ("responses", "OPENAI_API_KEY")];
+/// The column view (a page under 768px, or col chosen) is up: its dock's host is drawn, and no cell has a frame of its own (#1099).
+const COLUMN_VIEW_UP: &str = "!!document.querySelector('[data-part=\"col-dock\"]:not([hidden])')";
+
 /// A seeded record's geometry keys: taken OFF the record and sent as the create's `meta`
 /// (`{x, y, w, h}`, pixels); the canvas keeps them in its state, never on the record.
 pub const GEOMETRY: [&str; 4] = ["x", "y", "w", "h"];
@@ -870,15 +873,6 @@ impl Rig {
         self.web_call(canvas, canvas, json!({"type": "state"})).await
     }
 
-    /// The child the canvas holds pinned (its `place.pin`), when one is.
-    ///
-    /// # Errors
-    /// As [`Rig::canvas_state`].
-    pub async fn pinned(&self, canvas: &str) -> crate::Result<Option<String>> {
-        let st = self.canvas_state(canvas).await?;
-        Ok(st["cells"].as_array().into_iter().flatten().find(|c| c["place"]["pin"] == true).and_then(|c| c["id"].as_str().map(str::to_string)))
-    }
-
     /// Where the canvas's children sit: id → its `place` `{x, y, w, h, hidden, min, max, pin}`.
     ///
     /// # Errors
@@ -1144,11 +1138,11 @@ impl Rig {
         // (a canvas of many cells draws the ones in view: its first frame is the mark)
         if self.view.is_none() && !shown.is_empty() {
             // the page's own default (fit): the first agent alone is drawn
-            pg.until("!!document.querySelector('.agent-frame')", 15.0).await?;
+            pg.until(&format!("{COLUMN_VIEW_UP} || !!document.querySelector('.agent-frame')"), 15.0).await?;
         } else if shown.len() > 40 {
-            pg.until("!!document.querySelector('.agent-frame')", 15.0).await?;
+            pg.until(&format!("{COLUMN_VIEW_UP} || !!document.querySelector('.agent-frame')"), 15.0).await?;
         } else if !shown.is_empty() {
-            pg.until(&format!("{}.every((id) => !!document.querySelector('.agent-frame[data-id=' + JSON.stringify(id) + ']'))", json!(shown)), 15.0).await?;
+            pg.until(&format!("{COLUMN_VIEW_UP} || {}.every((id) => !!document.querySelector('.agent-frame[data-id=' + JSON.stringify(id) + ']'))", json!(shown)), 15.0).await?;
         }
         Ok(pg)
     }

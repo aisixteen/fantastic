@@ -38,7 +38,7 @@ fn state(run: &'static str, mode: &'static str, agents: Agents, extra: Extra) ->
 
 #[test]
 fn a_good_manifest_passes_its_spec() {
-    let s = state("wide", "col", Agents::Many, Extra::None);
+    let s = state("wide", "fit", Agents::Many, Extra::None);
     assert_eq!(spec::check(&good(), &spec_for(&s)), Vec::<String>::new());
 }
 
@@ -46,7 +46,7 @@ fn a_good_manifest_passes_its_spec() {
 fn a_missing_part_fails_by_state_and_part() {
     let mut m = good();
     m.parts.retain(|p| p.part.as_deref() != Some("agents-list"));
-    let s = state("wide", "col", Agents::Many, Extra::None);
+    let s = state("wide", "fit", Agents::Many, Extra::None);
     assert_eq!(spec::check(&m, &spec_for(&s)), ["wide-col-dark-many: no agents-list drawn"]);
 }
 
@@ -54,7 +54,7 @@ fn a_missing_part_fails_by_state_and_part() {
 fn frames_of_two_agents_that_overlap_fail_and_spatial_lets_them() {
     let mut m = good();
     m.parts[5].rect = [300.0, 100.0, 500.0, 372.0];
-    let col = state("wide", "col", Agents::Many, Extra::None);
+    let col = state("wide", "fit", Agents::Many, Extra::None);
     assert_eq!(spec::check(&m, &spec_for(&col)), ["wide-col-dark-many: frame-body@a and frame-body@b overlap"]);
     let spatial = state("wide", "spatial", Agents::Many, Extra::None);
     assert_eq!(spec::check(&m, &spec_for(&spatial)), Vec::<String>::new());
@@ -73,10 +73,28 @@ fn a_part_outside_the_viewport_or_of_no_size_fails() {
             "wide-col-dark-many: frame-head@b at [260.0, 890.0, 500.0, 28.0] lies outside the 1400 x 900 viewport",
         ]
     );
-    // col is a scrolled column: a frame below the fold is reached by scrolling
-    let mut below = good();
-    below.parts[4].rect = [260.0, 890.0, 500.0, 28.0];
-    assert!(spec::check(&below, &spec_for(&state("wide", "col", Agents::Many, Extra::None))).is_empty());
+}
+
+#[test]
+fn col_and_the_narrow_run_draw_leaves_of_a_dock_not_frames() {
+    let leaves = |a: [f64; 4], b: [f64; 4]| Manifest {
+        state: "narrow-col-dark-many".into(),
+        viewport: [390.0, 844.0],
+        parts: vec![part(Some("a"), Some("leaf-body"), a), part(Some("b"), Some("leaf-body"), b)],
+    };
+    let side_by_side = leaves([0.0, 40.0, 320.0, 700.0], [320.0, 40.0, 320.0, 700.0]);
+    // narrow forces col: the leaves are the cells whatever mode was chosen; no frame-head is asked for
+    for mode in ["col", "fit", "spatial"] {
+        assert!(spec::check(&side_by_side, &spec_for(&state("narrow", mode, Agents::Many, Extra::None))).is_empty(), "{mode}");
+    }
+    let mut wide = leaves([260.0, 40.0, 500.0, 700.0], [760.0, 40.0, 500.0, 700.0]);
+    wide.viewport = [1400.0, 900.0];
+    wide.parts.push(part(None, Some("agents-list"), [0.0, 0.0, 240.0, 900.0]));
+    assert!(spec::check(&wide, &spec_for(&state("wide", "col", Agents::Many, Extra::None))).is_empty());
+    let on_top = leaves([0.0, 40.0, 320.0, 700.0], [100.0, 40.0, 320.0, 700.0]);
+    assert_eq!(spec::check(&on_top, &spec_for(&state("narrow", "col", Agents::Many, Extra::None))), ["narrow-col-dark-many: leaf-body@a and leaf-body@b overlap"]);
+    // frames are no cells of the column view
+    assert_eq!(spec::check(&good(), &spec_for(&state("wide", "col", Agents::Many, Extra::None))), ["wide-col-dark-many: no leaf-body drawn"]);
 }
 
 #[test]

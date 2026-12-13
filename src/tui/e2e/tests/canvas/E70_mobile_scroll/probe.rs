@@ -52,8 +52,10 @@ fn f(v: &Value) -> f64 {
 async fn run(rig: &mut Rig, info: &mut Map<String, Value>, width: u32) -> Result<()> {
     let pg = rig.page(width, 800, &[]).await?;
     let ui = Ui::new(&pg);
-    let term = ui.terminal("term");
-    ui.expect("three cells", 30.0, || async { Ok(ui.canvas().cells().await?.len() == 3) }).await?;
+    // a phone-wide tab draws the column view: the terminal is a column of its dock, not a frame
+    let term = if width < 768 { ui.column_terminal("term") } else { ui.terminal("term") };
+    // a phone-wide tab draws the column view: the cells are the dock's columns, not frames
+    ui.expect("three cells", 30.0, || async { Ok(if width < 768 { ui.leaves().await?.len() } else { ui.canvas().cells().await?.len() } == 3) }).await?;
     ui.expect("the shell's screen", 30.0, || async { Ok(term.text(None).await?.is_some_and(|t| !t.is_empty())) }).await?;
     pg.settled().await?;
     for i in 0..5 {

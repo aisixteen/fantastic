@@ -43,7 +43,7 @@ pub const PAGE_PARTS: &[(&str, &[&str])] = &[
     ("src/tui/web/canvas/src/bundles/canvas/action_popup.ts", &["action-popup", "action-input", "tile:", "tile-label"]),
     ("src/tui/web/canvas/src/bundles/terminal_view/terminal_view.ts", &["terminal", "terminal-input", "terminal-stopped", "terminal-start"]),
     ("src/tui/bundles/fantastic-agents/src/agents_renderer.js", &["agents-list", "agents-scroll", "agent-row:", "row-main", "row-open", "row-line", "row-badge", "row-word", "file:", "files-switch", "full-switch", "in-group"]),
-    ("src/tui/web/canvas/src/bundles/canvas/dock_view.js", &["dock", "leaf", "leaf-head", "tab:", "dock-handle"]),
+    ("src/tui/web/canvas/src/bundles/canvas/dock_view.js", &["dock", "leaf", "leaf-head", "leaf-body", "tab:", "dock-handle"]),
     ("src/tui/web/canvas/src/bundles/canvas/dock_dnd.js", &["dock-overlay"]),
     ("src/tui/bundles/fantastic-kernels/src/kernels_renderer.js", &["kernels-list", "kernel:"]),
     ("src/tui/bundles/fantastic-sidebar/src/sidebar_renderer.js", &["show-hide", "slot"]),
@@ -59,7 +59,7 @@ pub const PAGE_PARTS: &[(&str, &[&str])] = &[
 const IS_FOCUSED: &str = "(e) => e === focused()";
 
 /// The frame controls a cell's head carries (parts of `canvas.ts`).
-pub const FRAME_CONTROLS: &[&str] = &["grip", "pin", "lock", "reload", "min", "max", "close"];
+pub const FRAME_CONTROLS: &[&str] = &["lock", "reload", "min", "max", "close"];
 
 /// ONE STEP OF A QUERY: an agent, a part, or both on one element. Its selector holds the two
 /// semantic attributes and nothing else.
@@ -191,6 +191,36 @@ impl<'p> Ui<'p> {
         Canvas { ui: *self }
     }
 
+    /// The dock the canvas draws (the column view, or a view group's cell): its first element.
+    #[must_use]
+    pub fn dock(&self) -> Part<'p> {
+        self.at(&[Q::part("dock")])
+    }
+
+    /// Agent `id`'s leaf in a dock (a column of the column view, or a part of a group).
+    #[must_use]
+    pub fn leaf(&self, id: &str) -> Part<'p> {
+        self.at(&[Q::of(id, "leaf")])
+    }
+
+    /// The agents drawn as leaves of the docks, in page order.
+    ///
+    /// # Errors
+    /// The page's.
+    pub async fn leaves(&self) -> crate::Result<Vec<String>> {
+        let v = self.run("dock.leaves", &format!("opt(() => all({}).map((f) => f.dataset.agent)) ?? []", js_path(&[Q::part("leaf")]))).await?;
+        Ok(strings(&v))
+    }
+
+    /// The agents whose tab is drawn, in page order (a tab strip's items).
+    ///
+    /// # Errors
+    /// The page's.
+    pub async fn tabs(&self) -> crate::Result<Vec<String>> {
+        let v = self.run("dock.tabs", &format!("opt(() => all({}).map((t) => t.dataset.part.slice(4))) ?? []", js_path(&[Q::keyed("tab")]))).await?;
+        Ok(strings(&v))
+    }
+
     /// Agent `id`'s frame on the canvas.
     #[must_use]
     pub fn cell(&self, id: &str) -> Cell<'p> {
@@ -230,7 +260,13 @@ impl<'p> Ui<'p> {
     /// The terminal in agent `id`'s frame.
     #[must_use]
     pub fn terminal(&self, id: &str) -> Terminal<'p> {
-        Terminal { ui: *self, id: id.to_string() }
+        Terminal { ui: *self, id: id.to_string(), dock: false }
+    }
+
+    /// Terminal `id` as a column of a dock (the column view draws no frame: the renderer's host is the leaf).
+    #[must_use]
+    pub fn column_terminal(&self, id: &str) -> Terminal<'p> {
+        Terminal { ui: *self, id: id.to_string(), dock: true }
     }
 
     /// The skin the page wears (the document's `data-skin`); `None` before one is set.
@@ -754,21 +790,12 @@ impl<'p> Cell<'p> {
         Ok(<[bool; 2]>::try_from(n).ok())
     }
 
-    /// Whether the head's control `name` (`pin`, `min`, `max`) shows pressed: the pin chip on,
-    /// the frame minimized, the frame viewed full. `None` when the frame is absent.
+    /// Whether the head's control `name` (`min`, `max`) shows pressed: the frame minimized, the frame viewed full. `None` when the frame is absent.
     ///
     /// # Errors
     /// The page's.
     pub async fn pressed(&self, name: &str) -> crate::Result<Option<bool>> {
         Ok(self.part(name).attr("aria-pressed").await?.map(|v| v == "true"))
-    }
-
-    /// Whether its pin chip is on (`place.pin`; in the column, the frame held at the bottom).
-    ///
-    /// # Errors
-    /// The page's.
-    pub async fn pinned(&self) -> crate::Result<bool> {
-        Ok(self.pressed("pin").await? == Some(true))
     }
 
     /// Whether it is minimized to its bar.
@@ -1196,17 +1223,33 @@ impl<'p> Sidebar<'p> {
 pub struct Terminal<'p> {
     ui: Ui<'p>,
     id: String,
+    /// drawn as a leaf of a dock, not as a frame
+    dock: bool,
 }
 
 impl<'p> Terminal<'p> {
+    /// The element the terminal's renderer is mounted on: a frame's body, or a dock's leaf.
     fn body(&self) -> Part<'p> {
-        self.ui.cell(&self.id).body()
+        if self.dock {
+            self.ui.leaf(&self.id).part("leaf-body")
+        } else {
+            self.ui.cell(&self.id).body()
+        }
+    }
+
+    /// The element a part of the terminal is under: its frame, or its leaf.
+    fn host(&self) -> Part<'p> {
+        if self.dock {
+            self.ui.leaf(&self.id)
+        } else {
+            self.ui.cell(&self.id).frame()
+        }
     }
 
     /// The box xterm reads keys from.
     #[must_use]
     pub fn input(&self) -> Part<'p> {
-        self.ui.cell(&self.id).part("terminal-input")
+        self.host().part("terminal-input")
     }
 
     /// Whether the frame holds a terminal.
@@ -1214,7 +1257,7 @@ impl<'p> Terminal<'p> {
     /// # Errors
     /// The page's.
     pub async fn present(&self) -> crate::Result<bool> {
-        self.ui.cell(&self.id).part("terminal").present().await
+        self.host().part("terminal").present().await
     }
 
     /// The first `lines` lines of its buffer (all with `None`), one `\n` after each; `None`
@@ -1247,7 +1290,7 @@ impl<'p> Terminal<'p> {
     /// # Errors
     /// The terminal is not clickable, the focus is not its input, or the line did not show in [`ACT_S`].
     pub async fn type_line(&self, line: &str) -> crate::Result<()> {
-        self.ui.cell(&self.id).part("terminal").click().await?;
+        self.host().part("terminal").click().await?;
         let on = self.input().eval(IS_FOCUSED).await?;
         if on.as_bool() != Some(true) {
             return Err(format!("ui step `terminal({}).type_line` failed: the focus is not the terminal's input", self.id).into());

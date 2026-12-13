@@ -1,11 +1,10 @@
 //! E69 column — the same cells in two layouts (owner 2026-10-11): a phone-wide
-//! tab (under 768px) stacks the canvas's cells in ONE column; a desktop tab keeps
+//! tab (under 768px) draws the canvas's cells as the columns of one dock; a desktop tab keeps
 //! the free canvas rects (the canvas's state); the cell records carry no geometry.
 //!
 //! Why whole product: the page's width, under or over 768px, changes the layout of the same cells in a real browser, and the records stay free of geometry.
 
 use fantastic_e2e::browser::rig::{Rig, GEOMETRY};
-use fantastic_e2e::cdp::Rect;
 use fantastic_e2e::probe::{Ctx, Probe};
 use fantastic_e2e::ui::Ui;
 use fantastic_e2e::verdict::Outcome;
@@ -14,8 +13,8 @@ use serde_json::{json, Map, Value};
 
 pub const PROBE: Probe = Probe { id: "column", endpoints: &[], roster: &[], run: |ctx| Box::pin(main(ctx)) };
 
-const COLUMN_X: f64 = 0.0;
-const COLUMN_W: f64 = 400.0;
+/// The least width the column view gives a column (`dock_styles.js`).
+const COLUMN_MIN_W: f64 = 320.0;
 /// The canvas the cells are on.
 const CANVAS: &str = "canvas_root";
 /// A program with no verbs and no web handlers: the panel only draws.
@@ -26,13 +25,9 @@ fn html_renderer(html: &str) -> String {
     format!("export function mount(ctx) {{\n  ctx.body.innerHTML = {};\n}}\n", serde_json::to_string(html).expect("a string is JSON"))
 }
 
-/// Where the phone draws cell `cell` in its column (the frame's place): `{x, y, width, height}`, or `{}`.
-async fn column_rect(ui: &Ui<'_>, cell: &str) -> Result<Value> {
-    Ok(ui.cell(cell).placed().await?.map_or_else(|| json!({}), |[x, y, w, h]| json!({"x": x, "y": y, "width": w, "height": h})))
-}
-
-async fn left_top(ui: &Ui<'_>, cell: &str) -> Result<Value> {
-    Ok(ui.cell(cell).placed().await?.map_or_else(|| json!([]), |[x, y, w, _]| json!([x, y, w])))
+/// A leaf's box on the screen: `{x, y, width, height}`, or `{}`.
+async fn leaf_rect(ui: &Ui<'_>, cell: &str) -> Result<Value> {
+    Ok(ui.leaf(cell).rect().await?.map_or_else(|| json!({}), |r| json!({"x": r.x.round(), "y": r.y.round(), "width": r.w.round(), "height": r.h.round()})))
 }
 
 /// The array's first `n` entries as numbers (a missing or non-numeric one is NaN).
@@ -40,65 +35,26 @@ fn nums(v: &Value, n: usize) -> Vec<f64> {
     (0..n).map(|i| v.get(i).and_then(Value::as_f64).unwrap_or(f64::NAN)).collect()
 }
 
-fn len(v: &Value) -> usize {
-    v.as_array().map_or(0, Vec::len)
-}
-
-/// A box's left, bottom and width on the screen, rounded (`[]` when absent).
-fn left_bottom_width(r: Option<Rect>) -> Value {
-    r.map_or_else(|| json!([]), |r| json!([r.x.round(), (r.y + r.h).round(), r.w.round()]))
-}
-
-/// The page draws `n` frames.
-async fn frames(ui: &Ui<'_>, n: usize) -> Result<bool> {
-    ui.until(20.0, || async { Ok(ui.frames().await?.len() == n) }).await
+async fn left_top(ui: &Ui<'_>, cell: &str) -> Result<Value> {
+    Ok(ui.cell(cell).placed().await?.map_or_else(|| json!([]), |[x, y, w, _]| json!([x, y, w])))
 }
 
 async fn phone(rig: &mut Rig, info: &mut Map<String, Value>) -> Result<()> {
     let pg = rig.page(390, 800, &[]).await?;
     let ui = Ui::new(&pg);
-    frames(&ui, 2).await?;
-    // the loader flushes the placed rects: the page has drawn them when it has settled
+    ui.until(20.0, || async { Ok(ui.leaves().await?.len() == 2) }).await?;
     pg.settled().await?;
-    info.insert("phone_a".into(), left_top(&ui, "a").await?);
-    info.insert("phone_b".into(), left_top(&ui, "b").await?);
-    // the column is the phone's own layout: where it draws each cell
-    info.insert("mobile_rects".into(), json!({"a": column_rect(&ui, "a").await?, "b": column_rect(&ui, "b").await?}));
-    // the pin: B held on the screen's bottom, still there after the column scrolls
-    let b = ui.cell("b");
-    if let Some(body) = b.body().rect().await? {
-        // the head's chrome shows while the cell is pointed at
-        pg.cdp("Input.dispatchMouseEvent", json!({"type": "mouseMoved", "x": body.x + 20.0, "y": body.y + 20.0})).await?;
-        pg.settled().await?;
-    }
-    let pin = b.part("pin").rect().await?;
-    info.insert("pin_chip".into(), pin.map_or(Value::Null, |p| json!({"x": p.x, "y": p.y, "w": p.w, "h": p.h})));
-    if let Some(p) = pin {
-        let (x, y) = p.center();
-        pg.cdp("Input.dispatchMouseEvent", json!({"type": "mouseMoved", "x": x, "y": y})).await?;
-        b.control("pin").await?;
-    }
-    ui.until(10.0, || b.pinned()).await?;
-    info.insert("pinned_at".into(), left_bottom_width(b.frame().rect().await?));
-    // the canvas as drawn (a headless window is at least ~500px wide)
-    let pane = ui.canvas().pane().rect().await?;
-    info.insert("canvas_box".into(), pane.map_or_else(|| json!([]), |r| json!([r.w.round(), (r.y + r.h).round()])));
-    let a = ui.cell("a");
-    // the wheel over A's head bar (no gutter now; an iframe takes its own wheel)
-    let head = a.part("frame-head").rect().await?;
-    let wheel_x = head.map_or(0.0, |h| h.x) + 12.0;
-    pg.cdp("Input.dispatchMouseEvent", json!({"type": "mouseWheel", "x": wheel_x, "y": head.map_or(0.0, |h| h.y) + 16.0, "deltaX": 0, "deltaY": 300})).await?;
-    pg.settled().await?;
-    info.insert("pinned_after_scroll".into(), left_bottom_width(b.frame().rect().await?));
-    info.insert("phone_a_after_scroll".into(), left_top(&ui, "a").await?);
-    info.insert("a_top_after_scroll".into(), a.frame().rect().await?.map_or(Value::Null, |r| json!(r.y)));
+    info.insert("leaves".into(), json!(ui.leaves().await?));
+    // the column view is one dock: each cell a column of it
+    info.insert("mobile_rects".into(), json!({"a": leaf_rect(&ui, "a").await?, "b": leaf_rect(&ui, "b").await?}));
+    info.insert("frames_drawn".into(), json!(ui.frames().await?.len()));
     rig.close_page(pg).await
 }
 
 async fn desktop(rig: &mut Rig, info: &mut Map<String, Value>) -> Result<()> {
     let pg = rig.page(1500, 950, &[]).await?;
     let ui = Ui::new(&pg);
-    frames(&ui, 2).await?;
+    ui.until(20.0, || async { Ok(ui.frames().await?.len() == 2) }).await?;
     // the sidebar comes after the frames and moves the canvas over once drawn: measure after it is drawn
     let list = ui.agents_list();
     ui.until(20.0, || list.shown()).await?;
@@ -126,27 +82,10 @@ async fn main(ctx: Ctx) -> Result<Outcome> {
         let mobile = info["mobile_rects"].as_object().cloned().unwrap_or_default();
         let (a, b) = (mobile.get("a").cloned().unwrap_or(json!({})), mobile.get("b").cloned().unwrap_or(json!({})));
         let has = |v: &Value| fantastic_e2e::value::truthy(v);
-        r.push(("mobile_layout_made", has(&a) && has(&b)));
-        r.push(("one_column", [&a, &b].iter().all(|x| num_of(x, "x") == COLUMN_X && num_of(x, "width") == COLUMN_W)));
-        let (pa, ps) = (&info["pinned_at"], &info["pinned_after_scroll"]);
-        let cb = nums(&info["canvas_box"], 2);
-        let (cw, cbottom) = (if cb[0].is_nan() { 0.0 } else { cb[0] }, if cb[1].is_nan() { 0.0 } else { cb[1] });
-        let pn = nums(pa, 3);
-        r.push(("pinned_on_screen_bottom", len(pa) == 3 && pn[0] == 8.0 && (pn[1] - (cbottom - 8.0)).abs() <= 2.0 && (pn[2] - (cw - 16.0)).abs() <= 1.0));
-        r.push(("column_scrolled", info["a_top_after_scroll"].is_number() && info["a_top_after_scroll"].as_f64().unwrap_or(f64::NAN) < 0.0));
-        r.push(("pin_holds_while_scrolling", ps == pa));
-        // the pin is the canvas's state (`place.pin`), written a moment after the click: waited for
-        // the file system's own events (the canvas's state is saved in its folder) wake each
-        // read; 10 s is the guard
-        let watch = fantastic_e2e::fswatch::Watch::tree(&rig.state().join(fantastic_e2e::browser::rig::FOLDER));
-        let end = std::time::Instant::now() + std::time::Duration::from_secs(10);
-        while rig.pinned(CANVAS).await?.as_deref() != Some("b") {
-            let left = end.saturating_duration_since(std::time::Instant::now());
-            if left.is_zero() || tokio::time::timeout(left, watch.event()).await.is_err() {
-                break;
-            }
-        }
-        r.push(("pin_saved_in_layout", rig.pinned(CANVAS).await?.as_deref() == Some("b")));
+        r.push(("mobile_layout_made", has(&a) && has(&b) && info["frames_drawn"] == 0));
+        // a split row: the columns side by side (one top), the first on the left, each at least the dock's minimum wide
+        r.push(("one_row_of_columns", num_of(&a, "y") == num_of(&b, "y") && num_of(&a, "x") < num_of(&b, "x") && num_of(&a, "width") >= COLUMN_MIN_W && num_of(&b, "width") >= COLUMN_MIN_W));
+        r.push(("columns_in_the_canvas_order", info["leaves"] == json!(["a", "b"])));
         desktop(&mut rig, &mut info).await?;
         let desk = nums(&info["desk_a"], 2);
         r.push(("canvas_kept", desk == [900.0, 100.0] && rig.rects(CANVAS).await?.get("a").map(|a| num_of(a, "x")) == Some(900.0)));

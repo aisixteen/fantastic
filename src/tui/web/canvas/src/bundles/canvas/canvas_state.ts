@@ -6,9 +6,9 @@
 import { DEFAULT_BG_SOURCE } from "./default_bg.ts";
 import { exactLine } from "./action_popup.ts";
 import type { Pick, Presets } from "./action_popup.ts";
-import { COLUMN, layoutFor, ordered, reorder, stack } from "./layout.ts";
+import { layoutFor, ordered } from "./layout.ts";
 import type { Layout, Rect } from "./layout.ts";
-import { VIEW_MODES, cameraAfterCol, columnZoom, effectiveMode, fitRect, fitTarget, guestKey } from "./view_mode.ts";
+import { VIEW_MODES, cameraAfterCol, effectiveMode, fitRect, fitTarget, guestKey } from "./view_mode.ts";
 import type { Camera, ViewMode } from "./view_mode.ts";
 import type { Box } from "./frame_controls.ts";
 import type { DragItem } from "../files/drag.ts";
@@ -257,10 +257,6 @@ export interface FrameView {
   /** what its renderer is mounted under */
   key: string;
   rect: Rect | undefined;
-  /** held at the screen's bottom (the column's pinned cell) */
-  pinned: boolean;
-  /** its pin chip is on (the cell's own `place.pin`) */
-  pinOn: boolean;
   minimized: boolean;
   /** viewed full (not fit) */
   full: boolean;
@@ -268,10 +264,8 @@ export interface FrameView {
   max: "⤡" | "⤢";
 }
 
-/** The head controls a frame shows pressed (`aria-pressed`), as the plan says: its pin chip on,
- * minimized, viewed full. The page's state of the frame, said where a test reads it (#921). */
-export const pressedOf = (v: FrameView): readonly (readonly ["pin" | "min" | "max", boolean])[] => [
-  ["pin", v.pinOn],
+/** The head controls a frame shows pressed (`aria-pressed`), as the plan says: minimized, viewed full. The page's state of the frame, said where a test reads it (#921). */
+export const pressedOf = (v: FrameView): readonly (readonly ["min" | "max", boolean])[] => [
   ["min", v.minimized],
   ["max", v.full],
 ];
@@ -280,22 +274,16 @@ export const pressedOf = (v: FrameView): readonly (readonly ["pin" | "min" | "ma
 export interface Plan {
   mode: ViewMode;
   layout: Layout;
-  /** the cells as the column (col, nothing full) */
-  column: boolean;
   /** the agent fit fills the pane with (null: not fit, or nothing to show) */
   fitId: string | null;
   /** the one agent drawn alone: fit's, or the cell viewed full */
   fullId: string | null;
   /** the frames, in the canvas's order (later on top) */
   frames: FrameView[];
-  /** every cell's rect as drawn (the column's, or the free canvas's) */
+  /** every cell's rect as drawn (the free canvas's) */
   rects: Record<string, Rect>;
-  /** the column's last cell's bottom, view coordinates (0 when not the column) */
-  columnBottom: number;
   /** col as a dock (#1099): the cells drawn as the columns of one dock, in the canvas's order (null: not col, or a cell is viewed full) */
   dock: string[] | null;
-  /** the cell held at the screen's bottom (the column only) */
-  pinnedId: string | null;
   /** the canvas's class `full-view` (a cell viewed full, not fit) */
   fullView: boolean;
   /** the canvas's class `fit` */
@@ -306,12 +294,8 @@ export interface Plan {
   hint: string | null;
 }
 
-/** THE SWITCH POINT of the column view (#1099): col, nothing viewed full, is one dock of every shown cell
- *  (`dock_page.js`). `false` draws the old stacked column, as it was; it stays until the dock is green, then goes. */
-export const COLUMNS_AS_DOCK = true;
-
-/** The drawing of `m` in `mode`, the pane `pane` px (`columnsAsDock`: see [`COLUMNS_AS_DOCK`]). */
-export function planOf(m: Model, mode: ViewMode, pane: { width: number; height: number }, columnsAsDock: boolean = COLUMNS_AS_DOCK): Plan {
+/** The drawing of `m` in `mode`, the pane `pane` px. */
+export function planOf(m: Model, mode: ViewMode, pane: { width: number; height: number }): Plan {
   const ids = ordered(m.order, m.cells.keys());
   const cell = (id: string): Cell => m.cells.get(id)!;
   // a docked cell is drawn by its group (#1099), never as a frame of its own
@@ -324,9 +308,8 @@ export function planOf(m: Model, mode: ViewMode, pane: { width: number; height: 
   const fullId = fitId ?? (mode === "fit" ? null : (shown.find((id) => cell(id).place.max) ?? null));
   const members = fullId !== null ? [fullId] : shown;
   const layout: Layout = mode === "col" ? "column" : "free";
-  const cols = layout === "column" && fullId === null;
-  const asDock = cols && columnsAsDock;
-  const column = cols && !asDock;
+  // col with nothing viewed full is one dock of every shown cell (`dock_page.js`): no frames
+  const asDock = layout === "column" && fullId === null;
   const free: Record<string, Rect> = {};
   for (const id of ids) {
     const p = cell(id).place;
@@ -334,13 +317,7 @@ export function planOf(m: Model, mode: ViewMode, pane: { width: number; height: 
   }
   if (fitId !== null) free[fitId] = fitRect(pane.width, pane.height);
   const mins = new Set(shown.filter((id) => cell(id).place.min));
-  let rects = free;
-  let columnBottom = 0;
-  if (column) {
-    rects = stack(shown, free, mins);
-    columnBottom = Object.entries(rects).reduce((b, [id, r]) => Math.max(b, r.y + (mins.has(id) ? 0 : r.height)), 0);
-  }
-  const pinnedId = column ? (shown.find((id) => cell(id).place.pin) ?? null) : null;
+  const rects = free;
   const frames = (asDock ? [] : members).map((id): FrameView => {
     const c = known.get(id)!;
     return {
@@ -348,8 +325,6 @@ export function planOf(m: Model, mode: ViewMode, pane: { width: number; height: 
       cell: c,
       key: keyOf(m, id),
       rect: rects[id],
-      pinned: id === pinnedId,
-      pinOn: c.place.pin,
       minimized: fullId === null && mins.has(id),
       full: id === fullId && fitId === null,
       max: id === fullId ? "⤡" : "⤢",
@@ -359,14 +334,11 @@ export function planOf(m: Model, mode: ViewMode, pane: { width: number; height: 
   return {
     mode,
     layout,
-    column,
     fitId,
     fullId,
     frames,
     rects,
-    columnBottom,
     dock: asDock ? shown : null,
-    pinnedId,
     fullView: viewedFull,
     fit: fitId !== null,
     hash: viewedFull ? `#${encodeURIComponent(fullId!)}` : "",
@@ -394,8 +366,6 @@ export const sideHidden = (mounted: boolean, width: number): boolean => !mounted
 export const ZOOM_MIN = 0.1;
 export const ZOOM_MAX = 5;
 export const ZOOM_LERP = 0.72;
-/** the column's gutter: flat, edge to edge (owner 2026-10-12) */
-export const MOBILE_GUTTER = 0;
 
 /** The zoom a wheel turn of `deltaY` aims at from `target`: 5% a notch, within ZOOM_MIN..ZOOM_MAX, snapped to 1 near or across it. */
 export function wheelZoom(target: number, deltaY: number): number {
@@ -408,22 +378,6 @@ export function wheelZoom(target: number, deltaY: number): number {
 export function zoomStep(z: number, target: number): number {
   const next = z + (target - z) * ZOOM_LERP;
   return Math.abs(target - next) < 0.0005 ? target : next;
-}
-
-/** The column's camera: the column centred at the zoom `columnZoom` gives, and `oy` clamped so the
- *  column's top and bottom (above the pinned cell, `pinnedHeight` tall; null: none) stay reachable. */
-export function columnCamera(pane: { width: number; height: number }, oy: number, wide: boolean, pinnedHeight: number | null, columnBottom: number): Camera {
-  const z = columnZoom(pane.width, COLUMN.width, MOBILE_GUTTER, wide);
-  const ox = pane.width / 2 - (COLUMN.x + COLUMN.width / 2) * z;
-  const pinH = pinnedHeight !== null ? Math.min(pinnedHeight, pane.height * 0.5) * z + 16 : 0;
-  const low = Math.min(0, pane.height - pinH - (columnBottom + COLUMN.gap) * z);
-  return { z, ox, oy: Math.max(low, Math.min(0, oy)) };
-}
-
-/** The pinned cell's box, against the camera: full width less 8px a side, on the screen's bottom, at screen scale, half the screen at most. */
-export function pinnedBox(height: number | undefined, pane: { width: number; height: number }, view: Camera): { scale: number; left: number; top: number; width: number; height: number } {
-  const h = Math.min(height ?? 320, pane.height * 0.5);
-  return { scale: 1 / view.z, left: (8 - view.ox) / view.z, top: (pane.height - h - 8 - view.oy) / view.z, width: pane.width - 16, height: h };
 }
 
 /** The camera when the layout goes from `prev` to `next`: col keeps what spatial held (`before`) and
@@ -443,19 +397,6 @@ export const centreOn = (r: Rect, pane: { width: number; height: number }, z: nu
   ox: pane.width / 2 - (r.x + r.width / 2) * z,
   oy: pane.height / 2 - (r.y + r.height / 2) * z,
 });
-
-/** A resized frame's box as the canvas keeps it: in the column the cell keeps its own x, y, w and takes the new h. */
-export function keptBox(layout: Layout | null, place: Place | undefined, b: Box): Box {
-  if (layout !== "column" || place === undefined) return b;
-  return { x: place.x, y: place.y, w: place.w, h: b.h };
-}
-
-/** The order after a column reorder drops `id` with its top at `top` (null: the same order). */
-export function reordered(m: Model, drawn: Readonly<Record<string, Rect>>, id: string, top: number): string[] | null {
-  const now = ordered(m.order, m.cells.keys());
-  const next = reorder(now, drawn, id, top);
-  return next.join("\n") === now.join("\n") ? null : next;
-}
 
 /** The head menu's top-left: at the click, kept 4px inside the window. */
 export const menuAt = (x: number, y: number, menu: { width: number; height: number }, win: { width: number; height: number }): { left: number; top: number } => ({

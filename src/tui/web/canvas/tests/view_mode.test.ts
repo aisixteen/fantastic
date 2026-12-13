@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { DEFAULT_MODE, cameraAfterCol, columnZoom, fitSelect, guestKey, pickedAfterDelete, SWITCH_H, effectiveMode, fitRect, fitTarget, modeKey, readMode, selectedBy, viewSwitch, writeMode } from "../src/bundles/canvas/view_mode.ts";
+import { DEFAULT_MODE, cameraAfterCol, fitSelect, guestKey, pickedAfterDelete, SWITCH_H, effectiveMode, fitRect, fitTarget, modeKey, readMode, selectedBy, viewSwitch, writeMode } from "../src/bundles/canvas/view_mode.ts";
 import type { Memory } from "../src/bundles/canvas/view_mode.ts";
 
 // THE VIEW SWITCH `fit | col | spatial` (#905): fit by default; the browser keeps the choice;
@@ -92,12 +92,6 @@ test("a select from another tab or from nobody changes nothing", () => {
 test("leaving col gives spatial its camera back (or the plain one)", () => {
   assert.deepEqual(cameraAfterCol({ z: 0.5, ox: 10, oy: -20 }), { z: 0.5, ox: 10, oy: -20 });
   assert.deepEqual(cameraAfterCol(null), { z: 1, ox: 0, oy: 0 });
-});
-
-test("a wide pane never scales the column up; a phone-wide one fills it", () => {
-  assert.equal(columnZoom(1200, 400, 0, true), 1);
-  assert.equal(columnZoom(300, 400, 0, true), 0.75);
-  assert.equal(columnZoom(900, 400, 0, false), 2.25, "under 768 as before");
 });
 
 test("a deleted guest is no longer picked: fit falls back to the first cell", () => {

@@ -41,22 +41,29 @@ async fn main(ctx: Ctx) -> Result<Outcome> {
         let body: Result<()> = async {
             let canvas = ui.canvas();
             ui.until(30.0, || canvas.present()).await?;
-            let dock = ui.at(&[Q::part("dock")]);
+            let dock = ui.dock();
             r.set("1 the column view is one dock", ui.until(30.0, || dock.present()).await?);
-            let a = ui.cell("c_a").frame().rect().await?.ok_or("no frame")?;
-            let b = ui.cell("c_b").part("frame-head").rect().await?.or(ui.cell("c_b").frame().rect().await?).ok_or("no c_b")?;
-            let (sx, sy) = (b.x + b.w / 2.0, b.y + 8.0);
+            let both = ui.until(30.0, || async { Ok(ui.leaves().await? == ["c_a", "c_b"]) }).await?;
+            let (a, b) = (ui.leaf("c_a").rect().await?, ui.leaf("c_b").rect().await?);
+            let side_by_side = a.zip(b).is_some_and(|(a, b)| (a.y - b.y).abs() < 1.0 && a.x < b.x);
+            r.set("2 every cell is a column, side by side, in the canvas's order", both && side_by_side && ui.frames().await?.is_empty());
+            info.insert("columns".into(), json!([a.map(|r| [r.x, r.y, r.w, r.h]), b.map(|r| [r.x, r.y, r.w, r.h])]));
+            // c_b's head dragged onto the centre of c_a's column
+            let (a, h) = (ui.leaf("c_a").rect().await?.ok_or("no c_a column")?, ui.at(&[Q::of("c_b", "leaf"), Q::part("leaf-head")]).rect().await?.ok_or("no c_b head")?);
+            let (sx, sy) = (h.x + h.w / 2.0, h.y + h.h / 2.0);
+            let (tx, ty) = (a.x + a.w / 2.0, a.y + a.h / 2.0);
             pg.mouse("mouseMoved", sx, sy, 0, 0).await?;
             pg.mouse("mousePressed", sx, sy, 1, 0).await?;
             for i in 1..=8 {
                 let f = f64::from(i) / 8.0;
-                pg.mouse("mouseMoved", sx + (a.x + a.w / 2.0 - sx) * f, sy + (a.y + a.h / 2.0 - sy) * f, 0, 0).await?;
+                pg.mouse("mouseMoved", sx + (tx - sx) * f, sy + (ty - sy) * f, 0, 0).await?;
             }
-            pg.mouse("mouseReleased", a.x + a.w / 2.0, a.y + a.h / 2.0, 1, 0).await?;
-            let tab = ui.at(&[Q::keyed("tab:")]);
-            r.set("2 a centre drop makes tabs in the column", ui.until(20.0, || tab.present()).await?);
+            pg.mouse("mouseReleased", tx, ty, 1, 0).await?;
+            let tabbed = ui.until(20.0, || async { Ok(ui.tabs().await? == ["c_a", "c_b"]) }).await?;
+            r.set("3 a centre drop makes tabs inside the column", tabbed);
+            info.insert("tabs".into(), json!(ui.tabs().await?));
             let errors: Vec<String> = pg.logs().into_iter().filter(|x| !x.contains("WebGL")).take(8).collect();
-            r.set("3 no page errors", errors.is_empty());
+            r.set("4 no page errors", errors.is_empty());
             info.insert("page_errors".into(), json!(errors));
             Ok(())
         }

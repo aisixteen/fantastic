@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { dragged, frameControls, trackDrag } from "../src/bundles/canvas/frame_controls.ts";
 import { cellOf, stateOf } from "../src/bundles/canvas/canvas_state.ts";
-import { ordered, reorder, stack } from "../src/bundles/canvas/layout.ts";
+import { ordered } from "../src/bundles/canvas/layout.ts";
 
 // EACH FRAME CONTROL is the canvas's own web_call (waves §1.3); a move or a resize is
 // sent once, when the drag ends — never per frame.
@@ -47,10 +47,7 @@ test("each control sends its web_call", () => {
   c.close("a", true);
   c.min("a");
   c.max("a");
-  c.pin("a", true);
-  c.pin("a", false);
   c.show("a");
-  c.order(["b", "a"]);
   assert.deepEqual(sent, [
     { type: "lock", id: "a", on: true },
     { type: "lock", id: "a", on: false },
@@ -58,10 +55,7 @@ test("each control sends its web_call", () => {
     { type: "delete", id: "a" },
     { type: "min", id: "a" },
     { type: "max", id: "a" },
-    { type: "pin", id: "a" },
-    { type: "unpin", id: "a" },
     { type: "show", id: "a" },
-    { type: "order", ids: ["b", "a"] },
   ]);
 });
 
@@ -74,13 +68,6 @@ test("the state reply is read defensively; a refusal is thrown", () => {
   assert.throws(() => stateOf({ error: "no", reason: "unauthorized" }, "c"), /refused its state: no/);
 });
 
-test("the column draws the canvas's order; a reorder is a new order", () => {
-  const rects = { a: { x: 0, y: 0, width: 300, height: 100 }, b: { x: 900, y: 50, width: 300, height: 200 } };
-  const ids = ordered(["b"], ["a", "b"]);
-  assert.deepEqual(ids, ["b", "a"], "the order first, the rest by id");
-  const col = stack(ids, rects);
-  assert.deepEqual(col["b"], { x: 0, y: 32, width: 400, height: 200 });
-  assert.deepEqual(col["a"], { x: 0, y: 264, width: 400, height: 100 });
-  assert.deepEqual(reorder(ids, col, "a", 0), ["a", "b"], "a dropped at the top goes first");
-  assert.deepEqual(reorder(ids, col, "a", col["a"]!.y), ["b", "a"], "dropped where it was: the same order");
+test("the canvas's order: the order first, the rest by id", () => {
+  assert.deepEqual(ordered(["b"], ["a", "b"]), ["b", "a"]);
 });
