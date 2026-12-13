@@ -19,7 +19,7 @@ use fantastic_kernel::{AgentId, Kernel};
 use serde_json::{json, Map, Value};
 
 /// The `handler_module` this bundle answers to.
-pub const HANDLER_MODULE: &str = "view_group";
+pub const HANDLER_MODULE: &str = "view_group.tools";
 
 pub mod layout;
 pub mod record;

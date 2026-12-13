@@ -6,7 +6,7 @@
 import { dropZone, insert, leaf, members, normalize } from "./dock.js";
 
 /** The bundle a view group runs. */
-export const GROUP = "view_group";
+export const GROUP = "view_group.tools";
 
 /** Is `cell` a view group? */
 export const isGroup = (cell) => cell !== undefined && cell !== null && cell.handler_module === GROUP;

@@ -630,6 +630,7 @@ mod tests {
             "relay_connector.tools",
             "scheduler.tools",
             "sidebar.tools",
+            "view_group.tools",
             "kernels.tools",
             "agents.tools",
             "sqlite_store.tools",
