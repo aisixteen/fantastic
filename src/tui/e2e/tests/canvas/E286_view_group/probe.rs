@@ -39,9 +39,6 @@ async fn drag(pg: &Page, ui: &Ui<'_>, from: &str, to: (f64, f64)) -> Result<()> 
         let f = f64::from(i) / 8.0;
         pg.mouse("mouseMoved", sx + (to.0 - sx) * f, sy + (to.1 - sy) * f, 0, 0).await?;
     }
-    let over = ui.at(&[fantastic_e2e::ui::Q::part("dock-overlay")]);
-    let (shown, who) = (over.present().await?, over.attr("data-zone").await?);
-    eprintln!("drag {from}: overlay {shown} {who:?}");
     pg.mouse("mouseReleased", to.0, to.1, 1, 0).await
 }
 
@@ -81,7 +78,6 @@ async fn run(rig: &mut Rig, r: &mut Checks, info: &mut Map<String, Value>) -> Re
         drag(&pg, &ui, "g_c", (dr.x + dr.w * 0.95, dr.y + dr.h * 0.5)).await?;
         let leaf_c = ui.at(&[fantastic_e2e::ui::Q::of("g_c", "leaf")]);
         let split = ui.until(20.0, || leaf_c.present()).await?;
-        eprintln!("TOAST {}", pg.js("[...document.body.children].filter((e) => e.className === 'canvas-toast').map((e) => e.textContent)").await?);
         r.set("b1 an edge drop makes a split", split);
         // c) a click on the second tab shows it
         let tab = ui.at(&[fantastic_e2e::ui::Q::keyed("tab")]);
@@ -91,7 +87,6 @@ async fn run(rig: &mut Rig, r: &mut Checks, info: &mut Map<String, Value>) -> Re
         }
         let shown = ui.until(10.0, || async { Ok(tab.eval("(e) => e.parentNode.children[1].getAttribute('aria-selected')").await? == json!("true")) }).await?;
         r.set("c1 a click on the second tab selects it", shown);
-        eprintln!("DOCK {}", ui.at(&[fantastic_e2e::ui::Q::part("dock")]).eval("(e) => e.innerHTML").await?);
         // d) drag g_c out of the dock onto empty canvas: it is a cell with a frame again
         let head = ui.at(&[fantastic_e2e::ui::Q::of("g_c", "leaf"), fantastic_e2e::ui::Q::part("leaf-head")]);
         let h = head.rect().await?.ok_or("no leaf head")?;
