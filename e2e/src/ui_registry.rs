@@ -99,7 +99,7 @@ impl Config {
     pub fn parse(doc: &Value) -> crate::Result<Self> {
         let runs_map = doc.get("runs").and_then(Value::as_object).ok_or("the UI registry has no `runs:` map")?;
         let tags_map = doc.get("tags").and_then(Value::as_object).ok_or("the UI registry has no `tags:` map")?;
-        for k in runs_map.keys().filter(|k| !Run::ALL.iter().any(|r| r.name() == k.as_str())) {
+        if let Some(k) = runs_map.keys().find(|k| !Run::ALL.iter().any(|r| r.name() == k.as_str())) {
             return Err(format!("runs: {k:?} is not a run (wide, narrow, webkit)").into());
         }
         let mut runs = Vec::new();
@@ -118,7 +118,7 @@ impl Config {
             };
             runs.push((run, (w, h), driver));
         }
-        for k in tags_map.keys().filter(|k| Tag::parse(k).is_none()) {
+        if let Some(k) = tags_map.keys().find(|k| Tag::parse(k).is_none()) {
             return Err(format!("tags: {k:?} is neither layout nor independent").into());
         }
         let tag_runs = |tag: Tag| -> crate::Result<Vec<Run>> {
