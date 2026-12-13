@@ -26,10 +26,13 @@ const LEN: usize = 400;
 /// The tool call the stub makes: the reply is the error naming this unknown verb, so the reply text holds a long unbroken token and a run of ═.
 const TOOL: &str = r#"{"name":"send","arguments":{"routing":{"target_id":"chat_e281"},"payload":{"type":"══════════════════════════════════════zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz"}}}"#;
 
+/// The chat of the run now going (a run makes its own chat: a deleted chat's history would come back under the same id).
+static CHAT: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
+
 fn responder(req: &Value) -> (String, Plan) {
     let last = newest_message(req);
     if last.contains("RUNTOOL") {
-        return (TOOL.to_string(), Plan::default());
+        return (TOOL.replace("chat_e281", &CHAT.lock().expect("lock")), Plan::default());
     }
     if last.contains("zzzzzzzzzz") {
         return (format!("tool done {DONE}"), Plan::default());
@@ -70,8 +73,10 @@ const FIT: &str = "(()=>{const col=d.getElementById('dialog'); const c=col.getBo
 const TOOL_FIT: &str = "(()=>{const col=d.getElementById('dialog'); const c=col.getBoundingClientRect(); const pres=[...col.querySelectorAll('details.tools .call pre')]; const boxes=[...col.querySelectorAll('details.tools'), ...pres]; return {pres: pres.length, column_fits: col.scrollWidth<=col.clientWidth, inside: boxes.every(b=>b.getBoundingClientRect().right<=c.right+1)};})()";
 
 async fn drive(rig: &Rig, stub: &Mock, pg: &Page, r: &mut Checks, info: &mut Map<String, Value>, tag: &str) -> Result<()> {
+    let chat = format!("chat_e281_{tag}");
+    *CHAT.lock().expect("lock") = chat.clone();
     let made = rig
-        .web_call("canvas_root", "canvas_root", json!({"type": "create", "record": {"id": "chat_e281", "handler_module": "vllm_backend.tools", "endpoint": stub.url(), "model": "stub", "context_window": 32768, "max_tokens": 4096, "kv_slots": 4, "kv_overflow": "evict"}, "meta": {"x": 300, "y": 200, "w": 440, "h": 520}}))
+        .web_call("canvas_root", "canvas_root", json!({"type": "create", "record": {"id": chat, "handler_module": "vllm_backend.tools", "endpoint": stub.url(), "model": "stub", "context_window": 32768, "max_tokens": 4096, "kv_slots": 4, "kv_overflow": "evict"}, "meta": {"x": 300, "y": 200, "w": 440, "h": 520}}))
         .await?;
     info.insert(format!("{tag} made"), made.clone());
     if !chat_drawn(pg, 30.0, 0).await? {
@@ -127,7 +132,7 @@ async fn run(rig: &mut Rig, stub: &Mock, r: &mut Checks, info: &mut Map<String, 
         let res = drive(rig, stub, &rp, r, info, run.name()).await;
         rig.close_page(rp).await?;
         res?;
-        rig.web_call("canvas_root", "canvas_root", json!({"type": "delete", "id": "chat_e281"})).await?;
+        rig.web_call("canvas_root", "canvas_root", json!({"type": "delete", "id": format!("chat_e281_{}", run.name())})).await?;
     }
     r.set("d) the stub answered the passes", stub.pass_count() >= 5);
     Ok(())
