@@ -21,6 +21,9 @@ pub const PROBE: Probe = Probe { id: "canvas_layout", endpoints: &[], roster: &[
 const CANVAS: &str = "canvas_root";
 const WIDTH: f64 = 1400.0;
 
+/// The 1px line the sidebar draws after each column (`border-right`, `sidebar_renderer.js`): the controls' boxes this probe reads do not include it.
+const LINE: f64 = 1.0;
+
 fn n(v: &Value, k: &str) -> f64 {
     v.get(k).and_then(Value::as_f64).unwrap_or(f64::NAN)
 }
@@ -105,7 +108,7 @@ async fn body(rig: &mut Rig, pg: &Page, r: &mut Checks, info: &mut Map<String, V
     let mut ok = toggle(ui, "kernels", "false").await? && toggle(ui, "agents", "false").await?;
     let (k1, a1, c1) = boxes(ui).await?;
     info.insert("boxes_hidden".into(), json!({"kernels": k1, "agents": a1, "canvas": c1}));
-    ok &= (n(&c1, "w") - (WIDTH - n(&k1, "w") - n(&a1, "w"))).abs() <= 1.0;
+    ok &= (n(&c1, "w") - (WIDTH - n(&k1, "w") - n(&a1, "w") - 2.0 * LINE)).abs() <= 1.0;
     ok &= toggle(ui, "kernels", "true").await? && toggle(ui, "agents", "true").await?;
     let (_, _, c2) = boxes(ui).await?;
     ok &= (n(&c2, "w") - n(&c0, "w")).abs() <= 1.0;
