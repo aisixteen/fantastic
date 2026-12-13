@@ -9,20 +9,20 @@
 use super::*;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
-/// A web host on `port` with ONE rest leg `leg`, granted the root.
+/// A web host on the port the OS gives it with ONE rest leg `leg`, granted the root: the
+/// kernel and that port.
 async fn host(
     tmp: &TempDir,
-    port: u16,
     web_id: &str,
     leg: &str,
-) -> Arc<Kernel> {
+) -> (Arc<Kernel>, u16) {
     let kernel = mk_kernel(tmp, false, true);
     let rest = json!({"type": "create_agent", "parent_id": web_id,
                           "handler_module": "web_rest.tools", "id": leg,
                           "can": {"kernel_state": {"call": ["*"]}}});
     for item in [
         json!({"type": "create_agent", "parent_id": "kernel",
-               "handler_module": HANDLER_MODULE, "id": web_id, "port": port,
+               "handler_module": HANDLER_MODULE, "id": web_id, "port": ANY_PORT,
                "can": {"kernel_state": {"call": ["*"]}}}),
         rest,
     ] {
@@ -41,8 +41,8 @@ async fn host(
         .remove(0)
         .result;
     assert_eq!(boot["running"], true, "boot: {boot}");
-    wait_until_port_accepts(port).await;
-    kernel
+    let port = bound(&kernel, web_id).await;
+    (kernel, port)
 }
 
 /// The request head: `POST <path>` with `headers` (raw bytes — a header value may
@@ -153,10 +153,8 @@ fn the_body_bound_is_the_one_frame_cap() {
 #[tokio::test]
 async fn a_declared_oversize_body_is_refused_unread() {
     let tmp = TempDir::new().unwrap();
-    let port = free_port();
-    let kernel = host(
+    let (kernel, port) = host(
         &tmp,
-        port,
         "web_order_big",
         "ro",
     )
@@ -172,10 +170,8 @@ async fn a_declared_oversize_body_is_refused_unread() {
 #[tokio::test]
 async fn an_undeclared_oversize_body_stops_at_the_bound() {
     let tmp = TempDir::new().unwrap();
-    let port = free_port();
-    let kernel = host(
+    let (kernel, port) = host(
         &tmp,
-        port,
         "web_order_chunked",
         "ro",
     )

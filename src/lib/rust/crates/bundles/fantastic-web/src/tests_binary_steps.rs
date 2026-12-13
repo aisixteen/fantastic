@@ -190,10 +190,9 @@ pub(super) async fn kernel_with<B: Bundle + 'static>(
 
 /// A `web` on a free port with the given child legs, booted and accepting.
 pub(super) async fn serve(k: &Arc<Kernel>, web_id: &str, legs: &[Value]) -> u16 {
-    let port = free_port();
     let made = create(
         k,
-        json!({"handler_module": HANDLER_MODULE, "id": web_id, "port": port}),
+        json!({"handler_module": HANDLER_MODULE, "id": web_id, "port": ANY_PORT}),
     )
     .await;
     assert_eq!(made["id"], json!(web_id), "{made}");
@@ -206,8 +205,7 @@ pub(super) async fn serve(k: &Arc<Kernel>, web_id: &str, legs: &[Value]) -> u16 
     super::host_holds_legs_lines(k, web_id);
     let r = op(k, web_id, json!({"type": "boot"})).await.result;
     assert_eq!(r["running"], true, "boot: {r}");
-    wait_until_port_accepts(port).await;
-    port
+    bound(k, web_id).await
 }
 
 pub(super) async fn until(what: &str, pred: impl Fn() -> bool) {

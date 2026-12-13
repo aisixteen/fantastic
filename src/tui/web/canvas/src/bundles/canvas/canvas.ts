@@ -18,7 +18,7 @@ import {
   centreOn,
   columnCamera,
   deleted,
-  dropSteps,
+  landSteps,
   escapes,
   fitPicked,
   headOf,
@@ -48,7 +48,8 @@ import {
   zoomStep,
 } from "./canvas_state.ts";
 import type { CanvasState, Cell, Model, Reveal } from "./canvas_state.ts";
-import { DRAG_MIME, boxCentre, decodeDrag, dropPlan, worldAt, zoomAbout } from "../files/drag.ts";
+import { DRAG_MIME, boxCentre, decodeDrag, dropPlan, openedItems, worldAt, zoomAbout } from "../files/drag.ts";
+import type { DragItem } from "../files/drag.ts";
 import { filesShown, renderFileTrees, setFilesDeps } from "../files/files_deps.ts";
 import { mountFiles } from "../files/files_view.ts";
 import { mountPreview } from "../preview/preview_view.ts";
@@ -592,6 +593,10 @@ export async function mountCanvas(o: CanvasOptions): Promise<void> {
   };
   // the list's `select` of THIS page, never another tab's, and never the canvas itself or an agent the page mounts
   bus.on(SIDEBAR_TOPIC, (msg, from, remote) => {
+    // the list's open button (or its drag out of the panel): the file or folder lands as a
+    // tree drop at the canvas's centre (nothing lands for any other message)
+    const r = canvas.getBoundingClientRect();
+    land(openedItems(msg, remote), r.left + r.width / 2, r.top + r.height / 2);
     const id = fitSelect(msg, from, remote, sidebar === null ? [CANVAS] : [CANVAS, sidebar]);
     if (id !== null) selectFit(id);
     // the list said `ready`: it is told the agent fit shows
@@ -940,6 +945,21 @@ export async function mountCanvas(o: CanvasOptions): Promise<void> {
     void openPopup(e.clientX, e.clientY);
   });
 
+  // items landing at a screen point: several sit around it, one slot each (no two overlap)
+  const land = (items: readonly DragItem[], x: number, y: number): void => {
+    const plan = dropPlan(items, x, y, canvas.getBoundingClientRect(), view, DROP_SLOT);
+    void (async (): Promise<void> => {
+      for (const step of await landSteps(m, plan, presets)) {
+        if (step.kind === "say" || step.kind === "stop") toast(step.text);
+        else if (step.kind === "make") make(step.payload, null);
+        else {
+          if (step.show) controls.show(step.id);
+          controls.moved(step.id, step.box);
+        }
+      }
+    })();
+  };
+
   // THE DROP (#134, #135): tree rows dragged onto the canvas land where they are
   // dropped — an agent of this canvas moved there (shown when hidden), a file or a
   // folder made as its file agent
@@ -958,18 +978,7 @@ export async function mountCanvas(o: CanvasOptions): Promise<void> {
     e.preventDefault();
     const got = decodeDrag(e.dataTransfer.getData(DRAG_MIME));
     if ("error" in got) return toast(`✕ ${got.error}`);
-    // several items sit around the drop point, one slot each (no two overlap)
-    const plan = dropPlan(got.items, e.clientX, e.clientY, canvas.getBoundingClientRect(), view, DROP_SLOT);
-    void (async (): Promise<void> => {
-      for (const step of dropSteps(m, plan, (await presets())?.records)) {
-        if (step.kind === "say" || step.kind === "stop") toast(step.text);
-        else if (step.kind === "make") make(step.payload, null);
-        else {
-          if (step.show) controls.show(step.id);
-          controls.moved(step.id, step.box);
-        }
-      }
-    })();
+    land(got.items, e.clientX, e.clientY);
   });
 
   // ESC LEAVES FULL VIEW, unless the keyboard is in an editor (a terminal, a text field)

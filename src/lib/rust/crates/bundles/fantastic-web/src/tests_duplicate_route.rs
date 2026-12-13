@@ -80,7 +80,6 @@ async fn host_with(
     legs: Vec<(&str, Value)>,
     port_now: bool,
 ) -> Arc<Kernel> {
-    let port = free_port();
     let mut kernel = Kernel::new();
     kernel.bundles.register(HANDLER_MODULE, WebBundle);
     for (module, route) in legs {
@@ -101,7 +100,7 @@ async fn host_with(
 
                "id": web_id});
     if port_now {
-        rec["port"] = json!(port);
+        rec["port"] = json!(ANY_PORT);
     }
     make(&kernel, rec).await;
     kernel
