@@ -411,7 +411,7 @@ async fn drive(rig: &mut Rig) -> Result<Driven> {
     rp.settled().await?; // the made panel's frame has loaded and drawn
     let mut clicked = Vec::new();
     for fn_ in FNS {
-        clicked.push(Ui::new(&rp).click_button(fn_, 8.0).await?);
+        clicked.push(Ui::new(&rp).press_panel_button(fn_, 8.0).await?);
     }
     // every output settled (each is one short process): its value is read again at each change of the page
     let last = Mutex::new(Map::new());

@@ -139,23 +139,23 @@ async fn drive(rig: &mut Rig, t0: SystemTime) -> Result<(Map<String, Value>, Val
     // `allowed` is regexes (`ticker\.py`): unescape before looking for the name
     r.insert("exec_runs_it".into(), json!(execs.iter().any(|e| names.iter().any(|n| allowed_text(e).replace('\\', "").contains(n.as_str())))));
     let ui = Ui::new(&rp);
-    let start = ui.click_button("start", 8.0).await?;
+    let start = ui.press_panel_button("start", 8.0).await?;
     r.insert("start_clicked".into(), json!(start));
     // RAPID: an effect is waited for only when its click landed
     let counts = start && grows(&rp, 20.0).await?;
     r.insert("counts".into(), json!(counts));
-    let stop = ui.click_button("stop", 8.0).await?;
+    let stop = ui.press_panel_button("stop", 8.0).await?;
     r.insert("stop_clicked".into(), json!(stop));
     // it STOPS only if it counted first — holding still never started is no stop
     r.insert("stops".into(), json!(counts && stop && still(&rp).await?));
     ui.chat(0).say(CHANGE).await?;
     let done2 = ui.chat(0).wait_quiet(p2, quiet).await?;
     rp.settled().await?; // the changed panel's frame has reloaded and drawn
-    let start2 = ui.click_button("start", 8.0).await?;
+    let start2 = ui.press_panel_button("start", 8.0).await?;
     r.insert("start2_clicked".into(), json!(start2));
     r.insert("counts_by_10".into(), json!(start2 && by_ten(&rp, 30.0).await?));
     r.insert("big_value".into(), json!(big(&rp).await?));
-    ui.click_button("stop", 8.0).await?;
+    ui.press_panel_button("stop", 8.0).await?;
     rig.close_page(rp).await?;
     let info = json!({"pass1_quiet": done1, "pass2_quiet": done2, "scripts": scripts,
         "execs": execs.iter().map(|e| json!({"id": e["id"], "allowed": e["allowed"]})).collect::<Vec<_>>(), "answer1": said1});

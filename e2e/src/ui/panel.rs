@@ -132,7 +132,7 @@ impl<'p> Ui<'p> {
     ///
     /// # Errors
     /// As [`Page::cdp`].
-    pub async fn click_button(&self, label: &str, secs: f64) -> crate::Result<bool> {
+    pub async fn press_panel_button(&self, label: &str, secs: f64) -> crate::Result<bool> {
         let expr = format!(
             "(()=>{{const b=[...document.querySelectorAll('button')].find(b=>b.textContent.replace(/^[^\\p{{L}}\\p{{N}}]+/u,'').toLowerCase().startsWith({}));if(b){{b.click();return true}}return false}})()",
             serde_json::to_string(&label.to_lowercase())?
@@ -280,11 +280,11 @@ impl<'p> Ui<'p> {
         let has = |pat: &'static str| async move { Ok::<bool, Box<dyn std::error::Error + Send + Sync>>(Regex::new(pat)?.is_match(&self.panel_text().await?)) };
         let app_shows = |want: &'static str| async move { Ok::<bool, Box<dyn std::error::Error + Send + Sync>>(self.app_text(port).await?.contains(want)) };
 
-        let c = self.click_button("build", 8.0).await?;
+        let c = self.press_panel_button("build", 8.0).await?;
         set(&mut r, "build_clicked", c);
         let v = get(&r, "build_clicked") && pg.until_fn(20.0, || has("built: Hello v1")).await?;
         set(&mut r, "build_logged", v);
-        let c = self.click_button("run", 8.0).await?;
+        let c = self.press_panel_button("run", 8.0).await?;
         set(&mut r, "run_clicked", c);
         let v = get(&r, "run_clicked") && pg.until_fn(20.0, || has(r"(?i)\brunning\b")).await?;
         set(&mut r, "run_status", v);
@@ -300,18 +300,18 @@ impl<'p> Ui<'p> {
             });
             println!("app diag: {}", diag.to_string().chars().take(2000).collect::<String>());
         }
-        let c = self.click_button("stop", 8.0).await?;
+        let c = self.press_panel_button("stop", 8.0).await?;
         set(&mut r, "stop_clicked", c);
         let v = get(&r, "stop_clicked") && pg.until_fn(20.0, || has(r"(?i)\bstopped\b|\bexited\b|\bdone\b")).await?;
         set(&mut r, "stop_status", v);
         std::fs::write(proj.join("app").join("title.txt"), "Hello v2")?;
-        let rebuild = self.click_button("build", 8.0).await?;
+        let rebuild = self.press_panel_button("build", 8.0).await?;
         let v = rebuild && pg.until_fn(20.0, || has("built: Hello v2")).await?;
         set(&mut r, "rebuilt", v);
-        let rerun = self.click_button("run", 8.0).await?;
+        let rerun = self.press_panel_button("run", 8.0).await?;
         let v = rerun && pg.until_fn(25.0, || app_shows("Hello v2")).await?;
         set(&mut r, "app_changed", v);
-        self.click_button("stop", 8.0).await?;
+        self.press_panel_button("stop", 8.0).await?;
         Ok(r)
     }
 }
