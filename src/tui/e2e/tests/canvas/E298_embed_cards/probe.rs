@@ -30,7 +30,9 @@ const OTHER: &str = "other_e298";
 const TERM: &str = "term_e298";
 
 fn call(name: &str, args: &Value) -> String {
-    json!({"name": name, "arguments": args}).to_string()
+    let mut payload = args.clone();
+    payload["type"] = json!(name);
+    json!({"name": "send", "arguments": {"routing": {"target_id": CHAT}, "payload": payload}}).to_string()
 }
 
 fn chat_record(id: &str, endpoint: &str, x: i64) -> Value {
