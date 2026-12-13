@@ -64,7 +64,7 @@ async fn run(rig: &mut Rig, r: &mut Checks, info: &mut Map<String, Value>) -> Re
         let dock = ui.at(&[fantastic_e2e::ui::Q::part("dock")]);
         let dr = dock.rect().await?.ok_or("no dock")?;
         drag(&pg, &ui, "g_c", (dr.x + dr.w * 0.95, dr.y + dr.h * 0.5)).await?;
-        let split = ui.until(20.0, || async { Ok(ui.at(&[fantastic_e2e::ui::Q::part("leaf")]).present().await?) }).await?;
+        let split = ui.until(20.0, || async { ui.at(&[fantastic_e2e::ui::Q::part("leaf")]).present().await }).await?;
         r.set("b1 an edge drop makes a split", split);
         // c) the stream stays live after a tab switch
         let before = tick(&ui, "g_b").await?;
@@ -82,7 +82,7 @@ async fn run(rig: &mut Rig, r: &mut Checks, info: &mut Map<String, Value>) -> Re
         // e) reload
         pg.js("location.reload()").await?;
         ui.until(30.0, || canvas.present()).await?;
-        r.set("e1 a reload keeps the dock", ui.until(30.0, || async { Ok(ui.at(&[fantastic_e2e::ui::Q::part("dock")]).present().await?) }).await?);
+        r.set("e1 a reload keeps the dock", ui.until(30.0, || async { ui.at(&[fantastic_e2e::ui::Q::part("dock")]).present().await }).await?);
         // f) cleanup
         for c in CELLS {
             rig.web_call(CANVAS, CANVAS, json!({"type": "delete", "id": c})).await?;
