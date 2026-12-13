@@ -331,10 +331,10 @@ async fn drive(rig: &mut Rig, pg: &Page, r: &mut Checks, info: &mut Map<String, 
     r.set("3d a folder opens in place", pg.until_fn(20.0, || async { files.row("docs/a.md").present().await }).await?);
 
     let before = canvas.cells().await?.len();
-    list.click("user").await?;
-    r.set("4b opens its view: a cell is drawn", pg.until_fn(20.0, || async { Ok(canvas.cells().await?.len() > before) }).await?);
+    list.click(B).await?;
+    r.set("4b a click on a chat row opens its view: a cell is drawn", pg.until_fn(20.0, || async { Ok(canvas.cells().await?.len() > before) }).await?);
     r.set("4b2 as a cell, not full screen", !canvas.full_view().await?);
-    r.set("4c and the row is selected", pg.until_fn(10.0, || async { Ok(list.selected().await?.as_deref() == Some("user")) }).await?);
+    r.set("4c and the row is selected", pg.until_fn(10.0, || async { Ok(list.selected().await?.as_deref() == Some(B)) }).await?);
 
     let before = canvas.cells().await?.len();
     files.open("docs/a.md").await?;
@@ -362,13 +362,12 @@ async fn drive(rig: &mut Rig, pg: &Page, r: &mut Checks, info: &mut Map<String, 
     Ok(())
 }
 
-/// The two chats, seeded under the canvas. A may hand B work, so A holds a `send` line on B:
-/// the page's create hands out only lines on agents it holds or that the same call makes (#918),
-/// so the line is part of A's seeded record.
+/// The two chats, made as the canvas makes every AI (its `create`, the page's web_call). A may
+/// hand B work, so A's record holds a `send` line on B: B is made first, by the same canvas.
 async fn make_chats(rig: &mut Rig, stub_url: &str, info: &mut Map<String, Value>) -> Result<()> {
     let asks = json!({"call": ["inquiry", "inquiries"]});
-    let b = rig.seed("canvas_root", &chat_record(B, stub_url, &json!({"user": asks}))).await?;
-    let a = rig.seed("canvas_root", &chat_record(A, stub_url, &json!({"user": asks, B: {"call": ["send"]}}))).await?;
+    let b = rig.web_call("canvas_root", "canvas_root", json!({"type": "create", "record": chat_record(B, stub_url, &json!({"user": asks}))})).await?;
+    let a = rig.web_call("canvas_root", "canvas_root", json!({"type": "create", "record": chat_record(A, stub_url, &json!({"user": asks, B: {"call": ["send"]}}))})).await?;
     info.insert("made".into(), json!([b, a]));
     Ok(())
 }

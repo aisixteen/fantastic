@@ -1064,7 +1064,7 @@ impl<'p> AgentsList<'p> {
     /// As [`Part::type_text`].
     pub async fn set_filter(&self, text: &str) -> crate::Result<()> {
         let f = self.ui.at(&[Self::root(), Q::part("filter")]);
-        f.eval("(i) => { i.value = ''; i.dispatchEvent(new Event('input', {bubbles: true})); }").await?;
+        f.eval("(i) => { i.value = ''; i.dispatchEvent(new Event('input', {bubbles: true})); return true; }").await?;
         if text.is_empty() {
             return Ok(());
         }
