@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { leaf, members } from "../src/bundles/canvas/dock.js";
-import { GROUP, bookWith, columnsOf, columnsRead, dockedOf, dropSteps, isGroup, marksOf, onlyAgent, outSteps, pickTarget, releaseSteps, shownAs, swept } from "../src/bundles/canvas/dock_state.js";
+import { GROUP, bookWith, dockedOf, dropSteps, isGroup, marksOf, onlyAgent, outSteps, pickTarget, releaseSteps, shownAs, swept } from "../src/bundles/canvas/dock_state.js";
 
 // THE DOCK'S PAGE STATE (#1099): which cells a group hides, where a drop lands and what it does.
 
@@ -81,26 +81,6 @@ test("dragging a member out onto empty canvas: it leaves its group, then its own
   assert.equal(onlyAgent([{ kind: "agent", id: "a" }]), "a");
   assert.equal(onlyAgent(items), null);
   assert.equal(onlyAgent([{ kind: "file", path: "x" }]), null);
-});
-
-test("the column view: every shown cell a column of one split row; tabs the browser kept stay; gone cells go; new ones join at the end", () => {
-  assert.deepEqual(columnsOf(null, ["a", "b", "c"]), { kind: "split", dir: "row", sizes: [1 / 3, 1 / 3, 1 / 3], items: [leaf("a"), leaf("b"), leaf("c")] });
-  assert.deepEqual(columnsOf(null, ["a"]), leaf("a"));
-  assert.equal(columnsOf(null, []), null);
-  const kept = { kind: "split", dir: "row", sizes: [0.5, 0.5], items: [tabs(["a", "b"], 1), leaf("c")] };
-  assert.deepEqual(columnsOf(kept, ["a", "b", "c"]), kept);
-  const grown = columnsOf(kept, ["a", "b", "c", "d"]);
-  assert.deepEqual(members(grown), ["a", "b", "c", "d"]);
-  assert.equal(grown.items[0].kind, "tabs", "the column with tabs stays");
-  assert.ok(Math.abs(grown.sizes.reduce((x, y) => x + y, 0) - 1) < 1e-9);
-  assert.deepEqual(members(columnsOf(kept, ["c"])), ["c"], "the cells it names that are not shown go");
-  assert.deepEqual(columnsOf(tabs(["a", "b"], 1), ["a", "b", "c"]).items.map((n) => n.kind), ["tabs", "leaf"], "a lone tree is the first column");
-});
-
-test("the browser's column tree is read back or is none", () => {
-  assert.deepEqual(columnsRead(JSON.stringify(tabs(["a", "b"]))), tabs(["a", "b"]));
-  assert.equal(columnsRead("not json"), null);
-  assert.equal(columnsRead(""), null);
 });
 
 test("the dock's style names no colour of its own: every one is a skin token", () => {

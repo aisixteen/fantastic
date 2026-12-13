@@ -247,6 +247,7 @@ agents:
                 py_agent.tools: &py_agent {command: "*", args: "*", verbs: "*", renderer: "*", folder: "*", inherit_env: "*", env: "*", starter: "*", display_name: "*", delete_lock: "*"}
                 mcp_client.tools: {url: "*", credentials: "*", display_name: "*", delete_lock: "*"}
                 canvas.tools: {main: false, display_name: "*", delete_lock: "*"}
+                view_group.tools: {layout: "*", display_name: "*", delete_lock: "*"}
           # the cap of the line a file view's create forces
           files: {call: [list, read, watch_path, unwatch_path, watch]}
           # the static files it serves (`GET /static_files/file/<path>`, as itself)
@@ -296,6 +297,7 @@ agents:
                     py_agent.tools: *py_agent
                     mcp_client.tools: {url: "*", credentials: "*", display_name: "*", delete_lock: "*"}
                     canvas.tools: {main: false, display_name: "*", delete_lock: "*"}
+                    view_group.tools: {layout: "*", display_name: "*", delete_lock: "*"}
               page_credentials: {call: [set]}
               # the sidebar beside the canvas: its lists draw by their own renderers (#904)
               sidebar: {call: [web_call, reflect, watch]}
@@ -372,6 +374,7 @@ agents:
                 py_agent.tools: {command: "*", args: "*", verbs: "*", renderer: "*", folder: "*", inherit_env: "*", env: "*", starter: "*", display_name: "*", delete_lock: "*"}
                 mcp_client.tools: {url: "*", credentials: "*", display_name: "*", delete_lock: "*", can: "*"}
                 canvas.tools: {main: false, display_name: "*", delete_lock: "*", memory_store_id: "*", file_bridge_id: "*", system_prompt_file: "*", person_id: "*", can: "*"}
+                view_group.tools: {layout: "*", display_name: "*", delete_lock: "*", can: "*"}
           # a chat's store line (its rows, `copy` of them to a fork it makes) and the
           # canvas's own state
           memory: {call: [append, read, copy, search, put_bytes, get_bytes]}
