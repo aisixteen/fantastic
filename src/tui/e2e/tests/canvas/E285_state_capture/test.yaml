@@ -1,0 +1,9 @@
+# WHAT to measure and HOW LONG to allow — never a model or an endpoint. Scripted: no model.
+id: state_capture
+group: canvas
+title: "state capture (#927): the canvas page taken through its named states by the debug hook (fit, col and spatial; each skin; wide and narrow; no agent, one and many; the popup; the file preview), a PNG and a manifest kept per state, each manifest true to its spec and no picture blank; run.json and the contact sheet written"
+runner: probe.rs
+costs: free
+limits:
+  seconds: 2400
+env: {}
