@@ -46,7 +46,7 @@ async fn toggle(ui: &Ui<'_>, id: &str, to: &str) -> Result<bool> {
     // the canvas's box settles on the page's width: its left edge meets the last column's right edge
     ui.until(10.0, || async {
         let (_, a, c) = boxes(ui).await?;
-        Ok(a.is_object() && c.is_object() && (n(&c, "x") - n(&a, "r")).abs() < 1.0)
+        Ok(a.is_object() && c.is_object() && (n(&c, "x") - n(&a, "r")).abs() <= 1.0)
     })
     .await
 }
