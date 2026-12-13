@@ -248,3 +248,65 @@ fn provider_ratatui_view_draws_default_and_models() {
         assert!(text.contains(want), "{want} missing in:\n{text}");
     }
 }
+
+/// IMAGES (#622) on the OpenAI wire: a message whose image parts carry their bytes is
+/// sent with `content` as parts, each image an `image_url` with a `data:` URL before the
+/// text; a message with no image keeps its string `content`, and a message whose image
+/// went as alt text (no `images`) stays plain text.
+#[tokio::test]
+async fn an_image_reaches_the_wire_as_an_image_url_part_before_the_text() {
+    use wiremock::matchers::method;
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+    let server = MockServer::start().await;
+    let sse = "data: {\"choices\":[{\"delta\":{\"content\":\"ok\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n";
+    Mock::given(method("POST"))
+        .respond_with(ResponseTemplate::new(200).insert_header("content-type", "text/event-stream").set_body_string(sse))
+        .mount(&server)
+        .await;
+    let meta = json!({"endpoint": format!("{}/v1", server.uri()), "model": "m"});
+    let p = build_provider_with(meta.as_object().cloned().unwrap(), Arc::new(NoKey));
+    let sent = [
+        json!({"role": "user", "content": "look", "images": [{"type": "image", "ref": 5, "media_type": "image/png", "data": "/wAQ"}]}),
+        json!({"role": "assistant", "content": "seen"}),
+        json!({"role": "user", "content": "[image 6: a red door]"}),
+    ];
+    let mut s = p.chat(&sent, None).await.expect("pass");
+    while s.next().await.is_some() {}
+    let req = server.received_requests().await.unwrap();
+    let body: Value = serde_json::from_slice(&req[0].body).unwrap();
+    assert_eq!(
+        body["messages"],
+        json!([
+            {"role": "user", "content": [
+                {"type": "image_url", "image_url": {"url": "data:image/png;base64,/wAQ"}},
+                {"type": "text", "text": "look"},
+            ]},
+            {"role": "assistant", "content": "seen"},
+            {"role": "user", "content": "[image 6: a red door]"},
+        ])
+    );
+}
+
+/// The binary entry (#622): a `complete` with `image` keeps its bytes for the request's
+/// `complete`, answers `{rid, image, bytes}` and calls no model; without the bytes it is
+/// refused naming `data`.
+#[tokio::test]
+async fn an_image_on_the_binary_path_is_kept_for_its_request() {
+    use fantastic_kernel::bundle::Handler as _;
+    let kernel = Arc::new(fantastic_kernel::Kernel::new());
+    let agent = fantastic_kernel::AgentId::from("o1");
+    let call = || {
+        provider::Call::Complete(
+            serde_json::from_value(json!({"rid": "c~1", "image": {"ref": "5", "media_type": "image/png"}})).unwrap(),
+        )
+    };
+    let body = fantastic_kernel::outcome::Blob::key("data", vec![0xff, 0x00, 0x10]);
+    let (r, out) = OpenAiBackendBundle.handle_binary(&agent, call(), Some(body), &kernel).await.unwrap();
+    assert_eq!(r, Some(json!({"rid": "c~1", "image": "5", "bytes": 3})));
+    assert!(out.is_none());
+    assert!(!fantastic_ai::image_bytes::take(&kernel, "o1", "c~1").is_empty());
+    let (r, _) = OpenAiBackendBundle.handle_binary(&agent, call(), None, &kernel).await.unwrap();
+    let r = r.unwrap();
+    assert_eq!(r["arg"], "data", "{r}");
+    assert_eq!(r["reason"], fantastic_kernel::refusal::MISSING_ARG, "{r}");
+}

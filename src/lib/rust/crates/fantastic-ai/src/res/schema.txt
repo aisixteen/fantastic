@@ -334,6 +334,9 @@ A pass's output budget (tokens); unset, the backend's default for its server.
 @@ verb.complete.rid
 Tags every token event.
 
+@@ verb.capabilities
+What this provider's models can do: {capabilities: {<model>: {images, max_images, max_bytes, max_pixels}}, model}. A chat asks it at its first pass and whenever its provider or model changes. Image support is set in the provider's `capabilities` setting; a model it does not name has no images.
+
 @@ verb.models
 The models this provider serves and its default. Returns {models, default}.
 

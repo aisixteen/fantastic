@@ -19,6 +19,10 @@
 //! array is sent and NO `tool_calls` are read — tool-calling is RAW
 //! prompt-and-parse owned by ai-core (the model writes its calls
 //! in the content text).
+//!
+//! IMAGES (#622): a request's image bytes come on the binary path
+//! ([`fantastic_ai::image_bytes`]); a message with images is sent with ollama's
+//! `images` field, each image its base64 bytes, and its text as `content`.
 
 #![deny(missing_docs)]
 
@@ -149,17 +153,9 @@ impl Provider for OllamaProvider {
         } else if let Some(n) = self.num_predict {
             options.insert("num_predict".to_string(), json!(n));
         }
-        // the agent's cache marks are anthropic's; ollama takes role and content only
-        let messages: Vec<Value> = messages
-            .iter()
-            .map(|m| {
-                let mut m = m.clone();
-                if let Some(o) = m.as_object_mut() {
-                    o.remove(fantastic_ai::caching::CACHE_MARK);
-                }
-                m
-            })
-            .collect();
+        // the agent's cache marks are anthropic's; ollama takes role and content, and a
+        // message's images as its `images` (#622)
+        let messages: Vec<Value> = messages.iter().map(ollama_message).collect();
         let mut body = json!({
             "model": self.model,
             "messages": messages,
@@ -400,6 +396,26 @@ fn decode_chunk_into(
 // ── bundle impl ─────────────────────────────────────────────────────
 
 /// What the bundle is for — its one short man text.
+/// A pass's message in ollama's `/api/chat` form: role and content, with no cache
+/// mark; a message with images (#622) carries them as `images`, each its base64 bytes
+/// ([`fantastic_ai::image_bytes::parts`]), its text staying `content`. A message with
+/// none has no `images`.
+fn ollama_message(m: &Value) -> Value {
+    let images: Vec<Value> = fantastic_ai::image_bytes::parts(m)
+        .into_iter()
+        .map(|(_, b64)| json!(b64))
+        .collect();
+    let mut m = m.clone();
+    if let Some(o) = m.as_object_mut() {
+        o.remove(fantastic_ai::caching::CACHE_MARK);
+        o.remove("images");
+        if !images.is_empty() {
+            o.insert("images".into(), Value::Array(images));
+        }
+    }
+    m
+}
+
 const MAN: &str = include_str!("res/man.txt");
 
 /// The fields an ollama_backend record carries.
@@ -488,6 +504,25 @@ impl Handler for OllamaBackendBundle {
             || reflect_reply(agent_id, kernel),
         )
         .await
+    }
+
+    /// An image's bytes for a request (#622): a `complete` with `image`, the bytes the
+    /// body at `data`, kept for the `complete` of its `rid`
+    /// ([`fantastic_ai::image_bytes::on_binary`]). Every other call is `handle`'s.
+    async fn handle_binary(
+        &self,
+        agent_id: &AgentId,
+        call: Self::Call,
+        body: Option<fantastic_kernel::outcome::Blob>,
+        kernel: &Arc<Kernel>,
+    ) -> Result<(Reply, Option<fantastic_kernel::outcome::Blob>), BundleError> {
+        if let provider::Call::Complete(a) = &call {
+            let image = a.image.as_ref();
+            if let Some(r) = fantastic_ai::image_bytes::on_binary(kernel, agent_id.as_str(), BACKEND, &a.rid, image, body) {
+                return Ok((Some(r), None));
+            }
+        }
+        Ok((Handler::handle(self, agent_id, call, kernel).await?, None))
     }
 
     async fn on_delete(&self, agent_id: &AgentId, kernel: &Arc<Kernel>) -> Result<(), BundleError> {

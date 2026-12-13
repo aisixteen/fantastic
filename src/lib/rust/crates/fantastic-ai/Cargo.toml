@@ -32,6 +32,9 @@ minijinja = { version = "=2.24.0", features = ["json", "loop_controls", "builtin
 minijinja-contrib = { version = "=2.24.0", features = ["pycompat"] }
 # Decode and downscale an attached image to the model's limits (#622).
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
+# A request's image bytes as base64, for the backends' wire forms (#622); the version
+# the anthropic backend already takes.
+base64 = "0.22"
 
 [features]
 # the test fixtures a dependent crate's tests build on; nothing ships them

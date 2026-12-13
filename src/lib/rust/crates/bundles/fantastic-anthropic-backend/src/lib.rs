@@ -36,7 +36,6 @@
 #![deny(missing_docs)]
 
 use async_trait::async_trait;
-use base64::Engine;
 use fantastic_ai::caching;
 use fantastic_ai::credentials::KeySource;
 use fantastic_ai::provider::{
@@ -49,7 +48,6 @@ use fantastic_ai::think::ThinkWrap;
 use fantastic_ai::USAGE_KEYS;
 use fantastic_ai::{agent_loop::BackendConfig, helpers, verbs};
 use fantastic_kernel::bundle::{BundleError, Handler, Reply};
-use fantastic_kernel::refusal::{refusal_hint, with, MISSING_ARG};
 use schemars::JsonSchema;
 use serde::Deserialize;
 use fantastic_kernel::{AgentId, Item, Kernel, Status, TaskId};
@@ -57,7 +55,7 @@ use futures_util::StreamExt;
 use serde_json::{json, Map, Value};
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 pub mod server;
 
@@ -86,7 +84,7 @@ const CFG: BackendConfig = BackendConfig {
 /// separated. The cache marks are not read: see [`to_wire`].
 #[must_use]
 pub fn to_messages(messages: &[Value]) -> (String, Vec<Value>) {
-    let (system, _, messages) = to_wire(messages, false, &Images::default());
+    let (system, _, messages) = to_wire(messages, false);
     (system, messages)
 }
 
@@ -102,10 +100,11 @@ pub fn to_messages(messages: &[Value]) -> (String, Vec<Value>) {
 /// before it (see [`cut_blocks`]), so that marker sits a blank line after its text.
 ///
 /// A message may carry `images`: its image parts (`{type: "image", ref, media_type, ..}`),
-/// whose bytes came on the binary path for this request ([`Images`]). Each becomes a
-/// base64 image block placed before the text of that message, and the message's `content`
-/// is then the array of blocks. A message with no image renders exactly as before.
-fn to_wire(messages: &[Value], marks: bool, images: &Images) -> (String, bool, Vec<Value>) {
+/// each with its bytes as base64 under `data`, given to it by the pass from the binary path
+/// ([`fantastic_ai::image_bytes`]). Each becomes a base64 image block placed before the
+/// text of that message, and the message's `content` is then the array of blocks. A
+/// message with no image renders exactly as before.
+fn to_wire(messages: &[Value], marks: bool) -> (String, bool, Vec<Value>) {
     let mut system_marked = false;
     let mut systems: Vec<String> = Vec::new();
     let mut merged: Vec<(String, Vec<Row>)> = Vec::new();
@@ -117,11 +116,7 @@ fn to_wire(messages: &[Value], marks: bool, images: &Images) -> (String, bool, V
             Some(v) => fantastic_ai::helpers::shown(v),
         };
         let marked = marks && m.get(caching::CACHE_MARK).and_then(Value::as_bool) == Some(true);
-        let blocks = if role == "system" {
-            Vec::new()
-        } else {
-            images.blocks_of(m)
-        };
+        let blocks = if role == "system" { Vec::new() } else { image_blocks(m) };
         match role {
             "system" => {
                 if !content.is_empty() {
@@ -191,60 +186,20 @@ fn text_blocks(rows: &[(String, bool)], keep_blank: bool) -> Vec<Value> {
         .collect()
 }
 
-/// The bytes of a request's images, from the binary path: `ref` (as text) → the
-/// image's media type and bytes. A message's `images` name them by `ref`.
-#[derive(Default, Clone)]
-struct Images(HashMap<String, (String, fantastic_kernel::Bytes)>);
-
-/// The key an image's `ref` goes by, whatever JSON type the chat's store gave it.
-fn ref_key(v: &Value) -> String {
-    v.as_str().map_or_else(|| v.to_string(), String::from)
+/// The image blocks of `message`, in order: `{"type":"image","source":{"type":"base64",
+/// "media_type":…,"data":…}}`, one for each image part that carries its bytes
+/// ([`fantastic_ai::image_bytes::parts`]).
+fn image_blocks(message: &Value) -> Vec<Value> {
+    fantastic_ai::image_bytes::parts(message)
+        .into_iter()
+        .map(|(media, data)| json!({"type": "image", "source": {"type": "base64", "media_type": media, "data": data}}))
+        .collect()
 }
-
-impl Images {
-    /// The image blocks of `message`, in order: `{"type":"image","source":{"type":"base64",
-    /// "media_type":…,"data":…}}`. A part whose bytes did not arrive makes no block
-    /// ([`Self::missing`] names it before the request is sent).
-    fn blocks_of(&self, message: &Value) -> Vec<Value> {
-        let Some(parts) = message.get("images").and_then(Value::as_array) else {
-            return Vec::new();
-        };
-        parts
-            .iter()
-            .filter_map(|p| {
-                let (media, bytes) = self.0.get(&ref_key(p.get("ref")?))?;
-                Some(
-                    json!({"type": "image", "source": {"type": "base64", "media_type": media,
-                    "data": base64::engine::general_purpose::STANDARD.encode(bytes)}}),
-                )
-            })
-            .collect()
-    }
-
-    /// The first image ref a message names whose bytes did not arrive.
-    fn missing(&self, messages: &[Value]) -> Option<String> {
-        messages
-            .iter()
-            .filter_map(|m| m.get("images").and_then(Value::as_array))
-            .flatten()
-            .filter_map(|p| p.get("ref"))
-            .map(ref_key)
-            .find(|k| !self.0.contains_key(k))
-    }
-}
-
-/// The images that arrived on the binary path, kept until their `complete` takes them
-/// (every `complete` does, whatever its outcome): `(this provider agent, rid)` → when
-/// the last image arrived, and the images of that request. An entry whose `complete`
-/// never came is dropped once it is older than the request timeout.
-type Stash = HashMap<(String, String), (Instant, Images)>;
 
 /// What this backend keeps for the agents of ONE kernel ([`Kernel::extension`]): two
 /// kernels in one process never see each other's images, counts or budgets.
 #[derive(Default)]
 pub(crate) struct Shared {
-    /// The images that arrived and wait for their `complete`.
-    stash: Mutex<Stash>,
     /// Each agent's counts since this kernel booted, keyed by id: the provider adds to
     /// it, the verbs read it (`usage_since_boot`).
     usage: Mutex<HashMap<String, Arc<Mutex<Usage>>>>,
@@ -260,41 +215,6 @@ pub(crate) struct Shared {
 /// This backend's state on `kernel`.
 pub(crate) fn shared(kernel: &Kernel) -> Arc<Shared> {
     kernel.extension::<Shared>("anthropic.state")
-}
-
-/// Keep one image's bytes for the request `rid` of this provider.
-fn stash_image(
-    kernel: &Kernel,
-    agent: &str,
-    rid: &str,
-    image_ref: &Value,
-    media_type: &str,
-    bytes: fantastic_kernel::Bytes,
-) {
-    let max_age = Duration::from_secs_f64(fantastic_ai::constants::SEND_TIMEOUT_SECS);
-    let now = Instant::now();
-    let shared = shared(kernel);
-    let mut held = shared.stash.lock().expect("image stash poisoned");
-    held.retain(|_, (at, _)| now.duration_since(*at) < max_age);
-    let entry = held
-        .entry((agent.to_string(), rid.to_string()))
-        .or_insert_with(|| (now, Images::default()));
-    entry.0 = now;
-    entry
-        .1
-         .0
-        .insert(ref_key(image_ref), (media_type.to_string(), bytes));
-}
-
-/// The images kept for the request `rid`, taken out of the stash (none: empty).
-fn take_images(kernel: &Kernel, agent: &str, rid: &str) -> Images {
-    shared(kernel)
-        .stash
-        .lock()
-        .expect("image stash poisoned")
-        .remove(&(agent.to_string(), rid.to_string()))
-        .map(|(_, images)| images)
-        .unwrap_or_default()
 }
 
 /// A merged message cut at the end of each flagged row: `(block text, ends a flagged
@@ -860,15 +780,13 @@ struct AnthropicProvider {
     agent_id: String,
     /// The chat that sent this `complete` (the `rid`'s prefix); its counts go to `by_agent`.
     caller: Option<String>,
-    /// The images of this request, as they arrived on the binary path.
-    images: Images,
 }
 
 impl AnthropicProvider {
     /// The request body.
     fn body(&self, messages: &[Value], max_tokens: Option<i64>) -> Value {
         // the agent's marks, exactly: none of the backend's own
-        let (system, system_marked, messages) = to_wire(messages, true, &self.images);
+        let (system, system_marked, messages) = to_wire(messages, true);
         let call_max = max_tokens.unwrap_or(self.max_tokens);
         let mut body = Map::new();
         body.insert("model".into(), json!(self.model));
@@ -925,11 +843,6 @@ impl Provider for AnthropicProvider {
         messages: &[Value],
         max_tokens: Option<i64>,
     ) -> Result<ProviderStream, ProviderError> {
-        if let Some(r) = self.images.missing(messages) {
-            return Err(ProviderError::raised(format!(
-                "{NAME}: image ref {r} of this request did not arrive on the binary path"
-            )));
-        }
         let body = self.body(messages, max_tokens);
         let client = reqwest::Client::builder()
             .connect_timeout(Duration::from_secs_f64(CONNECT_TIMEOUT))
@@ -1474,7 +1387,6 @@ fn build_provider_with(
     meta: Map<String, Value>,
     key: Arc<dyn KeySource>,
     caller: Option<String>,
-    images: Images,
 ) -> Arc<dyn Provider> {
     let built = (|| -> Result<AnthropicProvider, ProviderError> {
         Ok(AnthropicProvider {
@@ -1509,7 +1421,6 @@ fn build_provider_with(
                 .map(String::from),
             agent_id: agent_id.as_str().to_string(),
             caller,
-            images,
         })
     })();
     match built {
@@ -1579,10 +1490,6 @@ fn reflect_reply(agent_id: &AgentId, kernel: &Kernel, capabilities: Value) -> Va
     Value::Object(out)
 }
 
-/// The params-store setting that overrides the static capability entries: a map of
-/// model to `{images, max_images, max_bytes, max_pixels}`, as `reflect` shows them.
-const CAPABILITIES_FIELD: &str = "capabilities";
-
 /// What the API takes of images, for a Claude model that sees them: up to 100 images
 /// a request, 5 MB each, and about 1.15 megapixels each (a larger image is scaled
 /// down by the API anyway, so the chat sends it at this size).
@@ -1628,41 +1535,15 @@ fn static_capability(model: &str) -> Value {
     json!({"images": true, "max_images": max_images, "max_bytes": max_bytes, "max_pixels": max_pixels})
 }
 
-/// `reflect`'s and `capabilities`' map: `{<model>: {images, max_images, max_bytes, max_pixels}}`
-/// for the models the record lists, its own model and its default, and any model the
-/// `capabilities` setting in the params store names. A model's entry is the setting's
-/// when it has one, else the static one; an unknown model has `images: false`.
-///
-/// The setting and the default are reads, STEPS (#795): `next` gets the map.
+/// `reflect`'s and `capabilities`' map, from [`fantastic_ai::remote_provider::capabilities_of`]
+/// with this backend's static entries ([`static_capability`]).
 async fn capabilities_of<R, F, Fut>(agent_id: &AgentId, kernel: &Arc<Kernel>, rec: R, next: F)
 where
     R: Send + 'static,
     F: FnOnce(R, Value) -> Fut + Send + 'static,
     Fut: std::future::Future<Output = ()> + Send + 'static,
 {
-    let (id, k) = (agent_id.clone(), Arc::clone(kernel));
-    fantastic_ai::remote_provider::setting(agent_id, kernel, CAPABILITIES_FIELD, rec, move |rec, kept| async move {
-        let kept = kept.and_then(|v| v.as_object().cloned()).unwrap_or_default();
-        let (id2, k2) = (id.clone(), Arc::clone(&k));
-        fantastic_ai::remote_provider::default_model(&id2, &k2, rec, move |rec, default| async move {
-            let meta = helpers::agent_meta(&id, &k);
-            let mut models = fantastic_ai::remote_provider::listed_models(&meta);
-            models.extend(meta.get("model").and_then(Value::as_str).map(String::from));
-            models.extend(default);
-            models.extend(kept.keys().cloned());
-            let mut out = Map::new();
-            for m in models.into_iter().filter(|m| !m.is_empty()) {
-                let entry = kept
-                    .get(&m)
-                    .cloned()
-                    .unwrap_or_else(|| static_capability(&m));
-                out.insert(m, entry);
-            }
-            next(rec, Value::Object(out)).await;
-        })
-        .await;
-    })
-    .await;
+    fantastic_ai::remote_provider::capabilities_of(agent_id, kernel, static_capability, rec, next).await;
 }
 
 /// Refuse a write this backend cannot honour, AT THE WRITE, on the MERGED record —
@@ -1839,8 +1720,9 @@ impl Handler for AnthropicBundle {
 
     /// An image's bytes for a request: a `complete` header `{rid, image: {ref,
     /// media_type}}` with the bytes as the body at `data`. They are kept for the
-    /// `complete` of that `rid` (one item per image, sent before it); no pass runs.
-    /// Every other call is `handle`'s, its body dropped.
+    /// `complete` of that `rid` (one item per image, sent before it); no pass runs
+    /// ([`fantastic_ai::image_bytes::on_binary`]). Every other call is `handle`'s, its
+    /// body dropped.
     async fn handle_binary(
         &self,
         agent_id: &AgentId,
@@ -1848,26 +1730,13 @@ impl Handler for AnthropicBundle {
         body: Option<fantastic_kernel::outcome::Blob>,
         kernel: &Arc<Kernel>,
     ) -> Result<(Reply, Option<fantastic_kernel::outcome::Blob>), BundleError> {
-        let declared::Call::Complete(a) = &call else {
-            let reply = Handler::handle(self, agent_id, call, kernel).await?;
-            return Ok((reply, None));
-        };
-        let Some(image) = a.image.as_ref() else {
-            let reply = Handler::handle(self, agent_id, call, kernel).await?;
-            return Ok((reply, None));
-        };
-        let Some(bytes) = body.and_then(|b| b.into_at("data")) else {
-            let mut r = refusal_hint(
-                MISSING_ARG,
-                format!("{NAME}: complete image: the image bytes are required as the body at `data`"),
-                "send the image's bytes as the call's binary body at `data`",
-            );
-            with(&mut r, "arg", json!("data"));
-            return Ok((Some(r), None));
-        };
-        let n = bytes.len();
-        stash_image(kernel, agent_id.as_str(), &a.rid, &json!(image.image_ref), &image.media_type, bytes);
-        Ok((Some(json!({"rid": a.rid, "image": image.image_ref, "bytes": n})), None))
+        if let declared::Call::Complete(a) = &call {
+            let image = a.image.as_ref();
+            if let Some(r) = fantastic_ai::image_bytes::on_binary(kernel, agent_id.as_str(), NAME, &a.rid, image, body) {
+                return Ok((Some(r), None));
+            }
+        }
+        Ok((Handler::handle(self, agent_id, call, kernel).await?, None))
     }
 
     async fn on_delete(&self, agent_id: &AgentId, kernel: &Arc<Kernel>) -> Result<(), BundleError> {
@@ -1916,9 +1785,8 @@ async fn run_verb(agent_id: &AgentId, call: declared::Call, kernel: &Arc<Kernel>
         }
         Call::UsageVerb(_) => settle.reply(usage_reply(agent_id, kernel)),
         Call::Complete(a) => {
-            // A `complete` takes its request's images out of the stash here, before any
-            // path that can refuse or fail it, so none keeps them.
-            let images = take_images(kernel, agent_id.as_str(), &a.rid);
+            // its request's images are taken by `complete_verb` before any path that can
+            // refuse or fail it, so none keeps them (`fantastic_ai::image_bytes`)
             // The API is read for what the record leaves to it before a pass runs (with
             // the key read for it, a step); an API that does not answer refuses the verb,
             // naming the field. The model of the pass, as `complete` resolves it: the
@@ -1943,7 +1811,7 @@ async fn run_verb(agent_id: &AgentId, call: declared::Call, kernel: &Arc<Kernel>
                 kernel,
                 Some(KEYS),
                 Some(prepare),
-                move |m, key| build_provider_with(&id, &k, m, key, caller, images),
+                move |m, key| build_provider_with(&id, &k, m, key, caller),
                 settle,
             )
             .await;

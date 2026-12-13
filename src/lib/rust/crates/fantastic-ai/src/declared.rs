@@ -410,6 +410,7 @@ pub mod provider {
         texts: crate::SCHEMA_TEXTS;
         "boot" => Boot,
         "complete" => Complete,
+        "capabilities" => Capabilities,
         "models" => Models,
         "set_default_model" => SetDefaultModel,
     }

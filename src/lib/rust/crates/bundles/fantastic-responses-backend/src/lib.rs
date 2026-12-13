@@ -27,6 +27,10 @@
 //!
 //! THE EFFORT (#965): the pass's effort is sent as `reasoning: {effort}` (`low|medium|high`;
 //! our `max` is its `high`); no effort, none is sent. `sampling` may not set `reasoning`.
+//!
+//! IMAGES (#622): a request's image bytes come on the binary path
+//! ([`fantastic_ai::image_bytes`]); a user message with images is sent with an
+//! `input_image` part per image (a `data:` URL) before its `input_text`.
 
 #![deny(missing_docs)]
 
@@ -158,7 +162,9 @@ fn drop_cached_client(kernel: &Kernel, self_id: &AgentId) {
 /// The LAST system message wins and a falsy one means
 /// no `instructions` key at all; a falsy user/assistant content becomes
 /// `(no content)`; every other role is dropped. Tool calls and replies are already
-/// inline text, so there is no function_call/function_call_output translation.
+/// inline text, so there is no function_call/function_call_output translation. A user
+/// message's images (#622) are `input_image` parts, a `data:` URL each, before its text,
+/// which is left out when empty.
 fn to_responses(messages: &[Value]) -> (Option<Value>, Vec<Value>) {
     let mut instructions: Option<String> = None;
     let mut items: Vec<Value> = Vec::new();
@@ -173,15 +179,25 @@ fn to_responses(messages: &[Value]) -> (Option<Value>, Vec<Value>) {
                 } else {
                     "output_text"
                 };
-                let text = if content.is_empty() {
-                    "(no content)"
+                let mut parts: Vec<Value> = if role == "user" {
+                    fantastic_ai::image_bytes::parts(m)
+                        .into_iter()
+                        .map(|(media, b64)| {
+                            json!({"type": "input_image", "image_url": fantastic_ai::image_bytes::data_url(media, b64)})
+                        })
+                        .collect()
                 } else {
-                    content
+                    Vec::new()
                 };
+                if !content.is_empty() {
+                    parts.push(json!({"type": part, "text": content}));
+                } else if parts.is_empty() {
+                    parts.push(json!({"type": part, "text": "(no content)"}));
+                }
                 items.push(json!({
                     "type": "message",
                     "role": role,
-                    "content": [{"type": part, "text": text}],
+                    "content": parts,
                 }));
             }
             _ => {}
@@ -774,6 +790,25 @@ impl Handler for ResponsesBundle {
         kernel: &Arc<Kernel>,
     ) -> Result<(), BundleError> {
         verbs::on_cancel(agent_id, &task_id.0.to_string(), kernel).await
+    }
+
+    /// An image's bytes for a request (#622): a `complete` with `image`, the bytes the
+    /// body at `data`, kept for the `complete` of its `rid`
+    /// ([`fantastic_ai::image_bytes::on_binary`]). Every other call is `handle`'s.
+    async fn handle_binary(
+        &self,
+        agent_id: &AgentId,
+        call: Self::Call,
+        body: Option<fantastic_kernel::outcome::Blob>,
+        kernel: &Arc<Kernel>,
+    ) -> Result<(Reply, Option<fantastic_kernel::outcome::Blob>), BundleError> {
+        if let provider::Call::Complete(a) = &call {
+            let image = a.image.as_ref();
+            if let Some(r) = fantastic_ai::image_bytes::on_binary(kernel, agent_id.as_str(), BACKEND, &a.rid, image, body) {
+                return Ok((Some(r), None));
+            }
+        }
+        Ok((Handler::handle(self, agent_id, call, kernel).await?, None))
     }
 
     async fn on_delete(&self, agent_id: &AgentId, kernel: &Arc<Kernel>) -> Result<(), BundleError> {
