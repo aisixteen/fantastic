@@ -1,0 +1,11 @@
+# WHAT to measure and HOW LONG to allow. NO MODEL: a scripted OpenAI-compatible chat server
+# (the shared vLLM mock) that records each request, and the kernel's own openai_backend and
+# vllm_backend providers with an ai_chat.tools chat through each, driven over web_rest.
+id: images_openai_wire
+group: backends
+title: "an image attached to a chat reaches an OpenAI-compatible server as an image_url data part before the text when the provider's config says the model takes images, and as alt text only when it says no"
+runner: probe.rs
+runtimes: [rust]
+costs: free
+limits:
+  idle_seconds: 120
