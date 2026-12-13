@@ -355,7 +355,7 @@ async fn run(rig: &mut Rig, c: &Cfg, r: &mut Map<String, Value>, info: &mut Map<
     info.insert("terminals_up".into(), json!(format!("{up}/{vis} on screen ({n} total) in {:.1}s", t0.elapsed().as_secs_f64())));
     r.insert("all_up".into(), json!(up == vis && vis > 0));
     if env_is("LOAD_NOBLUR", "1") {
-        pg.js(&term::css_expr("[data-part=\"frame\"],[data-part=\"frame-head\"]{backdrop-filter:none!important;-webkit-backdrop-filter:none!important}")).await?;
+        pg.js(&term::noblur_expr()).await?;
     }
     // the PTY fit: each grid inside its visible area
     let fit = pg.js(&term::fit_expr()).await?;

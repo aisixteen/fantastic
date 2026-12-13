@@ -430,3 +430,9 @@ pub fn css_experiments() -> Vec<(&'static str, &'static str)> {
         ("frames contained", "[data-part=\"frame\"]{contain:strict}"),
     ]
 }
+
+/// Remove every frame's backdrop blur (an experiment).
+#[must_use]
+pub fn noblur_expr() -> String {
+    css_expr("[data-part=\"frame\"],[data-part=\"frame-head\"]{backdrop-filter:none!important;-webkit-backdrop-filter:none!important}")
+}

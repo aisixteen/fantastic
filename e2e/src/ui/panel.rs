@@ -377,19 +377,6 @@ impl Guest<'_> {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_shadow_eval_binds_document_to_each_root() {
-        let js = shadow_each("document.body.innerText");
-        assert!(js.contains("b.shadowRoot") && js.contains("((document)=>(document.body.innerText))(doc)"), "{js}");
-        assert!(js.contains("t.firstElementChild||t.host"), "{js}");
-    }
-
-}
-
 impl<'p> Ui<'p> {
     /// The rows of the `store` view an agent's own page draws (a page-level host's shadow root).
     ///
@@ -468,4 +455,17 @@ impl<'p> Sidebar<'p> {
         );
         Ok(self.toggle(id).eval(&f).await?.as_bool() == Some(true))
     }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_shadow_eval_binds_document_to_each_root() {
+        let js = shadow_each("document.body.innerText");
+        assert!(js.contains("b.shadowRoot") && js.contains("((document)=>(document.body.innerText))(doc)"), "{js}");
+        assert!(js.contains("t.firstElementChild||t.host"), "{js}");
+    }
+
 }
