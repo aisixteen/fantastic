@@ -14,6 +14,7 @@
 use fantastic_e2e::browser::rig::{py_typed, Rig};
 use fantastic_e2e::cdp::Page;
 use fantastic_e2e::probe::{Ctx, Probe};
+use fantastic_e2e::ui::term;
 use fantastic_e2e::verdict::Outcome;
 use fantastic_e2e::Result;
 use serde_json::{json, Map, Value};
@@ -38,43 +39,6 @@ fn seeds(k: usize) -> Vec<Value> {
         })
         .collect()
 }
-
-// page-side helpers: a terminal's pixels (its canvas drawn into a 2D canvas), their hash,
-// and a per-frame watch for placeholder red over every terminal
-const PAGE: &str = r#"
-window.__fid = (() => {
-  const frames = () => [...document.querySelectorAll('.agent-frame')].filter(f => f.querySelector('.frame-body')?.xterm);
-  const canvasOf = f => f.querySelector('.frame-body').shadowRoot?.querySelector('.xterm-screen canvas:not(.xterm-link-layer)');
-  const scratch = document.createElement('canvas'); const sx = scratch.getContext('2d', { willReadFrequently: true });
-  const pixels = f => { const c = canvasOf(f); if (!c || !c.width) return null;
-    scratch.width = c.width; scratch.height = c.height; sx.clearRect(0, 0, c.width, c.height); sx.drawImage(c, 0, 0);
-    return sx.getImageData(0, 0, c.width, c.height).data; };
-  const hash = d => { let h = 2166136261 >>> 0; for (let i = 0; i < d.length; i += 4) { h ^= d[i] | (d[i+1] << 8) | (d[i+2] << 16) | (d[i+3] << 24); h = Math.imul(h, 16777619) >>> 0; } return h; };
-  const reds = d => { let n = 0; for (let i = 0; i < d.length; i += 4) if (d[i] > 235 && d[i+1] < 25 && d[i+2] < 25 && d[i+3] > 235) n++; return n; };
-  const lit = d => { let n = 0; for (let i = 3; i < d.length; i += 4) if (d[i] > 0) n++; return n; };
-  const state = { frames: 0, redFrames: 0, redMax: 0, redWhere: [] , watching: false };
-  const watch = () => { if (!state.watching) return; state.frames++;
-    for (const f of frames()) { const d = pixels(f); if (!d) continue; const r = reds(d);
-      if (r > 0) { state.redFrames++; state.redMax = Math.max(state.redMax, r); if (state.redWhere.length < 20) state.redWhere.push(`${f.dataset.id}:${r}`); } }
-    requestAnimationFrame(watch); };
-  return {
-    ids: () => frames().map(f => f.dataset.id),
-    snap: () => Object.fromEntries(frames().map(f => { const d = pixels(f); return [f.dataset.id, d ? { h: hash(d), lit: lit(d), red: reds(d) } : null]; })),
-    text: id => { const f = frames().find(x => x.dataset.id === id); const t = f?.querySelector('.frame-body').xterm; if (!t) return '';
-      const b = t.buffer.active; let s = ''; for (let i = 0; i < t.rows; i++) { const l = b.getLine(b.viewportY + i); if (l) s += l.translateToString(true) + '\n'; } return s; },
-    quiet: () => { for (const f of frames()) { const t = f.querySelector('.frame-body').xterm; t.options.cursorBlink = false; t.options.cursorInactiveStyle = 'none'; t.blur?.(); } },
-    clearAtlas: id => { const f = frames().find(x => x.dataset.id === id); f?.querySelector('.frame-body').webgl?.clearTextureAtlas(); },
-    watchStart: () => { state.watching = true; requestAnimationFrame(watch); },
-    watchStop: () => { state.watching = false; return state; },
-    gl: () => ({ ...(globalThis.__fantasticWebgl || {}) }),
-    // the pixels of every terminal kept, then how many changed since (any channel)
-    keep: () => { window.__kept = Object.fromEntries(frames().map(f => [f.dataset.id, pixels(f)?.slice() ?? null])); return true; },
-    changed: () => Object.fromEntries(frames().map(f => { const a = (window.__kept || {})[f.dataset.id], b = pixels(f);
-      if (!a || !b || a.length !== b.length) return [f.dataset.id, -1];
-      let n = 0; for (let i = 0; i < a.length; i += 4) if (a[i] !== b[i] || a[i+1] !== b[i+1] || a[i+2] !== b[i+2] || a[i+3] !== b[i+3]) n++; return [f.dataset.id, n]; })),
-  };
-})();
-"#;
 
 /// Snapshot until two in a row agree (every terminal drawn and still).
 async fn settle(pg: &Page, rounds: usize) -> Result<Value> {
@@ -104,11 +68,11 @@ fn px(ch: &Value, c: &str) -> i64 {
 async fn run(rig: &mut Rig, k: usize, rounds: usize, r: &mut Map<String, Value>, info: &mut Map<String, Value>) -> Result<()> {
     let rp = rig.page(1600, 1000, &[]).await?;
     let pg: &Page = &rp;
-    pg.js(PAGE).await?;
+    pg.js(&term::fidelity_expr()).await?;
     let ids: Vec<String> = seeds(k).iter().map(|c| c["id"].as_str().unwrap_or("").to_string()).collect();
     pg.until(&format!("window.__fid.ids().length >= {k} && window.__fid.ids().every(id => window.__fid.text(id).trim().length > 0)"), 60.0).await?;
     pg.js("window.__fid.quiet()").await?;
-    info.insert("renderer".into(), pg.js("(()=>[...document.querySelectorAll('.agent-frame .frame-body')].some(b=>b.shadowRoot && b.shadowRoot.querySelector('.xterm-screen canvas:not(.xterm-link-layer)')) ? 'canvas' : 'dom')()").await?);
+    info.insert("renderer".into(), pg.js(&term::drawn_by_expr()).await?);
     let mut jobs: Vec<Value> = Vec::new();
     for i in 0..k {
         let bid = format!("exec_bridge_fid{i:03}");
@@ -187,10 +151,10 @@ async fn run(rig: &mut Rig, k: usize, rounds: usize, r: &mut Map<String, Value>,
     pg.js("window.__fid.keep()").await?;
     // each terminal's WebGL addon is a new object once the page has rebuilt it (the addon waits
     // for a restore, then the renderer attaches another): that is the event, not a clock
-    let had_gl = pg.js("(window.__glBefore = [...document.querySelectorAll('.agent-frame')].filter(f => f.querySelector('.frame-body')?.xterm).map(f => f.querySelector('.frame-body').webgl)).filter(Boolean).length").await?;
+    let had_gl = pg.js(&term::webgl_remember_expr()).await?;
     pg.js("window.__fantasticWebgl.loseContext()").await?;
     if had_gl.as_i64().unwrap_or(0) > 0 {
-        pg.until("(() => { const b = window.__glBefore; const now = [...document.querySelectorAll('.agent-frame')].filter(f => f.querySelector('.frame-body')?.xterm).map(f => f.querySelector('.frame-body').webgl); return now.length === b.length && now.every((w, i) => !b[i] || (w && w !== b[i])); })()", 30.0).await?;
+        pg.until(&term::webgl_rebuilt_expr(), 30.0).await?;
     }
     let post = settle(pg, 20).await?;
     let ch = pg.js("window.__fid.changed()").await?;
@@ -266,6 +230,6 @@ mod tests {
         assert_eq!(s.len(), 5);
         assert_eq!((s[4]["x"].as_i64(), s[4]["y"].as_i64(), s[4]["w"].as_i64()), (Some(10), Some(310), Some(380)));
         assert_eq!(s[1]["id"], "exec_bridge_fid001");
-        assert!(PAGE.contains(".shadowRoot?.querySelector('.xterm-screen canvas"));
+        assert!(term::fidelity_expr().contains("clearAtlas"));
     }
 }

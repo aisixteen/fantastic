@@ -9,6 +9,7 @@
 
 use fantastic_e2e::browser::rig::Rig;
 use fantastic_e2e::probe::{Ctx, Probe};
+use fantastic_e2e::ui::{term, Ui};
 use fantastic_e2e::verdict::Outcome;
 use fantastic_e2e::Result;
 use serde_json::{json, Map, Value};
@@ -33,15 +34,6 @@ fn white(t: &str) -> String {
     format!("export function mount(ctx) {{\n  ctx.body.innerHTML = \"<div style='background:#fff;height:100%'>{t}</div>\";\n}}\n")
 }
 
-// every draw call on the background's canvas, counted
-const COUNT_DRAWS: &str = "(()=>{window.__draws=0; for (const C of [window.WebGLRenderingContext, window.WebGL2RenderingContext]) { if (!C) continue;
-  for (const f of ['drawArrays','drawElements']) { const o=C.prototype[f]; C.prototype[f]=function(...a){ if (this.canvas && this.canvas.id==='bg') window.__draws++; return o.apply(this,a); }; } }})()";
-// from now: one sample per animation frame — the draws so far, and the cells on screen
-const WATCH: &str = "(()=>{window.__s=[]; const w=document.querySelector('.canvas-world'); const tick=()=>{
-  const shown=[...document.querySelectorAll('.agent-frame')].filter(f=>getComputedStyle(f).visibility==='visible').length;
-  window.__s.push([window.__draws, getComputedStyle(w).visibility==='visible' ? shown : 0, document.getElementById('canvas').classList.contains('full-view')]);
-  if (window.__s.length<120) requestAnimationFrame(tick); }; requestAnimationFrame(tick); return window.__draws;})()";
-
 /// One round's samples `[draws, cells shown, full view]` read into the round's facts.
 fn round_facts(full_draws: &Value, d0: i64, s: &[Value]) -> Value {
     let at = |x: &Value, i: usize| x.get(i).cloned().unwrap_or(Value::Null);
@@ -60,26 +52,29 @@ fn round_facts(full_draws: &Value, d0: i64, s: &[Value]) -> Value {
 
 async fn run(rig: &mut Rig, info: &mut Map<String, Value>, throttle: f64) -> Result<()> {
     let pg = rig.page(1000, 700, &[]).await?;
-    pg.cdp("Page.addScriptToEvaluateOnNewDocument", json!({"source": COUNT_DRAWS})).await?;
-    pg.until("document.querySelectorAll('.agent-frame').length === 2", 20.0).await?;
+    let ui = Ui::new(&pg);
+    pg.cdp("Page.addScriptToEvaluateOnNewDocument", json!({"source": term::COUNT_DRAWS})).await?;
+    ui.expect("two cells", 20.0, || async { Ok(ui.canvas().cells().await?.len() == 2) }).await?;
     // the canvas's own background (its state), set through its `web_call` as the page does
     let bg = rig.web_call(CANVAS, CANVAS, json!({"type": "bg", "source": BG})).await?;
     info.insert("bg_set".into(), json!(bg.get("bg").is_some() && bg.get("error").is_none()));
     // the old document is marked, so the new one (its mark gone) is told from it
     pg.js("window.__stale = true; location.reload()").await?;
-    pg.until("!window.__stale && document.querySelectorAll('.agent-frame').length === 2 && window.__draws > 0", 20.0).await?;
+    ui.expect("the reloaded page", 20.0, || async { Ok(pg.js("!window.__stale && window.__draws > 0").await? == json!(true) && ui.canvas().cells().await?.len() == 2) }).await?;
     // a slow machine: the CPU throttled (the order must hold however long each step takes)
     pg.cdp("Emulation.setCPUThrottlingRate", json!({"rate": throttle})).await?;
     for round in 0..3 {
         pg.js("location.hash='#view=a'").await?;
-        pg.until("document.getElementById('canvas').classList.contains('full-view')", 10.0).await?;
+        ui.expect("the full view", 10.0, || async { ui.canvas().full_view().await }).await?;
         pg.settled().await?;
-        // MEASUREMENT WINDOW: the draws counted over 300 ms are the quantity (`full_view_bg_draws_per_300ms`)
-        let full_draws = pg.js("(()=>{const d=window.__draws; return new Promise(res=>setTimeout(()=>res(window.__draws-d), 300))})()").await?;
-        let d0 = pg.js(WATCH).await?.as_i64().unwrap_or(0);
+        // the draws counted over a window of the page's own frames are the quantity (`full_view_bg_draws_per_300ms`)
+        let drawn0 = pg.js("window.__draws").await?.as_i64().unwrap_or(0);
+        pg.frames(18).await?;
+        let full_draws = json!(pg.js("window.__draws").await?.as_i64().unwrap_or(0) - drawn0);
+        let d0 = pg.js(&term::watch_cells_expr()).await?.as_i64().unwrap_or(0);
         pg.cdp("Input.dispatchKeyEvent", json!({"type": "keyDown", "key": "Escape", "code": "Escape", "windowsVirtualKeyCode": 27})).await?;
         pg.cdp("Input.dispatchKeyEvent", json!({"type": "keyUp", "key": "Escape", "code": "Escape", "windowsVirtualKeyCode": 27})).await?;
-        pg.until("window.__s.length >= 120", 40.0).await?;
+        ui.expect("120 samples", 40.0, || async { Ok(pg.js("window.__s.length >= 120").await? == json!(true)) }).await?;
         let s = pg.js("window.__s").await?;
         info.insert(format!("round{round}"), round_facts(&full_draws, d0, s.as_array().map_or(&[][..], Vec::as_slice)));
         pg.settled().await?;

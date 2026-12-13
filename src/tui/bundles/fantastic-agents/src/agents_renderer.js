@@ -143,7 +143,7 @@ button:focus-visible,input:focus-visible{outline:2px solid var(--fc-color-accent
 
 // THE PARTS this renderer draws (`data-part`, #921): what the e2e driver addresses. A row
 // stands for an agent (`data-agent`) or a file (`file:<path>`); a row is selected by `aria-selected`.
-var PARTS = ["title", "agents-list", "waiting", "filter", "files-switch", "full-switch", "tree", "pins", "agent-row:", "file:", "row-main", "row-open"];
+var PARTS = ["title", "agents-scroll", "agents-list", "waiting", "filter", "files-switch", "full-switch", "tree", "pins", "agent-row:", "file:", "row-main", "row-open"];
 var MARKUP = `
 <header class="head"><h1 id="ttl" data-part="title">Agents</h1></header>
 <div class="split">
@@ -154,7 +154,7 @@ var MARKUP = `
 <span class="sws"><button class="sw" id="sw" data-part="files-switch" type="button" role="switch" aria-checked="false" aria-label="Show files in the tree"><i></i>Files</button>
 <button class="sw" id="full" data-part="full-switch" type="button" role="switch" aria-checked="false" aria-label="Show the whole kernel tree" title="Compact: each top-level agent heads a group with its subtree. Full: the whole kernel tree."><i></i>Full</button></span>
 </div>
-<div class="scroll"><div class="tree" id="tree" data-part="tree" role="tree"></div><div class="note err" id="err" hidden></div></div>
+<div class="scroll" data-part="agents-scroll"><div class="tree" id="tree" data-part="tree" role="tree"></div><div class="note err" id="err" hidden></div></div>
 <div class="pins" id="pins" data-part="pins" hidden></div>
 </nav>
 </div>

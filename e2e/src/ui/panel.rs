@@ -10,7 +10,7 @@ use std::time::Duration;
 use regex::Regex;
 use serde_json::{json, Map, Value};
 
-use super::{strings, Cell, Ui};
+use super::{strings, AgentsList, Cell, Q, Sidebar, Ui};
 use crate::cdp::Page;
 
 // A PANEL is an agent's renderer, drawn in the shadow root of its frame's body (one page,
@@ -388,4 +388,84 @@ mod tests {
         assert!(js.contains("t.firstElementChild||t.host"), "{js}");
     }
 
+}
+
+impl<'p> Ui<'p> {
+    /// The rows of the `store` view an agent's own page draws (a page-level host's shadow root).
+    ///
+    /// # Errors
+    /// The page's.
+    pub async fn store_rows(&self) -> crate::Result<Vec<String>> {
+        let v = self
+            .page()
+            .js("[...document.body.querySelectorAll('div')].flatMap(h => h.shadowRoot ? [...h.shadowRoot.querySelectorAll('.ro-view.store .body > div')].map(d => d.textContent.trim()) : [])")
+            .await?;
+        Ok(v.as_array().into_iter().flatten().filter_map(|s| s.as_str().map(str::to_string)).collect())
+    }
+
+    /// Whether the page is a canvas: it holds the canvas or a frame of one.
+    ///
+    /// # Errors
+    /// The page's.
+    pub async fn is_canvas_page(&self) -> crate::Result<bool> {
+        Ok(self.canvas().present().await? || !self.canvas().cells().await?.is_empty())
+    }
+}
+
+impl<'p> AgentsList<'p> {
+    fn scroller(&self) -> Part<'p> {
+        self.ui.at(&[Q::part("agents-scroll")])
+    }
+
+    /// Whether the list's scrolling box holds more than `over` px beyond what it shows.
+    ///
+    /// # Errors
+    /// The page's.
+    pub async fn scrolls_over(&self, over: f64) -> crate::Result<bool> {
+        Ok(self.scroller().eval(&format!("(s) => s.scrollHeight - s.clientHeight > {over}")).await?.as_bool() == Some(true))
+    }
+
+    /// The list's scroll offset; `None` when it is absent.
+    ///
+    /// # Errors
+    /// The page's.
+    pub async fn scroll_top(&self) -> crate::Result<Option<f64>> {
+        Ok(self.scroller().eval("(s) => s.scrollTop").await?.as_f64())
+    }
+
+    /// The wheel turned `dy` px over the middle of the list.
+    ///
+    /// # Errors
+    /// The list is absent.
+    pub async fn wheel(&self, dy: f64) -> crate::Result<()> {
+        let b = self.scroller().rect().await?.ok_or("agents_list.wheel: the list is absent")?;
+        self.ui.page().cdp("Input.dispatchMouseEvent", json!({"type": "mouseWheel", "x": b.x + b.w / 2.0, "y": b.y + b.h / 2.0, "deltaX": 0, "deltaY": dy})).await?;
+        Ok(())
+    }
+
+    /// `{top, id, off}`: the scroll offset, the first row wholly in view and its offset from the top of the box; null when the list is absent.
+    ///
+    /// # Errors
+    /// The page's.
+    pub async fn view(&self) -> crate::Result<Value> {
+        self.scroller()
+            .eval(
+                "(s) => { const t = s.getBoundingClientRect().top; const r = [...s.querySelectorAll('[data-part^=\\"agent-row:\\"]')].find((e) => e.getBoundingClientRect().top >= t); return {top: s.scrollTop, id: r ? r.dataset.agent : null, off: r ? r.getBoundingClientRect().top - t : null}; }",
+            )
+            .await
+    }
+}
+
+impl<'p> Sidebar<'p> {
+    /// Whether child `id`'s show/hide control reads against the page behind it: its text is darker (`light`) or lighter than the page by 0.3 luminance.
+    ///
+    /// # Errors
+    /// The page's.
+    pub async fn readable(&self, id: &str, light: bool) -> crate::Result<bool> {
+        let cmp = if light { "t < p - 0.3" } else { "t > p + 0.3" };
+        let f = format!(
+            "(e) => {{ const lum = (c) => {{ const m = c.match(/[\\\\d.]+/g).map(Number); return (0.2126 * m[0] + 0.7152 * m[1] + 0.0722 * m[2]) / 255; }}; const t = lum(getComputedStyle(e).color); const p = lum(getComputedStyle(document.body).backgroundColor); return {cmp}; }}"
+        );
+        Ok(self.toggle(id).eval(&f).await?.as_bool() == Some(true))
+    }
 }

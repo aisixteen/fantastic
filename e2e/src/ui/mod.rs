@@ -20,6 +20,7 @@
 pub mod chat;
 pub mod js;
 pub mod panel;
+pub mod term;
 pub mod tree;
 
 use std::future::Future;
@@ -40,7 +41,7 @@ pub const PAGE_PARTS: &[(&str, &[&str])] = &[
     ),
     ("src/tui/web/canvas/src/bundles/canvas/action_popup.ts", &["action-popup", "action-input", "tile:", "tile-label"]),
     ("src/tui/web/canvas/src/bundles/terminal_view/terminal_view.ts", &["terminal", "terminal-input"]),
-    ("src/tui/bundles/fantastic-agents/src/agents_renderer.js", &["agents-list", "agent-row:", "row-main", "row-open", "file:", "files-switch", "full-switch"]),
+    ("src/tui/bundles/fantastic-agents/src/agents_renderer.js", &["agents-list", "agents-scroll", "agent-row:", "row-main", "row-open", "file:", "files-switch", "full-switch"]),
     ("src/tui/bundles/fantastic-kernels/src/kernels_renderer.js", &["kernels-list", "kernel:"]),
     ("src/tui/bundles/fantastic-sidebar/src/sidebar_renderer.js", &["show-hide", "slot"]),
     ("src/tui/web/canvas/src/bundles/files/tree_panel.ts", &["tree-view", "tree-filter", "tree-list", "tree-row:", "tree-twisty", "tree-glyph"]),

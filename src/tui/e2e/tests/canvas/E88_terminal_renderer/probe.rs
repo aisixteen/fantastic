@@ -16,6 +16,7 @@ use fantastic_e2e::browser::rig::{py_typed, Rig};
 use fantastic_e2e::cdp::Page;
 use fantastic_e2e::fixtures::token_hex;
 use fantastic_e2e::probe::{knob, Ctx, Probe};
+use fantastic_e2e::ui::term;
 use fantastic_e2e::value::truthy;
 use fantastic_e2e::verdict::Outcome;
 use fantastic_e2e::webdriver::{self, WebKitGtk};
@@ -50,58 +51,6 @@ fn seeds(n: usize) -> Vec<(Value, [i64; 4])> {
         .collect()
 }
 
-const FRAMES: &str = "[...document.querySelectorAll('.agent-frame')].filter(f=>f.querySelector('.frame-body')?.xterm)";
-// a terminal's ON-SCREEN text, from xterm's own buffer (either renderer)
-const TEXT: &str = r#"((f)=>{const t=f&&f.querySelector('.frame-body')?.xterm; if(!t) return ''; const b=t.buffer.active; let s='';
-  for(let i=0;i<t.rows;i++){const l=b.getLine(b.viewportY+i); if(l) s+=l.translateToString(true)+'\n';} return s;})"#;
-const RENDERERS_TAIL: &str = ".map(f=>f.querySelector('.frame-body').dataset.renderer ?? null)";
-const WEBGL_RENDERS: &str = "((globalThis.__fantasticWebgl||{}).renders||0)";
-// the measurement, installed by one evaluation and polled: per marker, the first render
-// that shows its echo (`__ren[mk]`) and that render presented, two animation frames later
-// (`__lat[mk]`)
-const MEASURE: &str = r#"(()=>{
-window.__lat = window.__lat || {};
-window.__ren = window.__ren || {};
-window.__measure = (cid, mk) => {
-  const f = document.querySelector(`.agent-frame[data-id="${cid}"]`), t = f?.querySelector('.frame-body')?.xterm;
-  if (!t) return false;
-  const shows = () => { const b = t.buffer.active; for (let i = 0; i < t.rows; i++) { const l = b.getLine(b.viewportY + i); if (l && l.translateToString(true).includes(mk)) return true; } return false; };
-  const t0 = performance.now();
-  const d = t.onRender(() => { if (!shows()) return; d.dispose(); window.__ren[mk] = performance.now() - t0;
-    requestAnimationFrame(() => requestAnimationFrame(() => { window.__lat[mk] = performance.now() - t0; })); });
-  t.input(': ' + mk + '\r', true);   // the keystrokes, as typed (xterm's onData), in both browsers alike
-  return true;
-};
-return true;
-})()"#;
-const FPS: &str = "new Promise(res=>{let n=0;const t=performance.now();const f=()=>{n++; if(performance.now()-t<1000) requestAnimationFrame(f); else res(n)}; requestAnimationFrame(f)})";
-
-fn up() -> String {
-    format!("{FRAMES}.length === {N} && {FRAMES}.every(f=>({TEXT})(f).trim().length>0)")
-}
-
-fn renderers() -> String {
-    format!("{FRAMES}{RENDERERS_TAIL}")
-}
-
-fn on(mode: &str) -> String {
-    format!("{FRAMES}.length === {N} && {FRAMES}.every(f=>f.querySelector('.frame-body').dataset.renderer === {})", json!(mode))
-}
-
-// DOM, completely: no live addon, and xterm's own rows hold the text
-fn dom_complete() -> String {
-    format!(
-        "{} && {FRAMES}.every(f=>{{const b=f.querySelector('.frame-body'); return b.webgl === undefined && (b.shadowRoot?.querySelector('.xterm-rows')?.textContent ?? '').trim().length > 0}})",
-        on("dom")
-    )
-}
-
-// per frame, what DOM_COMPLETE looks at (a failure's evidence)
-fn dom_detail() -> String {
-    format!(
-        "{FRAMES}.map(f=>{{const b=f.querySelector('.frame-body'); return {{renderer: b.dataset.renderer ?? null, webgl: b.webgl !== undefined, rows: (b.shadowRoot?.querySelector('.xterm-rows')?.textContent ?? '').trim().length, canvases: b.shadowRoot?.querySelectorAll('.xterm-screen canvas').length ?? 0}}}})"
-    )
-}
 
 /// The page the measurement runs on: the CDP page of the Chrome lane, or the WebKitGTK
 /// window of the other. One enum, so one measurement serves both.
@@ -161,12 +110,12 @@ fn num(v: &Value) -> f64 {
 /// (p50/p95/max). One unanswered after UNANSWERED_MS counts as that. And one 1 s
 /// frame-rate sample.
 async fn measure(page: &mut Lane<'_>, cids: &[String]) -> Result<Value> {
-    page.js(MEASURE).await?;
+    page.js(&term::measure_install_expr()).await?;
     let mut sent: Vec<(String, Instant)> = Vec::new();
     for _ in 0..ROUNDS {
         for cid in cids {
             let mk = format!("MK{}", token_hex(3));
-            if !truthy(&page.js(&format!("window.__measure({}, {})", json!(cid), json!(mk))).await?) {
+            if !truthy(&page.js(&term::measure_expr(cid, &mk)).await?) {
                 return Err(format!("no terminal {cid} to measure").into());
             }
             sent.push((mk, Instant::now()));
@@ -176,7 +125,7 @@ async fn measure(page: &mut Lane<'_>, cids: &[String]) -> Result<Value> {
     }
     let mut got: Map<String, Value> = Map::new();
     while got.len() < sent.len() {
-        let seen = page.js("[window.__ren, window.__lat]").await?;
+        let seen = page.js(&term::measure_seen_expr()).await?;
         let (ren, lat) = (&seen[0], &seen[1]);
         for (mk, at) in &sent {
             if got.contains_key(mk) {
@@ -193,7 +142,7 @@ async fn measure(page: &mut Lane<'_>, cids: &[String]) -> Result<Value> {
     }
     let presented: Vec<f64> = sent.iter().map(|(mk, _)| num(&got[mk][1])).collect();
     let rendered: Vec<f64> = sent.iter().map(|(mk, _)| num(&got[mk][0])).collect();
-    let fps = page.js(FPS).await?;
+    let fps = page.js(&term::fps_expr()).await?;
     let mut out = stats(&presented);
     out["render"] = stats(&rendered);
     out["n"] = json!(presented.len());
@@ -263,7 +212,7 @@ impl Scene<'_> {
         let mut lane = Lane::Chrome(pg);
         let cids = self.cids.clone();
         step(self.t0, "chrome: waiting for 4 terminals");
-        let up_ok = lane.until(&up(), 60.0).await?;
+        let up_ok = lane.until(&term::up_expr(N), 60.0).await?;
         self.set("chrome: 4 terminals up", up_ok);
         let mut started = Vec::new();
         for i in 0..N {
@@ -272,11 +221,11 @@ impl Scene<'_> {
         self.info.insert("streams_started".into(), json!(format!("{}/{N}", started.iter().filter(|s| **s).count())));
         self.set("4 terminals streaming 5 lines/s", started.iter().all(|s| *s));
         // every terminal has drawn a ticker line (the stream's first output on screen)
-        lane.until(&format!("{FRAMES}.every(f=>/\\d+\\.\\d{{6}}/.test(({TEXT})(f)))"), 30.0).await?;
+        lane.until(&term::ticking_expr(), 30.0).await?;
         // 1: auto is webgl
         let mut a = self.view(None).await?;
-        lane.until(&on("webgl"), 10.0).await?;
-        let rs = lane.js(&renderers()).await?;
+        lane.until(&term::on_expr(N, "webgl"), 10.0).await?;
+        let rs = lane.js(&term::renderers_expr()).await?;
         a["in_use"] = rs[0].clone();
         self.info.insert("1_auto".into(), a.clone());
         self.info.insert("1_renderers".into(), rs.clone());
@@ -290,16 +239,16 @@ impl Scene<'_> {
         lane.js("window.__rProbe = 1").await?;
         let mut set3 = self.view(Some("dom")).await?;
         let t = Instant::now();
-        let complete = lane.until(&dom_complete(), 5.0).await?;
-        set3["in_use"] = lane.js(&renderers()).await?[0].clone();
+        let complete = lane.until(&term::dom_complete_expr(N), 5.0).await?;
+        set3["in_use"] = lane.js(&term::renderers_expr()).await?[0].clone();
         self.info.insert("3_set".into(), set3.clone());
         self.info.insert("3_seconds".into(), json!((t.elapsed().as_secs_f64() * 100.0).round_ties_even() / 100.0));
-        let detail = lane.js(&dom_detail()).await?;
+        let detail = lane.js(&term::dom_detail_expr()).await?;
         self.info.insert("3_detail".into(), detail);
-        let g0 = num(&lane.js(WEBGL_RENDERS).await?);
+        let g0 = num(&lane.js(&term::webgl_renders_expr()).await?);
         // NO EVENT: the count of webgl renders over a fixed 1 s window is the subject (none may happen after the switch)
         tokio::time::sleep(Duration::from_secs(1)).await;
-        let g1 = num(&lane.js(WEBGL_RENDERS).await?);
+        let g1 = num(&lane.js(&term::webgl_renders_expr()).await?);
         self.info.insert("3_webgl_renders_over_1s".into(), json!(g1 - g0));
         let no_reload = lane.js("window.__rProbe === 1").await? == json!(true);
         self.set("the switch to dom is live and complete", complete && g1 == g0 && no_reload && set3["in_use"] == "dom");
@@ -310,8 +259,8 @@ impl Scene<'_> {
         chrome.insert("dom".into(), measure(&mut lane, &cids).await?);
         // 5: auto comes back
         let mut set5 = self.view(Some("auto")).await?;
-        let drawn5 = lane.until(&on("webgl"), 5.0).await?;
-        set5["in_use"] = lane.js(&renderers()).await?[0].clone();
+        let drawn5 = lane.until(&term::on_expr(N, "webgl"), 5.0).await?;
+        set5["in_use"] = lane.js(&term::renderers_expr()).await?[0].clone();
         self.info.insert("5_set".into(), set5.clone());
         let back = drawn5 && set5["in_use"] == "webgl";
         self.set("auto comes back", back);
@@ -326,11 +275,11 @@ impl Scene<'_> {
         // 6: the flag path
         pg.cdp("Page.addScriptToEvaluateOnNewDocument", json!({"source": SHELL})).await?;
         pg.open(&self.rig.url).await?;
-        lane.until("!!document.getElementById('canvas')", 30.0).await?;
-        lane.until(&up(), 60.0).await?;
+        lane.until(&term::canvas_up_expr(), 30.0).await?;
+        lane.until(&term::up_expr(N), 60.0).await?;
         let mut f = self.view(None).await?;
-        let drawn = lane.until(&on("dom"), 10.0).await?;
-        let rs6 = lane.js(&renderers()).await?;
+        let drawn = lane.until(&term::on_expr(N, "dom"), 10.0).await?;
+        let rs6 = lane.js(&term::renderers_expr()).await?;
         f["in_use"] = rs6[0].clone();
         self.info.insert("6_flag".into(), f.clone());
         self.info.insert("6_renderers".into(), rs6);
@@ -360,18 +309,18 @@ impl Scene<'_> {
         // the page's viewport, as the window gave it
         let size = lane.js("[innerWidth, innerHeight]").await?;
         self.info.insert("webkitgtk_viewport".into(), size);
-        lane.until("!!document.getElementById('canvas')", 30.0).await?;
+        lane.until(&term::canvas_up_expr(), 30.0).await?;
         // the canvas opens in fit (one agent) at this landscape size: the four terminals are
         // drawn side by side in spatial, chosen as a user would, before the page loads again
         lane.js("(window.__before_reload = true, localStorage.setItem('fantastic:canvas:canvas_root:view', 'spatial'), location.reload(), true)").await?;
-        lane.until("!window.__before_reload && !!document.getElementById('canvas')", 30.0).await?;
+        lane.until(&format!("!window.__before_reload && {}", term::canvas_up_expr()), 30.0).await?;
         step(self.t0, "webkitgtk: waiting for 4 terminals");
-        let up_ok = lane.until(&up(), 60.0).await?;
+        let up_ok = lane.until(&term::up_expr(N), 60.0).await?;
         self.set("webkitgtk: 4 terminals up", up_ok);
         // 7: auto is dom by the user agent
         let mut a = self.view(None).await?;
-        let drawn = lane.until(&on("dom"), 10.0).await?;
-        let rs7 = lane.js(&renderers()).await?;
+        let drawn = lane.until(&term::on_expr(N, "dom"), 10.0).await?;
+        let rs7 = lane.js(&term::renderers_expr()).await?;
         a["in_use"] = rs7[0].clone();
         self.info.insert("7_auto".into(), a.clone());
         self.info.insert("7_renderers".into(), rs7);
@@ -384,15 +333,15 @@ impl Scene<'_> {
         // 9: webgl, information only
         let set9 = self.view(Some("webgl")).await?;
         self.info.insert("9_set".into(), set9);
-        lane.until(&on("webgl"), 10.0).await?;
-        let rs9 = lane.js(&renderers()).await?;
+        lane.until(&term::on_expr(N, "webgl"), 10.0).await?;
+        let rs9 = lane.js(&term::renderers_expr()).await?;
         self.info.insert("9_renderers".into(), rs9);
         step(self.t0, "webkitgtk: measuring webgl");
         gtk.insert("webgl".into(), measure(&mut lane, cids).await?);
         self.table.insert("webkitgtk".into(), Value::Object(gtk));
         let back = self.view(Some("auto")).await?;
         self.info.insert("9_back".into(), back);
-        lane.until(&on("dom"), 10.0).await?;
+        lane.until(&term::on_expr(N, "dom"), 10.0).await?;
         if let Lane::Gtk(w) = &lane {
             let n = w.misses.len();
             self.info.insert("webkitgtk_misses".into(), json!(&w.misses[n.saturating_sub(6)..]));
@@ -508,19 +457,6 @@ mod tests {
         assert_eq!(t[2].1, [20, 190, 240, 160]);
         assert_eq!(t[3].0["id"], "cell_load0003");
         assert_eq!(t[3].0["handler_module"], "exec_bridge.tools");
-    }
-
-    #[test]
-    fn the_scripts_close_their_braces() {
-        for s in [up(), dom_complete(), dom_detail(), on("dom"), renderers()] {
-            assert_eq!(s.matches('{').count(), s.matches('}').count(), "{s}");
-            assert_eq!(s.matches('(').count(), s.matches(')').count(), "{s}");
-        }
-        assert!(dom_complete().starts_with(&on("dom")));
-        assert!(dom_complete().ends_with("trim().length > 0})"));
-        assert!(dom_detail().ends_with("?? 0}})"));
-        assert!(TEXT.contains("+'\\n';}") || TEXT.contains("+'\n';}"));
-        assert!(MEASURE.contains("mk + '\\r', true"));
     }
 
     #[test]

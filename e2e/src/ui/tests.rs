@@ -132,16 +132,6 @@ const MARKUP: &[&str] = &[
 /// writes markup again fails [`moved_probes_write_no_markup`].
 const NOT_MOVED: &[&str] = &[
     "E158_sidebar_render",
-    "E275_agent_page",
-    "E276_canvas_layout",
-    "E53_panel_types",
-    "E65_load",
-    "E66_render_fidelity",
-    "E70_mobile_scroll",
-    "E71_full_return",
-    "E80_terminal_zoom_click",
-    "E87_skins",
-    "E88_terminal_renderer",
 ];
 
 /// Every canvas probe: its dir name and source.
