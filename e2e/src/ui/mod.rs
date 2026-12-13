@@ -41,7 +41,7 @@ pub const PAGE_PARTS: &[(&str, &[&str])] = &[
     ),
     ("src/tui/web/canvas/src/bundles/canvas/action_popup.ts", &["action-popup", "action-input", "tile:", "tile-label"]),
     ("src/tui/web/canvas/src/bundles/terminal_view/terminal_view.ts", &["terminal", "terminal-input", "terminal-stopped", "terminal-start"]),
-    ("src/tui/bundles/fantastic-agents/src/agents_renderer.js", &["agents-list", "agents-scroll", "agent-row:", "row-main", "row-open", "file:", "files-switch", "full-switch"]),
+    ("src/tui/bundles/fantastic-agents/src/agents_renderer.js", &["agents-list", "agents-scroll", "agent-row:", "row-main", "row-open", "row-line", "file:", "files-switch", "full-switch"]),
     ("src/tui/bundles/fantastic-kernels/src/kernels_renderer.js", &["kernels-list", "kernel:"]),
     ("src/tui/bundles/fantastic-sidebar/src/sidebar_renderer.js", &["show-hide", "slot"]),
     ("src/tui/web/canvas/src/bundles/files/tree_panel.ts", &["tree-view", "tree-filter", "tree-list", "tree-row:", "tree-twisty", "tree-glyph"]),
@@ -980,6 +980,14 @@ impl<'p> AgentsList<'p> {
     #[must_use]
     pub fn row(&self, id: &str) -> Part<'p> {
         self.ui.at(&[Self::root(), Self::any_row(Some(id))])
+    }
+
+    /// The line (`line_summary`) agent `id`'s row shows under its name; `None` when the row shows none.
+    ///
+    /// # Errors
+    /// The page's.
+    pub async fn line_of(&self, id: &str) -> crate::Result<Option<String>> {
+        self.row(id).part("row-line").text().await
     }
 
     /// Click agent `id`'s row.
