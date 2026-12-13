@@ -106,9 +106,19 @@ async fn boot_kernel_boots_and_stops_a_folder_in_process() {
     let again = boot_kernel(&a.join(".fantastic"), &a, EXTRAS, None, None).await.err().expect("refused");
     assert!(again.to_lowercase().contains("lock"), "{again}");
 
-    // 3. stop releases the lock; boot, stop, boot again works
+    // 6. the booted kernel serves its MCP channel (`fantastic send` / `fantastic mcp` reach it)
+    #[cfg_attr(not(unix), allow(unused_variables))]
+    let channel = fantastic_tui::local::address(&a.join(".fantastic").join("cli"), fantastic_tui::local::MCP);
+    #[cfg(unix)]
+    assert!(std::os::unix::net::UnixStream::connect(&channel).is_ok(), "the MCP channel answers at {}", channel.display());
+
+    // 3. stop releases the lock and the channel; boot, stop, boot again works
     stop_kernel(&k).await;
+    #[cfg(unix)]
+    assert!(!channel.exists(), "stop removed the MCP channel's socket");
     let k = boot_kernel(&a.join(".fantastic"), &a, EXTRAS, None, None).await.expect("boots again");
+    #[cfg(unix)]
+    assert!(std::os::unix::net::UnixStream::connect(&channel).is_ok(), "the second boot serves the channel again");
     stop_kernel(&k).await;
 
     // 2. the stock `web` given a port listens on it; stop releases the port

@@ -4,6 +4,7 @@
 
 use fantastic_e2e::browser::ordered_checks::Checks;
 use fantastic_e2e::browser::page_hook;
+use fantastic_e2e::ui::Ui;
 use fantastic_e2e::browser::rig::Rig;
 use fantastic_e2e::probe::{Ctx, Probe};
 use fantastic_e2e::value::truthy;
@@ -30,9 +31,6 @@ cleanup.push(() => { q.geometry.dispose(); m.dispose(); });
 ";
 const PANEL: &str = "export function mount(ctx) {\n  ctx.body.innerHTML = '<p>A</p>';\n  return () => {};\n}\n";
 
-const FRAME: &str = "document.querySelector('.agent-frame[data-id=\"a\"]')";
-const BODY: &str = "getComputedStyle(document.body).backgroundColor";
-const ACCENT: &str = "getComputedStyle(document.documentElement).getPropertyValue('--fc-color-accent-base').trim()";
 /// The skin the page installed, from its semantic state (#922: the debug page hook, so the rig
 /// builds a debug CLI); the computed styles below check that it reached the screen.
 async fn skin(pg: &Page) -> Result<Value> {
@@ -48,17 +46,7 @@ async fn framed(pg: &Page, n: usize, at_least: bool) -> Result<bool> {
     })
     .await
 }
-const BACKDROP: &str = "document.documentElement.dataset.backdrop";
-const DRAWN: &str = "document.getElementById('bg')?.dataset.background";
 const SHELL: &str = r#"window.__FANTASTIC_SHELL__ = Object.freeze({name: "probe", os: "macos", webview: "wkwebview", backdrop: "native"});"#;
-
-fn bezel() -> String {
-    format!("getComputedStyle({FRAME}, '::before').backgroundColor")
-}
-
-fn term_fg() -> String {
-    format!("document.querySelector('.agent-frame[data-id=\"{CELL}\"] .frame-body')?.xterm?.options?.theme?.foreground")
-}
 
 /// The one terminal, as E65 `seeds(1)` makes it: an exec agent placed under the canvas
 /// with `meta`, its login shell started on a terminal by the operator.
@@ -82,22 +70,23 @@ fn g<'a>(info: &'a Map<String, Value>, k: &str) -> &'a Value {
 async fn run(rig: &mut Rig, info: &mut Map<String, Value>, fit: bool) -> Result<()> {
     let pg = rig.page(1400, 900, &[]).await?;
     let res: Result<()> = async {
+        let ui = Ui::new(&pg);
         // the skin is the canvas's state now: its own web_call, as the page sends it
         let call = |payload: Value| rig.web_call(CANVAS, CANVAS, payload);
         // fit draws the first agent alone (the panel): the terminal's own colours are read on the free canvas only
         framed(&pg, if fit { 1 } else { 2 }, false).await?;
         if !fit {
-            pg.until(&format!("!!{}", term_fg()), 20.0).await?;
+            ui.until(20.0, || async { Ok(truthy(&ui.terminal_foreground(CELL).await?)) }).await?;
         }
         // 1-2: dark, the web default
         info.insert("1_skin".into(), skin(&pg).await?);
-        info.insert("1_backdrop".into(), pg.js(BACKDROP).await?);
-        info.insert("2_body".into(), pg.js(BODY).await?);
-        info.insert("2_bezel".into(), pg.js(&bezel()).await?);
-        info.insert("2_accent".into(), pg.js(ACCENT).await?);
-        pg.until(&format!("{DRAWN} === 'drawn'"), 10.0).await?;
-        info.insert("2_drawn".into(), pg.js(DRAWN).await?);
-        info.insert("2_term_fg".into(), pg.js(&term_fg()).await?);
+        info.insert("1_backdrop".into(), pg.js("document.documentElement.dataset.backdrop ?? null").await?);
+        info.insert("2_body".into(), ui.body_color().await?);
+        info.insert("2_bezel".into(), ui.bezel("a").await?);
+        info.insert("2_accent".into(), ui.accent().await?);
+        ui.until(10.0, || async { Ok(ui.bg_drawn().await? == "drawn") }).await?;
+        info.insert("2_drawn".into(), ui.bg_drawn().await?);
+        info.insert("2_term_fg".into(), ui.terminal_foreground(CELL).await?);
         // 3: the canvas state answers its skin; list, use, add, delete are not web_call types of the canvas
         info.insert("3_get".into(), rig.canvas_state(CANVAS).await?);
         let mut refused = Map::new();
@@ -107,7 +96,7 @@ async fn run(rig: &mut Rig, info: &mut Map<String, Value>, fit: bool) -> Result<
         }
         info.insert("3_refused".into(), Value::Object(refused));
         pg.settled().await?; // an absence check: the refused calls had their frames and transitions to change the skin
-        let bezel_kept = pg.js(&format!("{} === 'rgba(15, 15, 25, 0.88)'", bezel())).await?;
+        let bezel_kept = json!(ui.bezel("a").await? == "rgba(15, 15, 25, 0.88)");
         info.insert("3_unchanged".into(), json!(skin(&pg).await? == "dark" && bezel_kept == json!(true)));
         // 4: the canvas state holds no skin choice (a plain tab writes none)
         info.insert("4_record".into(), rig.canvas_state(CANVAS).await?);
@@ -116,17 +105,17 @@ async fn run(rig: &mut Rig, info: &mut Map<String, Value>, fit: bool) -> Result<
         // ── 6: the same canvas, hosted by an (emulated) native shell ──
         pg.cdp("Page.addScriptToEvaluateOnNewDocument", json!({"source": SHELL})).await?;
         pg.open(&rig.url).await?;
-        pg.until("!!document.getElementById('canvas')", 30.0).await?;
+        ui.until(30.0, || async { ui.canvas().present().await }).await?;
         framed(&pg, if fit { 1 } else { 2 }, true).await?;
         if !fit {
-            pg.until(&format!("!!{}", term_fg()), 20.0).await?;
+            ui.until(20.0, || async { Ok(truthy(&ui.terminal_foreground(CELL).await?)) }).await?;
         }
-        pg.until(&format!("{DRAWN} === 'none'"), 10.0).await?;
+        ui.until(10.0, || async { Ok(ui.bg_drawn().await? == "none") }).await?;
         info.insert("6_skin".into(), skin(&pg).await?);
-        info.insert("6_backdrop".into(), pg.js(BACKDROP).await?);
-        info.insert("6_body".into(), pg.js(BODY).await?);
-        info.insert("6_bezel".into(), pg.js(&bezel()).await?);
-        info.insert("6_drawn".into(), pg.js(DRAWN).await?);
+        info.insert("6_backdrop".into(), pg.js("document.documentElement.dataset.backdrop ?? null").await?);
+        info.insert("6_body".into(), ui.body_color().await?);
+        info.insert("6_bezel".into(), ui.bezel("a").await?);
+        info.insert("6_drawn".into(), ui.bg_drawn().await?);
         let src = rig.canvas_state(CANVAS).await?["bg"]["source"].clone();
         let src_len = match &src {
             Value::String(s) => s.chars().count(),
@@ -134,7 +123,7 @@ async fn run(rig: &mut Rig, info: &mut Map<String, Value>, fit: bool) -> Result<
             _ => 0,
         };
         info.insert("6_bg_record".into(), json!(src_len));
-        info.insert("6_term_fg".into(), pg.js(&term_fg()).await?);
+        info.insert("6_term_fg".into(), ui.terminal_foreground(CELL).await?);
         info.insert("console_native".into(), json!(pg.logs().into_iter().filter(|x| !x.contains("WebGL")).take(6).collect::<Vec<_>>()));
         Ok(())
     }

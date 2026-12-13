@@ -18,6 +18,7 @@
 use fantastic_e2e::browser::rig::{py_typed, Rig};
 use fantastic_e2e::cdp::Page;
 use fantastic_e2e::probe::{Ctx, Probe};
+use fantastic_e2e::ui::{term, Ui};
 use fantastic_e2e::value::{now_ts, truthy};
 use fantastic_e2e::verdict::Outcome;
 use fantastic_e2e::Result;
@@ -46,22 +47,6 @@ onFrame(t => { m.uniforms.u.value = t; g.rotation.y = t*0.1; g.children.forEach(
 cleanup(() => { q.geometry.dispose(); m.dispose(); });
 "#;
 
-// a terminal's ON-SCREEN text, from xterm's own buffer (the WebGL renderer draws to a
-// canvas: there is no text in the DOM)
-const TEXT: &str = r#"((f)=>{const t=f&&f.querySelector('.frame-body')?.xterm; if(!t) return ''; const b=t.buffer.active; let s='';
-  for(let i=0;i<t.rows;i++){const l=b.getLine(b.viewportY+i); if(l) s+=l.translateToString(true)+'\n';} return s;})"#;
-// timed IN THE PAGE: the first RENDER (xterm's onRender) after which the marker is on screen
-const ARM_HEAD: &str = r#"(()=>{const cid=%s, mk=%s; window.__lat=window.__lat||{};
-  const f=document.querySelector(`.agent-frame[data-id="${cid}"]`); const t=f&&f.querySelector('.frame-body')?.xterm; if(!t) return;
-  const t0=performance.now(); const d=t.onRender(()=>{ if(("#;
-const ARM_TAIL: &str = r#")(f).includes(mk)){ window.__lat[mk]=performance.now()-t0; d.dispose(); } });})()"#;
-const VIS: &str = "[...document.querySelectorAll('.agent-frame')].filter(f=>{const b=f.getBoundingClientRect(); return f.querySelector('.frame-body')?.xterm && b.right>0 && b.bottom>0 && b.left<innerWidth && b.top<innerHeight})";
-// the terminal draws in its frame body's shadow root
-const FIT: &str = r#"[...document.querySelectorAll('.agent-frame')].filter(f=>f.querySelector('.frame-body')?.shadowRoot?.querySelector('.xterm-screen')).map(f=>{
-            const b=f.querySelector('.frame-body'), r=b.shadowRoot, x=r.querySelector('.xterm'), s=r.querySelector('.xterm-screen'), cs=getComputedStyle(x);
-            return s.offsetWidth <= b.clientWidth-parseFloat(cs.paddingLeft)-parseFloat(cs.paddingRight)+0.5 && s.offsetHeight <= b.clientHeight-parseFloat(cs.paddingTop)-parseFloat(cs.paddingBottom)+0.5})"#;
-const FPS_JS: &str = "new Promise(res=>{let n=0;const t=performance.now();const f=()=>{n++; if(performance.now()-t<1000) requestAnimationFrame(f); else res(n)}; requestAnimationFrame(f)})";
-const GL: &str = "({u: (globalThis.__fantasticWebgl||{}).uploads||0, px: (globalThis.__fantasticWebgl||{}).uploadPx||0, r: (globalThis.__fantasticWebgl||{}).renders||0})";
 const TICKER: &str = "import sys, threading, time\n\
 threading.Thread(target=lambda: [None for _ in sys.stdin], daemon=True).start()\n\
 while True:\n    print(f'{time.time():.6f}', flush=True)\n    time.sleep(0.2)\n";
@@ -137,11 +122,6 @@ async fn row_stats(proj: &Path, after_ts: f64, before_ts: f64) -> Result<Value> 
     tokio::task::spawn_blocking(move || fantastic_e2e::mcp::disk::row_stats(&store, after_ts, before_ts)).await?
 }
 
-fn arm(cid: &str, mk: &str) -> String {
-    let q = |s: &str| serde_json::to_string(s).expect("a string is JSON");
-    format!("{ARM_HEAD}{TEXT}{ARM_TAIL}").replacen("%s", &q(cid), 1).replacen("%s", &q(mk), 1)
-}
-
 fn py_float(x: f64) -> String {
     if x.fract() == 0.0 {
         format!("{x:.1}")
@@ -212,12 +192,11 @@ async fn system_sample(host_pid: u32) -> Option<Value> {
     Some(json!({"load": la, "cpu_total_pct": rnd(total), "gpu_pct": gpu, "by": by_json}))
 }
 
-async fn type_into(pg: &Page, cid: &str, text: &str) -> Result<()> {
-    pg.js(&format!("document.querySelector('.agent-frame[data-id=\"{cid}\"] .frame-body')?.shadowRoot?.querySelector('.xterm-helper-textarea')?.focus()")).await?;
-    pg.cdp("Input.insertText", json!({"text": text})).await?;
-    pg.cdp("Input.dispatchKeyEvent", json!({"type": "keyDown", "key": "Enter", "code": "Enter", "windowsVirtualKeyCode": 13, "text": "\r"})).await?;
-    pg.cdp("Input.dispatchKeyEvent", json!({"type": "keyUp", "key": "Enter", "code": "Enter", "windowsVirtualKeyCode": 13})).await?;
-    Ok(())
+/// The page's own time: about `secs` s of its frames (the span a profile, a trace or a rate is taken over).
+async fn span(pg: &Page, secs: f64) -> Result<f64> {
+    let t = Instant::now();
+    pg.frames((secs * 60.0) as u32).await?;
+    Ok(t.elapsed().as_secs_f64())
 }
 
 /// The top functions of a CDP profile by SELF time, as `{pct:5.1}% name url:line`.
@@ -255,8 +234,7 @@ async fn profile(pg: &Page, secs: f64) -> Result<Vec<String>> {
     pg.cdp("Profiler.enable", json!({})).await?;
     pg.cdp("Profiler.setSamplingInterval", json!({"interval": 500})).await?;
     pg.cdp("Profiler.start", json!({})).await?;
-    // NO EVENT: the profile's sampling window is the subject (a fixed span of the page's work)
-    tokio::time::sleep(Duration::from_secs_f64(secs)).await;
+    span(pg, secs).await?;
     let prof = pg.cdp("Profiler.stop", json!({})).await?;
     Ok(profile_top(&prof["profile"]))
 }
@@ -301,8 +279,7 @@ fn trace_top(events: &[Value], secs: f64) -> Map<String, Value> {
 async fn trace(pg: &Page, secs: f64) -> Result<Map<String, Value>> {
     pg.keep_trace();
     pg.cdp("Tracing.start", json!({"categories": "devtools.timeline,disabled-by-default-devtools.timeline,toplevel,viz,cc,gpu", "transferMode": "ReportEvents"})).await?;
-    // NO EVENT: the trace window is the subject (a fixed span of the page's work)
-    tokio::time::sleep(Duration::from_secs_f64(secs)).await;
+    span(pg, secs).await?;
     pg.cdp("Tracing.end", json!({})).await?;
     for _ in 0..200 {
         if pg.trace().1 {
@@ -337,10 +314,6 @@ fn token_hex3() -> String {
     format!("{:06x}", (nanos ^ n.wrapping_mul(0x9e37_79b1)) & 0xff_ffff)
 }
 
-fn q(s: &str) -> String {
-    serde_json::to_string(s).expect("a string is JSON")
-}
-
 #[allow(clippy::too_many_lines)]
 async fn run(rig: &mut Rig, c: &Cfg, r: &mut Map<String, Value>, info: &mut Map<String, Value>) -> Result<()> {
     let n = c.n;
@@ -357,34 +330,35 @@ async fn run(rig: &mut Rig, c: &Cfg, r: &mut Map<String, Value>, info: &mut Map<
     // counts the terminals in the viewport. The cells mount first (an empty set is not
     // "all up"), then every one on screen draws its prompt; the boot, as a timeline:
     // cells mounted every 5 s until all are (or it stalls)
+    let ui = Ui::new(pg);
     let mut tl: Vec<String> = Vec::new();
     let t0b = Instant::now();
     while t0b.elapsed().as_secs_f64() < 60.0 + n as f64 * 0.3 {
-        let cells = pg.js("document.querySelectorAll('.agent-frame').length").await?.as_i64().unwrap_or(0);
+        // the cells' own mounting ends each wait; a stalled boot is sampled every 5 s
+        let reached = ui.until(5.0, || async { Ok(ui.canvas().cells().await?.len() >= n) }).await?;
+        let cells = ui.canvas().cells().await?.len();
         let smp = system_sample(rig.host_pid().unwrap_or(0)).await;
         let extra = smp.as_ref().map_or(String::new(), |s| {
             format!(", load {}, cpu {}%, gpu {}", py_float(s["load"][0].as_f64().unwrap_or(0.0)), s["cpu_total_pct"], if s["gpu_pct"].is_null() { "None".into() } else { s["gpu_pct"].to_string() })
         });
         tl.push(format!("{:.0}s:{cells} cells{extra}", t0b.elapsed().as_secs_f64()));
-        if cells >= n as i64 {
+        if reached {
             break;
         }
-        // NO EVENT: the boot timeline is a sample of the cell count on a 5 s period (the subject)
-        tokio::time::sleep(Duration::from_secs(5)).await;
     }
     info.insert("boot_timeline".into(), json!(tl));
     info.insert("console_errors".into(), json!(pg.logs().iter().take(10).collect::<Vec<_>>()));
-    pg.until(&format!("{VIS}.length > 0 && {VIS}.every(f=>({TEXT})(f).trim().length>0)"), 60.0 + n as f64 * 0.6).await?;
-    let vis = pg.js(&format!("{VIS}.length")).await?.as_i64().unwrap_or(0);
-    let up = pg.js(&format!("{VIS}.filter(f=>({TEXT})(f).trim().length>0).length")).await?.as_i64().unwrap_or(0);
-    info.insert("renderer".into(), pg.js("(()=>{const c=[...document.querySelectorAll('.agent-frame .frame-body')].map(b=>b.shadowRoot && b.shadowRoot.querySelector('.xterm-screen canvas')).find(Boolean); return c ? 'canvas' : 'dom'})()").await?);
+    pg.until(&term::visible_all_up_expr(), 60.0 + n as f64 * 0.6).await?;
+    let vu = pg.js(&term::visible_up_expr()).await?;
+    let (vis, up) = (vu[0].as_i64().unwrap_or(0), vu[1].as_i64().unwrap_or(0));
+    info.insert("renderer".into(), pg.js(&term::drawn_by_expr()).await?);
     info.insert("terminals_up".into(), json!(format!("{up}/{vis} on screen ({n} total) in {:.1}s", t0.elapsed().as_secs_f64())));
     r.insert("all_up".into(), json!(up == vis && vis > 0));
     if env_is("LOAD_NOBLUR", "1") {
-        pg.js("(()=>{const s=document.createElement('style'); s.textContent='.agent-frame,.frame-head{backdrop-filter:none!important;-webkit-backdrop-filter:none!important}'; document.head.appendChild(s)})()").await?;
+        pg.js(&term::noblur_expr()).await?;
     }
     // the PTY fit: each grid inside its visible area
-    let fit = pg.js(FIT).await?;
+    let fit = pg.js(&term::fit_expr()).await?;
     let fits: Vec<&Value> = fit.as_array().into_iter().flatten().collect();
     r.insert("pty_fit".into(), json!(!fits.is_empty() && fits.iter().all(|x| truthy(x))));
     info.insert("pty_fit".into(), json!(format!("{}/{}", fits.iter().filter(|x| truthy(x)).count(), fits.len())));
@@ -434,46 +408,25 @@ async fn run(rig: &mut Rig, c: &Cfg, r: &mut Map<String, Value>, info: &mut Map<
     let exp = fantastic_e2e::probe::knob("LOAD_EXPERIMENTS").unwrap_or_default();
     if exp == "1" || exp == "webgl" {
         // one CSS suspect at a time, cumulative: the frame rate after each
-        let css = |c: &str| format!("(()=>{{const s=document.createElement('style'); s.textContent={}; document.head.appendChild(s)}})()", q(c));
         if exp == "webgl" {
             let mut res = Vec::new();
-            for (name, js) in [
-                ("baseline", String::new()),
-                ("no scrollbars", css(".xterm .scrollbar,.xterm .slider,.xterm-decoration-overview-ruler{display:none!important}")),
-                ("no frame chrome", css(".frame-head,.resize-handle{display:none!important}")),
-                ("no link layer", css(".xterm-screen canvas:not(:first-child){display:none!important}")),
-            ] {
-                if !js.is_empty() {
-                    pg.js(&js).await?;
+            for (name, css) in term::webgl_experiments() {
+                if !css.is_empty() {
+                    pg.js(&term::css_expr(css)).await?;
                 }
                 pg.settled().await?; // the style change is drawn; the fps read after it is the measurement
-                res.push(format!("{name}: {} fps", pg.js(FPS_JS).await?));
+                res.push(format!("{name}: {} fps", pg.js(&term::fps_expr()).await?));
             }
             info.insert("experiments".into(), json!(res));
         }
-        let exps: Vec<(&str, &str)> = if exp == "webgl" {
-            Vec::new()
-        } else {
-            vec![
-                ("baseline", ""),
-                ("frame own layer", ".agent-frame{will-change:transform}"),
-                ("rows own layer", ".xterm-rows{will-change:transform}"),
-                ("opaque terminal bg", ".xterm .xterm-viewport,.xterm .xterm-screen,.xterm-rows{background:#0b0b10!important}"),
-                ("no rounded clip", ".agent-frame{border-radius:0!important;overflow:visible!important}.frame-body{overflow:visible!important}"),
-                ("no cursor blink", ".xterm-cursor-blink,.xterm .xterm-cursor{animation:none!important}"),
-                ("no backdrop blur", ".agent-frame,.frame-head{backdrop-filter:none!important;-webkit-backdrop-filter:none!important}"),
-                ("no shadows/transitions", ".agent-frame{box-shadow:none!important;transition:none!important}"),
-                ("no world will-change", ".canvas-world{will-change:auto!important}"),
-                ("frames contained", ".agent-frame{contain:strict}"),
-            ]
-        };
+        let exps: Vec<(&str, &str)> = if exp == "webgl" { Vec::new() } else { term::css_experiments() };
         let mut res = Vec::new();
         for (name, c) in &exps {
             if !c.is_empty() {
-                pg.js(&css(c)).await?;
+                pg.js(&term::css_expr(c)).await?;
             }
             pg.settled().await?; // the style change is drawn; the fps read after it is the measurement
-            res.push(format!("{name}: {} fps", pg.js(FPS_JS).await?));
+            res.push(format!("{name}: {} fps", pg.js(&term::fps_expr()).await?));
         }
         if !exps.is_empty() {
             info.insert("experiments".into(), json!(res));
@@ -482,15 +435,15 @@ async fn run(rig: &mut Rig, c: &Cfg, r: &mut Map<String, Value>, info: &mut Map<
     // the page's WebSocket traffic: frames and bytes per second, each way
     pg.count_ws_frames();
     pg.cdp("Network.enable", json!({})).await?;
-    // NO EVENT: the traffic rate is counted over a fixed 3 s window (the subject)
-    tokio::time::sleep(Duration::from_secs(3)).await;
+    // the traffic rate is counted over about 3 s of the page's own frames, divided by the time they took
+    let ws_s = span(pg, 3.0).await?;
     pg.cdp("Network.disable", json!({})).await?;
     let wf = pg.ws_frames();
-    let way = |v: (u64, u64)| json!({"frames": rnd(v.0 as f64 / 3.0), "kb": rnd1(v.1 as f64 / 3.0 / 1024.0)});
+    let way = |v: (u64, u64)| json!({"frames": rnd(v.0 as f64 / ws_s), "kb": rnd1(v.1 as f64 / ws_s / 1024.0)});
     info.insert("ws_per_s".into(), json!({"in": way(wf[0]), "out": way(wf[1])}));
     // a stream that is not flowing measures nothing: ~5 lines/s per terminal must reach the
     // page (the off-screen ones are held, not dropped — they still arrive)
-    r.insert("stream_flowing".into(), json!(!stream_on || rnd(wf[0].0 as f64 / 3.0) >= n as i64 * 3));
+    r.insert("stream_flowing".into(), json!(!stream_on || rnd(wf[0].0 as f64 / ws_s) >= n as i64 * 3));
     // THE WINDOW
     let b0 = store_bytes(&rig.proj);
     let w0 = now_ts();
@@ -499,35 +452,35 @@ async fn run(rig: &mut Rig, c: &Cfg, r: &mut Map<String, Value>, info: &mut Map<
     let l0 = lines(&rig.log);
     let (mut lat, mut fps, mut guard, mut sys_samples): (Vec<f64>, Vec<i64>, Option<String>, Vec<Value>) = (Vec::new(), Vec::new(), None, Vec::new());
     // sample terminals ON SCREEN (an off-screen one is not drawn)
-    let onscreen: Vec<String> = pg.js(&format!("{VIS}.map(f=>f.dataset.id)")).await?.as_array().map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_string)).collect()).filter(|v: &Vec<String>| !v.is_empty()).unwrap_or(ids.clone());
+    let onscreen: Vec<String> = pg.js(&term::visible_ids_expr()).await?.as_array().map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_string)).collect()).filter(|v: &Vec<String>| !v.is_empty()).unwrap_or(ids.clone());
     let step = (onscreen.len() / c.samples.max(1)).max(1);
     let sample: Vec<&String> = onscreen.iter().step_by(step).take(c.samples).collect();
     let ro0 = pg.js("window.__ro ?? null").await?;
-    let gl0 = pg.js(GL).await?;
+    let gl0 = pg.js(&term::webgl_counters_expr()).await?;
     while w0i.elapsed().as_secs_f64() < c.seconds {
         if (store_bytes(&rig.proj) as f64 - b0 as f64) / 1e6 > c.disk_mb {
             guard = Some(format!("the store grew past {} MB — load stopped", py_float(c.disk_mb).trim_end_matches(".0")));
             break;
         }
-        fps.push(pg.js(FPS_JS).await?.as_i64().unwrap_or(0));
+        fps.push(pg.js(&term::fps_expr()).await?.as_i64().unwrap_or(0));
         if let Some(s) = system_sample(rig.host_pid().unwrap_or(0)).await {
             sys_samples.push(s);
         }
         for cid in &sample {
             // timed IN THE PAGE: stamps the moment the marker is drawn (no polling resolution)
             let mk = format!("MK{}", token_hex3());
-            pg.js(&arm(cid, &mk)).await?;
-            type_into(pg, cid, &format!(": {mk}")).await?;
+            pg.js(&term::arm_expr(cid, &mk)).await?;
+            ui.terminal(cid).type_raw(&format!(": {mk}")).await?;
             // the page's own change events end the wait (the guard bounds a marker that never draws)
-            pg.until(&format!("window.__lat && window.__lat[{}] != null", q(&mk)), 5.0).await?;
-            let ms = pg.js(&format!("window.__lat && window.__lat[{}]", q(&mk))).await?;
+            pg.until(&format!("{} !== null", term::lat_expr(&mk)), 5.0).await?;
+            let ms = pg.js(&term::lat_expr(&mk)).await?;
             lat.push(ms.as_f64().unwrap_or(5000.0));
         }
     }
     let w1 = now_ts();
     let w1i = w0i.elapsed().as_secs_f64();
     let ro1 = pg.js("window.__ro ?? null").await?;
-    let gl1 = pg.js(GL).await?;
+    let gl1 = pg.js(&term::webgl_counters_expr()).await?;
     let dt = w0i.elapsed().as_secs_f64();
     let d = |k: &str| gl1[k].as_f64().unwrap_or(0.0) - gl0[k].as_f64().unwrap_or(0.0);
     info.insert("webgl_per_s".into(), json!({"renders": rnd(d("r") / dt), "uploads": rnd1(d("u") / dt), "upload_mpx": rnd1(d("px") / dt / 1e6)}));
@@ -630,14 +583,6 @@ mod tests {
         assert_eq!(cells[0]["id"], "exec_bridge_load0000");
         assert_eq!((cells[3]["handler_module"].as_str(), cells[3]["shell"].as_str()), (Some("exec_bridge.tools"), Some("login")));
         assert_eq!(seeds(1)[0]["x"], 20);
-    }
-
-    #[test]
-    fn the_arm_script_names_the_cell_and_the_marker_once_each() {
-        let a = arm("cell_load0001", "MKabc123");
-        assert!(a.starts_with("(()=>{const cid=\"cell_load0001\", mk=\"MKabc123\";"));
-        assert!(!a.contains("%s") && a.contains(TEXT) && a.ends_with("d.dispose(); } });})()"));
-        assert!(TEXT.contains("+'\\n';}"));
     }
 
     #[test]

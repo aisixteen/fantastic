@@ -21,6 +21,7 @@ use serde_json::{json, Map, Value};
 
 use super::state::{self, Doc, Place};
 use super::By;
+use fantastic_setup::ai::to_kernel;
 use fantastic_host::Host;
 
 /// The events a canvas emits on its own inbox (bundle data, read by the page).
@@ -154,6 +155,31 @@ pub fn stop(kernel: &Kernel, me: &AgentId) {
     state::forget(kernel, me);
 }
 
+/// The bundle of a view group (`fantastic-view-group`): picked by its bundle name.
+const VIEW_GROUP: &str = "view_group.tools";
+
+/// Whether `id` is a view group whose `layout` names fewer than two members.
+fn lone_group(kernel: &Kernel, id: &str) -> bool {
+    let Some(rec) = kernel.resolve_target(id).map(|a| a.record()) else {
+        return false;
+    };
+    if rec.handler_module.as_deref() != Some(VIEW_GROUP) {
+        return false;
+    }
+    fn leaves(node: &Value, n: &mut usize) {
+        match node.get("items").and_then(Value::as_array) {
+            Some(items) => items.iter().for_each(|i| leaves(i, n)),
+            None if node.get("id").and_then(Value::as_str).is_some() => *n += 1,
+            None => {}
+        }
+    }
+    let mut n = 0;
+    if let Some(layout) = rec.meta.get("layout") {
+        leaves(layout, &mut n);
+    }
+    n < 2
+}
+
 /// One item from the canvas's inbox: a child's CRUD acted on, the rest let go.
 pub async fn react(host: &Host, by: &By, me: &AgentId, payload: Value) {
     let ty = payload.get("type").and_then(Value::as_str).unwrap_or("");
@@ -171,7 +197,13 @@ pub async fn react(host: &Host, by: &By, me: &AgentId, payload: Value) {
                 .flatten()
                 .filter_map(|c| c.as_str().map(str::to_string))
                 .collect();
-            updated(host, by, me, id, changed, meta).await;
+            let lone = lone_group(&host.kernel, &id);
+            updated(host, by, me, id.clone(), changed, meta).await;
+            if lone {
+                // a group left with fewer than two members is no group: the canvas, its parent,
+                // deletes it (an agent cannot delete itself), and its member's cell comes back
+                to_kernel(host, by, json!({"type": "delete_agent", "id": id}), |_| async {}).await;
+            }
         }
         "agent_deleted" if !host.kernel.exists(&id) => deleted(host, by, me, id).await,
         _ => {}

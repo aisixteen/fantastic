@@ -123,19 +123,22 @@ export interface Model {
   readonly terminal: string;
   /** the agent the agents list picked for fit (null: fit shows the first shown cell) */
   readonly picked: string | null;
+  /** the cells docked in a view group (member -> group): drawn by the group, not as frames of their own (#1099) */
+  readonly docked: ReadonlyMap<string, string>;
 }
 
 /** The model before any state: no cell, no skin, the `auto` terminal. */
-export const EMPTY: Model = { cells: new Map(), order: [], bg: { source: null }, skin: null, terminal: "auto", picked: null };
+export const EMPTY: Model = { cells: new Map(), order: [], bg: { source: null }, skin: null, terminal: "auto", picked: null, docked: new Map() };
 
 /** The model a `state` reply gives; fit's pick is `picked` (a state reply does not change it). */
-export const modelOf = (s: CanvasState, picked: string | null): Model => ({
+export const modelOf = (s: CanvasState, picked: string | null, docked: ReadonlyMap<string, string> = EMPTY.docked): Model => ({
   cells: new Map(s.cells.map((c) => [c.id, c])),
   order: s.order,
   bg: s.bg,
   skin: s.skin,
   terminal: s.terminal_renderer,
   picked,
+  docked,
 });
 
 /** What an event of the canvas does: the next model, whether the page draws it, and the agent whose renderer mounts again. */
@@ -305,9 +308,10 @@ export interface Plan {
 export function planOf(m: Model, mode: ViewMode, pane: { width: number; height: number }): Plan {
   const ids = ordered(m.order, m.cells.keys());
   const cell = (id: string): Cell => m.cells.get(id)!;
-  const shown = ids.filter((id) => cell(id).place.hidden !== true);
-  // FIT (#905): the picked agent (else the first shown cell) alone, sized to the pane; no cell here: a guest
-  const fitId = mode === "fit" ? fitTarget(m.picked, shown) : null;
+  // a docked cell is drawn by its group (#1099), never as a frame of its own
+  const shown = ids.filter((id) => cell(id).place.hidden !== true && !m.docked.has(id));
+  // FIT (#905): the picked agent (else the first shown cell) alone, sized to the pane; no cell here: a guest. A docked pick is its group.
+  const fitId = mode === "fit" ? fitTarget(m.picked === null ? null : (m.docked.get(m.picked) ?? m.picked), shown) : null;
   const known = new Map(m.cells);
   if (fitId !== null && !known.has(fitId)) known.set(fitId, guestOf(fitId));
   // VIEWED FULL: one maximized shown cell fills the page (not in fit)
@@ -479,6 +483,8 @@ export type Reveal =
 /** The tree's `moveTo(id)`: fit picks it; elsewhere the camera centres its drawn rect (its own when not drawn). */
 export function moveToOf(m: Model, mode: ViewMode, id: string, drawn: Readonly<Record<string, Rect>>): Reveal {
   if (mode === "fit") return { kind: "pick", id };
+  // a docked agent is shown by its group
+  id = m.docked.get(id) ?? id;
   const c = m.cells.get(id);
   if (c === undefined) return { kind: "none" };
   return { kind: "centre", id, show: c.place.hidden, rect: drawn[id] ?? { x: c.place.x, y: c.place.y, width: c.place.w, height: c.place.h } };

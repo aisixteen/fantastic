@@ -12,7 +12,8 @@
 //! c) each press reached CLICKS as `6 4`.
 
 use fantastic_e2e::browser::rig::Rig;
-use fantastic_e2e::browser::term_probe::{raw_tty_py, screen_head, term_cell};
+use fantastic_e2e::browser::term_probe::{raw_tty_py, term_cell};
+use fantastic_e2e::ui::{term, Ui};
 use fantastic_e2e::cdp::Page;
 use fantastic_e2e::oslayer::read_lossy;
 use fantastic_e2e::probe::{Ctx, Probe};
@@ -36,20 +37,6 @@ while True:
 const CELL: &str = "cell_clicks";
 const COL: f64 = 6.0;
 const ROW: f64 = 4.0;
-// the grid as the screen draws it: the screen element's box, its scale, the grid size
-const GRID: &str = "(()=>{const f=document.querySelector('%s .frame-body'); const t=f&&f.xterm; const s=f&&f.shadowRoot?.querySelector('.xterm-screen'); if(!t||!s||!s.offsetWidth) return null; const r=s.getBoundingClientRect(); return {x:r.x,y:r.y,w:r.width,h:r.height,scale:r.width/s.offsetWidth,cols:t.cols,rows:t.rows};})()";
-const READY: &str = "(()=>{const f=document.querySelector('%s .frame-body'); const t=f&&f.xterm; if(!t) return false; const l=t.buffer.active.getLine(0); return !!l && l.translateToString(true).includes('READY');})()";
-// a point on the canvas background (no cell, no chrome under it), for the wheel
-const BG: &str = "(()=>{for(const [x,y] of [[innerWidth-30,innerHeight-30],[30,innerHeight-30],[innerWidth/2,innerHeight-30],[innerWidth-30,innerHeight/2]]){ const e=document.elementFromPoint(x,y); if(e&&e.closest('#canvas')&&!e.closest('.agent-frame')) return [x,y];} return null;})()";
-
-fn frame() -> String {
-    format!(".agent-frame[data-id=\"{CELL}\"]")
-}
-
-fn grid() -> String {
-    GRID.replace("%s", &frame())
-}
-
 fn clicks(log: &std::path::Path) -> Vec<String> {
     if log.is_file() {
         read_lossy(log).lines().map(str::to_string).collect()
@@ -62,14 +49,14 @@ fn g(v: &Value, k: &str) -> f64 {
     v[k].as_f64().unwrap_or(0.0)
 }
 
-async fn zoom_until(pg: &Page, delta: f64, ok: impl Fn(f64) -> bool, info: &mut Map<String, Value>) -> Result<Option<Value>> {
-    let bg = pg.js(BG).await?;
+async fn zoom_until(pg: &Page, cell: &str, delta: f64, ok: impl Fn(f64) -> bool, info: &mut Map<String, Value>) -> Result<Option<Value>> {
+    let bg = pg.js(&term::background_point_expr()).await?;
     info.entry("bg").or_insert_with(|| bg.clone());
     let (Some(bx), Some(by)) = (bg.get(0).and_then(Value::as_f64), bg.get(1).and_then(Value::as_f64)) else {
         return Ok(None);
     };
     for _ in 0..40 {
-        let gr = pg.js(&grid()).await?;
+        let gr = grid(pg, cell).await?;
         if !gr.is_null() && ok(g(&gr, "scale")) {
             // the zoom's lerp at REST: the grid where two reads apart agree (a loaded runner is
             // still easing at a fixed 0.6 s, and a press there misses the moving grid)
@@ -78,7 +65,7 @@ async fn zoom_until(pg: &Page, delta: f64, ok: impl Fn(f64) -> bool, info: &mut 
             for _ in 0..50 {
                 // the zoom's lerp runs on the page's frames: nine of them are its own clock
                 pg.frames(9).await?;
-                cur = pg.js(&grid()).await?;
+                cur = grid(pg, cell).await?;
                 if cur == last {
                     break;
                 }
@@ -90,6 +77,10 @@ async fn zoom_until(pg: &Page, delta: f64, ok: impl Fn(f64) -> bool, info: &mut 
         pg.frames(9).await?;
     }
     Ok(None)
+}
+
+async fn grid(pg: &Page, cell: &str) -> Result<Value> {
+    Ok(Ui::new(pg).terminal(cell).grid().await?.unwrap_or(Value::Null))
 }
 
 async fn press(pg: &Page, log: &std::path::Path, name: &'static str, gr: Option<Value>, r: &mut Vec<(&'static str, bool)>, info: &mut Map<String, Value>) -> Result<()> {
@@ -112,19 +103,21 @@ async fn press(pg: &Page, log: &std::path::Path, name: &'static str, gr: Option<
 
 async fn drive(rig: &mut Rig, log: &std::path::Path, r: &mut Vec<(&'static str, bool)>, info: &mut Map<String, Value>) -> Result<()> {
     let pg = rig.page(1400, 900, &[]).await?;
-    let ready = pg.until(&READY.replace("%s", &frame()), 20.0).await?;
+    let ui = Ui::new(&pg);
+    let term = ui.terminal(CELL);
+    let ready = ui.until(20.0, || async { Ok(term.text(None).await?.is_some_and(|t| t.contains("READY"))) }).await?;
     r.push(("ready", ready));
     if !ready {
         // what the terminal shows instead (the guest's traceback, a prompt)
-        info.insert("screen".into(), pg.js(&screen_head(CELL, 12)).await?);
+        info.insert("screen".into(), json!(term.text(Some(12)).await?));
     }
     // the first fit's resizes answered: the page has settled
     pg.settled().await?;
-    let g1 = pg.js(&grid()).await?;
+    let g1 = grid(&pg, CELL).await?;
     press(&pg, log, "zoom_1", (!g1.is_null()).then_some(g1), r, info).await?;
-    let zin = zoom_until(&pg, -100.0, |s| s > 1.5, info).await?;
+    let zin = zoom_until(&pg, CELL, -100.0, |s| s > 1.5, info).await?;
     press(&pg, log, "zoomed_in", zin, r, info).await?;
-    let zout = zoom_until(&pg, 100.0, |s| s < 0.7, info).await?;
+    let zout = zoom_until(&pg, CELL, 100.0, |s| s < 0.7, info).await?;
     press(&pg, log, "zoomed_out", zout, r, info).await?;
     info.insert("page_errors".into(), json!(pg.logs().into_iter().filter(|e| e.contains("EXC")).take(3).collect::<Vec<_>>()));
     rig.close_page(pg).await
@@ -165,12 +158,6 @@ async fn main(ctx: Ctx) -> Result<Outcome> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn the_grid_read_names_the_cell() {
-        assert!(grid().contains("cell_clicks"));
-        assert!(!grid().contains('%'));
-    }
 
     #[test]
     fn the_guest_reads_raw_mouse_reports() {

@@ -7,7 +7,7 @@ import { DRAG_MIME, encodeDrag, rangeOf, toggled } from "./drag.ts";
 import type { DragItem } from "./drag.ts";
 import { inRoot, norm } from "./paths.ts";
 import { ensureFilesStyle } from "./styles.ts";
-import { activationOf, agentRowInput, agentsGroupOf, decoOf, dragItemOf, hostLabelOf, newBadgeOf, rowView, treeRowInput } from "./tree_view.ts";
+import { activationOf, agentRowInput, flagsMarked, agentsGroupOf, decoOf, dragItemOf, hostLabelOf, newBadgeOf, rowView, treeRowInput } from "./tree_view.ts";
 import type { Deco, RowInput } from "./tree_view.ts";
 import { isFocusClick } from "../canvas/viewer.ts";
 
@@ -42,6 +42,9 @@ export interface TreePanel {
   dispose(): void;
 }
 
+/** The parts the tree draws (`data-part`, #921): the view, its filter and list, a row per path (`tree-row:<path>`; an agent's row also carries `data-agent`), a row's twisty and glyph. A row's flags (`cur`, `marked`, `hidden`, ...) are in `data-flags`. */
+export const PARTS = ["tree-view", "tree-filter", "tree-list", "tree-row:", "tree-twisty", "tree-glyph"] as const;
+
 export function mountTreePanel(o: TreePanelOptions): TreePanel {
   const d = filesDeps("tree_panel");
   ensureFilesStyle(o.mount);
@@ -50,11 +53,12 @@ export function mountTreePanel(o: TreePanelOptions): TreePanel {
   const root = o.root;
   const el = document.createElement("div");
   el.className = "side files-view";
+  el.dataset["part"] = "tree-view";
   el.innerHTML =
     `<div class="ft-head"><span class="ft-kernel host"></span><span class="ft-new" hidden></span>` +
-    `<input class="ft-filter" placeholder="filter loaded" spellcheck="false" aria-label="filter the loaded tree"></div>` +
+    `<input class="ft-filter" data-part="tree-filter" placeholder="filter loaded" spellcheck="false" aria-label="filter the loaded tree"></div>` +
     `<div class="ft-note" role="status" hidden></div>` +
-    `<ul class="ft-tree" tabindex="0" role="tree"></ul>`;
+    `<ul class="ft-tree" data-part="tree-list" tabindex="0" role="tree"></ul>`;
   o.mount.appendChild(el);
   const note = el.querySelector(".ft-note") as HTMLElement;
   const list = el.querySelector(".ft-tree") as HTMLElement;
@@ -105,6 +109,8 @@ export function mountTreePanel(o: TreePanelOptions): TreePanel {
     li.setAttribute("role", "treeitem");
     li.className = ["ft-row", ...v.classes].join(" ");
     li.dataset["key"] = v.key;
+    li.dataset["part"] = v.part;
+    li.dataset["flags"] = v.flags;
     if (v.path !== null) li.dataset["path"] = v.path;
     if (v.agent !== null) li.dataset["agent"] = v.agent;
     if (v.kind !== null) li.dataset["kind"] = v.kind;
@@ -113,7 +119,9 @@ export function mountTreePanel(o: TreePanelOptions): TreePanel {
     li.style.paddingLeft = `${v.paddingLeft}px`;
     li.innerHTML = `<span class="tw"></span><span class="gl"></span><span class="nm"></span><span class="ct"></span><span class="st"></span>`;
     (li.children[0] as HTMLElement).textContent = v.twisty;
+    (li.children[0] as HTMLElement).dataset["part"] = "tree-twisty";
     (li.children[1] as HTMLElement).textContent = v.glyph;
+    (li.children[1] as HTMLElement).dataset["part"] = "tree-glyph";
     const nm = li.children[2] as HTMLElement;
     nm.textContent = v.name;
     if (v.idSuffix !== null) {
@@ -172,7 +180,12 @@ export function mountTreePanel(o: TreePanelOptions): TreePanel {
   const visibleKeys = (): string[] => ctl.model.rows(filter.value).map((r) => r.path);
   /** the marks, drawn on the rows already on screen (no redraw: a drag's source must stay in the DOM) */
   const paintMarks = (): void => {
-    for (const li of list.querySelectorAll<HTMLElement>(".ft-row")) li.classList.toggle("marked", marks.includes(li.dataset["key"] ?? ""));
+    for (const li of list.querySelectorAll<HTMLElement>(".ft-row")) {
+      const on = marks.includes(li.dataset["key"] ?? "");
+      li.classList.toggle("marked", on);
+      // the row's flags (`data-flags`, what the driver reads) follow its class
+      li.dataset["flags"] = flagsMarked(li.dataset["flags"], on);
+    }
   };
   /** a drag source row as the item it drags (`tree_view.ts` `dragItemOf`) */
   const itemOf = (li: HTMLElement): DragItem | null => dragItemOf(li.dataset["kind"], li.dataset["path"], li.dataset["agent"]);

@@ -25,7 +25,7 @@ tests:
   E155_store_view: {tag: independent, guards: "#505", reason: "the store view's rows, not where they sit"}
   E156_scheduler_view: {tag: independent, guards: "#507", reason: "the scheduler view's list, not where it sits"}
   E157_chat_view_renders: {tag: independent, guards: "#609", reason: "the chat view's bubbles and their history, not their size"}
-  E158_sidebar_render: {tag: layout, guards: "#608", reason: "the left column draws only where the width leaves it room (#904)"}
+  E158_sidebar_render: {tag: layout, guards: "#608", reason: "the agents column draws only where the width leaves it room (#904)"}
   E275_agent_page: {tag: independent, guards: "#848", reason: "an agent's own page draws at its URL"}
   E276_canvas_layout: {tag: layout, guards: "#904", reason: "the kernels | agents | canvas columns and the width each takes"}
   E277_canvas_view: {tag: layout, guards: "#905", reason: "fit, col and spatial, and the width that forces col"}
@@ -36,6 +36,8 @@ tests:
   E283_scenario_kernel: {tag: independent, guards: "#924", reason: "no page: each scenario folder's kernel part over the canvas socket"}
   E284_scenario_ui: {tag: independent, guards: "#924", reason: "each scenario folder sets its own page size in its data.yaml"}
   E285_state_capture: {tag: layout, guards: "#927", reason: "its states are pictures and manifests of where the page draws things, at each size and in WebKitGTK"}
+  E297_line_summary_view: {tag: independent, guards: "#709", reason: "the line the tree row and the chat head show, not where they sit"}
+  E298_embed_cards: {tag: independent, guards: "#515", reason: "which renderer a card draws, not where the card sits"}
   E41_deck_order: {tag: independent, guards: "none: from the first live canvas suite (E41-E57)", reason: "a model reads a deck through calls"}
   E42_lay_out: {tag: independent, guards: "none: from the first live canvas suite (E41-E57)", reason: "a model arranges slides in canvas coordinates, not the tab's"}
   E43_make_panel: {tag: independent, guards: "none: from the first live canvas suite (E41-E57)", reason: "a model authors a panel that works"}
@@ -70,6 +72,7 @@ tests:
   E80_terminal_zoom_click: {tag: layout, guards: "none: added with the terminal zoom click", reason: "a click lands on the cell under the pointer at every zoom"}
   E81_terminal_input_box: {tag: independent, guards: "none: added with the terminal input box", reason: "what the hidden input box holds"}
   E82_reload_backlog: {tag: independent, guards: "none: added with the re-attach ack fix", reason: "no output is left unacked across reloads"}
+  E286_view_group: {tag: layout, guards: "#1099", reason: "drop zones are where the pointer is over a cell; tabs and splits are sized by the pane"}
   E87_skins: {tag: independent, guards: "#905", reason: "the skin's tokens and the canvas state's skin"}
   E88_terminal_renderer: {tag: layout, guards: "#913", reason: "the renderer per webview; its WebKitGTK half broke when the canvas opened in fit at landscape width"}
   E89_file_tree: {tag: independent, guards: "#150", reason: "the file tree follows the disk"}

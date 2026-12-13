@@ -46,6 +46,9 @@ function highlighted(src: string, name: string, into: HTMLElement): void {
 
 const gutterOf = (text: string): string => Array.from({ length: text.split("\n").length }, (_, i) => String(i + 1)).join("\n");
 
+/** The parts the preview draws (`data-part`, #921): the text of the file it shows. */
+export const PARTS = ["preview-code"] as const;
+
 export function mountPreview(ctx: RendererCtx, o: ServiceOptions = {}): Unmount {
     const d = filesDeps("preview_view");
     ensurePreviewStyle(ctx.body);
@@ -171,6 +174,7 @@ export function mountPreview(ctx: RendererCtx, o: ServiceOptions = {}): Unmount 
       stack.className = "pv-stack";
       const code = document.createElement("pre");
       code.className = "pv-code";
+      code.dataset["part"] = "preview-code";
       stack.appendChild(code);
       scroll.append(gutter, stack);
       const paint = (src: string): void => {
@@ -260,6 +264,7 @@ export function mountPreview(ctx: RendererCtx, o: ServiceOptions = {}): Unmount 
           scroll.style.gridTemplateColumns = "1fr";
           const pre = document.createElement("pre");
           pre.className = "pv-code";
+          pre.dataset["part"] = "preview-code";
           pre.textContent = c.text;
           scroll.appendChild(pre);
           body.replaceChildren(pager, scroll);

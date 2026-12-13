@@ -3,7 +3,7 @@
 id: canvas
 group: scenario
 title: "the canvas — every cell an agent under the canvas, its place the canvas's state, rehydrated on boot"
+muted: "#905: rewritten for the fit page; on integ/1213b steps first-load through restart-empty pass, the cells after it (hide, shift-delete, head menu) are not found as frames yet"
 runner: probe.rs
 runtimes: [canvas]
 costs: free
-muted: "#842: run on integ/1213 on 12-13: first-load, spawn-terminal, page-reload, restart, lost-backend and spawn-again pass; move (x stays 99.0: the page opens in fit, where a drag does not move a cell), close (no .close control in fit), and every double-click popup step (no action popup) fail; the twin must be rewritten for the fit/col/spatial page (#905)"

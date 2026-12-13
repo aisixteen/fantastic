@@ -4,8 +4,9 @@
 //! One host, ONE user: a tab opens the canvas, and a popup cell is a child of the canvas
 //! (`user around` is fantastic-user's unit check, `around_answers_the_cells_of_a_canvas_near_a_point_nearest_first`).
 
+use crate::ui::Ui;
 use super::builds;
-use super::canvas::{cell_sel, Host, CANVAS, CANVAS_MODULE, FOLDER, TREE_MODULE};
+use super::canvas::{cell_frames, Host, CANVAS, CANVAS_MODULE, FOLDER, TREE_MODULE};
 use crate::cdp::chrome::{chrome_path, launch_argv};
 use crate::cdp::page::{list_pages, new_tab};
 use crate::cdp::{Chrome, Page};
@@ -14,7 +15,7 @@ use crate::oslayer;
 use crate::verdict::Outcome;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 /// One Chrome = one identity (its own storage).
 pub struct Browser {
@@ -80,12 +81,18 @@ pub async fn tab(b: &mut Browser, url: &str) -> crate::Result<Page> {
     Ok(p)
 }
 
-/// The canvas is drawn once its world is (nothing floats).
+/// The canvas is drawn once its world is (nothing floats); then the user picks the free canvas
+/// (the page opens in fit, where a cell is not placed by a double click).
 ///
 /// # Errors
 /// As [`Page::cdp`].
 pub async fn ready(p: &Page) -> crate::Result<bool> {
-    p.until("!!document.getElementById('canvas') && !!document.querySelector('.canvas-world')", 20.0).await
+    let ui = Ui::new(p);
+    if !ui.until(20.0, || async { Ok(ui.canvas().present().await? && ui.at(&[crate::ui::Q::part("world")]).present().await?) }).await? {
+        return Ok(false);
+    }
+    ui.canvas().set_view_mode("spatial").await?;
+    Ok(true)
 }
 
 /// Double click the canvas at (x, y) and pick tile `kind` from the popup.
@@ -93,12 +100,10 @@ pub async fn ready(p: &Page) -> crate::Result<bool> {
 /// # Errors
 /// As [`Page::cdp`].
 pub async fn place(p: &Page, kind: &str, x: i64, y: i64) -> crate::Result<bool> {
-    p.js(&format!("document.getElementById('canvas').dispatchEvent(new MouseEvent('dblclick',{{bubbles:true,clientX:{x},clientY:{y}}}))")).await?;
-    if !p.until("!!document.querySelector('.action-popup .tile')", 5.0).await? {
-        return Ok(false);
-    }
-    p.js(&format!("document.querySelector('.action-popup .tile[data-kind={kind}]').dispatchEvent(new MouseEvent('mousedown',{{bubbles:true}}))")).await?;
-    Ok(true)
+    // (x, y) are the canvas pane's own; the nearest bare spot is the one used (columns and docks may cover the rest)
+    let origin = Ui::new(p).canvas().pane().rect().await?.map_or((0.0, 0.0), |r| (r.x, r.y));
+    let Some(at) = Ui::new(p).canvas().free_spot(origin.0 + x as f64, origin.1 + y as f64).await? else { return Ok(false) };
+    Ok(Ui::new(p).popup().spot(at.0, at.1, kind).await.is_ok())
 }
 
 /// A cell of this scenario's: not the tree cell, nor a nested canvas (the blueprint's garage).
@@ -128,41 +133,19 @@ pub fn members(cwd: &Path, under: &str) -> Vec<String> {
     out
 }
 
-/// How many cell frames the page shows, the tree cell's not counted (the JS to read it).
-#[must_use]
-pub fn frames(cwd: &Path) -> String {
-    format!("document.querySelectorAll({}).length", serde_json::to_string(&cell_sel(cwd)).expect("a string is JSON"))
+/// Poll the sync `cond` at each change under `root`, at most `timeout` s.
+pub async fn wait_for(root: &Path, cond: impl FnMut() -> bool, timeout: f64) -> bool {
+    crate::fswatch::until(root, cond, timeout).await
 }
 
-/// Poll the sync `cond` every 200 ms, at most `timeout` s.
-pub async fn wait_for(mut cond: impl FnMut() -> bool, timeout: f64) -> bool {
-    let deadline = Instant::now() + Duration::from_secs_f64(timeout);
-    while Instant::now() < deadline {
-        if cond() {
-            return true;
-        }
-        // NO EVENT: `cond` reads the disk, which changes with no notice to the run
-        tokio::time::sleep(Duration::from_millis(200)).await;
-    }
-    false
-}
-
-/// Wait until the page shows `want` cell frames, at most `timeout` s. The selector is
-/// re-read from the disk on EVERY poll (the tree cell's record reaches the disk a moment
-/// after the page, and the frame selector excludes it).
+/// Wait until the page shows `want` cell frames, at most `timeout` s. The set of frames to
+/// leave out (the tree cell) is re-read from the disk on EVERY read (its record reaches
+/// the disk a moment after the page).
 ///
 /// # Errors
 /// As [`Page::cdp`].
-pub async fn wait_frames(p: &Page, cwd: &Path, want: u64, timeout: f64) -> crate::Result<bool> {
-    let deadline = Instant::now() + Duration::from_secs_f64(timeout);
-    while Instant::now() < deadline {
-        if p.js(&frames(cwd)).await?.as_u64() == Some(want) {
-            return Ok(true);
-        }
-        // NO EVENT: CDP has no event for a frame count; the selector is re-read from the disk each time
-        tokio::time::sleep(Duration::from_millis(200)).await;
-    }
-    Ok(false)
+pub async fn wait_frames(p: &Page, cwd: &Path, want: usize, timeout: f64) -> crate::Result<bool> {
+    p.until_fn(timeout, || async { Ok(cell_frames(p, cwd).await?.len() == want) }).await
 }
 
 /// The scenario's runs; whether every one was green.
@@ -192,9 +175,9 @@ pub async fn run(sc: &Value, tmp: &Path) -> crate::Result<bool> {
         }
         // the tree cell's record reaches the disk a moment after the page: the count is read anew each time
         if !wait_frames(&a, &cwd, 1, 8.0).await? {
-            bad.push(format!("tab A shows {} cells, want 1", a.js(&frames(&cwd)).await?));
+            bad.push(format!("tab A shows {} cells, want 1", cell_frames(&a, &cwd).await?.len()));
         }
-        if !wait_for(|| !members(&cwd, CANVAS).is_empty(), 8.0).await {
+        if !wait_for(&cwd, || !members(&cwd, CANVAS).is_empty(), 8.0).await {
             bad.push(format!("no cell on disk: {:?}", members(&cwd, CANVAS)));
         }
         results.push(("tab-gets-in".into(), bad));
@@ -274,14 +257,15 @@ mod tests {
         assert_eq!(members(&d, CANVAS), vec!["c1".to_string()]);
         assert_eq!(members(&d, "canvas_garage"), vec!["g1".to_string()]);
         assert!(members(&d, "other").is_empty());
-        assert_eq!(frames(&d), "document.querySelectorAll(\".agent-frame:not([data-id=\\\"canvas_garage\\\"]):not([data-id=\\\"tree\\\"])\").length");
         let _ = std::fs::remove_dir_all(d);
     }
 
     #[tokio::test]
     async fn waits_return_on_the_hit_and_give_up_at_the_deadline() {
         let mut n = 0;
-        assert!(wait_for(|| { n += 1; n >= 2 }, 5.0).await);
-        assert!(!wait_for(|| false, 0.3).await);
+        let d = oslayer::mkdtemp("e2e-unit-wait-").unwrap();
+        assert!(wait_for(&d, || { n += 1; n >= 2 }, 5.0).await);
+        assert!(!wait_for(&d, || false, 0.3).await);
+        let _ = std::fs::remove_dir_all(d);
     }
 }

@@ -18,7 +18,7 @@ runtimes: [canvas]
 costs: free
 
 port_base: 18830
-window: {width: 1280, height: 800}
+window: {width: 1800, height: 1000}
 
 runs:
   - name: first-load
@@ -79,7 +79,7 @@ runs:
     restart: {wrong_port: true}
     # nothing starts on its own (TOS): the shell comes back
     # STOPPED — the human's ▶ starts it
-    click: ".term-stopped .start"
+    click: terminal-start
     type: {posix: "echo again-$((7*6))", nt: "set /a y=7*6>nul & call echo again-%y%"}
     expect:
       # the headless stdout is the kernel's message stream, no escapes

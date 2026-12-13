@@ -19,10 +19,11 @@
 //! The model is the parity chat stub: each request's newest message picks the pass.
 
 use fantastic_e2e::browser::ordered_checks::{page_errors, Checks};
-use fantastic_e2e::browser::rig::{chat_drawn, chat_eval, chat_rows, in_frame, say, Rig};
+use fantastic_e2e::browser::rig::Rig;
 use fantastic_e2e::cdp::Page;
 use fantastic_e2e::mocks::{newest_message, Mock, Plan, DONE};
 use fantastic_e2e::probe::{Ctx, Probe};
+use fantastic_e2e::ui::Ui;
 use fantastic_e2e::value::truthy;
 use fantastic_e2e::verdict::Outcome;
 use fantastic_e2e::Result;
@@ -79,7 +80,7 @@ fn len_of(v: &Value) -> usize {
 async fn until(pg: &Page, pred: impl Fn(&Value) -> bool, secs: f64) -> Result<Value> {
     let got = std::sync::Mutex::new(json!({}));
     pg.until_fn(secs, || async {
-        let now = chat_rows(pg, 0).await?;
+        let now = Ui::new(pg).chat(0).rows().await?;
         let hit = truthy(&now) && pred(&now);
         *got.lock().expect("lock") = now;
         Ok(hit)
@@ -96,7 +97,7 @@ async fn open_chat(rig: &Rig, stub: &Mock, pg: &Page, info: &mut Map<String, Val
     let made = make_chat(rig, json!({"id": "chat_e157", "handler_module": "vllm_backend.tools", "endpoint": stub.url(), "model": "stub",
         "context_window": 32768, "max_tokens": 4096, "kv_slots": 4, "kv_overflow": "evict"}), 300).await?;
     info.insert("made".into(), made.clone());
-    if !chat_drawn(pg, 30.0, 0).await? {
+    if !Ui::new(pg).chat(0).wait_drawn(30.0).await? {
         return Err(format!("the chat view never drew: {made}").into());
     }
     Ok(())
@@ -107,9 +108,6 @@ async fn make_chat(rig: &Rig, record: Value, x: i64) -> Result<Value> {
     rig.web_call("canvas_root", "canvas_root", json!({"type": "create", "record": record, "meta": {"x": x, "y": 200, "w": 440, "h": 520}})).await
 }
 
-/// The chat view of cell `id`: its person and agent bubbles, once drawn.
-const BUBBLES: &str = "({user: [...doc.querySelectorAll('#dialog .who.user .msg')].map(m=>m.textContent), agent: [...doc.querySelectorAll('#dialog .who.assistant .msg')].map(m=>m.textContent)})";
-
 /// e) a message from outside the page: drawn when stored, before the held answer; then
 /// once, above the answer.
 async fn outside(rig: &Rig, stub: &Mock, pg: &Page, r: &mut Checks, info: &mut Map<String, Value>) -> Result<()> {
@@ -119,22 +117,18 @@ async fn outside(rig: &Rig, stub: &Mock, pg: &Page, r: &mut Checks, info: &mut M
     until(pg, |g| strings(&g["user"]).iter().any(|m| m.contains(OUTSIDE)), HOLD - 2.0).await?;
     // the stub holds the pass's answer from its arrival: the view is read once it has arrived
     let held = stub.until(|m| m.posts() > before, std::time::Duration::from_secs(3)).await;
-    let got = chat_rows(pg, 0).await?;
+    let got = Ui::new(pg).chat(0).rows().await?;
     info.insert("outside_early".into(), json!({"held": held, "user": got["user"], "agent": got["agent"]}));
     r.set(
         "8 a message from outside shows before its answer",
         held && strings(&got["user"]).iter().any(|m| m.contains(OUTSIDE)) && !strings(&got["agent"]).iter().any(|m| m.contains("Outside answered")),
     );
     until(pg, |g| strings(&g["agent"]).iter().any(|m| m.contains("Outside answered")), 20.0).await?;
-    let order = chat_eval(
-        pg,
-        &format!(
-            "(()=>{{const w=[...d.querySelectorAll('#dialog > .who')]; return {{n: w.filter(x=>x.classList.contains('user')&&x.textContent.includes({o})).length, at: w.findIndex(x=>x.classList.contains('user')&&x.textContent.includes({o})), answer: w.findIndex(x=>x.classList.contains('assistant')&&x.textContent.includes('Outside answered'))}};}})()",
-            o = serde_json::to_string(OUTSIDE)?
-        ),
-        0,
-    )
-    .await?;
+    // the bubbles in the order the dialog draws them: the person's note once, above the answer
+    let seq = Ui::new(pg).chat(0).sequence().await?;
+    let mine: Vec<usize> = seq.iter().enumerate().filter(|(_, (role, text))| role == "user" && text.contains(OUTSIDE)).map(|(i, _)| i).collect();
+    let answer_at = seq.iter().position(|(role, text)| role == "assistant" && text.contains("Outside answered"));
+    let order = json!({"n": mine.len(), "at": mine.first().map_or(-1, |i| *i as i64), "answer": answer_at.map_or(-1, |i| i as i64)});
     info.insert("outside_after".into(), order.clone());
     r.set(
         "9 after its answer it shows once, above the answer",
@@ -143,25 +137,18 @@ async fn outside(rig: &Rig, stub: &Mock, pg: &Page, r: &mut Checks, info: &mut M
     Ok(())
 }
 
-/// Type `text` into chat cell `id` and press Send.
-async fn say_in(pg: &Page, id: &str, text: &str) -> Result<()> {
-    let js = format!(
-        "(()=>{{const i=doc.getElementById('text'); i.value={}; i.dispatchEvent(new Event('input',{{bubbles:true}})); doc.getElementById('send').click(); return true;}})()",
-        serde_json::to_string(text)?
-    );
-    in_frame(pg, id, &js).await?;
-    Ok(())
-}
-
 /// Until chat cell `id` has streamed `raw` live (the recorder below saw a bubble opening with
 /// its words and holding a raw call) and then ended
 /// its pass (its call's end read: idle, reason ok), at most `secs`.
 async fn streamed_and_ended(pg: &Page, id: &str, raw: &str, secs: f64) -> Result<bool> {
-    let js = format!(
-        "(()=>{{const st=doc.getElementById('state').dataset; return (window.__e157x||[]).some(t=>t.trim().startsWith({})) && st.phase==='idle' && st.reason==='ok';}})()",
-        serde_json::to_string(raw.split('\n').next().unwrap_or(raw))?
-    );
-    pg.until_fn(secs, || async { Ok(truthy(&in_frame(pg, id, &js).await?)) }).await
+    let chat = Ui::new(pg).chat_of(id);
+    let head = raw.split('\n').next().unwrap_or(raw).to_string();
+    pg.until_fn(secs, || async {
+        let seen = chat.recorded().await?.iter().any(|t| t.trim().starts_with(&head));
+        let (phase, reason) = chat.phase().await?;
+        Ok(seen && phase == "idle" && reason == "ok")
+    })
+    .await
 }
 
 /// f) a chat writing calls in the `xml` form: once a pass settles, its bubble is the
@@ -172,20 +159,16 @@ async fn settled_xml(rig: &Rig, stub: &Mock, pg: &Page, r: &mut Checks, info: &m
     let made = make_chat(rig, json!({"id": "chat_e157x", "handler_module": "vllm_backend.tools", "endpoint": stub.url(), "model": "stub",
         "call_form": "xml", "context_window": 32768, "max_tokens": 4096, "kv_slots": 4, "kv_overflow": "evict"}), 800).await?;
     info.insert("made_xml".into(), made.clone());
-    let drawn = pg.until_fn(30.0, || async { Ok(truthy(&in_frame(pg, "chat_e157x", "!!doc.getElementById('dialog')").await?)) }).await?;
+    let xml = Ui::new(pg).chat_of("chat_e157x");
+    let drawn = xml.wait_drawn(30.0).await?;
     if !drawn {
         return Err(format!("the xml chat view never drew: {made}").into());
     }
     // what the bubbles show live, kept as they change: the raw call is seen streaming
-    in_frame(
-        pg,
-        "chat_e157x",
-        "(()=>{window.__e157x=[]; new MutationObserver(()=>{for (const m of doc.querySelectorAll('#dialog .who.assistant .msg')) if (m.textContent.includes('</invoke>') && !window.__e157x.includes(m.textContent)) window.__e157x.push(m.textContent);}).observe(doc.getElementById('dialog'),{childList:true,subtree:true,characterData:true}); return true;})()",
-    )
-    .await?;
-    say_in(pg, "chat_e157x", "first settle xml").await?;
+    xml.record_agent_text("</invoke>").await?;
+    xml.say("first settle xml").await?;
     let first = streamed_and_ended(pg, "chat_e157x", XML_FIRST, 25.0).await?;
-    say_in(pg, "chat_e157x", "please settle xml").await?;
+    xml.say("please settle xml").await?;
     let ended = streamed_and_ended(pg, "chat_e157x", XML_ANSWER, 25.0).await?;
     let words = |g: &Value| {
         let agent = strings(&g["agent"]);
@@ -193,14 +176,14 @@ async fn settled_xml(rig: &Rig, stub: &Mock, pg: &Page, r: &mut Checks, info: &m
     };
     let got = std::sync::Mutex::new(json!({}));
     pg.until_fn(10.0, || async {
-        let now = in_frame(pg, "chat_e157x", BUBBLES).await?;
+        let now = xml.rows().await?;
         let hit = words(&now);
         *got.lock().expect("lock") = now;
         Ok(hit)
     })
     .await?;
     let got = got.into_inner().expect("lock");
-    let live = pg.js("window.__e157x || []").await?;
+    let live = json!(xml.recorded().await?);
     let hist = rig.cell_call("chat_e157x", json!({"type": "history"})).await?;
     let rows: Vec<Value> = hist["rows"].as_array().cloned().unwrap_or_default().iter().map(|x| json!([x["id"], x["role"], x["kind"], x["head"]])).collect();
     info.insert("history_xml".into(), json!(rows));
@@ -217,14 +200,15 @@ async fn drive(rig: &Rig, stub: &Mock, pg: &Page, r: &mut Checks, info: &mut Map
     let got = until(pg, |g| truthy(&g["name"]), 25.0).await?;
     info.insert("head".into(), json!({"name": got["name"]}));
     r.set("1 the view draws, header names the chat", truthy(&got["name"]));
-    say(pg, "hello there", 0).await?;
+    let chat = Ui::new(pg).chat(0);
+    chat.say("hello there").await?;
     let got = until(pg, |g| strings(&g["agent"]).iter().any(|m| m.contains("Both calls are back")) && truthy(&g["tools"]), 25.0).await?;
     info.insert("pass1".into(), got.clone());
     r.set("2 a person bubble", strings(&got["user"]).iter().any(|m| m.contains("hello there")));
     r.set("3 an agent bubble with a code chip", strings(&got["agent"]).iter().any(|m| m.contains("Listing with")) && strings(&got["code"]).contains(&"ls"));
     let tools = got["tools"].as_array().cloned().unwrap_or_default();
     r.set("4 ONE row, 2 tool calls, two entries", tools.len() == 1 && tools[0]["n"] == "2 tool calls" && tools[0]["calls"] == 2);
-    say(pg, "please ask me", 0).await?;
+    chat.say("please ask me").await?;
     let got = until(pg, |g| truthy(&g["inquiries"]), 25.0).await?;
     info.insert("pass2".into(), got.clone());
     let inq = got["inquiries"].get(0).cloned().unwrap_or_else(|| json!({}));
@@ -235,7 +219,7 @@ async fn drive(rig: &Rig, stub: &Mock, pg: &Page, r: &mut Checks, info: &mut Map
             && got["state"]["pill"].as_str().unwrap_or("").starts_with("asks you")
             && !truthy(&got["state"]["pill_hidden"]),
     );
-    chat_eval(pg, "(()=>{[...d.querySelectorAll('#dialog .inq .row > button')].find(b=>b.textContent==='red').click(); return true;})()", 0).await?;
+    chat.choose("red").await?;
     let got = until(pg, |g| truthy(&g["inquiries"]) && truthy(&g["inquiries"][0]["answered"]) && truthy(&g["state"]["pill_hidden"]), 25.0).await?;
     info.insert("pass3".into(), got.clone());
     let inq = got["inquiries"].get(0).cloned().unwrap_or_else(|| json!({}));
@@ -245,7 +229,7 @@ async fn drive(rig: &Rig, stub: &Mock, pg: &Page, r: &mut Checks, info: &mut Map
     );
     let before_user = len_of(&got["user"]);
     pg.open(&rig.url).await?;
-    let ok = chat_drawn(pg, 30.0, 0).await?;
+    let ok = chat.wait_drawn(30.0).await?;
     let got = if ok { until(pg, |g| len_of(&g["user"]) >= before_user && len_of(&g["tools"]) >= 2, 25.0).await? } else { json!({}) };
     info.insert("reloaded".into(), got.clone());
     r.set(

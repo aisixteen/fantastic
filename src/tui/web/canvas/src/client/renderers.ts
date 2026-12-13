@@ -32,6 +32,9 @@ import type { Bus, ScopedBus } from "./bus.ts";
 //   ctx.page.open(target)       ask to OPEN an agent (`id`) or a path (`{path}`): it goes to
 //                               the mounter that mounted this frame; with none, to the next
 //                               mounter up; with none, to the page host (`RenderersOptions.open`)
+//   ctx.page.dock(ctx)          a view group's layout (ctx.reflect.layout, then each `layout`
+//                               event of ctx.agent) drawn as tabs and splits, each leaf another
+//                               agent's own view; its edits go through ctx.agent (`update_agent`)
 //   ctx.page.files(ctx, o?)     the file tree, its I/O through ctx.agent
 //   ctx.page.preview(ctx, o?)   the previewer, its I/O through ctx.agent
 //   ctx.page.skin               the current skin token block (CSS text)
@@ -80,6 +83,7 @@ export type Unmount = () => void;
 /** The page services a renderer may use. */
 export interface PageServices {
   terminal(ctx: RendererCtx): Unmount;
+  dock(ctx: RendererCtx): Unmount;
   gl(ctx: RendererCtx, part: GlFn | string): Unmount;
   files(ctx: RendererCtx, o?: ServiceOptions): Unmount;
   preview(ctx: RendererCtx, o?: ServiceOptions): Unmount;
@@ -368,6 +372,7 @@ export class Renderers {
     const page: PageApi = {
       terminal: (c) => services.terminal(c),
       gl: (c, part) => services.gl(c, part),
+      dock: (c) => services.dock(c),
       files: (c, o) => services.files(c, o),
       preview: (c, o) => services.preview(c, o),
       get skin() {

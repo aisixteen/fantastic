@@ -3,15 +3,15 @@
 //!
 //! Why whole product: a real model makes a script, an exec agent and a UI wired both ways, and the score is by clicking in a real browser.
 
-use fantastic_e2e::browser::dev_surface::{click_button, frame_eval, texts};
-use fantastic_e2e::browser::rig::{ask, say, wait_quiet, Rig};
+use fantastic_e2e::browser::rig::{ask, Rig};
 use fantastic_e2e::cdp::Page;
 use fantastic_e2e::probe::{Ctx, Probe};
+use fantastic_e2e::ui::Ui;
 use fantastic_e2e::verdict::Outcome;
 use fantastic_e2e::Result;
 use serde_json::{json, Map, Value};
 use std::collections::BTreeSet;
-use std::time::{Duration, SystemTime};
+use std::time::SystemTime;
 
 pub const PROBE: Probe = Probe { id: "prototype", endpoints: &[], roster: &[], run: |ctx| Box::pin(main(ctx)) };
 
@@ -46,12 +46,8 @@ fn numbers(text: &str) -> Vec<i64> {
     out
 }
 
-async fn bodies(pg: &Page) -> Result<Vec<String>> {
-    Ok(frame_eval(pg, "document.body ? document.body.innerText : ''", None).await?.iter().filter_map(Value::as_str).map(|s| s.trim().to_string()).collect())
-}
-
 async fn top(pg: &Page) -> Result<i64> {
-    Ok(numbers(&texts(pg).await?).into_iter().max().unwrap_or(0))
+    Ok(numbers(&Ui::new(pg).panel_text().await?).into_iter().max().unwrap_or(0))
 }
 
 /// The page's largest number grows by ≥ 2 within `secs`.
@@ -63,11 +59,11 @@ async fn grows(pg: &Page, secs: f64) -> Result<bool> {
 
 /// After a 3 s grace, the largest number holds for 5 s.
 async fn still(pg: &Page) -> Result<bool> {
-    // an ABSENCE window: the grace before a hold that must NOT change
-    tokio::time::sleep(Duration::from_secs(3)).await;
+    // an ABSENCE window: the grace before a hold that must NOT change, counted in the page's own frames (about 3 s)
+    pg.frames(180).await?;
     let a = top(pg).await?;
-    // an ABSENCE window: the number must not change; no event says it did not
-    tokio::time::sleep(Duration::from_secs(5)).await;
+    // an ABSENCE window: the number must not change; no event says it did not (about 5 s of the page's frames)
+    pg.frames(300).await?;
     Ok(top(pg).await? == a)
 }
 
@@ -77,7 +73,7 @@ async fn by_ten(pg: &Page, secs: f64) -> Result<bool> {
     let seen = std::sync::Mutex::new(BTreeSet::<i64>::new());
     // the page's own changes (DOM, else its frames) wake each read; `secs` is the guard
     pg.until_fn(secs, || async {
-        let now = numbers(&texts(pg).await?);
+        let now = numbers(&Ui::new(pg).panel_text().await?);
         let mut seen = seen.lock().expect("lock");
         seen.extend(now.into_iter().filter(|n| *n > 0 && n % 10 == 0));
         Ok(seen.iter().any(|n| seen.contains(&(n + 10)) && seen.contains(&(n + 20))))
@@ -87,7 +83,7 @@ async fn by_ten(pg: &Page, secs: f64) -> Result<bool> {
 
 /// A panel showing ONE number, a multiple of 10 (a label beside it is fine; a log has many).
 async fn big(pg: &Page) -> Result<bool> {
-    for b in bodies(pg).await? {
+    for b in Ui::new(pg).panel_texts().await? {
         let nums: Vec<i64> = b.lines().filter(|l| !l.trim().is_empty() && l.trim().chars().all(|c| c.is_ascii_digit())).filter_map(|l| l.trim().parse().ok()).collect();
         if nums.len() == 1 && nums[0] > 0 && nums[0] % 10 == 0 {
             return Ok(true);
@@ -142,23 +138,24 @@ async fn drive(rig: &mut Rig, t0: SystemTime) -> Result<(Map<String, Value>, Val
     r.insert("script_written".into(), json!(!scripts.is_empty()));
     // `allowed` is regexes (`ticker\.py`): unescape before looking for the name
     r.insert("exec_runs_it".into(), json!(execs.iter().any(|e| names.iter().any(|n| allowed_text(e).replace('\\', "").contains(n.as_str())))));
-    let start = click_button(&rp, "start", 8.0).await?;
+    let ui = Ui::new(&rp);
+    let start = ui.press_panel_button("start", 8.0).await?;
     r.insert("start_clicked".into(), json!(start));
     // RAPID: an effect is waited for only when its click landed
     let counts = start && grows(&rp, 20.0).await?;
     r.insert("counts".into(), json!(counts));
-    let stop = click_button(&rp, "stop", 8.0).await?;
+    let stop = ui.press_panel_button("stop", 8.0).await?;
     r.insert("stop_clicked".into(), json!(stop));
     // it STOPS only if it counted first — holding still never started is no stop
     r.insert("stops".into(), json!(counts && stop && still(&rp).await?));
-    say(&rp, CHANGE, 0).await?;
-    let done2 = wait_quiet(&rp, p2, quiet, 0).await?;
+    ui.chat(0).say(CHANGE).await?;
+    let done2 = ui.chat(0).wait_quiet(p2, quiet).await?;
     rp.settled().await?; // the changed panel's frame has reloaded and drawn
-    let start2 = click_button(&rp, "start", 8.0).await?;
+    let start2 = ui.press_panel_button("start", 8.0).await?;
     r.insert("start2_clicked".into(), json!(start2));
     r.insert("counts_by_10".into(), json!(start2 && by_ten(&rp, 30.0).await?));
     r.insert("big_value".into(), json!(big(&rp).await?));
-    click_button(&rp, "stop", 8.0).await?;
+    ui.press_panel_button("stop", 8.0).await?;
     rig.close_page(rp).await?;
     let info = json!({"pass1_quiet": done1, "pass2_quiet": done2, "scripts": scripts,
         "execs": execs.iter().map(|e| json!({"id": e["id"], "allowed": e["allowed"]})).collect::<Vec<_>>(), "answer1": said1});

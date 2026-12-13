@@ -1,0 +1,1 @@
+A view group: one cell that shows several agents' views side by side or in tabs, as its record's `layout` names them. The agents are not moved: each stays where it is in the agent tree. `dock` adds one to the group, `undock` takes one out; with one member left the reply says `alone`, the canvas deletes the group, and that agent's own cell is drawn again.

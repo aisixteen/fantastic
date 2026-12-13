@@ -46,6 +46,7 @@ async fn headless(rig: &Rig, web: &std::path::Path, flags: &[String], want: Opti
     cmd.arg("--headless").args(flags).current_dir(&rig.proj).envs(rig.env()).stdout(out).stderr(err).stdin(Stdio::null());
     let mut host = Proc::spawn(&mut cmd)?;
     let res = async {
+        let watch = fantastic_e2e::fswatch::Watch::tree(&rig.proj.join(".fantastic"));
         for _ in 0..150 {
             if let Some(c) = host.exited() {
                 return Err(format!("headless exited {c}: {}", fantastic_e2e::browser::canvas::tail_of(&fantastic_e2e::oslayer::read_lossy(&rig.log), 800)).into());
@@ -56,8 +57,8 @@ async fn headless(rig: &Rig, web: &std::path::Path, flags: &[String], want: Opti
                     return Ok((Some(port), true));
                 }
             }
-            // NO EVENT: the headless host serves its page with no notice to the run; a refused GET is the only read
-            tokio::time::sleep(Duration::from_millis(200)).await;
+            // the host's record lands in its folder: the file system's events wake the next read (200 ms bounds a silent start)
+            let _ = tokio::time::timeout(Duration::from_millis(200), watch.event()).await;
         }
         Ok((want.or_else(|| recorded(web)), false))
     }

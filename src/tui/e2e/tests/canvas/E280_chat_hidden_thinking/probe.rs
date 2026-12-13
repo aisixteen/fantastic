@@ -8,8 +8,9 @@
 //! b) after it, the answer is drawn, and no thinking box with text remains.
 
 use fantastic_e2e::browser::ordered_checks::Checks;
-use fantastic_e2e::browser::rig::{chat_drawn, chat_eval, say, Rig};
+use fantastic_e2e::browser::rig::Rig;
 use fantastic_e2e::cdp::Page;
+use fantastic_e2e::ui::Ui;
 use fantastic_e2e::mocks::{newest_message, Mock, Plan, DONE};
 use fantastic_e2e::probe::{Ctx, Probe};
 use fantastic_e2e::value::truthy;
@@ -34,12 +35,22 @@ fn responder(req: &Value) -> (String, Plan) {
 }
 
 /// The view now: a live thinking box, the state pill's phase, the thinking boxes' texts, the agent bubbles.
-const LOOK: &str = "({live: d.querySelectorAll('#dialog details.think.live').length, phase: d.getElementById('state')?.dataset.phase || '', thoughts: [...d.querySelectorAll('#dialog details.think .body')].map(b=>b.textContent), agent: [...d.querySelectorAll('#dialog .who.assistant .msg')].map(m=>m.textContent)})";
+async fn look(ui: &Ui<'_>) -> Result<Value> {
+    let chat = ui.chat(0);
+    let (phase, _) = chat.phase().await?;
+    let t = chat.thinking().await?;
+    let rows = chat.rows().await?;
+    if rows.as_object().is_none_or(|o| o.is_empty()) {
+        return Ok(Value::Null);
+    }
+    Ok(json!({"live": t["live"], "phase": phase, "thoughts": t["thoughts"], "agent": rows["agent"]}))
+}
 
 async fn until(pg: &Page, pred: impl Fn(&Value) -> bool, secs: f64) -> Result<Value> {
     let got = std::sync::Mutex::new(json!({}));
+    let ui = Ui::new(pg);
     pg.until_fn(secs, || async {
-        let now = chat_eval(pg, LOOK, 0).await?;
+        let now = look(&ui).await?;
         let hit = truthy(&now) && pred(&now);
         *got.lock().expect("lock") = now;
         Ok(hit)
@@ -53,10 +64,11 @@ async fn drive(rig: &Rig, stub: &Mock, pg: &Page, r: &mut Checks, info: &mut Map
         .web_call("canvas_root", "canvas_root", json!({"type": "create", "record": {"id": "chat_e280", "handler_module": "anthropic_backend.tools", "endpoint": stub.url(), "model": "stub", "context_window": 32768}, "meta": {"x": 300, "y": 200, "w": 440, "h": 520}}))
         .await?;
     info.insert("made".into(), made.clone());
-    if !chat_drawn(pg, 30.0, 0).await? {
+    let chat = Ui::new(pg).chat(0);
+    if !chat.wait_drawn(30.0).await? {
         return Err(format!("the chat view never drew: {made}").into());
     }
-    say(pg, ASK, 0).await?;
+    chat.say(ASK).await?;
     // the live box AND a working phase in ONE snapshot (an event wait, 3 s short of the hold).
     // The phase is `streaming`, not `thinking`, while the empty block is open: the chat's first
     // streamed piece is the `<think>` marker itself, and its first piece emits `streaming`

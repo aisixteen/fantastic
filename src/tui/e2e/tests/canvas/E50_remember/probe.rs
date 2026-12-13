@@ -2,7 +2,8 @@
 //!
 //! Why whole product: a dialog survives a closed cell and a host restart and is reopened on the canvas in a real browser.
 
-use fantastic_e2e::browser::rig::{answer, open_chat, say, wait_quiet, Rig, DEFAULT_SIZE};
+use fantastic_e2e::browser::rig::{open_chat, Rig, DEFAULT_SIZE};
+use fantastic_e2e::ui::Ui;
 use fantastic_e2e::probe::{Ctx, Probe};
 use fantastic_e2e::value::{py_bool};
 use fantastic_e2e::verdict::Outcome;
@@ -14,8 +15,9 @@ pub const PROBE: Probe = Probe { id: "remember", endpoints: &[], roster: &[], ru
 async fn first(rig: &mut Rig) -> Result<String> {
     let rp = rig.page(DEFAULT_SIZE.0, DEFAULT_SIZE.1, &[]).await?;
     let ai = open_chat(rig, &rp, 250, 300).await?;
-    say(&rp, "Remember this: my build code is ZEBRA-42. Just say OK.", 0).await?;
-    wait_quiet(&rp, rig.limits["total_seconds"].as_f64().unwrap_or(0.0), rig.limits["quiet_seconds"].as_f64().unwrap_or(0.0), 0).await?;
+    let chat = Ui::new(&rp).chat(0);
+    chat.say("Remember this: my build code is ZEBRA-42. Just say OK.").await?;
+    chat.wait_quiet(rig.limits["total_seconds"].as_f64().unwrap_or(0.0), rig.limits["quiet_seconds"].as_f64().unwrap_or(0.0)).await?;
     rig.close_page(rp).await?;
     Ok(ai)
 }
@@ -29,11 +31,14 @@ async fn second(rig: &mut Rig, ai: &str) -> Result<String> {
     if placed.get("id").is_none() {
         return Err(format!("the dialog was not reopened: {placed}").into());
     }
-    rp.until("[...document.querySelectorAll('.agent-frame .frame-body')].some(b=>b.shadowRoot && b.shadowRoot.getElementById('dialog'))", 20.0).await?;
+    let chat = Ui::new(&rp).chat(0);
+    if !chat.wait_drawn(20.0).await? {
+        return Err("the reopened dialog never drew".into());
+    }
     rp.settled().await?; // the dialog's renderer has mounted and drawn
-    say(&rp, "What is my build code?", 0).await?;
-    wait_quiet(&rp, rig.limits["total_seconds"].as_f64().unwrap_or(0.0), rig.limits["quiet_seconds"].as_f64().unwrap_or(0.0), 0).await?;
-    let said = answer(&rp, 0).await?;
+    chat.say("What is my build code?").await?;
+    chat.wait_quiet(rig.limits["total_seconds"].as_f64().unwrap_or(0.0), rig.limits["quiet_seconds"].as_f64().unwrap_or(0.0)).await?;
+    let said = chat.answer().await?;
     rig.close_page(rp).await?;
     Ok(said)
 }

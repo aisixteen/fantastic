@@ -143,7 +143,7 @@ button:focus-visible,input:focus-visible{outline:2px solid var(--fc-color-accent
 
 // THE PARTS this renderer draws (`data-part`, #921): what the e2e driver addresses. A row
 // stands for an agent (`data-agent`) or a file (`file:<path>`); a row is selected by `aria-selected`.
-var PARTS = ["title", "agents-list", "waiting", "filter", "files-switch", "full-switch", "tree", "pins", "agent-row:", "file:", "row-main", "row-open"];
+var PARTS = ["title", "agents-scroll", "agents-list", "waiting", "filter", "files-switch", "full-switch", "tree", "pins", "agent-row:", "file:", "row-main", "row-open", "row-line", "row-badge", "row-word", "in-group"];
 var MARKUP = `
 <header class="head"><h1 id="ttl" data-part="title">Agents</h1></header>
 <div class="split">
@@ -154,7 +154,7 @@ var MARKUP = `
 <span class="sws"><button class="sw" id="sw" data-part="files-switch" type="button" role="switch" aria-checked="false" aria-label="Show files in the tree"><i></i>Files</button>
 <button class="sw" id="full" data-part="full-switch" type="button" role="switch" aria-checked="false" aria-label="Show the whole kernel tree" title="Compact: each top-level agent heads a group with its subtree. Full: the whole kernel tree."><i></i>Full</button></span>
 </div>
-<div class="scroll"><div class="tree" id="tree" data-part="tree" role="tree"></div><div class="note err" id="err" hidden></div></div>
+<div class="scroll" data-part="agents-scroll"><div class="tree" id="tree" data-part="tree" role="tree"></div><div class="note err" id="err" hidden></div></div>
 <div class="pins" id="pins" data-part="pins" hidden></div>
 </nav>
 </div>
@@ -451,6 +451,15 @@ function restoredInto(st, m, me) {
   if (m.state && m.state.folded !== undefined) { out.folded = r.folded; out.open = r.open; out.filesOn = r.filesOn; out.full = r.full; }
   return out;
 }
+// THE VIEW GROUPS' MARKS (#1099): the canvas says on the topic which agents are docked in a group,
+// `{type: "groups", marks: {member: group}}`; null when `m` is no such message. A group is one row of its
+// own; its members stay where they are in the tree and carry the mark "in group".
+function groupsFrom(m) {
+  if (!m || m.type !== "groups" || !m.marks || typeof m.marks !== "object") return null;
+  var out = {};
+  Object.keys(m.marks).forEach(function (k) { if (typeof m.marks[k] === "string") out[k] = m.marks[k]; });
+  return out;
+}
 // a map of flags with `key` flipped (a fold, an open folder)
 function flipped(map, key) {
   var out = {};
@@ -579,7 +588,7 @@ export function mount(ctx) {
   try { CSS.registerProperty({ name: "--ray", syntax: "<angle>", initialValue: "0deg", inherits: false }); } catch (e) {}
 
   var ME = ctx.id;
-  var st = { filesRoot: "", full: false, root: null, chats: {}, status: {}, lines: {}, inq: [], folded: {}, selected: "", selPath: "", filesOn: false, open: {}, lists: {}, filter: "", first: false };
+  var st = { filesRoot: "", full: false, root: null, chats: {}, status: {}, lines: {}, inq: [], folded: {}, selected: "", selPath: "", filesOn: false, open: {}, lists: {}, filter: "", first: false, inGroup: {} };
   var watching = {};
   var $ = function (id) { return ctx.root.getElementById(id); };
   // an AI agent's face (the design's robot head, a small png inline: the view loads nothing)
@@ -647,14 +656,14 @@ export function mount(ctx) {
     var ol = row.chat && row.state ? outlineOf(row.state.kind) : "";
     var g = glyph(row.chat ? ROBOT : row.id === FILES_ID ? FOLDER : TOOL, row.chat ? "ai" + (ol ? " " + row.state.kind + " " + ol : "") : "");
     if (row.state && row.state.kind === "active") { var now = Date.now(); g.style.setProperty("--sd", animDelay(now, 1100)); g.style.setProperty("--rd", animDelay(now, 1600)); }
-    if (row.state) g.appendChild(el("span", "badge " + row.state.kind, row.state.glyph));
+    if (row.state) { var bd = el("span", "badge " + row.state.kind, row.state.glyph); bd.dataset.part = "row-badge"; g.appendChild(bd); }
     b.appendChild(g);
     var two = el("span", "two");
     var active = row.state && row.state.kind !== "idle";
     if (row.chat) {
       two.appendChild(el("span", "name" + (row.depth === 0 ? " top" : ""), row.name));
-      if (row.line) { var sub = el("span", "sub", row.line); sub.title = row.line; two.appendChild(sub); }
-      else if (active) two.appendChild(el("span", "sub " + row.state.kind, row.state.label));
+      if (row.line) { var sub = el("span", "sub", row.line); sub.title = row.line; sub.dataset.part = "row-line"; two.appendChild(sub); }
+      else if (active) { var wd = el("span", "sub " + row.state.kind, row.state.label); wd.dataset.part = "row-word"; two.appendChild(wd); }
     } else {
       var line = el("span", "line");
       line.appendChild(el("span", "name tool", row.name));
@@ -662,6 +671,7 @@ export function mount(ctx) {
       if (row.count) line.appendChild(el("span", "cnt", row.count));
       two.appendChild(line);
     }
+    if (st.inGroup[row.id]) { var mark = el("span", "tag", "in group"); mark.title = "shown in " + st.inGroup[row.id]; mark.dataset.part = "in-group"; two.appendChild(mark); }
     b.appendChild(two);
     if (row.age) b.appendChild(el("span", "age", row.age));
     if (row.folded && row.asksBelow > 0) b.appendChild(el("span", "asks", row.asksBelow + " asks"));
@@ -857,6 +867,8 @@ export function mount(ctx) {
   function clock() { paintWait(); paintTree(); paintPins(); }
   // the host sends what it kept of the last visit (`restore`, on the same topic), after this view says `ready`
   var offBus = ctx.bus.on(TOPIC, function (m) {
+    var g = groupsFrom(m);
+    if (g) { st.inGroup = g; paintTree(); paintPins(); return; }
     var r = restoredInto(st, m, ME);
     if (!r) return;
     Object.assign(st, r);

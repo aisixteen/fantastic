@@ -2,7 +2,8 @@
 //!
 //! Why whole product: a real model starts a real web server through an exec agent, reports its port and stops it, and the port closing is an OS fact.
 
-use fantastic_e2e::browser::rig::{ask, http_get, say, wait_quiet, Rig, DEFAULT_SIZE, FOLDER};
+use fantastic_e2e::browser::rig::{ask, http_get, Rig, DEFAULT_SIZE, FOLDER};
+use fantastic_e2e::ui::Ui;
 use fantastic_e2e::probe::{Ctx, Probe};
 use fantastic_e2e::value::{py_bool};
 use fantastic_e2e::verdict::Outcome;
@@ -50,8 +51,9 @@ async fn drive(rig: &mut Rig) -> Result<(String, Option<u32>, bool)> {
             break;
         }
     }
-    say(&rp, "Now stop that server.", 0).await?;
-    wait_quiet(&rp, rig.limits["total_seconds"].as_f64().unwrap_or(0.0), quiet, 0).await?;
+    let chat = Ui::new(&rp).chat(0);
+    chat.say("Now stop that server.").await?;
+    chat.wait_quiet(rig.limits["total_seconds"].as_f64().unwrap_or(0.0), quiet).await?;
     let mut down = false;
     if let Some(p) = up {
         let end = std::time::Instant::now() + Duration::from_secs(10);
@@ -60,8 +62,8 @@ async fn drive(rig: &mut Rig) -> Result<(String, Option<u32>, bool)> {
             if down {
                 break;
             }
-            // NO EVENT: the stopped server's port closes with no notice to the run; a refused GET is the only read
-            tokio::time::sleep(Duration::from_millis(200)).await;
+            // the port closing is an OS fact with no notice: the page's own next change paces the next read
+            rp.changed(Duration::from_millis(200)).await?;
         }
     }
     rig.close_page(rp).await?;

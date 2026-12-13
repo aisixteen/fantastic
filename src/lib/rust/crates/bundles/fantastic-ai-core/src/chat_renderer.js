@@ -127,16 +127,22 @@ details.tools>summary,details.think>summary{min-height:40px}
 @media (prefers-reduced-motion:reduce){*{animation:none!important}}
 `;
 
+// THE PARTS this renderer draws (`data-part`, #921): what the e2e driver addresses. A bubble is
+// `msg:user` or `msg:assistant`; a run of tool calls is `tools` (its title `tools-name`, its verbs
+// `tools-verbs`, each call `tool-call`, each text it shows `tool-text`); a thinking box is `think`
+// (`aria-busy` while open) with `think-body`; an inquiry card is `inquiry` (`data-state` open or
+// answered) with `inquiry-question`, `inquiry-option` and `inquiry-status`.
+var PARTS = ["card", "dialog", "msg:", "tools", "tools-name", "tools-verbs", "tool-call", "tool-text", "think", "think-body", "inquiry", "inquiry-question", "inquiry-option", "inquiry-answer", "inquiry-status", "code", "state", "badge", "name", "stop", "earlier", "text", "send", "clear"];
 var MARKUP = `
 <div class="head">
-<div class="avatar" aria-hidden="true"><img class="face" alt="" src="data:image/png;base64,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"><span class="badge" id="badge" data-state="idle" hidden></span></div>
-<div class="titles"><div class="line"><h1 class="name" id="name"></h1><span class="state" id="state" data-state="idle" hidden></span></div></div>
-<button class="stop" id="stop" type="button" hidden>Stop</button>
+<div class="avatar" aria-hidden="true"><img class="face" alt="" src="data:image/png;base64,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"><span class="badge" id="badge" data-part="badge" data-state="idle" hidden></span></div>
+<div class="titles"><div class="line"><h1 class="name" id="name" data-part="name"></h1><span class="state" id="state" data-part="state" data-state="idle" hidden></span></div></div>
+<button class="stop" id="stop" data-part="stop" type="button" hidden>Stop</button>
 </div>
-<div class="dialog" id="dialog"><button class="earlier" id="earlier" type="button" hidden></button></div>
+<div class="dialog" id="dialog" data-part="dialog"><button class="earlier" id="earlier" data-part="earlier" type="button" hidden></button></div>
 <div class="queue" id="queue"></div>
-<div class="foot"><span></span><button class="clear" id="clear" type="button" title="start a new thread: nothing is deleted, the earlier one stays recallable">clear</button></div>
-<div class="input"><div class="field"><textarea id="text" rows="1" placeholder="Message" aria-label="Message"></textarea><button class="send" id="send" type="button" aria-label="Send">Send</button></div></div>
+<div class="foot"><span></span><button class="clear" id="clear" data-part="clear" type="button" title="start a new thread: nothing is deleted, the earlier one stays recallable">clear</button></div>
+<div class="input"><div class="field"><textarea id="text" data-part="text" rows="1" placeholder="Message" aria-label="Message"></textarea><button class="send" id="send" data-part="send" type="button" aria-label="Send">Send</button></div></div>
 `;
 
 // pure
@@ -507,10 +513,12 @@ export function mount(ctx) {
   function fill(node, txt, role) {
     node.textContent = "";
     if (role !== "assistant") { node.textContent = txt; return; }
-    codeSpans(txt).forEach(function (sp) { node.append(sp.code ? el("code", "", sp.text) : document.createTextNode(sp.text)); });
+    codeSpans(txt).forEach(function (sp) { node.append(sp.code ? codeChip(sp.text) : document.createTextNode(sp.text)); });
   }
+  function codeChip(t) { var c = el("code", "", t); c.dataset.part = "code"; return c; }
   function bubble(role, txt, sender, muted) {
     var w = el("div", "who " + role + (muted ? " muted" : "")), m = el("div", "msg");
+    m.dataset.part = "msg:" + role;
     if (sender) w.appendChild(el("div", "meta", sender));
     fill(m, txt, role);
     w.appendChild(m);
@@ -520,18 +528,22 @@ export function mount(ctx) {
   function drawGroup(t) {
     var title = groupTitle(t.g);
     t.sum.textContent = "";
-    t.sum.append(el("span", "n", title.n), el("span", "verbs", title.verbs));
+    var tn = el("span", "n", title.n), tv = el("span", "verbs", title.verbs);
+    tn.dataset.part = "tools-name"; tv.dataset.part = "tools-verbs";
+    t.sum.append(tn, tv);
     t.body.textContent = "";
     t.g.calls.forEach(function (c) {
-      var row = el("div", "call");
+      var row = el("div", "call"), pa, pr;
+      row.dataset.part = "tool-call";
       row.appendChild(el("div", "ct" + (c.reply === null ? " run" : ""), (c.target ? c.target + " " : "") + c.verb));
-      if (c.args) row.appendChild(el("pre", "", c.args));
-      if (c.reply !== null) row.appendChild(el("pre", "", c.reply));
+      if (c.args) { pa = el("pre", "", c.args); pa.dataset.part = "tool-text"; row.appendChild(pa); }
+      if (c.reply !== null) { pr = el("pre", "", c.reply); pr.dataset.part = "tool-text"; row.appendChild(pr); }
       t.body.appendChild(row);
     });
   }
   function groupEl(g) {
     var box = el("details", "tools"), sum = el("summary"), body = el("div");
+    box.dataset.part = "tools";
     box.append(sum, body);
     var t = { g: g, box: box, sum: sum, body: body };
     drawGroup(t);
@@ -546,15 +558,16 @@ export function mount(ctx) {
     return t;
   }
   function thinkEl(txt, cut) {
-    var d = el("details", "think");
-    d.append(el("summary", "", "thought · " + txt.length + " chars" + (cut > 0 ? " (+" + cut + " cut)" : "")), el("div", "body", txt));
+    var d = el("details", "think"), tb = el("div", "body", txt);
+    d.dataset.part = "think"; tb.dataset.part = "think-body";
+    d.append(el("summary", "", "thought · " + txt.length + " chars" + (cut > 0 ? " (+" + cut + " cut)" : "")), tb);
     return d;
   }
   // a CARD: the embedded agent drawn by its own renderer, mounted by the page (`ctx.page.mount`)
   var mounted = new Map(); // card element -> its unmount
   function cardEl(agent) {
     var c = el("div", "card"), head = el("div", "ch"), cb = el("div", "cb");
-    c.dataset.agent = agent;
+    c.dataset.agent = agent; c.dataset.part = "card";
     head.append(el("span", "k", "embedded"), el("span", "id", agent));
     c.append(head, cb);
     try { mounted.set(c, ctx.page.mount(agent, cb)); } catch (e) { cb.append(el("div", "notice error", "✕ " + (e && e.message ? e.message : e))); }
@@ -672,6 +685,7 @@ export function mount(ctx) {
     delete drafts[id];
     if (d.kind === "thinking" && d.text === "") { d.el.remove(); return; }
     d.el.classList.remove("live");
+    if (d.kind === "thinking") d.el.setAttribute("aria-busy", "false");
     if (d.kind === "text") { d.el.classList.add("not-sent"); d.el.title = "not sent — " + why; }
   }
   function onEvent(p) {
@@ -714,7 +728,11 @@ export function mount(ctx) {
         if (kind === "call") break; // the tool group shows calls
         if (kind === "text") streamed = true;
         var node = kind === "thinking" ? el("details", "think live") : bubble("assistant", "");
-        if (kind === "thinking") { node.append(el("summary", "", "thinking"), el("div", "body")); node.dataset.t0 = String(Date.now()); }
+        if (kind === "thinking") {
+          var nb = el("div", "body");
+          node.dataset.part = "think"; nb.dataset.part = "think-body"; node.setAttribute("aria-busy", "true");
+          node.append(el("summary", "", "thinking"), nb); node.dataset.t0 = String(Date.now());
+        }
         push(node);
         live.push(node);
         drafts[s(p, "stream_id")] = { el: kind === "thinking" ? node : node.querySelector(".msg"), kind: kind, text: "" };
@@ -736,7 +754,7 @@ export function mount(ctx) {
         delete drafts[s(p, "stream_id")];
         if (d.kind === "thinking") {
           if (d.text.trim() === "") d.el.remove();
-          else { d.el.classList.remove("live"); d.el.querySelector("summary").textContent = "thought for " + ((Date.now() - Number(d.el.dataset.t0)) / 1000).toFixed(1) + "s"; }
+          else { d.el.classList.remove("live"); d.el.setAttribute("aria-busy", "false"); d.el.querySelector("summary").textContent = "thought for " + ((Date.now() - Number(d.el.dataset.t0)) / 1000).toFixed(1) + "s"; }
         }
         break;
       case "part_abort": if (toMe(p)) settle(s(p, "stream_id"), s(p, "reason") || "aborted"); break;
@@ -765,8 +783,9 @@ export function mount(ctx) {
   var shown = {}, answered = [], heldRe = {};
   function inquiryEl(q) {
     var re = Number(q.re), kind = s(q, "kind") || "text";
-    var card = el("section", "inq"), row = el("div", "row"), st = el("div", "st");
-    card.append(el("div", "k", "Question for you"), el("div", "q", s(q, "text")), row, st);
+    var card = el("section", "inq"), row = el("div", "row"), st = el("div", "st"), qq = el("div", "q", s(q, "text"));
+    card.dataset.part = "inquiry"; qq.dataset.part = "inquiry-question"; st.dataset.part = "inquiry-status"; card.dataset.state = "open";
+    card.append(el("div", "k", "Question for you"), qq, row, st);
     function lock(on) { row.querySelectorAll("button,input").forEach(function (b) { b.disabled = on; }); }
     function reply(answer, shownAs) {
       lock(true);
@@ -778,12 +797,13 @@ export function mount(ctx) {
         if (gone) return;
         if (r && typeof r.error === "string") { st.textContent = "✕ " + r.error; lock(false); answered.splice(answered.indexOf(card), 1); delete heldRe[re]; return; }
         card.classList.add("answered");
+        card.dataset.state = "answered";
         row.textContent = "";
         st.textContent = "✓ you answered: " + shownAs;
         again();
       });
     }
-    function button(label, fn, primary) { var b = el("button", primary ? "primary" : "", label); b.type = "button"; b.onclick = fn; return b; }
+    function button(label, fn, primary) { var b = el("button", primary ? "primary" : "", label); b.dataset.part = "inquiry-option"; b.type = "button"; b.onclick = fn; return b; }
     function again() { inquiries(); }
     var opts = (Array.isArray(q.options) ? q.options : []).map(function (x) {
       if (x !== null && typeof x === "object") { var v = String(x.value !== undefined ? x.value : x.label); return { value: v, label: String(x.label !== undefined ? x.label : v) }; }
@@ -801,7 +821,8 @@ export function mount(ctx) {
       var go = function () { var v = inp.value.trim(); if (v) reply(v, v); };
       inp.onkeydown = function (e) { if (e.key === "Enter") go(); };
       var free = el("div", "free");
-      free.append(inp, button("Answer", go));
+      var gb = button("Answer", go); gb.dataset.part = "inquiry-answer";
+      free.append(inp, gb);
       row.append(free);
     }
     return card;

@@ -329,6 +329,18 @@ test("col: the shown cells stacked at the column's x and width; a minimized one 
   assert.deepEqual(p.frames.map((f) => f.minimized), [false, true, false]);
 });
 
+// ─── view groups and the column dock (#1099) ──────────────────────
+
+test("a docked cell has no frame of its own: the group draws it; fit's pick of it is its group", () => {
+  const docked = new Map([["a", "g"], ["b", "g"]]);
+  const m = model([cell("a"), cell("b"), cell("g"), cell("c")], { docked });
+  assert.deepEqual(ids(planOf(m, "spatial", PANE)), ["g", "c"], "the members are not frames");
+  assert.equal(planOf({ ...m, picked: "a" }, "fit", PANE).fitId, "g", "fit shows the group of a docked pick");
+  assert.equal(planOf({ ...m, picked: "c" }, "fit", PANE).fitId, "c");
+  assert.equal(moveToOf(m, "fit", "b", {}).kind, "pick");
+  assert.deepEqual(moveToOf(m, "spatial", "b", {}), moveToOf(m, "spatial", "g", {}), "the tree's move to a member goes to its group");
+});
+
 test("the head controls a frame shows pressed: its pin on, minimized, full; each both ways", () => {
   const col = planOf(model([cell("a", { pin: true }), cell("b", { min: true })]), "col", PANE);
   assert.deepEqual(col.frames.map((f) => pressedOf(f)), [

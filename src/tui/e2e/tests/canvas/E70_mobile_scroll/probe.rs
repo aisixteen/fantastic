@@ -8,12 +8,12 @@
 
 use fantastic_e2e::oslayer::read_lossy;
 use fantastic_e2e::browser::rig::Rig;
-use fantastic_e2e::cdp::Page;
 use fantastic_e2e::probe::{Ctx, Probe};
+use fantastic_e2e::ui::{term as terms, Ui};
 use fantastic_e2e::verdict::Outcome;
 use fantastic_e2e::Result;
 use serde_json::{json, Map, Value};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 pub const PROBE: Probe = Probe { id: "mobile_scroll", endpoints: &[], roster: &[], run: |ctx| Box::pin(main(ctx)) };
 
@@ -30,29 +30,6 @@ cleanup.push(() => { q.geometry.dispose(); m.dispose(); });
 const CANVAS: &str = "canvas_root";
 /// A program with no verbs and no web handlers: the panel only draws.
 const STILL_PY: &str = "import fantastic_agent as fa\n\nfa.serve({})\n";
-// frames per second over a 3 s window, divided by the measured elapsed time: a 1 s count at ~20 fps is quantised and noisy
-const FPS: &str = "new Promise(res=>{let n=0;const t=performance.now();const f=()=>{n++; const e=performance.now()-t; if(e<3000) requestAnimationFrame(f); else res(n*1000/e)}; requestAnimationFrame(f)})";
-// the same window, started before a burst is dispatched and awaited after it: it samples the wheel work itself
-const FPS_START: &str = "(window.__fps = new Promise(res=>{let n=0;const t=performance.now();const f=()=>{n++; const e=performance.now()-t; if(e<3000) requestAnimationFrame(f); else res(n*1000/e)}; requestAnimationFrame(f)}), null)";
-const FPS_AWAIT: &str = "window.__fps";
-// every rendered element under #canvas, pseudo-elements included; the one exemption is .term-stopped (styles.ts:162),
-// the STOPPED veil that blurs a dead terminal on purpose and is never on screen while the terminal runs
-const BLUR_WALK: &str = "(()=>{
-  const out = {n: 0, heads: 0, exempt: 0, bad: []};
-  const root = document.getElementById('canvas');
-  for (const el of [root, ...root.querySelectorAll('*')]) {
-    if (!el.getClientRects().length) continue;
-    if (el.closest('.term-stopped')) { out.exempt++; continue; }
-    if (el.matches('.frame-head')) out.heads++;
-    for (const p of ['', '::before', '::after']) {
-      out.n++;
-      const bf = getComputedStyle(el, p || null).backdropFilter;
-      if (bf !== 'none') out.bad.push(`${el.tagName.toLowerCase()}.${el.getAttribute('class') || ''}${p}=${bf}`);
-    }
-  }
-  return out;
-})()";
-
 /// The terminal: an exec agent placed on the canvas, its login shell started once placed.
 fn term() -> Value {
     json!({"id": "term", "handler_module": "exec_bridge.tools", "cwd": ".", "inherit_env": ["*"], "shell": "login", "x": 100, "y": 100, "w": 480, "h": 320})
@@ -62,12 +39,6 @@ fn term() -> Value {
 fn panels() -> Vec<(&'static str, &'static str, &'static str, [i64; 4], String)> {
     let js = |t: &str| format!("export function mount(ctx) {{\n  ctx.body.innerHTML = \"<p>{t}</p>\";\n}}\n");
     vec![("a", "e70_a", "A", [700, 100, 340, 240], js("A")), ("b", "e70_b", "B", [100, 500, 300, 200], js("B"))]
-}
-
-async fn type_line(pg: &Page, text: &str) -> Result<()> {
-    pg.js("document.querySelector('.agent-frame[data-id=\"term\"] .frame-body')?.shadowRoot?.querySelector('.xterm-helper-textarea')?.focus()").await?;
-    pg.cdp("Input.insertText", json!({"text": text})).await?;
-    pg.enter().await
 }
 
 fn lines_of(rig: &Rig) -> usize {
@@ -80,11 +51,13 @@ fn f(v: &Value) -> f64 {
 
 async fn run(rig: &mut Rig, info: &mut Map<String, Value>, width: u32) -> Result<()> {
     let pg = rig.page(width, 800, &[]).await?;
-    pg.until("document.querySelectorAll('.agent-frame').length === 3", 30.0).await?;
-    pg.until("[...document.querySelectorAll('.agent-frame .frame-body')].some(b=>b.xterm && b.xterm.buffer.active.length > 0)", 30.0).await?;
+    let ui = Ui::new(&pg);
+    let term = ui.terminal("term");
+    ui.expect("three cells", 30.0, || async { Ok(ui.canvas().cells().await?.len() == 3) }).await?;
+    ui.expect("the shell's screen", 30.0, || async { Ok(term.text(None).await?.is_some_and(|t| !t.is_empty())) }).await?;
     pg.settled().await?;
     for i in 0..5 {
-        type_line(&pg, &format!("echo line {i}")).await?;
+        term.type_raw(&format!("echo line {i}")).await?;
         pg.settled().await?; // the typed line is drawn before the next
     }
     pg.settled().await?;
@@ -94,7 +67,7 @@ async fn run(rig: &mut Rig, info: &mut Map<String, Value>, width: u32) -> Result
     pg.settled().await?; // the background is drawn
     if width >= 768 {
         // desktop: the chrome (and its blur) shows on the cell pointed at
-        if let Some(body) = pg.rect(".agent-frame[data-id=term] .frame-body").await? {
+        if let Some(body) = ui.cell("term").body().rect().await? {
             pg.cdp("Input.dispatchMouseEvent", json!({"type": "mouseMoved", "x": body.x + 20.0, "y": body.y + 20.0})).await?;
         }
     }
@@ -103,25 +76,25 @@ async fn run(rig: &mut Rig, info: &mut Map<String, Value>, width: u32) -> Result
     let mut cpu = Vec::new();
     for _ in 0..4 {
         cpu.push(fantastic_e2e::oslayer::cpu_percent(&["--type=gpu-process", "headless"]).await);
-        // NO EVENT: the four CPU samples are taken on a 500 ms period (the subject: a mean over time)
-        tokio::time::sleep(Duration::from_millis(500)).await;
+        // the four CPU samples are a mean over the page's own time: thirty frames apart
+        pg.frames(30).await?;
     }
-    info.insert("shipped_fps".into(), pg.js(FPS).await?);
+    info.insert("shipped_fps".into(), pg.js(&terms::fps_over_expr(3000)).await?);
     info.insert("shipped_gpu_cpu".into(), json!((cpu.iter().sum::<f64>() / cpu.len() as f64).round_ties_even() as i64));
     // the chrome carries no backdrop blur (styles.ts:35-37, 67): every rendered element is read from computed style, not a timing control
-    info.insert("blur_walk".into(), pg.js(BLUR_WALK).await?);
+    info.insert("blur_walk".into(), pg.js(&terms::blur_walk_expr()).await?);
     // two 3 s windows, averaged: one window is too noisy to gate on
-    let base = [f(&pg.js(FPS).await?), f(&pg.js(FPS).await?)];
+    let base = [f(&pg.js(&terms::fps_over_expr(3000)).await?), f(&pg.js(&terms::fps_over_expr(3000)).await?)];
     let mut fps = vec![(base[0] + base[1]) / 2.0];
     let mut calls: Vec<i64> = Vec::new();
     for burst in 0..8 {
         let (l0, t0) = (lines_of(rig), Instant::now());
-        pg.js(FPS_START).await?;
+        pg.js(&terms::fps_start_expr(3000)).await?;
         for k in 0..30 {
             let dy = if (burst + k / 15) % 2 == 0 { 120 } else { -120 };
             pg.cdp("Input.dispatchMouseEvent", json!({"type": "mouseWheel", "x": 4, "y": 400, "deltaX": 0, "deltaY": dy})).await?;
         }
-        fps.push(f(&pg.js(FPS_AWAIT).await?));
+        fps.push(f(&pg.js(&terms::fps_await_expr()).await?));
         calls.push(((lines_of(rig) - l0) as f64 / t0.elapsed().as_secs_f64()).round_ties_even() as i64);
     }
     info.insert("fps".into(), json!(fps));
@@ -131,10 +104,11 @@ async fn run(rig: &mut Rig, info: &mut Map<String, Value>, width: u32) -> Result
     // the agent list's own tick (`agents_renderer.js`, every 5 s) is a burst of host lines: a
     // window shorter than two ticks catches one or none (0 or ~5 lines/s), so the rest is
     // measured over 10 s
-    // NO EVENT: the idle rate is counted over a fixed 10 s window (the subject)
-    tokio::time::sleep(Duration::from_secs(10)).await;
-    info.insert("idle_host_lines_per_s".into(), json!(((lines_of(rig) - l0) as f64 / 10.0).round_ties_even() as i64));
-    info.insert("fps_idle_after".into(), pg.js(FPS).await?);
+    // the idle rate is counted over a window of the page's own frames (about 10 s), divided by the time it took
+    let w0 = Instant::now();
+    pg.frames(600).await?;
+    info.insert("idle_host_lines_per_s".into(), json!(((lines_of(rig) - l0) as f64 / w0.elapsed().as_secs_f64()).round_ties_even() as i64));
+    info.insert("fps_idle_after".into(), pg.js(&terms::fps_over_expr(3000)).await?);
     info.insert("console".into(), json!(pg.logs().into_iter().take(10).collect::<Vec<_>>()));
     rig.close_page(pg).await
 }
@@ -205,6 +179,5 @@ mod tests {
         let p = panels();
         assert_eq!(p.len(), 2);
         assert!(p[0].4.contains("<p>A</p>") && p[1].4.contains("<p>B</p>"));
-        assert!(FPS_START.contains(FPS.split(';').next().unwrap_or("")));
     }
 }

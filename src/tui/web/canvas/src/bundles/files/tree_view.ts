@@ -109,6 +109,9 @@ export interface RowView {
   expanded: boolean | null;
   /** its classes beside `ft-row` */
   classes: string[];
+  /** its semantic part (`tree-row:<path>`; `tree-row:<key>` for an agent with no folder) and its flags, as the driver reads them (#921) */
+  part: string;
+  flags: string;
   paddingLeft: number;
   twisty: string;
   glyph: string;
@@ -188,6 +191,8 @@ export function rowView(r: RowInput, m: RowMarks): RowView {
     draggable,
     expanded,
     classes,
+    part: `tree-row:${r.path ?? key}`,
+    flags: classes.join(" "),
     paddingLeft: 10 + r.depth * 12,
     twisty: r.type === "dir" && r.path !== null ? (r.open ? "▾" : "▸") : "",
     glyph: a !== null ? a.glyph : r.type === "dir" ? "📁" : "⋯",
@@ -255,4 +260,10 @@ export function dragItemOf(kind: string | undefined, path: string | undefined, a
   if (kind === "agent" && agent !== undefined) return { kind: "agent", id: agent };
   if ((kind === "file" || kind === "dir") && path !== undefined) return { kind, path };
   return null;
+}
+
+/** A row's `data-flags` with `marked` set or cleared, the others kept. */
+export function flagsMarked(flags: string | undefined, on: boolean): string {
+  const rest = (flags ?? "").split(" ").filter((f) => f !== "" && f !== "marked");
+  return (on ? [...rest, "marked"] : rest).join(" ");
 }

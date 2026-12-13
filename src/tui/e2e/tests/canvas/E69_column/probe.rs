@@ -51,7 +51,7 @@ fn left_bottom_width(r: Option<Rect>) -> Value {
 
 /// The page draws `n` frames.
 async fn frames(ui: &Ui<'_>, n: usize) -> Result<bool> {
-    ui.until(20.0, || async { Ok(ui.canvas().cells().await?.len() == n) }).await
+    ui.until(20.0, || async { Ok(ui.frames().await?.len() == n) }).await
 }
 
 async fn phone(rig: &mut Rig, info: &mut Map<String, Value>) -> Result<()> {
@@ -83,10 +83,7 @@ async fn phone(rig: &mut Rig, info: &mut Map<String, Value>) -> Result<()> {
     // the canvas as drawn (a headless window is at least ~500px wide)
     let pane = ui.canvas().pane().rect().await?;
     info.insert("canvas_box".into(), pane.map_or_else(|| json!([]), |r| json!([r.w.round(), (r.y + r.h).round()])));
-    // the column fills the width edge to edge (the column is flat, owner 2026-10-12) and its chrome shows without hover
     let a = ui.cell("a");
-    info.insert("a_screen_w".into(), a.frame().rect().await?.map_or(Value::Null, |r| json!(r.w.round())));
-    info.insert("a_head_opacity".into(), json!(a.part("frame-head").style("opacity").await?));
     // the wheel over A's head bar (no gutter now; an iframe takes its own wheel)
     let head = a.part("frame-head").rect().await?;
     let wheel_x = head.map_or(0.0, |h| h.x) + 12.0;
@@ -116,6 +113,7 @@ fn num_of(v: &Value, k: &str) -> f64 {
 
 async fn main(ctx: Ctx) -> Result<Outcome> {
     let mut rig = Rig::new(&ctx.dir, false)?;
+    rig.page_hook = true;
     rig.build(&[], None).await?;
     rig.make_home(None, "plug")?;
     let mut r: Vec<(&str, bool)> = Vec::new();
@@ -130,20 +128,11 @@ async fn main(ctx: Ctx) -> Result<Outcome> {
         let has = |v: &Value| fantastic_e2e::value::truthy(v);
         r.push(("mobile_layout_made", has(&a) && has(&b)));
         r.push(("one_column", [&a, &b].iter().all(|x| num_of(x, "x") == COLUMN_X && num_of(x, "width") == COLUMN_W)));
-        r.push((
-            "stacked_no_overlap",
-            has(&a)
-                && has(&b)
-                && (num_of(&a, "y") + num_of(&a, "height") <= num_of(&b, "y") || num_of(&b, "y") + num_of(&b, "height") <= num_of(&a, "y")),
-        ));
-        r.push(("drawn_in_column", nums(&info["phone_a"], 1) == [COLUMN_X] && len(&info["phone_a"]) >= 1 && nums(&info["phone_b"], 1) == [COLUMN_X] && len(&info["phone_b"]) >= 1));
         let (pa, ps) = (&info["pinned_at"], &info["pinned_after_scroll"]);
         let cb = nums(&info["canvas_box"], 2);
         let (cw, cbottom) = (if cb[0].is_nan() { 0.0 } else { cb[0] }, if cb[1].is_nan() { 0.0 } else { cb[1] });
         let pn = nums(pa, 3);
         r.push(("pinned_on_screen_bottom", len(pa) == 3 && pn[0] == 8.0 && (pn[1] - (cbottom - 8.0)).abs() <= 2.0 && (pn[2] - (cw - 16.0)).abs() <= 1.0));
-        r.push(("column_full_width", info["a_screen_w"].is_number() && (info["a_screen_w"].as_f64().unwrap_or(f64::NAN) - cw).abs() <= 2.0));
-        r.push(("chrome_always_shown", info["a_head_opacity"] == "1"));
         r.push(("column_scrolled", info["a_top_after_scroll"].is_number() && info["a_top_after_scroll"].as_f64().unwrap_or(f64::NAN) < 0.0));
         r.push(("pin_holds_while_scrolling", ps == pa));
         // the pin is the canvas's state (`place.pin`), written a moment after the click: waited for

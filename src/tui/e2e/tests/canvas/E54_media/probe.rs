@@ -2,8 +2,9 @@
 //!
 //! Why whole product: a real browser plays a served video and starts an AudioContext through the canvas's deny-all file leg.
 
-use fantastic_e2e::browser::rig::{in_frame, Rig};
+use fantastic_e2e::browser::rig::Rig;
 use fantastic_e2e::probe::{Ctx, Probe};
+use fantastic_e2e::ui::Ui;
 use fantastic_e2e::value::truthy;
 use fantastic_e2e::verdict::Outcome;
 use fantastic_e2e::Result;
@@ -20,30 +21,26 @@ fn video_js(base: &str) -> String {
     format!("export function mount(ctx) {{\n  ctx.body.innerHTML = {};\n}}\n", serde_json::to_string(&html).expect("a string is JSON"))
 }
 
-/// The audio panel's renderer: a silent oscillator, its context's state shown; all stopped on unmount.
-const AUDIO_JS: &str = "export function mount(ctx) {
-  ctx.body.innerHTML = \"<p id='s'>?</p>\";
-  const a = new AudioContext(); const o = a.createOscillator(); const g = a.createGain(); g.gain.value = 0;
-  o.connect(g).connect(a.destination); o.start();
-  const t = setInterval(() => { ctx.root.getElementById('s').textContent = a.state; }, 300);
-  return () => { clearInterval(t); a.close(); };
-}
-";
-
-/// Both panels drawn: their frame bodies hold the video and the state line.
-const BOTH: &str = "[...document.querySelectorAll('.agent-frame .frame-body')].filter(b=>b.shadowRoot && (b.shadowRoot.getElementById('v') || b.shadowRoot.getElementById('s'))).length >= 2";
+/// The audio panel's renderer (`audio.js`): a silent oscillator, its context's state shown; all stopped on unmount.
+const AUDIO_JS: &str = include_str!("audio.js");
 
 async fn drive(rig: &mut Rig) -> Result<Vec<Value>> {
     let secs = rig.limits["seconds"].as_u64().unwrap_or(0);
     let url = rig.url.clone();
     let rp = rig.page(1600, 900, &[]).await?;
     let mut out = Vec::new();
+    let ui = Ui::new(&rp);
+    let (video, audio) = (ui.cell("video"), ui.cell("audio"));
     for _ in 0..2 {
-        rp.until(BOTH, 20.0).await?;
+        rp.until_fn(20.0, || async { Ok(video.guest("v").exists().await? && audio.guest("s").exists().await?) }).await?;
         // the page's own changes end the wait; `secs` is the guard around a clip that never plays
-        rp.until("(()=>{const v=document.querySelector('.agent-frame[data-id=\"video\"] .frame-body')?.shadowRoot?.getElementById('v'); return !!v && v.currentTime > 0.5 && v.videoWidth > 0;})()", secs as f64).await?;
-        let v = in_frame(&rp, "video", "(()=>{const v=doc.getElementById('v');return v?{t:v.currentTime,w:v.videoWidth,err:v.error&&v.error.code}:null})()").await?;
-        let s = in_frame(&rp, "audio", "doc.getElementById('s').textContent").await?;
+        rp.until_fn(secs as f64, || async {
+            let m = video.guest("v").media().await?;
+            Ok(m["t"].as_f64().unwrap_or(0.0) > 0.5 && m["w"].as_f64().unwrap_or(0.0) > 0.0)
+        })
+        .await?;
+        let v = video.guest("v").media().await?;
+        let s = audio.guest("s").text().await?;
         out.push(json!({"video": v, "audio": s}));
         rp.open(&url).await?;
     }

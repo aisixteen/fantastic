@@ -87,7 +87,7 @@ pub use recipe::{bind_of, port_of};
 /// BOOT ONE STATE FOLDER IN THIS PROCESS: the stock registry plus `extras`, the kernel's start, the
 /// folder's recorded agents booted and the grant watch started: the same boot the modes run
 /// (`kern::host::boot_all`), with no canvas. Returns the running kernel; end it with
-/// [`stop_kernel`]. It never seeds: the caller has run [`seed_dir_with`]. `web_port` /
+/// [`stop_kernel`]. It serves the kernel's MCP channel, as every kernel-owning process does. It never seeds: the caller has run [`seed_dir_with`]. `web_port` /
 /// `web_bind` are what `--port` / `--host` pass: set on the folder's recorded `web` before its
 /// listener boots (a `web` with no port and none given picks a free one and records it); with
 /// no `web` record in the folder they are refused. A folder a kernel already holds is refused
@@ -104,13 +104,20 @@ pub async fn boot_kernel(
     let paths = env::Paths::of(state_dir.to_path_buf(), work_dir.to_path_buf());
     paths.refuse_the_home()?;
     let (host, _) = kern::host::boot_all(&paths, extras, web_port, web_bind, false).await?;
+    // every process that owns a kernel serves its MCP channel (`fantastic send`, `fantastic mcp`)
+    mcp::listen(mcp::Served::new(std::sync::Arc::clone(&host)), &paths.cli)?;
     Ok(std::sync::Arc::clone(&host.kernel))
 }
 
 /// STOP A KERNEL [`boot_kernel`] returned, in the kernel's order: the pages, the drain, the
-/// store close, then the lock release. The same stop the modes end in.
+/// store close, then the lock release, then the MCP channel's socket. The same stop the modes end in.
 pub async fn stop_kernel(kernel: &std::sync::Arc<fantastic_kernel::Kernel>) {
-    kern::host::stop(kernel).await
+    let cli = kernel.state_dir().and_then(|s| kernel.work_dir().map(|w| env::Paths::of(s, w).cli));
+    kern::host::stop(kernel).await;
+    // the MCP channel `boot_kernel` opened: its socket goes, so the next boot binds a fresh one
+    if let Ok(cli) = cli {
+        mcp::close_socket(&cli);
+    }
 }
 
 /// AN EMBEDDER'S BUNDLES: registers them on the host's registry, after the stock

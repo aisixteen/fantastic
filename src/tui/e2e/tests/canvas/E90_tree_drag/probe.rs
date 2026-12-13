@@ -32,10 +32,12 @@
 
 use fantastic_e2e::browser::ordered_checks::Checks;
 use fantastic_e2e::browser::page_hook::{self, PageState};
-use fantastic_e2e::browser::rig::{reveal, with, Rig};
+use fantastic_e2e::browser::rig::{with, Rig};
 use fantastic_e2e::browser::term_probe::term_cell;
 use fantastic_e2e::cdp::Page;
 use fantastic_e2e::probe::{Ctx, Probe};
+use fantastic_e2e::ui::tree::Tree;
+use fantastic_e2e::ui::Ui;
 use fantastic_e2e::verdict::Outcome;
 use fantastic_e2e::Result;
 use regex::Regex;
@@ -56,48 +58,6 @@ const CELL_B: &str = "cell_e90b";
 const CANVAS: &str = "canvas_root";
 /// The line a file view of the canvas holds on `files` (the canvas's own: read, list and watch).
 const FILE_VERBS: [&str; 5] = ["list", "read", "watch_path", "unwatch_path", "watch"];
-
-fn frame(cid: &str) -> String {
-    format!("document.querySelector('.agent-frame[data-id=\"{cid}\"]')")
-}
-
-/// What the cell's renderer drew: its frame body's shadow root.
-fn root(cid: &str) -> String {
-    format!("{}?.querySelector('.frame-body')?.shadowRoot", frame(cid))
-}
-
-/// A row of the tree cell `cid`, by its CSS selector.
-fn row(cid: &str, sel: &str) -> String {
-    format!("{}?.querySelector('{sel}')", root(cid))
-}
-
-/// Dispatch a tree drag: dragstart on the source row, then dragover and drop on the canvas at (x, y).
-fn drag_drop(src_expr: &str, x: i64, y: i64) -> String {
-    format!(
-        "(()=>{{const src={src_expr}; if(!src) return 'no source'; \
- const dt=new DataTransfer(); \
- src.dispatchEvent(new DragEvent('dragstart',{{bubbles:true,cancelable:true,dataTransfer:dt}})); \
- const c=document.getElementById('canvas'); const o={{bubbles:true,cancelable:true,dataTransfer:dt,clientX:{x},clientY:{y}}}; \
- c.dispatchEvent(new DragEvent('dragover',o)); c.dispatchEvent(new DragEvent('drop',o)); \
- return dt.getData('application/x-fantastic-tree').length>0;}})()"
-    )
-}
-
-/// A ⌘-click on macOS, a Ctrl-click elsewhere (the tree's own rule).
-fn click_mod(src_expr: &str) -> String {
-    format!(
-        "(()=>{{const el={src_expr}; const m=/Mac|iPhone|iPad/.test(navigator.platform); \
- el.dispatchEvent(new MouseEvent('click',{{bubbles:true,cancelable:true,ctrlKey:!m,metaKey:m}}));}})()"
-    )
-}
-
-/// What a terminal cell's screen holds (its xterm buffer, the way the ticker probes read it).
-fn term_text(cid: &str) -> String {
-    format!(
-        "(()=>{{const f=document.querySelector('.agent-frame[data-id=\"{cid}\"] .frame-body'); const t=f&&f.xterm; if(!t) return ''; \
- const b=t.buffer.active; let s=''; for(let i=0;i<b.length;i++){{const l=b.getLine(i); if(l) s+=l.translateToString(true)+' ';}} return s;}})()"
-    )
-}
 
 /// Ticking terminals: each ONE exec agent, the frame's id (no grant fields: the canvas reaches
 /// its subtree), seeded with its place, its ticker started through the page (`start`).
@@ -133,9 +93,14 @@ async fn cells_are(pg: &Page, ids: &[&str], hidden: bool) -> Result<bool> {
     Ok(ids.iter().all(|id| s.cell(id).is_some_and(|c| c.hidden == hidden && c.drawn != hidden)))
 }
 
+/// What a terminal cell's screen holds (its buffer), joined on one line.
+async fn term_text(pg: &Page, cid: &str) -> Result<String> {
+    Ok(Ui::new(pg).terminal(cid).text(None).await?.unwrap_or_default().replace('\n', " "))
+}
+
 async fn last_tick(pg: &Page, cid: &str, tick: &Regex) -> Result<i64> {
-    let text = pg.js(&format!("({})", term_text(cid))).await?;
-    Ok(tick.captures_iter(text.as_str().unwrap_or("")).last().and_then(|m| m[1].parse().ok()).unwrap_or(0))
+    let text = term_text(pg, cid).await?;
+    Ok(tick.captures_iter(&text).last().and_then(|m| m[1].parse().ok()).unwrap_or(0))
 }
 
 async fn frames(pg: &Page) -> Result<usize> {
@@ -147,19 +112,29 @@ async fn run(rig: &mut Rig, r: &mut Checks, info: &mut Map<String, Value>, revea
     let tick = Regex::new(r"TICK (\d+)")?;
     let pg = rig.page(1400, 920, &[]).await?;
     let res: Result<()> = async {
-        let agent_row = |b: &str| row(TREE, &format!(".ft-row[data-agent=\"{b}\"]"));
-        let file_row = |p: &str| row(TREE, &format!(".ft-row[data-path=\"{p}\"]"));
+        let ui = Ui::new(&pg);
+        let tree = ui.tree(TREE);
+        // the page opens in fit (#905); the drops land on the free canvas, which a person picks with the view switch
+        ui.expect("the canvas", 30.0, || async { ui.canvas().present().await }).await?;
+        ui.canvas().set_view_mode("spatial").await?;
+        // the cells move to their own places when the view changes: the click lands once they are still
+        pg.frames(30).await?;
 
         // a) the tree lists both agents; both cells draw
         // the tree cell is on screen before its first verb: a verb to a cell not yet mounted is refused
-        // `not_mounted`, and `reveal` only asks again on `not_found`
-        r.set("a0 the tree cell is on screen", pg.until(&format!("!!{}", frame(TREE)), 20.0).await?);
+        // `not_mounted`, and the agent rows are asked for again until they are there
+        r.set("a0 the tree cell is on screen", pg.until_fn(20.0, || async { ui.cell(TREE).present().await }).await?);
         // the agent rows are what the tree's canvas reflects of itself: listed under the agents group
-        let revealed = reveal(&pg, reveal_log, TREE, CELL_A, 10.0).await? && reveal(&pg, reveal_log, TREE, CELL_B, 10.0).await?;
-        r.set("a1 the tree lists both agents", revealed && pg.until(&format!("!!{} && !!{}", agent_row(CELL_A), agent_row(CELL_B)), 30.0).await?);
+        let mut revealed = true;
+        for cell in [CELL_A, CELL_B] {
+            let shown = pg.until_fn(10.0, || async { tree.agent_row(cell).present().await }).await?;
+            reveal_log.push(json!({"agent": cell, "revealed": shown}));
+            revealed = revealed && shown;
+        }
+        r.set("a1 the tree lists both agents", revealed);
         r.set(
             "a2 both cells draw their ticks",
-            pg.until(&format!("/TICK \\d+/.test({}) && /TICK \\d+/.test({})", term_text(CELL_A), term_text(CELL_B)), 30.0).await?,
+            pg.until_fn(30.0, || async { Ok(last_tick(&pg, CELL_A, &tick).await? > 0 && last_tick(&pg, CELL_B, &tick).await? > 0) }).await?,
         );
         let start_frames = frames(&pg).await?;
         let start_ids = frame_ids(&pg).await?;
@@ -170,17 +145,17 @@ async fn run(rig: &mut Rig, r: &mut Checks, info: &mut Map<String, Value>, revea
         r.set("b1 the hidden cells' frames are gone", pg.until_fn(15.0, || cells_are(&pg, &[CELL_A, CELL_B], true)).await?);
         r.set(
             "b2 the rows are hidden",
-            pg.until(&format!("!!{}?.classList.contains('hidden') && !!{}?.classList.contains('hidden')", agent_row(CELL_A), agent_row(CELL_B)), 10.0).await?,
+            pg.until_fn(10.0, || async { Ok(Tree::has_flag(&tree.agent_row(CELL_A), "hidden").await? && Tree::has_flag(&tree.agent_row(CELL_B), "hidden").await?) }).await?,
         );
         // c) mark both: a click, then a ⌘/Ctrl-click
-        pg.js(&format!("{}.click()", agent_row(CELL_A))).await?;
-        pg.js(&click_mod(&agent_row(CELL_B))).await?;
+        Tree::click_row(&tree.agent_row(CELL_A), false).await?;
+        Tree::click_row(&tree.agent_row(CELL_B), true).await?;
         r.set(
             "c1 both rows are marked",
-            pg.until(&format!("!!{}?.classList.contains('marked') && !!{}?.classList.contains('marked')", agent_row(CELL_A), agent_row(CELL_B)), 10.0).await?,
+            pg.until_fn(10.0, || async { Ok(Tree::has_flag(&tree.agent_row(CELL_A), "marked").await? && Tree::has_flag(&tree.agent_row(CELL_B), "marked").await?) }).await?,
         );
-        // d) drag the marked rows onto the canvas, at a spot of their own
-        let dropped = pg.js(&drag_drop(&agent_row(CELL_A), 760, 420)).await?;
+        // d) drag the marked rows onto the canvas, at a spot of their own (below the rows the probe clicks next)
+        let dropped = json!(ui.drag_to_canvas(&tree.agent_row(CELL_A), 1000, 800).await?);
         r.set("d1 the drop carried the tree's payload", dropped == json!(true));
         info.insert("d_drop".into(), dropped);
         r.set("d2 both cells come back", pg.until_fn(20.0, || cells_are(&pg, &[CELL_A, CELL_B], false)).await?);
@@ -189,25 +164,21 @@ async fn run(rig: &mut Rig, r: &mut Checks, info: &mut Map<String, Value>, revea
         r.set("d3 both reattach live: their ticks advance", live);
         r.set("d4 nothing is duplicated", frames(&pg).await? == start_frames);
         // e) a file: a preview pinned to it, following its changes
-        let src_tw = row(TREE, ".ft-row[data-path=\"src\"] .tw");
-        pg.js(&format!("{src_tw}.click()")).await?;
-        r.set("e1 src lists its file", pg.until(&format!("!!{}", file_row("src/one.txt")), 15.0).await?);
-        pg.js(&drag_drop(&file_row("src/one.txt"), 760, 60)).await?;
+        tree.toggle("src").await?;
+        r.set("e1 src lists its file", pg.until_fn(15.0, || async { tree.lists("src/one.txt").await }).await?);
+        ui.drag_to_canvas(&tree.row("src/one.txt"), 760, 60).await?;
         // the new preview: the one cell that shows `one` (the drop made it; nothing else shows it)
-        let by_text = "[...document.querySelectorAll('.agent-frame')].find(f=>(f.querySelector('.frame-body')?.shadowRoot?.querySelector('.pv-code')?.textContent||'').includes('one'))?.dataset.id||''";
-        r.set("e2 the preview shows the file", pg.until(&format!("!!({by_text})"), 20.0).await?);
-        let preview = pg.js(&format!("({by_text})")).await?.as_str().unwrap_or("").to_string();
+        r.set("e2 the preview shows the file", pg.until_fn(20.0, || async { Ok(ui.preview_showing("one").await?.is_some()) }).await?);
+        let preview = ui.preview_showing("one").await?.unwrap_or_default();
         info.insert("e_preview".into(), json!(preview));
         std::fs::write(src.join("one.txt"), "two")?;
-        r.set("e3 the preview follows a change on disk", pg.until(&format!("({}?.querySelector('.pv-code')?.textContent||'').includes('two')", root(&preview)), 15.0).await?);
+        r.set("e3 the preview follows a change on disk", pg.until_fn(15.0, || async { ui.tree(&preview).preview_has("two").await }).await?);
         // f) a folder: a file tree rooted at it
-        pg.js(&drag_drop(&file_row("docs"), 1080, 60)).await?;
-        let by_file = "[...document.querySelectorAll('.agent-frame')].find(f=>f.dataset.id!=='tree_e90' && f.querySelector('.frame-body')?.shadowRoot?.querySelector('.ft-row[data-path=\"docs/a.md\"]'))?.dataset.id||''";
-        r.set("f1 a file tree rooted at docs lists its file", pg.until(&format!("!!({by_file})"), 20.0).await?);
-        let tree_root = pg.js(&format!("({by_file})")).await?.as_str().unwrap_or("").to_string();
+        ui.drag_to_canvas(&tree.row("docs"), 1080, 60).await?;
+        r.set("f1 a file tree rooted at docs lists its file", pg.until_fn(20.0, || async { Ok(ui.tree_listing("docs/a.md", TREE).await?.is_some()) }).await?);
+        let tree_root = ui.tree_listing("docs/a.md", TREE).await?.unwrap_or_default();
         info.insert("f_tree".into(), json!(tree_root));
-        let src_row = row(&tree_root, ".ft-row[data-path=\"src\"]");
-        r.set("f2 it shows nothing above docs", !pg.js_true(&format!("!!{src_row}")).await?);
+        r.set("f2 it shows nothing above docs", !ui.tree(&tree_root).lists("src").await?);
         // g) the cells this probe made are removed; no page error
         // what the drops made: every frame the page did not start with
         let made: Vec<String> = frame_ids(&pg).await?.into_iter().filter(|id| !start_ids.contains(id)).collect();
@@ -271,16 +242,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_drag_script_names_its_source_and_drop_point() {
-        let js = drag_drop("X", 760, 420);
-        assert!(js.contains("const src=X;") && js.contains("clientX:760,clientY:420}"));
-        assert!(js.contains("'application/x-fantastic-tree'"));
-    }
-
-    #[test]
     fn the_two_terminals_and_the_tree_are_distinct_frames() {
         assert!(CELL_A != CELL_B && CELL_A != TREE);
-        assert!(root(TREE).ends_with(".querySelector('.frame-body')?.shadowRoot"));
     }
 
     #[test]
