@@ -2,9 +2,9 @@
 //!
 //! Why whole product: a real browser loads served PDFs and files through a deny-all file leg.
 
-use fantastic_e2e::browser::dev_surface::frame_urls;
 use fantastic_e2e::browser::rig::{ask, http_get, Rig, DEFAULT_SIZE};
 use fantastic_e2e::probe::{Ctx, Probe};
+use fantastic_e2e::ui::Ui;
 use fantastic_e2e::value::{py_bool};
 use fantastic_e2e::value::b64_decode;
 use fantastic_e2e::verdict::Outcome;
@@ -25,9 +25,6 @@ fn py_list(v: &[String]) -> String {
 fn is_path(v: &Value, rel: &str) -> bool {
     v.as_str().is_some_and(|s| s.trim_start_matches(['.', '/']) == rel || s.ends_with(&format!("/{rel}")))
 }
-
-/// Every frame: its agent's id and its body's shadow-root html (what its renderer drew).
-const BODIES: &str = "[...document.querySelectorAll('.agent-frame')].map(f=>{const r=f.querySelector('.frame-body')?.shadowRoot; return {id: f.dataset.id || '', html: r ? r.innerHTML : null}})";
 
 /// A file view agent showing `rel` (`file_bridge view: file`): the page previews its bytes.
 fn views_path(rec: &Value, rel: &str) -> bool {
@@ -58,14 +55,13 @@ async fn drive(rig: &mut Rig, base: &str) -> Result<Seen> {
     )
     .await?;
     // the pdf embed is in a frame body's shadow root
-    rp.until("[...document.querySelectorAll('.agent-frame .frame-body')].some(b=>b.shadowRoot && b.shadowRoot.querySelector('iframe,embed,object'))", 10.0).await?;
+    let ui = Ui::new(&rp);
+    rp.until_fn(10.0, || async { ui.has_embed().await }).await?;
     rp.settled().await?;
     // what each renderer drew, read in its frame body's shadow root
-    let bodies: Vec<Value> = rp.js(BODIES).await?.as_array().cloned().unwrap_or_default();
+    let bodies: Vec<Value> = ui.frame_bodies().await?.into_iter().map(|(id, html)| json!({"id": id, "html": html})).collect();
     let html_of = |c: &Value| c["html"].as_str().map(str::to_string);
-    let embeds = rp
-        .js("[...document.querySelectorAll('.agent-frame .frame-body')].flatMap(b=>b.shadowRoot ? [...b.shadowRoot.querySelectorAll('iframe,embed,object')].map(e=>e.src||e.data||'') : [])")
-        .await?;
+    let embeds = ui.embedded_sources().await?;
     // WHILE the host runs: does each framed URL really serve the PDF?
     let src_re = Regex::new(r#"(?:src|data)=["']([^"']*prd\.pdf[^"']*)"#)?;
     let srcs: Vec<String> = bodies.iter().filter_map(html_of).flat_map(|h| src_re.captures_iter(&h).map(|m| m[1].to_string()).collect::<Vec<_>>()).collect();
@@ -90,19 +86,7 @@ async fn drive(rig: &mut Rig, base: &str) -> Result<Seen> {
     }
     // or a FILE VIEW of docs/prd.pdf (what the view's `open` makes): its renderer frames
     // the bytes it read as `<object class="pv-pdf" data="blob:…">`
-    let framed = rp
-        .js(
-            r#"Promise.all([...document.querySelectorAll('.agent-frame')].flatMap(f => [...(f.querySelector('.frame-body')?.shadowRoot?.querySelectorAll('object.pv-pdf') || [])].map(async o => {
-              const cell = f.dataset.id || '';
-              try {
-                const b = new Uint8Array(await (await fetch(o.data)).arrayBuffer());
-                let s = ''; for (const x of b) s += String.fromCharCode(x);
-                return {cell, b64: btoa(s)};
-              } catch (e) { return {cell, error: String(e)}; }
-            })))"#,
-        )
-        .await?;
-    let framed: Vec<Value> = framed.as_array().cloned().unwrap_or_default();
+    let framed: Vec<Value> = ui.framed_pdfs().await?;
     let pinned: std::collections::BTreeSet<String> = bodies
         .iter()
         .filter_map(|c| c["id"].as_str())
@@ -115,9 +99,9 @@ async fn drive(rig: &mut Rig, base: &str) -> Result<Seen> {
             served.push(format!("preview {cell}: a pv-pdf blob of the bytes of docs/prd.pdf"));
         }
     }
-    let mut embeds_all: Vec<String> = embeds.as_array().into_iter().flatten().map(|e| e.as_str().unwrap_or("").to_string()).collect();
+    let mut embeds_all: Vec<String> = embeds;
     embeds_all.extend(framed.iter().map(|f| format!("{}: pv-pdf", f["cell"].as_str().unwrap_or("None"))));
-    let urls = frame_urls(&rp).await?;
+    let urls = ui.frame_urls().await?;
     rig.close_page(rp).await?;
     Ok(Seen { said, bodies, urls, embeds: embeds_all, srcs, served })
 }

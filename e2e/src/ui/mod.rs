@@ -19,6 +19,8 @@
 
 pub mod chat;
 pub mod js;
+pub mod panel;
+pub mod tree;
 
 use std::future::Future;
 
@@ -36,11 +38,13 @@ pub const PAGE_PARTS: &[(&str, &[&str])] = &[
         "src/tui/web/canvas/src/bundles/canvas/canvas.ts",
         &["canvas", "world", "view-switch", "view:", "full-hint", "frame", "frame-head", "frame-title", "frame-body", "resize:"],
     ),
-    ("src/tui/web/canvas/src/bundles/canvas/action_popup.ts", &["action-popup", "action-input", "tile:"]),
+    ("src/tui/web/canvas/src/bundles/canvas/action_popup.ts", &["action-popup", "action-input", "tile:", "tile-label"]),
     ("src/tui/web/canvas/src/bundles/terminal_view/terminal_view.ts", &["terminal", "terminal-input"]),
     ("src/tui/bundles/fantastic-agents/src/agents_renderer.js", &["agents-list", "agent-row:", "row-main", "row-open", "file:", "files-switch", "full-switch"]),
     ("src/tui/bundles/fantastic-kernels/src/kernels_renderer.js", &["kernels-list", "kernel:"]),
     ("src/tui/bundles/fantastic-sidebar/src/sidebar_renderer.js", &["show-hide", "slot"]),
+    ("src/tui/web/canvas/src/bundles/files/tree_panel.ts", &["tree-view", "tree-filter", "tree-list", "tree-row:", "tree-twisty", "tree-glyph"]),
+    ("src/tui/web/canvas/src/bundles/preview/preview_view.ts", &["preview-code"]),
     (
         "src/lib/rust/crates/bundles/fantastic-ai-core/src/chat_renderer.js",
         &["dialog", "msg:", "tools", "tools-name", "tools-verbs", "tool-call", "tool-text", "think", "think-body", "inquiry", "inquiry-question", "inquiry-option", "inquiry-status", "state", "badge", "name", "text", "send", "code"],
@@ -252,6 +256,23 @@ impl<'p> Ui<'p> {
     /// The hook never came (the error says why it may be missing), or the page's.
     pub async fn hooked(&self, secs: f64) -> crate::Result<()> {
         crate::browser::page_hook::hooked(self.pg, secs).await
+    }
+
+    /// Answer the page's own questions (`window.prompt`) with `answers`, in order, and keep each question asked ([`Ui::prompts_asked`]); once the answers are used up, a question is answered with nothing (cancelled).
+    ///
+    /// # Errors
+    /// The page's.
+    pub async fn answer_prompts(&self, answers: &[&str]) -> crate::Result<()> {
+        let a = serde_json::to_string(answers)?;
+        self.run("answer_prompts", &format!("(() => {{ window.__asked = []; const a = {a}; window.prompt = (q) => {{ window.__asked.push(String(q)); return a.length ? a.shift() : null; }}; return true; }})()")).await.map(|_| ())
+    }
+
+    /// The questions the page asked since [`Ui::answer_prompts`].
+    ///
+    /// # Errors
+    /// The page's.
+    pub async fn prompts_asked(&self) -> crate::Result<Vec<String>> {
+        Ok(strings(&self.run("prompts_asked", "window.__asked || []").await?))
     }
 
     /// The page's own background colour (the document body's computed `background-color`).
@@ -748,6 +769,63 @@ impl<'p> Popup<'p> {
     pub async fn tiles(&self) -> crate::Result<Vec<String>> {
         let v = self.ui.run("popup.tiles", &format!("opt(() => all({}).map((t) => t.dataset.part.slice(5))) ?? []", js_path(&[Q::part("action-popup"), Q::keyed("tile")]))).await?;
         Ok(strings(&v))
+    }
+
+    /// The labels of the tiles it offers, in its order (a coding agent's tile is labelled by its name).
+    ///
+    /// # Errors
+    /// The page's.
+    pub async fn labels(&self) -> crate::Result<Vec<String>> {
+        let v = self
+            .ui
+            .run("popup.labels", &format!("opt(() => all({}).map((t) => txt(deep(t, {})[0]))) ?? []", js_path(&[Q::part("action-popup"), Q::keyed("tile")]), js::lit(&Q::part("tile-label").css())))
+            .await?;
+        Ok(strings(&v))
+    }
+
+    /// The hover text (`title`) of the tile labelled `label`; `None` when there is none.
+    ///
+    /// # Errors
+    /// The page's.
+    pub async fn title_of(&self, label: &str) -> crate::Result<Option<String>> {
+        let v = self
+            .ui
+            .run(
+                "popup.title_of",
+                &format!(
+                    "opt(() => all({}).find((t) => txt(deep(t, {})[0]) === {})?.title ?? null)",
+                    js_path(&[Q::part("action-popup"), Q::keyed("tile")]),
+                    js::lit(&Q::part("tile-label").css()),
+                    js::lit(label)
+                ),
+            )
+            .await?;
+        Ok(v.as_str().map(str::to_string))
+    }
+
+    /// Open it at (x, y) and pick the tile labelled `label` with a click.
+    ///
+    /// # Errors
+    /// As [`Popup::open_at`]; no such tile in [`ACT_S`]; the tile is covered.
+    pub async fn pick(&self, x: f64, y: f64, label: &str) -> crate::Result<()> {
+        self.open_at(x, y).await?;
+        self.ui.expect(&format!("popup.pick({label})"), ACT_S, || async { Ok(self.labels().await?.iter().any(|l| l == label)) }).await?;
+        let i = self.labels().await?.iter().position(|l| l == label).ok_or("popup.pick: the tile went")?;
+        let at = self.ui.run(&format!("popup.pick({label})"), &format!("hit(all({})[{i}])", js_path(&[Q::part("action-popup"), Q::keyed("tile")]))).await?;
+        let (px, py) = (at["x"].as_f64().unwrap_or(f64::NAN), at["y"].as_f64().unwrap_or(f64::NAN));
+        if !px.is_finite() || !py.is_finite() {
+            return Err(format!("ui step `popup.pick({label})` failed: no point to click ({at})").into());
+        }
+        self.ui.pg.click_at(px, py).await
+    }
+
+    /// Dismiss it with Escape; it must then be gone.
+    ///
+    /// # Errors
+    /// It stayed in [`ACT_S`].
+    pub async fn close(&self) -> crate::Result<()> {
+        self.ui.pg.cdp("Input.dispatchKeyEvent", json!({"type": "keyDown", "key": "Escape", "code": "Escape", "windowsVirtualKeyCode": 27})).await?;
+        self.ui.expect("popup.close", ACT_S, || async { Ok(!self.open().await?) }).await
     }
 
     /// Type `text` into its input (it must read back).

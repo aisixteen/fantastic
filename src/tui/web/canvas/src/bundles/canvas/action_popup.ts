@@ -91,7 +91,7 @@ export interface Tile {
 }
 
 /** The parts the popup draws (`data-part`, #921; a keyed part is its name and a colon). */
-export const PARTS = ["action-popup", "action-input", "tile:"] as const;
+export const PARTS = ["action-popup", "action-input", "tile:", "tile-label"] as const;
 
 /** Tiles per row. */
 export const COLS = 5;
@@ -360,6 +360,7 @@ export function openActionPopup(opts: {
         el.dataset["part"] = `tile:${t.pick.kind}`;
         el.innerHTML = `<span class="ic">${iconSvg(t.icon)}</span><span class="lb"></span><span class="ht"></span>`;
         (el.children[1] as HTMLElement).textContent = t.label;
+        (el.children[1] as HTMLElement).dataset["part"] = "tile-label";
         (el.children[2] as HTMLElement).textContent = t.hint;
         el.title = t.hint ? `${t.label} — ${t.hint}` : t.label;
         el.addEventListener("mousedown", (e) => {
