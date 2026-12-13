@@ -89,7 +89,7 @@ async fn run(rig: &mut Rig, r: &mut Checks, info: &mut Map<String, Value>) -> Re
         }
         let shown = ui.until(10.0, || async { Ok(tab.eval("(e) => e.parentNode.children[1].getAttribute('aria-selected')").await? == json!("true")) }).await?;
         r.set("c1 a click on the second tab selects it", shown);
-        info.insert("d_dock".into(), ui.at(&[fantastic_e2e::ui::Q::part("dock")]).eval("(e) => e.innerHTML").await?);
+        eprintln!("DOCK {}", ui.at(&[fantastic_e2e::ui::Q::part("dock")]).eval("(e) => e.innerHTML").await?);
         // d) drag g_c out of the dock onto empty canvas: it is a cell with a frame again
         let head = ui.at(&[fantastic_e2e::ui::Q::of("g_c", "leaf"), fantastic_e2e::ui::Q::part("leaf-head")]);
         let h = head.rect().await?.ok_or("no leaf head")?;
