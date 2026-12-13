@@ -65,7 +65,7 @@ fn a_part_outside_the_viewport_or_of_no_size_fails() {
     let mut m = good();
     m.parts[4].rect = [260.0, 890.0, 500.0, 28.0];
     m.parts[2].rect = [260.0, 20.0, 0.0, 28.0];
-    let s = state("wide", "col", Agents::Many, Extra::None);
+    let s = state("wide", "fit", Agents::Many, Extra::None);
     assert_eq!(
         spec::check(&m, &spec_for(&s)),
         [
@@ -73,6 +73,10 @@ fn a_part_outside_the_viewport_or_of_no_size_fails() {
             "wide-col-dark-many: frame-head@b at [260.0, 890.0, 500.0, 28.0] lies outside the 1400 x 900 viewport",
         ]
     );
+    // col is a scrolled column: a frame below the fold is reached by scrolling
+    let mut below = good();
+    below.parts[4].rect = [260.0, 890.0, 500.0, 28.0];
+    assert!(spec::check(&below, &spec_for(&state("wide", "col", Agents::Many, Extra::None))).is_empty());
 }
 
 #[test]
@@ -155,7 +159,7 @@ fn the_plan_names_every_axis_and_groups_by_agents() {
     let one: Vec<&State> = p.iter().filter(|s| s.agents == Agents::One).collect();
     let popup = one.iter().position(|s| s.extra == Extra::Popup).unwrap();
     assert_eq!(popup, one.len() - 1, "the popup is the last state of its group");
-    assert_eq!(state("narrow", "fit", Agents::One, Extra::None).set_request(), serde_json::json!({"skin": "dark", "view_mode": "fit", "viewport": "column"}));
+    assert_eq!(state("narrow", "fit", Agents::One, Extra::None).set_request(), serde_json::json!({"skin": "dark", "view_mode": "fit", "viewport": null}));
     assert_eq!(p.iter().filter(|s| s.run == "webkit").count(), 9, "every webkit state is planned: three modes by three skins");
     assert!(p.iter().filter(|s| s.run == "webkit").all(|s| s.extra == Extra::None), "no webkit state needs a Chrome step");
 }

@@ -94,7 +94,9 @@ async fn webkit_window(rig: &Rig) -> std::result::Result<WebKitGtk, String> {
 
 async fn walk(rig: &Rig, pg: &Page, r: &mut Checks, info: &mut Map<String, Value>, sheet: &mut Option<PathBuf>) -> Result<()> {
     let ui = Ui::new(pg);
-    let up = ui.until(30.0, || async { ui.canvas().present().await }).await? && page_hook::ready(pg, 30.0).await?;
+    let up = ui.until(30.0, || async { ui.canvas().present().await }).await?
+        && ui.until(30.0, || async { ui.agents_list().present().await }).await?
+        && page_hook::ready(pg, 30.0).await?;
     r.set("1 the debug page draws the canvas and has the page hook", up);
     if !up {
         return Ok(());

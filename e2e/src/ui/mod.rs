@@ -375,6 +375,15 @@ impl<'p> Part<'p> {
         self.ui.click(&format!("click {}", self.name), &self.path).await
     }
 
+    /// The pointer onto its centre, as a user's comes before a click (hover-only controls show).
+    ///
+    /// # Errors
+    /// Absent, or the page's.
+    pub async fn hover(&self) -> crate::Result<()> {
+        let r = self.rect().await?.ok_or_else(|| format!("hover {}: it is absent", self.name))?;
+        self.ui.pg.mouse("mouseMoved", r.x + r.w / 2.0, r.y + r.h / 2.0, 0, 0).await
+    }
+
     /// Focus it; the page's focus (through shadow roots) must then be it.
     ///
     /// # Errors
@@ -897,12 +906,15 @@ impl<'p> Files<'p> {
         self.ui.at(&[AgentsList::root(), Q::part(&format!("file:{path}"))])
     }
 
-    /// Open `path` on the canvas: its row's open button.
+    /// Open `path` on the canvas: the pointer onto its row (the open button shows on hover),
+    /// then its open button.
     ///
     /// # Errors
-    /// As [`Part::click`].
+    /// As [`Part::hover`] and [`Part::click`].
     pub async fn open(&self, path: &str) -> crate::Result<()> {
-        self.row(path).part("row-open").click().await
+        let row = self.row(path);
+        row.hover().await?;
+        row.part("row-open").click().await
     }
 }
 

@@ -33,7 +33,7 @@ use std::pin::Pin;
 pub const MODES: [&str; 3] = ["fit", "col", "spatial"];
 /// The stock skins (`skin/stock.ts`).
 pub const SKINS: [&str; 3] = ["day", "dark", "glass"];
-/// The runs (#926): Chrome wide, Chrome narrow (col forced by the width), WebKitGTK.
+/// The runs (#926): Chrome wide, Chrome narrow (col drawn by the width), WebKitGTK.
 pub const RUNS: [&str; 3] = ["wide", "narrow", "webkit"];
 
 /// How many agents the page holds.
@@ -113,8 +113,8 @@ impl State {
     /// The `__fantastic.set` request that puts the page in this state's view.
     #[must_use]
     pub fn set_request(&self) -> Value {
-        let viewport = if self.run == "narrow" { json!("column") } else { Value::Null };
-        json!({"skin": self.skin, "view_mode": self.mode, "viewport": viewport})
+        // the run's real page size draws the layout (`Surface::size`); nothing is forced
+        json!({"skin": self.skin, "view_mode": self.mode, "viewport": Value::Null})
     }
 }
 
@@ -141,7 +141,8 @@ pub fn plan() -> Vec<State> {
     out
 }
 
-/// What state `s` must draw. In fit and col the frames lie inside the viewport and apart;
+/// What state `s` must draw. In fit the frames lie inside the viewport and apart; col is a
+/// scrolled column (frames below the fold are reached by scrolling), so there they are only apart;
 /// spatial lets them sit anywhere. The agents list is drawn in the wide run (the narrow run may
 /// fold it away). A frame is drawn once the page holds an agent; the popup, when open.
 #[must_use]
@@ -153,8 +154,10 @@ pub fn spec_for(s: &State) -> Spec {
     }
     if s.agents != Agents::Empty {
         out.required.push("frame-body".into());
-        if s.mode != "spatial" {
+        if s.mode == "fit" {
             out.inside.push("frame-head".into());
+        }
+        if s.mode != "spatial" {
             out.apart.push("frame-body".into());
         }
     }
@@ -183,6 +186,17 @@ impl Surface<'_> {
     #[must_use]
     pub fn takes(&self, s: &State) -> bool {
         matches!(self, Self::WebKit(_)) == (s.run == "webkit")
+    }
+
+    /// A Chrome page takes the page size the registry gives `s`'s run (#926), so the layout,
+    /// element sizes and media queries all see that width. The WebKitGTK window keeps its own.
+    async fn size(&self, s: &State) -> crate::Result<()> {
+        let Self::Chrome(pg) = self else { return Ok(()) };
+        let (cfg, _) = crate::ui_registry::load(&crate::Harness::base().repo)?;
+        let run = crate::ui_registry::Run::ALL.into_iter().find(|r| r.name() == s.run).ok_or_else(|| format!("{} is no registry run", s.run))?;
+        let (w, h) = crate::browser::rig::run_viewport(&cfg, run)?;
+        pg.cdp("Emulation.setDeviceMetricsOverride", json!({"width": w, "height": h, "deviceScaleFactor": 1, "mobile": false})).await?;
+        Ok(())
     }
 
     async fn set(&self, req: &Value) -> crate::Result<()> {
@@ -228,6 +242,7 @@ async fn keep(sf: &Surface<'_>, s: &State, open: Option<Step>, dir: &Path) -> cr
     if !sf.takes(s) {
         return Err(format!("{name} is a {} state, taken in the other window", s.run).into());
     }
+    sf.size(s).await?;
     sf.set(&s.set_request()).await?;
     match (s.extra, open, sf) {
         (Extra::None, _, _) => {}
