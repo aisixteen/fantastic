@@ -38,7 +38,7 @@ async fn drag_on(pg: &Page, ui: &Ui<'_>, from: &str, onto: &str, fx: f64, fy: f6
 
 async fn drag(pg: &Page, ui: &Ui<'_>, from: &str, to: (f64, f64)) -> Result<()> {
     let r = ui.cell(from).part("frame-head").rect().await?.ok_or("no head to drag")?;
-    let (sx, sy) = (r.x + r.w / 2.0, r.y + r.h / 2.0);
+    let (sx, sy) = (r.x + 20.0, r.y + r.h / 2.0);
     pg.mouse("mouseMoved", sx, sy, 0, 0).await?;
     pg.mouse("mousePressed", sx, sy, 1, 0).await?;
     for i in 1..=8 {
@@ -93,6 +93,7 @@ async fn run(rig: &mut Rig, r: &mut Checks, info: &mut Map<String, Value>) -> Re
         r.set("c1 the ticks advance after the switch", live);
         // d) drag g_c out
         let h = ui.cell("g_c").part("frame-head").rect().await?.ok_or("no head")?;
+        let h = fantastic_e2e::cdp::Rect { x: h.x - h.w / 2.0 + 20.0, ..h };
         pg.mouse("mouseMoved", h.x + h.w / 2.0, h.y + h.h / 2.0, 0, 0).await?;
         pg.mouse("mousePressed", h.x + h.w / 2.0, h.y + h.h / 2.0, 1, 0).await?;
         for i in 1..=8 {
