@@ -451,3 +451,31 @@ test("a redraw still waits for this view's queued send (its row is stored, its b
   assert.equal(pg.root.getElementById("queue")!.textContent, "queued words");
   v.unmount();
 });
+
+test("the send-now button shows while a reply is generated and sends with force", async () => {
+  const pg = page();
+  const st = store();
+  const sent: Obj[] = [];
+  const v = pg.mount((p) => {
+    if (p["type"] === "send") {
+      sent.push(p);
+      return new Promise(() => {});
+    }
+    return st.answer(p);
+  });
+  await drain();
+  const now = pg.root.getElementById("sendnow")!;
+  assert.equal(now.hidden, true, "hidden while nothing is generated");
+  pg.emit({ type: "status", source: "lead", client_id: "web_other", phase: "streaming", detail: { send_id: "n1" } });
+  while (pg.t.fire() > 0) await drain();
+  assert.equal(now.hidden, false, "offered while a reply is generated");
+  pg.root.getElementById("text")!.value = "right now";
+  (now.onclick as () => void)();
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0]!["force"], true);
+  assert.equal(sent[0]!["text"], "right now");
+  pg.emit({ type: "status", source: "lead", client_id: "web_other", phase: "done", detail: { send_id: "n1", reason: "ok" } });
+  while (pg.t.fire() > 0) await drain();
+  assert.equal(now.hidden, true, "gone once the reply ended");
+  v.unmount();
+});

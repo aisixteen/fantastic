@@ -588,7 +588,7 @@ pub(crate) async fn context_clear(
 /// The persisted view entry for a row the view keeps: its id and resolution, and
 /// its body when a trimmer changed it, so the next pass renders the same message
 /// the model saw before the fold.
-fn kept_entry(row: &Value, msg: &Value, res: &str) -> Value {
+pub(crate) fn kept_entry(row: &Value, msg: &Value, res: &str) -> Value {
     let mut e = json!({"id": row_id(row), "res": res});
     if msg != &crate::view::apply_res(row, res) {
         e["content"] = msg["content"].clone();

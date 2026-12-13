@@ -13,13 +13,15 @@ const to = src.indexOf("// end pure");
 assert.ok(from >= 0 && to > from, "the renderer marks its pure block");
 type Obj = Record<string, unknown>;
 const ctx = vm.createContext({});
-vm.runInContext(`${src.slice(from, to)}\nthis.api = { shapeRows, thoughtsOf, historyTail, readHead };`, ctx);
+vm.runInContext(`${src.slice(from, to)}\nthis.api = { shapeRows, thoughtsOf, historyTail, readHead, sendNowShown, sendArgs };`, ctx);
 type Call = (args: Obj) => Promise<Obj | null>;
 type Api = {
   shapeRows(rows: unknown[]): Obj[];
   thoughtsOf(rows: unknown[]): Map<number, Obj>;
   historyTail(call: Call, keep?: number): Promise<Obj>;
   readHead(call: Call, pageSize?: number): Promise<Obj[]>;
+  sendNowShown(phase: string): boolean;
+  sendArgs(typed: string, me: string, force: boolean): Obj;
 };
 const api = (ctx as { api: Api }).api;
 const plain = (v: unknown): Obj[] => JSON.parse(JSON.stringify(v)) as Obj[];
@@ -149,4 +151,11 @@ test("readHead stops on a null answer and keeps the rows read", async () => {
   const call: Call = async () => (n++ === 0 ? { rows: [{ id: 1 }], next: 1 } : null);
   assert.deepEqual(plain(await api.readHead(call)).map((r) => r["id"]), [1]);
   assert.equal(n, 2);
+});
+
+test("send now is offered only while a reply is generated, and it sends force", () => {
+  for (const ph of ["thinking", "streaming", "tool_calling"]) assert.equal(api.sendNowShown(ph), true, ph);
+  for (const ph of ["idle", "done", "failed", "paused", ""]) assert.equal(api.sendNowShown(ph), false, ph);
+  assert.deepEqual(plain(api.sendArgs("hi", "web_1", true)), { type: "send", text: "hi", client_id: "web_1", force: true });
+  assert.deepEqual(plain(api.sendArgs("hi", "web_1", false)), { type: "send", text: "hi", client_id: "web_1" });
 });

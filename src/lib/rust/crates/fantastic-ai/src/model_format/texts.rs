@@ -143,6 +143,12 @@ pub(crate) const RECALL_IMAGES_HIDDEN: &str = include_str!("res/texts/recall_ima
 pub(crate) const RECALL_IMAGES_FAILED: &str = include_str!("res/texts/recall_images_failed.txt");
 /// Why a pass was cut, in the cut marker's head (`[model stopped generating]`).
 pub(crate) const CUT_WHY: &str = include_str!("res/texts/cut_why.txt");
+/// Why a pass was cut by a `send` with `force`, in the cut marker's head (`[cut off by a new message]`).
+pub(crate) const FORCE_WHY: &str = include_str!("res/texts/force_why.txt");
+/// The title of the fold that stands for a reply cut by a `send` with `force`.
+pub(crate) const FORCE_FOLD_TITLE: &str = include_str!("res/texts/force_fold_title.txt");
+/// The body of that fold, and the call that reads the reply whole: `{self}`, `{id}`.
+pub(crate) const FORCE_FOLD_BODY: &str = include_str!("res/texts/force_fold_body.txt");
 /// The line that names a call as not sent: `{name}`, `{to}`.
 pub(crate) const CUT_UNSENT: &str = include_str!("res/texts/cut_unsent.txt");
 /// Where a not-sent call went when its target was not written.

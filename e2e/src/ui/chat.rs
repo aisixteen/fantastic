@@ -155,6 +155,16 @@ impl<'p> Chat<'p> {
         self.ui.at(&self.parts_path("send")?).click().await
     }
 
+    /// Type `text` into the chat's input and press "Send now" (#1103), the control that cuts the reply in flight.
+    ///
+    /// # Errors
+    /// The input or the control is missing, hidden, covered, or the text did not read back.
+    pub async fn say_now(&self, text: &str) -> crate::Result<()> {
+        let at = self.parts_path("text")?;
+        self.ui.at(&at).type_text(text).await?;
+        self.ui.at(&self.parts_path("send-now")?).click().await
+    }
+
     /// The path to a part of this chat (its frame, then the part), for an agent-scoped chat; a chat by order has none.
     fn parts_path(&self, part: &str) -> crate::Result<Vec<Q>> {
         match &self.scope {

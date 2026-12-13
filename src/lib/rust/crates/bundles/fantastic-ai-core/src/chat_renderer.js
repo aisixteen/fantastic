@@ -93,6 +93,8 @@ details.think.live>summary{animation:pulse var(--fc-duration-think) var(--fc-eas
 .field:focus-within{box-shadow:var(--fc-shadow-focus)}
 .field textarea{flex:1;min-width:0;min-height:36px;max-height:140px;resize:none;padding:8px 8px;border:0;outline:none;background:transparent;font:inherit;color:inherit}
 .field .send{flex:none;height:36px;padding:0 16px;border:0;border-radius:var(--fc-radius-card);background:var(--fc-color-accent-deep);color:var(--fc-color-accent-on);font-weight:600}
+.field .sendnow{flex:none;height:36px;padding:0 12px;border:1px solid var(--fc-color-line-strong);border-radius:var(--fc-radius-card);background:var(--fc-color-surface-raised);font-weight:600}
+.field .sendnow[hidden]{display:none}
 .field .send:hover{background:var(--fc-color-accent-deep-hover)}
 @keyframes pulse{0%,100%{opacity:1}50%{opacity:.45}}
 @keyframes spin{to{transform:rotate(360deg)}}
@@ -132,7 +134,7 @@ details.tools>summary,details.think>summary{min-height:40px}
 // `tools-verbs`, each call `tool-call`, each text it shows `tool-text`); a thinking box is `think`
 // (`aria-busy` while open) with `think-body`; an inquiry card is `inquiry` (`data-state` open or
 // answered) with `inquiry-question`, `inquiry-option` and `inquiry-status`.
-var PARTS = ["card", "dialog", "msg:", "tools", "tools-name", "tools-verbs", "tool-call", "tool-text", "think", "think-body", "inquiry", "inquiry-question", "inquiry-option", "inquiry-answer", "inquiry-status", "code", "state", "badge", "name", "stop", "earlier", "text", "send", "clear"];
+var PARTS = ["card", "dialog", "msg:", "tools", "tools-name", "tools-verbs", "tool-call", "tool-text", "think", "think-body", "inquiry", "inquiry-question", "inquiry-option", "inquiry-answer", "inquiry-status", "code", "state", "badge", "name", "stop", "earlier", "text", "send", "send-now", "clear"];
 var MARKUP = `
 <div class="head">
 <div class="avatar" aria-hidden="true"><img class="face" alt="" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACoAAAAwCAMAAABQUBiUAAABk2lDQ1BJQ0MgUHJvZmlsZQAAeJx9kc0rRGEUhx8zRD6yQFlY3AUWQkKyZCykqGlQvhbu3PlSM3fe7oykLJWtosTG18LWCksLW6WUj5I/QFbERrrOO5dmEKdO5+n3vr9zzz0v+E5MpZLFHZCys05oMGBMTE4ZpQ9U4KeOElpMK6P6g8FhJL7q93i9okjXyzbd6/f5v1EViWYsKDKE+yzlZIVnhYMLWaX5ULjWkaGEzzTHPb7RHPb4MXdnLDQAPt3TsBJmRFj3bLUSTkpYz90YSUW0rjy2Na9rDhd44wWcSs5bn3PqP6yM2uOj+r5kA4MMMUIQgzDzzJEkS5tUW5QMITkP/OHvzvkHSKNYxBFPnIS4DfpFUdIpKjwknSzaaRXupEOyR7/Nz53ntfQO9L6AfzWvhTfgeAXqb/Na4zZUL8PRmTIdMyf5JX2xGDwdyJNMQs0FlE9nYl2d3vSVASi5d93nJihdg/dV133bdd33PTHfwant7fmzF/vXMLYEw+ewuQXNcfnmzB/7KMvt4/+dlRXu/AMFQHfYB6nQZwAAAMBQTFRFpd7unNbu0+z1cKPg8+bo0en0t+nxtLS0kLjiAAD/sL7qarT/Vf//AKqqAH///7+/qqr/AAAAT+PnVdjk+/3+a6jac5fXkeXtpNjsaLTdldfqcufs//77jrnjjcfmWsridIzVcLviqOTv+vz8btrpjqbda8Tkf///WPP2bPT3AP//0vH3rLzojvL0mKziWrjckfP1p/b2hpzbqv//wuz0stnu7/X3g5virLzp0vb4f39/WsPe0eb15ez5yNfvsPb3+/flewAAAEB0Uk5Tptxt/h6NcgPmAbIDAwMCBAMA/v7//v7+/v7+/Qf8/f7+/v0u//3+Av/9Af/q0fv/+aj/A/+PRv/RVQL+VktyjsWhesMAAAMSSURBVHjajZUJe6IwEIaDV889EitCCFGIcih41XOt7f//VzuTAKK23f1U4kzeTL7k4UkILfQ6iSl9plQcSL5YELJtQY7Gk1iUBCnaCf4mVH14XsJAiZc3ftEYu/5coPEzbS07lDZSzRmluaJq+SHMgAKFORqLJG0vU1ZX4rXzJLEU/SFK9JUKmJexRcKulC6Yl+YHY4IgqfKEef0+u5XOpssWTkzgoRaYXTD2KYtOlgI8kHgicp3z2Ocs5tMPWBuJ6VJb7LMvpEukW/pK6CH9rmhZIxeCUJJUY792wNIDJS2L/Q/KiCDK66L6rPs96inSMahnGq3PvDKvQwgz/bDZlTwt869fWiPE6v5bBRpWiVGhKsTSZ9yq0FHNwKgeFLQ2MECNQsiG6+k0LJFwaoJwVKKNkUY5ZNcvqLUha4FZ9gF2dnTUKA9fjEKOtcqgH3JNEnwJLV3V4S+lAD0HgA66g64lJuSJNkbHCFCn6g15NQOW5biULYXXpcP5PDrWUYfzWhAiyvtvYIAMnGjugoFp0TmFYfWAD46cdzeIRpK7rnSqSg6iTmUG0AGguCwrkDKay6obySoA2w6fS84jREkgXfjobmftGFI3YagDGfHojAaGhfUUYC3growiGaHXDXA96TZdo+BSrjuPJHyjDqDvge/2XOnDs9dzrzQPIilhvIxws5SUwEg/0O0VLWWAqMulwoOo1fabPR8g37ClXPDl95quDALZUOYgohvr3tKsf8Ei6fZ8y7I2eFri8faTCqE0dclKHUklBH36XZyveGST5jVryGBDHzRQnNriLj75NnTYAI+RuC8H+Sq+E/W7YELFvW0EMKpna7JpiYera0PQN9++FJK2f6J3Vygc4e/XLM7QKC+NGgqp7Q3rq6pmHQW1s3EdHFvtem+FCvq+z+zxbDYba81gK+xs/05vbkO4PGZDfzgc2qsVkquVDf/94Uxd3YaIiqyJ0w8roYXdXlRlawYUsZolY4bsMiJuDejb8/Q4Xu12GrObu9WMbOmZrO8AJtWpQR73WZbtH8kbJB7OJP0Lexe4QcoX1z8AAAAASUVORK5CYII="><span class="badge" id="badge" data-part="badge" data-state="idle" hidden></span></div>
@@ -142,7 +144,7 @@ var MARKUP = `
 <div class="dialog" id="dialog" data-part="dialog"><button class="earlier" id="earlier" data-part="earlier" type="button" hidden></button></div>
 <div class="queue" id="queue"></div>
 <div class="foot"><span></span><button class="clear" id="clear" data-part="clear" type="button" title="start a new thread: nothing is deleted, the earlier one stays recallable">clear</button></div>
-<div class="input"><div class="field"><textarea id="text" data-part="text" rows="1" placeholder="Message" aria-label="Message"></textarea><button class="send" id="send" data-part="send" type="button" aria-label="Send">Send</button></div></div>
+<div class="input"><div class="field"><textarea id="text" data-part="text" rows="1" placeholder="Message" aria-label="Message"></textarea><button class="sendnow" id="sendnow" data-part="send-now" type="button" hidden>Send now</button><button class="send" id="send" data-part="send" type="button" aria-label="Send">Send</button></div></div>
 `;
 
 // pure
@@ -351,6 +353,14 @@ function stateOf(phase, reason, asks) {
   if (phase === "thinking" || phase === "streaming" || phase === "tool_calling") return "working";
   if (!CALM[reason || ""]) return "failed";
   return reason === "ok" ? "done" : "idle";
+}
+// "send now" is offered while a reply is being generated: the phases of a running call
+function sendNowShown(phase) { return phase === "thinking" || phase === "streaming" || phase === "tool_calling"; }
+// the `send` call of a typed message: `force` cuts the reply in flight (#1103)
+function sendArgs(typed, me, force) {
+  var a = { type: "send", text: typed, client_id: me };
+  if (force) a.force = true;
+  return a;
 }
 // the word for a running call, as the tree shows it
 function phaseWord(phase) {
@@ -602,12 +612,13 @@ export function mount(ctx) {
   var live = [];
   var anyRunning = false; // a call of the agent runs, whoever made it (its `status` says)
   function busy() { return inflight !== null || pending.length > 0 || anyRunning; }
-  function refresh() { if (!gone) $("stop").hidden = !busy(); }
+  function refresh() { if (gone) return; $("stop").hidden = !busy(); $("sendnow").hidden = !sendNowShown(curPhase); }
   var curPhase = "idle", lastReason = "", asks = 0, askTs = 0, curLine = null;
   function phase(p, reason) {
     curPhase = p;
     if (reason !== undefined) lastReason = reason;
     drawState();
+    refresh();
   }
   // the header's state: the badge on the avatar and the pill by the name — the pill shows the
   // chat's latest line while it is recent, else the call state
@@ -886,7 +897,7 @@ export function mount(ctx) {
   function rowsSoon() { if (rowTimer) return; rowTimer = setTimeout(function () { rowTimer = null; newRows(); }, 60); }
 
   // SEND / STOP / CLEAR
-  function submit() {
+  function submit(force) {
     var typed = text.value.trim();
     if (!typed) return;
     text.value = "";
@@ -899,13 +910,14 @@ export function mount(ctx) {
     pending.push(q);
     refresh();
     var drop = function () { b.remove(); var i = pending.indexOf(q); if (i >= 0) pending.splice(i, 1); refresh(); };
-    call({ type: "send", text: typed, client_id: me }).then(function (r) {
+    call(sendArgs(typed, me, force === true)).then(function (r) {
       if (gone) return;
       if (r && typeof r.error === "string") { notice("✕ " + r.error + (typeof r.hint === "string" && r.hint ? " — " + r.hint : ""), "error"); drop(); }
     }).catch(function (e) { if (!gone) { notice("✕ " + e.message, "error"); drop(); } });
   }
   function stop() { call({ type: "stop" }); }
   $("send").onclick = function () { if (inflight) stop(); else submit(); };
+  $("sendnow").onclick = function () { submit(true); };
   $("stop").onclick = stop;
   text.addEventListener("keydown", function (e) { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); submit(); } });
   text.addEventListener("input", function () { text.style.height = "auto"; text.style.height = Math.min(text.scrollHeight, 140) + "px"; });

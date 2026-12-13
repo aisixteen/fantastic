@@ -60,6 +60,8 @@ pub struct Send {
     pub to: Option<Vec<String>>,
     /// The stream this message was previewed as.
     pub stream_id: Option<String>,
+    /// Cut the reply in flight now: what it wrote is kept, folded, and this message is read at once.
+    pub force: Option<bool>,
     /// The ids of the agents that sent this call on, for the recursion guard.
     #[serde(rename = "_call_stack")]
     pub call_stack: Option<Vec<String>>,

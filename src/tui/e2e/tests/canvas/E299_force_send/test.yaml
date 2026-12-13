@@ -1,0 +1,9 @@
+# WHAT to measure and HOW LONG to allow. Scripted: a stub model (no key, no GPU).
+id: force_send
+group: canvas
+title: "a message sent with the chat's Send now cuts the reply in flight (#1103): the second request keeps the first one's prefix up to the new message, the cut reply follows it folded, and a new reply finishes"
+runner: probe.rs
+costs: free
+limits:
+  seconds: 120
+env: {}
