@@ -141,7 +141,7 @@ async fn body(rig: &mut Rig, pg: &Page, r: &mut Checks, info: &mut Map<String, V
     r.set("4 fit: a click on b in the agents list shows b", ok);
     // 5: a collapsed column refits the agent
     let pane0 = pane_w(&ui).await?;
-    ok = toggle(&ui, "kernels", false).await?;
+    let mut ok = toggle(&ui, "kernels", false).await?;
     ok &= fit_fills(&ui, "b").await?;
     let pane1 = pane_w(&ui).await?;
     ok &= pane1 > pane0 + 10.0;
