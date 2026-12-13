@@ -39,6 +39,9 @@ async fn drag(pg: &Page, ui: &Ui<'_>, from: &str, to: (f64, f64)) -> Result<()> 
         let f = f64::from(i) / 8.0;
         pg.mouse("mouseMoved", sx + (to.0 - sx) * f, sy + (to.1 - sy) * f, 0, 0).await?;
     }
+    let over = ui.at(&[fantastic_e2e::ui::Q::part("dock-overlay")]);
+    let (shown, who) = (over.present().await?, over.attr("data-zone").await?);
+    eprintln!("drag {from}: overlay {shown} {who:?}");
     pg.mouse("mouseReleased", to.0, to.1, 1, 0).await
 }
 
