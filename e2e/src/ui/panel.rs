@@ -10,7 +10,7 @@ use std::time::Duration;
 use regex::Regex;
 use serde_json::{json, Map, Value};
 
-use super::{strings, AgentsList, Cell, Q, Sidebar, Ui};
+use super::{strings, AgentsList, Cell, Part, Q, Sidebar, Ui};
 use crate::cdp::Page;
 
 // A PANEL is an agent's renderer, drawn in the shadow root of its frame's body (one page,
@@ -450,7 +450,7 @@ impl<'p> AgentsList<'p> {
     pub async fn view(&self) -> crate::Result<Value> {
         self.scroller()
             .eval(
-                "(s) => { const t = s.getBoundingClientRect().top; const r = [...s.querySelectorAll('[data-part^=\\"agent-row:\\"]')].find((e) => e.getBoundingClientRect().top >= t); return {top: s.scrollTop, id: r ? r.dataset.agent : null, off: r ? r.getBoundingClientRect().top - t : null}; }",
+                "(s) => { const t = s.getBoundingClientRect().top; const r = [...s.querySelectorAll('[data-part^='agent-row:']')].find((e) => e.getBoundingClientRect().top >= t); return {top: s.scrollTop, id: r ? r.dataset.agent : null, off: r ? r.getBoundingClientRect().top - t : null}; }",
             )
             .await
     }

@@ -222,13 +222,13 @@ pub fn background_point_expr() -> String {
 /// `.term-stopped` (the veil that blurs a dead terminal on purpose) is exempt.
 #[must_use]
 pub fn blur_walk_expr() -> String {
-    x(r"(() => {
+    x(r#"(() => {
   const out = {n: 0, heads: 0, exempt: 0, bad: []};
   const root = document.querySelector(CV);
   for (const el of [root, ...root.querySelectorAll('*')]) {
     if (!el.getClientRects().length) continue;
     if (el.closest('.term-stopped')) { out.exempt++; continue; }
-    if (el.matches('[data-part=\"frame-head\"]')) out.heads++;
+    if (el.matches('[data-part="frame-head"]')) out.heads++;
     for (const p of ['', '::before', '::after']) {
       out.n++;
       const bf = getComputedStyle(el, p || null).backdropFilter;
@@ -236,7 +236,7 @@ pub fn blur_walk_expr() -> String {
     }
   }
   return out;
-})()")
+})()"#)
 }
 
 /// Count every draw call the background's canvas makes (install before the page loads, or run once now).
