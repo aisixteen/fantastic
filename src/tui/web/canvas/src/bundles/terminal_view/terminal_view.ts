@@ -33,7 +33,7 @@ export function termLook(skin: CompiledSkin): { theme: { background: string; for
 // starts its program; any other with no live job waits STOPPED for the human's ▶.
 
 /** The parts the terminal draws (`data-part`, #921). */
-export const PARTS = ["terminal", "terminal-input"] as const;
+export const PARTS = ["terminal", "terminal-input", "terminal-stopped", "terminal-start"] as const;
 
 const ACK_SIZE = 5000; // CHAR_COUNT_ACK_SIZE — VSCode's AckDataBufferer
 /** What an off-screen terminal holds before backpressure takes over (chars). */
@@ -273,9 +273,11 @@ async function startTerminal(ctx: RendererCtx, env: TerminalEnv): Promise<Unmoun
   const words = stoppedText(argv);
   const over = document.createElement("div");
   over.className = "term-stopped";
+  over.dataset["part"] = "terminal-stopped";
   over.innerHTML = `<div class="box"><div class="title"></div><div class="note"></div><div class="row"><button class="start">▶ start</button><button class="again"></button></div></div>`;
   (over.querySelector(".title") as HTMLElement).textContent = words.title;
   (over.querySelector(".note") as HTMLElement).textContent = words.note;
+  (over.querySelector(".start") as HTMLElement).dataset["part"] = "terminal-start";
   ctx.body.appendChild(over);
   // autoscroll, a chip on the terminal itself (the frame's head stays the canvas's)
   const auto = document.createElement("span");

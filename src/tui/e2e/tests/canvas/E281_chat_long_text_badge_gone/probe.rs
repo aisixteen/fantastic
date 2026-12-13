@@ -9,10 +9,11 @@
 //! c) the chat view is mounted again (the page reloads) right after a message that opens an inquiry: the new view draws the inquiry card and the state pill, draws a later message's answer live, and the console holds no badge error.
 
 use fantastic_e2e::browser::ordered_checks::{page_errors, Checks};
-use fantastic_e2e::browser::rig::{chat_drawn, chat_eval, chat_rows, say, Rig};
+use fantastic_e2e::browser::rig::Rig;
 use fantastic_e2e::cdp::Page;
 use fantastic_e2e::mocks::{newest_message, Mock, Plan, DONE};
 use fantastic_e2e::probe::{Ctx, Probe};
+use fantastic_e2e::ui::Ui;
 use fantastic_e2e::ui_registry::{self, Driver};
 use fantastic_e2e::value::truthy;
 use fantastic_e2e::verdict::Outcome;
@@ -57,7 +58,7 @@ fn len_of(v: &Value) -> usize {
 async fn until(pg: &Page, pred: impl Fn(&Value) -> bool, secs: f64) -> Result<Value> {
     let got = std::sync::Mutex::new(json!({}));
     pg.until_fn(secs, || async {
-        let now = chat_rows(pg, 0).await?;
+        let now = Ui::new(pg).chat(0).rows().await?;
         let hit = truthy(&now) && pred(&now);
         *got.lock().expect("lock") = now;
         Ok(hit)
@@ -66,12 +67,6 @@ async fn until(pg: &Page, pred: impl Fn(&Value) -> bool, secs: f64) -> Result<Va
     Ok(got.into_inner().expect("lock"))
 }
 
-/// Per bubble: whether its content fits its box, and whether its box lies inside the column's right edge.
-const FIT: &str = "(()=>{const col=d.getElementById('dialog'); const c=col.getBoundingClientRect(); const bubbles=[...col.querySelectorAll('.who .msg')].filter(m=>m.textContent.length>=400); return {n: bubbles.length, column_fits: col.scrollWidth<=col.clientWidth, bubbles_fit: bubbles.every(m=>m.scrollWidth<=m.clientWidth && m.getBoundingClientRect().right<=c.right+1)};})()";
-
-/// The tool group's `.call pre` blocks, the groups and the column: each box lies inside the column's right edge and the column does not scroll sideways.
-const TOOL_FIT: &str = "(()=>{const col=d.getElementById('dialog'); const c=col.getBoundingClientRect(); const pres=[...col.querySelectorAll('details.tools .call pre')]; const boxes=[...col.querySelectorAll('details.tools'), ...pres]; return {pres: pres.length, column_fits: col.scrollWidth<=col.clientWidth, inside: boxes.every(b=>b.getBoundingClientRect().right<=c.right+1)};})()";
-
 async fn drive(rig: &Rig, stub: &Mock, pg: &Page, r: &mut Checks, info: &mut Map<String, Value>, tag: &str) -> Result<()> {
     let chat = format!("chat_e281_{tag}");
     *CHAT.lock().expect("lock") = chat.clone();
@@ -79,36 +74,37 @@ async fn drive(rig: &Rig, stub: &Mock, pg: &Page, r: &mut Checks, info: &mut Map
         .web_call("canvas_root", "canvas_root", json!({"type": "create", "record": {"id": chat, "handler_module": "vllm_backend.tools", "endpoint": stub.url(), "model": "stub", "context_window": 32768, "max_tokens": 4096, "kv_slots": 4, "kv_overflow": "evict"}, "meta": {"x": 300, "y": 200, "w": 440, "h": 520}}))
         .await?;
     info.insert(format!("{tag} made"), made.clone());
-    if !chat_drawn(pg, 30.0, 0).await? {
+    let chat = Ui::new(pg).chat(0);
+    if !chat.wait_drawn(30.0).await? {
         return Err(format!("the chat view never drew: {made}").into());
     }
-    say(pg, &format!("long {}", "x".repeat(LEN)), 0).await?;
+    chat.say(&format!("long {}", "x".repeat(LEN))).await?;
     until(pg, |g| g["agent"].as_array().is_some_and(|a| a.iter().any(|m| m.as_str().is_some_and(|t| t.starts_with("yyyy")))), 30.0).await?;
-    let fit = chat_eval(pg, FIT, 0).await?;
+    let fit = chat.bubble_fit(LEN).await?;
     info.insert(format!("{tag} fit"), fit.clone());
     r.set(&format!("{tag}: a) 400 unbroken characters in both bubbles stay inside the bubble and the column"), fit["n"].as_i64().is_some_and(|n| n >= 2) && fit["column_fits"] == json!(true) && fit["bubbles_fit"] == json!(true));
 
     // a tool call: its group, its `.call pre` and the column stay inside the column's width
-    say(pg, "RUNTOOL", 0).await?;
+    chat.say("RUNTOOL").await?;
     until(pg, |g| g["agent"].as_array().is_some_and(|a| a.iter().any(|m| m.as_str().is_some_and(|t| t.starts_with("tool done")))), 30.0).await?;
-    pg.until_fn(20.0, || async { Ok(chat_eval(pg, "d.querySelectorAll('#dialog details.tools .call pre').length>0", 0).await? == json!(true)) }).await?;
-    chat_eval(pg, "(()=>{for(const g of d.querySelectorAll('#dialog details.tools')) g.open=true; return true;})()", 0).await?;
-    let tool = chat_eval(pg, TOOL_FIT, 0).await?;
+    pg.until_fn(20.0, || async { Ok(chat.tools_fit().await?["pres"].as_i64().is_some_and(|n| n > 0)) }).await?;
+    chat.open_tools().await?;
+    let tool = chat.tools_fit().await?;
     info.insert(format!("{tag} tool_fit"), tool.clone());
     r.set(&format!("{tag}: b) the tool call's group, `.call pre` and the column stay inside the column"), tool["pres"].as_i64().is_some_and(|n| n > 0) && tool["column_fits"] == json!(true) && tool["inside"] == json!(true));
 
     // c) the view is mounted again while an inquiry was just opened
-    say(pg, "ask me", 0).await?;
+    chat.say("ask me").await?;
     pg.clear_logs();
     pg.open(&rig.url_of("canvas_root")).await?;
-    if !chat_drawn(pg, 30.0, 0).await? {
+    if !chat.wait_drawn(30.0).await? {
         return Err("the chat view never drew again after the reload".into());
     }
     let asked = until(pg, |g| len_of(&g["inquiries"]) > 0, 30.0).await?;
     info.insert(format!("{tag} asked"), json!({"inquiries": asked["inquiries"], "pill": asked["state"]["pill"]}));
     r.set(&format!("{tag}: c1) the mounted-again view draws the inquiry card and the state pill says it asks"), len_of(&asked["inquiries"]) == 1 && asked["state"]["pill"].as_str().is_some_and(|p| p.contains("asks")));
     let before = len_of(&asked["agent"]);
-    say(pg, "ping", 0).await?;
+    chat.say("ping").await?;
     let live = until(pg, |g| g["agent"].as_array().is_some_and(|a| a.iter().any(|m| m.as_str().is_some_and(|t| t.contains("pong live")))), 30.0).await?;
     info.insert(format!("{tag} live"), json!({"agent": live["agent"], "before": before}));
     r.set(&format!("{tag}: c2) the mounted-again view draws a later answer live"), len_of(&live["agent"]) > before);

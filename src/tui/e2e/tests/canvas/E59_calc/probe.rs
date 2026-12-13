@@ -4,11 +4,11 @@
 //!
 //! Why whole product: a real model builds a calculator behind a seeded panel, and the harness presses every button in a real browser.
 
-use fantastic_e2e::browser::dev_surface::{click_button, frame_eval};
 use fantastic_e2e::browser::canvas::web_call;
 use fantastic_e2e::browser::rig::{ask, Rig, FOLDER};
 use fantastic_e2e::cdp::Page;
 use fantastic_e2e::probe::{Ctx, Probe};
+use fantastic_e2e::ui::Ui;
 use fantastic_e2e::value::{same as py_same, truthy};
 use fantastic_e2e::verdict::Outcome;
 use fantastic_e2e::Result;
@@ -330,21 +330,7 @@ fn inputs() -> String {
 /// The panel's renderer: a click asks its own agent to `run` the function on its input,
 /// and shows the last line printed.
 fn renderer() -> String {
-    format!(
-        r"export function mount(ctx) {{
-  ctx.body.innerHTML = {};
-  const IN = {};
-  for (const fn in IN) ctx.root.getElementById('b_' + fn).onclick = async () => {{
-    const out = ctx.root.getElementById('out_' + fn);
-    out.textContent = '…';
-    const r = await ctx.agent.call({{type: 'run', fn, input: IN[fn]}});
-    out.textContent = r && r.line !== undefined ? r.line : JSON.stringify(r);
-  }};
-}}
-",
-        serde_json::to_string(&panel_html()).unwrap_or_default(),
-        inputs()
-    )
+    include_str!("panel.js").replace("__HTML__", &serde_json::to_string(&panel_html()).unwrap_or_default()).replace("__INPUTS__", &inputs())
 }
 
 /// The panel's program: its web `run` runs `python3 calc.py <fn> <input>` on `calc_exec`
@@ -370,17 +356,8 @@ fn panel_line() -> Value {
 }
 
 async fn ui_values(pg: &Page) -> Result<Map<String, Value>> {
-    let vals = frame_eval(pg, "JSON.stringify(Object.fromEntries([...document.querySelectorAll('[id^=out_]')].map(e=>[e.id.slice(4),e.textContent])))", None).await?;
-    for v in vals {
-        if let Some(s) = v.as_str().filter(|s| s.starts_with('{')) {
-            if let Ok(Value::Object(m)) = serde_json::from_str::<Value>(s) {
-                if m.len() == FNS.len() {
-                    return Ok(m);
-                }
-            }
-        }
-    }
-    Ok(Map::new())
+    let m = Ui::new(pg).outputs("out_").await?;
+    Ok(if m.len() == FNS.len() { m } else { Map::new() })
 }
 
 /// The ids of the AI agents in a tree answer: each object whose `handler_module` ends with `_backend.tools`, at any depth.
@@ -411,9 +388,10 @@ async fn drive(rig: &mut Rig) -> Result<Driven> {
     let (port, s2) = (rig.port, samples.clone());
     let sampler = tokio::spawn(async move {
         let t0 = std::time::Instant::now();
+        // NO EVENT: the fleet SAMPLE is taken on its period (the subject: a census over time)
+        let mut period = tokio::time::interval_at(tokio::time::Instant::now() + Duration::from_secs(30), Duration::from_secs(30));
         loop {
-            // NO EVENT: the fleet SAMPLE is taken on its period (the subject: a census over time)
-            tokio::time::sleep(Duration::from_secs(30)).await;
+            period.tick().await;
             // the census is read as the page reads it: the agent list's `tree` over the page socket
             let tree = web_call(port, "canvas_root", "agents", json!({"type": "tree"}), 30.0).await.unwrap_or_else(|_| json!({}));
             let ais = ai_ids(&tree);
@@ -433,7 +411,7 @@ async fn drive(rig: &mut Rig) -> Result<Driven> {
     rp.settled().await?; // the made panel's frame has loaded and drawn
     let mut clicked = Vec::new();
     for fn_ in FNS {
-        clicked.push(click_button(&rp, fn_, 8.0).await?);
+        clicked.push(Ui::new(&rp).press_panel_button(fn_, 8.0).await?);
     }
     // every output settled (each is one short process): its value is read again at each change of the page
     let last = Mutex::new(Map::new());

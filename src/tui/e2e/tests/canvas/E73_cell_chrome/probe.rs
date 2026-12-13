@@ -16,7 +16,7 @@ use fantastic_e2e::ui::Ui;
 use fantastic_e2e::verdict::Outcome;
 use fantastic_e2e::Result;
 use serde_json::{json, Map, Value};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 pub const PROBE: Probe = Probe { id: "cell_chrome", endpoints: &[], roster: &[], run: |ctx| Box::pin(main(ctx)) };
 
@@ -80,8 +80,8 @@ async fn sample(pg: &Page, profile: &str, sweep: bool, secs: f64, cpu: &mut Vec<
         if k % 10 == 0 {
             cpu.push(gpu_cpu(profile).await);
         }
-        // MEASUREMENT WINDOW: the pointer sweeps and the GPU process is sampled at this pace; the span is the quantity measured
-        tokio::time::sleep(Duration::from_millis(30)).await;
+        // the pointer sweeps and the GPU process is sampled at the page's own pace: two frames a step
+        pg.frames(2).await?;
     }
     let fps = f(&pg.js("Math.round(window.__n * 1000 / (performance.now() - window.__t0))").await?).round_ties_even() as i64;
     let mean = cpu.iter().sum::<f64>() / cpu.len().max(1) as f64;
@@ -121,7 +121,7 @@ fn best(v: &[(i64, i64)]) -> (i64, i64) {
 async fn run(rig: &mut Rig, info: &mut Map<String, Value>) -> Result<()> {
     let pg = rig.page(1400, 900, &[]).await?;
     let ui = Ui::new(&pg);
-    ui.until(20.0, || async { Ok(ui.canvas().cells().await?.len() == 6) }).await?;
+    ui.until(20.0, || async { Ok(ui.frames().await?.len() == 6) }).await?;
     // the sidebar comes after the frames (the presets name it; its box shows before its renderer
     // fills it) and moves the canvas over once drawn: measure after it is drawn
     let list = ui.agents_list();
@@ -133,7 +133,7 @@ async fn run(rig: &mut Rig, info: &mut Map<String, Value>) -> Result<()> {
     let body = c0.rect().await?.ok_or("no c0 body")?;
     info.insert("c0".into(), json!({"x": body.x, "y": body.y, "w": body.w, "h": body.h}));
     let mut at_measure = Vec::new();
-    for id in ui.canvas().cells().await? {
+    for id in ui.frames().await? {
         at_measure.push(format!("{id}:{}", ui.cell(&id).body().present().await?));
     }
     info.insert("frames_at_measure".into(), json!(at_measure));
@@ -243,6 +243,7 @@ fn checks(info: &Map<String, Value>) -> Vec<(&'static str, bool)> {
 
 async fn main(ctx: Ctx) -> Result<Outcome> {
     let mut rig = Rig::new(&ctx.dir, false)?;
+    rig.page_hook = true;
     rig.build(&[], None).await?;
     rig.make_home(None, "plug")?;
     let mut info: Map<String, Value> = Map::new();

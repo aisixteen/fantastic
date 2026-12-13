@@ -111,11 +111,14 @@ async fn until(root: &std::path::Path, mut pred: impl FnMut() -> bool, secs: f64
         if left.is_zero() {
             return false;
         }
-        tokio::select! {
-            _ = w.event() => {}
-            _ = proc.exit() => {}
-            _ = tokio::time::sleep(left) => {}
-        }
+        // the file system's events and the child's exit wake it; `left` is the guard
+        let _ = tokio::time::timeout(left, async {
+            tokio::select! {
+                _ = w.event() => {}
+                _ = proc.exit() => {}
+            }
+        })
+        .await;
     }
 }
 

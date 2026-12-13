@@ -2,8 +2,9 @@
 //!
 //! Why whole product: a real model wires cells over the message bus and real clicks in a real browser drive the counts.
 
-use fantastic_e2e::browser::rig::{ask, in_frame, Rig};
+use fantastic_e2e::browser::rig::{ask, Rig};
 use fantastic_e2e::probe::{Ctx, Probe};
+use fantastic_e2e::ui::Ui;
 use fantastic_e2e::value::{py_bool};
 use fantastic_e2e::verdict::Outcome;
 use fantastic_e2e::Result;
@@ -21,12 +22,9 @@ fn count(c: &Value, k: &str) -> i64 {
     c.get(k).and_then(Value::as_i64).unwrap_or(0)
 }
 
-/// A source's renderer: its name and a `hit` button; a click asks its own agent to hit.
+/// A source's renderer (`source.js`): its name and a `hit` button; a click asks its own agent to hit.
 fn source_js(name: &str) -> String {
-    format!(
-        "export function mount(ctx) {{\n  ctx.body.innerHTML = {};\n  ctx.root.getElementById('hit').onclick = () => ctx.agent.call({{type: 'hit'}});\n}}\n",
-        serde_json::to_string(&format!("<h2>{name}</h2><button id='hit'>hit</button>")).expect("a string is JSON")
-    )
+    include_str!("source.js").replace("NAME", name)
 }
 
 /// A source's program: its web `hit` sends `hit` to the mixer AS this agent — its own
@@ -35,14 +33,8 @@ fn source_py(cid: &str) -> String {
     format!("import fantastic_agent as fa\n\n\ndef hit(p):\n    return fa.send(\"mixer\", {{\"type\": \"hit\", \"from\": \"{cid}\"}})\n\n\nfa.serve({{}}, web={{\"hit\": hit}})\n")
 }
 
-/// The mixer's renderer: its counts, redrawn on every count it emits.
-const MIXER_JS: &str = "export function mount(ctx) {
-  ctx.body.innerHTML = \"<h2>Mixer</h2><pre id='c'>{}</pre>\";
-  const c = ctx.root.getElementById('c');
-  ctx.agent.call({type: 'state'}).then((r) => { if (r && r.counts) c.textContent = JSON.stringify(r.counts); });
-  return ctx.agent.on((ev) => { if (ev && ev.type === 'counts') c.textContent = JSON.stringify(ev.counts); });
-}
-";
+/// The mixer's renderer (`mixer.js`): its counts, redrawn on every count it emits.
+const MIXER_JS: &str = include_str!("mixer.js");
 
 /// The mixer's verb `hit` (what a wired source calls).
 const MIXER_VERBS: &str = "hit: {doc: \"A hit from a source: counts it. Returns {counts}.\", schema: {type: object, properties: {from: {type: string}}, required: [from]}}";
@@ -73,8 +65,9 @@ async fn drive(rig: &mut Rig) -> Result<(String, Option<String>)> {
     let (_done, said) = ask(rig, &rp, 250, 300, "Wire Kick, Snare and Hat to the Mixer so their hits reach it. Leave Noise unwired.", total, quiet).await?;
     for cid in ["kick", "snare", "hat", "noise"] {
         // the cell's frame has drawn its hit button
-        rp.until_fn(10.0, || async { Ok(in_frame(&rp, cid, "!!doc.getElementById('hit')").await? == json!(true)) }).await?;
-        in_frame(&rp, cid, "(doc.getElementById('hit')?.click(), true)").await?;
+        let hit = Ui::new(&rp).cell(cid).guest("hit");
+        rp.until_fn(10.0, || async { hit.exists().await }).await?;
+        hit.click().await?;
     }
     // the three wired hits are in the mixer's own count (10 s is the guard); the unwired one has no
     // event of its own that says it did NOT arrive (NO EVENT: an absence has no mark): the page's next frames are its turn to

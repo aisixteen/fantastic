@@ -17,7 +17,12 @@
 //! shadow roots), then clicks there with a real mouse event. A READ answers what the page
 //! shows now; what can be absent is an `Option` (`None`: not on the page).
 
+pub mod chat;
 pub mod js;
+pub mod panel;
+pub mod states;
+pub mod term;
+pub mod tree;
 
 use std::future::Future;
 
@@ -33,13 +38,19 @@ pub const ACT_S: f64 = 10.0;
 pub const PAGE_PARTS: &[(&str, &[&str])] = &[
     (
         "src/tui/web/canvas/src/bundles/canvas/canvas.ts",
-        &["canvas", "world", "view-switch", "view:", "full-hint", "frame", "frame-head", "frame-title", "frame-body", "resize:"],
+        &["canvas", "world", "view-switch", "view:", "full-hint", "frame", "frame-head", "frame-title", "frame-body", "resize:", "close", "cell-menu", "menu:"],
     ),
-    ("src/tui/web/canvas/src/bundles/canvas/action_popup.ts", &["action-popup", "action-input", "tile:"]),
-    ("src/tui/web/canvas/src/bundles/terminal_view/terminal_view.ts", &["terminal", "terminal-input"]),
-    ("src/tui/bundles/fantastic-agents/src/agents_renderer.js", &["agents-list", "agent-row:", "row-main", "row-open", "file:", "files-switch", "full-switch"]),
+    ("src/tui/web/canvas/src/bundles/canvas/action_popup.ts", &["action-popup", "action-input", "tile:", "tile-label"]),
+    ("src/tui/web/canvas/src/bundles/terminal_view/terminal_view.ts", &["terminal", "terminal-input", "terminal-stopped", "terminal-start"]),
+    ("src/tui/bundles/fantastic-agents/src/agents_renderer.js", &["agents-list", "agents-scroll", "agent-row:", "row-main", "row-open", "row-line", "row-badge", "row-word", "file:", "files-switch", "full-switch"]),
     ("src/tui/bundles/fantastic-kernels/src/kernels_renderer.js", &["kernels-list", "kernel:"]),
     ("src/tui/bundles/fantastic-sidebar/src/sidebar_renderer.js", &["show-hide", "slot"]),
+    ("src/tui/web/canvas/src/bundles/files/tree_panel.ts", &["tree-view", "tree-filter", "tree-list", "tree-row:", "tree-twisty", "tree-glyph"]),
+    ("src/tui/web/canvas/src/bundles/preview/preview_view.ts", &["preview-code"]),
+    (
+        "src/lib/rust/crates/bundles/fantastic-ai-core/src/chat_renderer.js",
+        &["card", "dialog", "msg:", "tools", "tools-name", "tools-verbs", "tool-call", "tool-text", "think", "think-body", "inquiry", "inquiry-question", "inquiry-option", "inquiry-status", "state", "badge", "name", "text", "send", "code"],
+    ),
 ];
 
 /// A read of an element: whether it holds the page's focus.
@@ -240,6 +251,25 @@ impl<'p> Ui<'p> {
         crate::browser::page_hook::page_state(self.pg).await
     }
 
+    /// The frames the page draws now, read from the debug page hook (#922: not the DOM), sorted.
+    ///
+    /// # Errors
+    /// As [`Ui::hooked`] and [`Ui::state`].
+    pub async fn frames(&self) -> crate::Result<Vec<String>> {
+        self.hooked(30.0).await?;
+        Ok(self.state().await?.frames)
+    }
+
+    /// Whether the canvas has chosen view mode `mode` and draws it, read from the debug page hook (#922).
+    ///
+    /// # Errors
+    /// As [`Ui::hooked`] and [`Ui::state`].
+    pub async fn mode_is(&self, mode: &str) -> crate::Result<bool> {
+        self.hooked(30.0).await?;
+        let m = self.state().await?.view_mode;
+        Ok(m.chosen == mode && m.shown == mode)
+    }
+
     /// Wait, at most `secs` s, for the debug page hook that [`Ui::state`] reads (the canvas
     /// installs it at the end of its mount).
     ///
@@ -247,6 +277,23 @@ impl<'p> Ui<'p> {
     /// The hook never came (the error says why it may be missing), or the page's.
     pub async fn hooked(&self, secs: f64) -> crate::Result<()> {
         crate::browser::page_hook::hooked(self.pg, secs).await
+    }
+
+    /// Answer the page's own questions (`window.prompt`) with `answers`, in order, and keep each question asked ([`Ui::prompts_asked`]); once the answers are used up, a question is answered with nothing (cancelled).
+    ///
+    /// # Errors
+    /// The page's.
+    pub async fn answer_prompts(&self, answers: &[&str]) -> crate::Result<()> {
+        let a = serde_json::to_string(answers)?;
+        self.run("answer_prompts", &format!("(() => {{ window.__asked = []; const a = {a}; window.prompt = (q) => {{ window.__asked.push(String(q)); return a.length ? a.shift() : null; }}; return true; }})()")).await.map(|_| ())
+    }
+
+    /// The questions the page asked since [`Ui::answer_prompts`].
+    ///
+    /// # Errors
+    /// The page's.
+    pub async fn prompts_asked(&self) -> crate::Result<Vec<String>> {
+        Ok(strings(&self.run("prompts_asked", "window.__asked || []").await?))
     }
 
     /// The page's own background colour (the document body's computed `background-color`).
@@ -270,7 +317,7 @@ impl<'p> Ui<'p> {
 }
 
 /// A path as the JS array of its selectors.
-fn js_path(path: &[Q]) -> String {
+pub(super) fn js_path(path: &[Q]) -> String {
     js::path(&path.iter().map(Q::css).collect::<Vec<_>>())
 }
 
@@ -373,6 +420,36 @@ impl<'p> Part<'p> {
     /// Absent, not drawn, outside the viewport or covered (the error names the step and why).
     pub async fn click(&self) -> crate::Result<()> {
         self.ui.click(&format!("click {}", self.name), &self.path).await
+    }
+
+    /// Click it with Shift held (a Shift-click is a different intent: Shift+close deletes).
+    ///
+    /// # Errors
+    /// As [`Part::click`].
+    pub async fn click_shift(&self) -> crate::Result<()> {
+        let at = self.ui.run(&format!("click_shift {}", self.name), &format!("hit(one({}))", js_path(&self.path))).await?;
+        let (x, y) = (at["x"].as_f64().unwrap_or(f64::NAN), at["y"].as_f64().unwrap_or(f64::NAN));
+        if !x.is_finite() || !y.is_finite() {
+            return Err(format!("ui step `click_shift {}` failed: no point to click ({at})", self.name).into());
+        }
+        self.ui.pg.mouse("mousePressed", x, y, 1, 8).await?;
+        self.ui.pg.mouse("mouseReleased", x, y, 1, 8).await
+    }
+
+    /// Right-click its centre (a context menu).
+    ///
+    /// # Errors
+    /// As [`Part::click`].
+    pub async fn right_click(&self) -> crate::Result<()> {
+        let at = self.ui.run(&format!("right_click {}", self.name), &format!("hit(one({}))", js_path(&self.path))).await?;
+        let (x, y) = (at["x"].as_f64().unwrap_or(f64::NAN), at["y"].as_f64().unwrap_or(f64::NAN));
+        if !x.is_finite() || !y.is_finite() {
+            return Err(format!("ui step `right_click {}` failed: no point ({at})", self.name).into());
+        }
+        for typ in ["mousePressed", "mouseReleased"] {
+            self.ui.pg.cdp("Input.dispatchMouseEvent", json!({"type": typ, "x": x, "y": y, "button": "right", "clickCount": 1})).await?;
+        }
+        Ok(())
     }
 
     /// The pointer onto its centre, as a user's comes before a click (hover-only controls show).
@@ -745,6 +822,63 @@ impl<'p> Popup<'p> {
         Ok(strings(&v))
     }
 
+    /// The labels of the tiles it offers, in its order (a coding agent's tile is labelled by its name).
+    ///
+    /// # Errors
+    /// The page's.
+    pub async fn labels(&self) -> crate::Result<Vec<String>> {
+        let v = self
+            .ui
+            .run("popup.labels", &format!("opt(() => all({}).map((t) => txt(deep(t, {})[0]))) ?? []", js_path(&[Q::part("action-popup"), Q::keyed("tile")]), js::lit(&Q::part("tile-label").css())))
+            .await?;
+        Ok(strings(&v))
+    }
+
+    /// The hover text (`title`) of the tile labelled `label`; `None` when there is none.
+    ///
+    /// # Errors
+    /// The page's.
+    pub async fn title_of(&self, label: &str) -> crate::Result<Option<String>> {
+        let v = self
+            .ui
+            .run(
+                "popup.title_of",
+                &format!(
+                    "opt(() => all({}).find((t) => txt(deep(t, {})[0]) === {})?.title ?? null)",
+                    js_path(&[Q::part("action-popup"), Q::keyed("tile")]),
+                    js::lit(&Q::part("tile-label").css()),
+                    js::lit(label)
+                ),
+            )
+            .await?;
+        Ok(v.as_str().map(str::to_string))
+    }
+
+    /// Open it at (x, y) and pick the tile labelled `label` with a click.
+    ///
+    /// # Errors
+    /// As [`Popup::open_at`]; no such tile in [`ACT_S`]; the tile is covered.
+    pub async fn pick(&self, x: f64, y: f64, label: &str) -> crate::Result<()> {
+        self.open_at(x, y).await?;
+        self.ui.expect(&format!("popup.pick({label})"), ACT_S, || async { Ok(self.labels().await?.iter().any(|l| l == label)) }).await?;
+        let i = self.labels().await?.iter().position(|l| l == label).ok_or("popup.pick: the tile went")?;
+        let at = self.ui.run(&format!("popup.pick({label})"), &format!("hit(all({})[{i}])", js_path(&[Q::part("action-popup"), Q::keyed("tile")]))).await?;
+        let (px, py) = (at["x"].as_f64().unwrap_or(f64::NAN), at["y"].as_f64().unwrap_or(f64::NAN));
+        if !px.is_finite() || !py.is_finite() {
+            return Err(format!("ui step `popup.pick({label})` failed: no point to click ({at})").into());
+        }
+        self.ui.pg.click_at(px, py).await
+    }
+
+    /// Dismiss it with Escape; it must then be gone.
+    ///
+    /// # Errors
+    /// It stayed in [`ACT_S`].
+    pub async fn close(&self) -> crate::Result<()> {
+        self.ui.pg.cdp("Input.dispatchKeyEvent", json!({"type": "keyDown", "key": "Escape", "code": "Escape", "windowsVirtualKeyCode": 27})).await?;
+        self.ui.expect("popup.close", ACT_S, || async { Ok(!self.open().await?) }).await
+    }
+
     /// Type `text` into its input (it must read back).
     ///
     /// # Errors
@@ -849,12 +983,73 @@ impl<'p> AgentsList<'p> {
         self.ui.at(&[Self::root(), Self::any_row(Some(id))])
     }
 
+    /// The line (`line_summary`) agent `id`'s row shows under its name; `None` when the row shows none.
+    ///
+    /// # Errors
+    /// The page's.
+    pub async fn line_of(&self, id: &str) -> crate::Result<Option<String>> {
+        self.row(id).part("row-line").text().await
+    }
+
     /// Click agent `id`'s row.
     ///
     /// # Errors
     /// As [`Part::click`].
     pub async fn click(&self, id: &str) -> crate::Result<()> {
         self.row(id).part("row-main").click().await
+    }
+
+    /// Whether the list has its title.
+    ///
+    /// # Errors
+    /// The page's.
+    pub async fn has_title(&self) -> crate::Result<bool> {
+        self.ui.at(&[Self::root(), Q::part("title")]).present().await
+    }
+
+    /// Whether the list has its filter box.
+    ///
+    /// # Errors
+    /// The page's.
+    pub async fn has_filter(&self) -> crate::Result<bool> {
+        self.ui.at(&[Self::root(), Q::part("filter")]).present().await
+    }
+
+    /// Whether the Waiting for you box is drawn (something asks).
+    ///
+    /// # Errors
+    /// The page's.
+    pub async fn waiting_shown(&self) -> crate::Result<bool> {
+        self.ui.at(&[Self::root(), Q::part("waiting")]).shown().await
+    }
+
+    /// Whether the Full switch is on.
+    ///
+    /// # Errors
+    /// The page's.
+    pub async fn full_on(&self) -> crate::Result<bool> {
+        Ok(self.ui.at(&[Self::root(), Q::part("full-switch")]).attr("aria-checked").await?.as_deref() == Some("true"))
+    }
+
+    /// Whether the Files switch is on.
+    ///
+    /// # Errors
+    /// The page's.
+    pub async fn files_on(&self) -> crate::Result<bool> {
+        Ok(self.ui.at(&[Self::root(), Q::part("files-switch")]).attr("aria-checked").await?.as_deref() == Some("true"))
+    }
+
+    /// Type `text` into the filter, replacing what it held (`""` clears it).
+    ///
+    /// # Errors
+    /// As [`Part::type_text`].
+    pub async fn set_filter(&self, text: &str) -> crate::Result<()> {
+        let f = self.ui.at(&[Self::root(), Q::part("filter")]);
+        f.eval("(i) => { i.value = ''; i.dispatchEvent(new Event('input', {bubbles: true})); }").await?;
+        if text.is_empty() {
+            return Ok(());
+        }
+        f.type_text(text).await
     }
 
     /// Set the Full switch (the whole kernel tree), then wait for it to say so.
@@ -1054,7 +1249,7 @@ fn line_is_new(before: &str, after: &str, line: &str) -> bool {
 }
 
 /// A JSON array of strings as a `Vec` (anything else is left out).
-fn strings(v: &Value) -> Vec<String> {
+pub(super) fn strings(v: &Value) -> Vec<String> {
     v.as_array().into_iter().flatten().filter_map(|s| s.as_str().map(str::to_string)).collect()
 }
 

@@ -2,10 +2,11 @@
 //!
 //! Why whole product: a real model builds the reflective surface in the canvas and E56's reactive check runs it in a real browser.
 
-use fantastic_e2e::browser::dev_surface::{build_argv, exec_record, reactive_check, run_argv, shlex_join, write_project};
+use fantastic_e2e::browser::dev_surface::{build_argv, exec_record, run_argv, shlex_join, write_project};
 use fantastic_e2e::browser::rig::{ask, Rig, FOLDER};
 use fantastic_e2e::host::free_port;
 use fantastic_e2e::probe::{Ctx, Probe};
+use fantastic_e2e::ui::Ui;
 use fantastic_e2e::verdict::Outcome;
 use fantastic_e2e::Result;
 use serde_json::{json, Map, Value};
@@ -38,7 +39,7 @@ async fn drive(rig: &mut Rig, ask_text: &str, port: u16) -> Result<(String, Vec<
     // the made cells are in the canvas's state once it has applied them: read again at the page's changes
     rp.until_fn(10.0, || async { Ok(!made_cells(&rig.canvas_state("canvas_root").await?).is_empty()) }).await?;
     let made = made_cells(&rig.canvas_state("canvas_root").await?);
-    let checks = reactive_check(&rp, &rig.proj, port).await?;
+    let checks = Ui::new(&rp).reactive_check(&rig.proj, port).await?;
     rig.close_page(rp).await?;
     Ok((said, made, checks))
 }

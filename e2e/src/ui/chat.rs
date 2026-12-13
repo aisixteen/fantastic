@@ -1,0 +1,306 @@
+//! THE CHAT VIEW in the driver (#921): what a chat agent's renderer draws (`chat_renderer.js`).
+//! A chat is found by its parts alone — the dialog (`dialog`), a bubble (`msg:user`,
+//! `msg:assistant`), a run of tool calls (`tools`), a thinking box (`think`), an inquiry card
+//! (`inquiry`), the input (`text`) and the Send button (`send`), the header's state (`state`).
+//! A chat is addressed by agent (`Ui::chat_of`: the one drawn in that agent's frame) or by its
+//! order on the page (`Ui::chat`: the nth dialog).
+
+use std::time::{Duration, Instant};
+
+use serde_json::{json, Value};
+
+use super::{js, strings, Part, Q, Ui};
+
+/// How long a chain must be over before [`Chat::wait_quiet`] takes it for ended.
+pub const ENDED_HOLD_S: f64 = 3.0;
+
+/// Which chat of the page.
+#[derive(Clone)]
+enum Scope {
+    Nth(usize),
+    Agent(String),
+}
+
+/// ONE CHAT VIEW on the page.
+#[derive(Clone)]
+pub struct Chat<'p> {
+    ui: Ui<'p>,
+    scope: Scope,
+}
+
+impl<'p> Ui<'p> {
+    /// The `n`th chat view on the page (by order of its dialog).
+    #[must_use]
+    pub fn chat(&self, n: usize) -> Chat<'p> {
+        Chat { ui: *self, scope: Scope::Nth(n) }
+    }
+
+    /// The chat view drawn in agent `id`'s frame.
+    #[must_use]
+    pub fn chat_of(&self, id: &str) -> Chat<'p> {
+        Chat { ui: *self, scope: Scope::Agent(id.to_string()) }
+    }
+}
+
+/// JS: a `part` under `root`.
+const PARTS_OF: &str = "const P = (n, r = d) => deep(r, '[data-part=\"' + n + '\"]'); const T = (e) => e.textContent;";
+
+impl<'p> Chat<'p> {
+    /// JS: the chat's shadow root (`d`), or `null` before the chat has drawn.
+    fn root(&self) -> String {
+        match &self.scope {
+            Scope::Nth(n) => format!("deep(document, '[data-part=\"dialog\"]')[{n}]?.getRootNode() ?? null"),
+            Scope::Agent(id) => format!(
+                "(() => {{ const f = deep(document, {})[0]; const g = f && deep(f, '[data-part=\"dialog\"]')[0]; return g ? g.getRootNode() : null; }})()",
+                js::lit(&Q::of(id, "frame").css())
+            ),
+        }
+    }
+
+    /// `body` (JS over `d`, the chat's root, and `P(part, root)`, `T(element)`) as a step; `null` while the chat has not drawn.
+    async fn read(&self, what: &str, body: &str) -> crate::Result<Value> {
+        let step = format!("chat {what}");
+        self.ui.run(&step, &format!("(() => {{ const d = {}; if (!d) return null; {PARTS_OF} return ({body}); }})()", self.root())).await
+    }
+
+    /// Whether the chat has drawn its dialog.
+    ///
+    /// # Errors
+    /// The page's.
+    pub async fn drawn(&self) -> crate::Result<bool> {
+        Ok(!self.read("drawn", "true").await?.is_null())
+    }
+
+    /// Until the chat has drawn, at most `secs`.
+    ///
+    /// # Errors
+    /// The page's.
+    pub async fn wait_drawn(&self, secs: f64) -> crate::Result<bool> {
+        self.ui.until(secs, || async { self.drawn().await }).await
+    }
+
+    /// What the chat shows: its person and agent bubbles (text), its code chips, its tool-call runs (title, verbs, calls), its inquiry cards (question, option labels, answered, status), the header's state, its name. `{}` before it has drawn.
+    ///
+    /// # Errors
+    /// The page's.
+    pub async fn rows(&self) -> crate::Result<Value> {
+        let v = self
+            .read(
+                "rows",
+                r#"({
+              user: P('msg:user').map(T),
+              agent: P('msg:assistant').map(T),
+              code: P('code').map(T),
+              tools: P('tools').map(g => ({n: P('tools-name', g).map(T)[0] || '', verbs: P('tools-verbs', g).map(T)[0] || '', calls: P('tool-call', g).length})),
+              inquiries: P('inquiry').map(q => ({q: P('inquiry-question', q).map(T)[0] || '', options: P('inquiry-option', q).map(T), answered: q.dataset.state === 'answered', status: P('inquiry-status', q).map(T)[0] || ''})),
+              state: {badge: P('badge')[0]?.dataset.state || '', badge_hidden: !!P('badge')[0]?.hidden, pill: P('state')[0]?.textContent || '', pill_hidden: !!P('state')[0]?.hidden},
+              name: P('name').map(T)[0] || '',
+            })"#,
+            )
+            .await?;
+        Ok(if v.is_null() { json!({}) } else { v })
+    }
+
+    /// The rows once `pred` holds of them, read at each change of the page for `secs`; the last rows read.
+    ///
+    /// # Errors
+    /// The page's.
+    pub async fn rows_until(&self, secs: f64, pred: impl Fn(&Value) -> bool) -> crate::Result<Value> {
+        let got = std::sync::Mutex::new(json!({}));
+        self.ui
+            .until(secs, || async {
+                let now = self.rows().await?;
+                let hit = now.as_object().is_some_and(|o| !o.is_empty()) && pred(&now);
+                *got.lock().expect("lock") = now;
+                Ok(hit)
+            })
+            .await?;
+        Ok(got.into_inner().expect("lock"))
+    }
+
+    /// The thinking boxes: how many are open (live) and the text of each.
+    ///
+    /// # Errors
+    /// The page's.
+    pub async fn thinking(&self) -> crate::Result<Value> {
+        let v = self.read("thinking", "({live: P('think').filter(t => t.getAttribute('aria-busy') === 'true').length, thoughts: P('think-body').map(T)})").await?;
+        Ok(if v.is_null() { json!({}) } else { v })
+    }
+
+    /// The header state's phase and reason (`""` when it has none).
+    ///
+    /// # Errors
+    /// The page's.
+    pub async fn phase(&self) -> crate::Result<(String, String)> {
+        let v = self.read("phase", "({phase: P('state')[0]?.dataset.phase || '', reason: P('state')[0]?.dataset.reason || ''})").await?;
+        Ok((v["phase"].as_str().unwrap_or("").to_string(), v["reason"].as_str().unwrap_or("").to_string()))
+    }
+
+    /// The bubbles in the order the dialog draws them: `(role, text)`.
+    ///
+    /// # Errors
+    /// The page's.
+    pub async fn sequence(&self) -> crate::Result<Vec<(String, String)>> {
+        let v = self.read("sequence", "deep(d, '[data-part^=\"msg:\"]').map(m => [m.dataset.part.slice(4), m.textContent])").await?;
+        Ok(v.as_array().into_iter().flatten().map(|p| (p[0].as_str().unwrap_or("").to_string(), p[1].as_str().unwrap_or("").to_string())).collect())
+    }
+
+    /// Type `text` into the chat's input and press Send, as a person does (the input and the button are the page's own).
+    ///
+    /// # Errors
+    /// The input or the button is missing, covered, or the text did not read back.
+    pub async fn say(&self, text: &str) -> crate::Result<()> {
+        let at = self.parts_path("text")?;
+        self.ui.at(&at).type_text(text).await?;
+        self.ui.at(&self.parts_path("send")?).click().await
+    }
+
+    /// The path to a part of this chat (its frame, then the part), for an agent-scoped chat; a chat by order has none.
+    fn parts_path(&self, part: &str) -> crate::Result<Vec<Q>> {
+        match &self.scope {
+            Scope::Agent(id) => Ok(vec![Q::of(id, "frame"), Q::part(part)]),
+            Scope::Nth(0) => Ok(vec![Q::part(part)]),
+            Scope::Nth(n) => Err(format!("ui step `chat({n}) {part}` failed: only the first chat by order can be acted on (use chat_of)").into()),
+        }
+    }
+
+    /// The card of embedded agent `agent` (an `embed` row drawn by that agent's own renderer).
+    #[must_use]
+    pub fn card(&self, agent: &str) -> Part<'p> {
+        self.ui.at(&[Q::of(agent, "card")])
+    }
+
+    /// A part drawn inside the card of embedded agent `agent` (what its own renderer drew).
+    #[must_use]
+    pub fn card_part(&self, agent: &str, part: &str) -> Part<'p> {
+        self.ui.at(&[Q::of(agent, "card"), Q::part(part)])
+    }
+
+    /// Click the option `label` of the first open inquiry card.
+    ///
+    /// # Errors
+    /// No such option, or it is covered.
+    pub async fn choose(&self, label: &str) -> crate::Result<()> {
+        let n = self.read("choose", &format!("(() => {{ const i = P('inquiry-option').findIndex(b => b.textContent === {}); if (i < 0) throw new Error('no option ' + {}); return i; }})()", js::lit(label), js::lit(label))).await?;
+        let i = n.as_u64().ok_or_else(|| format!("ui step `chat choose {label}` failed: no such option"))?;
+        let base = self.parts_path("inquiry-option")?;
+        // the i-th option: the path reaches them all in order, so click by position through the page
+        let at = self.ui.run(&format!("chat choose {label}"), &format!("hit(all({})[{i}])", js::path(&base.iter().map(Q::css).collect::<Vec<_>>()))).await?;
+        let (x, y) = (at["x"].as_f64().unwrap_or(f64::NAN), at["y"].as_f64().unwrap_or(f64::NAN));
+        if !x.is_finite() || !y.is_finite() {
+            return Err(format!("ui step `chat choose {label}` failed: no point to click ({at})").into());
+        }
+        self.ui.page().click_at(x, y).await
+    }
+
+    /// Open every tool-call run (its details), as a click on each head would.
+    ///
+    /// # Errors
+    /// The page's.
+    pub async fn open_tools(&self) -> crate::Result<()> {
+        self.read("open_tools", "(P('tools').forEach(g => { g.open = true; }), true)").await.map(|_| ())
+    }
+
+    /// Whether the bubbles of at least `min` characters, and the column, fit: `{n, column_fits, bubbles_fit}`.
+    ///
+    /// # Errors
+    /// The page's.
+    pub async fn bubble_fit(&self, min: usize) -> crate::Result<Value> {
+        self.read(
+            "bubble_fit",
+            &format!(
+                "(() => {{ const col = P('dialog')[0]; const c = col.getBoundingClientRect(); const b = deep(d, '[data-part^=\"msg:\"]').filter(m => m.textContent.length >= {min}); return {{n: b.length, column_fits: col.scrollWidth <= col.clientWidth, bubbles_fit: b.every(m => m.scrollWidth <= m.clientWidth && m.getBoundingClientRect().right <= c.right + 1)}}; }})()"
+            ),
+        )
+        .await
+    }
+
+    /// Whether the tool runs, their texts and the column stay inside the column's right edge: `{pres, column_fits, inside}`.
+    ///
+    /// # Errors
+    /// The page's.
+    pub async fn tools_fit(&self) -> crate::Result<Value> {
+        self.read(
+            "tools_fit",
+            "(() => { const col = P('dialog')[0]; const c = col.getBoundingClientRect(); const pres = P('tool-text'); const boxes = [...P('tools'), ...pres]; return {pres: pres.length, column_fits: col.scrollWidth <= col.clientWidth, inside: boxes.every(b => b.getBoundingClientRect().right <= c.right + 1)}; })()",
+        )
+        .await
+    }
+
+    /// Keep a record, as the bubbles change, of every agent bubble whose text holds `needle` (what a bubble shows live, before it settles); [`Chat::recorded`] reads it.
+    ///
+    /// # Errors
+    /// The page's.
+    pub async fn record_agent_text(&self, needle: &str) -> crate::Result<()> {
+        self.read(
+            "record_agent_text",
+            &format!(
+                "(() => {{ window.__chat_recorded = []; new MutationObserver(() => {{ for (const m of P('msg:assistant')) if (m.textContent.includes({}) && !window.__chat_recorded.includes(m.textContent)) window.__chat_recorded.push(m.textContent); }}).observe(P('dialog')[0], {{childList: true, subtree: true, characterData: true}}); return true; }})()",
+                js::lit(needle)
+            ),
+        )
+        .await
+        .map(|_| ())
+    }
+
+    /// The texts [`Chat::record_agent_text`] kept.
+    ///
+    /// # Errors
+    /// The page's.
+    pub async fn recorded(&self) -> crate::Result<Vec<String>> {
+        Ok(strings(&self.ui.run("chat recorded", "window.__chat_recorded || []").await?))
+    }
+
+    /// The AI's last words: its last agent bubble with text, skipping one that is only call markup (a malformed call shows as text but is no answer).
+    ///
+    /// # Errors
+    /// The page's.
+    pub async fn answer(&self) -> crate::Result<String> {
+        let v = self
+            .read(
+                "answer",
+                "(() => { const m = P('msg:assistant').filter(x => { const t = x.textContent.trim(); return t && !/^(<?\\/?call\\b[^>]*>\\s*)+$/.test(t); }); return m.length ? m[m.length - 1].textContent : ''; })()",
+            )
+            .await?;
+        Ok(v.as_str().unwrap_or("").to_string())
+    }
+
+    /// Until the chain is OVER — the header state says idle with a reason that names no work still awaited — or, when that never arrives, until the chat has answered in words and gone QUIET `quiet` s.
+    ///
+    /// # Errors
+    /// The page's.
+    pub async fn wait_quiet(&self, total: f64, quiet: f64) -> crate::Result<bool> {
+        let deadline = Instant::now() + Duration::from_secs_f64(total);
+        let (mut last_n, mut since) = (-1_i64, Instant::now());
+        let mut seen_live = false;
+        let mut ended: Option<Instant> = None;
+        while Instant::now() < deadline {
+            let got = self.read("wait_quiet", "({n: P('msg:user').length + P('msg:assistant').length, said: P('msg:assistant').some(m => m.textContent.trim()), phase: P('state')[0]?.dataset.phase || '', reason: P('state')[0]?.dataset.reason || ''})").await?;
+            let n = got["n"].as_i64().unwrap_or(0);
+            let said = got["said"].as_bool().unwrap_or(false);
+            let phase = got["phase"].as_str().unwrap_or("");
+            let reason = got["reason"].as_str().unwrap_or("");
+            let thinking = ["thinking", "streaming", "tool_calling"].contains(&phase);
+            if thinking {
+                seen_live = true;
+            }
+            if seen_live && said && !thinking && !reason.is_empty() {
+                let at = *ended.get_or_insert_with(Instant::now);
+                if at.elapsed().as_secs_f64() >= ENDED_HOLD_S {
+                    return Ok(true);
+                }
+            } else {
+                ended = None;
+            }
+            if n != last_n || thinking {
+                last_n = n;
+                since = Instant::now();
+            } else if said && since.elapsed().as_secs_f64() >= quiet {
+                return Ok(true);
+            }
+            // NO EVENT: going QUIET is the absence of one, measured on this grain
+            tokio::time::sleep(Duration::from_millis(500)).await;
+        }
+        Ok(false)
+    }
+}

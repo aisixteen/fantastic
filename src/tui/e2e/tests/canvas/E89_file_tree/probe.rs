@@ -31,13 +31,13 @@ use fantastic_e2e::browser::page_hook;
 use fantastic_e2e::browser::rig::{with, Rig, FOLDER};
 use fantastic_e2e::oslayer;
 use fantastic_e2e::probe::{Ctx, Probe};
+use fantastic_e2e::ui::Ui;
 use fantastic_e2e::verdict::Outcome;
 use fantastic_e2e::cdp::Page;
 use fantastic_e2e::Result;
 use serde_json::{json, Map, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
-use std::time::{Duration, Instant};
 
 pub const PROBE: Probe = Probe { id: "file_tree", endpoints: &[], roster: &[], run: |ctx| Box::pin(main(ctx)) };
 
@@ -93,23 +93,6 @@ fn view_ids(proj: &Path) -> BTreeMap<String, String> {
     out
 }
 
-fn frame(cid: &str) -> String {
-    format!("document.querySelector('.agent-frame[data-id=\"{cid}\"]')")
-}
-
-/// What the cell's renderer drew: its frame body's shadow root.
-fn root(cid: &str) -> String {
-    format!("{}?.querySelector('.frame-body')?.shadowRoot", frame(cid))
-}
-
-fn code(cid: &str) -> String {
-    format!("{}?.querySelector('.pv-code')?.textContent || ''", root(cid))
-}
-
-fn row(path: &str) -> String {
-    format!("{}?.querySelector('.ft-row[data-path=\"{path}\"]')", root(TREE))
-}
-
 /// The cells `ids` are hidden with no frame drawn, read as the page's semantic state (#922: the
 /// debug page hook, so the rig builds a debug CLI).
 async fn closed(pg: &Page, ids: &[&str]) -> Result<bool> {
@@ -130,48 +113,41 @@ async fn run(rig: &mut Rig, r: &mut Checks, info: &mut Map<String, Value>) -> Re
     let one = src.join("one.txt");
     let pg = rig.page(1400, 920, &[]).await?;
     let res: Result<()> = async {
+        let ui = Ui::new(&pg);
+        let tree = ui.tree(TREE);
         // 1 the tree opens: the project's rows
-        r.set("1 the tree lists the project (src, docs; never .fantastic)", pg.until(&format!("!!{} && !!{} && !{}", row("src"), row("docs"), row(".fantastic")), 30.0).await?);
+        r.set("1 the tree lists the project (src, docs; never .fantastic)", pg.until_fn(30.0, || async { Ok(tree.lists("src").await? && tree.lists("docs").await? && !tree.lists(".fantastic").await?) }).await?);
         // 2 expand src by its triangle
-        pg.js(&format!("{}.querySelector('.tw').click()", row("src"))).await?;
-        r.set("2 opening src lists it", pg.until(&format!("!!{}", row("src/one.txt")), 15.0).await?);
+        tree.toggle("src").await?;
+        r.set("2 opening src lists it", pg.until_fn(15.0, || async { tree.lists("src/one.txt").await }).await?);
         // 3 a file made on disk appears, without a reload
         std::fs::write(src.join("new.txt"), "n")?;
-        r.set("3 a created file shows without a reload", pg.until(&format!("!!{}", row("src/new.txt")), 15.0).await?);
+        r.set("3 a created file shows without a reload", pg.until_fn(15.0, || async { tree.lists("src/new.txt").await }).await?);
         // 4 the pinned preview follows a change on disk
-        r.set("4a the pinned preview shows its file", pg.until(&format!("({}).includes('one')", code(PIN)), 15.0).await?);
+        r.set("4a the pinned preview shows its file", pg.until_fn(15.0, || async { ui.tree(PIN).preview_has("one").await }).await?);
         std::fs::write(&one, "two")?;
-        r.set("4 a modified file updates the pinned preview", pg.until(&format!("({}).includes('two')", code(PIN)), 15.0).await?);
+        r.set("4 a modified file updates the pinned preview", pg.until_fn(15.0, || async { ui.tree(PIN).preview_has("two").await }).await?);
         // 5 removed on disk, gone from the tree
         std::fs::remove_file(src.join("new.txt"))?;
-        r.set("5 a deleted file leaves the tree", pg.until(&format!("!{}", row("src/new.txt")), 15.0).await?);
+        r.set("5 a deleted file leaves the tree", pg.until_fn(15.0, || async { Ok(!tree.lists("src/new.txt").await?) }).await?);
         // 7 an agent row: the canvas's own reflect lists `files`
-        let agent_row = format!("{}?.querySelector('.ft-row.agent[data-agent=\"files\"]')", root(TREE));
-        r.set("7a the tree lists the canvas's agents (its reflect)", pg.until(&format!("!!{agent_row}"), 20.0).await?);
-        r.set("7b the agent row carries a badge", pg.until(&format!("({agent_row}?.querySelector('.gl')?.textContent || '').trim().length > 0"), 10.0).await?);
+        r.set("7a the tree lists the canvas's agents (its reflect)", pg.until_fn(20.0, || async { tree.agent_row("files").present().await }).await?);
+        r.set("7b the agent row carries a badge", pg.until_fn(10.0, || async { Ok(tree.badge("files").await?.is_some_and(|b| !b.trim().is_empty())) }).await?);
         // i) the filter and the keyboard
-        pg.js(&format!("(()=>{{const f={}.querySelector('.ft-filter'); f.value='one.txt'; f.dispatchEvent(new Event('input',{{bubbles:true}}));}})()", root(TREE))).await?;
-        r.set("i1 the filter narrows the loaded tree", pg.until(&format!("!!{} && !{}", row("src/one.txt"), row("docs")), 10.0).await?);
-        pg.js(&format!("{}.querySelector('.ft-filter').dispatchEvent(new KeyboardEvent('keydown',{{key:'ArrowDown',bubbles:true}}))", root(TREE))).await?;
+        tree.set_filter("one.txt").await?;
+        r.set("i1 the filter narrows the loaded tree", pg.until_fn(10.0, || async { Ok(tree.lists("src/one.txt").await? && !tree.lists("docs").await?) }).await?);
+        tree.press_key("filter", "ArrowDown").await?;
         // focus inside a shadow root: the root's own activeElement
-        r.set("i2 ArrowDown from the filter goes into the tree", pg.until(&format!("{r}.activeElement === {r}.querySelector('.ft-tree')", r = root(TREE)), 10.0).await?);
-        pg.js(&format!("{}.querySelector('.ft-tree').dispatchEvent(new KeyboardEvent('keydown',{{key:'ArrowDown',bubbles:true}}))", root(TREE))).await?;
-        r.set("i3 an arrow key moves the cursor row", pg.until(&format!("!!{}.querySelector('.ft-row.cur')", root(TREE)), 10.0).await?);
-        pg.js(&format!("(()=>{{const f={}.querySelector('.ft-filter'); f.value=''; f.dispatchEvent(new Event('input',{{bubbles:true}}));}})()", root(TREE))).await?;
-        r.set("i4 clearing the filter shows the tree again", pg.until(&format!("!!{}", row("docs")), 10.0).await?);
+        r.set("i2 ArrowDown from the filter goes into the tree", pg.until_fn(10.0, || async { tree.list_focused().await }).await?);
+        tree.press_key("list", "ArrowDown").await?;
+        r.set("i3 an arrow key moves the cursor row", pg.until_fn(10.0, || async { tree.has_cursor().await }).await?);
+        tree.set_filter("").await?;
+        r.set("i4 clearing the filter shows the tree again", pg.until_fn(10.0, || async { tree.lists("docs").await }).await?);
         // j) collapsing src drops its watch
         r.set("j1 src is held while open", held_paths(rig).await?.iter().any(|p| p == "src"));
-        pg.js(&format!("{}.querySelector('.tw').click()", row("src"))).await?;
-        let mut gone_src = false;
-        let end = Instant::now() + Duration::from_secs(10); // the unwatch is asynchronous
-        while Instant::now() < end {
-            if !held_paths(rig).await?.iter().any(|p| p == "src") {
-                gone_src = true;
-                break;
-            }
-            // NO EVENT: the bridge's held paths are read by a call; its unwatch gives no notice to the run
-            tokio::time::sleep(Duration::from_millis(250)).await;
-        }
+        tree.toggle("src").await?;
+        // the unwatch is asynchronous: the bridge's held paths are read again at each change of the page
+        let gone_src = pg.until_fn(10.0, || async { Ok(!held_paths(rig).await?.iter().any(|p| p == "src")) }).await?;
         r.set("j2 collapsing src unwatches it", gone_src);
         // 10 close the cells: no watch of theirs is left on the bridge, but a view's own relay: a
         // file or folder view outlives its cells (#150, "one live object per path"), and its relay
@@ -185,16 +161,16 @@ async fn run(rig: &mut Rig, r: &mut Checks, info: &mut Map<String, Value>) -> Re
         r.set("10a the frames are gone", pg.until_fn(15.0, || closed(&pg, &[TREE, PIN, FOLLOW])).await?);
         let views: BTreeSet<String> = view_ids(&rig.proj).into_keys().collect();
         let leaks: BTreeSet<String> = LEAKS.iter().filter(|p| !views.contains(**p)).map(|p| (*p).to_string()).collect();
-        let mut held: Vec<String> = Vec::new();
-        let end = Instant::now() + Duration::from_secs(10); // unmount runs asynchronously
-        while Instant::now() < end {
-            held = held_paths(rig).await?;
-            if !held.iter().any(|p| leaks.contains(p)) {
-                break;
-            }
-            // NO EVENT: the bridge's held paths are read by a call; its unwatch gives no notice to the run
-            tokio::time::sleep(Duration::from_millis(250)).await;
-        }
+        // unmount runs asynchronously: the held paths are read again at each change of the page
+        let held = std::sync::Mutex::new(Vec::<String>::new());
+        pg.until_fn(10.0, || async {
+            let now = held_paths(rig).await?;
+            let clean = !now.iter().any(|p| leaks.contains(p));
+            *held.lock().expect("lock") = now;
+            Ok(clean)
+        })
+        .await?;
+        let held = held.into_inner().expect("lock");
         r.set("10 no watch of the cells' is left", !held.iter().any(|p| leaks.contains(p)));
         info.insert("10_paths".into(), json!(held));
         info.insert("10_views".into(), json!(views));
@@ -208,16 +184,15 @@ async fn run(rig: &mut Rig, r: &mut Checks, info: &mut Map<String, Value>) -> Re
             rig.remove_cell(c).await?;
         }
         let alive: BTreeSet<String> = view_paths(&rig.proj);
-        let mut held12: Vec<String> = Vec::new();
-        let end = Instant::now() + Duration::from_secs(10);
-        while Instant::now() < end {
-            held12 = held_paths(rig).await?;
-            if !held12.iter().any(|p| LEAKS.contains(&p.as_str()) && !alive.contains(p)) {
-                break;
-            }
-            // NO EVENT: the bridge's held paths are read by a call; its unwatch gives no notice to the run
-            tokio::time::sleep(Duration::from_millis(250)).await;
-        }
+        let held12 = std::sync::Mutex::new(Vec::<String>::new());
+        pg.until_fn(10.0, || async {
+            let now = held_paths(rig).await?;
+            let clean = !now.iter().any(|p| LEAKS.contains(&p.as_str()) && !alive.contains(p));
+            *held12.lock().expect("lock") = now;
+            Ok(clean)
+        })
+        .await?;
+        let held12 = held12.into_inner().expect("lock");
         r.set(
             "12 deleting the exempted views releases their relays",
             placed.len() == 3 && !held12.iter().any(|p| LEAKS.contains(&p.as_str()) && !alive.contains(p)),
@@ -292,10 +267,5 @@ mod tests {
         assert_eq!(ids.len(), 1);
         assert_eq!(ids["src"], "file_bridge_one");
         let _ = std::fs::remove_dir_all(&d);
-    }
-
-    #[test]
-    fn the_row_selector_is_exact() {
-        assert_eq!(row("src"), "document.querySelector('.agent-frame[data-id=\"tree_e89\"]')?.querySelector('.frame-body')?.shadowRoot?.querySelector('.ft-row[data-path=\"src\"]')");
     }
 }

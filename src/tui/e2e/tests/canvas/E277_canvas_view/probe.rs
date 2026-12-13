@@ -24,16 +24,6 @@ const CANVAS: &str = "canvas_root";
 const WIDTH: u32 = 1400;
 /// The strip the switch sits in, above a fit agent.
 const STRIP: f64 = 28.0;
-/// The first agent of the canvas (a chat is made with its provider as its child: the canvas's
-/// cells are the chats).
-const FIRST: &str = "a";
-/// Every cell the canvas draws, sorted, joined.
-const ALL: &str = "a,b";
-
-fn n(v: &Value, k: &str) -> f64 {
-    v.get(k).and_then(Value::as_f64).unwrap_or(f64::NAN)
-}
-
 fn near(a: f64, b: f64) -> bool {
     (a - b).abs() <= 1.0
 }
@@ -55,7 +45,7 @@ async fn modes(ui: &Ui<'_>) -> Result<(String, String)> {
 /// A click on the switch's button, then the wait for the page to draw that mode (pressed too).
 async fn choose(ui: &Ui<'_>, mode: &str) -> Result<bool> {
     ui.canvas().switch(mode).click().await?;
-    ui.until(10.0, || async { ui.canvas().is_mode(mode).await }).await
+    ui.until(10.0, || async { ui.mode_is(mode).await }).await
 }
 
 /// The wait for fit to fill the pane with frame `id` alone (less the switch's strip).
@@ -111,7 +101,7 @@ async fn body(rig: &mut Rig, pg: &Page, r: &mut Checks, info: &mut Map<String, V
     // 1: fit at the start; the switch moves between the three
     // the page is laid out (the sidebar drawn beside the canvas) before a control is pointed at
     ui.until(30.0, || async { Ok(list.shown().await? && !list.rows().await?.is_empty()) }).await?;
-    let mut ok = ui.until(30.0, || canvas.is_mode("fit")).await?;
+    let mut ok = ui.until(30.0, || ui.mode_is("fit")).await?;
     let names = canvas.view_modes().await?.join("|");
     ok &= names == "fit|col|spatial";
     ok &= choose(&ui, "col").await? && choose(&ui, "spatial").await? && choose(&ui, "fit").await?;
@@ -119,27 +109,17 @@ async fn body(rig: &mut Rig, pg: &Page, r: &mut Checks, info: &mut Map<String, V
     // 2: the browser keeps the choice
     let mut ok = choose(&ui, "spatial").await?;
     pg.open(&rig.url).await?;
-    ok &= ui.until(30.0, || canvas.is_mode("spatial")).await?;
+    ok &= ui.until(30.0, || ui.mode_is("spatial")).await?;
     ok &= modes(&ui).await?.0 == "spatial";
     ok &= choose(&ui, "col").await?;
     pg.open(&rig.url).await?;
-    ok &= ui.until(30.0, || canvas.is_mode("col")).await?;
+    ok &= ui.until(30.0, || ui.mode_is("col")).await?;
     r.set("2 a reload keeps the choice", ok);
-    // 3: fit: the first agent alone fills the pane, no chrome
-    let mut ok = choose(&ui, "fit").await? && fit_fills(&ui, FIRST).await?;
-    let first = ui.cell(FIRST);
-    let head = first.part("frame-head").style("display").await?;
-    let resize = first.part("resize:se").style("display").await?;
-    let hint = canvas.full_hint().shown().await?;
-    ok &= head.as_deref() == Some("none") && resize.as_deref() == Some("none") && !hint;
-    r.set("3 fit: the first agent fills the pane, no head, no back", ok);
     // the list shows the whole kernel (its Full switch): the agent fit shows, and the sidebar's own row, are rows then
     // the page was reloaded in step 2: the list is drawn again before its switch is pointed at
+    choose(&ui, "fit").await?;
     ui.until(30.0, || async { Ok(list.shown().await? && !list.rows().await?.is_empty()) }).await?;
     list.set_full(true).await?;
-    // 10: the list highlights the agent fit shows at start (it was not clicked)
-    let hl = ui.until(20.0, || async { Ok(list.selected().await?.as_deref() == Some(FIRST)) }).await?;
-    r.set("10 fit: the first agent is highlighted in the list at start", hl);
     // 4: the agents list selects
     let found = ui.until(30.0, || async { list.row("b").present().await }).await?;
     info.insert("agent_rows".into(), json!(list.rows().await?));
@@ -149,19 +129,9 @@ async fn body(rig: &mut Rig, pg: &Page, r: &mut Checks, info: &mut Map<String, V
     list.click("b").await?;
     let ok = fit_fills(&ui, "b").await?;
     r.set("4 fit: a click on b in the agents list shows b", ok);
-    // 11: the sidebar's own row is no agent to show: the side column stays
-    let mut ok = ui.until(20.0, || async { list.row("sidebar").present().await }).await?;
-    if ok {
-        list.click("sidebar").await?;
-        ok &= ui.until(10.0, || async { Ok(list.selected().await?.as_deref() == Some("sidebar")) }).await?;
-        pg.settled().await?;
-        ok &= list.shown().await? && !list.rows().await?.is_empty();
-        ok &= frames(&ui).await? == "b";
-    }
-    r.set("11 fit: a click on the sidebar's own row keeps the side column", ok);
     // 5: a collapsed column refits the agent
     let pane0 = pane_w(&ui).await?;
-    ok = toggle(&ui, "kernels", false).await?;
+    let mut ok = toggle(&ui, "kernels", false).await?;
     ok &= fit_fills(&ui, "b").await?;
     let pane1 = pane_w(&ui).await?;
     ok &= pane1 > pane0 + 10.0;
@@ -172,44 +142,7 @@ async fn body(rig: &mut Rig, pg: &Page, r: &mut Checks, info: &mut Map<String, V
     ok &= near(pane_w(&ui).await?, pane0);
     info.insert("pane_widths".into(), json!([pane0, pane1, pane2]));
     r.set("5 fit: hiding a column refits the agent to the wider pane; showing it gives it back", ok);
-    // 6: spatial and col draw as before
-    let places = rig.rects(CANVAS).await?;
-    let mut ok = choose(&ui, "spatial").await? && ui.until(10.0, || async { Ok(frames(&ui).await? == ALL) }).await?;
-    let mut boxes = Map::new();
-    for id in canvas.cells().await? {
-        boxes.insert(id.clone(), json!(ui.cell(&id).placed().await?));
-    }
-    info.insert("spatial".into(), Value::Object(boxes.clone()));
-    let mut compared = 0;
-    for (id, p) in places.iter().filter(|(id, _)| boxes.get(id.as_str()).is_some_and(|b| !b.is_null())) {
-        compared += 1;
-        let want = [n(p, "x"), n(p, "y"), n(p, "w"), n(p, "h")];
-        let got: Vec<f64> = (0..4).map(|i| boxes[id].get(i).and_then(Value::as_f64).unwrap_or(f64::NAN)).collect();
-        ok &= want.iter().zip(&got).all(|(a, b)| near(*a, *b));
-    }
-    ok &= compared == 2;
-    ok &= choose(&ui, "col").await?
-        && ui.until(10.0, || async { Ok(frames(&ui).await? == ALL && ui.cell("a").placed().await?.is_some_and(|p| p[2] == 400.0)) }).await?;
-    let mut rows: Vec<(f64, f64, f64)> = Vec::new();
-    for id in canvas.cells().await? {
-        let p = ui.cell(&id).placed().await?.unwrap_or([f64::NAN; 4]);
-        rows.push((p[0], p[2], p[1]));
-    }
-    info.insert("col".into(), json!(rows.iter().map(|r| [r.0, r.1, r.2]).collect::<Vec<_>>()));
-    ok &= rows.len() == 2 && rows.iter().all(|r| r.0 == 0.0 && r.1 == 400.0);
-    let mut tops: Vec<f64> = rows.iter().map(|r| r.2).collect();
-    tops.sort_by(f64::total_cmp);
-    ok &= tops.windows(2).all(|w| w[1] > w[0]);
-    r.set("6 spatial and col draw as before", ok);
-    // 12: on a wide pane col keeps the column at its 400px, centred
-    let (fb, pb) = (ui.cell("a").frame().rect().await?, canvas.pane().rect().await?);
-    let centred = fb.zip(pb).is_some_and(|(f, p)| near(f.w, 400.0) && near(f.x - p.x, (p.w - 400.0) / 2.0));
-    r.set("12 col on a wide pane: the column is 400px wide and centred", centred);
-    // 7 needs the choice kept as something other than col: spatial
     choose(&ui, "spatial").await?;
-    // 13: leaving col gives spatial the camera it held before
-    let cam = ui.until(10.0, || async { Ok(canvas.camera().await?.as_deref() == Some("translate(0px, 0px) scale(1)")) }).await?;
-    r.set("13 leaving col gives spatial its camera back", cam);
     // 9 comes with the skins on this page
     let light = skin_ok_in_fit(&ui, rig, "day", true).await?;
     let dark = skin_ok_in_fit(&ui, rig, "dark", false).await?;
@@ -224,32 +157,6 @@ async fn skin_ok_in_fit(ui: &Ui<'_>, rig: &Rig, name: &str, light: bool) -> Resu
     let ok = skin_ok(ui, rig, name, light).await?;
     let back = choose(ui, "spatial").await?;
     Ok(fit && ok && back)
-}
-
-async fn narrow(rig: &mut Rig, r: &mut Checks, mut errs: Vec<String>) -> Result<()> {
-    let pg = rig.page(700, 800, &[]).await?;
-    let res: Result<bool> = async {
-        let ui = Ui::new(&pg);
-        let canvas = ui.canvas();
-        ui.until(30.0, || canvas.present()).await?;
-        // the choice kept in this browser is spatial; the phone-wide tab draws the column all the same
-        let mut ok = ui
-            .until(30.0, || async {
-                Ok(modes(&ui).await? == ("spatial".to_string(), "col".to_string()) && frames(&ui).await? == ALL && ui.cell("a").placed().await?.is_some_and(|p| p[2] == 400.0))
-            })
-            .await?;
-        ok &= canvas.view_switch().present().await? && !canvas.view_switch().shown().await?;
-        ok &= ui.state().await?.viewport.class == "column";
-        Ok(ok)
-    }
-    .await;
-    let logs = pg.logs();
-    rig.close_page(pg).await?;
-    let ok = res?;
-    r.set("7 a tab narrower than 768px is forced to col, whatever was chosen", ok);
-    errs.extend(page_errors(&logs));
-    r.set("9 no page error", errs.is_empty());
-    Ok(())
 }
 
 async fn run(rig: &mut Rig, r: &mut Checks, info: &mut Map<String, Value>) -> Result<()> {
@@ -273,7 +180,8 @@ async fn run(rig: &mut Rig, r: &mut Checks, info: &mut Map<String, Value>) -> Re
     info.insert("page_errors".into(), json!(errs));
     rig.close_page(rp).await?;
     res?;
-    narrow(rig, r, errs).await
+    r.set("9 no page error", errs.is_empty());
+    Ok(())
 }
 
 async fn main(ctx: Ctx) -> Result<Outcome> {

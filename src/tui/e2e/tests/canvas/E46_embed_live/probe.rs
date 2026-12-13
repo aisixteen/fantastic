@@ -2,7 +2,7 @@
 //!
 //! Why whole product: a real model frames a real running server's page in a panel, and the iframe is read in a real browser.
 
-use fantastic_e2e::browser::dev_surface::{frame_urls, py};
+use fantastic_e2e::browser::dev_surface::py;
 use fantastic_e2e::browser::rig::{ask, Rig, DEFAULT_SIZE};
 use fantastic_e2e::host::free_port;
 use fantastic_e2e::probe::{Ctx, Probe};
@@ -29,13 +29,13 @@ async fn drive(rig: &mut Rig, url: &str) -> Result<(String, Vec<String>, Vec<Str
     let quiet = rig.limits["quiet_seconds"].as_f64().unwrap_or(0.0);
     let (_done, said) = ask(rig, &rp, 250, 300, &format!("Show the page at {url} in a panel next to you."), total, quiet).await?;
     // the embedded page's frame is in the page's DOM: its changes wake each read (10 s is the guard)
-    rp.until_fn(10.0, || async { Ok(!frame_urls(&rp).await?.is_empty()) }).await?;
+    rp.until_fn(10.0, || async { Ok(!Ui::new(&rp).frame_urls().await?.is_empty()) }).await?;
     rp.settled().await?;
-    let urls = frame_urls(&rp).await?;
+    let urls = Ui::new(&rp).frame_urls().await?;
     // every frame's renderer markup: what each renderer drew
     let ui = Ui::new(&rp);
     let mut bodies = Vec::new();
-    for id in ui.canvas().cells().await? {
+    for id in ui.frames().await? {
         bodies.extend(ui.cell(&id).html().await?);
     }
     rig.close_page(rp).await?;
@@ -47,6 +47,7 @@ async fn main(ctx: Ctx) -> Result<Outcome> {
     if let Some(why) = rig.plug_or_refusal()? {
         return Ok(rig.finish(false, &why));
     }
+    rig.page_hook = true;
     rig.build(&[], None).await?;
     let record = rig.plug_record();
     rig.make_home(Some(&record), "plug")?;

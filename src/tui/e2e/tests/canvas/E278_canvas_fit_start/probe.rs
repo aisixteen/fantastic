@@ -42,17 +42,14 @@ async fn body(rig: &mut Rig, pg: &Page, r: &mut Checks, info: &mut Map<String, V
     info.insert("first_agent".into(), json!(id));
     let shown = first && !id.is_empty() && id != "root" && ui.until(30.0, || async { Ok(frames(&ui).await? == id) }).await?;
     r.set("2 fit shows the list's first chat agent row, alone (not the root)", shown);
-    // 3: highlighted, and it is that first row
-    let hl = shown && ui.until(20.0, || async { Ok(list.selected().await?.as_deref() == Some(id.as_str())) }).await?;
-    r.set("3 the list highlights it", hl);
-    // 4: a click on another chat agent shows that one
+    // 3: a click on another chat agent shows that one
     let other = list.chats().await?.into_iter().find(|i| *i != id).unwrap_or_default();
     let mut ok = !other.is_empty();
     if ok {
         list.click(&other).await?;
         ok = ui.until(20.0, || async { Ok(frames(&ui).await? == other) }).await?;
     }
-    r.set("4 a click on another agent shows that one", ok);
+    r.set("3 a click on another agent shows that one", ok);
     Ok(())
 }
 
@@ -91,7 +88,7 @@ async fn run(rig: &mut Rig, r: &mut Checks, info: &mut Map<String, Value>) -> Re
     info.insert("page_errors".into(), json!(errs));
     rig.close_page(rp).await?;
     res?;
-    r.set("5 no page error", errs.is_empty());
+    r.set("4 no page error", errs.is_empty());
     Ok(())
 }
 

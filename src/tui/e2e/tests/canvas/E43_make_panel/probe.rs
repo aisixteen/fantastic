@@ -2,10 +2,9 @@
 //!
 //! Why whole product: a real model makes a calculator panel and the page computes in a real browser.
 
-use fantastic_e2e::browser::dev_surface::frame_eval;
 use fantastic_e2e::browser::rig::{ask, Rig, DEFAULT_SIZE};
 use fantastic_e2e::probe::{Ctx, Probe};
-use fantastic_e2e::value::truthy;
+use fantastic_e2e::ui::Ui;
 use fantastic_e2e::value::{py_bool};
 use fantastic_e2e::verdict::Outcome;
 use fantastic_e2e::Result;
@@ -38,9 +37,6 @@ fn made_panels(state: &Value) -> Vec<String> {
         .collect()
 }
 
-/// A frame's text once it holds the calculator's two inputs.
-const FRAME_TEXT: &str = "document.querySelectorAll('input').length>=2 ? document.body.innerText : null";
-
 async fn drive(rig: &mut Rig) -> Result<(String, Vec<String>, Option<String>)> {
     let rp = rig.page(DEFAULT_SIZE.0, DEFAULT_SIZE.1, &[]).await?;
     let total = rig.limits["total_seconds"].as_f64().unwrap_or(0.0);
@@ -59,22 +55,16 @@ async fn drive(rig: &mut Rig) -> Result<(String, Vec<String>, Option<String>)> {
     rp.until_fn(10.0, || async { Ok(!made_panels(&rig.canvas_state("canvas_root").await?).is_empty()) }).await?;
     // the panels made: the canvas's children whose bundle has a renderer (the AI's own chat aside)
     let made = made_panels(&rig.canvas_state("canvas_root").await?);
-    let before = frame_eval(&rp, FRAME_TEXT, None).await?;
-    // drive it in WHATEVER frame body holds it (each is its own shadow root)
-    let drove = frame_eval(
-        &rp,
-        r#"(()=>{const i=[...document.querySelectorAll('input')]; if(i.length<2) return false;
-                const set=(e,v)=>{e.value=v; e.dispatchEvent(new Event('input',{bubbles:true})); e.dispatchEvent(new Event('change',{bubbles:true}))};
-                set(i[0],'2'); set(i[1],'3'); const b=document.querySelector('button'); if(b) b.click(); return true})()"#,
-        None,
-    )
-    .await?;
+    let ui = Ui::new(&rp);
+    // a frame's text once it holds the calculator's two inputs
+    let before = ui.forms_text(2).await?;
+    // drive it in WHATEVER panel holds it: two inputs typed, the first button pressed
+    let drove = ui.fill_form_and_press(&["2", "3"]).await?;
     let mut got = None;
-    if drove.iter().any(truthy) {
+    if drove {
         // the panel's script answers inside a frame: its text changes from what it was before the click
-        rp.until_fn(5.0, || async { Ok(frame_eval(&rp, FRAME_TEXT, None).await? != before) }).await?;
-        let texts = frame_eval(&rp, FRAME_TEXT, None).await?;
-        got = texts.iter().find(|t| truthy(t)).map(|t| t.as_str().map_or_else(|| t.to_string(), str::to_string));
+        rp.until_fn(5.0, || async { Ok(ui.forms_text(2).await? != before) }).await?;
+        got = ui.forms_text(2).await?.into_iter().find(|t| !t.is_empty());
     }
     rig.close_page(rp).await?;
     Ok((said, made, got))
