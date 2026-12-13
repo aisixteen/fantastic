@@ -10,7 +10,6 @@ import {
   bgOf,
   bgSourceOf,
   centreOn,
-  columnCamera,
   deleted,
   dropSteps,
   escapes,
@@ -20,7 +19,6 @@ import {
   guestOf,
   headOf,
   heard,
-  keptBox,
   keyOf,
   layoutCamera,
   listTold,
@@ -29,13 +27,11 @@ import {
   menuAt,
   modelOf,
   moveToOf,
-  pinnedBox,
   planOf,
   pressedOf,
   presetsOf,
   refitOf,
   remade,
-  reordered,
   sideHidden,
   stateOf,
   switchOf,
@@ -47,7 +43,6 @@ import {
 } from "../src/bundles/canvas/canvas_state.ts";
 import type { Cell, Model, Place } from "../src/bundles/canvas/canvas_state.ts";
 import { DEFAULT_BG_SOURCE } from "../src/bundles/canvas/default_bg.ts";
-import { COLUMN } from "../src/bundles/canvas/layout.ts";
 import { SWITCH_H, VIEW_MODES } from "../src/bundles/canvas/view_mode.ts";
 import type { ViewMode } from "../src/bundles/canvas/view_mode.ts";
 
@@ -279,7 +274,6 @@ test("fit: the first shown cell alone, sized to the pane less the switch, with n
   assert.equal(p.frames[0]!.full, false);
   assert.equal(p.hash, "");
   assert.equal(p.hint, null);
-  assert.equal(p.column, false);
   assert.equal(p.layout, "free");
 });
 
@@ -305,28 +299,9 @@ test("spatial: every shown cell at its own place, in the canvas's order; hidden 
   assert.deepEqual(p.frames[1]!.rect, { x: 10, y: 20, width: 300, height: 200 });
   assert.equal(p.frames[0]!.minimized, true);
   assert.equal(p.frames[1]!.minimized, false);
-  assert.equal(p.column, false);
-  assert.equal(p.pinnedId, null);
-  assert.equal(p.columnBottom, 0);
   assert.equal(p.fullView, false);
   assert.equal(p.hash, "");
   assert.ok(p.frames.every((f) => f.max === "⤢"));
-});
-
-test("col: the shown cells stacked at the column's x and width; a minimized one is its head alone; the pinned cell is held", () => {
-  const m = model([cell("a", { h: 100 }), cell("b", { h: 200, min: true, pin: true }), cell("c", { h: 50, pin: true })]);
-  const p = planOf(m, "col", PANE);
-  assert.equal(p.column, true);
-  assert.equal(p.layout, "column");
-  assert.deepEqual(p.frames.map((f) => f.rect), [
-    { x: COLUMN.x, y: COLUMN.top, width: COLUMN.width, height: 100 },
-    { x: COLUMN.x, y: COLUMN.top + 100 + COLUMN.gap, width: COLUMN.width, height: 200 },
-    { x: COLUMN.x, y: COLUMN.top + 100 + 2 * COLUMN.gap, width: COLUMN.width, height: 50 },
-  ]);
-  assert.equal(p.columnBottom, COLUMN.top + 100 + 2 * COLUMN.gap + 50);
-  assert.equal(p.pinnedId, "b", "the first pinned cell in order");
-  assert.deepEqual(p.frames.map((f) => [f.pinned, f.pinOn]), [[false, false], [true, true], [false, true]]);
-  assert.deepEqual(p.frames.map((f) => f.minimized), [false, true, false]);
 });
 
 // ─── view groups and the column dock (#1099) ──────────────────────
@@ -341,16 +316,27 @@ test("a docked cell has no frame of its own: the group draws it; fit's pick of i
   assert.deepEqual(moveToOf(m, "spatial", "b", {}), moveToOf(m, "spatial", "g", {}), "the tree's move to a member goes to its group");
 });
 
-test("the head controls a frame shows pressed: its pin on, minimized, full; each both ways", () => {
-  const col = planOf(model([cell("a", { pin: true }), cell("b", { min: true })]), "col", PANE);
+test("col is one dock of every shown cell: no frames, the ids in the canvas's order; a cell viewed full is drawn alone", () => {
+  const m = model([cell("a"), cell("h", { hidden: true }), cell("b")], { order: ["b", "a", "h"] });
+  const p = planOf(m, "col", PANE);
+  assert.deepEqual(p.dock, ["b", "a"]);
+  assert.deepEqual(p.frames, []);
+  assert.equal(planOf(m, "spatial", PANE).dock, null);
+  const full = planOf(model([cell("a"), cell("b", { max: true })]), "col", PANE);
+  assert.equal(full.dock, null, "viewed full: the one cell alone");
+  assert.deepEqual(ids(full), ["b"]);
+});
+
+test("the head controls a frame shows pressed: minimized, full; each both ways", () => {
+  const col = planOf(model([cell("a"), cell("b", { min: true })]), "spatial", PANE);
   assert.deepEqual(col.frames.map((f) => pressedOf(f)), [
-    [["pin", true], ["min", false], ["max", false]],
-    [["pin", false], ["min", true], ["max", false]],
+    [["min", false], ["max", false]],
+    [["min", true], ["max", false]],
   ]);
   const full = planOf(model([cell("a"), cell("b", { max: true })]), "spatial", PANE);
-  assert.deepEqual(full.frames.map((f) => [f.id, pressedOf(f)]), [["b", [["pin", false], ["min", false], ["max", true]]]]);
+  assert.deepEqual(full.frames.map((f) => [f.id, pressedOf(f)]), [["b", [["min", false], ["max", true]]]]);
   const fit = planOf(model([cell("a", { max: true })]), "fit", PANE);
-  assert.deepEqual(pressedOf(fit.frames[0]!), [["pin", false], ["min", false], ["max", false]], "fit is not the full view");
+  assert.deepEqual(pressedOf(fit.frames[0]!), [["min", false], ["max", false]], "fit is not the full view");
 });
 
 test("full view (spatial or col): the maximized cell alone at its own place; the hint names it; the hash is its id", () => {
@@ -359,8 +345,6 @@ test("full view (spatial or col): the maximized cell alone at its own place; the
     const p = planOf(m, mode, PANE);
     assert.deepEqual(ids(p), ["b c"], mode);
     assert.equal(p.fullId, "b c");
-    assert.equal(p.column, false, "the column is not drawn behind a full cell");
-    assert.equal(p.pinnedId, null);
     assert.equal(p.fullView, true);
     assert.equal(p.fit, false);
     assert.equal(p.frames[0]!.full, true);
@@ -453,29 +437,6 @@ test("the zoom animation steps toward its target and lands on it", () => {
   assert.equal(z, 3);
 });
 
-test("the column's camera: centred at its zoom, its top at most 0, its bottom kept above the pinned cell", () => {
-  const phone = { width: 390, height: 800 };
-  const top = columnCamera(phone, 50, false, null, 1000);
-  assert.equal(top.z, 390 / COLUMN.width, "a phone-wide pane fills the column");
-  assert.equal(top.ox, 390 / 2 - (COLUMN.x + COLUMN.width / 2) * top.z);
-  assert.equal(top.oy, 0, "never above its top");
-  const low = columnCamera(phone, -99999, false, null, 1000);
-  assert.equal(low.oy, 800 - (1000 + COLUMN.gap) * low.z, "its bottom reachable, no further");
-  const pinned = columnCamera(phone, -99999, false, 300, 1000);
-  assert.equal(pinned.oy, 800 - (300 * pinned.z + 16) - (1000 + COLUMN.gap) * pinned.z, "the pinned cell's height kept free");
-  const tall = columnCamera(phone, -99999, false, 5000, 1000);
-  assert.equal(tall.oy, 800 - (400 * tall.z + 16) - (1000 + COLUMN.gap) * tall.z, "the pinned cell is half the pane at most");
-  assert.equal(columnCamera({ width: 1500, height: 800 }, 0, true, null, 10).z, 1, "a wide pane never scales the column up");
-  assert.equal(columnCamera(phone, -10, false, null, 10).oy, 0, "a short column stays at its top");
-});
-
-test("the pinned cell's box: full width less 8px a side, on the pane's bottom, at screen scale", () => {
-  const b = pinnedBox(200, { width: 400, height: 800 }, { z: 2, ox: 10, oy: 20 });
-  assert.deepEqual(b, { scale: 0.5, left: (8 - 10) / 2, top: (800 - 200 - 8 - 20) / 2, width: 384, height: 200 });
-  assert.equal(pinnedBox(undefined, { width: 400, height: 800 }, { z: 1, ox: 0, oy: 0 }).height, 320, "not drawn: 320");
-  assert.equal(pinnedBox(900, { width: 400, height: 800 }, { z: 1, ox: 0, oy: 0 }).height, 400, "half the pane at most");
-});
-
 test("the camera on a layout change: col keeps spatial's camera and starts at its top; leaving col gives it back", () => {
   const spatial = { z: 2, ox: 30, oy: -40 };
   const into = layoutCamera("free", "column", spatial, null);
@@ -492,22 +453,6 @@ test("the camera on a layout change: col keeps spatial's camera and starts at it
 
 test("centring a rect in the pane at a zoom", () => {
   assert.deepEqual(centreOn({ x: 100, y: 50, width: 200, height: 100 }, { width: 1000, height: 600 }, 2), { ox: 500 - 200 * 2, oy: 300 - 100 * 2 });
-});
-
-test("a resize in the column keeps the cell's own x, y, w and takes the new h; elsewhere the box as dragged", () => {
-  const place = cell("a", { x: 1, y: 2, w: 3, h: 4 }).place;
-  const b = { x: 9, y: 9, w: 99, h: 77 };
-  assert.deepEqual(keptBox("column", place, b), { x: 1, y: 2, w: 3, h: 77 });
-  assert.deepEqual(keptBox("free", place, b), b);
-  assert.deepEqual(keptBox(null, place, b), b);
-  assert.deepEqual(keptBox("column", undefined, b), b);
-});
-
-test("a column reorder: a new order, or null when the cell lands where it was", () => {
-  const m = model([cell("a", { h: 100 }), cell("b", { h: 100 })]);
-  const drawn = planOf(m, "col", PANE).rects;
-  assert.deepEqual(reordered(m, drawn, "b", 0), ["b", "a"]);
-  assert.equal(reordered(m, drawn, "b", drawn["b"]!.y), null);
 });
 
 test("the head menu sits at the click, kept 4px inside the window", () => {
@@ -619,8 +564,9 @@ test("a drop with no presets: agents still move; the first file stops the drop",
 // ─── every toggle both ways ───────────────────────────────────────
 
 test("every place flag both ways changes the plan and back", () => {
-  const flags = ["hidden", "min", "max", "pin"] as const;
   for (const mode of ["spatial", "col"] as ViewMode[]) {
+    // col is one dock of the shown cells: a minimized cell is no different there
+    const flags = mode === "col" ? (["hidden", "max"] as const) : (["hidden", "min", "max"] as const);
     const base = model([cell("a"), cell("b")]);
     const before = planOf(base, mode, PANE);
     for (const f of flags) {

@@ -1,7 +1,7 @@
 // THE CANVAS'S VIEW SWITCH: `fit | col | spatial` (#905). Pure: no DOM, no socket.
 //
 //   fit      the selected agent fills the canvas pane (the default)
-//   col      the cells as one column (the mobile column, `layout.ts`)
+//   col      the cells as the columns of one dock (`dock_page.js`)
 //   spatial  the free canvas
 //
 // The choice is the browser's: it lives in `localStorage`, under a key of the canvas, never in a
@@ -77,12 +77,6 @@ export function fitSelect(msg: unknown, from: string | null, remote: boolean, ow
   const id = selectedBy(msg);
   return id === null || id === from || own.includes(id) ? null : id;
 }
-
-/** The zoom of the column: the pane's width over the column's; a wide (desktop) pane never scales it up. */
-export const columnZoom = (paneWidth: number, columnWidth: number, gutter: number, wide: boolean): number => {
-  const z = (paneWidth - 2 * gutter) / columnWidth;
-  return wide ? Math.min(z, 1) : z;
-};
 
 export interface Camera {
   z: number;

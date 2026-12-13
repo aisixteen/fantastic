@@ -224,11 +224,13 @@ pub fn background_point_expr() -> String {
 pub fn blur_walk_expr() -> String {
     x(r#"(() => {
   const out = {n: 0, heads: 0, exempt: 0, bad: []};
+  // every element under the canvas, the shadow roots of its hosts (the column view's dock) included
+  const all = (r) => [...r.querySelectorAll('*')].flatMap((e) => (e.shadowRoot ? [e, ...all(e.shadowRoot)] : [e]));
   const root = document.querySelector(CV);
-  for (const el of [root, ...root.querySelectorAll('*')]) {
+  for (const el of [root, ...all(root)]) {
     if (!el.getClientRects().length) continue;
     if (el.closest('.term-stopped')) { out.exempt++; continue; }
-    if (el.matches('[data-part="frame-head"]')) out.heads++;
+    if (el.matches('[data-part="frame-head"], [data-part="leaf-head"]')) out.heads++;
     for (const p of ['', '::before', '::after']) {
       out.n++;
       const bf = getComputedStyle(el, p || null).backdropFilter;

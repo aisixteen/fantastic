@@ -141,9 +141,9 @@ pub fn plan() -> Vec<State> {
     out
 }
 
-/// What state `s` must draw. In fit the frames lie inside the viewport and apart; col is a
-/// scrolled column (frames below the fold are reached by scrolling), so there they are only apart;
-/// spatial lets them sit anywhere. The agents list is drawn in the wide run (the narrow run may
+/// What state `s` must draw. In fit the frames lie inside the viewport and apart; col (and the
+/// narrow run, which forces it) is one dock (#1099): each cell a leaf, side by side, so there the
+/// leaves' bodies are only apart; spatial lets the frames sit anywhere. The agents list is drawn in the wide run (the narrow run may
 /// fold it away). A frame is drawn once the page holds an agent; the popup, when open.
 #[must_use]
 pub fn spec_for(s: &State) -> Spec {
@@ -153,12 +153,15 @@ pub fn spec_for(s: &State) -> Spec {
         out.inside.push("agents-list".into());
     }
     if s.agents != Agents::Empty {
-        out.required.push("frame-body".into());
-        if s.mode == "fit" {
+        // the narrow run is forced to col: its cells are the dock's leaves, not frames
+        let docked = s.mode == "col" || s.run == "narrow";
+        let body = if docked { "leaf-body" } else { "frame-body" };
+        out.required.push(body.into());
+        if s.mode == "fit" && !docked {
             out.inside.push("frame-head".into());
         }
-        if s.mode != "spatial" {
-            out.apart.push("frame-body".into());
+        if s.mode != "spatial" || docked {
+            out.apart.push(body.into());
         }
     }
     if s.extra == Extra::Popup {

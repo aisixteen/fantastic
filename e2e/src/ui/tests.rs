@@ -80,13 +80,13 @@ fn the_parts_the_driver_addresses_are_declared_by_their_renderers() {
 
 #[test]
 fn the_frame_controls_the_driver_reads_pressed_are_set_pressed_by_the_page() {
-    // Cell::pressed reads `aria-pressed` on pin, min and max; canvas.ts sets it from the plan's `pressedOf`
+    // Cell::pressed reads `aria-pressed` on min and max; canvas.ts sets it from the plan's `pressedOf`
     let canvas = std::fs::read_to_string(repo().join(PAGE_PARTS[0].0)).expect("canvas.ts");
     assert!(canvas.contains("for (const [part, on] of pressedOf(v))") && canvas.contains(r#"setAttribute("aria-pressed", String(on))"#), "canvas.ts binds pressedOf to aria-pressed");
     let state = std::fs::read_to_string(repo().join("src/tui/web/canvas/src/bundles/canvas/canvas_state.ts")).expect("canvas_state.ts");
     let at = state.find("export const pressedOf").expect("canvas_state.ts declares pressedOf");
     let decl = &state[at..at + state[at..].find("];").expect("pressedOf closes")];
-    for c in ["pin", "min", "max"] {
+    for c in ["min", "max"] {
         assert!(FRAME_CONTROLS.contains(&c), "{c} is a frame control");
         assert!(decl.contains(&format!("[\"{c}\", v.")), "pressedOf says whether {c} is pressed: {decl}");
     }

@@ -105,3 +105,31 @@ export function onlyAgent(items) {
 /** The steps that take every member among a tree drag's `items` out of its group (the drop on empty canvas follows). */
 export const releaseSteps = (docked, items) =>
   items.filter((it) => it.kind === "agent" && docked.has(it.id)).map((it) => ({ kind: "undock", group: docked.get(it.id), id: it.id }));
+
+// ─── THE COLUMN VIEW (col) AS A DOCK ──────────────────────────────
+
+/** The column view's tree: every shown cell a column (a split row, in the canvas's order), the
+ *  tree the browser kept (tabs inside a column) where it still holds. `saved` is any tree (null:
+ *  none); cells it does not name are new columns at the end, cells it names that are not shown go. */
+export function columnsOf(saved, ids) {
+  const alive = new Set(ids);
+  const kept = normalize(saved ?? null, alive);
+  const have = new Set(members(kept));
+  const fresh = ids.filter((id) => !have.has(id)).map(leaf);
+  if (kept === null) return normalize({ kind: "split", dir: "row", sizes: [], items: fresh });
+  if (fresh.length === 0) return kept;
+  const row = kept.kind === "split" && kept.dir === "row" ? kept : { kind: "split", dir: "row", sizes: [1], items: [kept] };
+  return normalize({ ...row, sizes: [...row.sizes, ...fresh.map(() => 1 / (row.items.length + fresh.length))], items: [...row.items, ...fresh] });
+}
+
+/** The key a canvas's column tree is kept under in the browser. */
+export const columnsKey = (canvas) => `fantastic:canvas:${canvas}:columns`;
+
+/** The tree kept in `text` (null: none or nonsense). */
+export function columnsRead(text) {
+  try {
+    return normalize(JSON.parse(text));
+  } catch {
+    return null;
+  }
+}

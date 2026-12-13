@@ -32,10 +32,6 @@ export function frameControls(send: Send) {
     min: (id: string): void => send({ type: "min", id }),
     /** ⤢: viewed full, again: back */
     max: (id: string): void => send({ type: "max", id }),
-    /** 📌 (mobile): held on the screen's bottom, again: let go */
-    pin: (id: string, on: boolean): void => send({ type: on ? "pin" : "unpin", id }),
-    /** the cells' order (the mobile column's reorder) */
-    order: (ids: readonly string[]): void => send({ type: "order", ids: [...ids] }),
     delete: (id: string): void => send({ type: "delete", id }),
   };
 }

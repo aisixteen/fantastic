@@ -18,7 +18,7 @@ import { members, resize, show } from "./dock.js";
 import { DOCK_CSS } from "./dock_styles.js";
 
 /** The parts this draws (a keyed part is its name and a colon). */
-export const PARTS = ["dock", "leaf", "leaf-head", "tab:", "dock-handle"];
+export const PARTS = ["dock", "leaf", "leaf-head", "leaf-body", "tab:", "dock-handle"];
 
 const make = (tag, cls, part) => {
   const e = document.createElement(tag);
@@ -43,7 +43,7 @@ export function mountDock(o) {
   const style = document.createElement("style");
   style.textContent = DOCK_CSS;
   root.appendChild(style);
-  const top = make("div", "dock", "dock");
+  const top = make("div", `dock${o.cols ? " cols" : ""}`, "dock");
   if (o.id !== undefined) top.dataset.agent = o.id;
   host.appendChild(top);
   const panes = new Map();
@@ -59,7 +59,7 @@ export function mountDock(o) {
     const head = make("div", "dock-leaf-head", "leaf-head");
     head.textContent = backend.title(id);
     head.addEventListener("pointerdown", (e) => drag(e, id));
-    const body = make("div", "dock-leaf-body");
+    const body = make("div", "dock-leaf-body", "leaf-body");
     el.append(head, body);
     p = { el, head, off: backend.leaf(id, body), unreg: dnd.register(id, el) };
     panes.set(id, p);
