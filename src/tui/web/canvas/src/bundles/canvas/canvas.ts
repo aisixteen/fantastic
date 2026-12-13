@@ -48,6 +48,7 @@ import {
   zoomStep,
 } from "./canvas_state.ts";
 import type { CanvasState, Cell, Model, Reveal } from "./canvas_state.ts";
+import { createDocking } from "./dock_page.js";
 import { DRAG_MIME, boxCentre, decodeDrag, dropPlan, openedItems, worldAt, zoomAbout } from "../files/drag.ts";
 import type { DragItem } from "../files/drag.ts";
 import { filesShown, renderFileTrees, setFilesDeps } from "../files/files_deps.ts";
@@ -141,6 +142,7 @@ interface Frame {
   body: HTMLElement;
   cell: Cell;
   key: string; // what the renderer is mounted under: the agent's id, or `guest:<id>` for a guest
+  unreg: () => void; // the frame is no more a target of a dock drag
 }
 
 export async function mountCanvas(o: CanvasOptions): Promise<void> {
@@ -158,7 +160,7 @@ export async function mountCanvas(o: CanvasOptions): Promise<void> {
     if (next.terminal !== was.terminal) for (const fn of [...choiceEars]) fn();
   };
   const take = (s: CanvasState): void => {
-    adopt(modelOf(s, m.picked));
+    adopt(modelOf(s, m.picked, m.docked));
     document.title = s.display_name;
   };
   function installNamed(name: string): void {
@@ -468,6 +470,8 @@ export async function mountCanvas(o: CanvasOptions): Promise<void> {
         glHost?.removeView(key);
       };
     },
+    // a view group's own view (#1099): its layout, drawn as a dock
+    dock: (ctx) => dock.service(ctx),
     files: (ctx, opts) => mountFiles(ctx, opts),
     preview: (ctx, opts) => mountPreview(ctx, opts),
     get skin(): string {
@@ -531,11 +535,13 @@ export async function mountCanvas(o: CanvasOptions): Promise<void> {
     el.classList.add("dragging");
     document.body.classList.add("dragging-frame");
     const origin = boxOf(el);
+    // over another cell the zone shows (#1099); a drop there docks it, and the cell does not move
+    const move = dock.dragCell(id, (b) => controls.moved(id, b));
     trackDrag(window, e.clientX, e.clientY, origin, view.z, null, (b) => setBox(el, b), (b) => {
       el.classList.remove("dragging");
       document.body.classList.remove("dragging-frame");
       // ONE move, when the drag ends — never per frame
-      if (!same(b, origin)) controls.moved(id, b);
+      if (!same(b, origin)) move(b);
     });
   };
   const startResize = (e: MouseEvent, id: string, el: HTMLElement, corner: string): void => {
@@ -600,7 +606,7 @@ export async function mountCanvas(o: CanvasOptions): Promise<void> {
     const id = fitSelect(msg, from, remote, sidebar === null ? [CANVAS] : [CANVAS, sidebar]);
     if (id !== null) selectFit(id);
     // the list said `ready`: it is told the agent fit shows
-    else if (!remote && from !== null && (msg as { type?: unknown } | null)?.type === "ready") told = "", tellList(from);
+    else if (!remote && from !== null && (msg as { type?: unknown } | null)?.type === "ready") told = "", tellList(from), dock.tell();
   });
   // THE LIST HIGHLIGHTS WHAT FIT SHOWS when it was not clicked (at start, after a stale pick): the list's own `restore`
   let told = "";
@@ -685,7 +691,7 @@ export async function mountCanvas(o: CanvasOptions): Promise<void> {
     });
     const body = el.querySelector(".frame-body") as HTMLElement;
     // a guest (no cell here) is mounted under its own key: the page may hold that agent already (the sidebar)
-    const f: Frame = { el, body, cell, key };
+    const f: Frame = { el, body, cell, key, unreg: dock.register(cell, el) };
     frames.set(id, f);
     void renderers.mount(id, body, { name: titleOf(cell), hasRenderer: cell.has_renderer }, key);
     return f;
@@ -694,6 +700,7 @@ export async function mountCanvas(o: CanvasOptions): Promise<void> {
     const f = frames.get(id);
     if (f === undefined) return;
     renderers.unmount(f.key, gone);
+    f.unreg();
     f.el.remove();
     frames.delete(id);
   };
@@ -787,7 +794,10 @@ export async function mountCanvas(o: CanvasOptions): Promise<void> {
     });
   };
   function draw(): void {
+    // the view groups' cells: their members are drawn by them (#1099)
+    m = { ...m, docked: dock.track(m.cells) };
     const plan = planOf(m, vs.shown(innerWidth), pane());
+    dock.columns(plan.dock);
     columnBottom = plan.columnBottom;
     drawnRects = plan.rects;
     modeShown = plan.mode;
@@ -960,6 +970,21 @@ export async function mountCanvas(o: CanvasOptions): Promise<void> {
     })();
   };
 
+  // VIEW GROUPS (#1099): the docks' layouts, the drops on a cell and the column view as a dock (`dock_page.js`)
+  const dock = createDocking({
+    ws,
+    canvas: CANVAS,
+    store,
+    el: canvas,
+    cells: () => m.cells,
+    ask,
+    toast,
+    embed: (id, el) => renderers.embed(id, el),
+    land,
+    redraw: draw,
+    tell: (marks) => bus.post(SIDEBAR_TOPIC, { type: "groups", marks }),
+  });
+
   // THE DROP (#134, #135): tree rows dragged onto the canvas land where they are
   // dropped — an agent of this canvas moved there (shown when hidden), a file or a
   // folder made as its file agent
@@ -968,9 +993,12 @@ export async function mountCanvas(o: CanvasOptions): Promise<void> {
     e.preventDefault();
     e.dataTransfer.dropEffect = "copy";
     canvas.classList.add("drop-target");
+    dock.over(e.clientX, e.clientY);
   });
   canvas.addEventListener("dragleave", (e) => {
-    if (!canvas.contains(e.relatedTarget as Node | null)) canvas.classList.remove("drop-target");
+    if (canvas.contains(e.relatedTarget as Node | null)) return;
+    canvas.classList.remove("drop-target");
+    dock.end();
   });
   canvas.addEventListener("drop", (e) => {
     canvas.classList.remove("drop-target");
@@ -978,7 +1006,8 @@ export async function mountCanvas(o: CanvasOptions): Promise<void> {
     e.preventDefault();
     const got = decodeDrag(e.dataTransfer.getData(DRAG_MIME));
     if ("error" in got) return toast(`✕ ${got.error}`);
-    land(got.items, e.clientX, e.clientY);
+    // on a cell or a leaf: docked there; on empty canvas: today's landing
+    void dock.dropped(got.items, e.clientX, e.clientY);
   });
 
   // ESC LEAVES FULL VIEW, unless the keyboard is in an editor (a terminal, a text field)

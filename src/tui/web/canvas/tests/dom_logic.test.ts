@@ -67,6 +67,8 @@ const STATE = [
   "bundles/canvas/canvas_state.ts",
   "bundles/canvas/view_mode.ts",
   "bundles/canvas/layout.ts",
+  "bundles/canvas/dock.js",
+  "bundles/canvas/dock_state.js",
   "bundles/files/tree_model.ts",
   "bundles/files/tree_view.ts",
   "bundles/files/files_controller.ts",
@@ -81,6 +83,9 @@ const STATE = [
 const BUDGET: Record<string, number> = {
   "bundles/files/tree_panel.ts": 51,
   "bundles/canvas/canvas.ts": 148,
+  "bundles/canvas/dock_page.js": 33,
+  "bundles/canvas/dock_view.js": 25,
+  "bundles/canvas/dock_dnd.js": 4,
 };
 
 test("the scan reads code, not comments or strings: a DOM word in either is not code", () => {

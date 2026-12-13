@@ -49,7 +49,7 @@ fn current(kernel: &Kernel, id: &AgentId) -> Option<Node> {
 /// itself: "ask whoever created it"), and the canvas that made it is the page's to ask.
 async fn apply(kernel: &Arc<Kernel>, id: &AgentId, next: Option<Node>) -> Value {
     let layout = next.as_ref().map_or(Value::Null, Node::json);
-    let alone = next.as_ref().map_or(true, |t| t.members().len() < 2);
+    let alone = next.as_ref().is_none_or(|t| t.members().len() < 2);
     let mut patch = Map::new();
     patch.insert("layout".to_string(), layout.clone());
     kernel.write_own(id, patch, |_| async {}).await;
@@ -62,7 +62,7 @@ async fn dock(kernel: &Arc<Kernel>, id: &AgentId, a: verbs::Dock) -> Value {
     let Some(tree) = current(kernel, id) else {
         return refusal(NOT_FOUND, format!("dock: {} has no layout", id.as_str()));
     };
-    if !tree.members().iter().any(|m| *m == a.target) {
+    if !tree.members().contains(&a.target) {
         return refusal(NOT_FOUND, format!("dock: {:?} is no member of {}", a.target, id.as_str()));
     }
     if a.target == a.id {
@@ -79,7 +79,7 @@ async fn undock(kernel: &Arc<Kernel>, id: &AgentId, a: verbs::Undock) -> Value {
     let Some(tree) = current(kernel, id) else {
         return refusal(NOT_FOUND, format!("undock: {} has no layout", id.as_str()));
     };
-    if !tree.members().iter().any(|m| *m == a.id) {
+    if !tree.members().contains(&a.id) {
         return refusal(NOT_FOUND, format!("undock: {:?} is no member of {}", a.id, id.as_str()));
     }
     apply(kernel, id, tree.remove(&a.id)).await

@@ -123,19 +123,22 @@ export interface Model {
   readonly terminal: string;
   /** the agent the agents list picked for fit (null: fit shows the first shown cell) */
   readonly picked: string | null;
+  /** the cells docked in a view group (member -> group): drawn by the group, not as frames of their own (#1099) */
+  readonly docked: ReadonlyMap<string, string>;
 }
 
 /** The model before any state: no cell, no skin, the `auto` terminal. */
-export const EMPTY: Model = { cells: new Map(), order: [], bg: { source: null }, skin: null, terminal: "auto", picked: null };
+export const EMPTY: Model = { cells: new Map(), order: [], bg: { source: null }, skin: null, terminal: "auto", picked: null, docked: new Map() };
 
 /** The model a `state` reply gives; fit's pick is `picked` (a state reply does not change it). */
-export const modelOf = (s: CanvasState, picked: string | null): Model => ({
+export const modelOf = (s: CanvasState, picked: string | null, docked: ReadonlyMap<string, string> = EMPTY.docked): Model => ({
   cells: new Map(s.cells.map((c) => [c.id, c])),
   order: s.order,
   bg: s.bg,
   skin: s.skin,
   terminal: s.terminal_renderer,
   picked,
+  docked,
 });
 
 /** What an event of the canvas does: the next model, whether the page draws it, and the agent whose renderer mounts again. */
@@ -289,6 +292,8 @@ export interface Plan {
   rects: Record<string, Rect>;
   /** the column's last cell's bottom, view coordinates (0 when not the column) */
   columnBottom: number;
+  /** col as a dock (#1099): the cells drawn as the columns of one dock, in the canvas's order (null: not col, or a cell is viewed full) */
+  dock: string[] | null;
   /** the cell held at the screen's bottom (the column only) */
   pinnedId: string | null;
   /** the canvas's class `full-view` (a cell viewed full, not fit) */
@@ -301,20 +306,27 @@ export interface Plan {
   hint: string | null;
 }
 
-/** The drawing of `m` in `mode`, the pane `pane` px. */
-export function planOf(m: Model, mode: ViewMode, pane: { width: number; height: number }): Plan {
+/** THE SWITCH POINT of the column view (#1099): col, nothing viewed full, is one dock of every shown cell
+ *  (`dock_page.js`). `false` draws the old stacked column, as it was; it stays until the dock is green, then goes. */
+export const COLUMNS_AS_DOCK = true;
+
+/** The drawing of `m` in `mode`, the pane `pane` px (`columnsAsDock`: see [`COLUMNS_AS_DOCK`]). */
+export function planOf(m: Model, mode: ViewMode, pane: { width: number; height: number }, columnsAsDock: boolean = COLUMNS_AS_DOCK): Plan {
   const ids = ordered(m.order, m.cells.keys());
   const cell = (id: string): Cell => m.cells.get(id)!;
-  const shown = ids.filter((id) => cell(id).place.hidden !== true);
-  // FIT (#905): the picked agent (else the first shown cell) alone, sized to the pane; no cell here: a guest
-  const fitId = mode === "fit" ? fitTarget(m.picked, shown) : null;
+  // a docked cell is drawn by its group (#1099), never as a frame of its own
+  const shown = ids.filter((id) => cell(id).place.hidden !== true && !m.docked.has(id));
+  // FIT (#905): the picked agent (else the first shown cell) alone, sized to the pane; no cell here: a guest. A docked pick is its group.
+  const fitId = mode === "fit" ? fitTarget(m.picked === null ? null : (m.docked.get(m.picked) ?? m.picked), shown) : null;
   const known = new Map(m.cells);
   if (fitId !== null && !known.has(fitId)) known.set(fitId, guestOf(fitId));
   // VIEWED FULL: one maximized shown cell fills the page (not in fit)
   const fullId = fitId ?? (mode === "fit" ? null : (shown.find((id) => cell(id).place.max) ?? null));
   const members = fullId !== null ? [fullId] : shown;
   const layout: Layout = mode === "col" ? "column" : "free";
-  const column = layout === "column" && fullId === null;
+  const cols = layout === "column" && fullId === null;
+  const asDock = cols && columnsAsDock;
+  const column = cols && !asDock;
   const free: Record<string, Rect> = {};
   for (const id of ids) {
     const p = cell(id).place;
@@ -329,7 +341,7 @@ export function planOf(m: Model, mode: ViewMode, pane: { width: number; height: 
     columnBottom = Object.entries(rects).reduce((b, [id, r]) => Math.max(b, r.y + (mins.has(id) ? 0 : r.height)), 0);
   }
   const pinnedId = column ? (shown.find((id) => cell(id).place.pin) ?? null) : null;
-  const frames = members.map((id): FrameView => {
+  const frames = (asDock ? [] : members).map((id): FrameView => {
     const c = known.get(id)!;
     return {
       id,
@@ -353,6 +365,7 @@ export function planOf(m: Model, mode: ViewMode, pane: { width: number; height: 
     frames,
     rects,
     columnBottom,
+    dock: asDock ? shown : null,
     pinnedId,
     fullView: viewedFull,
     fit: fitId !== null,
@@ -479,6 +492,8 @@ export type Reveal =
 /** The tree's `moveTo(id)`: fit picks it; elsewhere the camera centres its drawn rect (its own when not drawn). */
 export function moveToOf(m: Model, mode: ViewMode, id: string, drawn: Readonly<Record<string, Rect>>): Reveal {
   if (mode === "fit") return { kind: "pick", id };
+  // a docked agent is shown by its group
+  id = m.docked.get(id) ?? id;
   const c = m.cells.get(id);
   if (c === undefined) return { kind: "none" };
   return { kind: "centre", id, show: c.place.hidden, rect: drawn[id] ?? { x: c.place.x, y: c.place.y, width: c.place.w, height: c.place.h } };
