@@ -15,7 +15,7 @@ use crate::oslayer;
 use crate::verdict::Outcome;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 /// One Chrome = one identity (its own storage).
 pub struct Browser {
