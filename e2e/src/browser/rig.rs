@@ -27,7 +27,7 @@ use regex::Regex;
 use serde_json::{json, Map, Value};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 /// The backends the CLI links, and the cargo feature that links each.
 pub const FEATURES: [(&str, &str); 5] = [

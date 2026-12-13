@@ -3,6 +3,7 @@
 //! those, and the REACTIVE CHECK both score it with (`Ui::reactive_check`).
 
 use serde_json::{json, Value};
+use regex::Regex;
 use std::path::Path;
 
 /// The interpreter a test PROGRAM runs under, by absolute path ([`crate::pyexec`] owns it).
