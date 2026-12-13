@@ -4,7 +4,8 @@
 //! the tree only names ids, the agent tree stays as it is.
 //!
 //! Two verbs, coarse only: `dock {id, target, zone}` and `undock {id}`. With one member left
- The page's own edits (a
+//! the reply says `alone` and the canvas page deletes the group (an agent cannot delete itself),
+//! so that agent's own cell is drawn again. The page's own edits (a
 //! resized split, a tab clicked) come through its `web_call` as `update_agent {layout}`. Every
 //! change of the layout is announced on the group's own inbox (`layout {layout}`), which the
 //! page view and the canvas read; the view itself is `view_group_renderer.js`, compiled in.
