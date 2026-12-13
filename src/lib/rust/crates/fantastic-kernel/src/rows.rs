@@ -301,7 +301,10 @@ struct Inner {
     /// The flusher stopped for good: no settle may begin to wait for the store
     /// (nothing would ever release it) — see [`RowStore::abandon_waiting`].
     stopped: bool,
-    tails: Vec<mpsc::UnboundedSender<(i64, Row)>>,
+    /// THE TAILS (#860 5.1): each gets the HELD row itself, one `Arc` shared with
+    /// the table and every other tail, never a copy. A row a tail has not read yet
+    /// costs a pointer, and its bytes only once the flusher removed it from RAM.
+    tails: Vec<mpsc::UnboundedSender<(i64, Arc<Held>)>>,
 }
 
 /// The table. ONE mutex: minting an id and inserting the row must be a single
@@ -415,9 +418,9 @@ impl RowStore {
         // the next append prunes it.
         if !inner.tails.is_empty() {
             // the row travels with its id (#855): the flusher may remove it from RAM
-            // before a slow consumer reads it; rendered once, only when a tail listens
-            let rendered = held.render(rid);
-            inner.tails.retain(|tx| tx.send((rid, rendered.clone())).is_ok());
+            // before a slow consumer reads it. The held row itself goes, SHARED: no
+            // copy per tail, and no render under this lock (the reader renders it)
+            inner.tails.retain(|tx| tx.send((rid, Arc::clone(&held))).is_ok());
         }
         inner.rows.insert(rid, held);
         // after the stop a release is dropped here, under the lock the stop
@@ -567,10 +570,10 @@ impl RowStore {
         let mut inner = self.lock();
         let (tx, rx) = mpsc::unbounded_channel();
         inner.tails.push(tx);
-        let replay: Vec<(i64, Row)> = inner
+        let replay: Vec<(i64, Arc<Held>)> = inner
             .rows
             .range((Bound::Excluded(after), Bound::Unbounded))
-            .map(|(id, held)| (*id, held.render(*id)))
+            .map(|(id, held)| (*id, Arc::clone(held)))
             .collect();
         RowTail {
             rx,
@@ -599,8 +602,8 @@ fn mint_locked(inner: &mut Inner) -> (i64, Option<i64>) {
 
 /// A live subscription: the replay, then the appends.
 pub struct RowTail {
-    rx: mpsc::UnboundedReceiver<(i64, Row)>,
-    replay: std::vec::IntoIter<(i64, Row)>,
+    rx: mpsc::UnboundedReceiver<(i64, Arc<Held>)>,
+    replay: std::vec::IntoIter<(i64, Arc<Held>)>,
     /// The REPLAY set only — an id appended live is yielded once.
     seen: HashSet<i64>,
     after: i64,
@@ -608,19 +611,19 @@ pub struct RowTail {
 
 impl RowTail {
     /// The next row itself, as it was appended, replay first. The flusher may
-    /// remove a row from RAM before a slow consumer asks for it by id; this copy
-    /// travels with the id, so a burst is never lost to a late read. `None` only
-    /// when the store is gone.
+    /// remove a row from RAM before a slow consumer asks for it by id; the held
+    /// row travels with the id (shared, rendered here, by the reader), so a burst
+    /// is never lost to a late read. `None` only when the store is gone.
     pub async fn recv_row(&mut self) -> Option<(i64, Row)> {
-        if let Some(item) = self.replay.next() {
-            return Some(item);
+        if let Some((id, held)) = self.replay.next() {
+            return Some((id, held.render(id)));
         }
         loop {
-            let (id, row) = self.rx.recv().await?;
+            let (id, held) = self.rx.recv().await?;
             if id <= self.after || !self.seen.insert(id) {
                 continue;
             }
-            return Some((id, row));
+            return Some((id, held.render(id)));
         }
     }
 }

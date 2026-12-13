@@ -15,6 +15,7 @@
 //! void every emergence result taken afterwards.
 
 use crate::caching::Caching;
+use crate::machine::{listed_entries, render_history, Rendered};
 #[cfg(test)]
 use crate::memory::load_history;
 use crate::memory::MemoryStoreError;
@@ -721,8 +722,6 @@ pub(crate) fn request_parts(decl: &Decl, messages: &[Value], sent: &[Value]) -> 
     }
     out
 }
-
-pub use crate::machine::{listed_entries, render_history, Rendered, ViewEntry};
 
 #[cfg(test)]
 mod tests_history_after_view {

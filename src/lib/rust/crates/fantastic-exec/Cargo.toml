@@ -11,7 +11,7 @@ fantastic-bundle = { path = "../fantastic-bundle" }
 fantastic-kernel = { path = "../fantastic-kernel" }
 fantastic-io-bridge = { path = "../fantastic-io-bridge" }
 # The one disk module — a PTY job's pasted-image scratch file goes through it.
-fantastic-file = { path = "../bundles/fantastic-file" }
+fantastic-fs = { path = "../fantastic-fs" }
 serde = { workspace = true }
 schemars = { workspace = true }
 serde_json = { workspace = true }

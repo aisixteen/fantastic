@@ -252,9 +252,9 @@ mod tests {
         // a call inside a think is not extracted; the one after it is
         let t = format!(
             "{}first {}{}then\n{}\n",
-            grammar::THINK_OPEN,
+            grammar::think_open(),
             send_text("a", &json!({"type": "write"})),
-            grammar::THINK_CLOSE,
+            grammar::think_close(),
             send_text("a", &json!({"type": "patch"}))
         );
         let verbs: Vec<String> = extract_tool_calls(&t).iter().map(|c| c.arguments["payload"]["type"].as_str().unwrap().to_string()).collect();

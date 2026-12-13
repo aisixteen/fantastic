@@ -137,7 +137,9 @@ impl Handler for WebMcpBundle {
         agent_id: &AgentId,
         kernel: &Arc<Kernel>,
     ) -> Result<(), BundleError> {
-        config_errors().lock().expect("config errors").remove(&error_key(kernel, agent_id));
+        let key = error_key(kernel, agent_id);
+        config_errors().lock().expect("config errors").remove(&key);
+        sync_locks().lock().expect("sync locks").remove(&key);
         Ok(())
     }
 }
@@ -177,6 +179,14 @@ fn config_errors() -> &'static Mutex<HashMap<ErrorKey, String>> {
 
 fn error_key(kernel: &Arc<Kernel>, agent_id: &AgentId) -> ErrorKey {
     (Arc::as_ptr(kernel) as usize, agent_id.0.clone())
+}
+
+/// Per kernel and leg: one config sync at a time. A boot the kernel runs directly
+/// answers at once while its sync goes on; a boot sent right after must not read
+/// the file before that sync wrote it, or both write (#1065).
+fn sync_locks() -> &'static Mutex<HashMap<ErrorKey, Arc<tokio::sync::Mutex<()>>>> {
+    static LOCKS: OnceLock<Mutex<HashMap<ErrorKey, Arc<tokio::sync::Mutex<()>>>>> = OnceLock::new();
+    LOCKS.get_or_init(Mutex::default)
 }
 
 /// Why the last boot could not make the config right, or `None`.
@@ -228,8 +238,11 @@ async fn sync_config(agent_id: &AgentId, kernel: &Arc<Kernel>, done: Then<Result
     };
     let name = |k: &str| meta.get(k).and_then(Value::as_str).map(str::to_string);
     let key = error_key(kernel, agent_id);
+    let lock = Arc::clone(sync_locks().lock().expect("sync locks").entry(key.clone()).or_default());
+    let held = lock.lock_owned().await;
     let recorded: Then<Result<(), String>> = Box::new(move |result| {
         Box::pin(async move {
+            drop(held);
             {
                 let mut errors = config_errors().lock().expect("config errors");
                 match &result {

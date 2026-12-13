@@ -20,7 +20,7 @@
 use fantastic_e2e::ai::backends::{backend, Backend};
 use fantastic_e2e::ai::ctx_score;
 use fantastic_e2e::ai::drive::{drive, DriveOpts};
-use fantastic_e2e::ai::grammar::THINK_OPEN;
+use fantastic_e2e::ai::grammar::think_open;
 use fantastic_e2e::ai::mem_probe::{self, agent, AgentOpts, DONE};
 use fantastic_e2e::ai::memstore;
 use fantastic_e2e::ai::passes::{at_work, ps_rows};
@@ -114,8 +114,8 @@ async fn steps(k: &HostKernel, bk: &Backend, work: &std::path::Path) -> Result<O
     check(c, "ai: its call to notes.read ran", reads.iter().any(|r| r == "probe_code.txt"), &format!("{reads:?}"));
     check(c, "ai: the read reply reached it", mem_probe::seen(&rows, "probe_")?.contains("probe_code.txt"), "");
     check(c, "ai: the answer carries the code word", said.contains(&code), &code);
-    let leaked: Vec<Value> = rows.iter().filter(|r| r["role"] == "assistant" && r["content"].as_str().is_some_and(|t| t.contains(THINK_OPEN))).map(|r| r["id"].clone()).collect();
-    let thought = toks.iter().any(|e| e["text"].as_str().is_some_and(|t| t.contains(THINK_OPEN)));
+    let leaked: Vec<Value> = rows.iter().filter(|r| r["role"] == "assistant" && r["content"].as_str().is_some_and(|t| t.contains(think_open()))).map(|r| r["id"].clone()).collect();
+    let thought = toks.iter().any(|e| e["text"].as_str().is_some_and(|t| t.contains(think_open())));
     check(
         c,
         "ai: no stored assistant row carries thinking",
