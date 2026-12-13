@@ -1,0 +1,38 @@
+[package]
+publish = false
+name = "fantastic-fs"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "The clamped disk surface — shared library (NOT a bundle): the one place a caller-named path is opened, under its root's clamp, plus the private-file read and the atomic write."
+
+[dependencies]
+# Format helpers: realpath, repr/str and the OSError texts.
+fantastic-bundle = { path = "../fantastic-bundle" }
+# the fresh name of an atomic write's tmp (`lifecycle::token_hex`)
+fantastic-kernel = { path = "../fantastic-kernel" }
+
+# `sys::unix` — `read_private`'s one open: O_NOFOLLOW | O_NONBLOCK, ELOOP, getuid.
+[target.'cfg(unix)'.dependencies]
+libc = { workspace = true }
+
+# `sys::windows` — the private-file contract on the handle: the token's SIDs, the
+# owner and DACL (`GetSecurityInfo` / `SetSecurityInfo`), the no-follow open.
+[target.'cfg(windows)'.dependencies]
+windows-sys = { workspace = true, features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Security_Authorization",
+    "Win32_Storage_FileSystem",
+    "Win32_System_SystemServices",
+    "Win32_System_Threading",
+] }
+
+[features]
+# the private-file test fixtures (set a mode, read it back) for a dependent crate's tests
+test-support = []
+
+[dev-dependencies]
+# `symlink` for the clamp's link tests (a Windows-aware helper)
+fantastic-kernel = { path = "../fantastic-kernel", features = ["test-support"] }
+tempfile = "3"

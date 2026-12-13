@@ -21,7 +21,6 @@
 
 use async_trait::async_trait;
 use fantastic_bundle::{py_repr_value, quote_str};
-use fantastic_file::fs;
 use fantastic_kernel::bundle::{BundleError, Handler, Reply};
 use schemars::JsonSchema;
 use serde::Deserialize;
@@ -72,7 +71,7 @@ fn manifest_meta(agent: &Agent) -> Value {
 /// to the kernel's state folder `base` ([`Kernel::state_dir`]); a loader's
 /// manifest is never read against the work folder — the same one-time
 /// bring-up path as the root loader's tree read (before any file_bridge agent
-/// can exist), and through the SAME disk surface: `fantastic_file::fs`.
+/// can exist), and through the SAME disk surface: `fantastic_fs`.
 fn load_manifest(agent: &Agent, base: &std::path::Path) -> Result<Vec<Value>, String> {
     let raw = manifest_meta(agent);
     let path = match raw.as_str() {
@@ -84,7 +83,7 @@ fn load_manifest(agent: &Agent, base: &std::path::Path) -> Result<Vec<Value>, St
             ))
         }
     };
-    let text = fs::read_text(base, &path).map_err(|e| {
+    let text = fantastic_fs::read_text(base, &path).map_err(|e| {
         format!(
             "static_loader: cannot read manifest {}: {e}",
             quote_str(&path)
