@@ -74,7 +74,7 @@ where
         emit_status(&k, &state_for(&k, &me), &me, &client_id, "done", detail).await;
         drop(guard);
         if let (Ok(_), Some(pid)) = (r, partial_id) {
-            return fold(&me, &k, pid, rec, next).await;
+            return Box::pin(fold(&me, &k, pid, rec, next)).await;
         }
         next(rec).await;
     })
