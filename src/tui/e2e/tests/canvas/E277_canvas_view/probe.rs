@@ -24,16 +24,6 @@ const CANVAS: &str = "canvas_root";
 const WIDTH: u32 = 1400;
 /// The strip the switch sits in, above a fit agent.
 const STRIP: f64 = 28.0;
-/// The first agent of the canvas (a chat is made with its provider as its child: the canvas's
-/// cells are the chats).
-const FIRST: &str = "a";
-/// Every cell the canvas draws, sorted, joined.
-const ALL: &str = "a,b";
-
-fn n(v: &Value, k: &str) -> f64 {
-    v.get(k).and_then(Value::as_f64).unwrap_or(f64::NAN)
-}
-
 fn near(a: f64, b: f64) -> bool {
     (a - b).abs() <= 1.0
 }
