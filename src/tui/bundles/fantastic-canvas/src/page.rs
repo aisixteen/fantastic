@@ -2,7 +2,7 @@
 //! (its frame controls) and from the canvas's own renderer. Every type validates its
 //! own payload; an unknown type is refused (`unknown_web`). What a control changes on
 //! an agent goes to the kernel AS THE CANVAS, under its own lines; what is the canvas's
-//! own (hide, min, max, pin, order, background, skin, terminal renderer) is its state
+//! own (hide, min, max, background, skin, terminal renderer) is its state
 //! in the memory store ([`super::state`]).
 //!
 //! | type | args | does | reply |
@@ -11,8 +11,7 @@
 //! | `renderer` | `id` | the renderer of an agent under the canvas, or of any agent the asking leg may `reflect` | `{id, source}` (`null`: name only) |
 //! | `move` | `id, x, y, w, h` | `update_agent {id, meta:{x,y,w,h}}` | the update's reply |
 //! | `lock` | `id, on` | `update_agent {id, delete_lock}` | the update's reply |
-//! | `hide` `show` `min` `max` `pin` `unpin` | `id` | the cell's flags | `{id, place}` |
-//! | `order` | `ids` | the cells' order | `{order}` |
+//! | `hide` `show` `min` `max` | `id` | the cell's flags | `{id, place}` |
 //! | `bg` | `source` | the background | `{bg}` |
 //! | `skin` | `name` | the skin | `{skin}` |
 //! | `terminal_renderer` | `value` | `auto`, `webgl` or `dom` | `{terminal_renderer}` |
@@ -40,8 +39,8 @@ const VERB_TYPES: [&str; 10] = ["create", "spawn", "presets", "new_canvas", "add
 const PLACED: [&str; 3] = ["create", "spawn", "reopen"];
 
 /// Every payload type the canvas answers.
-pub const TYPES: [&str; 25] = [
-    "state", "renderer", "move", "lock", "hide", "show", "min", "max", "pin", "unpin", "order", "bg", "skin",
+pub const TYPES: [&str; 22] = [
+    "state", "renderer", "move", "lock", "hide", "show", "min", "max", "bg", "skin",
     "terminal_renderer", "delete", "create", "spawn", "presets", "new_canvas", "add_mcp",
     "configure_mcp", "keep", "rename", "dialogs", "reopen",
 ];
@@ -67,12 +66,6 @@ struct Move {
 struct Lock {
     id: String,
     on: bool,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Order {
-    ids: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -168,26 +161,12 @@ pub async fn web_call(host: &Host, by: &By, me: &AgentId, payload: WebPayload, d
             let p = json!({"type": "update_agent", "id": a.id, "delete_lock": lock});
             by.asker(host, "kernel", p, move |out| async move { done(out.result).await }).await;
         }
-        "hide" | "show" | "min" | "max" | "pin" | "unpin" => {
+        "hide" | "show" | "min" | "max" => {
             let a = take!(Id);
             if let Err(r) = child(host, me, &ty, &a.id) {
                 return done(r).await;
             }
             flags(host, by, me, ty.clone(), a.id, done).await;
-        }
-        "order" => {
-            let a = take!(Order);
-            canvas_level(host, by, me, done, move |doc| {
-                let mut order: Vec<String> = Vec::new();
-                for id in a.ids.into_iter().chain(doc.order.clone()) {
-                    if doc.cells.contains_key(&id) && !order.contains(&id) {
-                        order.push(id);
-                    }
-                }
-                doc.order = order;
-                json!({"order": doc.order})
-            })
-            .await;
         }
         "bg" => {
             let a = take!(BgArg);
@@ -285,7 +264,7 @@ async fn state_of(host: &Host, by: &By, me: &AgentId, done: Done<Value>) {
     .await;
 }
 
-/// `hide` / `show` / `min` / `max` / `pin` / `unpin` on cell `id`: `min` and `max`
+/// `hide` / `show` / `min` / `max` on cell `id`: `min` and `max`
 /// toggle (and each clears the other). The page is told `frame`.
 async fn flags(host: &Host, by: &By, me: &AgentId, ty: String, id: String, done: Done<Value>) {
     let (h, by2, me2) = (host.clone(), by.clone(), me.clone());
@@ -306,8 +285,7 @@ async fn flags(host: &Host, by: &By, me: &AgentId, ty: String, id: String, done:
                     p.max = !p.max;
                     p.min = p.min && !p.max;
                 }
-                "pin" => p.pin = true,
-                _ => p.pin = false,
+                _ => {}
             }
             doc.put(&id, p.clone());
             async move {
@@ -322,7 +300,7 @@ async fn flags(host: &Host, by: &By, me: &AgentId, ty: String, id: String, done:
     .await;
 }
 
-/// A canvas-level change (`order`, `bg`, `skin`, `terminal_renderer`): `change` sets
+/// A canvas-level change (`bg`, `skin`, `terminal_renderer`): `change` sets
 /// it and answers what it now is, which the page is told as `canvas`.
 async fn canvas_level<F>(host: &Host, by: &By, me: &AgentId, done: Done<Value>, change: F)
 where

@@ -34,7 +34,6 @@ export interface HookCell {
   hidden: boolean;
   min: boolean;
   max: boolean;
-  pin: boolean;
   /** the page has a frame for it now */
   drawn: boolean;
 }
@@ -99,7 +98,6 @@ export function pageState(h: PageHandle, width: number, forced: boolean): PageSt
         hidden: c.place.hidden,
         min: c.place.min,
         max: c.place.max,
-        pin: c.place.pin,
         drawn: drawn.has(id),
       };
     }),

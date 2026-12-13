@@ -5,7 +5,7 @@
 //!
 //! ```json
 //! {"v": 1,
-//!  "cells": {"<id>": {"x", "y", "w", "h", "hidden", "min", "max", "pin"}},
+//!  "cells": {"<id>": {"x", "y", "w", "h", "hidden", "min", "max"}},
 //!  "order": ["<id>"],
 //!  "bg": {"source": null},
 //!  "skin": null,
@@ -61,12 +61,11 @@ pub struct Place {
     pub hidden: bool,
     pub min: bool,
     pub max: bool,
-    pub pin: bool,
 }
 
 impl Default for Place {
     fn default() -> Self {
-        Place { x: 0.0, y: 0.0, w: DEFAULT_W, h: DEFAULT_H, hidden: false, min: false, max: false, pin: false }
+        Place { x: 0.0, y: 0.0, w: DEFAULT_W, h: DEFAULT_H, hidden: false, min: false, max: false }
     }
 }
 

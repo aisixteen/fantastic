@@ -18,7 +18,7 @@ const cell = (id: string, place: Partial<Cell["place"]> = {}, handler_module = "
   handler_module,
   has_renderer: true,
   delete_lock: false,
-  place: { x: 0, y: 0, w: 480, h: 320, hidden: false, min: false, max: false, pin: false, ...place },
+  place: { x: 0, y: 0, w: 480, h: 320, hidden: false, min: false, max: false, ...place },
 });
 
 interface Fake extends PageHandle {
@@ -99,7 +99,7 @@ async function settle<T>(win: FakeWindow, p: Promise<T>): Promise<T> {
 }
 
 test("state(): the cells in the canvas's order, each with its agent and its place flags, and the frames drawn", () => {
-  const cells = [cell("b"), cell("a", { min: true, pin: true }), cell("z", { hidden: true }, "terminal.tools"), cell("c", { max: true })];
+  const cells = [cell("b"), cell("a", { min: true }), cell("z", { hidden: true }, "terminal.tools"), cell("c", { max: true })];
   const s = pageState(handle(cells, ["c", "a", "gone"], ["a", "c", "guest_x"]), 1400, false);
   assert.deepEqual(Object.keys(s), ["canvas", "selected", "view_mode", "cells", "frames", "open_files", "skin", "viewport"]);
   assert.equal(s.canvas, "canvas_root");
@@ -108,8 +108,8 @@ test("state(): the cells in the canvas's order, each with its agent and its plac
     s.cells.map((c) => c.id),
     ["c", "a", "b", "z"],
   );
-  assert.deepEqual(s.cells[1], { id: "a", handler_module: "chat.tools", display_name: "A", hidden: false, min: true, max: false, pin: true, drawn: true });
-  assert.deepEqual(s.cells[3], { id: "z", handler_module: "terminal.tools", display_name: "Z", hidden: true, min: false, max: false, pin: false, drawn: false });
+  assert.deepEqual(s.cells[1], { id: "a", handler_module: "chat.tools", display_name: "A", hidden: false, min: true, max: false, drawn: true });
+  assert.deepEqual(s.cells[3], { id: "z", handler_module: "terminal.tools", display_name: "Z", hidden: true, min: false, max: false, drawn: false });
   assert.equal(s.cells[0]!.max, true);
   assert.deepEqual(s.frames, ["a", "c", "guest_x"]);
   assert.deepEqual(s.open_files, []);

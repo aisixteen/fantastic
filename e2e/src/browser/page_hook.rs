@@ -58,7 +58,6 @@ pub struct HookCell {
     pub hidden: bool,
     pub min: bool,
     pub max: bool,
-    pub pin: bool,
     /// the page has a frame for it now
     pub drawn: bool,
 }
@@ -192,8 +191,8 @@ mod tests {
             "selected": "a",
             "view_mode": {"chosen": "fit", "shown": "col"},
             "cells": [
-                {"id": "a", "handler_module": "chat.tools", "display_name": "A", "hidden": false, "min": false, "max": false, "pin": true, "drawn": true},
-                {"id": "h", "handler_module": "x.tools", "display_name": "", "hidden": true, "min": false, "max": false, "pin": false, "drawn": false}
+                {"id": "a", "handler_module": "chat.tools", "display_name": "A", "hidden": false, "min": false, "max": false, "drawn": true},
+                {"id": "h", "handler_module": "x.tools", "display_name": "", "hidden": true, "min": false, "max": false, "drawn": false}
             ],
             "frames": ["a"],
             "open_files": [{"cell": "p", "path": null, "follow": true}],
@@ -214,7 +213,7 @@ mod tests {
         let s = PageState::parse(&sample()).expect("a PageState");
         assert_eq!(s.selected.as_deref(), Some("a"));
         assert_eq!((s.view_mode.chosen.as_str(), s.view_mode.shown.as_str()), ("fit", "col"));
-        assert!(s.cell("a").is_some_and(|c| c.pin && c.drawn));
+        assert!(s.cell("a").is_some_and(|c| c.drawn));
         assert_eq!(s.shown(), ["a"]);
         assert_eq!(s.open_files[0].path, None);
         assert!(s.viewport.forced && s.viewport.width == 390.0);

@@ -6,7 +6,7 @@ import { GROUP, bookWith, columnsOf, columnsRead, dockedOf, dropSteps, isGroup, 
 
 // THE DOCK'S PAGE STATE (#1099): which cells a group hides, where a drop lands and what it does.
 
-const cell = (id, o = {}) => ({ id, display_name: id, handler_module: o.handler_module ?? "", has_renderer: true, delete_lock: false, place: { x: 10, y: 20, w: 300, h: 200, hidden: false, min: false, max: false, pin: false } });
+const cell = (id, o = {}) => ({ id, display_name: id, handler_module: o.handler_module ?? "", has_renderer: true, delete_lock: false, place: { x: 10, y: 20, w: 300, h: 200, hidden: false, min: false, max: false } });
 const cells = (...ids) => new Map(ids.map((id) => [id, id.startsWith("g") ? cell(id, { handler_module: GROUP }) : cell(id)]));
 const tabs = (ids, active = 0) => ({ kind: "tabs", active, items: ids.map(leaf) });
 

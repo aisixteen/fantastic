@@ -43,7 +43,7 @@
 #       └── canvas_root            ===== THE USER SPACE: the main canvas =====
 #           └── canvas_garage      an open sub-canvas: the garage
 #
-# A canvas's children are its cells. Its state (places, hide/min/max/pin, order,
+# A canvas's children are its cells. Its state (places, hide/min/max, order,
 # background) is its own row in `memory` (`put_bytes`/`get_bytes`, ref `canvas`).
 #
 # `term`, the in-app PTY, is not seeded: the shell creates it under `user` when

@@ -60,11 +60,11 @@ test("each control sends its web_call", () => {
 });
 
 test("the state reply is read defensively; a refusal is thrown", () => {
-  const s = stateOf({ canvas: "canvas_root", display_name: "root", cells: [{ id: "t1", display_name: "term", handler_module: "exec_bridge.tools", has_renderer: true, delete_lock: false, place: { x: 5, y: 6, w: 7, h: 8, hidden: false, min: true, max: false, pin: false } }, { nope: 1 }], order: ["t1"], bg: { source: null }, skin: null, terminal_renderer: "dom" }, "canvas_root");
+  const s = stateOf({ canvas: "canvas_root", display_name: "root", cells: [{ id: "t1", display_name: "term", handler_module: "exec_bridge.tools", has_renderer: true, delete_lock: false, place: { x: 5, y: 6, w: 7, h: 8, hidden: false, min: true, max: false } }, { nope: 1 }], order: ["t1"], bg: { source: null }, skin: null, terminal_renderer: "dom" }, "canvas_root");
   assert.equal(s.cells.length, 1, "a row with no id is no cell");
-  assert.deepEqual(s.cells[0]!.place, { x: 5, y: 6, w: 7, h: 8, hidden: false, min: true, max: false, pin: false });
+  assert.deepEqual(s.cells[0]!.place, { x: 5, y: 6, w: 7, h: 8, hidden: false, min: true, max: false });
   assert.equal(s.terminal_renderer, "dom");
-  assert.deepEqual(cellOf({ id: "x" })!.place, { x: 0, y: 0, w: 480, h: 320, hidden: false, min: false, max: false, pin: false });
+  assert.deepEqual(cellOf({ id: "x" })!.place, { x: 0, y: 0, w: 480, h: 320, hidden: false, min: false, max: false });
   assert.throws(() => stateOf({ error: "no", reason: "unauthorized" }, "c"), /refused its state: no/);
 });
 

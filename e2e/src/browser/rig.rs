@@ -865,7 +865,7 @@ impl Rig {
 
     /// The canvas's state: `{canvas, display_name, cells: [{id, display_name,
     /// handler_module, has_renderer, delete_lock, place: {x, y, w, h, hidden, min, max,
-    /// pin}}], order, bg, skin, terminal_renderer}`.
+    /// }}], order, bg, skin, terminal_renderer}`.
     ///
     /// # Errors
     /// As [`Rig::web_call`].
@@ -873,7 +873,7 @@ impl Rig {
         self.web_call(canvas, canvas, json!({"type": "state"})).await
     }
 
-    /// Where the canvas's children sit: id → its `place` `{x, y, w, h, hidden, min, max, pin}`.
+    /// Where the canvas's children sit: id → its `place` `{x, y, w, h, hidden, min, max}`.
     ///
     /// # Errors
     /// As [`Rig::canvas_state`].
