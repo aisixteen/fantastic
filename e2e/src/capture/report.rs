@@ -105,6 +105,13 @@ img{{width:100%;display:block}} .none{{padding:40px 8px;color:#666}} ul{{margin:
     )
 }
 
+/// The run report's line for the probe (the test's note in the run's `SUMMARY.txt`): `note`,
+/// then where the contact sheet in `dir` is.
+#[must_use]
+pub fn run_line(note: &str, dir: &Path) -> String {
+    format!("{note} — contact sheet: {}", dir.join("sheet.html").display())
+}
+
 /// Write `run.json` and `sheet.html` into `dir`.
 ///
 /// # Errors

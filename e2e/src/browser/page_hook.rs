@@ -30,19 +30,33 @@ pub async fn state(pg: &Page) -> crate::Result<Value> {
     Ok(v)
 }
 
+/// JS: `window.__fantastic.set(req)`, answering `{state}` or `{error}` (a promise, so a page
+/// driven through CDP or WebDriver awaits it).
+#[must_use]
+pub fn set_js(req: &Value) -> String {
+    format!(
+        "window.__fantastic ? window.__fantastic.set({req}).then((s) => ({{state: s}}), (e) => ({{error: String(e && e.message || e)}})) : ({{error: 'the page has no debug page hook (window.__fantastic)'}})"
+    )
+}
+
+/// The state out of what [`set_js`] answered.
+///
+/// # Errors
+/// The hook refused `req` (its reason), or the page has no hook.
+pub fn set_answer(req: &Value, v: &Value) -> crate::Result<Value> {
+    if let Some(e) = v.get("error").and_then(Value::as_str) {
+        return Err(format!("window.__fantastic.set({req}): {e}").into());
+    }
+    Ok(v.get("state").cloned().unwrap_or(Value::Null))
+}
+
 /// `window.__fantastic.set(req)`: the state once the page has settled.
 ///
 /// # Errors
 /// The page could not be read, it has no hook, or the hook refused `req` (its reason).
 pub async fn set(pg: &Page, req: &Value) -> crate::Result<Value> {
-    let js = format!(
-        "window.__fantastic ? window.__fantastic.set({req}).then((s) => ({{state: s}}), (e) => ({{error: String(e && e.message || e)}})) : ({{error: 'the page has no debug page hook (window.__fantastic)'}})"
-    );
-    let v = pg.js(&js).await?;
-    if let Some(e) = v.get("error").and_then(Value::as_str) {
-        return Err(format!("window.__fantastic.set({req}): {e}").into());
-    }
-    Ok(v.get("state").cloned().unwrap_or(Value::Null))
+    let v = pg.js(&set_js(req)).await?;
+    set_answer(req, &v)
 }
 
 /// THE RELEASE PAGE GUARD (#922) in the browser: `Ok(())` when the page has no

@@ -156,8 +156,8 @@ fn the_plan_names_every_axis_and_groups_by_agents() {
     let popup = one.iter().position(|s| s.extra == Extra::Popup).unwrap();
     assert_eq!(popup, one.len() - 1, "the popup is the last state of its group");
     assert_eq!(state("narrow", "fit", Agents::One, Extra::None).set_request(), serde_json::json!({"skin": "dark", "view_mode": "fit", "viewport": "column"}));
-    assert!(unreachable(&state("webkit", "fit", Agents::One, Extra::None)).is_some());
-    assert!(unreachable(&state("wide", "fit", Agents::One, Extra::None)).is_none());
+    assert_eq!(p.iter().filter(|s| s.run == "webkit").count(), 9, "every webkit state is planned: three modes by three skins");
+    assert!(p.iter().filter(|s| s.run == "webkit").all(|s| s.extra == Extra::None), "no webkit state needs a Chrome step");
 }
 
 #[test]
@@ -214,4 +214,21 @@ globalThis.innerWidth = 1400; globalThis.innerHeight = 900;
     assert_eq!(m.viewport, [1400.0, 900.0]);
     let labels: Vec<String> = m.parts.iter().map(Part::label).collect();
     assert_eq!(labels, ["agents-list", "@a", "frame-body@a", "terminal-input@a"]);
+}
+
+#[test]
+fn the_run_report_line_links_the_sheet() {
+    let line = report::run_line("3/3 pass", std::path::Path::new("/art/capture"));
+    assert_eq!(line, "3/3 pass — contact sheet: /art/capture/sheet.html");
+    assert!(!line.contains('\n'), "SUMMARY.txt takes one line per test");
+}
+
+#[test]
+fn the_set_request_goes_to_the_hook_and_its_refusal_comes_back() {
+    let req = serde_json::json!({"skin": "dark"});
+    let js = crate::browser::page_hook::set_js(&req);
+    assert!(js.contains("window.__fantastic.set({\"skin\":\"dark\"})"), "{js}");
+    assert_eq!(crate::browser::page_hook::set_answer(&req, &serde_json::json!({"state": {"skin": "dark"}})).unwrap(), serde_json::json!({"skin": "dark"}));
+    let e = crate::browser::page_hook::set_answer(&req, &serde_json::json!({"error": "no such skin"})).unwrap_err().to_string();
+    assert!(e.contains("no such skin") && e.contains("skin"), "{e}");
 }

@@ -21,6 +21,7 @@ pub mod spec;
 
 use crate::browser::page_hook;
 use crate::cdp::Page;
+use crate::webdriver::WebKitGtk;
 use manifest::Manifest;
 use serde_json::{json, Value};
 use spec::Spec;
@@ -169,38 +170,74 @@ pub type Fut<'a> = Pin<Box<dyn Future<Output = crate::Result<()>> + Send + 'a>>;
 /// A step that opens a state's extra on the page (the popup, the preview).
 pub type Step = for<'a> fn(&'a Page) -> Fut<'a>;
 
-/// Why `s` cannot be captured on a Chrome page, before anything is tried.
-#[must_use]
-pub fn unreachable(s: &State) -> Option<String> {
-    (s.run == "webkit").then(|| "the webkit run is a WebKitGTK window, and crate::webdriver takes no screenshot yet".to_string())
+/// The window a state is taken in: a Chrome page (CDP) or a WebKitGTK window (WebDriver).
+pub enum Surface<'a> {
+    /// The `wide` and `narrow` runs.
+    Chrome(&'a Page),
+    /// The `webkit` run.
+    WebKit(&'a WebKitGtk),
 }
 
-/// Take `pg` into state `s` (`open` opens its extra, if it has one) and keep its picture and
+impl Surface<'_> {
+    /// The run `s` belongs to is this surface's.
+    #[must_use]
+    pub fn takes(&self, s: &State) -> bool {
+        matches!(self, Self::WebKit(_)) == (s.run == "webkit")
+    }
+
+    async fn set(&self, req: &Value) -> crate::Result<()> {
+        match self {
+            Self::Chrome(pg) => page_hook::set(pg, req).await.map(drop),
+            Self::WebKit(wk) => page_hook::set_answer(req, &wk.js(&page_hook::set_js(req)).await?).map(drop),
+        }
+    }
+
+    async fn manifest(&self) -> crate::Result<Value> {
+        let body = crate::ui::js::wrap(manifest::READ);
+        let v = match self {
+            Self::Chrome(pg) => pg.js(&body).await?,
+            Self::WebKit(wk) => wk.js(&body).await?,
+        };
+        crate::ui::js::answer("capture.manifest", v)
+    }
+
+    async fn png(&self) -> crate::Result<Vec<u8>> {
+        match self {
+            Self::Chrome(pg) => {
+                let shot = pg.cdp("Page.captureScreenshot", json!({"format": "png"})).await?;
+                png::base64(shot["data"].as_str().ok_or("Page.captureScreenshot answered no data")?)
+            }
+            Self::WebKit(wk) => wk.screenshot().await,
+        }
+    }
+}
+
+/// Take `sf` into state `s` (`open` opens its extra, if it has one) and keep its picture and
 /// manifest in `dir`; the record says what was kept and what is wrong with it, or why the state
 /// was not captured.
-pub async fn shoot(pg: &Page, s: &State, open: Option<Step>, dir: &Path) -> report::Record {
+pub async fn shoot(sf: &Surface<'_>, s: &State, open: Option<Step>, dir: &Path) -> report::Record {
     let name = s.name();
-    if let Some(why) = unreachable(s) {
-        return report::Record::not_captured(&name, &why);
-    }
-    match keep(pg, s, open, dir).await {
+    match keep(sf, s, open, dir).await {
         Ok(r) => r,
         Err(e) => report::Record::not_captured(&name, &e.to_string()),
     }
 }
 
-async fn keep(pg: &Page, s: &State, open: Option<Step>, dir: &Path) -> crate::Result<report::Record> {
+async fn keep(sf: &Surface<'_>, s: &State, open: Option<Step>, dir: &Path) -> crate::Result<report::Record> {
     let name = s.name();
-    page_hook::set(pg, &s.set_request()).await?;
-    match (s.extra, open) {
-        (Extra::None, _) => {}
-        (_, Some(step)) => step(pg).await.map_err(|e| format!("its step did not open: {e}"))?,
-        (_, None) => return Err("no step opens it".into()),
+    if !sf.takes(s) {
+        return Err(format!("{name} is a {} state, taken in the other window", s.run).into());
     }
-    let shot = pg.cdp("Page.captureScreenshot", json!({"format": "png"})).await?;
-    let bytes = png::base64(shot["data"].as_str().ok_or("Page.captureScreenshot answered no data")?)?;
+    sf.set(&s.set_request()).await?;
+    match (s.extra, open, sf) {
+        (Extra::None, _, _) => {}
+        (_, Some(step), Surface::Chrome(pg)) => step(pg).await.map_err(|e| format!("its step did not open: {e}"))?,
+        (_, Some(_), Surface::WebKit(_)) => return Err("its step drives a Chrome page; the webkit run has none".into()),
+        (_, None, _) => return Err("no step opens it".into()),
+    }
+    let bytes = sf.png().await?;
     std::fs::write(dir.join(format!("{name}.png")), &bytes)?;
-    let v = crate::ui::js::answer("capture.manifest", pg.js(&crate::ui::js::wrap(manifest::READ)).await?)?;
+    let v = sf.manifest().await?;
     let m = Manifest::of(&name, &v)?;
     std::fs::write(dir.join(format!("{name}.json")), serde_json::to_string_pretty(&m)?)?;
     let mut problems = spec::check(&m, &spec_for(s));

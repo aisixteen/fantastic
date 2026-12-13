@@ -6,20 +6,23 @@
 //! The probe builds `fantastic-tui` debug (the page hook `window.__fantastic` is in debug builds
 //! only, #922), opens the canvas once and walks [`capture::plan`]: the agents grow by calls
 //! (`create` on the canvas), never by a relaunch; each state is set through the hook and kept by
-//! [`capture::shoot`]. The webkit states are NOT CAPTURED here (a WebKitGTK window, no screenshot
-//! yet), with that reason in `run.json`. The artifacts dir keeps `capture/`: every `<state>.png`
-//! and `<state>.json`, `run.json` and `sheet.html`, the contact sheet to look at.
+//! [`capture::shoot`]. The webkit states are taken in one WebKitGTK window on the same page
+//! (`crate::webdriver`, its WebDriver screenshot endpoint); where the machine cannot host one
+//! (no WebKitWebDriver, no display), they are NOT CAPTURED with that reason in `run.json`. The
+//! artifacts dir keeps `capture/`: every `<state>.png` and `<state>.json`, `run.json` and
+//! `sheet.html`, the contact sheet to look at; the test's line in the run's `SUMMARY.txt` links it.
 
 use fantastic_e2e::browser::builds;
 use fantastic_e2e::browser::ordered_checks::{page_errors, Checks};
 use fantastic_e2e::browser::page_hook;
 use fantastic_e2e::browser::rig::Rig;
-use fantastic_e2e::capture::{self, report, Extra, Fut, Step};
+use fantastic_e2e::capture::{self, report, Extra, Fut, Step, Surface};
 use fantastic_e2e::cdp::Page;
 use fantastic_e2e::oslayer;
 use fantastic_e2e::probe::{Ctx, Probe};
 use fantastic_e2e::ui::Ui;
 use fantastic_e2e::verdict::Outcome;
+use fantastic_e2e::webdriver::{self, WebKitGtk};
 use fantastic_e2e::Result;
 use serde_json::{json, Map, Value};
 use std::path::PathBuf;
@@ -81,7 +84,15 @@ fn preview(pg: &Page) -> Fut<'_> {
     })
 }
 
-async fn walk(rig: &Rig, pg: &Page, r: &mut Checks, info: &mut Map<String, Value>) -> Result<()> {
+/// The WebKitGTK window on the canvas page, or why this machine has none.
+async fn webkit_window(rig: &Rig) -> std::result::Result<WebKitGtk, String> {
+    if let Some(why) = webdriver::missing() {
+        return Err(why);
+    }
+    WebKitGtk::start(&rig.url_of(CANVAS), 1400, 900, &rig.art).await.map_err(|e| e.to_string())
+}
+
+async fn walk(rig: &Rig, pg: &Page, r: &mut Checks, info: &mut Map<String, Value>, sheet: &mut Option<PathBuf>) -> Result<()> {
     let ui = Ui::new(pg);
     let up = ui.until(30.0, || async { ui.canvas().present().await }).await? && page_hook::ready(pg, 30.0).await?;
     r.set("1 the debug page draws the canvas and has the page hook", up);
@@ -91,6 +102,8 @@ async fn walk(rig: &Rig, pg: &Page, r: &mut Checks, info: &mut Map<String, Value
     let dir = rig.art.join("capture");
     std::fs::create_dir_all(&dir)?;
     let (mut have, mut records) = (0, Vec::new());
+    // opened at the first webkit state, when the page holds its agent; closed after the walk
+    let mut wk: Option<std::result::Result<WebKitGtk, String>> = None;
     for s in capture::plan() {
         let want = s.agents.count();
         while have < want {
@@ -104,26 +117,42 @@ async fn walk(rig: &Rig, pg: &Page, r: &mut Checks, info: &mut Map<String, Value
             Extra::Preview => Some(preview),
             Extra::Popup => Some(popup),
         };
-        records.push(capture::shoot(pg, &s, open, &dir).await);
+        if s.run == "webkit" {
+            let win = match &wk {
+                Some(w) => w,
+                None => wk.insert(webkit_window(rig).await),
+            };
+            records.push(match win {
+                Ok(w) => capture::shoot(&Surface::WebKit(w), &s, open, &dir).await,
+                Err(why) => report::Record::not_captured(&s.name(), why),
+            });
+        } else {
+            records.push(capture::shoot(&Surface::Chrome(pg), &s, open, &dir).await);
+        }
+    }
+    if let Some(Ok(mut w)) = wk {
+        w.close().await;
     }
     report::write(&dir, &records)?;
     let (ok, note) = report::verdict(&records);
     info.insert("capture".into(), json!(note.lines().collect::<Vec<_>>()));
     info.insert("sheet".into(), json!(dir.join("sheet.html").display().to_string()));
+    *sheet = Some(dir.clone());
     r.set("2 every reachable state is kept, its manifest true to its spec, no picture blank", ok);
-    let webkit_reported = records.iter().filter(|x| x.state().starts_with("webkit-")).all(|x| matches!(x, report::Record::NotCaptured { .. }));
-    r.set("3 every webkit state is in run.json as NOT CAPTURED, with its reason", webkit_reported);
+    let webkit: Vec<&report::Record> = records.iter().filter(|x| x.state().starts_with("webkit-")).collect();
+    let webkit_reported = webkit.len() == 9 && webkit.iter().all(|x| !matches!(x, report::Record::NotCaptured { reason, .. } if reason.is_empty()));
+    r.set("3 every webkit state is in run.json, captured or NOT CAPTURED with its reason", webkit_reported);
     Ok(())
 }
 
-async fn run(rig: &mut Rig, r: &mut Checks, info: &mut Map<String, Value>) -> Result<()> {
+async fn run(rig: &mut Rig, r: &mut Checks, info: &mut Map<String, Value>, sheet: &mut Option<PathBuf>) -> Result<()> {
     rig.binary = debug_binary(rig).await?;
     std::fs::write(rig.proj.join(NOTE), "# notes\n\nA file for the preview state.\n")?;
     rig.make_home(None, "plug")?;
     rig.init(&[], &[], false).await?;
     let rp = rig.page(1400, 900, &[]).await?;
     rp.open(&rig.url_of(CANVAS)).await?;
-    let res = walk(rig, &rp, r, info).await;
+    let res = walk(rig, &rp, r, info, sheet).await;
     let errs = page_errors(&rp.logs());
     info.insert("page_errors".into(), json!(errs));
     rig.close_page(rp).await?;
@@ -136,9 +165,15 @@ async fn main(ctx: Ctx) -> Result<Outcome> {
     let mut rig = Rig::new(&ctx.dir, false)?;
     // the page's own default (no remembered choice): fit
     rig.view = None;
-    let (mut r, mut info) = (Checks::default(), Map::new());
-    let res = run(&mut rig, &mut r, &mut info).await;
+    let (mut r, mut info, mut sheet) = (Checks::default(), Map::new(), None);
+    let res = run(&mut rig, &mut r, &mut info, &mut sheet).await;
     rig.stop().await;
     res?;
-    Ok(r.finish(&mut rig, info, 3000))
+    r.record(&mut rig, info, 3000);
+    // the run report (SUMMARY.txt) carries the contact sheet's link
+    let note = match &sheet {
+        Some(dir) => report::run_line(&r.note_count(), dir),
+        None => r.note_count(),
+    };
+    Ok(rig.finish(r.all(), &note))
 }
