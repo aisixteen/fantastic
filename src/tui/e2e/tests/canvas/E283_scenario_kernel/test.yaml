@@ -1,0 +1,8 @@
+# WHAT to measure and HOW LONG to allow — never a model or an endpoint. Scripted: no model.
+id: scenario_kernel
+group: canvas
+title: "every scenario folder's kernel part (#924): its calls, the answers and the canvas states its data.yaml expects, with no browser"
+runner: probe.rs
+costs: free
+limits: {seconds: 300}
+env: {}
