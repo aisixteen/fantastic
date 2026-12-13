@@ -315,7 +315,7 @@ test("spatial: every shown cell at its own place, in the canvas's order; hidden 
 
 test("col: the shown cells stacked at the column's x and width; a minimized one is its head alone; the pinned cell is held", () => {
   const m = model([cell("a", { h: 100 }), cell("b", { h: 200, min: true, pin: true }), cell("c", { h: 50, pin: true })]);
-  const p = planOf(m, "col", PANE);
+  const p = planOf(m, "col", PANE, false);
   assert.equal(p.column, true);
   assert.equal(p.layout, "column");
   assert.deepEqual(p.frames.map((f) => f.rect), [
@@ -341,8 +341,22 @@ test("a docked cell has no frame of its own: the group draws it; fit's pick of i
   assert.deepEqual(moveToOf(m, "spatial", "b", {}), moveToOf(m, "spatial", "g", {}), "the tree's move to a member goes to its group");
 });
 
+test("col is one dock of every shown cell: no frames, the ids in the canvas's order; a cell viewed full is drawn alone", () => {
+  const m = model([cell("a"), cell("h", { hidden: true }), cell("b")], { order: ["b", "a", "h"] });
+  const p = planOf(m, "col", PANE);
+  assert.deepEqual(p.dock, ["b", "a"]);
+  assert.deepEqual(p.frames, []);
+  assert.equal(p.column, false, "the old stacked column is not drawn");
+  assert.equal(planOf(m, "spatial", PANE).dock, null);
+  const full = planOf(model([cell("a"), cell("b", { max: true })]), "col", PANE);
+  assert.equal(full.dock, null, "viewed full: the one cell alone");
+  assert.deepEqual(ids(full), ["b"]);
+  assert.equal(planOf(m, "col", PANE, false).column, true, "the switch point: false is the old column");
+  assert.equal(planOf(m, "col", PANE, false).dock, null);
+});
+
 test("the head controls a frame shows pressed: its pin on, minimized, full; each both ways", () => {
-  const col = planOf(model([cell("a", { pin: true }), cell("b", { min: true })]), "col", PANE);
+  const col = planOf(model([cell("a", { pin: true }), cell("b", { min: true })]), "col", PANE, false);
   assert.deepEqual(col.frames.map((f) => pressedOf(f)), [
     [["pin", true], ["min", false], ["max", false]],
     [["pin", false], ["min", true], ["max", false]],
@@ -505,7 +519,7 @@ test("a resize in the column keeps the cell's own x, y, w and takes the new h; e
 
 test("a column reorder: a new order, or null when the cell lands where it was", () => {
   const m = model([cell("a", { h: 100 }), cell("b", { h: 100 })]);
-  const drawn = planOf(m, "col", PANE).rects;
+  const drawn = planOf(m, "col", PANE, false).rects;
   assert.deepEqual(reordered(m, drawn, "b", 0), ["b", "a"]);
   assert.equal(reordered(m, drawn, "b", drawn["b"]!.y), null);
 });
@@ -622,12 +636,12 @@ test("every place flag both ways changes the plan and back", () => {
   const flags = ["hidden", "min", "max", "pin"] as const;
   for (const mode of ["spatial", "col"] as ViewMode[]) {
     const base = model([cell("a"), cell("b")]);
-    const before = planOf(base, mode, PANE);
+    const before = planOf(base, mode, PANE, false);
     for (const f of flags) {
       const on = model([cell("a", { [f]: true }), cell("b")]);
       const off = model([cell("a", { [f]: false }), cell("b")]);
-      assert.notDeepEqual(planOf(on, mode, PANE), before, `${mode}: ${f} on`);
-      assert.deepEqual(planOf(off, mode, PANE), before, `${mode}: ${f} off again`);
+      assert.notDeepEqual(planOf(on, mode, PANE, false), before, `${mode}: ${f} on`);
+      assert.deepEqual(planOf(off, mode, PANE, false), before, `${mode}: ${f} off again`);
     }
   }
 });

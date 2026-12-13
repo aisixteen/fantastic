@@ -43,7 +43,7 @@ export function mountDock(o) {
   const style = document.createElement("style");
   style.textContent = DOCK_CSS;
   root.appendChild(style);
-  const top = make("div", "dock", "dock");
+  const top = make("div", `dock${o.cols ? " cols" : ""}`, "dock");
   if (o.id !== undefined) top.dataset.agent = o.id;
   host.appendChild(top);
   const panes = new Map();

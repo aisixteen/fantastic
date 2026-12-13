@@ -11,6 +11,8 @@ export const DOCK_CSS = `
   .dock-split.col { flex-direction: column; }
   .dock-part { position: relative; display: flex; flex: 1 1 0; min-width: 0; min-height: 0; }
   /* a column view on a narrow page: the columns keep their width and the row scrolls */
+  .dock.cols > .dock-split.row > .dock-part { min-width: 320px; }
+  .dock.cols { overflow-x: auto; }
   .dock-handle { flex: 0 0 6px; background: ${tint("color.ink", 12)}; touch-action: none; z-index: 3; }
   .dock-split.row > .dock-handle { cursor: col-resize; }
   .dock-split.col > .dock-handle { cursor: row-resize; }

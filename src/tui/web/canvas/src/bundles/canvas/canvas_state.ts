@@ -292,6 +292,8 @@ export interface Plan {
   rects: Record<string, Rect>;
   /** the column's last cell's bottom, view coordinates (0 when not the column) */
   columnBottom: number;
+  /** col as a dock (#1099): the cells drawn as the columns of one dock, in the canvas's order (null: not col, or a cell is viewed full) */
+  dock: string[] | null;
   /** the cell held at the screen's bottom (the column only) */
   pinnedId: string | null;
   /** the canvas's class `full-view` (a cell viewed full, not fit) */
@@ -304,8 +306,12 @@ export interface Plan {
   hint: string | null;
 }
 
-/** The drawing of `m` in `mode`, the pane `pane` px. */
-export function planOf(m: Model, mode: ViewMode, pane: { width: number; height: number }): Plan {
+/** THE SWITCH POINT of the column view (#1099): col, nothing viewed full, is one dock of every shown cell
+ *  (`dock_page.js`). `false` draws the old stacked column, as it was; it stays until the dock is green, then goes. */
+export const COLUMNS_AS_DOCK = true;
+
+/** The drawing of `m` in `mode`, the pane `pane` px (`columnsAsDock`: see [`COLUMNS_AS_DOCK`]). */
+export function planOf(m: Model, mode: ViewMode, pane: { width: number; height: number }, columnsAsDock: boolean = COLUMNS_AS_DOCK): Plan {
   const ids = ordered(m.order, m.cells.keys());
   const cell = (id: string): Cell => m.cells.get(id)!;
   // a docked cell is drawn by its group (#1099), never as a frame of its own
@@ -318,7 +324,9 @@ export function planOf(m: Model, mode: ViewMode, pane: { width: number; height: 
   const fullId = fitId ?? (mode === "fit" ? null : (shown.find((id) => cell(id).place.max) ?? null));
   const members = fullId !== null ? [fullId] : shown;
   const layout: Layout = mode === "col" ? "column" : "free";
-  const column = layout === "column" && fullId === null;
+  const cols = layout === "column" && fullId === null;
+  const asDock = cols && columnsAsDock;
+  const column = cols && !asDock;
   const free: Record<string, Rect> = {};
   for (const id of ids) {
     const p = cell(id).place;
@@ -333,7 +341,7 @@ export function planOf(m: Model, mode: ViewMode, pane: { width: number; height: 
     columnBottom = Object.entries(rects).reduce((b, [id, r]) => Math.max(b, r.y + (mins.has(id) ? 0 : r.height)), 0);
   }
   const pinnedId = column ? (shown.find((id) => cell(id).place.pin) ?? null) : null;
-  const frames = members.map((id): FrameView => {
+  const frames = (asDock ? [] : members).map((id): FrameView => {
     const c = known.get(id)!;
     return {
       id,
@@ -357,6 +365,7 @@ export function planOf(m: Model, mode: ViewMode, pane: { width: number; height: 
     frames,
     rects,
     columnBottom,
+    dock: asDock ? shown : null,
     pinnedId,
     fullView: viewedFull,
     fit: fitId !== null,
