@@ -1254,7 +1254,7 @@ async fn unknown_type_wire_shape_is_byte_exact() {
     // the agent's own entry refuses: the verb it was asked, and what it answers
     assert_eq!(r["reason"], json!("unhandled"));
     assert_eq!(r["verb"], json!("frob"));
-    let answers = "boot, complete, models, set_default_model, usage, reflect";
+    let answers = "boot, complete, capabilities, models, set_default_model, usage, reflect";
     assert!(r["error"].as_str().is_some_and(|e| e.contains(answers)), "{r}");
 }
 

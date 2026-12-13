@@ -1291,12 +1291,13 @@ pub struct UsageVerb {
 
 mod declared {
     use super::UsageVerb;
-    use fantastic_ai::declared::{Boot, Complete, Models, SetDefaultModel};
+    use fantastic_ai::declared::{Boot, Capabilities, Complete, Models, SetDefaultModel};
 
     fantastic_kernel::verbs! {
         texts: crate::SCHEMA_TEXTS;
         "boot" => Boot,
         "complete" => Complete,
+        "capabilities" => Capabilities,
         "models" => Models,
         "set_default_model" => SetDefaultModel,
         "usage" => UsageVerb,
@@ -1350,7 +1351,14 @@ impl Handler for VllmBundle {
     ) -> Result<Reply, BundleError> {
         use declared::Call;
         let reply = match call {
-            Call::Reflect(_) => reflect_reply(agent_id, kernel),
+            Call::Reflect(_) => {
+                fantastic_ai::remote_provider::reflect_verb(agent_id, kernel, reflect_reply(agent_id, kernel), fantastic_ai::steps::deferred(kernel)).await;
+                Value::Null
+            }
+            Call::Capabilities(_) => {
+                fantastic_ai::remote_provider::capabilities_verb(agent_id, kernel, fantastic_ai::steps::deferred(kernel)).await;
+                Value::Null
+            }
             Call::Boot(_) => verbs::boot(agent_id, kernel).await,
             Call::UsageVerb(a) => usage_reply(kernel, agent_id.as_str(), a.reset == Some(true)),
             Call::Complete(a) => {

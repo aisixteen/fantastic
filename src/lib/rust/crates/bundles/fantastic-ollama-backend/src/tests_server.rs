@@ -348,3 +348,56 @@ async fn image_bytes_on_the_binary_path_reach_the_wire_as_base64() {
     .await;
     assert!(r["error"].as_str().unwrap_or_default().contains("image ref 5"), "{r}");
 }
+
+/// A kernel with an ollama provider `o1` whose memory store is a real (RAM) one.
+async fn mk_with_store(tmp: &TempDir, endpoint: &str) -> Arc<Kernel> {
+    let mut kernel = Kernel::new();
+    kernel.bundles.register(HANDLER_MODULE, OllamaBackendBundle);
+    kernel.bundles.register(fantastic_ram_store::HANDLER_MODULE, fantastic_ram_store::RamStoreBundle::default());
+    let kernel = Arc::new(kernel);
+    let root = Agent::new(AgentId::from("kernel_state"), None, None, Map::new(), tmp.path().join(".fantastic"), false);
+    fantastic_kernel::test_support::register(&kernel, Arc::clone(&root));
+    kernel.set_root(Arc::clone(&root));
+    let mut payload = json!({"type": "create_agent", "parent_id": "kernel", "handler_module": HANDLER_MODULE,
+        "id": "o1", "endpoint": endpoint, "model": "vis", "models": ["vis", "txt"]});
+    for (k, v) in fantastic_ram_store::test_support::memory_meta(&kernel, "o1", json!({})).await {
+        payload[k] = v;
+    }
+    let r = call(&kernel, "kernel_state", payload).await;
+    assert_eq!(r["id"], json!("o1"), "{r}");
+    kernel
+}
+
+/// IMAGE SUPPORT (#622) is set in the provider's config, never detected: with no
+/// `capabilities` setting every model it names has no images, and the `capabilities`
+/// verb answers `reflect`'s map with the record's model; the setting turns one model on
+/// (its limits as written), another stays off.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn image_support_comes_from_the_capabilities_setting_not_detection() {
+    let tmp = TempDir::new().unwrap();
+    let srv = ollama(tags(&["vis", "txt"]), 200).await;
+    let kernel = mk_with_store(&tmp, &srv.uri()).await;
+    let r = call(&kernel, "o1", json!({"type": "reflect"})).await;
+    assert_eq!(r["capabilities"], json!({"vis": {"images": false}, "txt": {"images": false}}), "{r}");
+    let c = call(&kernel, "o1", json!({"type": "capabilities"})).await;
+    assert_eq!(c["capabilities"], r["capabilities"], "{c}");
+    assert_eq!(c["model"], json!("vis"), "{c}");
+    assert!(seen(&srv).await.is_empty(), "nothing is asked of the server");
+
+    let store = fantastic_ai::helpers::agent_meta(&AgentId::from("o1"), &kernel)["memory_store_id"].as_str().expect("store").to_string();
+    let kept = json!({"vis": {"images": true, "max_images": 4, "max_bytes": 1000, "max_pixels": 2000}});
+    let w = fantastic_kernel::test_support::as_agent(AgentId::from("o1"), async {
+        fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+            AgentId::from(store.as_str()),
+            json!({"type": "append", "rows": [{"kind": "setting", "name": "capabilities", "value": kept}]}),
+        )])
+        .await
+        .remove(0)
+        .result
+    })
+    .await;
+    assert!(w.get("error").is_none(), "{w}");
+    let r = call(&kernel, "o1", json!({"type": "reflect"})).await;
+    assert_eq!(r["capabilities"]["vis"], kept["vis"], "{r}");
+    assert_eq!(r["capabilities"]["txt"], json!({"images": false}), "{r}");
+}

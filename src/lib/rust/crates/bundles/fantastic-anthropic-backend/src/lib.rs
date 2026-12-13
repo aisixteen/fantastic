@@ -1490,10 +1490,6 @@ fn reflect_reply(agent_id: &AgentId, kernel: &Kernel, capabilities: Value) -> Va
     Value::Object(out)
 }
 
-/// The params-store setting that overrides the static capability entries: a map of
-/// model to `{images, max_images, max_bytes, max_pixels}`, as `reflect` shows them.
-const CAPABILITIES_FIELD: &str = "capabilities";
-
 /// What the API takes of images, for a Claude model that sees them: up to 100 images
 /// a request, 5 MB each, and about 1.15 megapixels each (a larger image is scaled
 /// down by the API anyway, so the chat sends it at this size).
@@ -1539,41 +1535,15 @@ fn static_capability(model: &str) -> Value {
     json!({"images": true, "max_images": max_images, "max_bytes": max_bytes, "max_pixels": max_pixels})
 }
 
-/// `reflect`'s and `capabilities`' map: `{<model>: {images, max_images, max_bytes, max_pixels}}`
-/// for the models the record lists, its own model and its default, and any model the
-/// `capabilities` setting in the params store names. A model's entry is the setting's
-/// when it has one, else the static one; an unknown model has `images: false`.
-///
-/// The setting and the default are reads, STEPS (#795): `next` gets the map.
+/// `reflect`'s and `capabilities`' map, from [`fantastic_ai::remote_provider::capabilities_of`]
+/// with this backend's static entries ([`static_capability`]).
 async fn capabilities_of<R, F, Fut>(agent_id: &AgentId, kernel: &Arc<Kernel>, rec: R, next: F)
 where
     R: Send + 'static,
     F: FnOnce(R, Value) -> Fut + Send + 'static,
     Fut: std::future::Future<Output = ()> + Send + 'static,
 {
-    let (id, k) = (agent_id.clone(), Arc::clone(kernel));
-    fantastic_ai::remote_provider::setting(agent_id, kernel, CAPABILITIES_FIELD, rec, move |rec, kept| async move {
-        let kept = kept.and_then(|v| v.as_object().cloned()).unwrap_or_default();
-        let (id2, k2) = (id.clone(), Arc::clone(&k));
-        fantastic_ai::remote_provider::default_model(&id2, &k2, rec, move |rec, default| async move {
-            let meta = helpers::agent_meta(&id, &k);
-            let mut models = fantastic_ai::remote_provider::listed_models(&meta);
-            models.extend(meta.get("model").and_then(Value::as_str).map(String::from));
-            models.extend(default);
-            models.extend(kept.keys().cloned());
-            let mut out = Map::new();
-            for m in models.into_iter().filter(|m| !m.is_empty()) {
-                let entry = kept
-                    .get(&m)
-                    .cloned()
-                    .unwrap_or_else(|| static_capability(&m));
-                out.insert(m, entry);
-            }
-            next(rec, Value::Object(out)).await;
-        })
-        .await;
-    })
-    .await;
+    fantastic_ai::remote_provider::capabilities_of(agent_id, kernel, static_capability, rec, next).await;
 }
 
 /// Refuse a write this backend cannot honour, AT THE WRITE, on the MERGED record —
