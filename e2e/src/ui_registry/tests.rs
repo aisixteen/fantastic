@@ -1,0 +1,138 @@
+//! Units of the UI registry (#926), and THE GUARD on the checked-in tree.
+
+use super::*;
+use serde_json::json;
+
+fn map(v: Value) -> Map<String, Value> {
+    v.as_object().cloned().unwrap()
+}
+
+fn set(names: &[&str]) -> BTreeSet<String> {
+    names.iter().map(|s| (*s).to_string()).collect()
+}
+
+/// The registry as checked in, against the suite and the scenario folders as checked in.
+fn real() -> (Config, Map<String, Value>, BTreeSet<String>) {
+    let h = crate::Harness::base();
+    let suite = crate::suite::load(&h.repo, &h.test_roots).unwrap();
+    let mut ui = ui_tests(&suite);
+    ui.extend(scenarios(&h.repo));
+    let text = std::fs::read_to_string(path(&h.repo)).unwrap();
+    (config(&text).unwrap(), parse(&text).unwrap(), ui)
+}
+
+/// The fewest UI tests the guard reads (55 canvas tests on 2026-12-12): a wrong root that reads
+/// none fails here.
+const MIN_UI: usize = 50;
+
+/// THE GUARD: every UI test and scenario is in the registry, every entry names one, every
+/// entry is in form, and no run is empty.
+#[test]
+fn the_checked_in_registry_names_every_ui_test() {
+    let (cfg, tests, ui) = real();
+    assert!(ui.len() >= MIN_UI, "the guard read {} UI tests, fewer than {MIN_UI}", ui.len());
+    assert_eq!(check(&cfg, &tests, &ui), Vec::<String>::new());
+    let (_, all) = load(&crate::Harness::base().repo).unwrap();
+    assert_eq!(all.len(), tests.len());
+}
+
+/// THE NEGATIVE CONTROL of the guard: the real registry with one planted fault of each kind
+/// fails, and each refusal names its plant.
+#[test]
+fn planted_registry_faults_fail_the_guard_by_name() {
+    let (cfg, mut tests, mut ui) = real();
+    let dropped = "E278_canvas_fit_start";
+    tests.shift_remove(dropped).unwrap();
+    tests.insert("E999_gone".into(), json!({"tag": "layout", "reason": "r", "guards": "#1"}));
+    tests.insert("E998_bad_tag".into(), json!({"tag": "wide", "reason": "r", "guards": "#1"}));
+    tests.insert("E997_no_reason".into(), json!({"tag": "layout", "reason": " ", "guards": "#1"}));
+    tests.insert("E996_bad_guard".into(), json!({"tag": "layout", "reason": "r", "guards": "913"}));
+    ui.extend(set(&["E998_bad_tag", "E997_no_reason", "E996_bad_guard"]));
+    let mut got = check(&cfg, &tests, &ui);
+    got.sort();
+    assert_eq!(
+        got,
+        [
+            "E278_canvas_fit_start: a UI test or scenario missing from e2e/ui_registry.yaml",
+            "E996_bad_guard: guards \"913\" is neither #<issue> nor 'none: <why>'",
+            "E997_no_reason: no reason",
+            "E998_bad_tag: tag \"wide\" is neither layout nor independent",
+            "E999_gone: the registry names no UI test or scenario",
+        ]
+    );
+}
+
+fn cfg() -> Config {
+    config(include_str!("../../ui_registry.yaml")).unwrap()
+}
+
+#[test]
+fn a_run_with_no_test_fails_the_guard() {
+    let tests = map(json!({"E1_a": {"tag": "independent", "reason": "r", "guards": "none: old"}}));
+    assert_eq!(check(&cfg(), &tests, &set(&["E1_a"])), ["the narrow run would contain no test", "the webkit run would contain no test"]);
+    let tests = map(json!({}));
+    assert_eq!(check(&cfg(), &tests, &set(&[])).len(), 3);
+}
+
+#[test]
+fn the_registry_config_gives_the_runs_of_each_tag() {
+    let tests = map(json!({
+        "E1_a": {"tag": "layout", "reason": "r", "guards": "#913"},
+        "E2_b": {"tag": "independent", "reason": "r", "guards": "none: from the first suite"},
+    }));
+    let (all, bad) = entries(&tests);
+    assert!(bad.is_empty(), "{bad:?}");
+    let c = cfg();
+    assert_eq!(in_run(&all, &c, Run::Wide), ["E1_a", "E2_b"]);
+    assert_eq!(in_run(&all, &c, Run::Narrow), ["E1_a"]);
+    assert_eq!(in_run(&all, &c, Run::Webkit), ["E1_a"]);
+}
+
+#[test]
+fn each_run_takes_its_viewport_and_driver_from_the_config() {
+    let c = cfg();
+    assert_eq!(c.viewport(Run::Wide), (1400, 900));
+    assert_eq!(c.viewport(Run::Narrow), (390, 844));
+    assert!(c.viewport(Run::Narrow).0 < 768, "narrow forces col: under the 768 px breakpoint");
+    assert_eq!(c.driver(Run::Wide), Driver::Chrome);
+    assert_eq!(c.driver(Run::Webkit), Driver::Webkitgtk);
+}
+
+#[test]
+fn a_config_out_of_form_is_refused_by_name() {
+    let good = serde_yaml::from_str::<Value>(include_str!("../../ui_registry.yaml")).unwrap();
+    let with = |path: &[&str], v: Value| {
+        let mut d = good.clone();
+        let mut at = &mut d;
+        for k in path {
+            at = at.get_mut(*k).unwrap();
+        }
+        *at = v;
+        Config::parse(&d).unwrap_err().to_string()
+    };
+    assert_eq!(with(&["runs", "narrow", "viewport"], json!([0, 844])), "runs.narrow: viewport is not [width, height]");
+    assert_eq!(with(&["runs", "webkit", "driver"], json!("firefox")), "runs.webkit: driver Some(\"firefox\") is neither chrome nor webkitgtk");
+    assert_eq!(with(&["tags", "layout"], json!(["wide", "tall"])), "tags.layout: \"tall\" is not a run");
+    let mut d = good.clone();
+    d.as_object_mut().unwrap().get_mut("runs").unwrap().as_object_mut().unwrap().insert("tall".into(), json!({}));
+    assert_eq!(Config::parse(&d).unwrap_err().to_string(), "runs: \"tall\" is not a run (wide, narrow, webkit)");
+}
+
+#[test]
+fn a_journey_step_carries_its_registry_name() {
+    let (all, _) = entries(&map(json!({"E278_canvas_fit_start": {"tag": "layout", "reason": "r", "guards": "#905"}})));
+    assert_eq!(step(&all, "E278_canvas_fit_start", "the first agent is shown").unwrap(), "E278_canvas_fit_start: the first agent is shown");
+    assert!(step(&all, "E1_nothing", "x").unwrap_err().to_string().contains("does not have"));
+}
+
+#[test]
+fn scenario_folders_are_read_when_there_are_some() {
+    let repo = crate::oslayer::mkdtemp("e2e-unit-ui-registry-").unwrap();
+    assert!(scenarios(&repo).is_empty());
+    for d in ["S01-fit-start-click", "S02-col", "notes"] {
+        std::fs::create_dir_all(repo.join(SCENARIOS).join(d)).unwrap();
+    }
+    std::fs::write(repo.join(SCENARIOS).join("README.md"), "").unwrap();
+    assert_eq!(scenarios(&repo), set(&["S01-fit-start-click", "S02-col"]));
+    std::fs::remove_dir_all(&repo).unwrap();
+}

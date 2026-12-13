@@ -61,6 +61,17 @@ pub const REUSE_MIN_WIDTH: u32 = 800;
 /// A `done` (not awaiting) that holds this long ends the wait.
 pub const ENDED_HOLD_S: f64 = 3.0;
 
+/// The page size a probe's Chrome page takes in `run`, from the registry's `runs:` config.
+///
+/// # Errors
+/// `run` is driven by WebKitGTK, not Chrome.
+pub fn run_viewport(cfg: &crate::ui_registry::Config, run: crate::ui_registry::Run) -> crate::Result<(u32, u32)> {
+    match cfg.driver(run) {
+        crate::ui_registry::Driver::Chrome => Ok(cfg.viewport(run)),
+        crate::ui_registry::Driver::Webkitgtk => Err(format!("the {} run drives WebKitGTK (crate::webdriver); this probe opens a Chrome page", run.name()).into()),
+    }
+}
+
 /// The `host[:port]` of a URL, lowercased — as the product's `kern/keys`.
 #[must_use]
 pub fn host_of(endpoint: &str) -> String {
@@ -1050,6 +1061,17 @@ impl Rig {
         Ok(RigPage { pg, chrome })
     }
 
+    /// Open the page at the viewport the registry's `runs:` config gives `run` (#926): `wide`
+    /// 1400 x 900, `narrow` 390 x 844 (col forced by the width). A run driven by WebKitGTK is
+    /// not a Chrome page: it fails, naming that.
+    ///
+    /// # Errors
+    /// `run` is not a Chrome run, or as [`Rig::page`].
+    pub async fn run_page(&mut self, cfg: &crate::ui_registry::Config, run: crate::ui_registry::Run, extra: &[String]) -> crate::Result<RigPage> {
+        let (w, h) = run_viewport(cfg, run)?;
+        self.page(w, h, extra).await
+    }
+
     /// Close a page: its final DOM, its errors and (when kept) its ws log are written; its Chrome stopped.
     ///
     /// # Errors
@@ -1416,6 +1438,17 @@ mod tests {
     }
 
     use super::*;
+
+    /// A UI run's page size (#926): wide and narrow take the registry's, and the webkit run
+    /// refuses a Chrome page instead of passing in the wrong webview.
+    #[test]
+    fn a_ui_run_sets_the_page_size_and_the_webkit_run_refuses_a_chrome_page() {
+        use crate::ui_registry::Run;
+        let (cfg, _) = crate::ui_registry::load(&crate::Harness::base().repo).unwrap();
+        assert_eq!(run_viewport(&cfg, Run::Wide).unwrap(), (1400, 900));
+        assert_eq!(run_viewport(&cfg, Run::Narrow).unwrap(), (390, 844));
+        assert!(run_viewport(&cfg, Run::Webkit).unwrap_err().to_string().contains("WebKitGTK"));
+    }
 
     fn scratch(id: &str) -> PathBuf {
         let d = oslayer::mkdtemp("e2e-unit-rig-").unwrap();
