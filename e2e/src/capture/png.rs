@@ -24,8 +24,8 @@ impl Image {
     #[must_use]
     pub fn dominant_share(&self) -> f64 {
         let mut counts: std::collections::HashMap<[u8; 4], usize> = std::collections::HashMap::new();
-        for px in self.rgba.chunks_exact(4) {
-            *counts.entry([px[0], px[1], px[2], px[3]]).or_default() += 1;
+        for px in self.rgba.as_chunks::<4>().0 {
+            *counts.entry(*px).or_default() += 1;
         }
         let total = (self.w * self.h).max(1);
         #[allow(clippy::cast_precision_loss)]
@@ -125,7 +125,7 @@ pub fn decode(png: &[u8]) -> crate::Result<Image> {
             px[y * stride + x] = src[x].wrapping_add(pred);
         }
     }
-    let rgba = if bpp == 4 { px } else { px.chunks_exact(3).flat_map(|p| [p[0], p[1], p[2], 255]).collect() };
+    let rgba = if bpp == 4 { px } else { px.as_chunks::<3>().0.iter().flat_map(|p| [p[0], p[1], p[2], 255]).collect() };
     Ok(Image { w, h: ht, rgba })
 }
 
