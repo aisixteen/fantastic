@@ -25,5 +25,5 @@ test("the canvas's groups message becomes the marks; anything else is not one", 
 test("a docked member's row carries the mark, under its own part; the group is no nested row", () => {
   assert.match(src, /st\.inGroup\[row\.id\]/);
   assert.match(src, /mark\.dataset\.part = "in-group"/);
-  assert.match(src, /"row-open", "in-group"\]/, "the part is declared");
+  assert.match(src.match(/var PARTS = \[[^\]]*\]/)[0], /"in-group"/, "the part is declared");
 });
