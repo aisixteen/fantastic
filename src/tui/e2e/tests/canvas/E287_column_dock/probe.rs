@@ -39,7 +39,8 @@ async fn main(ctx: Ctx) -> Result<Outcome> {
         let pg = rig.page(1400, 900, &[]).await?;
         let ui = Ui::new(&pg);
         let body: Result<()> = async {
-            ui.until(30.0, || ui.canvas().present()).await?;
+            let canvas = ui.canvas();
+            ui.until(30.0, || canvas.present()).await?;
             let dock = ui.at(&[Q::part("dock")]);
             r.set("1 the column view is one dock", ui.until(30.0, || dock.present()).await?);
             let a = ui.cell("c_a").frame().rect().await?.ok_or("no frame")?;
@@ -52,7 +53,8 @@ async fn main(ctx: Ctx) -> Result<Outcome> {
                 pg.mouse("mouseMoved", sx + (a.x + a.w / 2.0 - sx) * f, sy + (a.y + a.h / 2.0 - sy) * f, 0, 0).await?;
             }
             pg.mouse("mouseReleased", a.x + a.w / 2.0, a.y + a.h / 2.0, 1, 0).await?;
-            r.set("2 a centre drop makes tabs in the column", ui.until(20.0, || ui.at(&[Q::keyed("tab:")]).present()).await?);
+            let tab = ui.at(&[Q::keyed("tab:")]);
+            r.set("2 a centre drop makes tabs in the column", ui.until(20.0, || tab.present()).await?);
             let errors: Vec<String> = pg.logs().into_iter().filter(|x| !x.contains("WebGL")).take(8).collect();
             r.set("3 no page errors", errors.is_empty());
             info.insert("page_errors".into(), json!(errors));

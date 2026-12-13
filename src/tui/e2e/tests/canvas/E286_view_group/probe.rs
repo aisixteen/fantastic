@@ -52,7 +52,8 @@ async fn run(rig: &mut Rig, r: &mut Checks, info: &mut Map<String, Value>) -> Re
     let pg = rig.page(1400, 900, &[]).await?;
     let res: Result<()> = async {
         let ui = Ui::new(&pg);
-        ui.until(30.0, || ui.canvas().present()).await?;
+        let canvas = ui.canvas();
+        ui.until(30.0, || canvas.present()).await?;
         let drawn = ui.until(30.0, || async { Ok(ui.canvas().cells().await?.len() >= 3) }).await?;
         r.set("a0 the three cells draw", drawn);
         // a) tabs
@@ -80,7 +81,7 @@ async fn run(rig: &mut Rig, r: &mut Checks, info: &mut Map<String, Value>) -> Re
         r.set("d1 a drag out leaves the cell on the canvas", ui.cell("g_c").present().await?);
         // e) reload
         pg.js("location.reload()").await?;
-        ui.until(30.0, || ui.canvas().present()).await?;
+        ui.until(30.0, || canvas.present()).await?;
         r.set("e1 a reload keeps the dock", ui.until(30.0, || async { Ok(ui.at(&[fantastic_e2e::ui::Q::part("dock")]).present().await?) }).await?);
         // f) cleanup
         for c in CELLS {
