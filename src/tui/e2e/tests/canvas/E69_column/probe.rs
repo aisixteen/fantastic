@@ -5,8 +5,9 @@
 //! Why whole product: the page's width, under or over 768px, changes the layout of the same cells in a real browser, and the records stay free of geometry.
 
 use fantastic_e2e::browser::rig::{Rig, GEOMETRY};
-use fantastic_e2e::cdp::Page;
+use fantastic_e2e::cdp::Rect;
 use fantastic_e2e::probe::{Ctx, Probe};
+use fantastic_e2e::ui::Ui;
 use fantastic_e2e::verdict::Outcome;
 use fantastic_e2e::Result;
 use serde_json::{json, Map, Value};
@@ -25,23 +26,13 @@ fn html_renderer(html: &str) -> String {
     format!("export function mount(ctx) {{\n  ctx.body.innerHTML = {};\n}}\n", serde_json::to_string(html).expect("a string is JSON"))
 }
 
-/// Where the phone draws cell `cell` in its column (its frame's own style): `{x, y, width, height}`, or `{}`.
-async fn column_rect(pg: &Page, cell: &str) -> Result<Value> {
-    let v = pg
-        .js(&format!(
-            "(()=>{{const e=document.querySelector('.agent-frame[data-id={cell}]'); return e ? {{x: parseFloat(e.style.left), y: parseFloat(e.style.top), width: parseFloat(e.style.width), height: parseFloat(e.style.height)}} : {{}}}})()"
-        ))
-        .await?;
-    Ok(if v.is_object() { v } else { json!({}) })
+/// Where the phone draws cell `cell` in its column (the frame's place): `{x, y, width, height}`, or `{}`.
+async fn column_rect(ui: &Ui<'_>, cell: &str) -> Result<Value> {
+    Ok(ui.cell(cell).placed().await?.map_or_else(|| json!({}), |[x, y, w, h]| json!({"x": x, "y": y, "width": w, "height": h})))
 }
 
-async fn left_top(pg: &Page, cell: &str) -> Result<Value> {
-    let v = pg
-        .js(&format!(
-            "(()=>{{const e=document.querySelector('.agent-frame[data-id={cell}]'); return e ? [parseFloat(e.style.left), parseFloat(e.style.top), parseFloat(e.style.width)] : null}})()"
-        ))
-        .await?;
-    Ok(if v.is_null() { json!([]) } else { v })
+async fn left_top(ui: &Ui<'_>, cell: &str) -> Result<Value> {
+    Ok(ui.cell(cell).placed().await?.map_or_else(|| json!([]), |[x, y, w, _]| json!([x, y, w])))
 }
 
 /// The array's first `n` entries as numbers (a missing or non-numeric one is NaN).
@@ -53,58 +44,69 @@ fn len(v: &Value) -> usize {
     v.as_array().map_or(0, Vec::len)
 }
 
+/// A box's left, bottom and width on the screen, rounded (`[]` when absent).
+fn left_bottom_width(r: Option<Rect>) -> Value {
+    r.map_or_else(|| json!([]), |r| json!([r.x.round(), (r.y + r.h).round(), r.w.round()]))
+}
+
+/// The page draws `n` frames.
+async fn frames(ui: &Ui<'_>, n: usize) -> Result<bool> {
+    ui.until(20.0, || async { Ok(ui.canvas().cells().await?.len() == n) }).await
+}
+
 async fn phone(rig: &mut Rig, info: &mut Map<String, Value>) -> Result<()> {
     let pg = rig.page(390, 800, &[]).await?;
-    pg.until("document.querySelectorAll('.agent-frame').length === 2", 20.0).await?;
+    let ui = Ui::new(&pg);
+    frames(&ui, 2).await?;
     // the loader flushes the placed rects: the page has drawn them when it has settled
     pg.settled().await?;
-    info.insert("phone_a".into(), left_top(&pg, "a").await?);
-    info.insert("phone_b".into(), left_top(&pg, "b").await?);
+    info.insert("phone_a".into(), left_top(&ui, "a").await?);
+    info.insert("phone_b".into(), left_top(&ui, "b").await?);
     // the column is the phone's own layout: where it draws each cell
-    info.insert("mobile_rects".into(), json!({"a": column_rect(&pg, "a").await?, "b": column_rect(&pg, "b").await?}));
+    info.insert("mobile_rects".into(), json!({"a": column_rect(&ui, "a").await?, "b": column_rect(&ui, "b").await?}));
     // the pin: B held on the screen's bottom, still there after the column scrolls
-    if let Some(body) = pg.rect(".agent-frame[data-id=b] .frame-body").await? {
+    let b = ui.cell("b");
+    if let Some(body) = b.body().rect().await? {
         // the head's chrome shows while the cell is pointed at
         pg.cdp("Input.dispatchMouseEvent", json!({"type": "mouseMoved", "x": body.x + 20.0, "y": body.y + 20.0})).await?;
         pg.settled().await?;
     }
-    let pin = pg.rect(".agent-frame[data-id=b] .frame-head .pin").await?;
+    let pin = b.part("pin").rect().await?;
     info.insert("pin_chip".into(), pin.map_or(Value::Null, |p| json!({"x": p.x, "y": p.y, "w": p.w, "h": p.h})));
     if let Some(p) = pin {
         let (x, y) = p.center();
         pg.cdp("Input.dispatchMouseEvent", json!({"type": "mouseMoved", "x": x, "y": y})).await?;
-        pg.mouse("mousePressed", x, y, 1, 0).await?;
-        pg.mouse("mouseReleased", x, y, 1, 0).await?;
+        b.control("pin").await?;
     }
-    pg.until("document.querySelector('.agent-frame[data-id=b]')?.classList.contains('pinned')", 10.0).await?;
-    let bottom = "(()=>{const r=document.querySelector('.agent-frame[data-id=b]').getBoundingClientRect(); return [Math.round(r.left), Math.round(r.bottom), Math.round(r.width)]})()";
-    info.insert("pinned_at".into(), pg.js(bottom).await?);
+    ui.until(10.0, || b.pinned()).await?;
+    info.insert("pinned_at".into(), left_bottom_width(b.frame().rect().await?));
     // the canvas as drawn (a headless window is at least ~500px wide)
-    info.insert(
-        "canvas_box".into(),
-        pg.js("(()=>{const r=document.getElementById('canvas').getBoundingClientRect(); return [Math.round(r.width), Math.round(r.bottom)]})()").await?,
-    );
+    let pane = ui.canvas().pane().rect().await?;
+    info.insert("canvas_box".into(), pane.map_or_else(|| json!([]), |r| json!([r.w.round(), (r.y + r.h).round()])));
     // the column fills the width edge to edge (the column is flat, owner 2026-10-12) and its chrome shows without hover
-    info.insert("a_screen_w".into(), pg.js("Math.round(document.querySelector('.agent-frame[data-id=a]').getBoundingClientRect().width)").await?);
-    info.insert("a_head_opacity".into(), pg.js("getComputedStyle(document.querySelector('.agent-frame[data-id=a] > .frame-head')).opacity").await?);
+    let a = ui.cell("a");
+    info.insert("a_screen_w".into(), a.frame().rect().await?.map_or(Value::Null, |r| json!(r.w.round())));
+    info.insert("a_head_opacity".into(), json!(a.part("frame-head").style("opacity").await?));
     // the wheel over A's head bar (no gutter now; an iframe takes its own wheel)
-    let head = pg.rect(".agent-frame[data-id=a] > .frame-head").await?;
+    let head = a.part("frame-head").rect().await?;
     let wheel_x = head.map_or(0.0, |h| h.x) + 12.0;
     pg.cdp("Input.dispatchMouseEvent", json!({"type": "mouseWheel", "x": wheel_x, "y": head.map_or(0.0, |h| h.y) + 16.0, "deltaX": 0, "deltaY": 300})).await?;
     pg.settled().await?;
-    info.insert("pinned_after_scroll".into(), pg.js(bottom).await?);
-    info.insert("phone_a_after_scroll".into(), left_top(&pg, "a").await?);
-    info.insert("a_top_after_scroll".into(), pg.js("document.querySelector('.agent-frame[data-id=a]').getBoundingClientRect().top").await?);
+    info.insert("pinned_after_scroll".into(), left_bottom_width(b.frame().rect().await?));
+    info.insert("phone_a_after_scroll".into(), left_top(&ui, "a").await?);
+    info.insert("a_top_after_scroll".into(), a.frame().rect().await?.map_or(Value::Null, |r| json!(r.y)));
     rig.close_page(pg).await
 }
 
 async fn desktop(rig: &mut Rig, info: &mut Map<String, Value>) -> Result<()> {
     let pg = rig.page(1500, 950, &[]).await?;
-    pg.until("document.querySelectorAll('.agent-frame').length === 2", 20.0).await?;
+    let ui = Ui::new(&pg);
+    frames(&ui, 2).await?;
     // the sidebar comes after the frames and moves the canvas over once drawn: measure after it is drawn
-    pg.until("(s => !!s && !s.hidden && s.getBoundingClientRect().width > 1)(document.getElementById('side'))", 20.0).await?;
+    let list = ui.agents_list();
+    ui.until(20.0, || list.shown()).await?;
     pg.settled().await?;
-    info.insert("desk_a".into(), left_top(&pg, "a").await?);
+    info.insert("desk_a".into(), left_top(&ui, "a").await?);
     rig.close_page(pg).await
 }
 

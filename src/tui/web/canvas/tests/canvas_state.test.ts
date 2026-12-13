@@ -31,6 +31,7 @@ import {
   moveToOf,
   pinnedBox,
   planOf,
+  pressedOf,
   presetsOf,
   refitOf,
   remade,
@@ -326,6 +327,18 @@ test("col: the shown cells stacked at the column's x and width; a minimized one 
   assert.equal(p.pinnedId, "b", "the first pinned cell in order");
   assert.deepEqual(p.frames.map((f) => [f.pinned, f.pinOn]), [[false, false], [true, true], [false, true]]);
   assert.deepEqual(p.frames.map((f) => f.minimized), [false, true, false]);
+});
+
+test("the head controls a frame shows pressed: its pin on, minimized, full; each both ways", () => {
+  const col = planOf(model([cell("a", { pin: true }), cell("b", { min: true })]), "col", PANE);
+  assert.deepEqual(col.frames.map((f) => pressedOf(f)), [
+    [["pin", true], ["min", false], ["max", false]],
+    [["pin", false], ["min", true], ["max", false]],
+  ]);
+  const full = planOf(model([cell("a"), cell("b", { max: true })]), "spatial", PANE);
+  assert.deepEqual(full.frames.map((f) => [f.id, pressedOf(f)]), [["b", [["pin", false], ["min", false], ["max", true]]]]);
+  const fit = planOf(model([cell("a", { max: true })]), "fit", PANE);
+  assert.deepEqual(pressedOf(fit.frames[0]!), [["pin", false], ["min", false], ["max", false]], "fit is not the full view");
 });
 
 test("full view (spatial or col): the maximized cell alone at its own place; the hint names it; the hash is its id", () => {

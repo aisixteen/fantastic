@@ -139,4 +139,103 @@ mod tests {
         assert!(w.starts_with("(async () => {") && w.contains("const hit = ") && w.contains("{ok: await (one("));
         assert!(w.contains("catch (e) { return {err:"));
     }
+
+    // ── the prelude's checks, run (node, over a stand-in page) ───────────────────
+
+    /// A stand-in page for the prelude: elements with a box, a visibility, a parent and an
+    /// optional shadow root; `document.elementFromPoint` answers the element `TOP` names.
+    const STAND_IN: &str = r#"
+class El {
+  constructor(name, part, box, opts = {}) {
+    this.name = name; this.tagName = 'DIV'; this.nodeType = 1; this.dataset = part ? {part} : {};
+    this.b = box; this.visible = opts.visible !== false; this.kids = []; this.parentNode = null;
+    this.shadowRoot = null; this.part = part; this.childNodes = [];
+  }
+  add(k) { k.parentNode = this; this.kids.push(k); return k; }
+  getBoundingClientRect() { return {x: this.b[0], y: this.b[1], width: this.b[2], height: this.b[3]}; }
+  checkVisibility() { return this.visible; }
+  matches(sel) { const m = /^\[data-part="(.*)"\]$/.exec(sel); return !!m && this.part === m[1]; }
+  querySelectorAll(sel) {
+    const out = [];
+    const walk = (e) => { for (const k of e.kids) { if (sel === '*' || k.matches(sel)) out.push(k); walk(k); } };
+    walk(this);
+    return out;
+  }
+}
+const root = new El('root', null, [0, 0, 800, 600]);
+globalThis.innerWidth = 800; globalThis.innerHeight = 600;
+const frame = root.add(new El('frame', 'frame', [100, 100, 200, 100]));
+const button = frame.add(new El('button', 'max', [110, 110, 20, 20]));
+const flat = root.add(new El('flat', 'flat', [10, 10, 0, 0]));
+const hidden = root.add(new El('hidden', 'hidden', [10, 10, 30, 30], {visible: false}));
+const away = root.add(new El('away', 'away', [900, 10, 30, 30]));
+const under = root.add(new El('under', 'under', [400, 400, 40, 40]));
+const cover = root.add(new El('cover', 'cover', [390, 390, 80, 80]));
+const host = root.add(new El('host', 'host', [500, 100, 100, 100]));
+host.shadowRoot = new El('#shadow', null, [500, 100, 100, 100]);
+host.shadowRoot.nodeType = 11; host.shadowRoot.parentNode = null; host.shadowRoot.host = host;
+const inner = host.shadowRoot.add(new El('inner', 'inner', [520, 120, 40, 40]));
+host.shadowRoot.elementFromPoint = (x, y) => inner;
+const at = (x, y) => [inner, button, under, cover, frame, host].find((e) => { if (e === under) return false; const r = e.b; return x >= r[0] && y >= r[1] && x < r[0] + r[2] && y < r[1] + r[3]; }) || root;
+globalThis.document = {querySelectorAll: (s) => root.querySelectorAll(s), elementFromPoint: (x, y) => at(x, y), activeElement: null};
+"#;
+
+    /// `cases` (JS expressions over the prelude and the stand-in) run in node: each one's
+    /// `{ok}` or `{err}`, in order.
+    fn in_node(cases: &[&str]) -> Vec<Value> {
+        use std::io::Write as _;
+        let body: Vec<String> = cases.iter().map(|c| format!("(() => {{ try {{ return {{ok: ({c})}}; }} catch (e) {{ return {{err: String(e && e.message || e)}}; }} }})()")).collect();
+        let script = format!("{STAND_IN}\n{PRELUDE}\nconsole.log(JSON.stringify([{}]));\n", body.join(",\n"));
+        let mut child = std::process::Command::new("node")
+            .arg("-")
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .unwrap_or_else(|e| panic!("the prelude's checks run in node, which did not start ({e}): put node on the PATH"));
+        child.stdin.take().expect("a piped stdin").write_all(script.as_bytes()).expect("the script is written");
+        let out = child.wait_with_output().expect("node ran");
+        assert!(out.status.success(), "node failed: {}", String::from_utf8_lossy(&out.stderr));
+        serde_json::from_slice(&out.stdout).unwrap_or_else(|e| panic!("node answered no JSON ({e}): {}", String::from_utf8_lossy(&out.stdout)))
+    }
+
+    fn err_of(v: &Value) -> String {
+        v.get("err").and_then(Value::as_str).unwrap_or_else(|| panic!("no error: {v}")).to_string()
+    }
+
+    #[test]
+    fn a_click_lands_only_on_the_top_drawn_element_in_the_viewport() {
+        let got = in_node(&[
+            "hit(button)",
+            "hit(inner)",
+            "hit(flat)",
+            "hit(hidden)",
+            "hit(away)",
+            "hit(under)",
+        ]);
+        assert_eq!(got[0]["ok"], json!({"x": 120, "y": 120}), "the top element at its centre is hit: {:?}", got[0]);
+        assert_eq!(got[1]["ok"], json!({"x": 540, "y": 140}), "an element in a shadow root is the top one through its host: {:?}", got[1]);
+        assert_eq!(err_of(&got[2]), "it has no box");
+        assert_eq!(err_of(&got[3]), "it is not visible");
+        assert!(err_of(&got[4]).contains("outside the 800x600 viewport"), "{:?}", got[4]);
+        let covered = err_of(&got[5]);
+        assert!(covered.contains("covered by [data-part=cover]"), "the error names what covers it: {covered}");
+    }
+
+    #[test]
+    fn a_step_that_reaches_nothing_fails_and_names_the_step() {
+        let got = in_node(&[
+            r#"one(['[data-part="frame"]', '[data-part="max"]']).name"#,
+            r#"one(['[data-part="nope"]'])"#,
+            r#"one(['[data-part="frame"]', '[data-part="nope"]'])"#,
+            r#"opt(() => one(['[data-part="nope"]']))"#,
+        ]);
+        assert_eq!(got[0]["ok"], "button");
+        assert_eq!(err_of(&got[1]), r#"no [data-part="nope"] on the page"#);
+        assert_eq!(err_of(&got[2]), r#"no [data-part="nope"] in [data-part="frame"]"#, "the miss names the steps it took");
+        assert_eq!(got[3]["ok"], Value::Null, "a read answers null where an action fails");
+        // the driver's step name rides on every failure
+        let e = answer("click [data-part=\"under\"]", json!({"err": err_of(&in_node(&["hit(under)"])[0])})).unwrap_err().to_string();
+        assert!(e.starts_with("ui step `click [data-part=\"under\"]` failed: ") && e.contains("covered"), "{e}");
+    }
 }

@@ -12,6 +12,7 @@
 use fantastic_e2e::browser::rig::Rig;
 use fantastic_e2e::cdp::Page;
 use fantastic_e2e::probe::{Ctx, Probe};
+use fantastic_e2e::ui::Ui;
 use fantastic_e2e::verdict::Outcome;
 use fantastic_e2e::Result;
 use serde_json::{json, Map, Value};
@@ -38,10 +39,9 @@ fn cell(i: i64) -> Value {
 }
 
 const FPS: &str = "new Promise(res=>{let n=0;const t=performance.now();const f=()=>{n++; if(performance.now()-t<1000) requestAnimationFrame(f); else res(n)}; requestAnimationFrame(f)})";
-const HEAD_SHOWN: &str = "(id)=>getComputedStyle(document.querySelector(`.agent-frame[data-id=\"${id}\"] > .frame-head`)).opacity";
-const GEO: &str = "(id)=>{const f=document.querySelector(`.agent-frame[data-id=\"${id}\"]`); return ['left','top','width','height'].map(k=>parseFloat(f.style[k]))}";
 const COUNT: &str = "(()=>{window.__n=0; window.__t0=performance.now(); const f=()=>{window.__n++; requestAnimationFrame(f)}; if(!window.__counting){window.__counting=1; requestAnimationFrame(f)}})()";
-const FRAME: &str = "document.querySelector('.agent-frame[data-id=c1]')";
+/// The cell whose ▁ and ⤢ buttons are pressed.
+const BUTTONS: &str = "c1";
 
 async fn mv(pg: &Page, x: f64, y: f64) -> Result<()> {
     pg.cdp("Input.dispatchMouseEvent", json!({"type": "mouseMoved", "x": x, "y": y})).await?;
@@ -79,16 +79,24 @@ async fn sample(pg: &Page, profile: &str, sweep: bool, secs: f64, cpu: &mut Vec<
     Ok((fps, mean.round_ties_even() as i64))
 }
 
-async fn state(pg: &Page) -> Result<Value> {
-    pg.js(&format!(
-        "({{min: {FRAME}.classList.contains('minimized'), full: {FRAME}.classList.contains('full') && document.getElementById('canvas').classList.contains('full-view'), hash: location.hash, glyph: {FRAME}.querySelector(':scope > .frame-head .max').textContent}})"
-    ))
-    .await
+/// The head's opacity on cell `id` (`1`: its chrome shows).
+async fn head_shown(ui: &Ui<'_>, id: &str) -> Result<Value> {
+    Ok(json!(ui.cell(id).part("frame-head").style("opacity").await?))
 }
 
-async fn btn(pg: &Page, b: &str) -> Result<()> {
-    pg.js(&format!("{FRAME}.querySelector(':scope > .frame-head .{b}').click()")).await?;
-    Ok(())
+/// Where the canvas placed cell `id`, `[x, y, w, h]` (`null` when absent).
+async fn geo(ui: &Ui<'_>, id: &str) -> Result<Value> {
+    Ok(json!(ui.cell(id).placed().await?))
+}
+
+async fn state(ui: &Ui<'_>) -> Result<Value> {
+    let c = ui.cell(BUTTONS);
+    Ok(json!({
+        "min": c.minimized().await?,
+        "full": c.full().await? && ui.canvas().full_view().await?,
+        "hash": ui.page().js("location.hash").await?,
+        "glyph": c.part("max").text().await?,
+    }))
 }
 
 fn best(v: &[(i64, i64)]) -> (i64, i64) {
@@ -103,43 +111,51 @@ fn best(v: &[(i64, i64)]) -> (i64, i64) {
 
 async fn run(rig: &mut Rig, info: &mut Map<String, Value>) -> Result<()> {
     let pg = rig.page(1400, 900, &[]).await?;
-    pg.until("document.querySelectorAll('.agent-frame').length === 6", 20.0).await?;
+    let ui = Ui::new(&pg);
+    ui.until(20.0, || async { Ok(ui.canvas().cells().await?.len() == 6) }).await?;
     // the sidebar comes after the frames (the presets name it; its box shows before its renderer
     // fills it) and moves the canvas over once drawn: measure after it is drawn
-    pg.until("(s => !!s && !s.hidden && s.getBoundingClientRect().width > 1)(document.getElementById('side'))", 20.0).await?;
+    let list = ui.agents_list();
+    ui.until(20.0, || list.shown()).await?;
     rig.web_call(CANVAS, CANVAS, json!({"type": "bg", "source": BG})).await?;
     pg.settled().await?;
-    pg.until("!!document.querySelector('.agent-frame[data-id=c0] .frame-body')", 10.0).await?;
-    let body = pg.rect(".agent-frame[data-id=c0] .frame-body").await?.ok_or("no c0 body")?;
+    let c0 = ui.cell("c0").body();
+    ui.until(10.0, || c0.present()).await?;
+    let body = c0.rect().await?.ok_or("no c0 body")?;
     info.insert("c0".into(), json!({"x": body.x, "y": body.y, "w": body.w, "h": body.h}));
-    info.insert("frames_at_measure".into(), pg.js("[...document.querySelectorAll('.agent-frame')].map(f=>f.dataset.id+':'+!!f.querySelector('.frame-body'))").await?);
+    let mut at_measure = Vec::new();
+    for id in ui.canvas().cells().await? {
+        at_measure.push(format!("{id}:{}", ui.cell(&id).body().present().await?));
+    }
+    info.insert("frames_at_measure".into(), json!(at_measure));
     // 1. the pointer 10px ABOVE the cell and 10px RIGHT of it: the chrome shows
     mv(&pg, 700.0, 880.0).await?;
     pg.settled().await?;
-    info.insert("head_away".into(), pg.js(&format!("({HEAD_SHOWN})('c0')")).await?);
+    info.insert("head_away".into(), head_shown(&ui, "c0").await?);
     mv(&pg, body.x + 60.0, body.y - 38.0).await?;
     pg.settled().await?;
-    info.insert("head_above".into(), pg.js(&format!("({HEAD_SHOWN})('c0')")).await?);
+    info.insert("head_above".into(), head_shown(&ui, "c0").await?);
     mv(&pg, 700.0, 880.0).await?;
     pg.settled().await?;
     mv(&pg, body.x + body.w + 10.0, body.y + 60.0).await?;
     pg.settled().await?;
-    info.insert("head_right".into(), pg.js(&format!("({HEAD_SHOWN})('c0')")).await?);
+    info.insert("head_right".into(), head_shown(&ui, "c0").await?);
     // 2. every corner resizes; the opposite corner stays
     let mut corners = Map::new();
     for (corner, dx, dy) in [("nw", -30.0, -20.0), ("ne", 30.0, -20.0), ("sw", -30.0, 20.0), ("se", 30.0, 20.0)] {
-        let before = pg.js(&format!("({GEO})('c4')")).await?;
-        let fr = pg.rect(".agent-frame[data-id=c4] .frame-body").await?.ok_or("no c4 body")?;
+        let c4 = ui.cell("c4");
+        let before = geo(&ui, "c4").await?;
+        let fr = c4.body().rect().await?.ok_or("no c4 body")?;
         mv(&pg, fr.x + 40.0, fr.y + 40.0).await?;
         pg.settled().await?;
-        let h = pg.rect(&format!(".agent-frame[data-id=c4] > .resize-handle.{corner}")).await?.ok_or("no resize handle")?;
+        let h = c4.part(&format!("resize:{corner}")).rect().await?.ok_or("no resize handle")?;
         let (cx, cy) = (h.x + h.w / 2.0, h.y + h.h / 2.0);
         mv(&pg, cx, cy).await?;
         pg.mouse("mousePressed", cx, cy, 1, 0).await?;
         pg.cdp("Input.dispatchMouseEvent", json!({"type": "mouseMoved", "x": cx + dx, "y": cy + dy, "buttons": 1})).await?;
         pg.mouse("mouseReleased", cx + dx, cy + dy, 1, 0).await?;
         pg.settled().await?;
-        let after = pg.js(&format!("({GEO})('c4')")).await?;
+        let after = geo(&ui, "c4").await?;
         corners.insert(corner.into(), json!([before, after]));
     }
     info.insert("corners".into(), Value::Object(corners));
@@ -165,18 +181,19 @@ async fn run(rig: &mut Rig, info: &mut Map<String, Value>) -> Result<()> {
     info.insert("samples".into(), json!({"rest": rests, "sweep": sweeps}));
     // 4. the ▁ and ⤢ buttons on c1
     let mut steps = Map::new();
-    btn(&pg, "min").await?;
-    pg.until(&format!("{FRAME}.classList.contains('minimized')"), 5.0).await?;
-    steps.insert("min".into(), state(&pg).await?);
-    btn(&pg, "min").await?;
-    pg.until(&format!("!{FRAME}.classList.contains('minimized')"), 5.0).await?;
-    steps.insert("unmin".into(), state(&pg).await?);
-    btn(&pg, "max").await?;
-    pg.until(&format!("{FRAME}.classList.contains('full')"), 5.0).await?;
-    steps.insert("max".into(), state(&pg).await?);
-    btn(&pg, "max").await?;
-    pg.until("!document.getElementById('canvas').classList.contains('full-view')", 5.0).await?;
-    steps.insert("back".into(), state(&pg).await?);
+    let c1 = ui.cell(BUTTONS);
+    c1.control("min").await?;
+    ui.until(5.0, || c1.minimized()).await?;
+    steps.insert("min".into(), state(&ui).await?);
+    c1.control("min").await?;
+    ui.until(5.0, || async { Ok(!c1.minimized().await?) }).await?;
+    steps.insert("unmin".into(), state(&ui).await?);
+    c1.control("max").await?;
+    ui.until(5.0, || c1.full()).await?;
+    steps.insert("max".into(), state(&ui).await?);
+    c1.control("max").await?;
+    ui.until(5.0, || async { Ok(!ui.canvas().full_view().await?) }).await?;
+    steps.insert("back".into(), state(&ui).await?);
     info.insert("buttons".into(), Value::Object(steps));
     info.insert("console".into(), json!(pg.logs().into_iter().filter(|x| !x.contains("WebGL")).take(6).collect::<Vec<_>>()));
     rig.close_page(pg).await
