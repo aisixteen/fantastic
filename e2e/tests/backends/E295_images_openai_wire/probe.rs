@@ -104,12 +104,12 @@ async fn steps(hk: &HostKernel, mock: &Mock, c: &mut Checks) -> Result<()> {
         let rec = hk.create(prec).await?;
         c.need(rec["id"] == pid.as_str(), format!("{backend}: create provider: {}", short(&rec, 200)));
         // what each model takes, in the provider's config: a `setting` row under ITS key in
-        // the store (a store keeps each caller's rows apart): written as root, then copied
+        // the store (a store keeps each caller's rows apart): written by the host's own caller (`rest`), then copied
         let caps = json!({SEES: {"images": true, "max_images": 2}, BLIND: {"images": false}});
         let row = json!({"type": "append", "rows": [{"kind": "setting", "name": "capabilities", "value": caps}]});
         let w = hk.send("memory", row).await?;
         let ids = w["ids"].clone();
-        let r = hk.send("memory", json!({"type": "copy", "from": hk.root_id, "to": pid, "ids": ids})).await?;
+        let r = hk.send("memory", json!({"type": "copy", "from": "rest", "to": pid, "ids": ids})).await?;
         c.need(ids.is_array() && r.get("error").is_none(), format!("{backend}: the capabilities setting is written: {} {}", short(&w.data, 120), short(&r.data, 200)));
         let caps = hk.send(&pid, json!({"type": "capabilities"})).await?;
         c.need(caps["capabilities"][SEES]["images"] == true && caps["capabilities"][BLIND]["images"] == false,
