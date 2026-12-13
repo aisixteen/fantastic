@@ -1,0 +1,9 @@
+# WHAT to measure and HOW LONG to allow — never a model or an endpoint. Scripted: no model.
+id: view_group
+group: canvas
+title: "view groups (#1099): a cell dragged onto another's centre makes tabs, onto an edge a split; a tab switch keeps the stream live; a drag out undocks; a reload keeps the group"
+runner: probe.rs
+costs: free
+limits:
+  seconds: 300
+env: {}

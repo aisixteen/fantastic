@@ -15,9 +15,10 @@
     "noEmit": true,
     "lib": ["ESNext", "DOM", "DOM.Iterable"],
     "skipLibCheck": true,
+    "allowJs": true,
     "resolveJsonModule": true
   },
-  "include": ["src/**/*.ts"],
+  "include": ["src/**/*.ts", "src/bundles/canvas/*.js"],
   // the esbuild-only entry: its css default import is typed by no one
   "exclude": ["src/bundle.ts"]
 }

@@ -143,7 +143,7 @@ button:focus-visible,input:focus-visible{outline:2px solid var(--fc-color-accent
 
 // THE PARTS this renderer draws (`data-part`, #921): what the e2e driver addresses. A row
 // stands for an agent (`data-agent`) or a file (`file:<path>`); a row is selected by `aria-selected`.
-var PARTS = ["title", "agents-scroll", "agents-list", "waiting", "filter", "files-switch", "full-switch", "tree", "pins", "agent-row:", "file:", "row-main", "row-open", "row-line", "row-badge", "row-word"];
+var PARTS = ["title", "agents-scroll", "agents-list", "waiting", "filter", "files-switch", "full-switch", "tree", "pins", "agent-row:", "file:", "row-main", "row-open", "row-line", "row-badge", "row-word", "in-group"];
 var MARKUP = `
 <header class="head"><h1 id="ttl" data-part="title">Agents</h1></header>
 <div class="split">
@@ -451,6 +451,15 @@ function restoredInto(st, m, me) {
   if (m.state && m.state.folded !== undefined) { out.folded = r.folded; out.open = r.open; out.filesOn = r.filesOn; out.full = r.full; }
   return out;
 }
+// THE VIEW GROUPS' MARKS (#1099): the canvas says on the topic which agents are docked in a group,
+// `{type: "groups", marks: {member: group}}`; null when `m` is no such message. A group is one row of its
+// own; its members stay where they are in the tree and carry the mark "in group".
+function groupsFrom(m) {
+  if (!m || m.type !== "groups" || !m.marks || typeof m.marks !== "object") return null;
+  var out = {};
+  Object.keys(m.marks).forEach(function (k) { if (typeof m.marks[k] === "string") out[k] = m.marks[k]; });
+  return out;
+}
 // a map of flags with `key` flipped (a fold, an open folder)
 function flipped(map, key) {
   var out = {};
@@ -579,7 +588,7 @@ export function mount(ctx) {
   try { CSS.registerProperty({ name: "--ray", syntax: "<angle>", initialValue: "0deg", inherits: false }); } catch (e) {}
 
   var ME = ctx.id;
-  var st = { filesRoot: "", full: false, root: null, chats: {}, status: {}, lines: {}, inq: [], folded: {}, selected: "", selPath: "", filesOn: false, open: {}, lists: {}, filter: "", first: false };
+  var st = { filesRoot: "", full: false, root: null, chats: {}, status: {}, lines: {}, inq: [], folded: {}, selected: "", selPath: "", filesOn: false, open: {}, lists: {}, filter: "", first: false, inGroup: {} };
   var watching = {};
   var $ = function (id) { return ctx.root.getElementById(id); };
   // an AI agent's face (the design's robot head, a small png inline: the view loads nothing)
@@ -662,6 +671,7 @@ export function mount(ctx) {
       if (row.count) line.appendChild(el("span", "cnt", row.count));
       two.appendChild(line);
     }
+    if (st.inGroup[row.id]) { var mark = el("span", "tag", "in group"); mark.title = "shown in " + st.inGroup[row.id]; mark.dataset.part = "in-group"; two.appendChild(mark); }
     b.appendChild(two);
     if (row.age) b.appendChild(el("span", "age", row.age));
     if (row.folded && row.asksBelow > 0) b.appendChild(el("span", "asks", row.asksBelow + " asks"));
@@ -857,6 +867,8 @@ export function mount(ctx) {
   function clock() { paintWait(); paintTree(); paintPins(); }
   // the host sends what it kept of the last visit (`restore`, on the same topic), after this view says `ready`
   var offBus = ctx.bus.on(TOPIC, function (m) {
+    var g = groupsFrom(m);
+    if (g) { st.inGroup = g; paintTree(); paintPins(); return; }
     var r = restoredInto(st, m, ME);
     if (!r) return;
     Object.assign(st, r);

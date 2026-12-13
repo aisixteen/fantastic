@@ -110,6 +110,8 @@ fn registry_with(state: &std::path::Path, extras: &[crate::Extra]) -> BundleRegi
     reg.register(fantastic_sidebar::HANDLER_MODULE, fantastic_sidebar::SidebarBundle);
     reg.register(fantastic_kernels::HANDLER_MODULE, fantastic_kernels::KernelsBundle);
     reg.register(fantastic_agents::HANDLER_MODULE, fantastic_agents::AgentsBundle);
+    // A VIEW GROUP (#1099): a cell showing several agents' views in tabs and splits.
+    reg.register(fantastic_view_group::HANDLER_MODULE, fantastic_view_group::ViewGroupBundle);
     // THE CANVAS, host side: its node `canvas_root` — creates and deletes its
     // the cells' backends and spawns AI cells from the user's
     // saved set-ups (`kern/backend`).
@@ -628,6 +630,7 @@ mod tests {
             "relay_connector.tools",
             "scheduler.tools",
             "sidebar.tools",
+            "view_group.tools",
             "kernels.tools",
             "agents.tools",
             "sqlite_store.tools",

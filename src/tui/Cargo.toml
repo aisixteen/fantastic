@@ -65,6 +65,7 @@ fantastic-user = { path = "bundles/fantastic-user" }
 # THE SIDEBAR'S THREE AGENTS (#871): the column and its two lists, bundles of their own.
 fantastic-agents = { path = "bundles/fantastic-agents" }
 fantastic-kernels = { path = "bundles/fantastic-kernels" }
+fantastic-view-group = { path = "bundles/fantastic-view-group" }
 fantastic-sidebar = { path = "bundles/fantastic-sidebar" }
 # `canvas.tools` (#932, #845): the canvas node's agent, moved out of `kern/backend`.
 fantastic-canvas = { path = "bundles/fantastic-canvas" }

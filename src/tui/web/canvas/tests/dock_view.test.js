@@ -1,0 +1,157 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+
+// THE DOCK'S VIEW (#1099), in a fake DOM: the boxes of a tree, a tab click, a layout that changes
+// its tab or its sizes (the leaves stay mounted: a stream stays live), one that changes its shape.
+
+class Cls {
+  constructor() {
+    this.s = new Set();
+  }
+  toggle(c, on) {
+    if (on === undefined ? !this.s.has(c) : on) this.s.add(c);
+    else this.s.delete(c);
+  }
+  add(c) {
+    this.s.add(c);
+  }
+  remove(c) {
+    this.s.delete(c);
+  }
+  contains(c) {
+    return this.s.has(c);
+  }
+}
+class El {
+  constructor(tag) {
+    this.tag = tag;
+    this.children = [];
+    this.parent = null;
+    this.dataset = {};
+    this.attrs = {};
+    this.style = {};
+    this.handlers = {};
+    this.classList = new Cls();
+    this.text = "";
+  }
+  set className(v) {
+    this.classList = new Cls();
+    for (const c of v.split(" ").filter(Boolean)) this.classList.add(c);
+  }
+  set textContent(v) {
+    this.text = v;
+  }
+  get textContent() {
+    return this.text;
+  }
+  append(...cs) {
+    cs.forEach((c) => this.appendChild(c));
+  }
+  appendChild(c) {
+    c.remove();
+    c.parent = this;
+    this.children.push(c);
+    return c;
+  }
+  replaceChildren(...cs) {
+    this.children.forEach((c) => (c.parent = null));
+    this.children = [];
+    this.append(...cs);
+  }
+  remove() {
+    if (this.parent !== null) this.parent.children = this.parent.children.filter((c) => c !== this);
+    this.parent = null;
+  }
+  setAttribute(k, v) {
+    this.attrs[k] = v;
+  }
+  addEventListener(ev, fn) {
+    this.handlers[ev] = fn;
+  }
+  getBoundingClientRect() {
+    return { left: 0, top: 0, right: 400, bottom: 300, width: 400, height: 300 };
+  }
+  setPointerCapture() {}
+  find(pred, out = []) {
+    if (pred(this)) out.push(this);
+    this.children.forEach((c) => c.find(pred, out));
+    return out;
+  }
+}
+globalThis.document = { createElement: (t) => new El(t) };
+globalThis.window = { addEventListener() {}, removeEventListener() {} };
+
+const { mountDock } = await import("../src/bundles/canvas/dock_view.js");
+const leaf = (id) => ({ kind: "leaf", id });
+
+function world(tree) {
+  const log = [];
+  const ears = new Set();
+  const state = { tree, edits: [], mounts: [], offs: [], drops: [] };
+  const backend = {
+    layout: () => state.tree,
+    onLayout: (f) => (ears.add(f), () => ears.delete(f)),
+    edit: (t) => state.edits.push(t),
+    leaf: (id) => (state.mounts.push(id), () => state.offs.push(id)),
+    title: (id) => `T-${id}`,
+    drop: (d) => state.drops.push(d),
+    out: (d) => state.drops.push({ out: d }),
+  };
+  const dnd = { register: (id) => (log.push(`reg ${id}`), () => log.push(`unreg ${id}`)), hit: () => null, over: () => null, end: () => {} };
+  const host = new El("div");
+  const root = new El("root");
+  const off = mountDock({ host, root, backend, dnd, id: "g1" });
+  return { host, root, state, dnd, log, off, set: (t) => ears.forEach((f) => f(t)) };
+}
+
+const tabsOf = (ids, active) => ({ kind: "tabs", active, items: ids.map(leaf) });
+const part = (el, name) => el.find((e) => e.dataset.part === name);
+
+test("tabs: a strip of one tab per item, the active one selected and its page on; a leaf in tabs has no head of its own", () => {
+  const w = world(tabsOf(["a", "b"], 1));
+  const dock = part(w.host, "dock")[0];
+  assert.equal(dock.dataset.agent, "g1");
+  const tabs = part(w.host, "tab:a").concat(part(w.host, "tab:b"));
+  assert.deepEqual(tabs.map((t) => [t.dataset.agent, t.text, t.attrs["aria-selected"]]), [["a", "T-a", "false"], ["b", "T-b", "true"]]);
+  assert.equal(part(w.host, "leaf").length, 2);
+  assert.ok(part(w.host, "leaf").every((l) => l.classList.contains("in-tabs")));
+  assert.deepEqual(w.state.mounts, ["a", "b"], "both are mounted, the one shown or not");
+  const pages = w.host.find((e) => e.classList.contains("dock-page"));
+  assert.deepEqual(pages.map((p) => p.classList.contains("on")), [false, true]);
+});
+
+test("a tab click shows it and is the page's own edit; nothing is mounted again", () => {
+  const w = world(tabsOf(["a", "b"], 0));
+  part(w.host, "tab:b")[0].handlers["click"]();
+  assert.deepEqual(w.state.edits, [tabsOf(["a", "b"], 1)]);
+  assert.deepEqual(w.state.mounts, ["a", "b"], "the stream stays live: no leaf was made again");
+  assert.deepEqual(w.state.offs, []);
+  assert.equal(part(w.host, "tab:b")[0].attrs["aria-selected"], "true");
+});
+
+test("a layout of the same shape (another tab, other sizes) patches in place; a new shape builds the boxes again but keeps the leaves it still has", () => {
+  const w = world({ kind: "split", dir: "row", sizes: [0.5, 0.5], items: [leaf("a"), tabsOf(["b", "c"], 0)] });
+  const lA = part(w.host, "leaf").find((l) => l.dataset.agent === "a");
+  w.set({ kind: "split", dir: "row", sizes: [0.7, 0.3], items: [leaf("a"), tabsOf(["b", "c"], 1)] });
+  assert.deepEqual(w.state.mounts, ["a", "b", "c"], "no leaf was made again");
+  assert.equal(part(w.host, "leaf").find((l) => l.dataset.agent === "a"), lA, "the same element");
+  const grow = w.host.find((e) => e.classList.contains("dock-part")).map((p) => p.style.flexGrow);
+  assert.deepEqual(grow, ["0.7", "0.3"]);
+  // c is taken out, d comes in on the left: a new shape
+  w.set({ kind: "split", dir: "col", sizes: [0.5, 0.5], items: [leaf("d"), leaf("a")] });
+  assert.deepEqual(w.state.mounts, ["a", "b", "c", "d"]);
+  assert.deepEqual(w.state.offs.sort(), ["b", "c"], "a leaf that left is unmounted");
+  assert.ok(w.log.includes("unreg b") && w.log.includes("reg d"));
+  assert.equal(part(w.host, "leaf").find((l) => l.dataset.agent === "a"), lA, "a stays, though the boxes changed");
+  assert.equal(part(w.host, "leaf-head").length, 2, "in a split each leaf has a head");
+});
+
+test("a split draws a handle between its parts; no layout draws nothing; unmount takes every leaf down", () => {
+  const w = world({ kind: "split", dir: "row", sizes: [0.5, 0.5], items: [leaf("a"), leaf("b")] });
+  assert.equal(part(w.host, "dock-handle").length, 1);
+  w.set(null);
+  assert.equal(part(w.host, "leaf").length, 0);
+  assert.deepEqual(w.state.offs.sort(), ["a", "b"]);
+  w.off();
+  assert.equal(part(w.host, "dock").length, 0);
+});
