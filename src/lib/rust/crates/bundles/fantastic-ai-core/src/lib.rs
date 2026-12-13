@@ -3,6 +3,7 @@
 //! work (memory, folds, passes, routes) is the library's ([`fantastic_ai::chat`]).
 
 #![deny(missing_docs)]
+#![recursion_limit = "256"]
 
 pub mod chat_bundle;
 

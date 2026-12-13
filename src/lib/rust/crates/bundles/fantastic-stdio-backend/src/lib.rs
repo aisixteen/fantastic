@@ -23,6 +23,7 @@
 //! it is ignored, and `reflect` says so.
 
 #![deny(missing_docs)]
+#![recursion_limit = "256"]
 
 use async_trait::async_trait;
 use fantastic_ai::constants::DEFAULT_PASS_TOKENS;

@@ -27,6 +27,7 @@
 //! ([`BackendConfig::model_window`]), and a record may only name a smaller one.
 
 #![deny(missing_docs)]
+#![recursion_limit = "256"]
 
 pub mod engine;
 pub mod system;
