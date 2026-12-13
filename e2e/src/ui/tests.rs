@@ -79,6 +79,20 @@ fn the_parts_the_driver_addresses_are_declared_by_their_renderers() {
 }
 
 #[test]
+fn the_frame_controls_the_driver_reads_pressed_are_set_pressed_by_the_page() {
+    // Cell::pressed reads `aria-pressed` on pin, min and max; canvas.ts sets it from the plan's `pressedOf`
+    let canvas = std::fs::read_to_string(repo().join(PAGE_PARTS[0].0)).expect("canvas.ts");
+    assert!(canvas.contains("for (const [part, on] of pressedOf(v))") && canvas.contains(r#"setAttribute("aria-pressed", String(on))"#), "canvas.ts binds pressedOf to aria-pressed");
+    let state = std::fs::read_to_string(repo().join("src/tui/web/canvas/src/bundles/canvas/canvas_state.ts")).expect("canvas_state.ts");
+    let at = state.find("export const pressedOf").expect("canvas_state.ts declares pressedOf");
+    let decl = &state[at..at + state[at..].find("];").expect("pressedOf closes")];
+    for c in ["pin", "min", "max"] {
+        assert!(FRAME_CONTROLS.contains(&c), "{c} is a frame control");
+        assert!(decl.contains(&format!("[\"{c}\", v.")), "pressedOf says whether {c} is pressed: {decl}");
+    }
+}
+
+#[test]
 fn the_declarations_are_found_in_each_renderer() {
     assert_eq!(declared("x\nexport const PARTS = [\"a\", \"b:\"] as const;\n"), ["a", "b:"]);
     assert_eq!(declared("var PARTS = [\"kernels-list\", \"kernel:\"];"), ["kernels-list", "kernel:"]);
@@ -138,10 +152,8 @@ const NOT_MOVED: &[&str] = &[
     "E65_load",
     "E66_render_fidelity",
     "E68_html_bundle",
-    "E69_column",
     "E70_mobile_scroll",
     "E71_full_return",
-    "E73_cell_chrome",
     "E80_terminal_zoom_click",
     "E87_skins",
     "E88_terminal_renderer",

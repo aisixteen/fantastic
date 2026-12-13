@@ -10,6 +10,8 @@ description = "Filesystem-as-agent — text verbs, streams, list/delete/rename/m
 # Format helpers: repr/str/truthiness/OSError text.
 fantastic-bundle = { path = "../../fantastic-bundle" }
 fantastic-kernel = { path = "../../fantastic-kernel" }
+# THE one clamped disk surface every verb reads and writes through.
+fantastic-fs = { path = "../../fantastic-fs" }
 serde_json = { workspace = true }
 serde = { workspace = true }
 schemars = { workspace = true }
@@ -21,12 +23,7 @@ tokio = { workspace = true }
 # `watch_path`'s disk watcher — native events (FSEvents / inotify / kqueue).
 notify = "6"
 
-# `sys::unix` — `read_private`'s one open: O_NOFOLLOW | O_NONBLOCK, ELOOP, getuid.
-[target.'cfg(unix)'.dependencies]
-libc = { workspace = true }
-
-# `sys::windows` — the private-file contract on the handle: the token's SIDs, the
-# owner and DACL (`GetSecurityInfo` / `SetSecurityInfo`), the no-follow open.
+# `watch` — the Windows side of the disk watcher.
 [target.'cfg(windows)'.dependencies]
 windows-sys = { workspace = true, features = [
     "Win32_Foundation",
@@ -36,10 +33,6 @@ windows-sys = { workspace = true, features = [
     "Win32_System_SystemServices",
     "Win32_System_Threading",
 ] }
-
-[features]
-# the private-file test fixtures (set a mode, read it back) for a dependent crate's tests
-test-support = []
 
 [dev-dependencies]
 fantastic-kernel = { path = "../../fantastic-kernel", features = ["test-support"] }

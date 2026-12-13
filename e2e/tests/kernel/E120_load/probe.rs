@@ -18,13 +18,14 @@
 //!
 //! The numbers are REPORTED; the bounds only catch a gross regression (`BOUNDS`).
 
+use fantastic_e2e::ai::passes::follow;
 use fantastic_e2e::ai::toolparse::send_text;
 use fantastic_e2e::host::{ensure_runtime, runtime, HostKernel, KernelSpec};
 use fantastic_e2e::lines::{all, call};
 use fantastic_e2e::fixtures::{provider};
 use fantastic_e2e::mocks::{Mock, Request};
 use fantastic_e2e::probe::{Ctx, Probe};
-use fantastic_e2e::value::{short, truthy};
+use fantastic_e2e::value::short;
 use fantastic_e2e::verdict::{Checks, Outcome};
 use fantastic_e2e::{oslayer, Result};
 use futures_util::future::join_all;
@@ -244,13 +245,15 @@ async fn steps(hk: &HostKernel, m: &Mock, c: &mut Checks, nums: &mut Map<String,
         .map(|p| send_text(p, &json!({"type": "reflect", "tree": "none"})))
         .collect();
     m.reply_all([format!("Reflecting the pool.\n{}", calls.join("\n")), "Seen them all.\n{\"name\":\"done\",\"arguments\":{}}".to_string()]);
+    // the AI's passes, off its own `status` events: live before the send, so every pass is seen
+    let passes = follow(hk, AI, None).await?;
     let t_sent = Instant::now();
     let out = hk.send_timeout(AI, json!({"type": "send", "text": "reflect the pool"}), Duration::from_secs(300)).await?;
     c.need(out["accepted"] == true, format!("the send is acked: {}", short(&out, 160)));
 
     let end = t_sent + Duration::from_secs_f64(BOUND_BATCH_500 * 2.0);
-    // the pass carrying every reply is the MOCK'S arrival (its event); then the chain's
-    // end in `ps`, which pushes nothing (NO EVENT: read on a 20 ms grain)
+    // the pass carrying every reply is the MOCK'S arrival (its event); the batch is read
+    // when THAT pass ends, which the AI says itself (its `status` end, the n-th): no poll
     let replied = |m: &Mock| {
         let ps = m.passes();
         ps.len() >= 2 && {
@@ -261,10 +264,11 @@ async fn steps(hk: &HostKernel, m: &Mock, c: &mut Checks, nums: &mut Map<String,
         }
     };
     if m.until(replied, end.saturating_duration_since(Instant::now())).await {
-        while Instant::now() < end && !truthy(&json!(hk.quiet(&[AI]).await?)) {
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
+        // one model call per pass: the n-th arrival is the n-th pass; `end` is the guard
+        let n = u64::try_from(m.passes().len()).unwrap_or(u64::MAX);
+        passes.ended(n, end.saturating_duration_since(Instant::now())).await;
     }
+    passes.close();
     let batch_500 = t_sent.elapsed().as_secs_f64();
     nums.insert("batch_500".into(), json!(batch_500));
     let passes = m.passes();

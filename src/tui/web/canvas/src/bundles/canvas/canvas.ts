@@ -34,6 +34,7 @@ import {
   pinnedBox,
   planOf,
   presetsOf,
+  pressedOf,
   refitOf,
   remade,
   reordered,
@@ -826,6 +827,7 @@ export async function mountCanvas(o: CanvasOptions): Promise<void> {
       f.el.querySelector(":scope > .frame-head .pin")?.classList.toggle("on", v.pinOn);
       f.el.classList.toggle("minimized", v.minimized);
       f.el.classList.toggle("full", v.full);
+      for (const [part, on] of pressedOf(v)) f.el.querySelector(`:scope > .frame-head [data-part="${part}"]`)?.setAttribute("aria-pressed", String(on));
       const max = f.el.querySelector(":scope > .frame-head .max");
       if (max) max.textContent = v.max;
     }

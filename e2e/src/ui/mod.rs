@@ -649,6 +649,39 @@ impl<'p> Cell<'p> {
         Ok(<[bool; 2]>::try_from(n).ok())
     }
 
+    /// Whether the head's control `name` (`pin`, `min`, `max`) shows pressed: the pin chip on,
+    /// the frame minimized, the frame viewed full. `None` when the frame is absent.
+    ///
+    /// # Errors
+    /// The page's.
+    pub async fn pressed(&self, name: &str) -> crate::Result<Option<bool>> {
+        Ok(self.part(name).attr("aria-pressed").await?.map(|v| v == "true"))
+    }
+
+    /// Whether its pin chip is on (`place.pin`; in the column, the frame held at the bottom).
+    ///
+    /// # Errors
+    /// The page's.
+    pub async fn pinned(&self) -> crate::Result<bool> {
+        Ok(self.pressed("pin").await? == Some(true))
+    }
+
+    /// Whether it is minimized to its bar.
+    ///
+    /// # Errors
+    /// The page's.
+    pub async fn minimized(&self) -> crate::Result<bool> {
+        Ok(self.pressed("min").await? == Some(true))
+    }
+
+    /// Whether it is viewed full (not fit).
+    ///
+    /// # Errors
+    /// The page's.
+    pub async fn full(&self) -> crate::Result<bool> {
+        Ok(self.pressed("max").await? == Some(true))
+    }
+
     /// Click one of the head's controls ([`FRAME_CONTROLS`]).
     ///
     /// # Errors
