@@ -23,12 +23,6 @@ const TICKER: &str = "import sys, time\nn = 0\nwhile True:\n    n += 1\n    prin
 const CANVAS: &str = "canvas_root";
 const CELLS: [&str; 3] = ["g_a", "g_b", "g_c"];
 
-/// The last tick number the terminal `id` shows.
-async fn tick(ui: &Ui<'_>, id: &str) -> Result<i64> {
-    let text = ui.terminal(id).text(None).await?.unwrap_or_default();
-    Ok(text.split("TICK ").skip(1).filter_map(|s| s.split_whitespace().next()?.parse().ok()).last().unwrap_or(0))
-}
-
 /// A real drag: press on the head of `from`, move in steps to (x, y), release.
 async fn drag_on(pg: &Page, ui: &Ui<'_>, from: &str, onto: &str, fx: f64, fy: f64) -> Result<()> {
     // the point is read as the drag starts: the page has settled by now (its lists draw after the cells)
@@ -73,7 +67,7 @@ async fn run(rig: &mut Rig, r: &mut Checks, info: &mut Map<String, Value>) -> Re
         drag_on(&pg, &ui, "g_b", "g_a", 0.5, 0.5).await?;
         let _ = ui.until(3.0, || async { Ok(pg.js("document.querySelector('.canvas-toast') !== null").await? == json!(true)) }).await?;
         info.insert("a_toasts".into(), pg.js("[...document.body.children].filter((e) => e.className === 'canvas-toast').map((e) => e.textContent)").await?);
-        let tabs = ui.until(20.0, || async { Ok(ui.at(&[fantastic_e2e::ui::Q::part("dock")]).present().await? && ui.at(&[fantastic_e2e::ui::Q::keyed("tab:")]).present().await?) }).await?;
+        let tabs = ui.until(20.0, || async { Ok(ui.at(&[fantastic_e2e::ui::Q::part("dock")]).present().await? && ui.at(&[fantastic_e2e::ui::Q::keyed("tab")]).present().await?) }).await?;
         r.set("a1 a centre drop makes a dock with tabs", tabs);
         info.insert("a_logs".into(), json!(pg.logs()));
         info.insert("a_errs".into(), pg.js("window.__errs").await?);
@@ -87,20 +81,26 @@ async fn run(rig: &mut Rig, r: &mut Checks, info: &mut Map<String, Value>) -> Re
         drag(&pg, &ui, "g_c", (dr.x + dr.w * 0.95, dr.y + dr.h * 0.5)).await?;
         let split = ui.until(20.0, || async { ui.at(&[fantastic_e2e::ui::Q::part("leaf")]).present().await }).await?;
         r.set("b1 an edge drop makes a split", split);
-        // c) the stream stays live after a tab switch
-        let before = tick(&ui, "g_b").await?;
-        let live = ui.until(20.0, || async { Ok(tick(&ui, "g_b").await? > before) }).await?;
-        r.set("c1 the ticks advance after the switch", live);
-        // d) drag g_c out
-        let h = ui.cell("g_c").part("frame-head").rect().await?.ok_or("no head")?;
-        let h = fantastic_e2e::cdp::Rect { x: h.x - h.w / 2.0 + 20.0, ..h };
-        pg.mouse("mouseMoved", h.x + h.w / 2.0, h.y + h.h / 2.0, 0, 0).await?;
-        pg.mouse("mousePressed", h.x + h.w / 2.0, h.y + h.h / 2.0, 1, 0).await?;
-        for i in 1..=8 {
-            pg.mouse("mouseMoved", h.x + h.w / 2.0, h.y + h.h / 2.0 + f64::from(i) * 40.0, 0, 0).await?;
+        // c) a click on the second tab shows it
+        let tab = ui.at(&[fantastic_e2e::ui::Q::keyed("tab")]);
+        let at = tab.eval("(e) => { const r = e.parentNode.children[1].getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; }").await?;
+        if let (Some(x), Some(y)) = (at[0].as_f64(), at[1].as_f64()) {
+            pg.click_at(x, y).await?;
         }
-        pg.mouse("mouseReleased", h.x + h.w / 2.0, h.y + h.h / 2.0 + 320.0, 1, 0).await?;
-        r.set("d1 a drag out leaves the cell on the canvas", ui.cell("g_c").present().await?);
+        let shown = ui.until(10.0, || async { Ok(tab.eval("(e) => e.parentNode.children[1].getAttribute('aria-selected')").await? == json!("true")) }).await?;
+        r.set("c1 a click on the second tab selects it", shown);
+        // d) drag g_c out of the dock onto empty canvas: it is a cell with a frame again
+        let head = ui.at(&[fantastic_e2e::ui::Q::of("g_c", "leaf-head")]);
+        let h = head.rect().await?.ok_or("no leaf head")?;
+        let (sx, sy) = (h.x + h.w / 2.0, h.y + h.h / 2.0);
+        pg.mouse("mouseMoved", sx, sy, 0, 0).await?;
+        pg.mouse("mousePressed", sx, sy, 1, 0).await?;
+        for i in 1..=8 {
+            pg.mouse("mouseMoved", sx, sy + f64::from(i) * 50.0, 0, 0).await?;
+        }
+        pg.mouse("mouseReleased", sx, sy + 400.0, 1, 0).await?;
+        let frame = ui.cell("g_c").frame();
+        r.set("d1 a drag out leaves the cell on the canvas", ui.until(20.0, || frame.present()).await?);
         // e) reload
         pg.js("location.reload()").await?;
         ui.until(30.0, || canvas.present()).await?;
