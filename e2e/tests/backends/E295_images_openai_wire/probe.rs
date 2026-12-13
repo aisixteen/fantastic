@@ -103,13 +103,14 @@ async fn steps(hk: &HostKernel, mock: &Mock, c: &mut Checks) -> Result<()> {
         prec.as_object_mut().expect("a map").extend(extra.as_object().cloned().unwrap_or_default());
         let rec = hk.create(prec).await?;
         c.need(rec["id"] == pid.as_str(), format!("{backend}: create provider: {}", short(&rec, 200)));
-        // what each model takes, in the provider's config: a `setting` row in ITS store rows
-        // (a store keeps each caller's rows apart), written as the provider itself
+        // what each model takes, in the provider's config: a `setting` row under ITS key in
+        // the store (a store keeps each caller's rows apart): written as root, then copied
         let caps = json!({SEES: {"images": true, "max_images": 2}, BLIND: {"images": false}});
         let row = json!({"type": "append", "rows": [{"kind": "setting", "name": "capabilities", "value": caps}]});
-        let r = hk.send(&pid, json!({"type": "send", "target": "memory", "payload": row})).await?;
-        c.need(r.get("sent").is_some() && r["result"].get("error").is_none(),
-               format!("{backend}: the capabilities setting is written: {}", short(&r.data, 200)));
+        let w = hk.send("memory", row).await?;
+        let ids = w["ids"].clone();
+        let r = hk.send("memory", json!({"type": "copy", "from": hk.root_id, "to": pid, "ids": ids})).await?;
+        c.need(ids.is_array() && r.get("error").is_none(), format!("{backend}: the capabilities setting is written: {} {}", short(&w.data, 120), short(&r.data, 200)));
         let caps = hk.send(&pid, json!({"type": "capabilities"})).await?;
         c.need(caps["capabilities"][SEES]["images"] == true && caps["capabilities"][BLIND]["images"] == false,
                format!("{backend}: the provider's capabilities are its setting: {}", short(&caps.data, 240)));
