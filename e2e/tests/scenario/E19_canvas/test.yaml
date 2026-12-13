@@ -3,7 +3,7 @@
 id: canvas
 group: scenario
 title: "the canvas — every cell an agent under the canvas, its place the canvas's state, rehydrated on boot"
-muted: "#842/#905: rewritten for the fit page; on integ/1213b steps first-load through restart-empty pass, the cells after it (hide, shift-delete, head menu) are not found as frames yet"
+muted: "#905: rewritten for the fit page; on integ/1213b steps first-load through restart-empty pass, the cells after it (hide, shift-delete, head menu) are not found as frames yet"
 runner: probe.rs
 runtimes: [canvas]
 costs: free

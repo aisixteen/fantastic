@@ -1,9 +1,12 @@
 //! The DEV SURFACE shared by E55 (an AI builds it) and E56 (a reference one): a tiny
 //! project with a build step and a static server, the exec agent that may run exactly
-//! those, and the REACTIVE CHECK both score it with (`Ui::reactive_check`).
+//! those, and the REACTIVE CHECK both score it with 
 
-use serde_json::{json, Value};
+use crate::cdp::Page;
+use regex::Regex;
+use serde_json::{json, Map, Value};
 use std::path::Path;
+use std::time::Duration;
 
 /// The interpreter a test PROGRAM runs under, by absolute path ([`crate::pyexec`] owns it).
 ///
@@ -80,10 +83,190 @@ pub fn exec_record(port: u16) -> Value {
     json!({"id": "dev", "handler_module": "exec_bridge.tools", "parent_id": "canvas_root", "allowed": allowed, "cwd": ".", "inherit_env": ["*"]})
 }
 
+// A PANEL is an agent's renderer, drawn in the shadow root of its frame's body (one page,
+// no iframes of the canvas's own). A renderer may still embed an `<iframe src>` (a dev
+// server's app, a PDF): those are read through CDP, as frames.
+/// Every child FRAME of the page (an `<iframe>` a renderer embeds) — the canvas page itself
+/// (the top frame) is left out. Each is its `frame` object.
+///
+/// # Errors
+/// As [`Page::cdp`].
+pub async fn frames(pg: &Page) -> crate::Result<Vec<Value>> {
+    fn walk(n: &Value, top: bool, out: &mut Vec<Value>) {
+        if !top {
+            out.push(n.get("frame").cloned().unwrap_or_else(|| json!({})));
+        }
+        for c in n["childFrames"].as_array().into_iter().flatten() {
+            walk(c, false, out);
+        }
+    }
+    let tree = pg.cdp("Page.getFrameTree", json!({})).await?;
+    let mut out = Vec::new();
+    walk(&tree["frameTree"], true, &mut out);
+    Ok(out)
+}
+
+/// `expr` in every OUT-OF-PROCESS frame: an embedded page of another origin (a dev server
+/// on its own port) runs in its own process, absent from the page's frame tree.
+async fn oopif_eval(pg: &Page, expr: &str, url_has: Option<&str>) -> crate::Result<Vec<Value>> {
+    let mut vals = Vec::new();
+    let t = Duration::from_secs(15);
+    let targets = pg.call("Target.getTargets", json!({}), None, t).await?;
+    for ti in targets["targetInfos"].as_array().into_iter().flatten() {
+        if ti["type"] != "iframe" || url_has.is_some_and(|u| !ti["url"].as_str().unwrap_or("").contains(u)) {
+            continue;
+        }
+        let one = async {
+            let a = pg.call("Target.attachToTarget", json!({"targetId": ti["targetId"], "flatten": true}), None, t).await?;
+            let sid = a["sessionId"].as_str().ok_or("no session")?.to_string();
+            let r = pg.call("Runtime.evaluate", json!({"expression": expr, "returnByValue": true}), Some(&sid), t).await?;
+            crate::Result::Ok(r["result"]["value"].clone())
+        };
+        if let Ok(v) = one.await {
+            vals.push(v);
+        }
+    }
+    Ok(vals)
+}
+
+/// JS: `expr` evaluated against every renderer's shadow root, in page order: `document` in
+/// `expr` is that root (its `body` the renderer's `.view`, else the frame body), so one
+/// expression reads a renderer and an embedded page alike. A throw is `null`.
+#[must_use]
+pub fn shadow_each(expr: &str) -> String {
+    format!(
+        "(()=>{{const out=[]; for(const b of [...document.querySelectorAll('.agent-frame .frame-body')]){{const r=b.shadowRoot; if(!r) continue; const doc=new Proxy(r,{{get(t,k){{if(k==='body') return t.querySelector('.view')||t.host; const v=Reflect.get(t,k,t); return typeof v==='function'?v.bind(t):v;}}}}); try{{out.push(((document)=>({expr}))(doc));}}catch(e){{out.push(null);}}}} return out;}})()"
+    )
+}
+
+/// `expr` evaluated in every PANEL: each renderer's shadow root ([`shadow_each`]; only when
+/// `url_has` is `None`), then every (matching) embedded frame — in-process frames in an
+/// isolated world, out-of-process ones through their own target session.
+///
+/// # Errors
+/// As [`Page::cdp`] for the page, the frame tree and the target list.
+pub async fn frame_eval(pg: &Page, expr: &str, url_has: Option<&str>) -> crate::Result<Vec<Value>> {
+    let mut vals = Vec::new();
+    if url_has.is_none() {
+        vals.extend(pg.js(&shadow_each(expr)).await?.as_array().cloned().unwrap_or_default());
+    }
+    vals.extend(oopif_eval(pg, expr, url_has).await?);
+    for fr in frames(pg).await? {
+        if url_has.is_some_and(|u| !fr["url"].as_str().unwrap_or("").contains(u)) {
+            continue;
+        }
+        let one = async {
+            let w = pg.cdp("Page.createIsolatedWorld", json!({"frameId": fr["id"], "worldName": "probe"})).await?;
+            let r = pg.cdp("Runtime.evaluate", json!({"expression": expr, "contextId": w["executionContextId"], "returnByValue": true})).await?;
+            crate::Result::Ok(r["result"]["value"].clone())
+        };
+        if let Ok(v) = one.await {
+            vals.push(v);
+        }
+    }
+    Ok(vals)
+}
+
+/// Click the first button whose text (leading icons such as ▶ ignored) starts with
+/// `label`, in any panel. A panel the AI just placed or updated may be redrawing: the
+/// button is waited for (up to `secs`), then clicked once.
+///
+/// # Errors
+/// As [`Page::cdp`].
+pub async fn click_button(pg: &Page, label: &str, secs: f64) -> crate::Result<bool> {
+    let expr = format!(
+        "(()=>{{const b=[...document.querySelectorAll('button')].find(b=>b.textContent.replace(/^[^\\p{{L}}\\p{{N}}]+/u,'').toLowerCase().startsWith({}));if(b){{b.click();return true}}return false}})()",
+        serde_json::to_string(&label.to_lowercase())?
+    );
+    // the button appears in a panel frame: read again at each change of the page
+    pg.until_fn(secs, || async { Ok(frame_eval(pg, &expr, None).await?.iter().any(crate::value::truthy)) }).await
+}
+
+/// Every panel's text (renderers and embedded frames), joined by newlines.
+///
+/// # Errors
+/// As [`frame_eval`].
+pub async fn texts(pg: &Page) -> crate::Result<String> {
+    let v = frame_eval(pg, "document.body ? document.body.innerText : ''", None).await?;
+    Ok(v.iter().filter_map(Value::as_str).collect::<Vec<_>>().join("\n"))
+}
+
+/// Every embedded frame's url.
+///
+/// # Errors
+/// As [`frames`].
+pub async fn frame_urls(pg: &Page) -> crate::Result<Vec<String>> {
+    Ok(frames(pg).await?.iter().map(|f| f["url"].as_str().unwrap_or("").to_string()).collect())
+}
+
+/// The running app's text, from whatever frame loads it.
+///
+/// # Errors
+/// As [`frame_eval`].
+pub async fn app_text(pg: &Page, port: u16) -> crate::Result<String> {
+    let v = frame_eval(pg, "document.body ? document.body.innerText : ''", Some(&format!(":{port}"))).await?;
+    Ok(v.iter().filter_map(Value::as_str).collect())
+}
+
+async fn has(pg: &Page, pat: &str) -> crate::Result<bool> {
+    Ok(Regex::new(pat)?.is_match(&texts(pg).await?))
+}
+
+async fn app_shows(pg: &Page, port: u16, want: &str) -> crate::Result<bool> {
+    Ok(app_text(pg, port).await?.contains(want))
+}
+
+/// Build → Run → Stop → edit + Build + Run, each observed on the page. RAPID: a check
+/// whose click found no button fails at once — nothing waits on an effect whose cause
+/// never happened; a check that passes returns on its first hit.
+///
+/// # Errors
+/// As [`Page::cdp`].
+pub async fn reactive_check(pg: &Page, proj: &Path, port: u16) -> crate::Result<Map<String, Value>> {
+    let mut r = Map::new();
+    let set = |r: &mut Map<String, Value>, k: &str, v: bool| {
+        r.insert(k.to_string(), Value::Bool(v));
+    };
+    let get = |r: &Map<String, Value>, k: &str| r.get(k).and_then(Value::as_bool).unwrap_or(false);
+
+    let c = click_button(pg, "build", 8.0).await?;
+    set(&mut r, "build_clicked", c);
+    let v = get(&r, "build_clicked") && pg.until_fn(20.0, || has(pg, "built: Hello v1")).await?;
+    set(&mut r, "build_logged", v);
+    let c = click_button(pg, "run", 8.0).await?;
+    set(&mut r, "run_clicked", c);
+    let v = get(&r, "run_clicked") && pg.until_fn(20.0, || has(pg, r"(?i)\brunning\b")).await?;
+    set(&mut r, "run_status", v);
+    let v = get(&r, "run_clicked") && pg.until_fn(25.0, || app_shows(pg, port, "Hello v1")).await?;
+    set(&mut r, "app_shown", v);
+    if get(&r, "run_clicked") && !get(&r, "app_shown") {
+        // what the page holds instead: every frame's url, the app frame's src, the run log
+        let diag = json!({
+            "frames": frames(pg).await?.iter().map(|f| f["url"].clone()).collect::<Vec<_>>(),
+            "app_src": pg.js("[...document.querySelectorAll('.agent-frame .frame-body')].flatMap(b=>[...(b.shadowRoot?b.shadowRoot.querySelectorAll('iframe'):[])]).map(f=>f.src)").await?,
+            "text": app_text(pg, port).await?,
+            "runlog": frame_eval(pg, "document.getElementById('l')?.textContent || null", None).await?.into_iter().filter(crate::value::truthy).take(4).collect::<Vec<_>>(),
+        });
+        println!("app diag: {}", diag.to_string().chars().take(2000).collect::<String>());
+    }
+    let c = click_button(pg, "stop", 8.0).await?;
+    set(&mut r, "stop_clicked", c);
+    let v = get(&r, "stop_clicked") && pg.until_fn(20.0, || has(pg, r"(?i)\bstopped\b|\bexited\b|\bdone\b")).await?;
+    set(&mut r, "stop_status", v);
+    std::fs::write(proj.join("app").join("title.txt"), "Hello v2")?;
+    let rebuild = click_button(pg, "build", 8.0).await?;
+    let v = rebuild && pg.until_fn(20.0, || has(pg, "built: Hello v2")).await?;
+    set(&mut r, "rebuilt", v);
+    let rerun = click_button(pg, "run", 8.0).await?;
+    let v = rerun && pg.until_fn(25.0, || app_shows(pg, port, "Hello v2")).await?;
+    set(&mut r, "app_changed", v);
+    click_button(pg, "stop", 8.0).await?;
+    Ok(r)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use regex::Regex;
 
     #[test]
     fn the_exec_record_allows_exactly_the_two_steps() {
@@ -102,6 +285,13 @@ mod tests {
     fn shlex_join_quotes_only_what_a_shell_reads() {
         assert_eq!(shlex_join(&["a".into(), "b c".into(), "it's".into(), String::new()]), "a 'b c' 'it'\"'\"'s' ''");
         assert_eq!(re_escape("a b.c_"), "a\\ b\\.c_");
+    }
+
+    #[test]
+    fn a_shadow_eval_binds_document_to_each_root() {
+        let js = shadow_each("document.body.innerText");
+        assert!(js.contains("b.shadowRoot") && js.contains("((document)=>(document.body.innerText))(doc)"), "{js}");
+        assert!(js.contains("t.querySelector('.view')||t.host"), "{js}");
     }
 
     #[test]
