@@ -6,4 +6,4 @@ runner: probe.rs
 costs: free
 limits: {seconds: 240}
 env: {}
-muted: "rewritten on the driver for the kernels | agents | canvas layout (#904), compiled only: no e2e run yet; unmute after its first green run"
+muted: "#904: rewritten on the driver for the kernels | agents | canvas layout (#904), compiled only: no e2e run yet; unmute after its first green run"
