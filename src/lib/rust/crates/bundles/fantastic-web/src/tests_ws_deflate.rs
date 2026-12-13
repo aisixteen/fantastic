@@ -70,9 +70,8 @@ fn hb(pairs: &[(&str, &str)]) -> Vec<(String, String)> {
 #[tokio::test]
 async fn the_upgrade_answers_each_offer_exactly() {
     let tmp = TempDir::new().unwrap();
-    let port = free_port();
     let web_id = "web_pmd_hs";
-    let kernel = stage_web_with_ws_leg(&tmp, port, web_id, true).await;
+    let (kernel, port) = stage_web_with_ws_leg(&tmp, web_id, true).await;
     let path = format!("/{web_id}/ws");
     let accept = "s3pPLMBiTxaQ9kYGzzhZRbK+xOo=";
     for (offer, ext) in [
@@ -150,9 +149,8 @@ async fn the_upgrade_answers_each_offer_exactly() {
 #[tokio::test]
 async fn a_deflated_call_is_answered_deflated() {
     let tmp = TempDir::new().unwrap();
-    let port = free_port();
     let web_id = "web_pmd_io";
-    let kernel = stage_web_with_ws_leg(&tmp, port, web_id, true).await;
+    let (kernel, port) = stage_web_with_ws_leg(&tmp, web_id, true).await;
     let (mut sock, head, _) = upgrade(
         port,
         &format!("/{web_id}/ws"),

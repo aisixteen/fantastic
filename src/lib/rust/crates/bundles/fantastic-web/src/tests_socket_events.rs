@@ -24,10 +24,9 @@ async fn next_of(rx: &mut fantastic_kernel::inbox::InboxReceiver, ty: &str) -> V
 #[tokio::test]
 async fn the_leg_emits_socket_open_and_socket_closed() {
     let tmp = TempDir::new().unwrap();
-    let port = free_port();
     let web_id = "web_socket_events";
     let leg = AgentId::from(format!("{web_id}_ws").as_str());
-    let kernel = stage_web_with_ws(&tmp, port, web_id).await;
+    let (kernel, port) = stage_web_with_ws(&tmp, web_id).await;
     let watcher = AgentId::from("leg_watcher");
     let mut rx = kernel.ensure_inbox(&watcher);
     fantastic_kernel::send::as_operator(kernel.watch(&leg, watcher.clone())).await;

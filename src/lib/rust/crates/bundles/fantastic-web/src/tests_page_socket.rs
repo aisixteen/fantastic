@@ -110,22 +110,24 @@ async fn make(kernel: &Arc<Kernel>, rec: Value) -> Value {
         .result
 }
 
-/// The web host of the tree on `port`.
-fn web_id(port: u16) -> String {
-    format!("web_{port}")
+/// A web host id no other test of this process holds (the servers are process-wide).
+fn web_id() -> String {
+    static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    format!("web_page_{}", N.fetch_add(1, std::sync::atomic::Ordering::Relaxed))
 }
 
-/// Stage the tree (module doc) and boot `web_<port>` on `port`.
-async fn stage(tmp: &TempDir, port: u16) -> Arc<Kernel> {
+/// Stage the tree (module doc) and boot a web host on the port the OS gives it: the kernel,
+/// that port and the host's id.
+async fn stage(tmp: &TempDir) -> (Arc<Kernel>, u16, String) {
     let kernel = page_kernel(tmp);
-    let web = web_id(port);
+    let web = web_id();
     let leg = format!("{web}_ws");
     for (parent, hm, id) in [("kernel", CANVASSY, "c"), ("kernel", WEBBY, "s"), ("c", WEBBY, "x")] {
         let r = make(&kernel, json!({"parent_id": parent, "handler_module": hm, "id": id})).await;
         assert_eq!(r["id"], id, "{r}");
     }
     let w = make(&kernel, json!({"parent_id": "kernel", "handler_module": HANDLER_MODULE, "id": web,
-                                  "port": port, "can": page_line()})).await;
+                                  "port": ANY_PORT, "can": page_line()})).await;
     assert_eq!(w["id"], json!(web), "{w}");
     let l = make(&kernel, json!({"parent_id": web, "handler_module": "web_ws.tools", "id": leg,
                                   "can": leg_lines()})).await;
@@ -135,8 +137,8 @@ async fn stage(tmp: &TempDir, port: u16) -> Arc<Kernel> {
         .remove(0)
         .result;
     assert_eq!(r["running"], true, "boot: {r}");
-    wait_until_port_accepts(port).await;
-    kernel
+    let port = bound(&kernel, &web).await;
+    (kernel, port, web)
 }
 
 /// A socket on `ws://…/<host>/ws`.
@@ -170,8 +172,7 @@ async fn web_call(ws: &mut TestWs, id: &str, target: &str, inner: Value) -> Valu
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_page_reaches_what_the_legs_line_gives() {
     let tmp = TempDir::new().unwrap();
-    let port = free_port();
-    let _kernel = stage(&tmp, port).await;
+    let (_kernel, port, _) = stage(&tmp).await;
     let mut ws = open(port, "c").await;
     for (id, target) in [("w1", "c"), ("w2", "x")] {
         let ok = web_call(&mut ws, id, target, json!({"type": "hi", "n": 1})).await;
@@ -195,8 +196,7 @@ async fn a_page_reaches_what_the_legs_line_gives() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_page_opened_on_any_renderer_agent_is_the_same_socket() {
     let tmp = TempDir::new().unwrap();
-    let port = free_port();
-    let _kernel = stage(&tmp, port).await;
+    let (_kernel, port, _) = stage(&tmp).await;
     assert!(fantastic_kernel::Handler::renderer(&Webby, &Map::new()).is_some());
     for host in ["c", "x", "s"] {
         let mut ws = open(port, host).await;
@@ -212,8 +212,7 @@ async fn a_page_opened_on_any_renderer_agent_is_the_same_socket() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_page_receives_the_opened_agents_emits() {
     let tmp = TempDir::new().unwrap();
-    let port = free_port();
-    let kernel = stage(&tmp, port).await;
+    let (kernel, port, _) = stage(&tmp).await;
     let mut ws = open(port, "c").await;
     // the auto-watch is the connection's first step: live once a later call answers
     let ok = web_call(&mut ws, "w1", "x", json!({"type": "hi"})).await;
@@ -241,14 +240,13 @@ async fn a_page_receives_the_opened_agents_emits() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_ws_bridge_leg_socket_is_unchanged() {
     let tmp = TempDir::new().unwrap();
-    let port = free_port();
-    let kernel = stage(&tmp, port).await;
-    let mut ws = open(port, &web_id(port)).await;
+    let (kernel, port, web) = stage(&tmp).await;
+    let mut ws = open(port, &web).await;
     // the host is the leg's parent: its `$parent` line
-    push(&mut ws, json!({"type": "call", "id": "r1", "target": web_id(port), "payload": {"type": "reflect"}})).await;
+    push(&mut ws, json!({"type": "call", "id": "r1", "target": web, "payload": {"type": "reflect"}})).await;
     let (r, _, _) = super::ws_answer(&mut ws, &json!("r1")).await;
     assert_eq!(r["type"], "settle", "{r}");
-    assert_eq!(r["data"]["id"], json!(web_id(port)), "{r}");
+    assert_eq!(r["data"]["id"], json!(web), "{r}");
     push(&mut ws, json!({"type": "hello", "guid": "g-page", "id": "h0"})).await;
     let (bad, _, _) = super::ws_answer(&mut ws, &json!("h0")).await;
     assert_eq!(bad["type"], "error", "{bad}");

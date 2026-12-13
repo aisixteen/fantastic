@@ -54,7 +54,6 @@ fn first_ws_match(table: &crate::routes::RouteTable, path: &str) -> Option<(Stri
 #[tokio::test]
 async fn a_literal_route_beats_a_catch_all_mounted_before_it() {
     let tmp = TempDir::new().unwrap();
-    let port = free_port();
     let web_id = "web_route_order";
     let mut kernel = Kernel::new();
     kernel.bundles.register(HANDLER_MODULE, WebBundle);
@@ -75,7 +74,7 @@ async fn a_literal_route_beats_a_catch_all_mounted_before_it() {
     kernel.set_root(Arc::clone(&root));
     for rec in [
         json!({"parent_id": "kernel", "handler_module": HANDLER_MODULE, "id": web_id,
-               "port": port}),
+               "port": ANY_PORT}),
         // the catch-all leg sorts (and mounts) FIRST
         json!({"parent_id": web_id, "handler_module": "web_ws.tools", "can": {"$parent": {"call": ["watch"]}}, "id": "a_ws"}),
         json!({"parent_id": web_id, "handler_module": "literal_leg.tools", "id": "z_literal"}),
@@ -158,7 +157,6 @@ async fn a_literal_route_beats_a_catch_all_mounted_before_it() {
 async fn a_web_ws_route_leg_beside_a_catch_all_leg_gets_its_own_url() {
     use tokio_tungstenite::tungstenite::Message as TMessage;
     let tmp = TempDir::new().unwrap();
-    let port = free_port();
     let web_id = "web_ws_route";
     let mut kernel = Kernel::new();
     kernel.bundles.register(HANDLER_MODULE, WebBundle);
@@ -178,7 +176,7 @@ async fn a_web_ws_route_leg_beside_a_catch_all_leg_gets_its_own_url() {
     kernel.set_root(Arc::clone(&root));
     for rec in [
         json!({"parent_id": "kernel", "handler_module": HANDLER_MODULE, "id": web_id,
-               "port": port}),
+               "port": ANY_PORT}),
         json!({"parent_id": web_id, "handler_module": "web_ws.tools", "can": {"$parent": {"call": ["watch"]}}, "id": "a_ws"}),
         json!({"parent_id": web_id, "handler_module": "web_ws.tools", "route": "/z_page_ws/ws", "id": "z_page_ws"}),
     ] {
@@ -201,6 +199,7 @@ async fn a_web_ws_route_leg_beside_a_catch_all_leg_gets_its_own_url() {
         .remove(0)
         .result;
     assert_eq!(r["running"], true, "boot: {r}");
+    let port = bound(&kernel, web_id).await;
     let table = SERVERS
         .lock()
         .get(&AgentId::from(web_id))

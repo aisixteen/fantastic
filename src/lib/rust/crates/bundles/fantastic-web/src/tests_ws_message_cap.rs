@@ -58,9 +58,8 @@ async fn reply_to(ws: &mut Client, id: &str) -> Option<Value> {
 #[tokio::test]
 async fn a_fragmented_message_is_bounded_by_the_one_frame_cap() {
     let tmp = TempDir::new().unwrap();
-    let port = free_port();
     let web_id = "web_msg_cap";
-    let kernel = stage_web_with_ws(&tmp, port, web_id).await;
+    let (kernel, port) = stage_web_with_ws(&tmp, web_id).await;
     let url = format!("ws://127.0.0.1:{port}/{web_id}/ws");
 
     // under the cap, in two fragments: reassembled and answered

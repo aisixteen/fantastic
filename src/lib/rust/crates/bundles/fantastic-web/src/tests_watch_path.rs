@@ -57,10 +57,9 @@ async fn next_text(ws: &mut TestWs) -> Value {
 #[tokio::test]
 async fn a_socket_opened_on_an_agent_receives_its_events() {
     let tmp = TempDir::new().unwrap();
-    let port = free_port();
     let web_id = "web_watch_path";
     let leg = format!("{web_id}_ws");
-    let kernel = stage_web_with_ws(&tmp, port, web_id).await;
+    let (kernel, port) = stage_web_with_ws(&tmp, web_id).await;
     watched_agent(&kernel, &tmp, &leg, true).await;
     let (mut ws, _) = tokio_tungstenite::connect_async(format!("ws://127.0.0.1:{port}/files/ws"))
         .await
@@ -86,10 +85,9 @@ async fn a_socket_opened_on_an_agent_receives_its_events() {
 #[tokio::test]
 async fn a_refused_auto_watch_is_an_error_frame_not_silence() {
     let tmp = TempDir::new().unwrap();
-    let port = free_port();
     let web_id = "web_refused_watch";
     let leg = format!("{web_id}_ws");
-    let kernel = stage_web_with_ws(&tmp, port, web_id).await;
+    let (kernel, port) = stage_web_with_ws(&tmp, web_id).await;
     // the leg holds its host only: a line on the root would reach `files` too
     let r = call(
         &kernel,
@@ -133,9 +131,8 @@ async fn a_refused_auto_watch_is_an_error_frame_not_silence() {
 #[tokio::test]
 async fn an_unknown_name_is_an_error_frame() {
     let tmp = TempDir::new().unwrap();
-    let port = free_port();
     let web_id = "web_unknown_watch";
-    let kernel = stage_web_with_ws(&tmp, port, web_id).await;
+    let (kernel, port) = stage_web_with_ws(&tmp, web_id).await;
     let (mut ws, _) = tokio_tungstenite::connect_async(format!("ws://127.0.0.1:{port}/nobody/ws"))
         .await
         .expect("ws connect");

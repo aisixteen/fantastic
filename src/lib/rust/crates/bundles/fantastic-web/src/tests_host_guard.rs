@@ -8,8 +8,7 @@ use super::*;
 #[tokio::test]
 async fn a_rebound_host_cannot_read_the_file_proxy() {
     let tmp = TempDir::new().unwrap();
-    let port = free_port();
-    let kernel = stage_host(&tmp, port, "web_hg", "rest_hg", "fb_hg").await;
+    let (kernel, port) = stage_host(&tmp, "web_hg", "rest_hg", "fb_hg").await;
     let c = reqwest::Client::new();
     let url = format!("http://127.0.0.1:{port}/fb_hg/file/hello.txt");
     let r = c.get(&url).send().await.unwrap();
@@ -65,8 +64,7 @@ async fn a_rebound_websocket_upgrade_is_refused() {
     use tokio_tungstenite::tungstenite::client::IntoClientRequest;
     use tokio_tungstenite::tungstenite::Error as WsError;
     let tmp = TempDir::new().unwrap();
-    let port = free_port();
-    let kernel = stage_web_with_ws(&tmp, port, "web_hw").await;
+    let (kernel, port) = stage_web_with_ws(&tmp, "web_hw").await;
     let url = format!("ws://127.0.0.1:{port}/web_hw/ws");
     let mut req = url.as_str().into_client_request().unwrap();
     req.headers_mut()

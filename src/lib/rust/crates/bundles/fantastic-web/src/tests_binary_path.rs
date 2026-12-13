@@ -78,7 +78,7 @@ impl fantastic_kernel::Handler for Capture {
 /// web `<web>` + its ws and rest legs (`<web>_ws`, `<web>_rest`, open), an
 /// exec_bridge `term` and a `cap`ture agent both legs may call. A web id is
 /// process-wide (its server is), so each test names its own.
-async fn stage(tmp: &TempDir, port: u16, web: &str) -> Arc<Kernel> {
+async fn stage(tmp: &TempDir, web: &str) -> (Arc<Kernel>, u16) {
     let ws_leg = format!("{web}_ws");
     let rest_leg = format!("{web}_rest");
     let mut kernel = Kernel::with_storage(fantastic_kernel::StorageMode::Disk {
@@ -111,7 +111,7 @@ async fn stage(tmp: &TempDir, port: u16, web: &str) -> Arc<Kernel> {
     for item in [
         // the host holds its legs' lines first: a line over its cap is trimmed
         json!({"type": "create_agent", "parent_id": "kernel",
-               "handler_module": HANDLER_MODULE, "id": web, "port": port,
+               "handler_module": HANDLER_MODULE, "id": web, "port": ANY_PORT,
                "can": {"term": {"call": ["*"]}, "cap": {"call": ["*"]}}}),
         json!({"type": "create_agent", "parent_id": web, "handler_module": "web_ws.tools",
                "id": ws_leg,
@@ -137,8 +137,8 @@ async fn stage(tmp: &TempDir, port: u16, web: &str) -> Arc<Kernel> {
         .remove(0)
         .result;
     assert_eq!(boot["running"], true, "boot: {boot}");
-    wait_until_port_accepts(port).await;
-    kernel
+    let port = bound(&kernel, web).await;
+    (kernel, port)
 }
 
 /// A binary `call` frame: `payload` with `null` at `at` (the header), the
@@ -168,9 +168,8 @@ async fn reply_of(ws: &mut TestWs, id: &str) -> Value {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn paste_image_reads_its_body_at_data_over_ws_and_rest() {
     let tmp = TempDir::new().unwrap();
-    let port = free_port();
     let web = "web_bp_paste";
-    let kernel = stage(&tmp, port, web).await;
+    let (kernel, port) = stage(&tmp, web).await;
     // Each leg pastes into a terminal it started itself — a program that waits
     // on its terminal: `cat` on unix, the console shell (`%COMSPEC%`) on Windows.
     let waiter = if cfg!(windows) {
@@ -274,9 +273,8 @@ async fn paste_image_reads_its_body_at_data_over_ws_and_rest() {
 #[tokio::test]
 async fn a_body_reaches_its_handler_at_the_path_the_wire_named() {
     let tmp = TempDir::new().unwrap();
-    let port = free_port();
     let web = "web_bp_path";
-    let kernel = stage(&tmp, port, web).await;
+    let (kernel, port) = stage(&tmp, web).await;
     let (mut ws, _) = tokio_tungstenite::connect_async(format!("ws://127.0.0.1:{port}/{web}/ws"))
         .await
         .expect("ws connect");
@@ -340,9 +338,8 @@ async fn a_body_reaches_its_handler_at_the_path_the_wire_named() {
 #[tokio::test]
 async fn the_bytes_field_header_names_a_literal_top_level_key() {
     let tmp = TempDir::new().unwrap();
-    let port = free_port();
     let web = "web_bp_literal";
-    let kernel = stage(&tmp, port, web).await;
+    let (kernel, port) = stage(&tmp, web).await;
     let mut settles = super::RestSettles::new(&kernel, &format!("{web}_rest")).await;
     // the POST's ACK; its result is read off the leg's settle (#795)
     let post = |payload: Value, field: Option<&str>| {
