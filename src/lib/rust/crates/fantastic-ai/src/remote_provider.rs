@@ -124,6 +124,73 @@ where
     .await;
 }
 
+/// The params-store setting that sets what a provider's models can do: a map of model to
+/// `{images, max_images, max_bytes, max_pixels}`, as `reflect` shows them. Image support is
+/// set here, in the provider's config, never detected.
+pub const CAPABILITIES_FIELD: &str = "capabilities";
+
+/// A provider's `reflect`/`capabilities` map, as a STEP: `{<model>: {images, max_images,
+/// max_bytes, max_pixels}}` for the models the record lists, its own model and its default,
+/// and any model the `capabilities` setting names. A model's entry is the setting's when it
+/// has one, else `fallback(model)` (a backend with no static knowledge answers
+/// `{"images": false}`).
+pub async fn capabilities_of<R, F, Fut>(agent_id: &AgentId, kernel: &Arc<Kernel>, fallback: fn(&str) -> Value, rec: R, next: F)
+where
+    R: Send + 'static,
+    F: FnOnce(R, Value) -> Fut + Send + 'static,
+    Fut: std::future::Future<Output = ()> + Send + 'static,
+{
+    let (id, k) = (agent_id.clone(), Arc::clone(kernel));
+    setting(agent_id, kernel, CAPABILITIES_FIELD, rec, move |rec, kept| async move {
+        let kept = kept.and_then(|v| v.as_object().cloned()).unwrap_or_default();
+        let (id2, k2) = (id.clone(), Arc::clone(&k));
+        default_model(&id2, &k2, rec, move |rec, default| async move {
+            let meta = crate::helpers::agent_meta(&id, &k);
+            let mut models = listed_models(&meta);
+            models.extend(meta.get("model").and_then(Value::as_str).map(String::from));
+            models.extend(default);
+            models.extend(kept.keys().cloned());
+            let mut out = Map::new();
+            for m in models.into_iter().filter(|m| !m.is_empty()) {
+                let entry = kept.get(&m).cloned().unwrap_or_else(|| fallback(&m));
+                out.insert(m, entry);
+            }
+            next(rec, Value::Object(out)).await;
+        })
+        .await;
+    })
+    .await;
+}
+
+/// The entry of a model nothing is known of: no images.
+#[must_use]
+pub fn no_images(_model: &str) -> Value {
+    json!({"images": false})
+}
+
+/// `reflect`, as a STEP: the backend's own reply `base` with the `capabilities` map
+/// ([`capabilities_of`], from the provider's config) added.
+pub async fn reflect_verb(agent_id: &AgentId, kernel: &Arc<Kernel>, base: Value, settle: crate::steps::Settle) {
+    capabilities_of(agent_id, kernel, no_images, settle, move |settle, capabilities| async move {
+        let mut base = base;
+        if let Some(o) = base.as_object_mut() {
+            o.insert("capabilities".into(), capabilities);
+        }
+        settle.reply(base);
+    })
+    .await;
+}
+
+/// `capabilities`, as a STEP: the same map `reflect` shows, with the record's model.
+pub async fn capabilities_verb(agent_id: &AgentId, kernel: &Arc<Kernel>, settle: crate::steps::Settle) {
+    let (id, k) = (agent_id.clone(), Arc::clone(kernel));
+    capabilities_of(agent_id, kernel, no_images, settle, move |settle, capabilities| async move {
+        let model = crate::helpers::agent_meta(&id, &k).get("model").cloned().unwrap_or(Value::Null);
+        settle.reply(json!({"capabilities": capabilities, "model": model}));
+    })
+    .await;
+}
+
 /// A PROVIDER'S KEPT USAGE (total, by_model, by_agent), as a STEP: the newest `usage`
 /// setting in its store. None: it has no store, or has kept none yet.
 pub async fn kept_usage<R, F, Fut>(agent_id: &AgentId, kernel: &Arc<Kernel>, rec: R, next: F)
@@ -238,10 +305,13 @@ pub async fn complete_verb<B>(
 ) where
     B: FnOnce(Map<String, Value>, Arc<dyn crate::credentials::KeySource>) -> Arc<dyn Provider> + Send + 'static,
 {
+    // THE REQUEST'S IMAGES (#622): taken out of the stash before any path that can refuse
+    // or fail the pass, so none keeps them ([`crate::image_bytes`])
+    let images = crate::image_bytes::take(kernel, agent_id.as_str(), &args.rid);
     // THE MODEL OF A PASS: the user's (the chat's `model`, sent with the call), else the
     // provider's `default_model`; neither, the server's own (a vLLM or ollama server reads
     // the one it serves), which becomes the default. Nothing anywhere: refused by name.
-    let pass = PassCall { me: agent_id.clone(), kernel: Arc::clone(kernel), keys, prepare, build, settle };
+    let pass = PassCall { me: agent_id.clone(), kernel: Arc::clone(kernel), keys, prepare, build, images, settle };
     match args.model.clone().filter(|s| !s.is_empty()) {
         Some(m) => pass.keyed(args, Some(m)).await,
         None => {
@@ -257,6 +327,8 @@ struct PassCall<B> {
     keys: Option<Keys>,
     prepare: Option<Prepare>,
     build: B,
+    /// The bytes of the request's images, from the binary path.
+    images: crate::image_bytes::RequestImages,
     settle: crate::steps::Settle,
 }
 
@@ -275,7 +347,7 @@ where
 
     /// THE PASS, the provider's own I/O, in a task under this execution.
     fn run(self, args: Complete, chosen: Option<String>, key: Arc<dyn crate::credentials::KeySource>) {
-        let Self { me, kernel, keys: _, prepare, build, settle } = self;
+        let Self { me, kernel, keys: _, prepare, build, images, settle } = self;
         let forker = settle.forker();
         let owner = me.clone();
         let again = forker.clone();
@@ -288,7 +360,7 @@ where
                 None => (args, Map::new()),
             };
             if write.is_empty() {
-                return Self::stream(me, kernel, build, settle, args, chosen, key).await;
+                return Self::stream(me, kernel, (build, images), settle, args, chosen, key).await;
             }
             // what the read found is the backend's own record first (a step); the pass
             // runs once it is written, in a task under this execution again
@@ -299,22 +371,30 @@ where
                         return settle.reply(written);
                     }
                     let owner = m.clone();
-                    again.run(&owner, "complete", Self::stream(m, k, build, settle, args, chosen, key));
+                    again.run(&owner, "complete", Self::stream(m, k, (build, images), settle, args, chosen, key));
                 })
                 .await;
         });
     }
 
     /// The pass's request and stream, once the backend's record holds what it needs.
+    /// Each image part of the messages carries its bytes ([`crate::image_bytes::with_data`]);
+    /// one whose bytes did not arrive fails the pass, naming its ref.
     async fn stream(
         me: AgentId,
         kernel: Arc<Kernel>,
-        build: B,
+        (build, images): (B, crate::image_bytes::RequestImages),
         settle: crate::steps::Settle,
-        args: Complete,
+        mut args: Complete,
         chosen: Option<String>,
         key: Arc<dyn crate::credentials::KeySource>,
     ) {
+        if let Some(Err(r)) = args.messages.as_mut().map(|m| crate::image_bytes::with_data(m, &images)) {
+            let e = ProviderError::raised(format!(
+                "complete: image ref {r} of this request did not arrive on the binary path"
+            ));
+            return settle.reply(failed(&args.rid, &e));
+        }
         {
             let mut over = crate::helpers::agent_meta(&me, &kernel);
             over.remove("model");
@@ -1040,7 +1120,14 @@ where
 {
     use crate::declared::provider::Call;
     let reply = match call {
-        Call::Reflect(_) => reflect(),
+        Call::Reflect(_) => {
+            reflect_verb(agent_id, kernel, reflect(), crate::steps::deferred(kernel)).await;
+            Value::Null
+        }
+        Call::Capabilities(_) => {
+            capabilities_verb(agent_id, kernel, crate::steps::deferred(kernel)).await;
+            Value::Null
+        }
         Call::Boot(_) => crate::verbs::boot(agent_id, kernel).await,
         Call::Complete(a) => {
             complete_verb(agent_id, a, kernel, keys, prepare, build, crate::steps::deferred(kernel)).await;

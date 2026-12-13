@@ -86,6 +86,18 @@ impl TestCase {
         self.costs == "free"
     }
 
+    /// The `cases:` a group test lists (#925): the ids of the scenarios its one launch loops over.
+    #[must_use]
+    pub fn cases(&self) -> Vec<String> {
+        self.doc.get("cases").and_then(Value::as_array).map(|v| v.iter().filter_map(Value::as_str).map(str::to_string).collect()).unwrap_or_default()
+    }
+
+    /// The cases of [`TestCase::cases`] that `ids` names, in the group's order.
+    #[must_use]
+    pub fn cases_named(&self, ids: &[String]) -> Vec<String> {
+        self.cases().into_iter().filter(|c| ids.contains(c)).collect()
+    }
+
     /// The `muted:` value, when there is one (any type: the form check judges it).
     #[must_use]
     pub fn muted(&self) -> Option<&Value> {
@@ -287,7 +299,7 @@ pub fn select(tests: &[TestCase], s: &Selection) -> Vec<TestCase> {
             }
             let stem = t.id.split(':').next().unwrap_or("");
             let bare = stem.split_once('_').map_or(stem, |(_, b)| b);
-            s.ids.iter().any(|i| i == &t.id || i == stem || i == bare)
+            s.ids.iter().any(|i| i == &t.id || i == stem || i == bare) || !t.cases_named(&s.ids).is_empty()
         })
         .filter(|t| t.doc.get("only_backend").and_then(Value::as_str).is_none_or(|b| b == s.backend))
         .filter(|t| s.include_free || !t.free())
@@ -358,6 +370,26 @@ mod tests {
         std::fs::write(d.join("test.yaml"), "id: x\ngroup: kernel\nrunner: probe.py\n").unwrap();
         assert!(load(&repo, &crate::probe_registry::BASE_ROOTS).unwrap_err().to_string().contains("every test declares"));
         std::fs::remove_dir_all(&repo).unwrap();
+    }
+
+    /// `--id <case>` (#925): the group test that lists the case under `cases:` is picked, whole
+    /// (no env var carries the ids); a test picked by its own id is picked too, and a case no
+    /// test lists picks nothing.
+    #[test]
+    fn an_id_naming_a_case_picks_its_group() {
+        let group = case("E284_scenario_ui", json!({"costs": "free", "cases": ["S01", "S02", "S03"]}));
+        let other = case("E61_empty", json!({"costs": "free"}));
+        let all = [group, other];
+        let by = |ids: &[&str]| {
+            let s = Selection { ids: ids.iter().map(|s| (*s).to_string()).collect(), include_free: true, ..Selection::default() };
+            select(&all, &s).into_iter().map(|t| t.id).collect::<Vec<_>>()
+        };
+        assert_eq!(by(&["S03", "S01"]), ["E284_scenario_ui"]);
+        assert_eq!(by(&["E284_scenario_ui", "S01"]), ["E284_scenario_ui"]);
+        assert_eq!(by(&["S01", "empty"]), ["E284_scenario_ui", "E61_empty"]);
+        assert!(by(&["S99"]).is_empty());
+        assert_eq!(all[0].cases_named(&["S02".into()]), ["S02"]);
+        assert!(all[1].cases().is_empty());
     }
 
     #[test]

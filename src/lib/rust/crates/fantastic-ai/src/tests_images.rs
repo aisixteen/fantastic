@@ -721,3 +721,101 @@ async fn under_none_a_request_over_the_image_limit_is_refused_for_the_images() {
     assert!(!err.contains("context full"), "{err}");
     assert_eq!(script.passes_served(), served, "no request reached the backend");
 }
+
+
+// ── the three unit lines of the Anthropic path (#622) ────────────────────────────
+
+/// A NEW image arriving while the chat's model cannot see images: the send is accepted
+/// (not refused), the row is stored with its part and the store keeps the bytes (so a
+/// switch back can show it), and the request carries the alt line in its place. The
+/// notice to the sender is open on the issue (accept-and-store vs refuse is the
+/// owner's), so no notice is pinned here.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_new_image_on_a_model_that_cannot_see_is_accepted_and_stored() {
+    let tmp = TempDir::new().unwrap();
+    let (kernel, chat, script) = chat_with(&tmp, "img_new_blind", caps(false, 0, 0, 0)).await;
+    put_file(&tmp, "pic.png", &png(64, 48));
+    let r = say(&kernel, &chat, "look", json!([{"path": "pic.png"}])).await;
+    assert_eq!(r["accepted"], json!(true), "{r}");
+    assert!(r.get("error").is_none(), "{r}");
+    let row = user_rows(&rows(&kernel, &chat).await).remove(0);
+    assert_eq!(row["id"], r["re"], "the reply names the stored row");
+    let image_ref = row["images"][0]["ref"].as_str().unwrap().to_string();
+    assert_eq!(stored(&kernel, &chat, &image_ref).await, Some(png(64, 48)));
+    let sent = script.request_messages(0);
+    assert!(text_of(message(&sent, "look")).as_str().unwrap().contains("not shown to this model"));
+}
+
+/// THE LEDGER of an image request: the request's `attributes.parts` names the image
+/// part by its form (`image` on a model that sees it, `image_alt` on one that cannot),
+/// and the row keeps each image's token estimate (w×h/750) in `attributes.image`.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_ledger_names_the_image_part_by_its_form_and_the_row_keeps_its_token_estimate() {
+    let tmp = TempDir::new().unwrap();
+    for (tag, sees, form) in [("img_led_see", true, "image"), ("img_led_blind", false, "image_alt")] {
+        let (kernel, chat, _script) = chat_with(&tmp, tag, caps(sees, 5, 5_000_000, 1_150_000)).await;
+        put_file(&tmp, "pic.png", &png(150, 100));
+        say(&kernel, &chat, "look", json!([{"path": "pic.png"}])).await;
+        let all = rows(&kernel, &chat).await;
+        let row = user_rows(&all).remove(0);
+        assert_eq!(row["attributes"]["image"][0]["tokens"], json!(150 * 100 / 750), "{tag}");
+        let answer = all
+            .iter()
+            .find(|r| r["role"] == "assistant" && r["attributes"].get("parts").is_some())
+            .expect("an answer with its parts");
+        let new_input: Vec<&Value> = answer["attributes"]["parts"]["list"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|p| p["part"] == "new_input")
+            .collect();
+        assert_eq!(new_input.len(), 1, "{tag}: {answer}");
+        assert_eq!(new_input[0]["form"], json!(form), "{tag}: {answer}");
+    }
+}
+
+/// NOTHING OF `attributes` reaches the context beyond what the image's own form states:
+/// on a model that sees, the message's text in the request is its own text alone; on one
+/// that cannot, the alt line names the image (name, the stored size) and nothing else.
+/// The original size of a scaled-down image, the token estimate, the hash, the ref and
+/// the stamp never show in it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn nothing_of_the_attributes_reaches_the_context_beyond_the_image_s_form() {
+    let tmp = TempDir::new().unwrap();
+    for (tag, sees) in [("img_attr_see", true), ("img_attr_blind", false)] {
+        let (kernel, chat, script) = chat_with(&tmp, tag, caps(sees, 5, 5_000_000, 1_000)).await;
+        put_file(&tmp, "wide.png", &png(200, 100));
+        say(&kernel, &chat, "look", json!([{"path": "wide.png"}])).await;
+        let row = user_rows(&rows(&kernel, &chat).await).remove(0);
+        let info = &row["attributes"]["image"][0];
+        let part = &row["images"][0];
+        let shown = text_of(message(&script.request_messages(0), "look"));
+        let text = shown.as_str().unwrap().to_string();
+        if sees {
+            assert_eq!(shown, json!("look"), "{tag}");
+        } else {
+            let (w, h) = (part["width"].as_u64().unwrap(), part["height"].as_u64().unwrap());
+            assert_eq!(
+                shown,
+                json!(format!(
+                    "look\n<image name=\"wide.png\" width=\"{w}\" height=\"{h}\" shown=\"no\"/> not shown to this model"
+                )),
+                "{tag}"
+            );
+        }
+        let mut leaks = vec![
+            info["original"]["bytes"].to_string(),
+            part["hash"].as_str().unwrap().to_string(),
+            part["ref"].as_str().unwrap().to_string(),
+            row["attributes"]["ts"].to_string(),
+            "tokens".to_string(),
+            "original".to_string(),
+        ];
+        if info["original"]["width"] != part["width"] {
+            leaks.push(format!("\"{}\"", info["original"]["width"]));
+        }
+        for leaked in leaks {
+            assert!(!text.contains(&leaked), "{tag}: {leaked:?} reached the context: {text}");
+        }
+    }
+}

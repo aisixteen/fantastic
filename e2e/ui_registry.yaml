@@ -1,0 +1,75 @@
+# THE UI TEST REGISTRY (#926): every UI test (each test of a browser group: canvas, home,
+# canvas_user) and every scenario folder (e2e/scenarios/, #924), with
+#   tag:    layout       it depends on the page's size or geometry
+#           independent  it does not
+#           (the `tags:` map below lists the runs of each tag)
+#   reason: why that tag, in a line
+#   guards: the issue it guards (`#N`), or `none: <why>` where no issue names it
+# The guard test (`ui_registry::tests::the_checked_in_registry_names_every_ui_test`) fails on a
+# test or scenario missing here, an entry naming nothing, a bad tag or guard, or an empty run.
+# The runs: each one's page size and what drives it. No variable or flag picks a run.
+runs:
+  wide: {viewport: [1400, 900], driver: chrome}
+  narrow: {viewport: [390, 844], driver: chrome}
+  webkit: {viewport: [1400, 900], driver: webkitgtk}
+# The runs of each tag.
+tags:
+  layout: [wide, narrow, webkit]
+  independent: [wide]
+tests:
+  E138_headless_web: {tag: independent, guards: "#560", reason: "no page: the recorded web host's routes over HTTP"}
+  E139_ws_route: {tag: independent, guards: "#559", reason: "no page: the canvas's sockets, called directly"}
+  E142_bounded_stop: {tag: independent, guards: "#562", reason: "no page: how the host stops on a signal"}
+  E153_launcher_seed: {tag: independent, guards: "#555", reason: "no page: the state folder the launcher seeds"}
+  E154_headless_port: {tag: independent, guards: "#580", reason: "no page: the port the headless web takes"}
+  E155_store_view: {tag: independent, guards: "#505", reason: "the store view's rows, not where they sit"}
+  E156_scheduler_view: {tag: independent, guards: "#507", reason: "the scheduler view's list, not where it sits"}
+  E157_chat_view_renders: {tag: independent, guards: "#609", reason: "the chat view's bubbles and their history, not their size"}
+  E158_sidebar_render: {tag: layout, guards: "#608", reason: "the left column draws only where the width leaves it room (#904)"}
+  E275_agent_page: {tag: independent, guards: "#848", reason: "an agent's own page draws at its URL"}
+  E276_canvas_layout: {tag: layout, guards: "#904", reason: "the kernels | agents | canvas columns and the width each takes"}
+  E277_canvas_view: {tag: layout, guards: "#905", reason: "fit, col and spatial, and the width that forces col"}
+  E278_canvas_fit_start: {tag: layout, guards: "#905", reason: "fit at the first agent depends on landscape width (#913)"}
+  E280_chat_hidden_thinking: {tag: independent, guards: "#973", reason: "what the chat view shows while a model thinks"}
+  E281_chat_long_text_badge_gone: {tag: layout, guards: "#1001", reason: "a long string wraps inside its bubble and column"}
+  E282_release_hook: {tag: independent, guards: "#922", reason: "whether the page has the debug hook; it sets the viewport itself"}
+  E41_deck_order: {tag: independent, guards: "none: from the first live canvas suite (E41-E57)", reason: "a model reads a deck through calls"}
+  E42_lay_out: {tag: independent, guards: "none: from the first live canvas suite (E41-E57)", reason: "a model arranges slides in canvas coordinates, not the tab's"}
+  E43_make_panel: {tag: independent, guards: "none: from the first live canvas suite (E41-E57)", reason: "a model authors a panel that works"}
+  E44_bus_wire: {tag: independent, guards: "none: from the first live canvas suite (E41-E57)", reason: "a model wires panels through calls"}
+  E45_run_service: {tag: independent, guards: "none: from the first live canvas suite (E41-E57)", reason: "a model runs a service through an exec agent"}
+  E46_embed_live: {tag: independent, guards: "none: from the first live canvas suite (E41-E57)", reason: "a model embeds a service in a panel"}
+  E47_pdf_panel: {tag: independent, guards: "none: from the first live canvas suite (E41-E57)", reason: "a PDF panel and the file leg's refusals"}
+  E48_set_scene: {tag: independent, guards: "none: from the first live canvas suite (E41-E57)", reason: "a model sets the canvas background"}
+  E49_terminal_task: {tag: independent, guards: "none: from the first live canvas suite (E41-E57)", reason: "a model uses a canvas terminal"}
+  E50_remember: {tag: independent, guards: "none: from the first live canvas suite (E41-E57)", reason: "a dialog's memory across a restart"}
+  E51_inventory: {tag: independent, guards: "none: from the first live canvas suite (E41-E57)", reason: "a model lists a large canvas by kind"}
+  E52_hydrate_scale: {tag: independent, guards: "none: from the first live canvas suite (E41-E57)", reason: "how long 300 cells take to load"}
+  E53_panel_types: {tag: layout, guards: "#905", reason: "every cell kind draws, at whatever size the view gives it"}
+  E54_media: {tag: independent, guards: "none: from the first live canvas suite (E41-E57)", reason: "media plays, across a reload"}
+  E55_dev_surface: {tag: independent, guards: "none: from the first live canvas suite (E41-E57)", reason: "a model builds a wired dev surface"}
+  E56_dev_reactive: {tag: independent, guards: "#839", reason: "a dev surface reacts to build and run events"}
+  E58_prototype: {tag: independent, guards: "none: from the first live canvas suite (E41-E57)", reason: "a model prototypes a back end and front end"}
+  E59_calc: {tag: independent, guards: "#795", reason: "a model writes a module behind a panel"}
+  E61_canvas_cells: {tag: layout, guards: "#904", reason: "cells made by a double-click where the pointer is"}
+  E62_mcp_server: {tag: independent, guards: "#842", reason: "an MCP server's view lists its tools and one answers"}
+  E63_prompt_file: {tag: independent, guards: "#868", reason: "the project's prompt.md reaches every AI"}
+  E64_mcp_config: {tag: independent, guards: "#795", reason: "no page: the project's .mcp.json on disk"}
+  E65_load: {tag: independent, guards: "none: added with the load fixes it found", reason: "round trip, frame rate and writes under load"}
+  E66_render_fidelity: {tag: independent, guards: "none: added with the shared terminal renderer", reason: "the WebGL renderer's pixels, Chrome only"}
+  E68_html_bundle: {tag: independent, guards: "none: added with the popup and tree view", reason: "an html cell placed from the popup draws"}
+  E69_column: {tag: layout, guards: "#482", reason: "the phone column against the desktop rects"}
+  E70_mobile_scroll: {tag: layout, guards: "none: added with the mobile column (E69-E71)", reason: "scrolling the phone column with a live terminal"}
+  E71_full_return: {tag: layout, guards: "none: added with the mobile column (E69-E71)", reason: "leaving a full view: the background, then the cells"}
+  E73_cell_chrome: {tag: layout, guards: "none: added with the cell corners and hover border", reason: "the chrome at the cell's border and its corners resize"}
+  E78_fit: {tag: layout, guards: "#246", reason: "a panel sizes its frame to what it draws"}
+  E79_reload_repaint: {tag: layout, guards: "none: added with the terminal redraw wait", reason: "a program repaints on a changed size"}
+  E80_terminal_zoom_click: {tag: layout, guards: "none: added with the terminal zoom click", reason: "a click lands on the cell under the pointer at every zoom"}
+  E81_terminal_input_box: {tag: independent, guards: "none: added with the terminal input box", reason: "what the hidden input box holds"}
+  E82_reload_backlog: {tag: independent, guards: "none: added with the re-attach ack fix", reason: "no output is left unacked across reloads"}
+  E87_skins: {tag: independent, guards: "#905", reason: "the skin's tokens and the canvas state's skin"}
+  E88_terminal_renderer: {tag: layout, guards: "#913", reason: "the renderer per webview; its WebKitGTK half broke when the canvas opened in fit at landscape width"}
+  E89_file_tree: {tag: independent, guards: "#150", reason: "the file tree follows the disk"}
+  E90_tree_drag: {tag: layout, guards: "#608", reason: "a drag from the tree drops where the pointer is"}
+  E91_system_views: {tag: independent, guards: "#842", reason: "the kiosk's system cells and the calls their controls make"}
+  E93_reflect_view: {tag: independent, guards: "#483", reason: "a bundle agent's view draws its reflect"}

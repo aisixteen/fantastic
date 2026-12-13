@@ -1,0 +1,9 @@
+# WHAT to measure and HOW LONG to allow — never a model or an endpoint. Scripted: no model.
+id: scenario_ui
+group: canvas
+title: "every scenario folder through the page (#924): its kernel part, then its UI step and the page state its data.yaml expects"
+runner: probe.rs
+costs: free
+limits: {seconds: 600}
+env: {}
+muted: "#922: reads the debug page hook, which the CI e2e run's release CLI lacks; unmute once rig.page_hook (draft PR 1075) lands and this probe sets it"

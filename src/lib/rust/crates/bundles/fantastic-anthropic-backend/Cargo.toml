@@ -17,7 +17,6 @@ schemars = { workspace = true }
 tokio = { workspace = true }
 reqwest = { version = "0.12", default-features = false, features = ["json", "stream", "rustls-tls"] }
 futures-util = { workspace = true }
-base64 = "0.22"
 
 [dev-dependencies]
 fantastic-ratatui = { path = "../../fantastic-ratatui" }
@@ -29,3 +28,5 @@ fantastic-kernel = { path = "../../fantastic-kernel", features = ["test-support"
 tempfile = "3"
 tokio = { workspace = true, features = ["test-util", "macros"] }
 wiremock = "0.6"
+# the tests decode the base64 an image block carries
+base64 = "0.22"

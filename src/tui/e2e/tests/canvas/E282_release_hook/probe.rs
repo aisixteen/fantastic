@@ -15,6 +15,7 @@ use fantastic_e2e::browser::rig::Rig;
 use fantastic_e2e::cdp::Page;
 use fantastic_e2e::oslayer;
 use fantastic_e2e::probe::{Ctx, Probe};
+use fantastic_e2e::ui::Ui;
 use fantastic_e2e::verdict::Outcome;
 use fantastic_e2e::Result;
 use serde_json::{json, Map, Value};
@@ -42,7 +43,9 @@ async fn binary(rig: &Rig, profile: &str) -> Result<PathBuf> {
 
 /// The canvas is up and the page has settled: the hook, when there is one, is installed by then.
 async fn mounted(pg: &Page) -> Result<bool> {
-    let up = pg.until("!!document.getElementById('canvas')", 30.0).await?;
+    let ui = Ui::new(pg);
+    let canvas = ui.canvas();
+    let up = ui.until(30.0, || canvas.present()).await?;
     pg.settled().await?;
     Ok(up)
 }
@@ -76,11 +79,12 @@ async fn debug(pg: &Page, r: &mut Checks, info: &mut Map<String, Value>) -> Resu
         keys == want
     });
     r.set("4 state() answers the canvas, every key of its shape", shape && s["canvas"] == CANVAS);
+    let canvas = Ui::new(pg).canvas();
     let s = page_hook::set(pg, &json!({"view_mode": "spatial"})).await?;
-    let drawn = pg.js("document.getElementById('canvas')?.dataset.view").await?;
+    let drawn = canvas.shown_mode().await?.unwrap_or_default();
     r.set("5 set view_mode spatial in place", s["view_mode"] == json!({"chosen": "spatial", "shown": "spatial"}) && drawn == "spatial");
     let col = page_hook::set(pg, &json!({"viewport": "column"})).await?;
-    let drawn = pg.js("document.getElementById('canvas')?.dataset.view").await?;
+    let drawn = canvas.shown_mode().await?.unwrap_or_default();
     let back = page_hook::set(pg, &json!({"viewport": null})).await?;
     info.insert("viewport".into(), json!([col["viewport"].clone(), back["viewport"].clone()]));
     r.set(
@@ -88,8 +92,8 @@ async fn debug(pg: &Page, r: &mut Checks, info: &mut Map<String, Value>) -> Resu
         col["viewport"]["class"] == "column" && col["view_mode"]["shown"] == "col" && drawn == "col" && back["viewport"]["forced"] == false && back["view_mode"]["shown"] == "spatial",
     );
     let s = page_hook::set(pg, &json!({"skin": "day"})).await?;
-    let shown = pg.js("document.documentElement.dataset.skin").await?;
-    r.set("7 set skin day installs it", s["skin"] == "day" && shown == "day");
+    let shown = Ui::new(pg).skin().await?;
+    r.set("7 set skin day installs it", s["skin"] == "day" && shown.as_deref() == Some("day"));
     let refused = page_hook::set(pg, &json!({"zoom": 2})).await;
     info.insert("refused".into(), json!(refused.as_ref().err().map(ToString::to_string)));
     r.set("8 set refuses an unknown key, naming it", refused.is_err_and(|e| e.to_string().contains("unknown key \"zoom\"")));

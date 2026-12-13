@@ -61,6 +61,17 @@ pub const REUSE_MIN_WIDTH: u32 = 800;
 /// A `done` (not awaiting) that holds this long ends the wait.
 pub const ENDED_HOLD_S: f64 = 3.0;
 
+/// The page size a probe's Chrome page takes in `run`, from the registry's `runs:` config.
+///
+/// # Errors
+/// `run` is driven by WebKitGTK, not Chrome.
+pub fn run_viewport(cfg: &crate::ui_registry::Config, run: crate::ui_registry::Run) -> crate::Result<(u32, u32)> {
+    match cfg.driver(run) {
+        crate::ui_registry::Driver::Chrome => Ok(cfg.viewport(run)),
+        crate::ui_registry::Driver::Webkitgtk => Err(format!("the {} run drives WebKitGTK (crate::webdriver); this probe opens a Chrome page", run.name()).into()),
+    }
+}
+
 /// The `host[:port]` of a URL, lowercased — as the product's `kern/keys`.
 #[must_use]
 pub fn host_of(endpoint: &str) -> String {
@@ -263,6 +274,29 @@ pub struct Rig {
     /// drawn for the free canvas keeps the stock `spatial`; the view probe sets `None` (the
     /// page's default) and chooses by the switch.
     pub view: Option<String>,
+    /// The probe reads the page's semantic state through the debug page hook (#922: `Ui::state()`):
+    /// [`Rig::build`] then builds a debug CLI here even when the run gives a prebuilt
+    /// `FANTASTIC_BIN` (the CI e2e run's is a release build, whose page has no hook).
+    pub page_hook: bool,
+}
+
+/// Where [`Rig::build`] takes the CLI from: the run's prebuilt `FANTASTIC_BIN`, or a debug build here.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BinSource {
+    /// the prebuilt binary at this path
+    Prebuilt(PathBuf),
+    /// a debug build of `fantastic-tui` in the e2e target
+    DebugBuild,
+}
+
+/// The CLI a probe runs: a probe that reads the page hook needs a debug build whatever the run
+/// prebuilt; any other takes the prebuilt one when there is one.
+#[must_use]
+pub fn bin_source(page_hook: bool, prebuilt: Option<PathBuf>) -> BinSource {
+    match prebuilt {
+        Some(p) if !page_hook => BinSource::Prebuilt(p),
+        _ => BinSource::DebugBuild,
+    }
 }
 
 impl Rig {
@@ -282,6 +316,15 @@ impl Rig {
         let mut rig = Self::made(test_dir, live, "_fit")?;
         rig.view = None;
         Ok(rig)
+    }
+
+    /// A rig for one part of the test in `test_dir`, its artifacts in `<id>_<name>` (a test that
+    /// runs several kernels one after another, as a scenario probe does, keeps each one's logs).
+    ///
+    /// # Errors
+    /// As [`Rig::new`].
+    pub fn new_as(test_dir: &Path, live: bool, name: &str) -> crate::Result<Self> {
+        Self::made(test_dir, live, &format!("_{name}"))
     }
 
     fn made(test_dir: &Path, live: bool, suffix: &str) -> crate::Result<Self> {
@@ -316,6 +359,7 @@ impl Rig {
             summary: Map::from_iter([("id".to_string(), json!(id))]),
             misses: Vec::new(),
             view: Some("spatial".to_string()),
+            page_hook: false,
         })
     }
 
@@ -372,9 +416,9 @@ impl Rig {
         }
         // the build AND the copy under one lock: another test's build (other features) cannot land in between
         let _lock = builds::build_lock(&builds::e2e_target()).await?;
-        let src = match builds::prebuilt("FANTASTIC_BIN") {
-            Some(p) => p,
-            None => {
+        let src = match bin_source(self.page_hook, builds::prebuilt("FANTASTIC_BIN")) {
+            BinSource::Prebuilt(p) => p,
+            BinSource::DebugBuild => {
                 let a: Vec<&str> = args.iter().map(String::as_str).collect();
                 builds::cargo(&a).await?;
                 builds::bin()
@@ -1026,6 +1070,17 @@ impl Rig {
         Ok(RigPage { pg, chrome })
     }
 
+    /// Open the page at the viewport the registry's `runs:` config gives `run` (#926): `wide`
+    /// 1400 x 900, `narrow` 390 x 844 (col forced by the width). A run driven by WebKitGTK is
+    /// not a Chrome page: it fails, naming that.
+    ///
+    /// # Errors
+    /// `run` is not a Chrome run, or as [`Rig::page`].
+    pub async fn run_page(&mut self, cfg: &crate::ui_registry::Config, run: crate::ui_registry::Run, extra: &[String]) -> crate::Result<RigPage> {
+        let (w, h) = run_viewport(cfg, run)?;
+        self.page(w, h, extra).await
+    }
+
     /// Close a page: its final DOM, its errors and (when kept) its ws log are written; its Chrome stopped.
     ///
     /// # Errors
@@ -1380,7 +1435,43 @@ pub async fn ask(rig: &Rig, pg: &Page, x: i64, y: i64, text: &str, total: f64, q
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_probe_that_reads_the_page_hook_gets_a_debug_build_even_over_a_prebuilt_binary() {
+        use super::{bin_source, BinSource};
+        use std::path::PathBuf;
+        let pre = PathBuf::from("/x/release/fantastic");
+        assert_eq!(bin_source(false, Some(pre.clone())), BinSource::Prebuilt(pre.clone()));
+        assert_eq!(bin_source(true, Some(pre)), BinSource::DebugBuild, "the prebuilt one may be a release build: no hook");
+        assert_eq!(bin_source(false, None), BinSource::DebugBuild);
+        assert_eq!(bin_source(true, None), BinSource::DebugBuild);
+    }
+
+    #[test]
+    fn a_rig_made_for_a_part_keeps_its_artifacts_apart() {
+        let dir = std::env::temp_dir().join(format!("rig_new_as_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("a temp test dir");
+        std::fs::write(dir.join("test.yaml"), "id: rig_new_as_unit\n").expect("write test.yaml");
+        let a = super::Rig::new_as(&dir, false, "S01").expect("a rig for S01");
+        let b = super::Rig::new_as(&dir, false, "S02").expect("a rig for S02");
+        assert!(a.art.ends_with("rig_new_as_unit_S01") && b.art.ends_with("rig_new_as_unit_S02"), "{:?} {:?}", a.art, b.art);
+        assert!(a.art.exists() && b.art.exists(), "the second rig leaves the first one's artifacts");
+        let _ = std::fs::remove_dir_all(&a.art);
+        let _ = std::fs::remove_dir_all(&b.art);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     use super::*;
+
+    /// A UI run's page size (#926): wide and narrow take the registry's, and the webkit run
+    /// refuses a Chrome page instead of passing in the wrong webview.
+    #[test]
+    fn a_ui_run_sets_the_page_size_and_the_webkit_run_refuses_a_chrome_page() {
+        use crate::ui_registry::Run;
+        let (cfg, _) = crate::ui_registry::load(&crate::Harness::base().repo).unwrap();
+        assert_eq!(run_viewport(&cfg, Run::Wide).unwrap(), (1400, 900));
+        assert_eq!(run_viewport(&cfg, Run::Narrow).unwrap(), (390, 844));
+        assert!(run_viewport(&cfg, Run::Webkit).unwrap_err().to_string().contains("WebKitGTK"));
+    }
 
     fn scratch(id: &str) -> PathBuf {
         let d = oslayer::mkdtemp("e2e-unit-rig-").unwrap();

@@ -178,7 +178,8 @@ runs:
       # RAIL: tiles, the selection's tall mark, the way back
       rail: {contains: ["▄▄▄▄▄", "▐   F", "» >"], lacks: ["# exec"]}
       back: {contains: ["# exec", "+ 1 system"]}
-      tree: {contains: ["● mcp", "● store", "v flat · < collapse"]}
+      # the kernel list beside it: its tiles (the control for the removal runs below)
+      tree: {contains: ["● mcp", "● store", "v flat · < collapse", "▄▄▄▄▄"]}
     after_exit:
       exit_code: 0
       lock_released: true
@@ -247,3 +248,41 @@ runs:
       attach: {contains: ["thin client", "without a terminal view"]}
     after_exit:
       exit_code: 0
+
+  # ── 8 · one of the sidebar's two children removed (#871): its record folder is
+  #       gone, the sidebar still names both; the other draws and takes the left edge.
+  #       The kernel list is the only part that draws tiles in the tree look (▄▄▄▄▄).
+  - name: kernels_removed
+    remove: [.fantastic/agents/sidebar/agents/kernels]
+    script: |
+      wait 2500
+      shot left
+      key ctrl-c
+      wait 150
+      key ctrl-c
+      exit 8000
+    frames:
+      left: {contains: ["● mcp", "● store"], lacks: ["▄▄▄▄▄"]}
+    after_exit:
+      exit_code: 0
+      lock_released: true
+
+  # ── 9 · the other way round: the kernel list back (its record as the blueprint
+  #       writes it), the agent list removed — the kernel list still draws alone ──
+  - name: agents_removed
+    seed:
+      - path: .fantastic/agents/sidebar/agents/kernels/agent.yaml
+        record: {id: kernels, handler_module: kernels.tools}
+    remove: [.fantastic/agents/sidebar/agents/agents]
+    script: |
+      wait 2500
+      shot left
+      key ctrl-c
+      wait 150
+      key ctrl-c
+      exit 8000
+    frames:
+      left: {contains: ["▄▄▄▄▄"], lacks: ["● mcp", "● store"]}
+    after_exit:
+      exit_code: 0
+      lock_released: true

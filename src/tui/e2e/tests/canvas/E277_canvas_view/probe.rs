@@ -4,8 +4,10 @@
 //!
 //! Two chat agents (`a`, `b`) are cells of the canvas. The page starts with no remembered
 //! choice, so it draws the page's own default: fit (the first agent fills the pane). Every click
-//! is a real mouse click at the control's box; every wait is a state of the page (a DOM fact),
-//! never a beat.
+//! is a real mouse click at the control's box; every wait is a state of the page, never a beat.
+//! What is not visual (the mode chosen and drawn, the frames, the skin) is read as the page's
+//! semantic state through the debug page hook (#922: `Ui::state`, so the rig builds a debug CLI);
+//! the switch's pressed button, the boxes and the colours stay screen checks.
 
 use fantastic_e2e::browser::ordered_checks::{page_errors, Checks};
 use fantastic_e2e::browser::rig::Rig;
@@ -19,7 +21,6 @@ use serde_json::{json, Map, Value};
 pub const PROBE: Probe = Probe { id: "canvas_view", endpoints: &[], roster: &[], run: |ctx| Box::pin(main(ctx)) };
 
 const CANVAS: &str = "canvas_root";
-const KEY: &str = "fantastic:canvas:canvas_root:view";
 const WIDTH: u32 = 1400;
 /// The strip the switch sits in, above a fit agent.
 const STRIP: f64 = 28.0;
@@ -37,11 +38,18 @@ fn near(a: f64, b: f64) -> bool {
     (a - b).abs() <= 1.0
 }
 
-/// The frames drawn, sorted, joined.
+/// The frames drawn, sorted, joined (the page's semantic state; after a reload the hook comes
+/// back at the end of the canvas's mount).
 async fn frames(ui: &Ui<'_>) -> Result<String> {
-    let mut ids = ui.canvas().cells().await?;
-    ids.sort();
-    Ok(ids.join(","))
+    ui.hooked(10.0).await?;
+    Ok(ui.state().await?.frames.join(","))
+}
+
+/// The view mode chosen (what the browser keeps) and the mode drawn, from the page's semantic state.
+async fn modes(ui: &Ui<'_>) -> Result<(String, String)> {
+    ui.hooked(10.0).await?;
+    let v = ui.state().await?.view_mode;
+    Ok((v.chosen, v.shown))
 }
 
 /// A click on the switch's button, then the wait for the page to draw that mode (pressed too).
@@ -87,7 +95,7 @@ async fn skin_ok(ui: &Ui<'_>, rig: &Rig, name: &str, light: bool) -> Result<bool
     if set.get("error").is_some() {
         return Ok(false);
     }
-    ui.until(10.0, || async { Ok(ui.skin().await?.as_deref() == Some(name)) }).await?;
+    ui.until(10.0, || async { Ok(ui.state().await?.skin == name) }).await?;
     let drawn = ui.until(20.0, || async { ui.cell("b").drawn().await }).await?;
     let t = lum(&ui.canvas().switch("col").style("color").await?.unwrap_or_default());
     let p = lum(&ui.backdrop().await?);
@@ -112,7 +120,7 @@ async fn body(rig: &mut Rig, pg: &Page, r: &mut Checks, info: &mut Map<String, V
     let mut ok = choose(&ui, "spatial").await?;
     pg.open(&rig.url).await?;
     ok &= ui.until(30.0, || canvas.is_mode("spatial")).await?;
-    ok &= pg.js(&format!("localStorage.getItem('{KEY}')")).await?.as_str() == Some("spatial");
+    ok &= modes(&ui).await?.0 == "spatial";
     ok &= choose(&ui, "col").await?;
     pg.open(&rig.url).await?;
     ok &= ui.until(30.0, || canvas.is_mode("col")).await?;
@@ -225,15 +233,13 @@ async fn narrow(rig: &mut Rig, r: &mut Checks, mut errs: Vec<String>) -> Result<
         let canvas = ui.canvas();
         ui.until(30.0, || canvas.present()).await?;
         // the choice kept in this browser is spatial; the phone-wide tab draws the column all the same
-        let kept = pg.js(&format!("localStorage.getItem('{KEY}')")).await?;
-        let mut ok = kept.as_str() == Some("spatial");
-        ok &= ui
+        let mut ok = ui
             .until(30.0, || async {
-                Ok(canvas.shown_mode().await?.as_deref() == Some("col") && frames(&ui).await? == ALL && ui.cell("a").placed().await?.is_some_and(|p| p[2] == 400.0))
+                Ok(modes(&ui).await? == ("spatial".to_string(), "col".to_string()) && frames(&ui).await? == ALL && ui.cell("a").placed().await?.is_some_and(|p| p[2] == 400.0))
             })
             .await?;
         ok &= canvas.view_switch().present().await? && !canvas.view_switch().shown().await?;
-        ok &= pg.js(&format!("localStorage.getItem('{KEY}')")).await?.as_str() == Some("spatial");
+        ok &= ui.state().await?.viewport.class == "column";
         Ok(ok)
     }
     .await;
@@ -274,6 +280,7 @@ async fn main(ctx: Ctx) -> Result<Outcome> {
     let mut rig = Rig::new(&ctx.dir, false)?;
     // the page's own default (no remembered choice): fit
     rig.view = None;
+    rig.page_hook = true;
     rig.build(&[], None).await?;
     rig.make_home(None, "plug")?;
     rig.init(&[], &[], false).await?;

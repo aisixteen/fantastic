@@ -5,7 +5,7 @@
 //! Why whole product: a real model builds a calculator behind a seeded panel, and the harness presses every button in a real browser.
 
 use fantastic_e2e::browser::dev_surface::{click_button, frame_eval};
-use fantastic_e2e::mcp::session::result_of;
+use fantastic_e2e::browser::canvas::web_call;
 use fantastic_e2e::browser::rig::{ask, Rig, FOLDER};
 use fantastic_e2e::cdp::Page;
 use fantastic_e2e::probe::{Ctx, Probe};
@@ -383,26 +383,43 @@ async fn ui_values(pg: &Page) -> Result<Map<String, Value>> {
     Ok(Map::new())
 }
 
+/// The ids of the AI agents in a tree answer: each object whose `handler_module` ends with `_backend.tools`, at any depth.
+fn ai_ids(v: &Value) -> Vec<String> {
+    let mut out = Vec::new();
+    match v {
+        Value::Object(m) => {
+            if let (Some(id), true) = (m.get("id").and_then(Value::as_str), m.get("handler_module").and_then(Value::as_str).is_some_and(|h| h.ends_with("_backend.tools"))) {
+                out.push(id.to_string());
+            }
+            for x in m.values() {
+                out.extend(ai_ids(x));
+            }
+        }
+        Value::Array(a) => a.iter().for_each(|x| out.extend(ai_ids(x))),
+        _ => {}
+    }
+    out
+}
+
 type Driven = (bool, String, Vec<bool>, Map<String, Value>);
 
 async fn drive(rig: &mut Rig) -> Result<Driven> {
     let rp = rig.page(1900, 1100, &[]).await?;
-    // THE PASS AS IT GOES (diagnostics): every 30 s, from the SHELL (the page's CDP
-    // socket has one reader), each AI agent's `status`
+    // THE PASS AS IT GOES (diagnostics): every 30 s, over the page socket of the web host (the
+    // CDP socket has one reader), the agent list's `tree`, and each AI agent's `status`
     let samples: Arc<Mutex<Vec<Value>>> = Arc::default();
-    let (state, s2) = (rig.proj.join(".fantastic"), samples.clone());
+    let (port, s2) = (rig.port, samples.clone());
     let sampler = tokio::spawn(async move {
         let t0 = std::time::Instant::now();
         loop {
             // NO EVENT: the fleet SAMPLE is taken on its period (the subject: a census over time)
             tokio::time::sleep(Duration::from_secs(30)).await;
-            // the ack, then the result from the session's settle notification (#795)
-            let ags = result_of(&state, "kernel", json!({"type": "list_agents", "limit": 200}), 30.0).await;
-            let ais: Vec<String> =
-                ags["agents"].as_array().into_iter().flatten().filter(|a| a["handler_module"].as_str().unwrap_or("").ends_with("_backend.tools")).filter_map(|a| a["id"].as_str().map(str::to_string)).collect();
+            // the census is read as the page reads it: the agent list's `tree` over the page socket
+            let tree = web_call(port, "canvas_root", "agents", json!({"type": "tree"}), 30.0).await.unwrap_or_else(|_| json!({}));
+            let ais = ai_ids(&tree);
             let mut status = Map::new();
             for a in ais {
-                let st = result_of(&state, &a, json!({"type": "status"}), 30.0).await;
+                let st = web_call(port, "canvas_root", &a, json!({"type": "status"}), 30.0).await.unwrap_or_else(|e| json!({"error": e.to_string()}));
                 status.insert(a, st);
             }
             s2.lock().expect("samples").push(json!({"t": t0.elapsed().as_secs_f64().round(), "status": status}));
@@ -502,6 +519,13 @@ async fn main(ctx: Ctx) -> Result<Outcome> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ai_ids_finds_backends_at_any_depth() {
+        let t = json!({"id": "kernel", "handler_module": "kernel", "agents": [{"id": "a", "handler_module": "anthropic_backend.tools"}, {"id": "u", "agents": [{"id": "b", "handler_module": "ollama_backend.tools"}, {"id": "c", "handler_module": "files.tools"}]}]});
+        assert_eq!(ai_ids(&t), ["a", "b"]);
+        assert!(ai_ids(&json!({})).is_empty());
+    }
 
     #[test]
     fn the_reference_answers() {

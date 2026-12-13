@@ -287,3 +287,117 @@ async fn a_refused_key_on_the_model_read_is_permanent() {
         fantastic_kernel::refusal::UNAUTHORIZED
     );
 }
+
+/// IMAGES (#622) on ollama's wire: a message whose image parts carry their bytes is sent
+/// with ollama's `images`, each its base64 bytes, its text staying `content`; a message
+/// with no image has no `images`, and one whose image went as alt text stays plain text.
+#[test]
+fn an_image_is_sent_as_ollama_s_images_field_beside_the_text() {
+    let m = json!({"role": "user", "content": "look", "cache_mark": true, "images": [
+        {"type": "image", "ref": 5, "media_type": "image/png", "data": "/wAQ"},
+        {"type": "image", "ref": 6, "media_type": "image/jpeg", "data": "AAEC"},
+    ]});
+    assert_eq!(
+        ollama_message(&m),
+        json!({"role": "user", "content": "look", "images": ["/wAQ", "AAEC"]})
+    );
+    let plain = json!({"role": "user", "content": "[image 6: a red door]"});
+    assert_eq!(ollama_message(&plain), plain);
+}
+
+/// The binary path end to end (#622): the image's bytes arrive as a `complete` with
+/// `image` and the body at `data` (answered `{rid, image, bytes}`, no call to the
+/// server); the request's `complete` then sends them in `images`; a second `complete`
+/// naming the same image finds none (taken once) and is refused naming the ref.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn image_bytes_on_the_binary_path_reach_the_wire_as_base64() {
+    let tmp = TempDir::new().unwrap();
+    let srv = ollama(tags(&["m"]), 200).await;
+    Mock::given(method("POST"))
+        .and(path("/api/chat"))
+        .respond_with(ResponseTemplate::new(200).set_body_string("{\"message\":{\"content\":\"ok\"},\"done\":true}\n"))
+        .mount(&srv)
+        .await;
+    let kernel = mk(&tmp, &srv.uri()).await;
+    let item = Item::new(
+        AgentId::from("o1"),
+        json!({"type": "complete", "rid": "c~1", "image": {"ref": "5", "media_type": "image/png"}}),
+    )
+    .with_binary_key("data", vec![0xff, 0x00, 0x10]);
+    let r = fantastic_kernel::test_support::send_settled(&kernel, vec![item]).await.remove(0).result;
+    assert_eq!(r, json!({"rid": "c~1", "image": "5", "bytes": 3}));
+    assert!(seen(&srv).await.is_empty(), "the bytes call reaches no server");
+    let r = call(
+        &kernel,
+        "o1",
+        json!({"type": "complete", "rid": "c~1", "model": "m", "messages": [
+            {"role": "user", "content": "what", "images": [{"type": "image", "ref": 5}]}]}),
+    )
+    .await;
+    assert!(r.get("error").is_none(), "{r}");
+    let reqs = srv.received_requests().await.unwrap();
+    let chat = reqs.iter().find(|q| q.url.path() == "/api/chat").expect("a chat");
+    let body: Value = serde_json::from_slice(&chat.body).unwrap();
+    assert_eq!(body["messages"], json!([{"role": "user", "content": "what", "images": ["/wAQ"]}]));
+    let r = call(
+        &kernel,
+        "o1",
+        json!({"type": "complete", "rid": "c~1", "model": "m", "messages": [
+            {"role": "user", "content": "again", "images": [{"type": "image", "ref": 5}]}]}),
+    )
+    .await;
+    assert!(r["error"].as_str().unwrap_or_default().contains("image ref 5"), "{r}");
+}
+
+/// A kernel with an ollama provider `o1` whose memory store is a real (RAM) one.
+async fn mk_with_store(tmp: &TempDir, endpoint: &str) -> Arc<Kernel> {
+    let mut kernel = Kernel::new();
+    kernel.bundles.register(HANDLER_MODULE, OllamaBackendBundle);
+    kernel.bundles.register(fantastic_ram_store::HANDLER_MODULE, fantastic_ram_store::RamStoreBundle::default());
+    let kernel = Arc::new(kernel);
+    let root = Agent::new(AgentId::from("kernel_state"), None, None, Map::new(), tmp.path().join(".fantastic"), false);
+    fantastic_kernel::test_support::register(&kernel, Arc::clone(&root));
+    kernel.set_root(Arc::clone(&root));
+    let mut payload = json!({"type": "create_agent", "parent_id": "kernel", "handler_module": HANDLER_MODULE,
+        "id": "o1", "endpoint": endpoint, "model": "vis", "models": ["vis", "txt"]});
+    for (k, v) in fantastic_ram_store::test_support::memory_meta(&kernel, "o1", json!({})).await {
+        payload[k] = v;
+    }
+    let r = call(&kernel, "kernel_state", payload).await;
+    assert_eq!(r["id"], json!("o1"), "{r}");
+    kernel
+}
+
+/// IMAGE SUPPORT (#622) is set in the provider's config, never detected: with no
+/// `capabilities` setting every model it names has no images, and the `capabilities`
+/// verb answers `reflect`'s map with the record's model; the setting turns one model on
+/// (its limits as written), another stays off.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn image_support_comes_from_the_capabilities_setting_not_detection() {
+    let tmp = TempDir::new().unwrap();
+    let srv = ollama(tags(&["vis", "txt"]), 200).await;
+    let kernel = mk_with_store(&tmp, &srv.uri()).await;
+    let r = call(&kernel, "o1", json!({"type": "reflect"})).await;
+    assert_eq!(r["capabilities"], json!({"vis": {"images": false}, "txt": {"images": false}}), "{r}");
+    let c = call(&kernel, "o1", json!({"type": "capabilities"})).await;
+    assert_eq!(c["capabilities"], r["capabilities"], "{c}");
+    assert_eq!(c["model"], json!("vis"), "{c}");
+    assert!(seen(&srv).await.is_empty(), "nothing is asked of the server");
+
+    let store = fantastic_ai::helpers::agent_meta(&AgentId::from("o1"), &kernel)["memory_store_id"].as_str().expect("store").to_string();
+    let kept = json!({"vis": {"images": true, "max_images": 4, "max_bytes": 1000, "max_pixels": 2000}});
+    let w = fantastic_kernel::test_support::as_agent(AgentId::from("o1"), async {
+        fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+            AgentId::from(store.as_str()),
+            json!({"type": "append", "rows": [{"kind": "setting", "name": "capabilities", "value": kept}]}),
+        )])
+        .await
+        .remove(0)
+        .result
+    })
+    .await;
+    assert!(w.get("error").is_none(), "{w}");
+    let r = call(&kernel, "o1", json!({"type": "reflect"})).await;
+    assert_eq!(r["capabilities"]["vis"], kept["vis"], "{r}");
+    assert_eq!(r["capabilities"]["txt"], json!({"images": false}), "{r}");
+}

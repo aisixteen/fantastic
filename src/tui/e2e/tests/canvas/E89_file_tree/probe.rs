@@ -27,10 +27,12 @@
 //! `list`, `read` and the watch verbs on `files`, so the previewer here only reads.
 
 use fantastic_e2e::browser::ordered_checks::Checks;
+use fantastic_e2e::browser::page_hook;
 use fantastic_e2e::browser::rig::{with, Rig, FOLDER};
 use fantastic_e2e::oslayer;
 use fantastic_e2e::probe::{Ctx, Probe};
 use fantastic_e2e::verdict::Outcome;
+use fantastic_e2e::cdp::Page;
 use fantastic_e2e::Result;
 use serde_json::{json, Map, Value};
 use std::collections::{BTreeMap, BTreeSet};
@@ -108,6 +110,14 @@ fn row(path: &str) -> String {
     format!("{}?.querySelector('.ft-row[data-path=\"{path}\"]')", root(TREE))
 }
 
+/// The cells `ids` are hidden with no frame drawn, read as the page's semantic state (#922: the
+/// debug page hook, so the rig builds a debug CLI).
+async fn closed(pg: &Page, ids: &[&str]) -> Result<bool> {
+    page_hook::hooked(pg, 20.0).await?;
+    let s = page_hook::page_state(pg).await?;
+    Ok(ids.iter().all(|id| s.cell(id).is_none_or(|c| c.hidden && !c.drawn) && !s.frames.iter().any(|f| f == id)))
+}
+
 /// The paths the bridge holds, read through an `unwatch_path` of a path nobody holds, sent
 /// by the sentinel view's page route.
 async fn held_paths(rig: &Rig) -> Result<Vec<String>> {
@@ -172,7 +182,7 @@ async fn run(rig: &mut Rig, r: &mut Checks, info: &mut Map<String, Value>) -> Re
         for cid in [TREE, PIN, FOLLOW] {
             rig.web_call(CANVAS, CANVAS, json!({"type": "hide", "id": cid})).await?;
         }
-        r.set("10a the frames are gone", pg.until(&format!("!{} && !{} && !{}", frame(TREE), frame(PIN), frame(FOLLOW)), 15.0).await?);
+        r.set("10a the frames are gone", pg.until_fn(15.0, || closed(&pg, &[TREE, PIN, FOLLOW])).await?);
         let views: BTreeSet<String> = view_ids(&rig.proj).into_keys().collect();
         let leaks: BTreeSet<String> = LEAKS.iter().filter(|p| !views.contains(**p)).map(|p| (*p).to_string()).collect();
         let mut held: Vec<String> = Vec::new();
@@ -226,6 +236,7 @@ async fn run(rig: &mut Rig, r: &mut Checks, info: &mut Map<String, Value>) -> Re
 
 async fn main(ctx: Ctx) -> Result<Outcome> {
     let mut rig = Rig::new(&ctx.dir, false)?;
+    rig.page_hook = true;
     rig.build(&[], None).await?;
     rig.make_home(None, "plug")?;
     let (src, docs) = (rig.proj.join("src"), rig.proj.join("docs"));

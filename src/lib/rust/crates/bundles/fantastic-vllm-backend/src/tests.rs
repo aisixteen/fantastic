@@ -1254,7 +1254,7 @@ async fn unknown_type_wire_shape_is_byte_exact() {
     // the agent's own entry refuses: the verb it was asked, and what it answers
     assert_eq!(r["reason"], json!("unhandled"));
     assert_eq!(r["verb"], json!("frob"));
-    let answers = "boot, complete, models, set_default_model, usage, reflect";
+    let answers = "boot, complete, capabilities, models, set_default_model, usage, reflect";
     assert!(r["error"].as_str().is_some_and(|e| e.contains(answers)), "{r}");
 }
 
@@ -1680,4 +1680,57 @@ fn provider_ratatui_view_draws_default_and_models() {
     for want in ["Default model", "default", "model_a", "model_b"] {
         assert!(text.contains(want), "{want} missing in:\n{text}");
     }
+}
+
+/// IMAGES (#622) on vLLM's OpenAI-compatible wire: a message whose image parts carry
+/// their bytes is sent with `content` as parts, each image an `image_url` with a `data:`
+/// URL before the text; a message with no image keeps its string `content`, and one whose
+/// image went as alt text (no `images`) stays plain text.
+#[tokio::test]
+async fn an_image_reaches_the_wire_as_an_image_url_part_before_the_text() {
+    let (server, endpoint) = server_with(sse(&[delta(Some("stop"), json!({}))], true), 200).await;
+    let p = provider(&endpoint);
+    let msgs = vec![
+        json!({"role": "system", "content": "S"}),
+        json!({"role": "user", "content": "look", "images": [{"type": "image", "ref": 5, "media_type": "image/png", "data": "/wAQ"}]}),
+        json!({"role": "assistant", "content": "seen"}),
+        json!({"role": "user", "content": "[image 6: a red door]"}),
+    ];
+    drain(&p, &msgs, None).await.expect("pass");
+    assert_eq!(
+        bodies(&server).await[0]["messages"],
+        json!([
+            {"role": "system", "content": "S"},
+            {"role": "user", "content": [
+                {"type": "image_url", "image_url": {"url": "data:image/png;base64,/wAQ"}},
+                {"type": "text", "text": "look"},
+            ]},
+            {"role": "assistant", "content": "seen"},
+            {"role": "user", "content": "[image 6: a red door]"},
+        ])
+    );
+}
+
+/// The binary entry (#622): a `complete` with `image` keeps its bytes for the request's
+/// `complete`, answers `{rid, image, bytes}` and calls no server; without the bytes it is
+/// refused naming `data`.
+#[tokio::test]
+async fn an_image_on_the_binary_path_is_kept_for_its_request() {
+    use fantastic_kernel::bundle::Handler as _;
+    let kernel = Arc::new(Kernel::new());
+    let agent = AgentId::from("v1");
+    let call = || {
+        declared::Call::Complete(
+            serde_json::from_value(json!({"rid": "c~1", "image": {"ref": "5", "media_type": "image/png"}})).unwrap(),
+        )
+    };
+    let body = fantastic_kernel::outcome::Blob::key("data", vec![0xff, 0x00, 0x10]);
+    let (r, out) = VllmBundle.handle_binary(&agent, call(), Some(body), &kernel).await.unwrap();
+    assert_eq!(r, Some(json!({"rid": "c~1", "image": "5", "bytes": 3})));
+    assert!(out.is_none());
+    assert!(!fantastic_ai::image_bytes::take(&kernel, "v1", "c~1").is_empty());
+    let (r, _) = VllmBundle.handle_binary(&agent, call(), None, &kernel).await.unwrap();
+    let r = r.unwrap();
+    assert_eq!(r["arg"], "data", "{r}");
+    assert_eq!(r["reason"], fantastic_kernel::refusal::MISSING_ARG, "{r}");
 }

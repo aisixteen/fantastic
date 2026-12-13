@@ -293,4 +293,25 @@ mod tests {
         click(&mut app, area, area.y + area.height - 1);
         assert_eq!(app.sel, want, "the hint line selects nothing");
     }
+
+    #[test]
+    fn left_folds_the_selected_agent_and_right_unfolds_it() {
+        let mut app = crate::ui::frame::tests::app();
+        app.reflow();
+        let ids = |app: &App| app.trows.iter().map(|r| r.id.clone()).collect::<Vec<_>>();
+        let open = ids(&app);
+        let at = open.iter().position(|id| id == "sidebar").expect("the sidebar row");
+        assert!(open.contains(&"kernels".to_string()) && open.contains(&"agents".to_string()), "unfolded: its children are rows");
+        let row = &app.trows[at];
+        assert_eq!((row.has_children, row.collapsed), (true, false));
+        app.sel = at;
+        key(&mut app, key_of(KeyCode::Left));
+        let row = &app.trows[at];
+        assert_eq!((row.id.as_str(), row.has_children, row.collapsed), ("sidebar", true, true), "folded, still drawn");
+        let folded = ids(&app);
+        assert!(!folded.iter().any(|id| id == "kernels" || id == "agents"), "folded: its children are not rows");
+        assert_eq!(folded.len(), open.len() - 2, "nothing else hidden");
+        key(&mut app, key_of(KeyCode::Right));
+        assert_eq!((ids(&app), app.trows[at].collapsed), (open, false), "unfolded: as before");
+    }
 }
