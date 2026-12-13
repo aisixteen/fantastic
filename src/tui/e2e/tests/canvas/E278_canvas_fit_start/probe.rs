@@ -5,7 +5,9 @@
 //! A chat (`a`) is a cell of `canvas_root`; the page opened is the empty peer canvas, so fit has nothing to
 //! show. The list (the kernel's agents) selects its first CHAT agent row (a non-chat group head such as
 //! kernel_memory is skipped: the canvas cannot load it), with the existing `select` message.
-//! Every wait is a state of the page (a DOM fact), never a beat.
+//! Every wait is a state of the page, never a beat. What is not visual (the view mode drawn, the
+//! frames) is read as the page's semantic state through the debug page hook (#922: `Ui::state`,
+//! so the rig builds a debug CLI); the list's highlight and its click stay screen checks.
 
 use fantastic_e2e::browser::ordered_checks::{page_errors, Checks};
 use fantastic_e2e::browser::rig::Rig;
@@ -19,11 +21,9 @@ use serde_json::{json, Map, Value};
 pub const PROBE: Probe = Probe { id: "canvas_fit_start", endpoints: &[], roster: &[], run: |ctx| Box::pin(main(ctx)) };
 
 const PEER: &str = "canvas_second";
-/// The cell frames on the page, sorted and joined.
+/// The frames the page draws, sorted and joined (its semantic state).
 async fn frames(ui: &Ui<'_>) -> Result<String> {
-    let mut ids = ui.canvas().cells().await?;
-    ids.sort();
-    Ok(ids.join(","))
+    Ok(ui.state().await?.frames.join(","))
 }
 
 async fn body(rig: &mut Rig, pg: &Page, r: &mut Checks, info: &mut Map<String, Value>) -> Result<()> {
@@ -31,7 +31,8 @@ async fn body(rig: &mut Rig, pg: &Page, r: &mut Checks, info: &mut Map<String, V
     let canvas = ui.canvas();
     let list = ui.agents_list();
     ui.until(30.0, || async { canvas.present().await }).await?;
-    let ok = ui.until(30.0, || async { Ok(canvas.shown_mode().await?.as_deref() == Some("fit")) }).await?;
+    ui.hooked(30.0).await?;
+    let ok = ui.until(30.0, || async { Ok(ui.state().await?.view_mode.shown == "fit") }).await?;
     // the canvas has no cell: the page draws no cell frame of its own beyond what fit shows
     let cells = rig.canvas_state(PEER).await?;
     r.set("1 the page starts in fit, on a canvas with no cell", ok && cells["cells"].as_array().is_some_and(Vec::is_empty));
@@ -98,6 +99,7 @@ async fn main(ctx: Ctx) -> Result<Outcome> {
     let mut rig = Rig::new(&ctx.dir, false)?;
     // the page's own default (no remembered choice): fit
     rig.view = None;
+    rig.page_hook = true;
     rig.build(&[], None).await?;
     rig.make_home(None, "plug")?;
     rig.init(&[], &[], false).await?;

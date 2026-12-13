@@ -3,10 +3,12 @@
 //! Why whole product: the skins are read as computed styles and WebGL pixels in a real browser, with a real terminal under the canvas.
 
 use fantastic_e2e::browser::ordered_checks::Checks;
+use fantastic_e2e::browser::page_hook;
 use fantastic_e2e::browser::rig::Rig;
 use fantastic_e2e::probe::{Ctx, Probe};
 use fantastic_e2e::value::truthy;
 use fantastic_e2e::verdict::Outcome;
+use fantastic_e2e::cdp::Page;
 use fantastic_e2e::Result;
 use serde_json::{json, Map, Value};
 
@@ -31,7 +33,21 @@ const PANEL: &str = "export function mount(ctx) {\n  ctx.body.innerHTML = '<p>A<
 const FRAME: &str = "document.querySelector('.agent-frame[data-id=\"a\"]')";
 const BODY: &str = "getComputedStyle(document.body).backgroundColor";
 const ACCENT: &str = "getComputedStyle(document.documentElement).getPropertyValue('--fc-color-accent-base').trim()";
-const SKIN: &str = "document.documentElement.dataset.skin";
+/// The skin the page installed, from its semantic state (#922: the debug page hook, so the rig
+/// builds a debug CLI); the computed styles below check that it reached the screen.
+async fn skin(pg: &Page) -> Result<Value> {
+    Ok(json!(page_hook::page_state(pg).await?.skin))
+}
+
+/// Wait for the page's hook, then for it to draw `n` frames (at least `n` with `at_least`).
+async fn framed(pg: &Page, n: usize, at_least: bool) -> Result<bool> {
+    page_hook::hooked(pg, 30.0).await?;
+    pg.until_fn(20.0, || async {
+        let k = page_hook::page_state(pg).await?.frames.len();
+        Ok(if at_least { k >= n } else { k == n })
+    })
+    .await
+}
 const BACKDROP: &str = "document.documentElement.dataset.backdrop";
 const DRAWN: &str = "document.getElementById('bg')?.dataset.background";
 const SHELL: &str = r#"window.__FANTASTIC_SHELL__ = Object.freeze({name: "probe", os: "macos", webview: "wkwebview", backdrop: "native"});"#;
@@ -69,12 +85,12 @@ async fn run(rig: &mut Rig, info: &mut Map<String, Value>, fit: bool) -> Result<
         // the skin is the canvas's state now: its own web_call, as the page sends it
         let call = |payload: Value| rig.web_call(CANVAS, CANVAS, payload);
         // fit draws the first agent alone (the panel): the terminal's own colours are read on the free canvas only
-        pg.until(&format!("document.querySelectorAll('.agent-frame').length === {}", if fit { 1 } else { 2 }), 20.0).await?;
+        framed(&pg, if fit { 1 } else { 2 }, false).await?;
         if !fit {
             pg.until(&format!("!!{}", term_fg()), 20.0).await?;
         }
         // 1-2: dark, the web default
-        info.insert("1_skin".into(), pg.js(SKIN).await?);
+        info.insert("1_skin".into(), skin(&pg).await?);
         info.insert("1_backdrop".into(), pg.js(BACKDROP).await?);
         info.insert("2_body".into(), pg.js(BODY).await?);
         info.insert("2_bezel".into(), pg.js(&bezel()).await?);
@@ -91,7 +107,8 @@ async fn run(rig: &mut Rig, info: &mut Map<String, Value>, fit: bool) -> Result<
         }
         info.insert("3_refused".into(), Value::Object(refused));
         pg.settled().await?; // an absence check: the refused calls had their frames and transitions to change the skin
-        info.insert("3_unchanged".into(), pg.js(&format!("{SKIN} === 'dark' && {} === 'rgba(15, 15, 25, 0.88)'", bezel())).await?);
+        let bezel_kept = pg.js(&format!("{} === 'rgba(15, 15, 25, 0.88)'", bezel())).await?;
+        info.insert("3_unchanged".into(), json!(skin(&pg).await? == "dark" && bezel_kept == json!(true)));
         // 4: the canvas state holds no skin choice (a plain tab writes none)
         info.insert("4_record".into(), rig.canvas_state(CANVAS).await?);
         info.insert("console_plain".into(), json!(pg.logs().into_iter().filter(|x| !x.contains("WebGL")).take(6).collect::<Vec<_>>()));
@@ -100,12 +117,12 @@ async fn run(rig: &mut Rig, info: &mut Map<String, Value>, fit: bool) -> Result<
         pg.cdp("Page.addScriptToEvaluateOnNewDocument", json!({"source": SHELL})).await?;
         pg.open(&rig.url).await?;
         pg.until("!!document.getElementById('canvas')", 30.0).await?;
-        pg.until(&format!("document.querySelectorAll('.agent-frame').length >= {}", if fit { 1 } else { 2 }), 20.0).await?;
+        framed(&pg, if fit { 1 } else { 2 }, true).await?;
         if !fit {
             pg.until(&format!("!!{}", term_fg()), 20.0).await?;
         }
         pg.until(&format!("{DRAWN} === 'none'"), 10.0).await?;
-        info.insert("6_skin".into(), pg.js(SKIN).await?);
+        info.insert("6_skin".into(), skin(&pg).await?);
         info.insert("6_backdrop".into(), pg.js(BACKDROP).await?);
         info.insert("6_body".into(), pg.js(BODY).await?);
         info.insert("6_bezel".into(), pg.js(&bezel()).await?);
@@ -169,6 +186,7 @@ async fn main(ctx: Ctx) -> Result<Outcome> {
 
 async fn pass(ctx: &Ctx, fit: bool) -> Result<Outcome> {
     let mut rig = if fit { Rig::new_fit(&ctx.dir, false)? } else { Rig::new(&ctx.dir, false)? };
+    rig.page_hook = true;
     rig.build(&[], None).await?;
     rig.make_home(None, "plug")?;
     let mut info: Map<String, Value> = Map::new();

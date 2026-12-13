@@ -26,9 +26,12 @@
 //! under the canvas with `meta` and started by the operator; the tree is a file_bridge
 //! folder view drawn by its renderer in its frame body's shadow root. Hide and delete are
 //! the canvas's own `web_call`s, as the page sends them; a drop is the page's canvas
-//! `create` with `meta`.
+//! `create` with `meta`. Whether a cell is hidden, drawn or gone is read as the page's semantic
+//! state through the debug page hook (#922, so the rig builds a debug CLI); the rows' marks, the
+//! ticks and the previews stay screen checks.
 
 use fantastic_e2e::browser::ordered_checks::Checks;
+use fantastic_e2e::browser::page_hook::{self, PageState};
 use fantastic_e2e::browser::rig::{reveal, with, Rig};
 use fantastic_e2e::browser::term_probe::term_cell;
 use fantastic_e2e::cdp::Page;
@@ -113,10 +116,21 @@ async fn terminals(rig: &mut Rig, cells: &[(&str, i64, i64)]) -> Result<Vec<Valu
     Ok(started)
 }
 
+/// The page's semantic state (#922: the debug page hook, so the rig builds a debug CLI).
+async fn state(pg: &Page) -> Result<PageState> {
+    page_hook::hooked(pg, 20.0).await?;
+    page_hook::page_state(pg).await
+}
+
 /// The ids of the frames on the page.
 async fn frame_ids(pg: &Page) -> Result<Vec<String>> {
-    let v = pg.js("[...document.querySelectorAll('.agent-frame')].map(f=>f.dataset.id)").await?;
-    Ok(v.as_array().into_iter().flatten().filter_map(|x| x.as_str().map(str::to_string)).collect())
+    Ok(state(pg).await?.frames)
+}
+
+/// Whether the canvas's cells `ids` are all hidden with no frame (`hidden`), or all shown and drawn.
+async fn cells_are(pg: &Page, ids: &[&str], hidden: bool) -> Result<bool> {
+    let s = state(pg).await?;
+    Ok(ids.iter().all(|id| s.cell(id).is_some_and(|c| c.hidden == hidden && c.drawn != hidden)))
 }
 
 async fn last_tick(pg: &Page, cid: &str, tick: &Regex) -> Result<i64> {
@@ -124,8 +138,8 @@ async fn last_tick(pg: &Page, cid: &str, tick: &Regex) -> Result<i64> {
     Ok(tick.captures_iter(text.as_str().unwrap_or("")).last().and_then(|m| m[1].parse().ok()).unwrap_or(0))
 }
 
-async fn frames(pg: &Page) -> Result<i64> {
-    Ok(pg.js("document.querySelectorAll('.agent-frame').length").await?.as_i64().unwrap_or(0))
+async fn frames(pg: &Page) -> Result<usize> {
+    Ok(state(pg).await?.frames.len())
 }
 
 async fn run(rig: &mut Rig, r: &mut Checks, info: &mut Map<String, Value>, reveal_log: &mut Vec<Value>) -> Result<()> {
@@ -153,7 +167,7 @@ async fn run(rig: &mut Rig, r: &mut Checks, info: &mut Map<String, Value>, revea
         // b) both cells hidden: their frames go, the rows say so
         rig.web_call(CANVAS, CANVAS, json!({"type": "hide", "id": CELL_A})).await?;
         rig.web_call(CANVAS, CANVAS, json!({"type": "hide", "id": CELL_B})).await?;
-        r.set("b1 the hidden cells' frames are gone", pg.until(&format!("!{} && !{}", frame(CELL_A), frame(CELL_B)), 15.0).await?);
+        r.set("b1 the hidden cells' frames are gone", pg.until_fn(15.0, || cells_are(&pg, &[CELL_A, CELL_B], true)).await?);
         r.set(
             "b2 the rows are hidden",
             pg.until(&format!("!!{}?.classList.contains('hidden') && !!{}?.classList.contains('hidden')", agent_row(CELL_A), agent_row(CELL_B)), 10.0).await?,
@@ -169,7 +183,7 @@ async fn run(rig: &mut Rig, r: &mut Checks, info: &mut Map<String, Value>, revea
         let dropped = pg.js(&drag_drop(&agent_row(CELL_A), 760, 420)).await?;
         r.set("d1 the drop carried the tree's payload", dropped == json!(true));
         info.insert("d_drop".into(), dropped);
-        r.set("d2 both cells come back", pg.until(&format!("!!{} && !!{}", frame(CELL_A), frame(CELL_B)), 20.0).await?);
+        r.set("d2 both cells come back", pg.until_fn(20.0, || cells_are(&pg, &[CELL_A, CELL_B], false)).await?);
         let (t_a, t_b) = (last_tick(&pg, CELL_A, &tick).await?, last_tick(&pg, CELL_B, &tick).await?);
         let live = pg.until_fn(15.0, || async { Ok(last_tick(&pg, CELL_A, &tick).await? > t_a && last_tick(&pg, CELL_B, &tick).await? > t_b) }).await?;
         r.set("d3 both reattach live: their ticks advance", live);
@@ -202,7 +216,11 @@ async fn run(rig: &mut Rig, r: &mut Checks, info: &mut Map<String, Value>, revea
         for cid in gone {
             rig.web_call(CANVAS, CANVAS, json!({"type": "delete", "id": cid})).await?;
         }
-        r.set("g1 the cells are gone", pg.until(&format!("!{} && !{} && !{}", frame(TREE), frame(CELL_A), frame(CELL_B)), 15.0).await?);
+        let gone = || async {
+            let s = state(&pg).await?;
+            Ok([TREE, CELL_A, CELL_B].iter().all(|id| s.cell(id).is_none() && !s.frames.iter().any(|f| f == id)))
+        };
+        r.set("g1 the cells are gone", pg.until_fn(15.0, gone).await?);
         let errors: Vec<String> = pg.logs().into_iter().filter(|x| !x.contains("WebGL")).take(8).collect();
         r.set("g2 no page errors", errors.is_empty());
         info.insert("page_errors".into(), json!(errors));
@@ -215,6 +233,7 @@ async fn run(rig: &mut Rig, r: &mut Checks, info: &mut Map<String, Value>, revea
 
 async fn main(ctx: Ctx) -> Result<Outcome> {
     let mut rig = Rig::new(&ctx.dir, false)?;
+    rig.page_hook = true;
     rig.build(&[], None).await?;
     rig.make_home(None, "plug")?;
     std::fs::create_dir_all(&rig.proj)?;

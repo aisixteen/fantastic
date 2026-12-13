@@ -19,6 +19,7 @@
 //!    directory untouched — no `.fantastic`.
 
 use fantastic_e2e::browser::dev_surface::{frame_eval, shlex_join};
+use fantastic_e2e::browser::page_hook;
 use fantastic_e2e::browser::rig::{open_tree, reveal, Rig};
 use fantastic_e2e::cdp::Page;
 use fantastic_e2e::probe::{Ctx, Probe};
@@ -35,6 +36,14 @@ const FAKE: &str = "claude";
 const MARK: &str = "FAKE-CODER-READY";
 const PEER: &str = "canvas_second";
 const FRAMES: &str = "[...document.querySelectorAll('.agent-frame')]";
+/// The page draws no frame of its canvas, read as its semantic state (#922: the
+/// debug page hook, so the rig builds a debug CLI); `canvas`: the canvas the page shows.
+async fn empty(pg: &Page, canvas: &str) -> Result<bool> {
+    page_hook::hooked(pg, 20.0).await?;
+    let s = page_hook::page_state(pg).await?;
+    Ok(s.canvas == canvas && s.frames.is_empty())
+}
+
 /// A frame's terminal text, from its buffer.
 const READ_TERM: &str = "(f=>{const t=f.querySelector('.frame-body')?.xterm; if(!t) return ''; const b=t.buffer.active; let s=''; for(let i=0;i<b.length;i++){const l=b.getLine(i); if(l) s+=l.translateToString(true)+'\\n';} return s;})(f)";
 
@@ -98,7 +107,8 @@ async fn first(rig: &mut Rig, fake: &Path, r: &mut Map<String, Value>, info: &mu
     let pg: &Page = &rp;
     pg.frames(6).await?; // the toolbar and chats would have drawn by now
     // a) nothing floats
-    r.insert("bare".into(), pg.js(&format!("!document.getElementById('toolbar') && !document.getElementById('chats') && {FRAMES}.length === 0")).await?);
+    let no_bars = pg.js("!document.getElementById('toolbar') && !document.getElementById('chats')").await?;
+    r.insert("bare".into(), json!(no_bars == json!(true) && empty(pg, "canvas_root").await?));
     // b) the coding agents group, the fake first on PATH
     for c in [1, 2] {
         pg.mouse("mousePressed", 800.0, 300.0, c, 0).await?;
@@ -153,7 +163,7 @@ async fn first(rig: &mut Rig, fake: &Path, r: &mut Map<String, Value>, info: &mu
     pg.until("!!document.getElementById('canvas')", 20.0).await?;
     // no event says "nothing more will be drawn": the peer has had its turns when it has drawn six frames
     pg.frames(6).await?;
-    r.insert("peer_empty".into(), pg.js(&format!("{FRAMES}.length === 0")).await?);
+    r.insert("peer_empty".into(), json!(empty(pg, PEER).await?));
     rig.close_page(rp).await?;
     Ok(())
 }
@@ -203,6 +213,7 @@ async fn drive(rig: &mut Rig, fake: &Path, r: &mut Map<String, Value>, info: &mu
 
 async fn main(ctx: Ctx) -> Result<Outcome> {
     let mut rig = Rig::new(&ctx.dir, false)?;
+    rig.page_hook = true;
     rig.build(&[], None).await?;
     rig.make_home(None, "plug")?;
     // the fake coding agent, FIRST on the host's PATH

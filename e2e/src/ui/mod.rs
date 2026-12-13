@@ -228,6 +228,27 @@ impl<'p> Ui<'p> {
         Ok(self.run("skin", "document.documentElement.dataset.skin ?? null").await?.as_str().map(str::to_string))
     }
 
+    /// The page's SEMANTIC STATE (#922), read through the debug page hook `window.__fantastic`:
+    /// the selected agent, the view mode chosen and drawn, the cells and their flags, the frames,
+    /// the open files, the skin, the viewport class. What is not visual is asserted here; the DOM
+    /// reads above check only that a value reached the screen.
+    ///
+    /// # Errors
+    /// The page has no hook (a release build's page has none: the error says so), or its answer
+    /// is not the page's `PageState` shape.
+    pub async fn state(&self) -> crate::Result<crate::browser::page_hook::PageState> {
+        crate::browser::page_hook::page_state(self.pg).await
+    }
+
+    /// Wait, at most `secs` s, for the debug page hook that [`Ui::state`] reads (the canvas
+    /// installs it at the end of its mount).
+    ///
+    /// # Errors
+    /// The hook never came (the error says why it may be missing), or the page's.
+    pub async fn hooked(&self, secs: f64) -> crate::Result<()> {
+        crate::browser::page_hook::hooked(self.pg, secs).await
+    }
+
     /// The page's own background colour (the document body's computed `background-color`).
     ///
     /// # Errors

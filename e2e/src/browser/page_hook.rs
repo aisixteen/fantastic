@@ -5,6 +5,7 @@
 //! once the page has drawn two frames. A release build's page has no hook: [`release_guard`].
 
 use crate::cdp::Page;
+use serde::Deserialize;
 use serde_json::Value;
 
 /// JS: whether the page has the hook.
@@ -18,6 +19,23 @@ pub async fn ready(pg: &Page, secs: f64) -> crate::Result<bool> {
     pg.until(PRESENT, secs).await
 }
 
+/// Wait, at most `secs` s, for the hook, and fail loudly when it never comes.
+///
+/// # Errors
+/// The hook never came (the error says why it may be missing), or the page could not be read.
+pub async fn hooked(pg: &Page, secs: f64) -> crate::Result<()> {
+    if ready(pg, secs).await? {
+        return Ok(());
+    }
+    Err(no_hook(secs).into())
+}
+
+/// The error when the hook never came: a probe that reads the page state sets `Rig::page_hook`,
+/// so its CLI is a debug build even over a prebuilt release one.
+fn no_hook(secs: f64) -> String {
+    format!("ui step `the page hook` failed: no window.__fantastic after {secs} s (a release build has none: set rig.page_hook before rig.build)")
+}
+
 /// `window.__fantastic.state()`.
 ///
 /// # Errors
@@ -28,6 +46,95 @@ pub async fn state(pg: &Page) -> crate::Result<Value> {
         return Err("the page has no debug page hook (window.__fantastic): a release build has none".into());
     }
     Ok(v)
+}
+
+/// A cell of the canvas as the hook reports it (`page_hook.ts` `HookCell`).
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HookCell {
+    pub id: String,
+    pub handler_module: String,
+    pub display_name: String,
+    pub hidden: bool,
+    pub min: bool,
+    pub max: bool,
+    pub pin: bool,
+    /// the page has a frame for it now
+    pub drawn: bool,
+}
+
+/// The mode chosen and the mode drawn.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ViewMode {
+    pub chosen: String,
+    pub shown: String,
+}
+
+/// A previewer's file (`files_deps.ts` `Shown`).
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct OpenFile {
+    pub cell: String,
+    pub path: Option<String>,
+    pub follow: bool,
+}
+
+/// The layout the tab's width draws.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Viewport {
+    pub class: String,
+    pub width: f64,
+    pub forced: bool,
+}
+
+/// THE PAGE'S SEMANTIC STATE (`page_hook.ts` `PageState`), read whole: a key the page adds or
+/// drops fails the read, so the two cannot drift apart silently.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PageState {
+    pub canvas: String,
+    /// the agent the canvas selects (`None`: none)
+    pub selected: Option<String>,
+    pub view_mode: ViewMode,
+    /// the canvas's cells, in its order
+    pub cells: Vec<HookCell>,
+    /// the frames drawn now, guests included, sorted
+    pub frames: Vec<String>,
+    pub open_files: Vec<OpenFile>,
+    pub skin: String,
+    pub viewport: Viewport,
+}
+
+impl PageState {
+    /// The state from the hook's answer.
+    ///
+    /// # Errors
+    /// The answer is not a `PageState` (the error names what differs).
+    pub fn parse(v: &Value) -> crate::Result<Self> {
+        Self::deserialize(v).map_err(|e| format!("window.__fantastic.state() is no PageState: {e}").into())
+    }
+
+    /// The cell `id`, when the canvas has it.
+    #[must_use]
+    pub fn cell(&self, id: &str) -> Option<&HookCell> {
+        self.cells.iter().find(|c| c.id == id)
+    }
+
+    /// The ids of the cells shown (not hidden), in the canvas's order.
+    #[must_use]
+    pub fn shown(&self) -> Vec<&str> {
+        self.cells.iter().filter(|c| !c.hidden).map(|c| c.id.as_str()).collect()
+    }
+}
+
+/// [`state`], typed.
+///
+/// # Errors
+/// As [`state`] and [`PageState::parse`].
+pub async fn page_state(pg: &Page) -> crate::Result<PageState> {
+    PageState::parse(&state(pg).await?)
 }
 
 /// `window.__fantastic.set(req)`: the state once the page has settled.
@@ -57,4 +164,87 @@ pub async fn release_guard(pg: &Page) -> crate::Result<Result<(), String>> {
         Some("undefined") => Ok(()),
         other => Err(format!("window.__fantastic is defined on the page ({})", other.unwrap_or("?"))),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+    use std::path::Path;
+
+    fn sample() -> Value {
+        json!({
+            "canvas": "canvas_root",
+            "selected": "a",
+            "view_mode": {"chosen": "fit", "shown": "col"},
+            "cells": [
+                {"id": "a", "handler_module": "chat.tools", "display_name": "A", "hidden": false, "min": false, "max": false, "pin": true, "drawn": true},
+                {"id": "h", "handler_module": "x.tools", "display_name": "", "hidden": true, "min": false, "max": false, "pin": false, "drawn": false}
+            ],
+            "frames": ["a"],
+            "open_files": [{"cell": "p", "path": null, "follow": true}],
+            "skin": "night",
+            "viewport": {"class": "column", "width": 390, "forced": true}
+        })
+    }
+
+    #[test]
+    fn a_page_with_no_hook_fails_the_step_and_says_how_a_probe_gets_one() {
+        let e = no_hook(30.0);
+        assert!(e.starts_with("ui step `the page hook` failed"), "{e}");
+        assert!(e.contains("release build") && e.contains("rig.page_hook"), "{e}");
+    }
+
+    #[test]
+    fn the_hooks_state_reads_whole() {
+        let s = PageState::parse(&sample()).expect("a PageState");
+        assert_eq!(s.selected.as_deref(), Some("a"));
+        assert_eq!((s.view_mode.chosen.as_str(), s.view_mode.shown.as_str()), ("fit", "col"));
+        assert!(s.cell("a").is_some_and(|c| c.pin && c.drawn));
+        assert_eq!(s.shown(), ["a"]);
+        assert_eq!(s.open_files[0].path, None);
+        assert!(s.viewport.forced && s.viewport.width == 390.0);
+        let mut none = sample();
+        none["selected"] = Value::Null;
+        assert_eq!(PageState::parse(&none).expect("a PageState").selected, None);
+    }
+
+    #[test]
+    fn a_key_the_page_adds_or_drops_fails_the_read_and_is_named() {
+        let mut more = sample();
+        more["zoom"] = json!(2);
+        assert!(PageState::parse(&more).unwrap_err().to_string().contains("zoom"));
+        let mut less = sample();
+        less.as_object_mut().expect("an object").remove("skin");
+        assert!(PageState::parse(&less).unwrap_err().to_string().contains("skin"));
+        let mut cell = sample();
+        cell["cells"][0]["color"] = json!("red");
+        assert!(PageState::parse(&cell).unwrap_err().to_string().contains("color"));
+    }
+
+    /// The keys of interface `name` in `src` (its own lines only, one key per line).
+    fn ts_keys(src: &str, name: &str) -> Vec<String> {
+        let at = src.find(&format!("export interface {name} {{")).unwrap_or_else(|| panic!("no interface {name}"));
+        let body = &src[at..at + src[at..].find("\n}").expect("the interface closes")];
+        body.lines()
+            .skip(1)
+            .map(str::trim)
+            .filter(|l| !l.starts_with("/*") && !l.starts_with('*') && !l.starts_with("//"))
+            .filter_map(|l| l.split_once(':').map(|(k, _)| k.trim_end_matches('?').to_string()))
+            .collect()
+    }
+
+    #[test]
+    fn the_rust_state_has_the_keys_of_the_pages() {
+        let repo = Path::new(env!("CARGO_MANIFEST_DIR")).parent().expect("e2e/ sits in the repo");
+        let hook = std::fs::read_to_string(repo.join("src/tui/web/canvas/src/bundles/canvas/page_hook.ts")).expect("page_hook.ts");
+        let files = std::fs::read_to_string(repo.join("src/tui/web/canvas/src/bundles/files/files_deps.ts")).expect("files_deps.ts");
+        let state = sample();
+        let keys = |v: &Value| v.as_object().expect("an object").keys().cloned().collect::<Vec<_>>();
+        assert_eq!(ts_keys(&hook, "PageState"), keys(&state), "PageState");
+        assert_eq!(ts_keys(&hook, "HookCell"), keys(&state["cells"][0]), "HookCell");
+        assert_eq!(ts_keys(&files, "Shown"), keys(&state["open_files"][0]), "Shown");
+        // the sample is what the parser takes whole: its keys are the Rust structs' keys
+        PageState::parse(&state).expect("the sample parses");
+    }
 }
