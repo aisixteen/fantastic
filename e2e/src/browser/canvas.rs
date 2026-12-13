@@ -273,7 +273,15 @@ fn first_cell(cwd: &Path) -> Option<String> {
 
 /// The scenario cell the page draws a frame for (an older cell may sit hidden on disk first); the first member when none is drawn.
 async fn shown_cell(page: &Page, cwd: &Path) -> String {
-    let frames = Ui::new(page).frames().await.unwrap_or_default();
+    let ui = Ui::new(page);
+    // a cell just placed draws a moment after its record is on disk
+    let _ = ui
+        .until(10.0, || async {
+            let frames = ui.frames().await?;
+            Ok(members(cwd).iter().filter_map(|m| m["id"].as_str()).any(|id| frames.iter().any(|f| f == id)))
+        })
+        .await;
+    let frames = ui.frames().await.unwrap_or_default();
     members(cwd)
         .iter()
         .filter_map(|m| m["id"].as_str())
