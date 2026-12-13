@@ -44,6 +44,16 @@ async fn empty(pg: &Page, canvas: &str) -> Result<bool> {
     Ok(s.canvas == canvas && s.frames.is_empty())
 }
 
+/// The tree cell drawn since `before` (a cell not in it that lists something).
+async fn new_tree(ui: &Ui<'_>, before: &[String]) -> Result<Option<String>> {
+    for c in ui.canvas().cells().await? {
+        if !before.contains(&c) && ui.tree(&c).lists_anything().await? {
+            return Ok(Some(c));
+        }
+    }
+    Ok(None)
+}
+
 /// The terminal cell whose screen holds `text`, if one does.
 async fn term_with(ui: &Ui<'_>, text: &str) -> Result<Option<String>> {
     for id in ui.canvas().terminals().await? {
@@ -140,17 +150,8 @@ async fn first(rig: &mut Rig, fake: &Path, r: &mut Map<String, Value>, info: &mu
     // d) a file tree cell from the double-click: the backend is a folder in it
     let before = ui.canvas().cells().await?;
     popup.spot(1250.0, 80.0, "file tree").await?;
-    let mut tree: Option<String> = None;
-    ui.until(15.0, || async {
-        for c in ui.canvas().cells().await? {
-            if !before.contains(&c) && ui.tree(&c).lists_anything().await? {
-                tree = Some(c);
-                return Ok(true);
-            }
-        }
-        Ok(false)
-    })
-    .await?;
+    ui.until(15.0, || async { Ok(new_tree(&ui, &before).await?.is_some()) }).await?;
+    let tree = new_tree(&ui, &before).await?;
     r.insert("tree_cell".into(), json!(tree.is_some()));
     let listed = match &tree {
         Some(t) => ui.until(10.0, || async { ui.tree(t).agent_row(&backend).present().await }).await?,
