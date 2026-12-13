@@ -20,7 +20,10 @@
 //!   written and wide bases run Cedar directly, cold, under the writer lock;
 //!   nothing they decide is kept.
 //! - **Recompile, incrementally, under one writer lock, before the change
-//!   returns** (a writer reads its own write): a fresh register compiles the
+//!   returns** (a writer reads its own write). A `can` is written under that
+//!   same lock and recompiled before it is let go
+//!   ([`Kernel::grants_write_can`], #1066), so a compile never reads a `can`
+//!   that moves under it and the view ends at the last `can` written. A fresh register compiles the
 //!   entries of the principals whose lines reach the new agent, and the new
 //!   agent's own lines; an unregister drops its slot and its entries; a `can`
 //!   change recompiles that principal and every principal below it (their caps
@@ -710,14 +713,28 @@ impl Kernel {
         Compiler::publish(stage, live);
     }
 
-    /// Recompile after agent `id`'s `can` was written: its sets from the live
-    /// `can`, then it and every principal below it.
-    pub(crate) fn grants_can_changed(&self, id: &AgentId) {
+    /// WRITE `id`'s `can` AND RECOMPILE, AS ONE STEP (#1066). `write` runs under
+    /// the grants writer lock and answers its result and whether it changed the
+    /// `can`; a change recompiles before the lock is let go. So no `can` moves
+    /// while a compile reads it (its sets, then its probe literals through
+    /// [`Kernel::candidates_of`]), and the view always ends at the last `can`
+    /// written. Every write of a live agent's `can` goes through here.
+    pub(crate) fn grants_write_can<T>(&self, id: &AgentId, write: impl FnOnce() -> (T, bool)) -> T {
+        let mut c = self.grants.lock();
+        let (out, changed) = write();
+        if changed {
+            self.recompile_can(&mut c, id);
+        }
+        out
+    }
+
+    /// Recompile after agent `id`'s `can` was written, under the writer lock:
+    /// its sets from the live `can`, then it and every principal below it.
+    fn recompile_can(&self, c: &mut Compiler, id: &AgentId) {
         let Some(a) = self.agents.get(id).map(|e| Arc::clone(&e)) else {
             return;
         };
         let live = &self.grants.slots;
-        let mut c = self.grants.lock();
         if !c.nodes.contains_key(id) {
             return;
         }

@@ -56,6 +56,7 @@ pub mod suite;
 pub mod system_blocks;
 pub mod tui;
 pub mod ui;
+pub mod ui_registry;
 pub mod value;
 pub mod verdict;
 pub mod webdriver;

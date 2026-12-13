@@ -1138,7 +1138,7 @@ version = "0.1.0"
 dependencies = [
  "async-trait",
  "fantastic-bundle",
- "fantastic-file",
+ "fantastic-fs",
  "fantastic-kernel",
  "schemars 0.8.22",
  "serde",
@@ -1151,7 +1151,7 @@ version = "0.1.0"
 dependencies = [
  "async-trait",
  "fantastic-bundle",
- "fantastic-file",
+ "fantastic-fs",
  "fantastic-kernel",
  "keyring",
  "libc",
@@ -1168,7 +1168,7 @@ dependencies = [
  "encoding_rs",
  "fancy-regex 0.11.0",
  "fantastic-bundle",
- "fantastic-file",
+ "fantastic-fs",
  "fantastic-io-bridge",
  "fantastic-kernel",
  "indexmap 2.14.2",
@@ -1202,8 +1202,8 @@ version = "0.1.0"
 dependencies = [
  "async-trait",
  "fantastic-bundle",
+ "fantastic-fs",
  "fantastic-kernel",
- "libc",
  "notify",
  "schemars 0.8.22",
  "serde",
@@ -1226,6 +1226,16 @@ dependencies = [
  "serde",
  "serde_json",
  "tokio",
+]
+
+[[package]]
+name = "fantastic-fs"
+version = "0.1.0"
+dependencies = [
+ "fantastic-bundle",
+ "fantastic-kernel",
+ "libc",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -1278,7 +1288,6 @@ name = "fantastic-kernels"
 version = "0.1.0"
 dependencies = [
  "async-trait",
- "fantastic-agents",
  "fantastic-core",
  "fantastic-kernel",
  "schemars 0.8.22",
@@ -1539,8 +1548,6 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
- "tempfile",
- "tokio",
  "windows-sys 0.61.2",
 ]
 

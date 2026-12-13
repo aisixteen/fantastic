@@ -323,12 +323,13 @@ fn ok(k: &Kernel, principal: &str, act: &Act, resource: &str) -> bool {
 /// below a narrowed ancestor, so the cap at call time is what refuses it.
 fn set_can_stale(k: &Kernel, id: &str, can: Value) {
     let a = k.agents.get(&aid(id)).map(|e| std::sync::Arc::clone(&e)).expect("agent exists");
-    a.edit_can(|c, _| {
-        *c = can.as_object().cloned().unwrap_or_default();
-        Ok(true)
-    })
-    .expect("agent exists");
-    k.grants_can_changed(&aid(id));
+    k.grants_write_can(&aid(id), || {
+        let r = a.edit_can(|c, _| {
+            *c = can.as_object().cloned().unwrap_or_default();
+            Ok(true)
+        });
+        (r.expect("agent exists"), true)
+    });
 }
 
 /// Replace `id`'s whole `can`.

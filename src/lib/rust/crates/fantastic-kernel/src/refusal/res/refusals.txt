@@ -314,3 +314,27 @@ base: {base} leads back to {name} — a meta bundle cannot extend itself
 @@ meta_bundle.sentence_required
 {name}: sentence: required — one line saying what it is
 
+@@ gate.lacks
+{caller} {what} {target}
+
+@@ gate.lacks.hint
+your lines on {target} do not hold it; ask whoever holds a wider line
+
+@@ gate.lacks.call
+holds no call {verb} on
+
+@@ gate.lacks.create_as
+holds no create of {bundle} as {id} under
+
+@@ gate.lacks.create
+holds no create of {bundle} under
+
+@@ gate.lacks.delete
+holds no delete of
+
+@@ gate.lacks.update_key
+holds no update {key} on
+
+@@ gate.lacks.update
+holds no update on
+

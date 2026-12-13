@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { Renderers, measure } from "../src/client/renderers.ts";
+import { EMBED_DEPTH, Renderers, embedRefusal, measure } from "../src/client/renderers.ts";
 import type { Calls, GlFn, PageServices, RendererCtx } from "../src/client/renderers.ts";
 import { Bus } from "../src/client/bus.ts";
 
@@ -313,4 +313,34 @@ test("page_gl_takes_the_cells_gl_source", async () => {
   assert.deepEqual(parts, [["g", "scene.add(1);"]], "the source goes to the page's shared scene as is");
   r.unmount("g");
   assert.deepEqual(parts[1], ["gone", ""], "the part leaves with the renderer");
+});
+
+test("embed_refusal_is_a_loop_or_past_the_depth_cap", () => {
+  assert.equal(embedRefusal([], "a"), null, "the page's own embed");
+  assert.equal(embedRefusal(["b", "a"], "c"), null);
+  assert.match(embedRefusal(["b", "a"], "a") ?? "", /a is already shown above this card \(an embed loop\)/);
+  assert.equal(embedRefusal(Array.from({ length: EMBED_DEPTH }, (_, i) => `f${i}`), "x"), null, "a card at the cap mounts");
+  assert.match(embedRefusal(Array.from({ length: EMBED_DEPTH + 1 }, (_, i) => `f${i}`), "x") ?? "", new RegExp(`at most ${EMBED_DEPTH} deep`));
+});
+
+test("an_embed_loop_shows_why_and_never_asks_for_the_renderer", async () => {
+  // A embeds B, B embeds A: the second A is refused, and nothing loops
+  const { r, sent } = rig({ a: "A", b: "B" }, {
+    A: { mount: (c) => void c.page.mount("b", new El("div") as unknown as HTMLElement) },
+    B: { mount: (c) => void c.page.mount("a", inner as unknown as HTMLElement) },
+  });
+  const inner = new El("div");
+  const err = console.error;
+  const said: unknown[] = [];
+  console.error = (...a: unknown[]) => void said.push(a.join(" "));
+  try {
+    await r.mount("a", new El("div") as unknown as HTMLElement, { name: "a" });
+    for (let i = 0; i < 6; i++) await flush();
+  } finally {
+    console.error = err;
+  }
+  assert.equal(inner.shadowRoot!.find("name-only")?.textContent, "a is already shown above this card (an embed loop)");
+  assert.equal(sent.filter(([, p]) => p["type"] === "renderer").length, 2, "a and b asked once each, the looped a never");
+  assert.equal(r.keys().length, 3, "the frame, b's card and the refused card");
+  assert.match(String(said[0]), /embed loop/);
 });
