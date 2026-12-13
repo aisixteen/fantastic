@@ -12,7 +12,7 @@
 //! An AI set-up is born as TWO records (a provider and its chat, `make_ai`), so it is
 //! SAVED as two: `<name>` holds the provider's share (judged by the backend) and
 //! `<name>__chat` the chat's share (its settings and request knobs, judged by the chat),
-//! split as the pair is (`kern::backend::split`). Each record is checked by its own
+//! split as the pair is (`fantastic_setup::ai::split`). Each record is checked by its own
 //! bundle, as every saved record is. [`shelf`] shows them as one set-up again.
 
 use serde_json::{json, Map, Value};

@@ -1,0 +1,37 @@
+[package]
+name = "fantastic-canvas"
+version = "0.1.0"
+edition = "2021"
+license = "AGPL-3.0-or-later"
+publish = false
+description = "`canvas.tools` (#932, #845): the canvas node's agent: places, frame controls, AI cells, kept dialogs, the canvas tree. The page calls it through `web_call`."
+
+[dependencies]
+fantastic-kernel = { path = "../../../lib/rust/crates/fantastic-kernel" }
+fantastic-host = { path = "../../crates/fantastic-host" }
+fantastic-setup = { path = "../../crates/fantastic-setup" }
+fantastic-ai = { path = "../../../lib/rust/crates/fantastic-ai" }
+fantastic-ai-core = { path = "../../../lib/rust/crates/bundles/fantastic-ai-core" }
+fantastic-py-agent = { path = "../../../lib/rust/crates/bundles/fantastic-py-agent" }
+fantastic-mcp-client = { path = "../../../lib/rust/crates/bundles/fantastic-mcp-client" }
+async-trait = "0.1"
+getrandom = "0.2"
+serde = { version = "1", features = ["derive"] }
+schemars = { version = "0.8", features = ["preserve_order"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+serde_yaml = "0.9"
+futures-util = "0.3"
+tokio = { version = "1.40", features = ["sync", "time"] }
+
+[features]
+# `testing::host`: a test host with the canvas registered (the host crate's tests use it).
+test-support = ["fantastic-setup/test-support"]
+
+[dev-dependencies]
+fantastic-core = { path = "../../../lib/rust/crates/bundles/fantastic-core" }
+fantastic-user = { path = "../fantastic-user" }
+fantastic-user-home-store = { path = "../../../lib/rust/crates/bundles/fantastic-user-home-store" }
+fantastic-setup = { path = "../../crates/fantastic-setup", features = ["test-support"] }
+fantastic-host = { path = "../../crates/fantastic-host", features = ["test-support"] }
+fantastic-kernel = { path = "../../../lib/rust/crates/fantastic-kernel", features = ["test-support"] }
+tokio = { version = "1.40", features = ["macros", "rt-multi-thread", "sync", "time"] }

@@ -68,7 +68,7 @@ The base is not changed to make these work; each is a generic gap, to be its own
   itself while `lock` says locked, and a post-boot hook, are not in the base.
 - **The popup's host tiles** (a tile per agent that places its view):
   `action_popup.ts` (the `system` pick and `Presets.system`) and `canvas.ts` (`presets`, `onPick`),
-  fed by `backend presets` (`kern/backend.rs`). No generic "host agents offered as tiles".
+  fed by `backend presets` (`src/tui/bundles/fantastic-canvas`). No generic "host agents offered as tiles".
 - **`fantastic readme system`**: `src/tui/src/readme.rs` `CLI_DOCS` is a fixed list; the kiosk's
   doc (`docs/system.md`) has no way into the binary's readme.
 - **`os/`** is `kiosk/os/` now (image, session package, QEMU checks, `build/debs.sh`, `build/os.sh`); the app's flag is `--fullscreen` and the base's workflows name no kiosk.

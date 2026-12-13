@@ -113,14 +113,14 @@ fn registry_with(state: &std::path::Path, extras: &[crate::Extra]) -> BundleRegi
     // THE CANVAS, host side: its node `canvas_root` — creates and deletes its
     // the cells' backends and spawns AI cells from the user's
     // saved set-ups (`kern/backend`).
-    reg.register(crate::kern::backend::HANDLER_MODULE, crate::kern::backend::BackendBundle);
+    reg.register(fantastic_canvas::HANDLER_MODULE, fantastic_canvas::CanvasBundle);
     // KEYS: the credential store (`fantastic-setup/keys`) — every provider key, by ref.
     reg.register(fantastic_credential_store::HANDLER_MODULE, fantastic_credential_store::CredentialStoreBundle::default());
     // Apple's on-device model: linked by `--features foundation-models`.
     #[cfg(feature = "foundation-models")]
     reg.register(
         fantastic_foundation_models_backend::HANDLER_MODULE,
-        fantastic_foundation_models_backend::FoundationModelsBackendBundle::system(),
+        fantastic_foundation_models_backend::FoundationModelsCanvasBundle::system(),
     );
     // PYTHON CODE AS AN AGENT (`py_agent.tools`): the agent's own record names its
     // program (`command`, `verbs`, `renderer`, `folder`).
@@ -137,13 +137,13 @@ fn registry_with(state: &std::path::Path, extras: &[crate::Extra]) -> BundleRegi
     reg.register(fantastic_anthropic_backend::HANDLER_MODULE, fantastic_anthropic_backend::AnthropicBundle);
     // The Ollama backend: linked by default (feature `ollama`).
     #[cfg(feature = "ollama")]
-    reg.register(fantastic_ollama_backend::HANDLER_MODULE, fantastic_ollama_backend::OllamaBackendBundle);
+    reg.register(fantastic_ollama_backend::HANDLER_MODULE, fantastic_ollama_backend::OllamaCanvasBundle);
     // The OpenAI-compatible backend: linked by default (feature `openai`).
     #[cfg(feature = "openai")]
-    reg.register(fantastic_openai_backend::HANDLER_MODULE, fantastic_openai_backend::OpenAiBackendBundle);
+    reg.register(fantastic_openai_backend::HANDLER_MODULE, fantastic_openai_backend::OpenAiCanvasBundle);
     // The stdio backend: linked by default (feature `stdio`).
     #[cfg(feature = "stdio")]
-    reg.register(fantastic_stdio_backend::HANDLER_MODULE, fantastic_stdio_backend::StdioBackendBundle);
+    reg.register(fantastic_stdio_backend::HANDLER_MODULE, fantastic_stdio_backend::StdioCanvasBundle);
     // The OpenAI Responses backend: linked by default (feature `responses`).
     #[cfg(feature = "responses")]
     reg.register(
