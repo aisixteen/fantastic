@@ -1,0 +1,1 @@
+What you had written is kept whole, the call that reads it again: {"name":"send","arguments":{"routing":{"target_id":"{self}"},"payload":{"type":"recall","id":{id}}}}

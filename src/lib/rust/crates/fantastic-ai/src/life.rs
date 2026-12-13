@@ -56,6 +56,34 @@ pub(crate) async fn arrive<R, F, Fut>(
     F: FnOnce(R, MemResult<i64>) -> Fut + Send + 'static,
     Fut: std::future::Future<Output = ()> + Send + 'static,
 {
+    arrive_with(kernel, self_id, m, if wakes { Wake::Yes } else { Wake::No }, rec, next).await;
+}
+
+/// What an arrival does once it is stored.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Wake {
+    /// Stored only.
+    No,
+    /// Put on the unread list; a pass starts when none runs.
+    Yes,
+    /// A `send` with `force`: the pass in flight is cut first ([`crate::force::cut`]), then
+    /// as [`Wake::Yes`].
+    Force,
+}
+
+/// [`arrive`] with the arrival's [`Wake`].
+pub(crate) async fn arrive_with<R, F, Fut>(
+    kernel: &Arc<Kernel>,
+    self_id: &AgentId,
+    m: Incoming,
+    wake_mode: Wake,
+    rec: R,
+    next: F,
+) where
+    R: Send + 'static,
+    F: FnOnce(R, MemResult<i64>) -> Fut + Send + 'static,
+    Fut: std::future::Future<Output = ()> + Send + 'static,
+{
     // ONE ARRIVAL AT A TIME from the id to the landed row (#868): two replies that arrive
     // together are stored in the order of their ids, so a request built between them never
     // lacks the lower one, and the sent order (a sort by id) cannot move a row a request
@@ -83,8 +111,13 @@ pub(crate) async fn arrive<R, F, Fut>(
         let r = r.map(|_| id);
         // landed in the head: the next arrival may mint its id
         drop(gate);
-        if r.is_ok() && wakes {
-            let state = state_for(&k, &me);
+        if r.is_err() || wake_mode == Wake::No {
+            owed.release();
+            return next(rec, r).await;
+        }
+        let (k2, me2) = (Arc::clone(&k), me.clone());
+        let land = move |(rec, m, owed): (R, Incoming, Owed)| async move {
+            let state = state_for(&k2, &me2);
             state
                 .life
                 .lock()
@@ -100,12 +133,33 @@ pub(crate) async fn arrive<R, F, Fut>(
                     notice: m.notice,
                 });
             state.changed();
-            wake(&k, &me);
+            wake(&k2, &me2);
+            owed.release();
+            next(rec, r).await;
+        };
+        if wake_mode == Wake::Force {
+            crate::force::cut(&k, &me, (rec, m, owed), land).await;
+        } else {
+            land((rec, m, owed)).await;
         }
-        owed.release();
-        next(rec, r).await;
     })
     .await;
+}
+
+/// The pass in flight, ended without a stop: its request's settle acts on nothing, the
+/// messages not read yet stay on the unread list, and no stop is counted (a reply to a
+/// call an earlier pass made is still read).
+pub(crate) fn supersede(kernel: &Kernel, self_id: &AgentId) -> bool {
+    let state = state_for(kernel, self_id);
+    let ran = {
+        let mut life = state.life.lock().expect("life poisoned");
+        let ran = life.running;
+        life.running = false;
+        life.epoch += 1;
+        ran
+    };
+    state.changed();
+    ran
 }
 
 /// ONE OWED ARRIVAL (`owe(+1)`), given back (`owe(-1)`) exactly once: by [`Owed::release`] when

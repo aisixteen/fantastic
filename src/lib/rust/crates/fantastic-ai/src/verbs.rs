@@ -901,6 +901,7 @@ pub async fn send(
         client_id,
         origin: origin_id,
         notice,
+        force: args.force == Some(true),
     };
     let state = state_for(kernel, agent_id);
     let images = args.images.clone();
@@ -925,6 +926,7 @@ struct Accepting {
     client_id: String,
     origin: String,
     notice: bool,
+    force: bool,
 }
 
 impl Accepting {
@@ -947,7 +949,8 @@ impl Accepting {
             attached,
         };
         let (k, me, d, cid) = (Arc::clone(&self.kernel), self.me.clone(), self.d, self.client_id);
-        crate::life::arrive(&self.kernel, &self.me, m, true, (), move |(), r| async move {
+        let wake = if self.force { crate::life::Wake::Force } else { crate::life::Wake::Yes };
+        crate::life::arrive_with(&self.kernel, &self.me, m, wake, (), move |(), r| async move {
             let reply = r.map(|row| {
                 // PAUSED (#219): stored, read by the pass the resume starts
                 if state_for(&k, &me).life.lock().expect("life poisoned").paused {
