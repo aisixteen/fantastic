@@ -15,7 +15,7 @@ use ratatui::widgets::Paragraph;
 use ratatui::Frame;
 
 use crate::app::{App, Focus, Link};
-use crate::kern::model::AgentId;
+use fantastic_host::model::AgentId;
 use crate::kern::terminal::TERM_ID;
 use crate::keys;
 use crate::theme;
@@ -482,7 +482,7 @@ fn help(f: &mut Frame, area: Rect) {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use crate::kern::model::TreeNode;
+    use fantastic_host::model::TreeNode;
 
     fn node(id: &str, hm: Option<&str>, children: Vec<TreeNode>) -> TreeNode {
         TreeNode { id: id.into(), parent_id: None, handler_module: hm.map(str::to_string), display_name: None, description: None, children }

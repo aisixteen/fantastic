@@ -22,8 +22,8 @@
 
 use serde_json::{json, Value};
 
-use crate::kern::cps::Done;
-use crate::kern::host::Host;
+use fantastic_host::cps::Done;
+use fantastic_host::Host;
 
 /// The terminal's agent id.
 pub const TERM_ID: &str = "term";
@@ -151,7 +151,7 @@ pub async fn prepare_run(host: &Host, argv: &[String], done: Done<Result<(), Str
         let (h, argv) = (host.clone(), argv.to_vec());
         return close(
             host,
-            crate::kern::cps::done(move |r: Result<(), String>| async move {
+            fantastic_host::cps::done(move |r: Result<(), String>| async move {
                 match r {
                     Ok(()) => create(&h, &argv, done).await,
                     Err(e) => done(Err(e)).await,
@@ -204,7 +204,7 @@ pub async fn canvas_cell(host: &Host, argv: &[String], done: Done<Result<String,
         return done(Err("run: no command".to_string())).await;
     };
     let exec = format!("run_{}", crate::kern::backend::hex8());
-    let mut create = exec_spec(crate::kern::web::CANVAS_NODE_ID, &exec, argv);
+    let mut create = exec_spec(fantastic_setup::CANVAS_NODE_ID, &exec, argv);
     let (x, y, w, h) = CELL_META;
     create["meta"] = json!({"x": x, "y": y, "w": w, "h": h});
     create["display_name"] = json!(argv.join(" "));
@@ -244,7 +244,7 @@ pub async fn open(host: &Host, cols: u16, rows: u16, done: Done<Result<Attach, S
     create(
         host,
         &argv,
-        crate::kern::cps::done(move |r: Result<(), String>| async move {
+        fantastic_host::cps::done(move |r: Result<(), String>| async move {
             match r {
                 Ok(()) => opened(h, cols, rows, done).await,
                 Err(e) => done(Err(e)).await,
@@ -328,7 +328,7 @@ mod tests {
     #[tokio::test]
     async fn close_answers_from_its_call() {
         let (h, dir) = crate::kern::backend::create_tests::host("term-close").await;
-        let r = crate::kern::cps::run(|d| close(&h, d)).await;
+        let r = fantastic_host::cps::run(|d| close(&h, d)).await;
         assert!(r.is_err(), "no `term` here to close: {r:?}");
         let _ = std::fs::remove_dir_all(&dir);
     }

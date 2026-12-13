@@ -145,7 +145,7 @@ pub fn filter_key(app: &mut App, k: KeyEvent) {
 
 /// The in-app terminal takes the keyboard.
 fn take_term(app: &mut App) {
-    let id: crate::kern::model::AgentId = crate::kern::terminal::TERM_ID.into();
+    let id: fantastic_host::model::AgentId = crate::kern::terminal::TERM_ID.into();
     if let Some(p) = app.panels.get_mut(&id) {
         if let Some(t) = p.as_any_mut().downcast_mut::<crate::panel::terminal::TerminalPanel>() {
             t.takeover = true;

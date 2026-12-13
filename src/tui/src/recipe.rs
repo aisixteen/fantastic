@@ -15,7 +15,7 @@
 //! | recipe | adds (if missing) | shows |
 //! |--------|-------------------|-------|
 //! | `canvas` | `web` (the HTTP host), the canvas (`canvas_page`, `canvas_ws` + its helpers) | `web`, and serves the canvas |
-//! | `ai` | with a BACKEND: the ROOT AI `ai` on it (`kern/root_ai`) — made, re-pointed, or remade on a new backend | the root AI, composer focused; with none, the set-up page |
+//! | `ai` | with a BACKEND: the ROOT AI `ai` on it (`fantastic-setup/root_ai`) — made, re-pointed, or remade on a new backend | the root AI, composer focused; with none, the set-up page |
 //! | `run COMMAND [ARGS…]` | a terminal running exactly that command, from `$PATH`, as is (`kern/terminal`) — the user's own program at their discretion | the terminal (with `canvas`: a terminal cell) |
 //!
 //! `ai` BACKENDS (the word names the server it talks to):
@@ -43,7 +43,7 @@
 
 use std::path::PathBuf;
 
-use crate::kern::root_ai::Backend;
+use fantastic_setup::root_ai::Backend;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Recipe {
@@ -128,7 +128,7 @@ fn backend(word: &str, f: AiFlags) -> Result<Backend, String> {
         "responses" => {
             only(&["--model", "--endpoint"])?;
             let model = f.model.ok_or("`ai responses` needs --model <the model name>")?;
-            Ok(Backend::Responses { endpoint: f.endpoint.unwrap_or_else(|| crate::kern::root_ai::RESPONSES_ENDPOINT.into()), model })
+            Ok(Backend::Responses { endpoint: f.endpoint.unwrap_or_else(|| fantastic_setup::root_ai::RESPONSES_ENDPOINT.into()), model })
         }
         "openai" => {
             only(&["--model", "--endpoint"])?;
@@ -139,7 +139,7 @@ fn backend(word: &str, f: AiFlags) -> Result<Backend, String> {
         "anthropic" => {
             only(&["--model", "--endpoint"])?;
             let model = f.model.ok_or("`ai anthropic` needs --model <the model name>")?;
-            Ok(Backend::Anthropic { endpoint: f.endpoint.unwrap_or_else(|| crate::kern::root_ai::ANTHROPIC_ENDPOINT.into()), model })
+            Ok(Backend::Anthropic { endpoint: f.endpoint.unwrap_or_else(|| fantastic_setup::root_ai::ANTHROPIC_ENDPOINT.into()), model })
         }
         other => Err(format!("`ai` takes vllm, ollama, openai, responses or anthropic, got `{other}`")),
     }
@@ -339,7 +339,7 @@ mod tests {
         assert!(p("ai openai --model m").unwrap_err().contains("--endpoint"));
         assert_eq!(
             p("ai responses --model m").unwrap().ai,
-            Some(Backend::Responses { endpoint: crate::kern::root_ai::RESPONSES_ENDPOINT.into(), model: "m".into() })
+            Some(Backend::Responses { endpoint: fantastic_setup::root_ai::RESPONSES_ENDPOINT.into(), model: "m".into() })
         );
         assert_eq!(
             p("ai responses --model m --endpoint https://x/v1/responses").unwrap().ai,
@@ -349,7 +349,7 @@ mod tests {
         assert!(p("ai responses").is_err(), "no model is refused");
         assert_eq!(
             p("ai anthropic --model m").unwrap().ai,
-            Some(Backend::Anthropic { endpoint: crate::kern::root_ai::ANTHROPIC_ENDPOINT.into(), model: "m".into() })
+            Some(Backend::Anthropic { endpoint: fantastic_setup::root_ai::ANTHROPIC_ENDPOINT.into(), model: "m".into() })
         );
         assert!(p("ai anthropic").is_err(), "no model is refused");
         assert!(p("ai openai").is_err());

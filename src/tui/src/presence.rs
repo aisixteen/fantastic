@@ -5,7 +5,7 @@
 //! FACT: a task table row, a settled root. There is
 //! nothing to guess, so `Unknown` does not exist.
 
-use crate::kern::model::{AgentId, Task};
+use fantastic_host::model::{AgentId, Task};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Presence {

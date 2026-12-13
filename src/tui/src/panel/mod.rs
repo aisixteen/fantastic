@@ -18,7 +18,7 @@ pub mod wizard;
 use serde_json::Value;
 
 use crate::ev::Cmd;
-use crate::kern::model::AgentId;
+use fantastic_host::model::AgentId;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum PanelKind {

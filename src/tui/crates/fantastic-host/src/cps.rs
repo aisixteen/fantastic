@@ -15,7 +15,7 @@ use std::sync::Arc;
 
 use fantastic_kernel::{Kernel, Outcome};
 
-use crate::kern::host::Host;
+use crate::Host;
 use futures_util::future::BoxFuture;
 use serde_json::Value;
 
@@ -76,7 +76,7 @@ fn chain_from(host: Host, mut calls: std::collections::VecDeque<Value>, mut repl
 /// TEST SUPPORT: run a flow and hand its one answer to the test. The test waits on a
 /// channel the flow's `done` signals (event-driven); the timeout is only a hang guard,
 /// and it FAILS.
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub async fn run<T, F, Fut>(flow: F) -> T
 where
     T: Send + 'static,
@@ -95,19 +95,19 @@ where
 }
 
 /// TEST SUPPORT: one call as the operator, its settle handed to the test.
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub async fn op(host: &Host, target: &str, payload: Value) -> Outcome {
     run(|d| host.operator_then(target, payload, move |out| async move { d(out).await })).await
 }
 
 /// TEST SUPPORT: one call as the code running here (its own, as `agent_then` makes it).
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub async fn agent_op(host: &Host, target: &str, payload: Value) -> Outcome {
     run(|d| host.agent_then(target, payload, move |out| async move { d(out).await })).await
 }
 
 /// TEST SUPPORT: one call as `asker`.
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub async fn asker_op(host: &Host, asker: &Option<fantastic_kernel::Asker>, target: &str, payload: Value) -> Outcome {
     run(|d| host.asker_then(asker, target, payload, move |out| async move { d(out).await })).await
 }
@@ -125,10 +125,10 @@ mod tests {
 
     #[tokio::test]
     async fn a_chain_sends_each_call_after_the_previous_settled_and_answers_in_order() {
-        let (h, dir) = crate::kern::backend::create_tests::host("cps-chain").await;
-        let make = |id: &str| json!({"type": "create_agent", "parent_id": "kernel", "id": id, "handler_module": "fake_store.tools"});
+        let (h, dir) = crate::tests::host("cps-chain");
+        let make = |id: &str| json!({"type": "create_agent", "parent_id": "kernel", "id": id, "handler_module": fantastic_core::HANDLER_MODULE});
         // the second names the first as its parent: it only works when the first settled
-        let second = json!({"type": "create_agent", "parent_id": "first", "id": "second", "handler_module": "fake_store.tools"});
+        let second = json!({"type": "create_agent", "parent_id": "first", "id": "second", "handler_module": fantastic_core::HANDLER_MODULE});
         let replies = run(|d| chain(&h, vec![make("first"), second], d)).await;
         assert_eq!(replies.len(), 2, "{replies:?}");
         assert!(replies.iter().all(|r| r.get("error").is_none()), "{replies:?}");

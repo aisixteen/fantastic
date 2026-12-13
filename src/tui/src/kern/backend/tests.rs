@@ -126,12 +126,12 @@ async fn world(name: &str) -> (Host, PathBuf) {
     kernel.set_root(root);
     let h = Host { kernel, cfg: ClientCfg::here(), root: "kernel".to_string() };
     for spec in [
-        json!({"parent_id": "kernel", "id": crate::env::HUMAN, "handler_module": fantastic_user::HANDLER_MODULE}),
-        json!({"parent_id": crate::env::HUMAN, "id": "memory", "handler_module": fantastic_sqlite_store::HANDLER_MODULE, "path": "@state/memory.db"}),
-        json!({"parent_id": crate::env::HUMAN, "id": MAIN, "handler_module": HANDLER_MODULE, "main": true, "can": lines(MAIN),
-               "memory_store_id": "memory", "person_id": crate::env::HUMAN}),
-        json!({"parent_id": crate::env::HUMAN, "id": OTHER, "handler_module": HANDLER_MODULE, "can": lines(OTHER),
-               "memory_store_id": "memory", "person_id": crate::env::HUMAN}),
+        json!({"parent_id": "kernel", "id": fantastic_host::HUMAN, "handler_module": fantastic_user::HANDLER_MODULE}),
+        json!({"parent_id": fantastic_host::HUMAN, "id": "memory", "handler_module": fantastic_sqlite_store::HANDLER_MODULE, "path": "@state/memory.db"}),
+        json!({"parent_id": fantastic_host::HUMAN, "id": MAIN, "handler_module": HANDLER_MODULE, "main": true, "can": lines(MAIN),
+               "memory_store_id": "memory", "person_id": fantastic_host::HUMAN}),
+        json!({"parent_id": fantastic_host::HUMAN, "id": OTHER, "handler_module": HANDLER_MODULE, "can": lines(OTHER),
+               "memory_store_id": "memory", "person_id": fantastic_host::HUMAN}),
     ] {
         let mut p = spec.as_object().unwrap().clone();
         p.insert("type".into(), json!("create_agent"));
@@ -511,7 +511,7 @@ async fn web_call_renderer_returns_the_bundle_source_or_null() {
 async fn web_call_renderer_serves_an_agent_outside_the_canvas_the_asker_may_reflect() {
     let (h, dir) = world("web-renderer-outside").await;
     for (id, hm) in [("side", "painted.tools"), ("hidden", "painted.tools")] {
-        let r = make(&h, crate::env::HUMAN, id, hm, json!({})).await;
+        let r = make(&h, fantastic_host::HUMAN, id, hm, json!({})).await;
         assert!(r.get("error").is_none(), "{r:?}");
     }
     // MAIN holds `reflect` on `side`: its renderer is served

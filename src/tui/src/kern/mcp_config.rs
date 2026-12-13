@@ -14,8 +14,8 @@
 
 use serde_json::{json, Value};
 
-use crate::kern::cps::Done;
-use crate::kern::host::Host;
+use fantastic_host::cps::Done;
+use fantastic_host::Host;
 
 /// The bridge the leg writes through.
 pub const BRIDGE: &str = "mcp_config";

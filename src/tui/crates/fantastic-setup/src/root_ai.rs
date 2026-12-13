@@ -16,8 +16,8 @@
 
 use serde_json::{json, Map, Value};
 
-use crate::kern::cps::Done;
-use crate::kern::host::Host;
+use fantastic_host::cps::Done;
+use fantastic_host::Host;
 
 /// The root AI's id.
 pub const ROOT_AI: &str = "ai";
@@ -121,7 +121,7 @@ pub async fn run(h: &Host, b: &Backend, done: Done<Result<String, String>>) {
         return done(Err(format!("this build has no {} backend — build with `--features {}`", b.handler(), b.feature()))).await;
     }
     let had_chat = handler_of(h, ROOT_AI);
-    let provider = crate::kern::backend::provider_of(h, ROOT_AI);
+    let provider = crate::ai::provider_of(h, ROOT_AI);
     let had = provider.as_deref().and_then(|p| handler_of(h, p));
     let (handler, endpoint) = (b.handler(), b.endpoint());
     let said = move |did: &str| format!("the root AI `{ROOT_AI}` ({did}, {handler}) speaks to {endpoint}");
@@ -132,7 +132,7 @@ pub async fn run(h: &Host, b: &Backend, done: Done<Result<String, String>>) {
         }
         // the model and the window are on the chat too: cleared with the provider's, the new
         // server is read
-        let chat_up = crate::kern::backend::chat_part(&up);
+        let chat_up = crate::ai::chat_part(&up);
         up.insert("type".into(), json!("update_agent"));
         up.insert("id".into(), json!(p));
         let (host, p) = (h.clone(), p.clone());
@@ -216,15 +216,15 @@ impl Remake {
         spec.insert("handler_module".into(), json!(self.b.handler()));
         let user = fantastic_kernel::AgentId::from(self.h.cfg.user.as_str());
         let h = self.h.clone();
-        crate::kern::backend::BackendBundle::make_ai(
+        crate::ai::make_ai(
             &h,
-            &crate::kern::backend::By::Operator,
+            &crate::ai::By::Operator,
             &user,
-            &fantastic_kernel::AgentId::from(crate::kern::web::CANVAS_NODE_ID),
+            &fantastic_kernel::AgentId::from(crate::CANVAS_NODE_ID),
             ROOT_AI,
             spec,
             Map::new(),
-            crate::kern::cps::done(move |r: Result<(), String>| async move {
+            fantastic_host::cps::done(move |r: Result<(), String>| async move {
                 match r {
                     Ok(()) => done(Ok(said())).await,
                     Err(e) => self.restore(e, done).await,
@@ -238,7 +238,7 @@ impl Remake {
     async fn restore(self, e: String, done: Done<Result<String, String>>) {
         let mut calls: Vec<Value> = Vec::new();
         // the chat first: a provider under it goes with it
-        for id in [ROOT_AI.to_string(), crate::kern::backend::provider_id(ROOT_AI)] {
+        for id in [ROOT_AI.to_string(), crate::ai::provider_id(ROOT_AI)] {
             if self.h.kernel.exists(&id) && !(id != ROOT_AI && self.h.kernel.resolve_target(&id).and_then(|a| a.record().parent_id).is_some_and(|q| q == ROOT_AI)) {
                 calls.push(json!({"type": "delete_agent", "id": id}));
             }
@@ -246,7 +246,7 @@ impl Remake {
         let cleaned = calls.len();
         let Some(chat) = self.old_chat else {
             // no old AI to put back: the cleanup, then the refusal
-            return crate::kern::cps::chain(&self.h, calls, crate::kern::cps::done(move |_| async move { done(Err(e)).await })).await;
+            return fantastic_host::cps::chain(&self.h, calls, fantastic_host::cps::done(move |_| async move { done(Err(e)).await })).await;
         };
         // a provider that was the chat's child is put back in the chat's create (its line
         // on it names an agent that call makes); any other first, as before
@@ -264,10 +264,10 @@ impl Remake {
             calls.push(Value::Object(rec));
         }
         let left = self.had.unwrap_or_else(|| self.had_chat.unwrap_or_default());
-        crate::kern::cps::chain(
+        fantastic_host::cps::chain(
             &self.h,
             calls,
-            crate::kern::cps::done(move |replies: Vec<Value>| async move {
+            fantastic_host::cps::done(move |replies: Vec<Value>| async move {
                 // the cleanup's own answers are let go; the put-back's first failure is said
                 let failed = replies.iter().skip(cleaned).find_map(err_of);
                 done(Err(match failed {
@@ -284,7 +284,7 @@ impl Remake {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::kern::backend::create_tests::{host, record_of};
+    use crate::testing::{host, record_of};
 
     fn vllm(port: u16) -> Backend {
         Backend::Vllm {
@@ -300,13 +300,13 @@ mod tests {
         assert_eq!(
             {
                 let b = vllm(8000);
-                crate::kern::cps::run(|d| run(&h, &b, d)).await.unwrap()
+                fantastic_host::cps::run(|d| run(&h, &b, d)).await.unwrap()
             },
             "the root AI `ai` (made, vllm_backend.tools) speaks to http://box.example:8000/v1"
         );
         // the same backend: the provider found through the chat is re-pointed, the chat keeps its provider
         let b = vllm(8001);
-        let out = crate::kern::cps::run(|d| run(&h, &b, d)).await.unwrap();
+        let out = fantastic_host::cps::run(|d| run(&h, &b, d)).await.unwrap();
         assert!(out.contains("re-pointed"), "{out}");
         let (chat, prov) = (record_of(&h, ROOT_AI), record_of(&h, "ai_provider"));
         assert_eq!(prov["endpoint"], json!("http://box.example:8001/v1"));
@@ -320,7 +320,7 @@ mod tests {
             host: "box.example".into(),
             port: 11434,
         };
-        let err = crate::kern::cps::run(|d| run(&h, &ollama, d)).await.unwrap_err();
+        let err = fantastic_host::cps::run(|d| run(&h, &ollama, d)).await.unwrap_err();
         assert!(err.contains("is left on vllm_backend.tools"), "{err}");
         assert_eq!(
             record_of(&h, "ai_provider")["endpoint"],

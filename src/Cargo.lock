@@ -1248,6 +1248,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "fantastic-host"
+version = "0.1.0"
+dependencies = [
+ "fantastic-core",
+ "fantastic-kernel",
+ "fantastic-ratatui",
+ "futures-util",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.18",
+ "tokio",
+]
+
+[[package]]
 name = "fantastic-io-bridge"
 version = "0.1.0"
 dependencies = [
@@ -1424,6 +1438,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "fantastic-setup"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "fantastic-ai",
+ "fantastic-ai-core",
+ "fantastic-core",
+ "fantastic-file",
+ "fantastic-host",
+ "fantastic-kernel",
+ "fantastic-user",
+ "fantastic-user-home-store",
+ "fantastic-vllm-backend",
+ "futures-util",
+ "schemars 0.8.22",
+ "serde",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
 name = "fantastic-sidebar"
 version = "0.1.0"
 dependencies = [
@@ -1487,6 +1522,7 @@ dependencies = [
  "fantastic-file",
  "fantastic-foundation-models-backend",
  "fantastic-home",
+ "fantastic-host",
  "fantastic-kernel",
  "fantastic-kernels",
  "fantastic-mcp-client",
@@ -1497,6 +1533,7 @@ dependencies = [
  "fantastic-ratatui",
  "fantastic-responses-backend",
  "fantastic-scheduler",
+ "fantastic-setup",
  "fantastic-sidebar",
  "fantastic-sqlite-store",
  "fantastic-stdio-backend",

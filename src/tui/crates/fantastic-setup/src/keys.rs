@@ -28,8 +28,8 @@
 use fantastic_user_home_store::secrets::{Mode, Secrets};
 use serde_json::{json, Map, Value};
 
-use crate::kern::cps::Done;
-use crate::kern::host::Host;
+use fantastic_host::cps::Done;
+use fantastic_host::Host;
 
 /// The record field naming the credential store a holder's flows use (an agent
 /// id), as `memory_store_id` names a memory store.
@@ -37,7 +37,7 @@ pub const STORE_FIELD: &str = "credential_store_id";
 /// The agent whose `credential_store_id` the shell's own flows (the terminal's
 /// set-up wizard) use: the person the main canvas names (`person_id`).
 pub fn shell_holder(h: &Host) -> Result<String, String> {
-    let canvas = crate::kern::web::CANVAS_NODE_ID;
+    let canvas = crate::CANVAS_NODE_ID;
     h.kernel
         .resolve_target(canvas)
         .and_then(|a| a.record().meta.get("person_id").and_then(serde_json::Value::as_str).map(str::to_string))
@@ -128,7 +128,7 @@ fn ensure_each(h: Host, mut left: Vec<String>, done: Done<Result<(), String>>) -
         ensure_store(
             &h,
             &store,
-            crate::kern::cps::done(move |r: Result<(), String>| async move {
+            fantastic_host::cps::done(move |r: Result<(), String>| async move {
                 match r {
                     Ok(()) => ensure_each(h2, left, done).await,
                     Err(e) => done(Err(e)).await,
@@ -212,7 +212,7 @@ pub async fn set_mode(h: &Host, m: Mode, done: Done<Result<String, String>>) {
     }
     ensure_stores(
         h,
-        crate::kern::cps::done(move |r: Result<(), String>| async move {
+        fantastic_host::cps::done(move |r: Result<(), String>| async move {
             done(r.map(|()| secrets().describe(Some(m)))).await;
         }),
     )
@@ -245,8 +245,8 @@ async fn declare(h: &Host, store: &str, r: &str, host: &str, done: Done<Result<(
 ///
 /// The store's record and the ref's declaration are the shell's (the ref names are derived
 /// from `module` and `endpoint`; no value in them); the value's `set` goes as `by`: checked
-/// against the asker's lines, or the operator's for [`By::Operator`](crate::kern::backend::By).
-pub async fn store(h: &Host, by: &crate::kern::backend::By, store: &str, module: &str, endpoint: &str, secret: &str, done: Done<Result<String, String>>) {
+/// against the asker's lines, or the operator's for [`By::Operator`](crate::ai::By).
+pub async fn store(h: &Host, by: &crate::ai::By, store: &str, module: &str, endpoint: &str, secret: &str, done: Done<Result<String, String>>) {
     let s = secrets();
     match s.mode() {
         Ok(Some(_)) => {}
@@ -262,7 +262,7 @@ pub async fn store(h: &Host, by: &crate::kern::backend::By, store: &str, module:
     ensure_store(
         h,
         &store.clone(),
-        crate::kern::cps::done(move |res: Result<(), String>| async move {
+        fantastic_host::cps::done(move |res: Result<(), String>| async move {
             if let Err(e) = res {
                 return done(Err(e)).await;
             }
@@ -273,7 +273,7 @@ pub async fn store(h: &Host, by: &crate::kern::backend::By, store: &str, module:
                 &store.clone(),
                 &r.clone(),
                 &host.clone(),
-                crate::kern::cps::done(move |res: Result<(), String>| async move {
+                fantastic_host::cps::done(move |res: Result<(), String>| async move {
                     if let Err(e) = res {
                         return done(Err(e)).await;
                     }

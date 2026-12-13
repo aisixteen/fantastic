@@ -22,7 +22,7 @@
 //! AI CELLS. The canvas makes an AI cell wherever you type something that is not
 //! a known kind (design: `tmp/canvas_ai.md`). The cell's AI agent is built from
 //! one of the user's SAVED SET-UPS, and only the CLI may read those
-//! (`kern/saved`), so the page asks `canvas_root`. The AI is its direct
+//! (`fantastic-setup/saved`), so the page asks `canvas_root`. The AI is its direct
 //! child, on the PROJECT's memory store from its first pass (owner D4,
 //! 2026-10-03: no per-cell RAM store; a closed, unkept cell's rows stay in
 //! SQLite). Its record holds its own lines (`user`'s inquiries, the store, the system
@@ -55,13 +55,10 @@ use serde_json::{json, Map, Value};
 use fantastic_ai_core::chat_bundle::HANDLER_MODULE as CHAT_HANDLER;
 use fantastic_ai::remote_provider::PROVIDER_FIELD;
 
-use crate::env::ClientCfg;
-
-/// What [`BackendBundle::pair_specs`] makes of a spec: the provider's spec (none for a spec
-/// that is already a chat), the chat's, and the lines the asker supplied.
-type PairSpecs = (Option<Map<String, Value>>, Map<String, Value>, Map<String, Value>);
-use crate::kern::cps::{self, Done};
-use crate::kern::host::Host;
+use fantastic_host::ClientCfg;
+use fantastic_setup::ai::{chat_part, chat_store, create_child, key_store, make_ai_placed, provider_id, provider_of, store_key, to_kernel, By};
+use fantastic_host::cps::{self, Done};
+use fantastic_host::Host;
 
 /// The `handler_module` this bundle answers to.
 pub const HANDLER_MODULE: &str = "canvas.tools";
@@ -82,55 +79,6 @@ const MAN: &str = include_str!("backend/docs.md");
 const CANVAS_RENDERER: &str = include_str!("backend/canvas_renderer.js");
 
 
-/// WHAT A CANVAS NAMES FOR THE CHATS IT MAKES, read off its record (#920): their store
-/// (`memory_store_id`), the system block's view and file (`file_bridge_id`,
-/// `system_prompt_file`, copied to each chat), and the person whose questions they ask
-/// (`person_id`). The shell's own set-up flows read the main canvas's.
-#[derive(Debug, Clone, Default, PartialEq)]
-pub(crate) struct ChatFields {
-    /// The chats' memory store.
-    pub store: String,
-    /// The system block's file view and the file in it, when the view is in the tree.
-    pub prompt: Option<(String, String)>,
-    /// The person a chat asks its questions of.
-    pub person: Option<String>,
-}
-
-impl ChatFields {
-    /// `from`'s record's fields. A record naming no store is the refusal.
-    pub(crate) fn of(host: &Host, from: &str) -> Result<Self, String> {
-        let meta = host.kernel.resolve_target(from).map(|a| a.record().meta).unwrap_or_default();
-        let s = |k: &str| meta.get(k).and_then(Value::as_str).filter(|v| !v.is_empty()).map(str::to_string);
-        let store = s("memory_store_id").ok_or_else(|| format!("`{from}` names no `memory_store_id`: its chats have no store"))?;
-        let prompt = match (s("file_bridge_id"), s("system_prompt_file")) {
-            (Some(b), Some(f)) if host.kernel.exists(&b) => Some((b, f)),
-            _ => None,
-        };
-        Ok(Self { store, prompt, person: s("person_id") })
-    }
-}
-
-/// TEST ONLY: what the blueprint's main canvas names, the system block's view in the tree or not.
-#[cfg(test)]
-pub(crate) fn chat_fields(prompt: bool) -> ChatFields {
-    ChatFields {
-        store: "memory".into(),
-        prompt: prompt.then(|| ("prompt_file".into(), "prompt.md".into())),
-        person: Some("user".into()),
-    }
-}
-
-/// The memory store canvas `me` keeps its chats, its kept dialogs and its document in.
-pub(crate) fn chat_store(host: &Host, me: &AgentId) -> Result<String, String> {
-    ChatFields::of(host, me.as_str()).map(|f| f.store)
-}
-
-/// What a chat may call on its provider: its line on it.
-const PROVIDER_VERBS: [&str; 3] = ["complete", "watch", "capabilities"];
-
-/// The spec fields BOTH records carry: the model the chat runs (the provider's default), and
-/// the window it fits the conversation to.
-const BOTH: [&str; 2] = ["model", "context_window"];
 
 /// THE CANVAS'S PRESETS (`backend/presets.yaml`): the records the page makes (a terminal,
 /// a file view) and the ids it names (the sidebar). Parsed when asked; a broken file is
@@ -142,237 +90,7 @@ fn stock_presets() -> Result<Map<String, Value>, String> {
     serde_yaml::from_str(PRESETS).map_err(|e| format!("backend/presets.yaml: {e}"))
 }
 
-/// Who a canvas verb's kernel calls (`create_agent`, `update_agent`, `delete_agent`) go
-/// as. The shell's own calls (the root AI, the saved set-ups) are the operator's. A verb
-/// that acts for an asker — the page's leg among them, judged by its own lines like any
-/// other — is checked as the asker, rule 5 included (gm rule 7, Q39):
-///
-/// - its CREATES are the canvas node's own, checked as the asker too
-///   ([`create_child`]): the asker's lines must allow the child as asked, and the canvas
-///   node sends the create as itself, so its own create line writes the child (its forced
-///   values, the garage's forced `can` among them) and its own lines are what it hands
-///   out. The child is what both allow;
-/// - its deletes and updates go as the asker ([`Host::asker_then`]).
-///
-/// An asker's flow is a chain of continuations (#795), and a continuation runs with no
-/// identity of its own: [`By::here`] CAPTURES the identity of the verb's dispatch (its
-/// asker, and the agent's own sender and origin), and each call of the chain is made
-/// under it.
-#[derive(Debug, Clone)]
-pub(crate) enum By {
-    /// The in-process shell: [`Host::operator_then`].
-    Operator,
-    /// The asker of the running dispatch, inside the canvas node's handler.
-    Asker { asker: Option<fantastic_kernel::Asker>, agent: fantastic_kernel::Inherited },
-}
 
-impl By {
-    /// The identity of the dispatch running here: its asker and the agent's own.
-    pub(crate) fn here() -> Self {
-        By::Asker { asker: fantastic_kernel::Asker::current(), agent: fantastic_kernel::Inherited::capture() }
-    }
-
-    fn is_asker(&self) -> bool {
-        matches!(self, By::Asker { .. })
-    }
-
-    /// `work` under the running agent's own identity (nothing for the operator).
-    async fn within<R>(&self, work: impl std::future::Future<Output = R>) -> R {
-        match self {
-            By::Operator => work.await,
-            By::Asker { agent, .. } => agent.clone().scope(work).await,
-        }
-    }
-
-    /// THE AGENT'S OWN CALL (the operator's for the shell): `then` runs once, with the settle
-    /// or the launch's refusal.
-    pub(crate) async fn own<F, Fut>(&self, host: &Host, target: &str, payload: Value, then: F)
-    where
-        F: FnOnce(fantastic_kernel::Outcome) -> Fut + Send + 'static,
-        Fut: std::future::Future<Output = ()> + Send + 'static,
-    {
-        match self {
-            By::Operator => host.operator_then(target, payload, then).await,
-            By::Asker { agent, .. } => agent.clone().scope(host.agent_then(target, payload, then)).await,
-        }
-    }
-
-    /// [`Self::own`] of a whole item (one that carries a binary body): the agent's own
-    /// call, the operator's for the shell.
-    pub(crate) async fn own_item<F, Fut>(&self, host: &Host, item: fantastic_kernel::Item, then: F)
-    where
-        F: FnOnce(fantastic_kernel::Outcome) -> Fut + Send + 'static,
-        Fut: std::future::Future<Output = ()> + Send + 'static,
-    {
-        match self {
-            By::Operator => fantastic_kernel::send::as_operator(host.kernel.call_then(item, then)).await,
-            By::Asker { agent, .. } => agent.clone().scope(host.kernel.call_then(item, then)).await,
-        }
-    }
-
-    /// [`Self::asker`] of a payload carrying a secret at `secret` (a key): the operator's
-    /// for the shell, else checked as the asker.
-    pub(crate) async fn asker_secret<F, Fut>(&self, host: &Host, target: &str, payload: Value, secret: &[&str], then: F)
-    where
-        F: FnOnce(fantastic_kernel::Outcome) -> Fut + Send + 'static,
-        Fut: std::future::Future<Output = ()> + Send + 'static,
-    {
-        match self {
-            By::Operator => host.operator_secret_then(target, payload, secret, then).await,
-            By::Asker { asker, .. } => host.asker_secret_then(asker, target, payload, secret, then).await,
-        }
-    }
-
-    /// THE ASKER'S CALL (the operator's for the shell).
-    pub(crate) async fn asker<F, Fut>(&self, host: &Host, target: &str, payload: Value, then: F)
-    where
-        F: FnOnce(fantastic_kernel::Outcome) -> Fut + Send + 'static,
-        Fut: std::future::Future<Output = ()> + Send + 'static,
-    {
-        match self {
-            By::Operator => host.operator_then(target, payload, then).await,
-            By::Asker { asker, .. } => host.asker_then(asker, target, payload, then).await,
-        }
-    }
-}
-
-/// The key a canvas verb was given (`add_mcp`, `configure_mcp` `key`), stored in `store`
-/// ([`key_store`]). The `set` is checked as the asker (#917): it lands only when the asker
-/// holds the store's `set` line; the shell stores as the operator. No asker holds a line
-/// on a key's read, so none can read a key back.
-async fn store_key(host: &Host, by: &By, store: &str, module: &str, endpoint: &str, key: &str, done: Done<Result<String, String>>) {
-    let by2 = by.clone();
-    let done = cps::done(move |r: Result<String, String>| async move { by2.within(done(r)).await });
-    crate::kern::keys::store(host, by, store, module, endpoint, key, done).await;
-}
-
-/// THE KEY STORE OF A FLOW AT canvas node `me` (#918): the one its asker names
-/// (`credential_store_id`, its own or its nearest ancestor's: the page leg's web host,
-/// the coding CLI's leg), else, for the operator, the one the canvas names.
-pub(crate) fn key_store(host: &Host, by: &By, me: &AgentId) -> Result<String, String> {
-    match by {
-        By::Asker { asker: Some(a), .. } if a.id().is_some() => {
-            crate::kern::keys::store_for(host, a.id().expect("an asking agent").as_str())
-        }
-        _ => crate::kern::keys::store_for(host, me.as_str()),
-    }
-}
-
-/// THE ASKER'S CHECK of a create under `parent` ([`Kernel::check_asker_create`]) for a
-/// create the canvas node then sends as itself; the operator's passes. `Ok` carries the
-/// id to make.
-pub(crate) async fn asker_may_create(host: &Host, by: &By, parent: &AgentId, record: &Map<String, Value>) -> Result<String, Value> {
-    if !by.is_asker() {
-        return Ok(record.get("id").and_then(Value::as_str).unwrap_or_default().to_string());
-    }
-    by.within(async { host.kernel.check_asker_create(parent, record) }).await.map(|ok| ok.id)
-}
-
-/// Send `payload` to the root as `by`; `then` gets the reply. For [`By::Asker`]: as the asker.
-async fn to_kernel<F, Fut>(host: &Host, by: &By, payload: Value, then: F)
-where
-    F: FnOnce(Value) -> Fut + Send + 'static,
-    Fut: std::future::Future<Output = ()> + Send + 'static,
-{
-    by.asker(host, "kernel", payload, move |out| then(out.result)).await;
-}
-
-/// THE CANVAS'S CREATE of one child, `spec` a `create_agent` payload naming its
-/// parent. For [`By::Asker`] (rule 7: "also checked as the asker"):
-///
-/// 1. the asker's check ([`Kernel::check_asker_create`]) on the child as asked: its
-///    bundle, id and fields, and `asked` — the `can` lines the ASKER supplied (`None`:
-///    none). The lines the canvas adds itself (the store, the provider, `$parent`, the
-///    key) are the canvas node's own hand-outs;
-/// 2. the id it answers and the values the asker's lines force go into the spec;
-/// 3. the canvas node sends the create AS ITSELF ([`By::own`]): its create line and its
-///    cap must allow the child, force their values over it, and hold every line of its
-///    `can` (the asker's included).
-///
-/// For [`By::Operator`]: the operator's create. A `meta` in `spec` is carried to the
-/// parent (the canvas places the cell by it). `then` gets the reply.
-async fn create_child<F, Fut>(host: &Host, by: &By, mut spec: Map<String, Value>, asked: Option<Value>, then: F)
-where
-    F: FnOnce(Value) -> Fut + Send + 'static,
-    Fut: std::future::Future<Output = ()> + Send + 'static,
-{
-    if !by.is_asker() {
-        return by.own(host, "kernel", Value::Object(spec), move |out| then(out.result)).await;
-    }
-    let parent = AgentId::from(spec.get("parent_id").and_then(Value::as_str).unwrap_or(""));
-    // the entries of `agents` (#918) are the asker's creates too: each checked as the asker
-    // under the same parent (the new agent's subtree is under it), its id and forced
-    // values written into the entry
-    let mut entries = match spec.remove("agents") {
-        Some(Value::Array(a)) => a,
-        _ => Vec::new(),
-    };
-    for entry in &mut entries {
-        let Some(e) = entry.as_object_mut() else { continue };
-        let record: Map<String, Value> = e.iter().filter(|(k, _)| !matches!(k.as_str(), "can" | "meta" | "agents")).map(|(k, v)| (k.clone(), v.clone())).collect();
-        match by.within(async { host.kernel.check_asker_create(&parent, &record) }).await {
-            Err(refused) => return then(refused).await,
-            Ok(ok) => {
-                e.insert("id".into(), json!(ok.id));
-                e.extend(ok.forced);
-            }
-        }
-    }
-    if !entries.is_empty() {
-        spec.insert("agents".into(), Value::Array(entries));
-    }
-    // `meta` is the parent's to read, never a record field
-    let mut record: Map<String, Value> = spec.iter().filter(|(k, _)| !matches!(k.as_str(), "type" | "parent_id" | "can" | "meta" | "agents")).map(|(k, v)| (k.clone(), v.clone())).collect();
-    if let Some(can) = asked.filter(|c| c.as_object().is_none_or(|m| !m.is_empty())) {
-        record.insert("can".into(), can);
-    }
-    // the check reads the identity of the running dispatch: the captured one
-    let checked = by.within(async { host.kernel.check_asker_create(&parent, &record) }).await;
-    match checked {
-        Err(refused) => then(refused).await,
-        Ok(ok) => {
-            spec.insert("id".into(), json!(ok.id));
-            spec.extend(ok.forced);
-            by.own(host, "kernel", Value::Object(spec), move |out| then(out.result)).await;
-        }
-    }
-}
-
-/// The provider's id of the AI `ai` that [`BackendBundle::make_ai`] makes.
-pub(crate) fn provider_id(ai: &str) -> String {
-    format!("{ai}_provider")
-}
-
-/// A spec field the provider's record does not carry: one the CHAT's record declares (its
-/// conversation's settings, its prompt, its request knobs, #632) but [`BOTH`].
-fn chat_only(k: &str) -> bool {
-    !BOTH.contains(&k) && fantastic_ai::chat::RECORD.schema()["properties"].get(k).is_some()
-}
-
-/// The share of `spec` that sits on the CHAT's record: its own fields, its knobs and the
-/// shared ones.
-pub(crate) fn chat_part(spec: &Map<String, Value>) -> Map<String, Value> {
-    spec.iter().filter(|(k, _)| chat_only(k) || BOTH.contains(&k.as_str())).map(|(k, v)| (k.clone(), v.clone())).collect()
-}
-
-/// ONE AI spec split onto the pair's two records (#632): the PROVIDER's share (every field
-/// the chat's record does not own) and the CHAT's ([`chat_part`]). The one split
-/// [`BackendBundle::pair_specs`] makes and a saved set-up is judged by
-/// (`kern::saved::save`).
-pub(crate) fn split(spec: &Map<String, Value>) -> (Map<String, Value>, Map<String, Value>) {
-    let provider = spec
-        .iter()
-        .filter(|(k, _)| !chat_only(k))
-        .map(|(k, v)| (k.clone(), v.clone()))
-        .collect();
-    (provider, chat_part(spec))
-}
-
-/// The provider agent the chat `ai` names, when it is an agent here.
-pub(crate) fn provider_of(host: &Host, ai: &str) -> Option<String> {
-    let p = host.kernel.resolve_target(ai).and_then(|a| a.record().meta.get(PROVIDER_FIELD).and_then(Value::as_str).map(str::to_string))?;
-    host.kernel.exists(p.as_str()).then_some(p)
-}
 
 /// The memory-store row kind a kept dialog is recorded as (under `user`'s key).
 const DIALOG: &str = "dialog";
@@ -381,18 +99,6 @@ const DIALOG: &str = "dialog";
 /// authority — added again when the AI is re-made).
 const NOT_SNAPSHOT: [&str; 6] = ["id", "parent_id", "guid", "agents", "memory_store_id", "can"];
 
-/// What an AI's line on the memory store calls (the tree's chat line): its rows, `copy`
-/// of its own rows to a fork it makes, and `search` (its `grep` searches its rows there).
-const STORE_VERBS: [&str; 4] = ["append", "read", "copy", "search"];
-
-/// What a chat calls on `user`: the questions it asks the person. The canvas hands them out
-/// from its own line on `user` (round 3, owner); the answers are the person's alone, sent
-/// by the page's leg (#918).
-const USER_VERBS: [&str; 2] = ["inquiry", "inquiries"];
-
-/// What a chat calls on the project's system block (the `prompt_file` view): the
-/// verbs the lib's prompt loader sends it — its text (`read`) and its changes (`watch`).
-const PROMPT_VERBS: [&str; 2] = ["read", "watch"];
 
 /// The bundle.
 #[derive(Default)]
@@ -415,9 +121,9 @@ impl BackendBundle {
     /// `preferred` left out when the canvas may not read the saved set-ups (a nested canvas
     /// holds no line on them). It runs nothing: the '+' popup asks the finder itself.
     async fn presets(host: &Host, done: Done<Value>) {
-        crate::kern::saved::shelf(
+        fantastic_setup::saved::shelf(
             host,
-            cps::done(move |r: Result<crate::kern::saved::Shelf, String>| async move {
+            cps::done(move |r: Result<fantastic_setup::saved::Shelf, String>| async move {
                 let answer = match stock_presets() {
                     Ok(mut out) => {
                         if let Ok(sh) = r {
@@ -436,9 +142,9 @@ impl BackendBundle {
     /// `spawn`: `meta` places what it makes on this canvas (the AI's chat, the bundle's instance).
     async fn spawn(host: &Host, by: &By, me: &AgentId, a: verbs::Spawn, meta: Option<Map<String, Value>>, done: Done<Value>) {
         let (host2, by2, me2) = (host.clone(), by.clone(), me.clone());
-        crate::kern::saved::shelf(
+        fantastic_setup::saved::shelf(
             host,
-            cps::done(move |r: Result<crate::kern::saved::Shelf, String>| async move {
+            cps::done(move |r: Result<fantastic_setup::saved::Shelf, String>| async move {
                 let (host, by, me) = (host2, by2, me2);
                 let stamp = a.stamp;
                 let peer = a.peer_grants;
@@ -463,7 +169,7 @@ impl BackendBundle {
                 let Some(t) = shelf.saved.iter().find(|t| t.name == name) else {
                     return done(fantastic_kernel::refusal_hint(fantastic_kernel::refusal::NOT_FOUND, format!("no saved set-up `{name}`"), "open ⚙ AI set-up to see your saved set-ups")).await;
                 };
-                if let Err(r) = crate::kern::setup::check_backend(&host, &t.handler()) {
+                if let Err(r) = fantastic_setup::setup::check_backend(&host, &t.handler()) {
                     return done(fantastic_kernel::refusal_hint(fantastic_kernel::refusal::BAD_ARG, format!("saved set-up `{name}` is not an AI set-up: {}", r["error"].as_str().unwrap_or("")), "open ⚙ AI set-up to see your saved set-ups")).await;
                 }
                 let ai = format!("ai_{}", hex8());
@@ -473,7 +179,7 @@ impl BackendBundle {
                 spec.insert("handler_module".into(), json!(t.handler()));
                 let (handler, model) = (t.handler(), t.model());
                 let (h2, by2, ai2, name2, me3) = (host.clone(), by.clone(), ai.clone(), name.clone(), me.clone());
-                Self::make_ai_placed(
+                make_ai_placed(
                     &host,
                     &by,
                     &me,
@@ -558,170 +264,6 @@ impl BackendBundle {
         .await;
     }
 
-    /// Make AI `ai` under `me`: the CHAT `ai` (`ai_chat.tools`, `provider_id` naming the
-    /// provider) and its PROVIDER (`<ai>_provider`: the spec's backend handler, endpoint,
-    /// models, key, prices) as the chat's child, in ONE create (#918 rule C), both on the
-    /// project's memory store from the first pass (owner D4).
-    /// The chat's record holds its lines on the store and on the provider's `complete` / `watch`;
-    /// the provider's its line on the store (and its key's `get`). A spec whose handler is
-    /// `ai_chat.tools` makes the chat alone, on the provider it names (#632: the caller names the
-    /// provider; a new one is made only when none is named). A refused create makes neither.
-    /// Its create goes as `by` ([`create_child`]: for an asker, checked as the asker with the
-    /// lines the asker supplied, then made by the canvas node `me`).
-    /// `from` is the record naming the chats' store, system block and person ([`ChatFields`]):
-    /// a canvas's own, or the main canvas's for the shell's flows.
-    #[allow(clippy::too_many_arguments)]
-    pub(crate) async fn make_ai(host: &Host, by: &By, me: &AgentId, from: &AgentId, ai: &str, spec: Map<String, Value>, peer: Map<String, Value>, done: Done<Result<(), String>>) {
-        Self::make_ai_placed(host, by, me, from, ai, spec, peer, None, done).await;
-    }
-
-    /// [`Self::make_ai`], the chat's create carrying `meta` to `me` (a canvas places the
-    /// chat's cell by it; the provider is placed in free space).
-    #[allow(clippy::too_many_arguments)]
-    async fn make_ai_placed(
-        host: &Host,
-        by: &By,
-        me: &AgentId,
-        from: &AgentId,
-        ai: &str,
-        mut spec: Map<String, Value>,
-        peer: Map<String, Value>,
-        meta: Option<Map<String, Value>>,
-        done: Done<Result<(), String>>,
-    ) {
-        let handler = spec.get("handler_module").and_then(Value::as_str).unwrap_or("").to_string();
-        let alone = handler == CHAT_HANDLER;
-        // the store the spec names, else the one `from` names
-        let named = spec.get("memory_store_id").and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_string);
-        let mut fields = match ChatFields::of(host, from.as_str()) {
-            Ok(f) => f,
-            Err(e) if named.is_none() => return done(Err(e)).await,
-            Err(_) => ChatFields::default(),
-        };
-        if let Some(s) = named {
-            fields.store = s;
-        }
-        if !alone {
-            let keys = match key_store(host, by, me) {
-                Ok(k) => k,
-                Err(e) => return done(Err(e)).await,
-            };
-            if let Err(e) = crate::kern::keys::attach(host, &keys, &handler, &mut spec) {
-                return done(Err(e)).await;
-            }
-        }
-        let (provider, mut chat, asked) = Self::pair_specs(me, ai, &fields, spec, peer);
-        if let Some(m) = meta {
-            chat.insert("meta".into(), Value::Object(m));
-        }
-        if provider.is_none() {
-            if let Some(p) = chat.get(PROVIDER_FIELD).and_then(Value::as_str) {
-                if let Err(e) = Self::is_provider(host, p, ai) {
-                    return done(Err(e)).await;
-                }
-            }
-        }
-        // ONE create (#918, rule C): the chat with its provider under `agents`, so the
-        // chat's line on the provider names an agent the same call makes; a refusal of
-        // either makes neither
-        if let Some(mut provider) = provider {
-            provider.remove("type");
-            provider.remove("parent_id");
-            chat.insert("agents".into(), json!([provider]));
-        }
-        create_child(host, by, chat, Some(Value::Object(asked)), move |r| async move {
-            match r.get("error").and_then(Value::as_str) {
-                Some(e) => done(Err(e.to_string())).await,
-                None => done(Ok(())).await,
-            }
-        })
-        .await;
-    }
-
-    /// A chat names a provider: an agent here that is not one (its handler is no
-    /// `*_backend.tools`) is refused by name. A provider on another kernel (`<guid>|<id>`), or
-    /// one not here, is not judged.
-    fn is_provider(host: &Host, provider: &str, ai: &str) -> Result<(), String> {
-        let Some(handler) = host.kernel.resolve_target(provider).map(|a| a.record().handler_module) else {
-            return Ok(());
-        };
-        if !handler.as_deref().is_some_and(|m| m.ends_with("_backend.tools")) {
-            return Err(format!("`{provider}` is not a provider (a `*_backend.tools` agent): `{ai}` cannot name it"));
-        }
-        Ok(())
-    }
-
-    /// The `create_agent` specs (pure) of the PROVIDER of AI `ai` and of the CHAT `ai`, under `me`,
-    /// on memory `store`. The provider takes the spec but the chat's own fields (`chat_only`:
-    /// those the chat's record declares, its request knobs among them): its line on the store and
-    /// its key's `get`. The chat takes those and [`BOTH`]: the lines a new chat cell gets
-    /// (`initial-tree.md`) — the person's questions on `user`, the store (`copy` included, for its forks), the
-    /// system block `prompt` when that view is here, and its provider's verbs — and the caller's
-    /// own lines MERGED over them (the caller's win on a clash). A spec that is already a chat has
-    /// no provider (`None`): its `provider_id` is its own. The third part is the lines the ASKER
-    /// supplied (the peer's and the caller's): the asker's check holds the asker to them.
-    fn pair_specs(me: &AgentId, ai: &str, fields: &ChatFields, mut spec: Map<String, Value>, peer: Map<String, Value>) -> PairSpecs {
-        let store = fields.store.as_str();
-        let taken = |spec: &mut Map<String, Value>, f: &str| match spec.remove(f) {
-            Some(Value::Object(m)) => m,
-            _ => Map::new(),
-        };
-        let caller_can = taken(&mut spec, "can");
-        let alone = spec.get("handler_module").and_then(Value::as_str) == Some(CHAT_HANDLER);
-        let prov = provider_id(ai);
-        let (mut provider, mut chat) = split(&spec);
-        if alone {
-            chat = spec;
-        }
-        for (m, id) in [(&mut chat, ai), (&mut provider, prov.as_str())] {
-            m.insert("type".into(), json!("create_agent"));
-            m.insert("parent_id".into(), json!(me.0));
-            m.insert("id".into(), json!(id));
-            m.insert("memory_store_id".into(), json!(store));
-        }
-        chat.insert("handler_module".into(), json!(CHAT_HANDLER));
-        // the chat's own lines: the store, its provider's verbs, the peer's and the
-        // caller's (the caller's win on a clash); the provider's: the store and,
-        // when its record names a key here, `get` on the key store
-        let mut can = Map::new();
-        if let Some(person) = &fields.person {
-            can.insert(person.clone(), json!({"call": USER_VERBS}));
-        }
-        can.insert(store.to_string(), json!({"call": STORE_VERBS}));
-        if let Some((bridge, file)) = &fields.prompt {
-            can.insert(bridge.clone(), json!({"call": PROMPT_VERBS}));
-            // the project's system block, named as it is made (`kern/prompt`: stamped on
-            // every chat that names neither a file nor a bridge of its own)
-            if !crate::kern::prompt::names_own(&chat) {
-                chat.insert("file_bridge_id".into(), json!(bridge));
-                chat.insert("system_prompt_file".into(), json!(file));
-            }
-        }
-        let provider_spec = if alone {
-            if let Some(p) = chat.get(PROVIDER_FIELD).and_then(Value::as_str) {
-                can.insert(p.to_string(), json!({"call": PROVIDER_VERBS}));
-            }
-            None
-        } else {
-            chat.insert(PROVIDER_FIELD.into(), json!(prov));
-            can.insert(prov.clone(), json!({"call": PROVIDER_VERBS}));
-            let mut prov_can = Map::new();
-            prov_can.insert(store.to_string(), json!({"call": STORE_VERBS}));
-            // the key line is written here, by the creator, on the store the provider's
-            // `credentials` names
-            if let Some(keys) = provider.get("credentials").and_then(|c| c.get("store")).and_then(Value::as_str) {
-                prov_can.insert(keys.into(), json!({"call": ["get"]}));
-            }
-            provider.insert("can".into(), Value::Object(prov_can));
-            Some(provider)
-        };
-        let mut asked = peer;
-        asked.extend(caller_can);
-        can.extend(asked.clone());
-        chat.insert("can".into(), Value::Object(can));
-        (provider_spec, chat, asked)
-    }
-
     /// Whether `id` sits under `me` (strictly).
     fn below(host: &Host, me: &AgentId, id: &str) -> bool {
         let mut cur = host.kernel.resolve_target(id).and_then(|a| a.record().parent_id);
@@ -746,7 +288,7 @@ impl BackendBundle {
         let want_id = child.id.clone();
         let rec = child.into_map();
         // an AI is a chat on its provider: asked as either, the chat is the child
-        let is_ai = crate::kern::setup::check_backend(host, handler).is_ok() || handler == CHAT_HANDLER;
+        let is_ai = fantastic_setup::setup::check_backend(host, handler).is_ok() || handler == CHAT_HANDLER;
         let made = if is_ai { CHAT_HANDLER } else { handler };
         // a child asked again is the same child
         if let Some(id) = want_id.as_deref() {
@@ -767,7 +309,7 @@ impl BackendBundle {
                 None => format!("ai_{}", hex8()),
             };
             let ai2 = ai.clone();
-            return Self::make_ai_placed(
+            return make_ai_placed(
                 host,
                 by,
                 me,
@@ -827,7 +369,7 @@ impl BackendBundle {
             if let Err(e) = r {
                 return done(fantastic_kernel::refusal(fantastic_kernel::refusal::BAD_ARG, format!("add_mcp: the key: {e}"))).await;
             }
-            let host_part = crate::kern::keys::host_of(&url).unwrap_or_default();
+            let host_part = fantastic_setup::keys::host_of(&url).unwrap_or_default();
             let slug: String = host_part.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }).collect();
             let id = format!("mcp_{}_{}", slug.trim_matches('_'), hex8());
             let mut spec = Map::new();
@@ -837,8 +379,8 @@ impl BackendBundle {
             spec.insert("handler_module".into(), json!(MCP));
             spec.insert("url".into(), json!(url));
             spec.insert("can".into(), json!({}));
-            if let Ok(r) = crate::kern::keys::ref_for(MCP, &url) {
-                if crate::kern::keys::has(&h, &keys2, &r) {
+            if let Ok(r) = fantastic_setup::keys::ref_for(MCP, &url) {
+                if fantastic_setup::keys::has(&h, &keys2, &r) {
                     spec.insert("credentials".into(), json!({"store": keys2, "ref": r}));
                     // its line on the store, written here by the creator: `create_agent` boots it, and its
                     // boot already lists the server's tools with the key
@@ -897,8 +439,8 @@ impl BackendBundle {
             // the key for the url's host, when one is stored — named; its line `get` is the
             // canvas's own hand-out (it holds the line; the asker holds none on the store)
             let mut key_line = None;
-            if let Ok(r) = crate::kern::keys::ref_for(MCP, &url) {
-                if crate::kern::keys::has(&h, &keys2, &r) {
+            if let Ok(r) = fantastic_setup::keys::ref_for(MCP, &url) {
+                if fantastic_setup::keys::has(&h, &keys2, &r) {
                     upd["credentials"] = json!({"store": keys2, "ref": r});
                     let mut can = meta.get("can").and_then(Value::as_object).cloned().unwrap_or_default();
                     can.insert(keys2.clone(), json!({"call": ["get"]}));
@@ -1170,7 +712,7 @@ impl BackendBundle {
                     spec.insert("handler_module".into(), hm);
                 }
                 let ai2 = ai.clone();
-                Self::make_ai_placed(
+                make_ai_placed(
                     &h,
                     &by2,
                     &me2,
@@ -1243,7 +785,7 @@ impl Handler for BackendBundle {
         // once ([`By::here`]); each call of the chain is made under it.
         let by = By::here();
         let me = agent_id.clone();
-        let reply = crate::kern::cps::reply_later(kernel, |done| async move {
+        let reply = fantastic_host::cps::reply_later(kernel, |done| async move {
             match call {
                 verbs::Call::WebCall(a) => page::web_call(&host, &by, &me, a.payload, done).await,
                 call => Self::run(&host, &by, &me, call, None, done).await,
@@ -1308,130 +850,8 @@ impl BackendBundle {
 #[cfg(test)]
 pub(crate) mod create_tests {
     use super::*;
-    use fantastic_kernel::{Agent, Kernel};
+    use fantastic_setup::ai::{chat_fields, make_ai, pair_specs, ChatFields, STORE_VERBS, USER_VERBS};
     use std::path::PathBuf;
-
-    /// A registered AI handler, registered under the name it carries.
-    pub(crate) struct FakeAi(pub(crate) &'static str);
-
-    fantastic_kernel::stand_in_verbs!(fake_ai_verbs { Ping "ping" {}, Complete "complete" {} });
-
-    #[async_trait]
-    impl Handler for FakeAi {
-        type Call = fake_ai_verbs::Call;
-
-        fn name(&self) -> &str {
-            self.0
-        }
-
-        fn man(&self) -> &'static str {
-            "A test stand-in AI handler."
-        }
-
-        fn verbs(&self) -> &'static [fantastic_kernel::Verb] {
-            fake_ai_verbs::VERBS
-        }
-
-        fn record(&self) -> &'static fantastic_kernel::RecordDecl {
-            fantastic_kernel::fixture_record!()
-        }
-
-        async fn handle(&self, _id: &AgentId, call: Self::Call, _k: &Arc<Kernel>) -> Result<Option<Value>, BundleError> {
-            Ok(match call {
-                fake_ai_verbs::Call::Ping(_) => Some(json!({"pong": true})),
-                fake_ai_verbs::Call::Complete(_) => Some(json!({"done": true})),
-                fake_ai_verbs::Call::Reflect(_) => None,
-            })
-        }
-    }
-
-    /// The record of a backend that needs a field no saved spec here carries.
-    mod needs_field {
-        /// The one field its record requires.
-        #[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
-        #[allow(dead_code)]
-        pub struct NeedsField {
-            /// A field the specs of these tests do not carry.
-            pub needed: String,
-        }
-
-        fantastic_kernel::record!(texts: fantastic_kernel::test_support::NO_TEXTS; NeedsField);
-    }
-
-    /// A backend whose record is refused at the write (a required field is missing): the make of a pair on it fails.
-    struct RefusingAi;
-
-    fantastic_kernel::stand_in_verbs!(refusing_ai_verbs { Ping "ping" {} });
-
-    #[async_trait]
-    impl Handler for RefusingAi {
-        type Call = refusing_ai_verbs::Call;
-
-        fn name(&self) -> &str {
-            "ollama_backend.tools"
-        }
-
-        fn man(&self) -> &'static str {
-            "A test stand-in backend whose record needs a field."
-        }
-
-        fn verbs(&self) -> &'static [fantastic_kernel::Verb] {
-            refusing_ai_verbs::VERBS
-        }
-
-        fn record(&self) -> &'static fantastic_kernel::RecordDecl {
-            &needs_field::RECORD
-        }
-
-        async fn handle(&self, _id: &AgentId, call: Self::Call, _k: &Arc<Kernel>) -> Result<Option<Value>, BundleError> {
-            Ok(match call {
-                refusing_ai_verbs::Call::Ping(_) => Some(json!({"pong": true})),
-                refusing_ai_verbs::Call::Reflect(_) => None,
-            })
-        }
-    }
-
-    fantastic_kernel::stand_in_verbs!(store_verbs {
-        Append "append" { rows: Vec<serde_json::Value> },
-        Read "read" { kinds: Option<Vec<String>> },
-    });
-
-    /// A memory store that keeps the rows appended to it and answers a read with all of them.
-    #[derive(Default)]
-    struct FakeStore(std::sync::Mutex<Vec<Value>>);
-
-    #[async_trait]
-    impl Handler for FakeStore {
-        type Call = store_verbs::Call;
-
-        fn name(&self) -> &str {
-            "fake_store.tools"
-        }
-
-        fn man(&self) -> &'static str {
-            "A test stand-in memory store."
-        }
-
-        fn verbs(&self) -> &'static [fantastic_kernel::Verb] {
-            store_verbs::VERBS
-        }
-
-        fn record(&self) -> &'static fantastic_kernel::RecordDecl {
-            fantastic_kernel::fixture_record!()
-        }
-
-        async fn handle(&self, id: &AgentId, call: Self::Call, _k: &Arc<Kernel>) -> Result<Option<Value>, BundleError> {
-            let mut rows = self.0.lock().unwrap();
-            Ok(Some(match call {
-                store_verbs::Call::Append(a) => {
-                    rows.extend(a.rows);
-                    json!({"ok": true})
-                }
-                store_verbs::Call::Read(_) => json!({"rows": *rows}),
-                store_verbs::Call::Reflect(_) => json!({"id": id.as_str(), "sentence": "a store"}),
-            }))
-        }
-    }
 
     /// `create` of a `{record}` payload.
     async fn create_rec(h: &Host, me: &AgentId, p: &Value) -> Value {
@@ -1441,58 +861,7 @@ pub(crate) mod create_tests {
     /// A host on a kernel whose root is `kernel`, the human `user`, a canvas `canvas_root`
     /// and the memory store `memory`. The test drives it as the operator.
     pub(crate) async fn host(name: &str) -> (Host, PathBuf) {
-        let dir = std::env::temp_dir().join(format!("fc-create-{}-{name}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        let mut kernel = Kernel::with_storage(fantastic_kernel::StorageMode::Disk {
-            state_dir: dir.join(".fantastic"),
-            work_dir: dir.clone(),
-        });
-        kernel.bundles.register(
-            fantastic_core::HANDLER_MODULE,
-            fantastic_core::KernelStateBundle::default(),
-        );
-        kernel.bundles.register(HANDLER_MODULE, BackendBundle);
-        kernel.bundles.register("vllm_backend.tools", FakeAi("vllm_backend.tools"));
-        kernel.bundles.register("ai_chat.tools", FakeAi("ai_chat.tools"));
-        kernel.bundles.register("ollama_backend.tools", RefusingAi);
-        kernel.bundles.register("fake_store.tools", FakeStore::default());
-        kernel.bundles.register("file_bridge.tools", fantastic_file::FileBundle::default());
-        kernel.bundles.register(fantastic_user::HANDLER_MODULE, fantastic_user::UserBundle);
-        kernel.bundles.register(
-            fantastic_user_home_store::user_store::HANDLER_MODULE,
-            fantastic_user_home_store::user_store::UserStore::new(Ok(dir.join("home")), dir.join("project")),
-        );
-        let kernel = Arc::new(kernel);
-        let root = Agent::new(
-            AgentId::from("kernel"),
-            Some(fantastic_core::HANDLER_MODULE.to_string()),
-            None,
-            Map::new(),
-            dir.join(".fantastic"),
-            false,
-        );
-        fantastic_kernel::test_support::register(&kernel, Arc::clone(&root));
-        kernel.set_root(root);
-        let h = Host { kernel, cfg: ClientCfg::here(), root: "kernel".to_string() };
-        for spec in [
-            json!({"parent_id": "kernel", "id": "memory", "handler_module": fantastic_core::HANDLER_MODULE}),
-            // the key store each trust area names (#918)
-            json!({"parent_id": "kernel", "id": "creds", "handler_module": fantastic_core::HANDLER_MODULE}),
-            json!({"parent_id": "kernel", "id": crate::env::HUMAN, "handler_module": "user.tools",
-                   "credential_store_id": "creds"}),
-            // the canvas holds the lines its agents are given, as the blueprint's does:
-            // a line over its cap is trimmed at the write (#918)
-            json!({"parent_id": "kernel", "id": "canvas_root", "handler_module": HANDLER_MODULE,
-                   "credential_store_id": "creds", "memory_store_id": "memory", "person_id": crate::env::HUMAN,
-                   "can": {"memory": {"call": STORE_VERBS}, crate::env::HUMAN: {"call": ["inquiry", "inquiries"]}}}),
-        ] {
-            let mut payload = spec.as_object().unwrap().clone();
-            payload.insert("type".into(), json!("create_agent"));
-            let out = cps::op(&h, "kernel", Value::Object(payload)).await;
-            assert!(out.result.get("error").is_none(), "{:?}", out.result);
-        }
-        (h, dir)
+        fantastic_setup::testing::host_on(name, HANDLER_MODULE, |k| k.bundles.register(HANDLER_MODULE, BackendBundle)).await
     }
 
     pub(crate) fn record_of(h: &Host, id: &str) -> Map<String, Value> {
@@ -1794,7 +1163,7 @@ pub(crate) mod create_tests {
         let rec = record_of(&h, "keyed_agent");
         assert!(rec.get("can").and_then(|c| c.get("credentials")).is_none(), "{rec:?}");
         let spec = json!({"handler_module": "vllm_backend.tools", "endpoint": "http://h/v1", "model": "m1"});
-        let (prov, _chat, _asked) = BackendBundle::pair_specs(&AgentId::from("canvas_root"), "helper", &chat_fields(false), spec.as_object().unwrap().clone(), Map::new());
+        let (prov, _chat, _asked) = pair_specs(&AgentId::from("canvas_root"), "helper", &chat_fields(false), spec.as_object().unwrap().clone(), Map::new());
         assert_eq!(prov.expect("a provider")["can"], json!({"memory": {"call": STORE_VERBS}}), "no key named, no line on the key store");
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -1833,19 +1202,19 @@ pub(crate) mod create_tests {
     async fn a_chat_refused_makes_no_provider() {
         let (h, dir) = host("refused").await;
         let me = AgentId::from("canvas_root");
-        let first = cps::run(|d| BackendBundle::make_ai(&h, &By::Operator, &me, &me, "taken", rec_ai(json!({})).as_object().unwrap().clone(), Map::new(), d)).await;
+        let first = cps::run(|d| make_ai(&h, &By::Operator, &me, &me, "taken", rec_ai(json!({})).as_object().unwrap().clone(), Map::new(), d)).await;
         assert!(first.is_ok(), "{first:?}");
         // the chat id is taken now: the second make is refused whole, and `taken_provider`
         // (the first chat's child) is not replaced
         let before = record_of(&h, "taken_provider");
-        let second = cps::run(|d| BackendBundle::make_ai(&h, &By::Operator, &me, &me, "taken", rec_ai(json!({"endpoint": "http://other/v1"})).as_object().unwrap().clone(), Map::new(), d)).await;
+        let second = cps::run(|d| make_ai(&h, &By::Operator, &me, &me, "taken", rec_ai(json!({"endpoint": "http://other/v1"})).as_object().unwrap().clone(), Map::new(), d)).await;
         assert!(second.is_err(), "the chat `taken` exists");
         assert_eq!(record_of(&h, "taken_provider"), before, "the provider is the first one");
         assert!(h.kernel.exists("taken"), "the first chat is untouched");
         // a provider id that is taken refuses the chat with it
         let r = cps::op(&h, "kernel", json!({"type": "create_agent", "parent_id": "kernel", "id": "free_provider", "handler_module": "vllm_backend.tools"})).await;
         assert!(r.result.get("error").is_none(), "{:?}", r.result);
-        let third = cps::run(|d| BackendBundle::make_ai(&h, &By::Operator, &me, &me, "free", rec_ai(json!({})).as_object().unwrap().clone(), Map::new(), d)).await;
+        let third = cps::run(|d| make_ai(&h, &By::Operator, &me, &me, "free", rec_ai(json!({})).as_object().unwrap().clone(), Map::new(), d)).await;
         assert!(third.is_err() && !h.kernel.exists("free"), "no chat without its provider: {third:?}");
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -1861,7 +1230,7 @@ pub(crate) mod create_tests {
         assert!(!h.kernel.exists("helper"), "the chat is gone");
         assert!(!h.kernel.exists("helper_provider"), "its provider, the chat's child, goes with it");
         // a new pair is made the same way
-        let again = cps::run(|d| BackendBundle::make_ai(&h, &By::Operator, &me, &me, "again", rec_ai(json!({})).as_object().unwrap().clone(), Map::new(), d)).await;
+        let again = cps::run(|d| make_ai(&h, &By::Operator, &me, &me, "again", rec_ai(json!({})).as_object().unwrap().clone(), Map::new(), d)).await;
         assert!(again.is_ok(), "{again:?}");
         assert!(h.kernel.exists("again_provider"));
         // the provider itself is deleted like any agent, the chat stays
@@ -1906,7 +1275,7 @@ pub(crate) mod create_tests {
         assert!(prov.result.get("error").is_none(), "{:?}", prov.result);
         let ok = create_rec(&h, &me, &json!({"record": {"handler_module": "ai_chat.tools", "id": "other", "provider_id": "prov", "memory_store_id": "memory"}})).await;
         assert_eq!(ok, json!({"id": "other"}), "{ok}");
-        let again = cps::run(|d| BackendBundle::make_ai(&h, &By::Operator, &me, &me, "other", json!({"handler_module": "ai_chat.tools", "provider_id": "prov", "memory_store_id": "memory"}).as_object().unwrap().clone(), Map::new(), d)).await;
+        let again = cps::run(|d| make_ai(&h, &By::Operator, &me, &me, "other", json!({"handler_module": "ai_chat.tools", "provider_id": "prov", "memory_store_id": "memory"}).as_object().unwrap().clone(), Map::new(), d)).await;
         assert!(again.is_err(), "the chat `other` exists");
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -1915,14 +1284,14 @@ pub(crate) mod create_tests {
     async fn keep_records_the_pair_as_one_provider_shaped_record() {
         let (h, dir) = host("keep").await;
         let me = AgentId::from("canvas_root");
-        let made = cps::run(|d| BackendBundle::make_ai(&h, &By::Operator, &me, &me, "helper", rec_ai(json!({})).as_object().unwrap().clone(), Map::new(), d)).await;
+        let made = cps::run(|d| make_ai(&h, &By::Operator, &me, &me, "helper", rec_ai(json!({})).as_object().unwrap().clone(), Map::new(), d)).await;
         assert!(made.is_ok(), "{made:?}");
         // the kept dialog is a row on the project's store: that store keeps rows
         cps::op(&h, "kernel", json!({"type": "delete_agent", "id": "memory"})).await;
         let store = cps::op(&h, "kernel", json!({"type": "create_agent", "parent_id": "kernel", "id": "memory", "handler_module": "fake_store.tools"}))
             .await;
         assert!(store.result.get("error").is_none(), "{:?}", store.result);
-        fantastic_kernel::test_support::grant(&h.kernel, crate::env::HUMAN, "memory", json!({"call": ["*"]}));
+        fantastic_kernel::test_support::grant(&h.kernel, fantastic_host::HUMAN, "memory", json!({"call": ["*"]}));
         // the shell's own calls: the operator's
         let out = fantastic_kernel::send::as_operator(cps::run(|d| BackendBundle::keep(&h, &By::Operator, &me, verbs::Keep { id: "helper".into(), name: Some("kept".into()) }, d))).await;
         assert_eq!(out["kept"], json!("helper"), "{out}");
@@ -1939,14 +1308,14 @@ pub(crate) mod create_tests {
     async fn keep_writes_the_saved_set_up_on_the_dialog_row_and_not_on_the_chat_record() {
         let (h, dir) = host("keep-saved").await;
         let me = AgentId::from("canvas_root");
-        let made = cps::run(|d| BackendBundle::make_ai(&h, &By::Operator, &me, &me, "helper", rec_ai(json!({})).as_object().unwrap().clone(), Map::new(), d)).await;
+        let made = cps::run(|d| make_ai(&h, &By::Operator, &me, &me, "helper", rec_ai(json!({})).as_object().unwrap().clone(), Map::new(), d)).await;
         assert!(made.is_ok(), "{made:?}");
         assert!(meta_has_no_saved(&h, "helper"), "a made chat carries no `saved` field");
         cps::op(&h, "kernel", json!({"type": "delete_agent", "id": "memory"})).await;
         let store = cps::op(&h, "kernel", json!({"type": "create_agent", "parent_id": "kernel", "id": "memory", "handler_module": "fake_store.tools"}))
             .await;
         assert!(store.result.get("error").is_none(), "{:?}", store.result);
-        fantastic_kernel::test_support::grant(&h.kernel, crate::env::HUMAN, "memory", json!({"call": ["*"]}));
+        fantastic_kernel::test_support::grant(&h.kernel, fantastic_host::HUMAN, "memory", json!({"call": ["*"]}));
         // what `spawn` hands over: the set-up's name, kept on the row (ai_settings reads it from here)
         // the shell's own calls: the operator's
         let out = fantastic_kernel::send::as_operator(cps::run(|d| BackendBundle::keep_with(&h, &By::Operator, &me, "helper".into(), None, Some("mine".into()), d))).await;
@@ -2079,7 +1448,7 @@ pub(crate) mod create_tests {
             "max_tokens": 4096,
             "can": {"tool_a": {"call": ["run"]}, "memory": {"call": ["read"]}},
         });
-        let (prov, chat, asked) = BackendBundle::pair_specs(
+        let (prov, chat, asked) = pair_specs(
             &me,
             "helper",
             &chat_fields(true),
@@ -2119,7 +1488,7 @@ pub(crate) mod create_tests {
             json!({"peer_b": {"call": ["send"]}, "tool_a": {"call": ["run"]}, "memory": {"call": ["read"]}})
         );
         // no system block view here: no line on it; the store line carries `copy` for a fork
-        let (_, chat, _) = BackendBundle::pair_specs(&me, "h2", &chat_fields(false), json!({"handler_module": "vllm_backend.tools"}).as_object().unwrap().clone(), Map::new());
+        let (_, chat, _) = pair_specs(&me, "h2", &chat_fields(false), json!({"handler_module": "vllm_backend.tools"}).as_object().unwrap().clone(), Map::new());
         assert!(chat["can"].get("prompt_file").is_none());
         assert_eq!(chat["can"]["memory"], json!({"call": ["append", "read", "copy", "search"]}));
     }
@@ -2130,15 +1499,15 @@ pub(crate) mod create_tests {
     async fn a_canvas_names_its_chats_store_person_and_system_block() {
         let (h, dir) = host("chatfields").await;
         let f = ChatFields::of(&h, "canvas_root").unwrap();
-        assert_eq!(f, ChatFields { store: "memory".into(), prompt: None, person: Some(crate::env::HUMAN.into()) }, "no view in the tree: no block");
+        assert_eq!(f, ChatFields { store: "memory".into(), prompt: None, person: Some(fantastic_host::HUMAN.into()) }, "no view in the tree: no block");
         let named = cps::op(&h, "kernel", json!({"type": "update_agent", "id": "canvas_root", "file_bridge_id": "creds", "system_prompt_file": "p.md"})).await;
         assert!(named.result.get("error").is_none(), "{:?}", named.result);
         assert_eq!(ChatFields::of(&h, "canvas_root").unwrap().prompt, Some(("creds".into(), "p.md".into())));
-        let err = ChatFields::of(&h, crate::env::HUMAN).unwrap_err();
+        let err = ChatFields::of(&h, fantastic_host::HUMAN).unwrap_err();
         assert!(err.contains("memory_store_id"), "{err}");
         // what `pair_specs` writes: the person's questions line and the block, on the chat
-        let (_, chat, _) = BackendBundle::pair_specs(&AgentId::from("canvas_root"), "c", &ChatFields::of(&h, "canvas_root").unwrap(), json!({"handler_module": "vllm_backend.tools"}).as_object().unwrap().clone(), Map::new());
-        assert_eq!(chat["can"][crate::env::HUMAN], json!({"call": USER_VERBS}));
+        let (_, chat, _) = pair_specs(&AgentId::from("canvas_root"), "c", &ChatFields::of(&h, "canvas_root").unwrap(), json!({"handler_module": "vllm_backend.tools"}).as_object().unwrap().clone(), Map::new());
+        assert_eq!(chat["can"][fantastic_host::HUMAN], json!({"call": USER_VERBS}));
         assert_eq!((chat["file_bridge_id"].clone(), chat["system_prompt_file"].clone()), (json!("creds"), json!("p.md")));
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -2149,19 +1518,19 @@ pub(crate) mod create_tests {
     #[tokio::test]
     async fn presets_answers_without_the_saved_set_ups_it_may_not_read() {
         let (h, dir) = host("presets_saved").await;
-        let home = cps::op(&h, "kernel", json!({"type": "create_agent", "parent_id": "kernel", "id": crate::kern::saved::HOME_ID, "handler_module": fantastic_user_home_store::user_store::HANDLER_MODULE})).await;
+        let home = cps::op(&h, "kernel", json!({"type": "create_agent", "parent_id": "kernel", "id": fantastic_setup::saved::HOME_ID, "handler_module": fantastic_user_home_store::user_store::HANDLER_MODULE})).await;
         assert!(home.result.get("error").is_none(), "{:?}", home.result);
         let me = AgentId::from("canvas_root");
         let ask = || {
             let item = fantastic_kernel::Item::new(me.clone(), json!({"type": "presets"}));
             fantastic_kernel::test_support::as_agent("canvas_root", fantastic_kernel::test_support::send_settled(&h.kernel, vec![item]))
         };
-        fantastic_kernel::test_support::grant(&h.kernel, "canvas_root", crate::kern::saved::HOME_ID, json!({"call": ["load_tree"]}));
+        fantastic_kernel::test_support::grant(&h.kernel, "canvas_root", fantastic_setup::saved::HOME_ID, json!({"call": ["load_tree"]}));
         let r = ask().await.remove(0).result;
         assert!(r.get("preferred").is_some(), "{r}");
         assert_eq!(r["programs"], json!("programs"));
         // no line on the saved set-ups: the rest, no `preferred`
-        fantastic_kernel::test_support::grant(&h.kernel, "canvas_root", crate::kern::saved::HOME_ID, json!({"call": ["reflect"]}));
+        fantastic_kernel::test_support::grant(&h.kernel, "canvas_root", fantastic_setup::saved::HOME_ID, json!({"call": ["reflect"]}));
         let r = ask().await.remove(0).result;
         assert!(r.get("error").is_none() && r.get("preferred").is_none(), "{r}");
         assert_eq!((r["sidebar"].clone(), r["records"]["file"]["handler_module"].clone()), (json!("sidebar"), json!("file_bridge.tools")));
@@ -2177,7 +1546,7 @@ pub(crate) mod create_tests {
         for k in fantastic_ai::record::KNOBS {
             spec.insert(k.to_string(), json!(format!("v_{k}")));
         }
-        let (prov, chat, _) = BackendBundle::pair_specs(&me, "helper", &chat_fields(false), spec, Map::new());
+        let (prov, chat, _) = pair_specs(&me, "helper", &chat_fields(false), spec, Map::new());
         let prov = prov.expect("a provider");
         for k in fantastic_ai::record::KNOBS {
             assert_eq!(chat.get(k), Some(&json!(format!("v_{k}"))), "{k} on the chat");

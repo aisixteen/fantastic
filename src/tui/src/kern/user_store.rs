@@ -4,11 +4,11 @@
 
 use serde_json::{json, Value};
 
-use crate::kern::cps::Done;
-use crate::kern::host::Host;
+use fantastic_host::cps::Done;
+use fantastic_host::Host;
 
 /// The agent's id.
-pub const ID: &str = crate::kern::saved::HOME_ID;
+pub const ID: &str = fantastic_setup::saved::HOME_ID;
 
 /// The canvas this run serves, told to `home` — written into this fantastic's
 /// home folder while it is registered, for a manager to open.
