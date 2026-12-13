@@ -130,9 +130,7 @@ const MARKUP: &[&str] = &[
 /// The canvas probes NOT on the driver yet (#921 moves them group by group): each still
 /// writes markup of its own. A probe leaves this list when it moves; a moved probe that
 /// writes markup again fails [`moved_probes_write_no_markup`].
-const NOT_MOVED: &[&str] = &[
-    "E158_sidebar_render",
-];
+const NOT_MOVED: &[&str] = &[];
 
 /// Every canvas probe: its dir name and source.
 fn canvas_probes() -> Vec<(String, String)> {

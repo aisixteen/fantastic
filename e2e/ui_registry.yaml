@@ -25,7 +25,7 @@ tests:
   E155_store_view: {tag: independent, guards: "#505", reason: "the store view's rows, not where they sit"}
   E156_scheduler_view: {tag: independent, guards: "#507", reason: "the scheduler view's list, not where it sits"}
   E157_chat_view_renders: {tag: independent, guards: "#609", reason: "the chat view's bubbles and their history, not their size"}
-  E158_sidebar_render: {tag: layout, guards: "#608", reason: "the left column draws only where the width leaves it room (#904)"}
+  E158_sidebar_render: {tag: layout, guards: "#608", reason: "the agents column draws only where the width leaves it room (#904)"}
   E275_agent_page: {tag: independent, guards: "#848", reason: "an agent's own page draws at its URL"}
   E276_canvas_layout: {tag: layout, guards: "#904", reason: "the kernels | agents | canvas columns and the width each takes"}
   E277_canvas_view: {tag: layout, guards: "#905", reason: "fit, col and spatial, and the width that forces col"}

@@ -20,6 +20,7 @@
 pub mod chat;
 pub mod js;
 pub mod panel;
+pub mod states;
 pub mod term;
 pub mod tree;
 
@@ -41,7 +42,7 @@ pub const PAGE_PARTS: &[(&str, &[&str])] = &[
     ),
     ("src/tui/web/canvas/src/bundles/canvas/action_popup.ts", &["action-popup", "action-input", "tile:", "tile-label"]),
     ("src/tui/web/canvas/src/bundles/terminal_view/terminal_view.ts", &["terminal", "terminal-input", "terminal-stopped", "terminal-start"]),
-    ("src/tui/bundles/fantastic-agents/src/agents_renderer.js", &["agents-list", "agents-scroll", "agent-row:", "row-main", "row-open", "row-line", "file:", "files-switch", "full-switch"]),
+    ("src/tui/bundles/fantastic-agents/src/agents_renderer.js", &["agents-list", "agents-scroll", "agent-row:", "row-main", "row-open", "row-line", "row-badge", "row-word", "file:", "files-switch", "full-switch"]),
     ("src/tui/bundles/fantastic-kernels/src/kernels_renderer.js", &["kernels-list", "kernel:"]),
     ("src/tui/bundles/fantastic-sidebar/src/sidebar_renderer.js", &["show-hide", "slot"]),
     ("src/tui/web/canvas/src/bundles/files/tree_panel.ts", &["tree-view", "tree-filter", "tree-list", "tree-row:", "tree-twisty", "tree-glyph"]),
@@ -316,7 +317,7 @@ impl<'p> Ui<'p> {
 }
 
 /// A path as the JS array of its selectors.
-fn js_path(path: &[Q]) -> String {
+pub(super) fn js_path(path: &[Q]) -> String {
     js::path(&path.iter().map(Q::css).collect::<Vec<_>>())
 }
 
@@ -998,6 +999,59 @@ impl<'p> AgentsList<'p> {
         self.row(id).part("row-main").click().await
     }
 
+    /// Whether the list has its title.
+    ///
+    /// # Errors
+    /// The page's.
+    pub async fn has_title(&self) -> crate::Result<bool> {
+        self.ui.at(&[Self::root(), Q::part("title")]).present().await
+    }
+
+    /// Whether the list has its filter box.
+    ///
+    /// # Errors
+    /// The page's.
+    pub async fn has_filter(&self) -> crate::Result<bool> {
+        self.ui.at(&[Self::root(), Q::part("filter")]).present().await
+    }
+
+    /// Whether the Waiting for you box is drawn (something asks).
+    ///
+    /// # Errors
+    /// The page's.
+    pub async fn waiting_shown(&self) -> crate::Result<bool> {
+        self.ui.at(&[Self::root(), Q::part("waiting")]).shown().await
+    }
+
+    /// Whether the Full switch is on.
+    ///
+    /// # Errors
+    /// The page's.
+    pub async fn full_on(&self) -> crate::Result<bool> {
+        Ok(self.ui.at(&[Self::root(), Q::part("full-switch")]).attr("aria-checked").await?.as_deref() == Some("true"))
+    }
+
+    /// Whether the Files switch is on.
+    ///
+    /// # Errors
+    /// The page's.
+    pub async fn files_on(&self) -> crate::Result<bool> {
+        Ok(self.ui.at(&[Self::root(), Q::part("files-switch")]).attr("aria-checked").await?.as_deref() == Some("true"))
+    }
+
+    /// Type `text` into the filter, replacing what it held (`""` clears it).
+    ///
+    /// # Errors
+    /// As [`Part::type_text`].
+    pub async fn set_filter(&self, text: &str) -> crate::Result<()> {
+        let f = self.ui.at(&[Self::root(), Q::part("filter")]);
+        f.eval("(i) => { i.value = ''; i.dispatchEvent(new Event('input', {bubbles: true})); }").await?;
+        if text.is_empty() {
+            return Ok(());
+        }
+        f.type_text(text).await
+    }
+
     /// Set the Full switch (the whole kernel tree), then wait for it to say so.
     ///
     /// # Errors
@@ -1195,7 +1249,7 @@ fn line_is_new(before: &str, after: &str, line: &str) -> bool {
 }
 
 /// A JSON array of strings as a `Vec` (anything else is left out).
-fn strings(v: &Value) -> Vec<String> {
+pub(super) fn strings(v: &Value) -> Vec<String> {
     v.as_array().into_iter().flatten().filter_map(|s| s.as_str().map(str::to_string)).collect()
 }
 

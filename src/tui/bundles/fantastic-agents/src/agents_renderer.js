@@ -143,7 +143,7 @@ button:focus-visible,input:focus-visible{outline:2px solid var(--fc-color-accent
 
 // THE PARTS this renderer draws (`data-part`, #921): what the e2e driver addresses. A row
 // stands for an agent (`data-agent`) or a file (`file:<path>`); a row is selected by `aria-selected`.
-var PARTS = ["title", "agents-scroll", "agents-list", "waiting", "filter", "files-switch", "full-switch", "tree", "pins", "agent-row:", "file:", "row-main", "row-open", "row-line"];
+var PARTS = ["title", "agents-scroll", "agents-list", "waiting", "filter", "files-switch", "full-switch", "tree", "pins", "agent-row:", "file:", "row-main", "row-open", "row-line", "row-badge", "row-word"];
 var MARKUP = `
 <header class="head"><h1 id="ttl" data-part="title">Agents</h1></header>
 <div class="split">
@@ -647,14 +647,14 @@ export function mount(ctx) {
     var ol = row.chat && row.state ? outlineOf(row.state.kind) : "";
     var g = glyph(row.chat ? ROBOT : row.id === FILES_ID ? FOLDER : TOOL, row.chat ? "ai" + (ol ? " " + row.state.kind + " " + ol : "") : "");
     if (row.state && row.state.kind === "active") { var now = Date.now(); g.style.setProperty("--sd", animDelay(now, 1100)); g.style.setProperty("--rd", animDelay(now, 1600)); }
-    if (row.state) g.appendChild(el("span", "badge " + row.state.kind, row.state.glyph));
+    if (row.state) { var bd = el("span", "badge " + row.state.kind, row.state.glyph); bd.dataset.part = "row-badge"; g.appendChild(bd); }
     b.appendChild(g);
     var two = el("span", "two");
     var active = row.state && row.state.kind !== "idle";
     if (row.chat) {
       two.appendChild(el("span", "name" + (row.depth === 0 ? " top" : ""), row.name));
       if (row.line) { var sub = el("span", "sub", row.line); sub.title = row.line; sub.dataset.part = "row-line"; two.appendChild(sub); }
-      else if (active) two.appendChild(el("span", "sub " + row.state.kind, row.state.label));
+      else if (active) { var wd = el("span", "sub " + row.state.kind, row.state.label); wd.dataset.part = "row-word"; two.appendChild(wd); }
     } else {
       var line = el("span", "line");
       line.appendChild(el("span", "name tool", row.name));
