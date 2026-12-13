@@ -797,7 +797,6 @@ export async function mountCanvas(o: CanvasOptions): Promise<void> {
     // the view groups' cells: their members are drawn by them (#1099)
     m = { ...m, docked: dock.track(m.cells) };
     const plan = planOf(m, vs.shown(innerWidth), pane());
-    dock.columns(plan.dock);
     columnBottom = plan.columnBottom;
     drawnRects = plan.rects;
     modeShown = plan.mode;

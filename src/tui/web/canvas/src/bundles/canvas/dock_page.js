@@ -4,13 +4,10 @@
 // drops of a cell's head and of a tree row, and draws the column view as one more dock. What is
 // decided is `dock_state.js` and `dock.js`; this binds it to the socket and the DOM.
 
-import { insert, members, normalize } from "./dock.js";
+import { normalize } from "./dock.js";
 import { createDnd } from "./dock_dnd.js";
-import { bookWith, columnsKey, columnsOf, columnsRead, dockedOf, dropSteps, isGroup, marksOf, onlyAgent, outSteps, releaseSteps, swept } from "./dock_state.js";
+import { bookWith, dockedOf, dropSteps, isGroup, marksOf, onlyAgent, outSteps, releaseSteps, swept } from "./dock_state.js";
 import { mountDock } from "./dock_view.js";
-
-/** The strip at the canvas's top the view switch sits in. */
-const STRIP = 28;
 
 /** The page's dock: `o` is {ws, canvas, store, el, cells(), ask(payload), toast(text), embed(id, el), land(items, x, y), redraw(), tell(marks)}. */
 export function createDocking(o) {
@@ -70,7 +67,6 @@ export function createDocking(o) {
     }
   };
   const drop = (id, target, zone) => {
-    if (cols !== null && members(cols.tree).includes(id) && members(cols.tree).includes(target)) return cols.edit(insert(cols.tree, target, zone, id));
     return run(dropSteps(docked, o.cells(), id, target, zone));
   };
 
@@ -128,78 +124,9 @@ export function createDocking(o) {
     };
   };
 
-  // ─── THE COLUMN VIEW as a dock: one root `split row` of every shown cell, the browser's own tree ───
-  let cols = null;
-  let saved = (() => {
-    try {
-      return columnsRead(o.store?.getItem(columnsKey(o.canvas)) ?? "");
-    } catch {
-      return null;
-    }
-  })();
-  const colHost = document.createElement("div");
-  colHost.dataset.part = "col-dock";
-  colHost.hidden = true;
-  colHost.style.cssText = `position: absolute; left: 0; right: 0; top: ${STRIP}px; bottom: 0; z-index: 2; overflow: hidden;`;
-  o.el.appendChild(colHost);
-  const startColumns = (tree) => {
-    const ears = new Set();
-    const c = {
-      tree,
-      ears,
-      edit(next) {
-        c.tree = next;
-        saved = next;
-        try {
-          o.store?.setItem(columnsKey(o.canvas), JSON.stringify(next));
-        } catch {
-          /* the choice lasts as long as the page */
-        }
-        for (const f of ears) f(next);
-      },
-      off: null,
-    };
-    const shadow = colHost.shadowRoot ?? colHost.attachShadow({ mode: "open" });
-    const box = document.createElement("div");
-    box.style.cssText = "width: 100%; height: 100%;";
-    shadow.appendChild(box);
-    const backend = {
-      layout: () => c.tree,
-      onLayout: (f) => (ears.add(f), () => ears.delete(f)),
-      edit: (t) => c.edit(t),
-      leaf: (id, el) => o.embed(id, el),
-      title,
-      drop: (d) => void drop(d.id, d.target, d.zone),
-      out: () => {},
-    };
-    const unmount = mountDock({ host: box, root: shadow, backend, dnd, cols: true });
-    c.off = () => {
-      unmount();
-      box.remove();
-    };
-    return c;
-  };
-  /** THE ONE SWITCH POINT of the column view: `ids` are the cells drawn as columns (null: the view is not col, nothing is drawn here). */
-  const columns = (ids) => {
-    if (ids === null) {
-      cols?.off();
-      cols = null;
-      colHost.hidden = true;
-      return;
-    }
-    colHost.hidden = false;
-    const tree = columnsOf(cols?.tree ?? saved, ids);
-    if (cols === null) cols = startColumns(tree);
-    else if (JSON.stringify(tree) !== JSON.stringify(cols.tree)) {
-      cols.tree = tree;
-      for (const f of cols.ears) f(tree);
-    }
-  };
-
   return {
     dnd,
     track,
-    columns,
     register,
     dragCell,
     dropped,
