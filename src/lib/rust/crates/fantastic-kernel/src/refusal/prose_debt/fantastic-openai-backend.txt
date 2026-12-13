@@ -1,0 +1,9 @@
+# Prose fantastic-openai-backend still builds from a literal (#760): one `<path under src>: <literal>` a line.
+# The test no_new_prose_stays_in_any_crate (refusal/check_tests.rs) holds the crate to this list:
+# a literal not here fails it, and so does a line here whose literal has left the code. Move a
+# text to a resource file and drop its line; never add one.
+lib.rs: openai_backend: no `model` set — this connector does not guess one. Name a model on the agent record (model=...).
+lib.rs: openai: request failed: {e}
+lib.rs: {error} (status code: {code})
+lib.rs: openai: stream error: {e}
+lib.rs: openai: stream error

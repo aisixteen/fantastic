@@ -544,7 +544,7 @@ pub async fn forget_path(kernel: &Arc<Kernel>, loader: &Agent, agent_root: &Path
 /// `OSError` text when a relative root cannot absolutize
 /// ([`fantastic_bundle::realpath`]).
 pub(crate) fn clamp(root: &Path, rel: &str) -> Result<PathBuf, String> {
-    let escapes = || format!("fs: path {} escapes root", fantastic_bundle::quote_str(rel));
+    let escapes = || crate::refusal::text("persistence.escapes_root", &[("path", &fantastic_bundle::quote_str(rel))]);
     let root_p = fantastic_bundle::realpath(root)?;
     if fantastic_bundle::is_absolute(rel) {
         return Err(escapes());
@@ -766,7 +766,7 @@ pub fn read_record_at(path: &Path) -> KernelResult<Option<AgentRecord>> {
     })?;
     let map = parse_record(&raw).ok_or_else(|| KernelError::CorruptRecord {
         path: path.to_path_buf(),
-        reason: "not a YAML mapping".to_string(),
+        reason: crate::refusal::text("persistence.not_a_mapping", &[]),
     })?;
     let rec: AgentRecord =
         serde_json::from_value(Value::Object(map)).map_err(|e| KernelError::CorruptRecord {

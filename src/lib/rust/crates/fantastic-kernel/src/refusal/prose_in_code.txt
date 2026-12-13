@@ -3,61 +3,6 @@
 # (refusal/check_tests.rs) holds the code to this list: a literal that is not here
 # fails it, and so does a line here whose literal has left the code. Move a text to
 # refusal/res/refusals.txt (read with refusal::text) and drop its line; never add one.
-authz/glue.rs: ask whoever holds a wider line on {}
-authz/glue.rs: {} holds no update of can on {}
-authz/glue.rs: can[$parent]: {} has no parent
-authz/glue.rs: {} holds no {what} on {} — a writer hands out only what its own can holds
-authz/glue.rs: call '*' (an update line calls every verb)
-authz/glue.rs: create of {} for {}
-authz/glue.rs: record {}: can[{}] names no agent
-authz/glue.rs: {} holds no line on {}
-authz/glue.rs: record {}: can[{}] is over its parent's cap — {why}
-authz/glue.rs: create of {} with {} other than forced to {}
-authz/glue.rs: create of {} with field {}
-authz/line.rs: can[{}].{slot} is not a list of strings
-authz/line.rs: can[{}].{slot} is not a list of strings
-authz/line.rs: can[{}].create.who[{}] is not an agent id with at most one trailing *
-authz/line.rs: can[{}].create.what is not \"*\" or a map of bundles
-authz/line.rs: can[{}].create.what[{}] is not a bundle name
-authz/line.rs: can[{}].create.what[{}] is not a map of fields
-authz/line.rs: can[{}].create.what[{}][{}] is not a field name
-authz/line.rs: can[{}] is not a map holding one of call, update, create
-authz/line.rs: can[{}] holds {} levels — a target holds one of call, update, create, or call and create together
-authz/line.rs: can[{}].create is not a map of who and what
-authz/line.rs: can[{}].create[{}] is not a create key — legal keys: who, what
-authz/line.rs: can[{}].create needs both who and what
-authz/line.rs: can[{}][{}] is not a level — legal levels: call, update, create
-authz/line.rs: can[{}].{key}[{}] holds a \\ or a control character
-authz/line.rs: can[{}] is a peer target — peer lines are not part of the grant model yet
-authz/line.rs: can[{}] is not a target — a target is an agent id or $parent, never a wildcard
-authz/line.rs: can is not a map of targets
-authz/line.rs: can[{}] holds update or create — $parent takes call only
-bootstrap.rs: {} is unreadable — fix or remove it; the root is not re-seeded over it
-bootstrap.rs: the root's bundle {root_hm} is not installed in this runtime
-declared.rs: bare agent
-executions.rs: the root's `memory_store_id` names no agent in this tree
-kernel.rs: no such agent
-kernel.rs: an in-memory kernel has no state folder
-kernel.rs: an in-memory kernel has no work folder
-kernel.rs: @self: the agent has no folder
-kernel.rs: could not resolve {} agents during load (cycle?)
-kernel.rs: snapshot record missing id
-kernel.rs: record {}: load: id must be a name other than the reserved {}
-kernel.rs: record {} carries reserved key(s) [{}] — these are Agent constructor parameters, not meta; the tree lives where its document lives and is never named in a record
-kernel.rs: duplicate agent id {} in snapshot
-kernel.rs: snapshot has no root (no record with parent_id == null)
-kernel.rs: snapshot has {} roots; expected exactly one
-kernel.rs: agent {} parent {} not in snapshot
-kernel.rs: snapshot has {} record(s) unreachable from the root {} (a cycle or an orphaned parent chain): [{}]
-lock.rs: lock.yaml malformed
-lock.rs: lock.yaml malformed
-lock.rs: lock.yaml malformed
-persistence.rs: fs: path {} escapes root
-persistence.rs: not a YAML mapping
-reflect.rs: Fantastic kernel. Everything is reachable by sending messages to agents.
-reflect.rs: Bare agent (no handler_module) — answers substrate verbs only.
-rows.rs: rows_put: id must be absent or a pre-minted unused id, got {v}
-send.rs: handler panicked
 yaml_io/read.rs: expected a single document in the stream
 yaml_io/read.rs: failed to initialise the YAML parser
 yaml_io/read.rs: parse error

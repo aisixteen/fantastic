@@ -2267,7 +2267,7 @@ pub(crate) fn panic_message(p: &Box<dyn std::any::Any + Send>) -> String {
     } else if let Some(s) = p.downcast_ref::<String>() {
         s.clone()
     } else {
-        "handler panicked".to_string()
+        crate::refusal::text("send.handler_panicked", &[])
     }
 }
 

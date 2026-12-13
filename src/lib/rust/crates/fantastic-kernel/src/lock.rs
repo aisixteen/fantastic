@@ -130,7 +130,7 @@ fn publish(staged: &Path, path: &Path) -> KernelResult<bool> {
             // `lock file at .fantastic/lock.yaml: lock.yaml malformed`.
             None => KernelError::LockIo {
                 path: PathBuf::from(super::persistence::LOCK_PATH),
-                source: std::io::Error::new(ErrorKind::InvalidData, "lock.yaml malformed"),
+                source: std::io::Error::new(ErrorKind::InvalidData, crate::refusal::text("lock.malformed", &[])),
             },
         });
     }
@@ -215,7 +215,7 @@ pub fn held(state_dir: &Path) -> KernelResult<Option<u32>> {
                 .ok_or_else(|| {
                     io(std::io::Error::new(
                         ErrorKind::InvalidData,
-                        "lock.yaml malformed",
+                        crate::refusal::text("lock.malformed", &[]),
                     ))
                 })?;
             Ok(Some(lock.pid))
@@ -241,7 +241,7 @@ pub fn current_holder(state_dir: &Path) -> KernelResult<Option<u32>> {
     })?;
     let lock: LockFile = parse_lock(&raw).ok_or_else(|| KernelError::LockIo {
         path: path.clone(),
-        source: std::io::Error::new(std::io::ErrorKind::InvalidData, "lock.yaml malformed"),
+        source: std::io::Error::new(std::io::ErrorKind::InvalidData, crate::refusal::text("lock.malformed", &[])),
     })?;
     Ok(Some(lock.pid))
 }

@@ -1,0 +1,10 @@
+# Prose fantastic-memory-rows still builds from a literal (#760): one `<path under src>: <literal>` a line.
+# The test no_new_prose_stays_in_any_crate (refusal/check_tests.rs) holds the crate to this list:
+# a literal not here fails it, and so does a line here whose literal has left the code. Move a
+# text to a resource file and drop its line; never add one.
+lib.rs: append: row {rid} already exists for this owner
+lib.rs: inject: every row needs {owner, row}
+lib.rs: inject: every row needs an int id
+lib.rs: inject: duplicate row ({owner}, {id})
+lib.rs: inject: fold_refs names no row {}
+lib.rs: inject: fold {fold} refs a missing row

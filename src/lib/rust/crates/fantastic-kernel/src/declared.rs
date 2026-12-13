@@ -489,7 +489,7 @@ pub mod bare_record {
     ) -> Result<(), serde_json::Value> {
         crate::verbs::check_record(
             verb,
-            "bare agent",
+            &crate::refusal::text("declared.bare_agent", &[]),
             fields,
             &crate::declared::record::RECORD,
             &RECORD,

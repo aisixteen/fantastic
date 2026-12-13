@@ -9,6 +9,7 @@
 //! wildcard. Peer targets (`<guid>|<agent>`, `<guid>|*`) are parked.
 
 use serde_json::{Map, Value};
+use crate::refusal::text;
 use std::collections::BTreeMap;
 
 /// The agent a line is about.
@@ -76,18 +77,12 @@ fn repr(s: &str) -> String {
 /// A slot that must be a list of names.
 fn names(target: &str, slot: &str, v: &Value) -> Result<Vec<String>, String> {
     let Some(items) = v.as_array() else {
-        return Err(format!(
-            "can[{}].{slot} is not a list of strings",
-            repr(target)
-        ));
+        return Err(text("can.not_names", &[("target", &repr(target)), ("slot", slot)]));
     };
     let mut out = Vec::with_capacity(items.len());
     for item in items {
         let Some(s) = item.as_str() else {
-            return Err(format!(
-                "can[{}].{slot} is not a list of strings",
-                repr(target)
-            ));
+            return Err(text("can.not_names", &[("target", &repr(target)), ("slot", slot)]));
         };
         out.push(s.to_string());
     }
@@ -107,11 +102,7 @@ fn who(target: &str, v: &Value) -> Result<Vec<String>, String> {
             _ => false,
         };
         if !ok {
-            return Err(format!(
-                "can[{}].create.who[{}] is not an agent id with at most one trailing *",
-                repr(target),
-                repr(id)
-            ));
+            return Err(text("can.who_id", &[("target", &repr(target)), ("id", &repr(id))]));
         }
     }
     Ok(ids)
@@ -123,34 +114,21 @@ fn what(target: &str, v: &Value) -> Result<What, String> {
         return Ok(What::All);
     }
     let Some(bundles) = v.as_object() else {
-        return Err(format!(
-            "can[{}].create.what is not \"*\" or a map of bundles",
-            repr(target)
-        ));
+        return Err(text("can.what_shape", &[("target", &repr(target))]));
     };
     let mut out = BTreeMap::new();
     for (bundle, fields) in bundles {
         if bundle.is_empty() || bad_name(bundle) {
-            return Err(format!(
-                "can[{}].create.what[{}] is not a bundle name",
-                repr(target),
-                repr(bundle)
-            ));
+            return Err(text("can.what_bundle", &[("target", &repr(target)), ("bundle", &repr(bundle))]));
         }
         let Some(fields) = fields.as_object() else {
-            return Err(format!(
-                "can[{}].create.what[{}] is not a map of fields",
-                repr(target),
-                repr(bundle)
-            ));
+            return Err(text("can.what_fields", &[("target", &repr(target)), ("bundle", &repr(bundle))]));
         };
         for field in fields.keys() {
             if field.is_empty() || bad_name(field) {
-                return Err(format!(
-                    "can[{}].create.what[{}][{}] is not a field name",
-                    repr(target),
-                    repr(bundle),
-                    repr(field)
+                return Err(text(
+                    "can.what_field",
+                    &[("target", &repr(target)), ("bundle", &repr(bundle)), ("field", &repr(field))],
                 ));
             }
         }
@@ -163,18 +141,11 @@ fn what(target: &str, v: &Value) -> Result<What, String> {
 /// create together.
 fn levels(target: &str, v: &Value) -> Result<Vec<Level>, String> {
     let Some(entry) = v.as_object() else {
-        return Err(format!(
-            "can[{}] is not a map holding one of call, update, create",
-            repr(target)
-        ));
+        return Err(text("can.entry_shape", &[("target", &repr(target))]));
     };
     let pair = entry.len() == 2 && entry.contains_key("call") && entry.contains_key("create");
     if entry.len() != 1 && !pair {
-        return Err(format!(
-            "can[{}] holds {} levels — a target holds one of call, update, create, or call and create together",
-            repr(target),
-            entry.len()
-        ));
+        return Err(text("can.levels", &[("target", &repr(target)), ("n", &entry.len().to_string())]));
     }
     entry.iter().map(|(key, slot)| level(target, key, slot)).collect()
 }
@@ -186,23 +157,13 @@ fn level(target: &str, key: &str, slot: &Value) -> Result<Level, String> {
         "update" => Level::Update(names(target, "update", slot)?),
         "create" => {
             let Some(c) = slot.as_object() else {
-                return Err(format!(
-                    "can[{}].create is not a map of who and what",
-                    repr(target)
-                ));
+                return Err(text("can.create_shape", &[("target", &repr(target))]));
             };
             if let Some(k) = c.keys().find(|k| *k != "who" && *k != "what") {
-                return Err(format!(
-                    "can[{}].create[{}] is not a create key — legal keys: who, what",
-                    repr(target),
-                    repr(k)
-                ));
+                return Err(text("can.create_key", &[("target", &repr(target)), ("key", &repr(k))]));
             }
             let (Some(w), Some(t)) = (c.get("who"), c.get("what")) else {
-                return Err(format!(
-                    "can[{}].create needs both who and what",
-                    repr(target)
-                ));
+                return Err(text("can.create_needs", &[("target", &repr(target))]));
             };
             Level::Create {
                 who: who(target, w)?,
@@ -210,20 +171,12 @@ fn level(target: &str, key: &str, slot: &Value) -> Result<Level, String> {
             }
         }
         other => {
-            return Err(format!(
-                "can[{}][{}] is not a level — legal levels: call, update, create",
-                repr(target),
-                repr(other)
-            ));
+            return Err(text("can.level_key", &[("target", &repr(target)), ("key", &repr(other))]));
         }
     };
     if let Level::Call(ref list) | Level::Update(ref list) = lvl {
         if let Some(bad) = list.iter().find(|n| bad_name(n)) {
-            return Err(format!(
-                "can[{}].{key}[{}] holds a \\ or a control character",
-                repr(target),
-                repr(bad)
-            ));
+            return Err(text("can.bad_name", &[("target", &repr(target)), ("level", key), ("name", &repr(bad))]));
         }
     }
     Ok(lvl)
@@ -235,16 +188,10 @@ fn target(key: &str) -> Result<Target, String> {
         return Ok(Target::Parent);
     }
     if key.contains('|') {
-        return Err(format!(
-            "can[{}] is a peer target — peer lines are not part of the grant model yet",
-            repr(key)
-        ));
+        return Err(text("can.peer_target", &[("target", &repr(key))]));
     }
     if key.is_empty() || key == "*" || key.starts_with('$') || !is_agent_id(key) {
-        return Err(format!(
-            "can[{}] is not a target — a target is an agent id or $parent, never a wildcard",
-            repr(key)
-        ));
+        return Err(text("can.not_target", &[("target", &repr(key))]));
     }
     Ok(Target::Id(key.to_string()))
 }
@@ -256,17 +203,14 @@ fn target(key: &str) -> Result<Target, String> {
 /// One line naming the first part of `v` that is not legal.
 pub fn parse_can(v: &Value) -> Result<Vec<Line>, String> {
     let Some(map) = v.as_object() else {
-        return Err("can is not a map of targets".to_string());
+        return Err(text("can.not_map", &[]));
     };
     let mut lines = Vec::with_capacity(map.len());
     for (key, entry) in map {
         let target = target(key)?;
         for level in levels(key, entry)? {
             if target == Target::Parent && !matches!(level, Level::Call(_)) {
-                return Err(format!(
-                    "can[{}] holds update or create — $parent takes call only",
-                    repr(key)
-                ));
+                return Err(text("can.parent_call_only", &[("target", &repr(key))]));
             }
             lines.push(Line { target: target.clone(), level });
         }

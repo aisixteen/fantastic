@@ -1,0 +1,13 @@
+# Prose fantastic-fs still builds from a literal (#760): one `<path under src>: <literal>` a line.
+# The test no_new_prose_stays_in_any_crate (refusal/check_tests.rs) holds the crate to this list:
+# a literal not here fails it, and so does a line here whose literal has left the code. Move a
+# text to a resource file and drop its line; never add one.
+lib.rs: fs: root {} escapes the running dir
+lib.rs: fs: path {} escapes root{}
+lib.rs: fs: path {} escapes root{}
+lib.rs:  — paths are relative to the root {root_s}, e.g. {}
+lib.rs:  — paths are relative to the root {root_s}
+lib.rs:  — paths are relative to the root {root_s}, e.g. {stripped}
+lib.rs:  — paths are relative to the root {root_s}
+lib.rs: fs: `mode` needs an atomic write
+lib.rs: fs: {} is not a private file (mode 0o{:o}, uid {}) — refused, nothing read

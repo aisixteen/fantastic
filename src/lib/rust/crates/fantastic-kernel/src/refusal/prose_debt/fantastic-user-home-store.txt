@@ -1,0 +1,23 @@
+# Prose fantastic-user-home-store still builds from a literal (#760): one `<path under src>: <literal>` a line.
+# The test no_new_prose_stays_in_any_crate (refusal/check_tests.rs) holds the crate to this list:
+# a literal not here fails it, and so does a line here whose literal has left the code. Move a
+# text to a resource file and drop its line; never add one.
+lib.rs: neither {HOME_VAR} nor {} is set — no home dir for saved set-ups
+lib.rs: user_home_store: {} is readable by others (mode {mode:o})
+lib.rs: {verb}: {name} changed since you read it (you had {want}, it is {})
+lib.rs: load_tree again, then retry
+lib.rs: persist_record: no bundle {hm:?} is linked into this build
+lib.rs: forget_record: no saved set-up {name}
+lib.rs: forget_record: no saved set-up {name}
+lib.rs: prefer: no saved set-up {n}
+lib.rs: prefer: no saved set-up {name}
+secrets.rs: not chosen — pick plain or secure before storing a key
+secrets.rs: plain text in {dir}, one 0600 file per key store
+secrets.rs: the keychain (namespace {KEYCHAIN_NAMESPACE}, one item per key)
+secrets.rs: secrets: {REFS} is not a map of key store to refs
+secrets.rs: secrets: {REFS}: {store:?} is not a map of ref to host
+user_store.rs: user_store: the root carries no guid — nothing names this fantastic's folder
+user_store.rs: user_store: the folder {name:?} is another fantastic's (or not one) — pick another name
+user_store.rs: user_store: {} holds more than {INFO} ({}) — left as it is
+user_store.rs: unstore: {guid} is this fantastic — its folder follows {SWITCH}
+user_store.rs: unstore: no fantastic {guid} is stored

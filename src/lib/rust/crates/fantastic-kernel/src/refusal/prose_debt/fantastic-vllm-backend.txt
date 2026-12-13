@@ -1,0 +1,33 @@
+# Prose fantastic-vllm-backend still builds from a literal (#760): one `<path under src>: <literal>` a line.
+# The test no_new_prose_stays_in_any_crate (refusal/check_tests.rs) holds the crate to this list:
+# a literal not here fails it, and so does a line here whose literal has left the code. Move a
+# text to a resource file and drop its line; never add one.
+lib.rs: {NAME}: all {slots} KV slots on this endpoint are live (kv_overflow=reject) — retry in ~{retry_after:.0}s, or set kv_overflow=evict to rotate the least-recently-used out
+lib.rs: {NAME}: no thinking_token_budget for a call bounded by max_tokens={call_max} (half of it, {adapted}, is under the {BUDGET_FLOOR} floor)
+lib.rs: {NAME}: thinking_token_budget {budget} adapted to {adapted} for a call bounded by max_tokens={call_max}
+lib.rs: {NAME}: no answer from {endpoint} within connect_timeout={}s — the instance is STOPPED (its SYNs are dropped), or the tunnel/port is wrong
+lib.rs: {NAME}: {endpoint} refused the connection — the host is up but vLLM is not listening yet (it loads for ~75 s after boot), or the tunnel in front of it is down
+lib.rs: {NAME}: {endpoint} dropped the stream mid-answer — vLLM died or restarted{why}; this pass is NOT complete
+lib.rs: {NAME}: KV slot rotated — conversation {out} out
+lib.rs: {NAME}: http client: {e}
+lib.rs:  — the door wants a key: name it in `credentials` ({store, ref})
+lib.rs: {NAME}: {} answered HTTP {}{why}: {detail}
+lib.rs: {NAME}: the stream from {} broke after its finish_reason — the answer is complete: {}
+lib.rs: {NAME}: ignoring the cut tail: {}
+lib.rs: vllm: stream error
+lib.rs: {NAME}: the stream from {} ended without a finish_reason — vLLM died mid-answer; this pass is NOT complete
+lib.rs: {NAME}: the pass was cut at max_tokens={bound} (finish_reason=length) — it did not finish; raise the chat's max_tokens, or lower its effort
+lib.rs: {NAME}: `{key}` is not on the agent record, a positive int, and was not read from the server (update_agent <id> {key}=…)
+lib.rs: {NAME}: `kv_overflow` is not on the agent record (update_agent <id> kv_overflow=…)
+lib.rs: kv_slots is left to the server, but the endpoint '{endpoint}' does not end in /v1, so its metrics page is not known — set metrics_url (the server's /metrics page) or kv_slots
+server.rs: {field}: GET {url} failed — the server is not reachable there; set {field} on the record
+server.rs: {field}: GET {url} answered HTTP {status} — the server (or a door in front of it) does not serve it; set {field} on the record
+server.rs: {field}: GET {url} is not a model list
+server.rs: model: {url} serves {served} — not one model; set model on the record
+server.rs: {field}: {url} does not serve model '{model}' — it serves {served}
+server.rs: {field}: {url} names no max_model_len or meta.n_ctx for {id}; set {field} on the record
+server.rs: kv_slots: {url} carries {} {INFO} lines, not one — set kv_slots on the record
+server.rs: kv_slots: {url} names no kv_cache_max_concurrency — set kv_slots on the record
+server.rs: kv_slots: {url} holds {raw} full-length conversations, under one — set kv_slots on the record
+server.rs: kv_slots: the endpoint {endpoint} does not end in /v1, so the server's metrics page is not known — set metrics_url or kv_slots on the record
+server.rs: the server's values do not fit the record: {bad}

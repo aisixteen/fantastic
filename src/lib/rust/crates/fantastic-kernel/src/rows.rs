@@ -407,9 +407,7 @@ impl RowStore {
                         (n, None)
                     }
                     _ => {
-                        return Err(format!(
-                            "rows_put: id must be absent or a pre-minted unused id, got {v}"
-                        ))
+                        return Err(crate::refusal::text("rows.put_id", &[("got", &v.to_string())]))
                     }
                 }
             }

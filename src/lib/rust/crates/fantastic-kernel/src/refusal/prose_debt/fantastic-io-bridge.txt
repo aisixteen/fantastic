@@ -1,0 +1,22 @@
+# Prose fantastic-io-bridge still builds from a literal (#760): one `<path under src>: <literal>` a line.
+# The test no_new_prose_stays_in_any_crate (refusal/check_tests.rs) holds the crate to this list:
+# a literal not here fails it, and so does a line here whose literal has left the code. Move a
+# text to a resource file and drop its line; never add one.
+codec.rs: number {digits} overflows a double
+codec.rs: integer {digits} is outside int64
+codec.rs: binary frame: shorter than the 4-byte length prefix
+codec.rs: binary frame: header length exceeds the frame
+ws_deflate/codec.rs: decompression failed: {e}
+ws_deflate/codec.rs: Invalid initialization option
+ws_deflate/codec.rs: a sync flush did not end in 00 00 ff ff
+ws_deflate/codec.rs: message too big: over {MAX_SIZE} bytes
+ws_deflate/codec.rs: no progress
+ws_deflate/negotiate.rs: expected token
+ws_deflate/negotiate.rs: expected quoted string
+ws_deflate/negotiate.rs: invalid quoted header content
+ws_deflate/negotiate.rs: expected comma
+ws_deflate/negotiate.rs: Failed to open a WebSocket connection: {e}.\n
+ws_deflate/negotiate.rs: Failed to open a WebSocket connection.\nSee server log for more information.\n
+ws_deflate/negotiate.rs: Unsupported extension: name = {name}, params = {}
+ws_deflate/negotiate.rs: Invalid initialization option
+ws_deflate/stream.rs: frame too big: {plen} bytes

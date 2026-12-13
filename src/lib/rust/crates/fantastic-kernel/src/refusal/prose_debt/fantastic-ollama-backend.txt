@@ -1,0 +1,13 @@
+# Prose fantastic-ollama-backend still builds from a literal (#760): one `<path under src>: <literal>` a line.
+# The test no_new_prose_stays_in_any_crate (refusal/check_tests.rs) holds the crate to this list:
+# a literal not here fails it, and so does a line here whose literal has left the code. Move a
+# text to a resource file and drop its line; never add one.
+lib.rs: ollama_backend: no `model` set — this connector does not guess one. Name a model on the agent record (model=...).
+lib.rs: ollama: request failed: {e}
+lib.rs: {error} (status code: {code})
+lib.rs: ollama: stream error: {e}
+lib.rs: ollama: stream error: {e}
+server.rs: model: GET {url} is not a model list
+server.rs: model: {url} serves {served} — not one model; set model on the record
+server.rs: model: GET {url} failed — the server is not reachable there; set model on the record
+server.rs: model: GET {url} answered HTTP {code} — the server (or a door in front of it) does not serve it; set model on the record

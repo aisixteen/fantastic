@@ -362,7 +362,7 @@ impl Kernel {
     ) -> Result<bool, String> {
         let text = |r: &Value| crate::refusal::error_text(r).unwrap_or_default();
         let Some(agent) = self.agents.get(id).map(|e| Arc::clone(&e)) else {
-            return Err("no such agent".to_string());
+            return Err(crate::refusal::text("kernel.no_such_agent", &[]));
         };
         let handler = agent.handler_module.clone();
         // the same write-time checks update_agent makes, on the edited `can`
@@ -876,7 +876,7 @@ impl Kernel {
     pub fn state_dir(&self) -> Result<PathBuf, String> {
         match &self.storage {
             StorageMode::Disk { state_dir, .. } => Ok(state_dir.clone()),
-            StorageMode::InMemory => Err("an in-memory kernel has no state folder".to_string()),
+            StorageMode::InMemory => Err(crate::refusal::text("kernel.no_state_folder", &[])),
         }
     }
 
@@ -888,7 +888,7 @@ impl Kernel {
     pub fn work_dir(&self) -> Result<PathBuf, String> {
         match &self.storage {
             StorageMode::Disk { work_dir, .. } => Ok(work_dir.clone()),
-            StorageMode::InMemory => Err("an in-memory kernel has no work folder".to_string()),
+            StorageMode::InMemory => Err(crate::refusal::text("kernel.no_work_folder", &[])),
         }
     }
 
@@ -914,7 +914,7 @@ impl Kernel {
         }
         if let Some(rel) = under(raw, SELF_PLACEHOLDER) {
             if own.as_os_str().is_empty() {
-                return Err("@self: the agent has no folder".to_string());
+                return Err(crate::refusal::text("kernel.self_no_folder", &[]));
             }
             return Ok((own.to_path_buf(), rel.to_string()));
         }
@@ -1266,9 +1266,9 @@ impl Kernel {
         if !pending.is_empty() {
             // Cycle or orphan whose parent never appeared (shouldn't
             // happen — validation above caught this).
-            return Err(KernelError::InvalidSnapshot(format!(
-                "could not resolve {} agents during load (cycle?)",
-                pending.len()
+            return Err(KernelError::InvalidSnapshot(crate::refusal::text(
+                "kernel.unresolved",
+                &[("n", &pending.len().to_string())],
             )));
         }
         // THE LOAD CHECK (#918): every line of every record is live under its
@@ -1354,7 +1354,7 @@ pub fn validate_records(records: &[Map<String, Value>]) -> KernelResult<String> 
     let mut roots: Vec<String> = Vec::new();
     for r in records {
         let Some(rid) = r.get("id").filter(|v| v.as_str().is_some_and(|s| !s.is_empty())) else {
-            return bad("snapshot record missing id".to_string());
+            return bad(crate::refusal::text("kernel.record_no_id", &[]));
         };
         // THE SAME ID RULE AS A CREATE: a record edited on disk to carry the
         // reserved `kernel`, a foreign `guid|agent`, or a path-walking id is
@@ -1371,10 +1371,9 @@ pub fn validate_records(records: &[Map<String, Value>]) -> KernelResult<String> 
         }
         let rid = rid.as_str().expect("the id pattern passed a str").to_string();
         if rid == crate::refusal::RESERVED_ID {
-            return bad(format!(
-                "record {}: load: id must be a name other than the reserved {}",
-                quote_str(&rid),
-                quote_str(&rid)
+            return bad(crate::refusal::text(
+                "kernel.reserved_id",
+                &[("id", &quote_str(&rid))],
             ));
         }
         // RESERVED KEYS: constructor parameters, not meta.
@@ -1386,40 +1385,36 @@ pub fn validate_records(records: &[Map<String, Value>]) -> KernelResult<String> 
         if !reserved.is_empty() {
             reserved.sort_unstable();
             let listed: Vec<String> = reserved.iter().map(|k| quote_str(k)).collect();
-            return bad(format!(
-                "record {} carries reserved key(s) [{}] — these are Agent constructor \
-                 parameters, not meta; the tree lives where its document lives and is \
-                 never named in a record",
-                quote_str(&rid),
-                listed.join(", ")
+            return bad(crate::refusal::text(
+                "kernel.reserved_keys",
+                &[("id", &quote_str(&rid)), ("keys", &listed.join(", "))],
             ));
         }
         if let Some(why) = crate::lifecycle::bad_can(r) {
             return bad(format!("record {}: {why}", quote_str(&rid)));
         }
         if !ids.insert(rid.clone()) {
-            return bad(format!("duplicate agent id {} in snapshot", quote_str(&rid)));
+            return bad(crate::refusal::text("kernel.duplicate_id", &[("id", &quote_str(&rid))]));
         }
         if r.get("parent_id").is_none_or(Value::is_null) {
             roots.push(rid);
         }
     }
     if roots.is_empty() {
-        return bad("snapshot has no root (no record with parent_id == null)".to_string());
+        return bad(crate::refusal::text("kernel.snapshot_no_root", &[]));
     }
     if roots.len() > 1 {
-        return bad(format!(
-            "snapshot has {} roots; expected exactly one",
-            roots.len()
-        ));
+        return bad(crate::refusal::text("kernel.many_roots", &[("n", &roots.len().to_string())]));
     }
     for r in records {
         if let Some(pid) = r.get("parent_id").filter(|p| !p.is_null()) {
             if !pid.as_str().is_some_and(|p| ids.contains(p)) {
-                return bad(format!(
-                    "agent {} parent {} not in snapshot",
-                    py_repr_value(r.get("id").unwrap_or(&Value::Null)),
-                    py_repr_value(pid)
+                return bad(crate::refusal::text(
+                    "kernel.parent_missing",
+                    &[
+                        ("id", &py_repr_value(r.get("id").unwrap_or(&Value::Null))),
+                        ("parent", &py_repr_value(pid)),
+                    ],
                 ));
             }
         }
@@ -1447,12 +1442,13 @@ pub fn validate_records(records: &[Map<String, Value>]) -> KernelResult<String> 
     if !orphans.is_empty() {
         orphans.sort_unstable();
         let listed: Vec<String> = orphans.iter().map(|o| quote_str(o)).collect();
-        return bad(format!(
-            "snapshot has {} record(s) unreachable from the root {} (a cycle or an \
-             orphaned parent chain): [{}]",
-            orphans.len(),
-            quote_str(&roots[0]),
-            listed.join(", ")
+        return bad(crate::refusal::text(
+            "kernel.unreachable",
+            &[
+                ("n", &orphans.len().to_string()),
+                ("root", &quote_str(&roots[0])),
+                ("ids", &listed.join(", ")),
+            ],
         ));
     }
     Ok(roots[0].clone())
