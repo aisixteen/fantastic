@@ -12,6 +12,19 @@ export function encodeDrag(items: readonly DragItem[]): string {
   return JSON.stringify({ items });
 }
 
+/** What the agents list's open button asks this page's canvas to open (`agents_renderer.js`:
+ * `{type: "open_file" | "open_dir", path}`, the same "open on the canvas" its drag out of the
+ * panel sends): that one file or folder, or none when `msg` is no such ask or came from another
+ * tab (`remote`). */
+export function openedItems(msg: unknown, remote: boolean): DragItem[] {
+  const o = (msg ?? {}) as Record<string, unknown>;
+  const path = o["path"];
+  if (remote || typeof path !== "string" || path === "") return [];
+  if (o["type"] === "open_file") return [{ kind: "file", path }];
+  if (o["type"] === "open_dir") return [{ kind: "dir", path }];
+  return [];
+}
+
 /** The items of a tree drag, or why the payload is not one (never a partial list). */
 export function decodeDrag(text: string): { items: DragItem[] } | { error: string } {
   let raw: unknown;
