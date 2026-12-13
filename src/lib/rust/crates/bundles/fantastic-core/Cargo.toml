@@ -9,15 +9,17 @@ description = "kernel_state.tools — the durable-state ROOT loader bundle (id=\
 [dependencies]
 fantastic-kernel = { path = "../../fantastic-kernel" }
 fantastic-bundle = { path = "../../fantastic-bundle" }
-# `fs` — THE one clamped disk surface (the `file_bridge` `fs`): the
-# loader's record verbs read and write through it, clamped to the running dir.
-fantastic-file = { path = "../fantastic-file" }
+# `fantastic-fs` — THE one clamped disk surface: the loader's record verbs
+# read and write through it, clamped to the running dir.
+fantastic-fs = { path = "../../fantastic-fs" }
 async-trait = { workspace = true }
 serde = { workspace = true }
 schemars = { workspace = true }
 serde_json = { workspace = true }
 
 [dev-dependencies]
+# the file bridge a loader test registers
+fantastic-file = { path = "../fantastic-file" }
 fantastic-kernel = { path = "../../fantastic-kernel", features = ["test-support"] }
 tokio = { workspace = true, features = ["test-util", "macros"] }
 tempfile = "3"

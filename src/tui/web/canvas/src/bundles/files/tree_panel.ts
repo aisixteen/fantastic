@@ -1,4 +1,3 @@
-import { badge } from "./agent_roster.ts";
 import type { FileBridge, WatchHub } from "./file_bridge.ts";
 import { FilesController } from "./files_controller.ts";
 import type { FilesState } from "./files_controller.ts";
@@ -6,8 +5,10 @@ import { allHidden, ensureRoster, filesDeps, getRoster, onRender, rootOf, select
 import type { Rec } from "./files_deps.ts";
 import { DRAG_MIME, encodeDrag, rangeOf, toggled } from "./drag.ts";
 import type { DragItem } from "./drag.ts";
-import { FANTASTIC, inRoot, norm } from "./paths.ts";
+import { inRoot, norm } from "./paths.ts";
 import { ensureFilesStyle } from "./styles.ts";
+import { activationOf, agentRowInput, agentsGroupOf, decoOf, dragItemOf, hostLabelOf, newBadgeOf, rowView, treeRowInput } from "./tree_view.ts";
+import type { Deco, RowInput } from "./tree_view.ts";
 import { isFocusClick } from "../canvas/viewer.ts";
 
 // THE FILE TREE'S PANEL: the drawing, the marks, the drag source and the keys of
@@ -74,179 +75,88 @@ export function mountTreePanel(o: TreePanelOptions): TreePanel {
   // (a toggle). A drag takes the marked rows, or the one it starts on.
   let marks: string[] = [];
   let anchor: string | null = null;
-  /** a row's key: its path, or `agent:<id>` for an agent with no folder on disk */
-  const keyOf = (path: string | null, agent: string | undefined): string => path ?? `agent:${agent ?? ""}`;
-
-  // what the page knows of an agent, for its row
-  interface Deco {
-    id: string;
-    glyph: string;
-    handler: string;
-    loaded: boolean;
-    cells: string[];
-    /** every cell of it is off its view (#133) */
-    hidden: boolean;
-    viewed: boolean;
-    fresh: boolean;
-    name: string;
-    dn: string;
-  }
   let hostRecs = new Map<string, Rec>();
+  /** what the page knows of an agent, for its row (`tree_view.ts`) */
   const deco = (id: string): Deco => {
-    const info = getRoster()?.byId.get(id);
-    const rec = hostRecs.get(id);
-    const handler = str(rec, "handler_module") ?? info?.handler ?? "";
-    // the canvas reflected it (or this page holds its cell): it is live here
-    const loaded = rec !== undefined || info !== undefined;
-    const dn = str(rec, "display_name") ?? info?.displayName ?? "";
     const cells = d.cellsFor(id);
-    return {
+    return decoOf({
       id,
-      glyph: badge(handler),
-      handler,
-      loaded,
+      rec: hostRecs.get(id),
+      info: getRoster()?.byId.get(id),
       cells,
       hidden: allHidden(cells, d.isHidden),
       viewed: d.viewed() === id,
       fresh: d.fresh(id),
-      name: id,
-      dn: dn !== id ? dn : "",
-    };
+    });
   };
 
-  /** What a plain click used to do: show an agent's cell, or open one. */
+  /** What a plain activation of an agent's row does (`tree_view.ts` decides it). */
   const activate = (a: Deco): void => {
-    if (!a.loaded) return;
-    const now = d.cellsFor(a.id);
-    if (now.length > 0) d.view(now[0]!, false);
-    else if (a.handler !== "") d.open(a.id);
+    const act = activationOf(a, d.cellsFor(a.id));
+    if (act === null) return;
+    if ("view" in act) d.view(act.view, false);
+    else d.open(act.open);
   };
 
-  const row = (path: string | null, depth: number, a: Deco | null, o: { type: "dir" | "file"; open: boolean; name: string; count: string; status: string; err?: string }): HTMLElement => {
+  /** A row, bound from its display state: the DOM is only set here. */
+  const row = (r: RowInput): HTMLElement => {
+    const v = rowView(r, { selected: ctl.model.selected, cursor: ctl.model.cursor, marks, mac: d.mac });
     const li = document.createElement("li");
     li.setAttribute("role", "treeitem");
-    li.className = "ft-row";
-    if (path !== null) {
-      li.dataset["path"] = path;
-      if (path === FANTASTIC) li.classList.add("fantastic");
-      if (path === ctl.model.selected) li.classList.add("sel");
-      if (path === ctl.model.cursor) li.classList.add("cur");
-      if (o.type === "dir") li.setAttribute("aria-expanded", String(o.open));
-    }
-    // a drag source (#134, #135): an agent loaded here, a file, a folder. An agent not
-    // loaded here (or one on another canvas) is not dragged: the canvas cannot show it.
-    const key = keyOf(path, a?.id);
-    li.dataset["key"] = key;
-    if (marks.includes(key)) li.classList.add("marked");
-    if (a !== null) {
-      if (a.loaded) {
-        li.dataset["kind"] = "agent";
-        li.draggable = true;
-      }
-    } else if (path !== null) {
-      li.dataset["kind"] = o.type;
-      li.draggable = true;
-    }
-    li.style.paddingLeft = `${10 + depth * 12}px`;
+    li.className = ["ft-row", ...v.classes].join(" ");
+    li.dataset["key"] = v.key;
+    if (v.path !== null) li.dataset["path"] = v.path;
+    if (v.agent !== null) li.dataset["agent"] = v.agent;
+    if (v.kind !== null) li.dataset["kind"] = v.kind;
+    li.draggable = v.draggable;
+    if (v.expanded !== null) li.setAttribute("aria-expanded", String(v.expanded));
+    li.style.paddingLeft = `${v.paddingLeft}px`;
     li.innerHTML = `<span class="tw"></span><span class="gl"></span><span class="nm"></span><span class="ct"></span><span class="st"></span>`;
-    (li.children[0] as HTMLElement).textContent = o.type === "dir" && path !== null ? (o.open ? "▾" : "▸") : "";
-    (li.children[1] as HTMLElement).textContent = a !== null ? a.glyph : o.type === "dir" ? "📁" : "⋯";
+    (li.children[0] as HTMLElement).textContent = v.twisty;
+    (li.children[1] as HTMLElement).textContent = v.glyph;
     const nm = li.children[2] as HTMLElement;
-    nm.textContent = o.name;
-    (li.children[3] as HTMLElement).textContent = o.count;
-    (li.children[4] as HTMLElement).textContent = o.status;
-    let title = path === null ? o.name : path === "" ? "the project folder" : path;
-    if (o.err !== undefined) {
-      li.classList.add("err");
-      title += ` — ${o.err}`;
+    nm.textContent = v.name;
+    if (v.idSuffix !== null) {
+      const id = document.createElement("span");
+      id.className = "id";
+      id.textContent = v.idSuffix;
+      nm.appendChild(id);
     }
-    if (a !== null) {
-      li.dataset["agent"] = a.id;
-      li.classList.add("agent", "host");
-      // hidden (#133): every cell of it is off its view — shown, it is not "has-cell"
-      if (a.hidden) li.classList.add("hidden");
-      else if (a.cells.length > 0) li.classList.add("has-cell");
-      if (a.viewed) li.classList.add("viewed");
-      if (a.fresh) li.classList.add("fresh");
-      if (!a.loaded) li.classList.add("unloaded");
-      if (a.dn !== "") {
-        nm.textContent = a.dn;
-        const id = document.createElement("span");
-        id.className = "id";
-        id.textContent = ` · ${a.id}`;
-        nm.appendChild(id);
-      }
-      const fkey = d.mac ? "⌘" : "Ctrl";
-      title =
-        `${a.id} · ${a.handler || "?"}` +
-        (!a.loaded
-          ? " · not loaded"
-          : a.hidden
-            ? " · hidden: double-click shows its cell and views it"
-            : a.cells.length > 0
-              ? " · double-click: view its cell"
-              : " · double-click: open it in a cell") +
-        (li.draggable ? ` · drag onto the canvas · ${fkey}-click: select more` : "") +
-        (path !== null ? ` · ${path}` : "") +
-        (o.err !== undefined ? ` — ${o.err}` : "");
-      if (a.loaded) {
-        const go = document.createElement("span");
-        go.className = "go";
-        go.textContent = "↗";
-        go.title = a.cells.length > 0 ? `view the cell of ${a.id}` : `open ${a.id} in a cell`;
-        li.appendChild(go);
-      }
-      if (a.handler !== "" && a.loaded) {
-        const del = document.createElement("span");
-        del.className = "del";
-        del.textContent = "⌫";
-        del.title = `delete ${a.id} (the agent, not just its view)`;
-        li.appendChild(del);
-      }
+    (li.children[3] as HTMLElement).textContent = v.count;
+    (li.children[4] as HTMLElement).textContent = v.status;
+    for (const [cls, glyph, title] of [["go", "↗", v.go], ["del", "⌫", v.del]] as const) {
+      if (title === null) continue;
+      const b = document.createElement("span");
+      b.className = cls;
+      b.textContent = glyph;
+      b.title = title;
+      li.appendChild(b);
     }
-    li.title = title;
+    li.title = v.title;
     return li;
   };
 
   const draw = (): void => {
-    hostRecs = new Map(d.hostRecords().map((r) => [String(r["id"]), r]));
-    const rows = ctl.model.rows(filter.value);
+    const hosts = d.hostRecords();
+    hostRecs = new Map(hosts.map((r) => [String(r["id"]), r]));
     const out: HTMLElement[] = [];
-    for (const r of rows) {
-      const node = ctl.model.nodes.get(r.path)!;
-      out.push(
-        row(r.path, r.depth, null, {
-          type: r.type,
-          open: r.open,
-          name: r.path === "" ? "project" : r.name,
-          count: "",
-          status: node.status === "error" ? "✕" : node.status === "loading" && r.type === "dir" ? "…" : "",
-          ...(node.error !== undefined ? { err: node.error } : {}),
-        }),
-      );
-    }
+    for (const r of ctl.model.rows(filter.value)) out.push(row(treeRowInput(r, ctl.model.nodes.get(r.path)!)));
     // THE CANVAS'S AGENTS: what it reflects of itself, and the cells it holds
     const roster = getRoster();
-    if (root === "" && roster?.done === true && filter.value.trim() === "") {
-      const ids = [...new Set([...roster.byId.keys(), ...hostRecs.keys()])].sort();
-      if (ids.length > 0 || roster.error !== null) {
-        const g = document.createElement("li");
-        g.className = "ft-group";
-        g.textContent = "◆ agents";
-        if (roster.error !== null) g.title = roster.error;
-        out.push(g);
-        for (const id of ids) {
-          const a = deco(id);
-          out.push(row(null, 1, a, { type: "file", open: false, name: id, count: a.fresh ? "new" : a.cells.length > 1 ? String(a.cells.length) : "", status: a.viewed ? "viewed" : a.cells.length > 0 ? `${a.cells.length} cell${a.cells.length > 1 ? "s" : ""}` : "loaded" }));
-        }
-      }
+    const group = agentsGroupOf(root, roster === null ? null : { done: roster.done, error: roster.error, ids: [...roster.byId.keys()] }, [...hostRecs.keys()], filter.value);
+    if (group !== null) {
+      const g = document.createElement("li");
+      g.className = "ft-group";
+      g.textContent = "◆ agents";
+      if (group.title !== null) g.title = group.title;
+      out.push(g);
+      for (const id of group.ids) out.push(row(agentRowInput(deco(id))));
     }
     list.replaceChildren(...out);
-    const hosts = d.hostRecords();
-    hostLabel.textContent = `◆ host${hosts.length > 0 ? ` · ${rootOf(hosts)}` : ""}`;
-    const fresh = d.freshIds();
-    newBadge.hidden = fresh.length === 0;
-    newBadge.textContent = `${fresh.length} new`;
+    hostLabel.textContent = hostLabelOf(hosts.length > 0 ? rootOf(hosts) : null);
+    const badgeView = newBadgeOf(d.freshIds());
+    newBadge.hidden = badgeView.hidden;
+    newBadge.textContent = badgeView.text;
     list.querySelector(".ft-row.cur")?.scrollIntoView?.({ block: "nearest" });
   };
   ctl.onChange(draw);
@@ -257,30 +167,21 @@ export function mountTreePanel(o: TreePanelOptions): TreePanel {
     if (li === null) return null;
     return { li, path: li.dataset["path"] ?? null, agent: li.dataset["agent"] };
   };
-  const decoOf = (r: { path: string | null; agent: string | undefined }): Deco | null => {
-    if (r.agent === undefined) return null;
-    return deco(r.agent);
-  };
+  const decoAt = (r: { agent: string | undefined }): Deco | null => (r.agent === undefined ? null : deco(r.agent));
   /** the rows as shown, by key (a Shift-click's range runs over them) */
   const visibleKeys = (): string[] => ctl.model.rows(filter.value).map((r) => r.path);
   /** the marks, drawn on the rows already on screen (no redraw: a drag's source must stay in the DOM) */
   const paintMarks = (): void => {
     for (const li of list.querySelectorAll<HTMLElement>(".ft-row")) li.classList.toggle("marked", marks.includes(li.dataset["key"] ?? ""));
   };
-  /** a drag source row as the item it drags (`row()` sets the row's kind) */
-  const itemOf = (li: HTMLElement): DragItem | null => {
-    const kind = li.dataset["kind"];
-    const path = li.dataset["path"];
-    if (kind === "agent" && li.dataset["agent"] !== undefined) return { kind: "agent", id: li.dataset["agent"] };
-    if ((kind === "file" || kind === "dir") && path !== undefined) return { kind, path };
-    return null;
-  };
+  /** a drag source row as the item it drags (`tree_view.ts` `dragItemOf`) */
+  const itemOf = (li: HTMLElement): DragItem | null => dragItemOf(li.dataset["kind"], li.dataset["path"], li.dataset["agent"]);
 
   list.addEventListener("click", (e) => {
     const t = e.target as Element;
     const r = rowOf(e);
     if (r === null) return;
-    const a = decoOf(r);
+    const a = decoAt(r);
     if (t.closest(".del") !== null && a !== null) return d.deleteAgent(a.id);
     if (t.closest(".go") !== null && a !== null) return activate(a);
     list.focus();
@@ -328,7 +229,7 @@ export function mountTreePanel(o: TreePanelOptions): TreePanel {
   list.addEventListener("dblclick", (e) => {
     const r = rowOf(e);
     if (r === null) return;
-    const a = decoOf(r);
+    const a = decoAt(r);
     if (a !== null) return activate(a);
     if (r.path !== null) void ctl.toggle(r.path);
   });
@@ -385,5 +286,3 @@ export function mountTreePanel(o: TreePanelOptions): TreePanel {
     },
   };
 }
-
-const str = (r: Rec | undefined, k: string): string | undefined => (typeof r?.[k] === "string" && r[k] !== "" ? (r[k] as string) : undefined);

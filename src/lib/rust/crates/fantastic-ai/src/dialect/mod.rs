@@ -120,14 +120,17 @@ const DEEPSEEK_CALL: &str = "<｜tool▁call▁begin｜>";
 
 type Built = Vec<(&'static str, &'static [&'static str], Arc<Dialect>)>;
 
-/// Every declared dialect, built once.
-fn built() -> &'static Built {
-    static BUILT: OnceLock<Built> = OnceLock::new();
-    BUILT.get_or_init(|| {
+/// Every declared dialect in [`Grammar::offering`]`(line_summary)`, built once per set:
+/// a chat whose record leaves `line_summary` off reads its answers in the second (#709).
+fn built_in(line_summary: bool) -> &'static Built {
+    static ALL: OnceLock<Built> = OnceLock::new();
+    static NO_LINE: OnceLock<Built> = OnceLock::new();
+    let cell = if line_summary { &ALL } else { &NO_LINE };
+    cell.get_or_init(|| {
         DIALECTS
             .iter()
             .map(|(id, frags, src)| {
-                let g = Grammar::shipped();
+                let g = Grammar::offering(line_summary);
                 let d = match src {
                     Source::Default => default_dialect(g),
                     Source::Crate { parser, template, per_call } => crate_dialect(id, parser, template, per_call, g),
@@ -144,7 +147,7 @@ fn built() -> &'static Built {
 /// or [`DEFAULT_ID`] for anything else and when absent.
 pub fn for_model(model: &str, call_form: Option<&str>) -> &'static Dialect {
     let m = model.to_ascii_lowercase();
-    built()
+    built_in(true)
         .iter()
         .find(|(_, frags, _)| frags.iter().any(|f| m.contains(f)))
         .map_or_else(|| by_id(if call_form == Some(XML_ID) { XML_ID } else { DEFAULT_ID }), |(_, _, d)| &**d)
@@ -165,7 +168,16 @@ pub const CALL_FORM: &str = "call_form";
 /// # Panics
 /// `id` is not declared: ids come from [`ids`] or [`Dialect::id`].
 pub fn by_id(id: &str) -> &'static Dialect {
-    built().iter().find(|(i, _, _)| *i == id).map(|(_, _, d)| &**d).unwrap_or_else(|| panic!("dialect `{id}` is not declared"))
+    offering(id, true)
+}
+
+/// The dialect declared as `id`, reading and writing in [`Grammar::offering`]`(line_summary)`:
+/// the one a chat reads its model's answers with, as its record offers the call (#709).
+///
+/// # Panics
+/// `id` is not declared.
+pub fn offering(id: &str, line_summary: bool) -> &'static Dialect {
+    built_in(line_summary).iter().find(|(i, _, _)| *i == id).map(|(_, _, d)| &**d).unwrap_or_else(|| panic!("dialect `{id}` is not declared"))
 }
 
 /// Every declared id, in declaration order.
@@ -610,7 +622,7 @@ fn tools(g: &Grammar) -> Vec<openai_protocol::common::Tool> {
     let props: Map<String, Value> =
         as_string(g).iter().chain(&crate::grammar::FIELDS[..5]).map(|k| (k.to_string(), json!({"type": "string"}))).collect();
     g.tools()
-        .iter()
+        .into_iter()
         .map(|n| serde_json::from_value(json!({"type": "function", "function": {"name": n, "parameters": {"type": "object", "properties": props}}})).expect("a tool schema"))
         .collect()
 }

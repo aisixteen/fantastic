@@ -94,17 +94,13 @@ const ERROR_CALLEES: [&str; 8] = [
 
 /// Every string literal of two words (letters, one space, letters) inside the
 /// arguments of an [`ERROR_CALLEES`] call in the `.rs` files under `root` except the
-/// test files (`tests*.rs`, a `tests` folder): prose of a refusal that stayed in code
+/// test files ([`is_test_file`]): prose of a refusal that stayed in code
 /// instead of the resource file. Each problem is one line, `path: literal`.
 #[must_use]
 pub fn inline_prose(root: &Path) -> Vec<String> {
     let mut problems = Vec::new();
     for path in rust_files(root) {
-        let is_test = path.components().any(|c| {
-            let n = c.as_os_str().to_string_lossy();
-            n == "tests" || (n.starts_with("tests") && n.ends_with(".rs"))
-        });
-        if is_test {
+        if is_test_file(&path) {
             continue;
         }
         let src: String = std::fs::read_to_string(&path)
@@ -262,6 +258,285 @@ fn text_calls(src: &str) -> Vec<(&str, Vec<&str>)> {
     calls
 }
 
+/// A test file: under a `tests` folder, or named `tests*.rs` or `*_tests.rs`.
+fn is_test_file(path: &Path) -> bool {
+    path.components().any(|c| {
+        let n = c.as_os_str().to_string_lossy();
+        n == "tests" || (n.ends_with(".rs") && (n.starts_with("tests") || n.ends_with("_tests.rs")))
+    })
+}
+
+/// The callees whose arguments no model reads: the terminal, a panic, an assertion.
+const UNSEEN_CALLEES: [&str; 14] = [
+    "eprintln!(",
+    "println!(",
+    "eprint!(",
+    "print!(",
+    "panic!(",
+    "unreachable!(",
+    "todo!(",
+    "unimplemented!(",
+    "assert!(",
+    "assert_eq!(",
+    "assert_ne!(",
+    "debug_assert!(",
+    "debug_assert_eq!(",
+    ".expect(",
+];
+
+/// THE GENERIC CHECK (#760): every string literal of prose (two words, as
+/// [`inline_prose`] reads them) in the `.rs` files under `root` that a model may read.
+/// Left out: the test files ([`is_test_file`]) and the files `skip` names (paths
+/// relative to `root`, `/` between parts), comment lines, attributes, the items under
+/// `#[cfg(test)]`, and the arguments of an [`UNSEEN_CALLEES`] call. What is left is
+/// prose the code builds for a reply: it belongs in the crate's resource file. Each
+/// finding is one line, `<path relative to root>: <literal>`, in file order.
+#[must_use]
+pub fn prose_literals(root: &Path, skip: &[&str]) -> Vec<String> {
+    let mut found = Vec::new();
+    for path in rust_files(root) {
+        let rel = path
+            .strip_prefix(root)
+            .unwrap_or(&path)
+            .components()
+            .map(|c| c.as_os_str().to_string_lossy().into_owned())
+            .collect::<Vec<_>>()
+            .join("/");
+        if is_test_file(&path) || skip.contains(&rel.as_str()) {
+            continue;
+        }
+        let src: String = std::fs::read_to_string(&path)
+            .expect("read source")
+            .lines()
+            .filter(|l| !l.trim_start().starts_with("//"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        for lit in literals_outside(&src, &unseen_spans(&src)) {
+            if is_prose(&lit) {
+                found.push(format!("{rel}: {lit}"));
+            }
+        }
+    }
+    found
+}
+
+/// The byte spans of `src` no model reads: each attribute (`#[..]`, `#![..]`; the
+/// item after a `#[cfg(test)]` with it) and the arguments of each
+/// [`UNSEEN_CALLEES`] call.
+fn unseen_spans(src: &str) -> Vec<(usize, usize)> {
+    let lex = Lexed::of(src);
+    let mut spans = Vec::new();
+    let mut from = 0;
+    while let Some(i) = src[from..].find('#') {
+        let at = from + i;
+        from = at + 1;
+        if lex.in_literal(at) {
+            continue;
+        }
+        let open = if src[at..].starts_with("#![") {
+            at + 3
+        } else if src[at..].starts_with("#[") {
+            at + 2
+        } else {
+            continue;
+        };
+        let Some(close) = lex.closing(open) else { continue };
+        let mut end = close + 1;
+        if src[at..end].replace(char::is_whitespace, "") == "#[cfg(test)]" {
+            // the item: to its `;`, or through its braces
+            let rest = &src[end..];
+            let semi = rest.find(';').filter(|j| !lex.in_literal(end + j));
+            let brace = rest.find('{').filter(|j| !lex.in_literal(end + j));
+            end = match (semi, brace) {
+                (Some(s), b) if b.is_none_or(|b| s < b) => end + s + 1,
+                (_, Some(b)) => lex.closing(end + b + 1).map_or(src.len(), |c| c + 1),
+                _ => src.len(),
+            };
+        }
+        spans.push((at, end));
+    }
+    for callee in UNSEEN_CALLEES {
+        let mut from = 0;
+        while let Some(i) = src[from..].find(callee) {
+            let at = from + i;
+            from = at + callee.len();
+            let bare = !callee.starts_with('.')
+                && src[..at]
+                    .chars()
+                    .next_back()
+                    .is_some_and(|c| c.is_alphanumeric() || c == '_');
+            if bare || lex.in_literal(at) {
+                continue;
+            }
+            let end = lex.closing(from).map_or(src.len(), |c| c + 1);
+            spans.push((at, end));
+        }
+    }
+    spans
+}
+
+/// The string literals of `src` (plain, byte and raw) that start outside every span
+/// of `spans`, unescaped as [`literals`] reads them.
+fn literals_outside(src: &str, spans: &[(usize, usize)]) -> Vec<String> {
+    Lexed::of(src)
+        .strings
+        .into_iter()
+        .filter(|(start, _)| !spans.iter().any(|(a, b)| a <= start && start < b))
+        .map(|(start, end)| {
+            let body = &src[start..end];
+            let open = body.find('"').unwrap_or(0);
+            if body[..open].contains('r') {
+                // raw: the text between the quotes as it stands, `#`s off the end
+                let hashes = open - body[..open].trim_end_matches('#').len();
+                let close = body.len().saturating_sub(1 + hashes).max(open + 1);
+                return body[open + 1..close].to_string();
+            }
+            continued(&literals(&body[open..]).into_iter().next().unwrap_or_default())
+        })
+        .collect()
+}
+
+/// `lit` on one line: a `\` that ends a line joins it to the next one's text (the
+/// leading whitespace dropped, as Rust reads it), and any other line break reads `\n`.
+fn continued(lit: &str) -> String {
+    let mut out = String::new();
+    let mut lines = lit.split('\n');
+    if let Some(first) = lines.next() {
+        out.push_str(first);
+    }
+    for line in lines {
+        match out.strip_suffix('\\') {
+            Some(joined) => {
+                out.truncate(joined.len());
+                out.push_str(line.trim_start());
+            }
+            None => {
+                out.push_str("\\n");
+                out.push_str(line);
+            }
+        }
+    }
+    out
+}
+
+/// Where the literals of a source are: each string literal (from its first byte, a
+/// `b` or `r` prefix included, to past its closing quote) and each char literal.
+struct Lexed<'a> {
+    src: &'a str,
+    strings: Vec<(usize, usize)>,
+    chars: Vec<(usize, usize)>,
+    /// Each literal's start to its end.
+    ends: std::collections::HashMap<usize, usize>,
+}
+
+impl<'a> Lexed<'a> {
+    fn of(src: &'a str) -> Self {
+        let b = src.as_bytes();
+        let (mut strings, mut chars) = (Vec::new(), Vec::new());
+        let mut i = 0;
+        while i < b.len() {
+            let word_before = i > 0 && (b[i - 1].is_ascii_alphanumeric() || b[i - 1] == b'_');
+            match b[i] {
+                b'r' | b'b' if !word_before => {
+                    let mut j = i + 1;
+                    if b[i] == b'b' && b.get(j) == Some(&b'r') {
+                        j += 1;
+                    }
+                    let raw = b[j - 1] == b'r';
+                    let hashes = b[j..].iter().take_while(|&&c| c == b'#').count();
+                    if b.get(j + hashes) == Some(&b'"') && (raw || hashes == 0) {
+                        let end = if raw {
+                            let close = format!("\"{}", "#".repeat(hashes));
+                            src[j + hashes + 1..]
+                                .find(&close)
+                                .map_or(b.len(), |k| j + hashes + 1 + k + close.len())
+                        } else {
+                            Self::quoted_end(b, j)
+                        };
+                        strings.push((i, end));
+                        i = end;
+                        continue;
+                    }
+                    i += 1;
+                }
+                b'"' => {
+                    let end = Self::quoted_end(b, i);
+                    strings.push((i, end));
+                    i = end;
+                }
+                b'\'' => {
+                    // a char literal ('x', '\n', '\u{..}'); else a lifetime
+                    let end = if b.get(i + 1) == Some(&b'\\') {
+                        b[i + 2..].iter().position(|&c| c == b'\'').map(|k| i + 2 + k + 1)
+                    } else {
+                        src[i + 1..]
+                            .chars()
+                            .next()
+                            .map(|c| i + 1 + c.len_utf8())
+                            .filter(|&k| b.get(k) == Some(&b'\''))
+                            .map(|k| k + 1)
+                    };
+                    match end {
+                        Some(e) => {
+                            chars.push((i, e));
+                            i = e;
+                        }
+                        None => i += 1,
+                    }
+                }
+                _ => i += 1,
+            }
+        }
+        let ends = strings.iter().chain(&chars).copied().collect();
+        Lexed { src, strings, chars, ends }
+    }
+
+    /// Past the closing quote of the plain string whose opening quote is at `open`.
+    fn quoted_end(b: &[u8], open: usize) -> usize {
+        let mut j = open + 1;
+        while j < b.len() {
+            match b[j] {
+                b'\\' => j += 2,
+                b'"' => return j + 1,
+                _ => j += 1,
+            }
+        }
+        b.len()
+    }
+
+    fn in_literal(&self, at: usize) -> bool {
+        self.strings
+            .iter()
+            .chain(&self.chars)
+            .any(|&(a, b)| a <= at && at < b)
+    }
+
+    /// The bracket closing the one just before `after` (any of `(`, `[`, `{`), with
+    /// the literals skipped.
+    fn closing(&self, after: usize) -> Option<usize> {
+        let mut depth = 1usize;
+        let b = self.src.as_bytes();
+        let mut i = after;
+        while i < b.len() {
+            if let Some(&end) = self.ends.get(&i) {
+                i = end;
+                continue;
+            }
+            match b[i] {
+                b'(' | b'[' | b'{' => depth += 1,
+                b')' | b']' | b'}' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        return Some(i);
+                    }
+                }
+                _ => {}
+            }
+            i += 1;
+        }
+        None
+    }
+}
 
 #[cfg(test)]
 #[path = "check_tests.rs"]

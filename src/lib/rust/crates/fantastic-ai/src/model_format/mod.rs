@@ -200,13 +200,24 @@ pub(crate) fn shared_text(s: Section) -> Option<&'static str> {
     }
 }
 
-/// The declaration of the dialect `id` (a pass's kind), built once per id.
+/// The declaration of the dialect `id` (a pass's kind), built once per id, in the whole
+/// shipped grammar.
 pub(crate) fn of(id: &str) -> &'static Decl {
-    static ALL: std::sync::OnceLock<Vec<(&'static str, Decl)>> = std::sync::OnceLock::new();
-    ALL.get_or_init(|| {
+    offering(id, true)
+}
+
+/// The declaration of the dialect `id` as a chat reads its model's answers: in the whole
+/// grammar, or, for a record that leaves the `line_summary` call off, in the set without it
+/// ([`crate::grammar::Grammar::offering`], #709). Built once per id and set.
+pub(crate) fn offering(id: &str, line_summary: bool) -> &'static Decl {
+    type Decls = std::sync::OnceLock<Vec<(&'static str, Decl)>>;
+    static ALL: Decls = std::sync::OnceLock::new();
+    static NO_LINE: Decls = std::sync::OnceLock::new();
+    let cell = if line_summary { &ALL } else { &NO_LINE };
+    cell.get_or_init(|| {
         crate::dialect::ids()
             .into_iter()
-            .map(|id| (id, Decl { dialect: crate::dialect::by_id(id) }))
+            .map(|id| (id, Decl { dialect: crate::dialect::offering(id, line_summary) }))
             .collect()
     })
     .iter()

@@ -7,7 +7,7 @@
 //! folder; every other root is under the work folder; `../`, absolute escapes, outward symlinks all refuse).
 //!
 //! Each file_bridge owns a `root` directory and a `readonly` flag. The disk
-//! clamp + raw IO live in [`fs`] — the ONE disk surface; this bundle is the verb
+//! clamp + raw IO live in [`fantastic_fs`] — the ONE disk surface; this bundle is the verb
 //! shape over it (the `allow` list, `readonly`), and never touches the disk directly.
 //!
 //! ## Verbs
@@ -25,11 +25,7 @@
 
 #![deny(missing_docs)]
 
-pub mod fs;
 pub mod record;
-mod sys;
-#[cfg(any(test, feature = "test-support"))]
-pub mod test_support;
 mod text;
 pub mod verbs;
 mod views;
@@ -382,7 +378,7 @@ fn root_str(meta: &Map<String, Value>) -> String {
 /// text).
 fn clamp_root(meta: &Map<String, Value>, kernel: &Kernel, own: &Path) -> Result<PathBuf, String> {
     let (base, rel) = kernel.record_root(&root_str(meta), own)?;
-    fs::resolve_root(&rel, &base)
+    fantastic_fs::resolve_root(&rel, &base)
 }
 
 /// The SOURCE half — read ONE raw chunk at `offset`; the chunk is the reply
@@ -405,7 +401,7 @@ fn read_stream_reply(
         Ok(r) => r,
         Err(e) => return (e, None),
     };
-    match fs::is_file(root, path_str) {
+    match fantastic_fs::is_file(root, path_str) {
         Ok(true) => {}
         Ok(false) => {
             let mut v = rf::refusal(
@@ -413,7 +409,7 @@ fn read_stream_reply(
                 format!(
                     "file {} not found{}",
                     quote_str(path_str),
-                    crate::fs::not_found_hint(root, path_str)
+                    fantastic_fs::not_found_hint(root, path_str)
                 ),
             );
             rf::with(&mut v, "path", json!(path_str));
@@ -421,7 +417,7 @@ fn read_stream_reply(
         }
         Err(e) => return (rf::refusal(rf::TRANSPORT_ERROR, e), None),
     }
-    let (chunk, size) = match fs::read_chunk(root, path_str, offset, length) {
+    let (chunk, size) = match fantastic_fs::read_chunk(root, path_str, offset, length) {
         Ok(c) => c,
         Err(e) => return (rf::refusal(rf::TRANSPORT_ERROR, e), None),
     };
@@ -458,7 +454,7 @@ fn target_arg<'a>(
     p: &'a str,
 ) -> Result<&'a str, Value> {
     let root = clamped(root)?;
-    match fs::resolve(root, p) {
+    match fantastic_fs::resolve(root, p) {
         Ok(target) if target == root => Err(rf::bad(
             verb,
             name,
@@ -493,7 +489,7 @@ fn write_stream_reply(
         Ok(r) => r,
         Err(e) => return e,
     };
-    match fs::write_chunk(root, path_str, blob, off_in, a.truncate) {
+    match fantastic_fs::write_chunk(root, path_str, blob, off_in, a.truncate) {
         Ok((offset, size)) => json!({
             "path": path_str,
             "written": blob.len(),
@@ -773,7 +769,7 @@ fn leads_to(allow: &[String], path: &str) -> bool {
 /// [`exposed`] (the path as asked) this is the both-ends rule: a link inside an
 /// exposed area that points outside it serves nothing.
 fn lands_exposed(root: &Path, allow: &[String], path: &str) -> bool {
-    let Ok(target) = fs::resolve(root, path) else {
+    let Ok(target) = fantastic_fs::resolve(root, path) else {
         return false;
     };
     // a link that lands in the state folder serves nothing
@@ -786,7 +782,7 @@ fn lands_exposed(root: &Path, allow: &[String], path: &str) -> bool {
     }
     allow.iter().any(|s| {
         // an entry that itself leads out of the root exposes nothing
-        fs::resolve(root, s).is_ok_and(|entry| target.starts_with(&entry))
+        fantastic_fs::resolve(root, s).is_ok_and(|entry| target.starts_with(&entry))
     })
 }
 
@@ -812,7 +808,7 @@ pub(crate) fn gate_path(
         Ok(r) => r,
         Err(e) => return Some(e),
     };
-    if let Err(e) = fs::resolve(r, path) {
+    if let Err(e) = fantastic_fs::resolve(r, path) {
         return Some(rf::refusal(rf::TRANSPORT_ERROR, e));
     }
     // BOTH ends: the path as asked AND the file it lands on.
@@ -974,7 +970,7 @@ fn list_reply(agent_id: &AgentId, root: &Result<PathBuf, String>, a: &verbs::Lis
     };
     let mut files: Vec<Value> = Vec::new();
     for entry in entries {
-        let name = fs::file_name(&entry);
+        let name = fantastic_fs::file_name(&entry);
         // The entry's path AS A CALLER NAMES IT — under the listed dir, links not
         // followed (the normalised path joined with the entry name), so an
         // exposed symlinked dir lists what it serves.
@@ -1013,13 +1009,13 @@ enum Listing {
 }
 
 fn list_entries(root: &Path, path: &str) -> Result<Listing, String> {
-    if !fs::exists(root, path)? {
+    if !fantastic_fs::exists(root, path)? {
         return Ok(Listing::Absent);
     }
-    if !fs::is_dir(root, path)? {
+    if !fantastic_fs::is_dir(root, path)? {
         return Ok(Listing::NotADir);
     }
-    Ok(Listing::Entries(fs::list_dir(root, path)?))
+    Ok(Listing::Entries(fantastic_fs::list_dir(root, path)?))
 }
 
 /// `delete path recursive?` — a file, an EMPTY dir, or (`recursive:true`) a
@@ -1039,7 +1035,7 @@ fn delete_reply(root: &Result<PathBuf, String>, a: &verbs::Delete, readonly: boo
         Err(e) => return e,
     };
     // `exists` follows symlinks — a DANGLING link is still a deletable name.
-    match (fs::exists(root, path_str), fs::is_symlink(root, path_str)) {
+    match (fantastic_fs::exists(root, path_str), fantastic_fs::is_symlink(root, path_str)) {
         (Ok(false), Ok(false)) => {
             let mut v = rf::refusal(
                 rf::NOT_FOUND,
@@ -1051,7 +1047,7 @@ fn delete_reply(root: &Result<PathBuf, String>, a: &verbs::Delete, readonly: boo
         (Err(e), _) | (_, Err(e)) => return rf::refusal(rf::TRANSPORT_ERROR, e),
         _ => {}
     }
-    match fs::remove(root, path_str, a.recursive) {
+    match fantastic_fs::remove(root, path_str, a.recursive) {
         Ok(()) => json!({"path": path_str, "deleted": true}),
         Err(e) => rf::refusal(rf::TRANSPORT_ERROR, e),
     }
@@ -1073,7 +1069,7 @@ fn rename_reply(root: &Result<PathBuf, String>, a: &verbs::Rename, readonly: boo
         Ok(r) => r,
         Err(e) => return e,
     };
-    match fs::exists(root, old) {
+    match fantastic_fs::exists(root, old) {
         Ok(true) => {}
         Ok(false) => {
             let mut v = rf::refusal(
@@ -1085,7 +1081,7 @@ fn rename_reply(root: &Result<PathBuf, String>, a: &verbs::Rename, readonly: boo
         }
         Err(e) => return rf::refusal(rf::TRANSPORT_ERROR, e),
     }
-    match fs::rename(root, old, new) {
+    match fantastic_fs::rename(root, old, new) {
         Ok(()) => json!({"old_path": old, "new_path": new}),
         Err(e) => rf::refusal(rf::TRANSPORT_ERROR, e),
     }
@@ -1103,7 +1099,7 @@ fn mkdir_reply(root: &Result<PathBuf, String>, a: &verbs::Mkdir, readonly: bool)
         Ok(r) => r,
         Err(e) => return e,
     };
-    match fs::mkdir(root, path_str) {
+    match fantastic_fs::mkdir(root, path_str) {
         Ok(()) => json!({"path": path_str, "created": true}),
         Err(e) => rf::refusal(rf::TRANSPORT_ERROR, e),
     }
