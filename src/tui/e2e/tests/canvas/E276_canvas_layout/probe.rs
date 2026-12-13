@@ -32,8 +32,10 @@ fn rounded(r: Option<fantastic_e2e::cdp::Rect>) -> Value {
 
 /// The three boxes now: kernels column, agents column, canvas.
 async fn boxes(ui: &Ui<'_>) -> Result<(Value, Value, Value)> {
-    let sb = ui.sidebar();
-    Ok((rounded(sb.toggle("kernels").rect().await?), rounded(sb.toggle("agents").rect().await?), rounded(ui.canvas().pane().rect().await?)))
+    // each column is the sidebar's part of that agent (its control, its list and its separator), not its control alone
+    let kernels = ui.at(&[fantastic_e2e::ui::Q::agent("kernels")]);
+    let agents = ui.at(&[fantastic_e2e::ui::Q::agent("agents")]);
+    Ok((rounded(kernels.rect().await?), rounded(agents.rect().await?), rounded(ui.canvas().pane().rect().await?)))
 }
 
 async fn open_of(ui: &Ui<'_>, id: &str) -> Result<String> {
@@ -46,7 +48,7 @@ async fn toggle(ui: &Ui<'_>, id: &str, to: &str) -> Result<bool> {
     // the canvas's box settles on the page's width: its left edge meets the last column's right edge
     ui.until(10.0, || async {
         let (_, a, c) = boxes(ui).await?;
-        Ok(a.is_object() && c.is_object() && (n(&c, "x") - n(&a, "r")).abs() <= 1.0)
+        Ok(a.is_object() && c.is_object() && (n(&c, "x") - n(&a, "r")).abs() < 1.0)
     })
     .await
 }
