@@ -2,17 +2,17 @@
 //!
 //! Why whole product: real SIGTERM signals are sent to the kernel process with a call in flight, and exit codes, the lock and the run file are read.
 //!
-//! A stub model never answers, so a call is in flight at the stop (a `complete` sent to the
-//! provider, `ai_provider`: a chat completes through its provider).
+//! A stub model never answers, so a call is in flight at the stop: a chat seeded under the canvas
+//! (its provider line declared in its own record) is sent a message through the page's route, and
+//! its pass puts a `complete` in flight at its provider.
 //! a) SIGTERM: the kernel's clean stop runs (waits the quiet period), exits 0 inside
 //!    the 15 s grace, the lock and the run file gone.
 //! b) SIGTERM, then, once a call is refused (the stop has begun), SIGTERM again: the second
 //!    exits 1 at once, lock and run file gone.
 
 use fantastic_e2e::browser::canvas::tail_of;
-use fantastic_e2e::browser::host_proc::Proc;
 use fantastic_e2e::browser::ordered_checks::Checks;
-use fantastic_e2e::browser::rig::Rig;
+use fantastic_e2e::browser::rig::{Rig, FOLDER};
 use fantastic_e2e::mocks::{Mock, Plan, DONE};
 use fantastic_e2e::oslayer::read_lossy;
 use fantastic_e2e::probe::{Ctx, Probe};
@@ -25,29 +25,31 @@ use std::time::{Duration, Instant};
 
 pub const PROBE: Probe = Probe { id: "bounded_stop", endpoints: &[], roster: &[], run: |ctx| Box::pin(main(ctx)) };
 
-/// The `complete` the sender puts in flight at the provider.
-fn complete() -> Value {
-    json!({"target": "ai_provider", "payload": {"type": "complete", "rid": "r562", "model": "stub", "knobs": {"max_tokens": 4096},
-                                                 "messages": [{"role": "user", "content": "hello"}]}})
+/// The seeded chat, and its provider beneath it.
+const CHAT: &str = "c562";
+
+/// The chat and its provider as record files, every line declared in the records themselves.
+fn seed_chat(rig: &Rig, stub_url: &str) -> Result<()> {
+    let provider = format!("{CHAT}_provider");
+    let mem = json!({"call": ["append", "read", "copy", "search"]});
+    let chat = json!({"id": CHAT, "handler_module": "ai_chat.tools", "model": "stub", "context_window": 32768, "max_tokens": 4096,
+        "memory_store_id": "memory", "file_bridge_id": "prompt_file", "system_prompt_file": "prompt.md", "provider_id": provider,
+        "can": {"memory": mem, "prompt_file": {"call": ["read", "watch"]}, provider.as_str(): {"call": ["complete", "watch", "capabilities"]}}});
+    let backend = json!({"id": provider, "handler_module": "vllm_backend.tools", "endpoint": stub_url, "model": "stub", "context_window": 32768,
+        "kv_slots": 4, "kv_overflow": "evict", "memory_store_id": "memory", "can": {"memory": mem}});
+    rig.seed_host_agent(FOLDER, &chat)?;
+    rig.seed_host_agent(&format!("{FOLDER}/agents/{CHAT}"), &backend)
 }
 
-/// `fantastic send` of a call to the provider, then wait (60 s) until the stub has seen a POST past `n`.
-async fn in_flight(rig: &Rig, stub: &Mock, n: usize) -> Result<Proc> {
-    let out = std::fs::OpenOptions::new().create(true).append(true).open(rig.art.join("send.log"))?;
-    let err = out.try_clone()?;
-    let mut cmd = Command::new(&rig.binary);
-    cmd.arg("send").arg(complete().to_string()).current_dir(&rig.proj).envs(rig.env()).stdin(Stdio::null()).stdout(out).stderr(err);
-    let p = Proc::spawn(&mut cmd)?;
+/// A message to the chat through the page's route, then wait (60 s) until the stub has seen a POST past `n`.
+async fn in_flight(rig: &Rig, stub: &Mock, n: usize) -> Result<()> {
+    let sent = rig.cell_call(CHAT, json!({"type": "send", "text": "hello"})).await?;
+    if sent.get("error").is_some() {
+        return Err(format!("the chat refused the message: {sent}").into());
+    }
     // the stub's own arrivals wake the read; 60 s is the guard
     stub.until(|m| m.posts() > n, Duration::from_secs(60)).await;
-    Ok(p)
-}
-
-/// The `mcp` leg's lines `held`, plus a line to call `complete` on the provider.
-fn with_complete(held: &Value) -> Value {
-    let mut can = if held.is_object() { held.clone() } else { json!({}) };
-    can["ai_provider"] = json!({"call": ["complete"]});
-    can
+    Ok(())
 }
 
 /// A cheap call (the leg reflects itself).
@@ -71,13 +73,7 @@ async fn until_refused(rig: &Rig, guard: Duration) -> Result<(bool, String)> {
     Ok((false, said))
 }
 
-async fn reap(mut p: Proc) {
-    if p.wait(10.0).await.is_none() {
-        p.stop().await;
-    }
-}
-
-async fn run(rig: &mut Rig, stub: &Mock, senders: &mut Vec<Proc>, r: &mut Checks, info: &mut Map<String, Value>) -> Result<()> {
+async fn run(rig: &mut Rig, stub: &Mock, r: &mut Checks, info: &mut Map<String, Value>) -> Result<()> {
     let lock = rig.proj.join(".fantastic").join("lock.yaml");
     let runf = rig.proj.join(".fantastic").join("cli").join("canvas.yaml");
     // first boot creates the root AI: a chat `ai` and its provider `ai_provider` (the model's endpoint, #615)
@@ -85,19 +81,14 @@ async fn run(rig: &mut Rig, stub: &Mock, senders: &mut Vec<Proc>, r: &mut Checks
     let mut first = rig.launch(&args).await?;
     first.stop().await;
     rig.patch_host_agent("ai_provider", &json!({"model": "stub", "context_window": 32768, "kv_slots": 4, "kv_overflow": "evict"}))?;
-    // `send` speaks as the `mcp` leg, which holds no line on the provider (#752): the
-    // operator writes it one, beside the lines it holds, and its parent `web` the same
-    // (a line is capped by the parent's, #842)
-    for leg in ["web", "mcp"] {
-        let held = rig.host_record(leg).map(|r| r["can"].clone()).ok_or("no web or mcp record")?;
-        rig.patch_host_agent(leg, &json!({"can": with_complete(&held)}))?;
-    }
+    // the chat that puts the call in flight is seeded whole, with its own lines
+    seed_chat(rig, &stub.url())?;
 
     // a) a clean stop with a call in flight
     let mut host = rig.launch(&["canvas".to_string()]).await?;
     r.set("a0 the lock and the run file exist while it runs", lock.exists() && runf.exists());
     let n = stub.posts();
-    senders.push(in_flight(rig, stub, n).await?);
+    in_flight(rig, stub, n).await?;
     r.set("a1 the model call is in flight (a POST arrived)", stub.posts() > n);
     let t0 = Instant::now();
     host.term();
@@ -109,14 +100,11 @@ async fn run(rig: &mut Rig, stub: &Mock, senders: &mut Vec<Proc>, r: &mut Checks
     r.set("a4 under the grace", dt < 15.0);
     r.set("a5 the lock is released", !lock.exists());
     r.set("a6 the run file is removed", !runf.exists());
-    if let Some(s) = senders.pop() {
-        reap(s).await;
-    }
 
     // b) a second signal
     let mut host = rig.launch(&["canvas".to_string()]).await?;
     let n = stub.posts();
-    senders.push(in_flight(rig, stub, n).await?);
+    in_flight(rig, stub, n).await?;
     r.set("b0 the model call is in flight (a POST arrived)", stub.posts() > n);
     host.term();
     // the second must land after the first was taken: the kernel's own answer is the mark
@@ -133,9 +121,6 @@ async fn run(rig: &mut Rig, stub: &Mock, senders: &mut Vec<Proc>, r: &mut Checks
     r.set("b2 at once", dt2 < 3.0);
     r.set("b3 the lock is released", !lock.exists());
     r.set("b4 the run file is removed", !runf.exists());
-    if let Some(s) = senders.pop() {
-        reap(s).await;
-    }
     Ok(())
 }
 
@@ -147,8 +132,7 @@ async fn main(ctx: Ctx) -> Result<Outcome> {
     let stub = Mock::vllm("stub").await?;
     stub.set_script(|_| (DONE.to_string(), Plan::stalled(120.0)));
     let (mut r, mut info) = (Checks::default(), Map::new());
-    let mut senders: Vec<Proc> = Vec::new();
-    let res = run(&mut rig, &stub, &mut senders, &mut r, &mut info).await;
+    let res = run(&mut rig, &stub, &mut r, &mut info).await;
     rig.stop().await;
     if !r.all() || res.is_err() {
         // the evidence of a call that never reached the model: what `send` said, what the host said last
@@ -156,7 +140,6 @@ async fn main(ctx: Ctx) -> Result<Outcome> {
         println!("send.log:\n{}", if sl.exists() { tail_of(&read_lossy(&sl), 1500) } else { "(none)".to_string() });
         println!("host log (tail):\n{}", tail_of(&read_lossy(&rig.log), 1500));
     }
-    drop(senders);
     stub.stop();
     res?;
     rig.summary.insert("checks".into(), r.to_value());
@@ -169,24 +152,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_leg_keeps_its_lines_and_gains_complete_on_the_provider() {
-        let held = json!({"cli_credentials": {"call": ["set"]}});
-        let can = with_complete(&held);
-        assert_eq!(can["cli_credentials"], held["cli_credentials"]);
-        assert_eq!(can["ai_provider"], json!({"call": ["complete"]}));
-        assert_eq!(with_complete(&Value::Null), json!({"ai_provider": {"call": ["complete"]}}));
-    }
-
-    #[test]
     fn the_ping_is_a_reflect_of_the_leg_itself() {
         assert_eq!(ping(), json!({"target": "mcp", "payload": {"type": "reflect"}}));
-    }
-
-    #[test]
-    fn the_call_in_flight_is_a_complete_to_the_provider() {
-        let c = complete();
-        assert_eq!(c["target"], "ai_provider");
-        assert_eq!(c["payload"]["type"], "complete");
-        assert_eq!(c["payload"]["knobs"]["max_tokens"], 4096);
     }
 }
