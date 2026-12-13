@@ -203,4 +203,49 @@ mod tests {
         let inside = Rect::new(1, 1, KERNELS_W - 2, 12);
         assert_eq!(row_at(rows.len(), 0, inside, 0), None, "the border row above the column");
     }
+
+    fn tile_mark(buf: &Buffer, slot: usize) -> String {
+        format!("{}{}", cell(buf, 2, rail_y(slot) + 1), cell(buf, 3, rail_y(slot) + 1))
+    }
+
+    #[test]
+    fn the_current_kernel_alone_is_one_tile_marked_as_this_kernel() {
+        let mut app = crate::ui::frame::tests::app();
+        app.reflects.insert("kernels".into(), json!({"kernels": [{"guid": "g-here", "name": "demo", "here": true}]}));
+        let rows = rows_of(&app);
+        assert_eq!(rows.iter().map(|r| (r.name.as_str(), r.here)).collect::<Vec<_>>(), [("demo", true)]);
+        let area = Rect::new(0, 0, KERNELS_W - 2, 12);
+        let mut buf = Buffer::empty(area);
+        render(&mut buf, area, &rows, 0, false);
+        assert_eq!((tile_mark(&buf, 0), cell(&buf, 0, rail_y(0) + 1)), ("DE".to_string(), "◆".to_string()), "this kernel: its mark and ◆");
+        assert_eq!(tile_mark(&buf, 1), "  ", "no second tile");
+        // the list agent not read yet: no tile, the column says it is waiting for it
+        app.reflects.clear();
+        let mut buf = Buffer::empty(area);
+        render(&mut buf, area, &rows_of(&app), 0, false);
+        assert_eq!(cell(&buf, 1, 0), "…");
+    }
+
+    #[test]
+    fn a_kernel_that_stops_answering_leaves_the_column_and_the_highlight_stays_in_it() {
+        use crossterm::event::KeyModifiers;
+        let mut app = crate::ui::frame::tests::app();
+        let here = json!({"guid": "g-here", "name": "demo", "here": true});
+        app.reflects.insert("kernels".into(), json!({"kernels": [here, {"guid": "99aabbccdd", "via": "ws"}]}));
+        app.ksel = 1;
+        assert_eq!(rows_of(&app).len(), 2, "connected: listed");
+        // the list holds only kernels the kernel has a live route to: one that stopped
+        // answering is gone from its next reflect, and from the column
+        app.reflects.insert("kernels".into(), json!({"kernels": [here]}));
+        let rows = rows_of(&app);
+        assert_eq!(rows.iter().map(|r| r.guid.as_str()).collect::<Vec<_>>(), ["g-here"]);
+        let area = Rect::new(0, 0, KERNELS_W - 2, 12);
+        let mut buf = Buffer::empty(area);
+        render(&mut buf, area, &rows, app.ksel.min(rows.len() - 1), true);
+        assert_eq!(tile_mark(&buf, 1), "  ", "its tile is not drawn");
+        assert_eq!(cell(&buf, 0, rail_y(0) + 1), "▐", "the highlight falls back to the last tile left");
+        key(&mut app, KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+        assert_eq!(app.ksel, 0, "a key clamps the highlight into the shorter list");
+        assert_eq!(row_at(rows.len(), app.ksel, area, rail_y(1) + 1), None, "a click where its tile was lands on nothing");
+    }
 }

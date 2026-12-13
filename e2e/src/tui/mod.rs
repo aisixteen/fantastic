@@ -17,7 +17,9 @@
 //! (`{vllm_endpoint}` / `{vllm_model}` in the scenario), the key from `VLLM_API_KEY` or
 //! the file `VLLM_API_KEY_FILE` names, handed to the shell's environment only — never
 //! printed. A run may `seed:` host records before it starts (`[{path, record}]`, paths
-//! under the work dir) and set its own `timeout` (seconds; default 180).
+//! under the work dir), `remove:` paths under the work dir before it starts (a record's
+//! folder: the agent and its subtree are gone from the next launch), and set its own
+//! `timeout` (seconds; default 180).
 
 use crate::mcp::disk::{self, row_count, rows_text, tail};
 use crate::mcp::{client, is_executable, wait_for};
@@ -309,6 +311,29 @@ pub fn seed(cwd: &Path, items: &Value, subst: &[(String, String)]) -> crate::Res
     Ok(())
 }
 
+/// Delete paths under the work dir before a run (`remove:`), a folder with all it holds.
+/// A path that is not there fails, so a moved record is named rather than silently kept.
+///
+/// # Errors
+/// A path that is empty, absolute, climbs out of the work dir, or is not there.
+pub fn remove(cwd: &Path, items: &Value) -> crate::Result<()> {
+    for rel in list(items) {
+        let p = Path::new(&rel);
+        if p.as_os_str().is_empty() || !p.components().all(|c| matches!(c, std::path::Component::Normal(_))) {
+            return Err(format!("remove: {rel:?} is not a path under the work dir").into());
+        }
+        let at = cwd.join(p);
+        if at.is_dir() {
+            std::fs::remove_dir_all(&at)?;
+        } else if at.exists() {
+            std::fs::remove_file(&at)?;
+        } else {
+            return Err(format!("remove: {rel} is not there").into());
+        }
+    }
+    Ok(())
+}
+
 fn list(v: &Value) -> Vec<String> {
     v.as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_string).collect()
 }
@@ -471,6 +496,9 @@ async fn scenario_in(ctx: &Ctx, sc: &Value, name: &str, tmp: &Path, home: &Path)
         if let Some(items) = run.get("seed").filter(|s| !s.is_null()) {
             seed(&cwd, items, &subst)?;
         }
+        if let Some(items) = run.get("remove").filter(|s| !s.is_null()) {
+            remove(&cwd, items)?;
+        }
         let frames_dir = tmp.join(format!("frames-{rname}"));
         let script = tmp.join(format!("{rname}.script"));
         let mut text = subst_text(run["script"].as_str().unwrap_or(""), &subst);
@@ -590,6 +618,26 @@ async fn scenario_in(ctx: &Ctx, sc: &Value, name: &str, tmp: &Path, home: &Path)
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn remove_deletes_a_record_folder_under_the_work_dir_and_refuses_anything_else() {
+        let cwd = std::env::temp_dir().join(format!("e2e-tui-remove-{}", std::process::id()));
+        let rec = cwd.join(".fantastic/agents/sidebar/agents/kernels");
+        std::fs::create_dir_all(rec.join("agents/x")).unwrap();
+        std::fs::write(rec.join("agent.yaml"), "id: kernels\n").unwrap();
+        std::fs::write(cwd.join("note.txt"), "n").unwrap();
+        remove(&cwd, &json!([".fantastic/agents/sidebar/agents/kernels", "note.txt"])).unwrap();
+        assert!(!rec.exists() && !cwd.join("note.txt").exists(), "the folder with all it held, and a file");
+        assert!(cwd.join(".fantastic/agents/sidebar").is_dir(), "its parent stays");
+        let err = remove(&cwd, &json!([".fantastic/agents/sidebar/agents/kernels"])).unwrap_err().to_string();
+        assert!(err.contains("is not there"), "{err}");
+        for bad in ["", ".", "../outside", "/etc", ".fantastic/../../x"] {
+            let err = remove(&cwd, &json!([bad])).unwrap_err().to_string();
+            assert!(err.contains("not a path under the work dir"), "{bad}: {err}");
+        }
+        assert!(cwd.join(".fantastic").is_dir(), "a refused path deletes nothing");
+        std::fs::remove_dir_all(&cwd).unwrap();
+    }
 
     #[test]
     fn a_variant_is_its_sorted_features() {
