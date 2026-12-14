@@ -150,9 +150,7 @@ impl<'p> Chat<'p> {
     /// # Errors
     /// The input or the button is missing, covered, or the text did not read back.
     pub async fn say(&self, text: &str) -> crate::Result<()> {
-        let at = self.parts_path("text")?;
-        self.ui.at(&at).type_text(text).await?;
-        self.ui.at(&self.parts_path("send")?).click().await
+        self.type_and_press(text, "send").await
     }
 
     /// Type `text` into the chat's input and press "Send now" (#1103), the control that cuts the reply in flight.
@@ -160,9 +158,23 @@ impl<'p> Chat<'p> {
     /// # Errors
     /// The input or the control is missing, hidden, covered, or the text did not read back.
     pub async fn say_now(&self, text: &str) -> crate::Result<()> {
-        let at = self.parts_path("text")?;
-        self.ui.at(&at).type_text(text).await?;
-        self.ui.at(&self.parts_path("send-now")?).click().await
+        self.type_and_press(text, "send-now").await
+    }
+
+    /// Type `text`, press `button`, and see the send start: the page empties its input the moment a send starts, so
+    /// an input still holding the text means the press landed beside the button (the layout moved between finding its
+    /// point and the click). Only then is it pressed again, so a send can never go twice.
+    async fn type_and_press(&self, text: &str, button: &str) -> crate::Result<()> {
+        let input = self.ui.at(&self.parts_path("text")?);
+        input.type_text(text).await?;
+        let press = self.ui.at(&self.parts_path(button)?);
+        for _ in 0..3 {
+            press.click().await?;
+            if self.ui.pg.until_fn(5.0, || async { Ok(input.value().await?.is_some_and(|v| v.trim().is_empty())) }).await? {
+                return Ok(());
+            }
+        }
+        Err(format!("ui step `{button}` failed: three presses and the input still holds {:?}", input.value().await?).into())
     }
 
     /// The path to a part of this chat (its frame, then the part), for an agent-scoped chat; a chat by order has none.

@@ -42,14 +42,20 @@ fn seed_chat(rig: &Rig, stub_url: &str) -> Result<()> {
 }
 
 /// A message to the chat through the page's route, then wait (60 s) until the stub has seen a POST past `n`.
-async fn in_flight(rig: &Rig, stub: &Mock, n: usize) -> Result<()> {
+/// What the send answered and, when no POST came within the guard, the chat's own state then
+/// (so a send that never reached the model says where it stopped).
+async fn in_flight(rig: &Rig, stub: &Mock, n: usize) -> Result<Value> {
     let sent = rig.cell_call(CHAT, json!({"type": "send", "client_id": "cli", "text": "hello"})).await?;
     if sent.get("error").is_some() {
         return Err(format!("the chat refused the message: {sent}").into());
     }
     // the stub's own arrivals wake the read; 60 s is the guard
     stub.until(|m| m.posts() > n, Duration::from_secs(60)).await;
-    Ok(())
+    if stub.posts() > n {
+        return Ok(json!({"sent": sent}));
+    }
+    let state = rig.cell_call(CHAT, json!({"type": "reflect"})).await?;
+    Ok(json!({"sent": sent, "no POST; the chat then": state}))
 }
 
 /// A cheap call (the leg reflects itself).
@@ -92,7 +98,8 @@ async fn run(rig: &mut Rig, stub: &Mock, r: &mut Checks, info: &mut Map<String, 
     info.insert("a0".into(), json!({"lock": lock.exists(), "run_file": runf.exists()}));
     r.set("a0 the lock and the run file exist while it runs", up);
     let n = stub.posts();
-    in_flight(rig, stub, n).await?;
+    let a_send = in_flight(rig, stub, n).await?;
+    info.insert("a send".into(), a_send);
     r.set("a1 the model call is in flight (a POST arrived)", stub.posts() > n);
     let t0 = Instant::now();
     host.term();
@@ -111,7 +118,8 @@ async fn run(rig: &mut Rig, stub: &Mock, r: &mut Checks, info: &mut Map<String, 
     let n = stub.posts();
     let mut host = rig.launch(&["canvas".to_string()]).await?;
     info.insert("b posts at boot".into(), json!([n, stub.posts()]));
-    in_flight(rig, stub, n).await?;
+    let b_send = in_flight(rig, stub, n).await?;
+    info.insert("b send".into(), b_send);
     info.insert("b posts after send".into(), json!(stub.posts()));
     r.set("b0 the model call is in flight (a POST arrived)", stub.posts() > n);
     host.term();

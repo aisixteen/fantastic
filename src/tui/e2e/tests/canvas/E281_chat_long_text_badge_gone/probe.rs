@@ -80,6 +80,8 @@ async fn drive(rig: &Rig, stub: &Mock, pg: &Page, r: &mut Checks, info: &mut Map
     }
     chat.say(&format!("long {}", "x".repeat(LEN))).await?;
     until(pg, |g| g["agent"].as_array().is_some_and(|a| a.iter().any(|m| m.as_str().is_some_and(|t| t.starts_with("yyyy")))), 30.0).await?;
+    // both bubbles drawn: the user's and the answer (the answer row can be read before its bubble is laid out)
+    pg.until_fn(10.0, || async { Ok(chat.bubble_fit(LEN).await?["n"].as_i64().is_some_and(|n| n >= 2)) }).await?;
     let fit = chat.bubble_fit(LEN).await?;
     info.insert(format!("{tag} fit"), fit.clone());
     r.set(&format!("{tag}: a) 400 unbroken characters in both bubbles stay inside the bubble and the column"), fit["n"].as_i64().is_some_and(|n| n >= 2) && fit["column_fits"] == json!(true) && fit["bubbles_fit"] == json!(true));
