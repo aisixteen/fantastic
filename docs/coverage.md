@@ -383,40 +383,56 @@ Copied from #351. Ticked only where the missing test was verified on `main`; #11
 
 ## Unit coverage per crate and package
 
-Not yet measured. No `cargo llvm-cov` run has been recorded; the numbers will be added when measured, and never estimated.
+Measured 2026-12-14 with `scripts/coverage/llvm-cov.sh` (`cargo llvm-cov --summary-only`, debug, Linux rig) at the head of this branch. Lines and branches per crate; `n/a` = no branch data (branch coverage needs nightly).
 
 | unit | line coverage | branch coverage |
 |---|---|---|
-| Rust `fantastic-bundle` | not yet measured | not yet measured |
-| Rust `fantastic-cli` | not yet measured | not yet measured |
-| Rust `fantastic-io-bridge` | not yet measured | not yet measured |
-| Rust `fantastic-kernel` | not yet measured | not yet measured |
-| Rust `fantastic-ai-core` | not yet measured | not yet measured |
-| Rust `fantastic-anthropic-backend` | not yet measured | not yet measured |
-| Rust `fantastic-bridge` | not yet measured | not yet measured |
-| Rust `fantastic-core` | not yet measured | not yet measured |
-| Rust `fantastic-credential-store` | not yet measured | not yet measured |
-| Rust `fantastic-exec-bridge` | not yet measured | not yet measured |
-| Rust `fantastic-file` | not yet measured | not yet measured |
-| Rust `fantastic-foundation-models-backend` | not yet measured | not yet measured |
-| Rust `fantastic-mcp-client` | not yet measured | not yet measured |
-| Rust `fantastic-ollama-backend` | not yet measured | not yet measured |
-| Rust `fantastic-py-agent` | not yet measured | not yet measured |
-| Rust `fantastic-ram-store` | not yet measured | not yet measured |
-| Rust `fantastic-responses-backend` | not yet measured | not yet measured |
-| Rust `fantastic-scenario-probes` | not yet measured | not yet measured |
-| Rust `fantastic-scheduler` | not yet measured | not yet measured |
-| Rust `fantastic-sqlite-store` | not yet measured | not yet measured |
-| Rust `fantastic-static-loader` | not yet measured | not yet measured |
-| Rust `fantastic-vllm-backend` | not yet measured | not yet measured |
-| Rust `fantastic-web` | not yet measured | not yet measured |
-| Rust `fantastic-web-rest` | not yet measured | not yet measured |
-| Rust `fantastic-web-ws` | not yet measured | not yet measured |
-| Rust `fantastic-home` | not yet measured | not yet measured |
-| Rust `fantastic-canvas-page` | not yet measured | not yet measured |
-| Rust `fantastic-user` | not yet measured | not yet measured |
-| Rust `fantastic-user-home-store` | not yet measured | not yet measured |
-| Rust `fantastic-web-mcp` | not yet measured | not yet measured |
+| Rust `fantastic-bundle` | 83.41% | n/a |
+| Rust `fantastic-cli` | 97.78% | n/a |
+| Rust `fantastic-io-bridge` | 79.74% | n/a |
+| Rust `fantastic-kernel` | 85.97% | n/a |
+| Rust `fantastic-ai-core` | 53.06% | n/a |
+| Rust `fantastic-anthropic-backend` | 94.35% | n/a |
+| Rust `fantastic-bridge` | 91.68% | n/a |
+| Rust `fantastic-core` | 92.6% | n/a |
+| Rust `fantastic-credential-store` | 73.63% | n/a |
+| Rust `fantastic-exec-bridge` | 94.94% | n/a |
+| Rust `fantastic-file` | 96.83% | n/a |
+| Rust `fantastic-foundation-models-backend` | 93.08% | n/a |
+| Rust `fantastic-mcp-client` | 79.98% | n/a |
+| Rust `fantastic-ollama-backend` | 97.46% | n/a |
+| Rust `fantastic-py-agent` | 89.53% | n/a |
+| Rust `fantastic-ram-store` | 86.46% | n/a |
+| Rust `fantastic-responses-backend` | 88.41% | n/a |
+| Rust `fantastic-scenario-probes` | 74.29% | n/a |
+| Rust `fantastic-scheduler` | 93.91% | n/a |
+| Rust `fantastic-sqlite-store` | 87.84% | n/a |
+| Rust `fantastic-static-loader` | 96.19% | n/a |
+| Rust `fantastic-vllm-backend` | 94.75% | n/a |
+| Rust `fantastic-web` | 90.64% | n/a |
+| Rust `fantastic-web-rest` | 64% | n/a |
+| Rust `fantastic-web-ws` | 79.31% | n/a |
+| Rust `fantastic-home` | 96.44% | n/a |
+| Rust `fantastic-canvas-page` | 84.87% | n/a |
+| Rust `fantastic-user` | 81.1% | n/a |
+| Rust `fantastic-user-home-store` | 93.45% | n/a |
+| Rust `fantastic-web-mcp` | 84.6% | n/a |
+| Rust `fantastic-ai` | 96.09% | n/a |
+| Rust `fantastic-exec` | 2.06% | n/a |
+| Rust `fantastic-fs` | 59.91% | n/a |
+| Rust `fantastic-mail` | 81.99% | n/a |
+| Rust `fantastic-memory-rows` | 0% | n/a |
+| Rust `fantastic-openai-backend` | 87.85% | n/a |
+| Rust `fantastic-ratatui` | 90.65% | n/a |
+| Rust `fantastic-stdio-backend` | 91.23% | n/a |
+| Rust `fantastic-agents` | 97.28% | n/a |
+| Rust `fantastic-canvas` | 74.56% | n/a |
+| Rust `fantastic-host` | 61.9% | n/a |
+| Rust `fantastic-kernels` | 90.28% | n/a |
+| Rust `fantastic-setup` | 57.34% | n/a |
+| Rust `fantastic-sidebar` | 87.77% | n/a |
+| Rust `fantastic-tui` | 75.12% | n/a |
+| Rust `fantastic-view-group` | 86.15% | n/a |
 | TS canvas (`c8`) | not yet measured | not yet measured |
 
 ## Unreached public functions, verb handlers and error paths
