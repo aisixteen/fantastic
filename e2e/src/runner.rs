@@ -74,11 +74,13 @@ pub struct Args {
     pub short_first: bool,
     /// `--dry-run`.
     pub dry_run: bool,
+    /// `--rerun-changed`: only the last run's failed tests and the new or changed ones.
+    pub rerun_changed: bool,
 }
 
 /// The flags.
 pub const USAGE: &str = "usage: fantastic-e2e [--lanes N] [--group G]… [--id ID]… [--runtime R]… \
-[--exclude-runtime R]… [--free] [--no-model] [--shard i/n] [--list] [--order long|short] [--dry-run]\n\
+[--exclude-runtime R]… [--free] [--no-model] [--shard i/n] [--list] [--order long|short] [--dry-run] [--rerun-changed]\n\
        fantastic-e2e probe <test dir>   (one probe, in this process: RUNTIME=… as the launcher sets it)";
 
 /// Parse the launcher's flags.
@@ -102,6 +104,7 @@ pub fn parse_args(argv: &[String]) -> Result<Args> {
             "--shard" => a.shard = Some(val()?),
             "--list" => a.list = true,
             "--dry-run" => a.dry_run = true,
+            "--rerun-changed" => a.rerun_changed = true,
             "--order" => match val()?.as_str() {
                 "long" => a.short_first = false,
                 "short" => a.short_first = true,
@@ -564,6 +567,17 @@ async fn launch(h: &crate::Harness, argv: &[String], reg: &'static Registry) -> 
             }
         };
     }
+    // `--rerun-changed`: narrow to the last run's failed tests and the new or changed ones.
+    let mut last = None;
+    let mut why = BTreeMap::new();
+    if a.rerun_changed {
+        let l = crate::rerun::last_run(&e2e.join("runs"))?;
+        let changed = crate::rerun::changed_paths(&repo, &l.head)?;
+        why = crate::rerun::pick(&all, &l.states, &changed);
+        picked.retain(|t| why.contains_key(&t.name()));
+        println!("═══ rerun-changed since {} ({}): {} to run of {} selected", l.head, l.dir.display(), picked.len(), base.len());
+        last = Some(l);
+    }
     let order = |v: Vec<TestCase>| if a.short_first { suite::shortest_first(v) } else { suite::longest_first(v) };
     let pool: Vec<TestCase> = order(picked.iter().filter(|t| !t.exclusive()).cloned().collect());
     let alone: Vec<TestCase> = order(picked.iter().filter(|t| t.exclusive()).cloned().collect());
@@ -593,6 +607,10 @@ async fn launch(h: &crate::Harness, argv: &[String], reg: &'static Registry) -> 
             println!("shard selects nothing");
             return Ok(0);
         }
+        if a.rerun_changed {
+            println!("nothing failed, new or changed since the last run");
+            return Ok(0);
+        }
         println!("nothing selected");
         return Ok(1);
     }
@@ -614,6 +632,9 @@ async fn launch(h: &crate::Harness, argv: &[String], reg: &'static Registry) -> 
 
     let logdir = e2e.join("runs").join(oslayer::stamp());
     std::fs::create_dir_all(&logdir)?;
+    if let Ok(h) = crate::rerun::head(&repo) {
+        std::fs::write(logdir.join("HEAD"), format!("{h}\n"))?;
+    }
     println!("═══ {} tests · {} lanes · {}/{}", picked.len(), a.lanes, bk.name, bk.model);
     println!("═══ logs: {}\n", logdir.display());
     // BUILD EACH KERNEL ONCE, HERE — not once per cell, where concurrent builds would
@@ -697,6 +718,9 @@ async fn launch(h: &crate::Harness, argv: &[String], reg: &'static Registry) -> 
         let _ = child.wait().await;
     }
     let results = run.results.lock().expect("results").clone();
+    let ran: BTreeMap<String, (String, String)> = results.iter().map(|(n, r)| (n.clone(), (r.state.to_string(), r.note.clone()))).collect();
+    let head = crate::rerun::head(&repo).unwrap_or_default();
+    std::fs::write(logdir.join("COVERAGE.txt"), crate::rerun::coverage(&all, &ran, &why, last.as_ref(), &head))?;
     report(&results, &logdir, began.elapsed().as_secs_f64())
 }
 
@@ -907,6 +931,8 @@ mod tests {
         let s = |v: &[&str]| v.iter().map(|x| (*x).to_string()).collect::<Vec<_>>();
         let a = parse_args(&s(&["--lanes", "999", "--group", "kernel", "--id", "E112", "--no-model", "--order", "short"])).unwrap();
         assert_eq!((a.lanes, a.groups.as_slice(), a.ids.as_slice(), a.no_model, a.short_first), (999, &s(&["kernel"])[..], &s(&["E112"])[..], true, true));
+        assert!(parse_args(&s(&["--rerun-changed"])).unwrap().rerun_changed);
+        assert!(!parse_args(&s(&[])).unwrap().rerun_changed);
         assert!(parse_args(&s(&["--bogus"])).is_err());
         assert!(parse_args(&s(&["--lanes"])).is_err());
     }
