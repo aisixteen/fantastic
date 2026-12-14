@@ -57,6 +57,22 @@ mod tests {
     /// 2026-12-14): a check that finds no `kernel.yaml` passes every roster (#928).
     const MIN_ROSTERED: usize = 4;
 
+    /// Why the roster check compared too few `kernel.yaml` files of `all`, or `None`.
+    fn roster_floor(all: &[TestCase]) -> Option<String> {
+        let n = all.iter().filter(|t| t.dir.join("kernel.yaml").is_file() && PROBES.iter().any(|(rel, _)| *rel == t.rel)).count();
+        (n < MIN_ROSTERED).then(|| format!("the roster check compared {n} kernel.yaml files, fewer than {MIN_ROSTERED}: a scan that reads nothing proves nothing"))
+    }
+
+    /// THE EMPTY-SCAN CONTROL of the roster floor (#928): no test cells, and the cells with no
+    /// `kernel.yaml`, fail it.
+    #[test]
+    fn an_empty_roster_scan_fails_the_floor() {
+        assert!(roster_floor(&[]).is_some_and(|m| m.contains("compared 0 kernel.yaml files")));
+        let mut bare = suite()[0].clone();
+        bare.dir = std::env::temp_dir();
+        assert!(roster_floor(&vec![bare; 10]).is_some());
+    }
+
     fn suite() -> Vec<TestCase> {
         let h = fantastic_e2e::Harness::base();
         load(&h.repo, &h.test_roots).unwrap()
@@ -69,8 +85,7 @@ mod tests {
         let all = suite();
         assert!(all.len() >= MIN_TESTS, "the guard read {} test cells, fewer than {MIN_TESTS}: a scan that reads nothing proves nothing", all.len());
         assert!(PROBES.len() >= MIN_PROBES, "{} probes are compiled in, fewer than {MIN_PROBES}", PROBES.len());
-        let rostered = all.iter().filter(|t| t.dir.join("kernel.yaml").is_file() && PROBES.iter().any(|(rel, _)| *rel == t.rel)).count();
-        assert!(rostered >= MIN_ROSTERED, "the roster check compared {rostered} kernel.yaml files, fewer than {MIN_ROSTERED}: a scan that reads nothing proves nothing");
+        assert_eq!(roster_floor(&all), None);
         assert_eq!(check_registry(&all, PROBES), Vec::<String>::new());
         assert!(check_muted(&all).is_empty());
         assert!(check_rosters(&all, PROBES).is_empty());

@@ -21,12 +21,18 @@ fn graph() -> BTreeMap<String, BTreeSet<String>> {
     let lock = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.lock"))
         .expect("Cargo.lock: run `cargo build` first");
     let out = parse(&lock);
-    assert!(
-        out.len() >= MIN_PACKAGES,
-        "the walk read {} packages, fewer than {MIN_PACKAGES}: a scan that reads nothing proves nothing",
-        out.len()
-    );
+    assert_eq!(floor(&out), None);
     out
+}
+
+/// Why the graph `g` holds too few packages for the walk, or `None`.
+fn floor(g: &BTreeMap<String, BTreeSet<String>>) -> Option<String> {
+    (g.len() < MIN_PACKAGES).then(|| {
+        format!(
+            "the walk read {} packages, fewer than {MIN_PACKAGES}: a scan that reads nothing proves nothing",
+            g.len()
+        )
+    })
 }
 
 /// `lock` as `package name -> the names it depends on`, every version of a name merged.
@@ -127,5 +133,9 @@ fn a_planted_dependency_is_found_through_a_middle_crate() {
     let g = parse(lock);
     assert!(closure(&g, "fantastic-tui").contains("fantastic-system"));
     assert!(!closure(&g, "alone").contains("fantastic-system"));
-    assert_eq!(parse("").len(), 0, "an empty lockfile reads as no package, which the floor refuses");
+    // the floor refuses an empty lockfile and a short one, and takes one at the floor
+    assert!(floor(&parse("")).is_some_and(|m| m.starts_with("the walk read 0 packages")));
+    assert!(floor(&g).is_some_and(|m| m.starts_with("the walk read 4 packages")));
+    let full: String = (0..MIN_PACKAGES).map(|i| format!("[[package]]\nname = \"p{i}\"\nversion = \"1\"\n\n")).collect();
+    assert_eq!(floor(&parse(&full)), None);
 }

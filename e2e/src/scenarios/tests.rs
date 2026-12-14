@@ -57,10 +57,22 @@ fn a_kernel_pass_with_a_ui_failure_names_the_broken_input_path() {
 /// fails here (#928).
 const MIN_SCENARIOS: usize = 1;
 
+/// Why `n` scenario folders is too few, or `None`.
+fn scenario_floor(n: usize) -> Option<String> {
+    (n < MIN_SCENARIOS).then(|| format!("{n} scenario folders, fewer than {MIN_SCENARIOS}: a scan that reads nothing proves nothing"))
+}
+
+/// THE EMPTY-SCAN CONTROL of the scenario floor (#928).
+#[test]
+fn an_empty_scenario_scan_fails_the_floor() {
+    assert!(scenario_floor(0).is_some_and(|m| m.starts_with("0 scenario folders")));
+    assert_eq!(scenario_floor(MIN_SCENARIOS), None);
+}
+
 #[test]
 fn every_scenario_folder_loads_and_names_its_ui_step_only_when_one_exists() {
     let all = load_all(&root_dir()).expect("the scenarios load");
-    assert!(all.len() >= MIN_SCENARIOS, "{} scenario folders, fewer than {MIN_SCENARIOS}: a scan that reads nothing proves nothing", all.len());
+    assert_eq!(scenario_floor(all.len()), None);
     for (id, _) in steps::STEPS {
         assert!(all.iter().any(|s| s.id == *id), "a UI step for {id}, which is no scenario");
     }
@@ -134,7 +146,7 @@ fn settles_and_rows_are_data_and_settles_match_the_calls() {
 fn the_scenario_tests_list_every_scenario_folder_as_a_case() {
     let h = crate::Harness::base();
     let all = load_all(&root_dir()).expect("the scenarios load");
-    assert!(all.len() >= MIN_SCENARIOS, "{} scenario folders, fewer than {MIN_SCENARIOS}", all.len());
+    assert_eq!(scenario_floor(all.len()), None);
     let ids: Vec<String> = all.iter().map(|s| s.id.clone()).collect();
     let suite = crate::suite::load(&h.repo, &h.test_roots).expect("the suite loads");
     for t in ["scenario_kernel", "scenario_ui"] {
