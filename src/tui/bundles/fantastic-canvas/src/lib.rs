@@ -1314,7 +1314,7 @@ pub(crate) mod create_tests {
         let store = cps::op(&h, "kernel", json!({"type": "create_agent", "parent_id": "kernel", "id": "memory", "handler_module": "fake_store.tools"}))
             .await;
         assert!(store.result.get("error").is_none(), "{:?}", store.result);
-        fantastic_kernel::test_support::grant(&h.kernel, fantastic_host::HUMAN, "memory", json!({"call": ["*"]}));
+        fantastic_kernel::test_support::grant(&h.kernel, fantastic_setup::testing::PERSON, "memory", json!({"call": ["*"]}));
         // the shell's own calls: the operator's
         let out = fantastic_kernel::send::as_operator(cps::run(|d| CanvasBundle::keep(&h, &By::Operator, &me, verbs::Keep { id: "helper".into(), name: Some("kept".into()) }, d))).await;
         assert_eq!(out["kept"], json!("helper"), "{out}");
@@ -1338,7 +1338,7 @@ pub(crate) mod create_tests {
         let store = cps::op(&h, "kernel", json!({"type": "create_agent", "parent_id": "kernel", "id": "memory", "handler_module": "fake_store.tools"}))
             .await;
         assert!(store.result.get("error").is_none(), "{:?}", store.result);
-        fantastic_kernel::test_support::grant(&h.kernel, fantastic_host::HUMAN, "memory", json!({"call": ["*"]}));
+        fantastic_kernel::test_support::grant(&h.kernel, fantastic_setup::testing::PERSON, "memory", json!({"call": ["*"]}));
         // what `spawn` hands over: the set-up's name, kept on the row (ai_settings reads it from here)
         // the shell's own calls: the operator's
         let out = fantastic_kernel::send::as_operator(cps::run(|d| CanvasBundle::keep_with(&h, &By::Operator, &me, "helper".into(), None, Some("mine".into()), d))).await;
@@ -1522,15 +1522,15 @@ pub(crate) mod create_tests {
     async fn a_canvas_names_its_chats_store_person_and_system_block() {
         let (h, dir) = host("chatfields").await;
         let f = ChatFields::of(&h, "canvas_root").unwrap();
-        assert_eq!(f, ChatFields { store: "memory".into(), prompt: None, person: Some(fantastic_host::HUMAN.into()) }, "no view in the tree: no block");
+        assert_eq!(f, ChatFields { store: "memory".into(), prompt: None, person: Some(fantastic_setup::testing::PERSON.into()) }, "no view in the tree: no block");
         let named = cps::op(&h, "kernel", json!({"type": "update_agent", "id": "canvas_root", "file_bridge_id": "creds", "system_prompt_file": "p.md"})).await;
         assert!(named.result.get("error").is_none(), "{:?}", named.result);
         assert_eq!(ChatFields::of(&h, "canvas_root").unwrap().prompt, Some(("creds".into(), "p.md".into())));
-        let err = ChatFields::of(&h, fantastic_host::HUMAN).unwrap_err();
+        let err = ChatFields::of(&h, fantastic_setup::testing::PERSON).unwrap_err();
         assert!(err.contains("memory_store_id"), "{err}");
         // what `pair_specs` writes: the person's questions line and the block, on the chat
         let (_, chat, _) = pair_specs(&AgentId::from("canvas_root"), "c", &ChatFields::of(&h, "canvas_root").unwrap(), json!({"handler_module": "vllm_backend.tools"}).as_object().unwrap().clone(), Map::new());
-        assert_eq!(chat["can"][fantastic_host::HUMAN], json!({"call": USER_VERBS}));
+        assert_eq!(chat["can"][fantastic_setup::testing::PERSON], json!({"call": USER_VERBS}));
         assert_eq!((chat["file_bridge_id"].clone(), chat["system_prompt_file"].clone()), (json!("creds"), json!("p.md")));
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -1541,19 +1541,19 @@ pub(crate) mod create_tests {
     #[tokio::test]
     async fn presets_answers_without_the_saved_set_ups_it_may_not_read() {
         let (h, dir) = host("presets_saved").await;
-        let home = cps::op(&h, "kernel", json!({"type": "create_agent", "parent_id": "kernel", "id": fantastic_setup::saved::HOME_ID, "handler_module": fantastic_user_home_store::user_store::HANDLER_MODULE})).await;
+        let home = cps::op(&h, "kernel", json!({"type": "create_agent", "parent_id": "kernel", "id": fantastic_setup::testing::HOME, "handler_module": fantastic_user_home_store::user_store::HANDLER_MODULE})).await;
         assert!(home.result.get("error").is_none(), "{:?}", home.result);
         let me = AgentId::from("canvas_root");
         let ask = || {
             let item = fantastic_kernel::Item::new(me.clone(), json!({"type": "presets"}));
             fantastic_kernel::test_support::as_agent("canvas_root", fantastic_kernel::test_support::send_settled(&h.kernel, vec![item]))
         };
-        fantastic_kernel::test_support::grant(&h.kernel, "canvas_root", fantastic_setup::saved::HOME_ID, json!({"call": ["load_tree"]}));
+        fantastic_kernel::test_support::grant(&h.kernel, "canvas_root", fantastic_setup::testing::HOME, json!({"call": ["load_tree"]}));
         let r = ask().await.remove(0).result;
         assert!(r.get("preferred").is_some(), "{r}");
         assert_eq!(r["programs"], json!("programs"));
         // no line on the saved set-ups: the rest, no `preferred`
-        fantastic_kernel::test_support::grant(&h.kernel, "canvas_root", fantastic_setup::saved::HOME_ID, json!({"call": ["reflect"]}));
+        fantastic_kernel::test_support::grant(&h.kernel, "canvas_root", fantastic_setup::testing::HOME, json!({"call": ["reflect"]}));
         let r = ask().await.remove(0).result;
         assert!(r.get("error").is_none() && r.get("preferred").is_none(), "{r}");
         assert_eq!((r["sidebar"].clone(), r["records"]["file"]["handler_module"].clone()), (json!("sidebar"), json!("file_bridge.tools")));

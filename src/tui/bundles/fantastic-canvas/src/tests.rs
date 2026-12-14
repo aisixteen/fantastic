@@ -121,19 +121,20 @@ async fn world(name: &str) -> (Host, PathBuf) {
     kernel.bundles.register("view_group.tools", Plain);
     kernel.bundles.register("keyer.tools", Keyer);
     let kernel = Arc::new(kernel);
-    let mut meta = Map::new();
+    // the ids the canvas reads off the root (#1125), as the blueprint seeds them
+    let mut meta = fantastic_setup::testing::root_ids();
     meta.insert("guid".into(), json!("g0"));
     let root = Agent::new(AgentId::from("kernel"), Some(fantastic_core::HANDLER_MODULE.to_string()), None, meta, dir.join(".fantastic"), false);
     fantastic_kernel::test_support::register(&kernel, Arc::clone(&root));
     kernel.set_root(root);
     let h = Host { kernel, cfg: ClientCfg::here(), root: "kernel".to_string() };
     for spec in [
-        json!({"parent_id": "kernel", "id": fantastic_host::HUMAN, "handler_module": fantastic_user::HANDLER_MODULE}),
-        json!({"parent_id": fantastic_host::HUMAN, "id": "memory", "handler_module": fantastic_sqlite_store::HANDLER_MODULE, "path": "@state/memory.db"}),
-        json!({"parent_id": fantastic_host::HUMAN, "id": MAIN, "handler_module": HANDLER_MODULE, "main": true, "can": lines(MAIN),
-               "memory_store_id": "memory", "person_id": fantastic_host::HUMAN}),
-        json!({"parent_id": fantastic_host::HUMAN, "id": OTHER, "handler_module": HANDLER_MODULE, "can": lines(OTHER),
-               "memory_store_id": "memory", "person_id": fantastic_host::HUMAN}),
+        json!({"parent_id": "kernel", "id": fantastic_setup::testing::PERSON, "handler_module": fantastic_user::HANDLER_MODULE}),
+        json!({"parent_id": fantastic_setup::testing::PERSON, "id": "memory", "handler_module": fantastic_sqlite_store::HANDLER_MODULE, "path": "@state/memory.db"}),
+        json!({"parent_id": fantastic_setup::testing::PERSON, "id": MAIN, "handler_module": HANDLER_MODULE, "main": true, "can": lines(MAIN),
+               "memory_store_id": "memory", "person_id": fantastic_setup::testing::PERSON}),
+        json!({"parent_id": fantastic_setup::testing::PERSON, "id": OTHER, "handler_module": HANDLER_MODULE, "can": lines(OTHER),
+               "memory_store_id": "memory", "person_id": fantastic_setup::testing::PERSON}),
     ] {
         let mut p = spec.as_object().unwrap().clone();
         p.insert("type".into(), json!("create_agent"));
@@ -508,7 +509,7 @@ async fn web_call_renderer_returns_the_bundle_source_or_null() {
 async fn web_call_renderer_serves_an_agent_outside_the_canvas_the_asker_may_reflect() {
     let (h, dir) = world("web-renderer-outside").await;
     for (id, hm) in [("side", "painted.tools"), ("hidden", "painted.tools")] {
-        let r = make(&h, fantastic_host::HUMAN, id, hm, json!({})).await;
+        let r = make(&h, fantastic_setup::testing::PERSON, id, hm, json!({})).await;
         assert!(r.get("error").is_none(), "{r:?}");
     }
     // MAIN holds `reflect` on `side`: its renderer is served

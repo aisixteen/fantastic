@@ -225,7 +225,9 @@ impl Runner {
                 .await;
             }
             Cmd::CloseTerminal => {
-                self.unwatch(&crate::kern::terminal::TERM_ID.into()).await;
+                if let Ok(term) = crate::kern::terminal::term_id(&self.host) {
+                    self.unwatch(&term).await;
+                }
                 let (host, tx) = (Arc::clone(&self.host), self.tx.clone());
                 crate::kern::terminal::close(
                     &self.host.clone(),
@@ -345,10 +347,10 @@ impl Runner {
         }
     }
 
-    /// The synthesized reader for `agent`'s mirror. Named for the human, so a
-    /// trace shows whose screen was reading.
+    /// The synthesized reader for `agent`'s mirror. Named for this terminal (its client),
+    /// so a trace shows whose screen was reading.
     fn watcher_of(&self, agent: &str) -> fantastic_kernel::AgentId {
-        fantastic_kernel::AgentId::from(format!("{}#watch:{agent}", self.host.cfg.user).as_str())
+        fantastic_kernel::AgentId::from(format!("{}#watch:{agent}", self.host.cfg.client_id).as_str())
     }
 
     async fn watch(&self, agent: &fantastic_host::model::AgentId) {
@@ -511,9 +513,9 @@ pub fn spawn_row_tail(host: Arc<Host>, tx: mpsc::Sender<Ev>, after: i64) {
 }
 
 /// The inbox every AI agent's row events land in: one per shell, named for
-/// the human.
+/// this terminal (its client).
 pub fn row_watcher(host: &Host) -> fantastic_kernel::AgentId {
-    fantastic_kernel::AgentId::from(format!("{}#rows", host.cfg.user).as_str())
+    fantastic_kernel::AgentId::from(format!("{}#rows", host.cfg.client_id).as_str())
 }
 
 /// THE ROW EVENT. Every AI agent announces the rows it appends to its memory

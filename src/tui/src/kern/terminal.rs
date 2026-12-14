@@ -1,7 +1,8 @@
 //! THE IN-APP TERMINAL, as an agent. `t` in the tree opens it and `t` again
 //! closes it.
 //!
-//! It is an `exec_bridge` agent `term` under `user`, which no blueprint seeds,
+//! It is an `exec_bridge` agent under the person, which no blueprint seeds: the root
+//! names its id (`term_id`, default `term`) and the person (`person_id`, #1125),
 //! running ONE PTY job: the human's `$SHELL`. It sits in the tree like everything
 //! else, and a coder run inside it reaches the kernel the same way any other
 //! client does.
@@ -25,8 +26,10 @@ use serde_json::{json, Value};
 use fantastic_host::cps::Done;
 use fantastic_host::Host;
 
-/// The terminal's agent id.
-pub const TERM_ID: &str = "term";
+/// The terminal's agent id: the one the root names (`term_id`).
+pub fn term_id(host: &Host) -> Result<String, String> {
+    host.root_id(fantastic_host::ids::TERM)
+}
 
 /// The PTY job a pane draws, and what it printed before the pane attached.
 #[derive(Debug, Clone, PartialEq)]
@@ -143,9 +146,12 @@ fn argv_of(allowed: &Value) -> Option<Vec<String>> {
 /// attaches as for `t` ([`open`] starts the recorded argv). `done` is told when the
 /// last call settled.
 pub async fn prepare_run(host: &Host, argv: &[String], done: Done<Result<(), String>>) {
-    let id = fantastic_kernel::AgentId::from(TERM_ID);
-    if host.kernel.exists(id.as_str()) {
-        if recorded(host, TERM_ID).as_deref() == Some(argv) {
+    let id = match term_id(host) {
+        Ok(id) => id,
+        Err(e) => return done(Err(e)).await,
+    };
+    if host.kernel.exists(&id) {
+        if recorded(host, &id).as_deref() == Some(argv) {
             return done(Ok(())).await;
         }
         let (h, argv) = (host.clone(), argv.to_vec());
@@ -177,12 +183,17 @@ fn exec_spec(parent: &str, id: &str, argv: &[String]) -> Value {
     create
 }
 
-/// Create `term` under `user`, running exactly `argv`. It holds no lines.
+/// Create the terminal under the person (the ids the root names), running exactly `argv`.
+/// It holds no lines.
 async fn create(host: &Host, argv: &[String], done: Done<Result<(), String>>) {
-    let create = exec_spec(host.cfg.user.as_str(), TERM_ID, argv);
+    let (id, person) = match (term_id(host), host.root_id(fantastic_host::ids::PERSON)) {
+        (Ok(id), Ok(person)) => (id, person),
+        (Err(e), _) | (_, Err(e)) => return done(Err(e)).await,
+    };
+    let create = exec_spec(&person, &id, argv);
     host.operator_then("kernel", create, move |out| async move {
         done(match out.result.get("error").and_then(Value::as_str) {
-            Some(e) => Err(format!("could not create `{TERM_ID}`: {e}")),
+            Some(e) => Err(format!("could not create `{id}`: {e}")),
             None => Ok(()),
         })
         .await;
@@ -195,7 +206,8 @@ async fn create(host: &Host, argv: &[String], done: Done<Result<(), String>>) {
 const CELL_META: (u32, u32, u32, u32) = (0, 0, 720, 420);
 const CELL_PTY: (u16, u16) = (80, 24);
 
-/// `run COMMAND…` with the canvas: an exec agent `run_<hex>` under `canvas_root` that may
+/// `run COMMAND…` with the canvas: an exec agent `run_<hex>` under the main canvas (the
+/// root's `canvas_id`) that may
 /// run exactly `argv`, made with a `meta` that places its cell, then started (a PTY job
 /// of `argv`) as the operator; the canvas shows it as a terminal. `done` gets the exec
 /// agent's id. Each step is sent when the one before settled.
@@ -203,8 +215,12 @@ pub async fn canvas_cell(host: &Host, argv: &[String], done: Done<Result<String,
     let Some((cmd, args)) = argv.split_first() else {
         return done(Err("run: no command".to_string())).await;
     };
+    let canvas = match host.root_id(fantastic_host::ids::CANVAS) {
+        Ok(c) => c,
+        Err(e) => return done(Err(e)).await,
+    };
     let exec = format!("run_{}", fantastic_canvas::hex8());
-    let mut create = exec_spec(fantastic_setup::CANVAS_NODE_ID, &exec, argv);
+    let mut create = exec_spec(&canvas, &exec, argv);
     let (x, y, w, h) = CELL_META;
     create["meta"] = json!({"x": x, "y": y, "w": w, "h": h});
     create["display_name"] = json!(argv.join(" "));
@@ -233,7 +249,11 @@ pub async fn canvas_cell(host: &Host, argv: &[String], done: Done<Result<String,
 /// draws. The chain: `create` when missing, `status`, then `output` (a live job is
 /// re-attached) or `start`.
 pub async fn open(host: &Host, cols: u16, rows: u16, done: Done<Result<Attach, String>>) {
-    if host.kernel.exists(TERM_ID) {
+    let id = match term_id(host) {
+        Ok(id) => id,
+        Err(e) => return done(Err(e)).await,
+    };
+    if host.kernel.exists(&id) {
         return opened(host.clone(), cols, rows, done).await;
     }
     let argv = match shell() {
@@ -254,23 +274,28 @@ pub async fn open(host: &Host, cols: u16, rows: u16, done: Done<Result<Attach, S
     .await;
 }
 
-/// `term` exists: read its state, and attach or start.
+/// The terminal exists: read its state, and attach or start.
 async fn opened(host: Host, cols: u16, rows: u16, done: Done<Result<Attach, String>>) {
+    let id = match term_id(&host) {
+        Ok(id) => id,
+        Err(e) => return done(Err(e)).await,
+    };
     // the program: the argv its one line names (the shell, or what `run` gave)
-    let Some(argv) = recorded(&host, TERM_ID).filter(|a| !a.is_empty()) else {
-        return done(Err(format!("`{TERM_ID}` names no one allowed line to run"))).await;
+    let Some(argv) = recorded(&host, &id).filter(|a| !a.is_empty()) else {
+        return done(Err(format!("`{id}` names no one allowed line to run"))).await;
     };
     // A live PTY job is re-attached, never doubled.
     let h = host.clone();
-    host.operator_then(TERM_ID, json!({"type": "status"}), move |st| async move {
+    let term = id.clone();
+    host.operator_then(&term, json!({"type": "status"}), move |st| async move {
         if let Some(e) = st.result.get("error").and_then(Value::as_str) {
-            return done(Err(format!("`{TERM_ID}` status: {e}"))).await;
+            return done(Err(format!("`{id}` status: {e}"))).await;
         }
         if let Some(job_id) = live_pty(&st.result) {
             return h
-                .operator_then(TERM_ID, json!({"type": "output", "job_id": job_id}), move |r| async move {
+                .operator_then(&id.clone(), json!({"type": "output", "job_id": job_id}), move |r| async move {
                     if let Some(e) = r.result.get("error").and_then(Value::as_str) {
-                        return done(Err(format!("`{TERM_ID}` output: {e}"))).await;
+                        return done(Err(format!("`{id}` output: {e}"))).await;
                     }
                     let replay = r.result.get("output").and_then(Value::as_str).unwrap_or_default().to_string();
                     done(Ok(Attach { job_id, replay })).await;
@@ -279,7 +304,7 @@ async fn opened(host: Host, cols: u16, rows: u16, done: Done<Result<Attach, Stri
         }
         let start = json!({"type": "start", "command": argv[0], "args": &argv[1..], "pty": {"cols": cols, "rows": rows}});
         // the start is acked with the job id; the shell's end comes to the pane as `job_done`
-        h.operator_then(TERM_ID, start, move |r| async move {
+        h.operator_then(&id.clone(), start, move |r| async move {
             done(match r.result.get("job_id").and_then(Value::as_i64) {
                 Some(job_id) => Ok(Attach { job_id, replay: String::new() }),
                 None => {
@@ -287,8 +312,8 @@ async fn opened(host: Host, cols: u16, rows: u16, done: Done<Result<Attach, Stri
                     let e = r.get("error").and_then(Value::as_str);
                     let why = r.get("reason").and_then(Value::as_str).or(e);
                     match why {
-                        Some(why) => Err(format!("`{TERM_ID}` did not start {}: {why}", argv.join(" "))),
-                        None => Err(format!("`{TERM_ID}` start named no job: {r}")),
+                        Some(why) => Err(format!("`{id}` did not start {}: {why}", argv.join(" "))),
+                        None => Err(format!("`{id}` start named no job: {r}")),
                     }
                 }
             })
@@ -308,11 +333,15 @@ fn live_pty(status: &Value) -> Option<i64> {
     })
 }
 
-/// Delete `term`; its PTY job dies with it. The next `t` makes it again.
+/// Delete the terminal; its PTY job dies with it. The next `t` makes it again.
 pub async fn close(host: &Host, done: Done<Result<(), String>>) {
-    host.operator_then("kernel", json!({"type": "delete_agent", "id": TERM_ID}), move |out| async move {
+    let id = match term_id(host) {
+        Ok(id) => id,
+        Err(e) => return done(Err(e)).await,
+    };
+    host.operator_then("kernel", json!({"type": "delete_agent", "id": id}), move |out| async move {
         done(match out.result.get("error").and_then(Value::as_str) {
-            Some(e) => Err(format!("could not close `{TERM_ID}`: {e}")),
+            Some(e) => Err(format!("could not close `{id}`: {e}")),
             None => Ok(()),
         })
         .await;

@@ -10,7 +10,7 @@ use serde::Deserialize;
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Around {
-    /// A canvas id; absent, the main canvas (the child of `user` with `main: true`).
+    /// A canvas id; absent, the main canvas (the one the root names in `canvas_id`).
     #[schemars(length(min = 1))]
     pub canvas: Option<String>,
     /// The point's x.

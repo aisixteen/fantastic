@@ -44,6 +44,8 @@ pub struct Src<'a> {
     pub done: &'a std::collections::HashSet<AgentId>,
     /// Agents that ship a ratatui view.
     pub ratatui: &'a std::collections::HashSet<AgentId>,
+    /// The shell's terminal, the id the root names (`term_id`).
+    pub term: Option<&'a str>,
 }
 
 /// Flatten the tree into the lines to draw.
@@ -106,7 +108,7 @@ pub fn flatten(src: &Src<'_>) -> Vec<TreeRow> {
             // A filtered list is flat: there is no parent context to indent under.
             depth: if needle.is_some() { 0 } else { depth },
             label,
-            kind: PanelKind::for_agent(&node.id, src.ratatui.contains(&node.id)),
+            kind: PanelKind::for_agent(&node.id, src.term, src.ratatui.contains(&node.id)),
             live: node.handler_module.is_some(),
             has_children: !node.children.is_empty(),
             collapsed,
@@ -330,6 +332,7 @@ mod tests {
             tasks,
             done: &b.done,
             ratatui: &b.ratatui,
+            term: Some("term"),
         })
     }
 
@@ -465,6 +468,7 @@ mod tests {
             tasks: &[],
             done: &b.done,
             ratatui: &b.ratatui,
+            term: Some("term"),
         });
         assert!(rows.is_empty());
     }

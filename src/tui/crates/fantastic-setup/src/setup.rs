@@ -20,9 +20,6 @@ use serde_json::{json, Map, Value};
 use fantastic_host::cps::Done;
 use fantastic_host::Host;
 
-/// Where a new agent goes: under the one user.
-pub const PARENT: &str = fantastic_host::HUMAN;
-
 /// Fields the WRITE sets itself — never asked for on the page. `credentials`
 /// names the key stored for the backend at its endpoint (`fantastic-setup/keys`).
 pub const WRITE_OWNED: [&str; 2] = ["memory_store_id", "credentials"];
@@ -237,7 +234,11 @@ pub async fn write(host: &Host, rec: &Record, done: Done<Result<String, String>>
     }
     // the pair: the provider (the backend, its fields and key) and the chat `id` naming it, on the
     // kernel's memory store; the targets the page names are the chat's to call: one line each.
-    // Both are made under `user` by `make_ai`
+    // Both are made under the person by `make_ai`, from the main canvas (the ids the root names)
+    let (person, canvas) = match (host.root_id(fantastic_host::ids::PERSON), host.root_id(fantastic_host::ids::CANVAS)) {
+        (Ok(p), Ok(c)) => (p, c),
+        (Err(e), _) | (_, Err(e)) => return done(Err(e)).await,
+    };
     let peer: Map<String, Value> = rec.may_call.iter().map(|t| (t.clone(), json!({"call": ["*"]}))).collect();
     let mut spec = rec.fields.clone();
     spec.insert("handler_module".into(), json!(rec.handler));
@@ -245,8 +246,8 @@ pub async fn write(host: &Host, rec: &Record, done: Done<Result<String, String>>
     crate::ai::make_ai(
         host,
         &crate::ai::By::Operator,
-        &fantastic_kernel::AgentId::from(PARENT),
-        &fantastic_kernel::AgentId::from(crate::CANVAS_NODE_ID),
+        &fantastic_kernel::AgentId::from(person.as_str()),
+        &fantastic_kernel::AgentId::from(canvas.as_str()),
         &id.clone(),
         spec,
         peer,
@@ -255,28 +256,28 @@ pub async fn write(host: &Host, rec: &Record, done: Done<Result<String, String>>
                 return done(Err(e)).await;
             }
             let agents = [crate::ai::provider_id(&id), id.clone()];
-            boot_each(h, id, agents.into_iter().collect(), done).await;
+            boot_each(h, person, id, agents.into_iter().collect(), done).await;
         }),
     )
     .await;
 }
 
 /// Boot the written agents in order, each when the one before settled; then the record's path.
-fn boot_each(host: Host, id: String, mut agents: std::collections::VecDeque<String>, done: Done<Result<String, String>>) -> futures_util::future::BoxFuture<'static, ()> {
+fn boot_each(host: Host, person: String, id: String, mut agents: std::collections::VecDeque<String>, done: Done<Result<String, String>>) -> futures_util::future::BoxFuture<'static, ()> {
     Box::pin(async move {
         let Some(agent) = agents.pop_front() else {
-            return done(host.kernel.state_dir().map(|s| s.join("agents").join(PARENT).join("agents").join(&id).join("agent.yaml").display().to_string()).map_err(|e| e.to_string())).await;
+            return done(host.kernel.state_dir().map(|s| s.join("agents").join(&person).join("agents").join(&id).join("agent.yaml").display().to_string()).map_err(|e| e.to_string())).await;
         };
         // only an agent whose bundle declares `boot` is sent it
         if !host.kernel.advertises(&fantastic_kernel::AgentId::from(agent.as_str()), "boot").await {
-            return boot_each(host, id, agents, done).await;
+            return boot_each(host, person, id, agents, done).await;
         }
         let h = host.clone();
         host.operator_then(&agent.clone(), json!({"type": "boot"}), move |r| async move {
             if let Some(e) = err_of(&r) {
                 return done(Err(format!("`{agent}` was written but did not boot: {e}"))).await;
             }
-            boot_each(h, id, agents, done).await;
+            boot_each(h, person, id, agents, done).await;
         })
         .await;
     })

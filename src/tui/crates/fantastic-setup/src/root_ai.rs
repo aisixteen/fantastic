@@ -1,8 +1,9 @@
-//! THE ROOT AI: `fantastic [canvas] ai BACKEND …` (`recipe.rs`). ONE chat agent, `ai`
-//! under `user`, on the project's memory store: the terminal UI opens it; on a
-//! canvas, a chat cell shows it wherever one is placed (no main chat).
+//! THE ROOT AI: `fantastic [canvas] ai BACKEND …` (`recipe.rs`). ONE chat agent, the one
+//! the root names (`ai_id`, default `ai`), under the person the root names (`person_id`),
+//! made from the main canvas (`canvas_id`), on the project's memory store: the terminal UI
+//! opens it; on a canvas, a chat cell shows it wherever one is placed (no main chat).
 //!
-//! - `ai` is a chat on a PROVIDER (`ai_provider`, the backend). On the SAME backend the provider
+//! - it is a chat on a PROVIDER (`<id>_provider`, the backend). On the SAME backend the provider
 //!   is RE-POINTED (its endpoint, its own fields) and
 //!   what the server decides is CLEARED, so the backend reads it from the server
 //!   before its first pass (and writes it back);
@@ -19,8 +20,6 @@ use serde_json::{json, Map, Value};
 use fantastic_host::cps::Done;
 use fantastic_host::Host;
 
-/// The root AI's id.
-pub const ROOT_AI: &str = "ai";
 /// `ai responses` without `--endpoint`.
 pub const RESPONSES_ENDPOINT: &str = "https://api.openai.com/v1/responses";
 /// `ai anthropic` without `--endpoint` (the Messages API).
@@ -120,11 +119,20 @@ pub async fn run(h: &Host, b: &Backend, done: Done<Result<String, String>>) {
     if h.kernel.bundles.get(b.handler()).is_none() {
         return done(Err(format!("this build has no {} backend — build with `--features {}`", b.handler(), b.feature()))).await;
     }
-    let had_chat = handler_of(h, ROOT_AI);
-    let provider = crate::ai::provider_of(h, ROOT_AI);
+    // the root AI, the person it is made under and the canvas it is made from: the ids the root names
+    let ids = match (h.root_id(fantastic_host::ids::AI), h.root_id(fantastic_host::ids::PERSON), h.root_id(fantastic_host::ids::CANVAS)) {
+        (Ok(ai), Ok(person), Ok(canvas)) => Ids { ai, person, canvas },
+        (Err(e), _, _) | (_, Err(e), _) | (_, _, Err(e)) => return done(Err(e)).await,
+    };
+    let root_ai = ids.ai.clone();
+    let had_chat = handler_of(h, &root_ai);
+    let provider = crate::ai::provider_of(h, &root_ai);
     let had = provider.as_deref().and_then(|p| handler_of(h, p));
     let (handler, endpoint) = (b.handler(), b.endpoint());
-    let said = move |did: &str| format!("the root AI `{ROOT_AI}` ({did}, {handler}) speaks to {endpoint}");
+    let said = {
+        let root_ai = root_ai.clone();
+        move |did: &str| format!("the root AI `{root_ai}` ({did}, {handler}) speaks to {endpoint}")
+    };
     if let (Some(p), true) = (&provider, had.as_deref() == Some(b.handler())) {
         let mut up = b.fields();
         for f in b.server_fields() {
@@ -145,10 +153,10 @@ pub async fn run(h: &Host, b: &Backend, done: Done<Result<String, String>>) {
             }
             let mut up = chat_up;
             up.insert("type".into(), json!("update_agent"));
-            up.insert("id".into(), json!(ROOT_AI));
+            up.insert("id".into(), json!(root_ai));
             host.operator_then("kernel", Value::Object(up), move |out| async move {
                 done(match err_of(&out.result) {
-                    Some(e) => Err(format!("re-pointing `{ROOT_AI}`: {e}")),
+                    Some(e) => Err(format!("re-pointing `{root_ai}`: {e}")),
                     None => Ok(said("re-pointed")),
                 })
                 .await;
@@ -161,26 +169,34 @@ pub async fn run(h: &Host, b: &Backend, done: Done<Result<String, String>>) {
     // the OLD records (chat and provider), to put back if the new ones are refused (a missing
     // key, a field the new backend requires): a failed switch never loses the AI
     let old_provider = provider.as_deref().and_then(|p| record_of(h, p));
-    let old_chat = record_of(h, ROOT_AI);
+    let old_chat = record_of(h, &root_ai);
     // the deletes of the old pair, the chat first, then the provider
     let mut deletes: Vec<(Value, String)> = Vec::new();
     if had_chat.is_some() {
-        deletes.push((json!({"type": "delete_agent", "id": ROOT_AI}), format!("removing the old `{ROOT_AI}`")));
+        deletes.push((json!({"type": "delete_agent", "id": root_ai}), format!("removing the old `{root_ai}`")));
     }
     // a provider that is the chat's child goes with the chat
-    let under_chat = |p: &str| h.kernel.resolve_target(p).and_then(|a| a.record().parent_id).is_some_and(|q| q == ROOT_AI);
+    let under_chat = |p: &str| h.kernel.resolve_target(p).and_then(|a| a.record().parent_id).is_some_and(|q| q == root_ai);
     if let (Some(p), Some(_), false) = (&provider, &old_provider, provider.as_deref().is_some_and(under_chat)) {
         deletes.push((json!({"type": "delete_agent", "id": p}), format!("removing the old `{p}`")));
     }
-    let remake = Remake { h: h.clone(), b: b.clone(), old_provider, old_chat, had, had_chat: had_chat.clone() };
+    let remake = Remake { h: h.clone(), b: b.clone(), ids, old_provider, old_chat, had, had_chat: had_chat.clone() };
     let made = if had_chat.is_some() { "remade" } else { "made" };
     remake.delete_then_make(deletes.into_iter().collect(), Box::new(move || said(made)), done).await;
+}
+
+/// The ids the root names for the root AI's make: the chat, its person and its canvas.
+struct Ids {
+    ai: String,
+    person: String,
+    canvas: String,
 }
 
 /// A switch of the root AI to another backend, in flight.
 struct Remake {
     h: Host,
     b: Backend,
+    ids: Ids,
     old_provider: Option<Map<String, Value>>,
     old_chat: Option<Map<String, Value>>,
     had: Option<String>,
@@ -214,14 +230,16 @@ impl Remake {
     async fn make(self, said: Box<dyn FnOnce() -> String + Send>, done: Done<Result<String, String>>) {
         let mut spec = self.b.fields();
         spec.insert("handler_module".into(), json!(self.b.handler()));
-        let user = fantastic_kernel::AgentId::from(self.h.cfg.user.as_str());
+        let user = fantastic_kernel::AgentId::from(self.ids.person.as_str());
+        let canvas = fantastic_kernel::AgentId::from(self.ids.canvas.as_str());
+        let root_ai = self.ids.ai.clone();
         let h = self.h.clone();
         crate::ai::make_ai(
             &h,
             &crate::ai::By::Operator,
             &user,
-            &fantastic_kernel::AgentId::from(crate::CANVAS_NODE_ID),
-            ROOT_AI,
+            &canvas,
+            &root_ai,
             spec,
             Map::new(),
             fantastic_host::cps::done(move |r: Result<(), String>| async move {
@@ -237,9 +255,10 @@ impl Remake {
     /// Whatever the failed make left is removed, then the old pair is put back (provider first).
     async fn restore(self, e: String, done: Done<Result<String, String>>) {
         let mut calls: Vec<Value> = Vec::new();
+        let root_ai = self.ids.ai.clone();
         // the chat first: a provider under it goes with it
-        for id in [ROOT_AI.to_string(), crate::ai::provider_id(ROOT_AI)] {
-            if self.h.kernel.exists(&id) && !(id != ROOT_AI && self.h.kernel.resolve_target(&id).and_then(|a| a.record().parent_id).is_some_and(|q| q == ROOT_AI)) {
+        for id in [root_ai.clone(), crate::ai::provider_id(&root_ai)] {
+            if self.h.kernel.exists(&id) && !(id != root_ai && self.h.kernel.resolve_target(&id).and_then(|a| a.record().parent_id).is_some_and(|q| q == root_ai)) {
                 calls.push(json!({"type": "delete_agent", "id": id}));
             }
         }
@@ -252,7 +271,7 @@ impl Remake {
         // on it names an agent that call makes); any other first, as before
         let (mut chat, mut first) = (chat, Vec::new());
         match self.old_provider {
-            Some(mut p) if p.get("parent_id").and_then(Value::as_str) == Some(ROOT_AI) => {
+            Some(mut p) if p.get("parent_id").and_then(Value::as_str) == Some(root_ai.as_str()) => {
                 p.remove("type");
                 p.remove("parent_id");
                 chat.insert("agents".into(), json!([p]));
@@ -271,8 +290,8 @@ impl Remake {
                 // the cleanup's own answers are let go; the put-back's first failure is said
                 let failed = replies.iter().skip(cleaned).find_map(err_of);
                 done(Err(match failed {
-                    None => format!("{e} — `{ROOT_AI}` is left on {left}"),
-                    Some(b2) => format!("{e} — and the old `{ROOT_AI}` could not be restored: {b2}"),
+                    None => format!("{e} — `{root_ai}` is left on {left}"),
+                    Some(b2) => format!("{e} — and the old `{root_ai}` could not be restored: {b2}"),
                 }))
                 .await;
             }),
@@ -284,7 +303,7 @@ impl Remake {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::testing::{host, record_of};
+    use crate::testing::{host, record_of, AI as ROOT_AI};
 
     fn vllm(port: u16) -> Backend {
         Backend::Vllm {
@@ -343,6 +362,23 @@ mod tests {
             Some("vllm_backend.tools")
         );
         assert_eq!(handler(ROOT_AI).as_deref(), Some("ai_chat.tools"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// #1125: the root AI is the one the root names (`ai_id`), made under the person it names.
+    #[tokio::test]
+    async fn the_root_ai_is_the_one_the_root_names() {
+        let (h, dir) = host("root-ai-named").await;
+        let mut m = Map::new();
+        m.insert(fantastic_host::ids::AI.into(), json!("helper"));
+        fantastic_kernel::test_support::update(&h.kernel, &fantastic_kernel::AgentId::from("kernel"), m);
+        let b = vllm(8000);
+        let out = fantastic_host::cps::run(|d| run(&h, &b, d)).await.unwrap();
+        assert!(out.starts_with("the root AI `helper` (made"), "{out}");
+        assert!(!h.kernel.exists(ROOT_AI), "the default id is not made");
+        let parent = h.kernel.resolve_target("helper").unwrap().record().parent_id;
+        assert_eq!(parent.as_deref(), Some(crate::testing::PERSON));
+        assert_eq!(record_of(&h, "helper")["provider_id"], json!("helper_provider"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

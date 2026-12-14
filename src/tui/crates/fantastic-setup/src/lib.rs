@@ -12,7 +12,3 @@ pub mod wizard;
 
 #[cfg(any(test, feature = "test-support"))]
 pub mod testing;
-
-/// The canvas node the shell's flows name: the blueprint's main canvas, whose record names
-/// the chats' store, the system block and the person.
-pub const CANVAS_NODE_ID: &str = "canvas_root";

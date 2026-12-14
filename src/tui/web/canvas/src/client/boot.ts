@@ -7,7 +7,8 @@ import { bootSkin, installSkin } from "../bundles/skin/apply.ts";
 import { tok } from "../bundles/skin/css.ts";
 
 // THE CANVAS PAGE'S BOOT: `…/canvas_page/file/index.html?canvas=<id>` opens ONE
-// canvas (no `?canvas`: `canvas_root`). One socket to it, its `state`, its DOM;
+// canvas. The URL names it: the shell serves the main canvas's URL (the root's `canvas_id`,
+// #1125) and the page has no default of its own. One socket to it, its `state`, its DOM;
 // then its own events keep the page. No picker, no list, no Home.
 //
 // The id may name ANY agent whose bundle declares a `renderer`: a canvas (its `reflect`
@@ -17,10 +18,10 @@ import { tok } from "../bundles/skin/css.ts";
 /** The canvas bundle's `handler_module`: the one agent this page draws itself. */
 const CANVAS_BUNDLE = "canvas.tools";
 
-/** The canvas a page URL's query opens: `?canvas=<id>`, else `canvas_root`. */
-export function canvasFromQuery(search: string): string {
+/** The canvas a page URL's query opens: `?canvas=<id>`; `null` when the URL names none. */
+export function canvasFromQuery(search: string): string | null {
   const id = new URLSearchParams(search).get("canvas")?.trim();
-  return id !== undefined && id !== "" ? id : "canvas_root";
+  return id !== undefined && id !== "" ? id : null;
 }
 
 /** The canvas refused or could not be read: said in place of the canvas. */
@@ -49,6 +50,10 @@ export async function boot(): Promise<void> {
   const first = bootSkin();
   installSkin(first.name, first.skin);
   const canvas = canvasFromQuery(location.search);
+  if (canvas === null) {
+    refused("the page URL names no canvas (`?canvas=<id>`)");
+    return;
+  }
   const { ws, bus } = connect(canvas);
   // THE PAGE HOST'S OWN OPEN: an agent is opened at its URL (a path has no meaning here)
   const open = (target: string | { path: string }): void => {

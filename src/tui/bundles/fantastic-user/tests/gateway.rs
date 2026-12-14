@@ -162,6 +162,8 @@ async fn setup() -> Arc<Kernel> {
             .extend(extra.as_object().unwrap().clone());
         p
     };
+    // the main canvas is the one the root names (#1125), not a flag on a canvas
+    fantastic_kernel::test_support::update(&k, &AgentId::from(root.as_str()), serde_json::Map::from_iter([("canvas_id".to_string(), json!("main"))]));
     for p in [
         mk(
             "leg",
@@ -182,7 +184,7 @@ async fn setup() -> Arc<Kernel> {
             json!({"can": {"echo": {"call": ["*"]}}}),
         ),
         // the canvases sit under `user`: it reaches them by position
-        mk("main", "user", "canvas.tools", json!({"main": true})),
+        mk("main", "user", "canvas.tools", json!({})),
         mk("side", "user", "canvas.tools", json!({})),
     ] {
         let r = op(&k, &root, p.clone()).await;
@@ -216,6 +218,12 @@ async fn around_answers_the_cells_of_a_canvas_near_a_point_nearest_first() {
     let r = tab(&k, json!({"type": "around", "canvas": "side", "x": 520, "y": 520, "radius": 1})).await;
     assert_eq!(r["canvas"], "side", "{r}");
     assert_eq!(ids(&r), vec!["far"], "{r}");
+    // #1125: the main canvas is the one the root names: another id named is followed
+    let root = AgentId::from(k.root().unwrap().id.0.as_str());
+    fantastic_kernel::test_support::update(&k, &root, serde_json::Map::from_iter([("canvas_id".to_string(), json!("side"))]));
+    let r = tab(&k, json!({"type": "around", "x": 520, "y": 520, "radius": 1})).await;
+    assert_eq!((r["canvas"].as_str(), ids(&r)), (Some("side"), vec!["far".to_string()]), "{r}");
+    fantastic_kernel::test_support::update(&k, &root, serde_json::Map::from_iter([("canvas_id".to_string(), json!("main"))]));
     // nothing near: no member
     let r = tab(&k, json!({"type": "around", "x": 5000, "y": 5000, "radius": 5})).await;
     assert_eq!(r["members"], json!([]), "{r}");
