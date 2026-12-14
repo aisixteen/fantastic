@@ -53,6 +53,28 @@ fn uncommented(text: &str) -> String {
     text.lines().filter(|l| !l.trim_start().starts_with('#')).collect::<Vec<_>>().join("\n")
 }
 
+/// The words of `words` that `text` holds. The text is the body of a job or file the test names;
+/// an empty body fails here, so an absence is never proved over nothing (#928).
+fn named<'a>(text: &str, words: &[&'a str]) -> Vec<&'a str> {
+    assert!(!text.trim().is_empty(), "the scan reads an empty text: an absence over nothing proves nothing");
+    words.iter().copied().filter(|w| text.contains(w)).collect()
+}
+
+/// THE NEGATIVE CONTROL of every absence test of this file (#928): `named` finds each planted
+/// word by name, finds none in a clean text, and refuses an empty one.
+#[test]
+fn a_planted_forbidden_word_is_named() {
+    let planted = "steps:\n  - run: cargo test -- --ignored\n  - run: pip install python3-dbusmock\n  - uses: actions/download-artifact@v4\n";
+    assert_eq!(named(planted, &["--ignored", "dbusmock", "download-artifact", "upload-artifact"]), ["--ignored", "dbusmock", "download-artifact"]);
+    assert!(named("steps:\n  - run: cargo test\n", &["--ignored", "dbusmock"]).is_empty());
+}
+
+#[test]
+#[should_panic(expected = "an absence over nothing proves nothing")]
+fn an_empty_text_fails_the_absence_scan() {
+    named("  \n", &["x"]);
+}
+
 // ── .github/workflows/kiosk.yml ──────────────────────────────────────────────
 
 #[test]
@@ -74,8 +96,7 @@ fn the_fake_bus_holds_ignored() {
 #[test]
 fn the_kiosk_units_hold_neither_the_bus_nor_ignored() {
     let j = job(&read(".github/workflows/kiosk.yml"), "units");
-    assert!(!j.contains("--ignored"));
-    assert!(!j.contains("dbusmock"));
+    assert_eq!(named(&j, &["--ignored", "dbusmock"]), Vec::<&str>::new());
 }
 
 #[test]
@@ -84,9 +105,9 @@ fn the_kiosk_workflow_is_run_by_hand_only() {
     let w = read(".github/workflows/kiosk.yml");
     let on = w.split("\njobs:\n").next().unwrap();
     assert!(on.contains("\non:\n  workflow_dispatch:\n"), "{on}");
-    for t in ["push:", "pull_request:", "schedule:", "workflow_call:"] {
-        assert!(!on.contains(&format!("  {t}")), "{t}");
-    }
+    let triggers: Vec<String> = ["push:", "pull_request:", "schedule:", "workflow_call:"].iter().map(|t| format!("  {t}")).collect();
+    let words: Vec<&str> = triggers.iter().map(String::as_str).collect();
+    assert_eq!(named(on, &words), Vec::<&str>::new());
 }
 
 #[test]
@@ -106,7 +127,7 @@ fn the_image_builds_the_base_deb_from_its_own_commit() {
     // not from the base's Release or a base workflow's artifacts (kiosk.yml, #502)
     let image = job(&read(".github/workflows/kiosk.yml"), "image");
     assert!(image.contains("sh scripts/build/deb.sh --target ${{ matrix.target }}"));
-    assert!(!image.contains("download-artifact"));
+    assert_eq!(named(&image, &["download-artifact"]), Vec::<&str>::new());
 }
 
 // ── .github/workflows/build.yml: the units split ─────────────────────────────
@@ -129,16 +150,13 @@ fn the_desktop_app_holds_the_app_tests() {
 #[test]
 fn the_cli_job_holds_neither() {
     let j = job(&read(".github/workflows/build.yml"), "cli");
-    assert!(!j.contains("--ignored"));
-    assert!(!j.contains("src/app"));
-    assert!(!j.contains("dbusmock"));
+    assert_eq!(named(&j, &["--ignored", "src/app", "dbusmock"]), Vec::<&str>::new());
 }
 
 #[test]
 fn no_job_runs_a_fake_bus() {
     let b = read(".github/workflows/build.yml");
-    assert!(!b.contains("dbusmock"));
-    assert!(!b.contains("--ignored"));
+    assert_eq!(named(&b, &["dbusmock", "--ignored"]), Vec::<&str>::new());
 }
 
 #[test]
@@ -175,7 +193,7 @@ fn the_e2e_job_installs_pytest_for_the_exercises() {
 fn publish_pushes_the_tested_digest() {
     let text = read(".github/workflows/publish-container.yml");
     // the publish job must not rebuild the image: no `container.sh --arch all`
-    assert!(!text.contains("container.sh --arch all"), "publish rebuilds the image");
+    assert_eq!(named(&text, &["container.sh --arch all"]), Vec::<&str>::new(), "publish rebuilds the image");
     // it takes the per-arch images the CI run's container job saved, and loads them
     assert!(text.contains("pattern: container-image-*"));
     assert!(text.contains("run-id: ${{ needs.guard.outputs.ci_run }}"));
@@ -274,7 +292,7 @@ fn the_build_is_offline() {
     assert_eq!(code.matches("build-args").count(), 1, "one module has build-args");
     let (esb, rest) = code.split_once("- name: fantastic").unwrap();
     assert!(esb.contains("build-args"), "the esbuild module, before fantastic, is the networked one");
-    assert!(!rest.contains("build-args"), "no network for the fantastic build: no --share=network in build-args");
+    assert_eq!(named(rest, &["build-args"]), Vec::<&str>::new(), "no network for the fantastic build: no --share=network in build-args");
     assert!(esb.contains("go install github.com/evanw/esbuild/cmd/esbuild@v0.25.0"));
     assert!(esb.contains("GOTOOLCHAIN=go1.23.4"));
     // the Go module cache is read-only by default; flatpak-builder could not remove the build dir (CI run 41213633505)
@@ -389,10 +407,7 @@ fn the_flatpak_job_is_gated_by_the_input() {
 #[test]
 fn the_flatpak_job_uploads_and_publishes_nothing() {
     let j = uncommented(&ci_job(&read(".github/workflows/ci.yml"), "flatpak").unwrap_or_default());
-    assert!(!j.is_empty());
-    for bad in ["upload-artifact", "build-bundle", "build-export", "gh release", "ostree", "secrets.", "permissions", "flatpak-builder-lint", "--repo="] {
-        assert!(!j.contains(bad), "{bad}");
-    }
+    assert_eq!(named(&j, &["upload-artifact", "build-bundle", "build-export", "gh release", "ostree", "secrets.", "permissions", "flatpak-builder-lint", "--repo="]), Vec::<&str>::new());
 }
 
 #[test]
@@ -622,12 +637,11 @@ fn postrm_purge_removes_the_user_unit_link_and_keeps_the_folder() {
     assert!(purge.contains("deb-systemd-helper --user purge fantastic-system.service"));
     assert!(purge.lines().find(|l| l.contains("--user purge")).unwrap().contains("|| true"));
     // the folder is the user's data: nothing in the script removes it
-    assert!(!text.replace("# the user unit's link; the folder /home/fantastic/system is the user's data and stays", "").contains(FOLDER));
+    assert_eq!(named(&text.replace("# the user unit's link; the folder /home/fantastic/system is the user's data and stays", ""), &[FOLDER, "userdel"]), Vec::<&str>::new());
     assert!(!re(r"\brm\b").is_match(&text));
-    assert!(!text.contains("userdel"));
     // and a plain remove does not touch the user unit's link either
     let remove = shell_branch(&text, r#""$1" = remove ]"#, "");
-    assert!(!remove.contains("fantastic-system"));
+    assert_eq!(named(&remove, &["fantastic-system"]), Vec::<&str>::new());
 }
 
 // ── the CI image's Wi-Fi fixture (kiosk/os/mkosi/mkosi.profiles/ci) ──────────
@@ -650,7 +664,7 @@ fn the_ci_profile_installs_hostapd_and_iw_and_the_base_image_wlr_randr() {
     let base = std::fs::read_to_string(mkosi("mkosi.conf")).unwrap();
     assert!(base.contains("\n        wlr-randr\n"));
     // the fixture is CI only: the shipped image has no hostapd
-    assert!(!base.contains("hostapd"));
+    assert_eq!(named(&base, &["hostapd"]), Vec::<&str>::new());
 }
 
 #[test]

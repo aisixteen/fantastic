@@ -283,33 +283,62 @@ fn code_of(src: &str) -> String {
     src[..end].lines().filter(|l| !l.trim_start().starts_with("//")).collect::<Vec<_>>().join("\n")
 }
 
+/// The tag literals of the shipped set, plain and as Rust string escapes.
+fn shipped_tags() -> Vec<String> {
+    let g = Grammar::shipped();
+    let mut tags: Vec<String> = g.markup().into_iter().map(|(_, t)| t.to_string()).filter(|t| t != g.name_close()).collect();
+    let escaped: Vec<String> = tags.iter().filter(|t| t.contains('"')).map(|t| t.replace('"', "\\\"")).collect();
+    tags.extend(escaped);
+    tags
+}
+
+/// Each `file: `tag` in: line` of `src`'s code that holds one of `tags`.
+fn literals_in(file: &str, src: &str, tags: &[String]) -> Vec<String> {
+    let mut found = Vec::new();
+    for line in code_of(src).lines() {
+        found.extend(tags.iter().filter(|t| line.contains(t.as_str())).map(|t| format!("{file}: `{t}` in: {}", line.trim())));
+    }
+    found
+}
+
+/// The fewest tag literals the set holds and the fewest code lines the scan reads (the set holds
+/// more than this and the reader's files thousands of lines, 2026-12-14): a scan with no tag, or
+/// over files that read as empty, passes every file (#928).
+const MIN_TAGS: usize = 6;
+const MIN_CODE_LINES: usize = 3000;
+
 /// No tag or delimiter of the shipped set is written in the reader's code, plain or as a
 /// Rust string literal escapes it: every one comes from the loaded set. `">` is left out:
 /// it ends any HTML attribute.
 #[test]
 fn no_tag_or_delimiter_literal_is_left_in_the_readers_code() {
-    let g = Grammar::shipped();
-    let mut tags: Vec<String> = g.markup().into_iter().map(|(_, t)| t.to_string()).filter(|t| t != g.name_close()).collect();
-    let escaped: Vec<String> = tags.iter().filter(|t| t.contains('"')).map(|t| t.replace('"', "\\\"")).collect();
-    tags.extend(escaped);
+    let tags = shipped_tags();
+    assert!(tags.len() >= MIN_TAGS, "{} tag literals in the shipped set, fewer than {MIN_TAGS}: a scan with no tag proves nothing", tags.len());
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     let mut found: Vec<String> = Vec::new();
+    let mut lines = 0;
     for file in READER {
         let src = std::fs::read_to_string(dir.join(file)).unwrap_or_else(|e| panic!("{file}: {e}"));
-        for line in code_of(&src).lines() {
-            found.extend(tags.iter().filter(|t| line.contains(t.as_str())).map(|t| format!("{file}: `{t}` in: {}", line.trim())));
-        }
+        lines += code_of(&src).lines().count();
+        found.extend(literals_in(file, &src, &tags));
     }
+    assert!(lines >= MIN_CODE_LINES, "the scan read {lines} code lines of {} files, fewer than {MIN_CODE_LINES}: a scan that reads nothing proves nothing", READER.len());
     assert!(found.is_empty(), "tag literals in the reader's code:\n{}", found.join("\n"));
 }
 
-/// The source check sees a literal: it is not passing on files it cannot read.
+/// THE NEGATIVE CONTROL of the scan (#928): a planted reader source that writes a shipped tag
+/// is found by file and tag, in code; the same tag in a comment, and in an inline test module, is not.
 #[test]
 fn the_source_check_finds_a_planted_literal() {
-    let planted = "fn f() -> &'static str {\n    \"</invoke>\"\n}\n// \"<think>\" in a comment\n#[cfg(test)]\nmod tests {\n    const T: &str = \"<think>\";\n}\n";
-    let code = code_of(planted);
-    assert!(code.contains("</invoke>"));
-    assert!(!code.contains("<think>"));
+    let tags = shipped_tags();
+    let tag = tags[0].clone();
+    let planted = format!("fn f() -> &'static str {{\n    \"{tag}\"\n}}\n// \"{tag}\" in a comment\n#[cfg(test)]\nmod tests {{\n    const T: &str = \"{tag}\";\n}}\n");
+    let got = literals_in("planted.rs", &planted, &tags);
+    assert!(!got.is_empty() && got.iter().all(|l| l.starts_with("planted.rs: ") && l.ends_with(&format!("in: \"{tag}\""))), "{got:?}");
+    assert!(got.iter().any(|l| l.contains(&format!("`{tag}`"))));
+    assert!(literals_in("clean.rs", "fn f() {}\n", &tags).is_empty());
+    let code = code_of("fn f() -> &'static str {\n    \"</invoke>\"\n}\n// \"<think>\" in a comment\n#[cfg(test)]\nmod tests {\n    const T: &str = \"<think>\";\n}\n");
+    assert!(code.contains("</invoke>") && !code.contains("<think>"));
 }
 
 // ─── record-aware: the set a chat reads in (#709 item 2) ──────────────────────
