@@ -575,6 +575,48 @@ mod blueprint_grant_tests {
         assert!(!may(&k, "mcp", "run", "exec"), "no command runner by position either");
     }
 
+    /// The coding CLI's leg asks the kernel to make a command runner on the main canvas
+    /// with `allowed: [".*"]`: its create line names no such bundle, so nothing is made
+    /// (#917). A file bridge, which the line names, is made.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn the_coding_leg_cannot_create_a_command_runner_with_any_allowed() {
+        use fantastic_kernel::outcome::Item;
+        let mut k = Kernel::new();
+        k.bundles.register(fantastic_exec_bridge::HANDLER_MODULE, fantastic_exec_bridge::ExecBridgeBundle);
+        k.bundles.register(fantastic_file::HANDLER_MODULE, fantastic_file::FileBundle::default());
+        let k = std::sync::Arc::new(k);
+        let root = fantastic_kernel::Agent::new(
+            AgentId::from(ROOT),
+            Some("kernel_state.tools".to_string()),
+            None,
+            Map::new(),
+            std::path::PathBuf::new(),
+            true,
+        );
+        fantastic_kernel::test_support::register(&k, std::sync::Arc::clone(&root));
+        k.set_root(root);
+        let doc: Value = serde_yaml::from_str(crate::boot::seed::BLUEPRINT).expect("the blueprint parses");
+        stand_up(&k, doc["agents"].as_array().expect("agents"), ROOT);
+        let ask = |bundle: &str, id: &str, extra: Value| {
+            let mut spec = serde_json::json!({"type": "create_agent", "parent_id": "canvas_root", "id": id, "handler_module": bundle});
+            for (f, v) in extra.as_object().cloned().unwrap_or_default() {
+                spec[f] = v;
+            }
+            let k = std::sync::Arc::clone(&k);
+            async move {
+                let item = Item::new(AgentId::from(ROOT), spec);
+                fantastic_kernel::test_support::as_agent("mcp", fantastic_kernel::test_support::settled(&k, vec![item])).await.remove(0).result
+            }
+        };
+        let r = ask("exec_bridge.tools", "runner", serde_json::json!({"allowed": [".*"]})).await;
+        assert!(r.get("error").is_some() && !k.exists("runner"), "{r}");
+        let r = ask("exec_bridge.tools", "runner2", serde_json::json!({})).await;
+        assert!(r.get("error").is_some() && !k.exists("runner2"), "{r}");
+        let r = ask("file_bridge.tools", "bridge", serde_json::json!({"root": "."})).await;
+        assert_eq!(r.get("error"), None, "a bundle its line names is made: {r}");
+        assert!(k.exists("bridge"));
+    }
+
     /// The main canvas's create line names bundles (#917), never `*`: every bundle the page's
     /// leg or the coding CLI's leg creates on it is named there, and each field those legs
     /// name is a field of that bundle in the canvas's line.
