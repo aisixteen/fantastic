@@ -51,7 +51,7 @@ impl Handler for Asker {
     ) -> Result<Reply, BundleError> {
         match call {
             asker_verbs::Call::Ask(a) => {
-                let ask = json!({"type": "inquiry", "text": a.text, "request_id": "r1"});
+                let ask = json!({"type": "inquiry", "text": a.text, "request_id": "r1", "reply_client_id": id.as_str()});
                 let out = fantastic_kernel::test_support::send_settled(&Arc::clone(k), vec![Item::new(AgentId::from("mcp"), ask)])
                     .await
                     .remove(0);

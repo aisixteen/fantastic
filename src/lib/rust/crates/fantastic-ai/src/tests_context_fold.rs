@@ -462,7 +462,7 @@ async fn a_pass_running_for_the_agent_refuses_the_fold() {
     let k2 = Arc::clone(&kernel);
     let b2 = backend.clone();
     let pass_task = tokio::spawn(async move {
-        crate::tests::settled(&k2, fantastic_kernel::test_support::send_settled(&k2, vec![Item::new(b2, json!({"type": "send", "text": "go"}))]))
+        crate::tests::settled(&k2, fantastic_kernel::test_support::send_settled(&k2, vec![Item::new(b2, json!({"type": "send", "client_id": "cli", "text": "go"}))]))
             .await
     });
     assert!(crate::tests::until_passes(&s, 1).await, "the pass reached the model");

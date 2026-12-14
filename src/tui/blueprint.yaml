@@ -381,8 +381,11 @@ agents:
           prompt_file: {call: [read, watch]}
           # the key line it hands to an MCP agent or an AI provider it makes: on the page's
           # store, and on the coding CLI's for the cells that leg asks for; the cap chain for
-          # the garage's key users
-          page_credentials: {call: [get]}
+          # the garage's key users. On the page's store it also writes the record's key
+          # backend and its refs: the page's add_mcp/configure_mcp set the store's mode and
+          # declare a new key's ref there (keys.rs ensure_store, declare). `update` includes
+          # calling every verb, so this line holds `get` too.
+          page_credentials: {update: [backend, file, keychain_namespace, refs]}
           cli_credentials: {call: [get]}
           # the person's questions for its chats (`inquiry`, `inquiries`: it holds them to
           # hand them down); the person's page answers them (`canvas_ws`)

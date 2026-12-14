@@ -156,7 +156,11 @@ pub fn send_exit(owner: &AgentId, job_id: TaskId, mail: ExitMail) {
     let text = EXIT_MESSAGE
         .replace("{job_id}", &job_id.get().to_string())
         .replace("{result}", &reply.to_string());
-    let item = fantastic_kernel::Item::new(mail.starter.clone(), json!({"type": "send", "text": text}));
+    // the end comes from this exec agent: its id is the message's client
+    let item = fantastic_kernel::Item::new(
+        mail.starter.clone(),
+        json!({"type": "send", "text": text, "client_id": owner.as_str()}),
+    );
     let k = Arc::clone(&mail.kernel);
     let (asker, starter, owner_id) = (mail.asker, mail.starter, owner.clone());
     mail.kernel.spawn_task(owner, "exec_exit_mail", async move {

@@ -47,7 +47,7 @@ async fn drive(rig: &mut Rig, fake: &Fake, r: &mut Map<String, Value>, info: &mu
     // c) its view: url, server, tools (the agent's renderer)
     let view = ui.at(&[Q::part("mcp-view")]);
     let tool = ui.at(&[Q::part("mcp-view"), Q::part("mcp-tool")]);
-    r.insert("view".into(), json!(pg.until_fn(secs, || async { tool.present().await }).await?));
+    r.insert("view".into(), json!(ui.until(secs, || async { tool.present().await }).await?));
     info.insert("form_note".into(), json!(ui.at(&[Q::part("mcp-add"), Q::part("mcp-note")]).text().await?.unwrap_or_default()));
     let text = view.text().await?.unwrap_or_default();
     info.insert("view".into(), json!(text.chars().take(400).collect::<String>()));

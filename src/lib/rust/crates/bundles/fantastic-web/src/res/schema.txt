@@ -19,6 +19,9 @@ The hosts `request` may call, each `scheme://host[:port]` (a leading `*.` on the
 @@ record.Record.credential_store_id
 The credential store `request` reads a host's key from (an agent id); absent = no key is read.
 
+@@ record.Record.sink
+The client sink the boot tells where it listens (an agent id); `cli` when absent.
+
 @@ verb.boot
 Build the host on the record's `port` (required), mount every child's surface, then start listening. Idempotent. Returns {running, surfaces}.
 

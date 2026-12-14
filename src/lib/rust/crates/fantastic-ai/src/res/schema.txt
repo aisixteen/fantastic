@@ -346,6 +346,12 @@ Set this provider's default model (one of `models` when the list is known); it s
 @@ verb.set_default_model.model
 The model name.
 
+@@ verb.usage
+The agent's token usage since its kernel started: requests, prompt_tokens, output_tokens.
+
+@@ verb.usage.reset
+`true` returns the counts, then zeroes them.
+
 @@ record.ImageCapabilities
 What a provider says one of its models takes of images.
 
@@ -368,7 +374,7 @@ Send this agent a message: it is stored at once and read by the agent's next pas
 The message.
 
 @@ verb.send.client_id
-Who sent it: `cli`, or the tab whose socket filters by it.
+Who sent it: the client (a terminal, a tab) whose view filters by it.
 
 @@ verb.send.images
 Images that ride this message.

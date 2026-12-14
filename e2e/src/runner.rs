@@ -74,11 +74,13 @@ pub struct Args {
     pub short_first: bool,
     /// `--dry-run`.
     pub dry_run: bool,
+    /// `--rerun-changed`: only the last run's failed tests and the new or changed ones.
+    pub rerun_changed: bool,
 }
 
 /// The flags.
 pub const USAGE: &str = "usage: fantastic-e2e [--lanes N] [--group G]… [--id ID]… [--runtime R]… \
-[--exclude-runtime R]… [--free] [--no-model] [--shard i/n] [--list] [--order long|short] [--dry-run]\n\
+[--exclude-runtime R]… [--free] [--no-model] [--shard i/n] [--list] [--order long|short] [--dry-run] [--rerun-changed]\n\
        fantastic-e2e probe <test dir>   (one probe, in this process: RUNTIME=… as the launcher sets it)";
 
 /// Parse the launcher's flags.
@@ -102,6 +104,7 @@ pub fn parse_args(argv: &[String]) -> Result<Args> {
             "--shard" => a.shard = Some(val()?),
             "--list" => a.list = true,
             "--dry-run" => a.dry_run = true,
+            "--rerun-changed" => a.rerun_changed = true,
             "--order" => match val()?.as_str() {
                 "long" => a.short_first = false,
                 "short" => a.short_first = true,
@@ -564,6 +567,17 @@ async fn launch(h: &crate::Harness, argv: &[String], reg: &'static Registry) -> 
             }
         };
     }
+    // `--rerun-changed`: narrow to the last run's failed tests and the new or changed ones.
+    let mut last = None;
+    let mut why = BTreeMap::new();
+    if a.rerun_changed {
+        let l = crate::rerun::last_run(&e2e.join("runs"))?;
+        let changed = crate::rerun::changed_paths(&repo, &l.head)?;
+        why = crate::rerun::pick(&all, &l.states, &changed);
+        picked.retain(|t| why.contains_key(&t.name()));
+        println!("═══ rerun-changed since {} ({}): {} to run of {} selected", l.head, l.dir.display(), picked.len(), base.len());
+        last = Some(l);
+    }
     let order = |v: Vec<TestCase>| if a.short_first { suite::shortest_first(v) } else { suite::longest_first(v) };
     let pool: Vec<TestCase> = order(picked.iter().filter(|t| !t.exclusive()).cloned().collect());
     let alone: Vec<TestCase> = order(picked.iter().filter(|t| t.exclusive()).cloned().collect());
@@ -593,6 +607,10 @@ async fn launch(h: &crate::Harness, argv: &[String], reg: &'static Registry) -> 
             println!("shard selects nothing");
             return Ok(0);
         }
+        if a.rerun_changed {
+            println!("nothing failed, new or changed since the last run");
+            return Ok(0);
+        }
         println!("nothing selected");
         return Ok(1);
     }
@@ -614,6 +632,9 @@ async fn launch(h: &crate::Harness, argv: &[String], reg: &'static Registry) -> 
 
     let logdir = e2e.join("runs").join(oslayer::stamp());
     std::fs::create_dir_all(&logdir)?;
+    if let Ok(h) = crate::rerun::head(&repo) {
+        std::fs::write(logdir.join("HEAD"), format!("{h}\n"))?;
+    }
     println!("═══ {} tests · {} lanes · {}/{}", picked.len(), a.lanes, bk.name, bk.model);
     println!("═══ logs: {}\n", logdir.display());
     // BUILD EACH KERNEL ONCE, HERE — not once per cell, where concurrent builds would
@@ -697,7 +718,19 @@ async fn launch(h: &crate::Harness, argv: &[String], reg: &'static Registry) -> 
         let _ = child.wait().await;
     }
     let results = run.results.lock().expect("results").clone();
-    report(&results, &logdir, began.elapsed().as_secs_f64())
+    let ran: BTreeMap<String, (String, String)> = results.iter().map(|(n, r)| (n.clone(), (r.state.to_string(), r.note.clone()))).collect();
+    let head = crate::rerun::head(&repo).unwrap_or_default();
+    std::fs::write(logdir.join("COVERAGE.txt"), crate::rerun::coverage(&all, &ran, &why, last.as_ref(), &head))?;
+    // A rerun's SUMMARY.txt keeps the last run's state of every test it did not run, so the
+    // next `--rerun-changed` still finds a line for each (else it reads them all as new).
+    let carried: BTreeMap<String, (String, String)> = last
+        .as_ref()
+        .map(|l| {
+            let names: std::collections::BTreeSet<String> = all.iter().map(TestCase::name).collect();
+            l.states.iter().filter(|(n, _)| names.contains(*n) && !results.contains_key(*n)).map(|(n, v)| (n.clone(), v.clone())).collect()
+        })
+        .unwrap_or_default();
+    report(&results, &carried, &logdir, began.elapsed().as_secs_f64())
 }
 
 /// BUILD EACH KERNEL ONCE, before any probe: base's packaged artifact per runtime the
@@ -747,7 +780,7 @@ async fn stage_tui(repo: &Path, picked: &[TestCase]) -> Result<bool> {
     Ok(true)
 }
 
-fn report(results: &BTreeMap<String, Done>, logdir: &Path, wall: f64) -> Result<i32> {
+fn report(results: &BTreeMap<String, Done>, carried: &BTreeMap<String, (String, String)>, logdir: &Path, wall: f64) -> Result<i32> {
     let mut counts: BTreeMap<&str, usize> = BTreeMap::new();
     for r in results.values() {
         *counts.entry(r.state).or_default() += 1;
@@ -768,7 +801,8 @@ fn report(results: &BTreeMap<String, Done>, logdir: &Path, wall: f64) -> Result<
     }
     let tally: Vec<String> = counts.iter().map(|(k, v)| format!("{k}={v}")).collect();
     println!("  {}  ·  {wall:.0}s wall", tally.join(" · "));
-    let summary: String = results.iter().map(|(n, r)| format!("{}\t{n}\t{}\n", r.state, r.note)).collect();
+    let mut summary: String = results.iter().map(|(n, r)| format!("{}\t{n}\t{}\n", r.state, r.note)).collect();
+    summary += &carried.iter().map(|(n, (s, note))| format!("{s}\t{n}\t{note}\n")).collect::<String>();
     std::fs::write(logdir.join("SUMMARY.txt"), summary)?;
     let failed = counts.get("fail").copied().unwrap_or(0) + counts.get("no verdict").copied().unwrap_or(0);
     Ok(i32::from(failed != 0))
@@ -907,6 +941,8 @@ mod tests {
         let s = |v: &[&str]| v.iter().map(|x| (*x).to_string()).collect::<Vec<_>>();
         let a = parse_args(&s(&["--lanes", "999", "--group", "kernel", "--id", "E112", "--no-model", "--order", "short"])).unwrap();
         assert_eq!((a.lanes, a.groups.as_slice(), a.ids.as_slice(), a.no_model, a.short_first), (999, &s(&["kernel"])[..], &s(&["E112"])[..], true, true));
+        assert!(parse_args(&s(&["--rerun-changed"])).unwrap().rerun_changed);
+        assert!(!parse_args(&s(&[])).unwrap().rerun_changed);
         assert!(parse_args(&s(&["--bogus"])).is_err());
         assert!(parse_args(&s(&["--lanes"])).is_err());
     }
@@ -959,6 +995,12 @@ mod tests {
         let orphan = check_registry(&[], &REG[..1]);
         assert!(orphan[0].contains("does not declare runner: probe.rs"));
         assert_eq!(check_endpoints(&all[1..2], &REG).len(), 1);
+        // THE NEGATIVE CONTROL of check_endpoints (#928): the same selection with the endpoint set
+        // reports nothing, and a probe that declares none needs none.
+        std::env::set_var("E2E_UNIT_UNSET_EP", "http://x");
+        assert!(check_endpoints(&all[1..2], &REG).is_empty());
+        std::env::remove_var("E2E_UNIT_UNSET_EP");
+        assert!(check_endpoints(&all[..1], &REG).is_empty());
     }
 
     #[test]
@@ -976,19 +1018,33 @@ mod tests {
     }
 
     #[test]
+    fn a_rerun_summary_keeps_the_carried_states_for_the_next_rerun() {
+        let d = oslayer::mkdtemp("e2e-unit-carry-").unwrap();
+        let mut r = BTreeMap::new();
+        r.insert("g.b".to_string(), Done { state: "pass", note: String::new(), took: 1.0, muted: false });
+        let mut carried = BTreeMap::new();
+        carried.insert("g.a".to_string(), ("pass".to_string(), String::new()));
+        report(&r, &carried, &d, 1.0).unwrap();
+        let again = crate::rerun::parse_summary(&std::fs::read_to_string(d.join("SUMMARY.txt")).unwrap());
+        assert_eq!(again.len(), 2, "the carried test keeps its line");
+        assert_eq!(again["g.a"].0, "pass");
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
     fn the_summary_is_tab_separated_and_sorted() {
         let d = oslayer::mkdtemp("e2e-unit-summary-").unwrap();
         let mut r = BTreeMap::new();
         r.insert("kernel.b:rust".to_string(), Done { state: "fail", note: "rust: 1 failed".into(), took: 1.0, muted: false });
         r.insert("kernel.a:rust".to_string(), Done { state: "pass", note: "rust: 0 failed".into(), took: 2.0, muted: false });
         r.insert("kernel.m".to_string(), Done { state: "skip", note: "muted #1: x".into(), took: 0.0, muted: true });
-        assert_eq!(report(&r, &d, 3.0).unwrap(), 1);
+        assert_eq!(report(&r, &BTreeMap::new(), &d, 3.0).unwrap(), 1);
         assert_eq!(
             std::fs::read_to_string(d.join("SUMMARY.txt")).unwrap(),
             "pass\tkernel.a:rust\trust: 0 failed\nfail\tkernel.b:rust\trust: 1 failed\nskip\tkernel.m\tmuted #1: x\n"
         );
         r.remove("kernel.b:rust");
-        assert_eq!(report(&r, &d, 3.0).unwrap(), 0, "a skip does not fail the run");
+        assert_eq!(report(&r, &BTreeMap::new(), &d, 3.0).unwrap(), 0, "a skip does not fail the run");
         std::fs::remove_dir_all(&d).unwrap();
     }
 
@@ -1020,7 +1076,7 @@ mod tests {
         let log = std::fs::read_to_string(d.join(suite::log_name(&t.name()))).unwrap();
         assert!(log.contains(want) && !log.contains("launch failed") && !log.contains("E2E-VERDICT"), "{log}");
         let results = run.results.lock().unwrap().clone();
-        assert_eq!(report(&results, &d, 1.0).unwrap(), 0, "a skip does not fail the run");
+        assert_eq!(report(&results, &BTreeMap::new(), &d, 1.0).unwrap(), 0, "a skip does not fail the run");
         std::fs::remove_dir_all(&d).unwrap();
     }
 

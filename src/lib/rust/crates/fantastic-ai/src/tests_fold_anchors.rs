@@ -632,7 +632,7 @@ async fn context_forget_waits_for_a_running_pass() {
     let tmp = TempDir::new().unwrap();
     let (kernel, backend) = mk_kernel(&tmp, "fw").await;
     let s = script(&backend, vec![pass(DONE)], Duration::from_millis(400));
-    let _ = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(backend.clone(), json!({"type": "send", "text": "go"}))])
+    let _ = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(backend.clone(), json!({"type": "send", "client_id": "cli", "text": "go"}))])
         .await;
     assert!(crate::tests::until_passes(&s, 1).await, "the pass never reached the model");
     assert!(

@@ -11,7 +11,7 @@ mod path;
 mod types;
 
 pub use draw::{draw, draw_refusal};
-pub use path::{fill_row, fill_watcher, text_at, value_at};
+pub use path::{fill_client, fill_row, fill_watcher, text_at, value_at};
 pub use types::{
     Append, Call, Column, Enter, Field, Input, Layout, On, RatatuiBlock, RatatuiSpan, RatatuiView, Widget,
 };

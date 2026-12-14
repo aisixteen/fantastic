@@ -8,4 +8,3 @@ costs: free
 limits:
   seconds: 20
 env: {}
-muted: "#842: run on integ/1213 on 12-13: the add form draws and takes the url and key, then no mcp_ agent record appears under canvas_root/agents and no .mcp-view draws (checks failed: view, view_url, view_server, view_tools, relisted, agent_under_canvas, agent_names_ref, key_in_home, tool_answers, bearer_every_time); the product gap is the add_mcp path from the page form, not found yet"

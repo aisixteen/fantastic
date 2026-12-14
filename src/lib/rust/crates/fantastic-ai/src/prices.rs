@@ -173,6 +173,12 @@ impl Cost {
         m
     }
 
+    /// Into a usage object: `cost_usd` (the total) and the breakdown.
+    pub fn priced_into(&self, usage: &mut Map<String, Value>) {
+        usage.insert("cost_usd".into(), json!(self.total()));
+        usage.extend(self.breakdown());
+    }
+
     /// The parts as [`Cost::breakdown`] writes them (a missing part reads as 0), `None`
     /// when `v` names none of them.
     #[must_use]

@@ -401,7 +401,7 @@ async fn stop_beside_other_calls() {
     let fb = script(&b, vec![pass(DONE), pass(DONE)], Duration::ZERO);
     let side = call_envelope(
         b.as_str(),
-        json!({"type": "send", "text": "beside the stop"}),
+        json!({"type": "send", "client_id": "cli", "text": "beside the stop"}),
         Some("null"),
     );
     let s = script(

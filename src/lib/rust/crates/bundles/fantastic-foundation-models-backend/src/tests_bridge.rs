@@ -346,7 +346,7 @@ async fn live_kernel_pass() -> (
         .await;
     let reply = fantastic_kernel::test_support::send_settled(&k, vec![Item::new(
             AgentId::from("fm_live_pass"),
-            json!({"type": "send", "text": "Say hello, then end the chain."}),
+            json!({"type": "send", "client_id": "cli", "text": "Say hello, then end the chain."}),
         )])
         .await
         .remove(0)
@@ -370,7 +370,7 @@ async fn live_default_block_pass() -> (
     let (k, tmp) = live_kernel("fm_live_default").await;
     let reply = fantastic_kernel::test_support::send_settled(&k, vec![Item::new(
             AgentId::from("fm_live_default"),
-            json!({"type": "send", "text": "hi"}),
+            json!({"type": "send", "client_id": "cli", "text": "hi"}),
         )])
         .await
         .remove(0)

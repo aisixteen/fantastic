@@ -152,7 +152,7 @@ async fn steps(spec: &fantastic_e2e::host::KernelSpec, work: &Path, hk: &mut Hos
             u.contains(&format!("Run the slow job ({tk})")).then(|| run_call(&py, &slow))
         });
     }
-    let r = hk.send_timeout(LEAD, json!({"type": "send", "text": format!("Run the slow job ({token}).")}), Duration::from_secs(60)).await?;
+    let r = hk.send_timeout(LEAD, json!({"type": "send", "client_id": "cli", "text": format!("Run the slow job ({token}).")}), Duration::from_secs(60)).await?;
     c.need(!fantastic_e2e::value::truthy(&r["error"]), format!("the lead takes the task: {}", cut(&r.to_string(), 200)));
     let running = until_msg("the slow job", 30, hk, |st| st["jobs"].as_array().is_some_and(|j| j.iter().any(|j| j["status"] == "running")), EX).await?;
     c.need(running, "the lead's slow job is running on ex");
@@ -170,7 +170,7 @@ async fn steps(spec: &fantastic_e2e::host::KernelSpec, work: &Path, hk: &mut Hos
             })
         });
     }
-    let r = hk.send_timeout(WORKER, json!({"type": "send", "text": format!("Ask the lead ({token}).")}), Duration::from_secs(60)).await?;
+    let r = hk.send_timeout(WORKER, json!({"type": "send", "client_id": "cli", "text": format!("Ask the lead ({token}).")}), Duration::from_secs(60)).await?;
     c.need(!fantastic_e2e::value::truthy(&r["error"]), format!("the worker takes the task: {}", cut(&r.to_string(), 200)));
     c.need(!asked(lead_m, &format!("QUESTION-{token}"), 30).await.is_empty(),
            "the lead reads the worker's message in a pass of its own while its job runs");

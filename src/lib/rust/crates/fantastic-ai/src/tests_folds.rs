@@ -523,7 +523,7 @@ fn minted_ids_replace_the_provisional_ones_in_id_parent_refs_head_and_view_ids()
         inner["content"],
         json!(format!(
             "{}40 · 2 refs · L1] \"inner\"\nsays -1 · here",
-            crate::folds::FOLD_TAG
+            crate::folds::fold_tag()
         ))
     );
     assert_eq!(row_id(&outer), Some(41));
@@ -534,7 +534,7 @@ fn minted_ids_replace_the_provisional_ones_in_id_parent_refs_head_and_view_ids()
         outer["content"],
         json!(format!(
             "{}41 · 2 refs · L2] \"outer\"\n[fold -1 · in the body]",
-            crate::folds::FOLD_TAG
+            crate::folds::fold_tag()
         ))
     );
     assert_eq!(

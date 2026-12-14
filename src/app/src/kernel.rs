@@ -34,16 +34,29 @@ pub struct Served {
 
 /// Seed `folder` when it is fresh (the stock tree), boot its kernel in this process
 /// (the `web` listener on the port its record holds, or a free one picked and
-/// recorded), and write its run file. A folder another kernel holds is refused with
+/// recorded), and, once the web's boot settled, write its run file. A folder another kernel holds is refused with
 /// the lock error; every refusal names the folder.
 pub async fn serve(folder: &Path) -> Result<Served, String> {
     let named = |e: String| format!("{}: {e}", folder.display());
     let state = open::state_dir(folder);
     fantastic_tui::seed_dir_with(&state, &[]).map_err(named)?;
-    let kernel = fantastic_tui::boot_kernel(&state, folder, &[], None, None)
+    // THE KERNEL UP, THEN THE WEB SERVED: the boot waits for neither (#920); each is a
+    // message, and this window has nothing to show before both
+    let (up_tx, up_rx) = tokio::sync::oneshot::channel();
+    let started = fantastic_tui::done(move |r: Result<Arc<Kernel>, String>| async move {
+        let _ = up_tx.send(r);
+    });
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    let served = fantastic_tui::done(move |()| async move {
+        let _ = tx.send(());
+    });
+    fantastic_tui::boot_kernel(&state, folder, &[], None, None, started, served).await;
+    let kernel = up_rx
         .await
+        .map_err(|_| "the boot never said it started".to_string())
+        .and_then(|r| r)
         .map_err(named)?;
-    let url = match canvas_of(&kernel) {
+    let url = match rx.await.map_err(|_| "the web never said it served".to_string()).and_then(|()| canvas_of(&kernel)) {
         Ok(u) => u,
         Err(e) => {
             fantastic_tui::stop_kernel(&kernel).await;

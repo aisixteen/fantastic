@@ -87,10 +87,6 @@ pub mod user {
     use serde::Deserialize;
     use serde_json::{Map, Value};
 
-    fn cli() -> String {
-        "cli".to_string()
-    }
-
     /// The four shapes a UI can render. Advisory for this human: it answers the same way regardless.
     #[derive(Debug, Deserialize, JsonSchema)]
     #[serde(rename_all = "lowercase")]
@@ -123,7 +119,6 @@ pub mod user {
         /// Names this inquiry in the answer.
         pub request_id: Option<String>,
         /// The client the answer is addressed to.
-        #[serde(default = "cli")]
         #[schemars(length(min = 1))]
         pub reply_client_id: String,
     }

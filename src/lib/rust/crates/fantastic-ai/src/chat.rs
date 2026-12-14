@@ -81,7 +81,7 @@ fantastic_kernel::record!(texts: crate::SCHEMA_TEXTS; ChatRecord);
 /// The verb's own failure.
 pub async fn handle(agent_id: &AgentId, call: Call, kernel: &Arc<Kernel>) -> Result<Value, BundleError> {
     let (me, k) = (agent_id.clone(), Arc::clone(kernel));
-    let provider = move |_client: &str| chat_provider(&me, &k);
+    let provider = move || chat_provider(&me, &k);
     let reflect = || {
         let mut out = verbs::reflect_base(agent_id, kernel, MAN, CFG.model_window);
         let meta = crate::helpers::agent_meta(agent_id, kernel);

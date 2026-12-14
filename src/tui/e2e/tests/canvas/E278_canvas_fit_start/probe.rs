@@ -8,12 +8,16 @@
 //! Every wait is a state of the page, never a beat. What is not visual (the view mode drawn, the
 //! frames) is read as the page's semantic state through the debug page hook (#922: `Ui::state`,
 //! so the rig builds a debug CLI); the list's highlight and its click stay screen checks.
+//! It runs once in each Chrome run its registry tag lists (#926): wide starts in fit; narrow
+//! (under the breakpoint) forces col, which draws no single frame, so the narrow run holds the
+//! mode and the list rows, not the frames.
 
 use fantastic_e2e::browser::ordered_checks::{page_errors, Checks};
 use fantastic_e2e::browser::rig::Rig;
 use fantastic_e2e::cdp::Page;
 use fantastic_e2e::probe::{Ctx, Probe};
 use fantastic_e2e::ui::Ui;
+use fantastic_e2e::ui_registry::{self, Driver, Run};
 use fantastic_e2e::verdict::Outcome;
 use fantastic_e2e::Result;
 use serde_json::{json, Map, Value};
@@ -26,22 +30,30 @@ async fn frames(ui: &Ui<'_>) -> Result<String> {
     Ok(ui.state().await?.frames.join(","))
 }
 
-async fn body(rig: &mut Rig, pg: &Page, r: &mut Checks, info: &mut Map<String, Value>) -> Result<()> {
+async fn body(rig: &mut Rig, pg: &Page, r: &mut Checks, info: &mut Map<String, Value>, run: Run) -> Result<()> {
+    let tag = run.name();
     let ui = Ui::new(pg);
     let canvas = ui.canvas();
     let list = ui.agents_list();
     ui.until(30.0, || async { canvas.present().await }).await?;
     ui.hooked(30.0).await?;
-    let ok = ui.until(30.0, || async { Ok(ui.state().await?.view_mode.shown == "fit") }).await?;
+    let want = if run == Run::Narrow { "col" } else { "fit" };
+    let ok = ui.until(30.0, || async { Ok(ui.state().await?.view_mode.shown == want) }).await?;
     // the canvas has no cell: the page draws no cell frame of its own beyond what fit shows
     let cells = rig.canvas_state(PEER).await?;
-    r.set("1 the page starts in fit, on a canvas with no cell", ok && cells["cells"].as_array().is_some_and(Vec::is_empty));
+    r.set(&format!("{tag}: 1 the page starts in {want}, on a canvas with no cell"), ok && cells["cells"].as_array().is_some_and(Vec::is_empty));
+    if run == Run::Narrow {
+        // col draws every cell, so no single frame is the first agent's: the list still has its chat rows
+        let rows = ui.until(30.0, || async { Ok(list.chats().await?.len() >= 2) }).await?;
+        r.set(&format!("{tag}: 2 the list has the chat rows"), rows);
+        return Ok(());
+    }
     // 2: the first chat agent row of the list is shown, alone
     let first = ui.until(30.0, || async { Ok(!list.chats().await?.is_empty()) }).await?;
     let id = list.chats().await?.into_iter().next().unwrap_or_default();
-    info.insert("first_agent".into(), json!(id));
+    info.insert(format!("{tag} first_agent"), json!(id));
     let shown = first && !id.is_empty() && id != "root" && ui.until(30.0, || async { Ok(frames(&ui).await? == id) }).await?;
-    r.set("2 fit shows the list's first chat agent row, alone (not the root)", shown);
+    r.set(&format!("{tag}: 2 fit shows the list's first chat agent row, alone (not the root)"), shown);
     // 3: a click on another chat agent shows that one
     let other = list.chats().await?.into_iter().find(|i| *i != id).unwrap_or_default();
     let mut ok = !other.is_empty();
@@ -49,11 +61,11 @@ async fn body(rig: &mut Rig, pg: &Page, r: &mut Checks, info: &mut Map<String, V
         list.click(&other).await?;
         ok = ui.until(20.0, || async { Ok(frames(&ui).await? == other) }).await?;
     }
-    r.set("3 a click on another agent shows that one", ok);
+    r.set(&format!("{tag}: 3 a click on another agent shows that one"), ok);
     Ok(())
 }
 
-async fn run(rig: &mut Rig, r: &mut Checks, info: &mut Map<String, Value>) -> Result<()> {
+async fn run(rig: &mut Rig, r: &mut Checks, info: &mut Map<String, Value>, test: &str) -> Result<()> {
     let made = rig
         .web_call(
             "canvas_root",
@@ -81,14 +93,21 @@ async fn run(rig: &mut Rig, r: &mut Checks, info: &mut Map<String, Value>) -> Re
     if peer["id"].as_str() != Some(PEER) {
         return Err(format!("no peer canvas: {peer}").into());
     }
-    let rp = rig.page(1400, 900, &[]).await?;
-    rp.open(&rig.url_of(PEER)).await?;
-    let res = body(rig, &rp, r, info).await;
-    let errs = page_errors(&rp.logs());
-    info.insert("page_errors".into(), json!(errs));
-    rig.close_page(rp).await?;
-    res?;
-    r.set("4 no page error", errs.is_empty());
+    let (cfg, all) = ui_registry::load(&fantastic_e2e::repo_root())?;
+    for run in ui_registry::runs_of(&cfg, &all, test)? {
+        if cfg.driver(run) != Driver::Chrome {
+            info.insert(format!("{} run", run.name()), json!("not here: WebKitGTK is driven by its own probe (E88)"));
+            continue;
+        }
+        let rp = rig.run_page(&cfg, run, &[]).await?;
+        rp.open(&rig.url_of(PEER)).await?;
+        let res = body(rig, &rp, r, info, run).await;
+        let errs = page_errors(&rp.logs());
+        info.insert(format!("{} page_errors", run.name()), json!(errs));
+        rig.close_page(rp).await?;
+        res?;
+        r.set(&format!("{}: 4 no page error", run.name()), errs.is_empty());
+    }
     Ok(())
 }
 
@@ -101,7 +120,8 @@ async fn main(ctx: Ctx) -> Result<Outcome> {
     rig.make_home(None, "plug")?;
     rig.init(&[], &[], false).await?;
     let (mut r, mut info) = (Checks::default(), Map::new());
-    let res = run(&mut rig, &mut r, &mut info).await;
+    let test = ctx.dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let res = run(&mut rig, &mut r, &mut info, &test).await;
     rig.stop().await;
     res?;
     Ok(r.finish(&mut rig, info, 3000))

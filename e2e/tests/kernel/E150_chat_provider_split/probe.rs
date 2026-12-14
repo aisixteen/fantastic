@@ -17,7 +17,7 @@
 //!      completes and the provider's record is byte-equal before and after (the target can
 //!      neither widen nor block); a chat holding the line under an ancestor that does not (the
 //!      cap) is refused at its birth (#918) and the server sees nothing;
-//!   4. across the bridge (MUTED while `MUTED_4` is set, #763): the provider on a SECOND kernel that
+//!   4. across the bridge (a known bug while a line naming a peer is refused, #763): the provider on a SECOND kernel that
 //!      dials the first through a `ws_bridge` (as E118): the chat names it `<guid>|<id>`, the second
 //!      kernel's bridge is the leg that serves the call there, and the pass completes through it.
 //!
@@ -52,10 +52,6 @@ const MODEL_B: &str = "mock-b";
 const MODEL_FAR: &str = "mock-far";
 const DONE: &str = "\n{\"name\":\"done\",\"arguments\":{}}";
 const B60: Duration = Duration::from_secs(60);
-
-/// Part 4 is muted: a line naming a peer (`<guid>|<id>`) is refused by the `can` parser until the
-/// peer design lands (#763). Parts 1-3 run and assert. Un-mute by setting this to "".
-const MUTED_4: &str = "#763: cross-kernel peers wait for the peer design";
 
 async fn main(ctx: Ctx) -> Result<Outcome> {
     let name = runtime(&ctx.runtime)?;
@@ -108,7 +104,7 @@ async fn history_text(hk: &HostKernel, aid: &str) -> Result<String> {
 
 /// Send a message to chat `cid`; the text, once it names the refusal of provider `pid`.
 async fn refused_by_name(hk: &HostKernel, cid: &str, pid: &str, bound: Duration) -> Result<String> {
-    let out = hk.send(cid, json!({"type": "send", "text": "hello there"})).await?;
+    let out = hk.send(cid, json!({"type": "send", "client_id": "cli", "text": "hello there"})).await?;
     let want = format!("cannot watch provider `{pid}`");
     let end = Instant::now() + bound;
     let mut seen = out.data.to_string();
@@ -139,23 +135,40 @@ async fn across_the_bridge(spec: &KernelSpec, hk: &HostKernel, c: &mut Checks) -
 async fn bridge_steps(far: &HostKernel, hk: &HostKernel, mfar: &Mock, c: &mut Checks) -> Result<()> {
     // the far kernel dials this one: this kernel then reaches its agents as `<guid>|<id>`
     let rec = far
-        .create(json!({"parent_id": "rest", "handler_module": "ws_bridge.tools", "id": BRIDGE,
+        .create(json!({"parent_id": "rest", "handler_module": "ws_bridge.tools", "id": BRIDGE, "transport": "ws",
                        "host": "127.0.0.1", "port": hk.port, "peer_id": "ws"}))
         .await?;
     c.need(rec["id"] == BRIDGE, format!("create {BRIDGE} → :{}: {}", hk.port, short(&rec, 160)));
     let up = far.send(BRIDGE, json!({"type": "reflect"})).await?;
     c.need(up["connected"] == true, format!("the far bridge is up: {}", short(&up, 160)));
-    let g = far.send(&far.root_id, json!({"type": "reflect", "tree": "none"})).await?;
+    // the guid is the operator's frame, never on a reflect over rest: the far root's record
+    // holds it once the boot's mint is written (a later write: its arrival is the event)
+    let state = far.workdir.join(".fantastic");
+    let root_rec = || {
+        std::fs::read_to_string(state.join("agent.yaml"))
+            .ok()
+            .and_then(|t| serde_yaml::from_str::<Value>(&t).ok())
+            .unwrap_or(Value::Null)
+    };
+    fantastic_e2e::fswatch::until(&state, || truthy(&root_rec()["guid"]), 10.0).await;
+    let g = root_rec();
     let guid = g["guid"].clone();
-    c.need(truthy(&guid), format!("the far kernel's guid: {guid}"));
+    c.need(truthy(&guid), format!("the far kernel's guid: {guid} (its root record: {})", short(&g, 200)));
     // the bridge that serves this kernel's calls there holds the line on the far provider
     make_provider(far, c, REMOTE_PROV, mfar, MODEL_FAR).await?;
     let r = far.send(&far.root_id, json!({"type": "update_agent", "id": BRIDGE, "can": {REMOTE_PROV: complete()}})).await?;
     c.need(r["updated"] == true, format!("the far bridge may call its provider: {}", short(&r, 160)));
     let far_id = format!("{}|{REMOTE_PROV}", guid.as_str().unwrap_or(""));
-    chat(hk, c, REMOTE_AI, &far_id, MODEL_FAR, json!({far_id.clone(): complete()}), "rest").await?;
+    let made = hk
+        .send(&hk.root_id, json!({"type": "create_agent", "parent_id": "rest", "handler_module": "ai_chat.tools", "id": REMOTE_AI,
+                                  "provider_id": far_id, "model": MODEL_FAR, "max_tokens": 8192, "context_window": 262144,
+                                  "memory_store_id": "memory", "can": {"memory": all(), far_id.clone(): complete()}}))
+        .await?;
+    if !c.known_bug(763, made["id"] == REMOTE_AI, format!("a chat holding a line on the peer `{far_id}` is created: {}", short(&made.data, 200))) {
+        return Ok(());
+    }
     mfar.reply(&[&format!("Answer from the far kernel.{DONE}")]);
-    let out = hk.send(REMOTE_AI, json!({"type": "send", "text": "Ask the far provider."})).await?;
+    let out = hk.send(REMOTE_AI, json!({"type": "send", "client_id": "cli", "text": "Ask the far provider."})).await?;
     c.need(!truthy(&out["error"]), format!("the chat accepts a send: {}", short(&out, 160)));
     let passes_f = passes_at_least(mfar, 1, B60).await;
     c.need(idle(hk, &[REMOTE_AI], B60).await?, "the remote-provider pass settles");
@@ -173,7 +186,7 @@ async fn steps(spec: &KernelSpec, hk: &HostKernel, ma: &Mock, mb: &Mock, c: &mut
     make_provider(hk, c, PROV, ma, MODEL_A).await?;
     chat(hk, c, AI, PROV, MODEL_A, json!({PROV: complete()}), "rest").await?;
     ma.reply(&[&format!("First answer.{DONE}")]);
-    let out = hk.send(AI, json!({"type": "send", "text": "Say the first thing."})).await?;
+    let out = hk.send(AI, json!({"type": "send", "client_id": "cli", "text": "Say the first thing."})).await?;
     c.need(!truthy(&out["error"]), format!("the chat accepts a send: {}", short(&out, 160)));
     let passes = passes_at_least(ma, 1, B60).await;
     c.need(idle(hk, &[AI], B60).await?, "the chat's pass settles");
@@ -200,7 +213,7 @@ async fn steps(spec: &KernelSpec, hk: &HostKernel, ma: &Mock, mb: &Mock, c: &mut
         .await?;
     c.need(r["updated"] == true, format!("update_agent: the chat's provider_id → {PROV2}: {}", short(&r, 160)));
     mb.reply(&[&format!("Second answer.{DONE}")]);
-    let out = hk.send(AI, json!({"type": "send", "text": "Now the second thing."})).await?;
+    let out = hk.send(AI, json!({"type": "send", "client_id": "cli", "text": "Now the second thing."})).await?;
     c.need(!truthy(&out["error"]), format!("the chat accepts a send: {}", short(&out, 160)));
     let passes_b = passes_at_least(mb, 1, B60).await;
     c.need(idle(hk, &[AI], B60).await?, "the swapped chat's pass settles");
@@ -224,7 +237,7 @@ async fn steps(spec: &KernelSpec, hk: &HostKernel, ma: &Mock, mb: &Mock, c: &mut
     let prov_before = sorted_json(&hk.stored(PROV)?);
     chat(hk, c, HOLDS_LINE, PROV, MODEL_A, json!({PROV: complete()}), "rest").await?;
     ma.reply(&[&format!("Third answer.{DONE}")]);
-    let out = hk.send(HOLDS_LINE, json!({"type": "send", "text": "The third thing."})).await?;
+    let out = hk.send(HOLDS_LINE, json!({"type": "send", "client_id": "cli", "text": "The third thing."})).await?;
     c.need(!truthy(&out["error"]), format!("the chat holding the line accepts a send: {}", short(&out, 160)));
     passes_at_least(ma, 2, B60).await;
     c.need(idle(hk, &[HOLDS_LINE], B60).await?, "its pass settles");
@@ -251,10 +264,6 @@ async fn steps(spec: &KernelSpec, hk: &HostKernel, ma: &Mock, mb: &Mock, c: &mut
 
     // ── 4 · the provider on another kernel, across the bridge ──
     println!("\n── 4 · across the bridge ──");
-    if MUTED_4.is_empty() {
-        across_the_bridge(spec, hk, c).await?;
-    } else {
-        println!("part 4 muted {MUTED_4}");
-    }
+    across_the_bridge(spec, hk, c).await?;
     Ok(())
 }

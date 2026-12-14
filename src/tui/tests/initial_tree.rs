@@ -54,7 +54,7 @@ async fn the_booted_tree_equals_the_initial_tree() {
     assert_eq!(seed_dir_with(&dir.join(".fantastic"), &[]), Ok(true));
     std::env::set_current_dir(&dir).unwrap();
 
-    let k = boot_kernel(&dir.join(".fantastic"), &dir, &[], None, None).await.expect("boots");
+    let k = booted(&dir.join(".fantastic"), &dir, &[], None, None, fantastic_tui::done(|()| async {})).await.expect("boots");
     let booted: BTreeMap<String, (Option<String>, Value)> = k
         .agent_ids()
         .into_iter()
@@ -94,4 +94,22 @@ fn only_the_persons_legs_hold_a_create_line_on_stdio_backend() {
     walk(&doc["agents"], &mut holders);
     holders.sort();
     assert_eq!(holders, ["canvas_root", "canvas_ws", "web"]);
+}
+
+/// [`boot_kernel`], its start taken: the kernel once it is up and its agents booted, or why
+/// not (#920: the boot does not wait; this test is the host that takes the message).
+async fn booted(
+    state: &std::path::Path,
+    work: &std::path::Path,
+    extras: &[fantastic_tui::Extra],
+    port: Option<u16>,
+    bind: Option<String>,
+    served: fantastic_tui::Done<()>,
+) -> Result<std::sync::Arc<fantastic_kernel::Kernel>, String> {
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    let started = fantastic_tui::done(move |r: Result<std::sync::Arc<fantastic_kernel::Kernel>, String>| async move {
+        let _ = tx.send(r);
+    });
+    boot_kernel(state, work, extras, port, bind, started, served).await;
+    tokio::time::timeout(std::time::Duration::from_secs(120), rx).await.expect("started (hang guard)").expect("started once")
 }

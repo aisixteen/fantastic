@@ -142,7 +142,7 @@ pub const PAGE: &str = "page";
 static DIR: OnceLock<PathBuf> = OnceLock::new();
 
 /// ONE LAUNCH FOR THE SCENARIOS (#925): a host, started once; each scenario is reset by calls
-/// (the agents the last one made are deleted), never by a relaunch.
+/// (the agents and canvases the last one made are deleted), never by a relaunch.
 pub struct World {
     rig: Rig,
     all: Vec<Scenario>,
@@ -150,14 +150,21 @@ pub struct World {
     made: Vec<(String, String, String)>,
 }
 
-/// The agents `s`'s calls create: (canvas, the holder, id), in call order.
+/// What `s`'s calls make, in call order: (canvas, the holder, id). A `create` makes the agent its
+/// record names; a `new_canvas` makes `canvas_<name>`, deleted through the same holder.
 #[must_use]
 pub fn made_by(s: &Scenario) -> Vec<(String, String, String)> {
     s.data
         .calls
         .iter()
-        .filter(|c| c.payload.get("type").and_then(Value::as_str) == Some("create"))
-        .filter_map(|c| c.payload.pointer("/record/id").and_then(Value::as_str).map(|id| (c.canvas.clone(), c.target.clone(), id.to_string())))
+        .filter_map(|c| {
+            let id = match c.payload.get("type").and_then(Value::as_str)? {
+                "create" => c.payload.pointer("/record/id").and_then(Value::as_str)?.to_string(),
+                "new_canvas" => format!("canvas_{}", c.payload.get("name").and_then(Value::as_str)?),
+                _ => return None,
+            };
+            Some((c.canvas.clone(), c.target.clone(), id))
+        })
         .collect()
 }
 
@@ -184,7 +191,8 @@ fn launch(state: &str) -> Fut<'_, World> {
 
 fn reset<'a>(w: &'a mut World, _: &'a Case) -> Fut<'a, ()> {
     Box::pin(async move {
-        for (canvas, holder, id) in std::mem::take(&mut w.made) {
+        // last made first: an agent a scenario made on a new canvas goes before that canvas does
+        for (canvas, holder, id) in std::mem::take(&mut w.made).into_iter().rev() {
             let gone = w.rig.web_call(&canvas, &holder, json!({"type": "delete", "id": id})).await?;
             if let Some(e) = gone.get("error") {
                 return Err(format!("delete {id}: {e}").into());

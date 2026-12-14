@@ -825,22 +825,18 @@ pub async fn send(
     // answer. The operator's own sends carry no header, no matter the recipient.
     if let Some(sender) = fantastic_kernel::current_origin() {
         if sender != *agent_id {
-            let mut parts = vec![format!("from {}", sender.as_str())];
-            if let Some(to) = args.to.as_ref().filter(|a| !a.is_empty()) {
-                parts.push(format!("to {}", to.join(", ")));
-            }
-            if let Some(m) = args.msg {
-                parts.push(format!("msg {m}"));
-            }
-            if let Some(r) = args.re {
-                parts.push(format!("re {r}"));
-            }
             // the stream this message was previewed as — what an AI consumer that
             // watched it stream matches its draft to
-            if let Some(s) = &args.stream_id {
-                parts.push(format!("stream {s}"));
-            }
-            text = format!("[{}]\n{text}", parts.join(" \u{b7} "));
+            let tail: Vec<String> = args.stream_id.iter().map(|s| format!("stream {s}")).collect();
+            let head = crate::route::header::from_head(
+                crate::grammar::Grammar::shipped(),
+                sender.as_str(),
+                args.to.as_deref().unwrap_or_default(),
+                args.msg,
+                args.re,
+                &tail,
+            );
+            text = format!("{head}\n{text}");
         }
     }
     let client_id = safe_client(&args.client_id);
@@ -1209,7 +1205,7 @@ pub fn unwatch(agent_id: &AgentId, args: &Unwatch, kernel: &Arc<Kernel>) -> Valu
     json!({"watching": false, "watcher": watcher})
 }
 
-/// EVERY VERB OF AN AI CHAT, answered from its typed call. `provider_for(client_id)`
+/// EVERY VERB OF AN AI CHAT, answered from its typed call. `provider_for()`
 /// builds the provider — always: a record missing what a pass needs raises from inside
 /// that pass, naming the field. `reflect` carries each bundle's own extras, so the
 /// bundle hands in how it is answered; every other verb is answered here.
@@ -1222,7 +1218,7 @@ pub async fn handle<F, R>(
     reflect: R,
 ) -> Result<Value, BundleError>
 where
-    F: Fn(&str) -> Arc<dyn Provider> + Send + Sync + 'static,
+    F: Fn() -> Arc<dyn Provider> + Send + Sync + 'static,
     R: FnOnce() -> Value,
 {
     use crate::declared::chat::Call;
@@ -1301,7 +1297,7 @@ where
         // A dry recall makes no model call, so it builds no pass (#766).
         Call::ContextRecall(a) => {
             let dry = a.dry == Some(true);
-            let p = provider_for(&fantastic_kernel::inquiry::default_client_id());
+            let p = provider_for();
             // its history, its pass's type, its prompt file and its own `reflect` are steps
             // (#795); the recall settles this call once it ran
             let settle = crate::steps::deferred(kernel);
@@ -1339,7 +1335,7 @@ where
         }
         // Fold a chosen stretch of the view into one fold row — the operator's mark.
         Call::ContextFold(a) => {
-            let p = provider_for(&fantastic_kernel::inquiry::default_client_id());
+            let p = provider_for();
             // its pass's type is a step (#795), over the history it read (a step)
             let settle = crate::steps::deferred(kernel);
             let (k, me, window) = (Arc::clone(kernel), agent_id.clone(), cfg.model_window);

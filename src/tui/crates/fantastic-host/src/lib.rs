@@ -36,8 +36,8 @@ pub struct ClientCfg {
     /// both go out as this, because the terminal IS an agent on the spine, not a
     /// client of a server.
     pub user: MyId,
-    /// `tui-<hex6>`. NEVER `cli`: `ai_core` treats that id as its own internal
-    /// caller and would route this terminal's tokens nowhere.
+    /// `tui-<hex6>`: this terminal's own client, named by every message it sends
+    /// (#920: no call takes a default client).
     pub client_id: String,
 }
 

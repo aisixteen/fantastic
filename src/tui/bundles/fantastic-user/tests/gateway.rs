@@ -276,7 +276,7 @@ async fn every_verb_of_user_is_checked_by_its_declaration() {
     for (p, arg) in [
         (json!({"type": "around", "x": 1, "y": 2, "radius": 0}), "radius"),
         (json!({"type": "around", "x": 1, "y": 2, "radius": 5, "canvas": 3}), "canvas"),
-        (json!({"type": "inquiry", "text": "q", "kind": "poll"}), "kind"),
+        (json!({"type": "inquiry", "text": "q", "kind": "poll", "reply_client_id": "t1"}), "kind"),
         (json!({"type": "inquiries", "asker": 3}), "asker"),
         (json!({"type": "answer_inquiry", "re": 1, "answer": 3}), "answer"),
         (json!({"type": "answer_inquiry", "re": 1, "answer": ""}), "answer"),

@@ -133,7 +133,7 @@ async fn heap_over(handler_module: &'static str) -> (isize, isize) {
     as_agent(ai.clone(), crate::memory::save_history(&ai, &kernel, &rows)).await.expect("seed");
     let mut warm = 0;
     for i in 0..PASSES {
-        let _ = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(ai.clone(), json!({"type": "send", "text": format!("go {i}")}))]).await;
+        let _ = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(ai.clone(), json!({"type": "send", "client_id": "cli", "text": format!("go {i}")}))]).await;
         assert!(crate::tests::settle(&kernel).await);
         let _ = kernel.flush_executions().await;
         if i + 1 == WARMUP {

@@ -83,7 +83,7 @@ fn builder_script(v: Variant, h_url: &str, work: &str, py: &str) -> Vec<String> 
         call("kernel", &code_fields),
         // 5 · the clock at the AI, on the fastest tick the `schedule` verb takes (1 s, its
         // schema's minimum): the checks wake on each pass end, so the run lasts the cycles
-        call("clock", &json!({"type": "schedule", "target": target, "interval_seconds": 1, "payload": {"type": "send", "text": "tick"}})),
+        call("clock", &json!({"type": "schedule", "target": target, "interval_seconds": 1, "payload": {"type": "send", "client_id": "cli", "text": "tick"}})),
         format!("Built: {} runs {} on every tick.\n{DONE}", subai::SUB_AI, subai::SUB_CODE),
     ]
 }

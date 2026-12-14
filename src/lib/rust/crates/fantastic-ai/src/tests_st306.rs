@@ -152,7 +152,7 @@ impl Handler for MockBundle {
             call,
             kernel,
             CFG,
-            move |_client| {
+            move || {
                 Arc::new(Mock {
                     served: Arc::clone(&served),
                     first: first.clone(),

@@ -51,6 +51,7 @@ pub mod oslayer;
 pub mod probe;
 pub mod probe_registry;
 pub mod pyexec;
+pub mod rerun;
 pub mod runner;
 pub mod scenarios;
 pub mod stores;

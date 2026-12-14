@@ -85,11 +85,11 @@ async fn steps(hk: &HostKernel, m: &Mock, c: &mut Checks) -> Result<()> {
         format!("Read it.\n{DONE}"),
         format!("Still here.\n{DONE}"),
     ]);
-    let out = hk.send(AI, json!({"type": "send", "text": "Read big.txt."})).await?;
+    let out = hk.send(AI, json!({"type": "send", "client_id": "cli", "text": "Read big.txt."})).await?;
     c.need(!truthy(&out["error"]), format!("the send is accepted: {}", short(&out, 200)));
     passes_at_least(m, 2, Duration::from_secs(60)).await;
     c.need(idle(hk, &[AI], Duration::from_secs(60)).await?, "the chain settles after the first message");
-    let out = hk.send(AI, json!({"type": "send", "text": "Again."})).await?;
+    let out = hk.send(AI, json!({"type": "send", "client_id": "cli", "text": "Again."})).await?;
     c.need(!truthy(&out["error"]), format!("the second send is accepted: {}", short(&out, 200)));
     passes_at_least(m, 3, Duration::from_secs(60)).await;
     c.need(idle(hk, &[AI], Duration::from_secs(60)).await?, "the chain settles after the second message");

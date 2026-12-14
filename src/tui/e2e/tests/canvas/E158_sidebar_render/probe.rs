@@ -26,6 +26,10 @@ const ASK: &str = r#"{"name":"send","arguments":{"routing":{"target_id":"user"},
 /// The two chats: A drives the states, B is the work A waits on.
 const A: &str = "c714a";
 const B: &str = "c714b";
+/// The exec agent A may start one job on (#1002): its row shows the live job, then drops it.
+const EXEC: &str = "c1002_exec";
+/// The one line it allows, and the seconds that job runs.
+const JOB_SECS: u32 = 8;
 /// A hands B a slow message and ends its answer (#795: `done`); B's answer to it is a message to A,
 /// which wakes A (an ack of a message to another AI wakes nothing, so B hands its answer back).
 fn handoff() -> String {
@@ -54,6 +58,9 @@ fn responder(req: &Value) -> (String, Plan) {
     // an empty answer is re-asked inside its pass (#795): it stays empty
     if last.contains("S_DEAD") || last.starts_with("[no call was dispatched]") {
         return ("".to_string(), Plan::default());
+    }
+    if last.contains("S_JOB") {
+        return (format!(r#"{{"name":"send","arguments":{{"routing":{{"target_id":"{EXEC}"}},"payload":{{"type":"start","command":"sleep","args":["{JOB_SECS}"]}}}}}}{DONE}"#), Plan::default());
     }
     if last.contains("S_HANDOFF") {
         return (handoff().to_string(), Plan::default());
@@ -110,7 +117,7 @@ async fn joined(h: tokio::task::JoinHandle<Result<Value>>) -> Value {
 
 /// A `send` to A in the background, through its page route (`port`: the host's).
 fn spawn_send(port: u16, text: &str) -> tokio::task::JoinHandle<Result<Value>> {
-    let payload = json!({"type": "send", "text": text});
+    let payload = json!({"type": "send", "client_id": "cli", "text": text});
     tokio::spawn(async move { web_call(port, "canvas_root", A, payload, 60.0).await })
 }
 
@@ -279,6 +286,28 @@ async fn states(rig: &mut Rig, pg: &Page, r: &mut Checks, info: &mut Map<String,
     Ok(())
 }
 
+/// Part 9 (#1002): a scripted chat starts a job on an exec agent; the exec agent's row in the list
+/// shows the job while it runs and not once it has ended.
+async fn job_row(rig: &Rig, pg: &Page, r: &mut Checks, info: &mut Map<String, Value>) -> Result<()> {
+    let list = Ui::new(pg).agents_list();
+    let row = list.row(EXEC);
+    // the compact list shows tool agents only under a chat; the exec agent sits under the canvas, so the whole tree
+    list.set_full(true).await?;
+    r.set("9a the exec agent is a row of the list, showing no job at rest", pg.until_fn(30.0, || async { Ok(row.present().await? && !row.text().await?.unwrap_or_default().contains("job")) }).await?);
+    let send = spawn_send(rig.port, "S_JOB");
+    let shown = pg.until_fn(30.0, || async { Ok(row.text().await?.unwrap_or_default().contains("1 job")) }).await?;
+    info.insert("job_row".into(), json!(row.text().await?));
+    r.set("9b the chat's job shows on the exec agent's row while it runs: 1 job", shown);
+    info.insert("job_send".into(), joined(send).await);
+    let gone = pg.until_fn(f64::from(JOB_SECS) + 30.0, || async { Ok(!row.text().await?.unwrap_or_default().contains("job")) }).await?;
+    info.insert("job_row_after".into(), json!(row.text().await?));
+    let status = rig.cell_call(EXEC, json!({"type": "status"})).await?;
+    info.insert("job_status".into(), status.clone());
+    let running = status["jobs"].as_array().map_or(0, |j| j.iter().filter(|x| x["status"] == "running").count());
+    r.set("9c the row drops the job once it ended (and the exec agent holds none running)", gone && running == 0);
+    Ok(())
+}
+
 async fn drive(rig: &mut Rig, pg: &Page, r: &mut Checks, info: &mut Map<String, Value>) -> Result<()> {
     let ui = Ui::new(pg);
     let list = ui.agents_list();
@@ -368,6 +397,7 @@ async fn drive(rig: &mut Rig, pg: &Page, r: &mut Checks, info: &mut Map<String, 
     );
 
     states(rig, pg, r, info).await?;
+    job_row(rig, pg, r, info).await?;
 
     let errs = page_errors(&pg.logs());
     r.set("7 no page error", errs.is_empty());
@@ -388,13 +418,15 @@ async fn make_chats(rig: &mut Rig, stub_url: &str, info: &mut Map<String, Value>
         let chat = json!({"id": id, "handler_module": "ai_chat.tools", "model": "stub", "context_window": 32768, "max_tokens": 4096,
             "transport_retries": 1, "memory_store_id": "memory", "file_bridge_id": "prompt_file", "system_prompt_file": "prompt.md",
             "provider_id": provider,
-            "can": {"user": asks, "memory": mem, "prompt_file": {"call": ["read", "watch"]}, provider.as_str(): {"call": ["complete", "watch", "capabilities"]}, peer: {"call": ["send"]}}});
+            "can": {"user": asks, "memory": mem, "prompt_file": {"call": ["read", "watch"]}, provider.as_str(): {"call": ["complete", "watch", "capabilities"]}, peer: {"call": ["send"]}, EXEC: {"call": ["start"]}}});
         let backend = json!({"id": provider, "handler_module": "vllm_backend.tools", "endpoint": stub_url, "model": "stub", "context_window": 32768,
             "kv_slots": 4, "kv_overflow": "evict", "memory_store_id": "memory", "can": {"memory": mem}});
         rig.seed_host_agent(FOLDER, &chat)?;
         rig.seed_host_agent(&format!("{FOLDER}/agents/{id}"), &backend)?;
     }
-    info.insert("seeded".into(), json!([A, B]));
+    let exec = json!({"id": EXEC, "handler_module": "exec_bridge.tools", "cwd": ".", "inherit_env": ["*"], "allowed": [format!("^sleep {JOB_SECS}$")]});
+    rig.seed_host_agent(FOLDER, &exec)?;
+    info.insert("seeded".into(), json!([A, B, EXEC]));
     rig.start().await
 }
 
@@ -450,6 +482,7 @@ mod tests {
         assert_eq!(pick("[reply to 1]").0, format!("noted {DONE}"));
         assert!(pick("S_HANDOFF").0.contains(B) && pick("S_HANDOFF").0.contains("S_SLOWB"));
         assert_eq!(pick("S_ASK").0, ASK);
+        assert!(pick("S_JOB").0.contains(EXEC) && pick("S_JOB").0.contains(r#""start""#));
         assert_eq!(pick("anything").0, format!("ok {DONE}"));
     }
 

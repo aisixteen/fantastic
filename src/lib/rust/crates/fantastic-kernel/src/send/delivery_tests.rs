@@ -771,23 +771,3 @@ async fn a_joiner_timeout_bounds_only_its_own_delivery() {
     assert_eq!(owner.lock().unwrap().clone().unwrap().status, Status::Completed);
     assert_eq!(seen.runs(), 1);
 }
-
-/// THE LIFECYCLE BOUNDARY: `lifecycle_call` is a call like any (a pid, a call row, a
-/// settle row) made as the operator, whose settle a host's boot or shutdown is handed;
-/// a launch refusal is the answer at once.
-#[tokio::test]
-async fn lifecycle_call_hands_the_host_its_settle_and_a_refusal_at_once() {
-    let seen = Arc::new(Seen::default());
-    let k = mk(&seen);
-    agent(&k, "b", Value::Null).await;
-    let out = k.lifecycle_call(Item::new(AgentId::from("b"), json!({"type": "work", "ms": 20}))).await;
-    assert_eq!(out.status, Status::Completed, "{out:?}");
-    assert_eq!(out.result, json!({"done": true}));
-    let pid = out.pid.expect("a call: it has a pid").0;
-    assert!(k.rows.get_one(pid).is_some_and(|r| r["kind"] == json!("call") && r["caller"].is_null()),
-        "a call row, the operator's");
-    assert_eq!(settles(&k, pid).len(), 1, "a settle row");
-    let refused = k.lifecycle_call(Item::new(AgentId::from("nobody"), json!({"type": "work"}))).await;
-    assert_eq!(refused.result, crate::refusal::unknown_agent("nobody"));
-    assert!(refused.pid.is_none());
-}

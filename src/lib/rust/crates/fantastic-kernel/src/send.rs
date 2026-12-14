@@ -95,12 +95,11 @@ pub fn current_origin() -> Option<AgentId> {
     CURRENT_ORIGIN.try_with(|s| s.clone()).ok().flatten()
 }
 
-/// The origin scope as it stands: `Some(origin)` inside a dispatch, an operator
-/// call ([`Kernel::lifecycle_call`]), the shell's [`as_operator`] or kernel
-/// bookkeeping (with `Some(None)` for the operator), and `None` when no scope is
-/// set at all (a bare `tokio::spawn`). The operator is origin `None` set
-/// explicitly, never the absence of an origin: code that acts for "whoever asked"
-/// reads this, and refuses on `None`.
+/// The origin scope as it stands: `Some(origin)` inside a dispatch, the shell's
+/// [`as_operator`] or kernel bookkeeping (with `Some(None)` for the operator), and
+/// `None` when no scope is set at all (a bare `tokio::spawn`). The operator is
+/// origin `None` set explicitly, never the absence of an origin: code that acts for
+/// "whoever asked" reads this, and refuses on `None`.
 pub fn origin_scope() -> Option<Option<AgentId>> {
     CURRENT_ORIGIN.try_with(Clone::clone).ok()
 }
@@ -108,9 +107,8 @@ pub fn origin_scope() -> Option<Option<AgentId>> {
 /// THE IN-PROCESS SHELL'S SCOPE: `work` runs with origin none set explicitly, so
 /// what it does outside any dispatch (a send, an emit, a watch) is the
 /// operator's. Only the in-process shell, and a test acting as the operator, call
-/// it; [`Kernel::lifecycle_call`] is this around one call. The sender is still the
-/// running dispatch's when there is one, so code running inside an agent stays
-/// that agent's.
+/// it. The sender is still the running dispatch's when there is one, so code
+/// running inside an agent stays that agent's.
 pub async fn as_operator<F: std::future::Future>(work: F) -> F::Output {
     CURRENT_ORIGIN.scope(None, work).await
 }

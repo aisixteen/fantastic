@@ -11,6 +11,9 @@ import type { CompiledSkin } from "./tokens.ts";
 const STYLE_ID = "fantastic-skin";
 let current: { name: string; skin: CompiledSkin } | null = null;
 
+/** The browser's own widgets (scrollbars, form controls) follow the skin: only `day` is light. */
+export const colorSchemeOf = (name: string): "light" | "dark" => (name === "day" ? "light" : "dark");
+
 /** Install a compiled skin: the stylesheet and `<html data-skin data-backdrop>`. */
 export function installSkin(name: string, skin: CompiledSkin): void {
   current = { name, skin };
@@ -25,6 +28,7 @@ export function installSkin(name: string, skin: CompiledSkin): void {
     if (style.textContent !== skin.text) style.textContent = skin.text;
     document.documentElement.dataset["skin"] = name;
     document.documentElement.dataset["backdrop"] = skin.backdrop;
+    document.documentElement.style.colorScheme = colorSchemeOf(name);
   }
 }
 

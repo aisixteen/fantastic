@@ -191,7 +191,7 @@ pub(crate) async fn run_generation(
     };
     let p = Arc::clone(provider);
     *state.machine.lock().expect("machine poisoned") = Some(crate::state::Machine {
-        provider: Arc::new(move |_| Arc::clone(&p)),
+        provider: Arc::new(move || Arc::clone(&p)),
         cfg,
     });
     let (tx, rx) = tokio::sync::oneshot::channel();
@@ -248,9 +248,12 @@ async fn begin_pass(
         crate::life::end(&kernel, &self_id, epoch);
         return;
     };
-    let client_id = tail
-        .first()
-        .map_or_else(fantastic_kernel::inquiry::default_client_id, |a| a.client_id.clone());
+    // a pass reads at least one message ([`crate::life::wake`]); its events carry the first's client
+    let Some(client_id) = tail.first().map(|a| a.client_id.clone()) else {
+        eprintln!("  [ai] {self_id}: a pass cannot start: it has no message to read");
+        crate::life::end(&kernel, &self_id, epoch);
+        return;
+    };
     let b = Begin {
         kernel: Arc::clone(&kernel),
         self_id: self_id.clone(),
@@ -346,7 +349,7 @@ impl Begin {
             answers: last.row_id,
             request: 0,
         });
-        let provider = (machine.provider)(&client_id);
+        let provider = (machine.provider)();
         let deadline = ceiling_from_now(&kernel);
         let run = Run {
             kernel,

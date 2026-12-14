@@ -196,14 +196,14 @@ pub(crate) struct Life {
     pub(crate) clears: u64,
 }
 
-/// Builds the provider of a pass, its client id given.
-pub(crate) type ProviderFor = Arc<dyn Fn(&str) -> Arc<dyn crate::provider::Provider> + Send + Sync>;
+/// Builds the provider of a pass.
+pub(crate) type ProviderFor = Arc<dyn Fn() -> Arc<dyn crate::provider::Provider> + Send + Sync>;
 
 /// What a pass needs that only a call to the bundle hands over: the provider, and the
 /// backend's knobs.
 #[derive(Clone)]
 pub(crate) struct Machine {
-    /// Builds the provider of a pass (its client id given).
+    /// Builds the provider of a pass.
     pub(crate) provider: ProviderFor,
     /// The backend's knobs.
     pub(crate) cfg: crate::agent_loop::BackendConfig,

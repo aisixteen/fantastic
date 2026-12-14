@@ -22,7 +22,7 @@ async fn ask(kernel: &Arc<Kernel>, agent: &AgentId, payload: Value) -> Value {
 }
 
 async fn say(kernel: &Arc<Kernel>, agent: &AgentId, text: &str) {
-    let r = ask(kernel, agent, json!({"type": "send", "text": text})).await;
+    let r = ask(kernel, agent, json!({"type": "send", "client_id": "cli", "text": text})).await;
     assert!(r.get("error").is_none(), "{r}");
 }
 
@@ -287,7 +287,7 @@ async fn a_dead_pass_keeps_the_ts_of_its_request() {
         Duration::from_millis(150),
     );
     let t0 = crate::helpers::now_secs();
-    let r = ask(&kernel, &agent, json!({"type": "send", "text": "go"})).await;
+    let r = ask(&kernel, &agent, json!({"type": "send", "client_id": "cli", "text": "go"})).await;
     assert_eq!(r["accepted"], json!(true), "{r}");
     assert_eq!(crate::tests::last_answer(&kernel, &agent).await, GO);
     assert_eq!(s.passes_served(), 2, "the thinking-only attempt was not re-asked");
@@ -513,6 +513,35 @@ fn the_totals_count_bytes_per_part_and_the_folds_recalls_and_refolds() {
     let (_, t5, _) = build(None, Some(t4.clone()), 5, mk("whole", "abc"));
     assert_eq!(t5["requests"], 5);
     assert_eq!(t5["bytes"]["system_text"], json!(15));
+}
+
+#[test]
+fn a_new_row_first_sent_in_anchor_form_counts_as_a_fold() {
+    use crate::row_attrs::build;
+    let mk = |rows: &[(i64, &str)], input: &str| {
+        let mut v = vec![entry("system_text", None, None, "sys")];
+        for (id, form) in rows {
+            v.push(entry("row", Some(*id), Some(form), "body"));
+        }
+        v.push(entry("new_input", None, None, input));
+        v
+    };
+    let (_, t1, p1) = build(None, None, 1, mk(&[(1, "whole")], "big reply"));
+    // the large reply is now a stored row, sent already as an anchor
+    let (_, t2, p2) = build(Some(&p1), None, 2, mk(&[(1, "whole"), (2, "anchor")], "next"));
+    assert_eq!(t1["folds"], json!(0));
+    assert_eq!(t2["folds"], json!(1), "{t2}");
+    // the anchor row staying anchor, and a new whole row, count nothing more
+    let (_, t3, _) = build(
+        Some(&p2),
+        None,
+        3,
+        mk(&[(1, "whole"), (2, "anchor"), (3, "whole")], "more"),
+    );
+    assert_eq!(
+        (t3["folds"].clone(), t3["recalls"].clone(), t3["refolds"].clone()),
+        (json!(1), json!(0), json!(0))
+    );
 }
 
 #[test]

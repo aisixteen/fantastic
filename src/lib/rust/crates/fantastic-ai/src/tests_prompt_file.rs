@@ -34,7 +34,7 @@ async fn run_pass(
 ) -> String {
     // the system block is fixed for a run (#868): each pass starts a run, as a restart does
     crate::state::drop_state(kernel, backend);
-    let mut p = json!({"type": "send", "text": "go"});
+    let mut p = json!({"type": "send", "client_id": "cli", "text": "go"});
     for (k, v) in extra.as_object().cloned().unwrap_or_default() {
         p[k] = v;
     }
@@ -54,7 +54,7 @@ async fn failed_pass(kernel: &Arc<Kernel>, backend: &AgentId, s: &Arc<MockScript
     let before = s.passes_served();
     let r = crate::tests::settled(kernel, fantastic_kernel::test_support::send_settled(kernel, vec![Item::new(
             backend.clone(),
-            json!({"type": "send", "text": "go"}),
+            json!({"type": "send", "client_id": "cli", "text": "go"}),
         )]))
         .await
         .remove(0)
@@ -244,7 +244,7 @@ async fn a_missing_file_fails_the_pass_until_it_appears() {
         let before = s.passes_served();
         let _ = crate::tests::settled(&kernel, fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
                 backend.clone(),
-                json!({"type": "send", "text": "go"}),
+                json!({"type": "send", "client_id": "cli", "text": "go"}),
             )]))
             .await
             .remove(0)

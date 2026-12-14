@@ -11,7 +11,9 @@
 //! - `tools`: the tool names, by the ids in [`crate::tool_parse::TOOLS`];
 //! - `routing`: the routing names, by the ids in [`crate::tool_parse::ROUTING`];
 //! - `think`: the markers a reasoning span is wrapped in;
-//! - `xml`: the markup of our own form's XML twin.
+//! - `xml`: the markup of our own form's XML twin;
+//! - `headers`: the shapes of the row headers the kernel writes (`[reply to …]`,
+//!   `[from …]`, `[fold …]`), written and read back by [`crate::route::header`].
 //!
 //! A [`crate::dialect::Call`] holds a call AS WRITTEN (the grammar's names);
 //! [`crate::tool_parse::from_call::tool_call`] reads it into the router's
@@ -47,6 +49,11 @@ pub const THINK: [&str; 2] = ["open", "close"];
 /// The ids of the XML twin's markup, in the order a call is written.
 pub const XML: [&str; 5] = ["call_open", "name_close", "call_close", "argument_open", "argument_close"];
 
+/// The ids of the row header shapes ([`crate::route::header`]): the three openers, the
+/// separator and closing chars, and the words between a header's segments.
+pub const HEADERS: [&str; 13] =
+    ["reply", "from", "fold", "dot", "close", "up", "to", "msg", "re", "of", "batch", "refs", "level"];
+
 /// The fields a call carries beside the grammar's names: the control tools' argument
 /// names and the payload's verb key. A grammar name equal to one of them is refused.
 pub const FIELDS: [&str; 6] = ["reason", "answer", "text", "summary", "of", "type"];
@@ -76,10 +83,12 @@ fn is_name(s: &str) -> bool {
 /// Why a set is refused, naming the entries (`group.id`) at fault.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum GrammarError {
-    /// The file is no JSON object of the five groups.
+    /// The file is no JSON object of the six groups.
     Shape(String),
     /// An entry is missing.
     Missing(String),
+    /// An entry that must be one char is not.
+    NotOneChar(String),
     /// An entry the grammar does not know.
     Unknown(String),
     /// An entry is not a string.
@@ -105,6 +114,7 @@ impl fmt::Display for GrammarError {
         match self {
             Self::Shape(why) => write!(f, "call grammar: {why}"),
             Self::Missing(e) => write!(f, "call grammar: `{e}` is missing"),
+            Self::NotOneChar(e) => f.write_str(&crate::model_format::fill(crate::model_format::texts::GRAMMAR_NOT_ONE_CHAR, &[("e", e)])),
             Self::Unknown(e) => write!(f, "call grammar: `{e}` is not an entry of the grammar"),
             Self::NotText(e) => write!(f, "call grammar: `{e}` is not a string"),
             Self::Empty(e) => write!(f, "call grammar: `{e}` is empty"),
@@ -136,6 +146,10 @@ pub struct Grammar {
     offered: [bool; 6],
     /// The routing names, in [`ROUTING`] order.
     routing: [String; 8],
+    /// The row header shapes, in [`HEADERS`] order.
+    headers: [String; 13],
+    /// The readers of the `[from …]` and `[reply to …]` headers, built from `headers`.
+    shapes: crate::route::header::Shapes,
     /// `{"<name>": "…"` at the start of a text: the name a call gives first.
     named: Regex,
 }
@@ -169,7 +183,7 @@ impl Grammar {
     pub fn load(text: &str) -> Result<Self, GrammarError> {
         let root: Value = serde_json::from_str(text).map_err(|e| GrammarError::Shape(e.to_string()))?;
         let root = root.as_object().ok_or_else(|| GrammarError::Shape("the file is not an object".to_string()))?;
-        const GROUPS: [&str; 5] = ["think", "xml", "keys", "tools", "routing"];
+        const GROUPS: [&str; 6] = ["think", "xml", "keys", "tools", "routing", "headers"];
         if let Some(k) = root.keys().find(|k| !GROUPS.contains(&k.as_str())) {
             return Err(GrammarError::Unknown(k.clone()));
         }
@@ -178,8 +192,16 @@ impl Grammar {
         let keys = group(root, "keys", KEYS)?;
         let tools = group(root, "tools", TOOLS)?;
         let routing = group(root, "routing", ROUTING)?;
+        let headers = group(root, "headers", HEADERS)?;
+        for id in ["dot", "close"] {
+            let at = HEADERS.iter().position(|k| *k == id).expect("a header id");
+            if headers[at].chars().count() != 1 {
+                return Err(GrammarError::NotOneChar(format!("headers.{id}")));
+            }
+        }
+        let shapes = crate::route::header::Shapes::build(&headers);
         let named = Regex::new(&format!(r#"^\{{\s*"{}"\s*:\s*"([^"\\]*)""#, regex::escape(&keys[0]))).map_err(|e| GrammarError::Shape(e.to_string()))?;
-        let g = Self { think, xml, keys, tools, offered: [true; 6], routing, named };
+        let g = Self { think, xml, keys, tools, offered: [true; 6], routing, headers, shapes, named };
         g.check_markup()?;
         g.check_names()?;
         Ok(g)
@@ -403,6 +425,20 @@ impl Grammar {
     #[must_use]
     pub fn routes(&self) -> &[String] {
         &self.routing
+    }
+
+    /// The row header text for `id`, one of [`HEADERS`].
+    ///
+    /// # Panics
+    /// `id` is not in [`HEADERS`]: ids are code facts.
+    #[must_use]
+    pub fn header(&self, id: &str) -> &str {
+        &self.headers[HEADERS.iter().position(|k| *k == id).unwrap_or_else(|| panic!("`{id}` is not a header id"))]
+    }
+
+    /// The readers of this set's row headers.
+    pub(crate) fn shapes(&self) -> &crate::route::header::Shapes {
+        &self.shapes
     }
 
     /// The name a JSON value starting at `json` gives first, under the name key.

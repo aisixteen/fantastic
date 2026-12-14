@@ -227,7 +227,7 @@ impl Rig {
     pub async fn exchange(&mut self, text: &str, reply: &str) -> Result<()> {
         let before = self.answered();
         self.mock.reply(&[reply]);
-        let out = self.hk.send(AI, json!({"type": "send", "text": text})).await?;
+        let out = self.hk.send(AI, json!({"type": "send", "client_id": "cli", "text": text})).await?;
         if crate::value::truthy(&out["error"]) {
             self.need(false, format!("the send is accepted: {}", short(&out, 200)));
         }

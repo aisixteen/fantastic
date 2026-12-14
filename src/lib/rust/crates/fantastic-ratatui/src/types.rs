@@ -13,7 +13,7 @@ use serde_json::{Map, Value};
 pub struct Call {
     /// The verb.
     pub verb: String,
-    /// Its arguments (`$row.<path>` and `$watcher` are filled by the front end).
+    /// Its arguments (`$row.<path>`, `$watcher` and `$client` are filled by the front end).
     #[serde(default, skip_serializing_if = "Map::is_empty")]
     pub args: Map<String, Value>,
 }
@@ -108,7 +108,7 @@ pub struct Enter {
 pub struct Input {
     /// The verb.
     pub verb: String,
-    /// Its other arguments.
+    /// Its other arguments (`$client` is filled by the front end).
     #[serde(default, skip_serializing_if = "Map::is_empty")]
     pub args: Map<String, Value>,
     /// The argument that carries the text.

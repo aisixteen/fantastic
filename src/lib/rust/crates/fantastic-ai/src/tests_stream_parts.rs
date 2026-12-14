@@ -237,7 +237,7 @@ impl Handler for SlowBundle {
             call,
             kernel,
             CFG,
-            move |_client| Arc::new(SlowProvider(script_now())) as Arc<dyn Provider>,
+            move || Arc::new(SlowProvider(script_now())) as Arc<dyn Provider>,
             || json!({"id": "slow_backend"}),
         )
         .await?;
@@ -398,11 +398,11 @@ async fn a_model_that_stops_with_a_block_open_leaves_the_marker_on_top() {
     let open_call =
         "going\n{\"name\":\"send\",\"arguments\":{\"routing\":{\"target_id\":\"notes\"},\"payload\":{\"type\":\"refl";
     let fp = slow(&ai, &[open_call, DONE], Duration::ZERO);
-    call(&kernel, ai.as_str(), json!({"type": "send", "text": "go"})).await;
+    call(&kernel, ai.as_str(), json!({"type": "send", "client_id": "cli", "text": "go"})).await;
     // a cut pass ends: the next message's pass sees the marker (#795, nothing re-asks
     // it). Sent once the first pass is over: one sent while it reads would be its own
     assert!(crate::tests::settle(&kernel).await);
-    call(&kernel, ai.as_str(), json!({"type": "send", "text": "next"})).await;
+    call(&kernel, ai.as_str(), json!({"type": "send", "client_id": "cli", "text": "next"})).await;
     until_requests(&fp, 2).await;
     // the second pass ends before its parts are read
     assert!(crate::tests::settle(&kernel).await);
@@ -768,7 +768,7 @@ async fn a_receiver_stops_the_stream_and_the_pass_keeps_a_marker() {
     call(
         &kernel,
         ai.as_str(),
-        json!({"type": "send", "text": "again"}),
+        json!({"type": "send", "client_id": "cli", "text": "again"}),
     )
     .await;
     until_requests(&fp, 2).await;
@@ -820,7 +820,7 @@ async fn rows_is_a_view_of_what_the_agent_holds() {
         "{cold}"
     );
     let fp = slow(&ai, &["hello there", DONE], Duration::ZERO);
-    call(&kernel, ai.as_str(), json!({"type": "send", "text": "hi"})).await;
+    call(&kernel, ai.as_str(), json!({"type": "send", "client_id": "cli", "text": "hi"})).await;
     until_requests(&fp, 2).await;
     // the prose attempt is re-asked inside the pass (#795) and its rows land after the
     // second request starts: wait until the head holds the whole pass — hi, done — so
@@ -877,7 +877,7 @@ async fn status_during_a_stream_is_json() {
     let pass_task = tokio::spawn(async move {
         crate::tests::settled(&k, fantastic_kernel::test_support::send_settled(&k, vec![Item::new(
             target,
-            json!({"type": "send", "text": "go"}),
+            json!({"type": "send", "client_id": "cli", "text": "go"}),
         )]))
         .await
         .remove(0)
@@ -911,9 +911,9 @@ async fn a_cut_pass_sends_nothing_not_even_its_closed_calls() {
         "{\"name\":\"send\",\"arguments\":{\"routing\":{\"target_id\":\"notes\"},\"payload\":{\"type\":\"refl";
     let pass = format!("{done_one} then {open_two}");
     let fp = slow(&ai, &[&pass, DONE], Duration::ZERO);
-    call(&kernel, ai.as_str(), json!({"type": "send", "text": "go"})).await;
+    call(&kernel, ai.as_str(), json!({"type": "send", "client_id": "cli", "text": "go"})).await;
     assert!(crate::tests::settle(&kernel).await);
-    call(&kernel, ai.as_str(), json!({"type": "send", "text": "next"})).await;
+    call(&kernel, ai.as_str(), json!({"type": "send", "client_id": "cli", "text": "next"})).await;
     until_requests(&fp, 2).await;
     let marker = last_assistant(&fp, 1);
     assert_eq!(
@@ -949,7 +949,7 @@ async fn deltas_never_reach_the_state_stream() {
     }));
     let said = format!("checking\n{CALL}");
     let fp = slow(&ai, &[said.as_str(), DONE], Duration::ZERO);
-    call(&kernel, ai.as_str(), json!({"type": "send", "text": "go"})).await;
+    call(&kernel, ai.as_str(), json!({"type": "send", "client_id": "cli", "text": "go"})).await;
     until_requests(&fp, 2).await;
     // The second request is served while the second pass already streams: its
     // `part_start` may be in the inbox. Judge the first pass's part, up to its end.

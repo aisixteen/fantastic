@@ -43,7 +43,7 @@ fn seed_chat(rig: &Rig, stub_url: &str) -> Result<()> {
 
 /// A message to the chat through the page's route, then wait (60 s) until the stub has seen a POST past `n`.
 async fn in_flight(rig: &Rig, stub: &Mock, n: usize) -> Result<()> {
-    let sent = rig.cell_call(CHAT, json!({"type": "send", "text": "hello"})).await?;
+    let sent = rig.cell_call(CHAT, json!({"type": "send", "client_id": "cli", "text": "hello"})).await?;
     if sent.get("error").is_some() {
         return Err(format!("the chat refused the message: {sent}").into());
     }
@@ -86,7 +86,11 @@ async fn run(rig: &mut Rig, stub: &Mock, r: &mut Checks, info: &mut Map<String, 
 
     // a) a clean stop with a call in flight
     let mut host = rig.launch(&["canvas".to_string()]).await?;
-    r.set("a0 the lock and the run file exist while it runs", lock.exists() && runf.exists());
+    // the run file is written on the web boot's settle (#920), after the launch returned:
+    // its arrival is the event, the guard only bounds it
+    let up = fantastic_e2e::fswatch::until(&rig.proj.join(".fantastic"), || lock.exists() && runf.exists(), 30.0).await;
+    info.insert("a0".into(), json!({"lock": lock.exists(), "run_file": runf.exists()}));
+    r.set("a0 the lock and the run file exist while it runs", up);
     let n = stub.posts();
     in_flight(rig, stub, n).await?;
     r.set("a1 the model call is in flight (a POST arrived)", stub.posts() > n);
@@ -101,10 +105,14 @@ async fn run(rig: &mut Rig, stub: &Mock, r: &mut Checks, info: &mut Map<String, 
     r.set("a5 the lock is released", !lock.exists());
     r.set("a6 the run file is removed", !runf.exists());
 
-    // b) a second signal
-    let mut host = rig.launch(&["canvas".to_string()]).await?;
+    // b) a second signal. The first run's pass was cut mid-call, so this boot may itself put a call
+    // in flight (the chat's restart notice): the count is taken BEFORE the boot, and the message
+    // is sent regardless (it is queued behind that pass)
     let n = stub.posts();
+    let mut host = rig.launch(&["canvas".to_string()]).await?;
+    info.insert("b posts at boot".into(), json!([n, stub.posts()]));
     in_flight(rig, stub, n).await?;
+    info.insert("b posts after send".into(), json!(stub.posts()));
     r.set("b0 the model call is in flight (a POST arrived)", stub.posts() > n);
     host.term();
     // the second must land after the first was taken: the kernel's own answer is the mark

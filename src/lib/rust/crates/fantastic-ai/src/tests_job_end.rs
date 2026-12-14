@@ -83,7 +83,7 @@ impl fantastic_kernel::bundle::Handler for FakeExec {
                 let starter = asker.id().cloned().expect("an agent started it");
                 let result = json!({"job_id": a.job_id, "status": "exited", "exit_code": 0, "lines": ["bye"]});
                 let text = format!("[exec job {} ended] {result}", a.job_id);
-                let item = Item::new(starter, json!({"type": "send", "text": text}));
+                let item = Item::new(starter, json!({"type": "send", "client_id": "cli", "text": text}));
                 // answered once the starter took the message (its ack): a test then waits
                 // for what the message woke
                 let d = kernel.defer().expect("a dispatch defers");
@@ -215,7 +215,7 @@ async fn a_job_of_the_current_chain_wakes_the_next_pass() {
     let tmp = TempDir::new().unwrap();
     let (kernel, backend, _, started) = with_jobs(&tmp, "jobnow").await;
     let s = script(&backend, vec![pass(start("self")), pass(DONE), pass(DONE)], Duration::ZERO);
-    let _ = settled(&kernel, op(&kernel, &backend, json!({"type": "send", "text": "build it"}))).await;
+    let _ = settled(&kernel, op(&kernel, &backend, json!({"type": "send", "client_id": "cli", "text": "build it"}))).await;
     assert_eq!(s.passes_served(), 2);
     let id = job(&started, 0);
     end(&kernel, id).await;
@@ -231,7 +231,7 @@ async fn a_job_of_a_pass_that_ended_with_done_wakes_the_next_pass() {
     let tmp = TempDir::new().unwrap();
     let (kernel, backend, _, started) = with_jobs(&tmp, "jobdone").await;
     let s = script(&backend, vec![pass(format!("{}\n{DONE}", start("null"))), pass(DONE)], Duration::ZERO);
-    let _ = settled(&kernel, op(&kernel, &backend, json!({"type": "send", "text": "build it"}))).await;
+    let _ = settled(&kernel, op(&kernel, &backend, json!({"type": "send", "client_id": "cli", "text": "build it"}))).await;
     assert_eq!(s.passes_served(), 1);
     let id = job(&started, 0);
     end(&kernel, id).await;
@@ -245,7 +245,7 @@ async fn a_job_started_before_a_clear_ends_late() {
     let tmp = TempDir::new().unwrap();
     let (kernel, backend, _, started) = with_jobs(&tmp, "jobclear").await;
     let s = script(&backend, vec![pass(format!("{}\n{DONE}", start("null"))), pass(DONE)], Duration::ZERO);
-    let _ = settled(&kernel, op(&kernel, &backend, json!({"type": "send", "text": "build it"}))).await;
+    let _ = settled(&kernel, op(&kernel, &backend, json!({"type": "send", "client_id": "cli", "text": "build it"}))).await;
     let r = op(&kernel, &backend, json!({"type": "context_clear", "why": "next task"})).await;
     assert!(r.get("cleared").is_some(), "{r}");
     let id = job(&started, 0);
@@ -264,7 +264,7 @@ async fn a_job_whose_start_acks_after_a_clear_ends_late() {
     let (release, hold) = tokio::sync::oneshot::channel();
     *started.1.lock().unwrap() = Some(hold);
     let s = script(&backend, vec![pass(format!("{}\n{DONE}", start("null"))), pass(DONE)], Duration::ZERO);
-    let _ = op(&kernel, &backend, json!({"type": "send", "text": "build it"})).await;
+    let _ = op(&kernel, &backend, json!({"type": "send", "client_id": "cli", "text": "build it"})).await;
     let begun = tokio::time::timeout(Duration::from_secs(60), started.2.notified()).await;
     assert!(begun.is_ok(), "the job never started");
     let r = op(&kernel, &backend, json!({"type": "context_clear", "why": "next task"})).await;
@@ -287,7 +287,7 @@ async fn after_a_stop_a_peers_send_still_wakes_the_agent() {
     let target = backend.clone();
     let k = Arc::clone(&kernel);
     let out = fantastic_kernel::test_support::as_agent(peer, async move {
-        fantastic_kernel::test_support::settled(&k, vec![Item::new(target, json!({"type": "send", "text": "check-in"}))])
+        fantastic_kernel::test_support::settled(&k, vec![Item::new(target, json!({"type": "send", "client_id": "cli", "text": "check-in"}))])
             .await
             .remove(0)
             .result
@@ -328,7 +328,7 @@ async fn a_job_that_ends_after_a_restart_is_late() {
     let tmp = TempDir::new().unwrap();
     let (kernel, backend, _, started) = with_jobs(&tmp, "jobboot").await;
     let s = script(&backend, vec![pass(format!("{}\n{DONE}", start("null"))), pass(DONE)], Duration::ZERO);
-    let _ = settled(&kernel, op(&kernel, &backend, json!({"type": "send", "text": "build it"}))).await;
+    let _ = settled(&kernel, op(&kernel, &backend, json!({"type": "send", "client_id": "cli", "text": "build it"}))).await;
     let _ = settled(&kernel, op(&kernel, &backend, json!({"type": "boot"}))).await;
     let id = job(&started, 0);
     end(&kernel, id).await;

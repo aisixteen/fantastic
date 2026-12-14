@@ -251,7 +251,7 @@ async fn traces(kernel: &Arc<Kernel>, chat: &AgentId, event: &str) -> Vec<Value>
 async fn a_cut_thinking_is_re_asked_once_and_answers() {
     let tmp = TempDir::new().unwrap();
     let (kernel, chat) = chat_on_thinker(&tmp, "thinker_once", json!({"max_tokens": 20}), json!({"runaway": 1})).await;
-    let r = crate::tests::settled(&kernel, fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(chat.clone(), json!({"type": "send", "text": "hi"}))]))
+    let r = crate::tests::settled(&kernel, fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(chat.clone(), json!({"type": "send", "client_id": "cli", "text": "hi"}))]))
         .await
         .remove(0)
         .result;
@@ -268,7 +268,7 @@ async fn a_cut_thinking_is_re_asked_once_and_answers() {
 async fn a_second_cut_stops_the_pass() {
     let tmp = TempDir::new().unwrap();
     let (kernel, chat) = chat_on_thinker(&tmp, "thinker_twice", json!({"max_tokens": 20}), json!({"runaway": 99})).await;
-    let r = crate::tests::settled(&kernel, fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(chat.clone(), json!({"type": "send", "text": "hi"}))]))
+    let r = crate::tests::settled(&kernel, fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(chat.clone(), json!({"type": "send", "client_id": "cli", "text": "hi"}))]))
         .await
         .remove(0)
         .result;
@@ -286,7 +286,7 @@ async fn a_second_cut_stops_the_pass() {
 async fn an_enforcing_server_is_not_cut() {
     let tmp = TempDir::new().unwrap();
     let (kernel, chat) = chat_on_thinker(&tmp, "thinker_enforced", json!({"max_tokens": 20}), json!({"runaway": 1, "enforces": true})).await;
-    let r = crate::tests::settled(&kernel, fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(chat.clone(), json!({"type": "send", "text": "hi"}))]))
+    let r = crate::tests::settled(&kernel, fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(chat.clone(), json!({"type": "send", "client_id": "cli", "text": "hi"}))]))
         .await
         .remove(0)
         .result;
@@ -379,7 +379,7 @@ async fn a_hidden_thinking_past_the_cap_is_re_asked_once_and_answers() {
     let tmp = TempDir::new().unwrap();
     let (kernel, chat) =
         chat_on_thinker(&tmp, "thinker_hidden_once", json!({"max_tokens": 20}), json!({"runaway": 1, "hidden": true})).await;
-    let r = crate::tests::settled(&kernel, fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(chat.clone(), json!({"type": "send", "text": "hi"}))]))
+    let r = crate::tests::settled(&kernel, fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(chat.clone(), json!({"type": "send", "client_id": "cli", "text": "hi"}))]))
         .await
         .remove(0)
         .result;
@@ -408,7 +408,7 @@ async fn a_second_hidden_cut_stops_the_pass() {
     let tmp = TempDir::new().unwrap();
     let (kernel, chat) =
         chat_on_thinker(&tmp, "thinker_hidden_twice", json!({"max_tokens": 20}), json!({"runaway": 99, "hidden": true})).await;
-    let r = crate::tests::settled(&kernel, fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(chat.clone(), json!({"type": "send", "text": "hi"}))]))
+    let r = crate::tests::settled(&kernel, fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(chat.clone(), json!({"type": "send", "client_id": "cli", "text": "hi"}))]))
         .await
         .remove(0)
         .result;

@@ -1,126 +1,9 @@
-//! The five line grammars the kernel writes into row content, parsed back.
-//!
-//! Each mirrors one `ai_core` producer and each is ANCHORED: a pattern that
-//! matched mid-line would message a quoted example inside a message into a fake link.
-//! Nothing here guesses — a field the producer omits comes back `None`, and the
-//! caller decides what that means.
+//! What a row's first line shows: the kernel's row headers (`[reply to …]`, `[from …]`)
+//! read by the parser that sits next to their writer, `fantastic_ai::route::header`; the
+//! shapes are the grammar's (#760), none is written here.
 
-use regex::Regex;
-use std::sync::OnceLock;
-
-use fantastic_host::model::RowId;
-
-/// `[from solver_1 · to solver_2, solver_3 · msg 412 · re 398]`
-///
-/// The kernel writes this from the dispatch's own origin, never from the
-/// sender's prose — it is the one piece of authorship that cannot be forged.
-/// Only `from` is guaranteed; `to`/`msg`/`re` appear when the payload carried
-/// them.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub struct Vouched {
-    pub from: String,
-    pub to: Vec<String>,
-    pub msg: Option<RowId>,
-    pub re: Option<RowId>,
-    /// Byte offset just past the header, so the head can skip it.
-    pub end: usize,
-}
-
-/// `[reply to 4711 · notes read · "title" · ↑4660 · 1 of 2 in batch b7]`
-///
-/// `pid` is `-` when no dispatch happened, so it is an `Option`, never an
-/// unwrap. The verb group excludes `]` exactly as the kernel's own parser does.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub struct ReplyTag {
-    pub pid: Option<RowId>,
-    pub target: String,
-    pub verb: String,
-    pub title: Option<String>,
-    /// The `↑<message>` link: what makes an incoming reply a child rather than a root.
-    pub up: Option<RowId>,
-    pub batch: Option<(u32, u32)>,
-    pub end: usize,
-}
-
-fn vouched_re() -> &'static Regex {
-    static R: OnceLock<Regex> = OnceLock::new();
-    R.get_or_init(|| {
-        Regex::new(
-            r"^\[from (?P<from>[^\s·\]]+)(?: · to (?P<to>[^·\]]+))?(?: · msg (?P<msg>\d+))?(?: · re (?P<re>\d+))?\]",
-        )
-        .expect("vouched pattern")
-    })
-}
-
-fn reply_re() -> &'static Regex {
-    static R: OnceLock<Regex> = OnceLock::new();
-    R.get_or_init(|| {
-        Regex::new(
-            r#"^\[reply to (?P<pid>\S+) · (?P<target>\S+) (?P<verb>[^\]\s]+)(?: · "(?P<title>[^"]*)")?(?: · ↑(?P<up>\S+?))?(?: · (?P<n>\d+) of (?P<m>\d+) in batch (?P<b>\S+?))?\]"#,
-        )
-        .expect("reply pattern")
-    })
-}
-
-pub fn vouched(content: &str) -> Option<Vouched> {
-    let c = vouched_re().captures(content)?;
-    Some(Vouched {
-        from: c.name("from")?.as_str().to_string(),
-        to: c
-            .name("to")
-            .map(|m| {
-                m.as_str()
-                    .split(", ")
-                    .map(|s| s.trim().to_string())
-                    .filter(|s| !s.is_empty())
-                    .collect()
-            })
-            .unwrap_or_default(),
-        msg: c.name("msg").and_then(|m| m.as_str().parse().ok()),
-        re: c.name("re").and_then(|m| m.as_str().parse().ok()),
-        end: c.get(0)?.end(),
-    })
-}
-
-pub fn reply(content: &str) -> Option<ReplyTag> {
-    let c = reply_re().captures(content)?;
-    Some(ReplyTag {
-        // "-" when nothing dispatched: absent, not zero.
-        pid: c.name("pid").and_then(|m| m.as_str().parse().ok()),
-        target: c.name("target")?.as_str().to_string(),
-        verb: c.name("verb")?.as_str().to_string(),
-        title: c.name("title").map(|m| m.as_str().to_string()),
-        up: c.name("up").and_then(|m| m.as_str().parse().ok()),
-        batch: match (c.name("n"), c.name("m")) {
-            (Some(n), Some(m)) => Some((n.as_str().parse().ok()?, m.as_str().parse().ok()?)),
-            _ => None,
-        },
-        end: c.get(0)?.end(),
-    })
-}
-
-/// One message → its reply blocks. A message with no tag is one block.
-///
-/// Hand-scanned rather than a regex split: the boundary is a look-ahead
-/// (`\n\n` FOLLOWED BY a tag) and `regex` has no look-around by design. Each
-/// candidate boundary is confirmed by parsing the tag that follows, so a blank
-/// line inside a body can never split a block.
-pub fn blocks(content: &str) -> Vec<&str> {
-    const MARK: &str = "\n\n[reply to ";
-    let mut out = Vec::new();
-    let (mut start, mut search) = (0usize, 0usize);
-    while let Some(rel) = content[search..].find(MARK) {
-        let at = search + rel;
-        let cut = at + 2; // keep the tag with the block it heads
-        if reply(&content[cut..]).is_some() {
-            out.push(&content[start..at]);
-            start = cut;
-        }
-        search = cut;
-    }
-    out.push(&content[start..]);
-    out
-}
+use fantastic_ai::grammar::Grammar;
+use fantastic_ai::route::header::{blocks, reply, vouched};
 
 /// The first non-empty line, with a vouched header skipped — what a line shows.
 ///
@@ -129,18 +12,19 @@ pub fn blocks(content: &str) -> Vec<&str> {
 /// 241]`, as if the other three were missing; so a row of several reply blocks
 /// is headed by all of them: `4 replies · files read_stream · files list · …`.
 pub fn head_of(content: &str) -> String {
-    let bs = blocks(content);
+    let g = Grammar::shipped();
+    let bs = blocks(g, content);
     if bs.len() > 1 {
         let calls: Vec<String> = bs
             .iter()
-            .filter_map(|b| reply(b))
+            .filter_map(|b| reply(g, b))
             .map(|r| format!("{} {}", r.target, r.verb))
             .collect();
         if calls.len() == bs.len() {
             return format!("{} replies · {}", calls.len(), calls.join(" · "));
         }
     }
-    let rest = match vouched(content) {
+    let rest = match vouched(g, content) {
         Some(v) => &content[v.end..],
         None => content,
     };
@@ -162,69 +46,6 @@ mod tests {
         assert_eq!(head_of(row), "2 replies · files read_stream · files list");
         let one = "[reply to 234 · files list · ↑229]\nbody";
         assert_eq!(head_of(one), "[reply to 234 · files list · ↑229]", "a single reply is unchanged");
-    }
-
-    #[test]
-    fn vouched_only_from_is_guaranteed() {
-        let v = vouched("[from solver_1]\nhello").unwrap();
-        assert_eq!(v.from, "solver_1");
-        assert!(v.to.is_empty());
-        assert_eq!(v.msg, None);
-        assert_eq!(v.re, None);
-    }
-
-    #[test]
-    fn vouched_to_is_comma_space_joined() {
-        let v =
-            vouched("[from solver_1 · to solver_2, solver_3 · msg 412 · re 398]\ntext").unwrap();
-        assert_eq!(v.to, vec!["solver_2", "solver_3"]);
-        assert_eq!(v.msg, Some(412));
-        assert_eq!(v.re, Some(398));
-    }
-
-    #[test]
-    fn vouched_must_be_anchored() {
-        // A header QUOTED inside a message is not authorship.
-        assert!(vouched("the model wrote [from evil · msg 1] in its prose").is_none());
-    }
-
-    #[test]
-    fn reply_tag_all_optional_segments() {
-        let r = reply(r#"[reply to 4711 · notes read · "filler_0" · ↑4660 · 1 of 2 in batch b7]"#)
-            .unwrap();
-        assert_eq!(r.pid, Some(4711));
-        assert_eq!(r.target, "notes");
-        assert_eq!(r.verb, "read");
-        assert_eq!(r.title.as_deref(), Some("filler_0"));
-        assert_eq!(r.up, Some(4660));
-        assert_eq!(r.batch, Some((1, 2)));
-
-        let bare = reply("[reply to 12 · notes read]").unwrap();
-        assert_eq!(bare.title, None);
-        assert_eq!(bare.up, None);
-        assert_eq!(bare.batch, None);
-    }
-
-    #[test]
-    fn reply_tag_pid_dash_is_absent_not_zero() {
-        let r = reply("[reply to - · notes read]").unwrap();
-        assert_eq!(
-            r.pid, None,
-            "a dash means nothing dispatched — it is not pid 0"
-        );
-    }
-
-    #[test]
-    fn blocks_split_a_multi_reply_message() {
-        let message = "[reply to 1 · notes read]\nbody one\n\n[reply to 2 · notes read]\nbody two";
-        let b = blocks(message);
-        assert_eq!(b.len(), 2);
-        assert!(b[1].starts_with("[reply to 2"));
-    }
-
-    #[test]
-    fn blocks_of_a_plain_message_is_one() {
-        assert_eq!(blocks("just prose\n\nwith a paragraph").len(), 1);
     }
 
     #[test]

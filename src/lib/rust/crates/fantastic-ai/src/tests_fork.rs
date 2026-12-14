@@ -644,7 +644,7 @@ async fn a_finished_send_makes_the_agent_warm() {
     let cold = verb(&kernel, &parent, json!({"type": "fork_points"})).await;
     assert_eq!(cold["points"][0]["warm"], false, "{cold}");
     let s = script(&parent, vec![pass(DONE)], Duration::ZERO);
-    verb(&kernel, &parent, json!({"type": "send", "text": "go"})).await;
+    verb(&kernel, &parent, json!({"type": "send", "client_id": "cli", "text": "go"})).await;
     assert!(until_passes(&s, 1).await);
     let warm = verb(&kernel, &parent, json!({"type": "fork_points"})).await;
     assert_eq!(warm["points"][0]["warm"], true, "{warm}");

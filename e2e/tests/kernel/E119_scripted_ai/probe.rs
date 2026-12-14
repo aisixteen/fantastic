@@ -126,7 +126,7 @@ async fn steps(hk: &HostKernel, m: &Mock, work: &std::path::Path, root: &str, to
     c.need(rec["id"] == AI, format!("create {AI}: {}", short(&rec, 200)));
 
     m.reply_all(script.clone());
-    let out = hk.send(AI, json!({"type": "send", "text": format!("Write {token} to out.txt.")})).await?;
+    let out = hk.send(AI, json!({"type": "send", "client_id": "cli", "text": format!("Write {token} to out.txt.")})).await?;
     c.need(!truthy(&out["error"]), format!("the send is accepted: {}", short(&out, 200)));
     passes_at_least(m, n, Duration::from_secs(60)).await;
     c.need(idle(hk, &[AI], Duration::from_secs(60)).await?, "the chain settles (no AI task left in `ps`)");

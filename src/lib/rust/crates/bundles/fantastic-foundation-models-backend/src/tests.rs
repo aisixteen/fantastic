@@ -91,7 +91,7 @@ impl Fx {
 
     /// A send's ack, at once: the pass runs after it.
     async fn send_ack(&self, text: &str, extra: Value) -> Value {
-        let mut payload = json!({"type": "send", "text": text});
+        let mut payload = json!({"type": "send", "client_id": "cli", "text": text});
         for (key, v) in obj(extra) {
             payload[key] = v;
         }

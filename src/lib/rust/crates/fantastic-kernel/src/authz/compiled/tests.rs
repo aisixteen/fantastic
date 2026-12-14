@@ -701,3 +701,170 @@ fn a_reader_racing_a_recompile_sees_one_version() {
         stop.store(true, std::sync::atomic::Ordering::Relaxed);
     });
 }
+
+// ------------------------------------------------------------------ #860
+
+/// #860: the ancestor check is one set lookup at any depth. A deep chain's
+/// leaf holds every ancestor interned; a remote tail and a missing parent sit
+/// beside the set; a late parent rebuilds and joins it.
+#[test]
+fn the_ancestor_check_is_one_lookup_at_any_depth() {
+    const DEPTH: usize = 1500;
+    let k = Kernel::new();
+    put(&k, "d0", Some("kernel"), None, None);
+    for i in 1..=DEPTH {
+        put(&k, &format!("d{i}"), Some("b1"), Some(&format!("d{}", i - 1)), None);
+    }
+    let leaf = aid(&format!("d{DEPTH}"));
+    let snap = k.grants_snapshot();
+    let node = &snap.slot(k.grant_ix(&leaf).expect("leaf interned")).expect("leaf slot").node;
+    assert_eq!(node.up.len(), DEPTH);
+    assert!(node.rest.is_empty());
+    for i in 0..DEPTH {
+        let anc = aid(&format!("d{i}"));
+        assert!(node.up.contains(&k.grant_ix(&anc).expect("interned")));
+        assert!(k.in_tree(&leaf, &anc), "d{i} above the leaf");
+        assert!(!k.in_tree(&anc, &leaf), "the leaf above d{i}");
+    }
+    put(&k, "side", Some("b1"), Some("d0"), None);
+    assert!(!k.in_tree(&leaf, &aid("side")));
+    put_remote(&k, "g1|r");
+    put(&k, "u", Some("b1"), Some("g1|r"), None);
+    put(&k, "w", Some("b1"), Some("u"), None);
+    assert!(k.in_tree(&aid("w"), &aid("u")));
+    assert!(k.in_tree(&aid("w"), &aid("g1|r")));
+    put(&k, "o", Some("b1"), Some("gone"), None);
+    assert!(k.in_tree(&aid("o"), &aid("gone")));
+    assert!(!k.in_tree(&aid("o"), &aid("d0")));
+    put(&k, "gone", Some("b1"), Some("d0"), None);
+    assert!(k.in_tree(&aid("o"), &aid("gone")));
+    assert!(k.in_tree(&aid("o"), &aid("d0")));
+    assert!(k.in_tree(&leaf, &aid("d1")));
+}
+
+/// #860: a grant change publishes a new snapshot. A reader holding the old one
+/// keeps reading the old answers; a slot the change does not reach is shared.
+#[test]
+fn a_grant_change_swaps_the_snapshot_and_an_old_one_keeps_its_answers() {
+    let k = small();
+    set_can(&k, "home", json!({"t": {"update": ["*"]}}));
+    set_can(&k, "p", json!({"t": {"call": ["go"]}}));
+    let (p, x, home) = (
+        k.grant_ix(&aid("p")).expect("p"),
+        k.grant_ix(&aid("x")).expect("x"),
+        k.grant_ix(&aid("home")).expect("home"),
+    );
+    let before = k.grants_snapshot();
+    set_can(&k, "p", json!({"t": {"update": ["f1"]}}));
+    let after = k.grants_snapshot();
+    assert!(!Arc::ptr_eq(&before, &after));
+    let held = |s: &Snapshot| s.slot(x).and_then(|sl| sl.by.get(&p)).map(|e| e.held);
+    assert_eq!(held(&before), Some(Held::Call));
+    assert_eq!(held(&after), Some(Held::Update));
+    let go = |s: &Snapshot| s.slot(x).and_then(|sl| sl.by.get(&p)).is_some_and(|e| e.call.get(&s.names, "go"));
+    assert!(go(&before));
+    assert!(std::ptr::eq(
+        before.slot(home).expect("home before"),
+        after.slot(home).expect("home after")
+    ));
+    assert_eq!(k.held(&aid("p"), &aid("x")), Held::Update);
+    // a `can` written with no change publishes nothing
+    set_can(&k, "p", json!({"t": {"update": ["f1"]}}));
+    assert!(Arc::ptr_eq(&after, &k.grants_snapshot()));
+}
+
+/// #860: a freed index comes back under a new generation: the old handle
+/// finds no slot, the new one finds its own.
+#[test]
+fn a_freed_index_is_reused_under_a_new_generation() {
+    let k = small();
+    let old = k.grant_ix(&aid("p")).expect("p");
+    k.unregister(&aid("p"));
+    assert_eq!(k.grant_ix(&aid("p")), None);
+    put(&k, "q", Some("b2"), Some("home"), None);
+    let q = k.grant_ix(&aid("q")).expect("q");
+    assert_eq!(q.index(), old.index());
+    assert_ne!(q, old);
+    let snap = k.grants_snapshot();
+    assert!(snap.slot(old).is_none());
+    assert!(snap.slot(q).is_some());
+    check(&k, "reused index");
+}
+
+fn create(id: &str) -> Act {
+    Act::Create {
+        bundle: "b1".to_string(),
+        new_id: id.to_string(),
+    }
+}
+
+/// #860: a create with a new id resolves its `who` `like` pattern in Cedar
+/// over the sets and entities the live snapshot publishes, with no writer
+/// lock: it answers while this thread holds that lock.
+#[test]
+fn a_like_pattern_create_resolves_via_the_prebuilt_set_with_no_writer_lock() {
+    let k = small();
+    set_can(&k, "home", json!({"t": {"create": {"who": ["*"], "what": "*"}}}));
+    set_can(&k, "p", json!({"t": {"create": {"who": ["gbr_*"], "what": "*"}}}));
+    let x = agent(&k, "x");
+    let (tx, rx) = std::sync::mpsc::channel();
+    let writer = k.grants.lock();
+    std::thread::scope(|s| {
+        let (k, x) = (&k, &x);
+        s.spawn(move || {
+            let p = aid("p");
+            let answers = (
+                k.allowed(&p, &create("gbr_7f3a"), x),
+                k.allowed(&p, &create("zed_7f3a"), x),
+                k.allowed_written(&p, &create("gbr_1"), x),
+                k.allowed_written(&p, &create("zed_1"), x),
+            );
+            tx.send(answers).expect("send");
+        });
+        let got = rx.recv_timeout(std::time::Duration::from_secs(20));
+        drop(writer);
+        assert_eq!(
+            got.expect("the create answered while the writer lock was held"),
+            (true, false, true, false)
+        );
+    });
+    check(&k, "like pattern");
+}
+
+/// #860: a snapshot swap publishes the Cedar sets it was compiled with: a
+/// `can` change, a rebuild and a lost line each publish the principal's new
+/// set, and a reader of the old snapshot keeps asking Cedar with the old one.
+#[test]
+fn a_snapshot_swap_rebuilds_the_cedar_set() {
+    let k = small();
+    let gbr = json!({"t": {"create": {"who": ["gbr_*"], "what": "*"}}});
+    let zed = json!({"t": {"create": {"who": ["zed_*"], "what": "*"}}});
+    set_can(&k, "home", json!({"t": {"create": {"who": ["*"], "what": "*"}}}));
+    set_can(&k, "p", gbr.clone());
+    let p = k.grant_ix(&aid("p")).expect("p");
+    let sets = |s: &Snapshot| s.slot(p).and_then(|sl| sl.sets.clone());
+    let before = k.grants_snapshot();
+    set_can(&k, "p", zed.clone());
+    let after = k.grants_snapshot();
+    let (old, new) = (sets(&before).expect("old set"), sets(&after).expect("new set"));
+    assert!(!Arc::ptr_eq(&old, &new));
+    assert_eq!((&old.can, &new.can), (&gbr, &zed));
+    let x = aid("x");
+    let ask = |s: &Snapshot, id: &str| {
+        let src = Published { t: &k.grants.t, snap: s };
+        Ask::new(&src, &x).capped(&aid("p"), &create(id), Basis::Whole)
+    };
+    assert!(ask(&before, "gbr_1") && !ask(&before, "zed_1"), "the old snapshot keeps its set");
+    assert!(!ask(&after, "gbr_1") && ask(&after, "zed_1"), "the new snapshot asks the new set");
+    assert!(k.allowed(&aid("p"), &create("zed_1"), &agent(&k, "x")));
+    // a replacing register rebuilds every slot: the set is built again from the live can
+    put(&k, "mid", Some("b1"), Some("t"), None);
+    let rebuilt = sets(&k.grants_snapshot()).expect("rebuilt set");
+    assert!(!Arc::ptr_eq(&rebuilt, &new));
+    assert_eq!(rebuilt.can, zed);
+    // a principal that loses every line publishes no set
+    set_can(&k, "p", json!({}));
+    assert!(sets(&k.grants_snapshot()).is_none());
+    assert!(!k.allowed(&aid("p"), &create("zed_1"), &agent(&k, "x")));
+    check(&k, "swapped sets");
+}

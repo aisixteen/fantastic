@@ -16,7 +16,10 @@
 //! makes to itself would trip [`fantastic_kernel::call_guard`] as a false cycle. The
 //! INBOUND check lives in [`crate::verbs::send`].
 
+pub mod header;
+
 use crate::events::emit_status;
+use crate::grammar::Grammar;
 use crate::helpers::mint_batch_token;
 use crate::history_view::point_to_docs;
 use crate::state::state_for;
@@ -436,8 +439,8 @@ pub(crate) async fn close_inquiry(
     };
     let shown: Map<String, Value> = body.into_iter().filter(|(_, v)| !v.is_null()).collect();
     let text = format!(
-        "[reply to {} · {self_id} inquiry]\n{}",
-        open.pid,
+        "{}\n{}",
+        header::reply_head(Grammar::shipped(), &open.pid.to_string(), (self_id, "inquiry"), None, None, None),
         crate::tool_parse::render_reply(&Value::Object(shown))
     );
     deliver_answer(kernel, self_id, client_id, &asker, &open.reply_client, &text).await;
@@ -549,6 +552,7 @@ pub(crate) async fn answer_inquiry(
 async fn keep_note(
     kernel: &Arc<Kernel>,
     self_id: &AgentId,
+    client_id: &str,
     call: &crate::tool_parse::ToolCall,
 ) -> Option<String> {
     let of = call
@@ -568,12 +572,11 @@ async fn keep_note(
     // THE `keep` ROW (the stores only append), written by a step (#795); a store that
     // refuses it is told to the agent as a notice
     let row = json!({"kind": "keep", "of": of, "summary": summary});
-    let (k, me) = (Arc::clone(kernel), self_id.clone());
+    let (k, me, cid) = (Arc::clone(kernel), self_id.clone(), client_id.to_string());
     crate::life::owe(kernel, self_id, 1);
     crate::steps::append(self_id, kernel, &[row], (), move |(), r| async move {
         if let Err(e) = r {
-            let text = format!("[reply to - \u{b7} - -]\nkeep: {}", e.0);
-            let cid = fantastic_kernel::inquiry::default_client_id();
+            let text = format!("{}\nkeep: {}", header::reply_head(Grammar::shipped(), "-", ("-", "-"), None, None, None), e.0);
             deliver(&k, &me, me.as_str(), &text, &cid, Born::of(&k, me.as_str()), true, true).await;
         }
         crate::life::owe(&k, &me, -1);
@@ -787,7 +790,7 @@ async fn route_typed(self_id: AgentId, kernel: Arc<Kernel>, routed: Routed, peer
     // WHAT THE MODEL KEEPS of a reply that will fold (#641): stored for the fold; a
     // reply that is not in the conversation is refused, saying so.
     for call in calls.iter().filter(|c| c.name == "keep") {
-        if let Some(err) = keep_note(&kernel, &self_id, call).await {
+        if let Some(err) = keep_note(&kernel, &self_id, &client_id, call).await {
             units.push(Unit {
                 dest: self_id.as_str().to_string(),
                 target: "-".to_string(),
@@ -941,32 +944,36 @@ async fn route_typed(self_id: AgentId, kernel: Arc<Kernel>, routed: Routed, peer
         };
 
         let mut payload = payload.clone();
-        // A SELF-CALL INHERITS ITS CONVERSATION. `grep`, `pull` and `recall` are
-        // per-client, and a call the MODEL makes belongs to the client whose
-        // pass it is — without this, a model-issued `grep` lands on the default
-        // client and returns `total=0` against a store full of matches.
-        let declares = |payload: &Map<String, Value>, field: &str| {
-            payload
-                .get("type")
-                .and_then(Value::as_str)
-                .and_then(|verb| {
-                    fantastic_kernel::typing::verb_schema(&kernel, target, verb, &Map::new())
-                })
-                .is_some_and(|schema| schema["properties"].get(field).is_some())
-        };
-        if target == self_id.as_str()
-            && !payload.contains_key("client_id")
-            && declares(&payload, "client_id")
-        {
-            payload.insert("client_id".to_string(), json!(client_id));
-        }
-        // THE PARSER READ TEXT: each value takes the type the target verb's schema
-        // states (a `limit` of `7` is the integer 7, a `path` of `007` stays text).
+        // the schema the target's verb is read by: its own, or its connected kernel's
         let remote = payload
             .get("type")
             .and_then(Value::as_str)
             .and_then(|verb| peer_schemas.get(&(target.to_string(), verb.to_string())))
             .and_then(Option::as_ref);
+        let schema = payload
+            .get("type")
+            .and_then(Value::as_str)
+            .and_then(|verb| fantastic_kernel::typing::verb_schema(&kernel, target, verb, &Map::new()))
+            .or_else(|| remote.cloned());
+        let declares = |field: &str| schema.as_ref().is_some_and(|s| s["properties"].get(field).is_some());
+        let requires = |field: &str| {
+            schema.as_ref().is_some_and(|s| {
+                s["required"].as_array().is_some_and(|r| r.iter().any(|f| f.as_str() == Some(field)))
+            })
+        };
+        // A CALL THE MODEL MAKES BELONGS TO THE CLIENT WHOSE PASS IT IS (#920: no call
+        // takes a default client). A self-call inherits its conversation: `grep`, `pull`
+        // and `recall` are per-client, and without it a model-issued `grep` lands on another
+        // client and returns `total=0` against a store full of matches. A call to another
+        // agent whose verb requires a client (`send`) names the pass's client too.
+        if !payload.contains_key("client_id")
+            && declares("client_id")
+            && (target == self_id.as_str() || requires("client_id"))
+        {
+            payload.insert("client_id".to_string(), json!(client_id));
+        }
+        // THE PARSER READ TEXT: each value takes the type the target verb's schema
+        // states (a `limit` of `7` is the integer 7, a `path` of `007` stays text).
         if let Err(refused) = crate::tool_parse::typed::payload(&kernel, target, &mut payload, remote) {
             if let Some(rt) = reply_to {
                 units.push(Unit {
@@ -1031,7 +1038,7 @@ async fn route_typed(self_id: AgentId, kernel: Arc<Kernel>, routed: Routed, peer
         }
         // THE ASKER'S THREAD rides an inquiry, so the answer that comes back later
         // (fully async) lands where this chain is working.
-        if declares(&payload, "reply_client_id") {
+        if declares("reply_client_id") {
             payload.insert("reply_client_id".to_string(), json!(client_id));
         }
         payloads.push((target.to_string(), Value::Object(payload.clone())));
@@ -1202,18 +1209,8 @@ impl Batch {
     /// `[reply to <pid> · <target> <verb> · "<title>" · ↑<answer> · k of M in batch <b>]`.
     #[allow(clippy::too_many_arguments)]
     fn block(&self, pid: &str, target: &str, verb: &str, title: Option<&str>, k: usize, m: usize, body: &str) -> String {
-        let mut tag = format!("[reply to {pid} \u{b7} {target} {verb}");
-        if let Some(t) = title {
-            tag.push_str(&format!(" \u{b7} \"{t}\""));
-        }
-        if let Some(t) = self.message_id {
-            tag.push_str(&format!(" \u{b7} \u{2191}{t}"));
-        }
-        if m > 1 {
-            tag.push_str(&format!(" \u{b7} {k} of {m} in batch {}]", self.token));
-        } else {
-            tag.push(']');
-        }
+        let batch = (m > 1).then_some((k, m, self.token.as_str()));
+        let tag = header::reply_head(Grammar::shipped(), pid, (target, verb), title, self.message_id, batch);
         format!("{tag}\n{body}")
     }
 }
@@ -1424,21 +1421,13 @@ pub(crate) async fn resume_cut(
                     c.id
                 ))
             } else if made {
-                Some(format!(
-                    "[reply to {} \u{b7} {} {}] no reply will come \u{2192} dead letter {}; \
-                     resend or drop",
-                    c.id,
-                    c.target,
-                    c.verb.as_deref().unwrap_or("?"),
-                    c.id
-                ))
+                let id = c.id.to_string();
+                let head = header::reply_head(Grammar::shipped(), &id, (&c.target, c.verb.as_deref().unwrap_or("?")), None, None, None);
+                Some(crate::model_format::fill(crate::model_format::texts::RESTART_NO_REPLY, &[("head", &head), ("id", &id)]))
             } else if got && c.caller.as_deref() != Some(me) {
-                Some(format!(
-                    "[from {} \u{b7} dead letter {}] a message to you was cut before it was \
-                     answered; its sender is told \u{2014} do not answer it",
-                    c.caller.as_deref().unwrap_or("operator"),
-                    c.id
-                ))
+                let extra = crate::model_format::fill(crate::model_format::texts::RESTART_DEAD_LETTER, &[("id", &c.id.to_string())]);
+                let head = header::from_head(Grammar::shipped(), c.caller.as_deref().unwrap_or("operator"), &[], None, None, &[extra]);
+                Some(crate::model_format::fill(crate::model_format::texts::RESTART_CUT_TO_YOU, &[("head", &head)]))
             } else {
                 None
             }
@@ -1453,7 +1442,8 @@ pub(crate) async fn resume_cut(
          letter now:\n{}\nGo on from here.",
         lines.join("\n")
     );
-    crate::life::notice(kernel, self_id, &text, &fantastic_kernel::inquiry::default_client_id()).await;
+    // no arrival carries this notice: the agent's own id is its client
+    crate::life::notice(kernel, self_id, &text, self_id.as_str()).await;
 }
 
 /// One EMITTED thing, in emission order, the `units` tuple

@@ -57,7 +57,7 @@ fn chat_ratatui_view_draws_rows_and_subscribes() {
 }
 
 /// A row's text on several lines is drawn on one line of the list, and the composer sends
-/// the typed text as `send {text}`.
+/// the typed text as `send {text, client_id}`.
 #[test]
 fn chat_ratatui_view_flattens_a_row_and_sends_the_composer_text() {
     let source = AiChatBundle.ratatui(&Map::new()).expect("the chat ships a ratatui view");
@@ -67,7 +67,10 @@ fn chat_ratatui_view_flattens_a_row_and_sends_the_composer_text() {
     let text = fantastic_ratatui::render_lines(&view, &replies, 40, 12).join("\n");
     assert!(text.contains("assistant  one two"), "{text}");
     let input = view.block("say").and_then(|b| b.input.as_ref()).expect("the composer");
-    assert_eq!((input.verb.as_str(), input.arg.as_str(), input.args.is_empty(), input.into.as_deref()), ("send", "text", true, None));
+    assert_eq!((input.verb.as_str(), input.arg.as_str(), input.into.as_deref()), ("send", "text", None));
+    // the composer names its client: the front end fills `$client` with its own id
+    let args = fantastic_ratatui::fill_client(&serde_json::Value::Object(input.args.clone()), "me_tab");
+    assert_eq!(args, serde_json::json!({"client_id": "me_tab"}));
 }
 
 /// A row, the end of a part or of a pass read the conversation again; a part's delta

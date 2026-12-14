@@ -506,8 +506,8 @@ impl Usage {
         let mut out = self.snapshot("", &Prices::default());
         let priced = !book.is_empty();
         let (sum, unpriced) = self.cost_by_model(book);
-        if let Some(cost) = sum {
-            priced_into(&mut out, &cost);
+        if let (Some(cost), Some(m)) = (sum, out.as_object_mut()) {
+            cost.priced_into(m);
         }
         if !unpriced.is_empty() && priced {
             out["unpriced_models"] = json!(unpriced);
@@ -519,7 +519,11 @@ impl Usage {
                 let mut v = u.model_snapshot();
                 if priced {
                     match book.prices_for(m).and_then(|p| u.cost_of(m, &p)) {
-                        Some(c) => priced_into(&mut v, &c),
+                        Some(c) => {
+                            if let Some(m) = v.as_object_mut() {
+                                c.priced_into(m);
+                            }
+                        }
                         None => v["unpriced"] = json!(true),
                     }
                 }
@@ -548,8 +552,8 @@ impl Usage {
             "output": self.output + self.long_output,
         });
         let (sum, unpriced) = self.cost_by_model(book);
-        if let Some(cost) = sum {
-            priced_into(&mut v, &cost);
+        if let (Some(cost), Some(m)) = (sum, v.as_object_mut()) {
+            cost.priced_into(m);
         }
         if !unpriced.is_empty() && !book.is_empty() {
             v["unpriced_models"] = json!(unpriced);
@@ -588,8 +592,7 @@ impl Usage {
             out.insert("usage_log_error".into(), json!(e));
         }
         if let Some(cost) = self.cost_of(model, prices) {
-            out.insert("cost_usd".into(), json!(cost.total()));
-            out.extend(cost.breakdown());
+            cost.priced_into(&mut out);
         }
         let models: Map<String, Value> = self
             .by_model
@@ -631,14 +634,6 @@ impl Usage {
 /// entry's unset cache price bills at them.
 fn cache_defaults() -> Option<fantastic_ai::prices::CacheDefaults> {
     fantastic_ai::prices::cache_defaults_of(NAME)
-}
-
-/// `cost` into a usage object: `cost_usd` (the total) and the breakdown.
-fn priced_into(v: &mut Value, cost: &Cost) {
-    if let Some(m) = v.as_object_mut() {
-        m.insert("cost_usd".into(), json!(cost.total()));
-        m.extend(cost.breakdown());
-    }
 }
 
 /// The agent's running counts — created on first use.

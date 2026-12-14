@@ -86,7 +86,7 @@ Every name in the table was checked against an inventory of the `#[test]` / `#[t
 | #154 | E123 file_agents: wait for the ws watch to be ready instead of rewriting the file | #336 | `a_file_view_reads_writes_and_refuses_another_path` in `src/lib/rust/crates/bundles/fantastic-file/src/tests_views.rs`<br>`a_file_view_relays_its_changes_to_its_watchers` in `src/lib/rust/crates/bundles/fantastic-file/src/tests_views.rs`<br>`a_file_view_relays_only_its_own_path` in `src/lib/rust/crates/bundles/fantastic-file/src/tests_views.rs`<br>`two_opens_of_one_file_share_one_relay` in `src/lib/rust/crates/bundles/fantastic-file/src/tests_views.rs`<br>+31 more in the same PR(s) | `e2e/tests/kernel/E123_file_agents`<br>`src/tui/e2e/tests/canvas/E89_file_tree` | covered |
 | #155 | fantastic-file (Rust): the view path gate is skipped on the binary channel | #336 | `a_view_caller_is_held_to_its_path_on_the_binary_channel` in `src/lib/rust/crates/bundles/fantastic-file/src/tests_views.rs`<br>`a_file_view_reads_writes_and_refuses_another_path` in `src/lib/rust/crates/bundles/fantastic-file/src/tests_views.rs`<br>`a_file_view_relays_only_its_own_path` in `src/lib/rust/crates/bundles/fantastic-file/src/tests_views.rs`<br>+31 more in the same PR(s) | `e2e/tests/kernel/E123_file_agents`<br>`src/tui/e2e/tests/canvas/E89_file_tree` | covered |
 | #157 | file agents: follow-ups from #156 (owed set order, views made before the scope token) | #358 | none found | `src/tui/e2e/tests/canvas/E89_file_tree` | e2e only |
-| #158 | Phase 12 — fantastic server: headless container image (Docker and Podman, on GHCR) | #337 | `the_listener_binds_the_bind_field_and_the_guard_keeps_the_host` in `src/lib/rust/crates/bundles/fantastic-web/src/tests.rs`<br>`wildcard_bind_guard_admits_loopback_host` in `src/lib/rust/crates/bundles/fantastic-web/src/tests.rs`<br>`a_host_is_set_on_the_web_record_and_a_held_one_is_left_alone` in `src/tui/src/kern/host.rs`<br>`a_refused_host_is_a_note_and_the_boot_goes_on` in `src/tui/src/kern/host.rs`<br>+5 more in the same PR(s) | deferred to the e2e phase | units only |
+| #158 | Phase 12 — fantastic server: headless container image (Docker and Podman, on GHCR) | #337 | `the_listener_binds_the_bind_field_and_the_guard_keeps_the_host` in `src/lib/rust/crates/bundles/fantastic-web/src/tests.rs`<br>`wildcard_bind_guard_admits_loopback_host` in `src/lib/rust/crates/bundles/fantastic-web/src/tests.rs`<br>`a_port_and_a_lan_host_land_once_and_a_held_one_is_not_written_again` in `src/tui/src/kern/host.rs`<br>`a_refused_write_is_a_note_and_the_boot_goes_on` in `src/tui/src/kern/host.rs`<br>+5 more in the same PR(s) | deferred to the e2e phase | units only |
 | #159 | file watch: judge kinds from per-entry stamps in every runtime (macOS FSEvents replays pre-arm changes) | #328 | `a_watch_that_cannot_arm_is_refused` in `src/lib/rust/crates/bundles/fantastic-file/src/tests_watch.rs`<br>`judge_covers_every_row_of_the_table` in `src/lib/rust/crates/bundles/fantastic-file/src/watch.rs`<br>`an_atomic_save_after_arm_gives_added_and_a_no_op_event_gives_nothing` in `src/lib/rust/crates/bundles/fantastic-file/src/tests_watch.rs`<br>`create_arm_write_gives_exactly_one_modified` in `src/lib/rust/crates/bundles/fantastic-file/src/tests_watch.rs`<br>+3 more in the same PR(s) | n/a (kernel or library behaviour) | units only |
 | #160 | kernel: callable_by updates race (reach.rs grant vs open_view); needs an atomic merge-update | #324, #407 | `concurrent_edit_can_keeps_every_line` in `src/lib/rust/crates/fantastic-kernel/src/bootstrap/tests.rs`<br>`concurrent_edit_can_persists_every_line_across_a_restart` in `src/lib/rust/crates/fantastic-kernel/src/bootstrap/tests.rs` | n/a (kernel or library behaviour) | units only |
 | #162 | e2e regressions from #156/#161 (CI batch 8) | #352 | `rename_does_not_retry_other_errors` in `src/lib/rust/crates/fantastic-fs/src/lib.rs`<br>`rename_gives_up_after_bounded_tries` in `src/lib/rust/crates/fantastic-fs/src/lib.rs`<br>`rename_retries_transient_denial_then_succeeds` in `src/lib/rust/crates/fantastic-fs/src/lib.rs`<br>`write_bytes_atomic_leaves_no_tmp_on_rename_failure` in `src/lib/rust/crates/fantastic-fs/src/lib.rs` | `src/tui/e2e/tests/canvas/E89_file_tree` | covered |
@@ -343,7 +343,7 @@ Every name in the table was checked against an inventory of the `#[test]` / `#[t
 | #931 | TUI: the agent draws itself (no panel picked by bundle name; the ratatui views replace the native panels) | #1024, #1025, #1028 | `a_folder_view_lists_and_enters_a_directory` in `src/lib/rust/crates/bundles/fantastic-file/src/tests_ratatui.rs`<br>`a_file_view_shows_its_text_read_only` in `src/lib/rust/crates/bundles/fantastic-file/src/tests_ratatui.rs`<br>`chat_ratatui_view_reads_on_the_events_that_move_the_conversation` in `src/lib/rust/crates/bundles/fantastic-ai-core/src/tests_renderer.rs`<br>`the_bridge_lists_and_subscribes_to_nothing` in `src/lib/rust/crates/bundles/fantastic-file/src/tests_ratatui.rs` | `e2e/tests/scenario/E16_tui`<br>`e2e/tests/scenario/E17_setup_ai`<br>`e2e/tests/scenario/E23_tui_wizard` | covered |
 | #933 | kiosk: fantastic-canvas-page build script fails | #1017 | none found | n/a | owner-accepted |
 | #934 | E56: the_surface_has_five_wired_panels fails | #950 | none found | `src/tui/e2e/tests/canvas/E56_dev_reactive` | e2e only |
-| #935 | Sweep: direct disk/process/network access that bypasses the file, exec and web gateways | #938 | `a_usage_log_with_no_file_bridge_is_reported_not_written` in `src/lib/rust/crates/bundles/fantastic-anthropic-backend/src/tests.rs`<br>`a_web_with_no_port_binds_one_itself_and_records_it_before_its_boot_settles` in `src/tui/src/kern/host.rs`<br>`a_usage_log_with_no_line_on_the_bridge_is_refused` in `src/lib/rust/crates/bundles/fantastic-anthropic-backend/src/tests.rs`<br>`a_host_asked_for_port_zero_reports_the_port_it_bound` in `src/lib/rust/crates/bundles/fantastic-web/src/tests.rs` | `e2e/tests/kernel/E121_artifact_smoke` | covered |
+| #935 | Sweep: direct disk/process/network access that bypasses the file, exec and web gateways | #938 | `a_usage_log_with_no_file_bridge_is_reported_not_written` in `src/lib/rust/crates/bundles/fantastic-anthropic-backend/src/tests.rs`<br>`a_web_with_no_port_binds_one_itself_and_the_boot_learns_it_from_the_settle` in `src/tui/src/kern/host.rs`<br>`a_usage_log_with_no_line_on_the_bridge_is_refused` in `src/lib/rust/crates/bundles/fantastic-anthropic-backend/src/tests.rs`<br>`a_host_asked_for_port_zero_reports_the_port_it_bound` in `src/lib/rust/crates/bundles/fantastic-web/src/tests.rs` | `e2e/tests/kernel/E121_artifact_smoke` | covered |
 | #937 | Flaky under full parallel run: batch overlap, recorded_web, canvas.column | #939, #995 | `the_overlap_holds_on_a_multi_threaded_runtime` in `src/lib/rust/crates/fantastic-kernel/src/send/batch_tests.rs`<br>`a_recorded_web_listens_with_no_port_given` in `src/tui/src/kern/host.rs` | `src/tui/e2e/tests/canvas/E69_column` | covered |
 | #940 | AI provider: send min(our max_tokens, model max) | #954 | `a_chat_max_needs_no_max_tokens_on_the_entry` in `src/lib/rust/crates/bundles/fantastic-anthropic-backend/src/tests.rs`<br>`a_chat_max_tokens_above_the_models_is_sent_as_the_models` in `src/lib/rust/crates/bundles/fantastic-anthropic-backend/src/tests.rs`<br>`a_models_read_that_fails_leaves_the_chats_max_standing` in `src/lib/rust/crates/bundles/fantastic-anthropic-backend/src/tests.rs`<br>`a_non_positive_chat_max_is_refused_at_the_write` in `src/lib/rust/crates/bundles/fantastic-anthropic-backend/src/tests.rs`<br>+2 more in the same PR(s) | n/a (kernel or library behaviour) | units only |
 | #942 | AI chat: keep last_system_block next to the transcript (audit only, never restored) | #957, #1004 | `the_system_block_is_written_beside_the_chat` in `src/lib/rust/crates/fantastic-ai/src/tests_audit.rs`<br>`a_tree_with_no_chat_copies_nothing` in `e2e/src/system_blocks.rs`<br>`each_chats_block_lands_under_the_trees_name_at_its_path` in `e2e/src/system_blocks.rs`<br>`the_file_is_never_read_back_and_stays_out_of_the_history` in `src/lib/rust/crates/fantastic-ai/src/tests_audit.rs`<br>+3 more in the same PR(s) | n/a (kernel or library behaviour) | units only |
@@ -383,40 +383,56 @@ Copied from #351. Ticked only where the missing test was verified on `main`; #11
 
 ## Unit coverage per crate and package
 
-Not yet measured. No `cargo llvm-cov` run has been recorded; the numbers will be added when measured, and never estimated.
+Measured 2026-12-14 with `scripts/coverage/llvm-cov.sh` (`cargo llvm-cov --summary-only`, debug, Linux rig) at the head of this branch. Lines and branches per crate; `n/a` = no branch data (branch coverage needs nightly).
 
 | unit | line coverage | branch coverage |
 |---|---|---|
-| Rust `fantastic-bundle` | not yet measured | not yet measured |
-| Rust `fantastic-cli` | not yet measured | not yet measured |
-| Rust `fantastic-io-bridge` | not yet measured | not yet measured |
-| Rust `fantastic-kernel` | not yet measured | not yet measured |
-| Rust `fantastic-ai-core` | not yet measured | not yet measured |
-| Rust `fantastic-anthropic-backend` | not yet measured | not yet measured |
-| Rust `fantastic-bridge` | not yet measured | not yet measured |
-| Rust `fantastic-core` | not yet measured | not yet measured |
-| Rust `fantastic-credential-store` | not yet measured | not yet measured |
-| Rust `fantastic-exec-bridge` | not yet measured | not yet measured |
-| Rust `fantastic-file` | not yet measured | not yet measured |
-| Rust `fantastic-foundation-models-backend` | not yet measured | not yet measured |
-| Rust `fantastic-mcp-client` | not yet measured | not yet measured |
-| Rust `fantastic-ollama-backend` | not yet measured | not yet measured |
-| Rust `fantastic-py-agent` | not yet measured | not yet measured |
-| Rust `fantastic-ram-store` | not yet measured | not yet measured |
-| Rust `fantastic-responses-backend` | not yet measured | not yet measured |
-| Rust `fantastic-scenario-probes` | not yet measured | not yet measured |
-| Rust `fantastic-scheduler` | not yet measured | not yet measured |
-| Rust `fantastic-sqlite-store` | not yet measured | not yet measured |
-| Rust `fantastic-static-loader` | not yet measured | not yet measured |
-| Rust `fantastic-vllm-backend` | not yet measured | not yet measured |
-| Rust `fantastic-web` | not yet measured | not yet measured |
-| Rust `fantastic-web-rest` | not yet measured | not yet measured |
-| Rust `fantastic-web-ws` | not yet measured | not yet measured |
-| Rust `fantastic-home` | not yet measured | not yet measured |
-| Rust `fantastic-canvas-page` | not yet measured | not yet measured |
-| Rust `fantastic-user` | not yet measured | not yet measured |
-| Rust `fantastic-user-home-store` | not yet measured | not yet measured |
-| Rust `fantastic-web-mcp` | not yet measured | not yet measured |
+| Rust `fantastic-bundle` | 83.41% | n/a |
+| Rust `fantastic-cli` | 97.78% | n/a |
+| Rust `fantastic-io-bridge` | 79.74% | n/a |
+| Rust `fantastic-kernel` | 85.97% | n/a |
+| Rust `fantastic-ai-core` | 53.06% | n/a |
+| Rust `fantastic-anthropic-backend` | 94.35% | n/a |
+| Rust `fantastic-bridge` | 91.68% | n/a |
+| Rust `fantastic-core` | 92.6% | n/a |
+| Rust `fantastic-credential-store` | 73.63% | n/a |
+| Rust `fantastic-exec-bridge` | 94.94% | n/a |
+| Rust `fantastic-file` | 96.83% | n/a |
+| Rust `fantastic-foundation-models-backend` | 93.08% | n/a |
+| Rust `fantastic-mcp-client` | 79.98% | n/a |
+| Rust `fantastic-ollama-backend` | 97.46% | n/a |
+| Rust `fantastic-py-agent` | 89.53% | n/a |
+| Rust `fantastic-ram-store` | 86.46% | n/a |
+| Rust `fantastic-responses-backend` | 88.41% | n/a |
+| Rust `fantastic-scenario-probes` | 74.29% | n/a |
+| Rust `fantastic-scheduler` | 93.91% | n/a |
+| Rust `fantastic-sqlite-store` | 87.84% | n/a |
+| Rust `fantastic-static-loader` | 96.19% | n/a |
+| Rust `fantastic-vllm-backend` | 94.75% | n/a |
+| Rust `fantastic-web` | 90.64% | n/a |
+| Rust `fantastic-web-rest` | 64% | n/a |
+| Rust `fantastic-web-ws` | 79.31% | n/a |
+| Rust `fantastic-home` | 96.44% | n/a |
+| Rust `fantastic-canvas-page` | 84.87% | n/a |
+| Rust `fantastic-user` | 81.1% | n/a |
+| Rust `fantastic-user-home-store` | 93.45% | n/a |
+| Rust `fantastic-web-mcp` | 84.6% | n/a |
+| Rust `fantastic-ai` | 96.09% | n/a |
+| Rust `fantastic-exec` | 2.06% | n/a |
+| Rust `fantastic-fs` | 59.91% | n/a |
+| Rust `fantastic-mail` | 81.99% | n/a |
+| Rust `fantastic-memory-rows` | 0% | n/a |
+| Rust `fantastic-openai-backend` | 87.85% | n/a |
+| Rust `fantastic-ratatui` | 90.65% | n/a |
+| Rust `fantastic-stdio-backend` | 91.23% | n/a |
+| Rust `fantastic-agents` | 97.28% | n/a |
+| Rust `fantastic-canvas` | 74.56% | n/a |
+| Rust `fantastic-host` | 61.9% | n/a |
+| Rust `fantastic-kernels` | 90.28% | n/a |
+| Rust `fantastic-setup` | 57.34% | n/a |
+| Rust `fantastic-sidebar` | 87.77% | n/a |
+| Rust `fantastic-tui` | 75.12% | n/a |
+| Rust `fantastic-view-group` | 86.15% | n/a |
 | TS canvas (`c8`) | not yet measured | not yet measured |
 
 ## Unreached public functions, verb handlers and error paths

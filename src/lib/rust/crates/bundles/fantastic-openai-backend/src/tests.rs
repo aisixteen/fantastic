@@ -1,7 +1,7 @@
 use super::*;
 
 fn st() -> SseState {
-    SseState { buf: Vec::new(), wrap: ThinkWrap::new(fantastic_ai::grammar::Grammar::shipped()), report: ReportCell::default() }
+    SseState { buf: Vec::new(), wrap: ThinkWrap::new(fantastic_ai::grammar::Grammar::shipped()), report: ReportCell::default(), usage: fantastic_ai::usage::Counter::default() }
 }
 
 fn tokens(out: &VecDeque<Result<ProviderEvent, ProviderError>>) -> String {
@@ -134,6 +134,7 @@ async fn http_errors_are_classed_by_the_shared_classifier() {
             effort: None,
             key: Arc::new(NoKey),
             report: ReportCell::default(),
+            usage: fantastic_ai::usage::Counter::default(),
             stream_idle: Duration::from_secs(5),
         };
         let e = match p
@@ -212,7 +213,7 @@ async fn each_effort_lands_as_reasoning_effort() {
         if let Some(e) = effort {
             meta["effort"] = json!(e);
         }
-        let p = build_provider_with(meta.as_object().cloned().unwrap(), Arc::new(NoKey));
+        let p = build_provider_with(meta.as_object().cloned().unwrap(), Arc::new(NoKey), fantastic_ai::usage::Counter::default());
         for bound in [None, Some(64)] {
             let mut s = p.chat(&[json!({"role": "user", "content": "hi"})], bound).await.expect("pass");
             while s.next().await.is_some() {}
@@ -264,7 +265,7 @@ async fn an_image_reaches_the_wire_as_an_image_url_part_before_the_text() {
         .mount(&server)
         .await;
     let meta = json!({"endpoint": format!("{}/v1", server.uri()), "model": "m"});
-    let p = build_provider_with(meta.as_object().cloned().unwrap(), Arc::new(NoKey));
+    let p = build_provider_with(meta.as_object().cloned().unwrap(), Arc::new(NoKey), fantastic_ai::usage::Counter::default());
     let sent = [
         json!({"role": "user", "content": "look", "images": [{"type": "image", "ref": 5, "media_type": "image/png", "data": "/wAQ"}]}),
         json!({"role": "assistant", "content": "seen"}),
@@ -296,7 +297,7 @@ async fn an_image_on_the_binary_path_is_kept_for_its_request() {
     let kernel = Arc::new(fantastic_kernel::Kernel::new());
     let agent = fantastic_kernel::AgentId::from("o1");
     let call = || {
-        provider::Call::Complete(
+        metered::Call::Complete(
             serde_json::from_value(json!({"rid": "c~1", "image": {"ref": "5", "media_type": "image/png"}})).unwrap(),
         )
     };
@@ -311,68 +312,95 @@ async fn an_image_on_the_binary_path_is_kept_for_its_request() {
     assert_eq!(r["reason"], fantastic_kernel::refusal::MISSING_ARG, "{r}");
 }
 
+async fn ask(kernel: &Arc<Kernel>, to: &str, payload: Value) -> Value {
+    fantastic_kernel::test_support::send_settled(kernel, vec![fantastic_kernel::Item::new(AgentId::from(to), payload)])
+        .await
+        .remove(0)
+        .result
+}
+
+/// A provider `oa_cost` with `extra` on its record, served by a stub that answers every
+/// pass with 1000 prompt and 200 completion tokens, and a chat paired with it.
+struct Paired {
+    kernel: Arc<Kernel>,
+    chat: AgentId,
+    _server: wiremock::MockServer,
+    _tmp: tempfile::TempDir,
+}
+
+const PAIRED_ID: &str = "oa_cost";
+
+async fn paired(extra: Value) -> Paired {
+    use fantastic_kernel::Agent;
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+    let server = MockServer::start().await;
+    let body = [
+        r#"data: {"choices":[{"delta":{"content":"ok {\"name\":\"done\",\"arguments\":{}}"}}]}"#,
+        r#"data: {"choices":[],"usage":{"prompt_tokens":1000,"completion_tokens":200}}"#,
+        "data: [DONE]",
+    ]
+    .map(|l| format!("{l}\n\n"))
+    .concat();
+    Mock::given(method("POST"))
+        .and(path("/v1/chat/completions"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .insert_header("content-type", "text/event-stream")
+                .set_body_string(body),
+        )
+        .mount(&server)
+        .await;
+    let tmp = tempfile::TempDir::new().unwrap();
+    let mut kernel = Kernel::new();
+    kernel.bundles.register(fantastic_ai_core::chat_bundle::HANDLER_MODULE, fantastic_ai_core::chat_bundle::AiChatBundle);
+    kernel.bundles.register(HANDLER_MODULE, OpenAiBackendBundle);
+    kernel.bundles.register(fantastic_ram_store::HANDLER_MODULE, fantastic_ram_store::RamStoreBundle::default());
+    let kernel = Arc::new(kernel);
+    let root = Agent::new(AgentId::from("kernel_state"), None, None, Map::new(), tmp.path().join(".fantastic"), false);
+    fantastic_kernel::test_support::register(&kernel, Arc::clone(&root));
+    kernel.set_root(root);
+    let id = PAIRED_ID;
+    let memory = fantastic_ram_store::test_support::memory_meta(&kernel, id, json!({"cli": {"call": ["*"]}})).await;
+    let mut create = json!({"type": "create_agent", "parent_id": "kernel", "handler_module": HANDLER_MODULE,
+                            "id": id, "endpoint": format!("{}/v1", server.uri())});
+    for (k, v) in memory.into_iter().chain(extra.as_object().cloned().unwrap_or_default()) {
+        create[k] = v;
+    }
+    let r = ask(&kernel, "kernel_state", create).await;
+    assert!(r.get("error").is_none(), "{r}");
+    // the chat's line on the test memory store (a seeded tree's bundle defaults give it)
+    let chat = fantastic_ai_core::pair_chat(&kernel, &AgentId::from(id)).await;
+    fantastic_kernel::test_support::grant(&kernel, chat.as_str(), fantastic_ram_store::test_support::MEMORY, json!({"call": ["*"]}));
+    Paired { kernel, chat, _server: server, _tmp: tmp }
+}
+
+impl Paired {
+    /// One pass of the chat: its answer row.
+    async fn pass(&self) -> Value {
+        let ack = ask(&self.kernel, self.chat.as_str(), json!({"type": "send", "text": "go", "client_id": "t"})).await;
+        assert_eq!(ack["accepted"], json!(true), "{ack}");
+        assert!(fantastic_ai::state::settle(&self.kernel, Duration::from_secs(20)).await, "the agents never went quiet");
+        let rows = ask(&self.kernel, self.chat.as_str(), json!({"type": "rows"})).await;
+        rows["rows"]
+            .as_array()
+            .and_then(|r| r.iter().rev().find(|r| r["role"] == "assistant"))
+            .cloned()
+            .expect("an answer row")
+    }
+
+    async fn usage(&self, payload: Value) -> Value {
+        ask(&self.kernel, PAIRED_ID, payload).await
+    }
+}
+
 /// #970: a pass is priced at the record's `prices` from the usage the server reports
 /// (a dated model takes its undated id's entry): uncached + output = the total, by hand.
 /// A record without `prices` makes the pass unpriced, never $0.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_pass_is_priced_at_the_records_prices_and_unpriced_without_them() {
-    use fantastic_kernel::{Agent, Item};
-    use wiremock::matchers::{method, path};
-    use wiremock::{Mock, MockServer, ResponseTemplate};
-    async fn ask(kernel: &Arc<Kernel>, to: &str, payload: Value) -> Value {
-        fantastic_kernel::test_support::send_settled(kernel, vec![Item::new(AgentId::from(to), payload)])
-            .await
-            .remove(0)
-            .result
-    }
     async fn answer_row(extra: Value) -> Value {
-        let server = MockServer::start().await;
-        let body = [
-            r#"data: {"choices":[{"delta":{"content":"ok {\"name\":\"done\",\"arguments\":{}}"}}]}"#,
-            r#"data: {"choices":[],"usage":{"prompt_tokens":1000,"completion_tokens":200}}"#,
-            "data: [DONE]",
-        ]
-        .map(|l| format!("{l}\n\n"))
-        .concat();
-        Mock::given(method("POST"))
-            .and(path("/v1/chat/completions"))
-            .respond_with(
-                ResponseTemplate::new(200)
-                    .insert_header("content-type", "text/event-stream")
-                    .set_body_string(body),
-            )
-            .mount(&server)
-            .await;
-        let tmp = tempfile::TempDir::new().unwrap();
-        let mut kernel = Kernel::new();
-        kernel.bundles.register(fantastic_ai_core::chat_bundle::HANDLER_MODULE, fantastic_ai_core::chat_bundle::AiChatBundle);
-        kernel.bundles.register(HANDLER_MODULE, OpenAiBackendBundle);
-        kernel.bundles.register(fantastic_ram_store::HANDLER_MODULE, fantastic_ram_store::RamStoreBundle::default());
-        let kernel = Arc::new(kernel);
-        let root = Agent::new(AgentId::from("kernel_state"), None, None, Map::new(), tmp.path().join(".fantastic"), false);
-        fantastic_kernel::test_support::register(&kernel, Arc::clone(&root));
-        kernel.set_root(root);
-        let id = "oa_cost";
-        let memory = fantastic_ram_store::test_support::memory_meta(&kernel, id, json!({"cli": {"call": ["*"]}})).await;
-        let mut create = json!({"type": "create_agent", "parent_id": "kernel", "handler_module": HANDLER_MODULE,
-                                "id": id, "endpoint": format!("{}/v1", server.uri())});
-        for (k, v) in memory.into_iter().chain(extra.as_object().cloned().unwrap_or_default()) {
-            create[k] = v;
-        }
-        let r = ask(&kernel, "kernel_state", create).await;
-        assert!(r.get("error").is_none(), "{r}");
-        // the chat's line on the test memory store (a seeded tree's bundle defaults give it)
-        let chat = fantastic_ai_core::pair_chat(&kernel, &AgentId::from(id)).await;
-        fantastic_kernel::test_support::grant(&kernel, chat.as_str(), fantastic_ram_store::test_support::MEMORY, json!({"call": ["*"]}));
-        let ack = ask(&kernel, chat.as_str(), json!({"type": "send", "text": "go", "client_id": "t"})).await;
-        assert_eq!(ack["accepted"], json!(true), "{ack}");
-        assert!(fantastic_ai::state::settle(&kernel, Duration::from_secs(20)).await, "the agents never went quiet");
-        let rows = ask(&kernel, chat.as_str(), json!({"type": "rows"})).await;
-        let row = rows["rows"]
-            .as_array()
-            .and_then(|r| r.iter().rev().find(|r| r["role"] == "assistant"))
-            .cloned()
-            .expect("an answer row");
+        let row = paired(extra).await.pass().await;
         let total = &row["attributes"]["used"]["pass"]["total"];
         assert_eq!((total["prompt"].clone(), total["completion"].clone()), (json!(1000), json!(200)), "{row}");
         row["attributes"]["cost"].clone()
@@ -391,4 +419,92 @@ async fn a_pass_is_priced_at_the_records_prices_and_unpriced_without_them() {
     let none = answer_row(json!({"model": "test-model"})).await;
     assert_eq!(none["unpriced"], json!(true), "{none}");
     assert!(none.get("usd").is_none() && none["running"].get("usd").is_none(), "never $0: {none}");
+}
+
+/// #970: the `usage` verb counts the passes this kernel ran (the server's reported
+/// usage), priced at the record's `prices` (a dated model takes its undated id's entry);
+/// `reset` answers the counts, then zeroes them, and the next pass counts from zero. A
+/// record without `prices` answers the counts alone, never $0; one that prices other
+/// models names this one unpriced.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_usage_verb_counts_the_passes_priced_and_reset_zeroes_them() {
+    let p = paired(json!({"model": "test-model-20261201",
+                          "prices": {"test-model": {"input": 3.0, "output": 15.0}}}))
+    .await;
+    assert_eq!(p.usage(json!({"type": "usage"})).await["requests"], json!(0));
+    p.pass().await;
+    p.pass().await;
+    let u = p.usage(json!({"type": "usage"})).await;
+    assert_eq!((u["requests"].clone(), u["prompt_tokens"].clone(), u["output_tokens"].clone()), (json!(2), json!(2000), json!(400)), "{u}");
+    // by hand: 2000 * 3 + 400 * 15 = 12000 per million
+    let usd = |k: &str| u[k].as_f64().unwrap_or(f64::NAN);
+    assert!((usd("uncached_usd") - 0.006).abs() < 1e-12, "{u}");
+    assert!((usd("output_usd") - 0.006).abs() < 1e-12, "{u}");
+    assert_eq!((u["cache_write_usd"].clone(), u["cache_read_usd"].clone()), (json!(0.0), json!(0.0)), "{u}");
+    assert!((usd("cost_usd") - 0.012).abs() < 1e-12, "{u}");
+    assert_eq!(p.usage(json!({"type": "usage", "reset": true})).await, u);
+    assert_eq!(p.usage(json!({"type": "usage"})).await["requests"], json!(0));
+    p.pass().await;
+    let after = p.usage(json!({"type": "usage"})).await;
+    assert_eq!((after["requests"].clone(), after["prompt_tokens"].clone()), (json!(1), json!(1000)), "{after}");
+    let bad = p.usage(json!({"type": "usage", "reset": "yes"})).await;
+    assert_eq!(bad["arg"], json!("reset"), "{bad}");
+    // no prices: the counts alone, never $0
+    let none = paired(json!({"model": "test-model"})).await;
+    none.pass().await;
+    assert_eq!(
+        none.usage(json!({"type": "usage"})).await,
+        json!({"requests": 1, "prompt_tokens": 1000, "output_tokens": 200})
+    );
+    // prices for other models only: this one is named unpriced
+    let other = paired(json!({"model": "test-model", "prices": {"llama-9": {"input": 1.0, "output": 1.0}}})).await;
+    other.pass().await;
+    let o = other.usage(json!({"type": "usage"})).await;
+    assert!(o.get("cost_usd").is_none(), "{o}");
+    assert_eq!(o["unpriced_models"], json!(["test-model"]), "{o}");
+}
+
+/// IMAGE SUPPORT (#622) is set in the provider's config, never detected: with no
+/// `capabilities` setting the model has no images; the setting turns it on with its
+/// limits as written, and a model it does not name stays off.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn image_support_comes_from_the_capabilities_setting_not_detection() {
+    use fantastic_kernel::{Agent, Item};
+    async fn ask(kernel: &Arc<Kernel>, to: &str, payload: Value) -> Value {
+        fantastic_kernel::test_support::send_settled(kernel, vec![Item::new(AgentId::from(to), payload)])
+            .await
+            .remove(0)
+            .result
+    }
+    let tmp = tempfile::TempDir::new().unwrap();
+    let mut kernel = Kernel::new();
+    kernel.bundles.register(HANDLER_MODULE, OpenAiBackendBundle);
+    kernel.bundles.register(fantastic_ram_store::HANDLER_MODULE, fantastic_ram_store::RamStoreBundle::default());
+    let kernel = Arc::new(kernel);
+    let root = Agent::new(AgentId::from("kernel_state"), None, None, Map::new(), tmp.path().join(".fantastic"), false);
+    fantastic_kernel::test_support::register(&kernel, Arc::clone(&root));
+    kernel.set_root(root);
+    let mut create = json!({"type": "create_agent", "parent_id": "kernel", "handler_module": HANDLER_MODULE,
+                            "id": "oa1", "endpoint": "http://127.0.0.1:1/v1", "model": "vis", "models": ["vis", "txt"]});
+    for (k, v) in fantastic_ram_store::test_support::memory_meta(&kernel, "oa1", json!({})).await {
+        create[k] = v;
+    }
+    let r = ask(&kernel, "kernel_state", create).await;
+    assert!(r.get("error").is_none(), "{r}");
+    let r = ask(&kernel, "oa1", json!({"type": "reflect"})).await;
+    assert_eq!(r["capabilities"], json!({"vis": {"images": false}, "txt": {"images": false}}), "{r}");
+    let c = ask(&kernel, "oa1", json!({"type": "capabilities"})).await;
+    assert_eq!(c["capabilities"], r["capabilities"], "{c}");
+    assert_eq!(c["model"], json!("vis"), "{c}");
+
+    let store = fantastic_ai::helpers::agent_meta(&AgentId::from("oa1"), &kernel)["memory_store_id"].as_str().expect("store").to_string();
+    let kept = json!({"vis": {"images": true, "max_images": 4, "max_bytes": 1000, "max_pixels": 2000}});
+    let w = fantastic_kernel::test_support::as_agent(AgentId::from("oa1"), async {
+        ask(&kernel, &store, json!({"type": "append", "rows": [{"kind": "setting", "name": "capabilities", "value": kept}]})).await
+    })
+    .await;
+    assert!(w.get("error").is_none(), "{w}");
+    let r = ask(&kernel, "oa1", json!({"type": "reflect"})).await;
+    assert_eq!(r["capabilities"]["vis"], kept["vis"], "{r}");
+    assert_eq!(r["capabilities"]["txt"], json!({"images": false}), "{r}");
 }

@@ -22,11 +22,9 @@
 //! makes goes through [`Host::operator_then`] (ungated): the ack at once, the rest of
 //! the work in the continuation that runs with the settle (#795, `fantastic_host::cps`). A call
 //! made inside a bundle's handler is that agent's ([`Host::agent_then`]) or its
-//! asker's ([`Host::asker_then`]). THE ONE EXCEPTION is the kernel's own lifecycle: the
-//! boot's fields set before the listeners boot (`set_web_field`, the root's fields) go
-//! through `Kernel::lifecycle_call` (Q2, the lifecycle boundary): calls like any, whose
-//! settle the shell's boot — a sequence it runs in order, no agent — knows before it
-//! goes on.
+//! asker's ([`Host::asker_then`]). The boot's own writes are calls like any (#920, nothing
+//! waits): the root's fields, then the start from their settle; `web`'s fields
+//! ([`set_web_fields`]), then its boot from theirs.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -46,6 +44,7 @@ use serde_json::{json, Value};
 
 use crate::env::Paths;
 use fantastic_host::model::KernelErr;
+use fantastic_host::cps::Done;
 use fantastic_host::{ClientCfg, Host};
 
 /// The ledger cap: calls kept before the kernel prunes its store (owner 2026-10-09).
@@ -160,35 +159,51 @@ fn registry_with(state: &std::path::Path, extras: &[crate::Extra]) -> BundleRegi
     reg
 }
 
-/// Set `web`'s record field `key` (named `flag` in a note) before its listener boots.
-/// A value the record already holds is left alone; a refused one is a note, and
-/// the boot goes on with the recorded value.
-async fn set_web_field(kernel: &Arc<Kernel>, id: &AgentId, key: &str, flag: &str, value: Value, notes: &mut Vec<String>) {
-    let had = kernel.resolve_target(id.as_str()).and_then(|a| a.record().meta.get(key).cloned());
-    if had.as_ref() == Some(&value) {
-        return;
+/// The fields `--port` / `--host` set on `web`'s record before its listener boots, only
+/// those the record does not hold already: `port` the one picked; for `--host ADDR` the
+/// listener's `bind` is ADDR, and the guard's identity (`host`) is ADDR too, unless ADDR is a
+/// wildcard, which a browser cannot dial: the record keeps its loopback identity, so
+/// `localhost:<port>` is the address the guard admits (see `web.rs`). A wildcard over a
+/// recorded concrete `host` (an earlier LAN bind) resets it to loopback, so the guard never
+/// judges by an address the listener no longer names.
+fn web_patch(kernel: &Kernel, id: &AgentId, port: Option<u16>, bind: Option<&str>) -> serde_json::Map<String, Value> {
+    let meta = kernel.resolve_target(id.as_str()).map(|a| a.record().meta).unwrap_or_default();
+    let mut patch = serde_json::Map::new();
+    if let Some(p) = port {
+        patch.insert("port".into(), json!(p));
     }
-    let mut update = json!({"type": "update_agent", "id": id.0});
-    update[key] = value.clone();
-    // THE SHELL'S BOOT (Q2, the lifecycle boundary): the listener boots on the value set here
-    let r = kernel.lifecycle_call(Item::new(AgentId::from("kernel"), update)).await.result;
-    if let Some(err) = r.get("error").and_then(Value::as_str) {
-        notes.push(format!("{id}: {flag} {value} not set: {err}"));
+    if let Some(addr) = bind {
+        patch.insert("bind".into(), json!(addr));
+        if !crate::kern::web::is_wildcard(addr) {
+            patch.insert("host".into(), json!(addr));
+        } else if meta.contains_key("host") {
+            patch.insert("host".into(), json!("127.0.0.1"));
+        }
     }
+    patch.retain(|k, v| meta.get(k) != Some(v));
+    patch
 }
 
-/// `--host ADDR` on `web`: the listener's `bind` is ADDR. The guard's identity (`host`) is
-/// ADDR too, unless ADDR is a wildcard, which a browser cannot dial: the record keeps its
-/// loopback identity, so `localhost:<port>` is the address the guard admits (see `web.rs`).
-/// A wildcard over a recorded concrete `host` (an earlier LAN bind) resets it to loopback,
-/// so the guard never judges by an address the listener no longer names.
-async fn set_web_bind(kernel: &Arc<Kernel>, id: &AgentId, addr: &str, notes: &mut Vec<String>) {
-    set_web_field(kernel, id, "bind", "--host", json!(addr), notes).await;
-    if !crate::kern::web::is_wildcard(addr) {
-        set_web_field(kernel, id, "host", "--host", json!(addr), notes).await;
-    } else if kernel.resolve_target(id.as_str()).is_some_and(|a| a.record().meta.contains_key("host")) {
-        set_web_field(kernel, id, "host", "--host", json!("127.0.0.1"), notes).await;
+/// Write `patch` ([`web_patch`]) on `web`'s record before its listener boots: ONE call, and
+/// NOTHING WAITS FOR IT (#920, everything async): `then` runs once, from its settle (at once
+/// when there is nothing to write), with the note of a refused write; the boot goes on with
+/// the recorded values.
+async fn set_web_fields(kernel: &Arc<Kernel>, id: &AgentId, patch: serde_json::Map<String, Value>, then: Done<Option<String>>) {
+    if patch.is_empty() {
+        return then(None).await;
     }
+    let shown = Value::Object(patch.clone());
+    let mut update = json!({"type": "update_agent", "id": id.0});
+    for (k, v) in patch {
+        update[k] = v;
+    }
+    let who = id.clone();
+    let item = Item::new(AgentId::from("kernel"), update);
+    fantastic_kernel::send::as_operator(kernel.call_then(item, move |out| async move {
+        let note = out.result.get("error").and_then(Value::as_str).map(|err| format!("{who}: --port/--host {shown} not set: {err}"));
+        then(note).await;
+    }))
+    .await;
 }
 
 /// The web host the root names (`web_id`), when it is in the tree.
@@ -221,10 +236,21 @@ pub(crate) fn boot_order(kernel: &Kernel) -> Vec<AgentId> {
 /// Boot every agent the kernel's start did not (`done`), in [`boot_order`]. A recorded
 /// `web` host boots too, in every mode: it is the one HTTP/WS listener, and every agent with
 /// a route reuses it. `web_port`/`web_bind` (`--port`/`--host`) are set on it before
-/// it listens; a `web` with neither the flag nor a recorded port is asked for port `0`: it binds
-/// the port the OS gives and records it itself before its boot settles, which this awaits as any call. A tree with no `web` record binds no port. A failure is a note, and the boot
-/// goes on.
-async fn boot_the_rest(kernel: &Arc<Kernel>, done: &[String], web_port: Option<u16>, web_bind: Option<&str>) -> Vec<String> {
+/// it listens ([`set_web_fields`]); a `web` with neither the flag nor a recorded port is asked
+/// for port `0`: it binds the port the OS gives and records it itself before its boot settles.
+/// NOTHING WAITS FOR THOSE WRITES OR THAT BOOT (#920, everything async): each is a call, the
+/// boot runs from the writes' settle, and `served` runs once, from the boot's settle (the
+/// web's own boot answer, after the record holds the port it listens on): `Ok` with the
+/// kernel, or the boot's refusal as `Err`; at once with `Ok` when no `web` boots. A tree with
+/// no `web` record binds no port. Any other failure is a note, and the boot goes on.
+async fn boot_the_rest(
+    kernel: &Arc<Kernel>,
+    done: &[String],
+    web_port: Option<u16>,
+    web_bind: Option<&str>,
+    served: Done<Result<Arc<Kernel>, String>>,
+) -> Vec<String> {
+    let mut served = Some(served);
     let mut notes = Vec::new();
     // the web host the root names (`web_id`)
     let web = web_id(kernel);
@@ -243,12 +269,33 @@ async fn boot_the_rest(kernel: &Arc<Kernel>, done: &[String], web_port: Option<u
                 (None, false) => Some(0),
                 _ => web_port,
             };
-            if let Some(p) = picked {
-                set_web_field(kernel, &id, "port", "--port", json!(p), &mut notes).await;
-            }
-            if let Some(addr) = web_bind {
-                set_web_bind(kernel, &id, addr, &mut notes).await;
-            }
+            let patch = web_patch(kernel, &id, picked, web_bind);
+            let Some(served) = served.take() else { continue };
+            let (who, k) = (id.clone(), Arc::clone(kernel));
+            // THE WEB'S FIELDS, THEN ITS BOOT, each a call whose settle the next runs from: the
+            // web boot settles once it serves and has recorded the port it bound (a lifecycle
+            // announce answers at once, before the listener binds); the boot goes on at once,
+            // and `served` follows that settle
+            set_web_fields(kernel, &id, patch, fantastic_host::cps::done(move |note: Option<String>| async move {
+                if let Some(n) = note {
+                    tracing::warn!("{n}");
+                }
+                if !declares_boot {
+                    return served(Ok(k)).await;
+                }
+                let item = Item::new(who.clone(), json!({"type": "boot"}));
+                let k2 = Arc::clone(&k);
+                fantastic_kernel::send::as_operator(k.call_then(item, move |out| async move {
+                    let r = match out.result.get("error").and_then(Value::as_str) {
+                        Some(err) => Err(format!("{who}: boot failed: {err}")),
+                        None => Ok(k2),
+                    };
+                    served(r).await;
+                }))
+                .await;
+            }))
+            .await;
+            continue;
         }
         if !declares_boot {
             continue;
@@ -259,20 +306,17 @@ async fn boot_the_rest(kernel: &Arc<Kernel>, done: &[String], web_port: Option<u
         let Some(agent) = kernel.resolve_target(id.as_str()) else {
             continue;
         };
-        // the web host boots as a CALL whose settle comes once it serves and has recorded the
-        // port it bound (a lifecycle announce answers at once, before the listener binds)
-        let out = if web.as_deref() == Some(id.as_str()) {
-            kernel.lifecycle_call(Item::new(id.clone(), json!({"type": "boot"}))).await
-        } else {
-            let Some(out) = kernel.announce(&agent, json!({"type": "boot"})).await else {
-                continue;
-            };
-            out
+        let Some(out) = kernel.announce(&agent, json!({"type": "boot"})).await else {
+            continue;
         };
         let reply = out.result;
         if let Some(err) = reply.get("error").and_then(Value::as_str) {
             notes.push(format!("{id}: boot failed: {err}"));
         }
+    }
+    // no `web` booted: nothing to follow
+    if let Some(served) = served {
+        served(Ok(Arc::clone(kernel))).await;
     }
     notes
 }
@@ -284,34 +328,47 @@ async fn boot_the_rest(kernel: &Arc<Kernel>, done: &[String], web_port: Option<u
 /// `web_port`: `--port` — a recorded `web` on another port is set to it
 /// BEFORE its listener boots (nothing runs here yet, so it is the user's to
 /// overwrite). `web_bind`: `--host`, set on the record the same way.
+///
+/// NOTHING WAITS (#920, everything async): the blueprint's root fields are a call, and the
+/// kernel's start reads them, so the start, the boots ([`boot_the_rest`]) and the steps
+/// after them run from that call's settle. `started` runs once: with the host once all of
+/// that ran, or why the boot stopped. `served` runs once, from the `web` boot's settle
+/// ([`boot_the_rest`]); a boot that stopped before the boots never runs it.
 pub async fn boot(
     paths: &Paths,
     extras: &[crate::Extra],
     web_port: Option<u16>,
     web_bind: Option<String>,
-) -> Result<Host, KernelErr> {
-    let booted = bootstrap::bootstrap(
+    started: Done<Result<Host, KernelErr>>,
+    served: Done<Result<Arc<Kernel>, String>>,
+) {
+    let booted = match bootstrap::bootstrap(
         registry_with(&paths.store, extras),
         BootstrapOptions::daemon(&paths.store, &paths.work),
-    )
-    .map_err(|e| KernelErr::Boot(format!("{e}")))?;
+    ) {
+        Ok(b) => b,
+        Err(e) => return started(Err(KernelErr::Boot(format!("{e}")))).await,
+    };
     let kernel = Arc::clone(&booted.kernel);
     // THE LEDGER CAP (owner 2026-10-09): 100 000 calls; past it the kernel
     // prunes its store to 90% — oldest settled first, unnamed before named,
     // never in-flight work or unacked dead letters. In-proc, the cap is
     // this shell's to set (the headless kernel binary parses `--ledger-cap`).
     kernel.set_ledger_cap(Some(LEDGER_CAP));
-    let root = kernel
-        .root()
-        .map(|r| r.id.0.clone())
-        .ok_or_else(|| KernelErr::Boot("the kernel booted with no root".into()))?;
+    let Some(root) = kernel.root().map(|r| r.id.0.clone()) else {
+        return started(Err(KernelErr::Boot("the kernel booted with no root".into()))).await;
+    };
 
     // The blueprint's root fields, each only while the root lacks it.
     let mut patch = serde_json::Map::new();
     {
         let r = kernel.root().expect("root checked above");
         let meta = r.record().meta;
-        for (k, v) in crate::boot::seed::root_fields().map_err(KernelErr::Boot)? {
+        let fields = match crate::boot::seed::root_fields() {
+            Ok(f) => f,
+            Err(e) => return started(Err(KernelErr::Boot(e))).await,
+        };
+        for (k, v) in fields {
             if !meta.contains_key(&k) {
                 patch.insert(k, v);
             }
@@ -323,36 +380,52 @@ pub async fn boot(
             patch.insert("workdir".into(), json!(work));
         }
     }
-    if !patch.is_empty() {
-        let mut p = json!({"type": "update_agent", "id": root});
-        for (k, v) in patch {
-            p[k] = v;
-        }
-        // THE SHELL'S BOOT (Q2, the lifecycle boundary): the start below reads these
-        let r = kernel.lifecycle_call(Item::new(AgentId::from("kernel"), p)).await.result;
-        if let Some(e) = r.get("error").and_then(Value::as_str) {
-            return Err(KernelErr::Boot(format!("could not set the root's fields: {e}")));
-        }
+    let host = Host {
+        kernel: Arc::clone(&kernel),
+        cfg: ClientCfg::here(),
+        root: root.clone(),
+    };
+    if patch.is_empty() {
+        return start_the_rest(host, web_port, web_bind, started, served).await;
     }
+    let mut p = json!({"type": "update_agent", "id": root});
+    for (k, v) in patch {
+        p[k] = v;
+    }
+    // THE ROOT'S FIELDS, THEN THE START: the start runs from this call's settle, as the
+    // shell's own task (not inside the settle's delivery)
+    fantastic_kernel::send::as_operator(kernel.call_then(Item::new(AgentId::from("kernel"), p), move |out| async move {
+        if let Some(e) = out.result.get("error").and_then(Value::as_str) {
+            return started(Err(KernelErr::Boot(format!("could not set the root's fields: {e}")))).await;
+        }
+        tokio::spawn(start_the_rest(host, web_port, web_bind, started, served));
+    }))
+    .await;
+}
 
-    // THE KERNEL'S START: root, then its memory store, then the flusher.
-    let started = kernel.start(false).await;
-    if started.get("started") != Some(&json!(true)) {
-        let why = started.get("error").and_then(Value::as_str).unwrap_or("kernel_start refused");
-        let hint = started.get("hint").and_then(Value::as_str).map(|h| format!(" — {h}")).unwrap_or_default();
-        return Err(KernelErr::Boot(format!("{why}{hint}")));
+/// THE KERNEL'S START (root, then its memory store, then the flusher), every other agent's
+/// boot ([`boot_the_rest`]) and the steps after them; `started` gets the host once they ran,
+/// or why the start was refused.
+async fn start_the_rest(
+    host: Host,
+    web_port: Option<u16>,
+    web_bind: Option<String>,
+    started: Done<Result<Host, KernelErr>>,
+    served: Done<Result<Arc<Kernel>, String>>,
+) {
+    let kernel = Arc::clone(&host.kernel);
+    let start = kernel.start(false).await;
+    if start.get("started") != Some(&json!(true)) {
+        let why = start.get("error").and_then(Value::as_str).unwrap_or("kernel_start refused");
+        let hint = start.get("hint").and_then(Value::as_str).map(|h| format!(" — {h}")).unwrap_or_default();
+        return started(Err(KernelErr::Boot(format!("{why}{hint}")))).await;
     }
-    let done: Vec<String> = serde_json::from_value(started["booted"].clone()).unwrap_or_default();
+    let done: Vec<String> = serde_json::from_value(start["booted"].clone()).unwrap_or_default();
 
     // Everyone else: the agent and kernel lists, then the rest in registration order. A failure is logged and
     // skipped: one bundle refusing must not take the shell down with it.
-    let mut notes = boot_the_rest(&kernel, &done, web_port, web_bind.as_deref()).await;
+    let mut notes = boot_the_rest(&kernel, &done, web_port, web_bind.as_deref(), served).await;
 
-    let host = Host {
-        kernel,
-        cfg: ClientCfg::here(),
-        root,
-    };
     // THE PROJECT'S SYSTEM BLOCK: `prompt.md` in the state folder, its file
     // written when missing, read by every AI through its view (`kern/prompt`).
     // What the steps below call (#795) says its trouble when the call settles:
@@ -387,7 +460,7 @@ pub async fn boot(
         }
     }))
     .await;
-    Ok(host)
+    started(Ok(host)).await;
 }
 
 /// Shut down IN THE KERNEL'S ORDER, on the runtime that booted it:
@@ -416,37 +489,52 @@ pub async fn stop(kernel: &Arc<Kernel>) {
 }
 
 /// THE ONE BOOT, every mode's and an embedder's: [`boot`] (the stock bundles plus
-/// `extras`), then, when `canvas` asks for it, the canvas ([`crate::kern::web::ensure`], its
-/// URLs returned). Every line is in the records; nothing writes one here. With `web_port`/`web_bind` and no canvas, the folder must hold a
-/// `web` record to set them on; none is refused. A refusal after the kernel is up stops it
-/// ([`stop`]) and returns the reason. Opens no socket, never seeds.
+/// `extras`). Every line is in the records; nothing writes one here. With
+/// `web_port`/`web_bind` and no canvas, the folder must hold a `web` record to set them on;
+/// none is refused: the kernel is stopped ([`stop`]) and the reason given. Opens no
+/// socket, never seeds.
+///
+/// NOTHING WAITS (#920, everything async): `started` runs once, with the host once the
+/// kernel is up and its agents booted, or why it is not. `served` runs once, from the `web`
+/// boot's settle (at once when no `web` boots). With `canvas`, it gets the canvas's URLs,
+/// checked and read from the records then ([`crate::kern::web::ensure`]: the record holds
+/// the bound port by that settle), or why there are none; a refused web boot is an `Err`
+/// too. With no canvas it gets `Ok(None)`, and a refused web boot is a warning.
 pub async fn boot_all(
     paths: &Paths,
     extras: &[crate::Extra],
     web_port: Option<u16>,
     web_bind: Option<String>,
     canvas: bool,
-) -> Result<(Arc<Host>, Option<crate::kern::web::Urls>), String> {
+    started: Done<Result<Arc<Host>, String>>,
+    served: Done<Result<Option<crate::kern::web::Urls>, String>>,
+) {
     let asked = web_port.is_some() || web_bind.is_some();
     let bind = web_bind.clone();
-    let host = Arc::new(boot(paths, extras, web_port, web_bind).await.map_err(|e| format!("{e}"))?);
-    let has_web = web_id(&host.kernel).is_some();
-    if asked && !canvas && !has_web {
-        stop(&host.kernel).await;
-        return Err("--port/--host: the folder has no `web` record to set them on".into());
-    }
-    let urls = if canvas {
-        match crate::kern::web::ensure(&host, web_port, bind.as_deref()).await {
-            Ok(u) => Some(u),
-            Err(e) => {
-                stop(&host.kernel).await;
-                return Err(e);
+    let on_settle = fantastic_host::cps::done(move |r: Result<Arc<Kernel>, String>| async move {
+        let out = match (r, canvas) {
+            (Err(e), true) => Err(e),
+            (Err(e), false) => {
+                tracing::warn!("{e}");
+                Ok(None)
             }
+            (Ok(_), false) => Ok(None),
+            (Ok(k), true) => crate::kern::web::ensure(&k, web_port, bind.as_deref()).map(Some),
+        };
+        served(out).await;
+    });
+    let on_started = fantastic_host::cps::done(move |r: Result<Host, KernelErr>| async move {
+        let host = match r {
+            Ok(h) => Arc::new(h),
+            Err(e) => return started(Err(format!("{e}"))).await,
+        };
+        if asked && !canvas && web_id(&host.kernel).is_none() {
+            stop(&host.kernel).await;
+            return started(Err("--port/--host: the folder has no `web` record to set them on".into())).await;
         }
-    } else {
-        None
-    };
-    Ok((host, urls))
+        started(Ok(host)).await;
+    });
+    boot(paths, extras, web_port, web_bind, on_started, on_settle).await;
 }
 
 /// How a bounded stop ended. Clean: the kernel's clean stop finished. Cut: it
@@ -759,6 +847,18 @@ mod tests {
         false
     }
 
+    /// [`boot_the_rest`], and the web boot's settle it hands `served` (#920: it does not
+    /// wait for it): the notes, then that settle's outcome.
+    async fn boot_and_serve(k: &Arc<Kernel>, done: &[String], port: Option<u16>) -> (Vec<String>, Result<(), String>) {
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        let served = fantastic_host::cps::done(move |r: Result<Arc<Kernel>, String>| async move {
+            let _ = tx.send(r.map(|_| ()));
+        });
+        let notes = boot_the_rest(k, done, port, None, served).await;
+        let r = tokio::time::timeout(std::time::Duration::from_secs(60), rx).await.expect("served (hang guard)").expect("served once");
+        (notes, r)
+    }
+
     /// The web host table is process-wide and keyed by agent id, so each test names its own.
     async fn make_web(k: &Arc<Kernel>, id: &str, root: &str, port: u16) {
         let made = send(
@@ -784,25 +884,28 @@ mod tests {
         let p = free_port();
         make_web(&k, "web560a", &root, p).await;
         assert!(closes(p).await, "nothing listens before the boot");
-        let notes = boot_the_rest(&k, &[root], None, None).await;
+        let (notes, r) = boot_and_serve(&k, &[root], None).await;
         assert!(notes.is_empty(), "{notes:?}");
+        assert_eq!(r, Ok(()));
         assert!(accepts(p).await, "the recorded web must listen");
         send(&k, "web560a", json!({"type": "stop"})).await;
     }
 
     /// A `web` with no recorded port and no `--port` binds port 0 itself and writes the port it
-    /// got to its own record, before its boot settles: when the boot returns, the record holds
-    /// the port it listens on.
+    /// got to its own record, before its boot settles. The shell's boot does not wait for that
+    /// settle (#920): it learns the port from it (`served`), and the record holds the port the
+    /// listener has by then.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn a_web_with_no_port_binds_one_itself_and_records_it_before_its_boot_settles() {
+    async fn a_web_with_no_port_binds_one_itself_and_the_boot_learns_it_from_the_settle() {
         let k = host_kernel("g935c");
         let root = k.root().expect("root").id.0.clone();
         make_web(&k, "web935c", &root, free_port()).await;
         // a record that holds no port: the stopped web is told 0, as a seeded one carries none
         let zero = send(&k, "kernel", json!({"type": "update_agent", "id": "web935c", "port": 0})).await;
         assert!(zero.get("error").is_none(), "{zero}");
-        let notes = boot_the_rest(&k, &[root], None, None).await;
+        let (notes, r) = boot_and_serve(&k, &[root], None).await;
         assert!(notes.is_empty(), "{notes:?}");
+        assert_eq!(r, Ok(()), "the web's boot settled served");
         let got = k.resolve_target("web935c").expect("web").record().meta["port"].as_u64().expect("a port");
         assert!(got > 0, "the record holds the port web bound, not 0");
         assert!(accepts(got as u16).await, "the web listens on the port it reported");
@@ -816,8 +919,9 @@ mod tests {
         let (a, b) = (free_port(), free_port());
         make_web(&k, "web560b", &root, a).await;
         assert!(closes(a).await, "stopped before the boot");
-        let notes = boot_the_rest(&k, &[root], Some(b), None).await;
+        let (notes, r) = boot_and_serve(&k, &[root], Some(b)).await;
         assert!(notes.is_empty(), "{notes:?}");
+        assert_eq!(r, Ok(()));
         let got = k.resolve_target("web560b")
             .expect("web")
             .record()
@@ -841,8 +945,10 @@ mod tests {
         )
         .await;
         assert_eq!(made["id"], "st", "{made}");
-        let notes = boot_the_rest(&k, &[root], None, None).await;
+        // no web: `served` runs at once, before the boot returns
+        let (notes, r) = boot_and_serve(&k, &[root], None).await;
         assert!(notes.is_empty(), "{notes:?}");
+        assert_eq!(r, Ok(()));
         let web = send(&k, "kernel", json!({"type": "reflect", "tree": "ids", "handler_modules": ["web.tools"]})).await;
         assert_eq!(web["tree"], json!([]), "no web agent exists: {web}");
     }
@@ -1159,10 +1265,13 @@ mod tests {
     }
 }
 
-/// `set_web_field`: a `--port` / `--host` lands on the `web` record before its listener
-/// boots, once; a value already held is left alone; a refused update is a note.
+/// `--port` / `--host` land on the `web` record before its listener boots ([`web_patch`],
+/// [`set_web_fields`]): ONE call, whose settle runs the continuation (#920: nothing waits);
+/// a value already held is not written again; a refused write is a note. `--host` writes the
+/// listener's `bind`, and its identity `host` only for a concrete address: a wildcard
+/// publish keeps the loopback identity the guard judges by.
 #[cfg(test)]
-mod set_web_field_tests {
+mod web_fields_tests {
     use super::*;
     use crate::kern::web::canvas_tree_tests::harness;
 
@@ -1170,115 +1279,83 @@ mod set_web_field_tests {
         h.kernel.resolve_target(id).and_then(|a| a.record().meta.get(key).cloned())
     }
 
-    #[tokio::test]
-    async fn a_host_is_set_on_the_web_record_and_a_held_one_is_left_alone() {
-        let dir = std::env::temp_dir().join(format!("fc-set-web-field-{}", std::process::id()));
+    /// The fields `port` / `bind` ask for, written; the note the write's settle hands on.
+    async fn write(h: &Host, id: &str, port: Option<u16>, bind: Option<&str>) -> Option<String> {
+        let id = AgentId::from(id);
+        let patch = web_patch(&h.kernel, &id, port, bind);
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        set_web_fields(&h.kernel, &id, patch, fantastic_host::cps::done(move |note: Option<String>| async move {
+            let _ = tx.send(note);
+        }))
+        .await;
+        tokio::time::timeout(std::time::Duration::from_secs(30), rx).await.expect("settled (hang guard)").expect("once")
+    }
+
+    fn with_web(name: &str) -> (std::path::PathBuf, Host) {
+        let dir = std::env::temp_dir().join(format!("fc-web-fields-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let h = harness(&dir);
-        fantastic_host::cps::op(&h,
+        (dir, h)
+    }
+
+    async fn make(h: &Host) {
+        fantastic_host::cps::op(h,
             "kernel",
             json!({"type": "create_agent", "parent_id": "kernel", "id": "web",
                 "handler_module": fantastic_core::HANDLER_MODULE, "port": 8088}),
         )
         .await;
-        let web = AgentId::from("web");
-        let mut notes = Vec::new();
-        // absent: the bind is written, and nothing is noted
-        set_web_field(&h.kernel, &web, "host", "--host", json!("0.0.0.0"), &mut notes).await;
-        assert!(notes.is_empty(), "{notes:?}");
-        assert_eq!(field_of(&h, "web", "host"), Some(json!("0.0.0.0")));
-        // the same bind again: already held, so nothing changes and nothing is noted
-        set_web_field(&h.kernel, &web, "host", "--host", json!("0.0.0.0"), &mut notes).await;
-        assert!(notes.is_empty(), "{notes:?}");
-        assert_eq!(field_of(&h, "web", "host"), Some(json!("0.0.0.0")));
-        // a different bind overwrites it (the record is the user's to change before boot)
-        set_web_field(&h.kernel, &web, "host", "--host", json!("127.0.0.1"), &mut notes).await;
-        assert!(notes.is_empty(), "{notes:?}");
-        assert_eq!(field_of(&h, "web", "host"), Some(json!("127.0.0.1")));
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[tokio::test]
-    async fn a_refused_host_is_a_note_and_the_boot_goes_on() {
-        let dir = std::env::temp_dir().join(format!("fc-set-web-refused-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        let h = harness(&dir);
-        let mut notes = Vec::new();
-        // no such agent: the update is refused, and the refusal is said, with the value
-        set_web_field(&h.kernel, &AgentId::from("nobody"), "host", "--host", json!("0.0.0.0"), &mut notes).await;
-        assert_eq!(notes.len(), 1, "{notes:?}");
-        assert!(notes[0].starts_with("nobody: --host \"0.0.0.0\" not set: "), "{notes:?}");
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-}
-
-/// `--host` on `web` writes the listener's `bind`, and its identity `host` only for a
-/// concrete address: a wildcard publish keeps the loopback identity the guard judges by.
-#[cfg(test)]
-mod set_web_bind_tests {
-    use super::*;
-    use crate::kern::web::canvas_tree_tests::harness;
-
-    fn field_of(h: &Host, id: &str, key: &str) -> Option<Value> {
-        h.kernel.resolve_target(id).and_then(|a| a.record().meta.get(key).cloned())
-    }
-
-    #[tokio::test]
-    async fn a_wildcard_bind_leaves_the_guard_identity_unset_and_a_lan_bind_sets_both() {
-        let dir = std::env::temp_dir().join(format!("fc-set-web-bind-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        let h = harness(&dir);
-        fantastic_host::cps::op(&h,
-            "kernel",
-            json!({"type": "create_agent", "parent_id": "kernel", "id": "web",
-                "handler_module": fantastic_core::HANDLER_MODULE, "port": 8088}),
-        )
-        .await;
-        let web = AgentId::from("web");
-        let mut notes = Vec::new();
-        set_web_bind(&h.kernel, &web, "0.0.0.0", &mut notes).await;
-        assert!(notes.is_empty(), "{notes:?}");
-        assert_eq!(field_of(&h, "web", "bind"), Some(json!("0.0.0.0")));
-        assert_eq!(field_of(&h, "web", "host"), None);
-        // a LAN address is both the listener and the identity
-        set_web_bind(&h.kernel, &web, "192.168.1.5", &mut notes).await;
-        assert!(notes.is_empty(), "{notes:?}");
+    async fn a_port_and_a_lan_host_land_once_and_a_held_one_is_not_written_again() {
+        let (dir, h) = with_web("lan");
+        make(&h).await;
+        assert_eq!(write(&h, "web", Some(9001), Some("192.168.1.5")).await, None);
+        assert_eq!(field_of(&h, "web", "port"), Some(json!(9001)));
         assert_eq!(field_of(&h, "web", "bind"), Some(json!("192.168.1.5")));
         assert_eq!(field_of(&h, "web", "host"), Some(json!("192.168.1.5")));
+        // the same flags again: all held, so nothing is asked
+        assert!(web_patch(&h.kernel, &AgentId::from("web"), Some(9001), Some("192.168.1.5")).is_empty());
+        // nothing to write: the continuation runs at once, with no note
+        assert_eq!(write(&h, "web", Some(9001), Some("192.168.1.5")).await, None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn a_wildcard_bind_leaves_the_guard_identity_unset() {
+        let (dir, h) = with_web("wild");
+        make(&h).await;
+        assert_eq!(write(&h, "web", None, Some("0.0.0.0")).await, None);
+        assert_eq!(field_of(&h, "web", "bind"), Some(json!("0.0.0.0")));
+        assert_eq!(field_of(&h, "web", "host"), None);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[tokio::test]
     async fn a_wildcard_over_a_lan_bind_resets_the_guard_identity_to_loopback() {
-        let dir = std::env::temp_dir().join(format!("fc-set-web-bind-reset-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        let h = harness(&dir);
-        fantastic_host::cps::op(&h,
-            "kernel",
-            json!({"type": "create_agent", "parent_id": "kernel", "id": "web",
-                "handler_module": fantastic_core::HANDLER_MODULE, "port": 8088}),
-        )
-        .await;
-        let web = AgentId::from("web");
-        let mut notes = Vec::new();
+        let (dir, h) = with_web("reset");
+        make(&h).await;
         // `--host 192.168.1.5` records both the listener and the guard's identity
-        set_web_bind(&h.kernel, &web, "192.168.1.5", &mut notes).await;
-        assert!(notes.is_empty(), "{notes:?}");
+        assert_eq!(write(&h, "web", None, Some("192.168.1.5")).await, None);
         assert_eq!(field_of(&h, "web", "host"), Some(json!("192.168.1.5")));
         // `--host 0.0.0.0` then moves the listener only: the identity must not stay on the LAN
         // address (the guard would refuse the `localhost:<port>` the run file names)
-        set_web_bind(&h.kernel, &web, "0.0.0.0", &mut notes).await;
-        assert!(notes.is_empty(), "{notes:?}");
+        assert_eq!(write(&h, "web", None, Some("0.0.0.0")).await, None);
         assert_eq!(field_of(&h, "web", "bind"), Some(json!("0.0.0.0")));
         assert_eq!(field_of(&h, "web", "host"), Some(json!("127.0.0.1")));
-        // and a wildcard again over the loopback identity changes nothing
-        set_web_bind(&h.kernel, &web, "0.0.0.0", &mut notes).await;
-        assert!(notes.is_empty(), "{notes:?}");
-        assert_eq!(field_of(&h, "web", "host"), Some(json!("127.0.0.1")));
+        // and a wildcard again over the loopback identity asks for nothing
+        assert!(web_patch(&h.kernel, &AgentId::from("web"), None, Some("0.0.0.0")).is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn a_refused_write_is_a_note_and_the_boot_goes_on() {
+        let (dir, h) = with_web("refused");
+        // no such agent: the update is refused, and the refusal is said, with the values
+        let note = write(&h, "nobody", None, Some("0.0.0.0")).await.expect("a note");
+        assert!(note.starts_with("nobody: --port/--host {\"bind\":\"0.0.0.0\"} not set: "), "{note}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

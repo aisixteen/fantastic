@@ -52,7 +52,7 @@ async fn say(kernel: &Arc<Kernel>, backend: &AgentId, text: &str) {
             kernel,
             vec![Item::new(
                 backend.clone(),
-                json!({"type": "send", "text": text}),
+                json!({"type": "send", "client_id": "cli", "text": text}),
             )],
         ),
     )

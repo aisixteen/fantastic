@@ -113,13 +113,13 @@ async fn body(env: &Env, rig: &mut Rig, m: &Mock, opts: &Opts) -> Result<Outcome
     chat.extend(memstore::ai_memory_meta(&Map::new()));
     make_chat(&rig.k, &Backend::scripted(&m.url(), MODEL), &chat, None, None).await?;
 
-    call(&rig.k, json!({"type": "send", "text": "m0-probe"})).await?;
+    call(&rig.k, json!({"type": "send", "client_id": "cli", "text": "m0-probe"})).await?;
     quiet(&rig.k, opts.quiet_bound).await?;
     let n0 = m.pass_count();
     let paused = call(&rig.k, json!({"type": "pause"})).await?;
     let mut sends = Vec::new();
     for t in &MSGS[..3] {
-        sends.push(call(&rig.k, json!({"type": "send", "text": t})).await?);
+        sends.push(call(&rig.k, json!({"type": "send", "client_id": "cli", "text": t})).await?);
     }
     // an ABSENCE window: no event says a paused agent ran nothing, so the watch is the check
     tokio::time::sleep(opts.watch).await;
@@ -132,7 +132,7 @@ async fn body(env: &Env, rig: &mut Rig, m: &Mock, opts: &Opts) -> Result<Outcome
     tokio::time::sleep(opts.watch).await;
     let boot_leak: Vec<Request> = m.passes().into_iter().skip(n1).filter(|r| mentions(&whole(r))).collect();
     let again = call(k, json!({"type": "pause"})).await?;
-    let fourth = call(k, json!({"type": "send", "text": MSGS[3]})).await?;
+    let fourth = call(k, json!({"type": "send", "client_id": "cli", "text": MSGS[3]})).await?;
     // an ABSENCE window: the re-paused agent takes no pass; no event says so
     tokio::time::sleep(Duration::from_millis(300)).await;
     let held_still = m.pass_count() == n1;

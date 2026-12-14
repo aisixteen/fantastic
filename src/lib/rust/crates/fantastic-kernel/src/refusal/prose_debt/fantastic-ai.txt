@@ -177,22 +177,16 @@ route.rs: no target_id, so nothing was dispatched — a send must name the AGENT
 route.rs: send to {} carried no payload, so nothing was dispatched. A call names its verb in `type`, e.g. \"type\": \"reflect\".
 route.rs: [reply to 
 route.rs: {target} {verb} {shown} — re-send it; the output may differ
-route.rs: [reply to {} · {self_id} inquiry]\n{}
 route.rs: [your inquiry answer did not reach {asker}: {why}]
 route.rs: inquiry_answer: nothing asked you in this run — an answer goes to an inquiry you received (`[inquiry from …]`)
 route.rs: that is the PLACEHOLDER, not an answer — `answer` came back as {}. Say what you actually concluded.
 route.rs: keep: it takes `of` the id of the reply and `summary` what to keep of it
-route.rs: [reply to - \u{b7} - -]\nkeep: {}
 route.rs: [exec job 
 route.rs: reply_to={} names no agent, so nothing was dispatched to {}. `reply_to` is where this call's reply goes (left out: back to you) and never reaches the target — an argument of the target's verb needs the name its docs give.
 route.rs: text or an integer
-route.rs: [reply to {pid} \u{b7} {target} {verb}
-route.rs:  \u{b7} {k} of {m} in batch {}]
 route.rs: your message to {} hit its {}s deadline \u{2192} dead letter {pid}; resend or drop
 route.rs: (settled, {size} bytes — NOT inlined, held in memory only until this agent restarts. origin: {}. To find a line in it: send yourself {{\"type\":\"grep\",\"query\":\"substring\",\"ids\":[{}]}})
 route.rs: [your own pass \u{b7} dead letter {}] a reply or reminder on its way to you was cut before you read it
-route.rs: [reply to {} \u{b7} {} {}] no reply will come \u{2192} dead letter {}; resend or drop
-route.rs: [from {} \u{b7} dead letter {}] a message to you was cut before it was answered; its sender is told \u{2014} do not answer it
 route.rs: [restart] The kernel stopped while this work was in flight, and a new kernel started on the same records. What was in flight cannot finish; each is a dead letter now:\n{}\nGo on from here.
 row_attrs.rs: save_history: the attributes of row {} in the store of {} are {size} bytes, over the cap of {ATTRIBUTES_CAP} (parts excluded)
 strategies/fold.rs: sections, each one line or a few, in this order, omitting none (write `none`):\nASKED: what was asked.\nDONE: what was found or decided — AND WHY.\nBINDING: rules, constraints and choices that still bind.\nERRORS: every error, quoted verbatim.\nOPEN: what is unfinished.\nIf the piece contains earlier fold summaries, MERGE them — on a conflict the newer statement wins, and unfinished work is carried forward. Output only that.\n\n

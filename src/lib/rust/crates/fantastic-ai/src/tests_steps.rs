@@ -214,7 +214,7 @@ impl Handler for MockBundle {
             call,
             kernel,
             CFG,
-            move |_client| {
+            move || {
                 Arc::new(Mock {
                     served: Arc::clone(&served),
                     first: first.clone(),
@@ -477,7 +477,7 @@ async fn a_message_the_kernel_hands_over_is_stored_and_read() {
     let handed = fantastic_kernel::test_support::bookkeeping(
         &kernel,
         &agent,
-        json!({"type": "send", "text": "handed over"}),
+        json!({"type": "send", "client_id": "cli", "text": "handed over"}),
     );
     let out = fantastic_kernel::send::as_operator(handed).await;
     assert_eq!(out.status, fantastic_kernel::Status::Completed, "{}", out.result);
