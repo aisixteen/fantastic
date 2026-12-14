@@ -81,7 +81,7 @@ const EXPECTED: &[(&str, &[&str], &[&str])] = &[
      &["caching", "call_form", "context_window", "memory_store_id", "prices"]),
     ("mail", &["answer_inquiry", "fetch", "inquiries", "list", "mark", "reflect", "send", "web_call"],
      &["credentials", "imap", "mailboxes", "open_inquiries", "send_allow", "smtp"]),
-    ("mcp_client", &["boot", "reflect"],
+    ("mcp_client", &["boot", "reflect", "web_call"],
      &["credentials", "url"]),
     ("ollama_backend", &["boot", "capabilities", "complete", "models", "reflect", "set_default_model"],
      &["caching", "call_form", "context_window", "credentials", "endpoint", "memory_store_id", "model", "models", "num_ctx", "prices", "stream_idle_seconds"]),

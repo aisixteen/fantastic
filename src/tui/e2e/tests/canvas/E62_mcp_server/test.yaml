@@ -8,4 +8,3 @@ costs: free
 limits:
   seconds: 20
 env: {}
-muted: "#842: with canvas_root's update line on page_credentials the add form, add_mcp, the view, the key in the home, the tool answer and the bearer all pass; check e (relisted) fails: the renderer's ⟳ re-reads the agent's reflect, which never asks the server for tools/list again; reaching it (the canvas's configure_mcp reset, or boot on the agent) needs a renderer API or line the page does not have: open for the owner"

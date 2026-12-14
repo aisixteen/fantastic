@@ -1,7 +1,7 @@
 // An MCP connector's renderer (`export function mount(ctx)`): its url, the server, and
 // its tools (each one of this agent's verbs, with its signature), live on its
-// `tools_listed`. It reads the page's plain `reflect` of the agent (one-line verb docs);
-// the agent has no web side. ⟳ reads it again.
+// `tools_listed`. It reads the page's plain `reflect` of the agent (one-line verb docs).
+// ⟳ is a `web_call` `boot` on its own agent: it lists the server's tools again.
 const CSS = `
 .mcp-view { padding: 12px 16px; height: 100%; overflow: auto; box-sizing: border-box;
   font: 12px/1.5 var(--fc-font-family-mono); color: var(--fc-color-text-cool); }
@@ -33,7 +33,7 @@ export function mount(ctx) {
   };
   let gone = false;
   // its own verbs are not the server's tools
-  const OWN = new Set(["boot", "reflect"]);
+  const OWN = new Set(["boot", "reflect", "web_call"]);
   const draw = (r) => {
     if (gone) return;
     root.replaceChildren();
@@ -49,10 +49,10 @@ export function mount(ctx) {
     const verbs = r.verbs && typeof r.verbs === "object" && !Array.isArray(r.verbs) ? r.verbs : {};
     const tools = Object.entries(verbs).filter(([n]) => !OWN.has(n));
     const h = el("h4", "", "TOOLS · " + tools.length);
-    const again = el("button", "", "⟳ read again");
-    again.title = "read its tools again";
+    const again = el("button", "", "⟳ list again");
+    again.title = "ask the server for its tools again";
     again.dataset.part = "mcp-relist";
-    again.addEventListener("click", redraw);
+    again.addEventListener("click", relist);
     h.append(again);
     root.append(h);
     for (const [name, sig] of tools) {
@@ -65,6 +65,8 @@ export function mount(ctx) {
     for (const s of Array.isArray(r.skipped) ? r.skipped : []) root.append(el("div", "skip", "skipped " + String(s.name) + ": " + String(s.why)));
   };
   const redraw = () => ctx.agent.reflect({ tier: "oneliners" }).then(draw, (e) => draw({ error: String(e) }));
+  // its own list step; a listing redraws on `tools_listed`, a failure on its reply (`last_error`)
+  const relist = () => ctx.agent.call({ type: "boot" }).then(redraw, (e) => draw({ error: String(e) }));
   redraw();
   const off = ctx.agent.on((ev) => {
     if (ev && ev.type === "tools_listed") redraw();

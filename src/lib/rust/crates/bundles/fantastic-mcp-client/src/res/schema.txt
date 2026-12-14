@@ -1,6 +1,15 @@
 @@ verb.boot
 Ask the server who it is and list its tools — this agent's verbs. Returns {server, protocol_version, tools:[names], skipped?}. Sent again it RE-LISTS (a server's tools changed); a failure keeps the tools already listed and answers why (`reflect` shows it as `last_error`).
 
+@@ verb.web_call
+THE WEB SIDE of this agent: the one way in from its renderer (`agent.call(payload)` in the page). `payload.type` names what the renderer asks; the agent answers only the types it codes, validates its own payload, and refuses the rest. Everything in one page is trusted (the user's responsibility).
+
+@@ verb.web_call.payload
+What the renderer asks: an object whose `type` names it.
+
+@@ verb.web_call.payload.type
+What the renderer asks.
+
 @@ record.McpRecord
 The fields an mcp_client record carries.
 
