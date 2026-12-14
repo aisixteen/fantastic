@@ -53,6 +53,9 @@ mod tests {
     /// many test dirs on 2026-12-11): a wrong root or a symlink that reads none fails here (#928).
     const MIN_TESTS: usize = 150;
     const MIN_PROBES: usize = 150;
+    /// The fewest tests whose `kernel.yaml` the roster check compares with a probe (5 on
+    /// 2026-12-14): a check that finds no `kernel.yaml` passes every roster (#928).
+    const MIN_ROSTERED: usize = 4;
 
     fn suite() -> Vec<TestCase> {
         let h = fantastic_e2e::Harness::base();
@@ -66,6 +69,8 @@ mod tests {
         let all = suite();
         assert!(all.len() >= MIN_TESTS, "the guard read {} test cells, fewer than {MIN_TESTS}: a scan that reads nothing proves nothing", all.len());
         assert!(PROBES.len() >= MIN_PROBES, "{} probes are compiled in, fewer than {MIN_PROBES}", PROBES.len());
+        let rostered = all.iter().filter(|t| t.dir.join("kernel.yaml").is_file() && PROBES.iter().any(|(rel, _)| *rel == t.rel)).count();
+        assert!(rostered >= MIN_ROSTERED, "the roster check compared {rostered} kernel.yaml files, fewer than {MIN_ROSTERED}: a scan that reads nothing proves nothing");
         assert_eq!(check_registry(&all, PROBES), Vec::<String>::new());
         assert!(check_muted(&all).is_empty());
         assert!(check_rosters(&all, PROBES).is_empty());
