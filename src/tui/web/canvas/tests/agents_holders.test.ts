@@ -240,11 +240,11 @@ test("a holder the page's leg may not read (no line) shows nothing, and the list
 
 test("a holder that leaves the tree is heard no more; one that comes is read", async () => {
   const jobs: Record<string, unknown> = { worker_exec: { jobs: [running(1)] }, exec: { jobs: [running(2), running(3)] } };
-  const list = start(node("root", "core.tools", [node("worker_exec", "exec_bridge.tools")]), [], { jobs });
+  const list = start(node("root", "core.tools", [node("lead", "ai_chat.tools", [node("worker_exec", "exec_bridge.tools")])]), ["lead"], { jobs });
   await flush();
   try {
     assert.deepEqual(list.watching(), ["worker_exec"]);
-    await list.change(node("root", "core.tools", [node("exec", "exec_bridge.tools")]));
+    await list.change(node("root", "core.tools", [node("lead", "ai_chat.tools", [node("exec", "exec_bridge.tools")])]));
     assert.deepEqual(list.watching(), ["exec"]);
     assert.deepEqual(list.shown(), { exec: "2 jobs" });
   } finally {
