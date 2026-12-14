@@ -94,7 +94,10 @@ async fn steps(hk: &mut HostKernel, fake: &Fake, work: &std::path::Path, c: &mut
     let got = via(hk, STRANGER, "mcp", json!({"type": "boot"})).await?;
     c.need(is_unknown(&got, "mcp"), format!("no `mcp` line: the connector answers unknown: {}", short(&got, 200)));
 
-    // 1 · boot = discover + every page of tools/list
+    // 1 · boot = discover + every page of tools/list. The kernel boots `mcp` itself at its
+    // create (a lifecycle `boot`, deferred): that listing ends first, so the pages counted
+    // below are this boot's own and not two listings interleaved
+    c.need(fake.calls_beyond("tools/list", 3, 30.0).await, "the create's own boot lists every page");
     let boot = hk.send("mcp", json!({"type": "boot"})).await?;
     c.need(boot["tools"] == json!(SERVED), format!("boot lists the servable tools: {}", short(&boot, 300)));
     let mut skipped: Vec<String> = boot["skipped"].as_array().into_iter().flatten().filter_map(|s| s["name"].as_str().map(str::to_string)).collect();
