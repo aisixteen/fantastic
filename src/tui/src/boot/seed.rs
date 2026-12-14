@@ -434,6 +434,34 @@ mod tests {
         assert_eq!(mem["admins"], json!(["kernel"]));
     }
 
+    /// #1125: each id field the root seeds names a record the blueprint writes, except the
+    /// two the shell makes itself (the root AI and the terminal).
+    #[test]
+    fn the_roots_id_fields_name_the_blueprints_agents() {
+        use fantastic_host::ids;
+        let f = root_fields().unwrap();
+        fn all(list: &[Value], out: &mut Vec<String>) {
+            for e in list {
+                if let Some(id) = e["id"].as_str() {
+                    out.push(id.to_string());
+                }
+                if let Some(kids) = e["agents"].as_array() {
+                    all(kids, out);
+                }
+            }
+        }
+        let mut written = Vec::new();
+        all(&entries(BLUEPRINT).unwrap(), &mut written);
+        for field in [ids::PERSON, ids::CANVAS, ids::HOME, ids::MCP, ids::WEB, ids::CANVAS_PAGE, ids::CANVAS_WS, ids::STATIC_FILES] {
+            let id = f[field].as_str().unwrap_or_else(|| panic!("the root seeds `{field}`"));
+            assert!(written.iter().any(|w| w == id), "`{field}: {id}` is a blueprint record");
+        }
+        for field in [ids::AI, ids::TERM] {
+            let id = f[field].as_str().unwrap_or_else(|| panic!("the root seeds `{field}`"));
+            assert!(!written.iter().any(|w| w == id), "`{field}: {id}` is the shell's to make");
+        }
+    }
+
     /// Every record the writer put on disk: `id → (parent id, can)`, the parent read off
     /// the directory it sits in (`None` for a level-one record: the kernel's root).
     fn tree(p: &Paths) -> std::collections::BTreeMap<String, (Option<String>, Value)> {

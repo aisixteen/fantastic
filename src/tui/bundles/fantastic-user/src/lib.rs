@@ -33,25 +33,20 @@ fn refuse(reason: &str, msg: impl Into<String>) -> Value {
 pub struct UserBundle;
 
 impl UserBundle {
-    /// The main canvas: the child of `me` whose record says `main: true`.
-    fn main_canvas(kernel: &Kernel, me: &AgentId) -> Option<String> {
-        kernel
-            .agent_ids()
-            .into_iter()
-            .filter_map(|aid| kernel.resolve_target(aid.as_str()))
-            .find(|a| a.parent_id.as_ref() == Some(me) && a.record().meta.get("main") == Some(&Value::Bool(true)))
-            .map(|a| a.id.0.clone())
+    /// The main canvas: the one the kernel's root names (`canvas_id`, #1125).
+    fn main_canvas(kernel: &Kernel) -> Option<String> {
+        kernel.root()?.record().meta.get("canvas_id").and_then(Value::as_str).filter(|c| !c.is_empty()).map(str::to_string)
     }
 
     /// `around {canvas?, x, y, radius}`: the canvas's own `web_call {type: "state"}` (its
     /// children and where each is placed) is a call (#795), so the verb defers and its
     /// settle answers. `user` asks it as itself: every canvas is under it.
-    async fn around(me: &AgentId, a: verbs::Around, kernel: &Arc<Kernel>) -> Value {
+    async fn around(a: verbs::Around, kernel: &Arc<Kernel>) -> Value {
         let canvas = match a.canvas.clone() {
             Some(c) => c,
-            None => match Self::main_canvas(kernel, me) {
+            None => match Self::main_canvas(kernel) {
                 Some(c) => c,
-                None => return refuse("not_found", "user.around: no main canvas (a child of `user` with `main: true`)"),
+                None => return refuse("not_found", "user.around: no main canvas (the root names no `canvas_id`)"),
             },
         };
         let d = match kernel.defer() {
@@ -149,7 +144,7 @@ impl Handler for UserBundle {
     ) -> Result<Reply, BundleError> {
         let reply = match call {
             verbs::Call::Reflect(_) => self.reflect(agent_id, kernel),
-            verbs::Call::Around(a) => Self::around(agent_id, a, kernel).await,
+            verbs::Call::Around(a) => Self::around(a, kernel).await,
             // THE PERSON'S INQUIRIES: held, listed, answered (the kernel's `inquiry` module)
             verbs::Call::Inquiry(a) => fantastic_kernel::inquiry::ask(agent_id, a, kernel).await,
             verbs::Call::Inquiries(a) => fantastic_kernel::inquiry::list(agent_id, &a, kernel),

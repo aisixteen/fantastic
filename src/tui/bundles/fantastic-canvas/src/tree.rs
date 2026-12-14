@@ -27,11 +27,12 @@ pub fn child_canvas_lines(parent_can: &Value, parent: &str, node: &str) -> Value
     Value::Object(out)
 }
 
-/// Every canvas: the main canvas under `user`, and each canvas nested under a canvas
-/// (`new_canvas` on it), at any depth. Sorted.
+/// Every canvas: each canvas under the person the root names (`person_id`), and each
+/// canvas nested under a canvas (`new_canvas` on it), at any depth. Sorted; none when the
+/// root names no person.
 pub fn canvases(h: &Host) -> Vec<String> {
     let mut out = Vec::new();
-    let mut parents = vec![fantastic_host::HUMAN.to_string()];
+    let mut parents: Vec<String> = h.root_id(fantastic_host::ids::PERSON).into_iter().collect();
     while let Some(parent) = parents.pop() {
         for a in h.kernel.agent_ids().into_iter().filter_map(|aid| h.kernel.resolve_target(aid.as_str())) {
             let r = a.record();

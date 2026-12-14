@@ -284,6 +284,7 @@ async fn run(
             match r {
                 Ok(h) => {
                     app.cfg = h.cfg.clone();
+                    app.named = crate::app::Named::of(&h);
                     app.link = Link::Up;
                     crate::kern::runner::spawn_row_tail(Arc::clone(&h), tx.clone(), h.kernel.rows.next_id() - 1);
                     crate::kern::runner::spawn_row_watch(Arc::clone(&h), tx.clone()).await;
@@ -583,7 +584,7 @@ fn spawn_stream(h: Arc<Host>, boot: Boot) {
             tail_boot.say(&stream_line(&serde_json::Value::Object(row)));
         }
     });
-    let w = fantastic_kernel::AgentId::from(format!("{}#stream", h.cfg.user).as_str());
+    let w = fantastic_kernel::AgentId::from(format!("{}#stream", h.cfg.client_id).as_str());
     let mut rx = h.kernel.ensure_inbox(&w);
     tokio::spawn(async move {
         for agent in h.kernel.agent_ids() {

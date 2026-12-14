@@ -20,8 +20,10 @@ use serde_json::{json, Map, Value};
 use fantastic_host::cps::Done;
 use fantastic_host::Host;
 
-/// The home store's agent id (the blueprint's).
-pub const HOME_ID: &str = "home";
+/// The home store's agent id: the one the root names (`home_id`).
+pub fn home_id(host: &Host) -> Result<String, String> {
+    host.root_id(fantastic_host::ids::HOME)
+}
 
 /// The suffix of the record that holds an AI set-up's chat share.
 pub const CHAT_SUFFIX: &str = "__chat";
@@ -70,7 +72,11 @@ fn err_of(v: &Value) -> Option<String> {
 
 /// What is saved: the home's `load_tree`, a call (#795) — `done` gets the shelf with its settle.
 pub async fn shelf(host: &Host, done: Done<Result<Shelf, String>>) {
-    host.operator_then(HOME_ID, json!({"type": "load_tree"}), move |out| async move {
+    let home = match home_id(host) {
+        Ok(h) => h,
+        Err(e) => return done(Err(e)).await,
+    };
+    host.operator_then(&home, json!({"type": "load_tree"}), move |out| async move {
         done(shelf_of(&out.result)).await;
     })
     .await;
@@ -159,7 +165,11 @@ pub async fn save(host: &Host, name: &str, record: Value, done: Done<Result<Stri
 }
 
 async fn persist(host: &Host, name: &str, record: Value, done: Done<Result<String, String>>) {
-    host.operator_then(HOME_ID, json!({"type": "persist_record", "name": name, "record": record}), move |out| async move {
+    let home = match home_id(host) {
+        Ok(h) => h,
+        Err(e) => return done(Err(e)).await,
+    };
+    host.operator_then(&home, json!({"type": "persist_record", "name": name, "record": record}), move |out| async move {
         let r = out.result;
         done(match err_of(&r) {
             Some(e) => Err(e),
@@ -171,7 +181,11 @@ async fn persist(host: &Host, name: &str, record: Value, done: Done<Result<Strin
 }
 
 async fn forget_one(host: &Host, name: &str, if_any: bool, done: Done<Result<(), String>>) {
-    host.operator_then(HOME_ID, json!({"type": "forget_record", "name": name}), move |out| async move {
+    let home = match home_id(host) {
+        Ok(h) => h,
+        Err(e) => return done(Err(e)).await,
+    };
+    host.operator_then(&home, json!({"type": "forget_record", "name": name}), move |out| async move {
         let r = out.result;
         done(match err_of(&r) {
             Some(_) if if_any && r.get("reason").and_then(Value::as_str) == Some(fantastic_kernel::refusal::NOT_FOUND) => Ok(()),
@@ -185,7 +199,11 @@ async fn forget_one(host: &Host, name: &str, if_any: bool, done: Done<Result<(),
 
 /// Make saved set-up `name` the default for new AI agents; `None` clears it.
 pub async fn prefer(host: &Host, name: Option<&str>, done: Done<Result<Option<String>, String>>) {
-    host.operator_then(HOME_ID, json!({"type": "prefer", "name": name}), move |out| async move {
+    let home = match home_id(host) {
+        Ok(h) => h,
+        Err(e) => return done(Err(e)).await,
+    };
+    host.operator_then(&home, json!({"type": "prefer", "name": name}), move |out| async move {
         let r = out.result;
         done(match err_of(&r) {
             Some(e) => Err(e),

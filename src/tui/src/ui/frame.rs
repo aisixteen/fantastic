@@ -16,7 +16,6 @@ use ratatui::Frame;
 
 use crate::app::{App, Focus, Link};
 use fantastic_host::model::AgentId;
-use crate::kern::terminal::TERM_ID;
 use crate::keys;
 use crate::theme;
 use crate::ui::chrome;
@@ -98,7 +97,7 @@ pub fn areas(app: &App, area: Rect) -> Areas {
         .split(body[n]);
     let mut page_box = right[0];
     let mut term = None;
-    let below = app.term_open() && app.selected().map(String::as_str) != Some(TERM_ID);
+    let below = app.term_open() && !app.selected().is_some_and(|s| app.named.is_term(s));
     if below && page_box.height >= 14 {
         let h = term_h(page_box.height);
         let tbox = Rect { y: page_box.y + page_box.height - h, height: h, ..page_box };
@@ -177,8 +176,8 @@ pub fn layout(app: &mut App, area: Rect, authoritative: bool) {
     if let Some(agent) = app.selected().cloned() {
         todo.push((agent, a.page));
     }
-    if let Some((_, screen)) = a.term {
-        todo.push((TERM_ID.into(), screen));
+    if let (Some((_, screen)), Some(term)) = (a.term, app.named.term.clone()) {
+        todo.push((term, screen));
     }
     for (agent, rect) in todo {
         // Taken out of the map for the call only, so the panel can borrow the
@@ -216,7 +215,7 @@ pub fn draw(f: &mut Frame, app: &App) {
     }
 
     let a = areas(app, area);
-    let page_is_term = app.selected().map(String::as_str) == Some(TERM_ID);
+    let page_is_term = app.selected().is_some_and(|s| app.named.is_term(s));
     crate::ui::left::sidebar::draw(f, app, &a.left);
     frame_box(
         f,
@@ -253,9 +252,10 @@ pub fn draw(f: &mut Frame, app: &App) {
 
     if let Some((tbox, screen)) = a.term {
         term_heading(f, tbox, app);
-        if let Some(p) = app.panels.get(TERM_ID) {
-            let id: AgentId = TERM_ID.into();
-            p.render(f, screen, &app.cx(&id));
+        if let Some(id) = &app.named.term {
+            if let Some(p) = app.panels.get(id) {
+                p.render(f, screen, &app.cx(id));
+            }
         }
     }
 
@@ -271,15 +271,16 @@ pub fn draw(f: &mut Frame, app: &App) {
 /// in the border's title.
 fn term_heading(f: &mut Frame, area: Rect, app: &App) {
     let typing = app.focus == Focus::Term;
+    let term = app.named.term.as_deref().unwrap_or_default();
     let command = app
         .reflects
-        .get(TERM_ID)
+        .get(term)
         .and_then(|r| r.get("command"))
         .and_then(|v| v.as_str())
         .unwrap_or("");
     let title = Line::from(vec![
         Span::styled(
-            format!(" {TERM_ID} "),
+            format!(" {term} "),
             Style::default().fg(theme::INK).bg(theme::ACCENT).add_modifier(Modifier::BOLD),
         ),
         Span::styled(format!("  {command}  "), Style::default().fg(theme::DIM)),

@@ -76,6 +76,18 @@ root:
   store_id: store
   # the one web host: `--port`/`--host` are set on it before it listens
   web_id: web
+  # THE SHELL'S AGENTS BY FIELD (#1125): the shell's own code reaches each through the
+  # field (`fantastic_host::ids`), never by its id. `ai` (the root AI, `ai BACKEND`) and
+  # `term` (the terminal, `t` / `run`) are made by the shell, not seeded here.
+  person_id: user
+  canvas_id: canvas_root
+  ai_id: ai
+  home_id: home
+  term_id: term
+  mcp_id: mcp
+  canvas_page_id: canvas_page
+  canvas_ws_id: canvas_ws
+  static_files_id: static_files
 
 agents:
   # THE KERNEL'S STORE — a sqlite file, `synchronous` off (WAL, no fsync per write). The kernel writes as the operator; the shell

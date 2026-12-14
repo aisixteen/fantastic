@@ -35,13 +35,9 @@ use fantastic_host::Host;
 /// id), as `memory_store_id` names a memory store.
 pub const STORE_FIELD: &str = "credential_store_id";
 /// The agent whose `credential_store_id` the shell's own flows (the terminal's
-/// set-up wizard) use: the person the main canvas names (`person_id`).
+/// set-up wizard) use: the person the root names (`person_id`).
 pub fn shell_holder(h: &Host) -> Result<String, String> {
-    let canvas = crate::CANVAS_NODE_ID;
-    h.kernel
-        .resolve_target(canvas)
-        .and_then(|a| a.record().meta.get("person_id").and_then(serde_json::Value::as_str).map(str::to_string))
-        .ok_or_else(|| format!("`{canvas}` names no `person_id`: the shell's flows have no key store"))
+    h.root_id(fantastic_host::ids::PERSON).map_err(|e| format!("{e}: the shell's flows have no key store"))
 }
 /// The one credential field a backend sends as its key.
 pub const FIELD: &str = "api_key";
