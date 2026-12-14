@@ -26,8 +26,11 @@ use fantastic_bundle::py_json_dumps;
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
 
-/// The opener a fold row's rendered content carries.
-pub const FOLD_TAG: &str = "[fold ";
+/// The opener a fold row's rendered content carries: the grammar's `headers.fold`.
+#[must_use]
+pub fn fold_tag() -> &'static str {
+    crate::route::header::fold_open(crate::grammar::Grammar::shipped())
+}
 
 pub use crate::constants::SUMMARY_INPUT_CAP;
 
@@ -195,7 +198,7 @@ pub fn make_fold(
     parent: Option<i64>,
 ) -> Value {
     let title = clean_title(title);
-    let head = format!("{FOLD_TAG}{id} · {} refs · L{lvl}] \"{title}\"", refs.len());
+    let head = crate::route::header::fold_head(crate::grammar::Grammar::shipped(), id, refs.len(), lvl, &title);
     let note = if degraded {
         "  (summary unavailable — refs and titles only)"
     } else {
@@ -243,9 +246,9 @@ pub fn remap_ids(row: &mut Value, map: &std::collections::BTreeMap<i64, i64>) {
     if let Some(new) = obj.get("id").and_then(to) {
         obj.insert("id".to_string(), Value::from(new));
         if let (Some(old), Some(Value::String(c))) = (old, obj.get_mut("content")) {
-            let from = format!("{FOLD_TAG}{old} · ");
+            let from = format!("{}{old} · ", fold_tag());
             if let Some(rest) = c.strip_prefix(&from) {
-                *c = format!("{FOLD_TAG}{new} · {rest}");
+                *c = format!("{}{new} · {rest}", fold_tag());
             }
         }
     }

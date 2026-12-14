@@ -1579,7 +1579,7 @@ async fn row_during_summary_keeps_its_place() {
             .any(|e| e["id"] == json!(fid)),
         "the view names the minted id: {view_row}"
     );
-    let head = format!("{}{fid} · ", crate::folds::FOLD_TAG);
+    let head = format!("{}{fid} · ", crate::folds::fold_tag());
     assert!(
         pre_rows[at(fid)]["content"]
             .as_str()
@@ -1643,7 +1643,7 @@ async fn row_during_summary_keeps_its_place() {
         "{fold_ids:?} above {before}"
     );
     for f in &folds {
-        let head = format!("{}{} · ", crate::folds::FOLD_TAG, f["id"]);
+        let head = format!("{}{} · ", crate::folds::fold_tag(), f["id"]);
         assert!(
             f["content"].as_str().is_some_and(|c| c.starts_with(&head)),
             "{f}"
@@ -1664,7 +1664,7 @@ async fn row_during_summary_keeps_its_place() {
     // under its stored id, and no fold head names a provisional one
     let req = pass_requests(&p).last().cloned().expect("a pass request");
     let text: Vec<&str> = req.iter().filter_map(|m| m["content"].as_str()).collect();
-    let provisional = format!("{}-", crate::folds::FOLD_TAG);
+    let provisional = format!("{}-", crate::folds::fold_tag());
     assert!(
         text.iter().all(|c| !c.contains(&provisional)),
         "a provisional fold id in the request: {req:#?}"
@@ -1683,7 +1683,7 @@ async fn row_during_summary_keeps_its_place() {
         .collect();
     assert!(!named.is_empty(), "the view names no fold: {view_row}");
     for id in named {
-        let head = format!("{}{id} · ", crate::folds::FOLD_TAG);
+        let head = format!("{}{id} · ", crate::folds::fold_tag());
         assert!(
             text.iter().any(|c| c.contains(&head)),
             "fold {id} not shown: {req:#?}"
