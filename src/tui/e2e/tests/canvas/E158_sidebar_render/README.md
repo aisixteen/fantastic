@@ -34,6 +34,7 @@ own expressions there with `document` bound to that root. Seeded: the project's
    - a hand-off: A sends B a slow message and ends its answer with `done` (#795): B thinking,
      A's own call done; B's answer wakes A: Working, then Done, read from the drawn states;
    - Asks you: A's inquiry to the person: `?` on warn; answered, the badge goes;
+   - a job (#1002): A (its record holds a `start` line on the seeded exec agent `c1002_exec`, which allows `sleep 8`) starts it; the exec agent's row in the list shows `1 job` while it runs and no job once it ended (9a-9c);
 
    With `E158_SHOTS=<dir>` the probe saves the tree cell (`tree-<state>.png`) and A's and B's rows
    at 3x (`rows-<state>.png`; some also in the light view skin, `-light`) per state, and the
