@@ -139,8 +139,8 @@ fn the_scenario_tests_list_every_scenario_folder_as_a_case() {
 }
 
 #[test]
-fn a_scenario_made_agents_are_the_ones_its_create_calls_name() {
+fn a_scenario_made_things_are_the_agents_its_creates_and_the_canvases_its_new_canvas_calls_name() {
     let d: Data = serde_yaml::from_str("issue: 1\ncalls:\n  - {target: canvas_root, payload: {type: create, record: {id: a}}}\n  - {target: canvas_root, payload: {type: new_canvas, name: n}}\n  - {canvas: c2, target: c2, payload: {type: create, record: {id: b}}}\n").expect("parses");
     let s = Scenario { id: "S99".into(), slug: "x".into(), dir: PathBuf::new(), readme: Vec::new(), data: d };
-    assert_eq!(super::run::made_by(&s), [("canvas_root".into(), "canvas_root".into(), "a".into()), ("c2".into(), "c2".into(), "b".into())]);
+    assert_eq!(super::run::made_by(&s), [("canvas_root".into(), "canvas_root".into(), "a".into()), ("canvas_root".into(), "canvas_root".into(), "canvas_n".into()), ("c2".into(), "c2".into(), "b".into())]);
 }
