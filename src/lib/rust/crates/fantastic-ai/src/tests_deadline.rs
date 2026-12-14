@@ -103,7 +103,7 @@ async fn a_slow_call_past_its_deadline_tells_the_sender_its_dead_letter_and_can_
         backend.clone(),
         fantastic_kernel::test_support::settled(&kernel, vec![Item::new(
             AgentId::from("sleeper"),
-            json!({"type": "send", "text": "ping", "ms": 10}),
+            json!({"type": "send", "client_id": "cli", "text": "ping", "ms": 10}),
         )
         .with_timeout(10.0)]),
     )
@@ -220,7 +220,7 @@ async fn status_reply(kernel: &Arc<Kernel>, to: &AgentId, payload: Value) -> Val
 async fn ask_inquiry(kernel: &Arc<Kernel>, to: &AgentId, from: Option<&AgentId>) {
     let item = vec![Item::new(
         to.clone(),
-        json!({"type": "inquiry", "text": "ship?"}),
+        json!({"type": "inquiry", "text": "ship?", "reply_client_id": "cli"}),
     )];
     let out = match from {
         Some(f) => as_agent(f.clone(), fantastic_kernel::test_support::send_settled(kernel, item)).await,

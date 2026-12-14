@@ -1,4 +1,5 @@
-//! Reading a reply by dotted path, and filling the `$row.<path>` / `$watcher` arguments.
+//! Reading a reply by dotted path, and filling the `$row.<path>` / `$watcher` / `$client`
+//! arguments.
 
 use serde_json::{Map, Value};
 
@@ -48,4 +49,11 @@ pub fn fill_row(args: &Value, row: &Value) -> Value {
 #[must_use]
 pub fn fill_watcher(args: &Value, watcher: &str) -> Value {
     fill(args, &|s| (s == "$watcher").then(|| Value::from(watcher)))
+}
+
+/// `args` with every string that is exactly `$client` replaced by `client`: the front end's
+/// own client id (the one a `send` names, so its parts come back to it).
+#[must_use]
+pub fn fill_client(args: &Value, client: &str) -> Value {
+    fill(args, &|s| (s == "$client").then(|| Value::from(client)))
 }

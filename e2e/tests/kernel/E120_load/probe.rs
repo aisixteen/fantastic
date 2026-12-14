@@ -248,7 +248,7 @@ async fn steps(hk: &HostKernel, m: &Mock, c: &mut Checks, nums: &mut Map<String,
     // the AI's passes, off its own `status` events: live before the send, so every pass is seen
     let passes = follow(hk, AI, None).await?;
     let t_sent = Instant::now();
-    let out = hk.send_timeout(AI, json!({"type": "send", "text": "reflect the pool"}), Duration::from_secs(300)).await?;
+    let out = hk.send_timeout(AI, json!({"type": "send", "client_id": "cli", "text": "reflect the pool"}), Duration::from_secs(300)).await?;
     c.need(out["accepted"] == true, format!("the send is acked: {}", short(&out, 160)));
 
     let end = t_sent + Duration::from_secs_f64(BOUND_BATCH_500 * 2.0);

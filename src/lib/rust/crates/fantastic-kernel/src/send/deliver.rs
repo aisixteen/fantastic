@@ -188,32 +188,6 @@ impl Kernel {
         }
     }
 
-    /// THE LIFECYCLE BOUNDARY (#795, Q2): one call made by a HOST'S OWN BOOT OR
-    /// SHUTDOWN — the in-process shell setting its records before the kernel
-    /// starts, a home building its tree before its page serves, the pages' last
-    /// flush before the drain — whose settle that boot or shutdown must know before
-    /// it goes on. It is a call like any other, as the operator: a pid, a call row,
-    /// a settle row. What waits for its settle is the host's boot or shutdown
-    /// sequence, which is no agent and runs no step: so nothing an agent runs may
-    /// use it — an agent's code calls with [`Self::call`] and continues on the
-    /// settle. A launch refusal is the answer at once.
-    pub async fn lifecycle_call(self: &Arc<Self>, item: Item) -> Outcome {
-        let (tx, rx) = tokio::sync::oneshot::channel();
-        let ack = super::as_operator(self.call(item, move |out| async move {
-            let _ = tx.send(out);
-        }))
-        .await;
-        if ack.status != Status::Accepted {
-            return ack;
-        }
-        rx.await.unwrap_or_else(|_| {
-            Outcome::refused(crate::refusal::refusal(
-                crate::refusal::TRANSPORT_ERROR,
-                crate::refusal::text("lifecycle_call.undelivered", &[]),
-            ))
-        })
-    }
-
     /// DEFER this dispatch's settle: called by a handler whose answer comes from
     /// another agent's later settle. The handler returns as soon as it has made
     /// that call (its reply is then not the settle); the execution stays open

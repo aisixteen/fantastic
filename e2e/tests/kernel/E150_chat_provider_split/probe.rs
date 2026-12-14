@@ -104,7 +104,7 @@ async fn history_text(hk: &HostKernel, aid: &str) -> Result<String> {
 
 /// Send a message to chat `cid`; the text, once it names the refusal of provider `pid`.
 async fn refused_by_name(hk: &HostKernel, cid: &str, pid: &str, bound: Duration) -> Result<String> {
-    let out = hk.send(cid, json!({"type": "send", "text": "hello there"})).await?;
+    let out = hk.send(cid, json!({"type": "send", "client_id": "cli", "text": "hello there"})).await?;
     let want = format!("cannot watch provider `{pid}`");
     let end = Instant::now() + bound;
     let mut seen = out.data.to_string();
@@ -158,7 +158,7 @@ async fn bridge_steps(far: &HostKernel, hk: &HostKernel, mfar: &Mock, c: &mut Ch
         return Ok(());
     }
     mfar.reply(&[&format!("Answer from the far kernel.{DONE}")]);
-    let out = hk.send(REMOTE_AI, json!({"type": "send", "text": "Ask the far provider."})).await?;
+    let out = hk.send(REMOTE_AI, json!({"type": "send", "client_id": "cli", "text": "Ask the far provider."})).await?;
     c.need(!truthy(&out["error"]), format!("the chat accepts a send: {}", short(&out, 160)));
     let passes_f = passes_at_least(mfar, 1, B60).await;
     c.need(idle(hk, &[REMOTE_AI], B60).await?, "the remote-provider pass settles");
@@ -176,7 +176,7 @@ async fn steps(spec: &KernelSpec, hk: &HostKernel, ma: &Mock, mb: &Mock, c: &mut
     make_provider(hk, c, PROV, ma, MODEL_A).await?;
     chat(hk, c, AI, PROV, MODEL_A, json!({PROV: complete()}), "rest").await?;
     ma.reply(&[&format!("First answer.{DONE}")]);
-    let out = hk.send(AI, json!({"type": "send", "text": "Say the first thing."})).await?;
+    let out = hk.send(AI, json!({"type": "send", "client_id": "cli", "text": "Say the first thing."})).await?;
     c.need(!truthy(&out["error"]), format!("the chat accepts a send: {}", short(&out, 160)));
     let passes = passes_at_least(ma, 1, B60).await;
     c.need(idle(hk, &[AI], B60).await?, "the chat's pass settles");
@@ -203,7 +203,7 @@ async fn steps(spec: &KernelSpec, hk: &HostKernel, ma: &Mock, mb: &Mock, c: &mut
         .await?;
     c.need(r["updated"] == true, format!("update_agent: the chat's provider_id → {PROV2}: {}", short(&r, 160)));
     mb.reply(&[&format!("Second answer.{DONE}")]);
-    let out = hk.send(AI, json!({"type": "send", "text": "Now the second thing."})).await?;
+    let out = hk.send(AI, json!({"type": "send", "client_id": "cli", "text": "Now the second thing."})).await?;
     c.need(!truthy(&out["error"]), format!("the chat accepts a send: {}", short(&out, 160)));
     let passes_b = passes_at_least(mb, 1, B60).await;
     c.need(idle(hk, &[AI], B60).await?, "the swapped chat's pass settles");
@@ -227,7 +227,7 @@ async fn steps(spec: &KernelSpec, hk: &HostKernel, ma: &Mock, mb: &Mock, c: &mut
     let prov_before = sorted_json(&hk.stored(PROV)?);
     chat(hk, c, HOLDS_LINE, PROV, MODEL_A, json!({PROV: complete()}), "rest").await?;
     ma.reply(&[&format!("Third answer.{DONE}")]);
-    let out = hk.send(HOLDS_LINE, json!({"type": "send", "text": "The third thing."})).await?;
+    let out = hk.send(HOLDS_LINE, json!({"type": "send", "client_id": "cli", "text": "The third thing."})).await?;
     c.need(!truthy(&out["error"]), format!("the chat holding the line accepts a send: {}", short(&out, 160)));
     passes_at_least(ma, 2, B60).await;
     c.need(idle(hk, &[HOLDS_LINE], B60).await?, "its pass settles");

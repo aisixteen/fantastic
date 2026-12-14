@@ -204,7 +204,7 @@ impl Rig<'_> {
         let m = &self.mocks[aid];
         m.clear();
         m.reply_all(replies.iter().cloned());
-        let out = self.hk.send(aid, json!({"type": "send", "text": text})).await?;
+        let out = self.hk.send(aid, json!({"type": "send", "client_id": "cli", "text": text})).await?;
         c.need(!truthy(&out["error"]), format!("{label}: the send is accepted: {}", cut(&out.to_string(), 200)));
         passes_at_least(m, want, Duration::from_secs(90)).await;
         c.need(idle(self.hk, &[aid], Duration::from_secs(90)).await?, format!("{label}: the chain settles"));

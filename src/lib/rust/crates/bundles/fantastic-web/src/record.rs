@@ -21,6 +21,9 @@ pub struct Record {
     /// The credential store `request` reads a host's key from (an agent id); absent = no key is read.
     #[schemars(length(min = 1))]
     pub credential_store_id: Option<String>,
+    /// The client sink the boot tells where it listens (an agent id); `cli` when absent.
+    #[schemars(length(min = 1))]
+    pub sink: Option<String>,
 }
 
 fantastic_kernel::record!(texts: crate::SCHEMA_TEXTS; Record);

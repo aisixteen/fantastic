@@ -319,10 +319,11 @@ impl MailBundle {
             }
             // ask; the answer settles this call later (nothing waits on the person)
             let text = format!("Send this mail?\nTo: {}\nSubject: {}\n\n{}", a.to.join(", "), a.subject, a.text);
-            // the inquiry is held under this call's execution: its pid is the `re`
+            // the inquiry is held under this call's execution: its pid is the `re`; the
+            // mail agent asks for itself, so its own id is the client the answer names
             let ask = inquiry::ask(
                 &aid,
-                Inquiry { text, kind: Kind::Confirm, options: None, request_id: None, reply_client_id: inquiry::default_client_id() },
+                Inquiry { text, kind: Kind::Confirm, options: None, request_id: None, reply_client_id: aid.0.clone() },
                 &k,
             );
             let asked = match settle.pid() {

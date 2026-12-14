@@ -370,8 +370,17 @@ fn browser_reachable(web_id: &AgentId, kernel: &Kernel) -> Vec<String> {
     out
 }
 
+/// The client sink a web record names (`sink`); `cli` when it names none.
+#[must_use]
+pub fn sink_of(rec: &Map<String, Value>) -> String {
+    rec.get("sink").and_then(Value::as_str).unwrap_or(DEFAULT_SINK).to_string()
+}
+
+/// The client sink of a web record that names none.
+pub const DEFAULT_SINK: &str = "cli";
+
 /// Build the host on `rec.port`, mount every child's surface,
-/// THEN start serving, then announce the URL to `cli`.
+/// THEN start serving, then announce the URL to the record's sink ([`sink_of`]).
 async fn boot_reply(agent_id: &AgentId, kernel: &Arc<Kernel>) -> Result<Value, BundleError> {
     let already = SERVERS.lock().contains_key(agent_id);
     if !already {
@@ -503,11 +512,11 @@ fn mount_all(mut b: Booting) -> std::pin::Pin<Box<dyn std::future::Future<Output
     })
 }
 
-/// Announce OURSELVES to the cli renderer (the boot-event convention): the web host owns
-/// its port, so it tells the terminal where to attach — the renderer never reaches in for it.
-/// No cli (non-tty) ⇒ nobody is told; the bound port is on this agent's reflect. The URL
-/// names the BOUND host — a host bound to a LAN address does not answer at 127.0.0.1. Then
-/// the boot settles.
+/// Announce OURSELVES to the record's client sink (`sink`, `cli` when absent; the
+/// boot-event convention): the web host owns its port, so it tells its sink where to
+/// attach — the sink never reaches in for it. No such agent (non-tty) ⇒ nobody is told;
+/// the bound port is on this agent's reflect. The URL names the BOUND host — a host bound
+/// to a LAN address does not answer at 127.0.0.1. Then the boot settles.
 async fn announce_and_end(b: Booting, port: u16) {
     let line = format!(
         "listening on http://{}:{}/ · rest/ws are children (reflect kernel for ids)",
@@ -516,7 +525,7 @@ async fn announce_and_end(b: Booting, port: u16) {
     let _ack = b
         .kernel
         .send(vec![Item::new(
-            AgentId::from("cli"),
+            AgentId::from(sink_of(&read_rec(&b.agent_id, &b.kernel))),
             json!({"type": "say", "source": "web", "text": line}),
         )
         .with_reply_to(fantastic_kernel::ReplyTo::Row)])

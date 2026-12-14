@@ -45,14 +45,8 @@ pub struct Inquiry {
     /// Names this inquiry in the answer.
     pub request_id: Option<String>,
     /// The client the answer is addressed to.
-    #[serde(default = "default_client_id")]
     #[schemars(schema_with = "client_id")]
     pub reply_client_id: String,
-}
-
-/// The caller a message belongs to when it names none: the headless / REPL one.
-pub fn default_client_id() -> String {
-    "cli".to_string()
 }
 
 /// The schema of a client id: text with a character that is not whitespace.

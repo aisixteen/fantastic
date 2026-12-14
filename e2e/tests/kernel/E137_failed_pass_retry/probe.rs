@@ -56,7 +56,7 @@ async fn error_rows(hk: &HostKernel) -> Result<Vec<Value>> {
 }
 
 async fn say(hk: &HostKernel, c: &mut Checks, text: &str) -> Result<()> {
-    let out = hk.send(AI, json!({"type": "send", "text": text})).await?;
+    let out = hk.send(AI, json!({"type": "send", "client_id": "cli", "text": text})).await?;
     // a failed pass's reply may carry the error; only a refusal of the send fails
     c.need(!out.to_string().contains("chat's verb"), format!("the send reached the chat: {}", short(&out, 160)));
     Ok(())

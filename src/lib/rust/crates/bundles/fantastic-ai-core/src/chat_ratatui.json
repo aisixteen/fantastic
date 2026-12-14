@@ -10,7 +10,7 @@
      "lines": [[{"text": "generating "}, {"path": "generating", "style_of": {"true": {"fg": "Yellow"}}},
                 {"text": "  phase "}, {"path": "current.phase"}]],
      "append": {"event": "part_delta", "path": "text"}},
-    {"id": "say", "widget": "paragraph", "title": "Say", "input": {"verb": "send", "arg": "text"}}
+    {"id": "say", "widget": "paragraph", "title": "Say", "input": {"verb": "send", "arg": "text", "args": {"client_id": "$client"}}}
   ],
   "on": {"row": ["rows"], "done": ["rows", "live"], "status": ["live"],
          "part_start": ["live"], "part_end": ["rows", "live"], "part_abort": ["rows", "live"]},

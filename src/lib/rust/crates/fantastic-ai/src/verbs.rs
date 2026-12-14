@@ -1205,7 +1205,7 @@ pub fn unwatch(agent_id: &AgentId, args: &Unwatch, kernel: &Arc<Kernel>) -> Valu
     json!({"watching": false, "watcher": watcher})
 }
 
-/// EVERY VERB OF AN AI CHAT, answered from its typed call. `provider_for(client_id)`
+/// EVERY VERB OF AN AI CHAT, answered from its typed call. `provider_for()`
 /// builds the provider — always: a record missing what a pass needs raises from inside
 /// that pass, naming the field. `reflect` carries each bundle's own extras, so the
 /// bundle hands in how it is answered; every other verb is answered here.
@@ -1218,7 +1218,7 @@ pub async fn handle<F, R>(
     reflect: R,
 ) -> Result<Value, BundleError>
 where
-    F: Fn(&str) -> Arc<dyn Provider> + Send + Sync + 'static,
+    F: Fn() -> Arc<dyn Provider> + Send + Sync + 'static,
     R: FnOnce() -> Value,
 {
     use crate::declared::chat::Call;
@@ -1297,7 +1297,7 @@ where
         // A dry recall makes no model call, so it builds no pass (#766).
         Call::ContextRecall(a) => {
             let dry = a.dry == Some(true);
-            let p = provider_for(&fantastic_kernel::inquiry::default_client_id());
+            let p = provider_for();
             // its history, its pass's type, its prompt file and its own `reflect` are steps
             // (#795); the recall settles this call once it ran
             let settle = crate::steps::deferred(kernel);
@@ -1335,7 +1335,7 @@ where
         }
         // Fold a chosen stretch of the view into one fold row — the operator's mark.
         Call::ContextFold(a) => {
-            let p = provider_for(&fantastic_kernel::inquiry::default_client_id());
+            let p = provider_for();
             // its pass's type is a step (#795), over the history it read (a step)
             let settle = crate::steps::deferred(kernel);
             let (k, me, window) = (Arc::clone(kernel), agent_id.clone(), cfg.model_window);

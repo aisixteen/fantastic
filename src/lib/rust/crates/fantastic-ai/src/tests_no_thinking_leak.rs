@@ -45,14 +45,14 @@ async fn a_peer_answer_reaches_the_asker_without_its_thinking(tag: &str, done: b
     let tmp = TempDir::new().unwrap();
     let (kernel, peer) = mk_kernel(&tmp, tag).await;
     let asker = add_peer(&kernel, &tmp, &peer).await;
-    let question = ask(&peer, json!({"type": "send", "text": "how many lamps?"}));
+    let question = ask(&peer, json!({"type": "send", "client_id": "cli", "text": "how many lamps?"}));
     let first = if done {
         format!("{question}\n{DONE}")
     } else {
         question
     };
     let a = script(&asker, vec![pass(first), pass(DONE)], Duration::ZERO);
-    let answer = ask(&asker, json!({"type": "send", "text": "Four lamps."}));
+    let answer = ask(&asker, json!({"type": "send", "client_id": "cli", "text": "Four lamps."}));
     script(
         &peer,
         vec![pass(format!(

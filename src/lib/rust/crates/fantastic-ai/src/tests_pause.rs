@@ -87,7 +87,7 @@ impl Handler for PauseBundle {
             call,
             kernel,
             CFG,
-            move |_client| {
+            move || {
                 Arc::new(Mock {
                     served: Arc::clone(&served),
                 }) as Arc<dyn Provider>
@@ -241,7 +241,7 @@ async fn pause_stops_the_generation_and_holds_a_send() {
     let served = served_for(&id);
     let p = send(&kernel, &id, json!({"type": "pause"})).await;
     assert_eq!(p["paused"], true);
-    let r = send(&kernel, &id, json!({"type": "send", "text": "held-probe"})).await;
+    let r = send(&kernel, &id, json!({"type": "send", "client_id": "cli", "text": "held-probe"})).await;
     assert_eq!(r["held"], 1, "{r}");
     // a paused agent holds the message unread, so it never goes quiet: `settle` cannot
     // end this window, and "no pass ran" has no event, so a short wait is all there is
@@ -264,7 +264,7 @@ async fn resume_runs_one_pass_over_the_held_and_the_resumed_row() {
     let (kernel, id) = setup(&tmp, "resume").await;
     let served = served_for(&id);
     send(&kernel, &id, json!({"type": "pause"})).await;
-    send(&kernel, &id, json!({"type": "send", "text": "held-probe"})).await;
+    send(&kernel, &id, json!({"type": "send", "client_id": "cli", "text": "held-probe"})).await;
     let r = send(&kernel, &id, json!({"type": "resume"})).await;
     assert_eq!(r["resumed"], true, "{r}");
     assert_eq!(r["released"], 1, "{r}");
@@ -289,7 +289,7 @@ async fn held_messages_keep_their_order() {
     let served = served_for(&id);
     send(&kernel, &id, json!({"type": "pause"})).await;
     for t in ["m1-probe", "m2-probe", "m3-probe"] {
-        send(&kernel, &id, json!({"type": "send", "text": t})).await;
+        send(&kernel, &id, json!({"type": "send", "client_id": "cli", "text": t})).await;
     }
     let r = send(&kernel, &id, json!({"type": "resume"})).await;
     assert_eq!(r["released"], 3, "{r}");
@@ -410,7 +410,7 @@ async fn a_resume_with_held_messages_moves_through_their_call_not_idle() {
     send(
         &kernel,
         &id,
-        json!({"type": "send", "text": "held-phase-probe"}),
+        json!({"type": "send", "client_id": "cli", "text": "held-phase-probe"}),
     )
     .await;
     let _ = phases(&mut rx);
@@ -510,7 +510,7 @@ async fn a_boot_keeps_the_stored_pause_and_holds_what_arrives() {
     send(&kernel, &id, json!({"type": "pause"})).await;
     let b = send(&kernel, &id, json!({"type": "boot"})).await;
     assert!(b.get("error").is_none(), "{b}");
-    let r = send(&kernel, &id, json!({"type": "send", "text": "after-boot-probe"})).await;
+    let r = send(&kernel, &id, json!({"type": "send", "client_id": "cli", "text": "after-boot-probe"})).await;
     assert_eq!(r["paused"], json!(true), "{r}");
     let st = send(&kernel, &id, json!({"type": "status"})).await;
     assert_eq!(st["generating"], json!(false), "a paused agent ran a pass: {st}");

@@ -70,7 +70,7 @@ async fn main(ctx: Ctx) -> Result<Outcome> {
 async fn look(hk: &HostKernel, mock: &Mock, chat: &str, c: &mut Checks) -> Result<Option<Value>> {
     let before = mock.passes().len();
     mock.reply(&[DONE]);
-    let out = run_pass(hk, chat, json!({"type": "send", "text": "what colour", "images": [{"path": FILE}]}), 60.0).await?;
+    let out = run_pass(hk, chat, json!({"type": "send", "client_id": "cli", "text": "what colour", "images": [{"path": FILE}]}), 60.0).await?;
     c.need(!out.failed(), format!("{chat}: the pass ends: {}", out.note(200)));
     let seen = mock.passes();
     Ok((seen.len() > before).then(|| seen[seen.len() - 1].body_or_empty()))

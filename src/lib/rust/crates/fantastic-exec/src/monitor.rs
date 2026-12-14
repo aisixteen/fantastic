@@ -286,6 +286,8 @@ fn deliver(cfg: &Cfg, key: &Key, lines: Vec<String>, ended: bool, kernel: &Arc<K
     };
     let k = Arc::clone(kernel);
     let target = AgentId::from(cfg.notify.as_str());
+    // the monitor's lines come from this exec agent: its id is their client
+    let item = Item::new(target, json!({"type": "send", "text": text, "client_id": cfg.owner.as_str()}));
     let key = key.clone();
     let (owner, job_id, notify) = (cfg.owner.clone(), cfg.job_id.get(), cfg.notify.clone());
     // THE DELIVERY IS A CALL (#795): acked at once; its settle comes back as a
@@ -295,7 +297,7 @@ fn deliver(cfg: &Cfg, key: &Key, lines: Vec<String>, ended: bool, kernel: &Arc<K
         let later = judge.clone();
         let ack = k
             .call(
-                Item::new(target, json!({"type": "send", "text": text})),
+                item,
                 move |o| async move { later.judge(&o.result).await },
             )
             .await;

@@ -38,6 +38,7 @@ use serde_json::{json, Map, Value};
 
 #[cfg(test)]
 use fantastic_host::cps::Done;
+#[cfg(test)]
 use fantastic_host::Host;
 
 pub const WEB_ID: &str = "web";
@@ -47,8 +48,13 @@ pub const CANVAS_WS_ID: &str = "canvas_ws";
 /// `GET /static_files/file/<path>` from it.
 pub const STATIC_FILES_ID: &str = "static_files";
 
+#[cfg(test)]
 fn meta(h: &Host, id: &str) -> Map<String, Value> {
-    h.kernel.resolve_target(id)
+    record_of(&h.kernel, id)
+}
+
+fn record_of(k: &fantastic_kernel::Kernel, id: &str) -> Map<String, Value> {
+    k.resolve_target(id)
         .map(|a| a.record().meta.clone())
         .unwrap_or_default()
 }
@@ -69,6 +75,7 @@ pub fn page_url(authority: &str, canvas: &str) -> String {
 }
 
 /// What `ensure` serves: the canvas's page, on its port.
+#[derive(Debug, Clone)]
 pub struct Urls {
     pub canvas: String,
     pub port: u16,
@@ -115,14 +122,17 @@ pub fn remove_run_file(state: &std::path::Path) {
 /// Check the canvas's agents are in the tree and the `--port`/`--host` asked for are
 /// what `web` holds (`kern::host::boot` set them before the listener booted), and return the
 /// page's URL: the main canvas. Creates no agent and writes no line: they are the
-/// blueprint's records.
-pub async fn ensure(h: &Host, port: Option<u16>, bind: Option<&str>) -> Result<Urls, String> {
-    let recorded = meta(h, WEB_ID)
+/// blueprint's records. Read once the `web` boot SETTLED (`kern::host::boot_all`'s
+/// `served`, #920): by then the record holds the port the listener bound; nothing waits here.
+pub fn ensure(k: &fantastic_kernel::Kernel, port: Option<u16>, bind: Option<&str>) -> Result<Urls, String> {
+    let web = record_of(k, WEB_ID);
+    let recorded = web
         .get("port")
         .and_then(Value::as_u64)
+        .filter(|p| *p > 0)
         .map(|p| p as u16);
     // the address the `web` listens on (its `bind`, else its `host`)
-    let bound = fantastic_web::listen_host(&meta(h, WEB_ID));
+    let bound = fantastic_web::listen_host(&web);
     if let Some(b) = bind {
         if bound != b {
             return Err(format!("--host {b}: the `web` leg still binds {bound}"));
@@ -143,7 +153,7 @@ pub async fn ensure(h: &Host, port: Option<u16>, bind: Option<&str>) -> Result<U
         (None, None) => return Err("the `web` record has no port".into()),
     };
     for id in [WEB_ID, CANVAS_PAGE_ID, CANVAS_WS_ID, fantastic_setup::CANVAS_NODE_ID, STATIC_FILES_ID] {
-        if !h.kernel.exists(id) {
+        if !k.exists(id) {
             return Err(format!("the canvas's `{id}` is not in the tree (the blueprint seeds it)"));
         }
     }
@@ -370,7 +380,7 @@ pub(crate) mod canvas_tree_tests {
         let h = harness(&dir);
         recorded_web(&h, json!({"bind": "0.0.0.0"})).await;
         // another bind than the record's: refused before anything is created or booted
-        let Err(err) = ensure(&h, None, Some("127.0.0.1")).await else {
+        let Err(err) = ensure(&h.kernel, None, Some("127.0.0.1")) else {
             panic!("a bind the record does not hold is refused")
         };
         assert!(
@@ -381,7 +391,7 @@ pub(crate) mod canvas_tree_tests {
         let plain = scratch("bind-refused-default");
         let h2 = harness(&plain);
         recorded_web(&h2, json!({})).await;
-        let Err(err) = ensure(&h2, None, Some("0.0.0.0")).await else {
+        let Err(err) = ensure(&h2.kernel, None, Some("0.0.0.0")) else {
             panic!("refused")
         };
         assert!(
@@ -392,13 +402,32 @@ pub(crate) mod canvas_tree_tests {
         let legacy = scratch("bind-refused-legacy");
         let h3 = harness(&legacy);
         recorded_web(&h3, json!({"host": "0.0.0.0"})).await;
-        let Err(err) = ensure(&h3, None, Some("127.0.0.1")).await else {
+        let Err(err) = ensure(&h3.kernel, None, Some("127.0.0.1")) else {
             panic!("refused")
         };
         assert!(err.contains("still binds 0.0.0.0"), "{err}");
         let _ = std::fs::remove_dir_all(&dir);
         let _ = std::fs::remove_dir_all(&plain);
         let _ = std::fs::remove_dir_all(&legacy);
+    }
+
+    /// #920: `ensure` waits for nothing; it reads the port the record holds when it runs,
+    /// which is at the `web` boot's settle. A record still asking for port `0` (its
+    /// listener has not recorded the bound port) names no URL; once the port is recorded,
+    /// the port check passes.
+    #[tokio::test]
+    async fn ensure_reads_the_port_the_record_holds_and_none_while_it_asks_for_zero() {
+        let dir = scratch("port-zero");
+        let h = harness(&dir);
+        recorded_web(&h, json!({"port": 0})).await;
+        let Err(err) = ensure(&h.kernel, None, None) else { panic!("no port yet") };
+        assert!(err.contains("has no port"), "{err}");
+        let mut m = Map::new();
+        m.insert("port".into(), json!(8123));
+        fantastic_kernel::test_support::update(&h.kernel, &KernelId::from(WEB_ID), m);
+        let Err(err) = ensure(&h.kernel, None, None) else { panic!("the harness seeds no canvas page") };
+        assert!(!err.contains("port"), "the recorded port passes: {err}");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[tokio::test]

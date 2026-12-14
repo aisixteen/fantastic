@@ -156,13 +156,13 @@ pub trait Panel {
     }
 }
 
-/// Build the panel of `kind` for `agent`.
-pub fn make(kind: PanelKind, agent: &AgentId) -> Box<dyn Panel> {
+/// Build the panel of `kind` for `agent`; `client` is this shell's client id.
+pub fn make(kind: PanelKind, agent: &AgentId, client: &str) -> Box<dyn Panel> {
     match kind {
         PanelKind::Terminal => Box::new(terminal::TerminalPanel::new(agent.clone())),
         PanelKind::Generic => Box::new(generic::GenericPanel::new(agent.clone())),
         PanelKind::Setup => Box::new(setup::SetupPanel::new()),
-        PanelKind::Ratatui => Box::new(ratatui_panel::RatatuiPanel::new(agent.clone())),
+        PanelKind::Ratatui => Box::new(ratatui_panel::RatatuiPanel::new(agent.clone(), client)),
     }
 }
 
@@ -183,10 +183,10 @@ mod tests {
         let a: AgentId = "x".into();
         let mut labels = std::collections::HashSet::new();
         for k in [PanelKind::Terminal, PanelKind::Generic, PanelKind::Setup, PanelKind::Ratatui] {
-            assert_eq!(make(k, &a).kind(), k);
+            assert_eq!(make(k, &a, "me_tab").kind(), k);
             assert!(labels.insert(k.label()), "{}", k.label());
         }
-        let n = make(PanelKind::Ratatui, &a).needs();
+        let n = make(PanelKind::Ratatui, &a, "me_tab").needs();
         assert!(!n.rows && n.watch);
     }
 

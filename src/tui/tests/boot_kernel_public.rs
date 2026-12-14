@@ -99,11 +99,11 @@ async fn boot_kernel_boots_and_stops_a_folder_in_process() {
     // 1. a seeded record naming an extra bundle is a live agent
     let a = seeded("a", "agents:\n  - id: probe\n    handler_module: boot_probe.tools\n");
     std::env::set_current_dir(&a).unwrap();
-    let k = boot_kernel(&a.join(".fantastic"), &a, EXTRAS, None, None).await.expect("boots");
+    let k = booted(&a.join(".fantastic"), &a, EXTRAS, None, None, fantastic_tui::done(|()| async {})).await.expect("boots");
     assert!(k.exists("probe"), "the extra's record is a live agent");
 
     // 4. a second boot of the same folder while the first runs is refused with the lock error
-    let again = boot_kernel(&a.join(".fantastic"), &a, EXTRAS, None, None).await.err().expect("refused");
+    let again = booted(&a.join(".fantastic"), &a, EXTRAS, None, None, fantastic_tui::done(|()| async {})).await.err().expect("refused");
     assert!(again.to_lowercase().contains("lock"), "{again}");
 
     // 6. the booted kernel serves its MCP channel (`fantastic send` / `fantastic mcp` reach it)
@@ -116,7 +116,7 @@ async fn boot_kernel_boots_and_stops_a_folder_in_process() {
     stop_kernel(&k).await;
     #[cfg(unix)]
     assert!(!channel.exists(), "stop removed the MCP channel's socket");
-    let k = boot_kernel(&a.join(".fantastic"), &a, EXTRAS, None, None).await.expect("boots again");
+    let k = booted(&a.join(".fantastic"), &a, EXTRAS, None, None, fantastic_tui::done(|()| async {})).await.expect("boots again");
     #[cfg(unix)]
     assert!(std::os::unix::net::UnixStream::connect(&channel).is_ok(), "the second boot serves the channel again");
     stop_kernel(&k).await;
@@ -125,20 +125,26 @@ async fn boot_kernel_boots_and_stops_a_folder_in_process() {
     let b = seeded("b", STOCK);
     std::env::set_current_dir(&b).unwrap();
     let port = free_port();
-    let k = boot_kernel(&b.join(".fantastic"), &b, &[], Some(port), None).await.expect("boots");
+    let k = booted(&b.join(".fantastic"), &b, &[], Some(port), None, fantastic_tui::done(|()| async {})).await.expect("boots");
     assert!(accepts(port).await, "the web host listens on the given port");
     stop_kernel(&k).await;
     assert!(std::net::TcpListener::bind(("127.0.0.1", port)).is_ok(), "stop released the port");
 
     // 5. the stock port-less `web`, no port given: it listens, the record holds the port, a
-    // second boot reuses it
+    // second boot reuses it. NOTHING WAITS FOR THE LISTENER (#920): the boot returns, and
+    // the port is learned from `served`, the web boot's settle
     let c = seeded("c", STOCK);
     std::env::set_current_dir(&c).unwrap();
-    let k = boot_kernel(&c.join(".fantastic"), &c, &[], None, None).await.expect("boots");
-    let picked = recorded_port(&k).expect("the record now holds a port");
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    let served = fantastic_tui::done(move |()| async move {
+        let _ = tx.send(());
+    });
+    let k = booted(&c.join(".fantastic"), &c, &[], None, None, served).await.expect("boots");
+    tokio::time::timeout(std::time::Duration::from_secs(60), rx).await.expect("served (hang guard)").expect("served once");
+    let picked = recorded_port(&k).expect("by the web's settle the record holds a port");
     assert!(accepts(picked as u16).await, "it listens on the picked port");
     stop_kernel(&k).await;
-    let k = boot_kernel(&c.join(".fantastic"), &c, &[], None, None).await.expect("boots again");
+    let k = booted(&c.join(".fantastic"), &c, &[], None, None, fantastic_tui::done(|()| async {})).await.expect("boots again");
     assert_eq!(recorded_port(&k), Some(picked), "a later run reuses it");
     assert!(accepts(picked as u16).await);
     stop_kernel(&k).await;
@@ -147,4 +153,22 @@ async fn boot_kernel_boots_and_stops_a_folder_in_process() {
     for p in [&a, &b, &c, &home] {
         let _ = std::fs::remove_dir_all(p);
     }
+}
+
+/// [`boot_kernel`], its start taken: the kernel once it is up and its agents booted, or why
+/// not (#920: the boot does not wait; this test is the host that takes the message).
+async fn booted(
+    state: &std::path::Path,
+    work: &std::path::Path,
+    extras: &[fantastic_tui::Extra],
+    port: Option<u16>,
+    bind: Option<String>,
+    served: fantastic_tui::Done<()>,
+) -> Result<std::sync::Arc<fantastic_kernel::Kernel>, String> {
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    let started = fantastic_tui::done(move |r: Result<std::sync::Arc<fantastic_kernel::Kernel>, String>| async move {
+        let _ = tx.send(r);
+    });
+    boot_kernel(state, work, extras, port, bind, started, served).await;
+    tokio::time::timeout(std::time::Duration::from_secs(120), rx).await.expect("started (hang guard)").expect("started once")
 }

@@ -54,8 +54,8 @@ async fn web_call_send_answers_like_send() {
     let keys = |v: &Value| v.as_object().map(|o| o.keys().cloned().collect::<Vec<_>>()).unwrap_or_default();
     assert_eq!(keys(&r), keys(&direct), "{r} / {direct}");
     // the send's own arguments are checked as the verb checks them
-    let bad = web(&kernel, &chat, json!({"type": "send"})).await;
-    let bad_direct = call(&kernel, chat.as_str(), json!({"type": "send"})).await;
+    let bad = web(&kernel, &chat, json!({"type": "send", "client_id": "cli"})).await;
+    let bad_direct = call(&kernel, chat.as_str(), json!({"type": "send", "client_id": "cli"})).await;
     assert_eq!(bad, bad_direct);
     assert!(bad.get("error").is_some(), "{bad}");
 }

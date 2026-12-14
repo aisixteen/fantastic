@@ -51,17 +51,22 @@ async fn every_verb_is_checked_by_its_declaration() {
         let r = op(&k, "mcp", json!({"type": v.name, "zzz_unknown": 1})).await;
         assert_eq!(why(&r), (Some("bad_arg"), Some("zzz_unknown")), "{}: {r}", v.name);
     }
-    for (verb, arg) in [("inbound_send", "items"), ("inquiry", "text"), ("answer_inquiry", "answer")] {
-        let r = op(&k, "mcp", json!({"type": verb})).await;
-        assert_eq!(why(&r), (Some("missing_arg"), Some(arg)), "{verb}: {r}");
+    for (p, arg) in [
+        (json!({"type": "inbound_send"}), "items"),
+        (json!({"type": "inquiry", "reply_client_id": "t1"}), "text"),
+        (json!({"type": "inquiry", "text": "q"}), "reply_client_id"),
+        (json!({"type": "answer_inquiry"}), "answer"),
+    ] {
+        let r = op(&k, "mcp", p.clone()).await;
+        assert_eq!(why(&r), (Some("missing_arg"), Some(arg)), "{p}: {r}");
     }
     // wrongly typed, never coerced
     for (p, arg) in [
         (json!({"type": "inbound_send", "items": "x"}), "items"),
-        (json!({"type": "inquiry", "text": 3}), "text"),
-        (json!({"type": "inquiry", "text": "  "}), "text"),
-        (json!({"type": "inquiry", "text": "q", "kind": "poll"}), "kind"),
-        (json!({"type": "inquiry", "text": "q", "options": []}), "options"),
+        (json!({"type": "inquiry", "text": 3, "reply_client_id": "t1"}), "text"),
+        (json!({"type": "inquiry", "text": "  ", "reply_client_id": "t1"}), "text"),
+        (json!({"type": "inquiry", "text": "q", "kind": "poll", "reply_client_id": "t1"}), "kind"),
+        (json!({"type": "inquiry", "text": "q", "options": [], "reply_client_id": "t1"}), "options"),
         (json!({"type": "inquiry", "text": "q", "reply_client_id": ""}), "reply_client_id"),
         (json!({"type": "inquiries", "asker": 5}), "asker"),
         (json!({"type": "answer_inquiry", "re": "7", "answer": "yes"}), "re"),
@@ -92,11 +97,11 @@ async fn inbound_send_sends_the_batch_as_the_leg() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_choice_question_keeps_its_options() {
     let k = setup().await;
-    let r = op(&k, "mcp", json!({"type": "inquiry", "text": "which?", "kind": "single", "options": ["a", "b"]})).await;
+    let r = op(&k, "mcp", json!({"type": "inquiry", "text": "which?", "kind": "single", "options": ["a", "b"], "reply_client_id": "t1"})).await;
     assert_eq!(r["accepted"], true, "{r}");
     let r = op(&k, "mcp", json!({"type": "inquiries"})).await;
     assert_eq!(r["inquiries"][0]["kind"], "single", "{r}");
-    assert_eq!(r["inquiries"][0]["reply_client_id"], "cli", "the declared default: {r}");
+    assert_eq!(r["inquiries"][0]["reply_client_id"], "t1", "the client it names: {r}");
     assert_eq!(r["inquiries"][0]["options"], json!(["a", "b"]), "{r}");
 }
 
