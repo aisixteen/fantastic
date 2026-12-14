@@ -106,9 +106,15 @@ if [ ! -x "$ESBUILD" ]; then
     exit 1
   fi
   echo "esbuild_pack.sh: building esbuild $ESBUILD_VERSION with $GO_TOOLCHAIN for ${PLAT}…" >&2
+  # Two builds of one checkout (cargo test and cargo clippy side by side) may both get here: each
+  # builds into its own dir and renames the binary into place, so neither sees a half-written one.
+  mkdir -p "$APP/tools/esbuild/$PLAT"
+  STAGE=$(mktemp -d "$APP/tools/esbuild/$PLAT/.build.XXXXXX")
   GOTOOLCHAIN=$GO_TOOLCHAIN CGO_ENABLED=0 GOFLAGS=-trimpath \
-    GOBIN="$APP/tools/esbuild/$PLAT" \
+    GOBIN="$STAGE" \
     go install "github.com/evanw/esbuild/cmd/esbuild@$ESBUILD_VERSION"
+  mv -f "$STAGE/esbuild$EXE" "$ESBUILD"
+  rm -rf "$STAGE"
 fi
 
 # ── integrity gate: refuse a tampered/unpinned packer ───────────────────────
