@@ -12,10 +12,25 @@ use std::collections::{BTreeMap, BTreeSet};
 /// The crates that hold the six agents: the bundles, and their pure models.
 const AGENT_CRATES: [&str; 2] = ["fantastic-system-agents", "fantastic-system"];
 
+/// The fewest packages the lockfile walk reads (the kiosk's lockfile holds hundreds today): a
+/// lockfile that reads as empty makes every closure empty and every absence true (#928).
+const MIN_PACKAGES: usize = 100;
+
 /// `Cargo.lock` as `package name -> the names it depends on`, every version of a name merged.
 fn graph() -> BTreeMap<String, BTreeSet<String>> {
     let lock = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.lock"))
         .expect("Cargo.lock: run `cargo build` first");
+    let out = parse(&lock);
+    assert!(
+        out.len() >= MIN_PACKAGES,
+        "the walk read {} packages, fewer than {MIN_PACKAGES}: a scan that reads nothing proves nothing",
+        out.len()
+    );
+    out
+}
+
+/// `lock` as `package name -> the names it depends on`, every version of a name merged.
+fn parse(lock: &str) -> BTreeMap<String, BTreeSet<String>> {
     let mut out: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
     let mut name = String::new();
     let mut in_deps = false;
@@ -98,4 +113,19 @@ fn the_kiosk_binary_has_all_six_agents() {
             "lock"
         ]
     );
+}
+
+/// THE NEGATIVE CONTROL of the two tests above (#928): on a planted lockfile where the base
+/// reaches an agent crate only through a middle crate, the closure holds it, and a root that
+/// does not reach it does not.
+#[test]
+fn a_planted_dependency_is_found_through_a_middle_crate() {
+    let lock = "[[package]]\nname = \"fantastic-tui\"\nversion = \"1\"\ndependencies = [\n \"mid\",\n]\n\n\
+[[package]]\nname = \"mid\"\nversion = \"1\"\ndependencies = [\n \"fantastic-system 0.1.0\",\n]\n\n\
+[[package]]\nname = \"fantastic-system\"\nversion = \"0.1.0\"\n\n\
+[[package]]\nname = \"alone\"\nversion = \"1\"\n";
+    let g = parse(lock);
+    assert!(closure(&g, "fantastic-tui").contains("fantastic-system"));
+    assert!(!closure(&g, "alone").contains("fantastic-system"));
+    assert_eq!(parse("").len(), 0, "an empty lockfile reads as no package, which the floor refuses");
 }
