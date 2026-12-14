@@ -13,7 +13,7 @@ use std::cell::RefCell;
 use std::collections::VecDeque;
 
 use crossterm::event::{KeyCode as K, KeyEvent, KeyModifiers};
-use fantastic_ratatui::{Call, draw, draw_refusal, fill_row, text_at, value_at, RatatuiBlock, RatatuiView, Replies, ViewState, Widget};
+use fantastic_ratatui::{Call, draw, draw_refusal, fill_client, fill_row, text_at, value_at, RatatuiBlock, RatatuiView, Replies, ViewState, Widget};
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Style};
 use ratatui::widgets::Paragraph;
@@ -44,6 +44,8 @@ struct Req {
 
 pub struct RatatuiPanel {
     agent: AgentId,
+    /// This shell's client id: what a `$client` argument of an input becomes.
+    client: String,
     /// The agent's view: `None` until the kernel answered, `Err` when it does not parse.
     view: Option<Result<RatatuiView, String>>,
     replies: Replies,
@@ -58,9 +60,10 @@ pub struct RatatuiPanel {
 }
 
 impl RatatuiPanel {
-    pub fn new(agent: AgentId) -> Self {
+    pub fn new(agent: AgentId, client: &str) -> Self {
         Self {
             agent,
+            client: client.to_string(),
             view: None,
             replies: Replies::new(),
             state: RefCell::new(ViewState::default()),
@@ -172,7 +175,10 @@ impl RatatuiPanel {
             if text.is_empty() {
                 return;
             }
-            let mut args = input.args.clone();
+            let mut args = match fill_client(&Value::Object(input.args.clone()), &self.client) {
+                Value::Object(m) => m,
+                _ => Map::new(),
+            };
             args.insert(input.arg.clone(), Value::from(text));
             self.state.borrow_mut().set_input(&b.id, "");
             Req { payload: Call { verb: input.verb.clone(), args }.payload(None), dest: input.into.clone().map_or(Dest::Reread, Dest::Block) }
@@ -403,7 +409,7 @@ mod tests {
     }
 
     fn panel() -> (RatatuiPanel, Vec<Cmd>) {
-        let mut p = RatatuiPanel::new("sched".into());
+        let mut p = RatatuiPanel::new("sched".into(), "me_tab");
         let mut out = Vec::new();
         p.set_view(fantastic_ratatui::parse(VIEW), &mut out);
         (p, out)
@@ -506,10 +512,10 @@ mod tests {
           "layout": {"direction": "Vertical", "constraints": [{"Length": 6}, {"Length": 4}]},
           "blocks": [
             {"id": "rows", "widget": "list", "title": "Rows", "read": {"verb": "list"}, "items": "rows", "item": [{"path": "text"}]},
-            {"id": "say", "widget": "paragraph", "title": "Say", "input": {"verb": "send", "arg": "text"}}
+            {"id": "say", "widget": "paragraph", "title": "Say", "input": {"verb": "send", "arg": "text", "args": {"client_id": "$client"}}}
           ]
         }"#;
-        let mut p = RatatuiPanel::new("sched".into());
+        let mut p = RatatuiPanel::new("sched".into(), "me_tab");
         let mut out = Vec::new();
         p.set_view(fantastic_ratatui::parse(SEND_VIEW), &mut out);
         assert_eq!(sent(&out), vec![json!({"type": "list"})]);
@@ -522,7 +528,7 @@ mod tests {
             }
             assert_eq!(p.on_key(key(K::Enter), cx, &mut out), Handled::Yes);
         });
-        assert_eq!(sent(&out), vec![json!({"type": "send", "text": "yo"})]);
+        assert_eq!(sent(&out), vec![json!({"type": "send", "text": "yo", "client_id": "me_tab"})]);
         // the reply to the send is not shown in a block; the read blocks are asked again
         let mut out = Vec::new();
         assert!(p.on_reply(&json!({"ok": true}), &mut out));
@@ -583,7 +589,7 @@ mod tests {
           ],
           "on": {"part_start": ["live"], "part_end": ["rows", "live"]}
         }"#;
-        let mut p = RatatuiPanel::new("chat".into());
+        let mut p = RatatuiPanel::new("chat".into(), "me_tab");
         let mut out = Vec::new();
         p.set_view(fantastic_ratatui::parse(LIVE_VIEW), &mut out);
         p.on_reply(&json!({"rows": []}), &mut Vec::new());

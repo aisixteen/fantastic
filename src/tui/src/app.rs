@@ -440,7 +440,7 @@ impl App {
     pub fn select(&mut self, agent: AgentId, kind: PanelKind) {
         let fresh = !self.panels.contains_key(&agent);
         if fresh {
-            let mut p = panel::make(kind, &agent);
+            let mut p = panel::make(kind, &agent, &self.cfg.client_id);
             if let (Some(r), Some(v)) = (p.as_any_mut().downcast_mut::<RatatuiPanel>(), self.views.get(&agent)) {
                 r.set_view(v.clone(), &mut self.out);
             }
