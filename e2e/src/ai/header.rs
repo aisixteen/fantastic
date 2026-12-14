@@ -114,11 +114,11 @@ pub fn reply(content: &str) -> Option<Reply> {
 }
 
 /// Every reply tag in `text`, wherever it stands (a scripted model reads a request's
-/// whole text, not one message's head).
+/// whole text, not one message's head); each `end` is an offset into `text`.
 #[must_use]
 pub fn replies_in(text: &str) -> Vec<Reply> {
     let open = header("reply");
-    text.match_indices(open).filter_map(|(at, _)| reply(&text[at..])).collect()
+    text.match_indices(open).filter_map(|(at, _)| reply(&text[at..]).map(|r| Reply { end: at + r.end, ..r })).collect()
 }
 
 /// The `[from …]` line opening `content`.
@@ -261,6 +261,8 @@ mod tests {
     fn replies_in_finds_every_tag_and_blocks_split_on_them() {
         let text = "[reply to 1 \u{b7} a r \u{b7} 1 of 2 in batch b]\none\n\n[reply to 2 \u{b7} a r \u{b7} 2 of 2 in batch b]\ntwo\n\nsame block";
         assert_eq!(replies_in(text).len(), 2);
+        let mid = "lead in\n[reply to 7 \u{b7} ex run] tail";
+        assert_eq!(&mid[replies_in(mid)[0].end..], " tail");
         let b = reply_blocks(text);
         assert_eq!(b.len(), 2);
         assert!(b[1].starts_with("[reply to 2") && b[1].ends_with("same block"));
