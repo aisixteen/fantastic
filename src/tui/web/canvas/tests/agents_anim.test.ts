@@ -41,7 +41,7 @@ vm.runInContext(`${src}\nthis.api = { sameStatus, animDelay, mount };`, ctx);
 const api = (ctx as unknown as { api: { sameStatus(p: unknown, a: string, ph: string): boolean; animDelay(now: number, period: number): string; mount(c: unknown): () => void } }).api;
 
 const node = (id: string) => ({ id, children: [] });
-const TREE = { id: "root", children: [node("chat_a"), node("chat_b"), node("notes")] };
+const TREE = { id: "root", children: [{ id: "chat_a", children: [node("notes")] }, node("chat_b")] };
 
 // mounts the view on a tree of two chats (chat_a thinking, chat_b at rest) and a tool; resolves
 // once its first rows are drawn
