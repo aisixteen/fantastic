@@ -281,3 +281,8 @@ test("the stock skins compile: day and dark are web, glass is native; dark's val
   assert.ok((glass.skin.values.get("color.surface.bezel") as ColorValue).alpha < 0.6);
   assert.deepEqual(glass.skin.values.get("radius.bezel") as Measure, { value: 20, unit: "px" });
 });
+
+test("the browser's widgets follow the skin: dark and glass are dark, day is light", async () => {
+  const { colorSchemeOf } = await import("../src/bundles/skin/apply.ts");
+  assert.deepEqual(["dark", "glass", "day"].map(colorSchemeOf), ["dark", "dark", "light"]);
+});

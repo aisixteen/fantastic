@@ -143,6 +143,11 @@ fn window(app: &AppHandle, args: &Args, backdrop: Backdrop) -> Result<(), String
         .transparent(backdrop != Backdrop::None)
         .initialization_script_for_all_frames(flag::script(sys::OS, sys::WEBVIEW, backdrop.flag()))
         .on_navigation(move |url| page::allowed(url, &shell.canvases()));
+    // ONE glass token set: a native material is always the dark one, whatever the OS
+    // appearance (a light look is the light skin, which the page paints itself).
+    if backdrop != Backdrop::None {
+        b = b.theme(Some(tauri::Theme::Dark));
+    }
     if let Some([r, g, bl]) = backdrop.window_color() {
         b = b.background_color(tauri::window::Color(r, g, bl, 255));
     }
