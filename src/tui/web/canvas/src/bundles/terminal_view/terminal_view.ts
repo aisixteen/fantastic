@@ -3,6 +3,8 @@ import { readShell } from "../shell.ts";
 import { attach as attachTo, launched, pressed, runLine, shortCmd, stoppedText } from "./last_cmd.ts";
 import type { TermState } from "./last_cmd.ts";
 import { earlyPlan, runEarly } from "./early.ts";
+import { cutOff, turns } from "./turns.ts";
+import type { Started } from "./turns.ts";
 import { skinNow } from "../skin/apply.ts";
 import { tint, tok } from "../skin/css.ts";
 import { xtermColor } from "../skin/tokens.ts";
@@ -412,7 +414,7 @@ async function startTerminal(ctx: RendererCtx, env: TerminalEnv): Promise<Unmoun
   tightFit();
 
   // START the program: the exec agent's `start` (acked with the job id, #839)
-  const startJob = async (): Promise<boolean> => {
+  const startJob = async (): Promise<Started> => {
     const r = (await call({
       type: "start",
       ...(argv.length ? { command: argv[0]!, args: argv.slice(1) } : {}),
@@ -421,11 +423,11 @@ async function startTerminal(ctx: RendererCtx, env: TerminalEnv): Promise<Unmoun
     const ran = r?.job_id;
     if (typeof ran !== "number") {
       term.write(`\r\n[${argv.length ? argv.join(" ") : "the login shell"} did not start: ${r?.error ?? JSON.stringify(r)}]\r\n`);
-      return false;
+      return cutOff(r) ? "cut" : "refused";
     }
     jobId = ran;
     done = false;
-    return true;
+    return "started";
   };
   const drainEarly = (covered: number): void => {
     runEarly(earlyPlan(early.splice(0), covered, jobId), draw, ended);
@@ -474,27 +476,29 @@ async function startTerminal(ctx: RendererCtx, env: TerminalEnv): Promise<Unmoun
     drainEarly(covered);
     drawLast();
   };
-  const press = async (run: boolean): Promise<void> => {
-    if (jobId !== undefined) return;
+  const start = async (run: boolean): Promise<Started> => {
     term.reset();
-    const ok = await startJob();
+    const r = await startJob();
     drainEarly(0);
-    if (!ok) return;
+    if (r !== "started") return r;
     if (run && last.cmd !== null && jobId !== undefined) void call({ type: "write", job_id: jobId, data: runLine(last.cmd) });
     last = pressed(last);
     drawLast();
+    return r;
   };
+  // ▶ and the re-attach take turns; a ▶ the dropping socket cut off goes again (`turns.ts`, #1108)
+  const turn = turns({ attach, start, running: () => jobId !== undefined });
   (over.querySelector(".start") as HTMLElement).addEventListener("click", (e) => {
     e.stopPropagation();
-    void press(false);
+    void turn.press(false);
   });
   (over.querySelector(".again") as HTMLElement).addEventListener("click", (e) => {
     e.stopPropagation();
-    void press(true);
+    void turn.press(true);
   });
-  await attach(false);
+  await turn.attach(false);
   // the socket came back (the host restarted, perhaps): attach again
-  const offBack = env.onReconnect(() => void attach(true));
+  const offBack = env.onReconnect(() => void turn.attach(true));
 
   return () => {
     offChoice();

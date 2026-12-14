@@ -566,16 +566,8 @@ pub async fn step(run: &Value, page: &Page, host: &mut Host, cwd: &Path, url: &s
         // after a restart the page draws the terminal anew: its part is waited for
         let target = ui.cell(&id).part(part);
         ui.until(30.0, || async { target.shown().await }).await?;
-        // a press that lands while the page re-attaches to the restarted host is lost (the stopped
-        // overlay stays up; #1108): the person presses again, until the button goes away
-        for _ in 0..3 {
-            if let Err(e) = target.click().await {
-                bad.push(format!("nothing shown to click at {part}: {e}"));
-                break;
-            }
-            if part != "terminal-start" || ui.until(15.0, || async { Ok(!target.shown().await?) }).await? {
-                break;
-            }
+        if let Err(e) = target.click().await {
+            bad.push(format!("nothing shown to click at {part}: {e}"));
         }
     }
     if pick_hidden {
