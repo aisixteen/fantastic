@@ -381,6 +381,8 @@ pub struct StdioRecord {
     pub clock: fantastic_ai::record::StreamClock,
     /// How the conversation is kept in the model's view.
     pub caching: Option<fantastic_ai::record::CachingMode>,
+    /// Which of our own call forms a model with no native dialect is written in: `json` (absent) or `xml`.
+    pub call_form: Option<fantastic_ai::record::CallForm>,
     /// The memory store agent that keeps this agent's settings (e.g. a ram_store).
     pub memory_store_id: String,
     /// The fields every provider takes.

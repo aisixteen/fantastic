@@ -224,7 +224,7 @@ fn the_record_is_a_store_and_the_window() {
     let declared = fantastic_kernel::verbs::record_fields(&RECORD);
     let fields = declared["fields"].as_array().unwrap();
     let names: Vec<&str> = fields.iter().map(|f| f["name"].as_str().unwrap()).collect();
-    assert_eq!(names, ["caching", "memory_store_id", "context_window", "prices"]);
+    assert_eq!(names, ["caching", "call_form", "memory_store_id", "context_window", "prices"]);
 }
 
 /// #970: `prices` has Anthropic's shape; an entry missing a base price, or a negative
