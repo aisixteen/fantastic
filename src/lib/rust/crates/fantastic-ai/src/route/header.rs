@@ -41,6 +41,8 @@ pub struct Vouched {
 pub struct ReplyTag {
     /// The dispatched call's id; none for `-`.
     pub pid: Option<RowId>,
+    /// The pid exactly as written (`-` when nothing dispatched): what a block is keyed on.
+    pub token: String,
     /// The agent the call went to.
     pub target: String,
     /// The verb it ran.
@@ -113,6 +115,7 @@ pub fn reply(g: &Grammar, content: &str) -> Option<ReplyTag> {
     Some(ReplyTag {
         // "-" when nothing dispatched: absent, not zero.
         pid: c.name("pid").and_then(|m| m.as_str().parse().ok()),
+        token: c.name("pid")?.as_str().to_string(),
         target: c.name("target")?.as_str().to_string(),
         verb: c.name("verb")?.as_str().to_string(),
         title: c.name("title").map(|m| m.as_str().to_string()),
@@ -123,6 +126,12 @@ pub fn reply(g: &Grammar, content: &str) -> Option<ReplyTag> {
         },
         end: c.get(0)?.end(),
     })
+}
+
+/// Every reply tag in `content`, wherever it stands (a row may open with other text).
+#[must_use]
+pub fn replies(g: &Grammar, content: &str) -> Vec<ReplyTag> {
+    content.match_indices(g.header("reply")).filter_map(|(at, _)| reply(g, &content[at..])).collect()
 }
 
 /// One message into its reply blocks. A message with no tag is one block.

@@ -483,9 +483,12 @@ pub fn chain_text(rows: &[Value], chain: &[usize]) -> String {
     s.chars().take(SUMMARY_INPUT_CAP).collect()
 }
 
-/// The title a rendered row's reply tag carries, if any: 1 to 140 characters.
+/// The title of the first reply tag in a rendered row (wherever it stands: a row may open
+/// with other text) that carries one of 1 to 140 characters.
 #[must_use]
 pub fn quoted_title(content: &str) -> Option<String> {
-    let t = crate::route::header::reply(crate::grammar::Grammar::shipped(), content)?.title?;
-    (1..=140).contains(&t.chars().count()).then_some(t)
+    crate::route::header::replies(crate::grammar::Grammar::shipped(), content)
+        .into_iter()
+        .filter_map(|t| t.title)
+        .find(|t| (1..=140).contains(&t.chars().count()))
 }
