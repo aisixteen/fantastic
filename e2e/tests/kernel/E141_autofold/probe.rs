@@ -125,7 +125,7 @@ async fn history(hk: &HostKernel) -> Result<Vec<Value>> {
 }
 
 async fn run(hk: &HostKernel, m: &Mock, c: &mut Checks, label: &str, text: &str, want: usize) -> Result<Vec<Request>> {
-    let out = hk.send(AI, json!({"type": "send", "text": text})).await?;
+    let out = hk.send(AI, json!({"type": "send", "client_id": "cli", "text": text})).await?;
     c.need(!truthy(&out["error"]), format!("{label}: the send is accepted: {}", short(&out, 200)));
     passes_at_least(m, want, B90).await;
     c.need(idle(hk, &[AI], B90).await?, format!("{label}: the chain settles"));

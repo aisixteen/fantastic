@@ -172,7 +172,7 @@ async fn steps(hk: &HostKernel, m: &Mock, mb: &Mock, c: &mut Checks) -> Result<(
     // ── A · three failed attempts: the harness stops the pass ─────────────
     m.reply_all(std::iter::repeat_n(foreign.clone(), 12));
     mb.reply(&[&ask, DONE, DONE]);
-    let out = hk.send(BOSS, json!({"type": "send", "text": "go A"})).await?;
+    let out = hk.send(BOSS, json!({"type": "send", "client_id": "cli", "text": "go A"})).await?;
     c.need(!truthy(&out["error"]), format!("the send is accepted: {}", short(&out, 200)));
     passes_at_least(m, ATTEMPTS, B90).await;
     c.need(idle(hk, &[AI, BOSS], B90).await?, "A: the chains settle");
@@ -210,7 +210,7 @@ async fn steps(hk: &HostKernel, m: &Mock, mb: &Mock, c: &mut Checks) -> Result<(
     }
     script.extend([foreign.clone(), foreign.clone(), DONE.to_string()]);
     m.reply_all(script);
-    let out = hk.send(AI, json!({"type": "send", "text": "go B"})).await?;
+    let out = hk.send(AI, json!({"type": "send", "client_id": "cli", "text": "go B"})).await?;
     c.need(!truthy(&out["error"]), format!("B: the send is accepted: {}", short(&out, 200)));
     passes_at_least(m, 30, B90).await;
     c.need(idle(hk, &[AI, BOSS], B90).await?, "B: the chain settles");
@@ -240,7 +240,7 @@ async fn steps(hk: &HostKernel, m: &Mock, mb: &Mock, c: &mut Checks) -> Result<(
         &format!("<think>PLAN-{token} then invoke</think>Sending it.\n<invoke name=\"send\">"),
         &format!("<think>KEEP-{token}</think>Done here.\n{DONE}"),
     ]);
-    let out = hk.send(AI, json!({"type": "send", "text": "go C"})).await?;
+    let out = hk.send(AI, json!({"type": "send", "client_id": "cli", "text": "go C"})).await?;
     c.need(!truthy(&out["error"]), format!("C: the send is accepted: {}", short(&out, 200)));
     passes_at_least(m, 2, B90).await;
     c.need(idle(hk, &[AI, BOSS], B90).await?, "C: the chain settles");

@@ -66,7 +66,7 @@ use anyhow::Result;
 /// The kernel this shell is built on, re-exported so an embedder writes its
 /// bundles against the SAME crate (`fantastic_tui::fantastic_kernel::bundle::Bundle`).
 pub use fantastic_kernel;
-/// A flow's answer, run once when it ends ([`boot_kernel`]'s `served`).
+/// A flow's answer, run once when it ends ([`boot_kernel`]'s `started` and `served`).
 pub use fantastic_host::cps::{done, Done};
 pub use fantastic_kernel::BundleRegistry;
 /// Seed a directory like the `fantastic` CLI's first run: writes the blueprint
@@ -88,8 +88,8 @@ pub use recipe::{bind_of, port_of};
 
 /// BOOT ONE STATE FOLDER IN THIS PROCESS: the stock registry plus `extras`, the kernel's start, the
 /// folder's recorded agents booted and the grant watch started: the same boot the modes run
-/// (`kern::host::boot_all`), with no canvas. Returns the running kernel; end it with
-/// [`stop_kernel`]. It serves the kernel's MCP channel, as every kernel-owning process does. It never seeds: the caller has run [`seed_dir_with`]. `web_port` /
+/// (`kern::host::boot_all`), with no canvas. End the kernel with [`stop_kernel`]. It serves
+/// the kernel's MCP channel, as every kernel-owning process does. It never seeds: the caller has run [`seed_dir_with`]. `web_port` /
 /// `web_bind` are what `--port` / `--host` pass: set on the folder's recorded `web` before its
 /// listener boots (a `web` with no port and none given picks a free one and records it); with
 /// no `web` record in the folder they are refused. A folder a kernel already holds is refused
@@ -97,24 +97,37 @@ pub use recipe::{bind_of, port_of};
 /// `state_dir()` and `work_dir()`: its records and loader live in the first, the
 /// bundles clamp their non-state paths against the second.
 ///
-/// NOTHING WAITS FOR THE LISTENER (#920): this returns once the kernel is up; `served` runs
-/// once, from the `web` boot's settle (at once with no `web`), when the `web` record holds
-/// the port it listens on. A web boot that was refused is a warning in the kernel log.
+/// NOTHING WAITS (#920): `started` runs once, with the running kernel once it is up and its
+/// agents booted, or why it is not; `served` runs once, from the `web` boot's settle (at once
+/// with no `web`), when the `web` record holds the port it listens on. A web boot that was
+/// refused is a warning in the kernel log.
 pub async fn boot_kernel(
     state_dir: &std::path::Path,
     work_dir: &std::path::Path,
     extras: &[Extra],
     web_port: Option<u16>,
     web_bind: Option<String>,
+    started: Done<Result<std::sync::Arc<fantastic_kernel::Kernel>, String>>,
     served: Done<()>,
-) -> Result<std::sync::Arc<fantastic_kernel::Kernel>, String> {
+) {
     let paths = env::Paths::of(state_dir.to_path_buf(), work_dir.to_path_buf());
-    paths.refuse_the_home()?;
+    if let Err(e) = paths.refuse_the_home() {
+        return started(Err(e)).await;
+    }
+    let cli = paths.cli.clone();
     let on_served = done(move |_: Result<Option<kern::web::Urls>, String>| async move { served(()).await });
-    let host = kern::host::boot_all(&paths, extras, web_port, web_bind, false, on_served).await?;
-    // every process that owns a kernel serves its MCP channel (`fantastic send`, `fantastic mcp`)
-    mcp::listen(mcp::Served::new(std::sync::Arc::clone(&host)), &paths.cli)?;
-    Ok(std::sync::Arc::clone(&host.kernel))
+    let on_started = done(move |r: Result<std::sync::Arc<fantastic_host::Host>, String>| async move {
+        let host = match r {
+            Ok(h) => h,
+            Err(e) => return started(Err(e)).await,
+        };
+        // every process that owns a kernel serves its MCP channel (`fantastic send`, `fantastic mcp`)
+        if let Err(e) = mcp::listen(mcp::Served::new(std::sync::Arc::clone(&host)), &cli) {
+            return started(Err(e)).await;
+        }
+        started(Ok(std::sync::Arc::clone(&host.kernel))).await;
+    });
+    kern::host::boot_all(&paths, extras, web_port, web_bind, false, on_started, on_served).await;
 }
 
 /// STOP A KERNEL [`boot_kernel`] returned, in the kernel's order: the pages, the drain, the

@@ -204,7 +204,7 @@ async fn verb(kernel: &Arc<Kernel>, agent: &AgentId, payload: Value) -> Value {
 async fn say(kernel: &Arc<Kernel>, agent: &AgentId, text: &str) {
     // the life's own change events wake it (no poll)
     assert!(crate::tests::settle(kernel).await, "the chain never ended");
-    let r = verb(kernel, agent, json!({"type": "send", "text": text})).await;
+    let r = verb(kernel, agent, json!({"type": "send", "client_id": "cli", "text": text})).await;
     assert!(r.get("error").is_none(), "{r}");
     // the life's own change events wake it (no poll)
     assert!(crate::tests::settle(kernel).await, "the chain never ended");

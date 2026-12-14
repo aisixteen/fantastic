@@ -69,7 +69,7 @@ async fn a_chat_paused_before_a_restart_is_paused_in_the_agent_list_after_it() {
     std::env::set_current_dir(&dir).unwrap();
     let state = dir.join(".fantastic");
 
-    let k = boot_kernel(&state, &dir, &[], None, None, fantastic_tui::done(|()| async {})).await.expect("boots");
+    let k = booted(&state, &dir, &[], None, None, fantastic_tui::done(|()| async {})).await.expect("boots");
     let order = k.agent_ids();
     let at = |id: &str| order.iter().position(|a| a.as_str() == id).unwrap_or_else(|| panic!("`{id}` hydrated"));
     assert!(at(CHAT) < at("agents"), "the chat is registered ahead of the agent list: {order:?}");
@@ -78,7 +78,7 @@ async fn a_chat_paused_before_a_restart_is_paused_in_the_agent_list_after_it() {
     assert_eq!(phase_of(&k).await, json!({CHAT: "paused"}), "paused while running");
     stop_kernel(&k).await;
 
-    let k = boot_kernel(&state, &dir, &[], None, None, fantastic_tui::done(|()| async {})).await.expect("boots again");
+    let k = booted(&state, &dir, &[], None, None, fantastic_tui::done(|()| async {})).await.expect("boots again");
     assert_eq!(phase_of(&k).await, json!({CHAT: "paused"}), "the agent list heard the chat's boot");
     stop_kernel(&k).await;
 
@@ -86,4 +86,22 @@ async fn a_chat_paused_before_a_restart_is_paused_in_the_agent_list_after_it() {
     for p in [&dir, &home] {
         let _ = std::fs::remove_dir_all(p);
     }
+}
+
+/// [`boot_kernel`], its start taken: the kernel once it is up and its agents booted, or why
+/// not (#920: the boot does not wait; this test is the host that takes the message).
+async fn booted(
+    state: &std::path::Path,
+    work: &std::path::Path,
+    extras: &[fantastic_tui::Extra],
+    port: Option<u16>,
+    bind: Option<String>,
+    served: fantastic_tui::Done<()>,
+) -> Result<std::sync::Arc<fantastic_kernel::Kernel>, String> {
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    let started = fantastic_tui::done(move |r: Result<std::sync::Arc<fantastic_kernel::Kernel>, String>| async move {
+        let _ = tx.send(r);
+    });
+    boot_kernel(state, work, extras, port, bind, started, served).await;
+    tokio::time::timeout(std::time::Duration::from_secs(120), rx).await.expect("started (hang guard)").expect("started once")
 }

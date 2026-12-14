@@ -303,10 +303,11 @@ async fn inquiry_text_is_required_and_not_blank() {
     .await;
     assert_eq!(r["reason"], "missing_arg", "{r}");
     assert_eq!(r["arg"], "text", "{r}");
-    // the reply client defaults to `cli`
+    // the reply client is required: an inquiry names its client
     let r = call(&k, &id, json!({"type": "inquiry", "text": "q"})).await;
-    assert_eq!(r["accepted"], true, "{r}");
-    // an empty reply client is refused by name, not turned into `cli`
+    assert_eq!(r["reason"], "missing_arg", "{r}");
+    assert_eq!(r["arg"], "reply_client_id", "{r}");
+    // an empty reply client is refused by name
     let r = call(
         &k,
         &id,

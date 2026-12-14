@@ -54,7 +54,7 @@ async fn chat(hk: &HostKernel, c: &mut Checks, cid: &str, knobs: Value) -> Resul
 /// One pass of `cid`; the request the server saw (its `n`-th), or `{}`.
 async fn pass_of(hk: &HostKernel, c: &mut Checks, m: &Mock, cid: &str, text: &str, answer: &str, n: usize) -> Result<Value> {
     m.reply(&[&format!("{answer}{DONE}")]);
-    let out = hk.send(cid, json!({"type": "send", "text": text})).await?;
+    let out = hk.send(cid, json!({"type": "send", "client_id": "cli", "text": text})).await?;
     c.need(!truthy(&out["error"]), format!("{cid} accepts a send: {}", cut(&out.to_string(), 160)));
     let seen = passes_at_least(m, n, Duration::from_secs(60)).await;
     c.need(idle(hk, &[cid], Duration::from_secs(60)).await?, format!("{cid}'s pass settles"));

@@ -30,7 +30,7 @@ async fn boot(name: &str) -> (PathBuf, Arc<Kernel>) {
     let d = folder(name);
     assert_eq!(seed_dir_with(&d.join(".fantastic"), &[CHAT]), Ok(true));
     std::env::set_current_dir(&d).unwrap();
-    let k = boot_kernel(&d.join(".fantastic"), &d, &[], None, None, fantastic_tui::done(|()| async {})).await.expect("boots");
+    let k = booted(&d.join(".fantastic"), &d, &[], None, None, fantastic_tui::done(|()| async {})).await.expect("boots");
     (d, k)
 }
 
@@ -128,7 +128,7 @@ async fn the_readme_names_the_live_paths_and_is_rewritten_each_boot() {
     }
     stop_kernel(&k).await;
     std::fs::write(&readme, "x").unwrap();
-    let k = boot_kernel(&d.join(".fantastic"), &d, &[], None, None, fantastic_tui::done(|()| async {})).await.expect("boots again");
+    let k = booted(&d.join(".fantastic"), &d, &[], None, None, fantastic_tui::done(|()| async {})).await.expect("boots again");
     for _ in 0..3000 {
         if std::fs::read_to_string(&readme).is_ok_and(|t| t != "x") {
             break;
@@ -158,7 +158,7 @@ async fn boot_far(name: &str) -> (PathBuf, PathBuf, PathBuf, Arc<Kernel>) {
     std::fs::create_dir_all(&work).unwrap();
     std::fs::write(work.join("in_work.txt"), "x").unwrap();
     assert_eq!(seed_dir_with(&state, &[]), Ok(true));
-    let k = boot_kernel(&state, &work, &[], None, None, fantastic_tui::done(|()| async {})).await.expect("boots");
+    let k = booted(&state, &work, &[], None, None, fantastic_tui::done(|()| async {})).await.expect("boots");
     (t, state, work, k)
 }
 
@@ -200,4 +200,22 @@ async fn exec_and_files_resolve_against_a_workdir_far_from_the_state() {
     }
     stop_kernel(&k).await;
     let _ = std::fs::remove_dir_all(&t);
+}
+
+/// [`boot_kernel`], its start taken: the kernel once it is up and its agents booted, or why
+/// not (#920: the boot does not wait; this test is the host that takes the message).
+async fn booted(
+    state: &std::path::Path,
+    work: &std::path::Path,
+    extras: &[fantastic_tui::Extra],
+    port: Option<u16>,
+    bind: Option<String>,
+    served: fantastic_tui::Done<()>,
+) -> Result<std::sync::Arc<fantastic_kernel::Kernel>, String> {
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    let started = fantastic_tui::done(move |r: Result<std::sync::Arc<fantastic_kernel::Kernel>, String>| async move {
+        let _ = tx.send(r);
+    });
+    boot_kernel(state, work, extras, port, bind, started, served).await;
+    tokio::time::timeout(std::time::Duration::from_secs(120), rx).await.expect("started (hang guard)").expect("started once")
 }

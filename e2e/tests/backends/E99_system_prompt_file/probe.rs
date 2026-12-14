@@ -94,7 +94,7 @@ impl Env<'_> {
         let before = self.stub.passes().len();
         // the pass is followed to its end (sends run in order, #865): a send made while the
         // last pass still runs queues behind it, and its `done` would end the next follow
-        run_pass(&self.hk, "ai", json!({"type": "send", "text": "go"}), 15.0).await?;
+        run_pass(&self.hk, "ai", json!({"type": "send", "client_id": "cli", "text": "go"}), 15.0).await?;
         let seen = self.stub.passes();
         if seen.len() <= before {
             return Ok("<no request>".into());
@@ -112,7 +112,7 @@ impl Env<'_> {
     /// (`error`), no model request.
     async fn failed_pass(&self, c: &mut Checks) -> Result<String> {
         let before = self.stub.passes().len();
-        let out = run_pass(&self.hk, "ai", json!({"type": "send", "text": "go"}), 15.0).await?;
+        let out = run_pass(&self.hk, "ai", json!({"type": "send", "client_id": "cli", "text": "go"}), 15.0).await?;
         // the pass's own `failed` status is the later event: a pass builds its block before
         // it asks the model, so a request of this pass would stand before that status
         c.need(self.stub.passes().len() == before, "the model was not called on another block");

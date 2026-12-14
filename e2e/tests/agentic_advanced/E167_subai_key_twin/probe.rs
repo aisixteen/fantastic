@@ -112,7 +112,7 @@ async fn main(ctx: Ctx) -> Result<Outcome> {
 async fn build(hk: &HostKernel, b: &Mock, c: &mut Checks, script: &[String]) -> Result<()> {
     let start = b.pass_count();
     b.reply_all(script.iter().cloned());
-    let out = wire::send(hk, AI, json!({"type": "send", "text": "Build the routine."})).await?;
+    let out = wire::send(hk, AI, json!({"type": "send", "client_id": "cli", "text": "Build the routine."})).await?;
     c.need(out["accepted"] == true, format!("the builder's send is accepted: {}", short(&out, 300)));
     // the send is acked at once (#795): the chain is over once every scripted answer was
     // asked for and nothing of the twin runs
@@ -132,7 +132,7 @@ async fn build(hk: &HostKernel, b: &Mock, c: &mut Checks, script: &[String]) -> 
 /// a failed pass raises out of the send.
 async fn tick(hk: &HostKernel, h: &Mock, c: &mut Checks, refused: bool) -> Result<(Vec<Request>, String)> {
     let start = h.requests().len();
-    let out = run_pass(hk, SUB_AI, json!({"type": "send", "text": "tick"}), 60.0).await?;
+    let out = run_pass(hk, SUB_AI, json!({"type": "send", "client_id": "cli", "text": "tick"}), 60.0).await?;
     if refused {
         c.need(out.error.as_deref().unwrap_or("").contains(FAILED), format!("the tick fails on the key store ({FAILED}): {}", out.note(300)));
     } else {

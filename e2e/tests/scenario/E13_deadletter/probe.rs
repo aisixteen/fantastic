@@ -174,7 +174,7 @@ async fn steps(hk: &mut HostKernel, spec: &KernelSpec, lead_m: &Mock, work_m: &M
     let wcan = if wcan.is_null() { json!({}) } else { wcan };
     let hand = hk.create(json!({"parent_id": "rest", "handler_module": "user_probe.tools", "id": "worker_hand", "answer": "no", "can": wcan})).await?;
     c.need(hand["id"] == "worker_hand", format!("create worker_hand: {}", short(&hand, 200)));
-    let r = hk.send("worker_hand", json!({"type": "send", "target": LEAD, "payload": {"type": "send", "text": "x"}})).await?;
+    let r = hk.send("worker_hand", json!({"type": "send", "target": LEAD, "payload": {"type": "send", "client_id": "cli", "text": "x"}})).await?;
     c.need(
         r.get("sent").is_some() && is_unknown(&r["result"], LEAD),
         format!("worker → lead send is the unknown answer: {}", short(&r, 200)),
@@ -183,7 +183,7 @@ async fn steps(hk: &mut HostKernel, spec: &KernelSpec, lead_m: &Mock, work_m: &M
     c.need(!truthy(&r["error"]), format!("delete worker_hand: {}", short(&r, 200)));
 
     // 1 · the worker is busy on a slow answer
-    let busy = hk.send(WORKER, json!({"type": "send", "text": "work on something slow"})).await?;
+    let busy = hk.send(WORKER, json!({"type": "send", "client_id": "cli", "text": "work on something slow"})).await?;
     c.need(busy["accepted"] == true, format!("the worker's message is acked: {}", short(&busy, 200)));
     let gen = until(Duration::from_secs(20), || async { Ok(truthy(&hk.send(WORKER, json!({"type": "status"})).await?["generating"])) }).await?;
     c.need(gen, "the worker is generating (busy)");
@@ -220,7 +220,7 @@ async fn steps(hk: &mut HostKernel, spec: &KernelSpec, lead_m: &Mock, work_m: &M
         Some(DONE.to_string())
     });
     let t_ping = std::time::Instant::now();
-    hk.send(LEAD, json!({"type": "send", "text": format!("Ping the worker ({token}).")})).await?;
+    hk.send(LEAD, json!({"type": "send", "client_id": "cli", "text": format!("Ping the worker ({token}).")})).await?;
     let have = until(Duration::from_secs(30), || async { Ok(!ack_row(hk).await?.is_empty()) }).await?;
     let took = t_ping.elapsed().as_secs_f64();
     let told = if have { ack_row(hk).await? } else { String::new() };
@@ -238,7 +238,7 @@ async fn steps(hk: &mut HostKernel, spec: &KernelSpec, lead_m: &Mock, work_m: &M
 
     // 4 · a call past its deadline: the dead letter, and the lead is told its id
     let seen_l = lead_m.pass_count();
-    hk.send(LEAD, json!({"type": "send", "text": format!("Take a nap ({token}).")})).await?;
+    hk.send(LEAD, json!({"type": "send", "client_id": "cli", "text": format!("Take a nap ({token}).")})).await?;
     let got: Vec<_> = passes_at_least(lead_m, seen_l + 2, Duration::from_secs(60)).await.into_iter().skip(seen_l).collect();
     let second = got.get(1).map(last_user).unwrap_or_default();
     let note = Regex::new(&format!(r"your message to {SLOWP} hit its 3\.0s deadline → dead letter (\d+); resend or drop")).expect("regex").is_match(&second);
@@ -294,7 +294,7 @@ async fn steps(hk: &mut HostKernel, spec: &KernelSpec, lead_m: &Mock, work_m: &M
         }
         Some(DONE.to_string())
     });
-    hk.send(LEAD, json!({"type": "send", "text": format!("Take a nap again ({token2}).")})).await?;
+    hk.send(LEAD, json!({"type": "send", "client_id": "cli", "text": format!("Take a nap again ({token2}).")})).await?;
     let got: Vec<_> = passes_at_least(lead_m, seen_l + 2, Duration::from_secs(60)).await.into_iter().skip(seen_l).collect();
     let second = got.get(1).map(last_user).unwrap_or_default();
     let note = Regex::new(r"hit its 3\.0s deadline → dead letter (\d+); resend or drop").expect("regex").captures(&second).map(|m| m[1].to_string());
@@ -315,7 +315,7 @@ async fn steps(hk: &mut HostKernel, spec: &KernelSpec, lead_m: &Mock, work_m: &M
     *hk = HostKernel::boot(spec, work).await?;
     c.need(work.join(DB).is_file(), format!("the ledger file is still on disk: {DB}"));
     let seen_l = lead_m.pass_count();
-    hk.send(LEAD, json!({"type": "send", "text": "Check the ledger, then deal with it."})).await?;
+    hk.send(LEAD, json!({"type": "send", "client_id": "cli", "text": "Check the ledger, then deal with it."})).await?;
     // the resent call's reply is a pass of its own: wait for it, bounded, before the settle
     until(Duration::from_secs(NAP + 30), || async {
         Ok(lead_m.passes().iter().skip(seen_l).any(|t| {

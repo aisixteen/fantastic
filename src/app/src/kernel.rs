@@ -40,14 +40,21 @@ pub async fn serve(folder: &Path) -> Result<Served, String> {
     let named = |e: String| format!("{}: {e}", folder.display());
     let state = open::state_dir(folder);
     fantastic_tui::seed_dir_with(&state, &[]).map_err(named)?;
-    // THE WEB SERVED: the boot does not wait for the listener (#920); its settle is the
-    // message this window has nothing to show before
+    // THE KERNEL UP, THEN THE WEB SERVED: the boot waits for neither (#920); each is a
+    // message, and this window has nothing to show before both
+    let (up_tx, up_rx) = tokio::sync::oneshot::channel();
+    let started = fantastic_tui::done(move |r: Result<Arc<Kernel>, String>| async move {
+        let _ = up_tx.send(r);
+    });
     let (tx, rx) = tokio::sync::oneshot::channel();
     let served = fantastic_tui::done(move |()| async move {
         let _ = tx.send(());
     });
-    let kernel = fantastic_tui::boot_kernel(&state, folder, &[], None, None, served)
+    fantastic_tui::boot_kernel(&state, folder, &[], None, None, started, served).await;
+    let kernel = up_rx
         .await
+        .map_err(|_| "the boot never said it started".to_string())
+        .and_then(|r| r)
         .map_err(named)?;
     let url = match rx.await.map_err(|_| "the web never said it served".to_string()).and_then(|()| canvas_of(&kernel)) {
         Ok(u) => u,

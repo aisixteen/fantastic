@@ -373,7 +373,7 @@ async fn a_parent_sending_to_a_child_that_times_out_gets_its_ack_at_once() {
     );
     let _ = crate::tests::settled(&kernel, fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
             parent.clone(),
-            json!({"type": "send", "text": "go"}),
+            json!({"type": "send", "client_id": "cli", "text": "go"}),
         )]))
         .await
         .remove(0)

@@ -68,15 +68,14 @@ where
     crate::steps::head(agent_id, kernel, rec, move |rec, rows| next(rec, rows.map(|r| view_of(&r)))).await;
 }
 
-/// The chat's `status` outside a call — `paused` or `idle` — on its own inbox, for
-/// the terminal caller (no call of anyone's is running).
+/// The chat's `status` outside a call — `paused` or `idle` — on its own inbox. No
+/// message's client is in play, so the status names the agent's own id as its client.
 async fn announce(agent_id: &AgentId, kernel: &Arc<Kernel>, phase: &str) {
-    let client_id = fantastic_kernel::inquiry::default_client_id();
     emit_status(
         kernel,
         &state_for(kernel, agent_id),
         agent_id,
-        &client_id,
+        agent_id.as_str(),
         phase,
         serde_json::Map::new(),
     )

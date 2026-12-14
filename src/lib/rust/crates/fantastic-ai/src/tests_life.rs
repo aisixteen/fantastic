@@ -199,7 +199,7 @@ async fn an_answer_with_re_lands_as_a_message_on_the_asker() {
     let sa = script(a, vec![pass(format!("{}{DONE}", send_call(b.as_str(), "QUESTION from a", None))), pass(DONE)], Duration::ZERO);
     let sb = script(b, vec![], Duration::ZERO);
     *sb.responder.lock().unwrap() = Some(ring_model(b.as_str(), a.as_str()));
-    let _ = crate::tests::settled(&kernel, fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(a.clone(), json!({"type": "send", "text": "go"}))])).await;
+    let _ = crate::tests::settled(&kernel, fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(a.clone(), json!({"type": "send", "client_id": "cli", "text": "go"}))])).await;
     assert_eq!(sa.passes_served(), 2, "the answer woke the asker once");
     let asked = answer_with(&kernel, a, "QUESTION from a").await.expect("the question");
     // the answer is in the asker's next request: after its answer, or above it with the
@@ -217,7 +217,7 @@ async fn an_ack_only_reply_is_stored_and_wakes_nothing() {
     let (a, b) = (&ids[0], &ids[1]);
     let sa = script(a, vec![pass(format!("{}{DONE}", send_call(b.as_str(), "fyi", None)))], Duration::ZERO);
     let _sb = script(b, vec![pass(DONE)], Duration::ZERO);
-    let _ = crate::tests::settled(&kernel, fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(a.clone(), json!({"type": "send", "text": "go"}))])).await;
+    let _ = crate::tests::settled(&kernel, fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(a.clone(), json!({"type": "send", "client_id": "cli", "text": "go"}))])).await;
     assert_eq!(sa.passes_served(), 1, "an ack woke a pass");
     let replies = reply_rows(&kernel, a).await;
     assert_eq!(replies.len(), 1, "{replies:#?}");
@@ -238,7 +238,7 @@ async fn a_refused_send_in_a_batch_wakes() {
         vec![pass(format!("{}{DONE}", send_call(stranger.as_str(), "hi", None))), pass(DONE)],
         Duration::ZERO,
     );
-    let _ = crate::tests::settled(&kernel, fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(a.clone(), json!({"type": "send", "text": "go"}))])).await;
+    let _ = crate::tests::settled(&kernel, fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(a.clone(), json!({"type": "send", "client_id": "cli", "text": "go"}))])).await;
     assert_eq!(sa.passes_served(), 2, "the refusal woke the sender");
     let read = Value::Array(sa.request_messages(1)).to_string();
     assert!(read.contains(&format!("{stranger} send")) && read.contains("not_allowed"), "{read}");
@@ -304,7 +304,7 @@ async fn a_pass_ends_when_it_sends_complete() {
     let tmp = TempDir::new().unwrap();
     let kernel = echo_kernel(&tmp).await;
     let chat = echo_chat(&kernel, "chat_gated", "prov_gated", "m-gated-ends").await;
-    let ack = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(chat.clone(), json!({"type": "send", "text": "hi"}))])
+    let ack = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(chat.clone(), json!({"type": "send", "client_id": "cli", "text": "hi"}))])
         .await
         .remove(0)
         .result;
@@ -336,7 +336,7 @@ async fn a_cancelled_complete_ends_the_pass() {
     let tmp = TempDir::new().unwrap();
     let kernel = echo_kernel(&tmp).await;
     let chat = echo_chat(&kernel, "chat_cut", "prov_cut", "m-gated-cut").await;
-    let _ = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(chat.clone(), json!({"type": "send", "text": "hi"}))])
+    let _ = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(chat.clone(), json!({"type": "send", "client_id": "cli", "text": "hi"}))])
         .await;
     crate::tests::until_noted("the provider's complete in flight", &crate::tests::echo_entered("m-gated-cut"), || {
         completes(&kernel, "prov_cut") == 1
@@ -364,7 +364,7 @@ async fn a_reask_is_a_second_complete() {
     let tmp = TempDir::new().unwrap();
     let kernel = echo_kernel(&tmp).await;
     let chat = echo_chat(&kernel, "chat_reask", "prov_reask", "m-reask").await;
-    let _ = crate::tests::settled(&kernel, fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(chat.clone(), json!({"type": "send", "text": "hi"}))])).await;
+    let _ = crate::tests::settled(&kernel, fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(chat.clone(), json!({"type": "send", "client_id": "cli", "text": "hi"}))])).await;
     assert_eq!(completes(&kernel, "prov_reask"), 2, "the re-ask is a second complete");
     let answers: Vec<String> = history_of(&kernel, &chat)
         .await
@@ -385,8 +385,8 @@ async fn a_message_the_history_read_holds_wakes_no_second_pass() {
     let (kernel, ids) = peers(&tmp, "readby", 1).await;
     let a = &ids[0];
     let sa = script(a, vec![pass(DONE), pass(DONE)], Duration::ZERO);
-    let _ = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(a.clone(), json!({"type": "send", "text": "first"}))]).await;
-    let _ = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(a.clone(), json!({"type": "send", "text": "second"}))]).await;
+    let _ = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(a.clone(), json!({"type": "send", "client_id": "cli", "text": "first"}))]).await;
+    let _ = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(a.clone(), json!({"type": "send", "client_id": "cli", "text": "second"}))]).await;
     assert!(settle(&kernel).await);
     let reqs: Vec<String> = (0..sa.passes_served()).map(|i| Value::Array(sa.request_messages(i)).to_string()).collect();
     let reading = reqs.iter().filter(|r| r.contains("second")).count();

@@ -217,7 +217,7 @@ async fn steps(spec: &KernelSpec, work: &Path, mocks: &[Mock], hold: &Arc<Hold>,
     let started = Instant::now();
     for p in PEERS {
         let t0 = Instant::now();
-        let ack = hk.send_timeout(p, json!({"type": "send", "text": format!("KICK-{token}: ask the next peer.")}), Duration::from_secs(30)).await?;
+        let ack = hk.send_timeout(p, json!({"type": "send", "client_id": "cli", "text": format!("KICK-{token}: ask the next peer.")}), Duration::from_secs(30)).await?;
         let took = t0.elapsed().as_secs_f64();
         c.need(ack["accepted"] == true && ack["re"].is_i64() && took < 5.0,
                format!("{p}: the kick is acked at once ({took:.2}s): {}", cut(&ack.to_string(), 200)));
@@ -263,7 +263,7 @@ async fn steps(spec: &KernelSpec, work: &Path, mocks: &[Mock], hold: &Arc<Hold>,
     }
 
     // 3 · THE RESTART LEG: B's request held, the kernel killed, a new one booted
-    let ack = hk.send_timeout("ring_b", json!({"type": "send", "text": format!("SLOW-{token}: one more thing.")}), Duration::from_secs(30)).await?;
+    let ack = hk.send_timeout("ring_b", json!({"type": "send", "client_id": "cli", "text": format!("SLOW-{token}: one more thing.")}), Duration::from_secs(30)).await?;
     c.need(ack["accepted"] == true, format!("the last message is acked: {}", cut(&ack.to_string(), 200)));
     let held = until_msg("B's held request", 60, || async { Ok(hold.holding.load(Ordering::SeqCst)) }).await?;
     c.need(held, "B's model holds the request (it is out)");

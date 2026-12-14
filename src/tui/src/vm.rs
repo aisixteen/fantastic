@@ -239,6 +239,10 @@ async fn run(
     let mut host: Option<Arc<Host>> = None;
     let mut cmds: Option<mpsc::Sender<Cmd>> = None;
     let mut booting = false;
+    // the boot's start (`Ev::Started`), taken at the top of the loop, and a web settle that
+    // came before it
+    let mut up: Option<Result<Arc<Host>, String>> = None;
+    let mut held: Vec<Ev> = Vec::new();
     // the MCP channel listens, and the web served: each half of `notify_ready`
     let mut mcp_up = false;
     let mut web_up = false;
@@ -265,7 +269,16 @@ async fn run(
             let served = fantastic_host::cps::done(move |r: Result<Option<crate::kern::web::Urls>, String>| async move {
                 let _ = tx_served.send(Ev::Served(r)).await;
             });
-            match crate::kern::host::boot_all(&paths, crate::extras(), boot.port, boot.bind.clone(), boot.canvas, served).await {
+            // the kernel up and its agents booted comes later too, as `Ev::Started`
+            let tx_started = tx.clone();
+            let started = fantastic_host::cps::done(move |r: Result<Arc<Host>, String>| async move {
+                let _ = tx_started.send(Ev::Started(r.map(crate::ev::Started))).await;
+            });
+            crate::kern::host::boot_all(&paths, crate::extras(), boot.port, boot.bind.clone(), boot.canvas, started, served).await;
+        }
+        // THE KERNEL IS UP (`Ev::Started`, taken below): the shell links to it
+        if let Some(r) = up.take() {
+            match r {
                 Ok(h) => {
                     app.cfg = h.cfg.clone();
                     app.link = Link::Up;
@@ -349,6 +362,16 @@ async fn run(
                     app.quit = true;
                 }
             }
+            // a web settle that came before the start is said now, with the host
+            for ev in std::mem::take(&mut held) {
+                web_up |= served(&mut app, &boot, host.as_ref(), &paths, &tx, &ev).await;
+                app.apply(ev);
+            }
+            if mcp_up && web_up {
+                crate::sys::notify_ready();
+                mcp_up = false;
+            }
+            dispatch(&mut app, &cmds);
         }
 
         tokio::select! {
@@ -447,13 +470,22 @@ async fn run(
             },
 
             Some(ev) = rx.recv() => {
-                web_up |= served(&mut app, &boot, host.as_ref(), &paths, &tx, &ev).await;
-                booted(&mut app, &boot, &ev);
-                app.apply(ev);
+                let mut evs = vec![ev];
                 while let Ok(more) = rx.try_recv() {
-                    web_up |= served(&mut app, &boot, host.as_ref(), &paths, &tx, &more).await;
-                    booted(&mut app, &boot, &more);
-                    app.apply(more);
+                    evs.push(more);
+                }
+                for ev in evs {
+                    match ev {
+                        // the start is taken at the top of the loop
+                        Ev::Started(r) => up = Some(r.map(|s| s.0)),
+                        // the web served before the start: held until the host is known
+                        Ev::Served(_) if host.is_none() => held.push(ev),
+                        ev => {
+                            web_up |= served(&mut app, &boot, host.as_ref(), &paths, &tx, &ev).await;
+                            booted(&mut app, &boot, &ev);
+                            app.apply(ev);
+                        }
+                    }
                 }
                 if mcp_up && web_up {
                     // serving, and the MCP channel listens: ready, once

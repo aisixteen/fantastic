@@ -85,7 +85,7 @@ async fn say(kernel: &Arc<Kernel>, chat: &AgentId, text: &str, images: Value) ->
     ask(
         kernel,
         chat,
-        json!({"type": "send", "text": text, "images": images}),
+        json!({"type": "send", "client_id": "cli", "text": text, "images": images}),
     )
     .await
 }

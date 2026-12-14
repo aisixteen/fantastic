@@ -197,11 +197,19 @@ fn fatal(err_out: &mut std::fs::File, msg: &str) -> i32 {
 async fn serve(paths: Paths, std_out: std::fs::File, err_out: &mut std::fs::File) -> i32 {
     // ── boot / rehydrate ─────────────────────────────────────────────────────
     // THE ONE BOOT (`kern::host::boot_all`): the kernel and the grant watch.
-    // the web boot's settle is not waited for (#920): nothing here reads its port
+    // the web boot's settle is not taken (#920): nothing here reads its port
     let served = fantastic_host::cps::done(|_: Result<Option<crate::kern::web::Urls>, String>| async {});
-    let host = match crate::kern::host::boot_all(&paths, crate::extras(), None, None, false, served).await {
-        Ok(h) => h,
-        Err(e) => return fatal(err_out, &e),
+    // the kernel up is a message (#920: the boot does not wait for it); this process has
+    // nothing to serve before it
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    let started = fantastic_host::cps::done(move |r: Result<Arc<fantastic_host::Host>, String>| async move {
+        let _ = tx.send(r);
+    });
+    crate::kern::host::boot_all(&paths, crate::extras(), None, None, false, started, served).await;
+    let host = match rx.await {
+        Ok(Ok(h)) => h,
+        Ok(Err(e)) => return fatal(err_out, &e),
+        Err(_) => return fatal(err_out, "the boot never said it started"),
     };
     let served = Served::new(Arc::clone(&host));
     // The leg now, not on the first request: a refusal is said at start.

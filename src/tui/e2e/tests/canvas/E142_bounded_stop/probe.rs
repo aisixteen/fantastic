@@ -43,7 +43,7 @@ fn seed_chat(rig: &Rig, stub_url: &str) -> Result<()> {
 
 /// A message to the chat through the page's route, then wait (60 s) until the stub has seen a POST past `n`.
 async fn in_flight(rig: &Rig, stub: &Mock, n: usize) -> Result<()> {
-    let sent = rig.cell_call(CHAT, json!({"type": "send", "text": "hello"})).await?;
+    let sent = rig.cell_call(CHAT, json!({"type": "send", "client_id": "cli", "text": "hello"})).await?;
     if sent.get("error").is_some() {
         return Err(format!("the chat refused the message: {sent}").into());
     }

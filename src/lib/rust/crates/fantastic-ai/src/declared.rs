@@ -42,8 +42,7 @@ pub struct Image {
 pub struct Send {
     /// The message.
     pub text: String,
-    /// Who sent it: `cli`, or the tab whose socket filters by it.
-    #[serde(default = "fantastic_kernel::inquiry::default_client_id")]
+    /// Who sent it: the client (a terminal, a tab) whose view filters by it.
     #[schemars(schema_with = "fantastic_kernel::inquiry::client_id")]
     pub client_id: String,
     /// Images that ride this message.
@@ -118,7 +117,6 @@ pub struct Inquiry {
     /// The asker's own tag, echoed in the reply.
     pub request_id: Option<String>,
     /// Whose conversation the answer returns to.
-    #[serde(default = "fantastic_kernel::inquiry::default_client_id")]
     #[schemars(schema_with = "fantastic_kernel::inquiry::client_id")]
     pub reply_client_id: String,
 }

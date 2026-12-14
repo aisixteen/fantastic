@@ -100,9 +100,6 @@ ack_deadletter: no execution {id} of yours in the ledger
 @@ ack_deadletter.not_dead
 ack_deadletter: execution {hid} is {status}, not a dead letter — only failed / timed_out / cancelled work is acknowledged
 
-@@ lifecycle_call.undelivered
-lifecycle_call: the settle was never delivered
-
 @@ defer.bookkeeping
 defer: a kernel bookkeeping run answers no call, so it has no settle to defer
 

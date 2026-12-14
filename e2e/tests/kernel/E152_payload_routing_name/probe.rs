@@ -86,7 +86,7 @@ async fn steps(hk: &HostKernel, m: &Mock, c: &mut Checks) -> Result<()> {
     c.need(rec["id"] == AI, format!("create {AI}: {}", short(&rec, 200)));
 
     m.reply_all(script.iter().cloned());
-    let out = hk.send(AI, json!({"type": "send", "text": format!("Make notes ({token}).")})).await?;
+    let out = hk.send(AI, json!({"type": "send", "client_id": "cli", "text": format!("Make notes ({token}).")})).await?;
     c.need(!fantastic_e2e::value::truthy(&out["error"]), format!("the send is accepted: {}", short(&out, 200)));
     passes_at_least(m, script.len(), Duration::from_secs(60)).await;
     c.need(idle(hk, &[AI], Duration::from_secs(60)).await?, "the chain settles (no AI task left in `ps`)");

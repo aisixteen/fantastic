@@ -383,9 +383,10 @@ fn unread_back(kernel: &Kernel, self_id: &AgentId, rows: &[Value]) -> usize {
             .pointer("/attributes/source")
             .and_then(Value::as_str)
             .unwrap_or(self_id.as_str());
+        // the row keeps its sender, not its client: the sender stands as the client
         back.push(Arrival {
             row_id,
-            client_id: fantastic_kernel::inquiry::default_client_id(),
+            client_id: origin.to_string(),
             origin: origin.to_string(),
             text: text.to_string(),
             send_id: mint_send_id(),

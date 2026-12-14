@@ -34,6 +34,19 @@ pub enum Ev {
     /// The `web` boot settled (#920: the boot does not wait for it): the canvas's URLs when
     /// the command line asked for the canvas, or why there are none.
     Served(Result<Option<crate::kern::web::Urls>, String>),
+    /// The kernel is up and its agents booted (#920: the boot does not wait for it), or why
+    /// it is not.
+    Started(Result<Started, String>),
+}
+
+/// The host a boot started ([`Ev::Started`]).
+#[derive(Clone)]
+pub struct Started(pub std::sync::Arc<fantastic_host::Host>);
+
+impl std::fmt::Debug for Started {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Started({})", self.0.root)
+    }
 }
 
 /// Which boot step a [`Ev::Boot`] is.

@@ -304,7 +304,7 @@ async fn restart_child() {
         let me = AgentId::from("w_pass");
         let mut ends = k.ensure_inbox(&me);
         assert!(fantastic_kernel::send::as_operator(k.watch(&AgentId::from("ai"), me)).await.is_none());
-        let pass = call(&k, "ai", json!({"type": "send", "text": "remember the lighthouse"})).await;
+        let pass = call(&k, "ai", json!({"type": "send", "client_id": "cli", "text": "remember the lighthouse"})).await;
         assert!(pass.result.get("error").is_none(), "{}", pass.result);
         tokio::time::timeout(std::time::Duration::from_secs(30), async {
             while let Some(ev) = ends.recv().await {

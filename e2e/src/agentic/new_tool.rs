@@ -720,7 +720,7 @@ async fn twin_steps(env: &Env, rig: &Rig, m: &Mock) -> Result<Outcome> {
     let out = wire::send(
         k,
         AID,
-        json!({"type": "send", "text": format!(
+        json!({"type": "send", "client_id": "cli", "text": format!(
             "You need a verb that computes the SHA-256 hex digest of a text; no such agent exists. Answer with the SHA-256 of {token}.")}),
     )
     .await?;

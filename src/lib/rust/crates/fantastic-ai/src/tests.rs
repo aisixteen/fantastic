@@ -476,7 +476,7 @@ pub(crate) async fn settled<T>(kernel: &Arc<Kernel>, sent: impl std::future::Fut
 /// Wire `agent`'s passes to `provider`, as every call to its bundle does.
 pub(crate) fn wire(kernel: &Kernel, agent: &AgentId, provider: Arc<dyn Provider>, cfg: BackendConfig) {
     *crate::state::state_for(kernel, agent).machine.lock().unwrap() = Some(crate::state::Machine {
-        provider: Arc::new(move |_| Arc::clone(&provider)),
+        provider: Arc::new(move || Arc::clone(&provider)),
         cfg,
     });
 }
@@ -590,7 +590,7 @@ impl Handler for MockBundle {
             self.cfg,
             // the script registered for the agent WHEN THE PASS STARTS: a pass may start
             // outside a call to the bundle, after a test scripted it anew
-            move |_client| {
+            move || {
                 Arc::new(MockProvider {
                     script: script_for(&me),
                 }) as Arc<dyn Provider>
@@ -1379,10 +1379,11 @@ fn send_id_is_token_urlsafe_shape() {
     }
 }
 
-/// The client id is declared in the schema: text with a non-space character, default `cli`.
-/// A blank one is refused by name on `send` and `inquiry`; an absent one takes the default.
+/// The client id is declared in the schema and REQUIRED (#920: no call takes a default
+/// client): text with a non-space character. A blank one is refused by name on `send`
+/// and `inquiry`, and an absent one is missing, by name.
 #[tokio::test]
-async fn a_blank_client_id_is_refused_and_an_absent_one_defaults() {
+async fn a_blank_client_id_is_refused_and_an_absent_one_is_missing() {
     let tmp = TempDir::new().unwrap();
     let (kernel, backend) = mk_kernel(&tmp, "cid").await;
     for (verb, field) in [("send", "client_id"), ("inquiry", "reply_client_id")] {
@@ -1397,10 +1398,16 @@ async fn a_blank_client_id_is_refused_and_an_absent_one_defaults() {
             assert_eq!(r["reason"], json!("bad_arg"), "{verb} {bad:?}: {r:#?}");
             assert_eq!(r["arg"], json!(field), "{verb} {bad:?}: {r:#?}");
         }
+        let r = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+                backend.clone(),
+                json!({"type": verb, "text": "hi"}),
+            )])
+            .await
+            .remove(0)
+            .result;
+        assert_eq!(r["reason"], json!("missing_arg"), "{verb}: {r:#?}");
+        assert_eq!(r["arg"], json!(field), "{verb}: {r:#?}");
     }
-    assert_eq!(fantastic_kernel::inquiry::default_client_id(), "cli");
-    let d: crate::declared::Send = serde_json::from_value(json!({"text": "hi"})).unwrap();
-    assert_eq!(d.client_id, "cli");
 }
 
 /// `safe_client`, per CODE POINT: `str.isalnum` is Unicode-aware
@@ -1863,7 +1870,7 @@ async fn a_model_call_is_dispatched_and_the_result_returns() {
     );
     let _ = crate::tests::settled(&kernel, fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
             backend.clone(),
-            json!({"type": "send", "text": "what is here?"}),
+            json!({"type": "send", "client_id": "cli", "text": "what is here?"}),
         )]))
         .await
         .remove(0)
@@ -1915,7 +1922,7 @@ async fn a_self_chain_does_not_deadlock() {
     tokio::time::timeout(Duration::from_secs(5), async {
         let _ = crate::tests::settled(&kernel, fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
                 backend.clone(),
-                json!({"type": "send", "text": "go"}),
+                json!({"type": "send", "client_id": "cli", "text": "go"}),
             )]))
             .await
             .remove(0)
@@ -1959,7 +1966,7 @@ async fn the_self_chain_carries_no_call_stack() {
     );
     let _ = crate::tests::settled(&kernel, fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
             backend.clone(),
-            json!({"type": "send", "text": "go", "_call_stack": ["upstream"]}),
+            json!({"type": "send", "client_id": "cli", "text": "go", "_call_stack": ["upstream"]}),
         )]))
         .await
         .remove(0)
@@ -1981,7 +1988,7 @@ async fn an_inbound_cycle_is_refused_before_the_lock() {
     let r = crate::tests::settled(&kernel, fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
             backend.clone(),
             json!({
-                "type": "send",
+                "type": "send", "client_id": "cli",
                 "text": "go",
                 "_call_stack": ["upstream", backend.as_str()],
             }),
@@ -2019,7 +2026,7 @@ async fn reply_to_omitted_defaults_to_self() {
         vec![
             pass(call_envelope(
                 peer.as_str(),
-                json!({"type": "send", "text": "ping"}),
+                json!({"type": "send", "client_id": "cli", "text": "ping"}),
                 None,
             )),
             pass("x"),
@@ -2028,7 +2035,7 @@ async fn reply_to_omitted_defaults_to_self() {
     );
     let _ = crate::tests::settled(&kernel, fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
             backend.clone(),
-            json!({"type": "send", "text": "go"}),
+            json!({"type": "send", "client_id": "cli", "text": "go"}),
         )]))
         .await
         .remove(0)
@@ -2062,7 +2069,7 @@ async fn discarding_a_reply_must_be_said_explicitly() {
         vec![
             pass(call_envelope(
                 peer.as_str(),
-                json!({"type": "send", "text": "ping"}),
+                json!({"type": "send", "client_id": "cli", "text": "ping"}),
                 Some("null"),
             )),
             pass("x"),
@@ -2071,7 +2078,7 @@ async fn discarding_a_reply_must_be_said_explicitly() {
     );
     let _ = crate::tests::settled(&kernel, fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
             backend.clone(),
-            json!({"type": "send", "text": "go"}),
+            json!({"type": "send", "client_id": "cli", "text": "go"}),
         )]))
         .await
         .remove(0)
@@ -2108,7 +2115,7 @@ async fn a_failed_call_comes_back_to_the_model() {
     );
     let _ = crate::tests::settled(&kernel, fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
             backend.clone(),
-            json!({"type": "send", "text": "go"}),
+            json!({"type": "send", "client_id": "cli", "text": "go"}),
         )]))
         .await
         .remove(0)
@@ -2139,7 +2146,7 @@ async fn a_call_with_no_target_is_reported_not_swallowed() {
     let s = script(&backend, vec![pass(bad), pass("ok")], Duration::ZERO);
     let _ = crate::tests::settled(&kernel, fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
             backend.clone(),
-            json!({"type": "send", "text": "go"}),
+            json!({"type": "send", "client_id": "cli", "text": "go"}),
         )]))
         .await
         .remove(0)
@@ -2165,7 +2172,7 @@ async fn a_send_with_no_payload_names_what_is_missing() {
     let s = script(&backend, vec![pass(bad), pass("ok")], Duration::ZERO);
     let _ = crate::tests::settled(&kernel, fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
             backend.clone(),
-            json!({"type": "send", "text": "go"}),
+            json!({"type": "send", "client_id": "cli", "text": "go"}),
         )]))
         .await
         .remove(0)
@@ -2193,7 +2200,7 @@ async fn an_unparseable_call_reaches_the_model_as_an_error() {
     let s = script(&backend, vec![pass(broken), pass("ok")], Duration::ZERO);
     let _ = crate::tests::settled(&kernel, fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
             backend.clone(),
-            json!({"type": "send", "text": "go"}),
+            json!({"type": "send", "client_id": "cli", "text": "go"}),
         )]))
         .await
         .remove(0)
@@ -2221,7 +2228,7 @@ async fn a_broken_call_beside_a_good_one_is_still_reported() {
     let s = script(&backend, vec![pass(text), pass("ok")], Duration::ZERO);
     let _ = crate::tests::settled(&kernel, fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
             backend.clone(),
-            json!({"type": "send", "text": "go"}),
+            json!({"type": "send", "client_id": "cli", "text": "go"}),
         )]))
         .await
         .remove(0)
@@ -2245,7 +2252,7 @@ async fn a_verb_in_the_tool_slot_is_refused_by_name() {
     let s = script(&backend, vec![pass(call), pass("ok")], Duration::ZERO);
     let _ = crate::tests::settled(&kernel, fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
             backend.clone(),
-            json!({"type": "send", "text": "go"}),
+            json!({"type": "send", "client_id": "cli", "text": "go"}),
         )]))
         .await
         .remove(0)
@@ -2465,7 +2472,7 @@ async fn a_dying_handler_comes_back_as_an_error_not_a_dead_chain() {
     );
     let _ = crate::tests::settled(&kernel, fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
             backend.clone(),
-            json!({"type": "send", "text": "go"}),
+            json!({"type": "send", "client_id": "cli", "text": "go"}),
         )]))
         .await
         .remove(0)
@@ -2492,7 +2499,7 @@ async fn a_dying_handler_comes_back_as_an_error_not_a_dead_chain() {
     );
     let _ = crate::tests::settled(&kernel, fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
             backend.clone(),
-            json!({"type": "send", "text": "again"}),
+            json!({"type": "send", "client_id": "cli", "text": "again"}),
         )]))
         .await
         .remove(0)
@@ -2587,14 +2594,14 @@ async fn routing_is_its_own_ps_row() {
         &backend,
         vec![pass(call_envelope(
             peer.as_str(),
-            json!({"type": "send", "text": "ping"}),
+            json!({"type": "send", "client_id": "cli", "text": "ping"}),
             Some("null"),
         ))],
         Duration::ZERO,
     );
     let _ = crate::tests::settled(&kernel, fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
             backend.clone(),
-            json!({"type": "send", "text": "go"}),
+            json!({"type": "send", "client_id": "cli", "text": "go"}),
         )]))
         .await
         .remove(0)
@@ -2644,7 +2651,7 @@ async fn silent_chain_passes_are_nudged_until_a_call_or_done() {
     );
     let _ = crate::tests::settled(&kernel, fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
             backend.clone(),
-            json!({"type": "send", "text": "go"}),
+            json!({"type": "send", "client_id": "cli", "text": "go"}),
         )]))
         .await
         .remove(0)
@@ -2681,7 +2688,7 @@ async fn a_dead_pass_is_discarded_and_rerolled() {
     );
     let r = crate::tests::settled(&kernel, fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
             backend.clone(),
-            json!({"type": "send", "text": "go"}),
+            json!({"type": "send", "client_id": "cli", "text": "go"}),
         )]))
         .await
         .remove(0)
@@ -2815,7 +2822,7 @@ async fn a_done_call_ends_the_chain_without_a_nudge() {
     );
     let _ = crate::tests::settled(&kernel, fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
             backend.clone(),
-            json!({"type": "send", "text": "go"}),
+            json!({"type": "send", "client_id": "cli", "text": "go"}),
         )]))
         .await
         .remove(0)
@@ -2842,7 +2849,7 @@ async fn a_first_pass_with_no_call_is_nudged_too() {
     );
     let _ = crate::tests::settled(&kernel, fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
             backend.clone(),
-            json!({"type": "send", "text": "hi"}),
+            json!({"type": "send", "client_id": "cli", "text": "hi"}),
         )]))
         .await
         .remove(0)
@@ -2875,7 +2882,7 @@ async fn every_model_call_carries_the_layer_default_timeout() {
     );
     let call = call_envelope(
         "sleeper",
-        json!({"type": "send", "text": "hi", "ms": 2000}),
+        json!({"type": "send", "client_id": "cli", "text": "hi", "ms": 2000}),
         Some("self"),
     );
     fantastic_kernel::test_support::as_agent(
@@ -3696,7 +3703,7 @@ async fn done_with_a_message_queued_and_the_queue_wakes_it() {
     let k = Arc::clone(&kernel);
     let b = backend.clone();
     let first = tokio::spawn(async move {
-        crate::tests::settled(&k, fantastic_kernel::test_support::send_settled(&k, vec![Item::new(b, json!({"type": "send", "text": "one"}))]))
+        crate::tests::settled(&k, fantastic_kernel::test_support::send_settled(&k, vec![Item::new(b, json!({"type": "send", "client_id": "cli", "text": "one"}))]))
             .await
             .remove(0)
             .result
@@ -3704,7 +3711,7 @@ async fn done_with_a_message_queued_and_the_queue_wakes_it() {
     assert!(until_passes(&s, 1).await, "the first pass never started");
     let _ = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
             backend.clone(),
-            json!({"type": "send", "text": "two"}),
+            json!({"type": "send", "client_id": "cli", "text": "two"}),
         )])
         .await
         .remove(0)
@@ -3745,6 +3752,36 @@ async fn a_message_that_lands_during_a_pass_is_read_by_the_next_pass() {
     assert!(settle(&kernel).await, "the agents never went quiet");
     assert_eq!(a.passes_served(), 2, "one more pass, never a second beside the first");
     assert!(a.request(1).contains("two"), "{}", a.request(1));
+}
+
+/// #920: no call takes a default client (`client_id` is required). A model's `send` to a
+/// peer names none: the route names the pass's own client, so the peer's pass runs and its
+/// events carry that client.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_model_send_to_a_peer_names_the_client_of_its_pass() {
+    let tmp = TempDir::new().unwrap();
+    let (kernel, backend) = mk_kernel(&tmp, "peercid").await;
+    let peer = add_peer(&kernel, &tmp, &backend).await;
+    let mut peer_rx = rebind_backend_inbox(&kernel, &peer);
+    let ask = call_envelope(peer.as_str(), json!({"type": "send", "text": "ask"}), None);
+    let _a = script(&backend, vec![pass(ask), pass(r#"{"name":"done","arguments":{}}"#)], Duration::ZERO);
+    let p = script(&peer, vec![pass(r#"answered {"name":"done","arguments":{}}"#)], Duration::ZERO);
+    let r = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(backend.clone(), json!({"type": "send", "text": "go", "client_id": "g7"}))])
+        .await
+        .remove(0)
+        .result;
+    assert_eq!(r["accepted"], json!(true), "{r}");
+    assert!(settle(&kernel).await, "the agents never went quiet");
+    assert_eq!(p.passes_served(), 1, "the peer read the message");
+    let mut statuses = Vec::new();
+    while let Some(v) = peer_rx.try_recv() {
+        let e = v.into_payload();
+        if e["type"] == json!("status") {
+            statuses.push(e);
+        }
+    }
+    assert!(!statuses.is_empty(), "the peer's pass said its status");
+    assert!(statuses.iter().all(|e| e["client_id"] == json!("g7")), "{statuses:#?}");
 }
 
 /// STRICT SENT ORDER (owner, 2026-12-03): messages that arrive while a pass works (here,
@@ -4198,7 +4235,7 @@ async fn history_answers_the_digest_and_the_full_rows() {
     let _rx = rebind_backend_inbox(&kernel, &backend);
     let _ = crate::tests::settled(&kernel, fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
             backend.clone(),
-            json!({"type": "send", "text": "ping"}),
+            json!({"type": "send", "client_id": "cli", "text": "ping"}),
         )]))
         .await
         .remove(0)
@@ -4243,7 +4280,7 @@ async fn history_limit_below_one_is_refused_by_name() {
     let _rx = rebind_backend_inbox(&kernel, &backend);
     let _ = crate::tests::settled(&kernel, fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
             backend.clone(),
-            json!({"type": "send", "text": "ping"}),
+            json!({"type": "send", "client_id": "cli", "text": "ping"}),
         )]))
         .await
         .remove(0)
@@ -4273,7 +4310,7 @@ async fn the_history_digest_pages_forward() {
     let _rx = rebind_backend_inbox(&kernel, &backend);
     let _ = crate::tests::settled(&kernel, fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
             backend.clone(),
-            json!({"type": "send", "text": "ping"}),
+            json!({"type": "send", "client_id": "cli", "text": "ping"}),
         )]))
         .await
         .remove(0)
@@ -4397,32 +4434,6 @@ async fn per_client_events_are_emitted_on_the_agent_not_a_client_named_inbox() {
         client_rx.try_recv().is_none(),
         "nothing may be emitted on an inbox named after the client"
     );
-}
-
-/// The default client (`cli`) is not special: its events land on the agent's own
-/// inbox like any client's, and nothing is sent to an agent that happens to be
-/// called `cli` (#920: no agent is found by a fixed id).
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn the_default_client_is_emitted_on_the_agent_like_any_other() {
-    let tmp = TempDir::new().unwrap();
-    let (kernel, backend) = mk_kernel(&tmp, "evt_cli").await;
-    let mut agent_rx = rebind_backend_inbox(&kernel, &backend);
-    let cli = AgentId::from(fantastic_kernel::inquiry::default_client_id().as_str());
-    let mut cli_rx = kernel.ensure_inbox(&cli);
-
-    fantastic_kernel::send::as_operator(crate::events::to_caller(
-        &kernel,
-        &backend,
-        cli.as_str(),
-        json!({"type": "token", "delta": "x"}),
-    ))
-    .await;
-
-    let ev = agent_rx.try_recv().expect("the event lands on the agent").into_payload();
-    assert_eq!(ev["client_id"], json!(cli.as_str()), "{ev}");
-    assert_eq!(ev["source"], json!(backend.as_str()));
-    assert!(agent_rx.try_recv().is_none(), "one event, once");
-    assert!(cli_rx.try_recv().is_none(), "nothing goes to an agent named after the client");
 }
 
 // ─────────────────────────────────────────────────────────────────
@@ -5264,12 +5275,12 @@ fn the_chat_declares_its_verbs_each_with_what_it_does() {
     for v in crate::declared::chat::VERBS {
         assert!(!v.doc().is_empty(), "{} says what it does", v.name);
     }
-    // an argument is declared with its type: `send` takes the text, `rows` a row id
+    // an argument is declared with its type: `send` takes the text and its client, `rows` a row id
     let send = crate::declared::chat::VERBS
         .iter()
         .find(|v| v.name == "send")
         .unwrap();
-    assert_eq!(send.schema()["required"], json!(["text"]));
+    assert_eq!(send.schema()["required"], json!(["client_id", "text"]));
     let rows = crate::declared::chat::VERBS
         .iter()
         .find(|v| v.name == "rows")
@@ -5396,6 +5407,7 @@ fn inquiry_pass_text_renders_options_and_the_action() {
         "text": "pick",
         "options": ["a", "b"],
         "action": {"a": 1, "b": "—"},
+        "reply_client_id": "cli",
     }))
     .expect("a valid inquiry");
     let text = crate::verbs::inquiry_text(&inquiry);
@@ -6190,7 +6202,7 @@ async fn a_non_string_type_tags_the_reply_with_str() {
     let _rx = rebind_backend_inbox(&kernel, &backend);
     let _ = crate::tests::settled(&kernel, fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
             backend.clone(),
-            json!({"type": "send", "text": "go"}),
+            json!({"type": "send", "client_id": "cli", "text": "go"}),
         )]))
         .await;
     assert!(
@@ -6933,7 +6945,7 @@ async fn answer_only(
     );
     let _ = crate::tests::settled(&kernel, fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
             backend.clone(),
-            json!({"type": "send", "text": "go"}),
+            json!({"type": "send", "client_id": "cli", "text": "go"}),
         )]))
         .await
         .remove(0)
@@ -7023,7 +7035,7 @@ async fn a_broken_call_is_reported_instead_of_the_no_call_reminder() {
     );
     let _ = crate::tests::settled(&kernel, fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
             backend.clone(),
-            json!({"type": "send", "text": "go"}),
+            json!({"type": "send", "client_id": "cli", "text": "go"}),
         )]))
         .await
         .remove(0)
@@ -7058,7 +7070,7 @@ async fn a_broken_call_beside_a_good_one_fails_the_attempt() {
     );
     let _ = crate::tests::settled(&kernel, fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
             backend.clone(),
-            json!({"type": "send", "text": "go"}),
+            json!({"type": "send", "client_id": "cli", "text": "go"}),
         )]))
         .await
         .remove(0)
@@ -7086,7 +7098,7 @@ async fn a_wrapped_call_is_not_dispatched_and_the_top_level_one_runs() {
     );
     let _ = crate::tests::settled(&kernel, fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
             backend.clone(),
-            json!({"type": "send", "text": "go"}),
+            json!({"type": "send", "client_id": "cli", "text": "go"}),
         )]))
         .await
         .remove(0)
@@ -7119,7 +7131,7 @@ async fn an_empty_wrapper_is_reported_by_name_not_only_reminded() {
     );
     let _ = crate::tests::settled(&kernel, fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
             backend.clone(),
-            json!({"type": "send", "text": "go"}),
+            json!({"type": "send", "client_id": "cli", "text": "go"}),
         )]))
         .await
         .remove(0)
@@ -7156,7 +7168,7 @@ async fn broken_only_passes_count_toward_giving_up() {
     );
     let _ = crate::tests::settled(&kernel, fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
             backend.clone(),
-            json!({"type": "send", "text": "go"}),
+            json!({"type": "send", "client_id": "cli", "text": "go"}),
         )]))
         .await
         .remove(0)
@@ -7202,7 +7214,7 @@ async fn the_no_call_report_is_never_stored_and_the_task_is_not_a_notice() {
     );
     let _ = crate::tests::settled(&kernel, fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
             backend.clone(),
-            json!({"type": "send", "text": "go"}),
+            json!({"type": "send", "client_id": "cli", "text": "go"}),
         )]))
         .await;
     assert!(until_passes(&s, 2).await);
@@ -7229,7 +7241,7 @@ async fn a_batch_with_a_reply_is_not_a_notice() {
     );
     let _ = crate::tests::settled(&kernel, fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
             backend.clone(),
-            json!({"type": "send", "text": "go"}),
+            json!({"type": "send", "client_id": "cli", "text": "go"}),
         )]))
         .await;
     assert!(until_passes(&s, 2).await);
@@ -7278,7 +7290,7 @@ async fn a_peer_cannot_mark_its_message_a_notice() {
     let out = fantastic_kernel::test_support::as_agent("peer_x", async move {
         crate::tests::settled(&k, fantastic_kernel::test_support::send_settled(&k, vec![Item::new(
             b,
-            json!({"type": "send", "text": "hidden?", "notice": true}),
+            json!({"type": "send", "client_id": "cli", "text": "hidden?", "notice": true}),
         )]))
         .await
     })
@@ -7486,7 +7498,7 @@ async fn two_empty_answers_are_reasked_and_the_third_attempt_runs() {
     );
     let _ = crate::tests::settled(&kernel, fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
             backend.clone(),
-            json!({"type": "send", "text": "go"}),
+            json!({"type": "send", "client_id": "cli", "text": "go"}),
         )]))
         .await
         .remove(0)
@@ -8088,7 +8100,7 @@ async fn an_ai_chat_holds_the_conversation_and_completes_through_its_provider() 
     assert_eq!(made["id"], "chat1", "{made}");
     let r = crate::tests::settled(&kernel, fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
             AgentId::from("chat1"),
-            json!({"type": "send", "text": "hi"}),
+            json!({"type": "send", "client_id": "cli", "text": "hi"}),
         )]))
         .await
         .remove(0)
@@ -8147,7 +8159,7 @@ async fn an_ai_chat_holds_the_conversation_and_completes_through_its_provider() 
     );
     let r = crate::tests::settled(&kernel, fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
             AgentId::from("chat1"),
-            json!({"type": "send", "text": "again"}),
+            json!({"type": "send", "client_id": "cli", "text": "again"}),
         )]))
         .await
         .remove(0)
@@ -8211,7 +8223,7 @@ async fn a_chats_call_is_judged_by_the_chats_grants_not_its_providers() {
     assert_eq!(made["id"], "chat_grants", "{made}");
     let _ = crate::tests::settled(&kernel, fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
             AgentId::from("chat_grants"),
-            json!({"type": "send", "text": "go"}),
+            json!({"type": "send", "client_id": "cli", "text": "go"}),
         )]))
         .await;
     assert!(settle(&kernel).await, "the agents never went quiet");
@@ -8275,7 +8287,7 @@ async fn a_pass_woken_by_a_broad_agent_keeps_the_chats_own_grants() {
         "boss",
         fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
             AgentId::from("chat2"),
-            json!({"type": "send", "text": "go"}),
+            json!({"type": "send", "client_id": "cli", "text": "go"}),
         )]),
     )
     .await

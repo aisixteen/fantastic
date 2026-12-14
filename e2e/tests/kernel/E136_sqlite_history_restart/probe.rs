@@ -110,7 +110,7 @@ async fn steps(hk: &mut HostKernel, spec: &fantastic_e2e::host::KernelSpec, m: &
 
     // ── pass one
     m.reply(&[&format!("Noted {a1}.{DONE}")]);
-    let out = hk.send(AI, json!({"type": "send", "text": format!("Remember {q1}.")})).await?;
+    let out = hk.send(AI, json!({"type": "send", "client_id": "cli", "text": format!("Remember {q1}.")})).await?;
     c.need(!truthy(&out["error"]), format!("the first send is accepted: {}", short(&out, 200)));
     c.need(idle(hk, &[AI], Duration::from_secs(60)).await?, "pass one settles");
     let before = agent_rows(hk).await?;
@@ -142,7 +142,7 @@ async fn steps(hk: &mut HostKernel, spec: &fantastic_e2e::host::KernelSpec, m: &
     // ── pass two: the agent hydrated its history
     let seen = m.pass_count();
     m.reply(&[&format!("Also noted {a2}.{DONE}")]);
-    let out = hk.send(AI, json!({"type": "send", "text": format!("And now {q2}.")})).await?;
+    let out = hk.send(AI, json!({"type": "send", "client_id": "cli", "text": format!("And now {q2}.")})).await?;
     c.need(!truthy(&out["error"]), format!("the second send is accepted: {}", short(&out, 200)));
     c.need(idle(hk, &[AI], Duration::from_secs(60)).await?, "pass two settles");
     let passes: Vec<_> = m.passes().into_iter().skip(seen).collect();

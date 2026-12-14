@@ -95,7 +95,7 @@ async fn until(what: &str, m: &Mock, cond: impl Fn(&Mock) -> bool, bound: f64) -
 /// stray one in between. Returns that index.
 async fn marker(hk: &HostKernel, c: &mut Checks, aid: &str, m: &Mock, token: &str) -> Result<usize> {
     let text = format!("MARKER-{token} for {aid}");
-    let out = hk.send(aid, json!({"type": "send", "text": text})).await?;
+    let out = hk.send(aid, json!({"type": "send", "client_id": "cli", "text": text})).await?;
     c.need(out["accepted"] == true, format!("{aid}'s marker is accepted: {}", short(&out, 160)));
     let landed = until(&format!("{aid}'s marker request"), m, |m| m.passes().iter().any(|p| last_user(p).contains(&text)), 60.0).await;
     c.need(landed, format!("{aid}'s marker request reached its model"));
@@ -143,7 +143,7 @@ async fn steps(hk: &HostKernel, lead_m: &Mock, work_m: &[Mock], token: &str, c: 
     }
     lead_m.set_responder(|_| Some(format!("Noted.{DONE}")));
 
-    let out = hk.send(LEAD, json!({"type": "send", "text": format!("Expect three reports ({token}).")})).await?;
+    let out = hk.send(LEAD, json!({"type": "send", "client_id": "cli", "text": format!("Expect three reports ({token}).")})).await?;
     c.need(out["accepted"] == true, format!("the kick is accepted: {}", short(&out, 200)));
     let first = until("the lead's first pass", lead_m, |m| m.pass_count() >= 1, 60.0).await;
     c.need(first && idle(hk, &quiet_ids, Duration::from_secs(60)).await?, "the lead answered the kick and is idle");
@@ -151,7 +151,7 @@ async fn steps(hk: &HostKernel, lead_m: &Mock, work_m: &[Mock], token: &str, c: 
 
     // the three workers are asked AT ONCE: their reports land close together
     let asks = WORKERS.iter().map(|w| async move {
-        hk.send_timeout(w, json!({"type": "send", "text": format!("TASK-{token}: do your task and report to {LEAD}.")}), Duration::from_secs(120)).await
+        hk.send_timeout(w, json!({"type": "send", "client_id": "cli", "text": format!("TASK-{token}: do your task and report to {LEAD}.")}), Duration::from_secs(120)).await
     });
     let outs: Vec<Result<_>> = join_all(asks).await;
     for (w, o) in WORKERS.iter().zip(&outs) {

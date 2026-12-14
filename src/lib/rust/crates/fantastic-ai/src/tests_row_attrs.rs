@@ -22,7 +22,7 @@ async fn ask(kernel: &Arc<Kernel>, agent: &AgentId, payload: Value) -> Value {
 }
 
 async fn say(kernel: &Arc<Kernel>, agent: &AgentId, text: &str) {
-    let r = ask(kernel, agent, json!({"type": "send", "text": text})).await;
+    let r = ask(kernel, agent, json!({"type": "send", "client_id": "cli", "text": text})).await;
     assert!(r.get("error").is_none(), "{r}");
 }
 
@@ -287,7 +287,7 @@ async fn a_dead_pass_keeps_the_ts_of_its_request() {
         Duration::from_millis(150),
     );
     let t0 = crate::helpers::now_secs();
-    let r = ask(&kernel, &agent, json!({"type": "send", "text": "go"})).await;
+    let r = ask(&kernel, &agent, json!({"type": "send", "client_id": "cli", "text": "go"})).await;
     assert_eq!(r["accepted"], json!(true), "{r}");
     assert_eq!(crate::tests::last_answer(&kernel, &agent).await, GO);
     assert_eq!(s.passes_served(), 2, "the thinking-only attempt was not re-asked");
