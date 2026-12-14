@@ -408,6 +408,11 @@ where
             if let Some(Value::Object(knobs)) = args.knobs.as_ref().and_then(|kn| serde_json::to_value(kn).ok()) {
                 over.extend(knobs);
             }
+            // the call form is the calling chat's alone (#1149), as a prompt-rendering provider writes it
+            over.remove(crate::dialect::CALL_FORM);
+            if let Some(f) = args.call_form {
+                over.insert(crate::dialect::CALL_FORM.into(), json!(f.id()));
+            }
             let mut r = complete(&me, &args, &kernel, build(over, key)).await;
             if chosen.is_some() {
                 return settle.reply(r);
@@ -524,7 +529,7 @@ pub async fn complete(agent_id: &AgentId, args: &Complete, kernel: &Arc<Kernel>,
     let mut meter = harness_meter(args, provider.as_ref());
     let mut cut = false;
     // THE END OF THE ANSWER (#947): read while it streams, dropped where it ends
-    let mut end = crate::model_format::end::Live::new(&provider.model(), call_form(agent_id, kernel).as_deref());
+    let mut end = crate::model_format::end::Live::new(&provider.model(), args.call_form.map(crate::record::CallForm::id));
     // THE WHOLE ANSWER rides the reply (#795): the chat parses it, never the tokens,
     // which feed only the live view
     let mut whole = String::new();
@@ -584,12 +589,14 @@ async fn cut_thinking(agent_id: &AgentId, kernel: &Arc<Kernel>, rid: &str, whole
         .await;
 }
 
-/// The call form `agent_id`'s record names ([`crate::dialect::CALL_FORM`]).
-pub(crate) fn call_form(agent_id: &AgentId, kernel: &Arc<Kernel>) -> Option<String> {
-    crate::helpers::agent_meta(agent_id, kernel)
-        .get(crate::dialect::CALL_FORM)
-        .and_then(Value::as_str)
-        .map(str::to_string)
+/// The call form a chat's record names ([`crate::dialect::CALL_FORM`], #1149).
+pub(crate) fn call_form_of(meta: &Map<String, Value>) -> Option<String> {
+    meta.get(crate::dialect::CALL_FORM).and_then(Value::as_str).map(str::to_string)
+}
+
+/// The call form the chat `chat`'s record names.
+pub(crate) fn call_form(chat: &AgentId, kernel: &Arc<Kernel>) -> Option<String> {
+    call_form_of(&crate::helpers::agent_meta(chat, kernel))
 }
 
 /// THE HARNESS THINKING CAP (#782): a meter for a chat's PASS (no `max_tokens` of its
@@ -644,6 +651,8 @@ pub struct RemoteProvider {
     chat_model: Option<String>,
     /// the chat's request knobs, sent with every pass
     knobs: Map<String, Value>,
+    /// the chat's call form (#1149), sent with every pass
+    call_form: Option<String>,
 }
 
 impl RemoteProvider {
@@ -658,9 +667,11 @@ impl RemoteProvider {
             .filter(|s| !s.is_empty())
             .map(String::from);
         let model = chat_model.clone().unwrap_or_default();
+        let call_form = call_form_of(&meta);
         Self {
             chat_model,
             knobs,
+            call_form,
             kernel: Arc::clone(kernel),
             chat: chat.clone(),
             provider: AgentId::from(provider),
@@ -825,6 +836,9 @@ impl RemoteProvider {
         if let Some(m) = max_tokens {
             payload.insert("max_tokens".into(), json!(m));
         }
+        if let Some(f) = &self.call_form {
+            payload.insert(crate::dialect::CALL_FORM.into(), json!(f));
+        }
         if !self.knobs.is_empty() {
             payload.insert("knobs".into(), Value::Object(self.knobs.clone()));
         }
@@ -960,6 +974,7 @@ impl RemoteProvider {
             model: Arc::clone(&self.model),
             chat_model: self.chat_model.clone(),
             knobs: self.knobs.clone(),
+            call_form: self.call_form.clone(),
         }
     }
 
