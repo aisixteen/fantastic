@@ -338,6 +338,8 @@ pub struct Complete {
     pub image: Option<ImageRef>,
     /// The model of this pass; absent, this provider's default model.
     pub model: Option<String>,
+    /// The calling chat's call form (#1149): the form this pass's answer is read in, and a prompt-rendering provider writes the how-to in; absent, json.
+    pub call_form: Option<crate::record::CallForm>,
     /// A side call's own output bound (a fold summary); absent, the pass is the chat's pass, bounded by its knobs' max_tokens.
     pub max_tokens: Option<i64>,
     /// The calling chat's request knobs (temperature, top_p, …, max_tokens): this pass's request carries them; absent ones are the backend's defaults.

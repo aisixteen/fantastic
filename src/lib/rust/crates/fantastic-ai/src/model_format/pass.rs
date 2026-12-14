@@ -93,7 +93,7 @@ pub(crate) struct Pass {
     pub(crate) model: Option<String>,
     /// The chat record's `provider_id`.
     pub(crate) provider_id: Option<String>,
-    /// The provider record's `call_form` (#944): which of our own forms a model with no
+    /// The chat record's `call_form` (#944, #1149): which of our own forms a model with no
     /// native dialect is written in.
     pub(crate) call_form: Option<String>,
     /// The trace events of the pass's requests, both modes, in order: a pass takes
@@ -146,12 +146,8 @@ impl Pass {
     {
         let meta = crate::helpers::agent_meta(self_id, kernel);
         let model = super::model_id::model_of(&meta, state, || super::model_id::newest_model_in(&rows));
-        // the provider record's `call_form` (#944), read where the provider is local
-        let call_form = meta
-            .get(crate::remote_provider::PROVIDER_FIELD)
-            .and_then(Value::as_str)
-            .filter(|s| !s.is_empty())
-            .and_then(|p| crate::helpers::agent_meta(&AgentId::from(p), kernel).get(crate::dialect::CALL_FORM).and_then(Value::as_str).map(str::to_string));
+        // the chat's own `call_form` (#1149), whatever its provider
+        let call_form = crate::remote_provider::call_form_of(&meta);
         let pass = Self::with_model(provider, self_id, state, &meta, model, call_form);
         next(rec, pass).await;
     }

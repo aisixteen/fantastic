@@ -612,7 +612,7 @@ fn a_render_does_not_depend_on_what_was_rendered_before() {
     }
 }
 
-/// OUR OWN FORMS (#944): the provider's `call_form` picks `xml` for a model with no native
+/// OUR OWN FORMS (#944): the chat's `call_form` picks `xml` for a model with no native
 /// dialect; a native dialect wins over it; absent or anything else is `json`.
 #[test]
 fn a_call_form_picks_one_of_our_own_forms() {

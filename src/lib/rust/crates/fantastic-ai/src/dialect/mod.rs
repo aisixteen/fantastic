@@ -14,7 +14,7 @@
 //!   (hosted Claude, Gemini, GPT included: they are taught it).
 //!
 //! OUR OWN FORMS (#944): a model with no native dialect is written in one of ours, `json`
-//! or `xml`, as its provider record's `call_form` names ([`CALL_FORM`]); absent: `json`.
+//! or `xml`, as its CHAT's record's `call_form` names ([`CALL_FORM`], #1149); absent: `json`.
 
 use std::sync::{Arc, OnceLock};
 
@@ -87,7 +87,7 @@ const DIALECTS: &[(&str, &[&str], Source)] = &[
         ],
         Source::Default,
     ),
-    // our own form in XML: chosen by a provider's `call_form`, never by a model id
+    // our own form in XML: chosen by a chat's `call_form`, never by a model id
     ("xml", &[], Source::Custom(xml_dialect)),
     ("qwen38", &["qwen3.8"], crate_src("qwen_xml", include_str!("templates/qwen38.jinja"))),
     ("qwen35", &["qwen3.5"], crate_src("qwen_xml", include_str!("templates/qwen35.jinja"))),
@@ -143,7 +143,7 @@ fn built_in(line_summary: bool) -> &'static Built {
 }
 
 /// The dialect for `model`: the first declared id with a matching fragment, else the one
-/// of our own forms `call_form` names (the provider record's [`CALL_FORM`]): [`XML_ID`],
+/// of our own forms `call_form` names (the chat record's [`CALL_FORM`]): [`XML_ID`],
 /// or [`DEFAULT_ID`] for anything else and when absent.
 pub fn for_model(model: &str, call_form: Option<&str>) -> &'static Dialect {
     let m = model.to_ascii_lowercase();

@@ -1176,8 +1176,6 @@ pub struct VllmRecord {
     pub prices: Option<std::collections::BTreeMap<String, fantastic_ai::record::ModelPrice>>,
     /// How the conversation is kept in the model's view.
     pub caching: Option<fantastic_ai::record::CachingMode>,
-    /// Which of our own call forms a model with no native dialect is written in: `json` (absent) or `xml`.
-    pub call_form: Option<fantastic_ai::record::CallForm>,
 }
 
 fn default_kv_ttl() -> Option<f64> {

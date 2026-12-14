@@ -305,10 +305,6 @@ fn anthropic(env: Env<'_>) -> Result<Backend> {
         b.extra.insert("max_tokens".into(), json!(max_tokens(env, 0)?));
     }
     b.extra.insert("caching".into(), json!(caching));
-    // which of our own call forms the model is written in (#944): absent, json
-    if let Some(f) = nonempty(env, "CALL_FORM") {
-        b.extra.insert("call_form".into(), json!(f));
-    }
     if let Some(ep) = nonempty(env, "ANTHROPIC_ENDPOINT") {
         b.extra.insert("endpoint".into(), json!(ep));
     }
@@ -351,14 +347,20 @@ pub const REGISTRY: [&str; 5] = ["anthropic", "foundation_models", "ollama", "re
 /// # Errors
 /// An unknown name, an unset `FANTASTIC_AI_MODEL`, or a malformed number.
 pub fn backend_in(name: &str, env: Env<'_>, dir: &std::path::Path) -> Result<Backend> {
-    match name {
+    let mut b = match name {
         "ollama" => ollama(env),
         "responses" => responses(env),
         "vllm" => vllm(env, &runner_params(dir)),
         "anthropic" => anthropic(env),
         "foundation_models" => foundation_models(dir),
         other => Err(format!("unknown BACKEND {other:?}; known: {}", REGISTRY.join(" | ")).into()),
+    }?;
+    // which of our own call forms the CHAT's model is written in (#944, #1149), whatever
+    // the plug: absent, json. `split_record` puts it on the chat, never the provider.
+    if let Some(f) = nonempty(env, "CALL_FORM") {
+        b.extra.insert("call_form".into(), json!(f));
     }
+    Ok(b)
 }
 
 /// Resolve the backend. NAMED explicitly or via `BACKEND` — never guessed: a default
@@ -468,6 +470,20 @@ mod tests {
         o.insert("model".into(), json!("other"));
         let rec = backend_in("vllm", &e2, &dir()).unwrap().record(None, &o);
         assert_eq!((rec["max_tokens"].as_u64(), rec["model"].as_str()), (Some(1000), Some("other")));
+    }
+
+    #[test]
+    fn call_form_reaches_every_plug_and_lands_on_the_chat() {
+        for name in ["ollama", "responses", "vllm", "anthropic"] {
+            let e = env_of(&[("FANTASTIC_AI_MODEL", "m"), ("CALL_FORM", "xml")]);
+            let rec = backend_in(name, &e, &dir()).unwrap().record(None, &Map::new());
+            assert_eq!(rec["call_form"], json!("xml"), "{name}: {rec:?}");
+            let (prov, chat) = crate::ai::connect::split_record(&rec, &Map::new());
+            assert!(prov.get("call_form").is_none(), "{name}: the provider takes no call form: {prov:?}");
+            assert_eq!(chat["call_form"], json!("xml"), "{name}: {chat:?}");
+            let rec = backend_in(name, &env_of(&[("FANTASTIC_AI_MODEL", "m")]), &dir()).unwrap().record(None, &Map::new());
+            assert!(rec.get("call_form").is_none(), "{name}: {rec:?}");
+        }
     }
 
     #[test]
