@@ -1,0 +1,14 @@
+# WHAT to measure and HOW LONG to allow. Never a model, an endpoint, a key
+# or a backend name — those live in e2e/backends/.
+id: thought_cache
+group: backends
+title: "a thought folds and the provider's cache holds the prefix (#532): over three messages with thinking, each later request reads from the cache all the earlier one read and wrote, and cache_read grows"
+runner: probe.rs
+only_backend: anthropic
+runtimes: [rust]
+costs: passes
+limits:
+  idle_seconds: 90
+  max_passes: 8
+  no_progress_passes: 6
+env: {}
