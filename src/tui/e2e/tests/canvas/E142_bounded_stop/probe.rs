@@ -101,10 +101,14 @@ async fn run(rig: &mut Rig, stub: &Mock, r: &mut Checks, info: &mut Map<String, 
     r.set("a5 the lock is released", !lock.exists());
     r.set("a6 the run file is removed", !runf.exists());
 
-    // b) a second signal
-    let mut host = rig.launch(&["canvas".to_string()]).await?;
+    // b) a second signal. The first run's pass was cut mid-call, so this boot may itself put a call
+    // in flight (the chat's restart notice): the count is taken BEFORE the boot, and the message
+    // is sent regardless (it is queued behind that pass)
     let n = stub.posts();
+    let mut host = rig.launch(&["canvas".to_string()]).await?;
+    info.insert("b posts at boot".into(), json!([n, stub.posts()]));
     in_flight(rig, stub, n).await?;
+    info.insert("b posts after send".into(), json!(stub.posts()));
     r.set("b0 the model call is in flight (a POST arrived)", stub.posts() > n);
     host.term();
     // the second must land after the first was taken: the kernel's own answer is the mark
