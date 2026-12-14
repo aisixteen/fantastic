@@ -165,7 +165,6 @@ var TOPIC = "sidebar";
 
 // pure
 var CHAT_REPLY_KEYS = ["tree"];
-var FILES_ID = "files";
 var ROOT = ".";
 var IGNORED = [".git", "node_modules", "target", "dist", "__pycache__"];
 function oneLine(t) { return String(t == null ? "" : t).replace(/\s+/g, " ").trim(); }
@@ -237,7 +236,7 @@ function fileRows(lists, open, path, depth) {
 // the agent tree as rows: parent order, root first, children nested in the order reflect gives them.
 // `folded` = {id: true}; a folded branch shows its child count and hides what is below it.
 // `files` = {on, lists, open}: with `on`, the project's files are rows INSIDE the tree, under the `files` agent.
-// `opts` = {ages: {id: "12m"}, tools: true, lines: {id: {text, ts}}, counts: {id: "2 jobs"}, now: secs}: the age
+// `opts` = {ages: {id: "12m"}, tools: true, lines: {id: {text, ts}}, counts: {id: "2 jobs"}, now: secs, filesId: "files"}: the age
 // of an asking agent's oldest question; each chat's latest line, shown while recent at `now`; a holder's count
 // (#1002, `countText`); with `tools` (compact, #1119), the list is
 // GROUPED (#915): a top-level agent (a child of the root) heads a group at depth 0 only if it is an AI agent
@@ -251,8 +250,9 @@ function treeRows(root, chats, folded, status, asks, files, opts) {
   var lines = opts && opts.lines || {};
   var counts = opts && opts.counts || {};
   var now = opts && typeof opts.now === "number" ? opts.now : 0;
+  var filesId = opts && typeof opts.filesId === "string" ? opts.filesId : "";
   var grouped = {};
-  var f = opts && opts.pinned ? filesNode(root) : null;
+  var f = opts && opts.pinned ? filesNode(root, filesId) : null;
   if (f) grouped[f.id] = true;
   var compact = !!(opts && opts.tools);
   function hasAi(n) { return (n.children || []).some(function (k) { return !!chats[k.id] || hasAi(k); }); }
@@ -266,7 +266,7 @@ function treeRows(root, chats, folded, status, asks, files, opts) {
       }
     }
     var kids = countKids(n);
-    var fileKids = fl && n.id === FILES_ID ? fileRows(fl.lists, fl.open, ROOT, depth + 1) : [];
+    var fileKids = fl && filesId !== "" && n.id === filesId ? fileRows(fl.lists, fl.open, ROOT, depth + 1) : [];
     var foldable = kids > 0 || fileKids.length > 0;
     var isChat = !!chats[n.id];
     var isFolded = foldable && !!folded[n.id];
@@ -290,12 +290,12 @@ function treeRows(root, chats, folded, status, asks, files, opts) {
   else walk(root, 0, false, false);
   return rows;
 }
-// the files agent: the first agent named `files` in the tree
-function filesNode(root) {
-  if (!root || typeof root.id !== "string") return null;
-  if (root.id === FILES_ID) return root;
+// the files agent: the agent the list's record names (`files_id`, handed over in its reflect), "" none
+function filesNode(root, id) {
+  if (!id || !root || typeof root.id !== "string") return null;
+  if (root.id === id) return root;
   var kids = root.children || [];
-  for (var i = 0; i < kids.length; i++) { var f = filesNode(kids[i]); if (f) return f; }
+  for (var i = 0; i < kids.length; i++) { var f = filesNode(kids[i], id); if (f) return f; }
   return null;
 }
 // the project's folder name: the last part of the files agent's `root` path
@@ -306,7 +306,7 @@ function projectName(rootPath) {
 // the pinned rows under the tree: the files agent, the project folder under it (with its files while they show)
 // and the file views below it. `project` = the folder's name ("" leaves the folder row out).
 function pinRows(root, chats, folded, status, asks, files, project, opts) {
-  var f = filesNode(root);
+  var f = filesNode(root, opts && opts.filesId);
   if (!f) return [];
   var rows = treeRows(f, chats, folded, status, asks, null, opts);
   rows[0].tag = "tool"; // the files agent is the files tool, whatever bundle serves it
@@ -598,7 +598,7 @@ export function mount(ctx) {
   try { CSS.registerProperty({ name: "--ray", syntax: "<angle>", initialValue: "0deg", inherits: false }); } catch (e) {}
 
   var ME = ctx.id;
-  var st = { filesRoot: "", full: false, root: null, chats: {}, status: {}, lines: {}, inq: [], folded: {}, selected: "", selPath: "", filesOn: false, open: {}, lists: {}, filter: "", first: false, inGroup: {} };
+  var st = { filesRoot: "", filesId: "", full: false, root: null, chats: {}, status: {}, lines: {}, inq: [], folded: {}, selected: "", selPath: "", filesOn: false, open: {}, lists: {}, filter: "", first: false, inGroup: {} };
   var watching = {};
   var $ = function (id) { return ctx.root.getElementById(id); };
   // an AI agent's face (the design's robot head, a small png inline: the view loads nothing)
@@ -664,7 +664,7 @@ export function mount(ctx) {
     w.appendChild(foldButton(row, row.foldable, row.folded, function () { st.folded = flipped(st.folded, row.id); keep(); paint(); }));
     var b = el("button", "main hov"); b.type = "button"; b.title = row.id; b.dataset.part = "row-main";
     var ol = row.chat && row.state ? outlineOf(row.state.kind) : "";
-    var g = glyph(row.chat ? ROBOT : row.id === FILES_ID ? FOLDER : TOOL, row.chat ? "ai" + (ol ? " " + row.state.kind + " " + ol : "") : "");
+    var g = glyph(row.chat ? ROBOT : st.filesId !== "" && row.id === st.filesId ? FOLDER : TOOL, row.chat ? "ai" + (ol ? " " + row.state.kind + " " + ol : "") : "");
     if (row.state && row.state.kind === "active") { var now = Date.now(); g.style.setProperty("--sd", animDelay(now, 1100)); g.style.setProperty("--rd", animDelay(now, 1600)); }
     if (row.state) { var bd = el("span", "badge " + row.state.kind, row.state.glyph); bd.dataset.part = "row-badge"; g.appendChild(bd); }
     b.appendChild(g);
@@ -757,11 +757,11 @@ export function mount(ctx) {
     var host = $("tree"); host.textContent = "";
     if (!st.tree) return;
     var searching = st.filter.trim() !== "";
-    var rows = filterRows(treeRows(st.tree, st.chats, st.folded, st.status, askers(st.inq), { on: st.filesOn, lists: st.lists, open: st.open }, { ages: askAges(st.inq, Date.now() / 1000), tools: !searching && !st.full, pinned: !searching && !st.full, lines: st.lines, counts: holderCounts(), now: Date.now() / 1000 }), st.filter);
+    var rows = filterRows(treeRows(st.tree, st.chats, st.folded, st.status, askers(st.inq), { on: st.filesOn, lists: st.lists, open: st.open }, { ages: askAges(st.inq, Date.now() / 1000), tools: !searching && !st.full, pinned: !searching && !st.full, lines: st.lines, counts: holderCounts(), now: Date.now() / 1000, filesId: st.filesId }), st.filter);
     var base = 0;
     rows.forEach(function (row) {
       if (row.kind === "file") host.appendChild(fileRow(row, base));
-      else { if (row.id === FILES_ID) base = row.depth; host.appendChild(agentRow(row)); }
+      else { if (st.filesId !== "" && row.id === st.filesId) base = row.depth; host.appendChild(agentRow(row)); }
     });
     // the host showed nothing (it said `restore {selected: ""}`): the first agent row is selected, as a click would
     if (st.first && !searching) {
@@ -785,7 +785,7 @@ export function mount(ctx) {
   function paintPinRows() {
     var host = $("pins"); host.textContent = "";
     var searching = st.filter.trim() !== "" || st.full;
-    var files = !searching && st.tree ? pinRows(st.tree, st.chats, st.folded, st.status, askers(st.inq), { on: st.filesOn, lists: st.lists, open: st.open }, projectName(st.filesRoot), { ages: askAges(st.inq, Date.now() / 1000), lines: st.lines, counts: holderCounts(), now: Date.now() / 1000 }) : [];
+    var files = !searching && st.tree ? pinRows(st.tree, st.chats, st.folded, st.status, askers(st.inq), { on: st.filesOn, lists: st.lists, open: st.open }, projectName(st.filesRoot), { ages: askAges(st.inq, Date.now() / 1000), lines: st.lines, counts: holderCounts(), now: Date.now() / 1000, filesId: st.filesId }) : [];
     host.hidden = files.length === 0;
     if (host.hidden) return;
     files.forEach(function (row) {
@@ -832,6 +832,7 @@ export function mount(ctx) {
       if (r.phases && typeof r.phases === "object") st.status = r.phases;
       if (r.line_summaries && typeof r.line_summaries === "object") st.lines = r.line_summaries;
       if (typeof r.files_root === "string") st.filesRoot = r.files_root;
+      st.filesId = typeof r.files_id === "string" ? r.files_id : "";
     });
   }
   function readInquiries() {

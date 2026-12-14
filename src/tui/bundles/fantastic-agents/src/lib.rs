@@ -112,6 +112,8 @@ async fn reflect(agent_id: &AgentId, kernel: &Arc<Kernel>) -> Value {
             "line_summaries": follow::lines(k, me),
             "open": follow::open_questions(k, me),
             "files_root": root,
+            // the files agent the record names (`files_id`): the renderer nests the file tree under it
+            "files_id": follow::named(k, me).files,
         })
     };
     let (k2, me2) = (Arc::clone(&k), me.clone());
@@ -329,6 +331,26 @@ mod tests {
         assert_eq!(r["line_summaries"], json!({}), "no chat has written a line");
         assert_eq!(r["open"], json!(0));
         assert_eq!(r["files_root"], "", "no files agent: no root");
+        assert_eq!(r["files_id"], Value::Null, "the record names no files agent");
+    }
+
+    /// #1125: the renderer is handed the files agent the record names (`files_id`), whatever
+    /// its id: it nests the file tree under that agent, never under a fixed `files`.
+    #[tokio::test]
+    async fn reflect_hands_the_renderer_the_files_agent_the_record_names() {
+        let kernel = world();
+        let mut meta = Map::new();
+        meta.insert("files_id".to_string(), json!("docs"));
+        fantastic_kernel::test_support::register(&kernel, fantastic_kernel::Agent::new(
+            AgentId::from("agents"),
+            Some(HANDLER_MODULE.to_string()),
+            Some(AgentId::from("root")),
+            meta,
+            std::path::PathBuf::new(),
+            false,
+        ));
+        let r = reflect(&kernel).await;
+        assert_eq!(r["files_id"], "docs", "{r}");
     }
 
     /// The agent list's renderer: an ES module the page mounts, keeping the DOM the twins read.
