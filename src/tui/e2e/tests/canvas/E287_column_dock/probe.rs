@@ -41,6 +41,8 @@ async fn main(ctx: Ctx) -> Result<Outcome> {
         let body: Result<()> = async {
             let canvas = ui.canvas();
             ui.until(30.0, || canvas.present()).await?;
+            // the sidebar fills its lists after the canvas and takes its width from the column view: the drag is measured after
+            ui.until(30.0, || async { Ok(!ui.kernels_list().rows().await?.is_empty() && !ui.agents_list().rows().await?.is_empty()) }).await?;
             let dock = ui.dock();
             r.set("1 the column view is one dock", ui.until(30.0, || dock.present()).await?);
             let both = ui.until(30.0, || async { Ok(ui.leaves().await? == ["c_a", "c_b"]) }).await?;
