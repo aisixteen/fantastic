@@ -29,7 +29,6 @@ use fantastic_e2e::value::short;
 use fantastic_e2e::verdict::{Checks, Outcome};
 use fantastic_e2e::{oslayer, Result};
 use futures_util::future::join_all;
-use regex::Regex;
 use serde_json::{json, Map, Value};
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -93,14 +92,13 @@ async fn timed_boot(spec: &KernelSpec, work: &Path) -> Result<(HostKernel, f64)>
 }
 
 fn read_replies(t: &Request) -> Vec<String> {
-    let re = Regex::new(r"\[reply to \S+ · (p\d{4}) reflect[^\]]*of 500 in batch").expect("regex");
     let mut got = Vec::new();
     for x in t.body.as_ref().and_then(|b| b["messages"].as_array()).into_iter().flatten() {
         if x["role"] != "user" {
             continue;
         }
         let c = x["content"].as_str().map(str::to_string).unwrap_or_else(|| x["content"].to_string());
-        got.extend(re.captures_iter(&c).map(|m| m[1].to_string()));
+        got.extend(fantastic_e2e::ai::header::replies_in(&c).into_iter().filter(|t| t.verb == "reflect" && t.batch.as_ref().is_some_and(|b| b.1 == 500) && t.target.len() == 5 && t.target.starts_with('p') && t.target[1..].bytes().all(|b| b.is_ascii_digit())).map(|t| t.target));
     }
     got
 }

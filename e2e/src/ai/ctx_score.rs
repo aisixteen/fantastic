@@ -16,33 +16,14 @@
 
 use super::connect::Connected;
 use super::toolparse::extract_tool_calls;
-use regex::Regex;
 use serde_json::Value;
-use std::sync::OnceLock;
-
-fn reply_tag() -> &'static Regex {
-    static R: OnceLock<Regex> = OnceLock::new();
-    R.get_or_init(|| Regex::new(r"^\[reply to \S+ · (\S+) ([^\]\s]+)[^\]]*\]").expect("the reply tag regex"))
-}
-
-fn block_start() -> &'static Regex {
-    static R: OnceLock<Regex> = OnceLock::new();
-    R.get_or_init(|| Regex::new(r"\n\n\[reply to \S+ · ").expect("the block regex"))
-}
 
 /// A delivered turn carries ONE OR MORE reply blocks — a batch arrives whole, one block
 /// per call, joined by a blank line. Splitting on the reply tag (the kernel's own
 /// grammar, not a second one) gives the unit a reply is scored by.
 #[must_use]
 pub fn reply_blocks_of(content: &str) -> Vec<&str> {
-    let mut out = Vec::new();
-    let mut from = 0;
-    for m in block_start().find_iter(content) {
-        out.push(&content[from..m.start()]);
-        from = m.start() + 2;
-    }
-    out.push(&content[from..]);
-    out
+    super::header::reply_blocks(content)
 }
 
 fn content_of(m: &Value) -> String {
@@ -100,8 +81,8 @@ pub fn reply_blocks(messages: &[Value], agent: &str, verb: &str) -> Vec<String> 
         // replies arrive as user messages; assistant messages are the model's own
         let content = content_of(m);
         for block in reply_blocks_of(&content) {
-            if let Some(tag) = reply_tag().captures(block) {
-                if &tag[1] == agent && &tag[2] == verb {
+            if let Some(tag) = super::header::reply(block) {
+                if tag.target == agent && tag.verb == verb {
                     out.push(block.to_string());
                 }
             }
@@ -164,7 +145,7 @@ mod tests {
 
     #[test]
     fn a_fact_is_scored_by_the_reply_that_carried_it() {
-        let batch = "[reply to 3 · notes read · 12:00]\nline one\n\n[reply to 4 · ai recall · 12:01]\nthe passphrase is KITE\n\n[reply to 5 · notes read]\nKITE again";
+        let batch = "[reply to 3 · notes read]\nline one\n\n[reply to 4 · ai recall]\nthe passphrase is KITE\n\n[reply to 5 · notes read]\nKITE again";
         let msgs = vec![
             json!({"role": "user", "content": "the secret KITE is in the task text"}),
             json!({"role": "user", "content": batch}),

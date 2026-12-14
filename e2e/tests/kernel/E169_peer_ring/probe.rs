@@ -23,6 +23,7 @@
 //! folder. B's pass re-runs ONCE over the message it never answered (stored and acked before
 //! the kill: nothing acked is lost), and its answer is stored once.
 
+use fantastic_e2e::ai::header;
 use fantastic_e2e::ai::toolparse::send_routed;
 use fantastic_e2e::host::{ensure_runtime, runtime, HostKernel, KernelSpec};
 use fantastic_e2e::kernel_fx::sqlite_kill::{kill_group_and_wait, make_memory_durable};
@@ -34,7 +35,6 @@ use fantastic_e2e::probe::{Ctx, Probe};
 use fantastic_e2e::value::cut;
 use fantastic_e2e::verdict::{Checks, Outcome};
 use fantastic_e2e::{oslayer, Result};
-use regex::Regex;
 use serde_json::{json, Map, Value};
 use std::collections::HashSet;
 use std::future::Future;
@@ -100,7 +100,6 @@ impl Hold {
 /// until released.
 fn ring_model(me: &'static str, nxt: &'static str, token: String, hold: Option<Arc<Hold>>) -> impl Fn(&Value) -> Option<String> + Send + Sync {
     let answered: Mutex<HashSet<String>> = Mutex::new(HashSet::new());
-    let q = Regex::new(r"^\[from (\S+) · msg (\d+)").expect("regex");
     move |req: &Value| {
         if is_recall(req) {
             return Some("The head is fine as it is.".into());
@@ -114,10 +113,10 @@ fn ring_model(me: &'static str, nxt: &'static str, token: String, hold: Option<A
                     seen.insert("kick".into());
                     calls.push_str(&send_call(nxt, &format!("QUESTION-{token} from {me}"), None));
                 }
-                if let Some(m) = q.captures(&u) {
-                    if u.contains(&format!("QUESTION-{token}")) && !seen.contains(&m[2]) {
-                        seen.insert(m[2].to_string());
-                        calls.push_str(&send_call(&m[1], &format!("ANSWER-{token} from {me}"), Some(&m[2])));
+                if let Some((from, msg)) = header::from(&u).and_then(|v| Some((v.from, v.msg?.to_string()))) {
+                    if u.contains(&format!("QUESTION-{token}")) && !seen.contains(&msg) {
+                        seen.insert(msg.clone());
+                        calls.push_str(&send_call(&from, &format!("ANSWER-{token} from {me}"), Some(&msg)));
                     }
                 }
                 if u.contains(&format!("SLOW-{token}")) && hold.is_some() {
@@ -241,19 +240,17 @@ async fn steps(spec: &KernelSpec, work: &Path, mocks: &[Mock], hold: &Arc<Hold>,
     let took = started.elapsed().as_secs_f64();
     c.need(took < 60.0, format!("the ring ends inside the mock's own time, no ceiling: {took:.1}s"));
 
-    let from_msg = Regex::new(r"^\[from \S+ · msg (\d+)").expect("regex");
-    let re_of = Regex::new(r" · re (\d+)").expect("regex");
     for (i, p) in PEERS.iter().enumerate() {
         let nxt = PEERS[(i + 1) % PEERS.len()];
         // the question `p` sent, as `nxt` read it: `[from p · msg M`
         let asked: Vec<String> = passes(mock(nxt))
             .iter()
             .flat_map(|t| users(&t.body_or_empty()))
-            .filter(|u| u.starts_with(&format!("[from {p} · msg ")) && u.contains(&format!("QUESTION-{token} from {p}")))
-            .filter_map(|u| from_msg.captures(&u).map(|m| m[1].to_string()))
+            .filter(|u| header::from(u).is_some_and(|v| v.from == *p && v.msg.is_some()) && u.contains(&format!("QUESTION-{token} from {p}")))
+            .filter_map(|u| header::from(&u).and_then(|v| v.msg).map(|m| m.to_string()))
             .collect();
         let got = answered(p, nxt);
-        let mut res: Vec<String> = got.iter().filter_map(|u| re_of.captures(u).map(|m| m[1].to_string())).collect();
+        let mut res: Vec<String> = got.iter().filter_map(|u| header::from(u).and_then(|v| v.re).map(|r| r.to_string())).collect();
         res.sort();
         res.dedup();
         c.need(!asked.is_empty() && res == vec![asked[0].clone()],

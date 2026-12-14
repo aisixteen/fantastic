@@ -21,6 +21,7 @@
 //! (`[from w<n> · msg …]`); every lead pass after the kick reads a report for the
 //! first time; the lead ran 1 to 3 passes after the kick; nothing is left in `ps`.
 
+use fantastic_e2e::ai::header;
 use fantastic_e2e::ai::toolparse::send_text;
 use fantastic_e2e::host::{ensure_runtime, runtime, HostKernel};
 use fantastic_e2e::kernel_fx::{content_text, idle, last_user};
@@ -204,7 +205,7 @@ async fn steps(hk: &HostKernel, lead_m: &Mock, work_m: &[Mock], token: &str, c: 
         let held: Vec<&String> = hist.iter().filter(|u| u.contains(&report(token, w))).collect();
         c.need(held.len() == 1, format!("the lead's history holds {w}'s report once: {}", held.len()));
         c.need(
-            held.first().is_some_and(|h| h.trim_start().starts_with(&format!("[from {w} · msg "))),
+            held.first().is_some_and(|h| header::from(h.trim_start()).is_some_and(|v| v.from == *w && v.msg.is_some())),
             format!("it is a message of its own from {w}: {:?}", held.first().map(|h| h.chars().take(80).collect::<String>()).unwrap_or_default()),
         );
         let first = after.iter().position(|t| users(&t.body_or_empty()).iter().any(|u| u.contains(&report(token, w))));

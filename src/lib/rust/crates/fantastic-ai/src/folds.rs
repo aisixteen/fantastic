@@ -483,26 +483,9 @@ pub fn chain_text(rows: &[Value], chain: &[usize]) -> String {
     s.chars().take(SUMMARY_INPUT_CAP).collect()
 }
 
-/// The `· "<title>"` a rendered row carries, if any — the
-/// `re.search(r'· "([^"]{1,140})"', content)`. No regex crate: a hand scan.
+/// The title a rendered row's reply tag carries, if any: 1 to 140 characters.
 #[must_use]
-pub fn quoted_title(content: &str) -> Option<&str> {
-    let bytes = content.as_bytes();
-    let mut i = 0;
-    while let Some(rel) = content[i..].find("· \"") {
-        let start = i + rel + "· \"".len();
-        if let Some(close) = content[start..].find('"') {
-            // 1..=140 CODE POINTS, as `[^"]{1,140}` — a byte bound cut a
-            // non-ASCII title short of what the pattern matches.
-            let n = content[start..start + close].chars().count();
-            if (1..=140).contains(&n) {
-                return Some(&content[start..start + close]);
-            }
-        }
-        i = start.min(bytes.len());
-        if i >= content.len() {
-            break;
-        }
-    }
-    None
+pub fn quoted_title(content: &str) -> Option<String> {
+    let t = crate::route::header::reply(crate::grammar::Grammar::shipped(), content)?.title?;
+    (1..=140).contains(&t.chars().count()).then_some(t)
 }

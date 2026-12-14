@@ -33,7 +33,9 @@
 
 use super::{fit_tail, Projection, ProjectionCtx};
 use crate::constants::NOTICE_ENVELOPE_RESERVE;
-use crate::history_view::{blocks, reply_blocks};
+use crate::grammar::Grammar;
+use crate::history_view::blocks;
+use crate::route::header::{blocks as reply_blocks, reply};
 use crate::model_format::map::{pieces_of, with_pieces, Piece};
 use fantastic_kernel::Kernel;
 use serde_json::{json, Value};
@@ -59,17 +61,9 @@ pub fn forget(kernel: &Kernel, self_id: &str) {
         .remove(self_id);
 }
 
-/// The pid off a reply block's first line: `[reply to <pid> · …`:
-/// `^\[reply to (\S+) · ` — a hand scan, this crate has no regex.
-#[must_use]
-pub fn pid_of(block: &str) -> Option<&str> {
-    let rest = block.strip_prefix("[reply to ")?;
-    let end = rest.find(char::is_whitespace)?;
-    let (pid, after) = rest.split_at(end);
-    if pid.is_empty() || !after.starts_with(" · ") {
-        return None;
-    }
-    Some(pid)
+/// The pid a reply block's tag names, as the text the strip state keys on.
+fn pid_key(block: &str) -> Option<String> {
+    reply(Grammar::shipped(), block)?.pid.map(|p| p.to_string())
 }
 
 /// A reply block reduced to its stub: its tag line, and the size of the body that left
@@ -95,7 +89,7 @@ pub fn is_reply(m: &Value) -> bool {
     m.get("role").and_then(Value::as_str) == Some("user")
         && m.get("content")
             .and_then(Value::as_str)
-            .is_some_and(|c| c.starts_with("[reply to "))
+            .is_some_and(|c| c.starts_with(Grammar::shipped().header("reply")))
 }
 
 /// Project `body` with every stripped block reduced to its stub. Deterministic
@@ -123,7 +117,7 @@ fn render(
         let pieces: Vec<Piece> = blocks(pieces_of(m))
             .into_iter()
             .map(|p| match &p {
-                Piece::Text { text } if pid_of(text).is_some_and(|pid| done.contains(pid)) => {
+                Piece::Text { text } if pid_key(text).is_some_and(|pid| done.contains(&pid)) => {
                     let s = stub(text, id);
                     saved += text.chars().count() as i64 - stub_chars(&s);
                     n += 1;
@@ -175,9 +169,9 @@ fn seed(ctx: &ProjectionCtx<'_>, body: &[Value]) -> HashSet<String> {
             continue;
         }
         let content = m.get("content").and_then(Value::as_str).unwrap_or("");
-        for b in reply_blocks(content) {
-            if let Some(p) = pid_of(b) {
-                out.insert(p.to_string());
+        for b in reply_blocks(Grammar::shipped(), content) {
+            if let Some(p) = pid_key(b) {
+                out.insert(p);
             }
         }
     }
@@ -233,9 +227,9 @@ pub fn strip(body: &[Value], ctx: &ProjectionCtx<'_>) -> Projection {
                 continue;
             }
             let content = m.get("content").and_then(Value::as_str).unwrap_or("");
-            for b in reply_blocks(content) {
-                if let Some(p) = pid_of(b) {
-                    done.insert(p.to_string());
+            for b in reply_blocks(Grammar::shipped(), content) {
+                if let Some(p) = pid_key(b) {
+                    done.insert(p);
                 }
             }
             let r = render(body, &done, &stub_chars);

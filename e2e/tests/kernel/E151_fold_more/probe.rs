@@ -443,7 +443,7 @@ async fn steps(hk: &HostKernel, mocks: &HashMap<&'static str, Mock>, work: &std:
     let fold = fold.unwrap_or(-1);
     let passes = rig.run(c, AI_U, "U-read", "read big.txt", 2, &[read.clone(), format!("Got it.\n{done}")]).await?;
     let seen = passes.first().map(blob).unwrap_or_default();
-    c.need(seen.contains(&format!("[fold {fold} · 2 refs · L1]")) && seen.contains(&title),
+    c.need(seen.contains(&fantastic_e2e::ai::header::fold_mark(fold, 2, 1)) && seen.contains(&title),
            format!("U: request 1 has the fold line in place of its rows: {:?}", cut(&seen, 300)));
     c.need(!seen.contains("task step 1") && !seen.contains("step 1 noted") && seen.contains("task step 0") && seen.contains("task step 2"),
            "U: request 1 holds the rows around the range and none of the folded ones");
@@ -453,7 +453,7 @@ async fn steps(hk: &HostKernel, mocks: &HashMap<&'static str, Mock>, work: &std:
     let passes = rig.run(c, AI_U, "U-next", "next", 1, std::slice::from_ref(&done)).await?;
     let seen = passes.first().map(blob).unwrap_or_default();
     c.need(fold_re("read", FILES, b).is_match(&seen) && !seen.contains("L100 "), "U: request 1 shows the read reply as its marker");
-    c.need(seen.contains(&format!("[fold {fold} · 2 refs · L1]")) && !seen.contains("task step 1"), "U: the fold line still stands in place of its rows");
+    c.need(seen.contains(&fantastic_e2e::ai::header::fold_mark(fold, 2, 1)) && !seen.contains("task step 1"), "U: the fold line still stands in place of its rows");
     let got = hk.send(AI_U, json!({"type": "recall", "id": first})).await?;
     c.need(got["messages"].to_string().contains("task step 1"), format!("U: the folded row is still in the store: {}", cut(&got.to_string(), 200)));
     let got = hk.send(AI_U, json!({"type": "history", "fold": fold})).await?;

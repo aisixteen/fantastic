@@ -296,9 +296,9 @@ pub fn content_of(m: &Value) -> String {
 /// Judge each reply by its own tag.
 #[must_use]
 pub fn self_stub(content: &str, aid: &str) -> bool {
-    content.split("[reply to ").skip(1).any(|seg| {
-        let (tag, body) = seg.split_once("]\n").unwrap_or((seg, ""));
-        tag.contains(&format!("· {aid} ")) && body.starts_with("(settled, ")
+    crate::ai::header::reply_blocks(content).into_iter().any(|block| {
+        let Some(tag) = crate::ai::header::reply(block) else { return false };
+        tag.target == aid && block[tag.end..].strip_prefix('\n').is_some_and(|body| body.starts_with("(settled, "))
     })
 }
 
@@ -318,12 +318,8 @@ pub fn descents(msgs: &[Value], aid: &str) -> Vec<Value> {
             }
             let c = content_of(m);
             let head = c.split('\n').next().unwrap_or("");
-            if let Some(rest) = head.strip_prefix("[reply to ") {
-                if let Some(tok) = rest.split(' ').next().filter(|t| !t.is_empty() && t.chars().all(|c| c.is_ascii_digit())) {
-                    if let Ok(n) = tok.parse::<i64>() {
-                        leaf_to_folds.entry(n).or_default().push(f["id"].clone());
-                    }
-                }
+            if let Some(n) = crate::ai::header::reply(head).and_then(|t| t.pid.parse::<i64>().ok()) {
+                leaf_to_folds.entry(n).or_default().push(f["id"].clone());
             }
         }
     }
@@ -363,13 +359,15 @@ pub fn startup_compacted(view: Option<&Value>) -> bool {
 }
 
 fn is_root(m: &Value) -> bool {
-    let opener = ["[reply to ", "[no call", "[context-notice", "[fold ", "[recall", "[late reply"];
+    let opener = ["[no call", "[context-notice", "[recall", "[late reply"];
     // a ROOT: a message from a person or a peer — it now OPENS with the kernel's `[from … ]`
     // header, so "starts with [" is not the test; the runtime's own lines are named
     m["role"] == "user"
         && crate::value::truthy(&m["id"])
         && !crate::value::truthy(&m["parent"])
         && !crate::value::truthy(&m["kind"])
+        && !crate::ai::header::opens_reply(&content_of(m))
+        && !crate::ai::header::opens_fold(&content_of(m))
         && !opener.iter().any(|p| content_of(m).starts_with(p))
 }
 
@@ -807,7 +805,7 @@ pub fn after_replies<'a>(k: &'a HostKernel, aid: &'a str, n: usize) -> impl Fn()
     move || {
         Box::pin(async move {
             let rows = memstore::rows_of(k, aid, false).await?;
-            Ok(rows.iter().filter(|r| r["role"] == "user" && content_of(r).starts_with("[reply to ")).count() >= n)
+            Ok(rows.iter().filter(|r| r["role"] == "user" && crate::ai::header::opens_reply(&content_of(r))).count() >= n)
         })
     }
 }
