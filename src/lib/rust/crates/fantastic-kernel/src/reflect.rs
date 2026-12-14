@@ -670,6 +670,18 @@ pub async fn apply_reflect_flags(
                             .and_then(Value::as_str)
                             .is_some_and(|n| names.iter().any(|w| w == n))
                     })
+                    // a META bundle named: its card, the `record` its bundle.yaml declares
+                    .map(|mut b| {
+                        let record = b
+                            .get("base")
+                            .and(b.get("name"))
+                            .and_then(Value::as_str)
+                            .and_then(|n| kernel.bundles.meta_record(n));
+                        if let Some(record) = record {
+                            b["record"] = record;
+                        }
+                        b
+                    })
                     .collect(),
                 None => all,
             };

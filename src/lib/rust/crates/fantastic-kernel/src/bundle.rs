@@ -601,7 +601,7 @@ impl BundleRegistry {
 
     /// Every folder bundle this kernel read — loaded and refused — by name. A meta
     /// bundle's row is listed without its `record` (the fields, a directive among
-    /// them, are the instances' business, not the catalog's).
+    /// them); a reflect naming it in `bundle_names` adds it ([`Self::meta_record`]).
     ///
     /// Embedded meta bundles are listed too (`source: embedded`), a folder's
     /// (`source: folder`) in place of an embedded one of the same name — unless the
@@ -777,6 +777,14 @@ impl BundleRegistry {
                 .get(name)
                 .cloned()
         })
+    }
+
+    /// The `record` the live meta bundle `name` declares in its `bundle.yaml` (folder
+    /// over embedded), as written — its directive and lines among its fields. `None`:
+    /// no meta bundle by that name.
+    #[must_use]
+    pub fn meta_record(&self, name: &str) -> Option<Value> {
+        self.meta_row_of(name)?.get("record").cloned()
     }
 
     /// A FOLDER meta bundle's row: loaded, no error, a `record`.

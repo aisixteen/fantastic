@@ -1041,6 +1041,56 @@ async fn bundles_page_in_name_order() {
 }
 
 #[tokio::test]
+async fn bundle_names_gives_a_meta_bundle_its_declared_record() {
+    let mut kernel = Kernel::new();
+    let mut reg = crate::bundle::BundleRegistry::new();
+    reg.register("alpha.tools", Named("alpha"));
+    kernel.bundles = reg;
+    kernel
+        .bundles
+        .register_meta_yaml(
+            "lead",
+            "base: alpha.tools\nsentence: leads the work\nrecord:\n  post_system_prompt: plan, then hand out\n  can:\n    k1:\n      call: [ping]\n",
+        )
+        .unwrap();
+    let kernel = Arc::new(kernel);
+    let root = mk_agent("kernel_state", None);
+    kernel.register(Arc::clone(&root));
+    kernel.set_root(Arc::clone(&root));
+    let card = json!({"post_system_prompt": "plan, then hand out", "can": {"k1": {"call": ["ping"]}}});
+
+    let named = kernel_reflect(
+        &kernel,
+        json!({"type": "reflect", "tree": "none", "bundles": "all", "bundle_names": ["alpha", "lead"]}),
+    )
+    .await
+    .result;
+    assert_eq!(
+        named["bundles"],
+        json!([
+            {"name": "alpha", "handler_module": "alpha.tools", "schema": {"fields": [], "open": true}},
+            {"name": "lead", "handler_module": "lead", "base": "alpha.tools",
+             "sentence": "leads the work", "source": "embedded", "record": card},
+        ])
+    );
+
+    // Unnamed, the catalog row stays without its record.
+    let all = kernel_reflect(
+        &kernel,
+        json!({"type": "reflect", "tree": "none", "bundles": "all"}),
+    )
+    .await
+    .result;
+    let lead = all["bundles"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|b| b["name"] == "lead")
+        .unwrap();
+    assert!(lead.get("record").is_none(), "{lead}");
+}
+
+#[tokio::test]
 async fn a_probe_registered_bundle_is_absent_from_the_catalog() {
     // Only entry-point bundles are listed; a fixture imported without
     // one dispatches but is not installable.
