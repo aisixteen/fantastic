@@ -77,6 +77,7 @@ const STATE = [
   "bundles/files/drag.ts",
   "bundles/preview/preview_model.ts",
   "bundles/preview/header_model.ts",
+  "bundles/terminal_view/turns.ts",
 ];
 
 /** The DOM binders of the canvas and the file tree, and their budget of decision points. */
