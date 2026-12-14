@@ -12,18 +12,6 @@ use serde_json::{Map, Value};
 /// A folder's state folder: its records, its lock and its run file.
 pub const STATE_DIR: &str = ".fantastic";
 
-/// The core listener's record: its `port` and its address name the canvas URL.
-pub const WEB_ID: &str = "web";
-
-/// The canvas's agents the window needs, the blueprint's: the page and the main canvas.
-pub const CANVAS_AGENTS: [&str; 2] = [CANVAS_PAGE_ID, CANVAS_NODE_ID];
-
-/// The canvas page, under `web`.
-const CANVAS_PAGE_ID: &str = "canvas_page";
-
-/// The main canvas: the one the window opens.
-const CANVAS_NODE_ID: &str = "canvas_root";
-
 /// What the app was asked to open.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Target {
@@ -65,11 +53,12 @@ pub fn run_text(pid: u32, port: u16, url: &str) -> String {
     format!("pid: {pid}\nport: {port}\nurl: {url}\n")
 }
 
-/// The URL of the main canvas the `web` record `web` serves, and its port: the page on
+/// The URL of the main canvas `canvas`, on the canvas page `page` the `web` record `web`
+/// serves (the ids the root names, `kernel.rs`), and its port: the page on
 /// the address it listens on (`fantastic_web::listen_host`; an IPv6 literal bracketed).
 /// A record with no port, or one listening off this machine's loopback, is refused; a
 /// wildcard (`0.0.0.0`, `::`) listens on every interface, so it is refused too.
-pub fn canvas_url(web: &Map<String, Value>) -> Result<(String, u16), String> {
+pub fn canvas_url(web: &Map<String, Value>, page: &str, canvas: &str) -> Result<(String, u16), String> {
     let port = web
         .get("port")
         .and_then(Value::as_u64)
@@ -86,7 +75,7 @@ pub fn canvas_url(web: &Map<String, Value>) -> Result<(String, u16), String> {
         h if h.contains(':') => format!("[{h}]:{port}"),
         h => format!("{h}:{port}"),
     };
-    let url = format!("http://{authority}/{CANVAS_PAGE_ID}/file/index.html?canvas={CANVAS_NODE_ID}");
+    let url = format!("http://{authority}/{page}/file/index.html?canvas={canvas}");
     match Canvas::local(&url) {
         Some(_) => Ok((url, port)),
         None => Err(format!(

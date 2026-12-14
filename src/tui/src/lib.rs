@@ -68,6 +68,8 @@ use anyhow::Result;
 pub use fantastic_kernel;
 /// A flow's answer, run once when it ends ([`boot_kernel`]'s `started` and `served`).
 pub use fantastic_host::cps::{done, Done};
+/// The root's id fields (#1125) and their reader: an embedder finds the shell's agents by them.
+pub use fantastic_host::{ids, root_id};
 pub use fantastic_kernel::BundleRegistry;
 /// Seed a directory like the `fantastic` CLI's first run: writes the blueprint
 /// tree (the `user` record and its children) when `.fantastic` is absent and
