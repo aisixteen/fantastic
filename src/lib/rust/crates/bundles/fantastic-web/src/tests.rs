@@ -2397,6 +2397,63 @@ async fn boot_announces_the_bound_host() {
     stop(&kernel, "web_host").await;
 }
 
+/// #920: a web record that names its client `sink` announces to THAT agent, not to `cli`;
+/// and a record that names none falls to `cli` ([`crate::sink_of`]).
+#[tokio::test]
+async fn boot_announces_to_the_sink_the_record_names() {
+    assert_eq!(crate::sink_of(&Map::new()), "cli");
+    let tmp = TempDir::new().unwrap();
+    let mut kernel = Kernel::with_storage(fantastic_kernel::StorageMode::Disk {
+        state_dir: tmp.path().join(".fantastic"),
+        work_dir: tmp.path().to_path_buf(),
+    });
+    kernel.bundles.register(HANDLER_MODULE, WebBundle);
+    kernel.bundles.register("cli_probe.tools", SayProbe);
+    let kernel = Arc::new(kernel);
+    let root = Agent::new(
+        AgentId::from("kernel_state"),
+        None,
+        None,
+        Map::new(),
+        tmp.path().join(".fantastic"),
+        false,
+    );
+    fantastic_kernel::test_support::register(&kernel, Arc::clone(&root));
+    kernel.set_root(Arc::clone(&root));
+    for item in [
+        json!({"type": "create_agent", "parent_id": "kernel",
+               "handler_module": "cli_probe.tools", "id": "page_sink"}),
+        json!({"type": "create_agent", "parent_id": "kernel",
+               "handler_module": HANDLER_MODULE, "id": "web_sink", "port": ANY_PORT,
+               "sink": "page_sink",
+               "can": {"$parent": {"call": ["*"]}, "page_sink": {"call": ["*"]}}}),
+    ] {
+        let reply = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(AgentId::from("kernel_state"), item)])
+            .await
+            .remove(0)
+            .result;
+        assert!(reply.get("error").is_none(), "stage: {reply}");
+    }
+    host_holds_legs_lines(&kernel, "web_sink");
+    let _ = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+            AgentId::from("web_sink"),
+            json!({"type": "boot"}),
+        )])
+        .await
+        .remove(0)
+        .result;
+    let port = bound(&kernel, "web_sink").await;
+    let said = SAID.lock().expect("said").clone();
+    assert!(
+        said.iter().any(|s| s
+            == &format!(
+            "listening on http://127.0.0.1:{port}/ · rest/ws are children (reflect kernel for ids)"
+        )),
+        "the named sink never heard the announcement: {said:?}"
+    );
+    stop(&kernel, "web_sink").await;
+}
+
 /// Every `say` text the boot announcement sent, for `boot_announces_say_to_cli`.
 static SAID: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
 

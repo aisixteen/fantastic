@@ -54,7 +54,7 @@ async fn the_booted_tree_equals_the_initial_tree() {
     assert_eq!(seed_dir_with(&dir.join(".fantastic"), &[]), Ok(true));
     std::env::set_current_dir(&dir).unwrap();
 
-    let k = boot_kernel(&dir.join(".fantastic"), &dir, &[], None, None).await.expect("boots");
+    let k = boot_kernel(&dir.join(".fantastic"), &dir, &[], None, None, fantastic_tui::done(|()| async {})).await.expect("boots");
     let booted: BTreeMap<String, (Option<String>, Value)> = k
         .agent_ids()
         .into_iter()

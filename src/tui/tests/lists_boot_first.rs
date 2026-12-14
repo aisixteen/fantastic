@@ -69,7 +69,7 @@ async fn a_chat_paused_before_a_restart_is_paused_in_the_agent_list_after_it() {
     std::env::set_current_dir(&dir).unwrap();
     let state = dir.join(".fantastic");
 
-    let k = boot_kernel(&state, &dir, &[], None, None).await.expect("boots");
+    let k = boot_kernel(&state, &dir, &[], None, None, fantastic_tui::done(|()| async {})).await.expect("boots");
     let order = k.agent_ids();
     let at = |id: &str| order.iter().position(|a| a.as_str() == id).unwrap_or_else(|| panic!("`{id}` hydrated"));
     assert!(at(CHAT) < at("agents"), "the chat is registered ahead of the agent list: {order:?}");
@@ -78,7 +78,7 @@ async fn a_chat_paused_before_a_restart_is_paused_in_the_agent_list_after_it() {
     assert_eq!(phase_of(&k).await, json!({CHAT: "paused"}), "paused while running");
     stop_kernel(&k).await;
 
-    let k = boot_kernel(&state, &dir, &[], None, None).await.expect("boots again");
+    let k = boot_kernel(&state, &dir, &[], None, None, fantastic_tui::done(|()| async {})).await.expect("boots again");
     assert_eq!(phase_of(&k).await, json!({CHAT: "paused"}), "the agent list heard the chat's boot");
     stop_kernel(&k).await;
 

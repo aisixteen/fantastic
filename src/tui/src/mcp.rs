@@ -197,8 +197,10 @@ fn fatal(err_out: &mut std::fs::File, msg: &str) -> i32 {
 async fn serve(paths: Paths, std_out: std::fs::File, err_out: &mut std::fs::File) -> i32 {
     // ── boot / rehydrate ─────────────────────────────────────────────────────
     // THE ONE BOOT (`kern::host::boot_all`): the kernel and the grant watch.
-    let host = match crate::kern::host::boot_all(&paths, crate::extras(), None, None, false).await {
-        Ok((h, _)) => h,
+    // the web boot's settle is not waited for (#920): nothing here reads its port
+    let served = fantastic_host::cps::done(|_: Result<Option<crate::kern::web::Urls>, String>| async {});
+    let host = match crate::kern::host::boot_all(&paths, crate::extras(), None, None, false, served).await {
+        Ok(h) => h,
         Err(e) => return fatal(err_out, &e),
     };
     let served = Served::new(Arc::clone(&host));

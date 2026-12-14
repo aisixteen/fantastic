@@ -31,6 +31,9 @@ pub enum Ev {
     /// A boot step the command line asked for (`ai BACKEND …`, `run COMMAND…`) came to its
     /// end: said by the ViewModel, which stops the run when it failed.
     Boot { step: BootStep, result: Result<String, String> },
+    /// The `web` boot settled (#920: the boot does not wait for it): the canvas's URLs when
+    /// the command line asked for the canvas, or why there are none.
+    Served(Result<Option<crate::kern::web::Urls>, String>),
 }
 
 /// Which boot step a [`Ev::Boot`] is.

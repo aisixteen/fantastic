@@ -136,6 +136,44 @@ fn booted(app: &mut App, boot: &Boot, ev: &Ev) {
     }
 }
 
+/// THE WEB SERVED (`Ev::Served`, the `web` boot's settle; #920): with the canvas asked for,
+/// its URL is said, the run file written and `home` told (a call: its refusal comes back as
+/// a note); no page is a loud stop, like a boot step that cannot be done. True once served.
+async fn served(app: &mut App, boot: &Boot, host: Option<&Arc<Host>>, paths: &Paths, tx: &mpsc::Sender<Ev>, ev: &Ev) -> bool {
+    let Ev::Served(r) = ev else { return false };
+    match r {
+        Ok(None) => true,
+        Ok(Some(urls)) => {
+            boot.say(&format!("fantastic: the canvas: {}", urls.canvas));
+            app.note(format!("the canvas: {}", urls.canvas));
+            if let Err(e) = crate::kern::web::write_run_file(&paths.store, urls) {
+                app.note(format!("the run file: {e}"));
+            }
+            if let Some(h) = host {
+                let tx2 = tx.clone();
+                crate::kern::user_store::set_canvas(
+                    h,
+                    &urls.canvas,
+                    fantastic_host::cps::done(move |r: Result<(), String>| async move {
+                        if let Err(e) = r {
+                            let _ = tx2.send(Ev::Note(e)).await;
+                        }
+                    }),
+                )
+                .await;
+            }
+            true
+        }
+        Err(e) => {
+            boot.say(&format!("fantastic: {e}"));
+            app.note(e.clone());
+            failed();
+            app.quit = true;
+            false
+        }
+    }
+}
+
 /// Set when the stop was cut (a hang past `STOP_GRACE`, or a second stop
 /// signal): the process then exits 1 (#562).
 pub static CUT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -201,6 +239,9 @@ async fn run(
     let mut host: Option<Arc<Host>> = None;
     let mut cmds: Option<mpsc::Sender<Cmd>> = None;
     let mut booting = false;
+    // the MCP channel listens, and the web served: each half of `notify_ready`
+    let mut mcp_up = false;
+    let mut web_up = false;
     // A SIGNAL IS A QUIT, the same quit a key makes: the kernel shuts down in
     // its own order and the lock is released. Without this, `kill` on a
     // headless `fantastic canvas` left the lock file behind (measured).
@@ -219,33 +260,19 @@ async fn run(
             // THE ONE BOOT (`kern::host::boot_all`): the kernel, the canvas when asked, the
             // grant watch. No page is fatal: a served-but-dead page is worse than a loud
             // stop; the reason is said on the way out.
-            match crate::kern::host::boot_all(&paths, crate::extras(), boot.port, boot.bind.clone(), boot.canvas).await {
-                Ok((h, urls)) => {
+            // the web boot's settle comes later, as `Ev::Served` (#920: nothing waits for it)
+            let tx_served = tx.clone();
+            let served = fantastic_host::cps::done(move |r: Result<Option<crate::kern::web::Urls>, String>| async move {
+                let _ = tx_served.send(Ev::Served(r)).await;
+            });
+            match crate::kern::host::boot_all(&paths, crate::extras(), boot.port, boot.bind.clone(), boot.canvas, served).await {
+                Ok(h) => {
                     app.cfg = h.cfg.clone();
                     app.link = Link::Up;
                     crate::kern::runner::spawn_row_tail(Arc::clone(&h), tx.clone(), h.kernel.rows.next_id() - 1);
                     crate::kern::runner::spawn_row_watch(Arc::clone(&h), tx.clone()).await;
                     crate::kern::runner::subscribe_state(&h, tx.clone());
                     cmds = Some(crate::kern::runner::spawn(Arc::clone(&h), tx.clone()));
-                    if let Some(urls) = urls {
-                        boot.say(&format!("fantastic: the canvas: {}", urls.canvas));
-                        app.note(format!("the canvas: {}", urls.canvas));
-                        if let Err(e) = crate::kern::web::write_run_file(&paths.store, &urls) {
-                            app.note(format!("the run file: {e}"));
-                        }
-                        // told to `home` (a call): its refusal comes back as a note
-                        let tx2 = tx.clone();
-                        crate::kern::user_store::set_canvas(
-                            &h,
-                            &urls.canvas,
-                            fantastic_host::cps::done(move |r: Result<(), String>| async move {
-                                if let Err(e) = r {
-                                    let _ = tx2.send(Ev::Note(e)).await;
-                                }
-                            }),
-                        )
-                        .await;
-                    }
                     // `ai BACKEND …` and `run COMMAND…`: with or without the canvas. One
                     // that cannot be done is a loud stop, like no page.
                     // each says how it ended when its calls settled (an `Ev::Boot`, said below)
@@ -301,8 +328,9 @@ async fn run(
                     // THE MCP CHANNEL: a coding CLI's `fantastic mcp` attaches here.
                     match crate::mcp::listen(crate::mcp::Served::new(Arc::clone(&h)), &paths.cli)
                     {
-                        // serving, and the MCP channel listens: ready, for a `Type=notify` unit
-                        Ok(_) => crate::sys::notify_ready(),
+                        // the MCP channel listens; ready, for a `Type=notify` unit, once the
+                        // web serves too (`Ev::Served`)
+                        Ok(_) => mcp_up = true,
                         Err(e) => {
                             boot.say(&format!("fantastic: {e}"));
                             app.note(e);
@@ -419,11 +447,18 @@ async fn run(
             },
 
             Some(ev) = rx.recv() => {
+                web_up |= served(&mut app, &boot, host.as_ref(), &paths, &tx, &ev).await;
                 booted(&mut app, &boot, &ev);
                 app.apply(ev);
                 while let Ok(more) = rx.try_recv() {
+                    web_up |= served(&mut app, &boot, host.as_ref(), &paths, &tx, &more).await;
                     booted(&mut app, &boot, &more);
                     app.apply(more);
+                }
+                if mcp_up && web_up {
+                    // serving, and the MCP channel listens: ready, once
+                    crate::sys::notify_ready();
+                    mcp_up = false;
                 }
                 // what those events made due is read now — only for a View to
                 // draw: headless, nothing is shown, so nothing is read (each read

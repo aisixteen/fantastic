@@ -30,7 +30,7 @@ async fn boot(name: &str) -> (PathBuf, Arc<Kernel>) {
     let d = folder(name);
     assert_eq!(seed_dir_with(&d.join(".fantastic"), &[CHAT]), Ok(true));
     std::env::set_current_dir(&d).unwrap();
-    let k = boot_kernel(&d.join(".fantastic"), &d, &[], None, None).await.expect("boots");
+    let k = boot_kernel(&d.join(".fantastic"), &d, &[], None, None, fantastic_tui::done(|()| async {})).await.expect("boots");
     (d, k)
 }
 
@@ -128,7 +128,7 @@ async fn the_readme_names_the_live_paths_and_is_rewritten_each_boot() {
     }
     stop_kernel(&k).await;
     std::fs::write(&readme, "x").unwrap();
-    let k = boot_kernel(&d.join(".fantastic"), &d, &[], None, None).await.expect("boots again");
+    let k = boot_kernel(&d.join(".fantastic"), &d, &[], None, None, fantastic_tui::done(|()| async {})).await.expect("boots again");
     for _ in 0..3000 {
         if std::fs::read_to_string(&readme).is_ok_and(|t| t != "x") {
             break;
@@ -158,7 +158,7 @@ async fn boot_far(name: &str) -> (PathBuf, PathBuf, PathBuf, Arc<Kernel>) {
     std::fs::create_dir_all(&work).unwrap();
     std::fs::write(work.join("in_work.txt"), "x").unwrap();
     assert_eq!(seed_dir_with(&state, &[]), Ok(true));
-    let k = boot_kernel(&state, &work, &[], None, None).await.expect("boots");
+    let k = boot_kernel(&state, &work, &[], None, None, fantastic_tui::done(|()| async {})).await.expect("boots");
     (t, state, work, k)
 }
 
