@@ -27,10 +27,19 @@
 //!   only [`STRUCTURE`]. So for a verb or field no line on the principal's chain
 //!   names, every decision equals the decision for [`PROBE`]. The differential
 //!   unit (`compiled/tests.rs`) pins it against direct Cedar.
-//! - **What is not compiled.** A create with a real new id (an arbitrary id
-//!   against `like` patterns cannot be enumerated) and the writer checks'
-//!   written and wide bases run Cedar directly, cold, under the writer lock;
-//!   nothing they decide is kept.
+//! - **What is not compiled: Cedar per call, off the writer lock.** A create
+//!   with a real new id (an arbitrary id against `like` patterns cannot be
+//!   enumerated) and the writer checks' written and wide bases ask Cedar per
+//!   call. Everything Cedar reads is built once and published IN the snapshot,
+//!   by the same swap: each slot's [`Node`] holds its Cedar entity and the
+//!   principal's [`Sets`] (its policy sets, built once per `can`), and the
+//!   evaluator is one shared [`Cedar`]. A call loads the snapshot and asks
+//!   Cedar with no lock ([`Published`]); nothing it decides is kept.
+//! - **Tree reach in the Cedar path is Cedar's `in`.** The cap's "does this
+//!   ancestor's tree hold the resource" and the `Own` level of a probe ask
+//!   Cedar `resource in principal` over the resource's entity ([`Ask::in_tree`]).
+//!   The O(1) [`Node::up`] lookup stays the snapshot fast path (the gate's
+//!   position, [`Kernel::in_tree`]).
 //! - **Recompile, incrementally, under one writer lock, before the change
 //!   returns** (a writer reads its own write). A `can` is written under that
 //!   same lock and recompiled before it is let go
@@ -195,6 +204,9 @@ pub(crate) struct Slot {
     pub(crate) node: Arc<Node>,
     /// Per principal whose lines reach it and hold anything: the capped answers.
     pub(crate) by: IxMap<Arc<Entry>>,
+    /// Its own policy sets as a principal (none without lines): what Cedar
+    /// reads per call, built once per `can`.
+    pub(crate) sets: Option<Arc<Sets>>,
 }
 
 /// Slots per chunk.
@@ -240,6 +252,8 @@ struct Tables {
     ids: DashMap<AgentId, Ix>,
     /// THE SNAPSHOT: read by every call, stored only under the writer lock.
     snap: ArcSwap<Snapshot>,
+    /// The Cedar evaluator (immutable, shared with the writer).
+    cedar: Arc<Cedar>,
 }
 
 impl Tables {
@@ -258,12 +272,14 @@ pub(crate) struct Compiled {
 
 impl Compiled {
     pub(crate) fn new() -> Self {
+        let cedar = Arc::new(Cedar::new());
         Self {
             t: Tables {
                 ids: DashMap::new(),
                 snap: ArcSwap::from_pointee(Snapshot::empty()),
+                cedar: Arc::clone(&cedar),
             },
-            w: Mutex::new(Compiler::new(Alloc::default())),
+            w: Mutex::new(Compiler::new(Alloc::default(), cedar)),
         }
     }
 
@@ -316,7 +332,7 @@ struct Raw {
 
 /// The writer state.
 struct Compiler {
-    cedar: Cedar,
+    cedar: Arc<Cedar>,
     alloc: Alloc,
     /// The names of the next snapshot (the published one's, shared until a
     /// new name is added).
@@ -378,20 +394,72 @@ fn grant_chain(k: &Kernel, a: &Agent) -> Vec<AgentId> {
     chain
 }
 
+/// Where an [`Ask`] reads nodes, sets and the evaluator: the writer's state
+/// while it compiles, or a published snapshot ([`Published`], no lock).
+trait Src {
+    fn cedar(&self) -> &Cedar;
+    fn node(&self, id: &AgentId) -> Option<&Arc<Node>>;
+    fn sets(&self, id: &AgentId) -> Option<&Arc<Sets>>;
+}
+
+impl Src for Compiler {
+    fn cedar(&self) -> &Cedar {
+        &self.cedar
+    }
+
+    fn node(&self, id: &AgentId) -> Option<&Arc<Node>> {
+        self.nodes.get(id)
+    }
+
+    fn sets(&self, id: &AgentId) -> Option<&Arc<Sets>> {
+        self.sets.get(id)
+    }
+}
+
+/// One published snapshot as Cedar's source: every node and set as of one
+/// change, read with no lock.
+struct Published<'a> {
+    t: &'a Tables,
+    snap: &'a Snapshot,
+}
+
+impl Published<'_> {
+    fn slot(&self, id: &AgentId) -> Option<&Slot> {
+        self.snap.slot(self.t.ix(id)?)
+    }
+}
+
+impl Src for Published<'_> {
+    fn cedar(&self) -> &Cedar {
+        &self.t.cedar
+    }
+
+    fn node(&self, id: &AgentId) -> Option<&Arc<Node>> {
+        self.slot(id).map(|s| &s.node)
+    }
+
+    fn sets(&self, id: &AgentId) -> Option<&Arc<Sets>> {
+        self.slot(id)?.sets.as_ref()
+    }
+}
+
 /// Direct Cedar questions about one resource, the request entities built once
 /// per principal.
 struct Ask<'a> {
-    c: &'a Compiler,
+    c: &'a dyn Src,
     r: &'a AgentId,
     ents: RefCell<HashMap<AgentId, Option<Rc<Entities>>>>,
+    /// Per ancestor asked: does its tree hold the resource (Cedar's `in`)?
+    tree: RefCell<HashMap<AgentId, bool>>,
 }
 
 impl<'a> Ask<'a> {
-    fn new(c: &'a Compiler, r: &'a AgentId) -> Self {
+    fn new(c: &'a dyn Src, r: &'a AgentId) -> Self {
         Self {
             c,
             r,
             ents: RefCell::new(HashMap::new()),
+            tree: RefCell::new(HashMap::new()),
         }
     }
 
@@ -402,11 +470,11 @@ impl<'a> Ask<'a> {
             return e.clone();
         }
         let built = (|| {
-            let pn = self.c.nodes.get(p)?;
+            let pn = self.c.node(p)?;
             let es = if p == self.r {
                 vec![pn.entity.clone()]
             } else {
-                vec![pn.entity.clone(), self.c.nodes.get(self.r)?.entity.clone()]
+                vec![pn.entity.clone(), self.c.node(self.r)?.entity.clone()]
             };
             Entities::from_entities(es, None)
                 .map_err(|e| eprintln!("  [kernel] grant entities do not build: {e}"))
@@ -417,26 +485,45 @@ impl<'a> Ask<'a> {
         built
     }
 
+    /// Is the resource in `anc`'s tree (`anc` itself included)? Cedar's
+    /// `resource in principal` over the resource's entity; a resource with no
+    /// node is in no tree but its own.
+    fn in_tree(&self, anc: &AgentId) -> bool {
+        if self.r == anc {
+            return true;
+        }
+        if let Some(b) = self.tree.borrow().get(anc) {
+            return *b;
+        }
+        let b = self
+            .es(self.r)
+            .is_some_and(|es| self.c.cedar().within(&es, self.r, anc));
+        self.tree.borrow_mut().insert(anc.clone(), b);
+        b
+    }
+
     /// `p`'s own set on `basis` (no cap) allows `act`.
     fn one(&self, p: &AgentId, act: &Act, basis: Basis) -> bool {
-        let Some(ps) = self.c.cedar.set_of(self.c.sets.get(p).map(|s| &**s), basis) else {
+        let cedar = self.c.cedar();
+        let Some(ps) = cedar.set_of(self.c.sets(p).map(|s| &**s), basis) else {
             return false;
         };
         let Some(es) = self.es(p) else {
             return false;
         };
-        self.c.cedar.decide(ps, &es, p, act, self.r)
+        cedar.decide(ps, &es, p, act, self.r)
     }
 
     /// `p`'s own set on `basis` (no cap) allows every value of `slot`.
     fn one_all(&self, p: &AgentId, slot: Every, basis: Basis) -> bool {
-        let Some(ps) = self.c.cedar.set_of(self.c.sets.get(p).map(|s| &**s), basis) else {
+        let cedar = self.c.cedar();
+        let Some(ps) = cedar.set_of(self.c.sets(p).map(|s| &**s), basis) else {
             return false;
         };
         let Some(es) = self.es(p) else {
             return false;
         };
-        self.c.cedar.decide_all(ps, &es, p, slot, self.r)
+        cedar.decide_all(ps, &es, p, slot, self.r)
     }
 
     /// THE CAP: `p` on `basis`, then every ancestor of `p` whose tree does not
@@ -445,13 +532,13 @@ impl<'a> Ask<'a> {
         if !self.one(p, act, basis) {
             return false;
         }
-        let Some(n) = self.c.nodes.get(p) else {
+        let Some(n) = self.c.node(p) else {
             return false;
         };
         let cap = cap_basis(basis);
         n.cap
             .iter()
-            .all(|anc| self.c.in_tree(self.r, anc) || self.one(anc, act, cap))
+            .all(|anc| self.in_tree(anc) || self.one(anc, act, cap))
     }
 
     /// [`Self::capped`] for every value of `slot`.
@@ -459,13 +546,13 @@ impl<'a> Ask<'a> {
         if !self.one_all(p, slot, basis) {
             return false;
         }
-        let Some(n) = self.c.nodes.get(p) else {
+        let Some(n) = self.c.node(p) else {
             return false;
         };
         let cap = cap_basis(basis);
         n.cap
             .iter()
-            .all(|anc| self.c.in_tree(self.r, anc) || self.one_all(anc, slot, cap))
+            .all(|anc| self.in_tree(anc) || self.one_all(anc, slot, cap))
     }
 
     /// The highest level `p` holds on the resource, probed with `cands` (the
@@ -480,10 +567,10 @@ impl<'a> Ask<'a> {
         call: &dyn Fn(&str) -> bool,
         all: (bool, bool),
     ) -> Held {
-        if !self.c.nodes.contains_key(self.r) {
+        if self.c.node(self.r).is_none() {
             return Held::Nothing;
         }
-        if self.c.in_tree(self.r, p) {
+        if self.in_tree(p) {
             return Held::Own;
         }
         let creates = cands
@@ -518,9 +605,9 @@ impl<'a> Ask<'a> {
 }
 
 impl Compiler {
-    fn new(alloc: Alloc) -> Self {
+    fn new(alloc: Alloc, cedar: Arc<Cedar>) -> Self {
         Self {
-            cedar: Cedar::new(),
+            cedar,
             alloc,
             names: Arc::new(Names::default()),
             nodes: HashMap::new(),
@@ -571,11 +658,6 @@ impl Compiler {
     /// The handle of `id` when it holds a node.
     fn ix_of(&self, id: &AgentId) -> Option<Ix> {
         self.nodes.get(id).map(|n| n.ix)
-    }
-
-    /// Is `r` in `anc`'s tree (`anc` itself included)?
-    fn in_tree(&self, r: &AgentId, anc: &AgentId) -> bool {
-        r == anc || self.nodes.get(r).is_some_and(|n| n.above(anc, self.ix_of(anc)))
     }
 
     /// The chain and entity of local agent `a`, from the live tree; `None` for
@@ -828,9 +910,10 @@ impl Compiler {
         for ix in gone {
             put(ix.index(), None, Some(*ix));
         }
-        for (_, d) in stage {
+        for (id, d) in stage {
             let ix = d.node.ix;
-            put(ix.index(), Some(Arc::new(Slot { node: d.node, by: d.by })), None);
+            let sets = self.sets.get(&id).cloned();
+            put(ix.index(), Some(Arc::new(Slot { node: d.node, by: d.by, sets })), None);
         }
         for (c, v) in touched {
             while chunks.len() <= c {
@@ -1003,7 +1086,7 @@ impl Kernel {
         let mut c = self.grants.lock();
         self.agents.clear();
         let alloc = std::mem::take(&mut c.alloc);
-        *c = Compiler::new(alloc);
+        *c = Compiler::new(alloc, Arc::clone(&t.cedar));
         t.snap.store(Arc::new(Snapshot::empty()));
         let ids: Vec<AgentId> = t.ids.iter().map(|e| e.key().clone()).collect();
         for id in &ids {
@@ -1102,6 +1185,8 @@ impl Kernel {
             affected.insert(0, id.clone());
         }
         let mut stage: Stage = HashMap::new();
+        // its own slot carries its new sets
+        c.touch(&mut stage, t, id);
         for q in &affected {
             c.compile_principal(self, q, &mut stage, t);
         }
@@ -1219,17 +1304,38 @@ impl Kernel {
         out.into_iter().collect()
     }
 
-    /// The cold direct check (a create with a real id, the writer's written and
-    /// wide bases): Cedar for `caller` on `basis`, then the cap. Nothing is kept.
+    /// The live snapshot for a direct check between `ids`. A live local agent
+    /// found in the window while its register is compiling (as in
+    /// [`Self::view`]) waits for the writer lock once; otherwise no lock.
+    fn published_for(&self, ids: [&AgentId; 2]) -> arc_swap::Guard<Arc<Snapshot>> {
+        let t = &self.grants.t;
+        let snap = t.snap.load();
+        let ready = |s: &Snapshot| {
+            ids.iter()
+                .all(|id| t.ix(id).is_some_and(|ix| s.slot(ix).is_some()) || !self.local(id))
+        };
+        if ready(&snap) {
+            return snap;
+        }
+        drop(snap);
+        drop(self.grants.lock());
+        t.snap.load()
+    }
+
+    /// The direct check (a create with a real id, the writer's written and wide
+    /// bases): Cedar for `caller` on `basis`, then the cap, over the sets and
+    /// entities published in the live snapshot, with no lock. Nothing is kept.
     pub(crate) fn capped_direct(&self, caller: &AgentId, act: &Act, target: &AgentId, basis: Basis) -> bool {
-        let c = self.grants.lock();
-        Ask::new(&c, target).capped(caller, act, basis)
+        let snap = self.published_for([caller, target]);
+        let src = Published { t: &self.grants.t, snap: &snap };
+        Ask::new(&src, target).capped(caller, act, basis)
     }
 
     /// [`Self::capped_direct`] for every value of `slot`.
     pub(crate) fn capped_all_direct(&self, caller: &AgentId, slot: Every, target: &AgentId, basis: Basis) -> bool {
-        let c = self.grants.lock();
-        Ask::new(&c, target).capped_all(caller, slot, basis)
+        let snap = self.published_for([caller, target]);
+        let src = Published { t: &self.grants.t, snap: &snap };
+        Ask::new(&src, target).capped_all(caller, slot, basis)
     }
 }
 
@@ -1238,7 +1344,7 @@ impl Kernel {
     /// `principal`'s own set on `basis` (no cap) allows `act` on `resource`.
     pub(crate) fn cedar_on(&self, principal: &AgentId, act: &Act, resource: &AgentId, basis: Basis) -> bool {
         let c = self.grants.lock();
-        Ask::new(&c, resource).one(principal, act, basis)
+        Ask::new(&*c, resource).one(principal, act, basis)
     }
 
     /// [`Self::cedar_on`] on the whole set.
@@ -1254,7 +1360,7 @@ impl Kernel {
     /// `principal`'s own set on `basis` (no cap) allows every value of `slot`.
     pub(crate) fn cedar_all(&self, principal: &AgentId, slot: Every, resource: &AgentId, basis: Basis) -> bool {
         let c = self.grants.lock();
-        Ask::new(&c, resource).one_all(principal, slot, basis)
+        Ask::new(&*c, resource).one_all(principal, slot, basis)
     }
 
     /// A given set's decision over the request's two compiled entities.
@@ -1266,7 +1372,7 @@ impl Kernel {
         resource: &AgentId,
     ) -> bool {
         let c = self.grants.lock();
-        let Some(es) = Ask::new(&c, resource).es(principal) else {
+        let Some(es) = Ask::new(&*c, resource).es(principal) else {
             return false;
         };
         c.cedar.decide(ps, &es, principal, act, resource)
@@ -1285,7 +1391,7 @@ impl Kernel {
     /// [`Self::held`] probed directly with `cands` (no table).
     pub(crate) fn held_from(&self, caller: &AgentId, target: &AgentId, cands: &Candidates) -> Held {
         let c = self.grants.lock();
-        let ask = Ask::new(&c, target);
+        let ask = Ask::new(&*c, target);
         let call = |v: &str| ask.capped(caller, &Act::Call(v.to_string()), Basis::Whole);
         let update = |f: &str| ask.capped(caller, &Act::Update(f.to_string()), Basis::Whole);
         let all = (
