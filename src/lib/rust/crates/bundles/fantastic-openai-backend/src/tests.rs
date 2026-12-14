@@ -310,3 +310,85 @@ async fn an_image_on_the_binary_path_is_kept_for_its_request() {
     assert_eq!(r["arg"], "data", "{r}");
     assert_eq!(r["reason"], fantastic_kernel::refusal::MISSING_ARG, "{r}");
 }
+
+/// #970: a pass is priced at the record's `prices` from the usage the server reports
+/// (a dated model takes its undated id's entry): uncached + output = the total, by hand.
+/// A record without `prices` makes the pass unpriced, never $0.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_pass_is_priced_at_the_records_prices_and_unpriced_without_them() {
+    use fantastic_kernel::{Agent, Item};
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+    async fn ask(kernel: &Arc<Kernel>, to: &str, payload: Value) -> Value {
+        fantastic_kernel::test_support::send_settled(kernel, vec![Item::new(AgentId::from(to), payload)])
+            .await
+            .remove(0)
+            .result
+    }
+    async fn answer_row(extra: Value) -> Value {
+        let server = MockServer::start().await;
+        let body = [
+            r#"data: {"choices":[{"delta":{"content":"ok {\"name\":\"done\",\"arguments\":{}}"}}]}"#,
+            r#"data: {"choices":[],"usage":{"prompt_tokens":1000,"completion_tokens":200}}"#,
+            "data: [DONE]",
+        ]
+        .map(|l| format!("{l}\n\n"))
+        .concat();
+        Mock::given(method("POST"))
+            .and(path("/v1/chat/completions"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .insert_header("content-type", "text/event-stream")
+                    .set_body_string(body),
+            )
+            .mount(&server)
+            .await;
+        let tmp = tempfile::TempDir::new().unwrap();
+        let mut kernel = Kernel::new();
+        kernel.bundles.register(fantastic_ai_core::chat_bundle::HANDLER_MODULE, fantastic_ai_core::chat_bundle::AiChatBundle);
+        kernel.bundles.register(HANDLER_MODULE, OpenAiBackendBundle);
+        kernel.bundles.register(fantastic_ram_store::HANDLER_MODULE, fantastic_ram_store::RamStoreBundle::default());
+        let kernel = Arc::new(kernel);
+        let root = Agent::new(AgentId::from("kernel_state"), None, None, Map::new(), tmp.path().join(".fantastic"), false);
+        fantastic_kernel::test_support::register(&kernel, Arc::clone(&root));
+        kernel.set_root(root);
+        let id = "oa_cost";
+        let memory = fantastic_ram_store::test_support::memory_meta(&kernel, id, json!({"cli": {"call": ["*"]}})).await;
+        let mut create = json!({"type": "create_agent", "parent_id": "kernel", "handler_module": HANDLER_MODULE,
+                                "id": id, "endpoint": format!("{}/v1", server.uri())});
+        for (k, v) in memory.into_iter().chain(extra.as_object().cloned().unwrap_or_default()) {
+            create[k] = v;
+        }
+        let r = ask(&kernel, "kernel_state", create).await;
+        assert!(r.get("error").is_none(), "{r}");
+        // the chat's line on the test memory store (a seeded tree's bundle defaults give it)
+        let chat = fantastic_ai_core::pair_chat(&kernel, &AgentId::from(id)).await;
+        fantastic_kernel::test_support::grant(&kernel, chat.as_str(), fantastic_ram_store::test_support::MEMORY, json!({"call": ["*"]}));
+        let ack = ask(&kernel, chat.as_str(), json!({"type": "send", "text": "go", "client_id": "t"})).await;
+        assert_eq!(ack["accepted"], json!(true), "{ack}");
+        assert!(fantastic_ai::state::settle(&kernel, Duration::from_secs(20)).await, "the agents never went quiet");
+        let rows = ask(&kernel, chat.as_str(), json!({"type": "rows"})).await;
+        let row = rows["rows"]
+            .as_array()
+            .and_then(|r| r.iter().rev().find(|r| r["role"] == "assistant"))
+            .cloned()
+            .expect("an answer row");
+        let total = &row["attributes"]["used"]["pass"]["total"];
+        assert_eq!((total["prompt"].clone(), total["completion"].clone()), (json!(1000), json!(200)), "{row}");
+        row["attributes"]["cost"].clone()
+    }
+    let cost = answer_row(json!({"model": "test-model-20261201",
+                                 "prices": {"test-model": {"input": 3.0, "output": 15.0}}}))
+    .await;
+    // by hand: 1000 * 3 + 200 * 15 = 6000 per million
+    let usd = |k: &str| cost[k].as_f64().unwrap_or(f64::NAN);
+    assert!((usd("uncached_usd") - 0.003).abs() < 1e-12, "{cost}");
+    assert!((usd("output_usd") - 0.003).abs() < 1e-12, "{cost}");
+    assert_eq!((cost["cache_write_usd"].clone(), cost["cache_read_usd"].clone()), (json!(0.0), json!(0.0)), "{cost}");
+    let parts = usd("uncached_usd") + usd("cache_write_usd") + usd("cache_read_usd") + usd("output_usd");
+    assert!((usd("usd") - parts).abs() < 1e-15 && (usd("usd") - 0.006).abs() < 1e-12, "{cost}");
+    assert!((cost["running"]["usd"].as_f64().unwrap() - 0.006).abs() < 1e-12, "{cost}");
+    let none = answer_row(json!({"model": "test-model"})).await;
+    assert_eq!(none["unpriced"], json!(true), "{none}");
+    assert!(none.get("usd").is_none() && none["running"].get("usd").is_none(), "never $0: {none}");
+}
