@@ -127,11 +127,6 @@ const MARKUP: &[&str] = &[
     "click_button",
 ];
 
-/// The canvas probes NOT on the driver yet (#921 moves them group by group): each still
-/// writes markup of its own. A probe leaves this list when it moves; a moved probe that
-/// writes markup again fails [`moved_probes_write_no_markup`].
-const NOT_MOVED: &[&str] = &["E56_dev_reactive"];
-
 /// Every canvas probe: its dir name and source.
 fn canvas_probes() -> Vec<(String, String)> {
     let dir = repo().join("src/tui/e2e/tests/canvas");
@@ -159,20 +154,11 @@ fn moved_probes_write_no_markup() {
     let mut bad = Vec::new();
     for (name, src) in &probes {
         let m = markup_in(src);
-        if !NOT_MOVED.contains(&name.as_str()) && !m.is_empty() {
+        if !m.is_empty() {
             bad.push(format!("{name}: {m:?}"));
         }
     }
     assert!(bad.is_empty(), "probes on the driver write markup of their own:\n  {}", bad.join("\n  "));
-}
-
-#[test]
-fn the_list_of_probes_not_moved_is_current() {
-    let probes = canvas_probes();
-    for n in NOT_MOVED {
-        let (_, src) = probes.iter().find(|(p, _)| p == n).unwrap_or_else(|| panic!("{n} is in NOT_MOVED but is no canvas probe"));
-        assert!(!markup_in(src).is_empty(), "{n} writes no markup any more: take it off NOT_MOVED");
-    }
 }
 
 #[test]
