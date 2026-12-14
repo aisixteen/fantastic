@@ -67,7 +67,8 @@ details.think.live>summary{animation:pulse var(--fc-duration-think) var(--fc-eas
 .call{padding:6px 12px;border-top:1px solid var(--fc-color-line-faint);overflow-wrap:anywhere}
 .call .ct{font:12px var(--fc-font-family-mono);color:var(--fc-color-text-cool)}
 .call .ct.run::after{content:" …";animation:pulse var(--fc-duration-pulse) var(--fc-easing-in-out) infinite}
-.call pre{margin:4px 0 0;padding:6px 8px;border-radius:var(--fc-radius-chip);background:var(--fc-color-surface-well);font:11.5px/1.45 var(--fc-font-family-mono);color:var(--fc-color-text-code);white-space:pre-wrap;word-break:break-all;max-height:160px;overflow:auto}
+.call pre{margin:4px 0 0;padding:6px 8px;border-radius:var(--fc-radius-chip);background:var(--fc-color-surface-well);font:11.5px/1.45 var(--fc-font-family-mono);color:var(--fc-color-text-code);white-space:pre-wrap;word-break:break-all}
+.call .more{margin:4px 0 0;height:24px;padding:0 10px;border:0;border-radius:var(--fc-radius-pill);background:var(--fc-color-surface-button);color:var(--fc-color-text-subtle);font-size:11.5px}
 .card{align-self:stretch;display:flex;flex-direction:column;gap:8px;padding:8px 12px;border-radius:var(--fc-radius-card);background:var(--fc-color-surface-raised);box-shadow:inset 0 0 0 1px var(--fc-color-line-faint)}
 .card .ch{display:flex;align-items:center;gap:8px}
 .card .cb{max-height:1200px;overflow:auto}
@@ -131,10 +132,10 @@ details.tools>summary,details.think>summary{min-height:40px}
 
 // THE PARTS this renderer draws (`data-part`, #921): what the e2e driver addresses. A bubble is
 // `msg:user` or `msg:assistant`; a run of tool calls is `tools` (its title `tools-name`, its verbs
-// `tools-verbs`, each call `tool-call`, each text it shows `tool-text`); a thinking box is `think`
+// `tools-verbs`, each call `tool-call`, each text it shows `tool-text`, the button for its lines past the first 20 `tool-more`); a thinking box is `think`
 // (`aria-busy` while open) with `think-body`; an inquiry card is `inquiry` (`data-state` open or
 // answered) with `inquiry-question`, `inquiry-option` and `inquiry-status`.
-var PARTS = ["card", "dialog", "msg:", "tools", "tools-name", "tools-verbs", "tool-call", "tool-text", "think", "think-body", "inquiry", "inquiry-question", "inquiry-option", "inquiry-answer", "inquiry-status", "code", "state", "badge", "name", "stop", "earlier", "text", "send", "send-now", "clear"];
+var PARTS = ["card", "dialog", "msg:", "tools", "tools-name", "tools-verbs", "tool-call", "tool-text", "tool-more", "think", "think-body", "inquiry", "inquiry-question", "inquiry-option", "inquiry-answer", "inquiry-status", "code", "state", "badge", "name", "stop", "earlier", "text", "send", "send-now", "clear"];
 var MARKUP = `
 <div class="head">
 <div class="avatar" aria-hidden="true"><img class="face" alt="" src="data:image/png;base64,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"><span class="badge" id="badge" data-part="badge" data-state="idle" hidden></span></div>
@@ -490,6 +491,23 @@ function textsOf(rows) {
   rows.forEach(function (x) { if (typeof x.id === "number" && typeof x.content === "string") out.set(x.id, x.content); });
   return out;
 }
+// the text a tool call or reply shows: its first TOOL_LINES lines and, when there are more, a button that shows the rest.
+// `mk` makes an element, as `el` does (tag, class, text); the result is the nodes to put in the call's row.
+var TOOL_LINES = 20;
+function toolText(mk, text) {
+  var lines = text.replace(/\n+$/, "").split("\n"), pre = mk("pre", "", text);
+  pre.dataset.part = "tool-text";
+  if (lines.length <= TOOL_LINES) return [pre];
+  var head = lines.slice(0, TOOL_LINES).join("\n"), rest = lines.length - TOOL_LINES, open = false, more = mk("button", "more");
+  more.type = "button"; more.dataset.part = "tool-more";
+  function paint() {
+    pre.textContent = open ? text : head;
+    more.textContent = open ? "show less" : "show " + rest + " more line" + (rest === 1 ? "" : "s");
+  }
+  more.onclick = function () { open = !open; paint(); };
+  paint();
+  return [pre, more];
+}
 // end pure
 
 export function mount(ctx) {
@@ -543,11 +561,11 @@ export function mount(ctx) {
     t.sum.append(tn, tv);
     t.body.textContent = "";
     t.g.calls.forEach(function (c) {
-      var row = el("div", "call"), pa, pr;
+      var row = el("div", "call");
       row.dataset.part = "tool-call";
       row.appendChild(el("div", "ct" + (c.reply === null ? " run" : ""), (c.target ? c.target + " " : "") + c.verb));
-      if (c.args) { pa = el("pre", "", c.args); pa.dataset.part = "tool-text"; row.appendChild(pa); }
-      if (c.reply !== null) { pr = el("pre", "", c.reply); pr.dataset.part = "tool-text"; row.appendChild(pr); }
+      if (c.args) toolText(el, c.args).forEach(function (n) { row.appendChild(n); });
+      if (c.reply !== null) toolText(el, c.reply).forEach(function (n) { row.appendChild(n); });
       t.body.appendChild(row);
     });
   }

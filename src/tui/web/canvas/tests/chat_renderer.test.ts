@@ -13,7 +13,15 @@ const to = src.indexOf("// end pure");
 assert.ok(from >= 0 && to > from, "the renderer marks its pure block");
 type Obj = Record<string, unknown>;
 const ctx = vm.createContext({});
-vm.runInContext(`${src.slice(from, to)}\nthis.api = { shapeRows, thoughtsOf, historyTail, readHead, sendNowShown, sendArgs };`, ctx);
+vm.runInContext(`${src.slice(from, to)}\nthis.api = { shapeRows, thoughtsOf, historyTail, readHead, sendNowShown, sendArgs, toolText };`, ctx);
+interface Fake {
+  tag: string;
+  cls: string;
+  textContent: string;
+  dataset: Record<string, string>;
+  type: string;
+  onclick: (() => void) | null;
+}
 type Call = (args: Obj) => Promise<Obj | null>;
 type Api = {
   shapeRows(rows: unknown[]): Obj[];
@@ -22,6 +30,7 @@ type Api = {
   readHead(call: Call, pageSize?: number): Promise<Obj[]>;
   sendNowShown(phase: string): boolean;
   sendArgs(typed: string, me: string, force: boolean): Obj;
+  toolText(mk: (tag: string, cls: string, txt?: string) => Fake, text: string): Fake[];
 };
 const api = (ctx as { api: Api }).api;
 const plain = (v: unknown): Obj[] => JSON.parse(JSON.stringify(v)) as Obj[];
@@ -158,4 +167,43 @@ test("send now is offered only while a reply is generated, and it sends force", 
   for (const ph of ["idle", "done", "failed", "paused", ""]) assert.equal(api.sendNowShown(ph), false, ph);
   assert.deepEqual(plain(api.sendArgs("hi", "web_1", true)), { type: "send", text: "hi", client_id: "web_1", force: true });
   assert.deepEqual(plain(api.sendArgs("hi", "web_1", false)), { type: "send", text: "hi", client_id: "web_1" });
+});
+
+// A TOOL CALL'S TEXT (#1116): the first 20 lines, then a button that shows the rest.
+const mk = (tag: string, cls: string, txt?: string): Fake => ({ tag, cls, textContent: txt ?? "", dataset: {}, type: "", onclick: null });
+const lines = (n: number): string => Array.from({ length: n }, (_, i) => `line ${i + 1}`).join("\n");
+const shown = (f: Fake): number => f.textContent.split("\n").length;
+
+test("a tool text of 20 lines or fewer is drawn whole, with no expander", () => {
+  for (const n of [1, 20]) {
+    const out = api.toolText(mk, lines(n));
+    assert.equal(out.length, 1, `${n} lines: the text alone`);
+    assert.equal(out[0]!.tag, "pre");
+    assert.equal(out[0]!.dataset["part"], "tool-text");
+    assert.equal(out[0]!.textContent, lines(n));
+  }
+});
+
+test("a tool text over 20 lines draws exactly 20 lines and an expander", () => {
+  const out = api.toolText(mk, lines(45));
+  assert.equal(out.length, 2, "the text, then the expander");
+  const [pre, more] = out as [Fake, Fake];
+  assert.equal(pre.tag, "pre");
+  assert.equal(pre.dataset["part"], "tool-text", "the text keeps its part");
+  assert.equal(shown(pre), 20);
+  assert.equal(pre.textContent, lines(20));
+  assert.equal(more.tag, "button");
+  assert.equal(more.type, "button");
+  assert.equal(more.dataset["part"], "tool-more");
+  assert.match(more.textContent, /25 more lines/);
+  assert.equal(shown(api.toolText(mk, lines(21))[0]!), 20, "21 lines is already over");
+});
+
+test("expanding shows the whole text, and it can be folded back", () => {
+  const [pre, more] = api.toolText(mk, lines(45)) as [Fake, Fake];
+  more.onclick!();
+  assert.equal(pre.textContent, lines(45), "the whole text");
+  assert.equal(shown(pre), 45);
+  more.onclick!();
+  assert.equal(pre.textContent, lines(20), "folded back to the first 20 lines");
 });
