@@ -33,7 +33,7 @@ HOST kernel (this container: rust)         FRONTEND kernel (browser, ts/)
 The host **serves** the canvas page and **relays** the WS bus — it renders no UI
 itself. An agent's view is its bundle's renderer (an ES module, `export function
 mount(ctx)`) that the canvas page mounts in a cell; the view calls its own agent
-(`web_call`) and hears its events. Binding is **weak**: agents reference peers by
+(its own verbs) and hears its events. Binding is **weak**: agents reference peers by
 **id**, never by concrete type — so a backend runs headless with no view, and a view
 attaches/detaches freely.
 
@@ -59,7 +59,7 @@ FRONTEND:  the canvas page: a thin client on the web_ws leg (no kernel of its ow
 **Wiring:** every child of the canvas is a tile, drawn by its agent's renderer
 (name only when it has none); tile positions (`x`/`y`/`w`/`h`) live in the
 record's `meta`, written by the canvas. The page holds no records: it calls the
-canvas with `web_call` and redraws from the kernel's events. Add a panel → it
+canvas's own verbs and redraws from the kernel's events. Add a panel → it
 appears; remove it → the tile goes.
 
 **Hand to an LLM:** *"Serve the canvas and open `/`. Any agent I create under the

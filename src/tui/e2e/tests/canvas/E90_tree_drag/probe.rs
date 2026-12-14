@@ -6,7 +6,7 @@
 //! as folders; a file and a folder sit in the project.
 //!
 //! a) the tree lists both agents; both cells draw;
-//! b) both cells are hidden (the canvas's `web_call hide`): their frames go, the rows say so;
+//! b) both cells are hidden (the canvas's `hide`): their frames go, the rows say so;
 //! c) the two agent rows are marked (a click, then ⌘/Ctrl-click);
 //! d) the marked rows are dragged onto the canvas (a DataTransfer: CDP drags are not
 //!    reliable): both cells come back where the drop was, live (their ticks advance),
@@ -25,7 +25,7 @@
 //! Thin client: each terminal is ONE exec agent (the frame's id), placed
 //! under the canvas with `meta` and started by the operator; the tree is a file_bridge
 //! folder view drawn by its renderer in its frame body's shadow root. Hide and delete are
-//! the canvas's own `web_call`s, as the page sends them; a drop is the page's canvas
+//! the canvas's own verbs, as the page sends them; a drop is the page's canvas
 //! `create` with `meta`. Whether a cell is hidden, drawn or gone is read as the page's semantic
 //! state through the debug page hook (#922, so the rig builds a debug CLI); the rows' marks, the
 //! ticks and the previews stay screen checks.
@@ -140,8 +140,8 @@ async fn run(rig: &mut Rig, r: &mut Checks, info: &mut Map<String, Value>, revea
         let start_ids = frame_ids(&pg).await?;
         info.insert("start_frames".into(), json!(start_frames));
         // b) both cells hidden: their frames go, the rows say so
-        rig.web_call(CANVAS, CANVAS, json!({"type": "hide", "id": CELL_A})).await?;
-        rig.web_call(CANVAS, CANVAS, json!({"type": "hide", "id": CELL_B})).await?;
+        rig.page_call(CANVAS, CANVAS, json!({"type": "hide", "id": CELL_A})).await?;
+        rig.page_call(CANVAS, CANVAS, json!({"type": "hide", "id": CELL_B})).await?;
         r.set("b1 the hidden cells' frames are gone", pg.until_fn(15.0, || cells_are(&pg, &[CELL_A, CELL_B], true)).await?);
         r.set(
             "b2 the rows are hidden",
@@ -185,7 +185,7 @@ async fn run(rig: &mut Rig, r: &mut Checks, info: &mut Map<String, Value>, revea
         let mut gone: Vec<String> = vec![TREE.into(), CELL_A.into(), CELL_B.into()];
         gone.extend(made);
         for cid in gone {
-            rig.web_call(CANVAS, CANVAS, json!({"type": "delete", "id": cid})).await?;
+            rig.page_call(CANVAS, CANVAS, json!({"type": "delete", "id": cid})).await?;
         }
         let gone = || async {
             let s = state(&pg).await?;

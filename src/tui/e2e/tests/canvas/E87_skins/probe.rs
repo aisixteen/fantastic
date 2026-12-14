@@ -20,7 +20,7 @@ const IDLE: &str = "import fantastic_agent as fa\n\nfa.serve({})\n";
 
 const CELL: &str = "exec_bridge_skin0000";
 const CANVAS: &str = "canvas_root";
-// the canvas's background scene (`web_call bg`): a full-screen fragment shader
+// the canvas's background scene (its `bg`): a full-screen fragment shader
 const BG: &str = "
 const m = new THREE.ShaderMaterial({uniforms:{u:{value:0}}, depthTest:false, depthWrite:false,
   vertexShader:'void main(){gl_Position=vec4(position.xy,0.,1.);}',
@@ -71,8 +71,8 @@ async fn run(rig: &mut Rig, info: &mut Map<String, Value>, fit: bool) -> Result<
     let pg = rig.page(1400, 900, &[]).await?;
     let res: Result<()> = async {
         let ui = Ui::new(&pg);
-        // the skin is the canvas's state now: its own web_call, as the page sends it
-        let call = |payload: Value| rig.web_call(CANVAS, CANVAS, payload);
+        // the skin is the canvas's state now: its own `skin`, as the page sends it
+        let call = |payload: Value| rig.page_call(CANVAS, CANVAS, payload);
         // fit draws the first agent alone (the panel): the terminal's own colours are read on the free canvas only
         framed(&pg, if fit { 1 } else { 2 }, false).await?;
         if !fit {
@@ -87,7 +87,7 @@ async fn run(rig: &mut Rig, info: &mut Map<String, Value>, fit: bool) -> Result<
         ui.until(10.0, || async { Ok(ui.bg_drawn().await? == "drawn") }).await?;
         info.insert("2_drawn".into(), ui.bg_drawn().await?);
         info.insert("2_term_fg".into(), ui.terminal_foreground(CELL).await?);
-        // 3: the canvas state answers its skin; list, use, add, delete are not web_call types of the canvas
+        // 3: the canvas state answers its skin; list, use, add, delete are not verbs of the canvas
         info.insert("3_get".into(), rig.canvas_state(CANVAS).await?);
         let mut refused = Map::new();
         for v in ["list", "use", "add", "delete"] {
@@ -187,7 +187,7 @@ async fn pass(ctx: &Ctx, fit: bool) -> Result<Outcome> {
         let start = rig.cell_call(CELL, json!({"type": "start", "pty": {"cols": 80, "rows": 24}})).await?;
         info.insert("start".into(), start);
         // the background's source is the canvas's state: check 6 reads it back
-        info.insert("bg_set".into(), rig.web_call(CANVAS, CANVAS, json!({"type": "bg", "source": BG})).await?);
+        info.insert("bg_set".into(), rig.page_call(CANVAS, CANVAS, json!({"type": "bg", "source": BG})).await?);
         run(&mut rig, &mut info, fit).await
     }
     .await;

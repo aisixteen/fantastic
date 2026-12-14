@@ -119,7 +119,7 @@ mod tests {
 
     #[test]
     fn a_look_is_a_call_to_a_slide_or_a_reflect_of_the_canvas() {
-        let log = "[1] ua_1 call read · {}\n[2] files call read\n[3] canvas_root call reflect\n[4] canvas_root call web_call\nnoise\n[5] en_8 call reflect";
+        let log = "[1] ua_1 call read · {}\n[2] files call read\n[3] canvas_root call reflect\n[4] canvas_root call state\nnoise\n[5] en_8 call reflect";
         let ids = vec!["ua_1".to_string(), "en_8".to_string()];
         assert_eq!(looks_at(log, &ids), vec!["ua_1 call read", "canvas_root call reflect", "en_8 call reflect"]);
     }

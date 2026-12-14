@@ -21,7 +21,7 @@ pub async fn kernel(rig: &Rig, s: &Scenario) -> crate::Result<Vec<String>> {
     let mut out = Vec::new();
     for (i, c) in s.data.calls.iter().enumerate() {
         let what = format!("call {} ({} {})", i + 1, c.target, c.payload.get("type").and_then(Value::as_str).unwrap_or("?"));
-        let reply = rig.web_call(&c.canvas, &c.target, c.payload.clone()).await?;
+        let reply = rig.page_call(&c.canvas, &c.target, c.payload.clone()).await?;
         let want = s.data.expect.settles.get(i).and_then(Option::as_ref);
         out.extend(answer_problem(&s.id, &what, want, &reply));
     }
@@ -193,7 +193,7 @@ fn reset<'a>(w: &'a mut World, _: &'a Case) -> Fut<'a, ()> {
     Box::pin(async move {
         // last made first: an agent a scenario made on a new canvas goes before that canvas does
         for (canvas, holder, id) in std::mem::take(&mut w.made).into_iter().rev() {
-            let gone = w.rig.web_call(&canvas, &holder, json!({"type": "delete", "id": id})).await?;
+            let gone = w.rig.page_call(&canvas, &holder, json!({"type": "delete", "id": id})).await?;
             if let Some(e) = gone.get("error") {
                 return Err(format!("delete {id}: {e}").into());
             }

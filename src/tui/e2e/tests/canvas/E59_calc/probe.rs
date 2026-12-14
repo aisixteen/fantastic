@@ -4,7 +4,7 @@
 //!
 //! Why whole product: a real model builds a calculator behind a seeded panel, and the harness presses every button in a real browser.
 
-use fantastic_e2e::browser::canvas::web_call;
+use fantastic_e2e::browser::canvas::page_call;
 use fantastic_e2e::browser::rig::{ask, Rig, FOLDER};
 use fantastic_e2e::cdp::Page;
 use fantastic_e2e::probe::{Ctx, Probe};
@@ -393,11 +393,11 @@ async fn drive(rig: &mut Rig) -> Result<Driven> {
         loop {
             period.tick().await;
             // the census is read as the page reads it: the agent list's `tree` over the page socket
-            let tree = web_call(port, "canvas_root", "agents", json!({"type": "tree"}), 30.0).await.unwrap_or_else(|_| json!({}));
+            let tree = page_call(port, "canvas_root", "agents", json!({"type": "tree"}), 30.0).await.unwrap_or_else(|_| json!({}));
             let ais = ai_ids(&tree);
             let mut status = Map::new();
             for a in ais {
-                let st = web_call(port, "canvas_root", &a, json!({"type": "status"}), 30.0).await.unwrap_or_else(|e| json!({"error": e.to_string()}));
+                let st = page_call(port, "canvas_root", &a, json!({"type": "status"}), 30.0).await.unwrap_or_else(|e| json!({"error": e.to_string()}));
                 status.insert(a, st);
             }
             s2.lock().expect("samples").push(json!({"t": t0.elapsed().as_secs_f64().round(), "status": status}));

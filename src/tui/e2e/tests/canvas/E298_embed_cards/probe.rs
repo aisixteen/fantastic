@@ -71,7 +71,7 @@ async fn place(rig: &Rig, mut rec: Value) -> Result<()> {
             meta.insert(k.into(), v);
         }
     }
-    rig.web_call(CANVAS, CANVAS, json!({"type": "create", "record": rec, "meta": meta})).await?;
+    rig.page_call(CANVAS, CANVAS, json!({"type": "create", "record": rec, "meta": meta})).await?;
     Ok(())
 }
 

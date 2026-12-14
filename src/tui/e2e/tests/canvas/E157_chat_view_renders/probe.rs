@@ -90,7 +90,7 @@ async fn until(pg: &Page, pred: impl Fn(&Value) -> bool, secs: f64) -> Result<Va
     Ok(got)
 }
 
-/// The chat is made as the canvas makes every AI (the canvas's `create`, here its `web_call`
+/// The chat is made as the canvas makes every AI (the canvas's `create`, called as the page calls it
 /// as the page sends it: a provider and its chat; the canvas hands the chat the `user` lines
 /// it asks with), placed by the create's `meta`; its frame draws the chat bundle's renderer.
 async fn open_chat(rig: &Rig, stub: &Mock, pg: &Page, info: &mut Map<String, Value>) -> Result<()> {
@@ -105,7 +105,7 @@ async fn open_chat(rig: &Rig, stub: &Mock, pg: &Page, info: &mut Map<String, Val
 
 /// The canvas's `create` of an AI from `record`, its cell placed at `x`.
 async fn make_chat(rig: &Rig, record: Value, x: i64) -> Result<Value> {
-    rig.web_call("canvas_root", "canvas_root", json!({"type": "create", "record": record, "meta": {"x": x, "y": 200, "w": 440, "h": 520}})).await
+    rig.page_call("canvas_root", "canvas_root", json!({"type": "create", "record": record, "meta": {"x": x, "y": 200, "w": 440, "h": 520}})).await
 }
 
 /// e) a message from outside the page: drawn when stored, before the held answer; then

@@ -21,7 +21,7 @@ disk. An AI-style select is the AI's `update_agent {id: prev_follow, path}`.
    ↓ from it focuses the tree, an arrow key sets the cursor row; clearing it
    restores the tree;
    collapsing `src` drops `src` from the bridge's holds (the same sentinel poll);
-10. the three cells closed (the canvas's `web_call hide`: the view agents stay): the bridge's holds (the
+10. the three cells closed (the canvas's `hide`: the view agents stay): the bridge's holds (the
     `paths` of `unwatch_path` on a sentinel, polled up to 10 s) name none of
     `.`, `src`, `docs`, `src/one.txt`, `docs/a.md` except the paths of the file
     and folder views still on the canvas: a view keeps

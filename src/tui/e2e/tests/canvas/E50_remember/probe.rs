@@ -26,7 +26,7 @@ async fn second(rig: &mut Rig, ai: &str) -> Result<String> {
     let rp = rig.page(DEFAULT_SIZE.0, DEFAULT_SIZE.1, &[]).await?;
     // the dialog's agent lives on; the canvas reopens it (`reopen`, placed by its `meta`)
     let placed = rig
-        .web_call("canvas_root", "canvas_root", json!({"type": "reopen", "id": ai, "meta": {"x": 900, "y": 150, "w": 440, "h": 520}}))
+        .page_call("canvas_root", "canvas_root", json!({"type": "reopen", "id": ai, "meta": {"x": 900, "y": 150, "w": 440, "h": 520}}))
         .await?;
     if placed.get("id").is_none() {
         return Err(format!("the dialog was not reopened: {placed}").into());

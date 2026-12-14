@@ -101,7 +101,7 @@ async fn run(rig: &mut Rig, r: &mut Checks, info: &mut Map<String, Value>) -> Re
         r.set("e1 a reload keeps the dock", ui.until(30.0, || async { ui.at(&[fantastic_e2e::ui::Q::part("dock")]).present().await }).await?);
         // f) cleanup
         for c in CELLS {
-            rig.web_call(CANVAS, CANVAS, json!({"type": "delete", "id": c})).await?;
+            rig.page_call(CANVAS, CANVAS, json!({"type": "delete", "id": c})).await?;
         }
         let errors: Vec<String> = pg.logs().into_iter().filter(|x| !x.contains("WebGL")).take(8).collect();
         r.set("f1 no page errors", errors.is_empty());

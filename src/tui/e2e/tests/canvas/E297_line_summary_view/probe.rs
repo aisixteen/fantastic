@@ -57,7 +57,7 @@ async fn run(rig: &mut Rig, stub: &Mock, r: &mut Checks, info: &mut Map<String, 
     let rp = rig.page(1600, 1000, &[]).await?;
     // the chat is its own backend (as E281 makes it): the vllm chat on the stub, line summaries on, made while the page is open
     let made = rig
-        .web_call(CANVAS, CANVAS, json!({"type": "create", "record": {"id": CHAT, "handler_module": "vllm_backend.tools", "endpoint": stub.url(), "model": "stub", "context_window": 32768, "max_tokens": 4096,
+        .page_call(CANVAS, CANVAS, json!({"type": "create", "record": {"id": CHAT, "handler_module": "vllm_backend.tools", "endpoint": stub.url(), "model": "stub", "context_window": 32768, "max_tokens": 4096,
                 "kv_slots": 4, "kv_overflow": "evict", "line_summaries": true}, "meta": {"x": 40, "y": 40, "w": 440, "h": 520}}))
         .await?;
     info.insert("made".into(), made);

@@ -8,7 +8,7 @@
 //! model (the parity OpenAI chat stub, no GPU) through the design's agent states on their real
 //! paths, and checks each chat row's badge in the list.
 
-use fantastic_e2e::browser::canvas::web_call;
+use fantastic_e2e::browser::canvas::page_call;
 use fantastic_e2e::browser::ordered_checks::{page_errors, Checks};
 use fantastic_e2e::browser::rig::{Rig, FOLDER};
 use fantastic_e2e::cdp::Page;
@@ -118,7 +118,7 @@ async fn joined(h: tokio::task::JoinHandle<Result<Value>>) -> Value {
 /// A `send` to A in the background, through its page route (`port`: the host's).
 fn spawn_send(port: u16, text: &str) -> tokio::task::JoinHandle<Result<Value>> {
     let payload = json!({"type": "send", "client_id": "cli", "text": text});
-    tokio::spawn(async move { web_call(port, "canvas_root", A, payload, 60.0).await })
+    tokio::spawn(async move { page_call(port, "canvas_root", A, payload, 60.0).await })
 }
 
 /// Whether `got` holds `marks` in order (a subsequence).

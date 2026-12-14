@@ -57,8 +57,8 @@ async fn run(rig: &mut Rig, info: &mut Map<String, Value>, throttle: f64) -> Res
     ui.expect("two cells", 20.0, || async { Ok(ui.canvas().cells().await?.len() == 2) }).await?;
     // the page opens in fit (#905); the full view and the cells' background are read on the free canvas
     ui.canvas().set_view_mode("spatial").await?;
-    // the canvas's own background (its state), set through its `web_call` as the page does
-    let bg = rig.web_call(CANVAS, CANVAS, json!({"type": "bg", "source": BG})).await?;
+    // the canvas's own background (its state), set through its `bg`, as the page does
+    let bg = rig.page_call(CANVAS, CANVAS, json!({"type": "bg", "source": BG})).await?;
     info.insert("bg_set".into(), json!(bg.get("bg").is_some() && bg.get("error").is_none()));
     // the old document is marked, so the new one (its mark gone) is told from it
     pg.js("window.__stale = true; location.reload()").await?;

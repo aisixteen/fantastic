@@ -7,7 +7,7 @@
 //! `ctx.fit({max_width?})` (the page measures the body and sends the canvas `move` with
 //! the new w/h) and reports what it got back through `ctx.agent.call({type: fitted, …})`,
 //! which the agent keeps for its `fitted` verb. The probe asks through the page: the
-//! program's web verbs `fit` and `last` (the same handlers) by the canvas's `web_call`.
+//! program's web verbs `fit` and `last` (the same handlers) as the page calls them.
 
 use fantastic_e2e::browser::rig::Rig;
 use fantastic_e2e::cdp::Page;
@@ -51,7 +51,7 @@ fn num(v: &Value, k: &str, default: f64) -> f64 {
     v.get(k).and_then(Value::as_f64).unwrap_or(default)
 }
 
-/// What the page sends: the panel's own web verbs (`fit`, `last`) through the canvas's `web_call`.
+/// What the page sends: the panel's own web verbs (`fit`, `last`) as the page calls them.
 async fn send(rig: &Rig, target: &str, payload: Value) -> Value {
     rig.cell_call(target, payload).await.unwrap_or_else(|e| json!({"error": e.to_string()}))
 }
@@ -124,7 +124,7 @@ async fn run(rig: &mut Rig, r: &mut Vec<(String, bool)>, info: &mut Map<String, 
     ));
     r.push(("tx: nothing overflows at that size".into(), info["tx_overflow"] == json!([false, false])));
     // a fit's resize is the canvas's `move` (what `ctx.fit` sends): of no cell, refused
-    let nope = rig.web_call("canvas_root", "canvas_root", json!({"type": "move", "id": "nope", "x": 0, "y": 0, "w": 100, "h": 100})).await?;
+    let nope = rig.page_call("canvas_root", "canvas_root", json!({"type": "move", "id": "nope", "x": 0, "y": 0, "w": 100, "h": 100})).await?;
     info.insert("nope_reply".into(), nope.clone());
     r.push(("fit refuses what is not its cell".into(), nope.get("reason") == Some(&json!("not_found"))));
     // the canvas state holds it (a reload keeps it)

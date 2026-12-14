@@ -4,7 +4,7 @@
 //! The canvas page is a thin client: it holds no store, no agents and no AI. Every cell
 //! is an AGENT, a child of the canvas (`canvas_root`, under `user`); where it sits (and
 //! hidden/min/max/pin) is the canvas's state in `user/memory`, read with the canvas's
-//! `web_call {type: state}`. The page calls nothing but the canvas's `web_call`.
+//! `state`. The page calls the agents' own verbs, as its leg.
 //! The runner:
 //!
 //! 1. builds the product (`fantastic`, whose build packs the canvas app and embeds
@@ -180,29 +180,29 @@ pub async fn call_on(port: u16, path: &str, frame: Value, origin: Option<&str>, 
     }
 }
 
-/// The frame of a `web_call` the way the canvas page sends one: `call {target, payload:
-/// {type: web_call, payload}}`.
+/// The frame of a call the way the canvas page sends one: `call {target, payload}`, the
+/// payload the agent's own verb.
 #[must_use]
-pub fn web_call_frame(target: &str, payload: Value) -> Value {
-    json!({"type": "call", "target": target, "payload": {"type": "web_call", "payload": payload}, "id": crate::ws::token("web-call")})
+pub fn page_call_frame(target: &str, payload: Value) -> Value {
+    json!({"type": "call", "target": target, "payload": payload, "id": crate::ws::token("page-call")})
 }
 
-/// A `web_call` as the page of canvas `canvas` makes it: a socket on `/<canvas>/ws` (the
-/// page's origin), the call judged as that canvas; the settle's data (a refusal is data).
+/// A call as the page of canvas `canvas` makes it: a socket on `/<canvas>/ws` (the page's
+/// origin), the call judged as the page's leg; the settle's data (a refusal is data).
 /// Each read waits `secs`.
 ///
 /// # Errors
 /// The socket refused, or no answer within `secs`.
-pub async fn web_call(port: u16, canvas: &str, target: &str, payload: Value, secs: f64) -> crate::Result<Value> {
-    call_on(port, &format!("/{canvas}/ws"), web_call_frame(target, payload), Some(&format!("http://127.0.0.1:{port}")), Duration::from_secs_f64(secs)).await
+pub async fn page_call(port: u16, canvas: &str, target: &str, payload: Value, secs: f64) -> crate::Result<Value> {
+    call_on(port, &format!("/{canvas}/ws"), page_call_frame(target, payload), Some(&format!("http://127.0.0.1:{port}")), Duration::from_secs_f64(secs)).await
 }
 
-/// The state of canvas `canvas`: its own `web_call {type: state}`.
+/// The state of canvas `canvas`: its own `state`.
 ///
 /// # Errors
-/// As [`web_call`].
+/// As [`page_call`].
 pub async fn canvas_state(port: u16, canvas: &str) -> crate::Result<Value> {
-    web_call(port, canvas, canvas, json!({"type": "state"}), 10.0).await
+    page_call(port, canvas, canvas, json!({"type": "state"}), 10.0).await
 }
 
 // ── disk ──────────────────────────────────────────────────────────────────────
@@ -611,7 +611,7 @@ pub async fn step(run: &Value, page: &Page, host: &mut Host, cwd: &Path, url: &s
 /// control) — its frame back on the page, its terminal taking the keys.
 async fn pick_hidden_step(page: &Page, port: u16, cwd: &Path, state: &mut State, bad: &mut Vec<String>) -> crate::Result<()> {
     let bid = state.pick_bid.clone().unwrap_or_default();
-    let answer = web_call(port, CANVAS, CANVAS, json!({"type": "show", "id": bid}), 10.0).await?;
+    let answer = page_call(port, CANVAS, CANVAS, json!({"type": "show", "id": bid}), 10.0).await?;
     if answer.get("error").is_some() || answer.get("place").is_none() {
         bad.push(format!("the canvas did not show {bid}: {answer}"));
     }
@@ -861,7 +861,7 @@ pub async fn run_all(sc: &Value, tmp: &Path) -> crate::Result<bool> {
         Ui::new(&page).canvas().set_view_mode("spatial").await?;
         // the blueprint's garage is a cell of the main canvas: hidden, as the frame's own
         // control hides it, so the runs' clicks land on the bare canvas (`Rig::hide_garage`)
-        let hid = web_call(port, CANVAS, CANVAS, json!({"type": "hide", "id": super::rig::GARAGE}), 30.0).await?;
+        let hid = page_call(port, CANVAS, CANVAS, json!({"type": "hide", "id": super::rig::GARAGE}), 30.0).await?;
         if hid.get("error").is_some() {
             return Err(format!("{CANVAS} hide {}: {hid}", super::rig::GARAGE).into());
         }
@@ -949,11 +949,11 @@ mod tests {
     }
 
     #[test]
-    fn a_web_call_frame_wraps_the_payload() {
-        let f = web_call_frame("canvas_root", json!({"type": "state"}));
+    fn a_page_call_frame_carries_the_verb_as_its_payload() {
+        let f = page_call_frame("canvas_root", json!({"type": "state"}));
         assert_eq!(f["type"], "call");
         assert_eq!(f["target"], "canvas_root");
-        assert_eq!(f["payload"], json!({"type": "web_call", "payload": {"type": "state"}}));
+        assert_eq!(f["payload"], json!({"type": "state"}));
         assert!(f["id"].as_str().is_some_and(|i| !i.is_empty()));
     }
 }
