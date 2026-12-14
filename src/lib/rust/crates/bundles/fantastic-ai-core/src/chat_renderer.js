@@ -1,9 +1,9 @@
 // THE CHAT'S RENDERER (`ai_chat.tools`): the conversation, drawn in the chat's frame. A plain
 // ES module the page mounts (`export function mount(ctx)`, no imports, no build): its DOM lives
 // in the frame's shadow root (`ctx.root`), inside `ctx.body`. It reads the chat's plain
-// `reflect` (`ctx.agent.reflect`) and reaches the chat otherwise only through the chat's
-// `web_call` (`ctx.agent.call`): the chat's own verbs (history, rows, status, send, stop,
-// context_clear) and the questions it asked the person (inquiries), which the
+// `reflect` (`ctx.agent.reflect`) and reaches the chat otherwise only by the chat's own
+// verbs (`ctx.agent.call`): history, rows, status, send, stop, context_clear, and
+// the questions it asked the person (inquiries), which the
 // chat sends on to `user` as itself. The person's answer is the page's own call on `user`
 // (`ctx.page.answer`), never the chat's. It hears the chat's events with `ctx.agent.on`.
 // An embedded agent's card is that agent's own renderer, mounted by the page (`ctx.page.mount`).
@@ -524,7 +524,7 @@ export function mount(ctx) {
   var dialog = $("dialog"), queue = $("queue"), text = $("text");
   var s = function (d, k) { return d && typeof d[k] === "string" ? d[k] : ""; };
   var o = function (d, k) { return d && d[k] !== null && typeof d[k] === "object" ? d[k] : {}; };
-  // THE ONE WAY OUT: the chat's own `web_call` (its verbs, and the questions it asked the person)
+  // THE ONE WAY OUT: the chat's own verbs (and the questions it asked the person)
   var call = function (p) { return ctx.agent.call(p); };
   var el = function (tag, cls, txt) { var e = document.createElement(tag); if (cls) e.className = cls; if (txt !== undefined) e.textContent = txt; return e; };
 

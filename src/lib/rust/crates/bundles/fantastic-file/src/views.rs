@@ -67,24 +67,6 @@ pub(crate) fn ratatui(meta: &Map<String, Value>) -> String {
     .to_string()
 }
 
-/// The `payload.type`s a view's `web_call` answers, by kind: its own verbs its renderer
-/// uses (`watch`, a folder's `reveal`), `kernel_reflect` (the kernel's `reflect {detail:
-/// full}`, sent on AS THE VIEW under its own lines: the agent names of the breadcrumb),
-/// and [`BRIDGE_WEB`].
-pub(crate) const FILE_WEB: [&str; 9] = ["watch", KERNEL_REFLECT, "list", "read", "read_stream", "write", "undo", "watch_path", "unwatch_path"];
-pub(crate) const FOLDER_WEB: [&str; 10] =
-    ["watch", "reveal", KERNEL_REFLECT, "list", "read", "read_stream", "write", "undo", "watch_path", "unwatch_path"];
-const KERNEL_REFLECT: &str = "kernel_reflect";
-
-/// THE BRIDGE'S VERBS a view's renderer reaches through the view (the page's file tree
-/// and previewer, `ctx.page.files` / `ctx.page.preview`): each is SENT ON AS THE VIEW to
-/// its bridge, under the view's own line there, its `path` the bridge's (the project's)
-/// own. A folder view reaches only paths inside its folder; a file view reads, writes
-/// and watches only its own file, and lists (names only: the agent badges of its
-/// header) what its line on the bridge reaches. The bridge's answer, its raw chunk
-/// included, is the view's.
-const BRIDGE_WEB: [&str; 7] = ["list", "read", "read_stream", "write", "undo", "watch_path", "unwatch_path"];
-
 fn plain(x: &str) -> String {
     let x = x.trim_start_matches("./").trim_matches('/');
     if x == "." { String::new() } else { x.to_string() }
@@ -124,7 +106,7 @@ async fn forward_bridge(kernel: &Arc<Kernel>, bridge: &str, payload: Value) -> V
 /// The verbs only a view answers, declared like any other (`watch`, `reveal`).
 static WATCH: Verb = Verb::of::<verbs::Watch>("watch", &crate::SCHEMA_TEXTS);
 static REVEAL: Verb = Verb::of::<verbs::Reveal>("reveal", &crate::SCHEMA_TEXTS);
-static WEB_CALL: Verb = Verb::of::<fantastic_kernel::declared::web::WebCall>("web_call", &crate::SCHEMA_TEXTS);
+static KERNEL_REFLECT: Verb = Verb::of::<verbs::KernelReflect>("kernel_reflect", &crate::SCHEMA_TEXTS);
 
 fn dynamic(v: &Verb) -> DynVerb {
     DynVerb::new(
@@ -136,11 +118,11 @@ fn dynamic(v: &Verb) -> DynVerb {
 
 /// The verbs a view record answers beside the bridge's (`read`, `write` of a file,
 /// `list` of a folder are the bridge's own, declared once): `watch`, for a folder
-/// `reveal`, and `web_call` (its renderer's way in). None for any other record.
+/// `reveal`, and `kernel_reflect`. None for any other record.
 pub(crate) fn dynamic_verbs(meta: &Map<String, Value>) -> Vec<DynVerb> {
     match meta.get("view").and_then(Value::as_str) {
-        Some(FILE) => vec![dynamic(&WATCH), dynamic(&WEB_CALL)],
-        Some(FOLDER) => vec![dynamic(&WATCH), dynamic(&REVEAL), dynamic(&WEB_CALL)],
+        Some(FILE) => vec![dynamic(&WATCH), dynamic(&KERNEL_REFLECT)],
+        Some(FOLDER) => vec![dynamic(&WATCH), dynamic(&REVEAL), dynamic(&KERNEL_REFLECT)],
         _ => Vec::new(),
     }
 }
@@ -638,7 +620,8 @@ pub(crate) async fn stop(kernel: &Arc<Kernel>, relays: &Relays, view: &Arc<Agent
 }
 
 /// The view's verb table: `file` answers read, write, watch, reflect; `folder` answers
-/// list, reveal, watch, reflect. Anything else is unhandled by the view.
+/// list, reveal, watch, reflect; both answer `kernel_reflect`, and the other bridge verbs
+/// their renderers call are sent on ([`pass_on`]). Anything else is unhandled by the view.
 pub(crate) async fn dispatch(
     kernel: &Arc<Kernel>,
     relays: &Relays,
@@ -660,17 +643,6 @@ pub(crate) async fn dispatch(
         .and_then(Value::as_str)
         .unwrap_or("")
         .to_string();
-    // THE WEB SIDE first: a renderer's `web_call` becomes the view's own verb it names
-    // (answered below, as that verb), or is answered here
-    let call = match call {
-        Call::Dynamic(c) if c.name == "web_call" && (kind == FILE || kind == FOLDER) => {
-            match web(kernel, id, kind, &meta, c.args).await {
-                Web::Own(own) => own,
-                Web::Answered(v) => return v,
-            }
-        }
-        other => other,
-    };
     match (kind, call) {
         (_, Call::Reflect(_)) => {
             let watching = relays.held.lock().expect("relays").relays.contains_key(&id.0);
@@ -715,6 +687,26 @@ pub(crate) async fn dispatch(
                 Err(e) => rf::bad("reveal", "path", &e.to_string()),
             }
         }
+        // the kernel's reflect, SENT ON AS THE VIEW (#795): the reflect's settle answers this call
+        (FILE | FOLDER, Call::Dynamic(c)) if c.name == "kernel_reflect" => {
+            if let Some(k) = c.args.as_object().and_then(|a| a.keys().next()) {
+                return rf::bad("kernel_reflect", k, "absent: kernel_reflect takes no field");
+            }
+            send_bridge(kernel, "kernel", "reflect", json!({"type": "reflect", "detail": "full"}), |r| async { r }).await
+        }
+        (FILE, Call::List(a)) => pass_on(kernel, kind, &own, &bridge, "list", json!({"path": a.path})).await,
+        (FILE, Call::ReadStream(a)) => {
+            pass_on(kernel, kind, &own, &bridge, "read_stream", json!({"path": a.path, "offset": a.offset, "length": a.length})).await
+        }
+        (FOLDER, Call::Read(a)) => {
+            pass_on(kernel, kind, &own, &bridge, "read", json!({"path": a.path, "offset": a.offset, "limit": a.limit})).await
+        }
+        (FOLDER, Call::Write(a)) => {
+            pass_on(kernel, kind, &own, &bridge, "write", json!({"path": a.path, "bytes": a.bytes, "if_match": a.if_match})).await
+        }
+        (FILE | FOLDER, Call::Undo(a)) => pass_on(kernel, kind, &own, &bridge, "undo", json!({"path": a.path})).await,
+        (FILE | FOLDER, Call::WatchPath(a)) => pass_on(kernel, kind, &own, &bridge, "watch_path", json!({"path": a.path})).await,
+        (FILE | FOLDER, Call::UnwatchPath(a)) => pass_on(kernel, kind, &own, &bridge, "unwatch_path", json!({"path": a.path})).await,
         (_, other) => {
             let verb = super::verb_name(&other);
             let mut v = rf::refusal(
@@ -727,59 +719,33 @@ pub(crate) async fn dispatch(
     }
 }
 
-/// Where a view's `web_call` goes: one of its own verbs ([`dispatch`] answers it as that
-/// verb), or answered here (a refusal, or `Null` once a send on deferred the settle).
-enum Web {
-    Own(verbs::Call),
-    Answered(Value),
-}
-
-/// THE WEB SIDE of a view: one renderer `web_call`. A type that is one of the view's own
-/// verbs ([`FILE_WEB`] / [`FOLDER_WEB`]) is that verb, its other fields its arguments,
-/// parsed and checked as any call to the view is; `kernel_reflect` is the kernel's
-/// `reflect {detail: full}` sent on as the view; any other type is refused (`unknown_web`).
-async fn web(kernel: &Arc<Kernel>, id: &AgentId, kind: &str, meta: &Map<String, Value>, args: Value) -> Web {
-    use fantastic_kernel::verbs::Parse;
-    let w = match serde_json::from_value::<fantastic_kernel::declared::web::WebCall>(args) {
-        Ok(w) => w,
-        Err(e) => return Web::Answered(rf::bad("web_call", "payload", &e.to_string())),
-    };
-    let known: &[&str] = if kind == FILE { &FILE_WEB } else { &FOLDER_WEB };
-    let ty = w.payload.r#type;
-    if !known.contains(&ty.as_str()) {
-        return Web::Answered(fantastic_kernel::declared::web::unknown_web(id.as_str(), &ty, known));
+/// THE BRIDGE'S VERBS a view's renderer calls on the view (the page's file tree and
+/// previewer, `ctx.page.files` / `ctx.page.preview`) beside the view's own: one is SENT
+/// ON AS THE VIEW to its bridge, under the view's own line there, when its `path` (the
+/// bridge's own) is in the view's reach: inside a folder view's
+/// folder; a file view's own file, or any path for its `list` (names only). `unwatch_path`
+/// drops only the caller's own hold: any path, so a retargeted view lets go of its old one.
+/// `args` are the verb's own (a `null` field is left out); the bridge's answer, its raw
+/// chunk included, is the view's.
+async fn pass_on(kernel: &Arc<Kernel>, kind: &str, own: &str, bridge: &str, ty: &str, args: Value) -> Value {
+    let path = args.get("path").and_then(Value::as_str).unwrap_or("").to_string();
+    let reaches = ty == "unwatch_path" || if kind == FOLDER { within_folder(own, &path) } else { ty == "list" || same(own, &path) };
+    if !reaches {
+        let mut v = rf::refusal(rf::UNAUTHORIZED, format!("{ty}: {} is outside this view's path {}", quote_str(&path), quote_str(own)));
+        rf::with(&mut v, "path", Value::String(path));
+        return v;
     }
-    let mut args = w.payload.rest;
-    if BRIDGE_WEB.contains(&ty.as_str()) {
-        let own = meta.get("path").and_then(Value::as_str).unwrap_or("");
-        let path = args.get("path").and_then(Value::as_str).unwrap_or("").to_string();
-        // `unwatch_path` drops only the caller's own hold: any path, so a retargeted view lets go of its old one
-        let reaches = ty == "unwatch_path" || if kind == FOLDER { within_folder(own, &path) } else { ty == "list" || same(own, &path) };
-        if !reaches {
-            let mut v = rf::refusal(rf::UNAUTHORIZED, format!("{ty}: {} is outside this view's path {}", quote_str(&path), quote_str(own)));
-            rf::with(&mut v, "path", Value::String(path));
-            return Web::Answered(v);
+    if bridge.is_empty() {
+        return rf::bad(ty, "bridge", "this view names no bridge");
+    }
+    let mut payload = Map::new();
+    payload.insert("type".to_string(), Value::String(ty.to_string()));
+    for (k, v) in args.as_object().into_iter().flatten() {
+        if !v.is_null() {
+            payload.insert(k.clone(), v.clone());
         }
-        let Some(bridge) = meta.get("bridge").and_then(Value::as_str) else {
-            return Web::Answered(rf::bad(&ty, "bridge", "this view names no bridge"));
-        };
-        args.insert("type".to_string(), Value::String(ty));
-        return Web::Answered(forward_bridge(kernel, bridge, Value::Object(args)).await);
     }
-    if ty == KERNEL_REFLECT {
-        if let Some(k) = args.keys().next() {
-            return Web::Answered(rf::bad("web_call", k, "absent: kernel_reflect takes no field"));
-        }
-        // SENT ON AS THE VIEW (#795): the reflect's settle answers this call
-        return Web::Answered(
-            send_bridge(kernel, "kernel", "reflect", json!({"type": "reflect", "detail": "full"}), |r| async { r }).await,
-        );
-    }
-    args.insert("type".to_string(), Value::String(ty));
-    match <verbs::Call as Parse>::parse(id.as_str(), &Value::Object(args), &dynamic_verbs(meta)) {
-        Ok(own) => Web::Own(own),
-        Err(refused) => Web::Answered(refused),
-    }
+    forward_bridge(kernel, bridge, Value::Object(payload)).await
 }
 
 /// Reflect of a view: what it IS — its kind, path, bridge, and whether its

@@ -12,8 +12,9 @@ Copy this file next to the program in its bundle folder:
     fa.serve({"search": search})         # says hello with these verbs, then answers calls
 
 THE WEB SIDE: an agent whose record names a `renderer` (an ES module in its
-`folder`, e.g. `renderer: renderer.js`) is drawn by it in the page. The renderer's `ctx.agent.call(payload)` reaches the program as a `web_call`,
-answered by `web[payload["type"]]`; `ctx.agent.on(fn)` sees every `fa.emit`.
+`folder`, e.g. `renderer: renderer.js`) is drawn by it in the page. The renderer's
+`ctx.agent.call(payload)` calls the program's own verb `payload["type"]`, answered by
+its handler like any call; `ctx.agent.on(fn)` sees every `fa.emit`.
 
     // renderer.js
     export function mount(ctx) {
@@ -29,10 +30,10 @@ answered by `web[payload["type"]]`; `ctx.agent.on(fn)` sees every `fa.emit`.
         fa.emit({"type": "count", "count": 1})
         return {"count": 1}
 
-    fa.serve({"search": search}, web={"count": count})
+    fa.serve({"search": search, "count": count})   # and `count` in the record's `verbs`
 
-A web handler validates its own payload: everything in one page is trusted, so any
-renderer there can send it.
+A handler validates its own payload: everything in one page is trusted, so any
+renderer there can call it.
 
 The renderer's ctx also holds `ctx.reflect` (this agent's reflect, read by the page
 before mount; `ctx.agent.reflect()` reads it again) and `ctx.fit({max_width?})`
@@ -126,10 +127,9 @@ def emit(payload: dict) -> None:
     _write({"op": "emit", "payload": payload})
 
 
-def serve(handlers: dict, web: dict | None = None) -> None:
+def serve(handlers: dict) -> None:
     """Say hello with `handlers`' verbs, then answer every call until the kernel
-    closes the channel. A `web_call` (the renderer's `ctx.agent.call(payload)`)
-    is answered by `web[payload["type"]](payload)`."""
+    closes the channel (the renderer's `ctx.agent.call(payload)` among them)."""
     _write({"op": "hello", "verbs": sorted(handlers)})
     calls: queue.Queue = queue.Queue()
 
@@ -137,13 +137,8 @@ def serve(handlers: dict, web: dict | None = None) -> None:
         while True:
             m = calls.get()
             payload = m.get("payload") or {}
-            if payload.get("type") == "web_call":
-                payload = payload.get("payload") or {}
-                fn = (web or {}).get(payload.get("type"))
-                missing = f"no web handler {payload.get('type')!r}"
-            else:
-                fn = handlers.get(payload.get("type"))
-                missing = f"no verb {payload.get('type')!r}"
+            fn = handlers.get(payload.get("type"))
+            missing = f"no verb {payload.get('type')!r}"
             if fn is None:
                 result = {"error": missing, "reason": "unhandled"}
             else:

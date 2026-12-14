@@ -14,8 +14,8 @@
 //! Neither verb creates, moves or deletes an agent. `embed` checks the agent exists
 //! and its bundle has a renderer ([`fantastic_kernel::bundle::Handler::renderer`]): the
 //! chat's renderer mounts that renderer in the card (`ctx.page.mount`). What the card's
-//! renderer calls is its own agent's `web_call`, judged as the page's opened canvas when
-//! it calls. The Rust side cannot measure pixels: it answers with the card's box
+//! renderer calls is its own agent's verbs, judged by the page leg's lines when it
+//! calls. The Rust side cannot measure pixels: it answers with the card's box
 //! (`width:"100%"`, `max_height`), and the chat page, which draws the card, measures it
 //! and tells the model when it overflowed.
 

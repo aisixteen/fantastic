@@ -616,11 +616,5 @@ Stop announcing rows to you. Returns {watching:false}.
 @@ verb.unwatch.watcher
 The inbox to stop (operator only).
 
-@@ verb.web_call
-THE WEB SIDE of this agent: the one way in from its renderer (`agent.call(payload)` in the page). `payload.type` names what the renderer asks; the agent answers only the types it codes, validates its own payload, and refuses the rest. Everything in one page is trusted (the user's responsibility).
-
-@@ verb.web_call.payload
-What the renderer asks: an object whose `type` names it.
-
-@@ verb.web_call.payload.type
-What the renderer asks.
+@@ verb.inquiries
+The open questions this chat asked the person, read from the person as this chat. Returns the person's `inquiries` reply.

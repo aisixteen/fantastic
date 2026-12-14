@@ -380,7 +380,7 @@ async fn docs_serve_this_agents_own_table_built_from_the_schemas() {
         "args: city:string (req), days:int?, region:string? — Current weather for a city"
     );
     assert!(d["verbs"]["picture"].as_str().unwrap().starts_with("No args"), "{d}");
-    assert_eq!(d["verbs"].as_object().unwrap().len(), 11, "{d}");
+    assert_eq!(d["verbs"].as_object().unwrap().len(), 10, "{d}");
     let full = send(
         &r.kernel,
         "mcp",
@@ -691,17 +691,13 @@ async fn a_failed_relist_keeps_the_tools_already_listed() {
 // ─── the web side: its renderer's ⟳ ───────────────────────────────────
 
 #[tokio::test]
-async fn its_web_call_boot_lists_the_servers_tools_again() {
+async fn its_boot_lists_the_servers_tools_again() {
     let r = booted().await;
     let before = calls(&r.seen, "tools/list").len();
-    let out = send(&r.kernel, "mcp", json!({"type": "web_call", "payload": {"type": "boot"}})).await;
+    let out = send(&r.kernel, "mcp", json!({"type": "boot"})).await;
     assert_eq!(out.status, Status::Completed, "{}", out.result);
     assert_eq!(out.result["server"], json!({"name": "fake", "version": "9"}), "{}", out.result);
     assert!(calls(&r.seen, "tools/list").len() > before, "the server was asked again");
-    let other = send(&r.kernel, "mcp", json!({"type": "web_call", "payload": {"type": "get_weather", "city": "Kyiv"}}))
-        .await
-        .result;
-    assert_eq!(other["reason"], "unhandled", "a tool is no web type: {other}");
     let renderer = crate::RENDERER;
     assert!(renderer.contains("ctx.agent.call({ type: \"boot\" })"), "its ⟳ calls its own agent: {renderer}");
 }

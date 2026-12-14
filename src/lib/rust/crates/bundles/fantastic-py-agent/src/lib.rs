@@ -15,9 +15,8 @@
 //! command is one word, never a shell line.
 //!
 //! THE WEB SIDE: the record's `renderer` names an ES module in `folder`
-//! ([`Handler::renderer`]); the renderer's `agent.call(payload)` arrives as the
-//! declared `web_call {payload}` and goes to the program as the call
-//! `{type:"web_call", payload}` (the helper's `serve(handlers, web=…)` answers it).
+//! ([`Handler::renderer`]); the renderer's `agent.call(payload)` is a call of one of
+//! the program's own verbs, forwarded as any call is.
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Component, Path, PathBuf};
@@ -118,8 +117,8 @@ impl Spec {
                     .to_string(),
             );
         };
-        // an agent whose record names a renderer is reached through its `web_call`
-        // alone: its own verbs may be none (`verbs: {}`)
+        // an agent whose record names a renderer may declare no verb (`verbs: {}`): its
+        // renderer draws what it emits
         let renders = meta
             .get("renderer")
             .and_then(Value::as_str)
@@ -601,17 +600,6 @@ impl Handler for PyAgentBundle {
                 let why = format!("{}: {}", agent_id.as_str(), a.reason);
                 stop_by_id(kernel, agent_id, why);
                 Value::Null
-            }
-            // the renderer's call: to the program as `{type:"web_call", payload}`
-            verbs::Call::WebCall(w) => {
-                let mut inner = w.payload.rest;
-                inner.insert("type".to_string(), json!(w.payload.r#type));
-                self.call(
-                    agent_id,
-                    kernel,
-                    &json!({"type": "web_call", "payload": Value::Object(inner)}),
-                )
-                .await
             }
             // one of the program's verbs: forwarded as the call it was
             verbs::Call::Dynamic(c) => {

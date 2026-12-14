@@ -13,7 +13,7 @@ use serde_json::Value;
 pub const HANDLER_MODULE: &str = "ai_chat.tools";
 
 /// THE CHAT'S RENDERER (an ES module, plain JS): the page mounts it in the chat's frame
-/// and it reaches the chat only through `web_call` ([`fantastic_ai::web`]).
+/// and it reaches the chat only by its own verbs ([`fantastic_ai::web`]).
 const CHAT_RENDERER: &str = include_str!("chat_renderer.js");
 
 /// THE CHAT'S RATATUI VIEW: its conversation rows, a one-line composer, and the `watch`

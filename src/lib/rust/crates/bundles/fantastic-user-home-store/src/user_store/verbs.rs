@@ -65,9 +65,6 @@ pub struct Unstore {
 #[serde(deny_unknown_fields)]
 pub struct UnstoreOthers {}
 
-/// The web side: its renderer's `agent.call(payload)`.
-pub use fantastic_kernel::declared::web::WebCall;
-
 fantastic_kernel::verbs! {
     texts: crate::SCHEMA_TEXTS;
     "boot" => Boot,
@@ -82,5 +79,4 @@ fantastic_kernel::verbs! {
     "forget_record" => ForgetRecord,
     "load_tree" => LoadTree,
     "prefer" => Prefer,
-    "web_call" => WebCall,
 }

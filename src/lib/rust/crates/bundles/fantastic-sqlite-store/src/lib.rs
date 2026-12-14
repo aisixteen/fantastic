@@ -70,7 +70,6 @@ const QUERY_LIMIT_MAX: u64 = 5000;
 /// The store's renderer (an ES module, `export function mount(ctx)`): the allowlist as
 /// (file, size) rows, from the store's `reflect` (`ctx.reflect`, read again with
 /// `ctx.agent.reflect`); it re-reads on the store's published writes (`ctx.agent.on`).
-/// It asks no web method, so the store has no `web_call`.
 const RENDERER: &str = include_str!("store_renderer.js");
 
 /// The store's ratatui view (`store_ratatui.json`): rows, folds and a search over the caller's own rows.
