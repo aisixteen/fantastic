@@ -1499,6 +1499,7 @@ version = "0.1.0"
 dependencies = [
  "async-trait",
  "fantastic-ai",
+ "fantastic-ai-core",
  "fantastic-bundle",
  "fantastic-file",
  "fantastic-kernel",

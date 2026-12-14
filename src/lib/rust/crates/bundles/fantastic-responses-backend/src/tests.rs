@@ -707,6 +707,44 @@ async fn send_streams_tokens_raw_on_both_channels() {
     assert_eq!(last_answer(&kernel, &id).await, "hello {\"name\":\"done\",\"arguments\":{}}");
 }
 
+/// #970: a pass is priced at the record's `prices` from the usage the endpoint reports
+/// (a dated model takes its undated id's entry): uncached + output = the total, by hand.
+/// A record without `prices` makes the pass unpriced, never $0.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_pass_is_priced_at_the_records_prices_and_unpriced_without_them() {
+    async fn answer_row(extra: Value) -> Value {
+        let body = sse(&[
+            json!({"type": "response.output_text.delta", "delta": DONE_OK}),
+            json!({"type": "response.completed",
+                   "response": {"status": "completed", "usage": {"input_tokens": 1000, "output_tokens": 200}}}),
+        ]);
+        let (_server, ep) = serve(body).await;
+        let tmp = tempfile::TempDir::new().unwrap();
+        let (kernel, id) = mk_kernel_with(&tmp, &ep, extra).await;
+        set_key(&kernel, &tmp, &id, "sk-x").await;
+        send_once(&kernel, &id).await;
+        let rows = chat_rows(&kernel, &id).await;
+        let row = rows.iter().rev().find(|r| r["role"] == "assistant").cloned().expect("an answer row");
+        let total = &row["attributes"]["used"]["pass"]["total"];
+        assert_eq!((total["prompt"].clone(), total["completion"].clone()), (json!(1000), json!(200)), "{row}");
+        row["attributes"]["cost"].clone()
+    }
+    let cost = answer_row(json!({"model": "test-model-20261201",
+                                 "prices": {"test-model": {"input": 3.0, "output": 15.0}}}))
+    .await;
+    // by hand: 1000 * 3 + 200 * 15 = 6000 per million
+    let usd = |k: &str| cost[k].as_f64().unwrap_or(f64::NAN);
+    assert!((usd("uncached_usd") - 0.003).abs() < 1e-12, "{cost}");
+    assert!((usd("output_usd") - 0.003).abs() < 1e-12, "{cost}");
+    assert_eq!((cost["cache_write_usd"].clone(), cost["cache_read_usd"].clone()), (json!(0.0), json!(0.0)), "{cost}");
+    let parts = usd("uncached_usd") + usd("cache_write_usd") + usd("cache_read_usd") + usd("output_usd");
+    assert!((usd("usd") - parts).abs() < 1e-15 && (usd("usd") - 0.006).abs() < 1e-12, "{cost}");
+    assert!((cost["running"]["usd"].as_f64().unwrap() - 0.006).abs() < 1e-12, "{cost}");
+    let none = answer_row(json!({})).await;
+    assert_eq!(none["unpriced"], json!(true), "{none}");
+    assert!(none.get("usd").is_none() && none["running"].get("usd").is_none(), "never $0: {none}");
+}
+
 /// `endpoint` is REQUIRED on the record — refused AT THE WRITE (the kind's
 /// schema), naming the field and what it is, never only at the first pass.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
