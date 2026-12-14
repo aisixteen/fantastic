@@ -7,7 +7,6 @@ agent_loop.rs: [{n} message(s) arrived while you were working — they are above
 agent_loop.rs: a helper's task request was left unanswered
 agent_loop.rs: [retry {attempt}/{retries}] the link dropped ({message}) — retrying the pass
 agent_loop.rs: [pass failed] {reason}. No answer was stored, and nothing this pass meant to send was dispatched.
-agent_loop.rs: [reply to 
 assembly.rs: You are `{}`. {}
 assembly.rs: a helper's task request was left unanswered
 assembly.rs: store (stale array)
@@ -95,11 +94,8 @@ grammar.rs: call grammar: the name `{e}` clashes with the {what}
 grammar.rs: `{g}` is not an object
 grammar.rs: the file is not an object
 helpers.rs: {backend}: `{key}` is required on the agent record — nothing is guessed (update_agent <id> {key}=…)
-history_view.rs: [reply to 
-history_view.rs: [reply to 
 history_view.rs: the verbs {target} answers: send {target} {{type: reflect, tier: oneliners}}
 history_view.rs: how to call it: send {target} {{type: reflect, verb: '{verb}', tier: detailed}}
-history_view.rs: [reply to 
 image_bytes.rs: {backend}: complete image: the image bytes are required as the body at `data`
 image_bytes.rs: send the image's bytes as the call's binary body at `data`
 images.rs: cannot be re-encoded: {e}
@@ -167,15 +163,12 @@ retrieval.rs: context_forget: a pass is running for {agent_id}
 retrieval.rs: compact once the running pass has answered
 retrieval.rs: empty store
 retrieval.rs: no addressable rows
-retrieval.rs: [reply to 
 retrieval.rs: mechanical fit
 retrieval.rs: (nothing yet)
-retrieval.rs: [reply to 
 retrieval.rs:  · live task: {} \"{text}\"
 retrieval.rs: [recall {rid} · kept {} rows, {} in full] {why}{live_txt}
 route.rs: no target_id, so nothing was dispatched — a send must name the AGENT it goes to: \"routing\": {\"target_id\": \"agent\"}, \"payload\": {\"type\": \"verb\"}. Send `kernel` the verb `reflect` for the list of agent ids.
 route.rs: send to {} carried no payload, so nothing was dispatched. A call names its verb in `type`, e.g. \"type\": \"reflect\".
-route.rs: [reply to 
 route.rs: {target} {verb} {shown} — re-send it; the output may differ
 route.rs: [your inquiry answer did not reach {asker}: {why}]
 route.rs: inquiry_answer: nothing asked you in this run — an answer goes to an inquiry you received (`[inquiry from …]`)
@@ -196,7 +189,6 @@ strategies/fold.rs: Your summary below is ~{got} tokens; the budget is {budget}.
 strategies/fold.rs: Your summary below was CUT OFF at the budget ({budget} tokens) before it ended. Write it again, shorter, so it ENDS within the budget — keep the title line, the reasons, the binding rules and every quoted error; drop narration. Output only the summary.\n\n
 strategies/fold.rs: Your summary below is ~{got} tokens; the budget is {budget}. Rewrite it to fit — keep the reasons, the binding rules and every quoted error; drop narration. Output only the summary.\n\n
 strategies/fold.rs: Your summary below was CUT OFF at the budget ({budget} tokens) before it ended. Write it again, shorter, so it ENDS within the budget — keep the reasons, the binding rules and every quoted error; drop narration. Output only the summary.\n\n
-strategies/fold.rs: [reply to 
 strategies/fold.rs: [no call
 strategies/fold.rs: [late reply
 strategies/fold.rs: [fork of 
@@ -206,8 +198,6 @@ strategies/fold.rs: cut off at
 strategies/mod.rs: [Earlier conversation omitted — summary unavailable]
 strategies/mod.rs: Summarize the conversation excerpt below concisely, PRESERVING names, decisions, facts, preferences, and unresolved tasks. Output ONLY the summary.
 strategies/mod.rs: [a call written wrong]
-strategies/strip.rs: [reply to 
-strategies/strip.rs: [reply to 
 stream_parts.rs: {why} while thinking
 stream_parts.rs: [your pass was stopped by {who}
 stream_parts.rs:  while thinking
@@ -228,6 +218,5 @@ verbs.rs: watch: the operator must name a `watcher` inbox
 verbs.rs: watch: an agent watches for ITSELF — `watcher` is the operator's
 verbs.rs: watch: {} has no registered inbox, so nothing would read the row events
 verbs.rs: register the reader first — ctx.ensure_inbox({}) — then watch
-view.rs: [reply to 
 web.rs: web_call inquiries takes no field: it lists this chat's own questions
 web.rs: web_call: unknown field {field:?}

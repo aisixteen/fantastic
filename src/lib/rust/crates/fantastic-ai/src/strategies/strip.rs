@@ -61,9 +61,9 @@ pub fn forget(kernel: &Kernel, self_id: &str) {
         .remove(self_id);
 }
 
-/// The pid a reply block's tag names, as the text the strip state keys on.
-fn pid_key(block: &str) -> Option<String> {
-    reply(Grammar::shipped(), block)?.pid.map(|p| p.to_string())
+/// The pid a reply block's tag names, as written (`-` too), the text the strip state keys on.
+pub(crate) fn pid_key(block: &str) -> Option<String> {
+    Some(reply(Grammar::shipped(), block)?.token)
 }
 
 /// A reply block reduced to its stub: its tag line, and the size of the body that left
