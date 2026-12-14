@@ -135,15 +135,25 @@ async fn across_the_bridge(spec: &KernelSpec, hk: &HostKernel, c: &mut Checks) -
 async fn bridge_steps(far: &HostKernel, hk: &HostKernel, mfar: &Mock, c: &mut Checks) -> Result<()> {
     // the far kernel dials this one: this kernel then reaches its agents as `<guid>|<id>`
     let rec = far
-        .create(json!({"parent_id": "rest", "handler_module": "ws_bridge.tools", "id": BRIDGE,
+        .create(json!({"parent_id": "rest", "handler_module": "ws_bridge.tools", "id": BRIDGE, "transport": "ws",
                        "host": "127.0.0.1", "port": hk.port, "peer_id": "ws"}))
         .await?;
     c.need(rec["id"] == BRIDGE, format!("create {BRIDGE} → :{}: {}", hk.port, short(&rec, 160)));
     let up = far.send(BRIDGE, json!({"type": "reflect"})).await?;
     c.need(up["connected"] == true, format!("the far bridge is up: {}", short(&up, 160)));
-    let g = far.send(&far.root_id, json!({"type": "reflect", "tree": "none"})).await?;
+    // the guid is the operator's frame, never on a reflect over rest: the far root's record
+    // holds it once the boot's mint is written (a later write: its arrival is the event)
+    let state = far.workdir.join(".fantastic");
+    let root_rec = || {
+        std::fs::read_to_string(state.join("agent.yaml"))
+            .ok()
+            .and_then(|t| serde_yaml::from_str::<Value>(&t).ok())
+            .unwrap_or(Value::Null)
+    };
+    fantastic_e2e::fswatch::until(&state, || truthy(&root_rec()["guid"]), 10.0).await;
+    let g = root_rec();
     let guid = g["guid"].clone();
-    c.need(truthy(&guid), format!("the far kernel's guid: {guid}"));
+    c.need(truthy(&guid), format!("the far kernel's guid: {guid} (its root record: {})", short(&g, 200)));
     // the bridge that serves this kernel's calls there holds the line on the far provider
     make_provider(far, c, REMOTE_PROV, mfar, MODEL_FAR).await?;
     let r = far.send(&far.root_id, json!({"type": "update_agent", "id": BRIDGE, "can": {REMOTE_PROV: complete()}})).await?;
