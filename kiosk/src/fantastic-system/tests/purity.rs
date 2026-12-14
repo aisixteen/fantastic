@@ -31,14 +31,40 @@ fn sources(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
+/// The fewest sources the scan reads (the crate holds more than this today): a wrong root reads
+/// none and proves nothing (#928).
+const MIN_SOURCES: usize = 6;
+
+/// The forbidden words found in `text`, as `<name>:<line>: `<word>`` lines.
+fn violations(name: &str, text: &str) -> Vec<String> {
+    let mut found = Vec::new();
+    for (n, line) in text.lines().enumerate() {
+        for word in FORBIDDEN.iter().filter(|w| line.contains(*w)) {
+            found.push(format!("{name}:{}: `{word}`", n + 1));
+        }
+    }
+    found
+}
+
+/// THE NEGATIVE CONTROL of the scan (#928): a planted violation of each kind is found by name.
+#[test]
+fn a_planted_violation_is_found() {
+    for word in FORBIDDEN {
+        let found = violations("planted.rs", &format!("fn ok() {{}}\nuse {word}::x;\n"));
+        assert_eq!(found, vec![format!("planted.rs:2: `{word}`")]);
+    }
+    assert!(violations("clean.rs", "fn ok() {}\n").is_empty());
+}
+
 #[test]
 fn the_sources_are_pure() {
     let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     let mut files = Vec::new();
     sources(&src, &mut files);
     assert!(
-        !files.is_empty(),
-        "no sources found under {}",
+        files.len() >= MIN_SOURCES,
+        "{} sources under {}, fewer than {MIN_SOURCES}: a scan that reads nothing proves nothing",
+        files.len(),
         src.display()
     );
 
@@ -46,11 +72,7 @@ fn the_sources_are_pure() {
     for file in &files {
         let text = fs::read_to_string(file)
             .unwrap_or_else(|e| panic!("cannot read {}: {e}", file.display()));
-        for (n, line) in text.lines().enumerate() {
-            for word in FORBIDDEN.iter().filter(|w| line.contains(*w)) {
-                found.push(format!("{}:{}: `{word}`", file.display(), n + 1));
-            }
-        }
+        found.extend(violations(&file.display().to_string(), &text));
     }
     assert!(
         found.is_empty(),

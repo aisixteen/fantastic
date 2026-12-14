@@ -959,6 +959,12 @@ mod tests {
         let orphan = check_registry(&[], &REG[..1]);
         assert!(orphan[0].contains("does not declare runner: probe.rs"));
         assert_eq!(check_endpoints(&all[1..2], &REG).len(), 1);
+        // THE NEGATIVE CONTROL of check_endpoints (#928): the same selection with the endpoint set
+        // reports nothing, and a probe that declares none needs none.
+        std::env::set_var("E2E_UNIT_UNSET_EP", "http://x");
+        assert!(check_endpoints(&all[1..2], &REG).is_empty());
+        std::env::remove_var("E2E_UNIT_UNSET_EP");
+        assert!(check_endpoints(&all[..1], &REG).is_empty());
     }
 
     #[test]
