@@ -889,6 +889,19 @@ async fn a_bridge_verb_a_view_does_not_take_is_unhandled() {
     }
 }
 
+/// The view verbs' texts come from the resource file: each is described, its argument too.
+#[test]
+fn the_view_verbs_are_described_from_the_resource_file() {
+    let meta = json!({"view": "folder", "path": "docs"}).as_object().cloned().unwrap();
+    let verbs = crate::views::dynamic_verbs(&meta);
+    for (name, part) in [("watch", "Start relaying"), ("kernel_reflect", "sent on AS THIS VIEW"), ("reveal", "the folders to open")] {
+        let v = verbs.iter().find(|v| v.name == name).unwrap_or_else(|| panic!("{name}"));
+        assert!(v.schema["description"].as_str().is_some_and(|d| d.contains(part)), "{name}: {}", v.schema);
+    }
+    let reveal = verbs.iter().find(|v| v.name == "reveal").unwrap();
+    assert!(reveal.schema["properties"]["path"]["description"].as_str().is_some_and(|d| d.contains("inside this one")), "{}", reveal.schema);
+}
+
 #[test]
 fn a_path_cannot_end_the_script() {
     assert_eq!(crate::views::js_string("a</script>\"b"), "\"a\\u003c/script>\\\"b\"");
