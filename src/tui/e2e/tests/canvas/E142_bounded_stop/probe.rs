@@ -86,7 +86,11 @@ async fn run(rig: &mut Rig, stub: &Mock, r: &mut Checks, info: &mut Map<String, 
 
     // a) a clean stop with a call in flight
     let mut host = rig.launch(&["canvas".to_string()]).await?;
-    r.set("a0 the lock and the run file exist while it runs", lock.exists() && runf.exists());
+    // the run file is written on the web boot's settle (#920), after the launch returned:
+    // its arrival is the event, the guard only bounds it
+    let up = fantastic_e2e::fswatch::until(&rig.proj.join(".fantastic"), || lock.exists() && runf.exists(), 30.0).await;
+    info.insert("a0".into(), json!({"lock": lock.exists(), "run_file": runf.exists()}));
+    r.set("a0 the lock and the run file exist while it runs", up);
     let n = stub.posts();
     in_flight(rig, stub, n).await?;
     r.set("a1 the model call is in flight (a POST arrived)", stub.posts() > n);
