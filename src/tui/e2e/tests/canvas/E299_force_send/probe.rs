@@ -62,7 +62,7 @@ async fn drive(stub: &Mock, pg: &Page, r: &mut Checks, info: &mut Map<String, Va
     let (m1, m2) = (msgs(0), msgs(1));
     let n = m1.len();
     info.insert("lens".into(), json!([m1.len(), m2.len()]));
-    let same = n > 0 && m2.len() > n && m1.iter().zip(m2.iter()).all(|(a, b)| a.to_string() == b.to_string());
+    let same = n > 0 && m2.len() > n && m1.iter().zip(m2.iter()).all(|(a, b)| serde_json::to_vec(a).ok() == serde_json::to_vec(b).ok());
     r.set("b) the second request's messages begin with the first request's, byte for byte", same);
     let user2 = m2.iter().position(|m| text_of(m).contains(SECOND));
     let cut = m2.iter().rposition(|m| text_of(m).contains(CUT));
