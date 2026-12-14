@@ -825,22 +825,18 @@ pub async fn send(
     // answer. The operator's own sends carry no header, no matter the recipient.
     if let Some(sender) = fantastic_kernel::current_origin() {
         if sender != *agent_id {
-            let mut parts = vec![format!("from {}", sender.as_str())];
-            if let Some(to) = args.to.as_ref().filter(|a| !a.is_empty()) {
-                parts.push(format!("to {}", to.join(", ")));
-            }
-            if let Some(m) = args.msg {
-                parts.push(format!("msg {m}"));
-            }
-            if let Some(r) = args.re {
-                parts.push(format!("re {r}"));
-            }
             // the stream this message was previewed as — what an AI consumer that
             // watched it stream matches its draft to
-            if let Some(s) = &args.stream_id {
-                parts.push(format!("stream {s}"));
-            }
-            text = format!("[{}]\n{text}", parts.join(" \u{b7} "));
+            let tail: Vec<String> = args.stream_id.iter().map(|s| format!("stream {s}")).collect();
+            let head = crate::route::header::from_head(
+                crate::grammar::Grammar::shipped(),
+                sender.as_str(),
+                args.to.as_deref().unwrap_or_default(),
+                args.msg,
+                args.re,
+                &tail,
+            );
+            text = format!("{head}\n{text}");
         }
     }
     let client_id = safe_client(&args.client_id);

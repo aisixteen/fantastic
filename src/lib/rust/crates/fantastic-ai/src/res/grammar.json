@@ -10,6 +10,21 @@
     "argument_open": "<parameter name=\"",
     "argument_close": "</parameter>"
   },
+  "headers": {
+    "reply": "[reply to ",
+    "from": "[from ",
+    "fold": "[fold ",
+    "dot": "\u00b7",
+    "close": "]",
+    "up": "\u2191",
+    "to": "to ",
+    "msg": "msg ",
+    "re": "re ",
+    "of": "of",
+    "batch": "in batch",
+    "refs": "refs",
+    "level": "L"
+  },
   "keys": {
     "name": "name",
     "arguments": "arguments",

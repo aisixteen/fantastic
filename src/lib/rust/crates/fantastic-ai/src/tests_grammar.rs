@@ -59,6 +59,16 @@ fn an_empty_tag_is_refused() {
 }
 
 #[test]
+fn a_header_set_that_cannot_be_read_back_is_refused() {
+    assert_eq!(refused(&with("headers.dot", json!("::"))), GrammarError::NotOneChar("headers.dot".into()));
+    assert_eq!(refused(&with("headers.close", json!(""))), GrammarError::Empty("headers.close".into()));
+    let mut root: Value = serde_json::from_str(SHIPPED).expect("json");
+    root.as_object_mut().expect("object").remove("headers");
+    assert_eq!(refused(&root.to_string()), GrammarError::Missing("headers".into()));
+    assert_eq!(refused(&with("headers.other", json!("x"))), GrammarError::Unknown("headers.other".into()));
+}
+
+#[test]
 fn a_duplicated_tag_is_refused() {
     assert_eq!(
         refused(&with("xml.argument_close", json!("</invoke>"))),

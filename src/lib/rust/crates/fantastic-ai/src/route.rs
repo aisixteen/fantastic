@@ -16,7 +16,10 @@
 //! makes to itself would trip [`fantastic_kernel::call_guard`] as a false cycle. The
 //! INBOUND check lives in [`crate::verbs::send`].
 
+pub mod header;
+
 use crate::events::emit_status;
+use crate::grammar::Grammar;
 use crate::helpers::mint_batch_token;
 use crate::history_view::point_to_docs;
 use crate::state::state_for;
@@ -436,8 +439,8 @@ pub(crate) async fn close_inquiry(
     };
     let shown: Map<String, Value> = body.into_iter().filter(|(_, v)| !v.is_null()).collect();
     let text = format!(
-        "[reply to {} · {self_id} inquiry]\n{}",
-        open.pid,
+        "{}\n{}",
+        header::reply_head(Grammar::shipped(), &open.pid.to_string(), (self_id, "inquiry"), None, None, None),
         crate::tool_parse::render_reply(&Value::Object(shown))
     );
     deliver_answer(kernel, self_id, client_id, &asker, &open.reply_client, &text).await;
@@ -572,7 +575,7 @@ async fn keep_note(
     crate::life::owe(kernel, self_id, 1);
     crate::steps::append(self_id, kernel, &[row], (), move |(), r| async move {
         if let Err(e) = r {
-            let text = format!("[reply to - \u{b7} - -]\nkeep: {}", e.0);
+            let text = format!("{}\nkeep: {}", header::reply_head(Grammar::shipped(), "-", ("-", "-"), None, None, None), e.0);
             let cid = fantastic_kernel::inquiry::default_client_id();
             deliver(&k, &me, me.as_str(), &text, &cid, Born::of(&k, me.as_str()), true, true).await;
         }
@@ -1202,18 +1205,8 @@ impl Batch {
     /// `[reply to <pid> · <target> <verb> · "<title>" · ↑<answer> · k of M in batch <b>]`.
     #[allow(clippy::too_many_arguments)]
     fn block(&self, pid: &str, target: &str, verb: &str, title: Option<&str>, k: usize, m: usize, body: &str) -> String {
-        let mut tag = format!("[reply to {pid} \u{b7} {target} {verb}");
-        if let Some(t) = title {
-            tag.push_str(&format!(" \u{b7} \"{t}\""));
-        }
-        if let Some(t) = self.message_id {
-            tag.push_str(&format!(" \u{b7} \u{2191}{t}"));
-        }
-        if m > 1 {
-            tag.push_str(&format!(" \u{b7} {k} of {m} in batch {}]", self.token));
-        } else {
-            tag.push(']');
-        }
+        let batch = (m > 1).then_some((k, m, self.token.as_str()));
+        let tag = header::reply_head(Grammar::shipped(), pid, (target, verb), title, self.message_id, batch);
         format!("{tag}\n{body}")
     }
 }
@@ -1425,19 +1418,14 @@ pub(crate) async fn resume_cut(
                 ))
             } else if made {
                 Some(format!(
-                    "[reply to {} \u{b7} {} {}] no reply will come \u{2192} dead letter {}; \
-                     resend or drop",
-                    c.id,
-                    c.target,
-                    c.verb.as_deref().unwrap_or("?"),
+                    "{} no reply will come \u{2192} dead letter {}; resend or drop",
+                    header::reply_head(Grammar::shipped(), &c.id.to_string(), (&c.target, c.verb.as_deref().unwrap_or("?")), None, None, None),
                     c.id
                 ))
             } else if got && c.caller.as_deref() != Some(me) {
                 Some(format!(
-                    "[from {} \u{b7} dead letter {}] a message to you was cut before it was \
-                     answered; its sender is told \u{2014} do not answer it",
-                    c.caller.as_deref().unwrap_or("operator"),
-                    c.id
+                    "{} a message to you was cut before it was answered; its sender is told \u{2014} do not answer it",
+                    header::from_head(Grammar::shipped(), c.caller.as_deref().unwrap_or("operator"), &[], None, None, &[format!("dead letter {}", c.id)]),
                 ))
             } else {
                 None
