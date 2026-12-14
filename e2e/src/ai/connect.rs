@@ -76,7 +76,7 @@ pub const CHAT_ONLY_EXTRA: [&str; 11] = [
     "image_max_bytes",
 ];
 /// Record fields that are the PROVIDER's only, wherever a probe puts them.
-pub const PROVIDER_ONLY: [&str; 6] = ["handler_module", "endpoint", "credentials", "num_ctx", "kv_slots", "kv_overflow"];
+pub const PROVIDER_ONLY: [&str; 7] = ["handler_module", "endpoint", "credentials", "num_ctx", "kv_slots", "kv_overflow", "thinking_display"];
 
 fn chat_only(k: &str) -> bool {
     KNOBS.contains(&k) || CHAT_ONLY_EXTRA.contains(&k) || k == "image_max_pixels"
