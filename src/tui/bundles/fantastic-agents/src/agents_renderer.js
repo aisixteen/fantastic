@@ -239,10 +239,11 @@ function fileRows(lists, open, path, depth) {
 // `files` = {on, lists, open}: with `on`, the project's files are rows INSIDE the tree, under the `files` agent.
 // `opts` = {ages: {id: "12m"}, tools: true, lines: {id: {text, ts}}, counts: {id: "2 jobs"}, now: secs}: the age
 // of an asking agent's oldest question; each chat's latest line, shown while recent at `now`; a holder's count
-// (#1002, `countText`); with `tools`, the list is
-// GROUPED (#915): each top-level agent (a child of the root) heads a group at depth 0, its whole subtree
-// inside it at its depth, every agent in its place (chats, terminals, connectors alike), the root's row left
-// out (the files agent is pinned, see pinRows).
+// (#1002, `countText`); with `tools` (compact, #1119), the list is
+// GROUPED (#915): a top-level agent (a child of the root) heads a group at depth 0 only if it is an AI agent
+// (a chat) or has one below it; inside, the AI agents show, each under its nearest shown ancestor, and an AI
+// agent's direct tool children show under it; tool-only top-level agents are left out (Full shows the whole
+// tree). The root's row is left out (the files agent is pinned, see pinRows).
 function treeRows(root, chats, folded, status, asks, files, opts) {
   var rows = [];
   var fl = files && files.on ? files : null;
@@ -253,8 +254,17 @@ function treeRows(root, chats, folded, status, asks, files, opts) {
   var grouped = {};
   var f = opts && opts.pinned ? filesNode(root) : null;
   if (f) grouped[f.id] = true;
-  function walk(n, depth) {
+  var compact = !!(opts && opts.tools);
+  function hasAi(n) { return (n.children || []).some(function (k) { return !!chats[k.id] || hasAi(k); }); }
+  function walk(n, depth, parentAi, top) {
     if (!n || typeof n.id !== "string" || grouped[n.id]) return;
+    if (compact) {
+      var ai = !!chats[n.id];
+      if (!(ai || (top ? hasAi(n) : parentAi))) {
+        if (!top) (n.children || []).forEach(function (k) { walk(k, depth, false, false); });
+        return;
+      }
+    }
     var kids = countKids(n);
     var fileKids = fl && n.id === FILES_ID ? fileRows(fl.lists, fl.open, ROOT, depth + 1) : [];
     var foldable = kids > 0 || fileKids.length > 0;
@@ -273,11 +283,11 @@ function treeRows(root, chats, folded, status, asks, files, opts) {
       line: isChat ? recentLine(lines[n.id], now) : ""
     });
     if (isFolded) return;
-    (n.children || []).forEach(function (k) { walk(k, depth + 1); });
+    (n.children || []).forEach(function (k) { walk(k, depth + 1, isChat, false); });
     fileKids.forEach(function (f) { rows.push(f); });
   }
-  if (opts && opts.tools) (root && root.children || []).forEach(function (k) { walk(k, 0); });
-  else walk(root, 0);
+  if (opts && opts.tools) (root && root.children || []).forEach(function (k) { walk(k, 0, false, true); });
+  else walk(root, 0, false, false);
   return rows;
 }
 // the files agent: the first agent named `files` in the tree
