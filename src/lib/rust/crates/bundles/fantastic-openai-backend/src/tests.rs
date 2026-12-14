@@ -463,3 +463,48 @@ async fn the_usage_verb_counts_the_passes_priced_and_reset_zeroes_them() {
     assert!(o.get("cost_usd").is_none(), "{o}");
     assert_eq!(o["unpriced_models"], json!(["test-model"]), "{o}");
 }
+
+/// IMAGE SUPPORT (#622) is set in the provider's config, never detected: with no
+/// `capabilities` setting the model has no images; the setting turns it on with its
+/// limits as written, and a model it does not name stays off.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn image_support_comes_from_the_capabilities_setting_not_detection() {
+    use fantastic_kernel::{Agent, Item};
+    async fn ask(kernel: &Arc<Kernel>, to: &str, payload: Value) -> Value {
+        fantastic_kernel::test_support::send_settled(kernel, vec![Item::new(AgentId::from(to), payload)])
+            .await
+            .remove(0)
+            .result
+    }
+    let tmp = tempfile::TempDir::new().unwrap();
+    let mut kernel = Kernel::new();
+    kernel.bundles.register(HANDLER_MODULE, OpenAiBackendBundle);
+    kernel.bundles.register(fantastic_ram_store::HANDLER_MODULE, fantastic_ram_store::RamStoreBundle::default());
+    let kernel = Arc::new(kernel);
+    let root = Agent::new(AgentId::from("kernel_state"), None, None, Map::new(), tmp.path().join(".fantastic"), false);
+    fantastic_kernel::test_support::register(&kernel, Arc::clone(&root));
+    kernel.set_root(root);
+    let mut create = json!({"type": "create_agent", "parent_id": "kernel", "handler_module": HANDLER_MODULE,
+                            "id": "oa1", "endpoint": "http://127.0.0.1:1/v1", "model": "vis", "models": ["vis", "txt"]});
+    for (k, v) in fantastic_ram_store::test_support::memory_meta(&kernel, "oa1", json!({})).await {
+        create[k] = v;
+    }
+    let r = ask(&kernel, "kernel_state", create).await;
+    assert!(r.get("error").is_none(), "{r}");
+    let r = ask(&kernel, "oa1", json!({"type": "reflect"})).await;
+    assert_eq!(r["capabilities"], json!({"vis": {"images": false}, "txt": {"images": false}}), "{r}");
+    let c = ask(&kernel, "oa1", json!({"type": "capabilities"})).await;
+    assert_eq!(c["capabilities"], r["capabilities"], "{c}");
+    assert_eq!(c["model"], json!("vis"), "{c}");
+
+    let store = fantastic_ai::helpers::agent_meta(&AgentId::from("oa1"), &kernel)["memory_store_id"].as_str().expect("store").to_string();
+    let kept = json!({"vis": {"images": true, "max_images": 4, "max_bytes": 1000, "max_pixels": 2000}});
+    let w = fantastic_kernel::test_support::as_agent(AgentId::from("oa1"), async {
+        ask(&kernel, &store, json!({"type": "append", "rows": [{"kind": "setting", "name": "capabilities", "value": kept}]})).await
+    })
+    .await;
+    assert!(w.get("error").is_none(), "{w}");
+    let r = ask(&kernel, "oa1", json!({"type": "reflect"})).await;
+    assert_eq!(r["capabilities"]["vis"], kept["vis"], "{r}");
+    assert_eq!(r["capabilities"]["txt"], json!({"images": false}), "{r}");
+}
