@@ -229,5 +229,3 @@ verbs.rs: watch: an agent watches for ITSELF — `watcher` is the operator's
 verbs.rs: watch: {} has no registered inbox, so nothing would read the row events
 verbs.rs: register the reader first — ctx.ensure_inbox({}) — then watch
 view.rs: [reply to 
-web.rs: web_call inquiries takes no field: it lists this chat's own questions
-web.rs: web_call: unknown field {field:?}
