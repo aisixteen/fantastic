@@ -64,6 +64,15 @@ const MIN_GAPS: usize = 1;
 const MIN_UNIT_CITES: usize = 500;
 const MIN_FOLDER_CITES: usize = 150;
 
+/// The issue rows of `text`; a table with no header reads as none, where `rows` refuses.
+fn rows_of(text: &str) -> usize {
+    if section(text, "Closed issues").contains(&HEADER) {
+        rows(text).len()
+    } else {
+        0
+    }
+}
+
 /// What is wrong with the status of each row of `text`, and with each `owner-accepted` row's gap line.
 fn status_problems(text: &str) -> Vec<String> {
     let mut out = Vec::new();
@@ -144,11 +153,31 @@ fn unexplained_units_only(text: &str) -> Vec<String> {
         .collect()
 }
 
+/// Each count of `counts` (`(what, count, floor)`) under its floor, as a sentence.
+fn below_floor(counts: &[(&str, usize, usize)]) -> Vec<String> {
+    counts.iter().filter(|(_, n, min)| n < min).map(|(what, n, min)| format!("the table has {n} {what}, fewer than {min}: a scan that reads nothing proves nothing")).collect()
+}
+
+/// THE EMPTY-SCAN CONTROL of the four floors (#928): an empty table fails each by name, one at
+/// each floor passes.
+#[test]
+fn an_empty_table_fails_every_floor() {
+    let empty = "## Closed issues\n\n## Gap list\n";
+    let counts = |t: &str| -> Vec<(&'static str, usize, usize)> {
+        let gaps = section(t, "Gap list").into_iter().filter(|l| l.starts_with("| #")).count();
+        let (units, folders) = if rows_of(t) == 0 { (0, 0) } else { (unit_cites(t, &root()).0, folder_cites(t, &root()).0) };
+        vec![("issue rows", rows_of(t), MIN_ROWS), ("gap lines", gaps, MIN_GAPS), ("cited unit tests", units, MIN_UNIT_CITES), ("cited e2e folders", folders, MIN_FOLDER_CITES)]
+    };
+    assert_eq!(below_floor(&counts(empty)).len(), 4);
+    assert_eq!(below_floor(&counts(&doc())), Vec::<String>::new());
+    assert_eq!(below_floor(&[("issue rows", MIN_ROWS, MIN_ROWS), ("gap lines", MIN_GAPS - 1, MIN_GAPS)]).len(), 1);
+}
+
 #[test]
 fn every_row_has_a_known_status_none_is_missing_and_an_accepted_row_has_a_gap_line() {
     let text = doc();
-    let n = rows(&text).len();
-    assert!(n >= MIN_ROWS, "the table has {n} issue rows, fewer than {MIN_ROWS}: a scan that reads nothing proves nothing");
+    let bad = below_floor(&[("issue rows", rows_of(&text), MIN_ROWS)]);
+    assert!(bad.is_empty(), "{bad:?}");
     let bad = status_problems(&text);
     assert!(bad.is_empty(), "{}", bad.join("\n"));
 }
@@ -157,21 +186,24 @@ fn every_row_has_a_known_status_none_is_missing_and_an_accepted_row_has_a_gap_li
 fn every_gap_line_belongs_to_an_owner_accepted_row() {
     let text = doc();
     let gaps = section(&text, "Gap list").into_iter().filter(|l| l.starts_with("| #")).count();
-    assert!(gaps >= MIN_GAPS, "{gaps} gap lines, fewer than {MIN_GAPS}: a scan that reads nothing proves nothing");
+    let bad = below_floor(&[("gap lines", gaps, MIN_GAPS)]);
+    assert!(bad.is_empty(), "{bad:?}");
     assert_eq!(orphan_gaps(&text), Vec::<String>::new(), "gap lines whose row is not `owner-accepted`");
 }
 
 #[test]
 fn named_unit_tests_exist() {
     let (seen, bad) = unit_cites(&doc(), &root());
-    assert!(seen >= MIN_UNIT_CITES, "the table cites {seen} unit tests, fewer than {MIN_UNIT_CITES}: a scan that reads nothing proves nothing");
+    let low = below_floor(&[("cited unit tests", seen, MIN_UNIT_CITES)]);
+    assert!(low.is_empty(), "{low:?}");
     assert!(bad.is_empty(), "{}", bad.join("\n"));
 }
 
 #[test]
 fn named_e2e_folders_exist() {
     let (seen, bad) = folder_cites(&doc(), &root());
-    assert!(seen >= MIN_FOLDER_CITES, "the table cites {seen} e2e folders, fewer than {MIN_FOLDER_CITES}: a scan that reads nothing proves nothing");
+    let low = below_floor(&[("cited e2e folders", seen, MIN_FOLDER_CITES)]);
+    assert!(low.is_empty(), "{low:?}");
     assert!(bad.is_empty(), "{}", bad.join("\n"));
 }
 

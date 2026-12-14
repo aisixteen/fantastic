@@ -307,13 +307,35 @@ fn literals_in(file: &str, src: &str, tags: &[String]) -> Vec<String> {
 const MIN_TAGS: usize = 6;
 const MIN_CODE_LINES: usize = 3000;
 
+/// Why `tags` tag literals and `lines` code lines are too few for the reader scan, or `None`.
+fn scan_floor(tags: usize, lines: usize) -> Option<String> {
+    let mut why = Vec::new();
+    if tags < MIN_TAGS {
+        why.push(format!("{tags} tag literals, fewer than {MIN_TAGS}"));
+    }
+    if lines < MIN_CODE_LINES {
+        why.push(format!("{lines} code lines, fewer than {MIN_CODE_LINES}"));
+    }
+    (!why.is_empty()).then(|| format!("{}: a scan that reads nothing proves nothing", why.join(", ")))
+}
+
+/// THE EMPTY-SCAN CONTROL of the reader scan's floors (#928): no tags and no code each fail by name.
+#[test]
+fn an_empty_reader_scan_fails_the_floors() {
+    assert_eq!(scan_floor(0, 0).as_deref(), Some("0 tag literals, fewer than 6, 0 code lines, fewer than 3000: a scan that reads nothing proves nothing"));
+    assert!(scan_floor(0, MIN_CODE_LINES).is_some_and(|m| m.starts_with("0 tag literals")));
+    assert!(scan_floor(MIN_TAGS, 0).is_some_and(|m| m.starts_with("0 code lines")));
+    assert_eq!(scan_floor(MIN_TAGS, MIN_CODE_LINES), None);
+    assert_eq!(code_of("").lines().count(), 0, "an empty source reads as no code line");
+}
+
 /// No tag or delimiter of the shipped set is written in the reader's code, plain or as a
 /// Rust string literal escapes it: every one comes from the loaded set. `">` is left out:
 /// it ends any HTML attribute.
 #[test]
 fn no_tag_or_delimiter_literal_is_left_in_the_readers_code() {
     let tags = shipped_tags();
-    assert!(tags.len() >= MIN_TAGS, "{} tag literals in the shipped set, fewer than {MIN_TAGS}: a scan with no tag proves nothing", tags.len());
+    assert_eq!(scan_floor(tags.len(), MIN_CODE_LINES), None);
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     let mut found: Vec<String> = Vec::new();
     let mut lines = 0;
@@ -322,7 +344,7 @@ fn no_tag_or_delimiter_literal_is_left_in_the_readers_code() {
         lines += code_of(&src).lines().count();
         found.extend(literals_in(file, &src, &tags));
     }
-    assert!(lines >= MIN_CODE_LINES, "the scan read {lines} code lines of {} files, fewer than {MIN_CODE_LINES}: a scan that reads nothing proves nothing", READER.len());
+    assert_eq!(scan_floor(MIN_TAGS, lines), None);
     assert!(found.is_empty(), "tag literals in the reader's code:\n{}", found.join("\n"));
 }
 

@@ -73,6 +73,22 @@ async fn the_booted_tree_equals_the_initial_tree() {
     }
 }
 
+/// Why `seen` agents is too few for the fence's walk, or `None`.
+fn agents_floor(seen: usize) -> Option<String> {
+    (seen < MIN_AGENTS).then(|| format!("the walk read {seen} agents, fewer than {MIN_AGENTS}: a scan that reads nothing proves nothing"))
+}
+
+/// THE EMPTY-SCAN CONTROL of the fence's floor (#928): a blueprint with no agents walks none and
+/// fails it; the shipped one passes.
+#[test]
+fn an_empty_walk_fails_the_floor() {
+    let (holders, seen) = stdio_holders(&serde_json::json!({"agents": []}));
+    assert!(holders.is_empty());
+    assert!(agents_floor(seen).is_some_and(|m| m.starts_with("the walk read 0 agents")));
+    let doc: Value = serde_yaml::from_str(include_str!("../blueprint.yaml")).expect("the blueprint parses");
+    assert_eq!(agents_floor(stdio_holders(&doc).1), None);
+}
+
 /// THE STDIO FENCE: a `stdio_backend` record names the program the host runs, so only the
 /// person's legs hold a create line on it (the web agent's cap, the page leg `canvas_ws`,
 /// and the canvas that carries out their creates). The coding CLI's leg (`mcp`) and the
@@ -109,7 +125,7 @@ const MIN_AGENTS: usize = 20;
 fn only_the_persons_legs_hold_a_create_line_on_stdio_backend() {
     let doc: Value = serde_yaml::from_str(include_str!("../blueprint.yaml")).expect("the blueprint parses");
     let (holders, seen) = stdio_holders(&doc);
-    assert!(seen >= MIN_AGENTS, "the walk read {seen} agents, fewer than {MIN_AGENTS}: a scan that reads nothing proves nothing");
+    assert_eq!(agents_floor(seen), None);
     assert_eq!(holders, ["canvas_root", "canvas_ws", "web"]);
 }
 

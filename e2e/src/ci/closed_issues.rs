@@ -77,15 +77,47 @@ const MIN_LOCKFILES: usize = 4;
 fn lockfiles() -> Vec<String> {
     let l: Vec<String> = files().into_iter().filter(|f| f == "Cargo.lock" || f.ends_with("/Cargo.lock")).collect();
     assert!(l.iter().any(|f| f == "src/lib/rust/Cargo.lock"), "the kernel workspace lockfile is found: {l:?}");
-    assert!(l.len() >= MIN_LOCKFILES, "{} lockfiles, fewer than {MIN_LOCKFILES}: a scan that reads nothing proves nothing", l.len());
+    let bad = below_floor(&[("lockfiles", l.len(), MIN_LOCKFILES)]);
+    assert!(bad.is_empty(), "{bad:?}");
     l
 }
 
-/// Every file of the checkout the scans read: `(path, text)`; a file that is not text is left out.
+/// Each `(what, count, floor)` of `counts` whose count is under its floor, as a sentence.
+fn below_floor(counts: &[(&str, usize, usize)]) -> Vec<String> {
+    counts.iter().filter(|(_, n, min)| n < min).map(|(what, n, min)| format!("{n} {what}, fewer than {min}: a scan that reads nothing proves nothing")).collect()
+}
+
+/// The floors of the scans over `all`, `(path, text)`: files, docs, tui sources.
+fn text_floors(all: &[(String, String)]) -> Vec<String> {
+    let docs = all.iter().filter(|(f, _)| f.ends_with(".md")).count();
+    below_floor(&[("files", all.len(), MIN_FILES), ("docs", docs, MIN_DOCS), ("tui sources", tui_sources(all).count(), MIN_TUI_SOURCES)])
+}
+
+/// THE EMPTY-SCAN CONTROL of the floors above (#928): no files, no lockfiles, and one file under
+/// each floor fail by name; a set at each floor passes.
+#[test]
+fn an_empty_scan_fails_the_floors() {
+    assert_eq!(text_floors(&[]).len(), 3);
+    assert!(text_floors(&[])[0].starts_with("0 files, fewer than 1500"));
+    assert_eq!(below_floor(&[("lockfiles", 0, MIN_LOCKFILES)]).len(), 1);
+    assert_eq!(below_floor(&[("lockfiles", MIN_LOCKFILES - 1, MIN_LOCKFILES)]).len(), 1);
+    assert!(below_floor(&[("lockfiles", MIN_LOCKFILES, MIN_LOCKFILES)]).is_empty());
+    let mut full: Vec<(String, String)> = (0..MIN_FILES).map(|i| (format!("f{i}.txt"), String::new())).collect();
+    full.extend((0..MIN_DOCS).map(|i| (format!("d{i}.md"), String::new())));
+    full.extend((0..MIN_TUI_SOURCES).map(|i| (format!("src/tui/src/m{i}.rs"), String::new())));
+    assert!(text_floors(&full).is_empty());
+    full.truncate(MIN_FILES + MIN_DOCS);
+    assert_eq!(text_floors(&full).len(), 1, "one file kind under its floor is named alone");
+}
+
+/// Every file of the checkout the scans read: `(path, text)`.
 fn texts() -> Vec<(String, String)> {
-    let all = files();
-    assert!(all.len() >= MIN_FILES, "{} files under the checkout, fewer than {MIN_FILES}: a scan that reads nothing proves nothing", all.len());
-    all.into_iter().filter_map(|f| std::fs::read_to_string(repo_root().join(&f)).ok().map(|t| (f, t))).collect()
+    // a file that is not UTF-8 is kept, its text read lossy: the path scans still see it
+    let all: Vec<(String, String)> =
+        files().into_iter().map(|f| { let t = std::fs::read(repo_root().join(&f)).map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default(); (f, t) }).collect();
+    let bad = text_floors(&all);
+    assert!(bad.is_empty(), "{bad:?}");
+    all
 }
 
 /// A planted file for the negative controls: `(path, text)`.
@@ -137,7 +169,8 @@ fn no_lockfile_pins_the_yanked_yoke_derive() {
     let locks: Vec<(String, String)> = lockfiles().into_iter().map(|f| (read(&f), f)).map(|(t, f)| (f, t)).collect();
     assert!(yanked_yoke(&locks).is_empty(), "{:?} pin yoke-derive 0.8.3 (yanked)", yanked_yoke(&locks));
     let seen: usize = locks.iter().map(|(_, t)| locked(t, "yoke-derive").len()).sum();
-    assert!(seen > 0, "some lockfile pins yoke-derive: the scan reads versions");
+    let bad = below_floor(&[("yoke-derive pins", seen, 1)]);
+    assert!(bad.is_empty(), "{bad:?}");
 }
 
 /// THE NEGATIVE CONTROL of `no_lockfile_pins_the_yanked_yoke_derive` (#928): a planted lockfile
@@ -168,7 +201,8 @@ fn old_webpki(locks: &[(String, String)]) -> Vec<String> {
 fn every_lockfile_pins_webpki_roots_at_least_1_0_10() {
     let locks: Vec<(String, String)> = lockfiles().into_iter().map(|f| (f.clone(), read(&f))).collect();
     let seen: usize = locks.iter().map(|(_, t)| locked(t, "webpki-roots").len()).sum();
-    assert!(seen >= MIN_LOCKFILES, "{seen} webpki-roots pins, fewer than {MIN_LOCKFILES} (one per lockfile on 2026-12-14)");
+    let bad = below_floor(&[("webpki-roots pins", seen, MIN_LOCKFILES)]);
+    assert!(bad.is_empty(), "{bad:?}");
     let old = old_webpki(&locks);
     assert!(old.is_empty(), "webpki-roots trusts the emSign ECC Root CA - G3: {old:?}");
 }
@@ -292,10 +326,7 @@ fn python_doc_hits(all: &[(String, String)]) -> Vec<String> {
 
 #[test]
 fn no_doc_describes_a_python_kernel_or_its_setup() {
-    let all = texts();
-    let docs = all.iter().filter(|(f, _)| f.ends_with(".md")).count();
-    assert!(docs >= MIN_DOCS, "{docs} docs, fewer than {MIN_DOCS}: a scan that reads nothing proves nothing");
-    let hits = python_doc_hits(&all);
+    let hits = python_doc_hits(&texts());
     assert!(hits.is_empty(), "{hits:#?}");
 }
 
@@ -408,10 +439,7 @@ fn tui_sources(all: &[(String, String)]) -> impl Iterator<Item = &(String, Strin
 
 #[test]
 fn no_tui_module_allows_dead_code_wholesale() {
-    let all = texts();
-    let n = tui_sources(&all).count();
-    assert!(n >= MIN_TUI_SOURCES, "{n} tui sources, fewer than {MIN_TUI_SOURCES}: a scan that reads nothing proves nothing");
-    let hits = dead_code_hits(&all);
+    let hits = dead_code_hits(&texts());
     assert!(hits.is_empty(), "{hits:?}");
 }
 
