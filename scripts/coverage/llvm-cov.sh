@@ -5,7 +5,7 @@
 # Prints one row per crate: crate, line coverage, branch coverage. Branch coverage
 # is "n/a" unless the toolchain is nightly and LLVM_COV_BRANCH=1 is set.
 set -eu
-top=$(git rev-parse --show-toplevel)
+top=$(cd "$(dirname "$0")/../.." && pwd)
 branch=""
 [ "${LLVM_COV_BRANCH:-}" = 1 ] && branch="--branch"
 
