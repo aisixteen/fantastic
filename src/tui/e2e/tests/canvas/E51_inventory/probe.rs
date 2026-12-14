@@ -39,16 +39,17 @@ const GL_JS: &str = "export function mount(ctx) {
 }
 ";
 
-/// The canvas verbs only its page calls (the frame controls and the page's own reads).
-const PAGE_VERBS: [&str; 10] = ["state", "move", "lock", "hide", "show", "min", "max", "bg", "skin", "terminal_renderer"];
+/// The page's leg: every call a page makes is made by it.
+const PAGE_LEG: &str = "canvas_ws";
 
-/// Every call the host logged to the canvas or one of `cells`, other than the page's own
-/// canvas verbs ([`PAGE_VERBS`]): the AI reading the canvas.
+/// Every call the host logged to the canvas or one of `cells`, other than the ones the
+/// page's leg made (the renderers and the frame controls): the AI reading the canvas.
 fn canvas_calls(log: &str, cells: &[String]) -> Vec<String> {
-    let re = Regex::new(r"^\[\d+\] (\S+) call (\S+)").expect("a valid pattern");
+    let re = Regex::new(r"^\[\d+\] (\S+) call (\S+)(?: by (\S+))?").expect("a valid pattern");
     log.lines()
         .filter_map(|l| re.captures(l))
-        .filter(|m| (&m[1] == "canvas_root" && !PAGE_VERBS.contains(&&m[2])) || cells.iter().any(|c| *c == m[1]))
+        .filter(|m| m.get(3).is_none_or(|c| c.as_str() != PAGE_LEG))
+        .filter(|m| &m[1] == "canvas_root" || cells.iter().any(|c| *c == m[1]))
         .map(|m| format!("{} call {}", &m[1], &m[2]))
         .collect()
 }
@@ -139,9 +140,13 @@ mod tests {
     }
 
     #[test]
-    fn the_ais_calls_are_the_canvas_and_its_cells_but_not_the_pages_canvas_verbs() {
-        let log = "[1] canvas_root call reflect\n[2] canvas_root call state\n[3] flow_0 call reflect\n[4] files call read\n[5] canvas_root call move";
-        assert_eq!(canvas_calls(log, &["flow_0".to_string(), "gl_0".to_string()]), vec!["canvas_root call reflect", "flow_0 call reflect"]);
+    fn the_ais_calls_are_the_canvas_and_its_cells_but_none_the_page_made() {
+        let log = "[1] canvas_root call reflect by ai_1\n[2] canvas_root call state by canvas_ws\n[3] flow_0 call reflect by ai_1\n[4] files call read by ai_1\n\
+                   [5] canvas_root call move by canvas_ws\n[6] canvas_root call spawn by canvas_ws · {}\n[7] gl_0 call reflect by canvas_ws\n[8] canvas_root call state by ai_1";
+        assert_eq!(
+            canvas_calls(log, &["flow_0".to_string(), "gl_0".to_string()]),
+            vec!["canvas_root call reflect", "flow_0 call reflect", "canvas_root call state"]
+        );
         assert!(GL_JS.contains("ctx.page.gl(ctx,"));
     }
 }
