@@ -231,7 +231,7 @@ async fn reflect_advertises_the_allowlist_not_interpreters() {
         [
             "shutdown", "start", "run", "status", "stop", "interrupt", "clear", "write", "resize",
             "ack", "output", "tail", "grep", "paste_image", "connector", "monitor", "monitors",
-            "unmonitor", "declare_verbs", "web_call", "reflect"
+            "unmonitor", "declare_verbs", "reflect"
         ],
         "{r}"
     );
@@ -2901,7 +2901,7 @@ async fn run_refuses_bad_arguments() {
     assert_eq!(r["arg"], "tail", "{r}");
 }
 
-// ─── the web side: its renderer and `web_call` ─────────────────────
+// ─── the web side: its renderer ─────────────────────
 
 #[test]
 fn renderer_is_declared() {
@@ -2922,62 +2922,6 @@ async fn reflect_has_no_view() {
         .remove(0)
         .result;
     assert!(r.get("view").is_none(), "{r}");
-}
-
-async fn ask(kernel: &Arc<Kernel>, a: &AgentId, p: Value) -> Value {
-    fantastic_kernel::test_support::send_settled(kernel, vec![Item::new(a.clone(), p)]).await.remove(0).result
-}
-
-fn web(inner: Value) -> Value {
-    json!({"type": "web_call", "payload": inner})
-}
-
-/// Each type the terminal asks answers as the verb it names: the same reply (here the
-/// replies that need no running job: a refusal of an unknown job, or of a bad argument).
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn web_call_status_write_ack_resize_output_interrupt_paste_image_answer_like_their_verbs() {
-    let tmp = TempDir::new().unwrap();
-    let (kernel, a) = mk_kernel(&tmp).await;
-    for p in [
-        json!({"type": "status", "job_id": 999_999}),
-        json!({"type": "interrupt", "job_id": 999_999}),
-        json!({"type": "write", "job_id": 999_999, "bytes": "ls\n"}),
-        json!({"type": "ack", "job_id": 999_999, "chars": 10}),
-        json!({"type": "resize", "job_id": 999_999, "cols": 80, "rows": 24}),
-        json!({"type": "output", "job_id": 999_999}),
-        json!({"type": "paste_image", "job_id": 999_999, "mime": "image/png"}),
-    ] {
-        let direct = ask(&kernel, &a, p.clone()).await;
-        let via = ask(&kernel, &a, web(p.clone())).await;
-        assert_eq!(via, direct, "{p}");
-    }
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn web_call_start_answers_like_start() {
-    let tmp = TempDir::new().unwrap();
-    let mut meta = Map::new();
-    meta.insert("allowed".to_string(), json!(["echo( .*)?"]));
-    let (kernel, a) = mk_kernel_with(&tmp, meta).await;
-    // the policy wall holds through the web side, as on the verb
-    let p = json!({"type": "start", "command": "rm", "args": ["-rf", "/"]});
-    let direct = ask(&kernel, &a, p.clone()).await;
-    let via = ask(&kernel, &a, web(p)).await;
-    assert_eq!(via["reason"], "unauthorized", "{via}");
-    assert_eq!(via, direct);
-    let missing = ask(&kernel, &a, web(json!({"type": "start"}))).await;
-    assert_eq!(missing["reason"], "missing_arg", "{missing}");
-}
-
-#[tokio::test]
-async fn web_call_unknown_type_is_refused() {
-    let tmp = TempDir::new().unwrap();
-    let (kernel, a) = mk_kernel(&tmp).await;
-    for ty in ["run", "stop", "clear", "tail", "monitor", "declare_verbs", "reflect", "web_call"] {
-        let r = ask(&kernel, &a, web(json!({"type": ty}))).await;
-        assert_eq!(r["reason"], "unhandled", "{ty}: {r}");
-        assert!(r["hint"].as_str().unwrap().contains("start, write, ack, resize, status, output, paste_image, interrupt"), "{ty}: {r}");
-    }
 }
 
 /// Start `echo n` and wait for its `job_done`: a finished job, still in the table.

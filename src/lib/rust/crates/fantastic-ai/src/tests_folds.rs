@@ -10,7 +10,8 @@ use crate::folds::{
     SUMMARY_INPUT_CAP,
 };
 use crate::strategies::fold::{next_span, FOLD_RUN, KEEP_TAIL};
-use crate::strategies::strip::{is_reply, pid_of, stub};
+use crate::route::header;
+use crate::strategies::strip::{is_reply, stub};
 use serde_json::{json, Value};
 
 /// A delivered reply row — the shape strip reduces.
@@ -163,7 +164,7 @@ fn a_rendered_rows_title_is_read_back_off_its_reply_tag() {
     // ` · ` that separates them from the verb.
     let r = reply(3, 42, None, "the body");
     let content = r.get("content").and_then(Value::as_str).unwrap();
-    assert_eq!(quoted_title(content), Some("chunk 42"), "{content}");
+    assert_eq!(quoted_title(content), Some("chunk 42".to_string()), "{content}");
     assert_eq!(quoted_title("no marks here"), None);
     // A FOLD HEAD IS NOT IN THAT GRAMMAR — it reads `] "title"`, so the title
     // comes off the row's own field, never scraped back out of the text.
@@ -354,7 +355,7 @@ fn a_stripped_block_keeps_its_tag_and_names_what_it_cost() {
             "{kind}"
         );
     }
-    assert_eq!(pid_of(block), Some("42"));
+    assert_eq!(header::reply(crate::grammar::Grammar::shipped(), block).and_then(|t| t.pid), Some(42));
 }
 
 #[test]
@@ -369,10 +370,10 @@ fn only_a_delivered_reply_is_strippable() {
 
 #[test]
 fn a_tag_that_is_not_a_reply_block_yields_no_pid() {
-    assert_eq!(pid_of("just some prose"), None);
-    assert_eq!(
-        pid_of("[reply to 9]"),
-        None,
+    let g = crate::grammar::Grammar::shipped();
+    assert!(header::reply(g, "just some prose").is_none());
+    assert!(
+        header::reply(g, "[reply to 9]").is_none(),
         "the ` · ` separator is required"
     );
 }
@@ -412,7 +413,7 @@ fn quoted_title_bounds_on_code_points() {
     // title is inside the bound, and a byte count put it outside.
     let t = "é".repeat(140);
     let content = format!("[reply to 1 \u{b7} n r \u{b7} \"{t}\"]");
-    assert_eq!(quoted_title(&content), Some(t.as_str()));
+    assert_eq!(quoted_title(&content), Some(t.clone()));
     let too_long = "é".repeat(141);
     let content = format!("[reply to 1 \u{b7} n r \u{b7} \"{too_long}\"]");
     assert_eq!(quoted_title(&content), None);
@@ -546,4 +547,22 @@ fn minted_ids_replace_the_provisional_ones_in_id_parent_refs_head_and_view_ids()
     let before = kept.clone();
     crate::folds::remap_ids(&mut kept, &map);
     assert_eq!(kept, before);
+}
+
+#[test]
+fn quoted_title_reads_a_tag_that_does_not_open_the_row() {
+    let row = "note first \u{b7} x\n\n[reply to 4 \u{b7} notes read \u{b7} \"the title\"]\nbody";
+    assert_eq!(quoted_title(row), Some("the title".to_string()));
+    assert_eq!(quoted_title("no tag \u{b7} \"here\""), None);
+}
+
+#[test]
+fn a_block_that_dispatched_nothing_keys_on_its_dash() {
+    // the strip state keys a block on its pid as written: a `-` block is keyed `-`, as the
+    // hand scan keyed it before, and a numbered one on its number
+    let key = crate::strategies::strip::pid_key;
+    assert_eq!(key("[reply to - \u{b7} - -]\ncall NOT dispatched"), Some("-".to_string()));
+    assert_eq!(key("[reply to - \u{b7} - - \u{b7} \u{2191}30]\nx"), Some("-".to_string()));
+    assert_eq!(key("[reply to 42 \u{b7} notes read]\nx"), Some("42".to_string()));
+    assert_eq!(key("prose"), None);
 }

@@ -46,7 +46,7 @@ pub use crate::constants::{
 /// The joined `· "title"` marks of a span — what a degraded fold carries instead
 /// of a summary.
 fn titles_of(rows: &[Value], chain: &[usize]) -> String {
-    let mut out: Vec<&str> = Vec::new();
+    let mut out: Vec<String> = Vec::new();
     for &i in chain {
         if let Some(t) = quoted_title(rows[i].get("content").and_then(Value::as_str).unwrap_or(""))
         {
@@ -120,17 +120,22 @@ pub const RESUMMARIZE_BODY_CUT: &str =
 Write it again, shorter, so it ENDS within the budget — keep the reasons, the \
 binding rules and every quoted error; drop narration. Output only the summary.\n\n";
 
-/// The runtime's own lines — never "what the user said".
-const RUNTIME: [&str; 8] = [
-    "[reply to ",
+/// The runtime's own lines besides the reply and fold headers (the grammar's) — never
+/// "what the user said".
+const RUNTIME: [&str; 6] = [
     "[no call",
     "[context-notice",
-    "[fold ",
     "[recall",
     "[late reply",
     "[cleared ",
     "[fork of ",
 ];
+
+/// Whether `c` opens with a line the runtime wrote: a reply or fold header, or one of [`RUNTIME`].
+fn is_runtime_line(c: &str) -> bool {
+    let g = crate::grammar::Grammar::shipped();
+    c.starts_with(g.header("reply")) || c.starts_with(g.header("fold")) || RUNTIME.iter().any(|p| c.starts_with(p))
+}
 
 fn path_re() -> &'static regex::Regex {
     static RE: OnceLock<regex::Regex> = OnceLock::new();
@@ -184,7 +189,7 @@ pub fn mechanical_index(rows: &[Value], chain: &[usize]) -> String {
         let c = py_strip(&c);
         let user = r.get("role").and_then(Value::as_str) == Some("user");
         let kinded = r.get("kind").is_some_and(|k| !k.is_null());
-        if !user || kinded || c.is_empty() || RUNTIME.iter().any(|p| c.starts_with(p)) {
+        if !user || kinded || c.is_empty() || is_runtime_line(c) {
             continue;
         }
         let mut c = py_split_whitespace(c).join(" ");

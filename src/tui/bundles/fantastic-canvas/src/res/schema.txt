@@ -22,14 +22,77 @@ The person its chats ask their questions of (an agent id): their line on it.
 @@ verb.boot
 The kernel starts the canvas: it checks its state against its children (entries with no child dropped, children with no entry placed) and from here on follows its children's create, update and delete on its own inbox. Idempotent. Answers {following: true}.
 
-@@ verb.web_call
-THE WEB SIDE of this agent: the one way in from its renderer (`agent.call(payload)` in the page). `payload.type` names what the renderer asks; the agent answers only the types it codes, validates its own payload, and refuses the rest. Everything in one page is trusted (the user's responsibility).
+@@ verb.state
+The canvas as the page draws it. Returns {canvas, display_name, cells, order, bg, skin, terminal_renderer}.
 
-@@ verb.web_call.payload
-What the renderer asks: an object whose `type` names it.
+@@ verb.move
+Place and size a cell. Returns the update's reply.
 
-@@ verb.web_call.payload.type
-What the renderer asks.
+@@ verb.move.id
+A cell of this canvas.
+
+@@ verb.move.x
+Its left edge.
+
+@@ verb.move.y
+Its top edge.
+
+@@ verb.move.w
+Its width.
+
+@@ verb.move.h
+Its height.
+
+@@ verb.lock
+Lock a cell against delete, or unlock it; the asker's change, judged by its lines. Returns the update's reply.
+
+@@ verb.lock.id
+A cell of this canvas.
+
+@@ verb.lock.on
+True locks it.
+
+@@ verb.hide
+Hide a cell. Returns {id, place}.
+
+@@ verb.hide.id
+A cell of this canvas.
+
+@@ verb.show
+Show a hidden cell again. Returns {id, place}.
+
+@@ verb.show.id
+A cell of this canvas.
+
+@@ verb.min
+Minimize a cell, or restore it (a toggle; it clears `max`). Returns {id, place}.
+
+@@ verb.min.id
+A cell of this canvas.
+
+@@ verb.max
+Maximize a cell, or restore it (a toggle; it clears `min`). Returns {id, place}.
+
+@@ verb.max.id
+A cell of this canvas.
+
+@@ verb.bg
+Set the canvas's background. Returns {bg}.
+
+@@ verb.bg.source
+The background's source; absent, none.
+
+@@ verb.skin
+Set the canvas's skin. Returns {skin}.
+
+@@ verb.skin.name
+The skin's name; absent, the default.
+
+@@ verb.terminal_renderer
+How the canvas's terminals draw. Returns {terminal_renderer}.
+
+@@ verb.terminal_renderer.value
+`auto`, `webgl` or `dom`.
 
 @@ verb.create
 One direct child of this agent; asking for an existing child of the same handler again answers it. An AI (its handler names a memory store) is made as every AI is: on the project's memory store, granted that store and the human's chat verbs. Returns {id, …}.
@@ -51,6 +114,9 @@ Structural: not the caller's to set.
 
 @@ verb.create.record.agents
 Structural: not the caller's to set.
+
+@@ verb.create.meta
+Where the new cell sits on the canvas (`x`, `y`, `w`, `h`).
 
 @@ verb.delete
 Delete an agent under this one, and its subtree.
@@ -93,6 +159,9 @@ Structural: not the caller's to set.
 
 @@ verb.spawn.peer_grants
 Any grant key: more egress for the AI.
+
+@@ verb.spawn.meta
+Where the new cell sits on the canvas (`x`, `y`, `w`, `h`).
 
 @@ verb.keep
 Record the dialog of a cell's AI (its rows are already in the project's memory store); it outlives the cell. Returns {kept, name}.
@@ -143,6 +212,9 @@ Structural: not the caller's to set.
 Structural: not the caller's to set.
 
 @@ verb.reopen.peer_grants
+As `spawn`'s.
+
+@@ verb.reopen.meta
 As `spawn`'s.
 
 @@ verb.new_canvas

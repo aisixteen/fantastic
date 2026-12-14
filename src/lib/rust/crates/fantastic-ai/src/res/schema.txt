@@ -4,6 +4,18 @@ The fields EVERY ai_core agent takes, whatever its backend.
 @@ record.AiRecord.context_window
 Tokens the model sees per pass.
 
+@@ record.AiRecord.call_form
+Which of our own call forms this chat's model writes and reads its calls in: `json` (absent) or `xml`. The chat's, whatever its provider (#1149).
+
+@@ record.AiRecord.call_form.anyOf0
+Which of our own call forms a model with no native dialect is written in (#944). Absent: `json`. A model with a native dialect keeps it.
+
+@@ record.AiRecord.call_form.anyOf0.oneOf0
+`{"name": …, "arguments": {…}}`.
+
+@@ record.AiRecord.call_form.anyOf0.oneOf1
+`<invoke name="…"><parameter name="…">…</parameter></invoke>`, the same calls.
+
 @@ record.AiRecord.output_reserve
 Tokens of the window held back for the model's reply.
 
@@ -273,6 +285,18 @@ Its media type.
 
 @@ verb.complete.model
 The model of this pass; absent, this provider's default model.
+
+@@ verb.complete.call_form
+The calling chat's call form (#1149): the form this pass's answer is read in, and a prompt-rendering provider writes the how-to in; absent, json.
+
+@@ verb.complete.call_form.anyOf0
+Which of our own call forms a model with no native dialect is written in (#944). Absent: `json`. A model with a native dialect keeps it.
+
+@@ verb.complete.call_form.anyOf0.oneOf0
+`{"name": …, "arguments": {…}}`.
+
+@@ verb.complete.call_form.anyOf0.oneOf1
+`<invoke name="…"><parameter name="…">…</parameter></invoke>`, the same calls.
 
 @@ verb.complete.max_tokens
 A side call's own output bound (a fold summary); absent, the pass is the chat's pass, bounded by its knobs' max_tokens.
@@ -616,11 +640,5 @@ Stop announcing rows to you. Returns {watching:false}.
 @@ verb.unwatch.watcher
 The inbox to stop (operator only).
 
-@@ verb.web_call
-THE WEB SIDE of this agent: the one way in from its renderer (`agent.call(payload)` in the page). `payload.type` names what the renderer asks; the agent answers only the types it codes, validates its own payload, and refuses the rest. Everything in one page is trusted (the user's responsibility).
-
-@@ verb.web_call.payload
-What the renderer asks: an object whose `type` names it.
-
-@@ verb.web_call.payload.type
-What the renderer asks.
+@@ verb.inquiries
+The open questions this chat asked the person, read from the person as this chat. Returns the person's `inquiries` reply.

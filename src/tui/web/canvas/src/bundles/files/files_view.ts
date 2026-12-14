@@ -7,7 +7,7 @@ import type { RendererCtx, ServiceOptions, Unmount } from "../../client/renderer
 // THE FILE TREE as a page service (`ctx.page.files(ctx, o)`, waves §7): a folder
 // agent's renderer (`file_bridge.tools`, `view: folder`) gets the project's folder
 // — or the folder `o.root` names — live, drawn in its shadow root. Every listing
-// and watch is the renderer's own agent's `web_call`; its `changed` events keep the
+// and watch is a verb of the renderer's own agent; its `changed` events keep the
 // tree live. The drawing, the marks and the drag are `tree_panel.ts`.
 //
 //   o.root      the folder the tree starts at ("" the project)

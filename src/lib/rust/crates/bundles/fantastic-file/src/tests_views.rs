@@ -188,7 +188,7 @@ async fn a_folder_view_lists_inside_itself_and_reveals_the_way_down() {
 }
 
 /// `GET /<view>/file/<path>` reads a folder view's `read_stream`: the bridge's raw chunk,
-/// inside the view's own path only.
+/// its `path` the bridge's, inside the view's own folder only.
 #[tokio::test]
 async fn a_folder_view_reads_a_chunk_raw_inside_itself() {
     let tmp = tempfile::TempDir::new().unwrap();
@@ -202,14 +202,47 @@ async fn a_folder_view_reads_a_chunk_raw_inside_itself() {
     assert!(up.get("error").is_none(), "{up}");
     let out = fantastic_kernel::test_support::send_settled(&k, vec![Item::new(
         AgentId::from(v.as_str()),
-        json!({"type": "read_stream", "path": "c.md"}),
+        json!({"type": "read_stream", "path": "docs/c.md"}),
     )])
     .await
     .remove(0);
     assert_eq!(out.result["eof"], true, "{}", out.result);
     assert_eq!(out.body.map(|b| b.bytes.to_vec()), Some(b"chunk".to_vec()));
-    let escape = call(&k, &v, json!({"type": "read_stream", "path": "../other.md"})).await;
-    assert_eq!(escape["reason"], "unauthorized", "{escape}");
+    for out in ["other.md", "docs/../other.md", "c.md"] {
+        let escape = call(&k, &v, json!({"type": "read_stream", "path": out})).await;
+        assert_eq!(escape["reason"], "unauthorized", "{out}: {escape}");
+    }
+}
+
+/// A folder view's `list` names the bridge's path inside its folder (absent, the folder
+/// itself); a path outside the folder is refused. Its rows carry the bridge's paths, so
+/// the ratatui view's Enter (`list {path: $row.path}`) lists the selected directory.
+#[tokio::test]
+async fn a_folder_views_list_takes_the_bridges_path_and_its_enter_lists_a_row() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let k = kernel(&tmp).await;
+    std::fs::create_dir_all(served(&tmp).join("docs/a")).unwrap();
+    std::fs::write(served(&tmp).join("docs/a/n.md"), "n").unwrap();
+    std::fs::write(served(&tmp).join("other.md"), "x").unwrap();
+    let d = open(&k, "folder", "docs").await["id"].as_str().unwrap().to_string();
+    let top = call(&k, &d, json!({"type": "list"})).await;
+    let named = call(&k, &d, json!({"type": "list", "path": "docs"})).await;
+    assert_eq!(top["files"], named["files"], "{named}");
+    for out in [".", "other.md", "../", "docs/../x", "a"] {
+        let escape = call(&k, &d, json!({"type": "list", "path": out})).await;
+        assert_eq!(escape["reason"], "unauthorized", "{out}: {escape}");
+    }
+    // the ratatui view's Enter, filled from the listed row
+    let meta = k.resolve_target(&d).expect("the view").record().meta;
+    let source = FileBundle::default().ratatui(&meta).expect("a folder view ships a ratatui view");
+    let view = fantastic_ratatui::parse(&source).expect("the view parses");
+    let enter = view.block("entries").and_then(|b| b.enter.clone()).expect("an enter");
+    let row = top["files"].as_array().unwrap().iter().find(|f| f["name"] == "a").cloned().expect("the row of a");
+    let mut args = fantastic_ratatui::fill_row(&Value::Object(enter.args.clone()), &row);
+    args["type"] = json!(enter.verb);
+    let inner = call(&k, &d, args).await;
+    let names: Vec<&str> = inner["files"].as_array().unwrap_or_else(|| panic!("{inner}")).iter().filter_map(|f| f["name"].as_str()).collect();
+    assert_eq!(names, ["n.md"], "{inner}");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -767,85 +800,106 @@ async fn renderer_is_declared() {
 }
 
 #[tokio::test]
-async fn web_call_read_is_the_bridges_read_of_its_own_file_sent_as_the_view() {
+async fn a_file_views_read_takes_the_bridges_path_of_its_own_file_only() {
     let tmp = tempfile::TempDir::new().unwrap();
     let k = kernel(&tmp).await;
     std::fs::write(served(&tmp).join("a.txt"), "one\ntwo\n").unwrap();
     std::fs::write(served(&tmp).join("b.txt"), "secret\n").unwrap();
     let f = open(&k, "file", "a.txt").await["id"].as_str().unwrap().to_string();
-    let direct = call(&k, &f, json!({"type": "read", "offset": 0, "limit": 200})).await;
+    let own = call(&k, &f, json!({"type": "read", "offset": 0, "limit": 200})).await;
     // the page's previewer names the bridge's (the project's) path
-    let web = call(&k, &f, json!({"type": "web_call", "payload": {"type": "read", "path": "a.txt", "offset": 0, "limit": 200}})).await;
-    assert_eq!(web["lines"], direct["lines"], "{web}");
-    assert_eq!(web["lines"][1]["text"], "two", "{web}");
-    // the view's own scope holds through its web side
-    let other = call(&k, &f, json!({"type": "web_call", "payload": {"type": "read", "path": "b.txt"}})).await;
+    let named = call(&k, &f, json!({"type": "read", "path": "a.txt", "offset": 0, "limit": 200})).await;
+    assert_eq!(named["lines"], own["lines"], "{named}");
+    assert_eq!(named["lines"][1]["text"], "two", "{named}");
+    let other = call(&k, &f, json!({"type": "read", "path": "b.txt"})).await;
     assert_eq!(other["reason"], "unauthorized", "{other}");
     assert!(!other.to_string().contains("secret"), "{other}");
 }
 
+/// The bridge verbs a renderer calls on a view beside the view's own are sent on as the
+/// view, within its reach: a folder view watches inside its folder (the bridge's path),
+/// and reaches nothing outside it; a file view's `list` of any path is sent on (names only)
+/// and it watches only its own file. The bridge then judges the view's own line there.
 #[tokio::test]
-async fn web_call_list_is_the_bridges_list_inside_its_folder() {
+async fn a_views_bridge_verbs_are_sent_on_within_its_reach() {
     let tmp = tempfile::TempDir::new().unwrap();
     let k = kernel(&tmp).await;
     std::fs::create_dir_all(served(&tmp).join("docs/a")).unwrap();
+    std::fs::write(served(&tmp).join("docs/a/n.md"), "note\n").unwrap();
+    std::fs::write(served(&tmp).join("other.md"), "secret\n").unwrap();
     let d = open(&k, "folder", "docs").await["id"].as_str().unwrap().to_string();
-    let direct = call(&k, &d, json!({"type": "list", "path": "."})).await;
-    let web = call(&k, &d, json!({"type": "web_call", "payload": {"type": "list", "path": "docs"}})).await;
-    assert_eq!(web["files"], direct["files"], "{web}");
-    for out in [".", "../", "docs/../x"] {
-        let escape = call(&k, &d, json!({"type": "web_call", "payload": {"type": "list", "path": out}})).await;
+    for out in ["other.md", "docs/../other.md"] {
+        let escape = call(&k, &d, json!({"type": "read", "path": out})).await;
         assert_eq!(escape["reason"], "unauthorized", "{out}: {escape}");
+        assert!(!escape.to_string().contains("secret"), "{escape}");
     }
+    // inside the folder it is sent on, and the view's line on the bridge (no `read`) judges it
+    let read = call(&k, &d, json!({"type": "read", "path": "docs/a/n.md"})).await;
+    assert_eq!(read["reason"], "not_allowed", "{read}");
+    let held = call(&k, &d, json!({"type": "watch_path", "path": "docs/a"})).await;
+    assert_eq!(held["paths"], json!(["docs/a"]), "{held}");
+    std::fs::write(served(&tmp).join("a.txt"), "x\n").unwrap();
+    let f = open(&k, "file", "a.txt").await["id"].as_str().unwrap().to_string();
+    let listed = call(&k, &f, json!({"type": "list", "path": "docs"})).await;
+    assert_eq!(listed["reason"], "not_allowed", "sent on; the file view's line holds no list: {listed}");
+    let watch_other = call(&k, &f, json!({"type": "watch_path", "path": "other.md"})).await;
+    assert_eq!(watch_other["reason"], "unauthorized", "{watch_other}");
 }
 
 #[tokio::test]
-async fn web_call_watch_answers_like_watch() {
+async fn a_second_watch_finds_the_relay_held() {
     let tmp = tempfile::TempDir::new().unwrap();
     let k = kernel(&tmp).await;
     std::fs::write(served(&tmp).join("a.txt"), "x\n").unwrap();
     let f = open(&k, "file", "a.txt").await["id"].as_str().unwrap().to_string();
-    let web = call(&k, &f, json!({"type": "web_call", "payload": {"type": "watch"}})).await;
-    assert_eq!(web, json!({"watching": "a.txt", "agent": f, "relayed": false}));
-    // the same relay as the verb's: a second watch finds it held
-    let direct = call(&k, &f, json!({"type": "watch"})).await;
-    assert_eq!(direct, json!({"watching": "a.txt", "agent": f, "relayed": true}));
+    let first = call(&k, &f, json!({"type": "watch"})).await;
+    assert_eq!(first, json!({"watching": "a.txt", "agent": f, "relayed": false}));
+    let second = call(&k, &f, json!({"type": "watch"})).await;
+    assert_eq!(second, json!({"watching": "a.txt", "agent": f, "relayed": true}));
 }
 
 #[tokio::test]
-async fn web_call_kernel_reflect_answers_like_the_kernels_reflect_sent_as_the_view() {
+async fn kernel_reflect_answers_like_the_kernels_reflect_sent_as_the_view() {
     let tmp = tempfile::TempDir::new().unwrap();
     let k = kernel(&tmp).await;
     std::fs::write(served(&tmp).join("a.txt"), "x\n").unwrap();
     let f = open(&k, "file", "a.txt").await["id"].as_str().unwrap().to_string();
-    let web = call(&k, &f, json!({"type": "web_call", "payload": {"type": "kernel_reflect"}})).await;
+    let r = call(&k, &f, json!({"type": "kernel_reflect"})).await;
     // the view's own lines judge it: the tree, or the kernel's refusal — never this view's own
-    assert!(web.get("tree").is_some() || web["reason"] != "unhandled", "{web}");
-    let extra = call(&k, &f, json!({"type": "web_call", "payload": {"type": "kernel_reflect", "detail": "x"}})).await;
-    assert_eq!(extra["reason"], "bad_arg", "{extra}");
+    assert!(r.get("tree").is_some() || r["reason"] != "unhandled", "{r}");
+    let extra = call(&k, &f, json!({"type": "kernel_reflect", "detail": "x"})).await;
+    assert!(extra.get("error").is_some(), "{extra}");
+    // a bridge declares no kernel_reflect
+    let out = call(&k, "fb", json!({"type": "kernel_reflect"})).await;
+    assert!(out.get("error").is_some(), "{out}");
 }
 
+/// A bridge verb a view does not answer nor send on (`edit`, `append`) is unhandled by it.
 #[tokio::test]
-async fn web_call_unknown_type_is_refused() {
+async fn a_bridge_verb_a_view_does_not_take_is_unhandled() {
     let tmp = tempfile::TempDir::new().unwrap();
     let k = kernel(&tmp).await;
     std::fs::write(served(&tmp).join("a.txt"), "x\n").unwrap();
     std::fs::create_dir(served(&tmp).join("box")).unwrap();
     let f = open(&k, "file", "a.txt").await["id"].as_str().unwrap().to_string();
     let d = open(&k, "folder", "box").await["id"].as_str().unwrap().to_string();
-    for ty in ["reveal", "edit", "reflect", "web_call"] {
-        let out = call(&k, &f, json!({"type": "web_call", "payload": {"type": ty}})).await;
-        assert_eq!(out["reason"], "unhandled", "{ty}: {out}");
-        assert!(out["hint"].as_str().unwrap().contains("watch, kernel_reflect, list, read"), "{ty}: {out}");
+    for v in [&f, &d] {
+        let out = call(&k, v, json!({"type": "append", "path": "a.txt", "bytes": "y"})).await;
+        assert_eq!(out["reason"], "unhandled", "{v}: {out}");
     }
-    for ty in ["edit", "reflect", "web_call"] {
-        let out = call(&k, &d, json!({"type": "web_call", "payload": {"type": ty}})).await;
-        assert_eq!(out["reason"], "unhandled", "{ty}: {out}");
-        assert!(out["hint"].as_str().unwrap().contains("watch, reveal, kernel_reflect, list"), "{ty}: {out}");
+}
+
+/// The view verbs' texts come from the resource file: each is described, its argument too.
+#[test]
+fn the_view_verbs_are_described_from_the_resource_file() {
+    let meta = json!({"view": "folder", "path": "docs"}).as_object().cloned().unwrap();
+    let verbs = crate::views::dynamic_verbs(&meta);
+    for (name, part) in [("watch", "Start relaying"), ("kernel_reflect", "sent on AS THIS VIEW"), ("reveal", "the folders to open")] {
+        let v = verbs.iter().find(|v| v.name == name).unwrap_or_else(|| panic!("{name}"));
+        assert!(v.schema["description"].as_str().is_some_and(|d| d.contains(part)), "{name}: {}", v.schema);
     }
-    // a bridge has no web side
-    let out = call(&k, "fb", json!({"type": "web_call", "payload": {"type": "list"}})).await;
-    assert!(out.get("reason").is_some(), "{out}");
+    let reveal = verbs.iter().find(|v| v.name == "reveal").unwrap();
+    assert!(reveal.schema["properties"]["path"]["description"].as_str().is_some_and(|d| d.contains("inside this one")), "{}", reveal.schema);
 }
 
 #[test]
@@ -860,7 +914,7 @@ async fn a_retargeted_view_lets_go_of_its_old_path_and_a_deleted_one_of_all() {
     std::fs::write(served(&tmp).join("a.txt"), "a\n").unwrap();
     std::fs::write(served(&tmp).join("b.txt"), "b\n").unwrap();
     let v = open(&k, "file", "a.txt").await["id"].as_str().unwrap().to_string();
-    let w = |ty: &str, p: &str| json!({"type": "web_call", "payload": {"type": ty, "path": p}});
+    let w = |ty: &str, p: &str| json!({"type": ty, "path": p});
     let held = call(&k, &v, w("watch_path", "a.txt")).await;
     assert_eq!(held["paths"], json!(["a.txt"]), "{held}");
     // the AI moves the view to b.txt; the page takes b.txt, then lets a.txt go

@@ -1,233 +1,99 @@
-//! THE CANVAS'S WEB SIDE: `web_call {payload: {type, …}}`, the one way in from the page
-//! (its frame controls) and from the canvas's own renderer. Every type validates its
-//! own payload; an unknown type is refused (`unknown_web`). What a control changes on
-//! an agent goes to the kernel AS THE CANVAS, under its own lines; what is the canvas's
-//! own (hide, min, max, background, skin, terminal renderer) is its state
-//! in the memory store ([`super::state`]).
+//! THE CANVAS'S PAGE VERBS: the page's frame controls and its `state` read,
+//! each one of the canvas's own declared verbs ([`super::verbs`]), called by the page
+//! directly. What a control changes on an agent goes to the kernel AS THE CANVAS, under
+//! its own lines; what is the canvas's own (hide, min, max, background, skin, terminal
+//! renderer) is its state in the memory store ([`super::state`]).
 //!
-//! | type | args | does | reply |
+//! | verb | args | does | reply |
 //! |---|---|---|---|
 //! | `state` | — | read | `{canvas, display_name, cells, order, bg, skin, terminal_renderer}` |
-//! | `renderer` | `id` | the renderer of an agent under the canvas, or of any agent the asking leg may `reflect` | `{id, source}` (`null`: name only) |
 //! | `move` | `id, x, y, w, h` | `update_agent {id, meta:{x,y,w,h}}` | the update's reply |
 //! | `lock` | `id, on` | `update_agent {id, delete_lock}` | the update's reply |
 //! | `hide` `show` `min` `max` | `id` | the cell's flags | `{id, place}` |
 //! | `bg` | `source` | the background | `{bg}` |
 //! | `skin` | `name` | the skin | `{skin}` |
 //! | `terminal_renderer` | `value` | `auto`, `webgl` or `dom` | `{terminal_renderer}` |
-//! | `delete` | `id` | `delete_agent {id}` | the delete's reply |
-//! | the canvas's verbs | their args (+ `meta` on `create`, `spawn`, `reopen`) | the verb | its reply |
 
-use fantastic_kernel::declared::web::{unknown_web, WebPayload};
 use fantastic_kernel::refusal::{BAD_ARG, NOT_FOUND};
 use fantastic_kernel::{refusal, AgentId};
 use futures_util::FutureExt;
-use serde::de::DeserializeOwned;
-use serde::Deserialize;
-use serde_json::{json, Map, Value};
+use serde_json::{json, Value};
 
 use super::follow::{self, CANVAS, FRAME};
 use super::state::{self, Doc, TERMINAL_RENDERERS};
-use super::{verbs, CanvasBundle, By};
+use super::{verbs, By};
 use fantastic_host::cps::Done;
 use fantastic_host::Host;
 
-/// The canvas's own verbs the page reaches through `web_call` (their schemas still judge).
-const VERB_TYPES: [&str; 10] = ["create", "spawn", "presets", "new_canvas", "add_mcp", "configure_mcp", "keep", "rename", "dialogs", "reopen"];
-
-/// Of those, the ones whose agent the canvas places by a `meta`.
-const PLACED: [&str; 3] = ["create", "spawn", "reopen"];
-
-/// Every payload type the canvas answers.
-pub const TYPES: [&str; 22] = [
-    "state", "renderer", "move", "lock", "hide", "show", "min", "max", "bg", "skin",
-    "terminal_renderer", "delete", "create", "spawn", "presets", "new_canvas", "add_mcp",
-    "configure_mcp", "keep", "rename", "dialogs", "reopen",
-];
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Id {
-    id: String,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Move {
-    id: String,
-    x: f64,
-    y: f64,
-    w: f64,
-    h: f64,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Lock {
-    id: String,
-    on: bool,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct BgArg {
-    #[serde(default)]
-    source: Option<String>,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Skin {
-    #[serde(default)]
-    name: Option<String>,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct TerminalRenderer {
-    value: String,
-}
-
-/// The payload's own fields as `T`, or the refusal naming what is wrong.
-fn args<T: DeserializeOwned>(ty: &str, rest: &Map<String, Value>) -> Result<T, Value> {
-    serde_json::from_value(Value::Object(rest.clone())).map_err(|e| refusal(BAD_ARG, format!("web_call {ty}: {e}")))
-}
-
 /// `id` is a cell of `me` (a live direct child), else the refusal.
-fn child(host: &Host, me: &AgentId, ty: &str, id: &str) -> Result<(), Value> {
+fn child(host: &Host, me: &AgentId, verb: &str, id: &str) -> Result<(), Value> {
     if follow::is_child(&host.kernel, me, id) {
         Ok(())
     } else {
-        Err(refusal(NOT_FOUND, format!("web_call {ty}: no cell {id:?} on `{}`", me.0)))
+        Err(refusal(NOT_FOUND, format!("{verb}: no cell {id:?} on `{}`", me.0)))
     }
 }
 
-/// `{id, source}`: the renderer of agent `id`, read with the kernel's `renderer` verb, gated
-/// by a line on `id`: the canvas's own (`own`, a cell below it), else the asker's.
-async fn renderer_reply(host: &Host, by: &By, own: bool, id: String, done: Done<Value>) {
-    let p = json!({"type": "renderer", "id": id});
-    let then = move |out: fantastic_kernel::Outcome| async move { done(out.result).await };
-    if own {
-        by.own(host, "kernel", p, then).await;
-    } else {
-        by.asker(host, "kernel", p, then).await;
+/// `move {id, x, y, w, h}`: the cell's place, sent as the canvas.
+pub(crate) async fn move_cell(host: &Host, by: &By, me: &AgentId, a: verbs::Move, done: Done<Value>) {
+    if let Err(r) = child(host, me, "move", &a.id) {
+        return done(r).await;
     }
+    let p = json!({"type": "update_agent", "id": a.id, "meta": {"x": a.x, "y": a.y, "w": a.w, "h": a.h}});
+    by.own(host, "kernel", p, move |out| async move { done(out.result).await }).await;
 }
 
-/// ANSWER ONE `web_call` of the canvas `me`.
-pub async fn web_call(host: &Host, by: &By, me: &AgentId, payload: WebPayload, done: Done<Value>) {
-    let ty = payload.r#type;
-    let rest = payload.rest;
-    macro_rules! take {
-        ($t:ty) => {
-            match args::<$t>(&ty, &rest) {
-                Ok(a) => a,
-                Err(r) => return done(r).await,
-            }
-        };
+/// `lock {id, on}`: the asker's change of the cell, judged by its lines.
+pub(crate) async fn lock(host: &Host, by: &By, me: &AgentId, a: verbs::Lock, done: Done<Value>) {
+    if let Err(r) = child(host, me, "lock", &a.id) {
+        return done(r).await;
     }
-    match ty.as_str() {
-        "state" => {
-            if !rest.is_empty() {
-                return done(refusal(BAD_ARG, "web_call state: takes no argument")).await;
-            }
-            state_of(host, by, me, done).await;
-        }
-        "renderer" => {
-            let a = take!(Id);
-            if a.id == me.0 {
-                return done(refusal(BAD_ARG, "web_call renderer: the page draws the canvas itself; ask for an agent on it")).await;
-            }
-            // below the canvas: its own cell, read as the canvas. Elsewhere (the sidebar's
-            // lists): read as the asking leg, whose line on it the kernel judges (its refusal is the answer)
-            let own = CanvasBundle::below(host, me, &a.id);
-            renderer_reply(host, by, own, a.id, done).await;
-        }
-        "move" => {
-            let a = take!(Move);
-            if let Err(r) = child(host, me, &ty, &a.id) {
-                return done(r).await;
-            }
-            let p = json!({"type": "update_agent", "id": a.id, "meta": {"x": a.x, "y": a.y, "w": a.w, "h": a.h}});
-            by.own(host, "kernel", p, move |out| async move { done(out.result).await }).await;
-        }
-        "lock" => {
-            let a = take!(Lock);
-            if let Err(r) = child(host, me, &ty, &a.id) {
-                return done(r).await;
-            }
-            let lock = if a.on { json!(true) } else { Value::Null };
-            // the lock is the asker's change of the cell, judged by its lines
-            let p = json!({"type": "update_agent", "id": a.id, "delete_lock": lock});
-            by.asker(host, "kernel", p, move |out| async move { done(out.result).await }).await;
-        }
-        "hide" | "show" | "min" | "max" => {
-            let a = take!(Id);
-            if let Err(r) = child(host, me, &ty, &a.id) {
-                return done(r).await;
-            }
-            flags(host, by, me, ty.clone(), a.id, done).await;
-        }
-        "bg" => {
-            let a = take!(BgArg);
-            canvas_level(host, by, me, done, move |doc| {
-                doc.bg.source = a.source;
-                json!({"bg": doc.bg})
-            })
-            .await;
-        }
-        "skin" => {
-            let a = take!(Skin);
-            canvas_level(host, by, me, done, move |doc| {
-                doc.skin = a.name;
-                json!({"skin": doc.skin})
-            })
-            .await;
-        }
-        "terminal_renderer" => {
-            let a = take!(TerminalRenderer);
-            if !TERMINAL_RENDERERS.contains(&a.value.as_str()) {
-                return done(refusal(BAD_ARG, format!("web_call terminal_renderer: {:?} is none of {}", a.value, TERMINAL_RENDERERS.join(", ")))).await;
-            }
-            canvas_level(host, by, me, done, move |doc| {
-                doc.terminal_renderer = a.value;
-                json!({"terminal_renderer": doc.terminal_renderer})
-            })
-            .await;
-        }
-        "delete" => {
-            let a = take!(Id);
-            if let Err(r) = child(host, me, &ty, &a.id) {
-                return done(r).await;
-            }
-            // the asker's delete, judged by its lines
-            by.asker(host, "kernel", json!({"type": "delete_agent", "id": a.id}), move |out| async move { done(out.result).await }).await;
-        }
-        t if VERB_TYPES.contains(&t) => {
-            let mut p = rest;
-            let meta = if PLACED.contains(&t) {
-                match p.remove("meta") {
-                    None | Some(Value::Null) => None,
-                    Some(Value::Object(m)) => Some(m),
-                    Some(_) => return done(refusal(BAD_ARG, format!("web_call {t}: `meta` is an object"))).await,
-                }
-            } else {
-                None
-            };
-            p.insert("type".into(), json!(t));
-            // the verb's own declaration judges the arguments, as for a direct call
-            match <verbs::Call as fantastic_kernel::Parse>::parse(me.as_str(), &Value::Object(p), &[]) {
-                Ok(call) => CanvasBundle::run(host, by, me, call, meta, done).await,
-                Err(refused) => done(refused).await,
-            }
-        }
-        other => done(unknown_web(me.as_str(), other, &TYPES)).await,
+    let lock = if a.on { json!(true) } else { Value::Null };
+    let p = json!({"type": "update_agent", "id": a.id, "delete_lock": lock});
+    by.asker(host, "kernel", p, move |out| async move { done(out.result).await }).await;
+}
+
+/// `hide` / `show` / `min` / `max {id}`.
+pub(crate) async fn flag(host: &Host, by: &By, me: &AgentId, verb: &'static str, id: String, done: Done<Value>) {
+    if let Err(r) = child(host, me, verb, &id) {
+        return done(r).await;
     }
+    flags(host, by, me, verb, id, done).await;
+}
+
+/// `bg {source}`.
+pub(crate) async fn bg(host: &Host, by: &By, me: &AgentId, a: verbs::Bg, done: Done<Value>) {
+    canvas_level(host, by, me, done, move |doc| {
+        doc.bg.source = a.source;
+        json!({"bg": doc.bg})
+    })
+    .await;
+}
+
+/// `skin {name}`.
+pub(crate) async fn skin(host: &Host, by: &By, me: &AgentId, a: verbs::Skin, done: Done<Value>) {
+    canvas_level(host, by, me, done, move |doc| {
+        doc.skin = a.name;
+        json!({"skin": doc.skin})
+    })
+    .await;
+}
+
+/// `terminal_renderer {value}`.
+pub(crate) async fn terminal_renderer(host: &Host, by: &By, me: &AgentId, a: verbs::TerminalRenderer, done: Done<Value>) {
+    if !TERMINAL_RENDERERS.contains(&a.value.as_str()) {
+        return done(refusal(BAD_ARG, format!("terminal_renderer: {:?} is none of {}", a.value, TERMINAL_RENDERERS.join(", ")))).await;
+    }
+    canvas_level(host, by, me, done, move |doc| {
+        doc.terminal_renderer = a.value;
+        json!({"terminal_renderer": doc.terminal_renderer})
+    })
+    .await;
 }
 
 /// `state`: the canvas as the page draws it. The document is made to hold exactly the
 /// live children first ([`follow::settle`]).
-async fn state_of(host: &Host, by: &By, me: &AgentId, done: Done<Value>) {
+pub(crate) async fn state_of(host: &Host, by: &By, me: &AgentId, done: Done<Value>) {
     let (h, by2, me2) = (host.clone(), by.clone(), me.clone());
     state::with_doc(
         host,
@@ -266,7 +132,7 @@ async fn state_of(host: &Host, by: &By, me: &AgentId, done: Done<Value>) {
 
 /// `hide` / `show` / `min` / `max` on cell `id`: `min` and `max`
 /// toggle (and each clears the other). The page is told `frame`.
-async fn flags(host: &Host, by: &By, me: &AgentId, ty: String, id: String, done: Done<Value>) {
+async fn flags(host: &Host, by: &By, me: &AgentId, ty: &'static str, id: String, done: Done<Value>) {
     let (h, by2, me2) = (host.clone(), by.clone(), me.clone());
     state::with_doc(
         host,
@@ -274,7 +140,7 @@ async fn flags(host: &Host, by: &By, me: &AgentId, ty: String, id: String, done:
         me,
         Box::new(move |doc: &mut Doc| {
             let mut p = doc.cells.get(&id).cloned().unwrap_or_else(|| doc.place_for(None));
-            match ty.as_str() {
+            match ty {
                 "hide" => p.hidden = true,
                 "show" => p.hidden = false,
                 "min" => {

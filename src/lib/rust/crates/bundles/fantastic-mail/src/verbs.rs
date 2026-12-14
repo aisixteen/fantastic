@@ -72,9 +72,6 @@ pub struct Send {
     pub reply_to_uid: Option<u32>,
 }
 
-/// The web side: its renderer's `agent.call(payload)`.
-pub use fantastic_kernel::declared::web::WebCall;
-
 fantastic_kernel::verbs! {
     texts: crate::SCHEMA_TEXTS;
     "list" => List,
@@ -83,5 +80,4 @@ fantastic_kernel::verbs! {
     "send" => Send,
     "inquiries" => Inquiries,
     "answer_inquiry" => AnswerInquiry,
-    "web_call" => WebCall,
 }

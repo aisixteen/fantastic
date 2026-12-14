@@ -1,6 +1,6 @@
 // mail's renderer (`export function mount(ctx)`): the account, its mailboxes with
 // their unseen counts, the sends waiting for the person, and the recent sends. It
-// reads its plain `reflect` (`ctx.agent.reflect`) and, through its own `web_call`,
+// reads its plain `reflect` (`ctx.agent.reflect`) and its own verbs
 // `list` and `inquiries`, and reads again on what the agent publishes.
 const CSS = `
 .view{padding:20px max(24px, calc((100% - 780px) / 2));color:var(--fc-color-text-primary);font:14px/1.5 var(--fc-font-family-sans);box-sizing:border-box;height:100%;overflow:auto}

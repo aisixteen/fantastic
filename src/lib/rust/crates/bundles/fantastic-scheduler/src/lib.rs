@@ -171,22 +171,6 @@ const RENDERER: &str = include_str!("scheduler_renderer.js");
 /// The scheduler's ratatui view (`scheduler_ratatui.json`): the jobs and their last runs.
 const RATATUI: &str = include_str!("scheduler_ratatui.json");
 
-/// The `payload.type`s its `web_call` answers: the renderer's reads, each the verb it names.
-pub const WEB_TYPES: [&str; 2] = ["list", "history"];
-
-/// A renderer's `web_call` as the scheduler's own verb ([`WEB_TYPES`]), parsed and checked
-/// as any call to it is; any other type is refused (`unknown_web`).
-fn web_own(agent_id: &AgentId, w: verbs::WebCall) -> Result<verbs::Call, Value> {
-    use fantastic_kernel::verbs::Parse;
-    let ty = w.payload.r#type;
-    if !WEB_TYPES.contains(&ty.as_str()) {
-        return Err(fantastic_kernel::declared::web::unknown_web(agent_id.as_str(), &ty, &WEB_TYPES));
-    }
-    let mut args = w.payload.rest;
-    args.insert("type".to_string(), Value::String(ty));
-    <verbs::Call as Parse>::parse(agent_id.as_str(), &Value::Object(args), &[])
-}
-
 #[async_trait]
 impl Handler for SchedulerBundle {
     type Call = verbs::Call;
@@ -229,12 +213,6 @@ impl Handler for SchedulerBundle {
         // run): a schedule made (`scheduled`), removed (`unscheduled`), paused or resumed
         // (`paused` / `resumed`) — its renderer re-reads `list` on these, never on a call's copy
         let (reply, changed) = match call {
-            // THE WEB SIDE: each type the renderer asks is the verb it names, its other
-            // fields that verb's arguments, answered by that verb's own handler
-            verbs::Call::WebCall(w) => match web_own(agent_id, w) {
-                Ok(own) => return self.handle(agent_id, own, kernel).await,
-                Err(refused) => (refused, None),
-            },
             verbs::Call::Reflect(_) => (reflect_reply(agent_id, kernel), None),
             verbs::Call::Boot(_) => (boot_reply(agent_id, kernel).await, None),
             verbs::Call::Shutdown(_) => (Value::Null, None),

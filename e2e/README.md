@@ -123,6 +123,7 @@ cargo run --manifest-path e2e/Cargo.toml --locked -- --group agentic --lanes 1
   for a model with a long-context tier, `ANTHROPIC_LONG_CONTEXT_THRESHOLD_TOKENS` with
   `ANTHROPIC_PRICE_INPUT_LONG_PER_MTOK` / `ANTHROPIC_PRICE_OUTPUT_LONG_PER_MTOK`.
 - `MAX_TOKENS` overrides the output cap (default 32000 in `src/ai/backends.rs`).
+- `CALL_FORM` (`json` | `xml`) is the call form of every chat a run makes, on any plug (#1149); unset, json.
 - `E2E_METER=1` writes `meter.jsonl` and `passes/` beside the run's logs; the key is
   forwarded as a header and never written there. `fantastic-e2e meter-report <run dir>` prints the
   per-test tokens and dollars.

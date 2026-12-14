@@ -351,9 +351,6 @@ pub struct DeclareVerbs {
     pub verbs: Vec<Declared>,
 }
 
-/// The web side: its renderer's `agent.call(payload)`.
-pub use fantastic_kernel::declared::web::WebCall;
-
 fantastic_kernel::verbs! {
     texts: crate::SCHEMA_TEXTS;
     dynamic;
@@ -376,5 +373,4 @@ fantastic_kernel::verbs! {
     "monitors" => Monitors,
     "unmonitor" => Unmonitor,
     "declare_verbs" => DeclareVerbs,
-    "web_call" => WebCall,
 }

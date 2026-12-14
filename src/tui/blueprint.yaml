@@ -76,6 +76,18 @@ root:
   store_id: store
   # the one web host: `--port`/`--host` are set on it before it listens
   web_id: web
+  # THE SHELL'S AGENTS BY FIELD (#1125): the shell's own code reaches each through the
+  # field (`fantastic_host::ids`), never by its id. `ai` (the root AI, `ai BACKEND`) and
+  # `term` (the terminal, `t` / `run`) are made by the shell, not seeded here.
+  person_id: user
+  canvas_id: canvas_root
+  ai_id: ai
+  home_id: home
+  term_id: term
+  mcp_id: mcp
+  canvas_page_id: canvas_page
+  canvas_ws_id: canvas_ws
+  static_files_id: static_files
 
 agents:
   # THE KERNEL'S STORE — a sqlite file, `synchronous` off (WAL, no fsync per write). The kernel writes as the operator; the shell
@@ -127,7 +139,7 @@ agents:
       "@root": {call: [reflect]}
       # the sidebar's lists, outside `user`'s tree: the cap for the page leg's lines on them
       # (the canvas's `renderer` serves what the leg may `reflect`, #904)
-      sidebar: {call: [web_call, reflect, watch]}
+      sidebar: {call: ["*"]}
     agents:
       # THE STORE. The kernel persists its records (YAML) only through a
       # file_bridge whose root is the store dir itself; without one it says "no
@@ -228,14 +240,14 @@ agents:
           # the cap of its legs' lines on the main canvas: canvas_ws's call and create, and
           # mcp's create (both of its named bundles are canvas_ws's too)
           canvas_root:
-            call: [web_call, reflect, watch, status, list]
+            call: ["*"]
             create:
               who: ["*"]
               what:
                 exec_bridge.tools: {cwd: "*", inherit_env: "*", shell: "*", allowed: "*", display_name: "*", delete_lock: "*"}
                 # a file view (canvas_ws, its line forced) or a bridge (mcp)
                 file_bridge.tools: {view: "*", path: "*", bridge: "*", root: "*", allow: "*", readonly: "*", display_name: "*", delete_lock: "*", can: "*"}
-                ai_chat.tools: &ai_chat {provider_id: "*", model: "*", caching: "*", context_titles: "*", context_async: "*", line_summaries: "*", render_cache_bytes: "*", context_window: "*", output_reserve: "*", context_strategy: "*", recent_n: "*", cache_primer_until: "*", transport_retries: "*", system_prompt: "*", file_bridge_id: "*", system_prompt_file: "*", pre_system_prompt: "*", post_system_prompt: "*", image_max_bytes: "*", image_max_pixels: "*", provider_capabilities: "*", temperature: "*", top_p: "*", top_k: "*", min_p: "*", effort: "*", presence_penalty: "*", frequency_penalty: "*", repetition_penalty: "*", no_repeat_ngram_size: "*", seed: "*", stop: "*", max_tokens: "*", memory_store_id: "*", display_name: "*", delete_lock: "*"}
+                ai_chat.tools: &ai_chat {provider_id: "*", model: "*", caching: "*", call_form: "*", context_titles: "*", context_async: "*", line_summaries: "*", render_cache_bytes: "*", context_window: "*", output_reserve: "*", context_strategy: "*", recent_n: "*", cache_primer_until: "*", transport_retries: "*", system_prompt: "*", file_bridge_id: "*", system_prompt_file: "*", pre_system_prompt: "*", post_system_prompt: "*", image_max_bytes: "*", image_max_pixels: "*", provider_capabilities: "*", temperature: "*", top_p: "*", top_k: "*", min_p: "*", effort: "*", presence_penalty: "*", frequency_penalty: "*", repetition_penalty: "*", no_repeat_ngram_size: "*", seed: "*", stop: "*", max_tokens: "*", memory_store_id: "*", display_name: "*", delete_lock: "*"}
                 anthropic_backend.tools: &anthropic_backend {endpoint: "*", model: "*", context_window: "*", thinking_display: "*", prices: "*", price_input_long_per_mtok: "*", price_output_long_per_mtok: "*", price_cache_write_1h_per_mtok: "*", long_context_tokens: "*", usage_log: "*", file_bridge_id: "*", credentials: "*", memory_store_id: "*", models: "*", caching: "*", call_form: "*", stream_idle_seconds: "*", display_name: "*", delete_lock: "*"}
                 vllm_backend.tools: &vllm_backend {endpoint: "*", model: "*", context_window: "*", kv_slots: "*", metrics_url: "*", kv_overflow: "*", server_dialect: "*", kv_ttl: "*", connect_timeout: "*", read_timeout: "*", stream_idle_seconds: "*", credentials: "*", memory_store_id: "*", models: "*", caching: "*", call_form: "*", display_name: "*", delete_lock: "*"}
                 # the person's legs only (this cap, `canvas_ws`, `canvas_root`): the program it names is run by the host, so the coding CLI's leg and the garage hold no line on it
@@ -253,7 +265,7 @@ agents:
           # the static files it serves (`GET /static_files/file/<path>`, as itself)
           static_files: {call: [read_stream]}
           # the cap of canvas_ws's line on the sidebar (outside `user`'s tree, #904)
-          sidebar: {call: [web_call, reflect, watch]}
+          sidebar: {call: ["*"]}
           # the cap of canvas_ws's answer to the person's questions
           user: {call: [answer_inquiry]}
           # the cap of canvas_ws's one line on the coding agents' finder
@@ -263,9 +275,10 @@ agents:
         agents:
           # THE PAGE'S LEG. Every page socket runs as this leg (a canvas page, or any
           # agent whose bundle declares a renderer, opened at its URL). No canvas
-          # isolation: any page may `web_call` and `reflect` any agent in any canvas,
-          # and `watch` it: the canvas's own events (`frame`, `redraw`, `drop`) and a
-          # renderer's `agent.on` are the agent's emits.
+          # isolation: any page may call any verb of any agent in any canvas (`*`: its
+          # renderers call their agents' own verbs), and `watch` it: the canvas's own
+          # events (`frame`, `redraw`, `drop`) and a renderer's `agent.on` are the agent's
+          # emits.
           - id: canvas_ws
             handler_module: web_ws.tools
             can:
@@ -274,7 +287,7 @@ agents:
               # provider, a python agent, an MCP server, a sub-canvas): it deletes them and
               # locks them by the same line (#917)
               canvas_root:
-                call: [web_call, reflect, watch, status, list]
+                call: ["*"]
                 create:
                   who: ["*"]
                   what:
@@ -300,7 +313,7 @@ agents:
                     view_group.tools: {layout: "*", display_name: "*", delete_lock: "*"}
               page_credentials: {call: [set]}
               # the sidebar beside the canvas: its lists draw by their own renderers (#904)
-              sidebar: {call: [web_call, reflect, watch]}
+              sidebar: {call: ["*"]}
               # the person's answer to a chat's question: the page sends it, never a chat (#918)
               user: {call: [answer_inquiry]}
               # the '+' popup's coding agents: the one line the `programs` agent runs
@@ -363,7 +376,7 @@ agents:
               what:
                 exec_bridge.tools: {cwd: "*", inherit_env: "*", shell: "*", allowed: "*", display_name: "*", delete_lock: "*"}
                 file_bridge.tools: {view: "*", path: "*", bridge: "*", root: "*", allow: "*", readonly: "*", display_name: "*", delete_lock: "*", can: "*"}
-                ai_chat.tools: {provider_id: "*", model: "*", caching: "*", context_titles: "*", context_async: "*", line_summaries: "*", render_cache_bytes: "*", context_window: "*", output_reserve: "*", context_strategy: "*", recent_n: "*", cache_primer_until: "*", transport_retries: "*", system_prompt: "*", file_bridge_id: "*", system_prompt_file: "*", pre_system_prompt: "*", post_system_prompt: "*", image_max_bytes: "*", image_max_pixels: "*", provider_capabilities: "*", temperature: "*", top_p: "*", top_k: "*", min_p: "*", effort: "*", presence_penalty: "*", frequency_penalty: "*", repetition_penalty: "*", no_repeat_ngram_size: "*", seed: "*", stop: "*", max_tokens: "*", memory_store_id: "*", display_name: "*", delete_lock: "*", can: "*"}
+                ai_chat.tools: {provider_id: "*", model: "*", caching: "*", call_form: "*", context_titles: "*", context_async: "*", line_summaries: "*", render_cache_bytes: "*", context_window: "*", output_reserve: "*", context_strategy: "*", recent_n: "*", cache_primer_until: "*", transport_retries: "*", system_prompt: "*", file_bridge_id: "*", system_prompt_file: "*", pre_system_prompt: "*", post_system_prompt: "*", image_max_bytes: "*", image_max_pixels: "*", provider_capabilities: "*", temperature: "*", top_p: "*", top_k: "*", min_p: "*", effort: "*", presence_penalty: "*", frequency_penalty: "*", repetition_penalty: "*", no_repeat_ngram_size: "*", seed: "*", stop: "*", max_tokens: "*", memory_store_id: "*", display_name: "*", delete_lock: "*", can: "*"}
                 anthropic_backend.tools: {endpoint: "*", model: "*", context_window: "*", thinking_display: "*", prices: "*", price_input_long_per_mtok: "*", price_output_long_per_mtok: "*", price_cache_write_1h_per_mtok: "*", long_context_tokens: "*", usage_log: "*", file_bridge_id: "*", credentials: "*", memory_store_id: "*", models: "*", caching: "*", call_form: "*", stream_idle_seconds: "*", display_name: "*", delete_lock: "*", can: "*"}
                 vllm_backend.tools: {endpoint: "*", model: "*", context_window: "*", kv_slots: "*", metrics_url: "*", kv_overflow: "*", server_dialect: "*", kv_ttl: "*", connect_timeout: "*", read_timeout: "*", stream_idle_seconds: "*", credentials: "*", memory_store_id: "*", models: "*", caching: "*", call_form: "*", display_name: "*", delete_lock: "*", can: "*"}
                 stdio_backend.tools: {command: "*", tokenizer: "*", model: "*", stream_idle_seconds: "*", caching: "*", call_form: "*", memory_store_id: "*", models: "*", prices: "*", context_window: "*", display_name: "*", delete_lock: "*", can: "*"}

@@ -3,9 +3,9 @@
 Phase 4 (#49): every colour, radius, font family, shadow and motion value of
 the canvas comes from the SKIN (W3C design tokens, compiled in the page), fixed
 by the backdrop: `dark` on the web, `glass` in the app's window. The page agent
-`skin` is now the canvas's state (`web_call skin`, read with `web_call state`). Seeded:
+`skin` is now the canvas's state (`skin`, read with `state`). Seeded:
 one py_agent panel and one terminal (an exec agent, as E65 seeds one), and a background
-scene set through the canvas's `web_call bg`.
+scene set through the canvas's `bg`.
 
 PLAIN TAB (backdrop web):
 
@@ -14,7 +14,7 @@ PLAIN TAB (backdrop web):
    bezel (`::before`) `rgba(15, 15, 25, 0.88)`, `--fc-color-accent-base` is
    `rgb(183 140 255)`, `#bg[data-background]` is `drawn`, the terminal's fg `#e5e5e5`;
 3. the canvas state answers its `skin`; `list`, `use`, `add` and `delete` are no
-   `web_call` types of the canvas (`unhandled`); the page still shows dark;
+   verbs of the canvas (refused); the page still shows dark;
 4. the canvas state holds no skin choice (`skin: null`);
 5. the backgrounds panel has the one heading, "Backgrounds": no Skins section,
    no skin rows.

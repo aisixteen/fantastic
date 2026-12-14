@@ -1,6 +1,6 @@
 # THE CANVAS'S ONE USER, end to end. No model. One host (`fantastic
-# canvas`), a headless Chrome. A tab calls nothing but the opened canvas's
-# `web_call` (its socket acts as the canvas: the canvas's own lines judge it); there
+# canvas`), a headless Chrome. A tab calls the agents' own verbs (its socket acts as
+# the page's leg: the leg's lines judge it); there
 # is no web token. Single user: no other users, no per-user page grants, no tab sync.
 
 id: canvas_user

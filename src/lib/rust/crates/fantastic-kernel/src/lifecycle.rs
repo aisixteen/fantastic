@@ -120,15 +120,6 @@ pub fn bad_can(meta: &Map<String, Value>) -> Option<String> {
     meta.get("can").and_then(|v| crate::authz::parse_can(v).err())
 }
 
-/// Does `id` match one of the `who` patterns (each with at most one trailing `*`;
-/// a bare `*` matches every id)?
-pub(crate) fn who_matches(who: &[String], id: &str) -> bool {
-    who.iter().any(|w| match w.strip_suffix('*') {
-        Some(prefix) => id.starts_with(prefix),
-        None => w == id,
-    })
-}
-
 /// What one `create` line's `what` says of field `field` of `bundle`.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum FieldRule {
@@ -170,7 +161,8 @@ pub(crate) fn field_rule(what: &crate::authz::What, bundle: &str, field: &str) -
 }
 
 /// The `create` lines of `holder` that cover creating `new_id` of `bundle` under
-/// `parent`: a line on T covers every agent of T's tree, T included.
+/// `parent`: a line on T covers every agent of T's tree, T included. The tree
+/// and the `who` match are Cedar's ([`Kernel::who_lines`]).
 pub(crate) fn matching_create_lines(
     kernel: &Kernel,
     holder: &AgentId,
@@ -178,24 +170,11 @@ pub(crate) fn matching_create_lines(
     bundle: &str,
     new_id: &str,
 ) -> Vec<(Vec<String>, crate::authz::What)> {
-    let Some(a) = kernel.agents.get(holder).map(|e| Arc::clone(&e)) else {
-        return Vec::new();
-    };
-    let can = a
-        .meta
-        .read()
-        .expect("meta lock poisoned")
-        .get("can")
-        .cloned()
-        .unwrap_or(Value::Null);
-    crate::authz::solver::lines_of(&can)
+    kernel
+        .who_lines(holder, parent, new_id)
         .into_iter()
-        .filter_map(|l| match (l.target, l.level) {
-            (crate::authz::Target::Id(t), crate::authz::Level::Create { who, what })
-                if kernel.in_tree(parent, &AgentId::from(t.as_str()))
-                    && who_matches(&who, new_id)
-                    && what_selects(&what, bundle) =>
-            {
+        .filter_map(|l| match l.level {
+            crate::authz::Level::Create { who, what } if what_selects(&what, bundle) => {
                 Some((who, what))
             }
             _ => None,

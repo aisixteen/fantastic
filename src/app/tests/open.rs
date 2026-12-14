@@ -26,40 +26,50 @@ fn web(v: Value) -> Map<String, Value> {
     v.as_object().expect("an object").clone()
 }
 
+/// The URL of the blueprint's main canvas on its page (the ids its root names).
+fn canvas_url_of(web: &Map<String, Value>) -> Result<(String, u16), String> {
+    canvas_url(web, "canvas_page", "canvas_root")
+}
+
 #[test]
 fn the_web_record_names_the_main_canvas_url() {
     let page = "/canvas_page/file/index.html?canvas=canvas_root";
     assert_eq!(
-        canvas_url(&web(json!({"port": 8123}))),
+        canvas_url_of(&web(json!({"port": 8123}))),
         Ok((format!("http://127.0.0.1:8123{page}"), 8123)),
         "no host: loopback"
     );
     assert_eq!(
-        canvas_url(&web(json!({"port": 8088, "bind": "::1"}))),
+        canvas_url_of(&web(json!({"port": 8088, "bind": "::1"}))),
         Ok((format!("http://[::1]:8088{page}"), 8088)),
         "an IPv6 literal is bracketed"
+    );
+    // the page and the canvas are the ones named (the root's ids), not fixed
+    assert_eq!(
+        canvas_url(&web(json!({"port": 8123})), "page2", "canvas_two"),
+        Ok(("http://127.0.0.1:8123/page2/file/index.html?canvas=canvas_two".to_string(), 8123))
     );
 }
 
 #[test]
 fn a_web_record_with_no_port_or_off_loopback_is_refused() {
     assert_eq!(
-        canvas_url(&web(json!({}))),
+        canvas_url_of(&web(json!({}))),
         Err("the `web` record has no port".into())
     );
     assert_eq!(
-        canvas_url(&web(json!({"port": 0}))),
+        canvas_url_of(&web(json!({"port": 0}))),
         Err("the `web` record has no port".into())
     );
     for any in ["0.0.0.0", "::"] {
         assert_eq!(
-            canvas_url(&web(json!({"port": 8088, "bind": any}))),
+            canvas_url_of(&web(json!({"port": 8088, "bind": any}))),
             Err(format!("the folder's `web` listens on {any}, every interface, not only this machine's loopback")),
             "a wildcard listens off the loopback too"
         );
     }
     assert_eq!(
-        canvas_url(&web(json!({"port": 8088, "bind": "192.168.1.5"}))),
+        canvas_url_of(&web(json!({"port": 8088, "bind": "192.168.1.5"}))),
         Err("the folder's `web` listens on 192.168.1.5, not on this machine's loopback".into())
     );
 }

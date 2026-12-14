@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2021"
 license = "AGPL-3.0-or-later"
 publish = false
-description = "`canvas.tools` (#932, #845): the canvas node's agent: places, frame controls, AI cells, kept dialogs, the canvas tree. The page calls it through `web_call`."
+description = "`canvas.tools` (#932, #845): the canvas node's agent: places, frame controls, AI cells, kept dialogs, the canvas tree. The page calls its verbs directly."
 
 [dependencies]
 fantastic-kernel = { path = "../../../lib/rust/crates/fantastic-kernel" }

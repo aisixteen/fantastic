@@ -37,7 +37,7 @@ fn children_of(tree: &Value, id: &str) -> Vec<String> {
 }
 
 /// The readme's text from the live values.
-fn body_of(tree: &Value, root: &str, mcp: &str, state: &Path, work: &Path) -> String {
+fn body_of(tree: &Value, root: &str, person: &str, mcp: &str, state: &Path, work: &Path) -> String {
     // `prompt.md` is in the state folder itself: its view's `path` on the `store` bridge
     let prompt = state.join(crate::kern::prompt::FILE).display().to_string();
     let bin = std::env::current_exe().map_or_else(|_| "fantastic".to_string(), |p| p.display().to_string());
@@ -64,7 +64,7 @@ fn body_of(tree: &Value, root: &str, mcp: &str, state: &Path, work: &Path) -> St
         state = state.display(),
         work = work.display(),
     );
-    for (title, parent) in [("The root's agents", root), ("`user`'s agents", fantastic_host::HUMAN)] {
+    for (title, parent) in [("The root's agents".to_string(), root), (format!("`{person}`'s agents"), person)] {
         body.push_str(&format!("\n## {title}\n"));
         for r in children_of(tree, parent) {
             body.push_str(&r);
@@ -82,14 +82,14 @@ pub async fn write_readme(h: &Host, state: &Path, work: &Path) -> Result<(), Str
     let Some(store) = h.store_id() else {
         return Err("the root names no `store_id`: the readme has no bridge".to_string());
     };
+    let person = h.root_id(fantastic_host::ids::PERSON)?;
     let (state, work) = (state.to_path_buf(), work.to_path_buf());
     let host = h.clone();
     h.operator_then(&h.root, json!({"type": "reflect", "tree": "all", "detail": "full"}), move |out| async move {
         let tree = out.result["tree"].clone();
-        let bridge = crate::kern::mcp_config::BRIDGE;
         let host2 = host.clone();
         let write = move |mcp: String| async move {
-            let body = body_of(&tree, host2.root.as_str(), &mcp, &state, &work);
+            let body = body_of(&tree, host2.root.as_str(), &person, &mcp, &state, &work);
             host2
                 .operator_then(&store, json!({"type": "write", "path": "readme.md", "bytes": body}), |out| async move {
                     if let Some(e) = out.result.get("error").and_then(Value::as_str) {
@@ -98,10 +98,13 @@ pub async fn write_readme(h: &Host, state: &Path, work: &Path) -> Result<(), Str
                 })
                 .await;
         };
-        if !host.kernel.exists(bridge) {
-            return write(format!("(the `{bridge}` agent is missing)")).await;
-        }
-        host.operator_then(bridge, json!({"type": "reflect", "tree": "none"}), move |out| async move {
+        // the bridge the mcp leg names (`file_bridge_id`)
+        let bridge = match crate::kern::mcp_config::leg_and_bridge(&host) {
+            Ok((_, b)) if host.kernel.exists(&b) => b,
+            Ok((_, b)) => return write(format!("(the `{b}` agent is missing)")).await,
+            Err(e) => return write(format!("({e})")).await,
+        };
+        host.operator_then(&bridge.clone(), json!({"type": "reflect", "tree": "none"}), move |out| async move {
             let mcp = out.result["root"]
                 .as_str()
                 .map_or_else(|| format!("(the `{bridge}` agent has no root)"), |d| Path::new(d).join(crate::kern::mcp_config::FILE).display().to_string());
@@ -125,7 +128,7 @@ mod tests {
             ]},
             {"id": "store", "handler_module": "file_bridge.tools", "display_name": "store", "children": []},
         ]});
-        let body = body_of(&tree, "kernel", "/s/.mcp.json", Path::new("/s"), Path::new("/w"));
+        let body = body_of(&tree, "kernel", "user", "/s/.mcp.json", Path::new("/s"), Path::new("/w"));
         assert!(body.contains("- `store` (file_bridge.tools) store"), "{body}");
         assert!(body.contains("- `web` (web.tools) web"), "{body}");
         assert!(body.contains("`/s/.mcp.json`"), "{body}");

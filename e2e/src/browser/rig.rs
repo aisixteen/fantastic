@@ -670,24 +670,22 @@ impl Rig {
     // a test's agents are seeded as records ([`Rig::seed`], [`Rig::place`]) and driven
     // through the page ([`Rig::cell_call`], [`Rig::page_call`]), as the person drives them
 
-    /// A cell's own page route on the main canvas: the `web_call` its renderer makes
-    /// ([`Rig::web_call`] on [`CANVAS`]), its answer (a refusal is data).
+    /// A cell's own page route on the main canvas: the call its renderer makes
+    /// ([`Rig::page_call`] on [`CANVAS`]), its answer (a refusal is data).
     ///
     /// # Errors
-    /// As [`Rig::web_call`].
+    /// As [`Rig::page_call`].
     pub async fn cell_call(&self, id: &str, payload: Value) -> crate::Result<Value> {
-        self.web_call(CANVAS, id, payload).await
+        self.page_call(CANVAS, id, payload).await
     }
 
-    /// A raw call the page of `canvas` sends itself (`{type: call, target, payload}`, no
-    /// `web_call` around it: a person's answer to `user`), judged as that canvas's page
-    /// leg; the settle's data (a refusal is data).
+    /// A call the page of `canvas` makes (`{type: call, target, payload}`, the payload the
+    /// target's own verb), judged as the page's leg; the settle's data (a refusal is data).
     ///
     /// # Errors
     /// The socket refused, or no answer in 30 s.
     pub async fn page_call(&self, canvas: &str, target: &str, payload: Value) -> crate::Result<Value> {
-        let frame = json!({"type": "call", "target": target, "payload": payload, "id": crate::ws::token("page-call")});
-        super::canvas::call_on(self.port, &format!("/{canvas}/ws"), frame, Some(&format!("http://127.0.0.1:{}", self.port)), Duration::from_secs(30)).await
+        super::canvas::page_call(self.port, canvas, target, payload, 30.0).await
     }
 
     /// Move cell `id` of `canvas` to `meta` (`{x, y, w, h}`), as the page moves a frame
@@ -700,7 +698,7 @@ impl Rig {
         for k in GEOMETRY {
             p[k] = meta.get(k).cloned().unwrap_or(json!(0));
         }
-        let r = self.web_call(canvas, canvas, p).await?;
+        let r = self.page_call(canvas, canvas, p).await?;
         if r.get("error").is_some() {
             return Err(format!("{canvas} move {id}: {r}").into());
         }
@@ -853,24 +851,15 @@ impl Rig {
         self.proj.join("panels").join(name)
     }
 
-    // ── the canvas's own web side (what the page calls) ─────────────────────
-    /// A `web_call` the way the canvas page makes one: a socket on `/<canvas>/ws`, `call
-    /// {target, payload: {type: web_call, payload}}`, the settle's data (a refusal is data).
-    ///
-    /// # Errors
-    /// The socket refused, or no answer in 30 s.
-    pub async fn web_call(&self, canvas: &str, target: &str, payload: Value) -> crate::Result<Value> {
-        super::canvas::web_call(self.port, canvas, target, payload, 30.0).await
-    }
-
+    // ── the canvas's own verbs (what the page calls) ─────────────────────
     /// The canvas's state: `{canvas, display_name, cells: [{id, display_name,
     /// handler_module, has_renderer, delete_lock, place: {x, y, w, h, hidden, min, max,
     /// }}], order, bg, skin, terminal_renderer}`.
     ///
     /// # Errors
-    /// As [`Rig::web_call`].
+    /// As [`Rig::page_call`].
     pub async fn canvas_state(&self, canvas: &str) -> crate::Result<Value> {
-        self.web_call(canvas, canvas, json!({"type": "state"})).await
+        self.page_call(canvas, canvas, json!({"type": "state"})).await
     }
 
     /// Where the canvas's children sit: id → its `place` `{x, y, w, h, hidden, min, max}`.
@@ -945,7 +934,7 @@ impl Rig {
         if !self.children(CANVAS).iter().any(|c| c["id"] == GARAGE) {
             return Ok(());
         }
-        let r = self.web_call(CANVAS, CANVAS, json!({"type": "hide", "id": GARAGE})).await?;
+        let r = self.page_call(CANVAS, CANVAS, json!({"type": "hide", "id": GARAGE})).await?;
         if r.get("error").is_some() {
             return Err(format!("{CANVAS} hide {GARAGE}: {r}").into());
         }
@@ -1018,7 +1007,7 @@ impl Rig {
 
     // ── the evidence: the host's own stream ─────────────────────────────────
     /// Every call canvas `canvas` received (`[n] <canvas> call <verb>` rows): its
-    /// `web_call`s from the page, its kernel events, the operator's calls to it.
+    /// calls from the page, its kernel events, the operator's calls to it.
     #[must_use]
     pub fn canvas_calls(&self, canvas: &str) -> Vec<String> {
         calls_to(&read_lossy(&self.log), canvas)
@@ -1260,14 +1249,14 @@ pub async fn http_get(url: &str, timeout: f64) -> (u16, String) {
 }
 
 /// Make the canvas's AI and show it: the canvas spawns it from the saved set-up (the
-/// canvas's own `spawn`, through its `web_call` as the page makes it) with `meta` placing
+/// canvas's own `spawn`, called as the page calls it) with `meta` placing
 /// its frame at (x, y), 440 x 520; the frame draws the chat renderer. Returns the AI's id
 /// once the chat is up.
 ///
 /// # Errors
 /// The AI was not made, or the chat never drew.
 pub async fn open_chat(rig: &Rig, pg: &Page, x: i64, y: i64) -> crate::Result<String> {
-    let made = rig.web_call(CANVAS, CANVAS, json!({"type": "spawn", "meta": {"x": x, "y": y, "w": 440, "h": 520}})).await?;
+    let made = rig.page_call(CANVAS, CANVAS, json!({"type": "spawn", "meta": {"x": x, "y": y, "w": 440, "h": 520}})).await?;
     if made.get("id").is_none() {
         return Err(format!("open_chat: the AI was not made: {made}").into());
     }
@@ -1404,8 +1393,8 @@ mod tests {
 
     #[test]
     fn calls_to_reads_the_receivers_rows() {
-        let log = "[1] canvas_root call web_call · x\n[2] canvas_rootx call state\n[3] kernel call create_agent\nnoise\n";
-        assert_eq!(calls_to(log, "canvas_root"), vec!["canvas_root call web_call · x".to_string()]);
+        let log = "[1] canvas_root call move · x\n[2] canvas_rootx call state\n[3] kernel call create_agent\nnoise\n";
+        assert_eq!(calls_to(log, "canvas_root"), vec!["canvas_root call move · x".to_string()]);
     }
 
     #[test]

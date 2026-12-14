@@ -53,7 +53,7 @@ import { mountTerminal } from "../terminal_view/terminal_view.ts";
 import { installSkin, skinNow } from "../skin/apply.ts";
 import { stockSkin } from "../skin/stock.ts";
 import { compileSkin } from "../skin/tokens.ts";
-import { Renderers } from "../../client/renderers.ts";
+import { KERNEL, Renderers } from "../../client/renderers.ts";
 import type { GlFn, OpenFn, PageServices, RendererCtx } from "../../client/renderers.ts";
 import type { Ws } from "../../client/ws.ts";
 import type { Bus } from "../../client/bus.ts";
@@ -61,8 +61,8 @@ import type { Bus } from "../../client/bus.ts";
 // THE CANVAS PAGE: one canvas, opened by URL, everything else inside it. The
 // canvas AGENT (Rust, `canvas.tools`) holds the truth — its children are the
 // cells, its state in `user/memory` places them — and the page draws it: the
-// `state` web_call once, then the canvas's own events (`frame`, `redraw`, `drop`,
-// `canvas`). Every frame control is the canvas's `web_call` (`frame_controls.ts`);
+// `state` verb once, then the canvas's own events (`frame`, `redraw`, `drop`,
+// `canvas`). Every frame control is a verb of the canvas (`frame_controls.ts`);
 // the page holds no records, no grants, no agents. A frame's body is its agent's
 // RENDERER, in a shadow root (`client/renderers.ts`); with none, the agent's name.
 // What the page decides is `canvas_state.ts` (pure); this file reads the page and binds the DOM to it.
@@ -162,7 +162,7 @@ export async function mountCanvas(o: CanvasOptions): Promise<void> {
     installSkin(name, c.skin);
   }
 
-  // ─── the canvas's web_call, and what a refusal says ───────────────
+  // ─── the canvas's verbs, and what a refusal says ───────────────
   const toast = (t: string): void => {
     const el = document.createElement("div");
     el.className = "canvas-toast";
@@ -459,7 +459,7 @@ export async function mountCanvas(o: CanvasOptions): Promise<void> {
     const id = (await presets())?.sidebar;
     if (id === undefined) return;
     sidebar = id;
-    const r = (await ws.call(CANVAS, { type: "renderer", id })) as Record<string, unknown> | null;
+    const r = (await ws.call(KERNEL, { type: "renderer", id })) as Record<string, unknown> | null;
     if (r === null || typeof r !== "object" || typeof r["source"] !== "string") return;
     sideMounted = true;
     showSide();

@@ -1,6 +1,6 @@
 // A CELL'S CLOSE AND ITS HEAD MENU (#133): ✕ HIDES the cell — the canvas lets go
 // of its frame, the agent keeps running. Shift+✕ and the head's right-click menu
-// DELETE. Pure: the page wires the intents to the canvas's `web_call`s.
+// DELETE. Pure: the page wires the intents to the canvas's verbs.
 
 /** What a close click or a menu pick does to the cell. */
 export type CellIntent = "hide" | "delete";

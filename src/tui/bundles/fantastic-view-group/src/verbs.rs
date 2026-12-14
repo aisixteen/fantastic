@@ -1,5 +1,5 @@
 //! The verbs the view group declares: `dock` and `undock`, the two ways to change who is in it,
-//! and the `web_call` its page view makes. `reflect` is declared once, in the kernel.
+//! and `layout`, the page view's own edit. `reflect` is declared once, in the kernel.
 
 use schemars::JsonSchema;
 use serde::Deserialize;
@@ -29,12 +29,17 @@ pub struct Undock {
     pub id: String,
 }
 
-/// The web side: its page view's `agent.call(payload)`.
-pub use fantastic_kernel::declared::web::WebCall;
+/// The page view's own edit of the tree (a resized split, a tab clicked): the whole new `layout`, its members unchanged in kind. Answers {layout, alone}.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Layout {
+    /// The new tree: `leaf {id}`, `tabs {active, items}` or `split {dir, sizes, items}`.
+    pub layout: serde_json::Value,
+}
 
 fantastic_kernel::verbs! {
     texts: crate::SCHEMA_TEXTS;
     "dock" => Dock,
     "undock" => Undock,
-    "web_call" => WebCall,
+    "layout" => Layout,
 }

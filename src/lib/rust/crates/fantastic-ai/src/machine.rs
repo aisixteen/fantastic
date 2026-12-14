@@ -8,7 +8,7 @@
 
 use crate::folds::row_content;
 use crate::images::{parts_of, tokens, Limits};
-use crate::history_view::parse_reply_tag;
+use crate::route::header::reply;
 use serde_json::{json, Map, Value};
 use std::collections::HashMap;
 
@@ -146,7 +146,7 @@ pub(crate) fn is_task_root(r: &Value) -> bool {
             Some(Value::String(k)) => k.is_empty() || k == "user",
             Some(_) => false,
         }
-        && parse_reply_tag(row_content(r)).is_none()
+        && reply(crate::grammar::Grammar::shipped(), row_content(r)).is_none()
 }
 
 // ─── fold: the rows a span may not cross ───────────────────────────────────────────

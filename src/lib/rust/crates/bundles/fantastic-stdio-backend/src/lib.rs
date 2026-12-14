@@ -107,7 +107,7 @@ struct StdioProvider {
     command: Vec<String>,
     tokenizer: String,
     model: String,
-    /// The record's `call_form`: which of our own forms a model with no native dialect is
+    /// The pass's `call_form` (the calling chat's, laid over the record, #1149): which of our own forms a model with no native dialect is
     /// written in (such a model has no bundled template, and its pass is refused).
     call_form: Option<String>,
     /// The `k=v` pairs of every request: the chat's knobs among [`SAMPLING`].

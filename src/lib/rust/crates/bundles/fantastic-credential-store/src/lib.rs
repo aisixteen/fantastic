@@ -913,24 +913,6 @@ const RENDERER: &str = include_str!("credentials_renderer.js");
 /// The credential store's ratatui view (`credentials_ratatui.json`): ref names, hosts and field names; it reads `list` only.
 const RATATUI: &str = include_str!("credentials_ratatui.json");
 
-/// The `payload.type`s its `web_call` answers: the renderer's reads, each the verb it
-/// names. NEVER `get` (a value) and never a write: a page holds no secret. The grants
-/// come from the store's plain `reflect` (`ctx.agent.reflect`), not from here.
-pub const WEB_TYPES: [&str; 1] = ["list"];
-
-/// A renderer's `web_call` as the store's own verb ([`WEB_TYPES`]), parsed and checked
-/// as any call to it is; any other type is refused (`unknown_web`).
-fn web_own(agent_id: &AgentId, w: verbs::WebCall) -> Result<verbs::Call, Value> {
-    use fantastic_kernel::verbs::Parse;
-    let ty = w.payload.r#type;
-    if !WEB_TYPES.contains(&ty.as_str()) {
-        return Err(fantastic_kernel::declared::web::unknown_web(agent_id.as_str(), &ty, &WEB_TYPES));
-    }
-    let mut args = w.payload.rest;
-    args.insert("type".to_string(), Value::String(ty));
-    <verbs::Call as Parse>::parse(agent_id.as_str(), &Value::Object(args), &[])
-}
-
 #[async_trait]
 impl Handler for CredentialStoreBundle {
     type Call = verbs::Call;
@@ -990,12 +972,6 @@ impl Handler for CredentialStoreBundle {
     ) -> Result<Reply, BundleError> {
         use verbs::Call;
         let out = match call {
-            // THE WEB SIDE: each type the renderer asks is the verb it names (a read),
-            // answered by that verb's own handler
-            Call::WebCall(w) => match web_own(agent_id, w) {
-                Ok(own) => return self.handle(agent_id, own, kernel).await,
-                Err(refused) => refused,
-            },
             Call::Reflect(_) => Self::reflect(agent_id, &record(kernel, agent_id)),
             Call::Set(a) => {
                 let keychain = Arc::clone(&self.keychain);

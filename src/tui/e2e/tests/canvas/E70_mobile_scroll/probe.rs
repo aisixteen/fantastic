@@ -65,7 +65,7 @@ async fn run(rig: &mut Rig, info: &mut Map<String, Value>, width: u32) -> Result
     pg.settled().await?;
     // the GPU process's CPU and the frame rate as shipped vs with every backdrop blur removed,
     // over an animated background
-    rig.web_call(CANVAS, CANVAS, json!({"type": "bg", "source": BG})).await?;
+    rig.page_call(CANVAS, CANVAS, json!({"type": "bg", "source": BG})).await?;
     pg.settled().await?; // the background is drawn
     if width >= 768 {
         // desktop: the chrome (and its blur) shows on the cell pointed at

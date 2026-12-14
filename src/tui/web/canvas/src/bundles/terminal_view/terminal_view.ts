@@ -25,7 +25,7 @@ export function termLook(skin: CompiledSkin): { theme: { background: string; for
 // renderer (`export const mount = ctx => ctx.page.terminal(ctx)`) gets the page's
 // xterm in its shadow root, drawn with the page's ONE shared WebGL context and
 // glyph atlas (`vendor-src/addon-webgl`) or xterm's own DOM renderer, as the
-// canvas's `terminal_renderer` says. Its I/O is the exec agent's own `web_call`
+// canvas's `terminal_renderer` says. Its I/O is the exec agent's own verbs
 // (`start write ack resize status output paste_image`) and `ctx.agent.on` (`output`,
 // `job_done`, `last_cmd`). VSCode-style flow control (ack), binary image paste,
 // no-reflow resize, explicit autoscroll. The frame body (the shadow host) carries

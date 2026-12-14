@@ -6,9 +6,9 @@
 //! The tree: `web_<port>` (the port makes the host's id unique, as `SERVERS` is one
 //! map per process) with its open leg `web_<port>_ws`, beside the canvas stand-in `c`
 //! and its sibling `s`; `c` holds `x`. The leg holds the page's line, `c: {call:
-//! [web_call, reflect, watch]}`, and the web host holds the same line (it caps its
-//! leg), as `canvas_ws` and `web` do in the blueprint. Every stand-in is `Webby`,
-//! whose bundle declares a renderer.
+//! [hi, reflect, watch]}` (the verbs pages may call, `hi` among them, `poke` not), and
+//! the web host holds the same line (it caps its leg), as `canvas_ws` and `web` do in
+//! the blueprint. Every stand-in is `Webby`, whose bundle declares a renderer.
 
 use super::*;
 use futures_util::{SinkExt, StreamExt};
@@ -20,12 +20,12 @@ const CANVASSY: &str = "canvassy.tools";
 const WEBBY: &str = "webby.tools";
 
 fantastic_kernel::stand_in_verbs!(webby_verbs {
-    WebCall "web_call" { payload: serde_json::Value },
+    Hi "hi" { n: Option<i64> },
     Poke "poke" {},
 });
 
-/// A stand-in with a web side: it declares a renderer, and its `web_call` answers
-/// `{web: <payload>, by: <id>}`.
+/// A stand-in with a web side: it declares a renderer, and its `hi` answers
+/// `{hi: <n>, by: <id>}`.
 struct Webby;
 
 #[async_trait::async_trait]
@@ -53,7 +53,7 @@ impl fantastic_kernel::Handler for Webby {
         _kernel: &Arc<Kernel>,
     ) -> Result<fantastic_kernel::bundle::Reply, fantastic_kernel::bundle::BundleError> {
         Ok(Some(match call {
-            webby_verbs::Call::WebCall(a) => json!({"web": a.payload, "by": id.as_str()}),
+            webby_verbs::Call::Hi(a) => json!({"hi": a.n, "by": id.as_str()}),
             webby_verbs::Call::Poke(_) => json!({"poked": id.as_str()}),
             webby_verbs::Call::Reflect(_) => json!({"sentence": "webby"}),
         }))
@@ -62,7 +62,7 @@ impl fantastic_kernel::Handler for Webby {
 
 /// The page's one line, on `c`.
 fn page_line() -> Value {
-    json!({"c": {"call": ["web_call", "reflect", "watch"]}})
+    json!({"c": {"call": ["hi", "reflect", "watch"]}})
 }
 
 /// The leg's lines: the page's line, and its host (its parent).
@@ -160,24 +160,24 @@ async fn call(ws: &mut TestWs, id: &str, target: &str, payload: Value) -> Value 
     super::ws_answer(ws, &json!(id)).await.0
 }
 
-/// A `web_call` frame to `target` asking `inner`; its answer.
-async fn web_call(ws: &mut TestWs, id: &str, target: &str, inner: Value) -> Value {
-    call(ws, id, target, json!({"type": "web_call", "payload": inner})).await
+/// A `hi` frame to `target`, the agent's own verb as the page calls it; its answer.
+async fn hi(ws: &mut TestWs, id: &str, target: &str, n: Option<i64>) -> Value {
+    call(ws, id, target, json!({"type": "hi", "n": n})).await
 }
 
-/// The page reaches what the leg's line gives: `web_call` and `reflect` on `c`'s
-/// subtree go on (the plain `reflect`, composed by the kernel), a verb the line does
-/// not hold is refused by the kernel's gate, and an agent outside the line is the
-/// unknown answer.
+/// The page reaches what the leg's line gives: a listed verb (`hi`) and `reflect` on
+/// `c`'s subtree go on (the plain `reflect`, composed by the kernel), a verb the line
+/// does not list (`poke`) is refused by the kernel's gate, and an agent outside the
+/// line is the unknown answer.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_page_reaches_what_the_legs_line_gives() {
     let tmp = TempDir::new().unwrap();
     let (_kernel, port, _) = stage(&tmp).await;
     let mut ws = open(port, "c").await;
     for (id, target) in [("w1", "c"), ("w2", "x")] {
-        let ok = web_call(&mut ws, id, target, json!({"type": "hi", "n": 1})).await;
+        let ok = hi(&mut ws, id, target, Some(1)).await;
         assert_eq!(ok["type"], "settle", "{ok}");
-        assert_eq!(ok["data"], json!({"web": {"type": "hi", "n": 1}, "by": target}), "{ok}");
+        assert_eq!(ok["data"], json!({"hi": 1, "by": target}), "{ok}");
     }
     let read = call(&mut ws, "r1", "x", json!({"type": "reflect"})).await;
     assert_eq!(read["type"], "settle", "{read}");
@@ -186,7 +186,7 @@ async fn a_page_reaches_what_the_legs_line_gives() {
     let poke = call(&mut ws, "p1", "x", json!({"type": "poke"})).await;
     assert!(fantastic_kernel::refusal::error_text(&poke["data"]).is_some(), "the line holds no poke: {poke}");
     assert_ne!(poke["data"]["poked"], json!("x"), "{poke}");
-    let no = web_call(&mut ws, "w3", "s", json!({"type": "hi"})).await;
+    let no = hi(&mut ws, "w3", "s", None).await;
     assert_eq!(no["data"]["reason"], json!(fantastic_kernel::refusal::UNKNOWN_AGENT), "{no}");
 }
 
@@ -200,9 +200,9 @@ async fn a_page_opened_on_any_renderer_agent_is_the_same_socket() {
     assert!(fantastic_kernel::Handler::renderer(&Webby, &Map::new()).is_some());
     for host in ["c", "x", "s"] {
         let mut ws = open(port, host).await;
-        let ok = web_call(&mut ws, "w1", "x", json!({"type": "hi"})).await;
-        assert_eq!(ok["data"], json!({"web": {"type": "hi"}, "by": "x"}), "{host}: {ok}");
-        let no = web_call(&mut ws, "w2", "s", json!({"type": "hi"})).await;
+        let ok = hi(&mut ws, "w1", "x", None).await;
+        assert_eq!(ok["data"], json!({"hi": null, "by": "x"}), "{host}: {ok}");
+        let no = hi(&mut ws, "w2", "s", None).await;
         assert_eq!(no["data"]["reason"], json!(fantastic_kernel::refusal::UNKNOWN_AGENT), "{host}: {no}");
     }
 }
@@ -215,7 +215,7 @@ async fn a_page_receives_the_opened_agents_emits() {
     let (kernel, port, _) = stage(&tmp).await;
     let mut ws = open(port, "c").await;
     // the auto-watch is the connection's first step: live once a later call answers
-    let ok = web_call(&mut ws, "w1", "x", json!({"type": "hi"})).await;
+    let ok = hi(&mut ws, "w1", "x", None).await;
     assert_eq!(ok["type"], "settle", "{ok}");
     fantastic_kernel::send::as_operator(kernel.emit(&AgentId::from("c"), json!({"type": "frame", "id": "x"}))).await;
     let read = async {

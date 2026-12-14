@@ -1757,11 +1757,7 @@ async fn abort_parts(parts: &tokio::sync::Mutex<PassParts>, e: ProviderError) ->
 /// The pass a delivered reply answers: `↑N` on the FIRST tag of the incoming
 /// text. Anything else is a ROOT.
 pub(crate) fn incoming_parent(text: &str) -> Option<i64> {
-    let rest = text.strip_prefix("[reply to ")?;
-    let head = &rest[..rest.find(']')?];
-    let (_, after) = head.split_once('↑')?;
-    let tok: String = after.chars().take_while(|c| !c.is_whitespace()).collect();
-    tok.parse::<i64>().ok()
+    crate::route::header::reply(crate::grammar::Grammar::shipped(), text)?.up
 }
 
 #[cfg(test)]

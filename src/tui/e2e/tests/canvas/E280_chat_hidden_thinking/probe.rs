@@ -61,7 +61,7 @@ async fn until(pg: &Page, pred: impl Fn(&Value) -> bool, secs: f64) -> Result<Va
 
 async fn drive(rig: &Rig, stub: &Mock, pg: &Page, r: &mut Checks, info: &mut Map<String, Value>) -> Result<()> {
     let made = rig
-        .web_call("canvas_root", "canvas_root", json!({"type": "create", "record": {"id": "chat_e280", "handler_module": "anthropic_backend.tools", "endpoint": stub.url(), "model": "stub", "context_window": 32768}, "meta": {"x": 300, "y": 200, "w": 440, "h": 520}}))
+        .page_call("canvas_root", "canvas_root", json!({"type": "create", "record": {"id": "chat_e280", "handler_module": "anthropic_backend.tools", "endpoint": stub.url(), "model": "stub", "context_window": 32768}, "meta": {"x": 300, "y": 200, "w": 440, "h": 520}}))
         .await?;
     info.insert("made".into(), made.clone());
     let chat = Ui::new(pg).chat(0);

@@ -249,12 +249,14 @@ mod tests {
         let root = agent("kernel_state", None, None);
         fantastic_kernel::test_support::register(&k, Arc::clone(&root));
         k.set_root(root);
+        // the ids the shell's flows read off the root (#1125)
+        fantastic_kernel::test_support::update(&k, &AgentId::from("kernel_state"), crate::testing::root_ids());
         // the person's agent names its key store (#918)
         fantastic_kernel::test_support::register(&k, agent("creds", None, Some("kernel_state")));
         let mut named = Map::new();
         named.insert(crate::keys::STORE_FIELD.into(), json!("creds"));
         let human = Agent::new(
-            AgentId::from(fantastic_host::HUMAN),
+            AgentId::from(crate::testing::PERSON),
             None,
             Some(AgentId::from("kernel_state")),
             named,
@@ -264,10 +266,10 @@ mod tests {
         fantastic_kernel::test_support::register(&k, human);
         // the main canvas names the person the shell's flows key through
         let canvas = Agent::new(
-            AgentId::from(crate::CANVAS_NODE_ID),
+            AgentId::from(crate::testing::CANVAS),
             None,
-            Some(AgentId::from(fantastic_host::HUMAN)),
-            Map::from_iter([("person_id".to_string(), json!(fantastic_host::HUMAN)), ("memory_store_id".to_string(), json!("memory"))]),
+            Some(AgentId::from(crate::testing::PERSON)),
+            Map::from_iter([("person_id".to_string(), json!(crate::testing::PERSON)), ("memory_store_id".to_string(), json!("memory"))]),
             dir.to_path_buf(),
             false,
         );
@@ -275,9 +277,9 @@ mod tests {
         fantastic_kernel::test_support::register(
             &k,
             agent(
-                crate::saved::HOME_ID,
+                crate::testing::HOME,
                 Some(user_store::HANDLER_MODULE),
-                Some(fantastic_host::HUMAN),
+                Some(crate::testing::PERSON),
             ),
         );
         Host {

@@ -122,6 +122,9 @@ fn note(rec: &mut Map<String, Value>, obj: &Value) {
         rec.insert("completion_tokens".into(), u["completion_tokens"].clone());
         if truthy(&u["prompt_tokens_details"]) {
             rec.insert("cached_tokens".into(), u["prompt_tokens_details"]["cached_tokens"].clone());
+            if !u["prompt_tokens_details"]["cache_write_tokens"].is_null() {
+                rec.insert("cache_write_tokens".into(), u["prompt_tokens_details"]["cache_write_tokens"].clone());
+            }
         }
     }
     for ch in obj["choices"].as_array().into_iter().flatten() {
@@ -351,6 +354,12 @@ mod tests {
             text_of(f, &mut think, &mut said);
         }
         (rec, think, said)
+    }
+
+    #[test]
+    fn an_openai_usage_with_a_cache_write_records_it() {
+        let (rec, _, _) = rec_of(&[json!({"choices": [], "usage": {"prompt_tokens": 5323, "completion_tokens": 45, "prompt_tokens_details": {"cache_write_tokens": 5319, "cached_tokens": 0}}})]);
+        assert_eq!((rec["cache_write_tokens"].clone(), rec["cached_tokens"].clone()), (json!(5319), json!(0)));
     }
 
     #[test]

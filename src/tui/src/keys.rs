@@ -373,8 +373,7 @@ pub fn next_focus(app: &App, forward: bool) -> Focus {
 
 /// A key while the terminal below the page has the keyboard.
 fn term_key(app: &mut App, k: KeyEvent) {
-    let id: fantastic_host::model::AgentId = crate::kern::terminal::TERM_ID.into();
-    let Some(mut p) = app.panels.remove(&id) else {
+    let Some((id, mut p)) = app.named.term.clone().and_then(|id| app.panels.remove(&id).map(|p| (id, p))) else {
         app.focus = Focus::Tree;
         return;
     };
@@ -707,8 +706,7 @@ pub fn click(app: &mut App, x: u16, y: u16) {
         Hit::Page => app.focus = Focus::Panel,
         Hit::Term => {
             app.focus = Focus::Term;
-            let id: fantastic_host::model::AgentId = crate::kern::terminal::TERM_ID.into();
-            if let Some(p) = app.panels.get_mut(&id) {
+            if let Some(p) = app.named.term.as_ref().and_then(|id| app.panels.get_mut(id)) {
                 if let Some(t) = p.as_any_mut().downcast_mut::<crate::panel::terminal::TerminalPanel>() {
                     t.takeover = true;
                 }

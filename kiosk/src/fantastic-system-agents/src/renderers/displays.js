@@ -1,6 +1,6 @@
 // THE DISPLAYS AGENT's renderer: an ES module the canvas page mounts in
-// the frame body's shadow root. `ctx.agent.call(payload)` is the agent's own `web_call` (its
-// types are the agent's verbs); `ctx.agent.on(fn)` gets the agent's events (`state`).
+// the frame body's shadow root. `ctx.agent.call(payload)` calls one of the agent's own verbs
+// (its `VERBS`); `ctx.agent.on(fn)` gets the agent's events (`state`).
 // No other target: a renderer reaches its own agent only.
 export function mount(ctx) {
   const style = document.createElement("style");

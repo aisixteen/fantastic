@@ -50,7 +50,7 @@ The credential store this agent's key flows use (an agent id, `kern/keys`).
 The cells of a canvas within `radius` of a point, nearest first: its children, where its state places them. Returns {canvas, members:[{id, display_name, handler_module, place:{x,y,w,h,hidden,min,max,pin}}]}.
 
 @@ verb.around.canvas
-A canvas id; absent, the main canvas (the child of `user` with `main: true`).
+A canvas id; absent, the main canvas (the one the root names in `canvas_id`).
 
 @@ verb.around.x
 The point's x.

@@ -3504,18 +3504,11 @@ async fn deleting_one_web_agent_frees_only_its_own_listener() {
         .remove(0)
         .result;
     assert!(gone.get("error").is_none(), "{gone}");
-    let mut freed = false;
-    for _ in 0..100 {
-        if tokio::net::TcpStream::connect(("127.0.0.1", pb))
-            .await
-            .is_err()
-        {
-            freed = true;
-            break;
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-    }
-    assert!(freed, "the deleted agent's port still accepts");
+    // the delete settled after the teardown dropped the listener: the port is free now
+    assert!(
+        std::net::TcpListener::bind(("127.0.0.1", pb)).is_ok(),
+        "the deleted agent's port is still held"
+    );
     assert!(
         tokio::net::TcpStream::connect(("127.0.0.1", pa))
             .await
@@ -3524,6 +3517,20 @@ async fn deleting_one_web_agent_frees_only_its_own_listener() {
     );
     assert_eq!(reflect("web_s4a").await["running"], json!(true));
     stop(&kernel, "web_s4a").await;
+}
+
+/// A kernel's shutdown walk ends a web's teardown (`on_shutdown`) only once its listener
+/// is dropped, so the port is free the moment `shutdown` returns: an abort alone only
+/// asks the runtime to cancel the serve task, which under load ran after the stop.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn shutdown_returns_with_the_listeners_port_free() {
+    let tmp = TempDir::new().unwrap();
+    let (kernel, port) = stage_host(&tmp, "web_sd", "rest_sd", "fb_sd").await;
+    kernel.shutdown().await;
+    assert!(
+        std::net::TcpListener::bind(("127.0.0.1", port)).is_ok(),
+        "shutdown returned with port {port} still held"
+    );
 }
 
 // The rest leg's gate runs before its body is read, and

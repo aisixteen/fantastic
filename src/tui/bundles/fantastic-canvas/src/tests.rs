@@ -121,19 +121,20 @@ async fn world(name: &str) -> (Host, PathBuf) {
     kernel.bundles.register("view_group.tools", Plain);
     kernel.bundles.register("keyer.tools", Keyer);
     let kernel = Arc::new(kernel);
-    let mut meta = Map::new();
+    // the ids the canvas reads off the root (#1125), as the blueprint seeds them
+    let mut meta = fantastic_setup::testing::root_ids();
     meta.insert("guid".into(), json!("g0"));
     let root = Agent::new(AgentId::from("kernel"), Some(fantastic_core::HANDLER_MODULE.to_string()), None, meta, dir.join(".fantastic"), false);
     fantastic_kernel::test_support::register(&kernel, Arc::clone(&root));
     kernel.set_root(root);
     let h = Host { kernel, cfg: ClientCfg::here(), root: "kernel".to_string() };
     for spec in [
-        json!({"parent_id": "kernel", "id": fantastic_host::HUMAN, "handler_module": fantastic_user::HANDLER_MODULE}),
-        json!({"parent_id": fantastic_host::HUMAN, "id": "memory", "handler_module": fantastic_sqlite_store::HANDLER_MODULE, "path": "@state/memory.db"}),
-        json!({"parent_id": fantastic_host::HUMAN, "id": MAIN, "handler_module": HANDLER_MODULE, "main": true, "can": lines(MAIN),
-               "memory_store_id": "memory", "person_id": fantastic_host::HUMAN}),
-        json!({"parent_id": fantastic_host::HUMAN, "id": OTHER, "handler_module": HANDLER_MODULE, "can": lines(OTHER),
-               "memory_store_id": "memory", "person_id": fantastic_host::HUMAN}),
+        json!({"parent_id": "kernel", "id": fantastic_setup::testing::PERSON, "handler_module": fantastic_user::HANDLER_MODULE}),
+        json!({"parent_id": fantastic_setup::testing::PERSON, "id": "memory", "handler_module": fantastic_sqlite_store::HANDLER_MODULE, "path": "@state/memory.db"}),
+        json!({"parent_id": fantastic_setup::testing::PERSON, "id": MAIN, "handler_module": HANDLER_MODULE, "main": true, "can": lines(MAIN),
+               "memory_store_id": "memory", "person_id": fantastic_setup::testing::PERSON}),
+        json!({"parent_id": fantastic_setup::testing::PERSON, "id": OTHER, "handler_module": HANDLER_MODULE, "can": lines(OTHER),
+               "memory_store_id": "memory", "person_id": fantastic_setup::testing::PERSON}),
     ] {
         let mut p = spec.as_object().unwrap().clone();
         p.insert("type".into(), json!("create_agent"));
@@ -175,9 +176,9 @@ async fn make(h: &Host, canvas: &str, id: &str, hm: &str, extra: Value) -> Value
     op(h, "kernel", p).await
 }
 
-/// What the page does: a `web_call` to `canvas`, sent AS the canvas.
+/// What the page does: a call of the canvas's own verb, sent AS the canvas.
 async fn web(h: &Host, canvas: &str, payload: Value) -> Value {
-    let item = Item::new(AgentId::from(canvas), json!({"type": "web_call", "payload": payload}));
+    let item = Item::new(AgentId::from(canvas), payload);
     fantastic_kernel::test_support::as_agent(canvas, fantastic_kernel::test_support::settled(&h.kernel, vec![item])).await.remove(0).result
 }
 
@@ -367,7 +368,7 @@ async fn a_forged_agent_created_for_a_non_child_is_ignored() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn web_call_move_goes_through_update_agent_meta() {
+async fn move_goes_through_update_agent_meta() {
     let (h, dir) = world("web-move").await;
     make(&h, MAIN, "w1", "plain.tools", json!({})).await;
     until("w1 placed", || place(&h, MAIN, "w1")).await;
@@ -387,7 +388,7 @@ async fn web_call_move_goes_through_update_agent_meta() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn web_call_lock_sets_and_clears_delete_lock() {
+async fn lock_sets_and_clears_delete_lock() {
     let (h, dir) = world("web-lock").await;
     make(&h, MAIN, "l1", "plain.tools", json!({})).await;
     until("l1 placed", || place(&h, MAIN, "l1")).await;
@@ -413,7 +414,7 @@ async fn web_call_lock_sets_and_clears_delete_lock() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn web_call_hide_min_max_bg_persist_in_memory() {
+async fn hide_min_max_bg_persist_in_memory() {
     let (h, dir) = world("web-flags").await;
     for id in ["f1", "f2"] {
         make(&h, MAIN, id, "plain.tools", json!({})).await;
@@ -455,18 +456,10 @@ async fn web_call_hide_min_max_bg_persist_in_memory() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn web_call_unknown_type_is_refused() {
+async fn a_page_verb_is_judged_by_its_own_declaration() {
     let (h, dir) = world("web-unknown").await;
     let r = web(&h, MAIN, json!({"type": "zzz_nope"})).await;
     assert_eq!(r["reason"], "unhandled", "{r}");
-    let hint = r["hint"].as_str().unwrap_or_default();
-    for t in page::TYPES {
-        assert!(hint.contains(t), "{t} in {r}");
-    }
-    // a verb of the canvas's that the page does not reach through it
-    let r = web(&h, MAIN, json!({"type": "canvases"})).await;
-    assert_eq!(r["reason"], "unhandled", "{r}");
-    // a verb it reaches is judged by that verb's own declaration
     let r = web(&h, MAIN, json!({"type": "keep", "zzz": 1})).await;
     assert_eq!(r["reason"], "bad_arg", "{r}");
     let r = web(&h, MAIN, json!({"type": "create", "record": {"handler_module": "plain.tools", "id": "c1"}, "meta": 3})).await;
@@ -475,22 +468,20 @@ async fn web_call_unknown_type_is_refused() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn web_call_renderer_returns_the_bundle_source_or_null() {
+async fn the_kernels_renderer_gives_a_cells_bundle_source_or_null() {
     let (h, dir) = world("web-renderer").await;
     make(&h, MAIN, "pa", "painted.tools", json!({})).await;
     make(&h, MAIN, "pl", "plain.tools", json!({})).await;
-    let r = web(&h, MAIN, json!({"type": "renderer", "id": "pa"})).await;
+    let r = renderer_as(&h, MAIN, "pa").await;
     assert_eq!(r, json!({"id": "pa", "source": PAINTED_SOURCE, "ratatui": null}));
-    let r = web(&h, MAIN, json!({"type": "renderer", "id": "pl"})).await;
+    let r = renderer_as(&h, MAIN, "pl").await;
     assert_eq!(r, json!({"id": "pl", "source": null, "ratatui": null}), "no renderer: the frame shows the name");
     // a canvas on a canvas: its own renderer, a link that opens it in its own page
     make(&h, MAIN, "inner", HANDLER_MODULE, json!({})).await;
-    let r = web(&h, MAIN, json!({"type": "renderer", "id": "inner"})).await;
+    let r = renderer_as(&h, MAIN, "inner").await;
     assert!(r["source"].as_str().is_some_and(|s| s.contains("index.html?canvas=")), "{r}");
-    let r = web(&h, MAIN, json!({"type": "renderer", "id": MAIN})).await;
-    assert_eq!(r["reason"], "bad_arg", "the page draws the canvas itself: {r}");
-    // OTHER is outside this canvas and the canvas holds no `reflect` on it: refused
-    let r = web(&h, MAIN, json!({"type": "renderer", "id": OTHER})).await;
+    // OTHER is outside this canvas and the canvas holds no line on it: refused
+    let r = renderer_as(&h, MAIN, OTHER).await;
     assert!(r.get("error").is_some() && r.get("source").is_none(), "an agent the canvas may not reflect is refused: {r}");
     // a create through the page, placed by its meta, and the state says it has a renderer
     let r = web(&h, MAIN, json!({"type": "create", "record": {"handler_module": "painted.tools", "id": "made"}, "meta": {"x": 7, "y": 8}})).await;
@@ -503,19 +494,25 @@ async fn web_call_renderer_returns_the_bundle_source_or_null() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// An agent outside the canvas is served when the asker may `reflect` it, refused when not (#904).
+/// The kernel's `renderer {id}`, asked as `asker`: what the page asks of the root.
+async fn renderer_as(h: &Host, asker: &str, id: &str) -> Value {
+    let item = Item::new(AgentId::from("kernel"), json!({"type": "renderer", "id": id}));
+    fantastic_kernel::test_support::as_agent(asker, fantastic_kernel::test_support::settled(&h.kernel, vec![item])).await.remove(0).result
+}
+
+/// An agent outside the canvas is served when the asker holds a line on it, refused when not (#904).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn web_call_renderer_serves_an_agent_outside_the_canvas_the_asker_may_reflect() {
+async fn the_kernels_renderer_serves_an_agent_outside_the_canvas_the_asker_holds_a_line_on() {
     let (h, dir) = world("web-renderer-outside").await;
     for (id, hm) in [("side", "painted.tools"), ("hidden", "painted.tools")] {
-        let r = make(&h, fantastic_host::HUMAN, id, hm, json!({})).await;
+        let r = make(&h, fantastic_setup::testing::PERSON, id, hm, json!({})).await;
         assert!(r.get("error").is_none(), "{r:?}");
     }
     // MAIN holds `reflect` on `side`: its renderer is served
-    let r = web(&h, MAIN, json!({"type": "renderer", "id": "side"})).await;
+    let r = renderer_as(&h, MAIN, "side").await;
     assert_eq!(r, json!({"id": "side", "source": PAINTED_SOURCE, "ratatui": null}), "{r}");
     // MAIN holds no line on `hidden`: refused, and no source is given
-    let r = web(&h, MAIN, json!({"type": "renderer", "id": "hidden"})).await;
+    let r = renderer_as(&h, MAIN, "hidden").await;
     assert!(r.get("error").is_some() && r.get("source").is_none(), "{r}");
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -541,7 +538,7 @@ async fn the_state_survives_a_restart() {
 }
 
 /// The page's leg (`canvas_ws`) is judged by its own lines like any asker (#917): with
-/// `web_call` alone its `create` is refused; with a create line naming the bundle the
+/// a call line alone its `create` is refused; with a create line naming the bundle the
 /// canvas makes the cell; a record carrying a line the leg does not hold is refused.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_page_leg_creates_only_what_its_own_lines_allow() {
@@ -552,18 +549,18 @@ async fn the_page_leg_creates_only_what_its_own_lines_allow() {
     let ask = |payload: Value| {
         let h = h.clone();
         async move {
-            let item = Item::new(AgentId::from(MAIN), json!({"type": "web_call", "payload": payload}));
+            let item = Item::new(AgentId::from(MAIN), payload);
             fantastic_kernel::test_support::as_agent(ws, fantastic_kernel::test_support::settled(&h.kernel, vec![item])).await.remove(0).result
         }
     };
-    fantastic_kernel::test_support::grant(&h.kernel, ws, MAIN, json!({"call": ["web_call"]}));
+    fantastic_kernel::test_support::grant(&h.kernel, ws, MAIN, json!({"call": ["*"]}));
     let r = ask(json!({"type": "create", "record": {"handler_module": "painted.tools", "id": "by_leg"}})).await;
-    assert!(r.get("error").is_some() && !h.kernel.exists("by_leg"), "web_call alone makes no child: {r}");
+    assert!(r.get("error").is_some() && !h.kernel.exists("by_leg"), "a call line alone makes no child: {r}");
     fantastic_kernel::test_support::grant(
         &h.kernel,
         ws,
         MAIN,
-        json!({"call": ["web_call"], "create": {"who": ["*"], "what": {"painted.tools": {"*": "*"}}}}),
+        json!({"call": ["*"], "create": {"who": ["*"], "what": {"painted.tools": {"*": "*"}}}}),
     );
     let r = ask(json!({"type": "create", "record": {"handler_module": "painted.tools", "id": "by_leg"}, "meta": {"x": 3, "y": 4}})).await;
     assert_eq!(r.get("error"), None, "{r}");
@@ -587,15 +584,15 @@ async fn the_page_leg_creates_only_what_its_own_lines_allow() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Another holder of `web_call` on the canvas is NOT the page's leg: what it asks is
+/// Another holder of `create` on the canvas is NOT the page's leg: what it asks is
 /// judged as itself (the asker checks), never as the canvas's own work.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn another_web_call_holder_is_judged_as_itself() {
+async fn another_create_holder_is_judged_as_itself() {
     let (h, dir) = world("web-other-create").await;
     let r = op(&h, "kernel", json!({"type": "create_agent", "parent_id": "kernel", "id": "other", "handler_module": "plain.tools"})).await;
     assert!(r.get("error").is_none(), "{r}");
-    fantastic_kernel::test_support::grant(&h.kernel, "other", MAIN, json!({"call": ["web_call"]}));
-    let item = Item::new(AgentId::from(MAIN), json!({"type": "web_call", "payload": {"type": "create", "record": {"handler_module": "painted.tools", "id": "by_other"}}}));
+    fantastic_kernel::test_support::grant(&h.kernel, "other", MAIN, json!({"call": ["create"]}));
+    let item = Item::new(AgentId::from(MAIN), json!({"type": "create", "record": {"handler_module": "painted.tools", "id": "by_other"}}));
     let r = fantastic_kernel::test_support::as_agent("other", fantastic_kernel::test_support::settled(&h.kernel, vec![item])).await.remove(0).result;
     assert!(r.get("error").is_some(), "its own lines make no child: {r}");
     assert!(!h.kernel.exists("by_other"));

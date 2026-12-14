@@ -18,8 +18,8 @@ after a change). The real OS is never touched.
    its `can`, as the agent's own does);
 4. each control driven (power suspend, audio range and mute, network deactivate and scan,
    notifications dismiss, displays brightness, lock Lock now and set auto-lock) makes a
-   call on THAT agent: the renderer's `web_call`, sent on by the agent to itself as the
-   verb (`[n] <id> call <verb>` in the host log), a verb of its `VERBS`; the err line
+   call on THAT agent: the renderer calls the verb directly (`[n] <id> call <verb>` in
+   the host log), a verb of its `VERBS`; the err line
    shows the refusal; no other system agent gains a call. Only while the real agent does
    not report `available: true`: off Linux the handler is not registered, on Linux
    without the service it says `unavailable`. With a real OS behind it nothing is

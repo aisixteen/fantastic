@@ -26,14 +26,25 @@ pub enum ContextStrategy {
 }
 
 /// Which of our own call forms a model with no native dialect is written in (#944).
-/// Absent: `json`. A model with a native dialect keeps it.
-#[derive(Debug, JsonSchema)]
+/// Absent: `json`. A model with a native dialect keeps it. The chat's (#1149).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum CallForm {
     /// `{"name": …, "arguments": {…}}`.
     Json,
     /// `<invoke name="…"><parameter name="…">…</parameter></invoke>`, the same calls.
     Xml,
+}
+
+impl CallForm {
+    /// Its id, the dialect it names ([`crate::dialect::XML_ID`], [`crate::dialect::DEFAULT_ID`]).
+    #[must_use]
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::Json => crate::dialect::DEFAULT_ID,
+            Self::Xml => crate::dialect::XML_ID,
+        }
+    }
 }
 
 /// How the conversation is kept in the model's view. Absent: `provider_cache`.
@@ -82,6 +93,8 @@ pub struct AiRecord {
     pub output_reserve: Option<i64>,
     /// How the conversation is fitted into the window.
     pub context_strategy: Option<ContextStrategy>,
+    /// Which of our own call forms this chat's model writes and reads its calls in: `json` (absent) or `xml`. The chat's, whatever its provider (#1149).
+    pub call_form: Option<CallForm>,
     /// Recent messages a compaction keeps verbatim.
     #[schemars(range(min = 1, max = 50), default = "default_recent_n")]
     pub recent_n: Option<i64>,

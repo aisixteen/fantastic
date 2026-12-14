@@ -29,8 +29,12 @@ fn dev_line() -> Value {
     json!({"can": {"dev": {"call": ["start", "stop", "tail", "status", "reflect"]}}})
 }
 
-/// The verb a job's exit arrives as (#839): `send`, the starter's own message `[exec job N ended] {…}`.
-const VERBS: &str = "send: {doc: \"A job this agent started ended (exec's message to its starter).\", schema: {type: object}}";
+/// The verbs the page calls (`build`, `run`, `stop`) and the one a job's exit arrives as
+/// (#839): `send`, the starter's own message `[exec job N ended] {…}`.
+const VERBS: &str = "build: {doc: \"Starts the build job on dev. Returns dev's start ack.\", schema: {type: object, properties: {}, additionalProperties: false}}\n\
+run: {doc: \"Starts the app server job on dev. Returns dev's start ack.\", schema: {type: object, properties: {}, additionalProperties: false}}\n\
+stop: {doc: \"Stops a job on dev.\", schema: {type: object, properties: {job_id: {type: integer}}, additionalProperties: false}}\n\
+send: {doc: \"A job this agent started ended (exec's message to its starter).\", schema: {type: object}}\n";
 
 /// EVERY panel's program: `build`, `run` and `stop` call `dev` as this agent (`start` acks
 /// with the job id); the job's exit comes back later as ONE `send` message to this agent
@@ -66,7 +70,7 @@ def ended(p):
     return {{\"ok\": True}}
 
 
-fa.serve({{\"send\": ended}}, web={{\"build\": build, \"run\": run, \"stop\": stop}})
+fa.serve({{\"send\": ended, \"build\": build, \"run\": run, \"stop\": stop}})
 ",
         dumps_list(&build),
         dumps_list(&run)
@@ -205,7 +209,8 @@ mod tests {
         assert!(s[4].js.contains("127.0.0.1:4321/'") && s[4].js.contains("url + '?'"));
         let prog = program(4321);
         assert!(prog.contains("\"type\": \"start\", \"command\": BUILD[0]") && !prog.contains("watch"));
-        assert!(prog.contains("fa.serve({\"send\": ended}"));
+        assert!(prog.contains("fa.serve({\"send\": ended, \"build\": build, \"run\": run, \"stop\": stop})"));
+        assert!(["build:", "run:", "stop:", "send:"].iter().all(|v| VERBS.contains(v)));
         assert!(prog.contains("RUN = [") && prog.contains(", \"-u\", \"serve.py\", \"4321\"]"));
         assert_eq!(dev_line()["can"]["dev"]["call"][0], "start");
         assert_eq!(dumps_list(&["a".into(), "b".into()]), r#"["a", "b"]"#);

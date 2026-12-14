@@ -1515,6 +1515,70 @@ async fn the_usage_verb_shows_the_counts_reset_zeroes_them_and_delete_drops_them
     assert_eq!(fantastic_ai::usage::now(&kernel, &id, NAME)["requests"], json!(0));
 }
 
+/// Bedrock's OpenAI wire splits the prompt in `prompt_tokens_details`: the cache write and
+/// the cache read count beside the prompt.
+#[test]
+fn the_usage_chunks_cache_split_counts_its_writes_and_reads() {
+    let kernel = Kernel::new();
+    let usage = fantastic_ai::usage::counter(&kernel, "u1");
+    let mut st = SseState::new(ReportCell::default(), usage, "http://u.test/v1".into(), (5.0, 60.0), None);
+    let mut out = VecDeque::new();
+    let first = r#"data: {"choices":[],"usage":{"prompt_tokens":5323,"completion_tokens":45,"prompt_tokens_details":{"cache_write_tokens":5319,"cached_tokens":0}}}"#;
+    let second = r#"data: {"choices":[],"usage":{"prompt_tokens":5323,"completion_tokens":52,"prompt_tokens_details":{"cache_write_tokens":0,"cached_tokens":5319}}}"#;
+    assert!(!st.decode_line(first, &mut out).expect("decoded"));
+    assert!(!st.decode_line(second, &mut out).expect("decoded"));
+    assert_eq!(
+        fantastic_ai::usage::now(&kernel, "u1", NAME),
+        json!({"requests": 2, "prompt_tokens": 10646, "output_tokens": 97, "cache_write_tokens": 5319, "cached_tokens": 5319})
+    );
+}
+
+/// The split is priced at the record's cache prices; a record with no cache prices prices
+/// every prompt token at the input price, as before.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_cache_split_is_priced_at_the_records_cache_prices() {
+    let tmp = TempDir::new().unwrap();
+    let kernel = mk_kernel(&tmp).await;
+    let mk = |id: String, prices: Value| {
+        let kernel = Arc::clone(&kernel);
+        async move {
+            let rec = json!({
+                "id": id, "endpoint": format!("http://{id}.test/v1"), "model": "global.amazon.ergo-1.0",
+                "kv_slots": 2, "kv_overflow": "evict",
+                "memory_store_id": "memory", "context_window": 262144, "prices": prices,
+            });
+            let r = create(&kernel, rec).await;
+            assert_eq!(r["id"], json!(id), "{r}");
+            // 1e6 prompt: 2e5 uncached, 3e5 written, 5e5 read; 1e5 output
+            fantastic_ai::usage::counter(&kernel, &id).add_openai(&json!({
+                "prompt_tokens": 1_000_000, "completion_tokens": 100_000,
+                "prompt_tokens_details": {"cache_write_tokens": 300_000, "cached_tokens": 500_000},
+            }));
+            fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(AgentId::from(id.as_str()), json!({"type": "usage"}))])
+                .await
+                .remove(0)
+                .result
+        }
+    };
+    let base = unique_id(&tmp);
+    let cached = mk(
+        format!("{base}_c"),
+        json!({"global.amazon.ergo-1.0": {"input": 1.0, "output": 3.0, "cache_read": 0.03, "cache_write_5m": 1.25}}),
+    )
+    .await;
+    // by hand, per million: 0.2 * 1.0 + 0.3 * 1.25 + 0.5 * 0.03 + 0.1 * 3.0
+    let near = |k: &str, want: f64| assert!((cached[k].as_f64().unwrap() - want).abs() < 1e-9, "{k}: {cached}");
+    near("uncached_usd", 0.2);
+    near("cache_write_usd", 0.375);
+    near("cache_read_usd", 0.015);
+    near("output_usd", 0.3);
+    near("cost_usd", 0.89);
+    let flat = mk(format!("{base}_f"), json!({"global.amazon.ergo-1.0": {"input": 1.0, "output": 3.0}})).await;
+    // every prompt token at the input price: 1.0 + 0.3
+    assert!((flat["cost_usd"].as_f64().unwrap() - 1.3).abs() < 1e-9, "{flat}");
+    assert_eq!(flat["cached_tokens"], json!(500_000), "{flat}");
+}
+
 /// #970: the record's `prices` price the usage reply for its model; no entry for the
 /// model, or no `prices` at all, is unpriced, never $0.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -1732,4 +1796,42 @@ async fn an_image_on_the_binary_path_is_kept_for_its_request() {
     let r = r.unwrap();
     assert_eq!(r["arg"], "data", "{r}");
     assert_eq!(r["reason"], fantastic_kernel::refusal::MISSING_ARG, "{r}");
+}
+
+/// IMAGE SUPPORT (#622) is set in the provider's config, never detected: with no
+/// `capabilities` setting the model has no images; the setting turns it on with its
+/// limits as written, and a model it does not name stays off.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn image_support_comes_from_the_capabilities_setting_not_detection() {
+    async fn ask(kernel: &Arc<Kernel>, to: &str, payload: Value) -> Value {
+        fantastic_kernel::test_support::send_settled(kernel, vec![Item::new(AgentId::from(to), payload)])
+            .await
+            .remove(0)
+            .result
+    }
+    let tmp = TempDir::new().unwrap();
+    let kernel = mk_kernel(&tmp).await;
+    let id = unique_id(&tmp);
+    let mut meta = json!({"id": id, "endpoint": "http://127.0.0.1:1/v1", "kv_overflow": "evict", "model": "vis", "models": ["vis", "txt"]});
+    for (k, v) in fantastic_ram_store::test_support::memory_meta(&kernel, &id, json!({})).await {
+        meta[k] = v;
+    }
+    let r = create(&kernel, meta).await;
+    assert!(r.get("error").is_none(), "{r}");
+    let r = ask(&kernel, &id, json!({"type": "reflect"})).await;
+    assert_eq!(r["capabilities"], json!({"vis": {"images": false}, "txt": {"images": false}}), "{r}");
+    let c = ask(&kernel, &id, json!({"type": "capabilities"})).await;
+    assert_eq!(c["capabilities"], r["capabilities"], "{c}");
+    assert_eq!(c["model"], json!("vis"), "{c}");
+
+    let store = fantastic_ai::helpers::agent_meta(&AgentId::from(id.as_str()), &kernel)["memory_store_id"].as_str().expect("store").to_string();
+    let kept = json!({"vis": {"images": true, "max_images": 4, "max_bytes": 1000, "max_pixels": 2000}});
+    let w = fantastic_kernel::test_support::as_agent(AgentId::from(id.as_str()), async {
+        ask(&kernel, &store, json!({"type": "append", "rows": [{"kind": "setting", "name": "capabilities", "value": kept}]})).await
+    })
+    .await;
+    assert!(w.get("error").is_none(), "{w}");
+    let r = ask(&kernel, &id, json!({"type": "reflect"})).await;
+    assert_eq!(r["capabilities"]["vis"], kept["vis"], "{r}");
+    assert_eq!(r["capabilities"]["txt"], json!({"images": false}), "{r}");
 }

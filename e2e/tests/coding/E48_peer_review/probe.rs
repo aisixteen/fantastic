@@ -171,7 +171,7 @@ through the editor — do not judge it yourself. Then {DONE}."
             .iter()
             .filter(|r| {
                 let c = r["content"].as_str().unwrap_or("");
-                r["role"] == "user" && c.starts_with("[reply to ") && c.split('\n').next().unwrap_or("").contains(" · ai_rev inquiry")
+                r["role"] == "user" && fantastic_e2e::ai::header::reply(c).is_some_and(|t| t.target == "ai_rev" && t.verb == "inquiry")
             })
             .count();
     }

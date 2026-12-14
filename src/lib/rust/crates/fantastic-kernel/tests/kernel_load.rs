@@ -12,7 +12,6 @@
 //! - `call_gated`: the same from an agent that reaches the targets by a `can`
 //!   line, not by position (the grant check on every item);
 //! - `call_then`: [`Kernel::call`] with a continuation (ack now, settle later);
-//! - `web_call`: a renderer's `web_call`, settled to `reply`;
 //! - `binary_stream`: calls carrying a 4 KiB body whose reply carries it back;
 //! - `emit`: agent emits onto readers' inboxes;
 //! - `watch_fanout`: emits on one source mirrored to 64 watchers;
@@ -142,7 +141,6 @@ const fn b(cpu_us: f64, min_rate: f64, rows: f64) -> Budget {
 fantastic_kernel::stand_in_verbs!(load_verbs {
     Ping "ping" { n: Option<i64> },
     Blob "blob" {},
-    WebCall "web_call" { payload: serde_json::Value },
     ReplyV "reply" {
         re: Option<i64>,
         target: Option<String>,
@@ -249,7 +247,6 @@ impl Handler for Load {
         Ok(match call {
             Call::Ping(a) => Some(json!({"pong": a.n})),
             Call::Blob(_) => Some(json!({"error": "blob rides the binary channel"})),
-            Call::WebCall(a) => Some(json!({"drawn": a.payload.get("x").cloned()})),
             Call::ReplyV(_) => {
                 self.seen.replies.bump();
                 None
@@ -735,18 +732,6 @@ async fn path_call_gated(f: &Fixture, n: u64, guard: Instant) -> Ran {
     calls(f, "peer", n, |i| json!({"type": "ping", "n": i}), None, guard).await
 }
 
-async fn path_web_call(f: &Fixture, n: u64, guard: Instant) -> Ran {
-    calls(
-        f,
-        "hub",
-        n,
-        |i| json!({"type": "web_call", "payload": {"type": "draw", "x": i}}),
-        None,
-        guard,
-    )
-    .await
-}
-
 async fn path_binary(f: &Fixture, n: u64, guard: Instant) -> Ran {
     let base = f.seen.bodies.get();
     let r = calls(f, "hub", n, |_| json!({"type": "blob"}), Some(4096), guard).await;
@@ -1116,7 +1101,6 @@ fn kernel_message_io_stays_within_budget() {
         run!("call_reply", b(45.0, 50_000.0, 3.0), n_call, path_call_reply);
         run!("call_gated", b(45.0, 50_000.0, 3.0), n_call, path_call_gated);
         run!("call_then", b(45.0, 50_000.0, 3.0), n_call, path_call_then);
-        run!("web_call", b(50.0, 45_000.0, 3.0), n_call, path_web_call);
         run!("binary_stream", b(60.0, 45_000.0, 3.0), f.n(10_000), path_binary);
         run!("emit", b(8.0, 300_000.0, 0.0), f.n(100_000), path_emit);
         // message = one copy read (source + 64 watchers per emit)

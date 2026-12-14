@@ -10,7 +10,7 @@ import type { ViewPose } from "../files/drag.ts";
 // disposed and remade in place without touching the others. The canvas's
 // background is one part (the canvas state's `bg.source`); a GL CELL is a
 // py_agent whose renderer runs its gl source here with `ctx.page.gl(ctx, source)`.
-// `t` is the part's agent: `t.agent_id`, `t.call(payload)` (its `web_call`),
+// `t` is the part's agent: `t.agent_id`, `t.call(payload)` (its own verbs),
 // `t.on(fn)` (its events) and `t.bus` (the page bus). three is vendored and
 // lazily imported.
 

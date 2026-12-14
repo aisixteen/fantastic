@@ -20,7 +20,6 @@ use fantastic_host::model::{AgentId, KernelErr, Record, RowId, Task, TreeNode};
 use crate::panel::ratatui_panel::RatatuiPanel;
 use crate::panel::setup::{SetupPanel, SETUP_ID};
 use crate::panel::{self, Cx, Panel, PanelKind};
-use crate::kern::terminal::TERM_ID;
 use crate::ui::layout::{COMPOSER_H, STATUS_H, TITLE_H};
 use crate::store::Store;
 use crate::ui::composer::{Composer, Mode};
@@ -44,6 +43,30 @@ pub enum Link {
     Up,
 }
 
+/// The agents the screen picks by id: the ones the root names (#1125), read off the host
+/// once the kernel is up (`vm.rs`); none before, and none for a field the root does not carry.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Named {
+    /// The shell's terminal (`term_id`).
+    pub term: Option<AgentId>,
+    /// The root AI (`ai_id`).
+    pub ai: Option<AgentId>,
+    /// The web host (`web_id`).
+    pub web: Option<AgentId>,
+}
+
+impl Named {
+    pub fn of(h: &fantastic_host::Host) -> Self {
+        use fantastic_host::ids;
+        Self { term: h.root_id(ids::TERM).ok(), ai: h.root_id(ids::AI).ok(), web: h.root_id(ids::WEB).ok() }
+    }
+
+    /// Is `id` the shell's terminal?
+    pub fn is_term(&self, id: &str) -> bool {
+        self.term.as_deref() == Some(id)
+    }
+}
+
 /// The verbs THIS shell's own reads send (as operator): their traffic never
 /// re-arms a read — a read publishes, and re-reading on it would loop.
 const OWN_READS: [&str; 3] = ["read", "rows", "reflect"];
@@ -51,6 +74,8 @@ const OWN_READS: [&str; 3] = ["read", "rows", "reflect"];
 pub struct App {
     pub cfg: ClientCfg,
     pub link: Link,
+    /// The agents the root names that the screen picks by id.
+    pub named: Named,
 
     // ── what the kernel is ───────────────────────────────────────────────
     pub root_id: AgentId,
@@ -162,6 +187,7 @@ impl App {
             link: Link::Down {
                 why: "probing".into(),
             },
+            named: Named::default(),
             root_id: String::new(),
             runtime: String::new(),
             guid: None,
@@ -262,15 +288,16 @@ impl App {
     /// set-up page (the recipe has no model to add one with yet).
     fn open_recipe(&mut self, r: crate::recipe::Recipe) {
         use crate::recipe::Recipe;
+        let at = |id: &Option<AgentId>| id.as_ref().and_then(|id| self.trows.iter().position(|t| &t.id == id));
         let (target, focus) = match r {
-            Recipe::Canvas => (self.trows.iter().position(|t| t.id == crate::kern::web::WEB_ID), Focus::Panel),
+            Recipe::Canvas => (at(&self.named.web), Focus::Panel),
             // the ROOT AI first (`fantastic-setup/root_ai`), else any
-            Recipe::Ai => match self.trows.iter().position(|t| t.id == fantastic_setup::root_ai::ROOT_AI) {
+            Recipe::Ai => match at(&self.named.ai) {
                 Some(i) => (Some(i), Focus::Composer),
                 None => (self.trows.iter().position(|t| t.id == SETUP_ID), Focus::Panel),
             },
             // the terminal `run` made (with the canvas the program is a cell there)
-            Recipe::Run => (self.trows.iter().position(|t| t.id == TERM_ID), Focus::Term),
+            Recipe::Run => (at(&self.named.term), Focus::Term),
         };
         let Some(i) = target else {
             self.note(format!("{r:?}: nothing to open"));
@@ -296,7 +323,7 @@ impl App {
 
     /// Is the in-app terminal an agent in the tree right now?
     pub fn term_open(&self) -> bool {
-        self.panels.contains_key(TERM_ID)
+        self.named.term.as_ref().is_some_and(|t| self.panels.contains_key(t))
     }
 
     /// `t`: open the terminal (and give it the keyboard), or close it.
@@ -322,12 +349,13 @@ impl App {
     /// The tree just changed: a terminal that appeared gets its pane and its
     /// watch; one that vanished loses them.
     fn sync_term(&mut self) {
-        let exists = self.all_agents().iter().any(|a| a == TERM_ID);
+        let Some(term) = self.named.term.clone() else { return };
+        let exists = self.all_agents().contains(&term);
         if exists && !self.term_open() {
-            self.select(TERM_ID.into(), PanelKind::Terminal);
-            if !self.reflect_asked.contains(TERM_ID) {
-                self.reflect_asked.insert(TERM_ID.into());
-                self.push(Cmd::Reflect { agent: TERM_ID.into() });
+            self.select(term.clone(), PanelKind::Terminal);
+            if !self.reflect_asked.contains(&term) {
+                self.reflect_asked.insert(term.clone());
+                self.push(Cmd::Reflect { agent: term.clone() });
             }
             // A `term` this run did not open (rehydrated from disk) has no pane
             // attached to a job: `boot` starts nothing, so the client attaches —
@@ -338,9 +366,9 @@ impl App {
             }
         }
         if !exists && self.term_open() {
-            self.panels.remove(TERM_ID);
-            self.watched.remove(TERM_ID);
-            self.reflect_asked.remove(TERM_ID);
+            self.panels.remove(&term);
+            self.watched.remove(&term);
+            self.reflect_asked.remove(&term);
             if self.focus == Focus::Term {
                 self.focus = Focus::Tree;
             }
@@ -348,7 +376,7 @@ impl App {
         if exists && self.term_opening {
             self.term_opening = false;
             self.focus = Focus::Term;
-            if let Some(p) = self.panels.get_mut(TERM_ID) {
+            if let Some(p) = self.panels.get_mut(&term) {
                 if let Some(t) = p.as_any_mut().downcast_mut::<crate::panel::terminal::TerminalPanel>() {
                     t.takeover = true;
                 }
@@ -647,7 +675,7 @@ impl App {
                 }
             }
             Got::TermAttached { job_id, replay } => {
-                if let Some(p) = self.panels.get_mut(TERM_ID) {
+                if let Some(p) = self.named.term.as_ref().and_then(|t| self.panels.get_mut(t)) {
                     if let Some(t) = p.as_any_mut().downcast_mut::<crate::panel::terminal::TerminalPanel>() {
                         t.attach(job_id, &replay);
                     }
@@ -1006,6 +1034,30 @@ mod tests {
         app.reflow();
         app.sel = app.trows.iter().position(|r| r.id.as_str() == id).expect("the row");
         app
+    }
+
+    /// #1125: the shell's terminal is the agent the root names (`term_id`): a tree holding
+    /// it gives it the terminal pane; an agent merely called `term` is no terminal.
+    #[test]
+    fn the_terminal_is_the_agent_the_root_names() {
+        let leaf = |id: &str| TreeNode {
+            id: id.into(),
+            parent_id: None,
+            handler_module: Some("x.tools".into()),
+            display_name: None,
+            description: None,
+            children: vec![],
+        };
+        let mut app = App::new();
+        app.screen = ratatui::layout::Rect::new(0, 0, 120, 40);
+        app.on_got(Got::Tree(TreeNode { children: vec![leaf("term")], ..leaf("root") }));
+        assert!(!app.term_open(), "no id named: no terminal");
+        app.named.term = Some("shell2".into());
+        app.on_got(Got::Tree(TreeNode { children: vec![leaf("term"), leaf("shell2")], ..leaf("root") }));
+        assert!(app.term_open());
+        let is_term = |app: &mut App, id: &str| app.panels.get_mut(id).is_some_and(|p| p.as_any_mut().is::<crate::panel::terminal::TerminalPanel>());
+        assert!(is_term(&mut app, "shell2"));
+        assert!(!is_term(&mut app, "term"));
     }
 
     #[test]

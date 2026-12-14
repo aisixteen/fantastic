@@ -41,6 +41,8 @@ pub struct Vouched {
 pub struct ReplyTag {
     /// The dispatched call's id; none for `-`.
     pub pid: Option<RowId>,
+    /// The pid exactly as written (`-` when nothing dispatched): what a block is keyed on.
+    pub token: String,
     /// The agent the call went to.
     pub target: String,
     /// The verb it ran.
@@ -113,6 +115,7 @@ pub fn reply(g: &Grammar, content: &str) -> Option<ReplyTag> {
     Some(ReplyTag {
         // "-" when nothing dispatched: absent, not zero.
         pid: c.name("pid").and_then(|m| m.as_str().parse().ok()),
+        token: c.name("pid")?.as_str().to_string(),
         target: c.name("target")?.as_str().to_string(),
         verb: c.name("verb")?.as_str().to_string(),
         title: c.name("title").map(|m| m.as_str().to_string()),
@@ -123,6 +126,12 @@ pub fn reply(g: &Grammar, content: &str) -> Option<ReplyTag> {
         },
         end: c.get(0)?.end(),
     })
+}
+
+/// Every reply tag in `content`, wherever it stands (a row may open with other text).
+#[must_use]
+pub fn replies(g: &Grammar, content: &str) -> Vec<ReplyTag> {
+    content.match_indices(g.header("reply")).filter_map(|(at, _)| reply(g, &content[at..])).collect()
 }
 
 /// One message into its reply blocks. A message with no tag is one block.
@@ -155,16 +164,23 @@ pub fn fold_open(g: &Grammar) -> &str {
     g.header("fold")
 }
 
+/// What a reply tag says about its call, without the pid: `<target> <verb> · "<title>"`.
+#[must_use]
+pub fn reply_what(g: &Grammar, target_verb: (&str, &str), title: Option<&str>) -> String {
+    let mut what = format!("{} {}", target_verb.0, target_verb.1);
+    if let Some(t) = title {
+        what.push_str(&format!(" {} \"{t}\"", g.header("dot")));
+    }
+    what
+}
+
 /// A reply block's tag: `[reply to <pid> · <target> <verb> · "<title>" · ↑<answer> · k of
 /// M in batch <b>]`. The title, the link and the batch place (`k`, `m`, token) are left
 /// off when absent.
 #[must_use]
 pub fn reply_head(g: &Grammar, pid: &str, target_verb: (&str, &str), title: Option<&str>, up: Option<i64>, batch: Option<(usize, usize, &str)>) -> String {
     let (dot, h) = (g.header("dot"), |id: &str| g.header(id));
-    let mut tag = format!("{}{pid} {dot} {} {}", h("reply"), target_verb.0, target_verb.1);
-    if let Some(t) = title {
-        tag.push_str(&format!(" {dot} \"{t}\""));
-    }
+    let mut tag = format!("{}{pid} {dot} {}", h("reply"), reply_what(g, target_verb, title));
     if let Some(u) = up {
         tag.push_str(&format!(" {dot} {}{u}", h("up")));
     }
@@ -253,6 +269,27 @@ mod tests {
         assert_eq!(b.len(), 2);
         assert!(b[1].starts_with("[reply to 2"));
         assert_eq!(blocks(g, "just prose\n\nwith a paragraph").len(), 1);
+    }
+
+    /// The verb ends at the tag's own bracket, never one carried in by a JSON body; a tag
+    /// with no ` · ` after its pid is no tag.
+    #[test]
+    fn the_verb_stops_at_the_tags_own_bracket_not_the_bodys() {
+        let g = Grammar::shipped();
+        let r = reply(g, "[reply to notes:aa \u{b7} notes reflect]\nverbs=[\"read\"]  root=.").unwrap();
+        assert_eq!((r.target.as_str(), r.verb.as_str()), ("notes", "reflect"));
+        let r = reply(g, "[reply to notes:aa \u{b7} notes reflect \u{b7} 2 of 3 in batch ab12]\nv=[\"x\"]").unwrap();
+        assert_eq!((r.verb.as_str(), r.batch), ("reflect", Some((2, 3))));
+        assert!(reply(g, "[reply to a:1 notes reflect]").is_none());
+        assert!(reply(g, "no tag here").is_none());
+    }
+
+    #[test]
+    fn reply_what_is_the_tag_without_its_pid() {
+        for g in sets() {
+            assert_eq!(reply_what(g, ("notes", "read"), Some("t")), "notes read \u{b7} \"t\"");
+            assert_eq!(reply_what(g, ("notes", "read"), None), "notes read");
+        }
     }
 
     /// What the writers write, the readers read back: under the shipped set and under set B

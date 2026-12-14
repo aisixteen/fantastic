@@ -27,19 +27,23 @@ fn source_js(name: &str) -> String {
     include_str!("source.js").replace("NAME", name)
 }
 
-/// A source's program: its web `hit` sends `hit` to the mixer AS this agent — its own
+/// A source's verb `hit` (what its button calls).
+const SOURCE_VERBS: &str = "hit: {doc: \"Sends a hit to the mixer as this source. Returns the mixer's answer.\", schema: {type: object, properties: {}, additionalProperties: false}}";
+
+/// A source's program: its `hit` sends `hit` to the mixer AS this agent — its own
 /// lines decide (none until the AI wires it).
 fn source_py(cid: &str) -> String {
-    format!("import fantastic_agent as fa\n\n\ndef hit(p):\n    return fa.send(\"mixer\", {{\"type\": \"hit\", \"from\": \"{cid}\"}})\n\n\nfa.serve({{}}, web={{\"hit\": hit}})\n")
+    format!("import fantastic_agent as fa\n\n\ndef hit(p):\n    return fa.send(\"mixer\", {{\"type\": \"hit\", \"from\": \"{cid}\"}})\n\n\nfa.serve({{\"hit\": hit}})\n")
 }
 
 /// The mixer's renderer (`mixer.js`): its counts, redrawn on every count it emits.
 const MIXER_JS: &str = include_str!("mixer.js");
 
-/// The mixer's verb `hit` (what a wired source calls).
-const MIXER_VERBS: &str = "hit: {doc: \"A hit from a source: counts it. Returns {counts}.\", schema: {type: object, properties: {from: {type: string}}, required: [from]}}";
+/// The mixer's verbs: `hit` (what a wired source calls) and `state` (what its renderer reads).
+const MIXER_VERBS: &str = "hit: {doc: \"A hit from a source: counts it. Returns {counts}.\", schema: {type: object, properties: {from: {type: string}}, required: [from]}}\n\
+state: {doc: \"The counts per source. Returns {counts}.\", schema: {type: object, properties: {}, additionalProperties: false}}";
 
-/// The mixer's program: counts per source; `state` (web) reads them.
+/// The mixer's program: counts per source; `state` reads them.
 const MIXER_PY: &str = "import fantastic_agent as fa
 
 counts = {}
@@ -55,7 +59,7 @@ def state(p):
     return {\"counts\": counts}
 
 
-fa.serve({\"hit\": hit}, web={\"state\": state})
+fa.serve({\"hit\": hit, \"state\": state})
 ";
 
 async fn drive(rig: &mut Rig) -> Result<(String, Option<String>)> {
@@ -72,13 +76,13 @@ async fn drive(rig: &mut Rig) -> Result<(String, Option<String>)> {
     // the three wired hits are in the mixer's own count (10 s is the guard); the unwired one has no
     // event of its own that says it did NOT arrive (NO EVENT: an absence has no mark): the page's next frames are its turn to
     rp.until_fn(10.0, || async {
-        let c = rig.web_call("canvas_root", "mixer", json!({"type": "state"})).await?;
+        let c = rig.page_call("canvas_root", "mixer", json!({"type": "state"})).await?;
         Ok(c["counts"].as_object().is_some_and(|m| m.len() >= 3))
     })
     .await?;
     rp.frames(12).await?;
     // what reached the mixer: its own count, asked through the canvas
-    let counts = rig.web_call("canvas_root", "mixer", json!({"type": "state"})).await?;
+    let counts = rig.page_call("canvas_root", "mixer", json!({"type": "state"})).await?;
     rig.close_page(rp).await?;
     Ok((said, counts.get("counts").filter(|c| c.is_object()).map(Value::to_string)))
 }
@@ -94,7 +98,7 @@ async fn main(ctx: Ctx) -> Result<Outcome> {
 
     rig.init(&[], &[], false).await?;
     for (cid, name, x) in [("kick", "Kick", 700), ("snare", "Snare", 950), ("hat", "Hat", 1200), ("noise", "Noise", 1450)] {
-        rig.panel(cid, cid, [x, 80, 220, 150], &source_js(name), "", &source_py(cid), &json!({"display_name": name})).await?;
+        rig.panel(cid, cid, [x, 80, 220, 150], &source_js(name), SOURCE_VERBS, &source_py(cid), &json!({"display_name": name})).await?;
     }
     rig.panel("mixer", "mixer", [1150, 420, 300, 220], MIXER_JS, MIXER_VERBS, MIXER_PY, &json!({"display_name": "Mixer"})).await?;
 
@@ -125,8 +129,8 @@ mod tests {
     fn a_source_hits_the_mixer_as_itself() {
         let py = source_py("kick");
         assert!(py.contains(r#"fa.send("mixer", {"type": "hit", "from": "kick"})"#), "{py}");
-        assert!(py.ends_with("fa.serve({}, web={\"hit\": hit})\n"));
+        assert!(py.ends_with("fa.serve({\"hit\": hit})\n") && SOURCE_VERBS.starts_with("hit:"));
         assert!(source_js("Kick").contains("<h2>Kick</h2><button id='hit'>hit</button>"));
-        assert!(MIXER_PY.contains("fa.serve({\"hit\": hit}, web={\"state\": state})"));
+        assert!(MIXER_PY.contains("fa.serve({\"hit\": hit, \"state\": state})") && MIXER_VERBS.contains("state:"));
     }
 }

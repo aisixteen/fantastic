@@ -52,11 +52,10 @@ use crate::mocks::Mock;
 use crate::value::{same, short};
 use crate::verdict::{Checks, Outcome};
 use crate::{lines, Result};
-use regex::Regex;
 use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 /// The AI's id.
@@ -68,11 +67,6 @@ pub const BUNDLES: &str = "bundles";
 
 /// A scripted model's answer while a batch it sent is not whole yet: nothing to do now.
 pub const WAIT: &str = r#"{"name":"done","arguments":{}}"#;
-
-fn tag_re() -> &'static Regex {
-    static R: OnceLock<Regex> = OnceLock::new();
-    R.get_or_init(|| Regex::new(r"\[reply to [^\]]*? (\d+) of (\d+) in batch (\S+?)\]").expect("the batch tag regex"))
-}
 
 fn message_text(m: &Value) -> String {
     match &m["content"] {
@@ -97,8 +91,7 @@ pub fn since_answer(req: &Value) -> Vec<String> {
 pub fn batch_whole(req: &Value) -> bool {
     let mut seen: BTreeMap<String, (BTreeSet<u64>, u64)> = BTreeMap::new();
     for u in since_answer(req) {
-        for c in tag_re().captures_iter(&u) {
-            let (k, m, b) = (c[1].parse::<u64>().unwrap_or(0), c[2].parse::<u64>().unwrap_or(0), c[3].to_string());
+        for (k, m, b) in crate::ai::header::replies_in(&u).into_iter().filter_map(|t| t.batch) {
             seen.entry(b).or_insert_with(|| (BTreeSet::new(), m)).0.insert(k);
         }
     }
@@ -990,10 +983,10 @@ mod tests {
         let first = json!({"messages": [msg("user", "task")]});
         assert_eq!(respond(&first).as_deref(), Some("A"));
         // two replies of a batch of 2: the first alone does not complete it
-        let half = json!({"messages": [msg("user", "task"), msg("assistant", "A"), msg("user", "[reply to x 1 of 2 in batch b9] one")]});
+        let half = json!({"messages": [msg("user", "task"), msg("assistant", "A"), msg("user", "[reply to x · n r · 1 of 2 in batch b9] one")]});
         assert_eq!(respond(&half).as_deref(), Some(WAIT));
         let whole = json!({"messages": [msg("user", "task"), msg("assistant", "A"),
-            msg("user", "[reply to x 1 of 2 in batch b9] one"), msg("user", "[reply to y 2 of 2 in batch b9] two")]});
+            msg("user", "[reply to x · n r · 1 of 2 in batch b9] one"), msg("user", "[reply to y · n r · 2 of 2 in batch b9] two")]});
         assert!(batch_whole(&whole));
         assert_eq!(since_answer(&whole).len(), 2);
         assert_eq!(respond(&whole).as_deref(), Some("B"));

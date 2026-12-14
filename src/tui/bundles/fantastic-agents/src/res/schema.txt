@@ -10,11 +10,29 @@ The files agent whose folder the tree shows and watches (an agent id).
 @@ verb.boot
 The kernel starts the agent list: from here on it follows the kernel (agents created, deleted and updated, each chat's call phase, the person's open questions, the project's files added and removed) and publishes each change on its own inbox. Idempotent. Answers {following: true}.
 
-@@ verb.web_call
-THE WEB SIDE of this agent: the one way in from its renderer (`agent.call(payload)` in the page). `payload.type` names what the renderer asks; the agent answers only the types it codes, validates its own payload, and refuses the rest. Everything in one page is trusted (the user's responsibility).
+@@ verb.tree
+The agent tree: the kernel's `reflect {detail: full}`, read as the agent list.
 
-@@ verb.web_call.payload
-What the renderer asks: an object whose `type` names it.
+@@ verb.chats
+The AI chats' ids: the kernel's `reflect` of the `ai_chat.tools` agents, read as the agent list.
 
-@@ verb.web_call.payload.type
-What the renderer asks.
+@@ verb.inquiries
+The person's open questions: `inquiries` on the agent `person_id` names, read as the agent list.
+
+@@ verb.list
+A folder of the project: `list` on the agent `files_id` names, read as the agent list.
+
+@@ verb.list.path
+The folder, in the files agent's own paths.
+
+@@ verb.watch_path
+Watch a folder of the project: `watch_path` on the agent `files_id` names, as the agent list.
+
+@@ verb.watch_path.path
+The folder, in the files agent's own paths.
+
+@@ verb.unwatch_path
+Stop watching a folder of the project: `unwatch_path` on the agent `files_id` names, as the agent list.
+
+@@ verb.unwatch_path.path
+The folder, in the files agent's own paths.

@@ -22,20 +22,47 @@ pub mod model;
 use cps::Done;
 use model::{AgentId as MyId, KernelErr, Record, Row, RowsAfter, Task, TreeNode};
 
-/// The human's own agent id. ONE copy: `ClientCfg::user` is set from it, and a
-/// pane that has no `ClientCfg` names the human through it.
-pub const HUMAN: &str = "user";
+/// THE ROOT'S ID FIELDS (#1125): the agents the shell's own code reaches are named on the
+/// kernel's root record, as `store_id` and `web_id` are; their default ids are the seed's
+/// (`blueprint.yaml`, `root:`). Code reads the field ([`root_id`]), never an id.
+pub mod ids {
+    /// The person's own agent (the human): the shell creates its agents under it.
+    pub const PERSON: &str = "person_id";
+    /// The main canvas: the page's default, and the parent of a `run` cell.
+    pub const CANVAS: &str = "canvas_id";
+    /// The root AI the shell's `ai BACKEND` makes (a chat; its provider is named on it).
+    pub const AI: &str = "ai_id";
+    /// The user-home store (saved set-ups, the preferred one).
+    pub const HOME: &str = "home_id";
+    /// The shell's own terminal (an exec agent).
+    pub const TERM: &str = "term_id";
+    /// The coding CLI's MCP leg.
+    pub const MCP: &str = "mcp_id";
+    /// The web host.
+    pub const WEB: &str = "web_id";
+    /// The canvas page the web host serves.
+    pub const CANVAS_PAGE: &str = "canvas_page_id";
+    /// The page's leg.
+    pub const CANVAS_WS: &str = "canvas_ws_id";
+    /// The file view every view's cells load from.
+    pub const STATIC_FILES: &str = "static_files_id";
+}
+
+/// The agent id the kernel's root names in `field` (one of [`ids`]), or why there is none.
+pub fn root_id(kernel: &Kernel, field: &str) -> Result<String, String> {
+    kernel
+        .root()
+        .and_then(|r| r.record().meta.get(field).and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_string))
+        .ok_or_else(|| format!("the root names no `{field}`"))
+}
 
 /// WHO THIS TERMINAL IS when it acts in the kernel.
 ///
 /// No host, no port and no leg id: this shell does not dial anything, and the
-/// wire between it and the kernel is not its decision to make.
+/// wire between it and the kernel is not its decision to make. The person it acts for
+/// is the root's `person_id` ([`ids::PERSON`]).
 #[derive(Debug, Clone)]
 pub struct ClientCfg {
-    /// The human's own agent — the terminal's face in the kernel. Reads and acts
-    /// both go out as this, because the terminal IS an agent on the spine, not a
-    /// client of a server.
-    pub user: MyId,
     /// `tui-<hex6>`: this terminal's own client, named by every message it sends
     /// (#920: no call takes a default client).
     pub client_id: String,
@@ -44,7 +71,6 @@ pub struct ClientCfg {
 impl ClientCfg {
     pub fn here() -> Self {
         Self {
-            user: HUMAN.to_string(),
             client_id: mint_client_id(),
         }
     }
@@ -270,6 +296,11 @@ impl Host {
             .collect()
     }
 
+    /// The agent the root names in `field` (one of [`ids`]), or why there is none.
+    pub fn root_id(&self, field: &str) -> Result<String, String> {
+        root_id(&self.kernel, field)
+    }
+
     /// The persistence bridge: the agent the root's `store_id` names (the blueprint's
     /// file_bridge over the state folder), if any.
     #[must_use]
@@ -373,7 +404,21 @@ pub(crate) mod tests {
         assert!(id.starts_with("tui-"));
         assert_ne!(id, "cli", "`cli` is ai_core's own internal caller id");
         assert_eq!(id.len(), 10);
-        assert_eq!(ClientCfg::here().user, HUMAN);
+    }
+
+    /// #1125: a root naming another agent in an id field is followed; a root naming
+    /// none, or an empty id, is said by the field.
+    #[test]
+    fn a_root_id_field_names_the_agent_and_a_missing_one_is_said() {
+        let (h, dir) = host("root-ids");
+        assert_eq!(h.root_id(ids::PERSON).unwrap_err(), "the root names no `person_id`");
+        let mut m = Map::new();
+        m.insert(ids::PERSON.into(), json!("someone"));
+        m.insert(ids::TERM.into(), json!(""));
+        fantastic_kernel::test_support::update(&h.kernel, &AgentId::from("kernel"), m);
+        assert_eq!(h.root_id(ids::PERSON).as_deref(), Ok("someone"));
+        assert!(h.root_id(ids::TERM).is_err(), "an empty id names nobody");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

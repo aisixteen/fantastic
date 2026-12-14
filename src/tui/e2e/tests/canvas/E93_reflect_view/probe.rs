@@ -3,7 +3,7 @@
 //! Why whole product: the canvas serves an agent's renderer, the page mounts it in a shadow root of a real browser, and `update_agent {renderer}` redraws it.
 //!
 //! Thin client: the agent is a py_agent panel whose bundle names a
-//! `renderer`; the canvas serves it (`web_call renderer {id}`) and the page mounts it in
+//! `renderer`; the kernel serves it (`renderer {id}` on the root, as the page asks) and the page mounts it in
 //! the frame body's shadow root. `update_agent {renderer}` makes the canvas emit `redraw`.
 
 use fantastic_e2e::browser::ordered_checks::Checks;
@@ -45,7 +45,7 @@ async fn run(rig: &mut Rig, r: &mut Checks, info: &mut Map<String, Value>) -> Re
     let made = rig.panel(ID, BUNDLE, [40, 40, 420, 240], &renderer("from reflect one"), "", IDLE, &json!({})).await?;
     r.set("0 the agent is made", made.get("error").is_none());
     info.insert("made".into(), made);
-    let reflected = rig.web_call(CANVAS, CANVAS, json!({"type": "renderer", "id": ID})).await?;
+    let reflected = rig.page_call(CANVAS, "kernel", json!({"type": "renderer", "id": ID})).await?;
     info.insert("reflect_view".into(), reflected.get("source").cloned().unwrap_or(Value::Null));
     r.set("1 its reflect carries the view", reflected["source"].as_str().is_some_and(|s| s.contains(&body("from reflect one"))));
     let pg = rig.page(1200, 800, &[]).await?;

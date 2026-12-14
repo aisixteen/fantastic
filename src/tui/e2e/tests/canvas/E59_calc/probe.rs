@@ -4,7 +4,7 @@
 //!
 //! Why whole product: a real model builds a calculator behind a seeded panel, and the harness presses every button in a real browser.
 
-use fantastic_e2e::browser::canvas::web_call;
+use fantastic_e2e::browser::canvas::page_call;
 use fantastic_e2e::browser::rig::{ask, Rig, FOLDER};
 use fantastic_e2e::cdp::Page;
 use fantastic_e2e::probe::{Ctx, Probe};
@@ -333,7 +333,10 @@ fn renderer() -> String {
     include_str!("panel.js").replace("__HTML__", &serde_json::to_string(&panel_html()).unwrap_or_default()).replace("__INPUTS__", &inputs())
 }
 
-/// The panel's program: its web `run` runs `python3 calc.py <fn> <input>` on `calc_exec`
+/// The panel's verb `run` (what its buttons call): one function on one input.
+const VERBS: &str = "run: {doc: \"Runs one calc function on one input. Returns {line} the job printed last.\", schema: {type: object, properties: {fn: {type: string}, input: {type: string}}, additionalProperties: false}}";
+
+/// The panel's program: its `run` runs `python3 calc.py <fn> <input>` on `calc_exec`
 /// AS this agent (its one line there) and answers the job's last line.
 const PROGRAM: &str = "import fantastic_agent as fa
 
@@ -347,7 +350,7 @@ def run(p):
     return {\"line\": last.get(\"line\", \"\") if isinstance(last, dict) else str(last)}
 
 
-fa.serve({}, web={\"run\": run})
+fa.serve({\"run\": run})
 ";
 
 /// The panel's line on the exec: `run` only.
@@ -393,11 +396,11 @@ async fn drive(rig: &mut Rig) -> Result<Driven> {
         loop {
             period.tick().await;
             // the census is read as the page reads it: the agent list's `tree` over the page socket
-            let tree = web_call(port, "canvas_root", "agents", json!({"type": "tree"}), 30.0).await.unwrap_or_else(|_| json!({}));
+            let tree = page_call(port, "canvas_root", "agents", json!({"type": "tree"}), 30.0).await.unwrap_or_else(|_| json!({}));
             let ais = ai_ids(&tree);
             let mut status = Map::new();
             for a in ais {
-                let st = web_call(port, "canvas_root", &a, json!({"type": "status"}), 30.0).await.unwrap_or_else(|e| json!({"error": e.to_string()}));
+                let st = page_call(port, "canvas_root", &a, json!({"type": "status"}), 30.0).await.unwrap_or_else(|e| json!({"error": e.to_string()}));
                 status.insert(a, st);
             }
             s2.lock().expect("samples").push(json!({"t": t0.elapsed().as_secs_f64().round(), "status": status}));
@@ -442,7 +445,7 @@ async fn main(ctx: Ctx) -> Result<Outcome> {
     let record = rig.plug_record();
     rig.make_home(Some(&record), "plug")?;
     rig.init(&[], &[(FOLDER.to_string(), exec_record())], false).await?;
-    rig.panel("calc", "calc", [700, 60, 520, 300], &renderer(), "", PROGRAM, &panel_line()).await?;
+    rig.panel("calc", "calc", [700, 60, 520, 300], &renderer(), VERBS, PROGRAM, &panel_line()).await?;
 
     let res = drive(&mut rig).await;
     rig.stop().await;

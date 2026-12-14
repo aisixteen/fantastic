@@ -29,8 +29,8 @@
 //!
 //! The saved set-ups are its [`crate::UserHomeStore`] part. Its verbs are declared in
 //! [`verbs`] (`reflect` renders them), its record in [`record`]; it is drawn by its
-//! renderer (`home_renderer.js`, compiled in, no record field), which reaches it only
-//! through `web_call`.
+//! renderer (`home_renderer.js`, compiled in, no record field), which calls its verbs
+//! directly.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -57,23 +57,6 @@ const MAN: &str = include_str!("res/man.txt");
 /// Its renderer (an ES module, `export function mount(ctx)`): the switch and name, the
 /// stored locations, the keys and the saved set-ups.
 const RENDERER: &str = include_str!("home_renderer.js");
-
-/// The `payload.type`s its `web_call` answers: the renderer's read, the verb it names. The
-/// writers of the registry are not a page's.
-pub const WEB_TYPES: [&str; 1] = ["list"];
-
-/// A renderer's `web_call` as the home's own verb ([`WEB_TYPES`]), parsed and checked as
-/// any call to it is; any other type is refused (`unknown_web`).
-fn web_own(agent_id: &AgentId, w: verbs::WebCall) -> Result<verbs::Call, Value> {
-    use fantastic_kernel::verbs::Parse;
-    let ty = w.payload.r#type;
-    if !WEB_TYPES.contains(&ty.as_str()) {
-        return Err(fantastic_kernel::declared::web::unknown_web(agent_id.as_str(), &ty, &WEB_TYPES));
-    }
-    let mut args = w.payload.rest;
-    args.insert("type".to_string(), Value::String(ty));
-    <verbs::Call as Parse>::parse(agent_id.as_str(), &Value::Object(args), &[])
-}
 
 /// The record field holding the switch; absent or anything but `true` = off.
 pub const SWITCH: &str = "register_home_folder";
@@ -516,21 +499,8 @@ impl Handler for UserStore {
     }
 
     async fn handle(&self, agent_id: &AgentId, call: Self::Call, kernel: &Arc<Kernel>) -> Result<Reply, BundleError> {
-        // THE WEB SIDE: each type the renderer asks is the verb it names, its other fields
-        // that verb's arguments, answered by that verb's own handler
-        let call = match call {
-            verbs::Call::WebCall(w) => match web_own(agent_id, w) {
-                Ok(own) => own,
-                Err(refused) => return Ok(Some(refused)),
-            },
-            own => own,
-        };
         let me = Me::of(agent_id, kernel);
         let out = match call {
-            // a web_call never names another web_call: `web_own` refuses it above
-            verbs::Call::WebCall(w) => {
-                return Ok(Some(fantastic_kernel::declared::web::unknown_web(agent_id.as_str(), &w.payload.r#type, &WEB_TYPES)))
-            }
             verbs::Call::Boot(_) => return Ok(self.place.boot(&me)),
             verbs::Call::Reflect(_) => return Ok(Some(self.place.reflect(&me))),
             verbs::Call::List(_) => self.place.list(&me),
@@ -964,7 +934,7 @@ mod tests {
         assert!(h.join("user/keys/refs.json").exists());
     }
 
-    // ─── the web side: its renderer and `web_call` ─────────────────
+    // ─── the web side: its renderer ─────────────────
 
     #[test]
     fn renderer_is_declared() {
@@ -972,7 +942,7 @@ mod tests {
         let s = UserStore::new(Ok(h.clone()), h.parent().unwrap().join("p"));
         let src = Handler::renderer(&s, &Map::new()).expect("a renderer");
         assert!(src.contains("export function mount(ctx)"), "{src}");
-        assert!(src.contains("ctx.agent.call("), "it calls through its web_call: {src}");
+        assert!(src.contains("ctx.agent.call("), "it calls its own verbs: {src}");
     }
 
     #[tokio::test]
@@ -982,45 +952,4 @@ mod tests {
         let (k, id) = fantastic(&s, Some("g-1"), json!({}));
         let r = call(&s, &k, &id, json!({"type": "reflect"})).await;
         assert!(r.get("view").is_none(), "{r}");
-    }
-
-    fn web(inner: Value) -> Value {
-        json!({"type": "web_call", "payload": inner})
-    }
-
-    #[tokio::test]
-    async fn web_call_list_answers_like_list() {
-        let h = home();
-        let s = UserStore::new(Ok(h.clone()), h.parent().unwrap().join("p"));
-        let (k, id) = fantastic(&s, Some("g-1"), json!({}));
-        let direct = call(&s, &k, &id, json!({"type": "list"})).await;
-        let via = call(&s, &k, &id, web(json!({"type": "list"}))).await;
-        assert_eq!(via, direct);
-        assert_eq!(via["here"]["guid"], "g-1", "{via}");
-    }
-
-    #[tokio::test]
-    async fn web_call_refuses_the_writers_of_the_registry() {
-        let h = home();
-        let s = UserStore::new(Ok(h.clone()), h.parent().unwrap().join("p"));
-        let (k, id) = fantastic(&s, Some("g-1"), json!({}));
-        for p in [json!({"type": SWITCH, "value": true}), json!({"type": "name_home_folder", "name": "mine"}), json!({"type": "unstore", "guid": "g-none"}), json!({"type": "unstore_others"})] {
-            let r = call(&s, &k, &id, web(p.clone())).await;
-            assert_eq!(r["reason"], "unhandled", "{p}: {r}");
-        }
-        assert!(meta(&k, &id).get(SWITCH).is_none());
-        assert!(folders(&h).is_empty());
-    }
-
-    #[tokio::test]
-    async fn web_call_unknown_type_is_refused() {
-        let h = home();
-        let s = UserStore::new(Ok(h.clone()), h.parent().unwrap().join("p"));
-        let (k, id) = fantastic(&s, Some("g-1"), json!({}));
-        for ty in ["boot", "shutdown", "set_canvas", "persist_record", "load_tree", "reflect", "web_call"] {
-            let r = call(&s, &k, &id, web(json!({"type": ty}))).await;
-            assert_eq!(r["reason"], "unhandled", "{ty}: {r}");
-            assert!(r["hint"].as_str().unwrap().contains("list"), "{ty}: {r}");
-        }
-    }
-}
+    }}

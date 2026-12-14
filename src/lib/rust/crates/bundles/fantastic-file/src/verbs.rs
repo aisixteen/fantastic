@@ -231,16 +231,21 @@ pub struct OpenView {
     pub id: Option<String>,
 }
 
-/// Start relaying this view's changes onto this agent (a file: `{type: changed, path, kind}`; a folder: `{type: added|changed|removed, path, name}`); WATCH this agent to receive them. Idempotent. Answered by a view only.
+/// A view's `watch` (its text: `verb.watch` in `res/schema.txt`).
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Watch {}
 
-/// Show where a path inside this folder view sits: the folders to open on the way down. Returns {revealed, folder_path, dirs}, or not_found when nothing is there. Answered by a folder view only.
+/// A view's `kernel_reflect` (its text: `verb.kernel_reflect` in `res/schema.txt`).
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct KernelReflect {}
+
+/// A folder view's `reveal` (its texts: `verb.reveal` in `res/schema.txt`).
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Reveal {
-    /// A file or folder inside this one, relative to it.
+    /// The path inside the folder.
     #[schemars(length(min = 1), regex(pattern = r"^[^/][\s\S]*$"))]
     pub path: String,
 }

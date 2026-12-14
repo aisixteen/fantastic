@@ -126,7 +126,7 @@ async fn run(rig: &mut Rig, info: &mut Map<String, Value>) -> Result<()> {
     // fills it) and moves the canvas over once drawn: measure after it is drawn
     let list = ui.agents_list();
     ui.until(20.0, || list.shown()).await?;
-    rig.web_call(CANVAS, CANVAS, json!({"type": "bg", "source": BG})).await?;
+    rig.page_call(CANVAS, CANVAS, json!({"type": "bg", "source": BG})).await?;
     pg.settled().await?;
     let c0 = ui.cell("c0").body();
     ui.until(10.0, || c0.present()).await?;

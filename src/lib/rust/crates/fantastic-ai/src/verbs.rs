@@ -578,11 +578,11 @@ fn own_search_reply(agent_id: &AgentId, m: &Value) -> bool {
     let Some(text) = m.get("content").and_then(Value::as_str) else {
         return false;
     };
-    let blocks = crate::history_view::reply_blocks(text);
+    let g = crate::grammar::Grammar::shipped();
+    let blocks = crate::route::header::blocks(g, text);
     !blocks.is_empty()
         && blocks.iter().all(|b| {
-            matches!(crate::history_view::parse_reply_tag(b),
-                Some((who, "recall" | "grep")) if who == agent_id.as_str())
+            crate::route::header::reply(g, b).is_some_and(|t| t.target == agent_id.as_str() && matches!(t.verb.as_str(), "recall" | "grep"))
         })
 }
 
@@ -1229,18 +1229,9 @@ where
         provider: Arc::clone(&provider_for),
         cfg,
     });
-    // THE WEB SIDE: a renderer's `web_call` is one of the chat's own verbs (answered
-    // below, as that verb) or answered by the route itself ([`crate::web`])
-    let call = match call {
-        Call::WebCall(w) => match crate::web::route(agent_id, w, kernel).await {
-            crate::web::Route::Own(own) => own,
-            crate::web::Route::Answered(reply) => return Ok(reply),
-        },
-        own => own,
-    };
     let reply = match call {
-        // a web_call never routes to another web_call: no own type is `web_call`
-        Call::WebCall(w) => fantastic_kernel::declared::web::unknown_web(agent_id.as_str(), &w.payload.r#type, &crate::web::known()),
+        // this chat's own questions, asked of the person as the chat ([`crate::web`])
+        Call::Inquiries(_) => crate::web::inquiries(agent_id, kernel).await,
         Call::Reflect(_) => crate::line_summary::with_line(agent_id, kernel, reflect()),
         Call::Boot(_) => boot(agent_id, kernel).await,
         Call::Send(a) => send(agent_id, &a, kernel, cfg).await?,

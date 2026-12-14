@@ -482,9 +482,9 @@ pub(crate) fn keep_check(self_id: &AgentId, kernel: &Kernel, of: i64) -> Result<
     let rows = chat_rows(cached_head(self_id, kernel).unwrap_or_default());
     let is_reply = rows.iter().any(|r| {
         r.get("role").and_then(Value::as_str) == Some("user")
-            && crate::history_view::reply_blocks(r.get("content").and_then(Value::as_str).unwrap_or(""))
+            && crate::route::header::blocks(crate::grammar::Grammar::shipped(), r.get("content").and_then(Value::as_str).unwrap_or(""))
                 .into_iter()
-                .any(|b| crate::history_view::reply_pid(b) == Some(of))
+                .any(|b| crate::route::header::reply(crate::grammar::Grammar::shipped(), b).and_then(|t| t.pid) == Some(of))
     });
     if is_reply {
         Ok(())

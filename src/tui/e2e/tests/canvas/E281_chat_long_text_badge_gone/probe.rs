@@ -71,7 +71,7 @@ async fn drive(rig: &Rig, stub: &Mock, pg: &Page, r: &mut Checks, info: &mut Map
     let chat = format!("chat_e281_{tag}");
     *CHAT.lock().expect("lock") = chat.clone();
     let made = rig
-        .web_call("canvas_root", "canvas_root", json!({"type": "create", "record": {"id": chat, "handler_module": "vllm_backend.tools", "endpoint": stub.url(), "model": "stub", "context_window": 32768, "max_tokens": 4096, "kv_slots": 4, "kv_overflow": "evict"}, "meta": {"x": 300, "y": 200, "w": 440, "h": 520}}))
+        .page_call("canvas_root", "canvas_root", json!({"type": "create", "record": {"id": chat, "handler_module": "vllm_backend.tools", "endpoint": stub.url(), "model": "stub", "context_window": 32768, "max_tokens": 4096, "kv_slots": 4, "kv_overflow": "evict"}, "meta": {"x": 300, "y": 200, "w": 440, "h": 520}}))
         .await?;
     info.insert(format!("{tag} made"), made.clone());
     let chat = Ui::new(pg).chat(0);
@@ -130,7 +130,7 @@ async fn run(rig: &mut Rig, stub: &Mock, r: &mut Checks, info: &mut Map<String, 
         let res = drive(rig, stub, &rp, r, info, run.name()).await;
         rig.close_page(rp).await?;
         res?;
-        rig.web_call("canvas_root", "canvas_root", json!({"type": "delete", "id": format!("chat_e281_{}", run.name())})).await?;
+        rig.page_call("canvas_root", "canvas_root", json!({"type": "delete", "id": format!("chat_e281_{}", run.name())})).await?;
     }
     r.set("d) the stub answered the passes", stub.pass_count() >= 5);
     Ok(())

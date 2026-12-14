@@ -61,23 +61,6 @@ const RECENT: usize = 20;
 /// mailboxes' unseen counts, the sends waiting for the person and the recent sends; it
 /// re-reads on what the agent publishes (`ctx.agent.on`).
 const RENDERER: &str = include_str!("mail_renderer.js");
-/// The `payload.type`s its `web_call` answers: the renderer's reads, each the verb it
-/// names. Its `reflect` is the plain one (`ctx.agent.reflect`), not a web method.
-pub const WEB_TYPES: [&str; 2] = ["list", "inquiries"];
-
-/// A renderer's `web_call` as the agent's own verb ([`WEB_TYPES`]), parsed and checked
-/// as any call to it is; any other type is refused (`unknown_web`).
-fn web_own(agent_id: &AgentId, w: verbs::WebCall) -> Result<verbs::Call, Value> {
-    use fantastic_kernel::verbs::Parse;
-    let ty = w.payload.r#type;
-    if !WEB_TYPES.contains(&ty.as_str()) {
-        return Err(fantastic_kernel::declared::web::unknown_web(agent_id.as_str(), &ty, &WEB_TYPES));
-    }
-    let mut args = w.payload.rest;
-    args.insert("type".to_string(), Value::String(ty));
-    <verbs::Call as Parse>::parse(agent_id.as_str(), &Value::Object(args), &[])
-}
-
 /// How an account signs in. Only the password (or app password) is built; a provider
 /// token (XOAUTH2) is the second variant, once #690's OAuth piece exists.
 enum Login {
@@ -601,14 +584,6 @@ impl Handler for MailBundle {
         // THE VERBS THAT READ THE LOGIN settle by their steps (#795): the read is a call
         // to the credential store
         let out = match call {
-            // THE WEB SIDE: each type the renderer asks is the verb it names, its other
-            // fields that verb's arguments, answered by that verb's own handler
-            Call::WebCall(w) => {
-                return match web_own(agent_id, w) {
-                    Ok(own) => self.handle(agent_id, own, kernel).await,
-                    Err(refused) => Ok(Some(refused)),
-                }
-            }
             Call::Reflect(_) => {
                 let m = meta(kernel, agent_id);
                 let ep = match (m.get("imap"), m.get("credentials")) {

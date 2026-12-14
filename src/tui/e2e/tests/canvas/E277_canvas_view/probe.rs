@@ -81,7 +81,7 @@ fn lum(c: &str) -> f64 {
 }
 
 async fn skin_ok(ui: &Ui<'_>, rig: &Rig, name: &str, light: bool) -> Result<bool> {
-    let set = rig.web_call(CANVAS, CANVAS, json!({"type": "skin", "name": name})).await?;
+    let set = rig.page_call(CANVAS, CANVAS, json!({"type": "skin", "name": name})).await?;
     if set.get("error").is_some() {
         return Ok(false);
     }
@@ -163,7 +163,7 @@ async fn run(rig: &mut Rig, r: &mut Checks, info: &mut Map<String, Value>) -> Re
     // two chats (rows of the agents list), made as the canvas makes every AI: a provider that is never asked
     for (id, x) in [("a", 40), ("b", 640)] {
         let made = rig
-            .web_call(
+            .page_call(
                 CANVAS,
                 CANVAS,
                 json!({"type": "create", "record": {"id": id, "handler_module": "vllm_backend.tools", "endpoint": "http://127.0.0.1:9", "model": "none",

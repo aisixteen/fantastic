@@ -33,11 +33,11 @@ pub enum PanelKind {
 }
 
 impl PanelKind {
-    /// The panel of agent `id`: the shell's terminal by its id alone (the PTY it drew, which
-    /// only this shell knows), else the ratatui panel when the agent ships a view
-    /// (`ratatui`), else the generic panel.
-    pub fn for_agent(id: &str, ratatui: bool) -> Self {
-        if id == crate::kern::terminal::TERM_ID {
+    /// The panel of agent `id`: the shell's terminal (`term`, the id the root names) by its
+    /// id alone (the PTY it drew, which only this shell knows), else the ratatui panel when
+    /// the agent ships a view (`ratatui`), else the generic panel.
+    pub fn for_agent(id: &str, term: Option<&str>, ratatui: bool) -> Self {
+        if term == Some(id) {
             PanelKind::Terminal
         } else if ratatui {
             PanelKind::Ratatui
@@ -172,10 +172,14 @@ mod tests {
 
     #[test]
     fn the_shells_terminal_is_known_by_its_id_alone() {
-        assert_eq!(PanelKind::for_agent("term", false), PanelKind::Terminal);
-        assert_eq!(PanelKind::for_agent("term", true), PanelKind::Terminal);
+        assert_eq!(PanelKind::for_agent("term", Some("term"), false), PanelKind::Terminal);
+        assert_eq!(PanelKind::for_agent("term", Some("term"), true), PanelKind::Terminal);
+        // the terminal is the id the root names, not a word
+        assert_eq!(PanelKind::for_agent("term", Some("shell2"), false), PanelKind::Generic);
+        assert_eq!(PanelKind::for_agent("shell2", Some("shell2"), false), PanelKind::Terminal);
+        assert_eq!(PanelKind::for_agent("term", None, false), PanelKind::Generic);
         // Any other command runner is not the shell's terminal.
-        assert_eq!(PanelKind::for_agent("exec", false), PanelKind::Generic);
+        assert_eq!(PanelKind::for_agent("exec", Some("term"), false), PanelKind::Generic);
     }
 
     #[test]
@@ -192,7 +196,7 @@ mod tests {
 
     #[test]
     fn an_agent_with_a_view_gets_the_ratatui_panel_any_other_the_generic_one() {
-        assert_eq!(PanelKind::for_agent("x", true), PanelKind::Ratatui);
-        assert_eq!(PanelKind::for_agent("x", false), PanelKind::Generic);
+        assert_eq!(PanelKind::for_agent("x", Some("term"), true), PanelKind::Ratatui);
+        assert_eq!(PanelKind::for_agent("x", Some("term"), false), PanelKind::Generic);
     }
 }

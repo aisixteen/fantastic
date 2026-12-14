@@ -8,8 +8,8 @@
 //!   └── canvas_garage             a nested canvas: a cell here, a page of its own
 //! ```
 //!
-//! THE PAGE IS ITS WEB SIDE: the page calls nothing but this canvas's `web_call`
-//! ([`page`]); the canvas does the kernel calls a frame control asks for, as itself,
+//! THE PAGE IS ITS WEB SIDE: the page calls this canvas's own verbs (its frame
+//! controls and reads, [`page`]); the canvas does the kernel calls a frame control asks for, as itself,
 //! under its own lines, and keeps what is its own (places, hide/min/max, order,
 //! background) in the memory store ([`state`]). It follows its children's create,
 //! update and delete on its own inbox from its `boot` on ([`follow`]) and tells the
@@ -791,10 +791,7 @@ impl Handler for CanvasBundle {
         let by = By::here();
         let me = agent_id.clone();
         let reply = fantastic_host::cps::reply_later(kernel, |done| async move {
-            match call {
-                verbs::Call::WebCall(a) => page::web_call(&host, &by, &me, a.payload, done).await,
-                call => Self::run(&host, &by, &me, call, None, done).await,
-            }
+            Self::run(&host, &by, &me, call, done).await;
         })
         .await;
         Ok(Some(reply))
@@ -812,21 +809,37 @@ impl Handler for CanvasBundle {
 }
 
 impl CanvasBundle {
-    /// One of the canvas's own verbs, asked directly or through `web_call` ([`page`]);
-    /// `meta` places what `create`, `spawn` and `reopen` make.
-    pub(crate) async fn run(host: &Host, by: &By, me: &AgentId, call: verbs::Call, meta: Option<Map<String, Value>>, done: Done<Value>) {
+    /// One of the canvas's own verbs; `meta` on `create`, `spawn` and `reopen` places what
+    /// they make.
+    pub(crate) async fn run(host: &Host, by: &By, me: &AgentId, call: verbs::Call, done: Done<Value>) {
         match call {
-            verbs::Call::Reflect(_) | verbs::Call::Boot(_) | verbs::Call::WebCall(_) => {
+            verbs::Call::Reflect(_) | verbs::Call::Boot(_) => {
                 done(fantastic_kernel::refusal(fantastic_kernel::refusal::BAD_ARG, "canvas: not one of its own verbs")).await;
             }
-            verbs::Call::Create(a) => Self::create(host, by, me, a.record, meta, done).await,
+            verbs::Call::State(_) => page::state_of(host, by, me, done).await,
+            verbs::Call::Move(a) => page::move_cell(host, by, me, a, done).await,
+            verbs::Call::Lock(a) => page::lock(host, by, me, a, done).await,
+            verbs::Call::Hide(a) => page::flag(host, by, me, "hide", a.id, done).await,
+            verbs::Call::Show(a) => page::flag(host, by, me, "show", a.id, done).await,
+            verbs::Call::Min(a) => page::flag(host, by, me, "min", a.id, done).await,
+            verbs::Call::Max(a) => page::flag(host, by, me, "max", a.id, done).await,
+            verbs::Call::Bg(a) => page::bg(host, by, me, a, done).await,
+            verbs::Call::Skin(a) => page::skin(host, by, me, a, done).await,
+            verbs::Call::TerminalRenderer(a) => page::terminal_renderer(host, by, me, a, done).await,
+            verbs::Call::Create(a) => Self::create(host, by, me, a.record, a.meta, done).await,
             verbs::Call::Delete(a) => Self::delete(host, by, me, &a.id, done).await,
             verbs::Call::Presets(_) => Self::presets(host, done).await,
-            verbs::Call::Spawn(a) => Self::spawn(host, by, me, a, meta, done).await,
+            verbs::Call::Spawn(mut a) => {
+                let meta = a.meta.take();
+                Self::spawn(host, by, me, a, meta, done).await;
+            }
             verbs::Call::Keep(a) => Self::keep(host, by, me, a, done).await,
             verbs::Call::Rename(a) => Self::rename(host, by, me, a, done).await,
             verbs::Call::Dialogs(_) => Self::dialogs(host, by, me, done).await,
-            verbs::Call::Reopen(a) => Self::reopen(host, by, me, a, meta, done).await,
+            verbs::Call::Reopen(mut a) => {
+                let meta = a.meta.take();
+                Self::reopen(host, by, me, a, meta, done).await;
+            }
             verbs::Call::NewCanvas(a) => {
                 tree::new_canvas(
                     host,
@@ -986,9 +999,9 @@ pub(crate) mod create_tests {
         (h, dir)
     }
 
-    /// `payload` as the page's leg: its `web_call` to the main canvas.
+    /// `payload` as the page's leg: its call to the main canvas.
     async fn as_page(h: &Host, payload: Value) -> Value {
-        let item = fantastic_kernel::Item::new(AgentId::from("canvas_root"), json!({"type": "web_call", "payload": payload}));
+        let item = fantastic_kernel::Item::new(AgentId::from("canvas_root"), payload);
         fantastic_kernel::test_support::as_agent("canvas_ws", fantastic_kernel::test_support::settled(&h.kernel, vec![item])).await.remove(0).result
     }
 
@@ -1314,7 +1327,7 @@ pub(crate) mod create_tests {
         let store = cps::op(&h, "kernel", json!({"type": "create_agent", "parent_id": "kernel", "id": "memory", "handler_module": "fake_store.tools"}))
             .await;
         assert!(store.result.get("error").is_none(), "{:?}", store.result);
-        fantastic_kernel::test_support::grant(&h.kernel, fantastic_host::HUMAN, "memory", json!({"call": ["*"]}));
+        fantastic_kernel::test_support::grant(&h.kernel, fantastic_setup::testing::PERSON, "memory", json!({"call": ["*"]}));
         // the shell's own calls: the operator's
         let out = fantastic_kernel::send::as_operator(cps::run(|d| CanvasBundle::keep(&h, &By::Operator, &me, verbs::Keep { id: "helper".into(), name: Some("kept".into()) }, d))).await;
         assert_eq!(out["kept"], json!("helper"), "{out}");
@@ -1338,7 +1351,7 @@ pub(crate) mod create_tests {
         let store = cps::op(&h, "kernel", json!({"type": "create_agent", "parent_id": "kernel", "id": "memory", "handler_module": "fake_store.tools"}))
             .await;
         assert!(store.result.get("error").is_none(), "{:?}", store.result);
-        fantastic_kernel::test_support::grant(&h.kernel, fantastic_host::HUMAN, "memory", json!({"call": ["*"]}));
+        fantastic_kernel::test_support::grant(&h.kernel, fantastic_setup::testing::PERSON, "memory", json!({"call": ["*"]}));
         // what `spawn` hands over: the set-up's name, kept on the row (ai_settings reads it from here)
         // the shell's own calls: the operator's
         let out = fantastic_kernel::send::as_operator(cps::run(|d| CanvasBundle::keep_with(&h, &By::Operator, &me, "helper".into(), None, Some("mine".into()), d))).await;
@@ -1391,7 +1404,6 @@ pub(crate) mod create_tests {
             (json!({"type": "configure_mcp", "id": "a", "key": 3}), "key"),
             (json!({"type": "configure_mcp", "id": "a", "url": ""}), "url"),
             (json!({"type": "configure_mcp", "id": "a", "url": "  "}), "url"),
-            (json!({"type": "web_call", "payload": "state"}), "payload"),
         ] {
             let r = ask(p.clone()).await;
             assert_eq!(why(&r), (Some("bad_arg".into()), Some(arg.into())), "{p}: {r}");
@@ -1522,15 +1534,15 @@ pub(crate) mod create_tests {
     async fn a_canvas_names_its_chats_store_person_and_system_block() {
         let (h, dir) = host("chatfields").await;
         let f = ChatFields::of(&h, "canvas_root").unwrap();
-        assert_eq!(f, ChatFields { store: "memory".into(), prompt: None, person: Some(fantastic_host::HUMAN.into()) }, "no view in the tree: no block");
+        assert_eq!(f, ChatFields { store: "memory".into(), prompt: None, person: Some(fantastic_setup::testing::PERSON.into()) }, "no view in the tree: no block");
         let named = cps::op(&h, "kernel", json!({"type": "update_agent", "id": "canvas_root", "file_bridge_id": "creds", "system_prompt_file": "p.md"})).await;
         assert!(named.result.get("error").is_none(), "{:?}", named.result);
         assert_eq!(ChatFields::of(&h, "canvas_root").unwrap().prompt, Some(("creds".into(), "p.md".into())));
-        let err = ChatFields::of(&h, fantastic_host::HUMAN).unwrap_err();
+        let err = ChatFields::of(&h, fantastic_setup::testing::PERSON).unwrap_err();
         assert!(err.contains("memory_store_id"), "{err}");
         // what `pair_specs` writes: the person's questions line and the block, on the chat
         let (_, chat, _) = pair_specs(&AgentId::from("canvas_root"), "c", &ChatFields::of(&h, "canvas_root").unwrap(), json!({"handler_module": "vllm_backend.tools"}).as_object().unwrap().clone(), Map::new());
-        assert_eq!(chat["can"][fantastic_host::HUMAN], json!({"call": USER_VERBS}));
+        assert_eq!(chat["can"][fantastic_setup::testing::PERSON], json!({"call": USER_VERBS}));
         assert_eq!((chat["file_bridge_id"].clone(), chat["system_prompt_file"].clone()), (json!("creds"), json!("p.md")));
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -1541,19 +1553,19 @@ pub(crate) mod create_tests {
     #[tokio::test]
     async fn presets_answers_without_the_saved_set_ups_it_may_not_read() {
         let (h, dir) = host("presets_saved").await;
-        let home = cps::op(&h, "kernel", json!({"type": "create_agent", "parent_id": "kernel", "id": fantastic_setup::saved::HOME_ID, "handler_module": fantastic_user_home_store::user_store::HANDLER_MODULE})).await;
+        let home = cps::op(&h, "kernel", json!({"type": "create_agent", "parent_id": "kernel", "id": fantastic_setup::testing::HOME, "handler_module": fantastic_user_home_store::user_store::HANDLER_MODULE})).await;
         assert!(home.result.get("error").is_none(), "{:?}", home.result);
         let me = AgentId::from("canvas_root");
         let ask = || {
             let item = fantastic_kernel::Item::new(me.clone(), json!({"type": "presets"}));
             fantastic_kernel::test_support::as_agent("canvas_root", fantastic_kernel::test_support::send_settled(&h.kernel, vec![item]))
         };
-        fantastic_kernel::test_support::grant(&h.kernel, "canvas_root", fantastic_setup::saved::HOME_ID, json!({"call": ["load_tree"]}));
+        fantastic_kernel::test_support::grant(&h.kernel, "canvas_root", fantastic_setup::testing::HOME, json!({"call": ["load_tree"]}));
         let r = ask().await.remove(0).result;
         assert!(r.get("preferred").is_some(), "{r}");
         assert_eq!(r["programs"], json!("programs"));
         // no line on the saved set-ups: the rest, no `preferred`
-        fantastic_kernel::test_support::grant(&h.kernel, "canvas_root", fantastic_setup::saved::HOME_ID, json!({"call": ["reflect"]}));
+        fantastic_kernel::test_support::grant(&h.kernel, "canvas_root", fantastic_setup::testing::HOME, json!({"call": ["reflect"]}));
         let r = ask().await.remove(0).result;
         assert!(r.get("error").is_none() && r.get("preferred").is_none(), "{r}");
         assert_eq!((r["sidebar"].clone(), r["records"]["file"]["handler_module"].clone()), (json!("sidebar"), json!("file_bridge.tools")));

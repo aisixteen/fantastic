@@ -23,7 +23,7 @@
 //! Thin client: the three cells are file_bridge VIEW agents (`view:
 //! folder|file`, `bridge: files`) placed under the canvas with `meta`; each draws with its
 //! bundle's renderer in its frame body's shadow root. A cell closes with the canvas's
-//! `web_call hide` (the view agent stays, as a view outlived its cell). The canvas holds
+//! `hide` (the view agent stays, as a view outlived its cell). The canvas holds
 //! `list`, `read` and the watch verbs on `files`, so the previewer here only reads.
 
 use fantastic_e2e::browser::ordered_checks::Checks;
@@ -156,7 +156,7 @@ async fn run(rig: &mut Rig, r: &mut Checks, info: &mut Map<String, Value>) -> Re
         fantastic_e2e::fswatch::until(&rig.proj, || view_ids(&rig.proj).contains_key("docs/a.md"), 10.0).await;
         // the cells close with the canvas's `hide`: the view agents stay, as views outlived their cells
         for cid in [TREE, PIN, FOLLOW] {
-            rig.web_call(CANVAS, CANVAS, json!({"type": "hide", "id": cid})).await?;
+            rig.page_call(CANVAS, CANVAS, json!({"type": "hide", "id": cid})).await?;
         }
         r.set("10a the frames are gone", pg.until_fn(15.0, || closed(&pg, &[TREE, PIN, FOLLOW])).await?);
         let views: BTreeSet<String> = view_ids(&rig.proj).into_keys().collect();
@@ -234,7 +234,7 @@ async fn main(ctx: Ctx) -> Result<Outcome> {
         rig.adopt(&["files"]).await?;
         // the sentinel view stays hidden: it only carries the page route that reads the held paths
         rig.seed(CANVAS, &cell_rec(SENTINEL, "folder", "e89_sentinel")).await?;
-        rig.web_call(CANVAS, CANVAS, json!({"type": "hide", "id": SENTINEL})).await?;
+        rig.page_call(CANVAS, CANVAS, json!({"type": "hide", "id": SENTINEL})).await?;
         run(&mut rig, &mut r, &mut info).await
     }
     .await;

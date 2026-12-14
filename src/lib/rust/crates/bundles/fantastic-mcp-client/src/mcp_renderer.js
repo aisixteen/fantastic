@@ -1,7 +1,7 @@
 // An MCP connector's renderer (`export function mount(ctx)`): its url, the server, and
 // its tools (each one of this agent's verbs, with its signature), live on its
 // `tools_listed`. It reads the page's plain `reflect` of the agent (one-line verb docs).
-// ⟳ is a `web_call` `boot` on its own agent: it lists the server's tools again.
+// ⟳ is a `boot` on its own agent: it lists the server's tools again.
 const CSS = `
 .mcp-view { padding: 12px 16px; height: 100%; overflow: auto; box-sizing: border-box;
   font: 12px/1.5 var(--fc-font-family-mono); color: var(--fc-color-text-cool); }
@@ -33,7 +33,7 @@ export function mount(ctx) {
   };
   let gone = false;
   // its own verbs are not the server's tools
-  const OWN = new Set(["boot", "reflect", "web_call"]);
+  const OWN = new Set(["boot", "reflect"]);
   const draw = (r) => {
     if (gone) return;
     root.replaceChildren();

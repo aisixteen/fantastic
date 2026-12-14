@@ -6,8 +6,12 @@
 //! [`reply`].
 //!
 //! The counts are priced (#970) at the record's `prices` for its `model`
-//! ([`crate::prices`]): `cost_usd` and its breakdown, every prompt token at the input
-//! price (the counts hold no cache split). A record that prices no model reports no cost;
+//! ([`crate::prices`]): `cost_usd` and its breakdown. A reply that reports its cache
+//! split (an OpenAI-wire `prompt_tokens_details`: `cache_write_tokens`, `cached_tokens`)
+//! adds it ([`Counter::add_openai`]); the verb then shows `cache_write_tokens` and
+//! `cached_tokens`, and prices them at the record's cache prices. A split the record has
+//! no cache prices for, and a reply with no split, price every prompt token at the input
+//! price. A record that prices no model reports no cost;
 //! one that prices others names this model in `unpriced_models`. Never $0 for an
 //! unpriced model.
 
@@ -23,7 +27,12 @@ use crate::prices::{cache_defaults_of, cost_of, PriceBook, Tally};
 #[derive(Default, Clone, Copy)]
 struct Counts {
     requests: i64,
+    /// Every prompt token: uncached, cache write and cache read.
     prompt: i64,
+    /// The prompt tokens the provider wrote to its cache.
+    write: i64,
+    /// The prompt tokens the provider read from its cache.
+    read: i64,
     output: i64,
 }
 
@@ -39,6 +48,20 @@ impl Counter {
         c.requests += 1;
         c.prompt += prompt;
         c.output += output;
+    }
+
+    /// One OpenAI-wire `usage` object: one request, its `prompt_tokens` (the cache split in
+    /// `prompt_tokens_details`: `cache_write_tokens`, `cached_tokens`) and its
+    /// `completion_tokens`. A field the reply leaves out counts 0.
+    pub fn add_openai(&self, usage: &Value) {
+        let n = |v: &Value| v.as_i64().unwrap_or(0);
+        let d = &usage["prompt_tokens_details"];
+        let mut c = self.0.lock().expect("usage poisoned");
+        c.requests += 1;
+        c.prompt += n(&usage["prompt_tokens"]);
+        c.write += n(&d["cache_write_tokens"]);
+        c.read += n(&d["cached_tokens"]);
+        c.output += n(&usage["completion_tokens"]);
     }
 
     fn get(&self) -> Counts {
@@ -76,20 +99,35 @@ fn counts(kernel: &Kernel, agent_id: &str) -> Counts {
 pub fn now(kernel: &Kernel, agent_id: &str, backend: &str) -> Value {
     let u = counts(kernel, agent_id);
     let mut out = json!({"requests": u.requests, "prompt_tokens": u.prompt, "output_tokens": u.output});
+    if u.write != 0 || u.read != 0 {
+        if let Some(m) = out.as_object_mut() {
+            m.insert("cache_write_tokens".into(), json!(u.write));
+            m.insert("cached_tokens".into(), json!(u.read));
+        }
+    }
     let meta = crate::helpers::agent_meta(&AgentId::from(agent_id), kernel);
     let book = PriceBook::of(&meta);
     if book.is_empty() {
         return out;
     }
     let model = meta.get("model").and_then(Value::as_str).unwrap_or_default();
-    let tally = Tally {
+    let split = Tally {
+        input: u.prompt - u.write - u.read,
+        write_5m: u.write,
+        read: u.read,
+        output: u.output,
+        ..Tally::default()
+    };
+    let flat = Tally {
         input: u.prompt,
         output: u.output,
         ..Tally::default()
     };
-    let cost = book
-        .prices_for(model)
-        .and_then(|p| cost_of(model, tally, Tally::default(), &p, cache_defaults_of(backend)));
+    let cost = book.prices_for(model).and_then(|p| {
+        let defaults = cache_defaults_of(backend);
+        cost_of(model, split, Tally::default(), &p, defaults)
+            .or_else(|| cost_of(model, flat, Tally::default(), &p, defaults))
+    });
     if let Some(m) = out.as_object_mut() {
         match cost {
             Some(c) => c.priced_into(m),

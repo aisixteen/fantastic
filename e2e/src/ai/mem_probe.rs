@@ -190,7 +190,7 @@ mod tests {
         let rows = vec![
             json!({"role": "user", "content": "task"}),
             json!({"role": "assistant", "content": format!("a {}", read("filler_1.txt"))}),
-            json!({"role": "user", "content": "[reply to 1 · notes read · x]\norigin: filler_1.txt\nbody\n\n[reply to 2 · notes read]\nfiller_2.txt cut"}),
+            json!({"role": "user", "content": "[reply to 1 · notes read · \"x\"]\norigin: filler_1.txt\nbody\n\n[reply to 2 · notes read]\nfiller_2.txt cut"}),
             json!({"role": "assistant", "content": format!("b {}{}", read("other.txt"), read("filler_2.txt"))}),
         ];
         assert_eq!(answers(&rows, 0), format!("a {} b {}{}", read("filler_1.txt"), read("other.txt"), read("filler_2.txt")));

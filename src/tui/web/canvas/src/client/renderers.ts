@@ -1,7 +1,7 @@
 import type { Bus, ScopedBus } from "./bus.ts";
 
 // THE RENDERER MOUNT. An agent's view is its
-// bundle's `renderer`: a plain ES module the page loads from the canvas's
+// bundle's `renderer`: a plain ES module the page loads from the kernel's
 // `renderer` reply (a Blob URL `import()`), mounted into a SHADOW ROOT on the
 // frame body, so its ids and CSS never clash with the page or another frame.
 //
@@ -11,11 +11,11 @@ import type { Bus, ScopedBus } from "./bus.ts";
 //   ctx.root                    the frame body's ShadowRoot (query here)
 //   ctx.body                    a <div class="view"> in ctx.root, where it draws
 //   ctx.reflect                 the agent's reflect, read by the page (the kernel's plain
-//                               `reflect`, not a web method) before mount
+//                               `reflect`) before mount
 //   ctx.fit({max_width?})       sizes the frame to what the body draws: the page measures
-//                               the body and asks the canvas (its `move` web_call) for that
+//                               the body and asks the canvas (its `move`) for that
 //                               w/h → Promise<{width, height, overflowed}>
-//   ctx.agent.call(payload)     web_call on ctx.id → Promise<data> (a refusal resolves as data)
+//   ctx.agent.call(payload)     ctx.id's own verb payload.type → Promise<data> (a refusal resolves as data)
 //   ctx.agent.reflect(flags?)   the agent's reflect again (a fresh read)
 //   ctx.agent.on(fn) -> off     fn(payload) for every event emitted on ctx.id
 //   ctx.bus.post / ctx.bus.on   the page bus
@@ -34,20 +34,20 @@ import type { Bus, ScopedBus } from "./bus.ts";
 //                               mounter up; with none, to the page host (`RenderersOptions.open`)
 //   ctx.page.dock(ctx)          a view group's layout (ctx.reflect.layout, then each `layout`
 //                               event of ctx.agent) drawn as tabs and splits, each leaf another
-//                               agent's own view; its edits go through ctx.agent (`update_agent`)
+//                               agent's own view; its edits go through ctx.agent (`layout`)
 //   ctx.page.files(ctx, o?)     the file tree, its I/O through ctx.agent
 //   ctx.page.preview(ctx, o?)   the previewer, its I/O through ctx.agent
 //   ctx.page.skin               the current skin token block (CSS text)
 //   ctx.page.answer(person, re, answer)  the person's answer to question `re`, sent by
 //                               the page's leg to `person` (`answer_inquiry`, its own line)
 //   ctx.page.jobs(id)           exec agent `id`'s job table: the page's leg's `status` on it
-//                               (its own line), not a web_call → Promise<data>
+//                               (its own line) → Promise<data>
 //   ctx.page.schedules(id)      scheduler `id`'s schedules: the page's leg's `list` on it
-//                               (its own line), not a web_call → Promise<data>
+//                               (its own line) → Promise<data>
 //   ctx.page.watch(id, fn) -> off  fn(payload) for every event emitted on agent `id` (the
 //                               page's leg's `watch`, its own line); ends with the frame
 //
-// No renderer (or the canvas answers `source: null`): the frame shows the agent's
+// No renderer (or the kernel answers `source: null`): the frame shows the agent's
 // name and nothing else. A `redraw` swaps the module IN PLACE: the old unmount
 // runs, the new module mounts into the same body; the frame, its placement and
 // the bus objects stay. `window` globals stay shared on purpose.
@@ -55,14 +55,14 @@ import type { Bus, ScopedBus } from "./bus.ts";
 /** What the renderer host needs of the socket. */
 export interface Calls {
   call(target: string, payload: Record<string, unknown>): Promise<unknown>;
-  /** the kernel's plain `reflect` of `target` (not a web_call) */
+  /** the kernel's plain `reflect` of `target` */
   reflect(target: string, args?: Record<string, unknown>): Promise<unknown>;
   watch(src: string, fn: (payload: Record<string, unknown>) => void): () => void;
-  /** the person's answer to question `re`: `answer_inquiry` on `person` (not a web_call) */
+  /** the person's answer to question `re`: `answer_inquiry` on `person` */
   answer(person: string, re: number, answer: unknown): Promise<unknown>;
-  /** exec agent `target`'s job table: `status` on it (not a web_call) */
+  /** exec agent `target`'s job table: `status` on it */
   status(target: string): Promise<unknown>;
-  /** scheduler `target`'s schedules: `list` on it (not a web_call) */
+  /** scheduler `target`'s schedules: `list` on it */
   schedules(target: string): Promise<unknown>;
 }
 
@@ -110,9 +110,9 @@ export interface PageApi extends PageServices {
   open(target: OpenTarget): void;
   /** the person's answer to question `re`, sent by the page's leg to `person` */
   answer(person: string, re: number, answer: unknown): Promise<unknown>;
-  /** exec agent `id`'s job table, read by the page's leg (`status`, not a web_call) */
+  /** exec agent `id`'s job table, read by the page's leg (`status`) */
   jobs(id: string): Promise<unknown>;
-  /** scheduler `id`'s schedules, read by the page's leg (`list`, not a web_call) */
+  /** scheduler `id`'s schedules, read by the page's leg (`list`) */
   schedules(id: string): Promise<unknown>;
   /** every event emitted on agent `id`, heard by the page's leg, until the returned off or the frame's end */
   watch(id: string, fn: (payload: Record<string, unknown>) => void): () => void;
@@ -161,7 +161,7 @@ export const blobLoader: Loader = async (source) => {
 export interface RenderersOptions {
   calls: Calls;
   bus: Bus;
-  /** the opened canvas: it answers `renderer {id}` */
+  /** the opened canvas: a fitted frame's `move` goes to it */
   canvas: string;
   services: PageServices;
   load?: Loader;
@@ -198,12 +198,15 @@ export function measure(body: HTMLElement, maxWidth?: number): Pick<Fit, "width"
   }
 }
 
+/** The kernel's root: it answers `renderer {id}` (the leg's line on `id` judges it). */
+export const KERNEL = "kernel";
+
 const refusalOf = (r: unknown): boolean => r !== null && typeof r === "object" && typeof (r as Record<string, unknown>)["error"] === "string";
 
 export interface MountOptions {
   /** the name the frame shows when the agent has no renderer */
   name: string;
-  /** false: known to have none (no fetch); absent: ask the canvas */
+  /** false: known to have none (no fetch); absent: ask the kernel */
   hasRenderer?: boolean;
 }
 
@@ -313,7 +316,7 @@ export class Renderers {
     this.release(m);
     m.root.replaceChildren();
     if (m.o.hasRenderer === false) return this.nameOnly(m);
-    const r = (await this.o.calls.call(this.o.canvas, { type: "renderer", id: m.agent })) as Record<string, unknown> | null;
+    const r = (await this.o.calls.call(KERNEL, { type: "renderer", id: m.agent })) as Record<string, unknown> | null;
     if (my !== m.seq || this.mounted.get(key) !== m) return;
     const source = r !== null && typeof r === "object" && typeof r["source"] === "string" ? (r["source"] as string) : null;
     if (r !== null && typeof r === "object" && typeof r["error"] === "string") console.error(`[renderer] ${m.agent}: ${r["error"]}`);

@@ -17,7 +17,7 @@
 //! means lives in the `fantastic-web-mcp` crate. Each connection, stdio or
 //! channel, is served the same way ([`serve_conn`]).
 //!
-//! THE LEG. `mcp` is a persisted, first-class agent under `web`, the blueprint's
+//! THE LEG. The root's `mcp_id` (`mcp`) is a persisted, first-class agent under `web`, the blueprint's
 //! record with its lines: it holds one `create` line on the user space
 //! (`canvas_root`), naming file bridges and MCP servers only, and nothing else. No
 //! code creates it or writes its lines (lines that code writes for other agents —
@@ -51,9 +51,6 @@ use tokio::sync::{mpsc, OnceCell};
 use crate::env::Paths;
 use fantastic_host::Host;
 
-/// The leg's id. Its parent is `web`; its handler is `web_mcp.tools`.
-pub const LEG: &str = "mcp";
-
 /// The flags `fantastic mcp` takes: `--statedir DIR` and `--workdir DIR`, as
 /// `(statedir, workdir)`. Its lines live in the `mcp` record, not on the line.
 pub(crate) fn flags(argv: &[String]) -> Result<(Option<PathBuf>, Option<PathBuf>), String> {
@@ -78,7 +75,7 @@ pub fn main(argv: &[String]) -> ! {
     let (statedir, workdir) = match flags(argv) {
         Ok(f) => f,
         Err(e) => {
-            eprintln!("{e} — its lines live in the `{LEG}` record");
+            eprintln!("{e} — its lines live in its leg's record (the one the root's `mcp_id` names)");
             std::process::exit(2);
         }
     };
@@ -255,10 +252,10 @@ impl Served {
     async fn core(&self) -> Result<Arc<McpCore>, String> {
         self.core
             .get_or_try_init(|| async {
-                check_leg(&self.host)?;
+                let leg = check_leg(&self.host)?;
                 Ok::<_, String>(Arc::new(McpCore::new(
                     Arc::clone(&self.host.kernel),
-                    fantastic_kernel::AgentId::from(LEG),
+                    fantastic_kernel::AgentId::from(leg.as_str()),
                     env!("CARGO_PKG_VERSION"),
                 )))
             })
@@ -395,13 +392,15 @@ where
     let _ = tokio::time::timeout(Duration::from_secs(2), out).await;
 }
 
-/// The leg is the blueprint's record: it must be in the tree, on its handler.
-pub(crate) fn check_leg(host: &Host) -> Result<(), String> {
-    match host.kernel.resolve_target(LEG).map(|e| e.handler_module.clone()) {
-        Some(handler) if handler.as_deref() == Some(HANDLER_MODULE) => Ok(()),
+/// The leg the root names (`mcp_id`, the blueprint's record): it must be in the tree, on
+/// its handler. Returns its id.
+pub(crate) fn check_leg(host: &Host) -> Result<String, String> {
+    let leg = host.root_id(fantastic_host::ids::MCP)?;
+    match host.kernel.resolve_target(&leg).map(|e| e.handler_module.clone()) {
+        Some(handler) if handler.as_deref() == Some(HANDLER_MODULE) => Ok(leg),
         Some(handler) => Err(format!(
-            "an agent `{LEG}` exists but runs {handler:?}, not {HANDLER_MODULE} — rename or delete it"
+            "an agent `{leg}` exists but runs {handler:?}, not {HANDLER_MODULE} — rename or delete it"
         )),
-        None => Err(format!("the `{LEG}` leg is not in the tree (the blueprint seeds it under `web`)")),
+        None => Err(format!("the `{leg}` leg is not in the tree (the blueprint seeds it under `web`)")),
     }
 }

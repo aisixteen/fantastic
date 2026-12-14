@@ -284,6 +284,7 @@ async fn run(
             match r {
                 Ok(h) => {
                     app.cfg = h.cfg.clone();
+                    app.named = crate::app::Named::of(&h);
                     app.link = Link::Up;
                     crate::kern::runner::spawn_row_tail(Arc::clone(&h), tx.clone(), h.kernel.rows.next_id() - 1);
                     crate::kern::runner::spawn_row_watch(Arc::clone(&h), tx.clone()).await;
@@ -583,7 +584,7 @@ fn spawn_stream(h: Arc<Host>, boot: Boot) {
             tail_boot.say(&stream_line(&serde_json::Value::Object(row)));
         }
     });
-    let w = fantastic_kernel::AgentId::from(format!("{}#stream", h.cfg.user).as_str());
+    let w = fantastic_kernel::AgentId::from(format!("{}#stream", h.cfg.client_id).as_str());
     let mut rx = h.kernel.ensure_inbox(&w);
     tokio::spawn(async move {
         for agent in h.kernel.agent_ids() {
@@ -607,7 +608,8 @@ fn spawn_stream(h: Arc<Host>, boot: Boot) {
     });
 }
 
-/// `[<id>] <agent> <kind|role> <verb>? · <first line of content>`
+/// `[<id>] <agent> <kind|role> <verb>? (by <caller>)? · <first line of content>`: a call
+/// row names the agent that made it.
 pub fn stream_line(row: &serde_json::Value) -> String {
     let s = |k: &str| row.get(k).and_then(serde_json::Value::as_str).unwrap_or("");
     let what = if s("kind").is_empty() { s("role") } else { s("kind") };
@@ -616,6 +618,10 @@ pub fn stream_line(row: &serde_json::Value) -> String {
     if !s("verb").is_empty() {
         line.push(' ');
         line.push_str(s("verb"));
+    }
+    if !s("caller").is_empty() {
+        line.push_str(" by ");
+        line.push_str(s("caller"));
     }
     if !head.is_empty() {
         line.push_str(" · ");
@@ -635,6 +641,8 @@ mod tests {
         assert_eq!(stream_line(&row), "[12] ai assistant · I'll scan it.");
         let call = json!({"id": 13, "agent": "files", "kind": "call", "verb": "list"});
         assert_eq!(stream_line(&call), "[13] files call list");
+        let by = json!({"id": 14, "agent": "canvas_root", "kind": "call", "verb": "move", "caller": "canvas_ws"});
+        assert_eq!(stream_line(&by), "[14] canvas_root call move by canvas_ws");
     }
 
     #[test]

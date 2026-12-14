@@ -200,13 +200,11 @@ async fn announce_failed(kernel: &Arc<Kernel>, dest: &str, client_id: &str, out:
 /// (`[reply to N · <agent> send …]` carrying `accepted`): stored, never woken on (Q2).
 #[must_use]
 pub(crate) fn is_ack_text(text: &str) -> bool {
-    let Some(rest) = text.strip_prefix("[reply to ") else {
+    let Some(tag) = header::reply(crate::grammar::Grammar::shipped(), text) else {
         return false;
     };
-    let (tag, body) = rest.split_once('\n').unwrap_or((rest, ""));
-    let verb = tag.split(" \u{b7} ").nth(1).and_then(|tv| tv.split_whitespace().nth(1));
-    let verb = verb.map(|v| v.trim_end_matches(']'));
-    verb == Some("send") && body.contains("\"accepted\":true") && !body.contains("\"error\"")
+    let body = text.split_once('\n').map_or("", |(_, b)| b);
+    tag.verb == "send" && body.contains("\"accepted\":true") && !body.contains("\"error\"")
 }
 
 /// The reply a model reads: the outcome's result with its raw reply body — any
@@ -228,15 +226,15 @@ fn reply_as_text(out: &fantastic_kernel::Outcome) -> std::borrow::Cow<'_, Value>
 /// `{k: v for k, v in args.items() if k != "payload"}`. Shows the model the
 /// ROUTING it wrote, which is the part that was wrong, without re-quoting a
 /// program body at it.
-/// A title lives INSIDE the reply tag, so it may not carry the one character
-/// that closes the tag, nor a newline that would end the tag line. Capped at 140
+/// A title lives INSIDE the reply tag, so it may not carry the character that closes the
+/// tag, the quote that closes the title, nor a newline that would end the tag line. Capped at 140
 /// characters: it is a sentence, not a body.
 fn clean_title(raw: Option<&Value>) -> Option<String> {
     let text = raw?.as_str()?;
     let mut out = String::new();
     let mut gap = false;
     for c in text.chars() {
-        if c == ']' || c == '\r' || c == '\n' {
+        if c == ']' || c == '"' || c == '\r' || c == '\n' {
             gap = true;
         } else {
             if gap && !out.is_empty() {
@@ -1522,6 +1520,17 @@ mod tests {
         assert!(no_payload_error("tab\there").starts_with("send to 'tab\\there' carried"));
     }
 
+    /// A title written through `clean_title` reads back from its tag, under both sets.
+    #[test]
+    fn a_quoted_title_round_trips_through_the_tag() {
+        for g in crate::grammar::sets::sets() {
+            let title = clean_title(Some(&json!("say \"hi\" ] now"))).unwrap();
+            let head = header::reply_head(g, "5", ("notes", "read"), Some(&title), None, None);
+            let t = header::reply(g, &head).expect("the tag reads back");
+            assert_eq!((t.title.as_deref(), t.verb.as_str(), t.end), (Some(title.as_str()), "read", head.len()));
+        }
+    }
+
     #[test]
     fn clean_title_is_stable() {
         // Runs of `]`/`\r`/`\n` collapse to ONE space, then the strip
@@ -1530,6 +1539,7 @@ mod tests {
             clean_title(Some(&json!("a]]\r\nb"))),
             Some("a b".to_string())
         );
+        assert_eq!(clean_title(Some(&json!("say \"hi\""))), Some("say  hi".to_string()));
         assert_eq!(
             clean_title(Some(&json!("  a \u{1c}"))),
             Some("a".to_string()),

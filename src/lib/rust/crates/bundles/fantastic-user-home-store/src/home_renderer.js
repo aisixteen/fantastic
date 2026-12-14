@@ -1,7 +1,7 @@
 // The home's renderer (`user_store.tools`, `export function mount(ctx)`): this
 // fantastic's folder switch and name, the stored locations, the keys (refs and hosts,
-// never values) and the saved set-ups. Everything goes through its own `web_call`:
-// `list` only (the page holds no writer).
+// never values) and the saved set-ups. It calls its own `list` only (the page holds
+// no writer).
 const CSS = `
   .view { padding: 14px 16px; font: 13px/1.45 var(--fc-font-family-sans); color: var(--fc-color-text-primary); box-sizing: border-box; height: 100%; overflow: auto; }
   h2 { margin: 14px 0 6px; font: 600 11px var(--fc-font-family-mono); letter-spacing: .6px; text-transform: uppercase; color: var(--fc-color-text-muted); }

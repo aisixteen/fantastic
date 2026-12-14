@@ -1,4 +1,4 @@
-// THE FRAME'S CONTROLS, as the canvas's own `web_call`s.
+// THE FRAME'S CONTROLS, as the canvas's own verbs.
 // The page holds no CRUD: every control is one call to the opened canvas, which
 // does the `update_agent` / `delete_agent` and its `user/memory`
 // writes under its own lines. A move or a resize is sent ONCE, when the drag ends

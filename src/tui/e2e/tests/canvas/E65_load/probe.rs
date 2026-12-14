@@ -364,8 +364,8 @@ async fn run(rig: &mut Rig, c: &Cfg, r: &mut Map<String, Value>, info: &mut Map<
     info.insert("pty_fit".into(), json!(format!("{}/{}", fits.iter().filter(|x| truthy(x)).count(), fits.len())));
     // the background
     if c.with_bg {
-        // the canvas's own background (its state), set through its `web_call` as the page does
-        let bg = rig.web_call(CANVAS, CANVAS, json!({"type": "bg", "source": BG})).await?;
+        // the canvas's own background (its state), set through its `bg`, as the page does
+        let bg = rig.page_call(CANVAS, CANVAS, json!({"type": "bg", "source": BG})).await?;
         r.insert("bg_set".into(), json!(bg.get("bg").is_some() && bg.get("error").is_none()));
     }
     // the OUTPUT load: every terminal streams a line every 200 ms

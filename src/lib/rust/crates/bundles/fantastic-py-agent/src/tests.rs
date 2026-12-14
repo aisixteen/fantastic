@@ -317,12 +317,12 @@ async fn a_record_with_unusable_program_settings_is_refused() {
     f["verbs"] = json!({});
     let r = create(&kernel, "rs_b1", f).await;
     assert!(r["error"].as_str().unwrap().contains("verbs: required"), "{r}");
-    // a verb the kernel answers (web_call, reflect…) cannot be the program's
+    // a verb the kernel answers (reflect…) cannot be the program's
     let mut f = good.clone();
-    f["verbs"] = json!({"web_call": verb("d", json!({"type": "object"}))});
+    f["verbs"] = json!({"reflect": verb("d", json!({"type": "object"}))});
     let r = create(&kernel, "rs_b1", f).await;
     assert!(
-        r["error"].as_str().unwrap().contains("web_call")
+        r["error"].as_str().unwrap().contains("reflect")
             && r["error"].as_str().unwrap().contains("answered by the kernel"),
         "{r}"
     );
@@ -371,11 +371,11 @@ async fn an_unknown_verb_is_refused_by_the_entry() {
     let out = call(&kernel, "rs_s1", json!({"type": "shutdown", "reason": 5})).await;
     assert_eq!(out["reason"], "bad_arg", "{out}");
     assert_eq!(out["arg"], "reason", "{out}");
-    assert_eq!(Handler::verbs(&PyAgentBundle).len(), 3);
+    assert_eq!(Handler::verbs(&PyAgentBundle).len(), 2);
     delete(&kernel, "rs_s1").await;
 }
 
-// ─── the web side: web_call and the renderer ────────────────────────
+// ─── the web side: the renderer's calls and the renderer ────────────────────────
 
 /// A program with a web side: `ping` answers the renderer's payload back.
 const WEB: &str = r#"import fantastic_agent as fa
@@ -387,67 +387,36 @@ def ping(p):
     fa.emit({"type": "pinged", "n": p.get("n")})
     return {"web": p}
 
-fa.serve({"echo": echo}, web={"ping": ping})
+fa.serve({"echo": echo, "ping": ping})
 "#;
 
-fn echo_only() -> Value {
-    json!({"echo": verb("Echoes the text. Returns {echo}.", json!({"type": "object", "properties": {"text": {"type": "string"}}, "required": ["text"], "additionalProperties": false}))})
+fn echo_ping() -> Value {
+    json!({
+        "echo": verb("Echoes the text. Returns {echo}.", json!({"type": "object", "properties": {"text": {"type": "string"}}, "required": ["text"], "additionalProperties": false})),
+        "ping": verb("Answers its payload back. Returns {web}.", json!({"type": "object", "properties": {"n": {"type": "integer"}}, "additionalProperties": false})),
+    })
 }
 
-/// The renderer's `agent.call(payload)` reaches the program as `web_call` and is
-/// answered by its web handler; the verb of the same call shape is untouched.
+/// The renderer's `agent.call(payload)` is a call of the program's own verb, answered by
+/// its handler; its declared arguments judge it before the program is asked.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn web_call_reaches_the_program_as_web_call() {
+async fn the_renderers_call_is_the_programs_own_verb() {
     let tmp = TempDir::new().unwrap();
     let kernel = kernel_for(&tmp);
-    spawn(&kernel, &tmp, "rs_w1", WEB, echo_only()).await;
+    spawn(&kernel, &tmp, "rs_w1", WEB, echo_ping()).await;
     let out = call(
         &kernel,
         "rs_w1",
-        json!({"type": "web_call", "payload": {"type": "ping", "n": 7}}),
+        json!({"type": "ping", "n": 7}),
     )
     .await;
     assert_eq!(out, json!({"web": {"type": "ping", "n": 7}}), "{out}");
     let echo = call(&kernel, "rs_w1", json!({"type": "echo", "text": "a"})).await;
     assert_eq!(echo, json!({"echo": "a"}), "{echo}");
-    // the declared shape: a payload with no `type` never reaches the program
-    let bad = call(&kernel, "rs_w1", json!({"type": "web_call", "payload": {"n": 1}})).await;
+    // the declared shape: an argument it does not take never reaches the program
+    let bad = call(&kernel, "rs_w1", json!({"type": "ping", "zz": 1})).await;
     assert!(bad.get("error").is_some(), "{bad}");
     delete(&kernel, "rs_w1").await;
-}
-
-/// The helper's own refusals: a web type with no handler, and a program that
-/// serves no web side at all, answer `unhandled`.
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn an_unknown_web_type_answers_unhandled() {
-    let tmp = TempDir::new().unwrap();
-    let kernel = kernel_for(&tmp);
-    spawn(&kernel, &tmp, "rs_wt1", WEB, echo_only()).await;
-    let out = call(
-        &kernel,
-        "rs_wt1",
-        json!({"type": "web_call", "payload": {"type": "nope"}}),
-    )
-    .await;
-    assert_eq!(
-        out,
-        json!({"error": "no web handler 'nope'", "reason": "unhandled"}),
-        "{out}"
-    );
-    spawn(&kernel, &tmp, "rs_wl1", ECHO, verbs()).await;
-    let out = call(
-        &kernel,
-        "rs_wl1",
-        json!({"type": "web_call", "payload": {"type": "ping"}}),
-    )
-    .await;
-    assert_eq!(
-        out,
-        json!({"error": "no web handler 'ping'", "reason": "unhandled"}),
-        "{out}"
-    );
-    delete(&kernel, "rs_wt1").await;
-    delete(&kernel, "rs_wl1").await;
 }
 
 fn rec(v: Value) -> Map<String, Value> {
@@ -488,7 +457,7 @@ async fn an_agent_draws_the_renderer_its_record_names() {
     let kernel = kernel_for(&tmp);
     let folder = folder_of(&tmp, "rs_dr1", WEB);
     std::fs::write(folder.join("renderer.js"), "export function mount(ctx) {}\n").unwrap();
-    let mut f = fields(&folder, echo_only());
+    let mut f = fields(&folder, echo_ping());
     f["renderer"] = json!("renderer.js");
     create(&kernel, "rs_dr1", f).await;
     let record = kernel.resolve_target("rs_dr1").unwrap().record().meta;
@@ -508,7 +477,7 @@ async fn an_updated_renderer_is_the_one_drawn() {
     let folder = folder_of(&tmp, "rs_dr2", WEB);
     std::fs::write(folder.join("renderer.js"), "export function mount(ctx) { /* v1 */ }\n").unwrap();
     std::fs::write(folder.join("renderer_v2.js"), "export function mount(ctx) { /* v2 */ }\n").unwrap();
-    let mut f = fields(&folder, echo_only());
+    let mut f = fields(&folder, echo_ping());
     f["renderer"] = json!("renderer.js");
     create(&kernel, "rs_dr2", f).await;
     let up = call(&kernel, "kernel_state", json!({"type": "update_agent", "id": "rs_dr2", "renderer": "renderer_v2.js"})).await;

@@ -1,5 +1,5 @@
 //! The `user` bundle against a real in-memory kernel (the real gate, the real
-//! secret marks). The fakes: a canvas whose `web_call {type: "state"}` answers fixed
+//! secret marks). The fakes: a canvas whose `state` answers fixed
 //! cells, and an echo agent that answers with what it was given.
 
 use async_trait::async_trait;
@@ -13,7 +13,7 @@ use serde_json::{json, Value};
 use std::sync::Arc;
 
 fantastic_kernel::stand_in_verbs!(canvas_verbs {
-    WebCall "web_call" { payload: serde_json::Value },
+    State "state" {},
 });
 
 /// A canvas whose state holds three cells: `near` at the origin, `far` away, `hidden_one`
@@ -43,7 +43,7 @@ impl Handler for Canvas {
     ) -> Result<Reply, BundleError> {
         let place = |x: i32, y: i32, hidden: bool| json!({"x": x, "y": y, "w": 100, "h": 50, "hidden": hidden, "min": false, "max": false});
         Ok(Some(match call {
-            canvas_verbs::Call::WebCall(w) if w.payload["type"] == "state" => json!({
+            canvas_verbs::Call::State(_) => json!({
                 "canvas": id.as_str(),
                 "cells": [
                     {"id": "far", "display_name": "far", "handler_module": "x.tools", "place": place(500, 500, false)},
@@ -51,7 +51,6 @@ impl Handler for Canvas {
                     {"id": "hidden_one", "display_name": "h", "handler_module": "x.tools", "place": place(103, 0, true)},
                 ],
             }),
-            canvas_verbs::Call::WebCall(_) => json!({"error": "no such type", "reason": "unhandled"}),
             canvas_verbs::Call::Reflect(_) => json!({"id": id.as_str(), "sentence": "a canvas"}),
         }))
     }
@@ -162,6 +161,8 @@ async fn setup() -> Arc<Kernel> {
             .extend(extra.as_object().unwrap().clone());
         p
     };
+    // the main canvas is the one the root names (#1125), not a flag on a canvas
+    fantastic_kernel::test_support::update(&k, &AgentId::from(root.as_str()), serde_json::Map::from_iter([("canvas_id".to_string(), json!("main"))]));
     for p in [
         mk(
             "leg",
@@ -182,7 +183,7 @@ async fn setup() -> Arc<Kernel> {
             json!({"can": {"echo": {"call": ["*"]}}}),
         ),
         // the canvases sit under `user`: it reaches them by position
-        mk("main", "user", "canvas.tools", json!({"main": true})),
+        mk("main", "user", "canvas.tools", json!({})),
         mk("side", "user", "canvas.tools", json!({})),
     ] {
         let r = op(&k, &root, p.clone()).await;
@@ -216,6 +217,12 @@ async fn around_answers_the_cells_of_a_canvas_near_a_point_nearest_first() {
     let r = tab(&k, json!({"type": "around", "canvas": "side", "x": 520, "y": 520, "radius": 1})).await;
     assert_eq!(r["canvas"], "side", "{r}");
     assert_eq!(ids(&r), vec!["far"], "{r}");
+    // #1125: the main canvas is the one the root names: another id named is followed
+    let root = AgentId::from(k.root().unwrap().id.0.as_str());
+    fantastic_kernel::test_support::update(&k, &root, serde_json::Map::from_iter([("canvas_id".to_string(), json!("side"))]));
+    let r = tab(&k, json!({"type": "around", "x": 520, "y": 520, "radius": 1})).await;
+    assert_eq!((r["canvas"].as_str(), ids(&r)), (Some("side"), vec!["far".to_string()]), "{r}");
+    fantastic_kernel::test_support::update(&k, &root, serde_json::Map::from_iter([("canvas_id".to_string(), json!("main"))]));
     // nothing near: no member
     let r = tab(&k, json!({"type": "around", "x": 5000, "y": 5000, "radius": 5})).await;
     assert_eq!(r["members"], json!([]), "{r}");

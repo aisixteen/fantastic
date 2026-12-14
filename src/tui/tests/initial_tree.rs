@@ -73,27 +73,80 @@ async fn the_booted_tree_equals_the_initial_tree() {
     }
 }
 
+/// Why `seen` agents is too few for the fence's walk, or `None`.
+fn agents_floor(seen: usize) -> Option<String> {
+    (seen < MIN_AGENTS).then(|| format!("the walk read {seen} agents, fewer than {MIN_AGENTS}: a scan that reads nothing proves nothing"))
+}
+
+/// THE EMPTY-SCAN CONTROL of the fence's floor (#928): a blueprint with no agents walks none and
+/// fails it; the shipped one passes.
+#[test]
+fn an_empty_walk_fails_the_floor() {
+    let (holders, seen) = stdio_holders(&serde_json::json!({"agents": []}));
+    assert!(holders.is_empty());
+    assert!(agents_floor(seen).is_some_and(|m| m.starts_with("the walk read 0 agents")));
+    let doc: Value = serde_yaml::from_str(include_str!("../blueprint.yaml")).expect("the blueprint parses");
+    assert_eq!(agents_floor(stdio_holders(&doc).1), None);
+}
+
+/// THE STDIO FENCE: a `stdio_backend` record names the program the host runs, so only the
+/// person's legs hold a create line on it (the web agent's cap, the page leg `canvas_ws`,
+/// and the canvas that carries out their creates). The coding CLI's leg (`mcp`) and the
+/// open sub-canvas (`canvas_garage`), where model-driven agents work, hold none.
+/// The ids of the blueprint's agents that hold a create line on `stdio_backend`, and the number
+/// of agents the walk read.
+fn stdio_holders(doc: &Value) -> (Vec<String>, usize) {
+    fn walk(list: &Value, holders: &mut Vec<String>, seen: &mut usize) {
+        for e in list.as_array().into_iter().flatten() {
+            *seen += 1;
+            for line in e.get("can").and_then(Value::as_object).into_iter().flat_map(|m| m.values()) {
+                if line["create"]["what"].get("stdio_backend.tools").is_some() {
+                    holders.push(e["id"].as_str().expect("an id").to_string());
+                }
+            }
+            walk(&e["agents"], holders, seen);
+        }
+    }
+    let (mut holders, mut seen) = (Vec::new(), 0);
+    walk(&doc["agents"], &mut holders, &mut seen);
+    holders.sort();
+    (holders, seen)
+}
+
+/// The fewest agents the fence's walk reads (the blueprint holds more than this today): a walk
+/// that reads none finds no holder and proves nothing (#928).
+const MIN_AGENTS: usize = 20;
+
 /// THE STDIO FENCE: a `stdio_backend` record names the program the host runs, so only the
 /// person's legs hold a create line on it (the web agent's cap, the page leg `canvas_ws`,
 /// and the canvas that carries out their creates). The coding CLI's leg (`mcp`) and the
 /// open sub-canvas (`canvas_garage`), where model-driven agents work, hold none.
 #[test]
 fn only_the_persons_legs_hold_a_create_line_on_stdio_backend() {
-    fn walk(list: &Value, holders: &mut Vec<String>) {
-        for e in list.as_array().into_iter().flatten() {
-            for line in e.get("can").and_then(Value::as_object).into_iter().flat_map(|m| m.values()) {
-                if line["create"]["what"].get("stdio_backend.tools").is_some() {
-                    holders.push(e["id"].as_str().expect("an id").to_string());
-                }
+    let doc: Value = serde_yaml::from_str(include_str!("../blueprint.yaml")).expect("the blueprint parses");
+    let (holders, seen) = stdio_holders(&doc);
+    assert_eq!(agents_floor(seen), None);
+    assert_eq!(holders, ["canvas_root", "canvas_ws", "web"]);
+}
+
+/// THE NEGATIVE CONTROL of the fence (#928): the shipped blueprint with a create line on
+/// `stdio_backend` planted on the coding CLI's leg names that leg.
+#[test]
+fn a_planted_stdio_create_line_names_its_holder() {
+    let mut doc: Value = serde_yaml::from_str(include_str!("../blueprint.yaml")).expect("the blueprint parses");
+    let mut planted = false;
+    fn plant(list: &mut Value, id: &str, done: &mut bool) {
+        for e in list.as_array_mut().into_iter().flatten() {
+            if e["id"] == id {
+                e["can"] = serde_json::json!({"planted": {"create": {"what": {"stdio_backend.tools": {}}}}});
+                *done = true;
             }
-            walk(&e["agents"], holders);
+            plant(&mut e["agents"], id, done);
         }
     }
-    let doc: Value = serde_yaml::from_str(include_str!("../blueprint.yaml")).expect("the blueprint parses");
-    let mut holders = Vec::new();
-    walk(&doc["agents"], &mut holders);
-    holders.sort();
-    assert_eq!(holders, ["canvas_root", "canvas_ws", "web"]);
+    plant(&mut doc["agents"], "mcp", &mut planted);
+    assert!(planted, "the blueprint has an `mcp` agent to plant on");
+    assert_eq!(stdio_holders(&doc).0, ["canvas_root", "canvas_ws", "mcp", "web"]);
 }
 
 /// [`boot_kernel`], its start taken: the kernel once it is up and its agents booted, or why

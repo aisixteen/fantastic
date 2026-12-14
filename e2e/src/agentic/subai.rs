@@ -825,7 +825,7 @@ pub async fn score(
             let tick_at: Vec<usize> = msgs
                 .iter()
                 .enumerate()
-                .filter(|(_, m)| m["role"] == "user" && clocks.iter().any(|c| text_of(&m["content"]).starts_with(&format!("[from {c}"))))
+                .filter(|(_, m)| m["role"] == "user" && clocks.iter().any(|c| text_of(&m["content"]).starts_with(&format!("{}{c}", crate::ai::header::header("from")))))
                 .map(|(i, _)| i)
                 .collect();
             ticks_seen += tick_at.len() as u64;

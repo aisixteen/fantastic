@@ -1351,3 +1351,35 @@ async fn an_image_on_the_binary_path_is_kept_for_its_request() {
     assert_eq!(r["arg"], "data", "{r}");
     assert_eq!(r["reason"], fantastic_kernel::refusal::MISSING_ARG, "{r}");
 }
+
+/// IMAGE SUPPORT (#622) is set in the provider's config, never detected: with no
+/// `capabilities` setting the model has no images; the setting turns it on with its
+/// limits as written, and a model it does not name stays off.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn image_support_comes_from_the_capabilities_setting_not_detection() {
+    async fn ask(kernel: &Arc<Kernel>, to: &str, payload: Value) -> Value {
+        fantastic_kernel::test_support::send_settled(kernel, vec![Item::new(AgentId::from(to), payload)])
+            .await
+            .remove(0)
+            .result
+    }
+    let tmp = tempfile::TempDir::new().unwrap();
+    let (kernel, id) = mk_kernel_with(&tmp, "http://127.0.0.1:1/v1/responses", json!({"model": "vis", "models": ["vis", "txt"]})).await;
+    let id = id.as_str().to_string();
+    let r = ask(&kernel, &id, json!({"type": "reflect"})).await;
+    assert_eq!(r["capabilities"], json!({"vis": {"images": false}, "txt": {"images": false}}), "{r}");
+    let c = ask(&kernel, &id, json!({"type": "capabilities"})).await;
+    assert_eq!(c["capabilities"], r["capabilities"], "{c}");
+    assert_eq!(c["model"], json!("vis"), "{c}");
+
+    let store = fantastic_ai::helpers::agent_meta(&AgentId::from(id.as_str()), &kernel)["memory_store_id"].as_str().expect("store").to_string();
+    let kept = json!({"vis": {"images": true, "max_images": 4, "max_bytes": 1000, "max_pixels": 2000}});
+    let w = fantastic_kernel::test_support::as_agent(AgentId::from(id.as_str()), async {
+        ask(&kernel, &store, json!({"type": "append", "rows": [{"kind": "setting", "name": "capabilities", "value": kept}]})).await
+    })
+    .await;
+    assert!(w.get("error").is_none(), "{w}");
+    let r = ask(&kernel, &id, json!({"type": "reflect"})).await;
+    assert_eq!(r["capabilities"]["vis"], kept["vis"], "{r}");
+    assert_eq!(r["capabilities"]["txt"], json!({"images": false}), "{r}");
+}

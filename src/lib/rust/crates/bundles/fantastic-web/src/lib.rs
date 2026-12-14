@@ -582,13 +582,18 @@ async fn start_serving(
     Some(port)
 }
 
-/// Stop the server — `{stopped:bool}`.
+/// Stop the server — `{stopped:bool}`. Answers only once the serve task has ended: an
+/// abort only asks the runtime to cancel it, and the listener is dropped with the task's
+/// future, so the stop (and the `on_delete`/`on_shutdown` teardown) awaits that end and
+/// its port is free when it returns.
 async fn stop_reply(agent_id: &AgentId) -> Value {
     let removed = SERVERS.lock().remove(agent_id);
     match removed {
         Some(handle) => {
             if let Some(task) = handle.task {
                 task.abort();
+                // the abort's own JoinError (cancelled) is the expected end
+                let _ = task.await;
             }
             json!({"stopped": true})
         }

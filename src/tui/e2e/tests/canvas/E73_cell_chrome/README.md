@@ -2,7 +2,7 @@
 
 Owner 2026-10-11: a cell's chrome must show on its REAL border — with the pointer a little above or beside the cell, not only over its content — and it resizes from every corner. The hover must cost nothing measurable.
 
-Six file view agents are placed on `canvas_root`; the background is the canvas's own (`web_call bg`).
+Six file view agents are placed on `canvas_root`; the background is the canvas's own (`bg`).
 
 1. pointer away → chrome hidden; 10px above the cell / 10px right of it → its head shows;
 2. each corner handle (nw, ne, sw, se) dragged → the size changes and the OPPOSITE corner stays put;

@@ -446,7 +446,6 @@ async fn reflect_names_the_posture_and_the_verbs() {
             "put_bytes",
             "get_bytes",
             "copy",
-            "web_call",
             "reflect"
         ]
     );
@@ -581,11 +580,11 @@ async fn unknown_type_is_coded_unhandled_with_the_raw_verb_in_order() {
     for (verb, want) in [
         (
             json!("frob"),
-            r#"{"error":"unknown verb 'frob'; mem answers: append, read, search, prune, inject, dump, put_bytes, get_bytes, copy, web_call, reflect","reason":"unhandled","hint":"reflect mem tier=detailed lists each verb's arguments","verb":"frob"}"#,
+            r#"{"error":"unknown verb 'frob'; mem answers: append, read, search, prune, inject, dump, put_bytes, get_bytes, copy, reflect","reason":"unhandled","hint":"reflect mem tier=detailed lists each verb's arguments","verb":"frob"}"#,
         ),
         (
             json!("it's"),
-            r#"{"error":"unknown verb \"it's\"; mem answers: append, read, search, prune, inject, dump, put_bytes, get_bytes, copy, web_call, reflect","reason":"unhandled","hint":"reflect mem tier=detailed lists each verb's arguments","verb":"it's"}"#,
+            r#"{"error":"unknown verb \"it's\"; mem answers: append, read, search, prune, inject, dump, put_bytes, get_bytes, copy, reflect","reason":"unhandled","hint":"reflect mem tier=detailed lists each verb's arguments","verb":"it's"}"#,
         ),
     ] {
         assert_eq!(
@@ -919,13 +918,13 @@ async fn stored_bytes_never_show_in_rows_or_the_dump() {
     assert_eq!(r["rows"], json!(1));
 }
 
-// ─── the web side: its renderer and `web_call` ─────────────────────
+// ─── the web side: its renderer ─────────────────────
 
 #[test]
 fn renderer_is_declared() {
     let src = Handler::renderer(&RamStoreBundle::default(), &Map::new()).expect("a renderer");
     assert!(src.contains("export function mount(ctx)"), "{src}");
-    assert!(src.contains("call({ type: \"dump\" })"), "it reads through its web_call: {src}");
+    assert!(src.contains("call({ type: \"dump\" })"), "it calls its own verbs: {src}");
 }
 
 #[tokio::test]
@@ -936,45 +935,11 @@ async fn reflect_has_no_view() {
 }
 
 #[tokio::test]
-async fn web_call_dump_answers_like_dump() {
+async fn a_new_store_dumps_an_empty_tables_rows_list() {
     let k = store();
-    call(&k, json!({"type": "append", "rows": [{"text": "first"}, {"text": "second"}]}), Some("alice")).await;
-    let direct = call(&k, json!({"type": "dump"}), None).await;
-    let web = call(&k, json!({"type": "web_call", "payload": {"type": "dump"}}), None).await;
-    assert_eq!(web, direct);
-    assert_eq!(web["tables"]["rows"].as_array().map(Vec::len), Some(2), "{web}");
-}
-
-#[tokio::test]
-async fn a_new_store_dumps_an_empty_tables_rows_list_through_web_call() {
-    let k = store();
-    for q in [json!({"type": "dump"}), json!({"type": "web_call", "payload": {"type": "dump"}})] {
-        let out = call(&k, q, None).await;
-        assert!(out.get("error").is_none(), "{out}");
-        assert_eq!(out["tables"]["rows"], json!([]), "{out}");
-    }
-}
-
-#[tokio::test]
-async fn web_call_search_answers_like_search() {
-    let k = store();
-    call(&k, json!({"type": "append", "rows": [{"text": "needle here"}, {"text": "hay"}]}), Some("alice")).await;
-    let direct = call(&k, json!({"type": "search", "query": "needle"}), Some("alice")).await;
-    let web = call(&k, json!({"type": "web_call", "payload": {"type": "search", "query": "needle"}}), Some("alice")).await;
-    assert_eq!(web, direct);
-    // its arguments are checked as the verb's are
-    let bad = call(&k, json!({"type": "web_call", "payload": {"type": "search"}}), Some("alice")).await;
-    assert!(bad.get("reason").is_some(), "{bad}");
-}
-
-#[tokio::test]
-async fn web_call_unknown_type_is_refused() {
-    let k = store();
-    for ty in ["append", "inject", "reflect", "web_call"] {
-        let out = call(&k, json!({"type": "web_call", "payload": {"type": ty}}), Some("alice")).await;
-        assert_eq!(out["reason"], json!("unhandled"), "{ty}: {out}");
-        assert!(out["hint"].as_str().unwrap().contains("dump, search"), "{ty}: {out}");
-    }
+    let out = call(&k, json!({"type": "dump"}), None).await;
+    assert!(out.get("error").is_none(), "{out}");
+    assert_eq!(out["tables"]["rows"], json!([]), "{out}");
 }
 
 /// The store's ratatui view lists rows by owner, id, kind and role and never a body.

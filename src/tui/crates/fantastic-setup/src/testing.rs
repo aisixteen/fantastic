@@ -12,6 +12,29 @@ use serde_json::{json, Map, Value};
 
 use crate::ai::STORE_VERBS;
 
+/// The person the test root names (`person_id`), as the blueprint seeds it.
+pub const PERSON: &str = "user";
+/// The main canvas the test root names (`canvas_id`).
+pub const CANVAS: &str = "canvas_root";
+/// The user-home store the test root names (`home_id`).
+pub const HOME: &str = "home";
+/// The root AI the test root names (`ai_id`).
+pub const AI: &str = "ai";
+/// The terminal the test root names (`term_id`).
+pub const TERM: &str = "term";
+
+/// The root's id fields (#1125) a test host's root carries, the blueprint's defaults.
+pub fn root_ids() -> Map<String, Value> {
+    use fantastic_host::ids;
+    Map::from_iter([
+        (ids::PERSON.to_string(), json!(PERSON)),
+        (ids::CANVAS.to_string(), json!(CANVAS)),
+        (ids::HOME.to_string(), json!(HOME)),
+        (ids::AI.to_string(), json!(AI)),
+        (ids::TERM.to_string(), json!(TERM)),
+    ])
+}
+
 /// A registered AI handler, registered under the name it carries.
 pub struct FakeAi(pub &'static str);
 
@@ -166,7 +189,7 @@ pub async fn host_on(name: &str, canvas_handler: &str, register: impl FnOnce(&mu
         AgentId::from("kernel"),
         Some(fantastic_core::HANDLER_MODULE.to_string()),
         None,
-        Map::new(),
+        root_ids(),
         dir.join(".fantastic"),
         false,
     );
@@ -177,13 +200,13 @@ pub async fn host_on(name: &str, canvas_handler: &str, register: impl FnOnce(&mu
         json!({"parent_id": "kernel", "id": "memory", "handler_module": fantastic_core::HANDLER_MODULE}),
         // the key store each trust area names (#918)
         json!({"parent_id": "kernel", "id": "creds", "handler_module": fantastic_core::HANDLER_MODULE}),
-        json!({"parent_id": "kernel", "id": fantastic_host::HUMAN, "handler_module": "user.tools",
+        json!({"parent_id": "kernel", "id": PERSON, "handler_module": "user.tools",
                "credential_store_id": "creds"}),
         // the canvas holds the lines its agents are given, as the blueprint's does:
         // a line over its cap is trimmed at the write (#918)
-        json!({"parent_id": "kernel", "id": crate::CANVAS_NODE_ID, "handler_module": canvas_handler,
-               "credential_store_id": "creds", "memory_store_id": "memory", "person_id": fantastic_host::HUMAN,
-               "can": {"memory": {"call": STORE_VERBS}, fantastic_host::HUMAN: {"call": ["inquiry", "inquiries"]}}}),
+        json!({"parent_id": "kernel", "id": CANVAS, "handler_module": canvas_handler,
+               "credential_store_id": "creds", "memory_store_id": "memory", "person_id": PERSON,
+               "can": {"memory": {"call": STORE_VERBS}, PERSON: {"call": ["inquiry", "inquiries"]}}}),
     ] {
         let mut payload = spec.as_object().unwrap().clone();
         payload.insert("type".into(), json!("create_agent"));

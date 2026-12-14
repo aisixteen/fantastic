@@ -317,6 +317,11 @@ pub struct Unwatch {
     pub watcher: Option<String>,
 }
 
+/// The open questions this chat asked the person, read from the person as this chat. Returns the person's `inquiries` reply.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Inquiries {}
+
 /// An image of a `complete` request, as kept in the chat's store.
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -338,6 +343,8 @@ pub struct Complete {
     pub image: Option<ImageRef>,
     /// The model of this pass; absent, this provider's default model.
     pub model: Option<String>,
+    /// The calling chat's call form (#1149): the form this pass's answer is read in, and a prompt-rendering provider writes the how-to in; absent, json.
+    pub call_form: Option<crate::record::CallForm>,
     /// A side call's own output bound (a fold summary); absent, the pass is the chat's pass, bounded by its knobs' max_tokens.
     pub max_tokens: Option<i64>,
     /// The calling chat's request knobs (temperature, top_p, …, max_tokens): this pass's request carries them; absent ones are the backend's defaults.
@@ -369,7 +376,6 @@ pub struct SetDefaultModel {
 /// Every verb of an AI chat: the entry the chat bundle's agents answer.
 pub mod chat {
     use super::*;
-    use fantastic_kernel::declared::web::WebCall;
 
     fantastic_kernel::verbs! {
         texts: crate::SCHEMA_TEXTS;
@@ -397,7 +403,7 @@ pub mod chat {
         "fork_points" => ForkPoints,
         "watch" => Watch,
         "unwatch" => Unwatch,
-        "web_call" => WebCall,
+        "inquiries" => Inquiries,
     }
 }
 

@@ -203,35 +203,26 @@ fn visible_tasks(kernel: &Arc<Kernel>, viewer: Option<&AgentId>) -> Vec<Value> {
 /// Is field `key` of `target` FORCED by a live agent's create line: a line whose
 /// target's tree strictly holds `target`, whose `who` matches its id and whose
 /// `what[bundle][key]` is a value (not `"*"`)? Only the operator changes a forced
-/// field. A scan of the live lines at update time.
+/// field. Each live agent's matching lines are Cedar's ([`Kernel::who_lines`]),
+/// at update time.
 fn forced_field(kernel: &Arc<Kernel>, target: &Agent, key: &str) -> bool {
     let bundle = target.handler_module.as_deref().unwrap_or("");
     kernel.agent_ids().iter().any(|holder| {
-        let Some(h) = kernel.agents.get(holder).map(|e| Arc::clone(&e)) else {
-            return false;
-        };
-        let can = h
-            .meta
-            .read()
-            .expect("meta lock poisoned")
-            .get("can")
-            .cloned()
-            .unwrap_or(Value::Null);
-        crate::authz::solver::lines_of(&can).into_iter().any(|l| {
-            let (crate::authz::Target::Id(t), crate::authz::Level::Create { who, what }) =
-                (l.target, l.level)
-            else {
-                return false;
-            };
-            let t = AgentId::from(t.as_str());
-            t != target.id
-                && kernel.in_tree(&target.id, &t)
-                && crate::lifecycle::who_matches(&who, target.id.as_str())
-                && matches!(
-                    crate::lifecycle::field_rule(&what, bundle, key),
-                    crate::lifecycle::FieldRule::Forced(_)
-                )
-        })
+        kernel
+            .who_lines(holder, &target.id, target.id.as_str())
+            .into_iter()
+            .any(|l| {
+                let (crate::authz::Target::Id(t), crate::authz::Level::Create { what, .. }) =
+                    (l.target, l.level)
+                else {
+                    return false;
+                };
+                t != target.id.as_str()
+                    && matches!(
+                        crate::lifecycle::field_rule(&what, bundle, key),
+                        crate::lifecycle::FieldRule::Forced(_)
+                    )
+            })
     })
 }
 

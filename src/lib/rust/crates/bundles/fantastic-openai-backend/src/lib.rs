@@ -287,7 +287,7 @@ fn note_usage(chunk: &Value, report: &ReportCell, counts: &fantastic_ai::usage::
         if let Some(n) = completion {
             r.completion_tokens = Some(n);
         }
-        counts.add(prompt.unwrap_or(0), completion.unwrap_or(0));
+        counts.add_openai(u);
     }
     let reason = chunk
         .get("choices")

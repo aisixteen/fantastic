@@ -223,7 +223,7 @@ async fn steps(hk: &HostKernel, m: &Mock, mb: &Mock, c: &mut Checks) -> Result<(
     // passes' failed attempts and reports, as sent
     c.need(firsts.iter().skip(1).all(|s| s.contains(ATTEMPT) && s.contains(REPORT)),
            "B: each later pass's first request still holds the earlier passes' failed attempts and reports");
-    c.need((1..10).filter(|k| passes.len() > 3 * k).all(|k| last_user(&passes[3 * k]).contains("[reply to ")),
+    c.need((1..10).filter(|k| passes.len() > 3 * k).all(|k| last_user(&passes[3 * k]).contains(fantastic_e2e::ai::header::header("reply"))),
            "B: each later pass starts from the reflect reply of the pass before");
     c.need(firsts.first().is_some_and(|f| f.contains(&stop_reason)), "B: request 1 shows A's stored stop call");
     let new_b: Vec<Value> = history(hk).await?.into_iter().filter(|r| !seen_a.contains(&r["id"])).collect();

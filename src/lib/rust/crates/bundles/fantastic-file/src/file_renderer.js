@@ -3,7 +3,7 @@
 // folders hold the path. `views.rs` fills the kind and path marks from the view's
 // record (as JS string literals) and splices the pure header logic (`file_head.mjs`, also the canvas
 // previewer's) in at the head mark, its `export` keywords dropped, so the two cannot
-// drift. Everything goes through the view's own `web_call`: `read` (a file), `list`
+// drift. Everything is a call of the view's own verbs: `read` (a file), `list`
 // (a folder), `watch` (its change relay), `kernel_reflect` (the agent names, sent on
 // as the view).
 /*{{head}}*/
@@ -113,8 +113,8 @@ export function mount(ctx) {
   const PATH = {{path}};
   const KIND = {{kind}};
   // ON A PAGE WITH THE FILE SERVICES (the canvas): a folder is the live file tree, a file
-  // the previewer pinned to it; every listing, read, write and watch is this view's
-  // `web_call`, sent on to its bridge. Elsewhere this module draws the view itself.
+  // the previewer pinned to it; every listing, read, write and watch is a call of this
+  // view, sent on to its bridge. Elsewhere this module draws the view itself.
   const page = ctx.page || {};
   const service = KIND === "folder" ? page.files : page.preview;
   if (typeof service === "function") {

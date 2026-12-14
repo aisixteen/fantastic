@@ -342,49 +342,6 @@ pub mod common {
     }
 }
 
-/// THE WEB SIDE of an agent: the `web_call` verb a bundle with a renderer declares
-/// in its own `verbs!` (`"web_call" => WebCall`). Not a verb every agent answers.
-#[allow(missing_docs)]
-pub mod web {
-    use super::*;
-
-    /// THE WEB SIDE of this agent: the one way in from its renderer (`agent.call(payload)` in the page). `payload.type` names what the renderer asks; the agent answers only the types it codes, validates its own payload, and refuses the rest. Everything in one page is trusted (the user's responsibility).
-    #[derive(Debug, Deserialize, JsonSchema)]
-    #[serde(deny_unknown_fields)]
-    pub struct WebCall {
-        /// What the renderer asks: an object whose `type` names it.
-        pub payload: WebPayload,
-    }
-
-    /// A renderer's payload: `type` plus its own fields.
-    #[derive(Debug, Deserialize, JsonSchema)]
-    pub struct WebPayload {
-        /// What the renderer asks.
-        #[schemars(length(min = 1))]
-        pub r#type: String,
-        /// The payload's own fields, for the agent to validate.
-        #[serde(flatten)]
-        pub rest: Map<String, Value>,
-    }
-
-    /// Refusal for a `payload.type` this agent does not code: reason `unhandled`,
-    /// the hint lists the types it answers.
-    #[must_use]
-    pub fn unknown_web(agent: &str, ty: &str, known: &[&str]) -> Value {
-        crate::refusal::refusal_hint(
-            crate::refusal::UNHANDLED,
-            crate::refusal::text(
-                "web_call.unknown_type",
-                &[
-                    ("agent", &fantastic_bundle::quote_str(agent)),
-                    ("ty", &fantastic_bundle::quote_str(ty)),
-                ],
-            ),
-            crate::refusal::text("web_call.unknown_type.hint", &[("known", &known.join(", "))]),
-        )
-    }
-}
-
 /// THE FIELDS EVERY RECORD CARRIES — read by the kernel itself.
 #[allow(missing_docs)]
 pub mod record {

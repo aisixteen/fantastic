@@ -6,8 +6,8 @@
 //! `{type: fit, max_width?}`; its renderer hears it (`ctx.agent.on`), calls the page's
 //! `ctx.fit({max_width?})` (the page measures the body and sends the canvas `move` with
 //! the new w/h) and reports what it got back through `ctx.agent.call({type: fitted, …})`,
-//! which the agent keeps for its `fitted` verb. The probe asks through the page: the
-//! program's web verbs `fit` and `last` (the same handlers) by the canvas's `web_call`.
+//! which the agent keeps for its `last` verb. The probe asks through the page: the
+//! program's verbs `fit` and `last`, as the page calls them.
 
 use fantastic_e2e::browser::rig::Rig;
 use fantastic_e2e::cdp::Page;
@@ -21,13 +21,14 @@ pub const PROBE: Probe = Probe { id: "fit", endpoints: &[], roster: &[], run: |c
 
 const BOX: &str = "<div style='width:640px;height:360px;background:#246'>box</div>";
 const VERBS: &str = "fit: {doc: \"Asks the renderer to size the frame to its content. Returns {asked}.\", schema: {type: object, properties: {max_width: {type: integer}}, additionalProperties: false}}\n\
-fitted: {doc: \"What the last fit measured: {width, height, overflowed}, or {} before one.\", schema: {type: object, properties: {}, additionalProperties: false}}\n";
+fitted: {doc: \"The renderer's report of a fit: keeps {width, height, overflowed}. Returns {ok}.\", schema: {type: object, properties: {width: {type: number}, height: {type: number}, overflowed: {type: boolean}}, additionalProperties: false}}\n\
+last: {doc: \"What the last fit measured: {width, height, overflowed}, or {} before one.\", schema: {type: object, properties: {}, additionalProperties: false}}\n";
 const PROGRAM: &str = "import fantastic_agent as fa\n\
 last = {}\n\
 def fit(p):\n    global last\n    last = {}\n    fa.emit({\"type\": \"fit\", **({\"max_width\": p[\"max_width\"]} if \"max_width\" in p else {})})\n    return {\"asked\": True}\n\
-def fitted(p):\n    return last\n\
+def latest(p):\n    return last\n\
 def got(p):\n    global last\n    last = {k: p.get(k) for k in (\"width\", \"height\", \"overflowed\")}\n    return {\"ok\": True}\n\
-fa.serve({\"fit\": fit, \"fitted\": fitted}, web={\"fit\": fit, \"last\": fitted, \"fitted\": got})\n";
+fa.serve({\"fit\": fit, \"fitted\": got, \"last\": latest})\n";
 
 /// The renderer: draws `html` with the 8 px margin a page body has, and fits on its agent's ask.
 fn renderer(html: &str) -> String {
@@ -51,7 +52,7 @@ fn num(v: &Value, k: &str, default: f64) -> f64 {
     v.get(k).and_then(Value::as_f64).unwrap_or(default)
 }
 
-/// What the page sends: the panel's own web verbs (`fit`, `last`) through the canvas's `web_call`.
+/// What the page sends: the panel's own verbs (`fit`, `last`) as the page calls them.
 async fn send(rig: &Rig, target: &str, payload: Value) -> Value {
     rig.cell_call(target, payload).await.unwrap_or_else(|e| json!({"error": e.to_string()}))
 }
@@ -124,7 +125,7 @@ async fn run(rig: &mut Rig, r: &mut Vec<(String, bool)>, info: &mut Map<String, 
     ));
     r.push(("tx: nothing overflows at that size".into(), info["tx_overflow"] == json!([false, false])));
     // a fit's resize is the canvas's `move` (what `ctx.fit` sends): of no cell, refused
-    let nope = rig.web_call("canvas_root", "canvas_root", json!({"type": "move", "id": "nope", "x": 0, "y": 0, "w": 100, "h": 100})).await?;
+    let nope = rig.page_call("canvas_root", "canvas_root", json!({"type": "move", "id": "nope", "x": 0, "y": 0, "w": 100, "h": 100})).await?;
     info.insert("nope_reply".into(), nope.clone());
     r.push(("fit refuses what is not its cell".into(), nope.get("reason") == Some(&json!("not_found"))));
     // the canvas state holds it (a reload keeps it)
@@ -186,7 +187,7 @@ mod tests {
         assert!(js.starts_with("export function mount(ctx)"));
         assert!(js.contains("ctx.fit(") && js.contains("type: 'fitted'"));
         assert!(js.contains("padding = '8px'"));
-        assert!(PROGRAM.contains("web={\"fit\": fit, \"last\": fitted, \"fitted\": got}"));
-        assert!(VERBS.contains("fit:") && VERBS.contains("fitted:"));
+        assert!(PROGRAM.contains("fa.serve({\"fit\": fit, \"fitted\": got, \"last\": latest})"));
+        assert!(VERBS.contains("fit:") && VERBS.contains("fitted:") && VERBS.contains("last:"));
     }
 }

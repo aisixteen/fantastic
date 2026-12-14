@@ -287,12 +287,6 @@ a list of paths that leave out `type` (the verb is not data)
 @@ send.id_bound_elsewhere
 send: id {id} already names an execution on {bound}, not {target} — an id is bound to its first execution; a retry aimed elsewhere needs a new id
 
-@@ web_call.unknown_type
-web_call: {agent} answers no payload type {ty}
-
-@@ web_call.unknown_type.hint
-payload.type is one of: {known}
-
 @@ meta_bundle.record
 record: must be a mapping of the fields every instance inherits
 

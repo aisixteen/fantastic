@@ -42,6 +42,7 @@ pub fn rows(app: &App) -> (Vec<TreeRow>, usize) {
         tasks: &app.tasks,
         done: &app.done,
         ratatui: &app.ratatui,
+        term: app.named.term.as_deref(),
     });
     let mut folded = 0;
     if app.side != SideView::Tree && !out.is_empty() {
@@ -53,6 +54,7 @@ pub fn rows(app: &App) -> (Vec<TreeRow>, usize) {
             tasks: &app.tasks,
             done: &app.done,
             ratatui: &app.ratatui,
+            term: app.named.term.as_deref(),
         });
         let modules = app.modules();
         let (rows, n) = side::flatten(all, |r| {
@@ -145,7 +147,7 @@ pub fn filter_key(app: &mut App, k: KeyEvent) {
 
 /// The in-app terminal takes the keyboard.
 fn take_term(app: &mut App) {
-    let id: fantastic_host::model::AgentId = crate::kern::terminal::TERM_ID.into();
+    let Some(id) = app.named.term.clone() else { return };
     if let Some(p) = app.panels.get_mut(&id) {
         if let Some(t) = p.as_any_mut().downcast_mut::<crate::panel::terminal::TerminalPanel>() {
             t.takeover = true;
@@ -202,7 +204,7 @@ pub fn key(app: &mut App, k: KeyEvent) {
                 app.focus = Focus::Panel;
                 // The terminal's own row: straight into it, so Ctrl-C and the
                 // rest reach the program rather than the shell's keymap.
-                if id == crate::kern::terminal::TERM_ID {
+                if app.named.is_term(&id) {
                     app.focus = Focus::Term;
                     take_term(app);
                 }

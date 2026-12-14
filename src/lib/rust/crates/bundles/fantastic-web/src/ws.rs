@@ -52,7 +52,7 @@
 //! **ANY AGENT'S PAGE.** A page opened on any agent (`ws://host/<agent>/ws`: a
 //! canvas, or any agent whose bundle declares a `renderer`) is one more socket on
 //! the leg: its frames run as the leg and reach what the leg's `can` lines give
-//! (`canvas_ws`: `web_call`, `reflect` and `watch` on the `canvas_root` subtree). No host
+//! (`canvas_ws`: any verb, `*`, on the `canvas_root` subtree). No host
 //! is special.
 //!
 //! Every server→client TEXT frame leaves through
