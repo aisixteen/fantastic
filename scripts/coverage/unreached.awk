@@ -1,7 +1,7 @@
 # Reads a `cargo llvm-cov --lcov` file; prints the crate's markdown block (#351).
 # Vars: crate (name), cdir (the crate dir relative to its workspace root).
 # Only SF paths under "/<cdir>/src/" count, so another crate's helpers never repeat here.
-function istest(f) { return f ~ /\/tests\// || f ~ /\/tests[^\/]*\.rs$/ || f ~ /\/benches\// }
+function istest(f) { return f ~ /\/test_support[^\/]*(\.rs)?(\/|$)/ || f ~ /\/tests\// || f ~ /\/tests[^\/]*\.rs$/ || f ~ /\/benches\// }
 function rel(f) { if (match(f, /\/src\/(lib\/rust|tui|app)\//)) return substr(f, RSTART + 1); return f }
 function trim(s) { sub(/^[ \t]+/, "", s); sub(/[ \t]+$/, "", s); if (length(s) > 110) s = substr(s, 1, 107) "..."; return s }
 # a cfg attribute that names `test` (and is not cfg(not(...))) marks the item it attributes:
