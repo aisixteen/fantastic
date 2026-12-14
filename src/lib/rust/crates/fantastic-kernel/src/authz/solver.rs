@@ -15,8 +15,9 @@
 //!   its own transitive closure, so nothing is computed across agents.
 //!
 //! Nothing here caches a decision: [`super::compiled`] asks Cedar when a tree or
-//! a `can` changes and keeps the answers; the cold checks it does not keep ask
-//! Cedar directly.
+//! a `can` changes and keeps the answers; the checks it does not keep ask Cedar
+//! per call over the sets and entities its snapshot publishes. Tree reach in
+//! those checks is Cedar's `in` ([`Cedar::within`]).
 
 use super::line::{parse_can, Level, Line, Target, What};
 use crate::agent::{Agent, AgentId};
@@ -54,6 +55,10 @@ pub(crate) const STRUCTURE: [&str; 3] = ["id", "parent", "handler_module"];
 /// structure ([`STRUCTURE`] are not fields).
 const FORBIDS: &str = "forbid(principal, action in [Action::\"update\", Action::\"delete\"], resource) when { principal in resource };\n\
 forbid(principal, action == Action::\"update\", resource) when { [\"id\",\"parent\",\"handler_module\"].contains(context.field) };\n";
+
+/// Tree reach: the resource is in the principal's tree (itself included).
+/// Cedar's `in` over the resource's entity, whose parents are its whole chain.
+const TREE: &str = "permit(principal, action, resource) when { resource in principal };\n";
 
 /// The GENERIC policies every principal's set starts with: position, never
 /// upward, structure.
@@ -108,6 +113,8 @@ pub(crate) enum Slot {
 pub(crate) struct Cedar {
     /// GENERIC only: the set of a principal with no lines.
     pub(crate) base: PolicySet,
+    /// [`TREE`] alone: the tree reach check.
+    tree: PolicySet,
     /// The Cedar authorizer.
     authorizer: Authorizer,
     /// `Agent`.
@@ -385,6 +392,7 @@ impl Cedar {
         };
         Cedar {
             base: parse_set(&generic()),
+            tree: parse_set(TREE),
             authorizer: Authorizer::new(),
             agent_type: EntityTypeName::from_str("Agent").expect("Agent is a type name"),
             actions: [
@@ -488,6 +496,22 @@ impl Cedar {
             .is_authorized(&req, ps, es)
             .decision()
             == Decision::Allow
+    }
+
+    /// Is `resource` in `anc`'s tree (`anc` itself included)? `es` holds the
+    /// resource's entity; `anc` needs none (a remote or missing ancestor is
+    /// still named in the resource's parents).
+    pub(crate) fn within(&self, es: &Entities, resource: &AgentId, anc: &AgentId) -> bool {
+        let Ok(req) = Request::new(
+            self.uid(anc.as_str()),
+            self.actions[3].clone(),
+            self.uid(resource.as_str()),
+            Context::empty(),
+            None,
+        ) else {
+            return false;
+        };
+        self.authorizer.is_authorized(&req, &self.tree, es).decision() == Decision::Allow
     }
 
     /// Does `ps` allow `principal` every value of `slot` on `resource`? A partial
