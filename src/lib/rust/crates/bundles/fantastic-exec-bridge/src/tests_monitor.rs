@@ -13,12 +13,13 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 use tempfile::TempDir;
 
-/// Records every message it is sent.
+/// Records every message it is sent. Its `send` takes `client_id` as an AI agent's
+/// does (#920: required) — the exec agent names itself as the client.
 #[derive(Default, Clone)]
 struct Ear(Arc<Mutex<Vec<(Instant, String)>>>);
 
 fantastic_kernel::stand_in_verbs!(ear_verbs {
-    SendV "send" { text: Option<String> },
+    SendV "send" { text: Option<String>, client_id: String },
 });
 
 #[async_trait]
