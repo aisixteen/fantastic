@@ -72,13 +72,13 @@ async fn drive(rig: &mut Rig) -> Result<(String, Option<String>)> {
     // the three wired hits are in the mixer's own count (10 s is the guard); the unwired one has no
     // event of its own that says it did NOT arrive (NO EVENT: an absence has no mark): the page's next frames are its turn to
     rp.until_fn(10.0, || async {
-        let c = rig.web_call("canvas_root", "mixer", json!({"type": "state"})).await?;
+        let c = rig.page_call("canvas_root", "mixer", json!({"type": "state"})).await?;
         Ok(c["counts"].as_object().is_some_and(|m| m.len() >= 3))
     })
     .await?;
     rp.frames(12).await?;
     // what reached the mixer: its own count, asked through the canvas
-    let counts = rig.web_call("canvas_root", "mixer", json!({"type": "state"})).await?;
+    let counts = rig.page_call("canvas_root", "mixer", json!({"type": "state"})).await?;
     rig.close_page(rp).await?;
     Ok((said, counts.get("counts").filter(|c| c.is_object()).map(Value::to_string)))
 }

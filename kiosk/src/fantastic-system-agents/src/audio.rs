@@ -196,7 +196,6 @@ impl Default for AudioBundle {
 }
 
 mod declared {
-    use fantastic_kernel::declared::web::WebCall;
     use schemars::JsonSchema;
     use serde::{Deserialize, Serialize};
 
@@ -251,7 +250,6 @@ mod declared {
     fantastic_kernel::verbs! {
         "state" => State,
         "boot" => Boot,
-        "web_call" => WebCall,
         "set_volume" => SetVolume,
         "set_mute" => SetMute,
         "set_default" => SetDefault,
@@ -289,16 +287,7 @@ impl Handler for AudioBundle {
         call: Verbs,
         kernel: &Arc<Kernel>,
     ) -> Result<Reply, BundleError> {
-        // a renderer's `web_call` is answered as the verb it names
-        let call = match call {
-            Verbs::WebCall(w) => match driver::web_call::<Verbs>(agent_id, w, &VERBS) {
-                Ok(inner) => inner,
-                Err(refused) => return Ok(Some(refused)),
-            },
-            call => call,
-        };
         let reply = match call {
-            Verbs::WebCall(_) => driver::refusal("unhandled", "web_call: a web_call does not nest"),
             Verbs::Boot(_) => self.boot(agent_id, kernel).await,
             Verbs::State(_) => self.state(agent_id).await,
             Verbs::Reflect(_) => {

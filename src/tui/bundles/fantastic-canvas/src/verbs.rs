@@ -6,9 +6,6 @@ use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::{Map, Value};
 
-/// The web side: the page's frame controls and the canvas renderer's calls (`super::page`).
-pub use fantastic_kernel::declared::web::WebCall;
-
 /// The kernel starts the canvas: it checks its state against its children (entries with no child dropped, children with no entry placed) and from here on follows its children's create, update and delete on its own inbox. Idempotent. Answers {following: true}.
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -21,6 +18,8 @@ pub struct Create {
     /// The child: `handler_module`, `id` (optional) and its own record fields; no parent or grants of the caller's.
     #[schemars(schema_with = "child_record")]
     pub record: ChildRecord,
+    /// Where the new cell sits on the canvas (`x`, `y`, `w`, `h`).
+    pub meta: Option<Map<String, Value>>,
 }
 
 /// A child's record as the declared schema decodes it: the two fields the create itself
@@ -116,6 +115,8 @@ pub struct Spawn {
     /// Any grant key: more egress for the AI.
     #[serde(default)]
     pub peer_grants: Map<String, Value>,
+    /// Where the new cell sits on the canvas (`x`, `y`, `w`, `h`).
+    pub meta: Option<Map<String, Value>>,
 }
 
 /// Record the dialog of a cell's AI (its rows are already in the project's memory store); it outlives the cell. Returns {kept, name}.
@@ -161,6 +162,8 @@ pub struct Reopen {
     /// As `spawn`'s.
     #[serde(default)]
     pub peer_grants: Map<String, Value>,
+    /// As `spawn`'s.
+    pub meta: Option<Map<String, Value>>,
 }
 
 /// A CHILD canvas `canvas_<name>` of this one, shown here as a cell: deleting this canvas deletes it. Its own cells and its own state. Open it at the page URL with `?canvas=<id>`. Returns {id}.
@@ -204,10 +207,112 @@ pub struct ConfigureMcp {
     pub key: Option<String>,
 }
 
+/// The canvas as the page draws it. Returns {canvas, display_name, cells, order, bg, skin, terminal_renderer}.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct State {}
+
+/// Place and size a cell. Returns the update's reply.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Move {
+    /// A cell of this canvas.
+    #[schemars(length(min = 1))]
+    pub id: String,
+    /// Its left edge.
+    pub x: f64,
+    /// Its top edge.
+    pub y: f64,
+    /// Its width.
+    pub w: f64,
+    /// Its height.
+    pub h: f64,
+}
+
+/// Lock a cell against delete, or unlock it; the asker's change, judged by its lines. Returns the update's reply.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Lock {
+    /// A cell of this canvas.
+    #[schemars(length(min = 1))]
+    pub id: String,
+    /// True locks it.
+    pub on: bool,
+}
+
+/// Hide a cell. Returns {id, place}.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Hide {
+    /// A cell of this canvas.
+    #[schemars(length(min = 1))]
+    pub id: String,
+}
+
+/// Show a hidden cell again. Returns {id, place}.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Show {
+    /// A cell of this canvas.
+    #[schemars(length(min = 1))]
+    pub id: String,
+}
+
+/// Minimize a cell, or restore it (a toggle; it clears `max`). Returns {id, place}.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Min {
+    /// A cell of this canvas.
+    #[schemars(length(min = 1))]
+    pub id: String,
+}
+
+/// Maximize a cell, or restore it (a toggle; it clears `min`). Returns {id, place}.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Max {
+    /// A cell of this canvas.
+    #[schemars(length(min = 1))]
+    pub id: String,
+}
+
+/// Set the canvas's background. Returns {bg}.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Bg {
+    /// The background's source; absent, none.
+    pub source: Option<String>,
+}
+
+/// Set the canvas's skin. Returns {skin}.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Skin {
+    /// The skin's name; absent, the default.
+    pub name: Option<String>,
+}
+
+/// How the canvas's terminals draw. Returns {terminal_renderer}.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TerminalRenderer {
+    /// `auto`, `webgl` or `dom`.
+    pub value: String,
+}
+
 fantastic_kernel::verbs! {
     texts: crate::SCHEMA_TEXTS;
     "boot" => Boot,
-    "web_call" => WebCall,
+    "state" => State,
+    "move" => Move,
+    "lock" => Lock,
+    "hide" => Hide,
+    "show" => Show,
+    "min" => Min,
+    "max" => Max,
+    "bg" => Bg,
+    "skin" => Skin,
+    "terminal_renderer" => TerminalRenderer,
     "create" => Create,
     "delete" => Delete,
     "presets" => Presets,

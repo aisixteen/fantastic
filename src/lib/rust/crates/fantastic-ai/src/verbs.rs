@@ -1229,18 +1229,9 @@ where
         provider: Arc::clone(&provider_for),
         cfg,
     });
-    // THE WEB SIDE: a renderer's `web_call` is one of the chat's own verbs (answered
-    // below, as that verb) or answered by the route itself ([`crate::web`])
-    let call = match call {
-        Call::WebCall(w) => match crate::web::route(agent_id, w, kernel).await {
-            crate::web::Route::Own(own) => own,
-            crate::web::Route::Answered(reply) => return Ok(reply),
-        },
-        own => own,
-    };
     let reply = match call {
-        // a web_call never routes to another web_call: no own type is `web_call`
-        Call::WebCall(w) => fantastic_kernel::declared::web::unknown_web(agent_id.as_str(), &w.payload.r#type, &crate::web::known()),
+        // this chat's own questions, asked of the person as the chat ([`crate::web`])
+        Call::Inquiries(_) => crate::web::inquiries(agent_id, kernel).await,
         Call::Reflect(_) => crate::line_summary::with_line(agent_id, kernel, reflect()),
         Call::Boot(_) => boot(agent_id, kernel).await,
         Call::Send(a) => send(agent_id, &a, kernel, cfg).await?,

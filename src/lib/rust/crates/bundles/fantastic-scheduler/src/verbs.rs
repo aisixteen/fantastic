@@ -123,9 +123,6 @@ fn hundred() -> u64 {
     100
 }
 
-/// The web side: its renderer's `agent.call(payload)`.
-pub use fantastic_kernel::declared::web::WebCall;
-
 fantastic_kernel::verbs! {
     texts: crate::SCHEMA_TEXTS;
     "boot" => Boot,
@@ -137,5 +134,4 @@ fantastic_kernel::verbs! {
     "resume" => Resume,
     "tick_now" => TickNow,
     "history" => History,
-    "web_call" => WebCall,
 }

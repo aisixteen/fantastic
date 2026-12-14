@@ -5,9 +5,8 @@ model from its plug (`BACKEND=…`, `e2e/backends`). The fixture is the PRODUCT:
 the canvas rig builds `fantastic-tui` with the plug's feature, a
 throwaway `FANTASTIC_HOME`, `fantastic canvas` in a fresh dir
 (seeded as the product stores it), and drives a real headless Chrome over CDP.
-Evidence is the host's own stream (`[<n>] <agent> call <verb>`; the page's only
-call is the opened canvas's `web_call`), the disk, the canvas's state (`web_call
-state`), and the page's DOM (each frame's renderer in its frame body's shadow root).
+Evidence is the host's own stream (`[<n>] <agent> call <verb>`; the page calls the
+agents' own verbs), the disk, the canvas's state (`state`), and the page's DOM (each frame's renderer in its frame body's shadow root).
 
 ARTIFACTS: `src/tui/e2e/runs/<CANVAS_E2E_STAMP or time>/<id>/` — host.log, the
 project dir, the page's final DOM, page errors, summary.json. Gitignored; wipe
@@ -43,8 +42,8 @@ with `src/tui/e2e/wipe.sh`.
 | E63 `prompt_file` | scripted (a stub model): `prompt.md` seeded in the prompt_file bridge's folder with the default placeholders, the first pass's block is the default, the AI names the file, an edit is the block on the next pass with its id still filled; records never persist through the prompt bridge | owner 2026-10-08: the project's system block |
 | E64 `mcp_config` | scripted: a `.mcp.json` (in the mcp_config bridge's folder) with another server (nothing created outside `.fantastic`); after boot it also holds `fantastic` → this binary + `[mcp]`, the other server and key order kept, a reboot leaves it byte-identical, no `mcp_config_error` | owner 2026-10-08: the mcp leg keeps .mcp.json |
 | E78 `fit` | scripted: a panel's renderer sizes its frame to what it draws (`ctx.fit`, open point O5) — a 640×360 box (two panels) and a paragraph wrapped at `max_width: 400` — the frame that size, nothing overflowing, the canvas state holding it; a fit of no agent refused | owner 2026-10-13: fit to content, a verb an AI can call | scripted |
-| E138 `headless_web` | scripted: after one `canvas` run, `fantastic --headless` in the same folder serves the recorded `web` on its port: the canvas page, the canvas's socket `/canvas_root/ws` (a `web_call` answers) and a second agent's route (`static_files`) on the one host | #560: the web host is the core listener | scripted |
-| E139 `ws_route` | scripted: the canvas's `canvas_ws` (the catch-all, `/canvas_root/ws`: `web_call` only) and a second `web_ws` leg with `route: /page_ws/ws` on one host both connect and call; the second answers as itself | #559: a literal route per page | scripted |
+| E138 `headless_web` | scripted: after one `canvas` run, `fantastic --headless` in the same folder serves the recorded `web` on its port: the canvas page, the canvas's socket `/canvas_root/ws` (a call answers) and a second agent's route (`static_files`) on the one host | #560: the web host is the core listener | scripted |
+| E139 `ws_route` | scripted: the canvas's `canvas_ws` (the catch-all, `/canvas_root/ws`: any verb under `canvas_root`) and a second `web_ws` leg with `route: /page_ws/ws` on one host both connect and call; the second answers as itself | #559: a literal route per page | scripted |
 | E142 `bounded_stop` | scripted (a stub model that never answers): SIGTERM with the model call in flight exits 0 after the quiet period (≥ 9 s, < 15 s; the kernel's bound alone, no page flush), lock and run file removed; SIGTERM twice exits 1 at once, lock and run file removed | #562: a bounded stop | scripted |
 | E153 `launcher_seed` | scripted: each kernel mode (`--headless`, `canvas`, `mcp`) in a fresh folder gets the stock tree from the launcher (no `web_loader` / `canvas_garage_loader`); a one-shot (no argument, `send`, a refused line) writes nothing; the test-only embedder example (`examples/embedder.rs`: the launcher plus ONE YAML blueprint) with `--statedir` far from the cwd and `--workdir`: stock tree and its record on disk and in the live `list_agents`, no `.fantastic` in the cwd or the work folder | #555: the launcher seeds | scripted |
 | E154 `headless_port` | scripted: `--headless --port N --host 127.0.0.1` moves the recorded `web` onto N and serves its page, a restart with no flags reuses N; a `web` with no port picks a free one once, records it and reuses it | #580: embedders boot through the lib | scripted |
@@ -58,7 +57,7 @@ run on the canvas rig like the rows above.
 | id | capability | inferred from | kind |
 |---|---|---|---|
 | E89 `file_tree` | scripted: a live file tree and previewer — a file made, changed and removed on disk shows (tree, pinned preview) without a reload; an AI-style select (`update_agent` of the follower's `path`) moves the selection and a follower renders the Markdown; an agent folder has a badge, its `agent.yaml` and, by the ⇄ chip, the live agent; edit and ⌘S/Ctrl-S reach the disk and another preview; a change on disk under unsaved edits is a loud conflict (nothing overwritten, a save by keys refused, Reload); no watch is left once the cells close (the canvas's `hide`), and none once the view agents are deleted | #106: the file tree, previewer and editor | scripted |
-| E93 `reflect_view` | scripted: an agent whose bundle names a `renderer` is drawn by it (the canvas's `web_call renderer` carries the body the frame shows; `update_agent {renderer}` redraws it) | #483: renderers are resolved from the agent | scripted |
+| E93 `reflect_view` | scripted: an agent whose bundle names a `renderer` is drawn by it (the kernel's `renderer {id}` carries the body the frame shows; `update_agent {renderer}` redraws it) | #483: renderers are resolved from the agent | scripted |
 
 
 ## Results — 2026-10-01, vLLM qwen3.8-27b, 2 lanes (the latest run of each)

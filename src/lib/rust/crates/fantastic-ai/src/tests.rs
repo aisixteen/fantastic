@@ -5269,7 +5269,7 @@ fn the_chat_declares_its_verbs_each_with_what_it_does() {
             "fork_points",
             "watch",
             "unwatch",
-            "web_call",
+            "inquiries",
         ]
     );
     for v in crate::declared::chat::VERBS {
@@ -6886,7 +6886,7 @@ mod restart;
 /// Inline agent views in a chat (#339).
 #[path = "tests_embed.rs"]
 mod tests_embed;
-/// The chat's web side: `web_call` from its renderer.
+/// The chat's web side: its renderer's calls of its own verbs.
 #[path = "tests_web.rs"]
 mod tests_web;
 /// Cache use from stored rows (#781).

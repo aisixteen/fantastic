@@ -1,9 +1,9 @@
 // exec_bridge's renderer: the page's own terminal (xterm in ctx.root, the shared WebGL
-// atlas), driving this agent through its `web_call` (start, write, ack, resize, status,
+// atlas), driving this agent by its own verbs (start, write, ack, resize, status,
 // output, paste_image, interrupt). The page's terminal service is the whole drawing, but
 // for THE AGENT'S HEAD (#1002): a strip over the terminal's top with the agent's live pipe
 // jobs, one line each (the job's id, its command, how long it has run, its state, its last
-// output line). The head reads the agent's own `status` (its web_call) and is kept live by
+// output line). The head reads the agent's own `status` and is kept live by
 // the agent's own job events (`ctx.agent.on`: `job_started`, `progress`, `job_done`); an
 // ended job leaves. A PTY job is the terminal itself, not a line of the head. No job: no head.
 

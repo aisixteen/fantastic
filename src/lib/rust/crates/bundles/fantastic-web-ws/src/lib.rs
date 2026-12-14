@@ -14,8 +14,8 @@
 //!
 //! Every socket runs as this leg, whatever page it serves: a canvas page, or any
 //! agent whose bundle declares a `renderer`, opened at its own URL. Its `can` lines
-//! are what the page reaches (`canvas_ws`: `web_call`, `reflect` and `watch` on the
-//! `canvas_root` subtree).
+//! are what the page reaches (`canvas_ws`: any verb, `*`, on the `canvas_root`
+//! subtree: the page calls an agent's own verbs directly).
 
 #![deny(missing_docs)]
 

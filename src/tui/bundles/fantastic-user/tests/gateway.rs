@@ -1,5 +1,5 @@
 //! The `user` bundle against a real in-memory kernel (the real gate, the real
-//! secret marks). The fakes: a canvas whose `web_call {type: "state"}` answers fixed
+//! secret marks). The fakes: a canvas whose `state` answers fixed
 //! cells, and an echo agent that answers with what it was given.
 
 use async_trait::async_trait;
@@ -13,7 +13,7 @@ use serde_json::{json, Value};
 use std::sync::Arc;
 
 fantastic_kernel::stand_in_verbs!(canvas_verbs {
-    WebCall "web_call" { payload: serde_json::Value },
+    State "state" {},
 });
 
 /// A canvas whose state holds three cells: `near` at the origin, `far` away, `hidden_one`
@@ -43,7 +43,7 @@ impl Handler for Canvas {
     ) -> Result<Reply, BundleError> {
         let place = |x: i32, y: i32, hidden: bool| json!({"x": x, "y": y, "w": 100, "h": 50, "hidden": hidden, "min": false, "max": false});
         Ok(Some(match call {
-            canvas_verbs::Call::WebCall(w) if w.payload["type"] == "state" => json!({
+            canvas_verbs::Call::State(_) => json!({
                 "canvas": id.as_str(),
                 "cells": [
                     {"id": "far", "display_name": "far", "handler_module": "x.tools", "place": place(500, 500, false)},
@@ -51,7 +51,6 @@ impl Handler for Canvas {
                     {"id": "hidden_one", "display_name": "h", "handler_module": "x.tools", "place": place(103, 0, true)},
                 ],
             }),
-            canvas_verbs::Call::WebCall(_) => json!({"error": "no such type", "reason": "unhandled"}),
             canvas_verbs::Call::Reflect(_) => json!({"id": id.as_str(), "sentence": "a canvas"}),
         }))
     }

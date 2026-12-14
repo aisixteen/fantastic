@@ -4,7 +4,7 @@
 //! canvas (`canvas_root`) with its place (x/y/w/h; the canvas reaches its
 //! children by position: no grant fields); each frame draws the bundle's renderer
 //! (`fantastic-system-agents/src/renderers/<id>.js`) in the frame body's shadow root, its
-//! controls the agent's own `web_call` (`ctx.agent.call`). The OS ports are Linux's, so a
+//! controls call the agent's own verbs (`ctx.agent.call`). The OS ports are Linux's, so a
 //! fixture state is pushed as the agent's own `state` event (the operator's emit, what the
 //! agent does itself after a change): the cell draws it without any OS.
 //!
@@ -230,8 +230,8 @@ async fn body(rig: &Rig, src: &Path, facts: &BTreeMap<String, (String, Vec<Strin
                 ),
             };
             let clicked = truthy(&cell_js(pg, a, &act).await?);
-            // the renderer's `web_call` is the transport; the agent's own call of the verb follows it:
-            // the host log's own file events end the wait (the guard bounds a miss)
+            // the renderer calls the agent's own verb directly: the host log's own file events
+            // end the wait (the guard bounds a miss)
             let log = rig.log.clone();
             let from_log = |log: &Path| -> Vec<(String, String)> { host_calls(&read_lossy(log), a).into_iter().skip(before).collect() };
             fantastic_e2e::fswatch::until(&rig.log, || from_log(&log).iter().any(|(_, v)| v == verb), 10.0).await;
@@ -240,7 +240,7 @@ async fn body(rig: &Rig, src: &Path, facts: &BTreeMap<String, (String, Vec<Strin
             let own = &facts[a].1;
             r.set(
                 &format!("4 {a}: {verb} is called on {a}, a verb of its view"),
-                clicked && got.iter().any(|(_, v)| v == verb) && got.iter().filter(|(_, v)| v != "web_call").all(|(_, v)| own.contains(v)),
+                clicked && got.iter().any(|(_, v)| v == verb) && got.iter().all(|(_, v)| own.contains(v)),
             );
             let err = cell_until(pg, a, "(document.getElementById('err')?.textContent||'').length > 0", 10.0).await?;
             r.set(&format!("4b {a}: {verb} refused, the cell shows the err line"), err);

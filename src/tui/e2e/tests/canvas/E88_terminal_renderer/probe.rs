@@ -161,12 +161,12 @@ struct Scene<'a> {
 }
 
 impl Scene<'_> {
-    /// The canvas's `terminal_renderer`: set it (`web_call terminal_renderer {value}`) when
+    /// The canvas's `terminal_renderer`: set it (`terminal_renderer {value}`) when
     /// `set` names one, then the canvas state's choice, the set reply's fields over it. What
     /// draws (`in_use`) is the page's: each caller reads it off the frames' `dataset.renderer`.
     async fn view(&self, set: Option<&str>) -> Result<Value> {
         let reply = match set {
-            Some(v) => self.rig.web_call(CANVAS, CANVAS, json!({"type": "terminal_renderer", "value": v})).await?,
+            Some(v) => self.rig.page_call(CANVAS, CANVAS, json!({"type": "terminal_renderer", "value": v})).await?,
             None => json!({}),
         };
         let st = self.rig.canvas_state(CANVAS).await?;

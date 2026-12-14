@@ -6,7 +6,7 @@
 //! │   └── static_files    file_bridge view   THE files every view's cells load:
 //! │                                          GET /static_files/file/<path>
 //! ├── web                 web.tools          the HTTP host, loopback, `port` picked once
-//! │   ├── canvas_ws       web_ws.tools       the page's leg: web_call, reflect, watch on canvas_root
+//! │   ├── canvas_ws       web_ws.tools       the page's leg: any verb (`*`) on canvas_root
 //! │   ├── canvas_page     canvas_page.tools  THE CANVAS PAGE, embedded in the binary
 //! │   └── mcp             web_mcp.tools      the coding CLI's leg
 //! └── canvas_root         canvas.tools       THE USER SPACE: the main canvas (`main: true`)
@@ -21,9 +21,9 @@
 //! canvas: `/canvas_page/file/index.html?canvas=<id>`, and its socket
 //! (`/<canvas id>/ws`) runs as the page's leg, `canvas_ws`.
 //!
-//! THE PAGE'S LEG HOLDS ONE LINE: `web_call`, `reflect` and `watch` on the `canvas_root`
-//! subtree (no canvas isolation: any page may `web_call` any agent in any canvas, the
-//! user's responsibility). `web`, its parent, holds the same reach (its cap). No code
+//! THE PAGE'S LEG HOLDS ONE LINE: any verb (`*`) on the `canvas_root` subtree (no canvas
+//! isolation: any page may call any verb of any agent in any canvas, the user's
+//! responsibility). `web`, its parent, holds the same reach (its cap). No code
 //! writes a line: the blueprint seeds them, and a canvas `new_canvas` makes (`fantastic_canvas::tree`) holds its
 //! parent's create line, on itself (`child_canvas_lines`), and nothing else.
 //!
@@ -606,7 +606,7 @@ mod blueprint_grant_tests {
 
     /// The page's leg reads the exec agents the agent list shows (`status`, `watch`: the job
     /// counts and the exec head, #1002), the schedulers (`list`) and the cells of the main
-    /// canvas (`status`, `list`) and no `web_call` on `exec`; the coding CLI's leg gets none of it.
+    /// canvas (`status`, `list`) and no other verb on `exec`; the coding CLI's leg gets none of it.
     #[test]
     fn the_page_reads_exec_status_and_scheduler_lists_and_follows_their_events() {
         let k = blueprint_kernel();
@@ -618,7 +618,7 @@ mod blueprint_grant_tests {
                 assert!(!may(&k, "canvas_ws", verb, target), "canvas_ws: no {verb} on {target}");
             }
         }
-        assert!(!may(&k, "canvas_ws", "web_call", "exec"), "no web_call on user/exec");
+        assert!(!may(&k, "canvas_ws", "run", "exec"), "no run on user/exec");
         // a scheduler or an exec agent the canvas holds, by the canvas's line
         stand_up(&k, &[serde_json::json!({"id": "sched_1", "handler_module": "scheduler.tools"}), serde_json::json!({"id": "term_1", "handler_module": "exec_bridge.tools"})], "canvas_root");
         assert!(may(&k, "canvas_ws", "list", "sched_1"));
@@ -750,33 +750,24 @@ mod blueprint_grant_tests {
         }
         // the person answers through the page's leg (#918), nothing else on `user`
         assert!(may(&k, "canvas_ws", "answer_inquiry", "user"));
-        for verb in ["inquiry", "inquiries", "web_call", "reflect"] {
+        for verb in ["inquiry", "inquiries", "reflect"] {
             assert!(!may(&k, "canvas_ws", verb, "user"), "no {verb}");
         }
     }
 
     #[test]
-    fn the_pages_leg_calls_web_call_and_reflect_on_the_canvas_root_subtree() {
+    fn the_pages_leg_calls_any_verb_on_the_canvas_root_subtree_and_the_sidebar() {
         let k = blueprint_kernel();
-        for target in ["canvas_root", "canvas_garage", "cell_1"] {
-            for verb in ["web_call", "reflect", "watch"] {
+        // a listed verb is callable on every agent under the line's target: `*` lists them all
+        for target in ["canvas_root", "canvas_garage", "cell_1", "sidebar", "kernels", "agents"] {
+            for verb in ["state", "move", "start", "tree", "boot", "reflect", "watch"] {
                 assert!(may(&k, "canvas_ws", verb, target), "{verb} on {target}");
             }
         }
-        // the canvas itself: its calls only
-        assert!(!may(&k, "canvas_ws", "send", "canvas_root"), "nothing else on the canvas");
-        // the sidebar and its lists, beside the canvas: drawn by their own renderers (#904)
-        for target in ["sidebar", "kernels", "agents"] {
-            for verb in ["web_call", "reflect", "watch"] {
-                assert!(may(&k, "canvas_ws", verb, target), "{verb} on {target}");
-            }
-            assert!(!may(&k, "canvas_ws", "send", target), "nothing else on {target}");
-            assert!(!may(&k, "canvas_ws", "delete_agent", target), "no CRUD on {target}");
-        }
-        // nothing outside the canvases
+        // nothing outside the canvases and the sidebar
         for target in ["user", "page_credentials", "cli_credentials", "memory", "exec", "home", "files", ROOT] {
             assert!(!may(&k, "canvas_ws", "send", target), "send on {target}");
-            assert!(!may(&k, "canvas_ws", "web_call", target), "web_call on {target}");
+            assert!(!may(&k, "canvas_ws", "state", target), "state on {target}");
             assert!(!may(&k, "canvas_ws", "reflect", target), "reflect on {target}");
             // `exec` is read and followed for its job count (#1002)
             assert_eq!(may(&k, "canvas_ws", "watch", target), target == "exec", "watch on {target}");

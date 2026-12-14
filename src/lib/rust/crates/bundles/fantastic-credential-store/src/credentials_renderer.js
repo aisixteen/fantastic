@@ -1,11 +1,11 @@
 // credential_store's renderer (`export function mount(ctx)`): ref NAMES, hosts and field
-// NAMES. NEVER A VALUE: its `web_call` answers `list` (metadata only), never `get`;
+// NAMES. NEVER A VALUE: it calls `list` (metadata only), never `get`;
 // the model below keeps three
 // whitelisted things per ref, so nothing else of a reply can reach a row.
 // THE READ-ONLY VIEW BODY (one copy per renderer: a renderer is one module, no
 // imports): a header with ⟳, rows drawn as TEXT (never markup), and the agent's
 // PUBLISHED events as the live path — an event the view names reads it again.
-// `spec`: name (the body's class), load(call) (the reads, through web_call),
+// `spec`: name (the body's class), load(call) (the reads, its own verbs),
 // shape(data) → rows, events (the change events that read again), controls?(box,
 // {call, redraw}).
 const RO_CSS = `

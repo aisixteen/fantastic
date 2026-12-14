@@ -317,6 +317,11 @@ pub struct Unwatch {
     pub watcher: Option<String>,
 }
 
+/// The open questions this chat asked the person, read from the person as this chat. Returns the person's `inquiries` reply.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Inquiries {}
+
 /// An image of a `complete` request, as kept in the chat's store.
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -369,7 +374,6 @@ pub struct SetDefaultModel {
 /// Every verb of an AI chat: the entry the chat bundle's agents answer.
 pub mod chat {
     use super::*;
-    use fantastic_kernel::declared::web::WebCall;
 
     fantastic_kernel::verbs! {
         texts: crate::SCHEMA_TEXTS;
@@ -397,7 +401,7 @@ pub mod chat {
         "fork_points" => ForkPoints,
         "watch" => Watch,
         "unwatch" => Unwatch,
-        "web_call" => WebCall,
+        "inquiries" => Inquiries,
     }
 }
 

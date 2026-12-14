@@ -5,7 +5,7 @@ in WebKitGTK (the app on Linux, GNOME Web), where `auto` uses xterm's DOM
 renderer. WebKitGTK can back WebGL with a slow path that reports no error, so
 it is known by the webview: by the shell's flag
 (`__FANTASTIC_SHELL__.webview`), or else by the user agent. The canvas's
-`web_call terminal_renderer {value: auto | webgl | dom}` switches them live; the
+`terminal_renderer {value: auto | webgl | dom}` switches them live; the
 choice is the canvas state's `terminal_renderer`, and what draws (`in_use`) is each
 frame body's `dataset.renderer`. No check reads a `why`.
 

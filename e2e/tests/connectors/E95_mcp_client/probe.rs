@@ -111,7 +111,7 @@ async fn steps(hk: &mut HostKernel, fake: &Fake, work: &std::path::Path, c: &mut
     let verbs = d["verbs"].as_object().cloned().unwrap_or_default();
     let mut names: Vec<&str> = verbs.keys().map(String::as_str).collect();
     names.sort_unstable();
-    let mut want: Vec<&str> = ["reflect", "boot", "web_call"].iter().copied().chain(SERVED).collect();
+    let mut want: Vec<&str> = ["reflect", "boot"].iter().copied().chain(SERVED).collect();
     want.sort_unstable();
     c.need(names == want, format!("reflect mcp part=docs: {names:?} ({})", if verbs.is_empty() { short(&d, 200) } else { String::new() }));
     c.need(verbs.get("get_weather").and_then(Value::as_str) == Some("args: city:string (req), days:int?, region:string? — Current weather for a city"),

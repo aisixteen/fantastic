@@ -65,13 +65,13 @@ fn last_tick(text: &str) -> i64 {
     re.captures_iter(text).filter_map(|c| c[1].parse::<i64>().ok()).max().unwrap_or(0)
 }
 
-/// The terminal's own `web_call` types (`status`, `ack`), as its renderer sends them, through the canvas socket.
+/// The terminal's own verbs (`status`, `ack`), as its renderer sends them, through the canvas socket.
 async fn count(rig: &Rig) -> Result<Value> {
-    let st = rig.web_call("canvas_root", CELL, json!({"type": "status"})).await?;
+    let st = rig.page_call("canvas_root", CELL, json!({"type": "status"})).await?;
     let job = st["jobs"].as_array().and_then(|js| js.iter().find(|j| j["pty"].as_bool().unwrap_or(false) && j["status"] == "running")).map(|j| j["job_id"].clone());
     match job {
         None => Ok(json!({"error": "no running job", "status": st})),
-        Some(job) => rig.web_call("canvas_root", CELL, json!({"type": "ack", "job_id": job, "chars": 0})).await,
+        Some(job) => rig.page_call("canvas_root", CELL, json!({"type": "ack", "job_id": job, "chars": 0})).await,
     }
 }
 

@@ -324,39 +324,9 @@ fn renderer_is_declared() {
     use fantastic_kernel::bundle::Handler;
     let src = Handler::renderer(&MailBundle::default(), &Map::new()).expect("a renderer");
     assert!(src.contains("export function mount(ctx)"), "{src}");
-    assert!(src.contains("ctx.agent.call(p)"), "it reads through its web_call: {src}");
+    assert!(src.contains("ctx.agent.call(p)"), "it calls its own verbs: {src}");
     assert!(src.contains("ctx.agent.reflect()"), "its reflect is the plain one: {src}");
     assert!(!src.contains("type: \"reflect\""), "{src}");
-}
-
-#[tokio::test]
-async fn web_call_list_answers_like_list() {
-    let r = rig().await;
-    let direct = send(&r.kernel, json!({"type": "list", "mailbox": "INBOX", "unseen": true, "limit": 100})).await.result;
-    let web = send(&r.kernel, json!({"type": "web_call", "payload": {"type": "list", "mailbox": "INBOX", "unseen": true, "limit": 100}})).await.result;
-    assert_eq!(web, direct);
-    assert_eq!(web["messages"].as_array().map(Vec::len), Some(2), "{web}");
-    // the list's own gate holds: a mailbox outside the record is refused
-    let out = send(&r.kernel, json!({"type": "web_call", "payload": {"type": "list", "mailbox": "Secret"}})).await.result;
-    assert!(out.get("reason").is_some(), "{out}");
-}
-
-#[tokio::test]
-async fn web_call_inquiries_answers_like_inquiries() {
-    let r = rig().await;
-    let direct = send(&r.kernel, json!({"type": "inquiries"})).await.result;
-    let web = send(&r.kernel, json!({"type": "web_call", "payload": {"type": "inquiries"}})).await.result;
-    assert_eq!(web, direct);
-}
-
-#[tokio::test]
-async fn web_call_unknown_type_is_refused() {
-    let r = rig().await;
-    for ty in ["send", "mark", "fetch", "answer_inquiry", "web_call", "reflect"] {
-        let out = send(&r.kernel, json!({"type": "web_call", "payload": {"type": ty}})).await.result;
-        assert_eq!(out["reason"], json!("unhandled"), "{ty}: {out}");
-        assert!(out["hint"].as_str().unwrap().contains("list, inquiries"), "{ty}: {out}");
-    }
 }
 
 #[tokio::test]

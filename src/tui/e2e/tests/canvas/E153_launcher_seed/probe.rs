@@ -195,7 +195,7 @@ async fn run(rig: &mut Rig, r: &mut Checks, info: &mut Map<String, Value>) -> Re
             let recorded = until(&state, || web_port(&web).is_some(), 60.0, &mut proc).await;
             match web_port(&web).filter(|_| recorded) {
                 Some(port) => {
-                    let got = fantastic_e2e::browser::canvas::web_call(port, "canvas_root", "agents", json!({"type": "tree"}), 30.0).await?;
+                    let got = fantastic_e2e::browser::canvas::page_call(port, "canvas_root", "agents", json!({"type": "tree"}), 30.0).await?;
                     listed = ids_in(&got);
                     if listed.is_empty() {
                         info.insert("tree".into(), got);

@@ -2,8 +2,8 @@
 
 Add a verb: write the function, add it to fa.serve AND to the agent's record `verbs` (the
 two must match — the kernel refuses an agent whose hello differs).
-Its view is renderer.js: `ctx.agent.call({type: ...})` there is answered by the
-`web` handlers below (a web handler validates its own payload).
+Its view is renderer.js: `ctx.agent.call({type: ...})` there calls these same verbs
+(a handler validates its own payload).
 """
 import fantastic_agent as fa
 
@@ -21,4 +21,4 @@ def bump(p):
     return {"count": count}
 
 
-fa.serve({"hello": hello, "count": bump}, web={"hello": hello, "count": bump})
+fa.serve({"hello": hello, "count": bump})

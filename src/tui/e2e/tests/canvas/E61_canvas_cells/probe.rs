@@ -12,7 +12,7 @@
 //! d) `file tree` is a cell placed from the double-click (the canvas-list cell is
 //!    gone from the menu for now, owner 2026-10-09); every agent is a folder in it,
 //!    revealed by clicking the folders open;
-//! e) `new_canvas` (the canvas's `web_call`) makes a canvas of its own, opened by its
+//! e) `new_canvas` (the canvas's own verb) makes a canvas of its own, opened by its
 //!    URL (`?canvas=canvas_second`): its own record and state, empty;
 //! f) a py_agent bundle with a renderer runs an instance made on that canvas;
 //! g) `--headless canvas` is refused (`canvas` is headless already) and leaves the
@@ -161,7 +161,7 @@ async fn first(rig: &mut Rig, fake: &Path, r: &mut Map<String, Value>, info: &mu
     r.insert("tree_lists_backend".into(), json!(listed));
     info.insert("main_backend".into(), json!(backend));
     // e) a peer canvas — the canvas node's `new_canvas`, opened by its URL
-    let made = rig.web_call("canvas_root", "canvas_root", json!({"type": "new_canvas", "name": "second"})).await?;
+    let made = rig.page_call("canvas_root", "canvas_root", json!({"type": "new_canvas", "name": "second"})).await?;
     info.insert("new_canvas".into(), made.clone());
     pg.open(&rig.url_of(made["id"].as_str().unwrap_or(""))).await?;
     r.insert("peer_opened".into(), json!(ui.until(secs, || async { Ok(ui.state().await.is_ok_and(|s| s.canvas == PEER)) }).await?));

@@ -36,8 +36,8 @@ function cell(ws: Ws): { t: Turns; state(): { jobId: number | undefined; stopped
   return { t, state: () => ({ jobId, stopped }) };
 }
 
-/** The web_calls `s` carried, by their method. */
-const methods = (s: FakeSocket): string[] => s.frames("call").map((f) => String(((f["payload"] as Record<string, unknown>)["payload"] as Record<string, unknown>)["type"]));
+/** The calls `s` carried, by their verb. */
+const methods = (s: FakeSocket): string[] => s.frames("call").map((f) => String((f["payload"] as Record<string, unknown>)["type"]));
 
 /** The server answers the call `s` carried `i`-th (a turn sends its call a microtask on). */
 async function answer(s: FakeSocket, i: number, data: unknown): Promise<void> {

@@ -25,7 +25,7 @@ use std::path::{Path, PathBuf};
 /// The README's sections, in order; each must be present and say something.
 pub const SECTIONS: [&str; 4] = ["Problem", "Issue", "Tested", "Negative control"];
 
-/// One call of a scenario: a `web_call` the way the canvas page makes one.
+/// One call of a scenario: a call the way the canvas page makes one.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Call {

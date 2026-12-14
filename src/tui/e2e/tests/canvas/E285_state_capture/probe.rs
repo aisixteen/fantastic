@@ -48,7 +48,7 @@ async fn chat(rig: &Rig, i: usize) -> Result<()> {
     let x = 40 + 560 * (i64::try_from(i % 2)?);
     let y = 40 + 400 * (i64::try_from(i / 2)?);
     let made = rig
-        .web_call(
+        .page_call(
             CANVAS,
             CANVAS,
             json!({"type": "create", "record": {"id": format!("c{i}"), "handler_module": "vllm_backend.tools", "endpoint": "http://127.0.0.1:9", "model": "none",

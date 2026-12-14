@@ -3,7 +3,7 @@
 //! Why whole product: real clicks on the mcp tile add a server whose key stays in the credentials file, and the tools are read from a live MCP server.
 //!
 //! a) the double-click's `mcp connector` tile asks for the server (its add form);
-//! b) url + key → `add_mcp` (the canvas's `web_call`): an `mcp_client.tools` agent under
+//! b) url + key → `add_mcp` (the canvas's own verb): an `mcp_client.tools` agent under
 //!    `canvas_root`, naming its key's ref — the key itself on no record (it is in
 //!    the user's credentials file, bound to the server's host);
 //! c) the form gives way to the agent's view: its url, the server, its TOOLS;
@@ -38,7 +38,7 @@ async fn drive(rig: &mut Rig, fake: &Fake, r: &mut Map<String, Value>, info: &mu
     let (add, url_in, key_in) = (ui.at(&[Q::part("mcp-add")]), ui.at(&[Q::part("mcp-add"), Q::part("mcp-url")]), ui.at(&[Q::part("mcp-add"), Q::part("mcp-key")]));
     r.insert("form".into(), json!(pg.until_fn(10.0, || async { Ok(url_in.present().await? || !ui.prompts_asked().await?.is_empty()) }).await?));
     info.insert("asked".into(), json!(ui.prompts_asked().await?));
-    // b) url + key → add (the canvas's `add_mcp`, through its `web_call`)
+    // b) url + key → add (the canvas's `add_mcp`, called as the page calls it)
     if add.present().await? {
         url_in.type_text(&fake.url()).await?;
         key_in.type_text(&fake.key).await?;

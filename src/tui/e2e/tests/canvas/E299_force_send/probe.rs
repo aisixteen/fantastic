@@ -80,7 +80,7 @@ async fn run(rig: &mut Rig, stub: &Mock, r: &mut Checks, info: &mut Map<String, 
     rig.init(&[], &[], false).await?;
     let rp = rig.page(1400, 900, &[]).await?;
     // made while the page is open, as E297 and E298 do
-    rig.web_call(CANVAS, CANVAS, json!({"type": "create", "record": {"id": CHAT, "handler_module": "vllm_backend.tools", "endpoint": stub.url(), "model": "stub", "context_window": 32768, "max_tokens": 4096, "kv_slots": 4, "kv_overflow": "evict"}, "meta": {"x": 40, "y": 40, "w": 480, "h": 600}})).await?;
+    rig.page_call(CANVAS, CANVAS, json!({"type": "create", "record": {"id": CHAT, "handler_module": "vllm_backend.tools", "endpoint": stub.url(), "model": "stub", "context_window": 32768, "max_tokens": 4096, "kv_slots": 4, "kv_overflow": "evict"}, "meta": {"x": 40, "y": 40, "w": 480, "h": 600}})).await?;
     let res = drive(stub, &rp, r, info).await;
     let errs = page_errors(&rp.logs());
     rig.close_page(rp).await?;

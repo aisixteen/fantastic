@@ -2,11 +2,11 @@ import { decodeFrame, encodeFrame } from "./frame.ts";
 import type { Envelope } from "./frame.ts";
 
 // THE PAGE'S ONE SOCKET to the opened canvas: `ws://<host>/<canvas>/ws`. The page
-// sends two verbs only: `web_call` (a renderer's and the frame's calls) and the
-// kernel's plain `reflect` (read once per renderer, handed in as `ctx.reflect`).
+// calls an agent's own verbs directly (a renderer's and the frame's calls, and the
+// plain `reflect` read once per renderer, handed in as `ctx.reflect`), each judged by
+// the page leg's line on its target.
 //
-//   C→S {type:"call", target, payload:{type:"web_call", payload:{type,…}}, id}
-//   C→S {type:"call", target, payload:{type:"reflect", …flags}, id}
+//   C→S {type:"call", target, payload:{type, …args}, id}
 //   S→C {type:"reply", id, data}            data = the ACK {pid, status:"accepted"},
 //                                            or a refusal at launch (the whole answer)
 //   S→C {type:"event", payload:{type:"settle", re:id, status, data}}   the result
@@ -175,38 +175,38 @@ export class Ws {
     }
   }
 
-  /** `web_call` on `target` with `payload` ({type, …}): the settle's data, or the
-   *  refusal the launch answered. Never rejects. */
+  /** `target`'s own verb `payload.type` with its arguments ({type, …}): the settle's data,
+   *  or the refusal the launch answered. Never rejects. */
   call(target: string, payload: Record<string, unknown>): Promise<Answer> {
-    return this.sendCall(target, { type: "web_call", payload });
+    return this.sendCall(target, payload);
   }
 
-  /** The person's answer to question `re`: `answer_inquiry` on `person` (not a web method),
-   *  sent as the page's leg under its own line. Never rejects. */
+  /** The person's answer to question `re`: `answer_inquiry` on `person`, sent as the
+   *  page's leg under its own line. Never rejects. */
   answer(person: string, re: number, answer: unknown): Promise<Answer> {
     return this.sendCall(person, { type: "answer_inquiry", re, answer });
   }
 
-  /** `run` `argv` on the exec agent `target` (not a web method), sent as the page's leg
+  /** `run` `argv` on the exec agent `target`, sent as the page's leg
    *  under its own line: the settle's data (`{job_id, status, exit_code, lines}`), or the
    *  refusal. Never rejects. */
   run(target: string, argv: readonly string[]): Promise<Answer> {
     return this.sendCall(target, { type: "run", command: argv[0], args: argv.slice(1) });
   }
 
-  /** The exec agent `target`'s job table now: `status` on it (not a web method), sent as the
+  /** The exec agent `target`'s job table now: `status` on it, sent as the
    *  page's leg under its own line (#1002). Never rejects. */
   status(target: string): Promise<Answer> {
     return this.sendCall(target, { type: "status" });
   }
 
-  /** The scheduler `target`'s schedules now: `list` on it (not a web method), sent as the
+  /** The scheduler `target`'s schedules now: `list` on it, sent as the
    *  page's leg under its own line (#1002). Never rejects. */
   schedules(target: string): Promise<Answer> {
     return this.sendCall(target, { type: "list" });
   }
 
-  /** The kernel's own `reflect` of `target` (not a web method): what the page hands a
+  /** The kernel's own `reflect` of `target`: what the page hands a
    *  renderer as `ctx.reflect`. `args` are the reflect's own flags. Never rejects. */
   reflect(target: string, args: Record<string, unknown> = {}): Promise<Answer> {
     return this.sendCall(target, { ...args, type: "reflect" });

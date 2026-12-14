@@ -60,7 +60,7 @@ async fn drawn(ui: &Ui<'_>) -> Result<bool> {
 }
 
 async fn skin_ok(ui: &Ui<'_>, rig: &Rig, name: &str, light: bool) -> Result<bool> {
-    let set = rig.web_call(CANVAS, CANVAS, json!({"type": "skin", "name": name})).await?;
+    let set = rig.page_call(CANVAS, CANVAS, json!({"type": "skin", "name": name})).await?;
     if set.get("error").is_some() {
         return Ok(false);
     }
@@ -147,8 +147,8 @@ async fn scroll_kept(rig: &Rig, ui: &Ui<'_>, r: &mut Checks, info: &mut Map<Stri
     r.set("9b a wheel over the list scrolls it down", scrolled && n(&before, "top") > 300.0 && before["id"].is_string());
     // a new agent changes the tree: the list repaints
     // an agent above the first row in view is deleted (its rows leave the list above the reader's row); one is made below the list
-    let above = rig.web_call(CANVAS, CANVAS, json!({"type": "delete", "id": "c01"})).await?;
-    let below = rig.web_call(CANVAS, CANVAS, chat_named("c99")).await?;
+    let above = rig.page_call(CANVAS, CANVAS, json!({"type": "delete", "id": "c01"})).await?;
+    let below = rig.page_call(CANVAS, CANVAS, chat_named("c99")).await?;
     r.set("9c an agent above the view is deleted and one is made below it", above.get("error").is_none() && below.get("error").is_none());
     let row = ui
         .until(20.0, || async {
@@ -189,7 +189,7 @@ async fn narrow(rig: &mut Rig, r: &mut Checks, mut errs: Vec<String>) -> Result<
 async fn run(rig: &mut Rig, r: &mut Checks, info: &mut Map<String, Value>) -> Result<()> {
     // enough chats that the agents list scrolls
     for i in 0..30 {
-        let made = rig.web_call(CANVAS, CANVAS, chat(i)).await?;
+        let made = rig.page_call(CANVAS, CANVAS, chat(i)).await?;
         if made.get("error").is_some() {
             return Err(format!("could not make chat {i}: {made}").into());
         }

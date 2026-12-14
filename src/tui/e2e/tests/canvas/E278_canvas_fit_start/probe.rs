@@ -67,7 +67,7 @@ async fn body(rig: &mut Rig, pg: &Page, r: &mut Checks, info: &mut Map<String, V
 
 async fn run(rig: &mut Rig, r: &mut Checks, info: &mut Map<String, Value>, test: &str) -> Result<()> {
     let made = rig
-        .web_call(
+        .page_call(
             "canvas_root",
             "canvas_root",
             json!({"type": "create", "record": {"id": "a", "handler_module": "vllm_backend.tools", "endpoint": "http://127.0.0.1:9", "model": "none",
@@ -79,7 +79,7 @@ async fn run(rig: &mut Rig, r: &mut Checks, info: &mut Map<String, Value>, test:
     }
     // a second chat: the click of check 4 needs another chat row (a non-chat row is no cell the canvas can load)
     let made_b = rig
-        .web_call(
+        .page_call(
             "canvas_root",
             "canvas_root",
             json!({"type": "create", "record": {"id": "b", "handler_module": "vllm_backend.tools", "endpoint": "http://127.0.0.1:9", "model": "none",
@@ -89,7 +89,7 @@ async fn run(rig: &mut Rig, r: &mut Checks, info: &mut Map<String, Value>, test:
     if made_b.get("error").is_some() {
         return Err(format!("could not make b: {made_b}").into());
     }
-    let peer = rig.web_call("canvas_root", "canvas_root", json!({"type": "new_canvas", "name": "second"})).await?;
+    let peer = rig.page_call("canvas_root", "canvas_root", json!({"type": "new_canvas", "name": "second"})).await?;
     if peer["id"].as_str() != Some(PEER) {
         return Err(format!("no peer canvas: {peer}").into());
     }

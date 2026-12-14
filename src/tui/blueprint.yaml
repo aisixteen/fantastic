@@ -139,7 +139,7 @@ agents:
       "@root": {call: [reflect]}
       # the sidebar's lists, outside `user`'s tree: the cap for the page leg's lines on them
       # (the canvas's `renderer` serves what the leg may `reflect`, #904)
-      sidebar: {call: [web_call, reflect, watch]}
+      sidebar: {call: ["*"]}
     agents:
       # THE STORE. The kernel persists its records (YAML) only through a
       # file_bridge whose root is the store dir itself; without one it says "no
@@ -240,7 +240,7 @@ agents:
           # the cap of its legs' lines on the main canvas: canvas_ws's call and create, and
           # mcp's create (both of its named bundles are canvas_ws's too)
           canvas_root:
-            call: [web_call, reflect, watch, status, list]
+            call: ["*"]
             create:
               who: ["*"]
               what:
@@ -265,7 +265,7 @@ agents:
           # the static files it serves (`GET /static_files/file/<path>`, as itself)
           static_files: {call: [read_stream]}
           # the cap of canvas_ws's line on the sidebar (outside `user`'s tree, #904)
-          sidebar: {call: [web_call, reflect, watch]}
+          sidebar: {call: ["*"]}
           # the cap of canvas_ws's answer to the person's questions
           user: {call: [answer_inquiry]}
           # the cap of canvas_ws's one line on the coding agents' finder
@@ -275,9 +275,10 @@ agents:
         agents:
           # THE PAGE'S LEG. Every page socket runs as this leg (a canvas page, or any
           # agent whose bundle declares a renderer, opened at its URL). No canvas
-          # isolation: any page may `web_call` and `reflect` any agent in any canvas,
-          # and `watch` it: the canvas's own events (`frame`, `redraw`, `drop`) and a
-          # renderer's `agent.on` are the agent's emits.
+          # isolation: any page may call any verb of any agent in any canvas (`*`: its
+          # renderers call their agents' own verbs), and `watch` it: the canvas's own
+          # events (`frame`, `redraw`, `drop`) and a renderer's `agent.on` are the agent's
+          # emits.
           - id: canvas_ws
             handler_module: web_ws.tools
             can:
@@ -286,7 +287,7 @@ agents:
               # provider, a python agent, an MCP server, a sub-canvas): it deletes them and
               # locks them by the same line (#917)
               canvas_root:
-                call: [web_call, reflect, watch, status, list]
+                call: ["*"]
                 create:
                   who: ["*"]
                   what:
@@ -312,7 +313,7 @@ agents:
                     view_group.tools: {layout: "*", display_name: "*", delete_lock: "*"}
               page_credentials: {call: [set]}
               # the sidebar beside the canvas: its lists draw by their own renderers (#904)
-              sidebar: {call: [web_call, reflect, watch]}
+              sidebar: {call: ["*"]}
               # the person's answer to a chat's question: the page sends it, never a chat (#918)
               user: {call: [answer_inquiry]}
               # the '+' popup's coding agents: the one line the `programs` agent runs

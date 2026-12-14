@@ -236,6 +236,11 @@ pub struct OpenView {
 #[serde(deny_unknown_fields)]
 pub struct Watch {}
 
+/// The kernel's `reflect {detail: full}`, sent on AS THIS VIEW under its own lines (the agent names of the view's header). No args. Answered by a view only.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct KernelReflect {}
+
 /// Show where a path inside this folder view sits: the folders to open on the way down. Returns {revealed, folder_path, dirs}, or not_found when nothing is there. Answered by a folder view only.
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]

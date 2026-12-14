@@ -3129,7 +3129,7 @@ async fn while_draining_a_fork_is_refused_and_a_keepalive_fork_is_not() {
     }
 }
 
-// ─── `meta` on the read; `web_call` ───
+// ─── `meta` on the read ───
 
 /// A rooted kernel of bare agents: `canvas` (its child `cell`) and `other`, all
 /// holding no line.
@@ -3176,99 +3176,6 @@ async fn reflect_takes_meta_and_sends_nothing() {
             assert!(!ty.starts_with("agent_"), "a read sent {ty}");
         }
     }
-}
-
-#[test]
-fn web_call_declares_payload_type() {
-    use crate::declared::web::{unknown_web, WebCall};
-    let verb = crate::verbs::Verb::of::<WebCall>("web_call", &crate::test_support::NO_TEXTS);
-    let s = verb.schema();
-    assert_eq!(s["required"], json!(["payload"]), "{s}");
-    let inner = &s["properties"]["payload"];
-    assert!(
-        inner["required"].as_array().is_some_and(|r| r.contains(&json!("type"))),
-        "{s}"
-    );
-    assert!(crate::verbs::validate("web_call", s, &json!({"type": "web_call", "payload": {"x": 1}})).is_err());
-    assert!(crate::verbs::validate("web_call", s, &json!({"type": "web_call", "payload": {"type": "draw", "x": 1}})).is_ok());
-    let typed: WebCall = serde_json::from_value(json!({"payload": {"type": "draw", "x": 1}})).unwrap();
-    assert_eq!(typed.payload.r#type, "draw");
-    assert_eq!(typed.payload.rest.get("x"), Some(&json!(1)));
-    assert!(serde_json::from_value::<WebCall>(json!({"payload": {"x": 1}})).is_err());
-    let r = unknown_web("cell", "nope", &["draw", "clear"]);
-    assert_eq!(r["reason"], crate::refusal::UNHANDLED, "{r}");
-    let hint = r["hint"].as_str().unwrap_or("");
-    assert!(hint.contains("draw") && hint.contains("clear"), "{r}");
-}
-
-crate::stand_in_verbs!(webonly_verbs { WebCallV "web_call" { payload: serde_json::Value } });
-
-/// A `web_call {type: reflect}` is the handler's own answer, nothing more: the kernel
-/// never reads inside a web payload, so the reply is not composed as a `reflect`
-/// (no identity, no tree), and a `reflect` is still composed as one.
-#[tokio::test]
-async fn a_web_call_typed_reflect_is_the_handlers_answer_only() {
-    use crate::bundle::{BundleError, BundleRegistry, Handler, Reply};
-    struct WebOnly;
-    #[async_trait::async_trait]
-    impl Handler for WebOnly {
-        type Call = webonly_verbs::Call;
-        fn man(&self) -> &'static str {
-            "A test stand-in with a web side."
-        }
-        fn name(&self) -> &str {
-            "webonly"
-        }
-        fn verbs(&self) -> &'static [crate::Verb] {
-            webonly_verbs::VERBS
-        }
-        fn record(&self) -> &'static crate::RecordDecl {
-            crate::fixture_record!()
-        }
-        async fn handle(
-            &self,
-            _agent_id: &AgentId,
-            call: Self::Call,
-            _kernel: &Arc<Kernel>,
-        ) -> Result<Reply, BundleError> {
-            Ok(match call {
-                webonly_verbs::Call::WebCallV(a) => Some(json!({"web": a.payload})),
-                webonly_verbs::Call::Reflect(_) => Some(json!({"sentence": "web only"})),
-            })
-        }
-    }
-    let mut kernel = Kernel::new();
-    let mut reg = BundleRegistry::new();
-    reg.register("webonly.tools", WebOnly);
-    kernel.bundles = reg;
-    let kernel = Arc::new(kernel);
-    let root = make_agent("kernel_state");
-    kernel.register(Arc::clone(&root));
-    kernel.set_root(Arc::clone(&root));
-    let w = Agent::new(
-        AgentId::from("wo"),
-        Some("webonly.tools".to_string()),
-        Some(AgentId::from("kernel_state")),
-        Map::new(),
-        Path::new("/tmp/nowhere").join("wo"),
-        true,
-    );
-    kernel.register(Arc::clone(&w));
-    root.add_child(Arc::clone(&w));
-    let web = crate::test_support::send_settled(&kernel, vec![Item::new(
-        "wo",
-        json!({"type": "web_call", "payload": {"type": "reflect"}}),
-    )])
-    .await
-    .remove(0)
-    .result;
-    assert_eq!(web, json!({"web": {"type": "reflect"}}), "{web}");
-    let read = crate::test_support::send_settled(&kernel, vec![Item::new("wo", json!({"type": "reflect"}))])
-        .await
-        .remove(0)
-        .result;
-    assert_eq!(read["sentence"], json!("web only"), "{read}");
-    assert_eq!(read["id"], json!("wo"), "the plain reflect is still composed: {read}");
 }
 
 /// #851 SHARED PAYLOADS: one value travels a call, and a receiver gets its own

@@ -156,31 +156,12 @@ pub struct Boot {}
 
 mod declared {
     use super::Boot;
-    /// The web side: its renderer's `agent.call(payload)`.
-    pub use fantastic_kernel::declared::web::WebCall;
-    fantastic_kernel::verbs! { texts: crate::SCHEMA_TEXTS; dynamic; "boot" => Boot, "web_call" => WebCall }
-}
-
-/// The `payload.type`s its `web_call` answers, each the verb it names: `boot`, its own
-/// (idempotent) list step — the renderer's ⟳ lists the server's tools again.
-pub const WEB_TYPES: [&str; 1] = ["boot"];
-
-/// A renderer's `web_call` as this agent's own verb ([`WEB_TYPES`]), parsed and checked
-/// as any call to it is; any other type is refused (`unknown_web`).
-fn web_own(agent_id: &AgentId, w: declared::WebCall) -> Result<declared::Call, Value> {
-    use fantastic_kernel::verbs::Parse;
-    let ty = w.payload.r#type;
-    if !WEB_TYPES.contains(&ty.as_str()) {
-        return Err(fantastic_kernel::declared::web::unknown_web(agent_id.as_str(), &ty, &WEB_TYPES));
-    }
-    let mut args = w.payload.rest;
-    args.insert("type".to_string(), Value::String(ty));
-    <declared::Call as Parse>::parse(agent_id.as_str(), &Value::Object(args), &[])
+    fantastic_kernel::verbs! { texts: crate::SCHEMA_TEXTS; dynamic; "boot" => Boot }
 }
 
 /// The agent's renderer (an ES module, `export function mount(ctx)`): its url, the
 /// server and its tools, read from its plain `reflect`, live on `tools_listed`; its ⟳
-/// is a `web_call` `boot` on its own agent.
+/// is a `boot` on its own agent.
 const RENDERER: &str = include_str!("mcp_renderer.js");
 
 // ─── the answer ──────────────────────────────────────────────────────
@@ -584,12 +565,6 @@ impl Handler for McpClientBundle {
         use declared::Call;
         match call {
             Call::Reflect(_) => Ok((Some(self.reflect(agent_id, kernel)), None)),
-            // THE WEB SIDE: each type the renderer asks is the verb it names, answered by
-            // that verb's own handler
-            Call::WebCall(w) => match web_own(agent_id, w) {
-                Ok(own) => Handler::handle_binary(self, agent_id, own, None, kernel).await,
-                Err(refused) => Ok((Some(refused), None)),
-            },
             // the key is read from its store (a step, #795): the verb settles once the
             // server answered
             Call::Boot(_) => {

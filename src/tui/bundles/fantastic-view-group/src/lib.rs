@@ -6,7 +6,7 @@
 //! Two verbs, coarse only: `dock {id, target, zone}` and `undock {id}`. With one member left
 //! the reply says `alone` and the canvas page deletes the group (an agent cannot delete itself),
 //! so that agent's own cell is drawn again. The page's own edits (a
-//! resized split, a tab clicked) come through its `web_call` as `update_agent {layout}`. Every
+//! resized split, a tab clicked) are its `layout {layout}` verb. Every
 //! change of the layout is announced on the group's own inbox (`layout {layout}`), which the
 //! page view and the canvas read; the view itself is `view_group_renderer.js`, compiled in.
 
@@ -32,9 +32,6 @@ const MAN: &str = include_str!("res/man.txt");
 
 /// THE RENDERER: the ES module the page mounts in the group's frame.
 const RENDERER: &str = include_str!("view_group_renderer.js");
-
-/// The `payload.type`s its `web_call` answers: its two verbs, and the page's own edit.
-pub const WEB_TYPES: [&str; 3] = ["dock", "undock", "update_agent"];
 
 /// The tree the group's record holds now (`None`: none valid).
 fn current(kernel: &Kernel, id: &AgentId) -> Option<Node> {
@@ -85,14 +82,11 @@ async fn undock(kernel: &Arc<Kernel>, id: &AgentId, a: verbs::Undock) -> Value {
     apply(kernel, id, tree.remove(&a.id)).await
 }
 
-/// The page's own edit (`update_agent {layout}`): the tree it sends, in its one form.
-async fn page_edit(kernel: &Arc<Kernel>, id: &AgentId, rest: Map<String, Value>) -> Value {
-    if rest.keys().any(|k| k != "layout") {
-        return refusal(BAD_ARG, "web_call update_agent: only `layout` is the page's to change");
-    }
-    match Node::of(rest.get("layout")) {
+/// The page's own edit (`layout {layout}`): the tree it sends, in its one form.
+async fn page_edit(kernel: &Arc<Kernel>, id: &AgentId, a: verbs::Layout) -> Value {
+    match Node::of(Some(&a.layout)) {
         Some(next) => apply(kernel, id, Some(next)).await,
-        None => refusal(BAD_ARG, "web_call update_agent: `layout` is no valid tree"),
+        None => refusal(BAD_ARG, "layout: `layout` is no valid tree"),
     }
 }
 
@@ -138,24 +132,7 @@ impl Handler for ViewGroupBundle {
             }
             verbs::Call::Dock(a) => Ok(Some(dock(kernel, agent_id, a).await)),
             verbs::Call::Undock(a) => Ok(Some(undock(kernel, agent_id, a).await)),
-            verbs::Call::WebCall(w) => {
-                let ty = w.payload.r#type;
-                let mut rest = w.payload.rest;
-                match ty.as_str() {
-                    "dock" | "undock" => {
-                        use fantastic_kernel::verbs::Parse;
-                        rest.insert("type".to_string(), Value::String(ty));
-                        match <verbs::Call as Parse>::parse(agent_id.as_str(), &Value::Object(rest), &[]) {
-                            Ok(verbs::Call::Dock(a)) => Ok(Some(dock(kernel, agent_id, a).await)),
-                            Ok(verbs::Call::Undock(a)) => Ok(Some(undock(kernel, agent_id, a).await)),
-                            Ok(_) => Ok(Some(fantastic_kernel::declared::web::unknown_web(agent_id.as_str(), "?", &WEB_TYPES))),
-                            Err(refused) => Ok(Some(refused)),
-                        }
-                    }
-                    "update_agent" => Ok(Some(page_edit(kernel, agent_id, rest).await)),
-                    other => Ok(Some(fantastic_kernel::declared::web::unknown_web(agent_id.as_str(), other, &WEB_TYPES))),
-                }
-            }
+            verbs::Call::Layout(a) => Ok(Some(page_edit(kernel, agent_id, a).await)),
         }
     }
 }
