@@ -53,7 +53,7 @@ Each with its record schema.
 Their names.
 
 @@ verb.reflect.bundle_names
-With `bundles=all`, only these bundles (names as `bundles=ids` lists them).
+With `bundles=all`, only these bundles (names as `bundles=ids` lists them); a meta bundle's entry also carries the `record` its bundle.yaml declares (its directive and lines among them).
 
 @@ verb.reflect.limit
 A page size for `tree=ids` and `bundles`.

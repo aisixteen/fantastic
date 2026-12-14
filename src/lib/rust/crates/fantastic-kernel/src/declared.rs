@@ -312,7 +312,7 @@ pub mod common {
         /// The installable bundles: `all` with their record schemas, `ids` the names.
         #[serde(skip_serializing_if = "Option::is_none")]
         pub bundles: Option<BundlesKind>,
-        /// With `bundles=all`, only these bundles (names as `bundles=ids` lists them).
+        /// With `bundles=all`, only these bundles (names as `bundles=ids` lists them); a meta bundle's entry also carries the `record` its bundle.yaml declares (its directive and lines among them).
         #[serde(skip_serializing_if = "Option::is_none")]
         pub bundle_names: Option<Vec<String>>,
         /// A page size for `tree=ids` and `bundles`.
