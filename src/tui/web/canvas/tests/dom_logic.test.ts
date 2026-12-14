@@ -75,6 +75,7 @@ const STATE = [
   "bundles/files/watch_ledger.ts",
   "bundles/files/paths.ts",
   "bundles/files/drag.ts",
+  "bundles/files/tree_marks.ts",
   "bundles/preview/preview_model.ts",
   "bundles/preview/header_model.ts",
   "bundles/terminal_view/turns.ts",
@@ -82,7 +83,7 @@ const STATE = [
 
 /** The DOM binders of the canvas and the file tree, and their budget of decision points. */
 const BUDGET: Record<string, number> = {
-  "bundles/files/tree_panel.ts": 51,
+  "bundles/files/tree_panel.ts": 49,
   "bundles/canvas/canvas.ts": 118,
   "bundles/canvas/dock_page.js": 29,
   "bundles/canvas/dock_view.js": 25,
