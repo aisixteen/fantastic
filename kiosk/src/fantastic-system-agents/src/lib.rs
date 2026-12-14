@@ -32,7 +32,7 @@ pub const IDS: [&str; 6] = [
     lock::ID,
 ];
 
-/// What each agent's renderer may call (its `web_call` types), in the order of [`IDS`].
+/// What each agent's renderer may call (its own verbs), in the order of [`IDS`].
 pub fn verbs(id: &str) -> &'static [&'static str] {
     match id {
         power::ID => &power::VERBS,

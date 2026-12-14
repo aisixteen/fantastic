@@ -240,25 +240,23 @@ async fn deleting_the_agent_stops_its_loop() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn web_call_suspend_answers_like_suspend() {
+async fn the_renderers_suspend_is_the_agents_own_verb() {
     let fake = Fake::new(Ok(read(81.0)));
     let k = kernel(&fake).await;
     settled(&k, true).await;
-    let r = op(&k, "power", json!({"type": "web_call", "payload": {"type": "suspend"}})).await;
+    let r = op(&k, "power", json!({"type": "suspend"})).await;
     assert!(r.get("error").is_none(), "{r}");
     assert_eq!(r["available"], json!(true), "the state, as `suspend` replies it: {r}");
     assert_eq!(*fake.calls.lock().unwrap(), vec![Call::Suspend]);
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn web_call_unknown_type_is_refused() {
+async fn a_verb_the_agent_does_not_declare_is_refused() {
     let fake = Fake::new(Ok(read(81.0)));
     let k = kernel(&fake).await;
     settled(&k, true).await;
-    for ty in ["boot", "web_call", "nope"] {
-        let r = op(&k, "power", json!({"type": "web_call", "payload": {"type": ty}})).await;
-        assert_eq!(r["reason"], "unhandled", "{ty}: {r}");
-    }
+    let r = op(&k, "power", json!({"type": "nope"})).await;
+    assert!(r.get("error").is_some(), "{r}");
     assert!(fake.calls.lock().unwrap().is_empty());
 }
 
