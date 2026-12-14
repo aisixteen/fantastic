@@ -29,6 +29,7 @@ pub mod record;
 mod text;
 pub mod verbs;
 mod views;
+pub use views::VIEW_VERBS;
 mod watch;
 
 use async_trait::async_trait;

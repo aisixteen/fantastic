@@ -103,10 +103,16 @@ async fn forward_bridge(kernel: &Arc<Kernel>, bridge: &str, payload: Value) -> V
     Value::Null
 }
 
-/// The verbs only a view answers, declared like any other (`watch`, `reveal`).
-static WATCH: Verb = Verb::of::<verbs::Watch>("watch", &crate::SCHEMA_TEXTS);
-static REVEAL: Verb = Verb::of::<verbs::Reveal>("reveal", &crate::SCHEMA_TEXTS);
-static KERNEL_REFLECT: Verb = Verb::of::<verbs::KernelReflect>("kernel_reflect", &crate::SCHEMA_TEXTS);
+/// The verbs only a view answers, declared like any other (`watch`, `reveal`,
+/// `kernel_reflect`): a record's [`dynamic_verbs`] picks from these.
+pub static VIEW_VERBS: [Verb; 3] = [
+    Verb::of::<verbs::Watch>("watch", &crate::SCHEMA_TEXTS),
+    Verb::of::<verbs::Reveal>("reveal", &crate::SCHEMA_TEXTS),
+    Verb::of::<verbs::KernelReflect>("kernel_reflect", &crate::SCHEMA_TEXTS),
+];
+static WATCH: &Verb = &VIEW_VERBS[0];
+static REVEAL: &Verb = &VIEW_VERBS[1];
+static KERNEL_REFLECT: &Verb = &VIEW_VERBS[2];
 
 fn dynamic(v: &Verb) -> DynVerb {
     DynVerb::new(
@@ -121,8 +127,8 @@ fn dynamic(v: &Verb) -> DynVerb {
 /// `reveal`, and `kernel_reflect`. None for any other record.
 pub(crate) fn dynamic_verbs(meta: &Map<String, Value>) -> Vec<DynVerb> {
     match meta.get("view").and_then(Value::as_str) {
-        Some(FILE) => vec![dynamic(&WATCH), dynamic(&KERNEL_REFLECT)],
-        Some(FOLDER) => vec![dynamic(&WATCH), dynamic(&REVEAL), dynamic(&KERNEL_REFLECT)],
+        Some(FILE) => vec![dynamic(WATCH), dynamic(KERNEL_REFLECT)],
+        Some(FOLDER) => vec![dynamic(WATCH), dynamic(REVEAL), dynamic(KERNEL_REFLECT)],
         _ => Vec::new(),
     }
 }

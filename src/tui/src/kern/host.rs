@@ -1248,6 +1248,8 @@ mod tests {
             bundles
                 .iter()
                 .flat_map(|b| b.verbs().iter())
+                // a file view's own verbs (a record's dynamic verbs, #1125)
+                .chain(fantastic_file::VIEW_VERBS.iter())
                 .chain(declared::kernel::VERBS)
                 .chain(declared::common::VERBS),
             bundles
