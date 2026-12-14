@@ -188,7 +188,7 @@ async fn a_folder_view_lists_inside_itself_and_reveals_the_way_down() {
 }
 
 /// `GET /<view>/file/<path>` reads a folder view's `read_stream`: the bridge's raw chunk,
-/// inside the view's own path only.
+/// its `path` the bridge's, inside the view's own folder only.
 #[tokio::test]
 async fn a_folder_view_reads_a_chunk_raw_inside_itself() {
     let tmp = tempfile::TempDir::new().unwrap();
@@ -202,14 +202,47 @@ async fn a_folder_view_reads_a_chunk_raw_inside_itself() {
     assert!(up.get("error").is_none(), "{up}");
     let out = fantastic_kernel::test_support::send_settled(&k, vec![Item::new(
         AgentId::from(v.as_str()),
-        json!({"type": "read_stream", "path": "c.md"}),
+        json!({"type": "read_stream", "path": "docs/c.md"}),
     )])
     .await
     .remove(0);
     assert_eq!(out.result["eof"], true, "{}", out.result);
     assert_eq!(out.body.map(|b| b.bytes.to_vec()), Some(b"chunk".to_vec()));
-    let escape = call(&k, &v, json!({"type": "read_stream", "path": "../other.md"})).await;
-    assert_eq!(escape["reason"], "unauthorized", "{escape}");
+    for out in ["other.md", "docs/../other.md", "c.md"] {
+        let escape = call(&k, &v, json!({"type": "read_stream", "path": out})).await;
+        assert_eq!(escape["reason"], "unauthorized", "{out}: {escape}");
+    }
+}
+
+/// A folder view's `list` names the bridge's path inside its folder (absent, the folder
+/// itself); a path outside the folder is refused. Its rows carry the bridge's paths, so
+/// the ratatui view's Enter (`list {path: $row.path}`) lists the selected directory.
+#[tokio::test]
+async fn a_folder_views_list_takes_the_bridges_path_and_its_enter_lists_a_row() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let k = kernel(&tmp).await;
+    std::fs::create_dir_all(served(&tmp).join("docs/a")).unwrap();
+    std::fs::write(served(&tmp).join("docs/a/n.md"), "n").unwrap();
+    std::fs::write(served(&tmp).join("other.md"), "x").unwrap();
+    let d = open(&k, "folder", "docs").await["id"].as_str().unwrap().to_string();
+    let top = call(&k, &d, json!({"type": "list"})).await;
+    let named = call(&k, &d, json!({"type": "list", "path": "docs"})).await;
+    assert_eq!(top["files"], named["files"], "{named}");
+    for out in [".", "other.md", "../", "docs/../x", "a"] {
+        let escape = call(&k, &d, json!({"type": "list", "path": out})).await;
+        assert_eq!(escape["reason"], "unauthorized", "{out}: {escape}");
+    }
+    // the ratatui view's Enter, filled from the listed row
+    let meta = k.resolve_target(&d).expect("the view").record().meta;
+    let source = FileBundle::default().ratatui(&meta).expect("a folder view ships a ratatui view");
+    let view = fantastic_ratatui::parse(&source).expect("the view parses");
+    let enter = view.block("entries").and_then(|b| b.enter.clone()).expect("an enter");
+    let row = top["files"].as_array().unwrap().iter().find(|f| f["name"] == "a").cloned().expect("the row of a");
+    let mut args = fantastic_ratatui::fill_row(&Value::Object(enter.args.clone()), &row);
+    args["type"] = json!(enter.verb);
+    let inner = call(&k, &d, args).await;
+    let names: Vec<&str> = inner["files"].as_array().unwrap_or_else(|| panic!("{inner}")).iter().filter_map(|f| f["name"].as_str()).collect();
+    assert_eq!(names, ["n.md"], "{inner}");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

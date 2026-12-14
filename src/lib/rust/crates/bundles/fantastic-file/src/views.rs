@@ -288,10 +288,11 @@ pub(crate) async fn read_stream(kernel: &Arc<Kernel>, id: &AgentId, a: &verbs::R
     let meta = kernel.resolve_target(id.as_str()).map(|e| e.record().meta).unwrap_or_default();
     let own = meta.get("path").and_then(Value::as_str).unwrap_or("").to_string();
     let bridge = meta.get("bridge").and_then(Value::as_str).unwrap_or("").to_string();
-    let target = match scope("read_stream", FOLDER, &own, Some(&a.path)) {
-        Ok(t) => t,
-        Err(e) => return e,
-    };
+    // the bridge's path, inside the folder
+    if !within_folder(&own, &a.path) {
+        return outside("read_stream", a.path.clone(), &own);
+    }
+    let target = a.path.clone();
     let d = match kernel.defer() {
         Ok(d) => d,
         Err(refused) => return refused,
@@ -675,12 +676,11 @@ pub(crate) async fn dispatch(
         (FILE | FOLDER, Call::Dynamic(c)) if c.name == "watch" => {
             watch(kernel, relays, id, kind, &own, &bridge).await
         }
-        (FOLDER, Call::List(a)) => match scope("list", FOLDER, &own, a.path.as_deref()) {
-            Err(e) => e,
-            Ok(target) => {
-                send_bridge(kernel, &bridge, "list", fantastic_kernel::verbs::call("list", json!({"path": target})), |r| async { r }).await
-            }
-        },
+        // a folder view's `list` names the bridge's path, inside its folder; absent, the folder
+        (FOLDER, Call::List(a)) => {
+            let path = a.path.unwrap_or_else(|| own.clone());
+            pass_on(kernel, kind, &own, &bridge, "list", json!({"path": path})).await
+        }
         (FOLDER, Call::Dynamic(c)) if c.name == "reveal" => {
             match serde_json::from_value::<verbs::Reveal>(c.args) {
                 Ok(a) => reveal(kernel, &own, &bridge, &a).await,
@@ -719,6 +719,13 @@ pub(crate) async fn dispatch(
     }
 }
 
+/// The refusal of a path outside a view's reach.
+fn outside(ty: &str, path: String, own: &str) -> Value {
+    let mut v = rf::refusal(rf::UNAUTHORIZED, format!("{ty}: {} is outside this view's path {}", quote_str(&path), quote_str(own)));
+    rf::with(&mut v, "path", Value::String(path));
+    v
+}
+
 /// THE BRIDGE'S VERBS a view's renderer calls on the view (the page's file tree and
 /// previewer, `ctx.page.files` / `ctx.page.preview`) beside the view's own: one is SENT
 /// ON AS THE VIEW to its bridge, under the view's own line there, when its `path` (the
@@ -731,9 +738,7 @@ async fn pass_on(kernel: &Arc<Kernel>, kind: &str, own: &str, bridge: &str, ty: 
     let path = args.get("path").and_then(Value::as_str).unwrap_or("").to_string();
     let reaches = ty == "unwatch_path" || if kind == FOLDER { within_folder(own, &path) } else { ty == "list" || same(own, &path) };
     if !reaches {
-        let mut v = rf::refusal(rf::UNAUTHORIZED, format!("{ty}: {} is outside this view's path {}", quote_str(&path), quote_str(own)));
-        rf::with(&mut v, "path", Value::String(path));
-        return v;
+        return outside(ty, path, own);
     }
     if bridge.is_empty() {
         return rf::bad(ty, "bridge", "this view names no bridge");

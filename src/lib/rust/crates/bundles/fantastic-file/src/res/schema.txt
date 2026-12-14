@@ -20,7 +20,7 @@ A view's path, relative to its bridge's root.
 List the exposed entries of a directory and the directories on the way to one. Returns {path, files:[{name, path, type, size?}]}.
 
 @@ verb.list.path
-A directory, relative to the root, no leading `/`; absent, the root.
+A directory, relative to the root, no leading `/`; absent, the root. On a folder view: the bridge's path, inside the view's folder; absent, the folder.
 
 @@ verb.read
 Read a text page of a file; refuses binary. Returns {path, lines:[{n,text}], total, eof, newline, version, origin}.
@@ -89,7 +89,7 @@ The file, relative to the root.
 The SOURCE half of a stream: read ONE raw chunk, returned as the reply body at `bytes`. Returns {path, offset, bytes, next_offset, eof, size}.
 
 @@ verb.read_stream.path
-The file, relative to the root.
+The file, relative to the root (on a folder view: inside the view's folder).
 
 @@ verb.read_stream.offset
 Where the chunk starts, in bytes.
