@@ -13,6 +13,8 @@
 
 ▶ [Watch the 2-minute video](media/hero.mp4)
 
+📖 [Foundations: how fantastic works, article by article](https://aisixteen.com/fantastic/foundations/)
+
 Fantastic is a kernel of **agents**. A model, a program, a file tree, a shell, a
 browser canvas and the human at the keyboard are all agents in one tree, addressed
 by id and reached the same way: one call, `send`. Compute, inference and memory are
