@@ -17,7 +17,7 @@
 //!      completes and the provider's record is byte-equal before and after (the target can
 //!      neither widen nor block); a chat holding the line under an ancestor that does not (the
 //!      cap) is refused at its birth (#918) and the server sees nothing;
-//!   4. across the bridge (MUTED while `MUTED_4` is set, #763): the provider on a SECOND kernel that
+//!   4. across the bridge (a known bug while a line naming a peer is refused, #763): the provider on a SECOND kernel that
 //!      dials the first through a `ws_bridge` (as E118): the chat names it `<guid>|<id>`, the second
 //!      kernel's bridge is the leg that serves the call there, and the pass completes through it.
 //!
@@ -52,10 +52,6 @@ const MODEL_B: &str = "mock-b";
 const MODEL_FAR: &str = "mock-far";
 const DONE: &str = "\n{\"name\":\"done\",\"arguments\":{}}";
 const B60: Duration = Duration::from_secs(60);
-
-/// Part 4 is muted: a line naming a peer (`<guid>|<id>`) is refused by the `can` parser until the
-/// peer design lands (#763). Parts 1-3 run and assert. Un-mute by setting this to "".
-const MUTED_4: &str = "#763: cross-kernel peers wait for the peer design";
 
 async fn main(ctx: Ctx) -> Result<Outcome> {
     let name = runtime(&ctx.runtime)?;
@@ -153,7 +149,14 @@ async fn bridge_steps(far: &HostKernel, hk: &HostKernel, mfar: &Mock, c: &mut Ch
     let r = far.send(&far.root_id, json!({"type": "update_agent", "id": BRIDGE, "can": {REMOTE_PROV: complete()}})).await?;
     c.need(r["updated"] == true, format!("the far bridge may call its provider: {}", short(&r, 160)));
     let far_id = format!("{}|{REMOTE_PROV}", guid.as_str().unwrap_or(""));
-    chat(hk, c, REMOTE_AI, &far_id, MODEL_FAR, json!({far_id.clone(): complete()}), "rest").await?;
+    let made = hk
+        .send(&hk.root_id, json!({"type": "create_agent", "parent_id": "rest", "handler_module": "ai_chat.tools", "id": REMOTE_AI,
+                                  "provider_id": far_id, "model": MODEL_FAR, "max_tokens": 8192, "context_window": 262144,
+                                  "memory_store_id": "memory", "can": {"memory": all(), far_id.clone(): complete()}}))
+        .await?;
+    if !c.known_bug(763, made["id"] == REMOTE_AI, format!("a chat holding a line on the peer `{far_id}` is created: {}", short(&made.data, 200))) {
+        return Ok(());
+    }
     mfar.reply(&[&format!("Answer from the far kernel.{DONE}")]);
     let out = hk.send(REMOTE_AI, json!({"type": "send", "text": "Ask the far provider."})).await?;
     c.need(!truthy(&out["error"]), format!("the chat accepts a send: {}", short(&out, 160)));
@@ -251,10 +254,6 @@ async fn steps(spec: &KernelSpec, hk: &HostKernel, ma: &Mock, mb: &Mock, c: &mut
 
     // ── 4 · the provider on another kernel, across the bridge ──
     println!("\n── 4 · across the bridge ──");
-    if MUTED_4.is_empty() {
-        across_the_bridge(spec, hk, c).await?;
-    } else {
-        println!("part 4 muted {MUTED_4}");
-    }
+    across_the_bridge(spec, hk, c).await?;
     Ok(())
 }
