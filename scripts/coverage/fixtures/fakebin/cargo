@@ -1,0 +1,9 @@
+#!/bin/sh
+# fake cargo for the selftest: `bad` fails its llvm-cov run, `good` answers
+case "$1" in
+  metadata) echo '{"workspace_root":"/x","workspace_members":["g","b"],"packages":[{"id":"g","name":"good","manifest_path":"/x/good/Cargo.toml"},{"id":"b","name":"bad","manifest_path":"/x/bad/Cargo.toml"}]}' ;;
+  llvm-cov) case "$*" in
+      *"-p bad"*) exit 1 ;;
+      *) echo '{"data":[{"totals":{"lines":{"percent":50},"branches":{"count":0}}}]}' ;;
+    esac ;;
+esac
