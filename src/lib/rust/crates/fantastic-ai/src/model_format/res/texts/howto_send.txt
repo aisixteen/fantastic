@@ -40,7 +40,6 @@ work arrive in your next message. An unseen reply is in flight — never re-issu
 `re` set to N (its `msg`) in `routing`. A call has a deadline (600 s unless set otherwise);
 past it you are told of a dead letter — resend it, or drop it with `kernel`
 the verb `ack_deadletter`.
-A reply that only acknowledges a start (e.g. `{status: running}`) is not the result: end your step with no text, and the job's end message wakes you with it.
 
 ## How to call an agent — `reflect` with a `tier`
 Send `reflect` to the agent you ask about (`kernel` for create_agent, update_agent, ps, …)
