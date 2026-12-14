@@ -274,7 +274,7 @@ async fn steps(hk: &HostKernel, boxd: &Path, c: &mut Checks) -> Result<()> {
     let mut names: Vec<String> = lst["files"].as_array().into_iter().flatten().map(|e| e["name"].as_str().unwrap_or("").to_string()).collect();
     names.sort();
     c.need(names == ["a.md", "sub"], format!("the folder view lists its folder: {names:?}"));
-    let sub = fb(hk, json!({"type": "list", "path": "sub"}), did).await?;
+    let sub = fb(hk, json!({"type": "list", "path": "docs/sub"}), did).await?;
     let subn: Vec<&Value> = sub["files"].as_array().into_iter().flatten().map(|e| &e["name"]).collect();
     c.need(subn == [&json!("b.txt")], format!("a folder view lists a folder inside it: {}", s(&sub, 140)));
     let up = fb(hk, json!({"type": "list", "path": "../"}), did).await?;
