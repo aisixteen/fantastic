@@ -3,7 +3,7 @@
 // handlers, no records, no grants and no routing of its own: one socket to the
 // page's canvas (`ws.ts`), the page bus (`bus.ts`) and the renderer mount
 // (`renderers.ts`). Everything an agent does happens in the kernel, through the
-// canvas's `web_call`.
+// agents' own verbs.
 
 import { Bus } from "./bus.ts";
 import type { BusOptions } from "./bus.ts";
@@ -16,7 +16,7 @@ export { Ws, socketUrl } from "./ws.ts";
 export type { SocketFactory, SocketLike } from "./ws.ts";
 export { Renderers, blobLoader, measure } from "./renderers.ts";
 export type { AgentApi, Calls, EmbedOptions, Fit, FitOptions, GlFn, Loader, MountFn, MountOptions, OpenFn, OpenTarget, PageApi, PageServices, RendererCtx, ServiceOptions, Unmount } from "./renderers.ts";
-export { agentUrl, openAgentPage, rendererHost } from "./agent_page.ts";
+export { agentUrl, openAgentPage } from "./agent_page.ts";
 export type { AgentPageOptions } from "./agent_page.ts";
 export { decodeFrame, encodeFrame, FrameError } from "./frame.ts";
 

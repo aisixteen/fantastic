@@ -4,7 +4,7 @@ import { Ws, socketUrl } from "../src/client/ws.ts";
 import { decodeFrame, encodeFrame } from "../src/client/frame.ts";
 import { fakeSockets, tick } from "./fake_ws.ts";
 
-// THE PAGE'S ONE SOCKET (waves §1.2): a call is web_call on its target, acked, then
+// THE PAGE'S ONE SOCKET (waves §1.2): a call is the target's own verb, acked, then
 // settled; a refusal at launch is the answer; watches are ref-counted and sent again
 // on every reconnect; bytes ride the binary frame.
 
@@ -18,8 +18,8 @@ test("call_resolves_on_the_matching_settle", async () => {
   const a = ws.call("canvas_root", { type: "state" });
   const b = ws.call("term_1", { type: "status" });
   const calls = s.frames("call");
-  assert.deepEqual(calls[0], { type: "call", target: "canvas_root", payload: { type: "web_call", payload: { type: "state" } }, id: calls[0]!["id"] });
-  assert.deepEqual(calls[1]!["payload"], { type: "web_call", payload: { type: "status" } }, "every call is web_call, its payload inside");
+  assert.deepEqual(calls[0], { type: "call", target: "canvas_root", payload: { type: "state" }, id: calls[0]!["id"] });
+  assert.deepEqual(calls[1]!["payload"], { type: "status" }, "every call is the target's own verb, its arguments beside it");
   // both acked, then settled out of order: each resolves with its own data
   s.push({ type: "reply", id: calls[0]!["id"], data: ACK });
   s.push({ type: "reply", id: calls[1]!["id"], data: ACK });
@@ -30,7 +30,7 @@ test("call_resolves_on_the_matching_settle", async () => {
   ws.close();
 });
 
-// #1002: an exec agent's `status` and a scheduler's `list` are the leg's own verbs on the holder, not web_calls
+// #1002: an exec agent's `status` and a scheduler's `list` are the leg's own verbs on the holder
 test("status_and_schedules_are_plain_verbs_on_the_holder", async () => {
   const f = fakeSockets();
   const ws = new Ws({ url: "ws://h/c/ws", canvas: "c", socket: f.factory });
@@ -56,7 +56,7 @@ test("a_refusal_at_launch_resolves_as_data", async () => {
   f.last().open();
   const p = ws.call("x", { type: "nope" });
   const id = f.last().frames("call")[0]!["id"];
-  const refusal = { error: "the page calls only web_call", reason: "not_allowed" };
+  const refusal = { error: "canvas_ws holds no line for nope on x", reason: "not_allowed" };
   f.last().push({ type: "reply", id, data: refusal });
   assert.deepEqual(await p, refusal, "no settle follows a refusal: the reply is the answer");
   // a call cut off by a drop resolves too, never hangs
@@ -103,11 +103,11 @@ test("watch_is_ref_counted_and_resent_on_reconnect", async () => {
 
 test("binary_frames_round_trip", async () => {
   const bytes = new Uint8Array([0, 1, 2, 250]);
-  const enc = encodeFrame({ type: "call", target: "t", payload: { type: "web_call", payload: { type: "paste_image", data: bytes } }, id: "c1" });
+  const enc = encodeFrame({ type: "call", target: "t", payload: { type: "paste_image", data: bytes }, id: "c1" });
   assert.equal(enc.binary, true);
   const dec = decodeFrame(enc.data);
-  assert.deepEqual([...((dec["payload"] as any)["payload"]["data"] as Uint8Array)], [0, 1, 2, 250]);
-  assert.equal(((dec["payload"] as any)["payload"]["type"]), "paste_image");
+  assert.deepEqual([...((dec["payload"] as any)["data"] as Uint8Array)], [0, 1, 2, 250]);
+  assert.equal(((dec["payload"] as any)["type"]), "paste_image");
   assert.throws(() => encodeFrame({ a: new Uint8Array(1), b: new Uint8Array(1) }), /ONE binary body/);
   // through the socket: a call with bytes goes binary, a settle with bytes comes back as bytes
   const f = fakeSockets();
@@ -144,7 +144,7 @@ test("call ids differ across loads: names live kernel-wide", () => {
   b.close();
 });
 
-test("reflect_is_the_kernels_plain_reflect_not_a_web_call", async () => {
+test("reflect_is_the_kernels_plain_reflect", async () => {
   const f = fakeSockets();
   const ws = new Ws({ url: "ws://h/canvas_root/ws", canvas: "canvas_root", socket: f.factory });
   const s = f.last();

@@ -5,16 +5,15 @@
 //! THE AGENT IS THE MODEL: from its `boot` it follows the kernel and publishes every
 //! change its tree shows on its own inbox ([`follow`]); its renderer hears it alone. The
 //! renderer reads the agent list's own state with its plain `reflect` (`ctx.agent.reflect`);
-//! its other reads go through the agent list's `web_call` ([`WEB_TYPES`]), which it sends on
-//! AS ITSELF, under its own lines: the kernel's reflect, the person's open questions
+//! its other reads are the agent list's own verbs ([`read_target`]), each sent on AS
+//! ITSELF, under its own lines: the kernel's reflect, the person's open questions
 //! (`user`), the project's files (`files`). Seeded under `sidebar` by `blueprint.yaml`.
 
 use std::sync::Arc;
 
 use async_trait::async_trait;
 use fantastic_kernel::bundle::{BundleError, Handler, Reply};
-use fantastic_kernel::declared::web::unknown_web;
-use fantastic_kernel::refusal::{refusal_hint, with, BAD_ARG, MISSING_ARG, NOT_FOUND};
+use fantastic_kernel::refusal::{refusal_hint, BAD_ARG, NOT_FOUND};
 use fantastic_kernel::{AgentId, Item, Kernel};
 use serde_json::{json, Map, Value};
 
@@ -32,47 +31,37 @@ const MAN: &str = include_str!("res/man.txt");
 /// THE RENDERER: the ES module the page mounts in the agent list's frame.
 const RENDERER: &str = include_str!("agents_renderer.js");
 
-/// What the renderer asks through `web_call`, each answered AS THE AGENT LIST: `tree` (the kernel's
-/// `reflect {detail: full}`), `chats` (the kernel's `reflect` of its AI chats' ids),
-/// `inquiries` (the person's open questions, `user`), and `list`, `watch_path`,
-/// `unwatch_path {path}` (the project's files, `files`, which holds one watch per folder
-/// shown). Its own state (each chat's last phase and latest line, the files' root) is its
-/// plain `reflect`, not a web method. The renderer reads again only on what the agent list
-/// publishes, never on a timer.
-pub const WEB_TYPES: [&str; 6] = ["tree", "chats", "inquiries", "list", "watch_path", "unwatch_path"];
-
-/// The refusal of a `web_call` whose agent the list's record does not name (`field`).
-fn unnamed(me: &AgentId, ty: &str, field: &str) -> Value {
-    refusal_hint(NOT_FOUND, format!("web_call {ty}: `{}` names no `{field}`", me.as_str()), format!("set `{field}` on `{}`", me.as_str()))
+/// The refusal of a read whose agent the list's record does not name (`field`).
+fn unnamed(me: &AgentId, verb: &str, field: &str) -> Value {
+    refusal_hint(NOT_FOUND, format!("{verb}: `{}` names no `{field}`", me.as_str()), format!("set `{field}` on `{}`", me.as_str()))
 }
 
-/// Where a renderer's `web_call` of type `ty` goes on, as the agent list: `(target, payload)` (`root`:
-/// the kernel's own root, which `tree` and `chats` read);
-/// `Err` is the refusal (an unknown type, a field the type does not take, a missing `path`).
-fn web_target(me: &AgentId, root: &AgentId, ids: &follow::Named, ty: &str, args: &Map<String, Value>) -> Result<(AgentId, Value), Value> {
-    let takes: &[&str] = match ty {
-        "list" | "watch_path" | "unwatch_path" => &["path"],
-        "tree" | "chats" | "inquiries" => &[],
-        _ => return Err(unknown_web(me.as_str(), ty, &WEB_TYPES)),
+/// Where one of the renderer's reads goes on, as the agent list: `(target, payload)`
+/// (`root`: the kernel's own root, which `tree` and `chats` read). `tree` is the kernel's
+/// `reflect {detail: full}`, `chats` the kernel's `reflect` of its AI chats' ids,
+/// `inquiries` the person's open questions (`person_id`), and `list`, `watch_path`,
+/// `unwatch_path {path}` the project's files (`files_id`, which holds one watch per
+/// folder shown). `Err` is the refusal of an agent the record does not name. Its own
+/// state (each chat's last phase and latest line, the files' root) is its plain
+/// `reflect`. The renderer reads again only on what the agent list publishes, never on
+/// a timer.
+fn read_target(me: &AgentId, root: &AgentId, ids: &follow::Named, read: &verbs::Call) -> Result<(AgentId, Value), Value> {
+    let files = |verb: &str, path: &str| -> Result<(AgentId, Value), Value> {
+        let to = ids.files.as_deref().ok_or_else(|| unnamed(me, verb, "files_id"))?;
+        Ok((AgentId::from(to), json!({"type": verb, "path": path})))
     };
-    if let Some(k) = args.keys().find(|k| !takes.contains(&k.as_str())) {
-        let mut r = refusal_hint(BAD_ARG, format!("web_call {ty}: unknown field {k:?}"), format!("{ty} takes: {}", takes.join(", ")));
-        with(&mut r, "arg", json!(k));
-        return Err(r);
-    }
-    Ok(match ty {
-        "tree" => (root.clone(), json!({"type": "reflect", "detail": "full"})),
-        "chats" => (root.clone(), json!({"type": "reflect", "handler_modules": ["ai_chat.tools"], "tree": "ids"})),
-        "inquiries" => (AgentId::from(ids.person.as_deref().ok_or_else(|| unnamed(me, ty, "person_id"))?), json!({"type": "inquiries"})),
-        _ => {
-            let Some(path) = args.get("path").and_then(Value::as_str) else {
-                let mut r = refusal_hint(MISSING_ARG, format!("web_call {ty}: path is required"), format!("send {{type:'{ty}', path}}"));
-                with(&mut r, "arg", json!("path"));
-                return Err(r);
-            };
-            (AgentId::from(ids.files.as_deref().ok_or_else(|| unnamed(me, ty, "files_id"))?), json!({"type": ty, "path": path}))
+    match read {
+        verbs::Call::Tree(_) => Ok((root.clone(), json!({"type": "reflect", "detail": "full"}))),
+        verbs::Call::Chats(_) => Ok((root.clone(), json!({"type": "reflect", "handler_modules": ["ai_chat.tools"], "tree": "ids"}))),
+        verbs::Call::Inquiries(_) => {
+            let to = ids.person.as_deref().ok_or_else(|| unnamed(me, "inquiries", "person_id"))?;
+            Ok((AgentId::from(to), json!({"type": "inquiries"})))
         }
-    })
+        verbs::Call::List(a) => files("list", &a.path),
+        verbs::Call::WatchPath(a) => files("watch_path", &a.path),
+        verbs::Call::UnwatchPath(a) => files("unwatch_path", &a.path),
+        verbs::Call::Boot(_) | verbs::Call::Reflect(_) => Err(refusal_hint(BAD_ARG, "agents: not one of its reads", "tree, chats, inquiries, list, watch_path, unwatch_path")),
+    }
 }
 
 /// The root the files agent serves (its own `reflect`, asked by the agent list agent), "" when
@@ -97,7 +86,7 @@ where
         .await;
 }
 
-/// The agent list's `reflect` (and its renderer's `web_call reflect`): the files agent's root
+/// The agent list's `reflect`: the files agent's root
 /// comes from its own reflect, so this answers when that settles (it defers its settle). The
 /// kernel's own roster read of this agent is a bookkeeping run with no settle to defer: it is
 /// answered at once, with no root (it takes the sentence only).
@@ -188,13 +177,12 @@ impl Handler for AgentsBundle {
                 Ok(Some(json!({"following": true})))
             }
             verbs::Call::Reflect(_) => Ok(Some(reflect(agent_id, kernel).await)),
-            // THE WEB SIDE: the renderer's reads, sent on as the agent list; the onward call's
-            // settle answers (#795)
-            verbs::Call::WebCall(w) => {
-                let ty = w.payload.r#type;
+            // THE RENDERER'S READS, sent on as the agent list; the onward call's settle
+            // answers (#795)
+            read => {
                 // the kernel's own root, by its id (a real kernel's is not `kernel`)
                 let root = kernel.root().map_or_else(|| AgentId::from("kernel"), |r| r.id.clone());
-                let (target, payload) = match web_target(agent_id, &root, &follow::named(kernel, agent_id), &ty, &w.payload.rest) {
+                let (target, payload) = match read_target(agent_id, &root, &follow::named(kernel, agent_id), &read) {
                     Ok(t) => t,
                     Err(refused) => return Ok(Some(refused)),
                 };
@@ -341,9 +329,9 @@ mod tests {
         }
         assert!(!source.contains("fantastic."), "no page global: only ctx");
         assert!(source.contains("// pure\n") && source.contains("// end pure"), "the pure block the logic tests read");
-        // every type the renderer asks is one the agent list answers
-        for ty in WEB_TYPES {
-            assert!(source.contains(&format!("type: \"{ty}\"")), "the renderer asks {ty}");
+        // every read the agent list declares is one the renderer asks
+        for v in verbs::VERBS.iter().filter(|v| v.name != "boot") {
+            assert!(source.contains(&format!("type: \"{}\"", v.name)), "the renderer asks {}", v.name);
         }
     }
 
@@ -377,41 +365,37 @@ mod tests {
     /// The person and the files agent are the ones the record names; a record naming
     /// neither has no inquiries or file rows to read.
     #[test]
-    fn the_web_reads_go_to_the_agents_the_record_names() {
+    fn the_reads_go_to_the_agents_the_record_names() {
         let (me, root) = (AgentId::from("agents"), AgentId::from("root"));
         let ids = follow::Named { person: Some("pat".into()), files: Some("docs".into()) };
-        let (to, _) = web_target(&me, &root, &ids, "inquiries", &Map::new()).unwrap();
+        let inq = verbs::Call::Inquiries(verbs::Inquiries {});
+        let (to, _) = read_target(&me, &root, &ids, &inq).unwrap();
         assert_eq!(to, AgentId::from("pat"));
-        let args = Map::from_iter([("path".to_string(), json!("src"))]);
-        let (to, p) = web_target(&me, &root, &ids, "list", &args).unwrap();
+        let list = verbs::Call::List(verbs::List { path: "src".into() });
+        let (to, p) = read_target(&me, &root, &ids, &list).unwrap();
         assert_eq!((to, p), (AgentId::from("docs"), json!({"type": "list", "path": "src"})));
         let none = follow::Named::default();
-        assert_eq!(web_target(&me, &root, &none, "inquiries", &Map::new()).unwrap_err()["reason"], json!("not_found"));
-        assert_eq!(web_target(&me, &root, &none, "list", &args).unwrap_err()["reason"], json!("not_found"));
+        assert_eq!(read_target(&me, &root, &none, &inq).unwrap_err()["reason"], json!("not_found"));
+        assert_eq!(read_target(&me, &root, &none, &list).unwrap_err()["reason"], json!("not_found"));
     }
 
     async fn web(host: &Arc<Kernel>, payload: Value) -> Value {
-        op(host, "agents", json!({"type": "web_call", "payload": payload})).await
+        op(host, "agents", payload).await
     }
 
     #[tokio::test]
-    async fn web_call_unknown_type_is_refused() {
+    async fn a_read_is_judged_by_its_own_declaration() {
         let kernel = web_world();
         let r = web(&kernel, json!({"type": "launch"})).await;
         assert_eq!(r["reason"], "unhandled", "{r}");
-        for ty in WEB_TYPES {
-            assert!(r["hint"].as_str().unwrap_or_default().contains(ty), "the hint lists {ty}: {r}");
-        }
-        // a field a type does not take, a listing with no path
+        // a field a read does not take, a listing with no path
         let r = web(&kernel, json!({"type": "tree", "detail": "ids"})).await;
         assert_eq!((r["reason"].as_str(), r["arg"].as_str()), (Some("bad_arg"), Some("detail")), "{r}");
-        let r = web(&kernel, json!({"type": "reflect"})).await;
-        assert_eq!(r["reason"], "unhandled", "its reflect is the plain one: {r}");
         let r = web(&kernel, json!({"type": "list"})).await;
         assert_eq!((r["reason"].as_str(), r["arg"].as_str()), (Some("missing_arg"), Some("path")), "{r}");
     }
 
-    /// The agent list's own call `payload` to `target`, as the agent list: what its web_call forwards.
+    /// The agent list's own call `payload` to `target`, as the agent list: what its read sends on.
     async fn as_agents(kernel: &Arc<Kernel>, target: &str, payload: Value) -> Value {
         let (tx, rx) = tokio::sync::oneshot::channel();
         fantastic_kernel::test_support::as_agent(
@@ -425,7 +409,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn web_call_tree_and_chats_answer_like_the_kernels_reflect() {
+    async fn tree_and_chats_answer_like_the_kernels_reflect() {
         let kernel = web_world();
         let tree = web(&kernel, json!({"type": "tree"})).await;
         assert_eq!(tree, as_agents(&kernel, "kernel", json!({"type": "reflect", "detail": "full"})).await);
@@ -437,7 +421,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn web_call_inquiries_answers_like_users_inquiries() {
+    async fn inquiries_answers_like_users_inquiries() {
         let kernel = web_world();
         assert_eq!(
             web(&kernel, json!({"type": "inquiries"})).await,
@@ -446,7 +430,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn web_call_list_watch_path_unwatch_path_answer_like_the_files_verbs() {
+    async fn list_watch_path_unwatch_path_answer_like_the_files_verbs() {
         let kernel = web_world();
         for ty in ["list", "watch_path", "unwatch_path"] {
             assert_eq!(

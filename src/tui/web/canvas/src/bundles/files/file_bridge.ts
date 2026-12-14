@@ -5,7 +5,7 @@ import type { AgentApi } from "../../client/renderers.ts";
 // THE FILE TREE'S AND THE PREVIEWER'S CLIENT of a file agent (`file_bridge.tools`):
 // list, read and the live `watch_path`, in the bridge's
 // own protocol. On the canvas page it is the renderer's own agent: every call is
-// its `web_call` (`ctx.agent.call`), every `changed` its event (`ctx.agent.on`).
+// its own verb (`ctx.agent.call`), every `changed` its event (`ctx.agent.on`).
 
 export type Json = unknown;
 
@@ -15,7 +15,7 @@ export interface FileBridge {
   gone?(): boolean;
 }
 
-/** The bridge a renderer's file agent is: its `web_call`. */
+/** The bridge a renderer's file agent is: its own verbs. */
 export const agentBridge = (agent: AgentApi): FileBridge => ({ call: (p) => agent.call(p), gone: () => agent.gone?.() === true });
 
 /** A renderer's file agent's change events (a folder view's too), as a hub's subscription. */

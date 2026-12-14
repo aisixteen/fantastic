@@ -15,7 +15,7 @@ import { ensurePreviewStyle } from "./styles.ts";
 // drawn in its shadow root. It follows the file tree's selection or is pinned to
 // one path, shows text highlighted (and live from disk) and Markdown rendered. It is
 // READ ONLY: images and PDFs are shown as their card, a large file a page of lines
-// at a time. Every read and watch is the renderer's own agent's `web_call`. `preview_controller.ts` holds the
+// at a time. Every read and watch is a verb of the renderer's own agent. `preview_controller.ts` holds the
 // state; this draws it.
 //
 //   o.pinned    the path it shows (absent: it follows the file tree's selection)

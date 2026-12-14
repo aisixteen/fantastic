@@ -455,9 +455,9 @@ mod tests {
         out
     }
 
-    /// The line the page's leg holds on what it draws: `web_call`, `reflect` and `watch`.
+    /// The line the page's leg holds on what it draws: any verb (`*`).
     fn page_call() -> Value {
-        json!({"call": ["web_call", "reflect", "watch"]})
+        json!({"call": ["*"]})
     }
 
     /// The blueprint's records: `id → (parent id, can)`, `None` for a level-one record,
@@ -780,7 +780,7 @@ mod tests {
     fn a_parent_entry_adds_the_lines_its_ancestors_hold_to_a_stock_record() {
         let plain = sandbox("emb_can_plain");
         write_all(&plain).unwrap();
-        let bp = "agents:\n  - id: canvas_root\n    agents:\n      - id: probe\n        handler_module: ram_store.tools\n  - id: canvas_ws\n    can:\n      probe: {call: [reflect, watch]}\n      sidebar: {call: [web_call, list]}\n      '@root': {call: [reflect]}\n";
+        let bp = "agents:\n  - id: canvas_root\n    agents:\n      - id: probe\n        handler_module: ram_store.tools\n  - id: canvas_ws\n    can:\n      probe: {call: [reflect, watch]}\n      user: {call: [answer_inquiry, list]}\n      '@root': {call: [reflect]}\n";
         let (p, r) = seed_with("emb_can", "agents:\n  - id: canvas_root\n    agents:\n      - id: probe\n        handler_module: ram_store.tools\n  - id: canvas_ws\n    can:\n      probe: {call: [reflect, watch]}\n");
         assert_eq!(r, Ok(true));
         let ws = "user/agents/web/agents/canvas_ws/agent.yaml";
@@ -788,10 +788,10 @@ mod tests {
         want["can"]["probe"] = json!({"call": ["reflect", "watch"]});
         assert_eq!(rec(&p, ws), want, "the line is added; every other field and line stays");
         let _ = std::fs::remove_dir_all(&p.work);
-        // `list` on the sidebar: the stock `web` holds no such verb there, so the leg may not
+        // `list` on `user`: the stock `web` holds no such verb there, so the leg may not
         let (p, r) = seed_with("emb_can_cap", bp);
         let err = r.unwrap_err();
-        assert!(err.contains("canvas_ws") && err.contains("sidebar") && err.contains("`web`"), "{err}");
+        assert!(err.contains("canvas_ws") && err.contains("user") && err.contains("`web`"), "{err}");
         let _ = std::fs::remove_dir_all(&p.work);
         let _ = std::fs::remove_dir_all(&plain.work);
     }
@@ -801,11 +801,11 @@ mod tests {
         let plain = sandbox("emb_merge_plain");
         write_all(&plain).unwrap();
         let ws = "user/agents/web/agents/canvas_ws/agent.yaml";
-        let held = rec(&plain, ws)["can"]["sidebar"]["call"].as_array().unwrap().clone();
-        // `reflect` is held already, `web_call` too: nothing new, and nothing doubled
-        let (p, r) = seed_with("emb_merge", "agents:\n  - id: canvas_ws\n    can:\n      sidebar: {call: [reflect, web_call]}\n");
+        let held = rec(&plain, ws)["can"]["exec"]["call"].as_array().unwrap().clone();
+        // `watch` is held already, `status` too: nothing new, and nothing doubled
+        let (p, r) = seed_with("emb_merge", "agents:\n  - id: canvas_ws\n    can:\n      exec: {call: [watch, status]}\n");
         assert_eq!(r, Ok(true));
-        assert_eq!(rec(&p, ws)["can"]["sidebar"]["call"], Value::Array(held));
+        assert_eq!(rec(&p, ws)["can"]["exec"]["call"], Value::Array(held));
         let _ = std::fs::remove_dir_all(&p.work);
         // a call line beside a held one: another level is added beside it
         let p = sandbox("emb_merge_create");

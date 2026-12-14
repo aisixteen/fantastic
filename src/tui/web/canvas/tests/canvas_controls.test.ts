@@ -4,7 +4,7 @@ import { dragged, frameControls, trackDrag } from "../src/bundles/canvas/frame_c
 import { cellOf, stateOf } from "../src/bundles/canvas/canvas_state.ts";
 import { ordered } from "../src/bundles/canvas/layout.ts";
 
-// EACH FRAME CONTROL is the canvas's own web_call (waves §1.3); a move or a resize is
+// EACH FRAME CONTROL is the canvas's own verb (waves §1.3); a move or a resize is
 // sent once, when the drag ends — never per frame.
 
 const sink = (): { sent: Array<Record<string, unknown>>; c: ReturnType<typeof frameControls> } => {
@@ -39,7 +39,7 @@ test("a resize from a corner keeps the opposite one and sends x, y, w, h", () =>
   assert.deepEqual(dragged({ x: 0, y: 0, w: 200, h: 150 }, 1, -500, -500, "se"), { x: 0, y: 0, w: 180, h: 120 }, "never below the minimum");
 });
 
-test("each control sends its web_call", () => {
+test("each control sends its verb", () => {
   const { sent, c } = sink();
   c.lock("a", true);
   c.lock("a", false);

@@ -49,7 +49,7 @@ export function createDocking(o) {
       // members is deleted by its canvas on that update (the page deletes nothing itself)
       if (!issued.has(key)) {
         issued.add(key);
-        void o.ws.call(group, { type: "update_agent", layout: kept ?? {} });
+        void o.ws.call(group, { type: "layout", layout: kept ?? {} });
       }
     }
     return docked;
@@ -115,7 +115,7 @@ export function createDocking(o) {
     const backend = {
       layout: () => tree,
       onLayout: (f) => (ears.add(f), () => ears.delete(f)),
-      edit: (t) => void ctx.agent.call({ type: "update_agent", layout: t }),
+      edit: (t) => void ctx.agent.call({ type: "layout", layout: t }),
       leaf: (id, el) => ctx.page.mount(id, el),
       title,
       drop: (d) => void drop(d.id, d.target, d.zone),

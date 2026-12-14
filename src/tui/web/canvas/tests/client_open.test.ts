@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { Renderers } from "../src/client/renderers.ts";
 import type { Calls, OpenTarget, PageServices, RendererCtx } from "../src/client/renderers.ts";
-import { agentUrl, rendererHost } from "../src/client/agent_page.ts";
+import { agentUrl } from "../src/client/agent_page.ts";
 import { Bus } from "../src/client/bus.ts";
 
 // OPENING (B1): `ctx.page.open(id | {path})` goes to the mounter that mounted the frame
@@ -100,54 +100,4 @@ test("a_mounter_takes_its_childrens_opens_and_a_mount_with_no_open_passes_them_u
 test("the_page_url_is_the_pages_own_with_the_agent_in_the_query", () => {
   assert.equal(agentUrl({ pathname: "/canvas_page/file/index.html" }, "chat_1"), "/canvas_page/file/index.html?canvas=chat_1");
   assert.equal(agentUrl({ pathname: "/p" }, "a b"), "/p?canvas=a%20b");
-});
-
-// the renderer's host: the nearest ancestor that answers, else the agent itself
-function tree(parents: Record<string, string | null>, answers: Record<string, string[]>): { calls: Calls; asked: string[] } {
-  const asked: string[] = [];
-  const calls: Calls = {
-    reflect: async (t) => (t in parents ? { id: t, parent_id: parents[t] } : { error: `no ${t}`, reason: "unauthorized" }),
-    call: async (t, p) => {
-      asked.push(t);
-      return (answers[t] ?? []).includes(String(p["id"])) ? { id: p["id"], source: "x" } : { error: "no", reason: "unknown_web" };
-    },
-    watch: () => () => {},
-    answer: async () => ({}),
-    status: async () => ({}),
-    schedules: async () => ({}),
-  };
-  return { calls, asked };
-}
-
-test("the_host_is_the_nearest_ancestor_that_answers_else_the_agent_itself", async () => {
-  // chat_1 under canvas_root under user (the leg reaches canvas_root and below, not user)
-  const t = tree({ chat_1: "canvas_root", canvas_root: "user" }, { canvas_root: ["chat_1"] });
-  assert.equal(await rendererHost(t.calls, "chat_1"), "canvas_root");
-  assert.deepEqual(t.asked, ["canvas_root"], "the nearest host answers: nobody further up is asked");
-  // a standalone host: nothing above answers, the agent gives its own
-  const alone = tree({ team: "web" }, { team: ["team"] });
-  assert.equal(await rendererHost(alone.calls, "team"), "team");
-});
-
-test("a_page_with_no_renderer_anywhere_says_so", async () => {
-  const t = tree({ x: null }, {});
-  await assert.rejects(() => rendererHost(t.calls, "x"), /no renderer to draw/);
-  await assert.rejects(() => rendererHost(t.calls, "nope"), /cannot be read/);
-});
-
-test("a_parent_the_page_may_call_but_not_reflect_still_hosts_the_renderer", async () => {
-  const asked: string[] = [];
-  const calls: Calls = {
-    reflect: async (t) => (t === "x" ? { id: "x", parent_id: "p" } : { error: `no ${t}`, reason: "unauthorized" }),
-    call: async (t, p) => {
-      asked.push(t);
-      return t === "p" && p["id"] === "x" ? { id: "x", source: "s" } : { error: "no", reason: "unknown_web" };
-    },
-    watch: () => () => {},
-    answer: async () => ({}),
-    status: async () => ({}),
-    schedules: async () => ({}),
-  };
-  assert.equal(await rendererHost(calls, "x"), "p");
-  assert.deepEqual(asked, ["p"]);
 });

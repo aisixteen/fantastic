@@ -43,7 +43,7 @@ impl UserBundle {
             .map(|a| a.id.0.clone())
     }
 
-    /// `around {canvas?, x, y, radius}`: the canvas's own `web_call {type: "state"}` (its
+    /// `around {canvas?, x, y, radius}`: the canvas's own `state` (its
     /// children and where each is placed) is a call (#795), so the verb defers and its
     /// settle answers. `user` asks it as itself: every canvas is under it.
     async fn around(me: &AgentId, a: verbs::Around, kernel: &Arc<Kernel>) -> Value {
@@ -60,7 +60,7 @@ impl UserBundle {
         };
         let k = Arc::clone(kernel);
         // one item, sent from inside this handler: its sender is `user`
-        let item = Item::new(AgentId::from(canvas.as_str()), json!({"type": "web_call", "payload": {"type": "state"}}));
+        let item = Item::new(AgentId::from(canvas.as_str()), json!({"type": "state"}));
         kernel
             .call_then(item, move |o| async move {
                 let state = match o.status {

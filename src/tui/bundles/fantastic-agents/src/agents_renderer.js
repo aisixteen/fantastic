@@ -2,8 +2,8 @@
 // with each chat's state, what waits for the person, and the project's files. A plain ES module the
 // page mounts (`export function mount(ctx)`, no imports, no build): its DOM lives in the frame's
 // shadow root (`ctx.root`), inside `ctx.body`. It reads the agent list's own state with its plain
-// `reflect` (`ctx.agent.reflect`), and the rest through its
-// `web_call` (`ctx.agent.call`): `tree` and `chats` (the kernel's reflect), `inquiries`
+// `reflect` (`ctx.agent.reflect`), and the rest by the agent list's
+// own verbs (`ctx.agent.call`): `tree` and `chats` (the kernel's reflect), `inquiries`
 // (the person's open questions), `list`, `watch_path` and `unwatch_path` (the project's files),
 // which it sends on as itself. It hears its own events with `ctx.agent.on` and talks
 // to its host on the page bus, topic `sidebar`: `select {id}`, `select_file {path}`,
@@ -611,7 +611,7 @@ export function mount(ctx) {
   function el(tag, cls, text) { var e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
   function say(msg) { var e = $("err"); e.hidden = !msg; e.textContent = msg || ""; }
   function failed(r) { return !r || typeof r !== "object" || typeof r.error === "string"; }
-  // THE ONE WAY OUT: its own `web_call` (it reads the kernel, the person's questions and the
+  // THE ONE WAY OUT: its own agent's verbs (it reads the kernel, the person's questions and the
   // project's files as itself)
   function call(p) { return ctx.agent.call(p).then(function (r) { return r; }, function () { return null; }); }
   // what the view says to its host: on the page bus, topic `sidebar` (`from` is this agent; a page with no

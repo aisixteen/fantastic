@@ -96,7 +96,7 @@ pub fn cell(kernel: &Kernel, id: &str, place: &Place) -> Value {
     // NO FILE IS READ HERE (this runs under the canvas's document lock): a record that
     // names its `renderer` file (a py_agent's, in its `folder`) has one; any other asks its
     // bundle, whose renderer is compiled in. The source itself is read only on
-    // `web_call renderer`, off the runtime.
+    // the kernel's `renderer` verb, off the runtime.
     let has_renderer = match meta.get("renderer") {
         Some(Value::String(f)) => !f.is_empty(),
         Some(_) => false,

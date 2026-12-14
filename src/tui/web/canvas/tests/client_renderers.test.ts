@@ -6,7 +6,7 @@ import { Bus } from "../src/client/bus.ts";
 
 // THE RENDERER MOUNT (waves §1.5): the renderer gets a shadow root on the frame body and
 // its ctx; a `redraw` swaps the module in place (the old unmount runs, the root stays);
-// no renderer shows the agent's name; `ctx.agent.call` is web_call on the agent; the
+// no renderer shows the agent's name; `ctx.agent.call` is the agent's own verb; the
 // agent's plain `reflect` comes in as `ctx.reflect`; `ctx.fit` measures the body and
 // asks the canvas to `move` the frame to that size; `ctx.page.gl` takes a gl source.
 
@@ -140,7 +140,7 @@ test("mount_gets_a_shadow_root_and_ctx", async () => {
   const { r, sent } = rig({ panel_1: "A" }, { A: { mount: (ctx) => void (seen = ctx) } });
   const host = new El("div");
   await r.mount("panel_1", host as unknown as HTMLElement, { name: "panel" });
-  assert.deepEqual(sent[0], ["canvas_root", { type: "renderer", id: "panel_1" }], "the source is the canvas's `renderer` answer");
+  assert.deepEqual(sent[0], ["kernel", { type: "renderer", id: "panel_1" }], "the source is the kernel's `renderer` answer");
   const root = host.shadowRoot!;
   assert.ok(root !== null, "the frame body is a shadow host");
   const ctx = seen as unknown as RendererCtx;
@@ -190,12 +190,12 @@ test("no_renderer_shows_the_name_only", async () => {
   assert.deepEqual(reflected, [], "a name-only frame reads no reflect");
 });
 
-test("agent_call_wraps_web_call", async () => {
+test("agent_call_is_the_agents_own_verb", async () => {
   let ctx: RendererCtx | null = null;
   const { r, sent } = rig({ term_1: "T" }, { T: { mount: (c) => void (ctx = c) } });
   await r.mount("term_1", new El("div") as unknown as HTMLElement, { name: "t" });
   const out = await (ctx as unknown as RendererCtx).agent.call({ type: "status" });
-  assert.deepEqual(sent[sent.length - 1], ["term_1", { type: "status" }], "to the renderer's own agent; the socket makes it web_call");
+  assert.deepEqual(sent[sent.length - 1], ["term_1", { type: "status" }], "to the renderer's own agent, as its own verb");
   assert.deepEqual(out, { ok: true });
   // unmounted: the root is emptied and the renderer's ears end
   r.unmount("term_1");
@@ -208,12 +208,12 @@ test("page_answer_goes_to_the_person_not_the_agent", async () => {
   const { r, sent } = rig({ chat_1: "C" }, { C: { mount: (c) => void (ctx = c) } });
   await r.mount("chat_1", new El("div") as unknown as HTMLElement, { name: "c" });
   const out = await (ctx as unknown as RendererCtx).page.answer("user", 7, "yes");
-  assert.deepEqual(sent[sent.length - 1], ["user", { type: "answer_inquiry", re: 7, answer: "yes" }], "the page's own call on the person, not a web_call on the chat");
+  assert.deepEqual(sent[sent.length - 1], ["user", { type: "answer_inquiry", re: 7, answer: "yes" }], "the page's own call on the person, not a call on the chat");
   assert.deepEqual(out, { answered: true });
 });
 
 // #1002: the agent list reads an exec agent's jobs and a scheduler's schedules as the page's leg,
-// each its own verb on that agent (`status`, `list`), never a web_call on the list itself
+// each its own verb on that agent (`status`, `list`), never a call on the list itself
 test("page_jobs_and_schedules_are_the_legs_own_reads_of_the_holder", async () => {
   let ctx: RendererCtx | null = null;
   const { r, sent } = rig({ agents: "L" }, { L: { mount: (c) => void (ctx = c) } });
@@ -248,7 +248,7 @@ test("ctx_reflect_is_the_plain_reflect_read_before_mount", async () => {
   const c = ctx as unknown as RendererCtx;
   assert.deepEqual(reflected, [["p", undefined]], "the page reads the agent's own reflect");
   assert.deepEqual(c.reflect, { id: "p", sentence: "p reflected", n: 1 }, "handed in as ctx.reflect");
-  assert.ok(!sent.some(([, p]) => p["type"] === "reflect"), "no web_call reflect");
+  assert.ok(!sent.some(([, p]) => p["type"] === "reflect"), "the reflect is no agent.call");
   assert.deepEqual(await c.agent.reflect({ tree: true }), { id: "p", sentence: "p reflected", n: 2 }, "agent.reflect reads it again");
   assert.deepEqual(reflected[1], ["p", { tree: true }]);
   // a redraw reads it afresh
@@ -279,7 +279,7 @@ test("fit_moves_the_frame_to_the_measured_size_where_it_is", async () => {
   (c.body as unknown as El).natural = { w: 656, minW: 656, h: () => 376 };
   const got = await c.fit();
   assert.deepEqual(got, { width: 656, height: 376, overflowed: false });
-  assert.deepEqual(sent[sent.length - 1], ["canvas_root", { type: "move", id: "sb", x: 100, y: 100, w: 656, h: 376 }], "the canvas's own move web_call, x/y kept");
+  assert.deepEqual(sent[sent.length - 1], ["canvas_root", { type: "move", id: "sb", x: 100, y: 100, w: 656, h: 376 }], "the canvas's own move, x/y kept");
 });
 
 test("fit_says_a_refusal_and_an_embed_or_unplaced_frame_asks_nothing", async () => {

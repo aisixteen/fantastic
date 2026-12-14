@@ -22,8 +22,8 @@ Take agent `id` out of the group; its own cell is drawn again. Answers {layout, 
 @@ verb.undock.id
 The member to take out.
 
-@@ verb.web_call
-THE WEB SIDE of this agent: the one way in from its renderer (`agent.call(payload)` in the page). `payload.type` names what the renderer asks; the agent answers only the types it codes, validates its own payload, and refuses the rest. Everything in one page is trusted (the user's responsibility).
+@@ verb.layout
+The page view's own edit of the tree (a resized split, a tab clicked): the whole new `layout`, its members unchanged in kind. Answers {layout, alone}.
 
-@@ verb.web_call.payload
-What the renderer asks: an object whose `type` names it.
+@@ verb.layout.layout
+The new tree: `leaf {id}`, `tabs {active, items}` or `split {dir, sizes, items}`.

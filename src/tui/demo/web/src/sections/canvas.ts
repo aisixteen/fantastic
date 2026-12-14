@@ -35,9 +35,9 @@ export const canvas: Section = {
           focus: ["page", "host"],
         },
         {
-          caption: "Every call from the page is a web_call to the canvas agent: acked now, its result later.",
+          caption: "Every call from the page is a verb of the canvas agent: acked now, its result later.",
           show: ["leg", "e_ws", "e_leg"],
-          flow: [{ edge: "e_ws", label: "web_call" }, { edge: "e_leg", label: "web_call" }],
+          flow: [{ edge: "e_ws", label: "state" }, { edge: "e_leg", label: "state" }],
         },
         {
           caption: "Each cell is a frame drawn by its agent's renderer, in its own shadow root: a terminal, an AI, a py_agent panel.",
@@ -61,7 +61,7 @@ export const canvas: Section = {
         {
           caption: "Double-click anywhere: the action popup asks the canvas to make a new agent on that spot.",
           show: ["you", "popup", "e_dbl", "e_pop"],
-          flow: [{ edge: "e_dbl", label: "double-click" }, { edge: "e_pop", label: "web_call create" }],
+          flow: [{ edge: "e_dbl", label: "double-click" }, { edge: "e_pop", label: "create" }],
         },
       ],
     },

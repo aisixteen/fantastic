@@ -110,11 +110,11 @@ async fn with_one_member_left_the_reply_says_alone_and_the_group_is_not_left_to_
 }
 
 #[tokio::test]
-async fn the_page_edits_its_layout_through_web_call_and_the_group_hears_it_on_its_inbox() {
+async fn the_page_edits_its_layout_and_the_group_hears_it_on_its_inbox() {
     let kernel = world(two()).await;
     let mut rx = kernel.ensure_inbox(&AgentId::from("g"));
     let next = json!({"kind": "tabs", "active": 1, "items": [{"kind": "leaf", "id": "t1"}, {"kind": "leaf", "id": "t2"}]});
-    let r = op(&kernel, "g", json!({"type": "web_call", "payload": {"type": "update_agent", "layout": next}})).await;
+    let r = op(&kernel, "g", json!({"type": "layout", "layout": next})).await;
     assert_eq!(r["layout"], next, "{r}");
     layout_is(&kernel, &next).await;
     // the call itself is on the inbox first; the event is waited for, the timeout only ends a test that would hang
@@ -129,17 +129,17 @@ async fn the_page_edits_its_layout_through_web_call_and_the_group_hears_it_on_it
     .await
     .expect("published");
     assert_eq!(heard, json!({"type": "layout", "layout": next}));
-    // anything but `layout` is not the page's to change, and a type the group does not code is refused
-    let r = op(&kernel, "g", json!({"type": "web_call", "payload": {"type": "update_agent", "layout": next, "display_name": "x"}})).await;
+    // anything but `layout` is not the page's to change, and a tree that is none is refused
+    let r = op(&kernel, "g", json!({"type": "layout", "layout": next, "display_name": "x"})).await;
     assert_eq!(r["reason"], "bad_arg", "{r}");
-    let r = op(&kernel, "g", json!({"type": "web_call", "payload": {"type": "delete_agent"}})).await;
-    assert_eq!(r["reason"], "unhandled", "{r}");
+    let r = op(&kernel, "g", json!({"type": "layout", "layout": {"kind": "nope"}})).await;
+    assert_eq!(r["reason"], "bad_arg", "{r}");
 }
 
 #[tokio::test]
 async fn the_page_dock_and_undock_are_the_verbs() {
     let kernel = world(two()).await;
-    let r = op(&kernel, "g", json!({"type": "web_call", "payload": {"type": "dock", "id": "t3", "target": "t1", "zone": "left"}})).await;
+    let r = op(&kernel, "g", json!({"type": "dock", "id": "t3", "target": "t1", "zone": "left"})).await;
     assert!(r.get("error").is_none(), "{r}");
     assert_eq!(r["layout"]["items"].as_array().map(Vec::len), Some(2), "{r}");
 }
