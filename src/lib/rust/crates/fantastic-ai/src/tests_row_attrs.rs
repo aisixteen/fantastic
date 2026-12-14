@@ -516,6 +516,35 @@ fn the_totals_count_bytes_per_part_and_the_folds_recalls_and_refolds() {
 }
 
 #[test]
+fn a_new_row_first_sent_in_anchor_form_counts_as_a_fold() {
+    use crate::row_attrs::build;
+    let mk = |rows: &[(i64, &str)], input: &str| {
+        let mut v = vec![entry("system_text", None, None, "sys")];
+        for (id, form) in rows {
+            v.push(entry("row", Some(*id), Some(form), "body"));
+        }
+        v.push(entry("new_input", None, None, input));
+        v
+    };
+    let (_, t1, p1) = build(None, None, 1, mk(&[(1, "whole")], "big reply"));
+    // the large reply is now a stored row, sent already as an anchor
+    let (_, t2, p2) = build(Some(&p1), None, 2, mk(&[(1, "whole"), (2, "anchor")], "next"));
+    assert_eq!(t1["folds"], json!(0));
+    assert_eq!(t2["folds"], json!(1), "{t2}");
+    // the anchor row staying anchor, and a new whole row, count nothing more
+    let (_, t3, _) = build(
+        Some(&p2),
+        None,
+        3,
+        mk(&[(1, "whole"), (2, "anchor"), (3, "whole")], "more"),
+    );
+    assert_eq!(
+        (t3["folds"].clone(), t3["recalls"].clone(), t3["refolds"].clone()),
+        (json!(1), json!(0), json!(0))
+    );
+}
+
+#[test]
 fn a_pass_is_priced_from_the_serving_providers_prices_and_never_as_zero() {
     use crate::row_attrs::{cost, cost_value, PassCost, Running};
     let meta = |v: Value| v.as_object().unwrap().clone();

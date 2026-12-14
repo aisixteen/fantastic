@@ -330,7 +330,8 @@ pub(crate) fn apply(prev: &[Value], parts: &Value) -> Vec<Value> {
 /// The running totals after this request: `base` (the previous row's, or empty) plus
 /// this request's bytes per part, and the fold counts read off what changed since the
 /// previous list: `folds` (a row that was whole is now reduced), `recalls` (a reduced
-/// row is whole again), `refolds` (a reduced row is reduced another way).
+/// row is whole again), `refolds` (a reduced row is reduced another way). A new row
+/// first sent in `anchor` form (a large reply) counts as a fold.
 fn next_totals(base: &Value, prev: Option<&[Value]>, full: &[Value]) -> Value {
     let count = |k: &str| base.get(k).and_then(Value::as_u64).unwrap_or(0);
     let mut bytes: Map<String, Value> = base
@@ -352,11 +353,18 @@ fn next_totals(base: &Value, prev: Option<&[Value]>, full: &[Value]) -> Value {
             .zip(prev)
             .filter_map(|(id, e)| Some((id.to_string(), e.get("form")?.as_str()?)))
             .collect();
+        let prev_ids: std::collections::HashSet<String> =
+            idents(prev).iter().map(Value::to_string).collect();
         for (id, e) in idents(full).iter().zip(full) {
-            let (Some(old), Some(new)) = (
-                form_of.get(&id.to_string()),
-                e.get("form").and_then(Value::as_str),
-            ) else {
+            let Some(new) = e.get("form").and_then(Value::as_str) else {
+                continue;
+            };
+            let Some(old) = form_of.get(&id.to_string()) else {
+                // a row the previous request did not carry (it was the `new_input`, or
+                // arrived with the reply) that is first sent already folded: a fold
+                if e["part"] == "row" && !prev_ids.contains(&id.to_string()) && new == "anchor" {
+                    folds += 1;
+                }
                 continue;
             };
             match (*old == "whole", new == "whole") {
