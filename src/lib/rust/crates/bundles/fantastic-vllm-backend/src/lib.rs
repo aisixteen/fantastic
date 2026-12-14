@@ -53,7 +53,6 @@ use fantastic_ai::think::{decode_openai_delta, ThinkWrap};
 use fantastic_ai::{agent_loop::BackendConfig, helpers, verbs};
 use fantastic_kernel::bundle::{BundleError, Handler, Reply};
 use schemars::JsonSchema;
-use serde::Deserialize;
 use fantastic_kernel::{AgentId, Kernel, TaskId};
 use futures_util::StreamExt;
 use serde_json::{json, Map, Value};
@@ -214,9 +213,6 @@ struct Shared {
     /// provider is rebuilt per call, so it lives here, keyed by agent id, and reflect
     /// reads it back.
     last: Mutex<HashMap<String, Option<i64>>>,
-    /// Each agent's counts, keyed by id: the stream adds to it, `usage` and `reflect`
-    /// read it.
-    usage: Mutex<HashMap<String, Arc<Mutex<Usage>>>>,
 }
 
 /// This backend's state on `kernel`.
@@ -361,75 +357,6 @@ fn py_g(x: f64) -> String {
 
 // What the last pass of each agent actually sent as `thinking_token_budget` is kept
 // in `Shared`, keyed by agent id.
-
-/// One agent's token counts since its kernel started (RAM — a restart zeroes them),
-/// from the `usage` of each streamed reply, side calls included (#192).
-#[derive(Default)]
-struct Usage {
-    requests: i64,
-    prompt: i64,
-    output: i64,
-}
-
-/// The agent's running counts — created on first use.
-fn usage_of(kernel: &Kernel, agent_id: &str) -> Arc<Mutex<Usage>> {
-    let shared = shared(kernel);
-    let mut table = shared.usage.lock().expect("usage table poisoned");
-    Arc::clone(table.entry(agent_id.to_string()).or_default())
-}
-
-/// The agent's counts as the `usage` verb and `reflect` show them, priced (#970) at the
-/// record's `prices` for its `model` ([`fantastic_ai::prices`]): `cost_usd` and its
-/// breakdown, every prompt token at the input price (the counts hold no cache split).
-/// A record that prices no model reports no cost; one that prices others names this
-/// model in `unpriced_models`. Never $0 for an unpriced model.
-fn usage_now(kernel: &Kernel, agent_id: &str) -> Value {
-    let counts = usage_of(kernel, agent_id);
-    let u = counts.lock().expect("usage poisoned");
-    let mut out = json!({"requests": u.requests, "prompt_tokens": u.prompt, "output_tokens": u.output});
-    let meta = fantastic_ai::helpers::agent_meta(&AgentId::from(agent_id), kernel);
-    let book = fantastic_ai::prices::PriceBook::of(&meta);
-    if book.is_empty() {
-        return out;
-    }
-    let model = meta.get("model").and_then(Value::as_str).unwrap_or_default();
-    let tally = fantastic_ai::prices::Tally {
-        input: u.prompt,
-        output: u.output,
-        ..fantastic_ai::prices::Tally::default()
-    };
-    let cost = book.prices_for(model).and_then(|p| {
-        fantastic_ai::prices::cost_of(
-            model,
-            tally,
-            fantastic_ai::prices::Tally::default(),
-            &p,
-            fantastic_ai::prices::cache_defaults_of(NAME),
-        )
-    });
-    if let Some(m) = out.as_object_mut() {
-        match cost {
-            Some(c) => {
-                m.insert("cost_usd".into(), json!(c.total()));
-                m.extend(c.breakdown());
-            }
-            None => {
-                m.insert("unpriced_models".into(), json!([model]));
-            }
-        }
-    }
-    out
-}
-
-/// The `usage` verb's doc.
-/// `usage` — `reset: true` returns the counts, then zeroes them.
-fn usage_reply(kernel: &Kernel, agent_id: &str, reset: bool) -> Value {
-    let out = usage_now(kernel, agent_id);
-    if reset {
-        *usage_of(kernel, agent_id).lock().expect("usage poisoned") = Usage::default();
-    }
-    out
-}
 
 // ─── provider ───────────────────────────────────────────────────────────────
 
@@ -727,7 +654,7 @@ impl Provider for VllmProvider {
         Ok(consume_sse(
             resp,
             Arc::clone(&self.report),
-            usage_of(&self.kernel, &self.agent_id),
+            fantastic_ai::usage::counter(&self.kernel, &self.agent_id),
             self.endpoint.clone(),
             (self.connect_timeout, self.read_clock),
             // a MAIN pass (no per-call bound) must not end on a cut — see `end`
@@ -741,7 +668,7 @@ impl Provider for VllmProvider {
 fn consume_sse(
     resp: reqwest::Response,
     report: ReportCell,
-    usage: Arc<Mutex<Usage>>,
+    usage: fantastic_ai::usage::Counter,
     endpoint: String,
     timeouts: (f64, f64),
     main_pass_max: Option<i64>,
@@ -841,7 +768,7 @@ struct SseState {
     wrap: ThinkWrap,
     report: ReportCell,
     /// The agent's counts; the reply's final `usage` chunk adds to them (#192).
-    usage: Arc<Mutex<Usage>>,
+    usage: fantastic_ai::usage::Counter,
     saw_finish: bool,
     endpoint: String,
     timeouts: (f64, f64),
@@ -853,7 +780,7 @@ struct SseState {
 impl SseState {
     fn new(
         report: ReportCell,
-        usage: Arc<Mutex<Usage>>,
+        usage: fantastic_ai::usage::Counter,
         endpoint: String,
         timeouts: (f64, f64),
         main_pass_max: Option<i64>,
@@ -929,10 +856,7 @@ impl SseState {
         fantastic_ai::think::note_openai_usage(&obj, &self.report);
         if let Some(u) = obj.get("usage").filter(|u| u.is_object()) {
             let n = |k: &str| u.get(k).and_then(Value::as_i64).unwrap_or(0);
-            let mut counts = self.usage.lock().expect("usage poisoned");
-            counts.requests += 1;
-            counts.prompt += n("prompt_tokens");
-            counts.output += n("completion_tokens");
+            self.usage.add(n("prompt_tokens"), n("completion_tokens"));
         }
         let Some(choice) = obj
             .get("choices")
@@ -1127,7 +1051,7 @@ fn reflect_reply(agent_id: &AgentId, kernel: &Kernel) -> Value {
     let mut out = verbs::reflect_base(agent_id, kernel, MAN, CFG.model_window);
     let meta = helpers::agent_meta(agent_id, kernel);
     let secs = |key: &str| seconds(&meta, key);
-    out.insert("usage".into(), usage_now(kernel, agent_id.as_str()));
+    out.insert("usage".into(), fantastic_ai::usage::now(kernel, agent_id.as_str(), NAME));
     // what the last pass actually SENT (the default adapts to small calls)
     let last = shared(kernel)
         .last
@@ -1282,29 +1206,6 @@ fn read_timeout_seconds(_gen: &mut schemars::gen::SchemaGenerator) -> schemars::
 
 fantastic_kernel::record!(texts: crate::SCHEMA_TEXTS; VllmRecord);
 
-/// The agent's token usage since its kernel started: requests, prompt_tokens, output_tokens.
-#[derive(Debug, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct UsageVerb {
-    /// `true` returns the counts, then zeroes them.
-    pub reset: Option<bool>,
-}
-
-mod declared {
-    use super::UsageVerb;
-    use fantastic_ai::declared::{Boot, Capabilities, Complete, Models, SetDefaultModel};
-
-    fantastic_kernel::verbs! {
-        texts: crate::SCHEMA_TEXTS;
-        "boot" => Boot,
-        "complete" => Complete,
-        "capabilities" => Capabilities,
-        "models" => Models,
-        "set_default_model" => SetDefaultModel,
-        "usage" => UsageVerb,
-    }
-}
-
 /// What the bundle is for — its one short man text.
 const MAN: &str = include_str!("res/man.txt");
 
@@ -1313,7 +1214,7 @@ pub struct VllmBundle;
 
 #[async_trait]
 impl Handler for VllmBundle {
-    type Call = declared::Call;
+    type Call = fantastic_ai::declared::metered::Call;
 
     fn name(&self) -> &str {
         NAME
@@ -1324,7 +1225,7 @@ impl Handler for VllmBundle {
     }
 
     fn verbs(&self) -> &'static [fantastic_kernel::Verb] {
-        declared::VERBS
+        fantastic_ai::declared::metered::VERBS
     }
 
     fn record(&self) -> &'static fantastic_kernel::RecordDecl {
@@ -1350,7 +1251,7 @@ impl Handler for VllmBundle {
         call: Self::Call,
         kernel: &Arc<Kernel>,
     ) -> Result<Reply, BundleError> {
-        use declared::Call;
+        use fantastic_ai::declared::metered::Call;
         let reply = match call {
             Call::Reflect(_) => {
                 fantastic_ai::remote_provider::reflect_verb(agent_id, kernel, reflect_reply(agent_id, kernel), fantastic_ai::steps::deferred(kernel)).await;
@@ -1361,7 +1262,7 @@ impl Handler for VllmBundle {
                 Value::Null
             }
             Call::Boot(_) => verbs::boot(agent_id, kernel).await,
-            Call::UsageVerb(a) => usage_reply(kernel, agent_id.as_str(), a.reset == Some(true)),
+            Call::UsageVerb(a) => fantastic_ai::usage::reply(kernel, agent_id.as_str(), NAME, a.reset == Some(true)),
             Call::Complete(a) => {
                 // A verb that runs a pass first reads what the record leaves to the server
                 // (with the key read for it, a step); a server that does not answer
@@ -1422,7 +1323,7 @@ impl Handler for VllmBundle {
         body: Option<fantastic_kernel::outcome::Blob>,
         kernel: &Arc<Kernel>,
     ) -> Result<(Reply, Option<fantastic_kernel::outcome::Blob>), BundleError> {
-        if let declared::Call::Complete(a) = &call {
+        if let fantastic_ai::declared::metered::Call::Complete(a) = &call {
             let image = a.image.as_ref();
             if let Some(r) = fantastic_ai::image_bytes::on_binary(kernel, agent_id.as_str(), NAME, &a.rid, image, body) {
                 return Ok((Some(r), None));
@@ -1440,11 +1341,7 @@ impl Handler for VllmBundle {
             .expect("vllm budgets poisoned")
             .remove(agent_id.as_str());
         // this agent's counts go with it: an id re-created later starts clean
-        shared
-            .usage
-            .lock()
-            .expect("usage table poisoned")
-            .remove(agent_id.as_str());
+        fantastic_ai::usage::forget(kernel, agent_id.as_str());
         Ok(())
     }
 

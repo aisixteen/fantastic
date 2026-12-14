@@ -27,7 +27,7 @@
 use async_trait::async_trait;
 use fantastic_ai::constants::DEFAULT_PASS_TOKENS;
 use fantastic_ai::credentials::KeySource;
-use fantastic_ai::declared::provider;
+use fantastic_ai::declared::metered;
 use fantastic_ai::provider::{
     stream_idle_of, within, Provider, ProviderError, ProviderEvent, ProviderReport, ProviderStream,
     ReportCell, Unconfigured,
@@ -71,6 +71,8 @@ struct OpenAiProvider {
     effort: Option<Effort>,
     key: Arc<dyn KeySource>,
     report: ReportCell,
+    /// The agent's counts: each reply's `usage` adds to them ([`fantastic_ai::usage`]).
+    usage: fantastic_ai::usage::Counter,
     stream_idle: Duration,
 }
 
@@ -165,19 +167,25 @@ impl Provider for OpenAiProvider {
                 class: fantastic_ai::provider::http_class(code),
             });
         }
-        Ok(consume_sse(resp, Arc::clone(&self.report), self.stream_idle, self.endpoint.clone()))
+        let st = SseState {
+            buf: Vec::new(),
+            wrap: ThinkWrap::new(fantastic_ai::grammar::Grammar::shipped()),
+            report: Arc::clone(&self.report),
+            usage: self.usage.clone(),
+        };
+        Ok(consume_sse(resp, st, self.stream_idle, self.endpoint.clone()))
     }
 }
 
 /// The SSE body as a LIVE stream of content tokens, per `data:` line.
 fn consume_sse(
     resp: reqwest::Response,
-    report: ReportCell,
+    st: SseState,
     stream_idle: Duration,
     endpoint: String,
 ) -> ProviderStream {
     let inner = resp.bytes_stream();
-    let init = (inner, SseState { buf: Vec::new(), wrap: ThinkWrap::new(fantastic_ai::grammar::Grammar::shipped()), report }, VecDeque::new(), false);
+    let init = (inner, st, VecDeque::new(), false);
     Box::pin(futures_util::stream::unfold(
         init,
         move |(mut inner, mut st, mut pending, mut finished)| {
@@ -239,6 +247,8 @@ struct SseState {
     buf: Vec<u8>,
     wrap: ThinkWrap,
     report: ReportCell,
+    /// The agent's counts: the reply's `usage` adds to them.
+    usage: fantastic_ai::usage::Counter,
 }
 
 /// One SSE line: `data: {json}` (or `data: [DONE]`); anything else is skipped.
@@ -260,21 +270,24 @@ fn decode_line(line: &[u8], st: &mut SseState, out: &mut VecDeque<Result<Provide
         out.push_back(Err(ProviderError::in_stream_error("openai: stream error", err)));
         return;
     }
-    note_usage(&parsed, &st.report);
+    note_usage(&parsed, &st.report, &st.usage);
     decode_chunk_into(&parsed, &mut st.wrap, out);
 }
 
-/// `usage` (the last chunk, with `include_usage`) and `finish_reason`
-/// (`length` ⇒ `max_tokens`: the output stopped at its bound).
-fn note_usage(chunk: &Value, report: &ReportCell) {
+/// `usage` (the last chunk, with `include_usage`), added to the agent's counts, and
+/// `finish_reason` (`length` ⇒ `max_tokens`: the output stopped at its bound).
+fn note_usage(chunk: &Value, report: &ReportCell, counts: &fantastic_ai::usage::Counter) {
     let mut r = report.lock().expect("report poisoned");
     if let Some(u) = chunk.get("usage").filter(|u| u.is_object()) {
-        if let Some(n) = u.get("prompt_tokens").and_then(Value::as_i64) {
+        let prompt = u.get("prompt_tokens").and_then(Value::as_i64);
+        let completion = u.get("completion_tokens").and_then(Value::as_i64);
+        if let Some(n) = prompt {
             r.prompt_tokens = Some(n);
         }
-        if let Some(n) = u.get("completion_tokens").and_then(Value::as_i64) {
+        if let Some(n) = completion {
             r.completion_tokens = Some(n);
         }
+        counts.add(prompt.unwrap_or(0), completion.unwrap_or(0));
     }
     let reason = chunk
         .get("choices")
@@ -360,7 +373,7 @@ pub struct OpenAiBackendBundle;
 
 #[async_trait]
 impl Handler for OpenAiBackendBundle {
-    type Call = provider::Call;
+    type Call = metered::Call;
 
     fn name(&self) -> &str {
         "openai_backend"
@@ -371,7 +384,7 @@ impl Handler for OpenAiBackendBundle {
     }
 
     fn verbs(&self) -> &'static [fantastic_kernel::Verb] {
-        provider::VERBS
+        metered::VERBS
     }
 
     fn record(&self) -> &'static fantastic_kernel::RecordDecl {
@@ -389,13 +402,19 @@ impl Handler for OpenAiBackendBundle {
         call: Self::Call,
         kernel: &Arc<Kernel>,
     ) -> Result<Reply, BundleError> {
+        // `usage` is this agent's counts; every other verb is a provider verb
+        let call = match call.provider() {
+            Ok(call) => call,
+            Err(a) => return Ok(Some(fantastic_ai::usage::reply(kernel, agent_id.as_str(), BACKEND, a.reset == Some(true)))),
+        };
+        let usage = fantastic_ai::usage::counter(kernel, agent_id.as_str());
         fantastic_ai::remote_provider::handle(
             agent_id,
             call,
             kernel,
             Some(KEYS),
             None,
-            build_provider_with,
+            move |meta, key| build_provider_with(meta, key, usage),
             fantastic_ai::remote_provider::NO_LIVE,
             || reflect_reply(agent_id, kernel),
         )
@@ -412,7 +431,7 @@ impl Handler for OpenAiBackendBundle {
         body: Option<fantastic_kernel::outcome::Blob>,
         kernel: &Arc<Kernel>,
     ) -> Result<(Reply, Option<fantastic_kernel::outcome::Blob>), BundleError> {
-        if let provider::Call::Complete(a) = &call {
+        if let metered::Call::Complete(a) = &call {
             let image = a.image.as_ref();
             if let Some(r) = fantastic_ai::image_bytes::on_binary(kernel, agent_id.as_str(), BACKEND, &a.rid, image, body) {
                 return Ok((Some(r), None));
@@ -422,6 +441,8 @@ impl Handler for OpenAiBackendBundle {
     }
 
     async fn on_delete(&self, agent_id: &AgentId, kernel: &Arc<Kernel>) -> Result<(), BundleError> {
+        // this agent's counts go with it: an id re-created later starts clean
+        fantastic_ai::usage::forget(kernel, agent_id.as_str());
         verbs::on_delete(agent_id, kernel).await;
         Ok(())
     }
@@ -441,8 +462,12 @@ const KEYS: fantastic_ai::remote_provider::Keys =
     fantastic_ai::remote_provider::Keys { backend: BACKEND, required: false };
 
 /// The provider this agent is configured for, built per call with the key read for
-/// it. `endpoint` and `model` are REQUIRED — nothing is guessed.
-fn build_provider_with(meta: Map<String, Value>, key: Arc<dyn KeySource>) -> Arc<dyn Provider> {
+/// it and the agent's counts. `endpoint` and `model` are REQUIRED — nothing is guessed.
+fn build_provider_with(
+    meta: Map<String, Value>,
+    key: Arc<dyn KeySource>,
+    usage: fantastic_ai::usage::Counter,
+) -> Arc<dyn Provider> {
     let (endpoint, model) = match (
         helpers::required_meta(&meta, "endpoint", BACKEND),
         helpers::required_meta(&meta, "model", BACKEND),
@@ -462,6 +487,7 @@ fn build_provider_with(meta: Map<String, Value>, key: Arc<dyn KeySource>) -> Arc
         effort: effort_of(&meta),
         key,
         report: ReportCell::default(),
+        usage,
         stream_idle: stream_idle_of(&meta),
     })
 }

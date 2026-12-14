@@ -346,6 +346,12 @@ Set this provider's default model (one of `models` when the list is known); it s
 @@ verb.set_default_model.model
 The model name.
 
+@@ verb.usage
+The agent's token usage since its kernel started: requests, prompt_tokens, output_tokens.
+
+@@ verb.usage.reset
+`true` returns the counts, then zeroes them.
+
 @@ record.ImageCapabilities
 What a provider says one of its models takes of images.
 

@@ -40,7 +40,7 @@ use fantastic_ai::provider::{
     stream_idle_of, within, Provider, ProviderError, ProviderEvent, ProviderReport, ProviderStream,
     ReportCell, Unconfigured,
 };
-use fantastic_ai::declared::provider;
+use fantastic_ai::declared::metered;
 use fantastic_ai::record::{effort_of, Credentials, Effort, ProviderRecord};
 use fantastic_ai::{agent_loop::BackendConfig, helpers, verbs};
 use fantastic_bundle::py_repr_value;
@@ -365,8 +365,11 @@ impl Provider for ResponsesProvider {
 
         Ok(consume_sse(
             resp,
-            Arc::clone(&self.report),
-            max_tokens.is_some(),
+            SseState::new(
+                Arc::clone(&self.report),
+                fantastic_ai::usage::counter(&self.kernel, self.self_id.as_str()),
+                max_tokens.is_some(),
+            ),
             self.stream_idle,
             self.endpoint.clone(),
         ))
@@ -387,13 +390,16 @@ struct SseState {
     kinds: Vec<Value>,
     wrap: fantastic_ai::think::ThinkWrap,
     report: ReportCell,
+    /// The agent's counts: the terminal response's `usage` adds to them
+    /// ([`fantastic_ai::usage`]).
+    usage: fantastic_ai::usage::Counter,
     /// A BOUNDED side call (`max_tokens` given): stopping at the bound is an
     /// ANSWER, not a fault — the caller reads `stop_reason`.
     bounded: bool,
 }
 
 impl SseState {
-    fn new(report: ReportCell, bounded: bool) -> Self {
+    fn new(report: ReportCell, usage: fantastic_ai::usage::Counter, bounded: bool) -> Self {
         Self {
             buf: Vec::new(),
             final_response: None,
@@ -401,6 +407,7 @@ impl SseState {
             kinds: Vec::new(),
             wrap: fantastic_ai::think::ThinkWrap::new(fantastic_ai::grammar::Grammar::shipped()),
             report,
+            usage,
             bounded,
         }
     }
@@ -543,6 +550,9 @@ fn decode_sse_line(st: &mut SseState, line: &str) -> Result<Vec<ProviderEvent>, 
                 r.prompt_tokens = (n != 0).then_some(n);
                 r.completion_tokens = (output != 0).then_some(output);
             }
+            if resp.get("usage").is_some_and(Value::is_object) {
+                st.usage.add(n, output);
+            }
             st.final_response = Some(resp);
             // A pass spent ENTIRELY reasoning ends inside the span — balance it.
             if let Some(m) = st.wrap.close_marker() {
@@ -607,15 +617,14 @@ fn wire_reply_line(st: &SseState) -> String {
 /// verdict last, so a cut completion fails loudly instead of reading as finished.
 fn consume_sse(
     resp: reqwest::Response,
-    report: ReportCell,
-    bounded: bool,
+    st: SseState,
     stream_idle: Duration,
     endpoint: String,
 ) -> ProviderStream {
     let inner = resp.bytes_stream();
     let init = (
         inner,
-        SseState::new(report, bounded),
+        st,
         VecDeque::new(),
         false,
     );
@@ -735,7 +744,7 @@ pub struct ResponsesBundle;
 
 #[async_trait]
 impl Handler for ResponsesBundle {
-    type Call = provider::Call;
+    type Call = metered::Call;
 
     fn name(&self) -> &str {
         "responses_backend"
@@ -746,7 +755,7 @@ impl Handler for ResponsesBundle {
     }
 
     fn verbs(&self) -> &'static [fantastic_kernel::Verb] {
-        provider::VERBS
+        metered::VERBS
     }
 
     fn record(&self) -> &'static fantastic_kernel::RecordDecl {
@@ -764,6 +773,11 @@ impl Handler for ResponsesBundle {
         call: Self::Call,
         kernel: &Arc<Kernel>,
     ) -> Result<Reply, BundleError> {
+        // `usage` is this agent's counts; every other verb is a provider verb
+        let call = match call.provider() {
+            Ok(call) => call,
+            Err(a) => return Ok(Some(fantastic_ai::usage::reply(kernel, agent_id.as_str(), BACKEND, a.reset == Some(true)))),
+        };
         // THE PROVIDER VERBS (`complete`, `models`, `set_default_model`): an AI chat completes here
         fantastic_ai::remote_provider::handle(
             agent_id,
@@ -802,7 +816,7 @@ impl Handler for ResponsesBundle {
         body: Option<fantastic_kernel::outcome::Blob>,
         kernel: &Arc<Kernel>,
     ) -> Result<(Reply, Option<fantastic_kernel::outcome::Blob>), BundleError> {
-        if let provider::Call::Complete(a) = &call {
+        if let metered::Call::Complete(a) = &call {
             let image = a.image.as_ref();
             if let Some(r) = fantastic_ai::image_bytes::on_binary(kernel, agent_id.as_str(), BACKEND, &a.rid, image, body) {
                 return Ok((Some(r), None));
@@ -813,6 +827,8 @@ impl Handler for ResponsesBundle {
 
     async fn on_delete(&self, agent_id: &AgentId, kernel: &Arc<Kernel>) -> Result<(), BundleError> {
         drop_cached_client(kernel, agent_id);
+        // this agent's counts go with it: an id re-created later starts clean
+        fantastic_ai::usage::forget(kernel, agent_id.as_str());
         verbs::on_delete(agent_id, kernel).await;
         Ok(())
     }
