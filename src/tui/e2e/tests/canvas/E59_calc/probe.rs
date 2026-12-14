@@ -333,7 +333,10 @@ fn renderer() -> String {
     include_str!("panel.js").replace("__HTML__", &serde_json::to_string(&panel_html()).unwrap_or_default()).replace("__INPUTS__", &inputs())
 }
 
-/// The panel's program: its web `run` runs `python3 calc.py <fn> <input>` on `calc_exec`
+/// The panel's verb `run` (what its buttons call): one function on one input.
+const VERBS: &str = "run: {doc: \"Runs one calc function on one input. Returns {line} the job printed last.\", schema: {type: object, properties: {fn: {type: string}, input: {type: string}}, additionalProperties: false}}";
+
+/// The panel's program: its `run` runs `python3 calc.py <fn> <input>` on `calc_exec`
 /// AS this agent (its one line there) and answers the job's last line.
 const PROGRAM: &str = "import fantastic_agent as fa
 
@@ -347,7 +350,7 @@ def run(p):
     return {\"line\": last.get(\"line\", \"\") if isinstance(last, dict) else str(last)}
 
 
-fa.serve({}, web={\"run\": run})
+fa.serve({\"run\": run})
 ";
 
 /// The panel's line on the exec: `run` only.
@@ -442,7 +445,7 @@ async fn main(ctx: Ctx) -> Result<Outcome> {
     let record = rig.plug_record();
     rig.make_home(Some(&record), "plug")?;
     rig.init(&[], &[(FOLDER.to_string(), exec_record())], false).await?;
-    rig.panel("calc", "calc", [700, 60, 520, 300], &renderer(), "", PROGRAM, &panel_line()).await?;
+    rig.panel("calc", "calc", [700, 60, 520, 300], &renderer(), VERBS, PROGRAM, &panel_line()).await?;
 
     let res = drive(&mut rig).await;
     rig.stop().await;
