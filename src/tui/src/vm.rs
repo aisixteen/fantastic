@@ -179,10 +179,13 @@ async fn served(app: &mut App, boot: &Boot, host: Option<&Arc<Host>>, paths: &Pa
 pub static CUT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 impl Boot {
+    /// One line, written whole: the stream task and the boot share this file, and
+    /// `writeln!` would write the text and its newline apart, so one line could land
+    /// inside another (the announce glued to a stream line).
     fn say(&self, line: &str) {
         use std::io::Write;
         if let Some(mut f) = self.announce.as_deref() {
-            let _ = writeln!(f, "{line}");
+            let _ = f.write_all(format!("{line}\n").as_bytes());
         }
     }
 }
@@ -632,5 +635,26 @@ mod tests {
         assert_eq!(stream_line(&row), "[12] ai assistant · I'll scan it.");
         let call = json!({"id": 13, "agent": "files", "kind": "call", "verb": "list"});
         assert_eq!(stream_line(&call), "[13] files call list");
+    }
+
+    #[test]
+    fn lines_said_from_two_threads_never_land_inside_each_other() {
+        // the boot's announce and the stream task share one file
+        let path = std::env::temp_dir().join(format!("fantastic-say-{}.log", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let file = std::fs::OpenOptions::new().create(true).append(true).open(&path).unwrap();
+        let boot = Boot { canvas: false, port: None, bind: None, ai: None, run: None, tui: false, announce: Some(Arc::new(file)) };
+        let threads: Vec<_> = ["[1] ai call write", "fantastic: the canvas: http://x/"]
+            .into_iter()
+            .map(|line| {
+                let boot = boot.clone();
+                std::thread::spawn(move || (0..2000).for_each(|_| boot.say(line)))
+            })
+            .collect();
+        threads.into_iter().for_each(|t| t.join().unwrap());
+        let text = std::fs::read_to_string(&path).unwrap();
+        let _ = std::fs::remove_file(&path);
+        assert_eq!(text.lines().count(), 4000);
+        assert!(text.lines().all(|l| l == "[1] ai call write" || l == "fantastic: the canvas: http://x/"));
     }
 }

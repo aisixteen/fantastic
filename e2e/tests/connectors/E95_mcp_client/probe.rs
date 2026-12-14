@@ -104,7 +104,7 @@ async fn steps(hk: &mut HostKernel, fake: &Fake, work: &std::path::Path, c: &mut
     c.need(boot["server"] == json!({"name": "e2e-fake", "version": "1"}), "serverInfo carried");
     let all: Vec<Value> = fake.calls("tools/list").iter().map(|(_, b)| b["params"]["cursor"].clone()).collect();
     let cursors = all[all.len().saturating_sub(4)..].to_vec();
-    c.need(cursors == [Value::Null, json!("3"), json!("6"), json!("9")], format!("tools/list paged by cursor: {}", Value::Array(cursors.clone())));
+    c.need(cursors == [Value::Null, json!("3"), json!("6"), json!("9")], format!("tools/list paged by cursor: {} (every tools/list cursor in order: {})", Value::Array(cursors.clone()), Value::Array(all.clone())));
 
     // 2 · docs: the agent's own table (`reflect` with `part`)
     let d = hk.send("mcp", json!({"type": "reflect", "part": "docs"})).await?;
