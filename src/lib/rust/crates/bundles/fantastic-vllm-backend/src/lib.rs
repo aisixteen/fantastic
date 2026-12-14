@@ -855,8 +855,7 @@ impl SseState {
         // `usage.prompt_tokens` and a `length` finish → `max_tokens`
         fantastic_ai::think::note_openai_usage(&obj, &self.report);
         if let Some(u) = obj.get("usage").filter(|u| u.is_object()) {
-            let n = |k: &str| u.get(k).and_then(Value::as_i64).unwrap_or(0);
-            self.usage.add(n("prompt_tokens"), n("completion_tokens"));
+            self.usage.add_openai(u);
         }
         let Some(choice) = obj
             .get("choices")
