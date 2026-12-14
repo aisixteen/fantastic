@@ -4,7 +4,8 @@
 # `fantastic` SHELL BINARY: init on launch, the blueprint, the live tree, the
 # clean exit, and rehydration.
 #
-# Runs are sequential processes over ONE temp directory.
+# Runs are sequential processes over ONE temp directory. A step waits on what the
+# screen shows (`until`), not a guessed time: a loaded run shot frames before they drew.
 
 id: tui
 title: fantastic — the shell's init on launch, blueprint and rehydration, keyboard-driven
@@ -127,15 +128,15 @@ runs:
     vars:
       hi_42: {posix: "echo hi-$((6*7))", nt: "set /a x=6*7>nul & call echo hi-%x%"}
     script: |
-      wait 2500
+      until 20000 ● mcp
       key t
-      wait 2500
+      until 20000 Esc hands the keyboard back
       type {hi_42}
       key enter
-      wait 1200
+      until 20000 hi-42
       shot open
       key esc
-      wait 300
+      until 20000 t close it
       key t
       wait 1200
       shot closed
@@ -155,18 +156,18 @@ runs:
   # ── 4 · the sidebar's three views: v flat, < rail, > back ─────────────────
   - name: sidebar
     script: |
-      wait 2500
+      until 20000 ● mcp
       key v
-      wait 400
+      until 20000 v tree · < collapse
       shot flat
       type <
-      wait 400
+      until 20000 » >
       shot rail
       type >
-      wait 400
+      until 20000 # exec
       shot back
       key v
-      wait 400
+      until 20000 v flat · < collapse
       shot tree
       key ctrl-c
       wait 150
@@ -189,14 +190,14 @@ runs:
   #       build" and picking one is refused in place, naming it.
   - name: setup
     script: |
-      wait 2500
+      until 20000 ● mcp
       type G
       wait 200
       key enter
-      wait 800
+      until 20000 not in this build
       shot page
       key enter
-      wait 300
+      until 20000 ✕ this build links no
       shot refused
       key ctrl-c
       wait 150
@@ -219,9 +220,9 @@ runs:
   #       #871 — pinned against the frame, 2026-12-05)
   - name: mouse
     script: |
-      wait 2500
+      until 20000 ● mcp
       click 17 22
-      wait 800
+      until 20000   mcp
       shot clicked
       key ctrl-c
       wait 150
@@ -255,7 +256,7 @@ runs:
   - name: kernels_removed
     remove: [.fantastic/agents/sidebar/agents/kernels]
     script: |
-      wait 2500
+      until 20000 ● store
       shot left
       key ctrl-c
       wait 150

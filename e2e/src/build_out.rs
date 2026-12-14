@@ -52,7 +52,7 @@ pub fn parse(args: &[String]) -> Result<Opts, String> {
 }
 
 /// Every cargo feature set a tui scenario names.
-fn tui_feature_sets(repo: &Path) -> BTreeSet<Vec<String>> {
+pub(crate) fn tui_feature_sets(repo: &Path) -> BTreeSet<Vec<String>> {
     let mut sets = BTreeSet::new();
     let Ok(rd) = std::fs::read_dir(repo.join("e2e/tests/scenario")) else { return sets };
     // an unreadable or unparsable scenario.yaml is skipped, not an error

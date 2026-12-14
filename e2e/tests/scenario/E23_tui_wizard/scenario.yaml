@@ -30,7 +30,7 @@ screen: {rows: 50, cols: 160}
 runs:
   - name: create
     script: |
-      wait 2500
+      until 20000 ● mcp
       type G
       wait 200
       key enter
@@ -100,7 +100,7 @@ runs:
 
   - name: from_saved
     script: |
-      wait 2500
+      until 20000 ● mcp
       type G
       wait 200
       key enter
@@ -124,7 +124,7 @@ runs:
 
   - name: edit_and_default
     script: |
-      wait 2500
+      until 20000 ● mcp
       type G
       wait 200
       key enter

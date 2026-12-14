@@ -618,7 +618,7 @@ async fn launch(h: &crate::Harness, argv: &[String], reg: &'static Registry) -> 
     println!("═══ logs: {}\n", logdir.display());
     // BUILD EACH KERNEL ONCE, HERE — not once per cell, where concurrent builds would
     // serialise on the toolchain's lock and charge that time to the tests.
-    let built = stage_kernels(&h.kernel, &repo, &picked).await?;
+    let built = stage_kernels(&h.kernel, &repo, &picked).await? | stage_tui(&repo, &picked).await?;
     let mut meter = None;
     if std::env::var("E2E_METER").as_deref() == Ok("1") {
         let (child, url) = start_meter(&logdir, &bk, &repo).await?;
@@ -729,6 +729,22 @@ async fn stage_kernels(kernel: &artifacts::Kernel, repo: &Path, picked: &[TestCa
         }
         artifacts::Kernel::Product { .. } => Ok(false),
     }
+}
+
+/// BUILD THE SHELL ONCE, before any probe: a local run (no `E2E_ARTIFACTS`) whose picked
+/// unmuted tests drive the shell builds every variant and the PTY rig here
+/// ([`crate::tui::prebuild`]), so no test builds under its own clock. Returns whether
+/// anything was built.
+async fn stage_tui(repo: &Path, picked: &[TestCase]) -> Result<bool> {
+    let on_tui = picked.iter().any(|t| t.runtime.as_deref() == Some("tui") && t.muted().is_none());
+    if !on_tui || artifacts::prebuilt_dir().is_some() {
+        return Ok(false);
+    }
+    let t0 = Instant::now();
+    let r2 = repo.to_path_buf();
+    tokio::task::spawn_blocking(move || crate::tui::prebuild(&r2, &crate::build_out::tui_feature_sets(&r2))).await??;
+    println!("═══ built the shell variants in {:.1}s", t0.elapsed().as_secs_f64());
+    Ok(true)
 }
 
 fn report(results: &BTreeMap<String, Done>, logdir: &Path, wall: f64) -> Result<i32> {

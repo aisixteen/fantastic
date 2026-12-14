@@ -7,10 +7,9 @@
 //! `scenario.yaml` (every key, every expected frame) is data for. No model.
 //!
 //! THE BINARY IS A PLUG: a prebuilt run (`E2E_ARTIFACTS`) takes the variant built with
-//! exactly the scenario's cargo `features`; else `FANTASTIC_BIN`; else it is built here
-//! (into its OWN target dir `src/target/e2e`, never the dev binary's). The built
-//! binary is COPIED into the run's temp dir, so a parallel scenario rebuilding with
-//! other features cannot swap it underneath.
+//! exactly the scenario's cargo `features`; else `FANTASTIC_BIN`; else the variant the
+//! launcher built once before any test ([`prebuild`], into `src/target/e2e/variants`,
+//! never the dev binary's target). The binary is COPIED into the run's temp dir.
 //!
 //! A LIVE scenario declares `live: vllm` (and `costs: live`): the shell talks to the
 //! operator's vLLM — `VLLM_ENDPOINT` and `FANTASTIC_AI_MODEL` from the environment
@@ -73,6 +72,43 @@ fn cargo_build(repo: &Path, what: &[String]) -> crate::Result<()> {
     Err(format!("cargo build {} failed", what.join(" ")).into())
 }
 
+/// Where a local run's launcher leaves each shell variant and the PTY rig ([`prebuild`]).
+pub const VARIANTS: &str = "src/target/e2e/variants";
+
+/// The cargo args of the shell built with EXACTLY `features` (the default build links
+/// all four backends, #278).
+fn variant_args(features: &[String]) -> Vec<String> {
+    let mut what = vec!["--no-default-features".to_string()];
+    if !features.is_empty() {
+        what.extend(["--features".to_string(), features.join(",")]);
+    }
+    what
+}
+
+/// BUILD ONCE, BEFORE ANY TEST: each shell variant in `sets` and the PTY rig, copied into
+/// [`VARIANTS`] (the old ones removed first). A test that built its own under the shared
+/// lock was charged the build, and a loaded run killed it for no progress.
+///
+/// # Errors
+/// A failed build or copy.
+pub fn prebuild(repo: &Path, sets: &std::collections::BTreeSet<Vec<String>>) -> crate::Result<()> {
+    let _lock = cargo_lock_dir(repo)?;
+    let (target, dir) = (repo.join(E2E_TARGET).join("debug"), repo.join(VARIANTS));
+    if dir.exists() {
+        std::fs::remove_dir_all(&dir)?;
+    }
+    std::fs::create_dir_all(&dir)?;
+    for features in sets {
+        println!("building the shell {}…", variant_name(features));
+        cargo_build(repo, &variant_args(features))?;
+        std::fs::copy(oslayer::exe(&target.join("fantastic")), oslayer::exe(&dir.join(variant_name(features))))?;
+    }
+    println!("building the PTY rig…");
+    cargo_build(repo, &["--example".to_string(), "screenshot".to_string()])?;
+    std::fs::copy(oslayer::exe(&target.join("examples").join("screenshot")), oslayer::exe(&dir.join("screenshot")))?;
+    Ok(())
+}
+
 /// `(the shell binary, the PTY rig)`, both copied into `into`.
 ///
 /// The shell is built WITH EXACTLY the scenario's `features` (a scenario that checks
@@ -91,16 +127,16 @@ pub async fn resolve(repo: &Path, features: &[String], into: &Path) -> crate::Re
         } else {
             std::env::var_os("FANTASTIC_BIN").filter(|p| !p.is_empty()).map(PathBuf::from)
         };
-        let target = repo.join(E2E_TARGET);
+        let (target, built) = (repo.join(E2E_TARGET), repo.join(VARIANTS));
         // the build AND the copy under one lock: another test's build (other
         // features) cannot land in between
         let _lock = cargo_lock_dir(&repo)?;
+        let prebuilt = oslayer::exe(&built.join(variant_name(&features)));
+        if b.is_none() && prebuilt.is_file() {
+            b = Some(prebuilt);
+        }
         if b.is_none() {
-            // EXACTLY these backends: the default build links all four (#278)
-            let mut what = vec!["--no-default-features".to_string()];
-            if !features.is_empty() {
-                what.extend(["--features".to_string(), features.join(",")]);
-            }
+            let what = variant_args(&features);
             println!("building {} {}…", repo.join("src/tui").display(), what.join(" "));
             cargo_build(&repo, &what)?;
             b = Some(oslayer::exe(&target.join("debug").join("fantastic")));
@@ -108,6 +144,8 @@ pub async fn resolve(repo: &Path, features: &[String], into: &Path) -> crate::Re
         let rig = if let Some(r) = std::env::var_os("FANTASTIC_TUI_RIG").filter(|p| !p.is_empty()) {
             let r = PathBuf::from(r);
             r.canonicalize().unwrap_or(r)
+        } else if oslayer::exe(&built.join("screenshot")).is_file() {
+            oslayer::exe(&built.join("screenshot"))
         } else {
             cargo_build(&repo, &["--example".to_string(), "screenshot".to_string()])?;
             oslayer::exe(&target.join("debug").join("examples").join("screenshot"))
