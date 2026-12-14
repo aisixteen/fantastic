@@ -23,7 +23,7 @@ use super::line::{parse_can, Level, Line, Target, What};
 use crate::agent::{Agent, AgentId};
 use cedar_policy::{
     Authorizer, Context, Decision, Entities, Entity, EntityId, EntityTypeName, EntityUid,
-    PolicySet, Request, RestrictedExpression,
+    Policy, PolicyId, PolicySet, Request, RestrictedExpression,
 };
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
@@ -135,6 +135,11 @@ pub(crate) struct Sets {
     pub(crate) written: PolicySet,
     /// Its written lines that reach a whole tree ([`Basis::Wide`]).
     pub(crate) wide: PolicySet,
+    /// Its `create` lines' `who` and tree alone, one permit per line whose
+    /// policy id is the line's index in [`Self::lines`]; `None` without a
+    /// `create` line. Which lines cover a new id under a node
+    /// ([`Cedar::who_lines`]).
+    pub(crate) who: Option<PolicySet>,
 }
 
 /// A Cedar string literal: `\`, `"` and control characters escaped.
@@ -367,6 +372,32 @@ fn create_policies(principal: &str, t: &str, who: &[String], what: &What) -> Str
     s
 }
 
+/// The `who` set of `principal`'s lines ([`Sets::who`]): per `create` line on
+/// `t`, `create` anywhere in `t`'s tree when `context.new_id` is `like` one of
+/// its `who` ids (any id for `*`), with the line's index as its policy id.
+fn who_set(principal: &str, lines: &[Line]) -> Option<PolicySet> {
+    let mut ps = PolicySet::new();
+    for (i, l) in lines.iter().enumerate() {
+        let (Target::Id(t), Level::Create { who, .. }) = (&l.target, &l.level) else {
+            continue;
+        };
+        let text = permit(
+            principal,
+            "create",
+            &format!("resource in Agent::{}", q(t)),
+            vec![who_cond("context.new_id", who)],
+        );
+        let added = Policy::parse(Some(PolicyId::new(i.to_string())), &text)
+            .map_err(|e| e.to_string())
+            .and_then(|p| ps.add(p).map_err(|e| e.to_string()));
+        if let Err(e) = added {
+            eprintln!("  [kernel] grant policies do not parse: {e}");
+        }
+    }
+    let any = ps.policies().next().is_some();
+    any.then_some(ps)
+}
+
 /// A policy set from generated text; a text that does not parse is a programming
 /// error, logged, and holds nothing.
 fn parse_set(text: &str) -> PolicySet {
@@ -445,7 +476,8 @@ impl Cedar {
             "{FORBIDS}{}",
             wide_policies(principal.as_str(), &lines)
         ));
-        Some(Sets { can, lines, whole, written, wide })
+        let who = who_set(principal.as_str(), &lines);
+        Some(Sets { can, lines, whole, written, wide, who })
     }
 
     /// The set a principal with `sets` is checked against on `basis`: for
@@ -496,6 +528,44 @@ impl Cedar {
             .is_authorized(&req, ps, es)
             .decision()
             == Decision::Allow
+    }
+
+    /// The indices of the `create` lines in `sets` whose target's tree holds
+    /// `resource` and whose `who` matches `new_id`: the permits of its `who`
+    /// set that decide the request ([`Sets::who`]). `es` holds the resource's
+    /// entity, or nothing for a resource with no node (then only a line on the
+    /// resource itself covers it).
+    pub(crate) fn who_lines(
+        &self,
+        sets: &Sets,
+        es: &Entities,
+        principal: &AgentId,
+        resource: &AgentId,
+        new_id: &str,
+    ) -> Vec<usize> {
+        let Some(ps) = &sets.who else {
+            return Vec::new();
+        };
+        let Ok(ctx) = Context::from_pairs([("new_id".to_string(), s(new_id))]) else {
+            return Vec::new();
+        };
+        let Ok(req) = Request::new(
+            self.uid(principal.as_str()),
+            self.actions[2].clone(),
+            self.uid(resource.as_str()),
+            ctx,
+            None,
+        ) else {
+            return Vec::new();
+        };
+        let r = self.authorizer.is_authorized(&req, ps, es);
+        let mut out: Vec<usize> = r
+            .diagnostics()
+            .reason()
+            .filter_map(|id| AsRef::<str>::as_ref(id).parse().ok())
+            .collect();
+        out.sort_unstable();
+        out
     }
 
     /// Is `resource` in `anc`'s tree (`anc` itself included)? `es` holds the

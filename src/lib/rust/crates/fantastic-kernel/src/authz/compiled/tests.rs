@@ -868,3 +868,66 @@ fn a_snapshot_swap_rebuilds_the_cedar_set() {
     assert!(!k.allowed(&aid("p"), &create("zed_1"), &agent(&k, "x")));
     check(&k, "swapped sets");
 }
+
+/// #860: which `create` lines force fields at a create is Cedar's: each line's
+/// tree and `who` (a literal id, a `gbr_*` prefix, `*`) from the holder's
+/// published `who` set, with no writer lock; a new id no line names, or a
+/// parent outside every line's tree, picks none.
+#[test]
+fn the_forced_fields_pick_resolves_who_through_cedar() {
+    let k = small();
+    set_can(
+        &k,
+        "p",
+        json!({
+            "t": {"create": {"who": ["gbr_*"], "what": {"b1": {"color": "red"}}}},
+            "mid": {"create": {"who": ["lit_1"], "what": {"b1": {"size": "big"}}}},
+            "x": {"create": {"who": ["*"], "what": {"*": {"tag": "any"}}}},
+        }),
+    );
+    let forced = |parent: &str, id: &str| -> Vec<(String, Value)> {
+        let mut out: Vec<(String, Value)> =
+            crate::lifecycle::matching_create_lines(&k, &aid("p"), &aid(parent), "b1", id)
+                .into_iter()
+                .flat_map(|(_, what)| match what {
+                    What::Bundles(m) => m.into_values().flatten().collect::<Vec<_>>(),
+                    What::All => Vec::new(),
+                })
+                .collect();
+        out.sort_by(|a, b| a.0.cmp(&b.0));
+        out
+    };
+    let kv = |k: &str, v: &str| (k.to_string(), json!(v));
+    let writer = k.grants.lock();
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::scope(|s| {
+        let forced = &forced;
+        s.spawn(move || {
+            tx.send((
+                forced("x", "gbr_9"),
+                forced("x", "lit_1"),
+                forced("x", "zed_1"),
+                forced("mid", "zed_1"),
+                forced("mid", "gbr_9"),
+                forced("home", "gbr_9"),
+            ))
+            .expect("send");
+        });
+        let got = rx.recv_timeout(std::time::Duration::from_secs(20));
+        drop(writer);
+        let (prefix, literal, star, none, upper, outside) =
+            got.expect("the pick answered while the writer lock was held");
+        assert_eq!(prefix, vec![kv("color", "red"), kv("tag", "any")], "gbr_* and * under x");
+        assert_eq!(literal, vec![kv("size", "big"), kv("tag", "any")], "lit_1 and * under x");
+        assert_eq!(star, vec![kv("tag", "any")], "only * under x");
+        assert!(none.is_empty(), "no line on mid's tree names zed_1");
+        assert_eq!(upper, vec![kv("color", "red")], "gbr_* on t reaches mid");
+        assert!(outside.is_empty(), "home is in no line's tree");
+    });
+    // a bundle no line selects picks none, whatever the id
+    assert!(crate::lifecycle::matching_create_lines(&k, &aid("p"), &aid("mid"), "b2", "lit_1").is_empty());
+    // the lines come back in `can` order, as the holder's `who` set indexes them
+    let lines = k.who_lines(&aid("p"), &aid("x"), "lit_1");
+    let targets: Vec<&Target> = lines.iter().map(|l| &l.target).collect();
+    assert_eq!(targets, vec![&Target::Id("mid".to_string()), &Target::Id("x".to_string())]);
+}

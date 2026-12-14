@@ -35,6 +35,9 @@
 //!   principal's [`Sets`] (its policy sets, built once per `can`), and the
 //!   evaluator is one shared [`Cedar`]. A call loads the snapshot and asks
 //!   Cedar with no lock ([`Published`]); nothing it decides is kept.
+//!   Which `create` lines cover a new id under a node (the forced fields of
+//!   a create, a forced field at an update) is Cedar's on the same path: the
+//!   lines' `who` set in [`Sets`] ([`Kernel::who_lines`]).
 //! - **Tree reach in the Cedar path is Cedar's `in`.** The cap's "does this
 //!   ancestor's tree hold the resource" and the `Own` level of a probe ask
 //!   Cedar `resource in principal` over the resource's entity ([`Ask::in_tree`]).
@@ -52,7 +55,7 @@
 //!   replacing register, a parent arriving after its children, an unregister
 //!   that leaves children behind) rebuilds the whole snapshot: cold.
 
-use super::line::Target;
+use super::line::{Line, Target};
 use super::solver::{Act, Basis, Cedar, Sets, Slot as Every, STRUCTURE};
 use crate::agent::{Agent, AgentId};
 use crate::kernel::Kernel;
@@ -1329,6 +1332,27 @@ impl Kernel {
         let snap = self.published_for([caller, target]);
         let src = Published { t: &self.grants.t, snap: &snap };
         Ask::new(&src, target).capped(caller, act, basis)
+    }
+
+    /// The `create` lines of `holder` whose target's tree holds `under` and
+    /// whose `who` matches `new_id`, in `can` order: Cedar over `holder`'s
+    /// `who` set and `under`'s entity, both published in the live snapshot,
+    /// with no lock ([`Cedar::who_lines`]). A holder with no slot holds none.
+    pub(crate) fn who_lines(&self, holder: &AgentId, under: &AgentId, new_id: &str) -> Vec<Line> {
+        let snap = self.published_for([holder, under]);
+        let src = Published { t: &self.grants.t, snap: &snap };
+        let Some(sets) = src.sets(holder) else {
+            return Vec::new();
+        };
+        let ents = src.node(under).map(|n| n.entity.clone());
+        let Ok(es) = Entities::from_entities(ents, None) else {
+            return Vec::new();
+        };
+        src.cedar()
+            .who_lines(sets, &es, holder, under, new_id)
+            .into_iter()
+            .filter_map(|i| sets.lines.get(i).cloned())
+            .collect()
     }
 
     /// [`Self::capped_direct`] for every value of `slot`.
