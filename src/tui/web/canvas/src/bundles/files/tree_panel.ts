@@ -3,7 +3,8 @@ import { FilesController } from "./files_controller.ts";
 import type { FilesState } from "./files_controller.ts";
 import { allHidden, ensureRoster, filesDeps, getRoster, onRender, rootOf, select } from "./files_deps.ts";
 import type { Rec } from "./files_deps.ts";
-import { DRAG_MIME, encodeDrag, rangeOf, toggled } from "./drag.ts";
+import { DRAG_MIME, encodeDrag } from "./drag.ts";
+import { clicked, dragStarted } from "./tree_marks.ts";
 import type { DragItem } from "./drag.ts";
 import { inRoot, norm } from "./paths.ts";
 import { ensureFilesStyle } from "./styles.ts";
@@ -204,18 +205,11 @@ export function mountTreePanel(o: TreePanelOptions): TreePanel {
     }
     // Shift: the range from the anchor row; ⌘/Ctrl: this row in or out of the marks (#134, #135)
     const key = r.li.dataset["key"] ?? "";
-    if (e.shiftKey && anchor !== null) {
-      marks = rangeOf(visibleKeys(), anchor, key);
-      return paintMarks();
-    }
-    if (isFocusClick(e, d.mac)) {
-      marks = toggled(marks, key);
-      anchor = key;
-      return paintMarks();
-    }
-    marks = [key];
-    anchor = key;
+    const c = clicked({ marks, anchor }, key, visibleKeys(), { shift: e.shiftKey, focusClick: isFocusClick(e, d.mac) });
+    marks = c.next.marks;
+    anchor = c.next.anchor;
     paintMarks();
+    if (c.effect === "none") return;
     if (r.path !== null) ctl.select(r.path);
     else if (a !== null) ctl.selectAgent(a.id);
   });
@@ -225,8 +219,7 @@ export function mountTreePanel(o: TreePanelOptions): TreePanel {
     if (r === null || !r.li.draggable) return e.preventDefault();
     const key = r.li.dataset["key"] ?? "";
     if (!marks.includes(key)) {
-      marks = [key];
-      anchor = key;
+      ({ marks, anchor } = dragStarted({ marks, anchor }, key));
       paintMarks();
     }
     const items: DragItem[] = [];
