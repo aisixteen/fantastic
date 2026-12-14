@@ -142,7 +142,7 @@ async fn steps(hk: &HostKernel, m: &Mock, work: &std::path::Path, root: &str, to
     // 1 → 2
     *req2 = u[1].clone();
     c.need(
-        u[1].contains("[reply to ") && u[1].contains(&format!("{root} reflect")) && u[1].contains(&format!("\"id\":\"{root}\"")),
+        u[1].contains(fantastic_e2e::ai::header::header("reply")) && u[1].contains(&format!("{root} reflect")) && u[1].contains(&format!("\"id\":\"{root}\"")),
         format!("request 2 carries the root's reflect reply (its id): {:?}", cut(&u[1], 200)),
     );
     // 2 → 3
@@ -152,7 +152,7 @@ async fn steps(hk: &HostKernel, m: &Mock, work: &std::path::Path, root: &str, to
         format!("the write landed verbatim: {body:?}"),
     );
     c.need(
-        u[2].contains("[reply to ") && u[2].contains(&format!("{FILES} write")),
+        u[2].contains(fantastic_e2e::ai::header::header("reply")) && u[2].contains(&format!("{FILES} write")),
         format!("request 3 carries the write reply: {:?}", cut(&u[2], 160)),
     );
     // 3 → 4 → 5
@@ -209,7 +209,7 @@ async fn steps(hk: &HostKernel, m: &Mock, work: &std::path::Path, root: &str, to
         "request 6 shows the thought as its marker, at the top of the next user-side message and in no assistant message",
     );
     c.need(
-        u[5].contains("[reply to ") && u[5].contains(&format!("{FILES} reflect")),
+        u[5].contains(fantastic_e2e::ai::header::header("reply")) && u[5].contains(&format!("{FILES} reflect")),
         format!("request 6 carries the reflect reply of the accepted attempt: {:?}", cut(&u[5], 160)),
     );
     // 6 → 7

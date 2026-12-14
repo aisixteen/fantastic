@@ -43,7 +43,7 @@ fn planted_reads(rig: &Rig) -> Result<Vec<Value>> {
                          "content": format!("Reading filler_{i}. {}", send_routed(&json!({"target_id": "notes", "title": format!("read filler_{i}")}), &json!({"type": "read", "path": format!("filler_{i}.txt")})))}));
         let text = std::fs::read_to_string(rig.path(&format!("filler_{i}.txt")))?;
         let reply = json!({"role": "user", "id": rig.mint_id(), "parent": call_id,
-                           "content": format!("[reply to {pid} · notes read · \"read filler_{i}\" · ↑{call_id}]\n{}", json!({"path": format!("filler_{i}.txt"), "text": text}))});
+                           "content": format!("{}\n{}", fantastic_e2e::ai::header::reply_head(&pid.to_string(), ("notes", "read"), Some(&format!("read filler_{i}")), Some(&call_id.to_string())), json!({"path": format!("filler_{i}.txt"), "text": text}))});
         prev = reply["id"].clone();
         rows.push(reply);
     }

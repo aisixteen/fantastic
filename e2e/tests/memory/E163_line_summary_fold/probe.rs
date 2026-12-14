@@ -90,7 +90,7 @@ async fn steps(rig: &mut Rig, rt: &str, token: &str, body: &str) -> Result<Optio
     let passes = rig.mock.passes();
     let seen = blob(&passes.last().map_or(Value::Null, |p| p.body_or_empty()));
     let w = want.clone().unwrap_or_default();
-    rig.need(seen.contains(&format!("[fold {fid} · {} refs · L1] \\\"{w}\\\"", f.members.len())),
+    rig.need(seen.contains(&format!("{} \\\"{w}\\\"", fantastic_e2e::ai::header::fold_mark(fid, f.members.len(), 1))),
              "F1: the next request shows the fold line under its title");
 
     // ── F2: the view agrees ────────────────────────────────────────────────

@@ -578,11 +578,11 @@ fn own_search_reply(agent_id: &AgentId, m: &Value) -> bool {
     let Some(text) = m.get("content").and_then(Value::as_str) else {
         return false;
     };
-    let blocks = crate::history_view::reply_blocks(text);
+    let g = crate::grammar::Grammar::shipped();
+    let blocks = crate::route::header::blocks(g, text);
     !blocks.is_empty()
         && blocks.iter().all(|b| {
-            matches!(crate::history_view::parse_reply_tag(b),
-                Some((who, "recall" | "grep")) if who == agent_id.as_str())
+            crate::route::header::reply(g, b).is_some_and(|t| t.target == agent_id.as_str() && matches!(t.verb.as_str(), "recall" | "grep"))
         })
 }
 

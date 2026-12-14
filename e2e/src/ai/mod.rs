@@ -8,6 +8,7 @@
 //! * [`transcript`] / [`memstore`] / [`wire`] — what the model said, read from its rows;
 //! * [`proxy`] — the bounds and distinct-call progress;
 //! * [`toolparse`] / [`grammar`] — the kernel's own call grammar, to read what it called;
+//! * [`header`] — the row headers (`[reply to …]`, `[from …]`, `[fold …]`) read and written from the grammar resource;
 //! * [`ctx_score`] / [`mem_probe`] — scoring a run, and the memory group's fixture;
 //! * [`scenario`] — a shared scenario (`scenario.yaml`) played against the kernel;
 //! * [`sse`] — a raw wire to an inference endpoint.
@@ -20,6 +21,7 @@ pub mod connect;
 pub mod ctx_score;
 pub mod drive;
 pub mod grammar;
+pub mod header;
 pub mod mem_probe;
 pub mod memstore;
 pub mod passes;

@@ -27,91 +27,9 @@
 
 use crate::constants::{AUTOFOLD_AT, CHARS_PER_TOKEN, KEEP_SUMMARY_MAX};
 use crate::model_format::map::{pieces_of, with_pieces, FoldKind, Piece};
+use crate::grammar::Grammar;
+use crate::route::header::{blocks as reply_blocks, reply};
 use serde_json::Value;
-
-/// The `\S` class — a char that is not whitespace.
-fn is_non_space(c: char) -> bool {
-    !c.is_whitespace()
-}
-
-/// The leading `\S+` run of `s` and the rest, or `None` when the run is empty.
-fn take_run(s: &str) -> Option<(&str, &str)> {
-    let end = s.find(|c: char| !is_non_space(c)).unwrap_or(s.len());
-    if end == 0 {
-        return None;
-    }
-    Some((&s[..end], &s[end..]))
-}
-
-/// Read a `[reply to <pid> · <agent> <verb>…]` tag off the FRONT of `s` and
-/// answer `(agent, verb)`. A hand-scan of
-/// `^\[reply to \S+ · (\S+) (\S+)[^\]]*\]` — including the trailing `[^\]]*`,
-/// which is what absorbs the optional ` · N of M in batch <token>` suffix.
-///
-/// No regex dependency: this crate has none, and one matcher used by two trimmers
-/// does not earn one.
-pub fn parse_reply_tag(s: &str) -> Option<(&str, &str)> {
-    let rest = s.strip_prefix("[reply to ")?;
-    let (_pid, rest) = take_run(rest)?;
-    let rest = rest.strip_prefix(" · ")?;
-    let (agent, rest) = take_run(rest)?;
-    let rest = rest.strip_prefix(' ')?;
-    let (verb_run, tail) = take_run(rest)?;
-    // The verb group is `[^\]\s]+`, so a `]` ENDS it: the first bracket in the run is
-    // the tag's own closer, never one carried in from the body. With `\S+`, on
-    // `[reply to x · notes reflect]\n{"verbs":["read"]}` the group takes
-    // `reflect]` and `[^\]]*\]` closes on a bracket inside the BODY — the verb then
-    // reads `reflect]`, matches no vocabulary, and both trimmers silently do nothing
-    // for every reply containing a bracket (which is every reflect: bodies are JSON).
-    if let Some(i) = verb_run.find(']') {
-        if i == 0 {
-            return None; // `[^\]\s]+` must match at least one char
-        }
-        return Some((agent, &verb_run[..i]));
-    }
-    // No bracket in the run: the tag can still close later (the ` · N of M in batch`
-    // suffix), but there must BE a `]` ahead or the regex would not have matched.
-    if !tail.contains(']') {
-        return None;
-    }
-    Some((agent, verb_run))
-}
-
-/// True when `s` OPENS with a reply tag's head (`[reply to \S+ · `) — the
-/// lookahead half of `_BLOCK_SPLIT`.
-fn starts_a_block(s: &str) -> bool {
-    let Some(rest) = s.strip_prefix("[reply to ") else {
-        return false;
-    };
-    take_run(rest).is_some_and(|(_, r)| r.starts_with(" · "))
-}
-
-/// Split a delivered message into its reply BLOCKS: `_BLOCK_SPLIT` (`\n\n(?=\[reply to \S+ · )`).
-///
-/// A delivered message carries ONE OR MORE blocks — a batch arrives whole, one block
-/// per call, joined by a blank line. The trimmers below work on the BLOCK, the
-/// unit they were written for; treating the whole message as one reply would either
-/// delete siblings (the reflect cut) or trim nothing (a count guard that skips
-/// every multi-reply message).
-pub fn reply_blocks(content: &str) -> Vec<&str> {
-    let mut out: Vec<&str> = Vec::new();
-    let mut start = 0usize;
-    let mut i = 0usize;
-    while let Some(rel) = content[i..].find("\n\n") {
-        let at = i + rel;
-        if starts_a_block(&content[at + 2..]) {
-            out.push(&content[start..at]);
-            start = at + 2;
-            i = start;
-        } else {
-            // The engine advances ONE char and retries — `\n\n\n[reply to …`
-            // splits at the SECOND newline pair, not the first.
-            i = at + 1;
-        }
-    }
-    out.push(&content[start..]);
-    out
-}
 
 /// The message's content, or `""`.
 fn content_of(message: &Value) -> &str {
@@ -193,13 +111,13 @@ fn thinking_tokens(row: &Value) -> Option<usize> {
 /// `reflect` never folds).
 #[must_use]
 pub fn will_fold(content: &str) -> bool {
-    parse_reply_tag(content).is_some() && reply_blocks(content).into_iter().any(block_folds)
+    reply(Grammar::shipped(), content).is_some() && reply_blocks(Grammar::shipped(), content).into_iter().any(block_folds)
 }
 
 /// Whether one reply block is folded (from its first send, #868): a body over
 /// [`AUTOFOLD_AT`] tokens that is not a `reflect` or a `recall`.
 fn block_folds(block: &str) -> bool {
-    let verb = parse_reply_tag(block).map_or("", |(_, v)| v);
+    let verb = reply(Grammar::shipped(), block).map_or(String::new(), |t| t.verb);
     verb != "recall" && verb != "reflect" && body_tokens(body_of(block)) > AUTOFOLD_AT
 }
 
@@ -214,11 +132,11 @@ pub fn unsummarised_large(rows: &[Value]) -> Vec<(i64, String)> {
         if first_send(&passes, row).is_some() {
             continue;
         }
-        for b in reply_blocks(content_of(row)) {
+        for b in reply_blocks(Grammar::shipped(), content_of(row)) {
             if !block_folds(b) {
                 continue;
             }
-            let Some(pid) = reply_pid(b) else { continue };
+            let Some(pid) = reply(Grammar::shipped(), b).and_then(|t| t.pid) else { continue };
             if kept_summary(row, Some(pid)).is_some() {
                 continue;
             }
@@ -226,13 +144,6 @@ pub fn unsummarised_large(rows: &[Value]) -> Vec<(i64, String)> {
         }
     }
     out
-}
-
-/// The pid a reply block names (`[reply to <pid> · …]`), when it is a number.
-#[must_use]
-pub fn reply_pid(block: &str) -> Option<i64> {
-    let (pid, _) = take_run(block.strip_prefix("[reply to ")?)?;
-    pid.parse().ok()
 }
 
 /// `pieces` with every stored text of a reply message split into its reply blocks, one
@@ -243,8 +154,8 @@ pub(crate) fn blocks(pieces: Vec<Piece>) -> Vec<Piece> {
     let mut out = Vec::with_capacity(pieces.len());
     for p in pieces {
         match p {
-            Piece::Text { text } if parse_reply_tag(&text).is_some() => {
-                out.extend(reply_blocks(&text).into_iter().map(Piece::text));
+            Piece::Text { text } if reply(Grammar::shipped(), &text).is_some() => {
+                out.extend(reply_blocks(Grammar::shipped(), &text).into_iter().map(Piece::text));
             }
             other => out.push(other),
         }
@@ -306,9 +217,9 @@ pub fn attach_kept(rows: &mut [Value], keeps: &[(i64, i64, Value)]) {
         .filter(|r| r.get("role").and_then(Value::as_str) == Some("user"))
     {
         let sent = first_send(&passes, row);
-        let mine: serde_json::Map<String, Value> = reply_blocks(content_of(row))
+        let mine: serde_json::Map<String, Value> = reply_blocks(Grammar::shipped(), content_of(row))
             .into_iter()
-            .filter_map(reply_pid)
+            .filter_map(|b| reply(Grammar::shipped(), b).and_then(|t| t.pid))
             .filter_map(|pid| {
                 keeps
                     .iter()
@@ -374,7 +285,7 @@ pub(crate) fn autofold(store: &[Value], idx: usize, msg: &Value) -> Autofolded {
             // its first send, and never changes after, so the context stays append-only. A large
             // reply is folded from its first send (the model recalls it when it needs the body);
             // a recall reply is never folded: it is sent whole and stays whole.
-            if parse_reply_tag(content).is_none() {
+            if reply(Grammar::shipped(), content).is_none() {
                 return unchanged();
             }
             let mut changed = false;
@@ -386,9 +297,10 @@ pub(crate) fn autofold(store: &[Value], idx: usize, msg: &Value) -> Autofolded {
                     };
                     let body = body_of(b);
                     let tokens = body_tokens(body);
-                    let (agent, verb) = parse_reply_tag(b).unwrap_or(("", ""));
+                    let tag = reply(Grammar::shipped(), b).unwrap_or_default();
+                    let (agent, verb) = (tag.target.as_str(), tag.verb.as_str());
                     let tag_line = b.split('\n').next().unwrap_or(b).to_string();
-                    let kept = kept_summary(row, reply_pid(b)).map(str::to_string);
+                    let kept = kept_summary(row, tag.pid).map(str::to_string);
                     if verb == "recall" {
                         // the body the model asked back: whole, now and later (#868)
                         p
@@ -429,36 +341,6 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    /// The verb group must exclude `]`: with `\S+`, on a reply whose BODY carries
-    /// a bracket the run keeps `reflect]` and the regex closes on the body's
-    /// bracket. The verb then reads `reflect]`, matches no vocabulary, and BOTH
-    /// trimmers silently do nothing — on every reflect, since reflect bodies are
-    /// JSON and always contain one. Only a fixture with a bracketed body catches it.
-    #[test]
-    fn the_verb_stops_at_the_tags_own_bracket_not_the_bodys() {
-        let real = "[reply to notes:aa \u{b7} notes reflect]\nverbs=[\"read\"]  root=.";
-        assert_eq!(parse_reply_tag(real), Some(("notes", "reflect")));
-        let stamped =
-            "[reply to notes:aa \u{b7} notes reflect \u{b7} 2 of 3 in batch ab12]\nv=[\"x\"]";
-        assert_eq!(parse_reply_tag(stamped), Some(("notes", "reflect")));
-        assert_eq!(parse_reply_tag("[reply to a:1 notes reflect]"), None);
-    }
-
-    /// The tag matcher is a regex, hand-scanned — including the `[^\]]*`
-    /// that absorbs the batch suffix.
-    #[test]
-    fn the_tag_matcher_is_exact() {
-        assert_eq!(
-            parse_reply_tag("[reply to a:1 · notes reflect]\nbody"),
-            Some(("notes", "reflect"))
-        );
-        assert_eq!(
-            parse_reply_tag("[reply to a:1 · notes reflect · 2 of 3 in batch ab12]\nbody"),
-            Some(("notes", "reflect"))
-        );
-        assert_eq!(parse_reply_tag("no tag here"), None);
-        assert_eq!(parse_reply_tag("[reply to a:1 notes reflect]"), None);
-    }
     // ─── autofold (#556) ────────────────────────────────────────────────────
 
     fn row(id: i64, role: &str, content: &str) -> Value {

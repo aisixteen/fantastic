@@ -21,10 +21,11 @@ use crate::events::to_caller;
 use crate::folds::member_anchor;
 use crate::folds::{expand_ids, quoted_title, render as fold_render, row_content, row_id};
 use crate::helpers::{agent_meta, now_secs};
-use crate::history_view::{parse_reply_tag, reply_blocks};
+use crate::grammar::Grammar;
+use crate::route::header::{blocks as reply_blocks, reply};
 use crate::model_format::pass::{Pass, Pending};
 use crate::strategies::fold::{fold_down, fold_row, summarize_span, summary_title};
-use crate::strategies::strip::{pid_of, LOW};
+use crate::strategies::strip::LOW;
 use crate::strategies::ProjectionCtx;
 use crate::view::{apply_res, res_of};
 use fantastic_bundle::{py_split_whitespace, py_splitlines, py_strip};
@@ -161,8 +162,8 @@ fn reply_row_lines(row: &Value) -> Option<Vec<String>> {
     }
     let text = searched_text(row)?;
     let (mut out, mut any) = (Vec::new(), false);
-    for block in reply_blocks(&text) {
-        let body = parse_reply_tag(block).and_then(|_| block.split_once('\n')).and_then(|(head, body)| Some((head, decoded_lines(body)?)));
+    for block in reply_blocks(Grammar::shipped(), &text) {
+        let body = reply(Grammar::shipped(), block).and_then(|_| block.split_once('\n')).and_then(|(head, body)| Some((head, decoded_lines(body)?)));
         match body {
             Some((head, lines)) => {
                 any = true;
@@ -178,7 +179,7 @@ fn reply_row_lines(row: &Value) -> Option<Vec<String>> {
 /// The reply tag (`from`, `verb`) of the last tag line at or above line `n` (1-based) of
 /// `lines`.
 fn tag_in(lines: &[String], n: usize) -> Option<(String, String)> {
-    lines.iter().take(n).rev().find_map(|l| parse_reply_tag(l).map(|(a, v)| (a.to_string(), v.to_string())))
+    lines.iter().take(n).rev().find_map(|l| reply(Grammar::shipped(), l).map(|t| (t.target, t.verb)))
 }
 
 /// The reply tag (`from`, `verb`) line `n` (1-based) of a row falls under: the last
@@ -187,8 +188,8 @@ fn tag_at(row: &Value, n: usize) -> Option<(String, String)> {
     let text = searched_text(row)?;
     let mut tag = None;
     for line in py_splitlines(&text).into_iter().take(n) {
-        if let Some((agent, verb)) = parse_reply_tag(line) {
-            tag = Some((agent.to_string(), verb.to_string()));
+        if let Some(t) = reply(Grammar::shipped(), line) {
+            tag = Some((t.target, t.verb));
         }
     }
     tag
@@ -270,11 +271,9 @@ async fn search(
             continue;
         }
         let c = m.get("content").and_then(Value::as_str).unwrap_or("");
-        for block in reply_blocks(c) {
-            if let (Some(p), Some((agent, verb))) =
-                (pid_of(block).and_then(|t| t.parse::<i64>().ok()), parse_reply_tag(block))
-            {
-                holder.insert(p, (i, agent.to_string(), verb.to_string()));
+        for block in reply_blocks(Grammar::shipped(), c) {
+            if let Some((p, t)) = reply(Grammar::shipped(), block).and_then(|t| Some((t.pid?, t))) {
+                holder.insert(p, (i, t.target, t.verb));
             }
         }
     }
@@ -296,8 +295,8 @@ async fn search(
                 continue;
             }
             let c = m.get("content").and_then(Value::as_str).unwrap_or("");
-            for block in reply_blocks(c) {
-                if let Some(p) = pid_of(block).and_then(|t| t.parse::<i64>().ok()) {
+            for block in reply_blocks(Grammar::shipped(), c) {
+                if let Some(p) = reply(Grammar::shipped(), block).and_then(|t| t.pid) {
                     reach.insert(p);
                 }
             }
@@ -1190,7 +1189,7 @@ fn reckon_recall(pass: Option<&Pass>, at: &Recall, rows_in: Vec<Value>) -> Resul
         ));
     }
     let digest = |r: &Value| -> Value {
-        if res_of(r) == "full" && row_content(r).starts_with("[reply to ") {
+        if res_of(r) == "full" && row_content(r).starts_with(Grammar::shipped().header("reply")) {
             apply_res(r, "stub")
         } else {
             r.clone()
@@ -1252,7 +1251,7 @@ fn reckon_recall(pass: Option<&Pass>, at: &Recall, rows_in: Vec<Value>) -> Resul
                 let title = match r.get("title").and_then(Value::as_str) {
                     Some(t) => t.to_string(),
                     None => match quoted_title(content) {
-                        Some(t) => t.to_string(),
+                        Some(t) => t,
                         None => content
                             .chars()
                             .take(80)
@@ -1287,13 +1286,11 @@ fn reckon_recall(pass: Option<&Pass>, at: &Recall, rows_in: Vec<Value>) -> Resul
         let mut done: Vec<String> = Vec::new();
         for r in &view {
             let content = row_content(r);
-            let Some((agent, verb)) = parse_reply_tag(content) else {
+            let Some(tag) = reply(Grammar::shipped(), content) else {
                 continue;
             };
-            let line = match quoted_title(content) {
-                Some(t) => format!("{agent} {verb} · \"{t}\""),
-                None => format!("{agent} {verb}"),
-            };
+            let (agent, verb) = (tag.target.as_str(), tag.verb.as_str());
+            let line = crate::route::header::reply_what(Grammar::shipped(), (agent, verb), quoted_title(content).as_deref());
             if !done.contains(&line) {
                 done.push(line);
             }
@@ -1356,7 +1353,7 @@ fn reckon_recall(pass: Option<&Pass>, at: &Recall, rows_in: Vec<Value>) -> Resul
             let id = row_id(r).unwrap_or(0);
             let res = if r.get("kind").and_then(Value::as_str) == Some("fold") {
                 "fold"
-            } else if expand.contains(&id) || !row_content(r).starts_with("[reply to ") {
+            } else if expand.contains(&id) || !row_content(r).starts_with(Grammar::shipped().header("reply")) {
                 "full"
             } else {
                 "stub"

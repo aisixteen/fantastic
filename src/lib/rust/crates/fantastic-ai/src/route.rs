@@ -200,13 +200,11 @@ async fn announce_failed(kernel: &Arc<Kernel>, dest: &str, client_id: &str, out:
 /// (`[reply to N · <agent> send …]` carrying `accepted`): stored, never woken on (Q2).
 #[must_use]
 pub(crate) fn is_ack_text(text: &str) -> bool {
-    let Some(rest) = text.strip_prefix("[reply to ") else {
+    let Some(tag) = header::reply(crate::grammar::Grammar::shipped(), text) else {
         return false;
     };
-    let (tag, body) = rest.split_once('\n').unwrap_or((rest, ""));
-    let verb = tag.split(" \u{b7} ").nth(1).and_then(|tv| tv.split_whitespace().nth(1));
-    let verb = verb.map(|v| v.trim_end_matches(']'));
-    verb == Some("send") && body.contains("\"accepted\":true") && !body.contains("\"error\"")
+    let body = text.split_once('\n').map_or("", |(_, b)| b);
+    tag.verb == "send" && body.contains("\"accepted\":true") && !body.contains("\"error\"")
 }
 
 /// The reply a model reads: the outcome's result with its raw reply body — any

@@ -39,7 +39,6 @@ use crate::ai::wire;
 use crate::ai::proxy::Limits;
 use crate::verdict::Outcome;
 use crate::{fixtures, lines, Result};
-use regex::Regex;
 use serde_json::{json, Map, Value};
 use std::collections::BTreeSet;
 
@@ -127,8 +126,6 @@ pub fn is_doc(p: &Value) -> bool {
 /// `(chars in reflect reply blocks, chars in every row)` of the held view.
 #[must_use]
 pub fn share(rows: &[Value]) -> (usize, usize) {
-    let tag = Regex::new(r"^\[reply to \S+ · \S+ ([^\]\s]+)").expect("the reply tag");
-    let sep = Regex::new(r"\n\n\[reply to \S+ · ").expect("the block separator");
     let (mut total, mut rd) = (0, 0);
     for r in rows {
         let text = r["content"].as_str().unwrap_or("");
@@ -136,17 +133,8 @@ pub fn share(rows: &[Value]) -> (usize, usize) {
         if r["role"] != "user" {
             continue;
         }
-        // split before each `\n\n[reply to <id> · `
-        let mut cuts: Vec<usize> = vec![0];
-        let mut ends: Vec<usize> = Vec::new();
-        for m in sep.find_iter(text) {
-            ends.push(m.start());
-            cuts.push(m.start() + 2);
-        }
-        ends.push(text.len());
-        for (s, e) in cuts.into_iter().zip(ends) {
-            let b = &text[s..e];
-            if tag.captures(b).is_some_and(|m| &m[1] == "reflect") {
+        for b in crate::ai::header::reply_blocks(text) {
+            if crate::ai::header::reply(b).is_some_and(|t| t.verb == "reflect") {
                 rd += b.chars().count();
             }
         }

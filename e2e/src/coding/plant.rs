@@ -100,17 +100,20 @@ pub fn remap_row(row: &Value, seen: &Seen) -> Value {
         // A FOLD ROW NAMES ITSELF in its head (`[fold <id> · …]`) — the id the model
         // descends by. Left as the placeholder, the model is pointed at a row that does
         // not exist.
-        if c.starts_with("[fold ") {
+        if crate::ai::header::opens_fold(c) {
             if let Some(new) = row["id"].as_i64().and_then(|o| seen.get(o).map(|n| (o, n))) {
-                out.insert("content".into(), json!(c.replacen(&format!("[fold {} ", new.0), &format!("[fold {} ", new.1), 1)));
+                let (open, now) = (crate::ai::header::fold_open_of(new.0), crate::ai::header::fold_open_of(new.1));
+                out.insert("content".into(), json!(c.replacen(&open, &now, 1)));
             }
         }
         // The reply TAG carries the pid in its text — remap it there too, or a planted
         // reply names a row that does not exist and `grep` / `history` find nothing.
-        if let Some(rest) = c.strip_prefix("[reply to ") {
-            let old_pid: Option<i64> = rest.split(' ').next().and_then(|t| t.parse().ok());
-            if let Some((old, new)) = old_pid.and_then(|o| seen.get(o).map(|n| (o, n))) {
-                out.insert("content".into(), json!(c.replacen(&format!("[reply to {old} "), &format!("[reply to {new} "), 1)));
+        if let Some(tag) = crate::ai::header::reply(c) {
+            let old_pid: Option<i64> = tag.pid.parse().ok();
+            if let Some((_, new)) = old_pid.and_then(|o| seen.get(o).map(|n| (o, n))) {
+                if let Some(c2) = crate::ai::header::with_pid(c, &new.to_string()) {
+                    out.insert("content".into(), json!(c2));
+                }
             }
             // …and its `↑<call>` link: the pass that made the call this answers.
             let cur = out.get("content").and_then(Value::as_str).unwrap_or(c).to_string();
@@ -119,7 +122,8 @@ pub fn remap_row(row: &Value, seen: &Seen) -> Value {
                 None => (cur.clone(), None),
             };
             for (old, new) in &seen.order {
-                head = head.replace(&format!("↑{old}]"), &format!("↑{new}]")).replace(&format!("↑{old} "), &format!("↑{new} "));
+                let (up, close) = (crate::ai::header::header("up"), crate::ai::header::header("close"));
+                head = head.replace(&format!("{up}{old}{close}"), &format!("{up}{new}{close}")).replace(&format!("{up}{old} "), &format!("{up}{new} "));
             }
             out.insert("content".into(), json!(match rest {
                 Some(r) => format!("{head}\n{r}"),
@@ -370,7 +374,7 @@ pub struct FoldSpec<'a> {
 #[must_use]
 pub fn make_fold(f: &FoldSpec<'_>) -> Value {
     let (id, title) = (f.id, clean_title(f.title));
-    let head = format!("[fold {id} · {} refs · L{}] \"{title}\"", f.refs.len(), f.level);
+    let head = crate::ai::header::fold_head(id, f.refs.len(), f.level, &title);
     let note = if f.degraded { "  (summary unavailable — refs and titles only)" } else { "" };
     json!({
         "role": "user", "id": id,
@@ -388,7 +392,7 @@ pub fn make_fold(f: &FoldSpec<'_>) -> Value {
 /// message id) and the pass that made it (`↑`).
 #[must_use]
 pub fn read_reply(path: &str, text: &str, call_id: i64, target: &str) -> String {
-    format!("[reply to {call_id} · {target} read · \"read {path}\" · ↑{call_id}]\n{}", json!({"path": path, "text": text}))
+    format!("{}\n{}", crate::ai::header::reply_head(&call_id.to_string(), (target, "read"), Some(&format!("read {path}")), Some(&call_id.to_string())), json!({"path": path, "text": text}))
 }
 
 /// The past a live run would have produced: `goal` (the instruction, a root), then per

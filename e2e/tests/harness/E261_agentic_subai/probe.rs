@@ -16,6 +16,7 @@
 use fantastic_e2e::agentic::common::Env;
 use fantastic_e2e::agentic::subai::{self, chat_lines, Opts, Played};
 use fantastic_e2e::ai::backends::Backend;
+use fantastic_e2e::ai::header;
 use fantastic_e2e::ai::toolparse::send_text;
 use fantastic_e2e::ai::proxy::Limits;
 use fantastic_e2e::mocks::{Mock, Opts as MockOpts, Provider, DONE};
@@ -123,7 +124,7 @@ fn sub_ai_step(body: &Value, py: &str, number: &Regex) -> String {
     if let Some(m) = number.captures(&news) {
         return call("totals", &json!({"type": "write", "path": "total.txt", "bytes": format!("{}\n", &m[1])}));
     }
-    if news.contains("[from clock") {
+    if news.contains(&format!("{}clock", header::header("from"))) {
         return call(subai::SUB_CODE, &json!({"type": "start", "command": py, "args": ["programs/hour.py"]}));
     }
     DONE.to_string()

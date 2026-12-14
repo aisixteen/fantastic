@@ -32,7 +32,7 @@ const FB: &str = "synth_fb";
 
 fn reply(rig: &Rig, pid: i64, parent: i64, title: &str, size: usize, path: &str) -> Value {
     json!({"role": "user", "id": rig.mint_id(), "parent": parent,
-           "content": format!("[reply to {pid} · notes read · \"{title}\" · ↑{parent}]\n(settled, {size} bytes — NOT inlined, held in memory only until this agent restarts. origin: notes {path} — read {{path: {path}}}. To find a line in it: send yourself {{\"type\":\"grep\",\"query\":\"substring\",\"ids\":[{pid}]}})")})
+           "content": format!("{}\n(settled, {size} bytes — NOT inlined, held in memory only until this agent restarts. origin: notes {path} — read {{path: {path}}}. To find a line in it: send yourself {{\"type\":\"grep\",\"query\":\"substring\",\"ids\":[{pid}]}})", fantastic_e2e::ai::header::reply_head(&pid.to_string(), ("notes", "read"), Some(title), Some(&parent.to_string())))})
 }
 
 async fn main(ctx: Ctx) -> Result<Outcome> {

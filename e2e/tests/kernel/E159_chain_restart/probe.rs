@@ -202,7 +202,8 @@ async fn steps(spec: &fantastic_e2e::host::KernelSpec, work: &Path, hk: &mut Hos
     // the lead is told: its job's reply will not come
     let lead_told = asked(lead_m, "[restart]", 90).await;
     println!("  lead was told: {:?}", cut(&lead_told, 600));
-    let job = Regex::new(r"\[reply to (\d+) · ex run\] no reply will come → dead letter (\d+); resend or drop")?.captures(&lead_told).map(|m| (m[1].to_string(), m[2].to_string()));
+    let note = Regex::new(r"^ no reply will come → dead letter (\d+); resend or drop")?;
+    let job = fantastic_e2e::ai::header::replies_in(&lead_told).into_iter().filter(|t| t.target == "ex" && t.verb == "run").find_map(|t| note.captures(&lead_told[t.end..]).map(|m| (t.pid.clone(), m[1].to_string())));
     c.need(job.as_ref().is_some_and(|(a, b)| a == b), "the lead is told its job's reply will not come: a dead letter to resend or drop");
     c.need(!lead_told.contains(&format!("from {WORKER} · dead letter")), "the worker's message was not cut: it was stored and read before the kill");
 

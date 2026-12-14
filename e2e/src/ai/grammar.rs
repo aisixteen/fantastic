@@ -11,7 +11,7 @@ use serde_json::{json, Value};
 /// The product's call grammar, as shipped (`fantastic-ai/src/res/grammar.json`): the
 /// harness reads its thought tags from the same resource file the product loads, and
 /// still never links the product (#760).
-const SHIPPED_GRAMMAR: &str = include_str!("../../../src/lib/rust/crates/fantastic-ai/src/res/grammar.json");
+pub(super) const SHIPPED_GRAMMAR: &str = include_str!("../../../src/lib/rust/crates/fantastic-ai/src/res/grammar.json");
 
 /// The thought tags of [`SHIPPED_GRAMMAR`]: `think.open`, `think.close`.
 fn think_tags() -> &'static (String, String) {
