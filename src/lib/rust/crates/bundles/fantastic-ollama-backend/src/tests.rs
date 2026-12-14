@@ -583,6 +583,7 @@ async fn an_unreachable_endpoint_is_a_transport_failure() {
         effort: None,
         key: Arc::new(crate::tests_server::NoKey),
         report: Default::default(),
+        usage: Default::default(),
         stream_idle: fantastic_ai::provider::stream_idle_of(&serde_json::Map::new()),
     };
     let err = match p
@@ -609,6 +610,7 @@ async fn an_empty_model_fails_loud_in_chat() {
             effort: None,
             key: Arc::new(crate::tests_server::NoKey),
             report: Default::default(),
+            usage: Default::default(),
             stream_idle: fantastic_ai::provider::stream_idle_of(&serde_json::Map::new()),
         };
         let err = match p
@@ -698,6 +700,7 @@ async fn each_effort_lands_as_the_think_toggle() {
             effort,
             key: Arc::new(crate::tests_server::NoKey),
             report: Default::default(),
+            usage: Default::default(),
             stream_idle: fantastic_ai::provider::stream_idle_of(&serde_json::Map::new()),
         };
         for bound in [None, Some(200)] {
@@ -747,19 +750,22 @@ async fn unknown_type_uses_single_quote_repr_and_shutdown_is_unknown() {
 #[test]
 fn ndjson_usage_reports_prompt_tokens_and_a_cut_as_max_tokens() {
     let report = fantastic_ai::provider::ReportCell::default();
+    let counts = fantastic_ai::usage::Counter::default();
     note_usage(
         &json!({"message": {"content": "x"}, "done": false}),
         &report,
+        &counts,
     );
     assert_eq!(report.lock().unwrap().prompt_tokens, None);
     note_usage(
         &json!({"done": true, "done_reason": "length", "prompt_eval_count": 321}),
         &report,
+        &counts,
     );
     let r = report.lock().unwrap().clone();
     assert_eq!(r.prompt_tokens, Some(321));
     assert_eq!(r.stop_reason.as_deref(), Some("max_tokens"));
-    note_usage(&json!({"done": true, "done_reason": "stop"}), &report);
+    note_usage(&json!({"done": true, "done_reason": "stop"}), &report, &counts);
     assert_eq!(report.lock().unwrap().stop_reason.as_deref(), Some("stop"));
 }
 
@@ -958,6 +964,71 @@ async fn a_pass_is_priced_at_the_records_prices_and_unpriced_without_them() {
     assert!(none.get("usd").is_none() && none["running"].get("usd").is_none(), "never $0: {none}");
 }
 
+/// #970: the `usage` verb counts the passes this kernel ran (the counts ollama reports),
+/// priced at the record's `prices` (a dated model takes its undated id's entry); `reset`
+/// answers the counts, then zeroes them, and the next pass counts from zero. A record
+/// without `prices` answers the counts alone, never $0; one that prices other models
+/// names this one unpriced.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_usage_verb_counts_the_passes_priced_and_reset_zeroes_them() {
+    let server = MockServer::start().await;
+    let body = ndjson_body(&[json!({"message": {"content": "ok {\"name\":\"done\",\"arguments\":{}}"},
+                                    "done": true, "prompt_eval_count": 1000, "eval_count": 200})]);
+    Mock::given(method("POST"))
+        .and(path("/api/chat"))
+        .respond_with(ResponseTemplate::new(200).set_body_string(body))
+        .mount(&server)
+        .await;
+    async fn usage(kernel: &Arc<Kernel>, backend: &AgentId, payload: Value) -> Value {
+        fantastic_kernel::test_support::send_settled(kernel, vec![Item::new(backend.clone(), payload)])
+            .await
+            .remove(0)
+            .result
+    }
+    let tmp = TempDir::new().unwrap();
+    let (kernel, backend) = mk_kernel_with(
+        &tmp,
+        "usage",
+        &server.uri(),
+        json!({"model": "test-model-20261201", "prices": {"test-model": {"input": 3.0, "output": 15.0}}}),
+    )
+    .await;
+    assert_eq!(usage(&kernel, &backend, json!({"type": "usage"})).await["requests"], json!(0));
+    send_once(&kernel, &backend, "c_u").await;
+    send_once(&kernel, &backend, "c_u").await;
+    let u = usage(&kernel, &backend, json!({"type": "usage"})).await;
+    assert_eq!((u["requests"].clone(), u["prompt_tokens"].clone(), u["output_tokens"].clone()), (json!(2), json!(2000), json!(400)), "{u}");
+    // by hand: 2000 * 3 + 400 * 15 = 12000 per million
+    let usd = |k: &str| u[k].as_f64().unwrap_or(f64::NAN);
+    assert!((usd("uncached_usd") - 0.006).abs() < 1e-12, "{u}");
+    assert!((usd("output_usd") - 0.006).abs() < 1e-12, "{u}");
+    assert_eq!((u["cache_write_usd"].clone(), u["cache_read_usd"].clone()), (json!(0.0), json!(0.0)), "{u}");
+    assert!((usd("cost_usd") - 0.012).abs() < 1e-12, "{u}");
+    assert_eq!(usage(&kernel, &backend, json!({"type": "usage", "reset": true})).await, u);
+    assert_eq!(usage(&kernel, &backend, json!({"type": "usage"})).await["requests"], json!(0));
+    send_once(&kernel, &backend, "c_u").await;
+    let after = usage(&kernel, &backend, json!({"type": "usage"})).await;
+    assert_eq!((after["requests"].clone(), after["prompt_tokens"].clone()), (json!(1), json!(1000)), "{after}");
+    let bad = usage(&kernel, &backend, json!({"type": "usage", "reset": "yes"})).await;
+    assert_eq!(bad["arg"], json!("reset"), "{bad}");
+    // no prices: the counts alone, never $0
+    let tmp = TempDir::new().unwrap();
+    let (kernel, backend) = mk_kernel_with(&tmp, "usage_none", &server.uri(), json!({})).await;
+    send_once(&kernel, &backend, "c_n").await;
+    assert_eq!(
+        usage(&kernel, &backend, json!({"type": "usage"})).await,
+        json!({"requests": 1, "prompt_tokens": 1000, "output_tokens": 200})
+    );
+    // prices for other models only: this one is named unpriced
+    let tmp = TempDir::new().unwrap();
+    let (kernel, backend) =
+        mk_kernel_with(&tmp, "usage_other", &server.uri(), json!({"prices": {"llama-9": {"input": 1.0, "output": 1.0}}})).await;
+    send_once(&kernel, &backend, "c_o").await;
+    let o = usage(&kernel, &backend, json!({"type": "usage"})).await;
+    assert!(o.get("cost_usd").is_none(), "{o}");
+    assert_eq!(o["unpriced_models"], json!(["test-model"]), "{o}");
+}
+
 /// The mid-stream transport error is raised with THIS backend's own wording
 /// (`ollama: stream error: <reqwest's text>`), not the SSE backends' `stream:`.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -1046,7 +1117,7 @@ async fn unknown_type_wire_shape_is_byte_exact() {
     // the agent's own entry refuses: the verb it was asked, and what it answers
     assert_eq!(r["reason"], json!("unhandled"));
     assert_eq!(r["verb"], json!("frob"));
-    let answers = "boot, complete, capabilities, models, set_default_model, reflect";
+    let answers = "boot, complete, capabilities, models, set_default_model, usage, reflect";
     assert!(r["error"].as_str().is_some_and(|e| e.contains(answers)), "{r}");
 }
 
@@ -1240,6 +1311,7 @@ async fn http_errors_are_classed_by_the_shared_classifier() {
             effort: None,
             key: Arc::new(crate::tests_server::NoKey),
             report: Default::default(),
+            usage: Default::default(),
             stream_idle: fantastic_ai::provider::stream_idle_of(&serde_json::Map::new()),
         };
         let err = match p

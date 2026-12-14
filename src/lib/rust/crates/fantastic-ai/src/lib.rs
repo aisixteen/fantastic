@@ -122,6 +122,7 @@ pub mod strategies;
 pub mod stream_parts;
 pub mod think;
 pub mod tool_parse;
+pub mod usage;
 mod used;
 pub mod verbs;
 pub mod view;

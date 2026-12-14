@@ -258,6 +258,7 @@ async fn the_key_rides_the_chat_only_when_set() {
             effort: None,
             key,
             report: Default::default(),
+            usage: Default::default(),
             stream_idle: fantastic_ai::provider::stream_idle_of(&serde_json::Map::new()),
         };
         let mut stream = p

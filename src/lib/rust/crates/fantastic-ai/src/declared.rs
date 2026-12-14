@@ -417,3 +417,46 @@ pub mod provider {
         "set_default_model" => SetDefaultModel,
     }
 }
+
+/// The agent's token usage since its kernel started: requests, prompt_tokens, output_tokens.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct UsageVerb {
+    /// `true` returns the counts, then zeroes them.
+    pub reset: Option<bool>,
+}
+
+/// Every verb of a provider backend that also counts its usage ([`crate::usage`]): the
+/// [`provider`] verbs and `usage`.
+pub mod metered {
+    use super::*;
+
+    fantastic_kernel::verbs! {
+        texts: crate::SCHEMA_TEXTS;
+        "boot" => Boot,
+        "complete" => Complete,
+        "capabilities" => Capabilities,
+        "models" => Models,
+        "set_default_model" => SetDefaultModel,
+        "usage" => UsageVerb,
+    }
+
+    impl Call {
+        /// The [`provider`](super::provider) call this is, or a `usage` call's arguments.
+        ///
+        /// # Errors
+        /// A `usage` call: its arguments.
+        pub fn provider(self) -> Result<super::provider::Call, UsageVerb> {
+            use super::provider::Call as P;
+            Ok(match self {
+                Call::Reflect(a) => P::Reflect(a),
+                Call::Boot(a) => P::Boot(a),
+                Call::Complete(a) => P::Complete(a),
+                Call::Capabilities(a) => P::Capabilities(a),
+                Call::Models(a) => P::Models(a),
+                Call::SetDefaultModel(a) => P::SetDefaultModel(a),
+                Call::UsageVerb(a) => return Err(a),
+            })
+        }
+    }
+}

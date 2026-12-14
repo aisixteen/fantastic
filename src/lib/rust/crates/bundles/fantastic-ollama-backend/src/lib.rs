@@ -33,7 +33,7 @@ use fantastic_ai::provider::{
     stream_idle_of, within, Provider, ProviderError, ProviderEvent, ProviderReport, ProviderStream,
     ReportCell, Unconfigured,
 };
-use fantastic_ai::declared::provider;
+use fantastic_ai::declared::metered;
 use fantastic_ai::record::{effort_of, Credentials, Effort, ProviderRecord};
 use fantastic_ai::think::ThinkWrap;
 use fantastic_ai::{agent_loop::BackendConfig, helpers, verbs};
@@ -103,6 +103,9 @@ struct OllamaProvider {
     /// (ai_core calibrates its estimate with it) and `done_reason` (`length` ⇒
     /// the output stopped at its bound).
     report: ReportCell,
+    /// The agent's counts: each reply's reported usage adds to them
+    /// ([`fantastic_ai::usage`]).
+    usage: fantastic_ai::usage::Counter,
     /// The read clock: the longest the server may go without a byte, headers
     /// included ([`within`]).
     stream_idle: Duration,
@@ -206,7 +209,7 @@ impl Provider for OllamaProvider {
 
         Ok(consume_ndjson(
             resp,
-            std::sync::Arc::clone(&self.report),
+            NdjsonState::new(std::sync::Arc::clone(&self.report), self.usage.clone()),
             self.stream_idle,
             self.endpoint.clone(),
         ))
@@ -222,14 +225,14 @@ impl Provider for OllamaProvider {
 /// async generator over the response lines.
 fn consume_ndjson(
     resp: reqwest::Response,
-    report: ReportCell,
+    st: NdjsonState,
     stream_idle: Duration,
     endpoint: String,
 ) -> ProviderStream {
     let inner = resp.bytes_stream();
     // `pending` holds the events decoded from ONE chunk: a chunk can carry
     // several lines, and each line several tokens.
-    let init = (inner, NdjsonState::new(report), VecDeque::new(), false);
+    let init = (inner, st, VecDeque::new(), false);
     Box::pin(futures_util::stream::unfold(
         init,
         move |(mut inner, mut st, mut pending, mut finished)| {
@@ -257,7 +260,7 @@ fn consume_ndjson(
                         // A trailing line with no newline is still a chunk.
                         if !st.buf.is_empty() {
                             if let Ok(parsed) = serde_json::from_slice::<Value>(&st.buf) {
-                                note_usage(&parsed, &st.report);
+                                note_usage(&parsed, &st.report, &st.usage);
                                 decode_chunk_into(&parsed, &mut st.wrap, &mut pending);
                             }
                             st.buf.clear();
@@ -293,7 +296,7 @@ fn consume_ndjson(
                         let Ok(parsed) = serde_json::from_slice::<Value>(trimmed) else {
                             continue;
                         };
-                        note_usage(&parsed, &st.report);
+                        note_usage(&parsed, &st.report, &st.usage);
                         decode_chunk_into(&parsed, &mut st.wrap, &mut pending);
                         if pending.back().is_some_and(Result::is_err) {
                             // An in-stream error ends the pass: nothing after it is read.
@@ -313,28 +316,37 @@ struct NdjsonState {
     buf: Vec<u8>,
     wrap: ThinkWrap,
     report: ReportCell,
+    /// The agent's counts: the final chunk's usage adds to them.
+    usage: fantastic_ai::usage::Counter,
 }
 
 impl NdjsonState {
-    fn new(report: ReportCell) -> Self {
+    fn new(report: ReportCell, usage: fantastic_ai::usage::Counter) -> Self {
         Self {
             buf: Vec::new(),
             wrap: ThinkWrap::new(fantastic_ai::grammar::Grammar::shipped()),
             report,
+            usage,
         }
     }
 }
 
 /// PROVIDER-REPORTED USAGE off one NDJSON chunk — `prompt_eval_count` (ai_core
-/// calibrates its estimate with it) and `done_reason` (`length` ⇒ `max_tokens`:
-/// the output stopped at its bound).
-fn note_usage(chunk: &Value, report: &ReportCell) {
+/// calibrates its estimate with it) and `eval_count`, added to the agent's `counts` (the
+/// final chunk carries them), and `done_reason` (`length` ⇒ `max_tokens`: the output
+/// stopped at its bound).
+fn note_usage(chunk: &Value, report: &ReportCell, counts: &fantastic_ai::usage::Counter) {
     let mut r = report.lock().expect("report poisoned");
-    if let Some(n) = chunk.get("prompt_eval_count").and_then(Value::as_i64) {
+    let prompt = chunk.get("prompt_eval_count").and_then(Value::as_i64);
+    let output = chunk.get("eval_count").and_then(Value::as_i64);
+    if let Some(n) = prompt {
         r.prompt_tokens = Some(n);
     }
-    if let Some(n) = chunk.get("eval_count").and_then(Value::as_i64) {
+    if let Some(n) = output {
         r.completion_tokens = Some(n);
+    }
+    if prompt.is_some() || output.is_some() {
+        counts.add(prompt.unwrap_or(0), output.unwrap_or(0));
     }
     if let Some(dr) = chunk.get("done_reason").and_then(Value::as_str) {
         r.stop_reason = Some(if dr == "length" {
@@ -452,7 +464,7 @@ pub struct OllamaBackendBundle;
 
 #[async_trait]
 impl Handler for OllamaBackendBundle {
-    type Call = provider::Call;
+    type Call = metered::Call;
 
     fn name(&self) -> &str {
         "ollama_backend"
@@ -463,7 +475,7 @@ impl Handler for OllamaBackendBundle {
     }
 
     fn verbs(&self) -> &'static [fantastic_kernel::Verb] {
-        provider::VERBS
+        metered::VERBS
     }
 
     fn record(&self) -> &'static fantastic_kernel::RecordDecl {
@@ -481,6 +493,12 @@ impl Handler for OllamaBackendBundle {
         call: Self::Call,
         kernel: &Arc<Kernel>,
     ) -> Result<Reply, BundleError> {
+        // `usage` is this agent's counts; every other verb is a provider verb
+        let call = match call.provider() {
+            Ok(call) => call,
+            Err(a) => return Ok(Some(fantastic_ai::usage::reply(kernel, agent_id.as_str(), BACKEND, a.reset == Some(true)))),
+        };
+        let usage = fantastic_ai::usage::counter(kernel, agent_id.as_str());
         // A verb that runs a pass first reads a `model` the record leaves out (with the
         // key read for it, a step); a server that does not answer refuses the verb,
         // naming it.
@@ -499,7 +517,7 @@ impl Handler for OllamaBackendBundle {
             kernel,
             Some(fantastic_ai::remote_provider::Keys { backend: BACKEND, required: false }),
             Some(prepare),
-            build_provider_with,
+            move |meta, key| build_provider_with(meta, key, usage),
             fantastic_ai::remote_provider::NO_LIVE,
             || reflect_reply(agent_id, kernel),
         )
@@ -516,7 +534,7 @@ impl Handler for OllamaBackendBundle {
         body: Option<fantastic_kernel::outcome::Blob>,
         kernel: &Arc<Kernel>,
     ) -> Result<(Reply, Option<fantastic_kernel::outcome::Blob>), BundleError> {
-        if let provider::Call::Complete(a) = &call {
+        if let metered::Call::Complete(a) = &call {
             let image = a.image.as_ref();
             if let Some(r) = fantastic_ai::image_bytes::on_binary(kernel, agent_id.as_str(), BACKEND, &a.rid, image, body) {
                 return Ok((Some(r), None));
@@ -526,6 +544,8 @@ impl Handler for OllamaBackendBundle {
     }
 
     async fn on_delete(&self, agent_id: &AgentId, kernel: &Arc<Kernel>) -> Result<(), BundleError> {
+        // this agent's counts go with it: an id re-created later starts clean
+        fantastic_ai::usage::forget(kernel, agent_id.as_str());
         verbs::on_delete(agent_id, kernel).await;
         Ok(())
     }
@@ -551,8 +571,12 @@ impl Handler for OllamaBackendBundle {
 /// `endpoint` and `model` are REQUIRED on the record — nothing is guessed; a
 /// record without them builds a provider whose every pass raises, naming the
 /// field. The record is passed in (`complete` lays the
-/// pass's `model` over the agent's), with the key read for the pass.
-fn build_provider_with(meta: Map<String, Value>, key: Arc<dyn KeySource>) -> Arc<dyn Provider> {
+/// pass's `model` over the agent's), with the key read for the pass and the agent's counts.
+fn build_provider_with(
+    meta: Map<String, Value>,
+    key: Arc<dyn KeySource>,
+    usage: fantastic_ai::usage::Counter,
+) -> Arc<dyn Provider> {
     let (endpoint, model) = match (
         helpers::required_meta(&meta, "endpoint", BACKEND),
         helpers::required_meta(&meta, "model", BACKEND),
@@ -572,6 +596,7 @@ fn build_provider_with(meta: Map<String, Value>, key: Arc<dyn KeySource>) -> Arc
         effort: effort_of(&meta),
         key,
         report: ReportCell::default(),
+        usage,
         stream_idle,
     })
 }

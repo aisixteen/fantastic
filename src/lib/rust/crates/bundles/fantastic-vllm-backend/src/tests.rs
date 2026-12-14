@@ -1444,10 +1444,11 @@ fn stream_idle_seconds_is_validated_and_read_clock_defaults_to_read_timeout() {
 
 #[test]
 fn the_final_usage_chunk_adds_one_request_and_its_tokens() {
-    let usage = Arc::new(Mutex::new(Usage::default()));
+    let kernel = Kernel::new();
+    let usage = fantastic_ai::usage::counter(&kernel, "u1");
     let mut st = SseState::new(
         ReportCell::default(),
-        Arc::clone(&usage),
+        usage,
         "http://u.test/v1".into(),
         (5.0, 60.0),
         None,
@@ -1461,8 +1462,10 @@ fn the_final_usage_chunk_adds_one_request_and_its_tokens() {
             &mut out
         )
         .expect("decoded"));
-    let u = usage.lock().unwrap();
-    assert_eq!((u.requests, u.prompt, u.output), (1, 120, 30));
+    assert_eq!(
+        fantastic_ai::usage::now(&kernel, "u1", NAME),
+        json!({"requests": 1, "prompt_tokens": 120, "output_tokens": 30})
+    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -1480,11 +1483,9 @@ async fn the_usage_verb_shows_the_counts_reset_zeroes_them_and_delete_drops_them
     )
     .await;
     assert_eq!(r["id"], json!(id), "{r}");
-    {
-        let counts = usage_of(&kernel, &id);
-        let mut u = counts.lock().unwrap();
-        (u.requests, u.prompt, u.output) = (2, 500, 70);
-    }
+    let counts = fantastic_ai::usage::counter(&kernel, &id);
+    counts.add(250, 30);
+    counts.add(250, 40);
     let ask = |payload: Value| {
         let kernel = Arc::clone(&kernel);
         let id = id.clone();
@@ -1502,7 +1503,7 @@ async fn the_usage_verb_shows_the_counts_reset_zeroes_them_and_delete_drops_them
     assert_eq!(ask(json!({"type": "usage"})).await["requests"], json!(0));
     let bad = ask(json!({"type": "usage", "reset": "yes"})).await;
     assert_eq!(bad["arg"], json!("reset"), "{bad}");
-    usage_of(&kernel, &id).lock().unwrap().requests = 9;
+    fantastic_ai::usage::counter(&kernel, &id).add(9, 9);
     let gone = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
             AgentId::from("kernel_state"),
             json!({"type": "delete_agent", "id": id}),
@@ -1511,7 +1512,7 @@ async fn the_usage_verb_shows_the_counts_reset_zeroes_them_and_delete_drops_them
         .remove(0)
         .result;
     assert_eq!(gone["deleted"], json!(true), "{gone}");
-    assert!(!shared(&kernel).usage.lock().unwrap().contains_key(id.as_str()));
+    assert_eq!(fantastic_ai::usage::now(&kernel, &id, NAME)["requests"], json!(0));
 }
 
 /// #970: the record's `prices` price the usage reply for its model; no entry for the
@@ -1533,11 +1534,9 @@ async fn the_usage_reply_is_priced_from_the_records_prices_and_never_zero_unpric
             }
             let r = create(&kernel, rec).await;
             assert_eq!(r["id"], json!(id), "{r}");
-            let counts = usage_of(&kernel, &id);
-            {
-                let mut u = counts.lock().unwrap();
-                (u.requests, u.prompt, u.output) = (2, 1_000_000, 200_000);
-            }
+            let counts = fantastic_ai::usage::counter(&kernel, &id);
+            counts.add(500_000, 100_000);
+            counts.add(500_000, 100_000);
             fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(AgentId::from(id.as_str()), json!({"type": "usage"}))])
                 .await
                 .remove(0)
@@ -1628,7 +1627,7 @@ async fn http_errors_are_classed_by_the_shared_classifier() {
 fn error_after_tokens(error: &str) -> ProviderError {
     let mut st = SseState::new(
         ReportCell::default(),
-        Arc::new(Mutex::new(Usage::default())),
+        fantastic_ai::usage::Counter::default(),
         "http://e.test/v1".into(),
         (5.0, 60.0),
         None,
@@ -1720,7 +1719,7 @@ async fn an_image_on_the_binary_path_is_kept_for_its_request() {
     let kernel = Arc::new(Kernel::new());
     let agent = AgentId::from("v1");
     let call = || {
-        declared::Call::Complete(
+        fantastic_ai::declared::metered::Call::Complete(
             serde_json::from_value(json!({"rid": "c~1", "image": {"ref": "5", "media_type": "image/png"}})).unwrap(),
         )
     };
