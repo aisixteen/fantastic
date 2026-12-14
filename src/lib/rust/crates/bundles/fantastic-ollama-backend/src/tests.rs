@@ -917,6 +917,47 @@ async fn error_rows(kernel: &Arc<Kernel>, backend: &AgentId) -> Vec<String> {
         .collect()
 }
 
+/// #970: a pass is priced at the record's `prices` from the counts ollama reports
+/// (a dated model takes its undated id's entry): uncached + output = the total, by hand.
+/// A record without `prices` makes the pass unpriced, never $0.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_pass_is_priced_at_the_records_prices_and_unpriced_without_them() {
+    async fn answer_row(tag: &str, extra: Value) -> Value {
+        let server = MockServer::start().await;
+        let body = ndjson_body(&[json!({"message": {"content": "ok {\"name\":\"done\",\"arguments\":{}}"},
+                                        "done": true, "prompt_eval_count": 1000, "eval_count": 200})]);
+        Mock::given(method("POST"))
+            .and(path("/api/chat"))
+            .respond_with(ResponseTemplate::new(200).set_body_string(body))
+            .mount(&server)
+            .await;
+        let tmp = TempDir::new().unwrap();
+        let (kernel, backend) = mk_kernel_with(&tmp, tag, &server.uri(), extra).await;
+        send_once(&kernel, &backend, "c_cost").await;
+        let rows = chat_rows(&kernel, &backend).await;
+        let row = rows.iter().rev().find(|r| r["role"] == "assistant").cloned().expect("an answer row");
+        let total = &row["attributes"]["used"]["pass"]["total"];
+        assert_eq!((total["prompt"].clone(), total["completion"].clone()), (json!(1000), json!(200)), "{row}");
+        row["attributes"]["cost"].clone()
+    }
+    let cost = answer_row(
+        "cost",
+        json!({"model": "test-model-20261201", "prices": {"test-model": {"input": 3.0, "output": 15.0}}}),
+    )
+    .await;
+    // by hand: 1000 * 3 + 200 * 15 = 6000 per million
+    let usd = |k: &str| cost[k].as_f64().unwrap_or(f64::NAN);
+    assert!((usd("uncached_usd") - 0.003).abs() < 1e-12, "{cost}");
+    assert!((usd("output_usd") - 0.003).abs() < 1e-12, "{cost}");
+    assert_eq!((cost["cache_write_usd"].clone(), cost["cache_read_usd"].clone()), (json!(0.0), json!(0.0)), "{cost}");
+    let parts = usd("uncached_usd") + usd("cache_write_usd") + usd("cache_read_usd") + usd("output_usd");
+    assert!((usd("usd") - parts).abs() < 1e-15 && (usd("usd") - 0.006).abs() < 1e-12, "{cost}");
+    assert!((cost["running"]["usd"].as_f64().unwrap() - 0.006).abs() < 1e-12, "{cost}");
+    let none = answer_row("nocost", json!({})).await;
+    assert_eq!(none["unpriced"], json!(true), "{none}");
+    assert!(none.get("usd").is_none() && none["running"].get("usd").is_none(), "never $0: {none}");
+}
+
 /// The mid-stream transport error is raised with THIS backend's own wording
 /// (`ollama: stream error: <reqwest's text>`), not the SSE backends' `stream:`.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
