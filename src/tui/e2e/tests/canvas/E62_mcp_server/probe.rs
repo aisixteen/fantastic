@@ -47,7 +47,10 @@ async fn drive(rig: &mut Rig, fake: &Fake, r: &mut Map<String, Value>, info: &mu
     // c) its view: url, server, tools (the agent's renderer)
     let view = ui.at(&[Q::part("mcp-view")]);
     let tool = ui.at(&[Q::part("mcp-view"), Q::part("mcp-tool")]);
-    r.insert("view".into(), json!(pg.until_fn(secs, || async { tool.present().await }).await?));
+    // the view, or the page's refusal toast (a refused `add_mcp` never draws one)
+    let shown = pg.until_fn(secs, || async { Ok(tool.present().await? || pg.js_true("document.querySelector('.canvas-toast') !== null").await?) }).await?;
+    info.insert("toast".into(), pg.js("[...document.querySelectorAll('.canvas-toast')].map((t) => t.textContent)").await?);
+    r.insert("view".into(), json!(shown && tool.present().await?));
     info.insert("form_note".into(), json!(ui.at(&[Q::part("mcp-add"), Q::part("mcp-note")]).text().await?.unwrap_or_default()));
     let text = view.text().await?.unwrap_or_default();
     info.insert("view".into(), json!(text.chars().take(400).collect::<String>()));
@@ -57,9 +60,11 @@ async fn drive(rig: &mut Rig, fake: &Fake, r: &mut Map<String, Value>, info: &mu
     r.insert("form_gone".into(), json!(!add.present().await?));
     // e) ⟳ lists again
     let before = fake.calls("tools/list").len();
-    ui.at(&[Q::part("mcp-view"), Q::part("mcp-relist")]).click().await?;
-    // the fake's own request arrivals are the event; `secs` is the guard
-    fake.calls_beyond("tools/list", before, secs).await;
+    if view.present().await? {
+        ui.at(&[Q::part("mcp-view"), Q::part("mcp-relist")]).click().await?;
+        // the fake's own request arrivals are the event; `secs` is the guard
+        fake.calls_beyond("tools/list", before, secs).await;
+    }
     r.insert("relisted".into(), json!(fake.calls("tools/list").len() > before));
     rig.close_page(rp).await?;
     Ok(())

@@ -23,6 +23,7 @@ export function mount(ctx) {
   ctx.root.appendChild(style);
   const root = document.createElement("div");
   root.className = "mcp-view";
+  root.dataset.part = "mcp-view";
   ctx.body.appendChild(root);
   const el = (tag, cls, text) => {
     const e = document.createElement(tag);
@@ -50,11 +51,13 @@ export function mount(ctx) {
     const h = el("h4", "", "TOOLS · " + tools.length);
     const again = el("button", "", "⟳ read again");
     again.title = "read its tools again";
+    again.dataset.part = "mcp-relist";
     again.addEventListener("click", redraw);
     h.append(again);
     root.append(h);
     for (const [name, sig] of tools) {
       const row = el("div", "tool");
+      row.dataset.part = "mcp-tool";
       row.append(el("b", "", name));
       if (typeof sig === "string" && sig) row.append(" — " + sig);
       root.append(row);
