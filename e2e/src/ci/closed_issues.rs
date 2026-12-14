@@ -20,32 +20,15 @@ fn uncommented(text: &str) -> String {
     text.lines().filter(|l| !l.trim_start().starts_with('#')).collect::<Vec<_>>().join("\n")
 }
 
-/// Every file under the checkout, as a path relative to the root with `/` separators.
-/// Skips `.git`, hidden folders other than `.github`, and build output (`target`, `dist`,
-/// `node_modules`), which a dev checkout holds and the repo does not.
+/// Every file git tracks in the checkout, as a path relative to the root with `/`
+/// separators (`git ls-files`): what a dev checkout holds and the repo does not (build
+/// output, e2e run folders of many GB) is never read.
 fn files() -> Vec<String> {
-    fn walk(root: &Path, dir: &Path, out: &mut Vec<String>) {
-        let Ok(rd) = std::fs::read_dir(dir) else { return };
-        for e in rd.flatten() {
-            let name = e.file_name().to_string_lossy().into_owned();
-            let path = e.path();
-            let Ok(ft) = e.file_type() else { continue };
-            if ft.is_dir() {
-                if (name.starts_with('.') && name != ".github") || ["target", "dist", "node_modules"].contains(&name.as_str()) {
-                    continue;
-                }
-                walk(root, &path, out);
-            } else if ft.is_file() {
-                let rel = path.strip_prefix(root).unwrap().to_string_lossy().replace('\\', "/");
-                out.push(rel);
-            }
-        }
-    }
-    let root = repo_root();
-    let mut out = Vec::new();
-    walk(&root, &root, &mut out);
-    out.sort();
-    out
+    let out = std::process::Command::new("git").arg("-C").arg(repo_root()).args(["ls-files", "-z"]).output().expect("git ls-files");
+    assert!(out.status.success(), "git ls-files: {}", String::from_utf8_lossy(&out.stderr));
+    let mut files: Vec<String> = out.stdout.split(|b| *b == 0).filter(|f| !f.is_empty()).map(|f| String::from_utf8_lossy(f).into_owned()).collect();
+    files.sort();
+    files
 }
 
 /// The `version`s a `Cargo.lock` pins for package `name`.
