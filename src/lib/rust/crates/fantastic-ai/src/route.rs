@@ -1421,16 +1421,13 @@ pub(crate) async fn resume_cut(
                     c.id
                 ))
             } else if made {
-                Some(format!(
-                    "{} no reply will come \u{2192} dead letter {}; resend or drop",
-                    header::reply_head(Grammar::shipped(), &c.id.to_string(), (&c.target, c.verb.as_deref().unwrap_or("?")), None, None, None),
-                    c.id
-                ))
+                let id = c.id.to_string();
+                let head = header::reply_head(Grammar::shipped(), &id, (&c.target, c.verb.as_deref().unwrap_or("?")), None, None, None);
+                Some(crate::model_format::fill(crate::model_format::texts::RESTART_NO_REPLY, &[("head", &head), ("id", &id)]))
             } else if got && c.caller.as_deref() != Some(me) {
-                Some(format!(
-                    "{} a message to you was cut before it was answered; its sender is told \u{2014} do not answer it",
-                    header::from_head(Grammar::shipped(), c.caller.as_deref().unwrap_or("operator"), &[], None, None, &[format!("dead letter {}", c.id)]),
-                ))
+                let extra = crate::model_format::fill(crate::model_format::texts::RESTART_DEAD_LETTER, &[("id", &c.id.to_string())]);
+                let head = header::from_head(Grammar::shipped(), c.caller.as_deref().unwrap_or("operator"), &[], None, None, &[extra]);
+                Some(crate::model_format::fill(crate::model_format::texts::RESTART_CUT_TO_YOU, &[("head", &head)]))
             } else {
                 None
             }

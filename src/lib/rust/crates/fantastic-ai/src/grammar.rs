@@ -114,7 +114,7 @@ impl fmt::Display for GrammarError {
         match self {
             Self::Shape(why) => write!(f, "call grammar: {why}"),
             Self::Missing(e) => write!(f, "call grammar: `{e}` is missing"),
-            Self::NotOneChar(e) => write!(f, "call grammar: `{e}` is not one char"),
+            Self::NotOneChar(e) => f.write_str(&crate::model_format::fill(crate::model_format::texts::GRAMMAR_NOT_ONE_CHAR, &[("e", e)])),
             Self::Unknown(e) => write!(f, "call grammar: `{e}` is not an entry of the grammar"),
             Self::NotText(e) => write!(f, "call grammar: `{e}` is not a string"),
             Self::Empty(e) => write!(f, "call grammar: `{e}` is empty"),
