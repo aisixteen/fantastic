@@ -1,0 +1,4 @@
+crate lines branches
+fantastic-a 91% n/a
+fantastic-b 79.99% n/a
+fantastic-c 0% n/a
