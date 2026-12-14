@@ -407,7 +407,7 @@ Public, on [the board](https://github.com/orgs/aisixteen/projects/1) and in
 
 ## Read more
 
-- [`THESIS.md`](THESIS.md) and [`paper/`](paper/00_index.md) — the why
+- [`THESIS.md`](THESIS.md) — the why
 - [`docs/`](docs/) — the IO bridge specs
 - [`CHANGELOG.md`](CHANGELOG.md) · [`CONTRIBUTING.md`](CONTRIBUTING.md) ·
   [`CITATION.cff`](CITATION.cff)
