@@ -163,6 +163,8 @@ pub(crate) const FAULT_NOT_JSON: &str = include_str!("res/texts/fault_not_json.t
 pub(crate) const FAULT_CUT: &str = include_str!("res/texts/fault_cut.txt");
 /// The head of native call arguments that do not parse as JSON (the parser's error follows).
 pub(crate) const FAULT_ARGS_NOT_JSON: &str = include_str!("res/texts/fault_args_not_json.txt");
+/// An xml parameter whose value opens as JSON (`{` or `[`) but does not parse: its key and the parser's error.
+pub(crate) const FAULT_PARAM_NOT_JSON: &str = include_str!("res/texts/fault_param_not_json.txt");
 /// The line before an error reply whose `reason` is the caller's own mistake: `{reason}`.
 pub(crate) const REPLY_FAULT_CALLER: &str = include_str!("res/texts/reply_fault_caller.txt");
 /// The line before an error reply whose `reason` says the call did not get through: `{reason}`.
