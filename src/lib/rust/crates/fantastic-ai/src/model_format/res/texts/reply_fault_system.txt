@@ -1,0 +1,1 @@
+[the call did not get through ({reason}): the call itself may be right; check the state, then resend it or take another route]

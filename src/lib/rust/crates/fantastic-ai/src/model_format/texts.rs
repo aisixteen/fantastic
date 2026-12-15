@@ -163,6 +163,10 @@ pub(crate) const FAULT_NOT_JSON: &str = include_str!("res/texts/fault_not_json.t
 pub(crate) const FAULT_CUT: &str = include_str!("res/texts/fault_cut.txt");
 /// The head of native call arguments that do not parse as JSON (the parser's error follows).
 pub(crate) const FAULT_ARGS_NOT_JSON: &str = include_str!("res/texts/fault_args_not_json.txt");
+/// The line before an error reply whose `reason` is the caller's own mistake: `{reason}`.
+pub(crate) const REPLY_FAULT_CALLER: &str = include_str!("res/texts/reply_fault_caller.txt");
+/// The line before an error reply whose `reason` says the call did not get through: `{reason}`.
+pub(crate) const REPLY_FAULT_SYSTEM: &str = include_str!("res/texts/reply_fault_system.txt");
 /// The report of a call that ran nothing: `{fault}`, `{hint}`, `{block}`.
 pub(crate) const REPORT_NOT_DISPATCHED: &str = include_str!("res/texts/report_not_dispatched.txt");
 /// A context that mixes call forms: `{detail}` (owner, 2026-12-03: never a mix).

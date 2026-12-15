@@ -47,7 +47,7 @@ use async_trait::async_trait;
 use fantastic_bundle::{io_error_str, py_repr_value, quote_str};
 use fantastic_kernel::bundle::{BundleError, Handler, Reply};
 use fantastic_kernel::refusal::{
-    bad, refusal, refusal_hint, with, MISSING_ARG, TRANSPORT_ERROR,
+    bad, refusal, refusal_hint, with, BAD_ARG, MISSING_ARG, TRANSPORT_ERROR,
     UNAUTHORIZED, UNHANDLED,
 };
 use fantastic_kernel::{body_at, AgentId, Blob, Kernel, TaskId};
@@ -741,13 +741,15 @@ async fn start_job(
             // A whole shell line given as `command` is looked up as ONE file name.
             // No shell reads it: say how a line is given instead.
             if !cwd_failed && command.trim().contains(char::is_whitespace) {
-                return Err(refusal_hint(
-                    TRANSPORT_ERROR,
+                let mut v = refusal_hint(
+                    BAD_ARG,
                     error,
                     "`command` is the executable alone and each argument one item of `args`; \
                      no shell reads it. A shell line runs as `command` \"sh\", `args` \
                      [\"-c\", LINE], where `allowed` permits it",
-                ));
+                );
+                with(&mut v, "arg", json!("command"));
+                return Err(v);
             }
             return Err(refusal(TRANSPORT_ERROR, error));
         }
