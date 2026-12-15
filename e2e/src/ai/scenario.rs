@@ -243,6 +243,10 @@ async fn chain(k: &HostKernel, sc: &Value, idle: f64, p: &super::passes::Passes)
         (ok, seen) = score(k, sc, pressed.as_ref()).await?;
     }
     println!("\n  passes: {} started, {} ended", p.starts(), p.ends());
+    // a pass that failed says why here: a scenario's verdict alone does not
+    for why in p.failures() {
+        println!("  ** PASS FAILED: {why} **");
+    }
     Ok((ok, seen, first))
 }
 
