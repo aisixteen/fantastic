@@ -198,7 +198,14 @@ pub fn doc_text(got: &Value) -> String {
 /// # Errors
 /// A transport failure.
 pub async fn follow_chain(k: &HostKernel, sc: &Value, idle: f64) -> Result<(bool, Map<String, Value>, Value)> {
-    let p = follow(k, "ai", None).await?;
+    // EVERY PASS END is a log line: a scenario scores only at its end, and a run whose
+    // passes are still ending is not stalled to the runner's no-progress stop
+    let n = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
+    let ended: super::passes::EndCallback = std::sync::Arc::new(move || {
+        let i = n.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+        Box::pin(async move { println!("  · pass {i} ended") })
+    });
+    let p = follow(k, "ai", Some(ended)).await?;
     let out = chain(k, sc, idle, &p).await;
     p.close();
     out
