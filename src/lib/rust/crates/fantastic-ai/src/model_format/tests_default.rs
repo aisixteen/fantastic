@@ -503,3 +503,24 @@ fn an_xml_parameter_with_a_closer_too_many_names_it() {
     let bad = read(text, of(crate::dialect::XML_ID)).bad.expect("re-asked");
     assert!(bad.contains("parameter \"payload\" is one JSON value and then `}`"), "{bad}");
 }
+
+// Parameters and a closer with the `<invoke name="send">` line left out are a call that
+// did not run: reported as such and shown whole — not "no call was dispatched"
+#[test]
+fn parameters_with_no_opener_are_reported_with_the_call_written_out() {
+    let text = "Now the schema.\n<parameter name=\"routing\">{\"target_id\":\"ai\"}</parameter>\n<parameter name=\"payload\">{\"type\":\"reflect\",\"tree\":\"none\"}</parameter>\n</invoke>";
+    let bad = read(text, of(crate::dialect::XML_ID)).bad.expect("re-asked");
+    assert!(bad.contains("this call has no opening line naming its tool"), "{bad}");
+    assert!(bad.contains("<invoke name=\"send\">"), "{bad}");
+    // a whole call is not reported
+    let whole = "<invoke name=\"send\">\n<parameter name=\"routing\">{\"target_id\":\"ai\"}</parameter>\n<parameter name=\"payload\">{\"type\":\"reflect\"}</parameter>\n</invoke>";
+    assert_eq!(read(whole, of(crate::dialect::XML_ID)).bad, None);
+}
+
+// parameters shown in a code block are prose, not a headless call
+#[test]
+fn parameters_in_code_are_not_a_headless_call() {
+    let text = "The form is:\n```\n<parameter name=\"routing\">{\"target_id\":\"ai\"}</parameter>\n```\nThat is all.";
+    let r = read(text, of(crate::dialect::XML_ID));
+    assert!(!r.bad.as_deref().unwrap_or("").contains("no opening line"), "{:?}", r.bad);
+}
