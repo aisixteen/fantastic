@@ -303,7 +303,7 @@ pub async fn complete_verb<B>(
     build: B,
     settle: crate::steps::Settle,
 ) where
-    B: FnOnce(Map<String, Value>, Arc<dyn crate::credentials::KeySource>) -> Arc<dyn Provider> + Send + 'static,
+    B: FnOnce(Map<String, Value>, Arc<dyn crate::credentials::KeySource>, crate::usage::Counter) -> Arc<dyn Provider> + Send + 'static,
 {
     // THE REQUEST'S IMAGES (#622): taken out of the stash before any path that can refuse
     // or fail the pass, so none keeps them ([`crate::image_bytes`])
@@ -334,7 +334,7 @@ struct PassCall<B> {
 
 impl<B> PassCall<B>
 where
-    B: FnOnce(Map<String, Value>, Arc<dyn crate::credentials::KeySource>) -> Arc<dyn Provider> + Send + 'static,
+    B: FnOnce(Map<String, Value>, Arc<dyn crate::credentials::KeySource>, crate::usage::Counter) -> Arc<dyn Provider> + Send + 'static,
 {
     /// The model is chosen: the key is read (a step), then the pass runs.
     async fn keyed(self, args: Complete, chosen: Option<String>) {
@@ -413,7 +413,9 @@ where
             if let Some(f) = args.call_form {
                 over.insert(crate::dialect::CALL_FORM.into(), json!(f.id()));
             }
-            let mut r = complete(&me, &args, &kernel, build(over, key)).await;
+            // the pass's counts land on its model and its calling chat (`usage`'s by_model, by_agent)
+            let counter = crate::usage::counter(&kernel, me.as_str()).for_pass(chosen.as_deref(), crate::usage::caller_of(&args.rid));
+            let mut r = complete(&me, &args, &kernel, build(over, key, counter)).await;
             if chosen.is_some() {
                 return settle.reply(r);
             }
@@ -1128,7 +1130,7 @@ pub async fn handle<B, L, Fut, R>(
     reflect: R,
 ) -> Result<Option<Value>, fantastic_kernel::bundle::BundleError>
 where
-    B: FnOnce(Map<String, Value>, Arc<dyn crate::credentials::KeySource>) -> Arc<dyn Provider> + Send + 'static,
+    B: FnOnce(Map<String, Value>, Arc<dyn crate::credentials::KeySource>, crate::usage::Counter) -> Arc<dyn Provider> + Send + 'static,
     L: FnOnce(Arc<dyn crate::credentials::KeySource>) -> Fut + Send + 'static,
     Fut: std::future::Future<Output = Result<Vec<String>, String>> + Send + 'static,
     R: FnOnce() -> Value,

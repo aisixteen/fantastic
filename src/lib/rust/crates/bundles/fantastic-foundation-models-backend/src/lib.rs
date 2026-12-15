@@ -218,7 +218,7 @@ impl Handler for FoundationModelsBackendBundle {
             None,
             {
                 let engine = Arc::clone(&self.engine);
-                move |m, _key| Self::build_provider_with(&engine, &m)
+                move |m, _key, _usage| Self::build_provider_with(&engine, &m)
             },
             fantastic_ai::remote_provider::NO_LIVE,
             || self.reflect_reply(agent_id, kernel),

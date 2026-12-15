@@ -369,6 +369,8 @@ struct VllmProvider {
     /// The kernel whose tables, budgets and counts this pass writes.
     kernel: Arc<Kernel>,
     agent_id: String,
+    /// The pass's usage counter (its model and calling chat).
+    usage: fantastic_ai::usage::Counter,
     endpoint: String,
     model: String,
     /// The key reader, awaited before EACH request; `None` = no `credentials`
@@ -654,7 +656,7 @@ impl Provider for VllmProvider {
         Ok(consume_sse(
             resp,
             Arc::clone(&self.report),
-            fantastic_ai::usage::counter(&self.kernel, &self.agent_id),
+            self.usage.clone(),
             self.endpoint.clone(),
             (self.connect_timeout, self.read_clock),
             // a MAIN pass (no per-call bound) must not end on a cut — see `end`
@@ -988,8 +990,9 @@ fn build_provider_with(
     agent_id: &AgentId,
     meta: Map<String, Value>,
     key: Arc<dyn KeySource>,
+    usage: fantastic_ai::usage::Counter,
 ) -> Arc<dyn Provider> {
-    match configure(kernel, agent_id, &meta, key) {
+    match configure(kernel, agent_id, &meta, key, usage) {
         Ok(p) => Arc::new(p),
         Err(e) => Arc::new(Unconfigured(e)),
     }
@@ -1000,6 +1003,7 @@ fn configure(
     agent_id: &AgentId,
     meta: &Map<String, Value>,
     key: Arc<dyn KeySource>,
+    usage: fantastic_ai::usage::Counter,
 ) -> Result<VllmProvider, ProviderError> {
     let sampling = sampling(meta);
     let budget = thinking_cap(meta);
@@ -1023,6 +1027,7 @@ fn configure(
     Ok(VllmProvider {
         kernel: Arc::clone(kernel),
         agent_id: agent_id.as_str().to_string(),
+        usage,
         endpoint: helpers::required_meta(meta, "endpoint", NAME)?
             .trim_end_matches('/')
             .to_string(),
@@ -1281,7 +1286,7 @@ impl Handler for VllmBundle {
                     kernel,
                     Some(KEYS),
                     Some(prepare),
-                    move |m, key| build_provider_with(&k2, &id, m, key),
+                    move |m, key, usage| build_provider_with(&k2, &id, m, key, usage),
                     fantastic_ai::steps::deferred(kernel),
                 )
                 .await;

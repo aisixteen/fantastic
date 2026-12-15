@@ -654,7 +654,7 @@ impl Handler for StepsProvider {
             kernel,
             Some(crate::remote_provider::Keys { backend: "steps_provider", required: false }),
             None,
-            |_meta, key| Arc::new(Keyed(key)) as Arc<dyn Provider>,
+            |_meta, key, _usage| Arc::new(Keyed(key)) as Arc<dyn Provider>,
             crate::remote_provider::NO_LIVE,
             || json!({"id": "steps_provider"}),
         )

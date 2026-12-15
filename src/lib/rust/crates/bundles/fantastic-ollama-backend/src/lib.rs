@@ -498,7 +498,6 @@ impl Handler for OllamaBackendBundle {
             Ok(call) => call,
             Err(a) => return Ok(Some(fantastic_ai::usage::reply(kernel, agent_id.as_str(), BACKEND, a.reset == Some(true)))),
         };
-        let usage = fantastic_ai::usage::counter(kernel, agent_id.as_str());
         // A verb that runs a pass first reads a `model` the record leaves out (with the
         // key read for it, a step); a server that does not answer refuses the verb,
         // naming it.
@@ -517,7 +516,7 @@ impl Handler for OllamaBackendBundle {
             kernel,
             Some(fantastic_ai::remote_provider::Keys { backend: BACKEND, required: false }),
             Some(prepare),
-            move |meta, key| build_provider_with(meta, key, usage),
+            move |meta, key, usage| build_provider_with(meta, key, usage),
             fantastic_ai::remote_provider::NO_LIVE,
             || reflect_reply(agent_id, kernel),
         )

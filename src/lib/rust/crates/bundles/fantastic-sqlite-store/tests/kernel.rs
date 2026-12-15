@@ -106,7 +106,7 @@ impl Handler for CannedProvider {
             k,
             None,
             None,
-            |_, _| Arc::new(Canned) as Arc<dyn Provider>,
+            |_, _, _| Arc::new(Canned) as Arc<dyn Provider>,
             fantastic_ai::remote_provider::NO_LIVE,
             || json!({"id": id.0, "sentence": "canned provider"}),
         )

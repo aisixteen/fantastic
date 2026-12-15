@@ -152,7 +152,7 @@ impl Handler for ThinkerProvider {
         use provider_verbs::Call;
         Ok(Some(match call {
             Call::Complete(a) => {
-                crate::remote_provider::complete_verb(id, a, kernel, None, None, move |m, _key| build(m), crate::steps::deferred(kernel)).await;
+                crate::remote_provider::complete_verb(id, a, kernel, None, None, move |m, _key, _usage| build(m), crate::steps::deferred(kernel)).await;
                 Value::Null
             }
             _ => json!({"id": id.as_str()}),

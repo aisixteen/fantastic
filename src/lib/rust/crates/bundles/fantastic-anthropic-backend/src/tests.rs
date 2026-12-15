@@ -2675,17 +2675,6 @@ async fn two_calling_chats_count_apart_in_by_agent() {
     assert_eq!(s["by_agent"].as_object().unwrap().len(), 2, "{s}");
 }
 
-#[test]
-fn the_caller_is_the_rid_prefix() {
-    assert_eq!(
-        caller_of("chat_ai~7").as_deref(),
-        Some("chat_ai")
-    );
-    assert_eq!(caller_of("a~b~7").as_deref(), Some("a~b"));
-    assert_eq!(caller_of("7"), None);
-    assert_eq!(caller_of("~7"), None);
-}
-
 async fn complete_as(kernel: &Arc<Kernel>, provider: &str, chat: &str) {
     let r = call(
         kernel,

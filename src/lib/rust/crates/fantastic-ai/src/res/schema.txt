@@ -371,7 +371,7 @@ Set this provider's default model (one of `models` when the list is known); it s
 The model name.
 
 @@ verb.usage
-The agent's token usage since its kernel started: requests, prompt_tokens, output_tokens.
+The agent's token usage since its kernel started: requests, input_tokens, cache_write_tokens, cache_read_tokens, output_tokens, prompt_tokens, hit_rate; by_model (each model's counts, priced or unpriced) and by_agent (each calling chat's counts and cost), priced at the record's prices.
 
 @@ verb.usage.reset
 `true` returns the counts, then zeroes them.
