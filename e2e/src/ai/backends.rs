@@ -269,6 +269,11 @@ fn vllm(env: Env<'_>, params: &Map<String, Value>) -> Result<Backend> {
     if let Some(o) = nonempty(env, "VLLM_KV_OVERFLOW") {
         b.extra.insert("kv_overflow".into(), json!(o));
     }
+    // A server with no `/models` (Bedrock's OpenAI wire) cannot name its window: the run
+    // names it (`CTX`, as for ollama), so the plug never probes for it.
+    if let Some(ctx) = int(env, "CTX")? {
+        b.extra.insert("context_window".into(), json!(ctx));
+    }
     // How the server names the thinking budget (#207): vllm (default), strata, llamacpp.
     if let Some(d) = nonempty(env, "VLLM_DIALECT") {
         b.extra.insert("server_dialect".into(), json!(d));
@@ -461,6 +466,11 @@ mod tests {
         for k in ["no_repeat_ngram_size", "repetition_penalty"] {
             assert_eq!(rec.get(k), committed.get(k), "{k}");
         }
+        // no CTX: the window is the server's to name; CTX names it, so a server with no
+        // `/models` (Bedrock) is never probed
+        assert!(rec.get("context_window").is_none());
+        let ctx = env_of(&[("FANTASTIC_AI_MODEL", "m"), ("CTX", "262144")]);
+        assert_eq!(backend_in("vllm", &ctx, &dir()).unwrap().record(None, &Map::new())["context_window"], 262_144);
         // a keyless run names no credentials
         let keyless = env_of(&[("FANTASTIC_AI_MODEL", "m")]);
         assert!(backend_in("vllm", &keyless, &dir()).unwrap().record(None, &Map::new()).get("credentials").is_none());
