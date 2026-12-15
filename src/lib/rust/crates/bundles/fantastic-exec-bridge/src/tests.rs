@@ -2307,14 +2307,15 @@ async fn spawn_failure_text_names_errno_and_command() {
     assert_eq!(r["reason"], "transport_error");
 }
 
-/// A whole shell line given as `command` fails as one file name, and the refusal
-/// says how a line is given: the executable alone, or `sh` with `-c`.
+/// A whole shell line given as `command` fails as one file name: the caller's own
+/// wrong argument (`bad_arg`, `arg: command`), and the refusal says how a line is
+/// given: the executable alone, or `sh` with `-c`.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_shell_line_as_command_is_told_how_to_run() {
     let tmp = TempDir::new().unwrap();
     let (kernel, a) = mk_kernel(&tmp).await;
     let r = started(&kernel, &a.clone(), json!({"type": "run", "command": "ls; git status"})).await;
-    assert_eq!(r["reason"], "transport_error", "{r}");
+    assert_eq!((r["reason"].clone(), r["arg"].clone()), (json!("bad_arg"), json!("command")), "{r}");
     let hint = r["hint"].as_str().unwrap_or_default();
     assert!(hint.contains("executable alone") && hint.contains("[\"-c\", LINE]"), "{r}");
 }

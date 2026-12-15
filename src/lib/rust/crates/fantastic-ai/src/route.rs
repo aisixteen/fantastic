@@ -1358,11 +1358,34 @@ impl Reply {
                 );
             }
         }
+        if let Some(line) = fault_line(&shown) {
+            body = format!("{line}\n{body}");
+        }
         if o.verb == "send" && out.pid.is_some() && !dead_letter {
             body = format!("(deadline {}s)\n{body}", self.deadline);
         }
         body
     }
+}
+
+/// The line that says whose fault an error reply is, from its `reason` (the closed set
+/// of `fantastic_kernel::refusal`): the caller's own call, or a call that did not get
+/// through. A grant refusal, an unknown code or a reply with no `error` has none.
+pub(crate) fn fault_line(reply: &Value) -> Option<String> {
+    use fantastic_kernel::refusal as r;
+    let o = reply.as_object()?;
+    o.get("error")?;
+    let reason = o.get("reason").and_then(Value::as_str)?;
+    let caller = [r::MISSING_ARG, r::BAD_ARG, r::UNHANDLED, r::UNKNOWN_AGENT, r::NOT_FOUND, r::INVALID_META, r::EXISTS, r::NOT_HERE];
+    let system = [r::NOT_CONNECTED, r::TRANSPORT_ERROR, r::TRANSPORT_CLOSED, r::TIMEOUT, r::STORE_REFUSED, r::DRAINING];
+    let text = if caller.contains(&reason) {
+        crate::model_format::texts::REPLY_FAULT_CALLER
+    } else if system.contains(&reason) {
+        crate::model_format::texts::REPLY_FAULT_SYSTEM
+    } else {
+        return None;
+    };
+    Some(text.trim_end().replace("{reason}", reason))
 }
 
 /// The images of row `id` among `rows`, for the reply row of its `recall`: none when the
@@ -1501,6 +1524,22 @@ pub(crate) async fn give_up(kernel: &Arc<Kernel>, self_id: &AgentId, client_id: 
 
 #[cfg(test)]
 mod tests {
+
+    /// #1154: an error reply says whose fault it is, from its `reason`: the caller's own
+    /// call, or a call that did not get through; a grant refusal, an unknown code or no
+    /// `error` has no line.
+    #[test]
+    fn an_error_reply_says_whose_fault_it_is() {
+        let line = |v: serde_json::Value| super::fault_line(&v);
+        let mine = line(serde_json::json!({"error": "x", "reason": "bad_arg", "arg": "command"})).unwrap();
+        assert!(mine.starts_with("[your own call was wrong (bad_arg)"), "{mine}");
+        let theirs = line(serde_json::json!({"error": "x", "reason": "transport_error"})).unwrap();
+        assert!(theirs.starts_with("[the call did not get through (transport_error)"), "{theirs}");
+        assert_eq!(line(serde_json::json!({"error": "x", "reason": "unauthorized"})), None);
+        assert_eq!(line(serde_json::json!({"error": "x"})), None);
+        assert_eq!(line(serde_json::json!({"reason": "bad_arg"})), None);
+        assert_eq!(line(serde_json::json!("text")), None);
+    }
     use super::*;
 
     /// #709 item 2: no second list of control calls is kept; every tool but `send` is one,
