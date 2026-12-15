@@ -465,3 +465,17 @@ fn bare_send_arguments_are_reported_with_the_call_written_out() {
     // a JSON value with only one of the two keys is prose, not a call
     assert_eq!(read("The routing was {\"routing\":{\"target_id\":\"notes\"}} as planned.", of(DEFAULT)).bad.is_some(), read("The routing was as planned.", of(DEFAULT)).bad.is_some());
 }
+
+// An xml parameter whose value opens as JSON but does not parse (an unescaped quote in a
+// script) is that parse error, named with its key — not a string that later fails as
+// "payload is an object", which names neither what broke nor where
+#[test]
+fn an_xml_parameter_that_opens_as_json_but_is_not_json_names_its_error() {
+    let text = "Writing it.\n<invoke name=\"send\">\n<parameter name=\"routing\">{\"target_id\":\"notes\"}</parameter>\n<parameter name=\"payload\">{\"type\":\"write\",\"path\":\"a.py\",\"bytes\":\"print(\"hi\")\"}</parameter>\n</invoke>";
+    let bad = read(text, of(crate::dialect::XML_ID)).bad.expect("re-asked");
+    assert!(bad.contains("parameter \"payload\" opens as JSON but is not JSON"), "{bad}");
+    assert!(!bad.contains("\"payload\" is an object"), "{bad}");
+    // a plain-text value stays a string, as written
+    let plain = "<invoke name=\"stop\">\n<parameter name=\"reason\">done here</parameter>\n</invoke>";
+    assert_eq!(read(plain, of(crate::dialect::XML_ID)).bad, None);
+}

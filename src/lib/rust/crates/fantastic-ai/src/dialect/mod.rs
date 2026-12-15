@@ -497,20 +497,29 @@ fn xml_one(g: &Grammar, c: &Call) -> Result<String, String> {
 
 /// The body of one XML call (the text between the opener's name and the closer) as its
 /// arguments: only parameters and white space, each key once; `None` for any other body.
-/// A value that is no JSON text is kept as its string, as written.
-fn xml_args(g: &Grammar, body: &str) -> Option<Value> {
+/// A value that is no JSON text is kept as its string, as written — unless it opens as
+/// JSON (`{` or `[`): that is a JSON value written wrong, and its parse error is the fault
+/// (a string would only fail later, naming the key's type and not what broke).
+fn xml_args(g: &Grammar, body: &str) -> Option<Result<Value, String>> {
     let mut args = Map::new();
     let mut rest = body.trim_start();
     while !rest.is_empty() {
         let (key, after) = rest.strip_prefix(g.argument_open())?.split_once(g.name_close())?;
         let (raw, after) = after.split_once(g.argument_close())?;
-        let v = serde_json::from_str::<Value>(raw).unwrap_or_else(|_| Value::String(raw.to_string()));
+        let v = match serde_json::from_str::<Value>(raw) {
+            Ok(v) => v,
+            Err(e) if raw.trim_start().starts_with(['{', '[']) => {
+                let error = e.to_string();
+                return Some(Err(crate::model_format::fill(crate::model_format::texts::FAULT_PARAM_NOT_JSON, &[("key", key), ("error", &error)])));
+            }
+            Err(_) => Value::String(raw.to_string()),
+        };
         if args.insert(key.to_string(), v).is_some() {
             return None;
         }
         rest = after.trim_start();
     }
-    Some(Value::Object(args))
+    Some(Ok(Value::Object(args)))
 }
 
 /// Where each XML call opens in `text`.
@@ -538,8 +547,10 @@ pub fn xml_dialect(g: &'static Grammar) -> Dialect {
                 let (name, body) = head.split_once(g.name_close()).ok_or_else(|| crate::model_format::texts::FAULT_CUT.to_string())?;
                 let end = body.find(g.call_close()).ok_or_else(|| crate::model_format::texts::FAULT_CUT.to_string())?;
                 // a block whose body is no parameters is not read, as a native parser leaves it
-                if let Some(arguments) = xml_args(g, &body[..end]) {
-                    calls.push(Call { name: name.to_string(), arguments });
+                match xml_args(g, &body[..end]) {
+                    Some(Ok(arguments)) => calls.push(Call { name: name.to_string(), arguments }),
+                    Some(Err(fault)) => return Err(fault),
+                    None => {}
                 }
                 at = o + g.call_open().len() + name.len() + g.name_close().len() + end + g.call_close().len();
             }
