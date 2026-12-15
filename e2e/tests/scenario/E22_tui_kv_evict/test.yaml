@@ -6,3 +6,5 @@ title: "fantastic — three vLLM agents on two KV slots: streamed drafts, LRU ev
 runner: probe.rs
 runtimes: [tui]
 costs: live
+# the evict step plays its keys and waits silently (about 225 s of planned waits); the 120 s default would cut it
+no_progress_seconds: 300

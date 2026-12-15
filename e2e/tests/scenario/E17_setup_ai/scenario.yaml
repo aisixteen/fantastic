@@ -115,7 +115,9 @@ runs:
       key enter
       type {vllm_kv_slots}
       key enter
-      # kv_slots (2nd) → effort (32nd): 30 down
+      # kv_slots (6th row) → effort (38th): 32 down
+      key down
+      key down
       key down
       key down
       key down
@@ -148,7 +150,7 @@ runs:
       key down
       shot at_effort
       key left
-      # effort (32nd) → max_tokens (39th, the last): 7 down
+      # effort (38th) → max_tokens (45th, the last): 7 down
       key down
       key down
       key down

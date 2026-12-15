@@ -509,6 +509,14 @@ fn xml_args(g: &Grammar, body: &str) -> Option<Result<Value, String>> {
         let v = match serde_json::from_str::<Value>(raw) {
             Ok(v) => v,
             Err(e) if raw.trim_start().starts_with(['{', '[']) => {
+                // one whole value and then more (a closer too many): name that text, so the
+                // fault says what to remove and not only a column
+                let mut de = serde_json::Deserializer::from_str(raw).into_iter::<Value>();
+                if let Some(Ok(_)) = de.next() {
+                    let tail = raw[de.byte_offset()..].trim();
+                    let tail: String = tail.chars().take(40).collect();
+                    return Some(Err(crate::model_format::fill(crate::model_format::texts::FAULT_PARAM_TAIL, &[("key", key), ("tail", &tail)])));
+                }
                 let error = e.to_string();
                 return Some(Err(crate::model_format::fill(crate::model_format::texts::FAULT_PARAM_NOT_JSON, &[("key", key), ("error", &error)])));
             }
