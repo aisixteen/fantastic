@@ -415,7 +415,6 @@ fn found_all(d: &Dialect, answer: &str) -> Vec<(usize, String)> {
 
 const OPEN: &str = "<|open|>";
 const CLOSE: &str = "<|close|>";
-const SEP: &str = "<|sep|>";
 
 /// The value of `attr="…"` in a token-marked opener's head.
 fn attr<'a>(head: &'a str, attr: &str) -> Option<&'a str> {
@@ -423,32 +422,91 @@ fn attr<'a>(head: &'a str, attr: &str) -> Option<&'a str> {
     head[at..].split_once('"').map(|(v, _)| v)
 }
 
-/// The arguments at `s` up to the first closer that is not an argument's: `(arguments, rest)`.
-/// Each is `<|open|>argument key="K" type="T"<|sep|>` its value `<|close|>argument<|sep|>`; an
-/// `object` holds arguments again up to `<|close|>object<|sep|>`; other values are their
-/// text, read as JSON when it is.
-fn marked_args(mut s: &str) -> Option<(Map<String, Value>, &str)> {
-    let arg_end = format!("{CLOSE}argument{SEP}");
+/// One piece of a token-marked block: an opener's head, a closer's name, or text.
+#[derive(Debug, PartialEq)]
+enum Tok<'a> {
+    Open(&'a str),
+    Close(&'a str),
+    Text(&'a str),
+}
+
+/// The pieces of a token-marked block. The markers are read loosely (`<|sep|>` and
+/// `<|sep>` alike), as a model writes them: an opener's head runs to its separator, a
+/// closer's name to the next marker.
+fn tokens(s: &str) -> Vec<Tok<'_>> {
+    static R: OnceLock<Regex> = OnceLock::new();
+    let re = R.get_or_init(|| Regex::new(r"<\|(open|close|sep)\|?>").expect("marks"));
+    let mut out = Vec::new();
+    let marks: Vec<(usize, usize, &str)> = re.captures_iter(s).map(|c| {
+        let m = c.get(0).expect("whole");
+        (m.start(), m.end(), c.get(1).expect("kind").as_str())
+    }).collect();
+    let mut at = 0usize;
+    for (i, (start, end, kind)) in marks.iter().enumerate() {
+        if *start < at {
+            continue;
+        }
+        if *start > at {
+            out.push(Tok::Text(&s[at..*start]));
+        }
+        let next = marks.get(i + 1).map_or(s.len(), |m| m.0);
+        match *kind {
+            "open" => out.push(Tok::Open(s[*end..next].trim())),
+            "close" => out.push(Tok::Close(s[*end..next].trim())),
+            _ => {
+                at = *end;
+                continue;
+            }
+        }
+        at = next;
+    }
+    if at < s.len() {
+        out.push(Tok::Text(&s[at..]));
+    }
+    out
+}
+
+/// The arguments from `t[i..]` up to the first closer no argument takes: `(arguments, i)`.
+/// An `object` holds arguments again; it ends at `<|close|>object` (then its argument's
+/// closer) or at its argument's own closer. A value is its text, read as JSON unless typed
+/// `string`.
+fn marked_args(t: &[Tok<'_>], mut i: usize) -> Option<(Map<String, Value>, usize)> {
     let mut out = Map::new();
     loop {
-        let Some(rest) = s.trim_start().strip_prefix(OPEN) else { return Some((out, s)) };
-        let (head, rest) = rest.split_once(SEP)?;
+        while let Some(Tok::Text(x)) = t.get(i) {
+            if !x.trim().is_empty() {
+                return None;
+            }
+            i += 1;
+        }
+        let Some(Tok::Open(head)) = t.get(i) else { return Some((out, i)) };
         let key = attr(head, "key")?.to_string();
-        let (v, rest) = if attr(head, "type") == Some("object") {
-            let (inner, rest) = marked_args(rest)?;
-            let rest = rest.trim_start().strip_prefix(&format!("{CLOSE}object{SEP}"))?;
-            (Value::Object(inner), rest.trim_start().strip_prefix(&arg_end)?)
+        i += 1;
+        let v = if attr(head, "type") == Some("object") {
+            let (inner, j) = marked_args(t, i)?;
+            i = j;
+            if t.get(i) == Some(&Tok::Close("object")) {
+                i += 1;
+            }
+            Value::Object(inner)
         } else {
-            let at = rest.find(&arg_end)?;
-            let raw = &rest[..at];
-            let v = match attr(head, "type") {
+            let raw = match t.get(i) {
+                Some(Tok::Text(x)) => {
+                    i += 1;
+                    *x
+                }
+                _ => "",
+            };
+            match attr(head, "type") {
                 Some("string") => Value::String(raw.to_string()),
                 _ => serde_json::from_str(raw).unwrap_or_else(|_| Value::String(raw.to_string())),
-            };
-            (v, &rest[at + arg_end.len()..])
+            }
         };
+        if t.get(i) != Some(&Tok::Close("argument")) {
+            return None;
+        }
+        i += 1;
         out.insert(key, v);
-        s = rest;
     }
 }
 
@@ -461,17 +519,25 @@ fn token_marked(d: &Dialect, answer: &str, covered: &[(usize, usize)]) -> Vec<(u
     let mut out = Vec::new();
     let mut at = 0usize;
     while let Some(i) = answer[at..].find(&opener).map(|i| i + at) {
-        let close = format!("{CLOSE}call{SEP}");
-        let end = answer[i..].find(&close).map_or(answer.len(), |e| i + e + close.len());
+        let close = format!("{CLOSE}call");
+        let end = answer[i..].find(&close).map_or(answer.len(), |e| {
+            let after = i + e + close.len();
+            // its separator, as loosely as the model writes it
+            after + ["<|sep|>", "<|sep>"].iter().find(|s| answer[after..].starts_with(**s)).map_or(0, |s| s.len())
+        });
         at = end;
         if covered.iter().any(|(a, b)| i >= *a && i < *b) {
             continue;
         }
-        let call = answer[i + opener.len()..].split_once(SEP).and_then(|(head, body)| {
-            let name = attr(head, "tool")?.to_string();
-            let (args, _) = marked_args(body)?;
-            Some(Call { name, arguments: Value::Object(args) })
-        });
+        let call = {
+            let t = tokens(&answer[i..end]);
+            match t.first() {
+                Some(Tok::Open(head)) => attr(head, "tool").and_then(|name| {
+                    marked_args(&t, 1).map(|(args, _)| Call { name: name.to_string(), arguments: Value::Object(args) })
+                }),
+                _ => None,
+            }
+        };
         let mut lines = pointed(g, answer, i, end, REPORT_OTHER_FORM);
         if let Some(c) = call {
             lines.extend(rewrite(d, &c));
