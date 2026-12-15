@@ -524,3 +524,15 @@ fn parameters_in_code_are_not_a_headless_call() {
     let r = read(text, of(crate::dialect::XML_ID));
     assert!(!r.bad.as_deref().unwrap_or("").contains("no opening line"), "{:?}", r.bad);
 }
+
+// the token-marked form as a model also writes it: `<|sep>` for `<|sep|>`, and an object
+// argument closed by its argument's closer alone — still read, still shown rewritten
+#[test]
+fn a_loosely_token_marked_call_is_still_written_out() {
+    let text = "I'll look.<|open|>tools<|sep><|open|>call tool=\"send\" index=\"1\"<|sep><|open|>argument key=\"routing\" type=\"object\"<|sep><|open|>argument key=\"target_id\" type=\"string\"<|sep>vault<|close|>argument<|close|>argument<|sep><|open|>argument key=\"payload\" type=\"object\"<|sep><|open|>argument key=\"type\" type=\"string\"<|sep>reflect<|close|>argument<|sep><|open|>argument key=\"verb\" type=\"string\"<|sep>write<|close|>argument<|close|>argument<|close|>call<|sep><|close|>tools<|sep><|close|>message<|sep>";
+    let bad = read(text, of(crate::dialect::XML_ID)).bad.expect("re-asked");
+    assert!(bad.contains("this is not your call form"), "{bad}");
+    assert!(bad.contains("<invoke name=\"send\">"), "{bad}");
+    assert!(bad.contains("\"target_id\":\"vault\""), "{bad}");
+    assert!(bad.contains("\"verb\":\"write\""), "{bad}");
+}
