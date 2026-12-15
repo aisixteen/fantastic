@@ -64,7 +64,7 @@ impl Handler for Echo {
         Ok(Some(match call {
             Call::Reflect(_) => json!({"id": id.as_str()}),
             Call::Complete(a) => {
-                crate::remote_provider::complete_verb(id, a, kernel, None, None, move |m, _key| build(m), crate::steps::deferred(kernel)).await;
+                crate::remote_provider::complete_verb(id, a, kernel, None, None, move |m, _key, _usage| build(m), crate::steps::deferred(kernel)).await;
                 Value::Null
             }
             Call::Models(_) => {
@@ -200,7 +200,7 @@ impl Handler for Knobbed {
         use provider_verbs::Call;
         Ok(Some(match call {
             Call::Complete(a) => {
-                crate::remote_provider::complete_verb(id, a, kernel, None, None, move |m, _key| build(m), crate::steps::deferred(kernel)).await;
+                crate::remote_provider::complete_verb(id, a, kernel, None, None, move |m, _key, _usage| build(m), crate::steps::deferred(kernel)).await;
                 Value::Null
             }
             _ => json!({"id": id.as_str()}),
@@ -613,7 +613,7 @@ impl Handler for Many {
         use provider_verbs::Call;
         Ok(Some(match call {
             Call::Complete(a) => {
-                crate::remote_provider::complete_verb(id, a, kernel, None, None, move |m, _key| build(m), crate::steps::deferred(kernel)).await;
+                crate::remote_provider::complete_verb(id, a, kernel, None, None, move |m, _key, _usage| build(m), crate::steps::deferred(kernel)).await;
                 Value::Null
             }
             _ => json!({"id": id.as_str()}),

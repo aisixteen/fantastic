@@ -1368,12 +1368,6 @@ fn pass_max_tokens(meta: &Map<String, Value>) -> Result<i64, ProviderError> {
     })
 }
 
-/// The chat that sent a `complete`: its `rid` is `<chat id>~<n>`.
-fn caller_of(rid: &str) -> Option<String> {
-    let (chat, _) = rid.rsplit_once('~')?;
-    (!chat.is_empty()).then(|| chat.to_string())
-}
-
 /// The provider for a record (`complete` lays the pass's `model` over the agent's),
 /// for the `caller` chat whose spend `by_agent` keeps.
 fn build_provider_with(
@@ -1799,14 +1793,14 @@ async fn run_verb(agent_id: &AgentId, call: declared::Call, kernel: &Arc<Kernel>
                     Ok::<_, serde_json::Value>(fantastic_ai::remote_provider::Prepared { args, write })
                 })
             });
-            let caller = caller_of(&a.rid);
+            let caller = fantastic_ai::usage::caller_of(&a.rid);
             fantastic_ai::remote_provider::complete_verb(
                 agent_id,
                 a,
                 kernel,
                 Some(KEYS),
                 Some(prepare),
-                move |m, key| build_provider_with(&id, &k, m, key, caller),
+                move |m, key, _usage| build_provider_with(&id, &k, m, key, caller),
                 settle,
             )
             .await;

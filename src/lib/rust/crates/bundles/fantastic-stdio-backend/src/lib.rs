@@ -428,7 +428,7 @@ impl Handler for StdioBackendBundle {
             kernel,
             None,
             None,
-            move |meta, key| build_provider_with(slot, meta, key),
+            move |meta, key, _usage| build_provider_with(slot, meta, key),
             fantastic_ai::remote_provider::NO_LIVE,
             || reflect_reply(agent_id, kernel),
         )

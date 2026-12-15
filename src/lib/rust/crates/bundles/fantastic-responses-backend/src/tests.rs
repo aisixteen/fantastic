@@ -94,6 +94,7 @@ fn provider(endpoint: String, max_tokens: i64, sampling: Map<String, Value>) -> 
     ResponsesProvider {
         kernel: Arc::new(Kernel::new()),
         self_id: AgentId::from(format!("resp_{}", endpoint.len()).as_str()),
+        usage: fantastic_ai::usage::Counter::default(),
         endpoint,
         model: "qwen-test".to_string(),
         key: Arc::new(FixedKey("sk-test")),
@@ -314,7 +315,7 @@ async fn each_effort_lands_as_reasoning_effort() {
     assert_eq!(sent, want);
     let meta = json!({"endpoint": ep, "model": "m", "credentials": {"store": "s", "ref": "r"},
                       "sampling": {"reasoning": {"effort": "low"}}});
-    let p = build_provider_with(&Arc::new(Kernel::new()), &AgentId::from("r1"), meta.as_object().cloned().unwrap(), Arc::new(FixedKey("k")));
+    let p = build_provider_with(&Arc::new(Kernel::new()), &AgentId::from("r1"), meta.as_object().cloned().unwrap(), Arc::new(FixedKey("k")), fantastic_ai::usage::Counter::default());
     let err = match p.chat(&msgs(), None).await {
         Ok(_) => panic!("a sampling that sets reasoning must refuse the pass"),
         Err(e) => e.message,
@@ -796,10 +797,14 @@ async fn the_usage_verb_counts_the_passes_priced_and_reset_zeroes_them() {
     // no prices: the counts alone, never $0
     let (kernel, id, _tmp) = provider(&ep, json!({})).await;
     send_once(&kernel, &id).await;
+    let n = usage(&kernel, &id, json!({"type": "usage"})).await;
     assert_eq!(
-        usage(&kernel, &id, json!({"type": "usage"})).await,
-        json!({"requests": 1, "prompt_tokens": 1000, "output_tokens": 200})
+        (n["requests"].clone(), n["input_tokens"].clone(), n["prompt_tokens"].clone(), n["output_tokens"].clone()),
+        (json!(1), json!(1000), json!(1000), json!(200)),
+        "{n}"
     );
+    assert!(n.get("cost_usd").is_none() && n.get("unpriced_models").is_none(), "{n}");
+    assert_eq!(n["by_model"]["test-model"]["requests"], json!(1), "{n}");
     // prices for other models only: this one is named unpriced
     let (kernel, id, _tmp) = provider(&ep, json!({"prices": {"llama-9": {"input": 1.0, "output": 1.0}}})).await;
     send_once(&kernel, &id).await;

@@ -407,14 +407,13 @@ impl Handler for OpenAiBackendBundle {
             Ok(call) => call,
             Err(a) => return Ok(Some(fantastic_ai::usage::reply(kernel, agent_id.as_str(), BACKEND, a.reset == Some(true)))),
         };
-        let usage = fantastic_ai::usage::counter(kernel, agent_id.as_str());
         fantastic_ai::remote_provider::handle(
             agent_id,
             call,
             kernel,
             Some(KEYS),
             None,
-            move |meta, key| build_provider_with(meta, key, usage),
+            move |meta, key, usage| build_provider_with(meta, key, usage),
             fantastic_ai::remote_provider::NO_LIVE,
             || reflect_reply(agent_id, kernel),
         )

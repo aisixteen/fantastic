@@ -1015,10 +1015,16 @@ async fn the_usage_verb_counts_the_passes_priced_and_reset_zeroes_them() {
     let tmp = TempDir::new().unwrap();
     let (kernel, backend) = mk_kernel_with(&tmp, "usage_none", &server.uri(), json!({})).await;
     send_once(&kernel, &backend, "c_n").await;
+    let n = usage(&kernel, &backend, json!({"type": "usage"})).await;
     assert_eq!(
-        usage(&kernel, &backend, json!({"type": "usage"})).await,
-        json!({"requests": 1, "prompt_tokens": 1000, "output_tokens": 200})
+        (n["requests"].clone(), n["input_tokens"].clone(), n["prompt_tokens"].clone(), n["output_tokens"].clone()),
+        (json!(1), json!(1000), json!(1000), json!(200)),
+        "{n}"
     );
+    assert!(n.get("cost_usd").is_none() && n.get("unpriced_models").is_none(), "{n}");
+    assert_eq!(n["by_model"]["test-model"]["requests"], json!(1), "{n}");
+    let agents: i64 = n["by_agent"].as_object().unwrap().values().map(|a| a["output"].as_i64().unwrap()).sum();
+    assert_eq!(agents, 200, "the calling chat carries the pass: {n}");
     // prices for other models only: this one is named unpriced
     let tmp = TempDir::new().unwrap();
     let (kernel, backend) =

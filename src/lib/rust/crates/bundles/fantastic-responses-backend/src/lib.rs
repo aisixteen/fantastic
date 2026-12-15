@@ -215,6 +215,8 @@ struct ResponsesProvider {
     /// The kernel whose client cache this provider uses.
     kernel: Arc<Kernel>,
     self_id: AgentId,
+    /// The pass's usage counter (its model and calling chat).
+    usage: fantastic_ai::usage::Counter,
     endpoint: String,
     model: String,
     /// The key reader, awaited before EACH request.
@@ -367,7 +369,7 @@ impl Provider for ResponsesProvider {
             resp,
             SseState::new(
                 Arc::clone(&self.report),
-                fantastic_ai::usage::counter(&self.kernel, self.self_id.as_str()),
+                self.usage.clone(),
                 max_tokens.is_some(),
             ),
             self.stream_idle,
@@ -787,7 +789,7 @@ impl Handler for ResponsesBundle {
             None,
             {
                 let (id, k) = (agent_id.clone(), Arc::clone(kernel));
-                move |m, key| build_provider_with(&k, &id, m, key)
+                move |m, key, usage| build_provider_with(&k, &id, m, key, usage)
             },
             fantastic_ai::remote_provider::NO_LIVE,
             || reflect_reply(agent_id, kernel),
@@ -843,6 +845,7 @@ fn build_provider_with(
     agent_id: &AgentId,
     meta: Map<String, Value>,
     key: Arc<dyn KeySource>,
+    usage: fantastic_ai::usage::Counter,
 ) -> Arc<dyn Provider> {
     // The argument order: `endpoint`, `model`, `max_tokens`, then the
     // provider's own check of `sampling`.
@@ -888,6 +891,7 @@ fn build_provider_with(
     Arc::new(ResponsesProvider {
         kernel: Arc::clone(kernel),
         self_id: agent_id.clone(),
+        usage,
         endpoint,
         model,
         key,

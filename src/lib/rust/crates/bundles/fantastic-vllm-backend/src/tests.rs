@@ -95,6 +95,7 @@ fn provider_on(kernel: &Arc<Kernel>, endpoint: &str) -> VllmProvider {
     VllmProvider {
         kernel: Arc::clone(kernel),
         agent_id: format!("agent@{endpoint}"),
+        usage: fantastic_ai::usage::counter(kernel, &format!("agent@{endpoint}")),
         endpoint: endpoint.trim_end_matches('/').to_string(),
         model: "qwen3.8-27b".to_string(),
         key: Arc::new(NoKey),
@@ -741,7 +742,7 @@ fn each_effort_lands_as_reasoning_effort() {
     }
     let pass = obj(json!({"endpoint": "http://x/v1", "model": "m", "context_window": 32768, "kv_slots": 2,
                          "kv_overflow": "evict", "effort": "max"}));
-    let p = configure(&Arc::new(Kernel::new()), &AgentId::from("a"), &pass, Arc::new(NoKey)).expect("configured");
+    let p = configure(&Arc::new(Kernel::new()), &AgentId::from("a"), &pass, Arc::new(NoKey), fantastic_ai::usage::Counter::default()).expect("configured");
     assert_eq!(p.effort, Some(Effort::Max));
 }
 
@@ -801,13 +802,13 @@ fn validate_refuses_a_bad_dialect_and_the_harness_caps_a_llamacpp_pass() {
     // per request, so the harness cuts the stream at it instead of the pass ignoring it
     let pass = obj(json!({"endpoint": "http://x/v1", "model": "m", "context_window": 32768, "kv_slots": 2,
                          "kv_overflow": "evict", "server_dialect": "llamacpp", "max_tokens": 8000}));
-    let p = configure(&Arc::new(Kernel::new()), &AgentId::from("a"), &pass, Arc::new(NoKey)).expect("configured");
+    let p = configure(&Arc::new(Kernel::new()), &AgentId::from("a"), &pass, Arc::new(NoKey), fantastic_ai::usage::Counter::default()).expect("configured");
     assert_eq!(p.budget, Some(4000));
     assert!(!p.enforces_thinking_budget(), "the harness enforces it");
     for dialect in ["vllm", "strata"] {
         let mut on = pass.clone();
         on.insert("server_dialect".into(), json!(dialect));
-        let p = configure(&Arc::new(Kernel::new()), &AgentId::from("a"), &on, Arc::new(NoKey)).expect("configured");
+        let p = configure(&Arc::new(Kernel::new()), &AgentId::from("a"), &on, Arc::new(NoKey), fantastic_ai::usage::Counter::default()).expect("configured");
         assert!(p.enforces_thinking_budget(), "{dialect} ends the thinking itself");
     }
 }
@@ -821,13 +822,13 @@ fn a_pass_takes_the_chats_knobs_and_leaves_the_rest_to_the_server() {
     let base = json!({"endpoint": "http://x/v1", "model": "m", "context_window": 32768, "kv_slots": 2, "kv_overflow": "evict"});
     let mut pass = obj(base.clone());
     pass.extend(obj(json!({"temperature": 0.9, "top_k": 5, "seed": 11, "max_tokens": 4096})));
-    let p = configure(&Arc::new(Kernel::new()), &AgentId::from("a"), &pass, Arc::new(NoKey)).expect("configured");
+    let p = configure(&Arc::new(Kernel::new()), &AgentId::from("a"), &pass, Arc::new(NoKey), fantastic_ai::usage::Counter::default()).expect("configured");
     assert_eq!(p.max_tokens, 4096);
     assert_eq!((p.sampling["temperature"].clone(), p.sampling["top_k"].clone()), (json!(0.9), json!(5)));
     assert!(p.sampling.get("top_p").is_none(), "an unset knob is not defaulted");
     assert_eq!(p.sampling["seed"], json!(11), "a passthrough knob");
     assert_eq!(p.budget, Some(2048), "the cap, half the chat's max_tokens");
-    let p = configure(&Arc::new(Kernel::new()), &AgentId::from("a"), &obj(base), Arc::new(NoKey)).expect("configured");
+    let p = configure(&Arc::new(Kernel::new()), &AgentId::from("a"), &obj(base), Arc::new(NoKey), fantastic_ai::usage::Counter::default()).expect("configured");
     assert_eq!((p.budget, p.max_tokens), (None, 32768), "no cap, 260000 bounded by the window");
     assert!(p.sampling.get("temperature").is_none(), "no default temperature");
 }
@@ -1462,9 +1463,11 @@ fn the_final_usage_chunk_adds_one_request_and_its_tokens() {
             &mut out
         )
         .expect("decoded"));
+    let n = fantastic_ai::usage::now(&kernel, "u1", NAME);
     assert_eq!(
-        fantastic_ai::usage::now(&kernel, "u1", NAME),
-        json!({"requests": 1, "prompt_tokens": 120, "output_tokens": 30})
+        (n["requests"].clone(), n["input_tokens"].clone(), n["prompt_tokens"].clone(), n["output_tokens"].clone()),
+        (json!(1), json!(120), json!(120), json!(30)),
+        "{n}"
     );
 }
 
@@ -1496,8 +1499,13 @@ async fn the_usage_verb_shows_the_counts_reset_zeroes_them_and_delete_drops_them
                 .result
         }
     };
-    let want = json!({"requests": 2, "prompt_tokens": 500, "output_tokens": 70});
-    assert_eq!(ask(json!({"type": "usage"})).await, want);
+    let want = ask(json!({"type": "usage"})).await;
+    assert_eq!(
+        (want["requests"].clone(), want["prompt_tokens"].clone(), want["output_tokens"].clone()),
+        (json!(2), json!(500), json!(70)),
+        "{want}"
+    );
+    assert_eq!(want["by_model"]["qwen3.8-27b"]["requests"], json!(2), "the record's model: {want}");
     assert_eq!(ask(json!({"type": "reflect"})).await["usage"], want);
     assert_eq!(ask(json!({"type": "usage", "reset": true})).await, want);
     assert_eq!(ask(json!({"type": "usage"})).await["requests"], json!(0));
@@ -1527,9 +1535,12 @@ fn the_usage_chunks_cache_split_counts_its_writes_and_reads() {
     let second = r#"data: {"choices":[],"usage":{"prompt_tokens":5323,"completion_tokens":52,"prompt_tokens_details":{"cache_write_tokens":0,"cached_tokens":5319}}}"#;
     assert!(!st.decode_line(first, &mut out).expect("decoded"));
     assert!(!st.decode_line(second, &mut out).expect("decoded"));
+    let n = fantastic_ai::usage::now(&kernel, "u1", NAME);
+    let [k_in, k_write, k_read, k_out] = fantastic_ai::USAGE_KEYS;
     assert_eq!(
-        fantastic_ai::usage::now(&kernel, "u1", NAME),
-        json!({"requests": 2, "prompt_tokens": 10646, "output_tokens": 97, "cache_write_tokens": 5319, "cached_tokens": 5319})
+        (n["requests"].clone(), n["prompt_tokens"].clone(), n[k_in].clone(), n[k_write].clone(), n[k_read].clone(), n[k_out].clone()),
+        (json!(2), json!(10646), json!(8), json!(5319), json!(5319), json!(97)),
+        "{n}"
     );
 }
 
@@ -1576,7 +1587,7 @@ async fn the_cache_split_is_priced_at_the_records_cache_prices() {
     let flat = mk(format!("{base}_f"), json!({"global.amazon.ergo-1.0": {"input": 1.0, "output": 3.0}})).await;
     // every prompt token at the input price: 1.0 + 0.3
     assert!((flat["cost_usd"].as_f64().unwrap() - 1.3).abs() < 1e-9, "{flat}");
-    assert_eq!(flat["cached_tokens"], json!(500_000), "{flat}");
+    assert_eq!(flat["cache_read_tokens"], json!(500_000), "{flat}");
 }
 
 /// #970: the record's `prices` price the usage reply for its model; no entry for the
@@ -1625,7 +1636,12 @@ async fn the_usage_reply_is_priced_from_the_records_prices_and_never_zero_unpric
     assert_eq!(other["unpriced_models"], json!(["qwen3.8-27b"]), "{other}");
     // no prices at all: no cost, never 0
     let none = mk(format!("{base}_n"), Value::Null).await;
-    assert_eq!(none, json!({"requests": 2, "prompt_tokens": 1_000_000, "output_tokens": 200_000}));
+    assert_eq!(
+        (none["requests"].clone(), none["prompt_tokens"].clone(), none["output_tokens"].clone()),
+        (json!(2), json!(1_000_000), json!(200_000)),
+        "{none}"
+    );
+    assert!(none.get("cost_usd").is_none() && none["by_model"]["qwen3.8-27b"].get("unpriced").is_none(), "{none}");
 }
 
 // ─── transport: the LINK, not the model (#198) ──────────────────────────────
