@@ -23,7 +23,7 @@ use crate::dialect::{self, Body, Call, Dialect};
 use crate::grammar::Grammar;
 use crate::model_format::fill;
 use crate::model_format::texts::{
-    FORM, REPORT_FINISHED, REPORT_HEAD, REPORT_JSON, REPORT_OTHER_FORM, REPORT_WRAPPED, REPORT_WRAPPER_ONLY,
+    FORM, REPORT_FINISHED, REPORT_HEAD, REPORT_JSON, REPORT_NO_OPENER, REPORT_OTHER_FORM, REPORT_WRAPPED, REPORT_WRAPPER_ONLY,
 };
 use crate::tool_parse::markup::{blank_found, open_tags, scan, OpenTag};
 use crate::tool_parse::defang;
@@ -406,6 +406,7 @@ fn found_all(d: &Dialect, answer: &str) -> Vec<(usize, String)> {
     }
     found.extend(foreign(d, answer, &covered));
     found.extend(token_marked(d, answer, &covered));
+    found.extend(headless(d, answer, &covered));
     found.sort_by_key(|(at, _)| *at);
     found
 }
@@ -474,6 +475,54 @@ fn token_marked(d: &Dialect, answer: &str, covered: &[(usize, usize)]) -> Vec<(u
         let mut lines = pointed(g, answer, i, end, REPORT_OTHER_FORM);
         if let Some(c) = call {
             lines.extend(rewrite(d, &c));
+        }
+        lines.push(crate::model_format::map::in_dialect(d, FORM));
+        out.push((i, lines.join("\n")));
+    }
+    out
+}
+
+/// Parameters written with no call opener before them (`<parameter name="routing">…` and a
+/// closer, the `<invoke name="…">` line left out), outside every call: each run of them is
+/// reported (not run); `send`'s two arguments are shown rewritten as the whole call.
+fn headless(d: &Dialect, answer: &str, covered: &[(usize, usize)]) -> Vec<(usize, String)> {
+    let g = d.grammar;
+    let (open, close) = (g.argument_open(), g.argument_close());
+    // our calls are blanked, and so is code: parameters written in code are shown, not run
+    let found: Vec<dialect::Found> = dialect::scan(g, answer);
+    let masked = crate::tool_parse::markup::code_masked(g, &blank_found(answer, &found));
+    // every block that HAS an opener is a whole call (of any form), not a headless one
+    let mut whole: Vec<(usize, usize)> = covered.to_vec();
+    let mut from = 0usize;
+    while let Some(o) = answer[from..].find(g.call_open()).map(|o| o + from) {
+        let e = answer[o..].find(g.call_close()).map_or(answer.len(), |e| o + e + g.call_close().len());
+        whole.push((o, e));
+        from = e.max(o + 1);
+    }
+    let mut out = Vec::new();
+    let mut at = 0usize;
+    while let Some(i) = masked.get(at..).and_then(|m| m.find(open)).map(|i| i + at) {
+        if whole.iter().any(|(a, b)| i >= *a && i < *b) {
+            at = i + open.len();
+            continue;
+        }
+        // the run: parameters and white space, then the call's closer when it is there
+        let (mut args, mut end, mut rest) = (Map::new(), i, &answer[i..]);
+        while let Some(after) = rest.trim_start().strip_prefix(open) {
+            let Some((key, after)) = after.split_once(g.name_close()) else { break };
+            let Some((raw, after)) = after.split_once(close) else { break };
+            let v = serde_json::from_str::<Value>(raw).unwrap_or_else(|_| Value::String(raw.to_string()));
+            args.insert(key.to_string(), v);
+            end = answer.len() - after.len();
+            rest = after;
+        }
+        if let Some(after) = rest.trim_start().strip_prefix(g.call_close()) {
+            end = answer.len() - after.len();
+        }
+        at = end.max(i + open.len());
+        let mut lines = pointed(g, answer, i, end, REPORT_NO_OPENER);
+        if args.contains_key(g.key("routing")) && args.contains_key(g.key("payload")) {
+            lines.extend(rewrite(d, &Call { name: g.tool("send").into(), arguments: Value::Object(args) }));
         }
         lines.push(crate::model_format::map::in_dialect(d, FORM));
         out.push((i, lines.join("\n")));

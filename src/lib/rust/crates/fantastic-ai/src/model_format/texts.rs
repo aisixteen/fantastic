@@ -70,6 +70,8 @@ pub(crate) const REPORT_FINISHED: &str = include_str!("res/texts/report_finished
 pub(crate) const REPORT_JSON: &str = include_str!("res/texts/report_json.txt");
 /// A call of ours written by a model of another call form.
 pub(crate) const REPORT_OTHER_FORM: &str = include_str!("res/texts/report_other_form.txt");
+/// Parameters and a closer written with no call opener before them.
+pub(crate) const REPORT_NO_OPENER: &str = include_str!("res/texts/report_no_opener.txt");
 /// The reason of the `stop` the harness writes after the last malformed attempt: `{n}`,
 /// the number of attempts (1.8). It holds no text of any attempt.
 pub(crate) const STOP_REASON: &str = include_str!("res/texts/stop_reason.txt");
