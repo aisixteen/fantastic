@@ -59,6 +59,8 @@ struct PState {
     at: Option<Instant>,
     starts: u64,
     ends: u64,
+    /// Each pass that ended failed, or done with a reason other than ok: its error or reason.
+    failures: Vec<String>,
 }
 
 struct Inner {
@@ -115,6 +117,12 @@ impl Passes {
         self.inner.st.lock().expect("passes").starts
     }
 
+    /// Why each failed pass ended (its error, else its reason), oldest first.
+    #[must_use]
+    pub fn failures(&self) -> Vec<String> {
+        self.inner.st.lock().expect("passes").failures.clone()
+    }
+
     /// Passes ended (`done`/`failed`, each end once).
     #[must_use]
     pub fn ends(&self) -> u64 {
@@ -153,6 +161,11 @@ impl Passes {
             if !on && was_off {
                 st.ends += 1;
                 ended = true;
+            }
+            let reason = &ev["detail"]["reason"];
+            if phase == "failed" || (phase == "done" && !(reason.is_null() || reason == "ok")) {
+                let why = ev["detail"]["error"].as_str().or(reason.as_str()).map_or_else(|| ev["detail"].to_string(), str::to_string);
+                st.failures.push(why);
             }
             st.phase = Some(phase.to_string());
             st.at = Some(Instant::now());
@@ -651,6 +664,20 @@ mod tests {
 
     fn row(id: i64, agent: &str, verb: &str) -> Value {
         json!({"id": id, "agent": agent, "verb": verb})
+    }
+
+    /// A pass that fails, or ends done with a reason other than ok, is kept with why, so a
+    /// runner can print it; a clean end is not.
+    #[test]
+    fn a_failed_pass_keeps_its_error() {
+        let p = Passes::new();
+        p.note(&status("thinking"));
+        p.note(&json!({"type": "status", "phase": "failed", "detail": {"error": "context_window: GET x/models answered HTTP 404"}}));
+        p.note(&status("thinking"));
+        p.note(&json!({"type": "status", "phase": "done", "detail": {"reason": "gave_up"}}));
+        p.note(&status("thinking"));
+        p.note(&json!({"type": "status", "phase": "done", "detail": {"reason": "ok"}}));
+        assert_eq!(p.failures(), ["context_window: GET x/models answered HTTP 404", "gave_up"]);
     }
 
     #[test]

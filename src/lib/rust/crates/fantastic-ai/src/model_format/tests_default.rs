@@ -449,3 +449,19 @@ fn every_dialect_renders_the_same_on_and_off() {
         assert!(read_off.bad.is_some() || !ran.contains(&"line_summary".to_string()), "{id}: off: {read_off:?}");
     }
 }
+
+// `send`'s arguments written bare, with no call around them (`{"routing":…,"payload":…}`):
+// nothing runs, and the re-ask shows that call written in the chat's own form — not the
+// bare "no call was dispatched", which names neither the fault nor the form
+#[test]
+fn bare_send_arguments_are_reported_with_the_call_written_out() {
+    let bare = "Reading it.\n{\"routing\":{\"target_id\":\"notes\"},\"payload\":{\"type\":\"read\",\"path\":\"a.md\"}}";
+    let xml = read(bare, of(crate::dialect::XML_ID));
+    let bad = xml.bad.expect("xml: re-asked");
+    assert!(bad.contains("<invoke name=\"send\">") && bad.contains("\"path\":\"a.md\""), "{bad}");
+    let ours = read(bare, of(DEFAULT));
+    let bad = ours.bad.expect("json: re-asked");
+    assert!(bad.contains("\"name\":\"send\"") && bad.contains("\"path\":\"a.md\""), "{bad}");
+    // a JSON value with only one of the two keys is prose, not a call
+    assert_eq!(read("The routing was {\"routing\":{\"target_id\":\"notes\"}} as planned.", of(DEFAULT)).bad.is_some(), read("The routing was as planned.", of(DEFAULT)).bad.is_some());
+}

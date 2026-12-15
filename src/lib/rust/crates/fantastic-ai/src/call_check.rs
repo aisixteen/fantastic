@@ -51,10 +51,12 @@ fn keys<'k>(key: &'k str, others: &[&'k str]) -> Vec<&'k str> {
 /// A JSON object opening with a name key and one of `g`'s tool names.
 fn json_re(g: &Grammar) -> Regex {
     let quote = |v: Vec<&str>| v.into_iter().map(regex::escape).collect::<Vec<_>>().join("|");
+    // a named call, or `send`'s arguments written bare (`{"routing": …, "payload": …}`)
     Regex::new(&format!(
-        r#"\{{\s*"(?:{})"\s*:\s*"({})""#,
+        r#"\{{\s*(?:"(?:{})"\s*:\s*"({})"|"{}"\s*:)"#,
         quote(keys(g.key("name"), &NAME_KEYS)),
-        quote(g.tools())
+        quote(g.tools()),
+        regex::escape(g.key("routing"))
     ))
     .expect("json")
 }
@@ -336,8 +338,14 @@ fn foreign(d: &Dialect, answer: &str, covered: &[(usize, usize)]) -> Vec<(usize,
         }
         let Some(Value::Object(obj)) = parsed else { continue };
         let name = name_keys.iter().find_map(|k| obj.get(*k).and_then(Value::as_str));
-        let Some(name) = name else { continue };
-        let args = args_keys.iter().find_map(|k| obj.get(*k).cloned()).unwrap_or_else(|| Value::Object(Map::new()));
+        // `send`'s arguments with no call around them: the call they are is `send`
+        let bare = name.is_none() && obj.contains_key(g.key("routing")) && obj.contains_key(g.key("payload"));
+        let Some(name) = name.or(bare.then_some("send")) else { continue };
+        let args = if bare {
+            Value::Object(obj.clone())
+        } else {
+            args_keys.iter().find_map(|k| obj.get(*k).cloned()).unwrap_or_else(|| Value::Object(Map::new()))
+        };
         let call = Call { name: name.to_string(), arguments: args };
         let mut lines = pointed(g, answer, m.start(), m.end(), REPORT_JSON);
         lines.extend(rewrite(d, &call));
