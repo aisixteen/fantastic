@@ -16,6 +16,9 @@ pub const RUST_RUNNER: &str = "probe.rs";
 /// How long a test may write nothing new to its log before the launcher stops it
 /// (`no_progress_seconds` in its `test.yaml` sets its own).
 pub const NO_PROGRESS_SECS: u64 = 120;
+
+/// How much longer than its own `limits.idle_seconds` a test may stay silent.
+pub const IDLE_MARGIN_SECS: u64 = 60;
 pub const THINK_BUDGET: u64 = 65_536;
 /// Groups whose tests drive a headless Chrome.
 pub const CHROME_GROUPS: [&str; 3] = ["canvas", "home", "canvas_user"];
@@ -110,11 +113,18 @@ impl TestCase {
         self.muted().map(|m| format!("muted {}", scalar(m)))
     }
 
-    /// The no-progress window: `no_progress_seconds`, else [`NO_PROGRESS_SECS`]. A
-    /// test whose log gets nothing new for this long is stopped.
+    /// The no-progress window: `no_progress_seconds`, else [`NO_PROGRESS_SECS`], and never
+    /// shorter than the quiet the test itself waits for (`limits.idle_seconds` plus
+    /// [`IDLE_MARGIN_SECS`]): a probe that waits silently for its agent to go idle is not
+    /// stalled. A test whose log gets nothing new for this long is stopped.
     #[must_use]
     pub fn no_progress_secs(&self) -> u64 {
-        self.doc.get("no_progress_seconds").and_then(Value::as_u64).filter(|s| *s > 0).unwrap_or(NO_PROGRESS_SECS)
+        let set = self.doc.get("no_progress_seconds").and_then(Value::as_u64).filter(|s| *s > 0).unwrap_or(NO_PROGRESS_SECS);
+        let idle = self.limits().get("idle_seconds").and_then(Value::as_f64).filter(|s| *s > 0.0);
+        // a fractional idle rounds up; the cast is of a small positive whole number
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        let waits = idle.map_or(0, |s| s.ceil() as u64 + IDLE_MARGIN_SECS);
+        set.max(waits)
     }
 
     fn limits(&self) -> Map<String, Value> {
@@ -355,6 +365,16 @@ mod tests {
             env: BTreeMap::new(),
             doc: doc.as_object().cloned().unwrap(),
         }
+    }
+
+    /// A probe that waits `limits.idle_seconds` of quiet is not cut as stalled before that
+    /// wait ends; a longer `no_progress_seconds` still wins.
+    #[test]
+    fn the_no_progress_window_outlasts_the_tests_own_idle_wait() {
+        assert_eq!(case("a", json!({})).no_progress_secs(), NO_PROGRESS_SECS);
+        assert_eq!(case("b", json!({"limits": {"idle_seconds": 240}})).no_progress_secs(), 240 + IDLE_MARGIN_SECS);
+        assert_eq!(case("c", json!({"limits": {"idle_seconds": 40}})).no_progress_secs(), NO_PROGRESS_SECS);
+        assert_eq!(case("d", json!({"no_progress_seconds": 600, "limits": {"idle_seconds": 240}})).no_progress_secs(), 600);
     }
 
     #[test]
