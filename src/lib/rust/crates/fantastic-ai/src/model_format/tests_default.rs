@@ -479,3 +479,18 @@ fn an_xml_parameter_that_opens_as_json_but_is_not_json_names_its_error() {
     let plain = "<invoke name=\"stop\">\n<parameter name=\"reason\">done here</parameter>\n</invoke>";
     assert_eq!(read(plain, of(crate::dialect::XML_ID)).bad, None);
 }
+
+// A call written in the model's own token-marked form (`<|open|>call tool="send"…`) is a
+// call: it is reported as not the chat's form and shown rewritten — not "no call was
+// dispatched", which tells the model it wrote none
+#[test]
+fn a_token_marked_call_is_reported_with_the_call_written_out() {
+    let text = "I'll look.\n<|open|>tools<|sep|><|open|>call tool=\"send\" index=\"1\"<|sep|><|open|>argument key=\"routing\" type=\"object\"<|sep|><|open|>argument key=\"target_id\" type=\"string\"<|sep|>kernel<|close|>argument<|sep|><|close|>object<|sep|><|close|>argument<|sep|><|open|>argument key=\"payload\" type=\"object\"<|sep|><|open|>argument key=\"type\" type=\"string\"<|sep|>reflect<|close|>argument<|sep|><|open|>argument key=\"depth\" type=\"integer\"<|sep|>2<|close|>argument<|sep|><|close|>object<|sep|><|close|>argument<|sep|><|close|>call<|sep|><|close|>tools<|sep|>";
+    let xml = read(text, of(crate::dialect::XML_ID)).bad.expect("re-asked");
+    assert!(xml.contains("this is not your call form"), "{xml}");
+    assert!(xml.contains("<invoke name=\"send\">"), "{xml}");
+    assert!(xml.contains("\"target_id\":\"kernel\""), "{xml}");
+    assert!(xml.contains("\"depth\":2"), "{xml}");
+    let json = read(text, of(DEFAULT)).bad.expect("re-asked");
+    assert!(json.contains("\"name\":\"send\""), "{json}");
+}
