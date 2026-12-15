@@ -165,6 +165,8 @@ pub(crate) const FAULT_CUT: &str = include_str!("res/texts/fault_cut.txt");
 pub(crate) const FAULT_ARGS_NOT_JSON: &str = include_str!("res/texts/fault_args_not_json.txt");
 /// An xml parameter whose value opens as JSON (`{` or `[`) but does not parse: its key and the parser's error.
 pub(crate) const FAULT_PARAM_NOT_JSON: &str = include_str!("res/texts/fault_param_not_json.txt");
+/// An xml parameter holding one whole JSON value and then more text: its key and that text.
+pub(crate) const FAULT_PARAM_TAIL: &str = include_str!("res/texts/fault_param_tail.txt");
 /// The line before an error reply whose `reason` is the caller's own mistake: `{reason}`.
 pub(crate) const REPLY_FAULT_CALLER: &str = include_str!("res/texts/reply_fault_caller.txt");
 /// The line before an error reply whose `reason` says the call did not get through: `{reason}`.

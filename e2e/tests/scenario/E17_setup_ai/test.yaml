@@ -6,3 +6,5 @@ title: "fantastic — the set-up page writes the configured AI agent, stores its
 runner: probe.rs
 runtimes: [tui]
 costs: live
+# one step plays its keys and waits silently (about 200 s of planned waits); the 120 s default would cut it
+no_progress_seconds: 300

@@ -494,3 +494,12 @@ fn a_token_marked_call_is_reported_with_the_call_written_out() {
     let json = read(text, of(DEFAULT)).bad.expect("re-asked");
     assert!(json.contains("\"name\":\"send\""), "{json}");
 }
+
+// A whole JSON value with a closer too many after it (`{"type":"list"}}`) names that text
+// to remove — not only a column, which a model cannot act on
+#[test]
+fn an_xml_parameter_with_a_closer_too_many_names_it() {
+    let text = "<invoke name=\"send\">\n<parameter name=\"routing\">{\"target_id\":\"notes\"}</parameter>\n<parameter name=\"payload\">{\"type\":\"list\"}}</parameter>\n</invoke>";
+    let bad = read(text, of(crate::dialect::XML_ID)).bad.expect("re-asked");
+    assert!(bad.contains("parameter \"payload\" is one JSON value and then `}`"), "{bad}");
+}
