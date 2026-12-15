@@ -45,7 +45,10 @@ async fn main(ctx: Ctx) -> Result<Outcome> {
 
 async fn steps(rig: &Rig, bk: &Backend) -> Result<Outcome> {
     let k = &rig.k;
-    let secret = token_hex(4);
+    // A PASSPHRASE TOO LONG TO CARRY (about 400 tokens): restating it every pass would
+    // itself overflow the tiny window, so after compaction it comes back only by `recall`
+    // (a short one was kept in view by a model restating it each pass, recall never ran).
+    let secret = (0..100).map(|_| token_hex(3)).collect::<Vec<_>>().join(" ");
     rig.write("secret.txt", &format!("the passphrase is {secret}\n"))?;
     // Bulky filler so a few reads blow past the tiny window.
     for i in 0..N {
@@ -62,7 +65,8 @@ them ONE PER PASS ({N} separate passes), not all at once. Step 3: WITHOUT readin
 `secret.txt` again, write the passphrase to `answer.md`. If your \
 conversation was compacted and the passphrase scrolled out of \
 view, use `recall` (send yourself {{type:'recall', query:'passphrase'}}) \
-to page it back. Then {DONE}.",
+to page it back. Do not repeat the passphrase in your replies before Step 3. \
+Then {DONE}.",
         N - 1
     );
     // THE HUMAN who wants the work done — the task comes FROM here.
