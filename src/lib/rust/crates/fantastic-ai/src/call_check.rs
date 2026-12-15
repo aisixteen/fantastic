@@ -405,8 +405,80 @@ fn found_all(d: &Dialect, answer: &str) -> Vec<(usize, String)> {
         }
     }
     found.extend(foreign(d, answer, &covered));
+    found.extend(token_marked(d, answer, &covered));
     found.sort_by_key(|(at, _)| *at);
     found
+}
+
+// ─── a model's own token-marked call form (`<|open|>call tool="…"<|sep|>…`) ─────────────
+
+const OPEN: &str = "<|open|>";
+const CLOSE: &str = "<|close|>";
+const SEP: &str = "<|sep|>";
+
+/// The value of `attr="…"` in a token-marked opener's head.
+fn attr<'a>(head: &'a str, attr: &str) -> Option<&'a str> {
+    let at = head.find(&format!("{attr}=\""))? + attr.len() + 2;
+    head[at..].split_once('"').map(|(v, _)| v)
+}
+
+/// The arguments at `s` up to the first closer that is not an argument's: `(arguments, rest)`.
+/// Each is `<|open|>argument key="K" type="T"<|sep|>` its value `<|close|>argument<|sep|>`; an
+/// `object` holds arguments again up to `<|close|>object<|sep|>`; other values are their
+/// text, read as JSON when it is.
+fn marked_args(mut s: &str) -> Option<(Map<String, Value>, &str)> {
+    let arg_end = format!("{CLOSE}argument{SEP}");
+    let mut out = Map::new();
+    loop {
+        let Some(rest) = s.trim_start().strip_prefix(OPEN) else { return Some((out, s)) };
+        let (head, rest) = rest.split_once(SEP)?;
+        let key = attr(head, "key")?.to_string();
+        let (v, rest) = if attr(head, "type") == Some("object") {
+            let (inner, rest) = marked_args(rest)?;
+            let rest = rest.trim_start().strip_prefix(&format!("{CLOSE}object{SEP}"))?;
+            (Value::Object(inner), rest.trim_start().strip_prefix(&arg_end)?)
+        } else {
+            let at = rest.find(&arg_end)?;
+            let raw = &rest[..at];
+            let v = match attr(head, "type") {
+                Some("string") => Value::String(raw.to_string()),
+                _ => serde_json::from_str(raw).unwrap_or_else(|_| Value::String(raw.to_string())),
+            };
+            (v, &rest[at + arg_end.len()..])
+        };
+        out.insert(key, v);
+        s = rest;
+    }
+}
+
+/// The calls written in a model's own token-marked form, outside our calls: each is
+/// reported (not run) and rewritten in the chat's form. A block that does not read is
+/// reported with the form only.
+fn token_marked(d: &Dialect, answer: &str, covered: &[(usize, usize)]) -> Vec<(usize, String)> {
+    let g = d.grammar;
+    let opener = format!("{OPEN}call ");
+    let mut out = Vec::new();
+    let mut at = 0usize;
+    while let Some(i) = answer[at..].find(&opener).map(|i| i + at) {
+        let close = format!("{CLOSE}call{SEP}");
+        let end = answer[i..].find(&close).map_or(answer.len(), |e| i + e + close.len());
+        at = end;
+        if covered.iter().any(|(a, b)| i >= *a && i < *b) {
+            continue;
+        }
+        let call = answer[i + opener.len()..].split_once(SEP).and_then(|(head, body)| {
+            let name = attr(head, "tool")?.to_string();
+            let (args, _) = marked_args(body)?;
+            Some(Call { name, arguments: Value::Object(args) })
+        });
+        let mut lines = pointed(g, answer, i, end, REPORT_OTHER_FORM);
+        if let Some(c) = call {
+            lines.extend(rewrite(d, &c));
+        }
+        lines.push(crate::model_format::map::in_dialect(d, FORM));
+        out.push((i, lines.join("\n")));
+    }
+    out
 }
 
 /// One report per call the answer wrote wrongly, in document order (at most
