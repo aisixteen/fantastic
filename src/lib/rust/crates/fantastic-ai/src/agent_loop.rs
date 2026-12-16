@@ -959,7 +959,7 @@ async fn settled(mut rec: Box<PassRec>, r: Result<String, ProviderError>) {
     // AN ANSWER WITH NO CALL (#795, Q3): re-asked like a malformed one. A cut answer (a
     // call still open at its end) is the cut path, never re-asked.
     if read.bad.is_none() && !read.open && !read.cut && !crate::route::acts(&read.text) {
-        // the no-call reminder shows `done` in the model's own form; a refusal fails the pass
+        // the no-call reminder in the model's own form; a refusal fails the pass
         let (text, refused) = crate::model_format::map::capture(|| {
             crate::model_format::map::in_dialect(rec.cur().decl.dialect, crate::model_format::texts::texts(crate::model_format::Section::NoCall))
         });
