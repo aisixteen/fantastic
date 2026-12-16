@@ -20,8 +20,7 @@ A product over base's kernel runs its suite with this lib, copying nothing:
   `include!`s `$OUT_DIR/probes.rs` as base's does;
 - its `main` first calls `fantastic_e2e::init(Harness::product(repo, e2e_dir, test_roots,
   Kernel::Product { build, bin }))`, then `fantastic_e2e::runner::entry(&argv, PROBES)`;
-- `entry` also serves `probe <test dir>` and `meter …` (the two subcommands the launcher
-  spawns), so the binary's `main` is `init` + `entry` and nothing else;
+- `entry` also serves `probe <test dir>` (the subcommand the launcher spawns), so the binary's `main` is `init` + `entry` and nothing else;
 - the build-dependency compiles the whole `fantastic-e2e` lib once more for the build
   script (a release build's `build-override` profile differs, so it is not shared) —
   the accepted cost of the generator living in the lib; `probe_registry.rs` itself is
@@ -136,9 +135,6 @@ or installed, and the gym is a paid benchmark with its own flags and campaign lo
 - The per-test line `  PASS|FAIL|SKIP|????  <name:34> <s>s  <note>`, the final table,
   the MUTED list, the counts line.
 - `SUMMARY.txt`: `state\tname\tnote`, sorted by name.
-- `passes/<tag>/NNN.txt` and `meter.jsonl`: `E2E_METER=1` starts the meter, the runner's own
-  `fantastic-e2e meter` subcommand (`src/meter/`), and the per-test endpoint is rewritten the
-  same way.
 - `e2e/dist/rust/.staged`: the staging stamp.
 
 ## The launcher
@@ -168,7 +164,7 @@ or installed, and the gym is a paid benchmark with its own flags and campaign lo
   - per test: the yaml `env:`, `RUNTIME=<rt>` per runtime cell, the limits table
     (`IDLE`, `MAX_PASSES`, `NO_PROGRESS`), `MAX_TOKENS`,
     `E2E_RUN_DIR`;
-  - per run: `E2E_EXCLUDE_RUNTIME`, `E2E_METER_URL`;
+  - per run: `E2E_EXCLUDE_RUNTIME`;
   - from `E2E_ARTIFACTS`: `FANTASTIC_BIN`, `FANTASTIC_TUI_RIG`, `FANTASTIC_EMBEDDER`.
 - Each kernel is staged once per run, with `scripts/build/rust.sh` (the release recipe),
   or taken from `E2E_ARTIFACTS`.

@@ -21,13 +21,11 @@
 //!      conversation, in characters) is under MASTER_INPUT_CHARS_MAX.
 //!
 //! Reported: the model per role (`Backend::roles_used`), wall time, each group's
-//! lifetime, passes per agent, and — when the run is metered (E2E_METER=1) — tokens,
-//! cache hits and cost from the meter. Run it twice, MAX_GROUPS=1 and MAX_GROUPS=3, to
+//! lifetime and passes per agent. Run it twice, MAX_GROUPS=1 and MAX_GROUPS=3, to
 //! compare.
 
 use super::common::{file_agent, reach, Env, Rig};
 use super::groups::{self, make_queue, master_prompt, wall_seconds, GroupLedger, PromptSpec, Task};
-use super::pricing::{price_env, request_usd};
 use crate::ai::backends::Backend;
 use crate::ai::connect::{add_lines, chat_pair, connect, probe_agent, relay, ConnectOpts, CHAT_MODULE};
 use crate::ai::memstore;
@@ -52,8 +50,6 @@ pub const MASTER: &str = "ai";
 pub const QUEUE: &str = "queue";
 /// The group id prefix.
 pub const PREFIX: &str = "g";
-/// The meter's tag for this test: the runner names a test `<group>.<id>`.
-pub const METER_TAG: &str = "agentic_advanced.self_managed_groups";
 
 /// What the master's prompt names itself (ids, position, the provider the chat names, the
 /// model it sets on the chat), and the `can` its `create` line forces.
@@ -96,8 +92,6 @@ pub struct Opts {
     pub practice: PathBuf,
     /// The argv a task's suite runs with (`<python> -m pytest -q`).
     pub test_cmd: Vec<String>,
-    /// The run dir whose `meter.jsonl` is read (`E2E_RUN_DIR`).
-    pub meter_dir: Option<PathBuf>,
     /// A suite's timeout, seconds (300).
     pub suite_timeout: f64,
 }
@@ -265,18 +259,9 @@ async fn rows(k: &HostKernel, aid: &str) -> Vec<Value> {
     memstore::rows_of(k, aid, true).await.unwrap_or_default()
 }
 
-fn meter_rows(dir: Option<&PathBuf>) -> Vec<Value> {
-    let Some(text) = dir.and_then(|d| std::fs::read_to_string(d.join("meter.jsonl")).ok()) else { return Vec::new() };
-    text.lines().filter_map(|l| serde_json::from_str::<Value>(l).ok()).filter(|r| r["tag"] == METER_TAG).collect()
-}
-
-fn count(v: &Value) -> i64 {
-    v.as_i64().unwrap_or(0)
-}
-
 /// The run with the optional knobs read from the environment, as the probe's
 /// defaults do (`QUEUE_SIZE`, `CTX`, `UNATTENDED`, `SAMPLE_EVERY`, the
-/// limits, `E2E_RUN_DIR`).
+/// limits).
 ///
 /// # Errors
 /// A knob that is set and is not a number, or a setup step that fails (no verdict).
@@ -302,7 +287,6 @@ pub async fn run(env: &Env, bk: &Backend, req: Required) -> Result<Outcome> {
         limits: Limits::from_env()?,
         practice: groups::practice(),
         test_cmd: vec![py, "-m".into(), "pytest".into(), "-q".into()],
-        meter_dir: std::env::var("E2E_RUN_DIR").ok().filter(|d| !d.is_empty()).map(PathBuf::from),
         suite_timeout: 300.0,
     };
     Ok(play(env, bk, &opts).await?.outcome)
@@ -523,23 +507,6 @@ async fn steps(rig: &Rig, bk: &Backend, o: &Opts, wmodel: &str) -> Result<Played
     for aid in &agents {
         let conv = rows(k, aid).await;
         println!("  passes {aid:<16}: {}", conv.iter().filter(|r| r["role"] == "assistant").count());
-    }
-    let metered = meter_rows(o.meter_dir.as_ref());
-    if metered.is_empty() {
-        println!("  meter                  : not metered (E2E_METER=1 adds tokens, cache hits and cost)");
-    } else {
-        let prices = price_env()?;
-        let pt: i64 = metered.iter().map(|r| count(&r["prompt_tokens"])).sum();
-        let cr: i64 = metered.iter().map(|r| count(&r["cached_tokens"])).sum();
-        let ct: i64 = metered.iter().map(|r| count(&r["completion_tokens"])).sum();
-        let usd: Vec<Option<f64>> = metered.iter().map(|r| request_usd(r, &prices).0).collect();
-        let cost = if usd.iter().any(Option::is_some) { format!("${:.4}", usd.iter().flatten().sum::<f64>()) } else { "unpriced".to_string() };
-        let hit = if pt == 0 { 0.0 } else { cr as f64 / pt as f64 * 100.0 };
-        // THE METER TAGS PER TEST, not per agent: these are every agent's requests.
-        println!(
-            "  meter (all agents)     : req={} prompt_tok={pt} cached_tok={cr} cache_hit={hit:.1}% compl_tok={ct} cost={cost}",
-            metered.len()
-        );
     }
     let ok = c1 && c2 && c3 && c4;
     println!("\n  RESULT: {}", if ok { "PASS — the master ran its groups within the bound and cleaned up" } else { "FAIL" });

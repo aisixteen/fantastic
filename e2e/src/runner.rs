@@ -40,8 +40,6 @@ pub type Registry = [(&'static str, &'static Probe)];
 
 /// Long tests share the model: at most two at once.
 pub const LONG_LANES: usize = 2;
-/// The plugs the meter can front, and the variable each reads its endpoint from.
-pub const METERED_ENDPOINT: [(&str, &str); 2] = [("vllm", "VLLM_ENDPOINT"), ("anthropic", "ANTHROPIC_ENDPOINT")];
 /// The prebuilt binaries `E2E_ARTIFACTS` hands a run, and the variable each lands in.
 pub const PREBUILT_BINS: [(&str, &str); 3] = [
     ("FANTASTIC_BIN", "fantastic"),
@@ -231,22 +229,6 @@ pub fn check_endpoints(picked: &[TestCase], reg: &Registry) -> Vec<String> {
     out
 }
 
-/// A test's endpoint through the meter: `<meter>/m/<name>` plus the endpoint's
-/// own path.
-#[must_use]
-pub fn metered_endpoint(meter: &str, name: &str, upstream: &str) -> String {
-    let after = upstream.split_once("://").map_or(upstream, |(_, r)| r);
-    let path = after.find('/').map_or("", |i| &after[i..]);
-    let path = path.split(['?', '#']).next().unwrap_or("").trim_end_matches('/');
-    format!("{meter}/m/{name}{path}")
-}
-
-fn origin(url: &str) -> String {
-    let (scheme, rest) = url.split_once("://").unwrap_or(("http", url));
-    let host = rest.split(['/', '?', '#']).next().unwrap_or("");
-    format!("{scheme}://{host}")
-}
-
 /// How one test ended.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Verdict {
@@ -288,8 +270,6 @@ struct Run {
     e2e: PathBuf,
     exe: PathBuf,
     bk: Backend,
-    meter: Option<String>,
-    meter_pid: Option<u32>,
     lanes: Semaphore,
     long: Semaphore,
     chrome: Semaphore,
@@ -349,13 +329,6 @@ async fn spawn_and_wait(t: &TestCase, name: &str, log: &Path, run: &Run) -> Resu
         .stdout(fh.try_clone()?)
         .stderr(fh.try_clone()?)
         .kill_on_drop(false);
-    if let Some(meter) = &run.meter {
-        if let Some((_, var)) = METERED_ENDPOINT.iter().find(|(b, _)| *b == run.bk.name) {
-            if let Ok(up) = std::env::var(var) {
-                cmd.env(var, metered_endpoint(meter, name, &up));
-            }
-        }
-    }
     // the spawn and the entry in `running` are one step under the lock `end_lane`
     // holds: a live lane is never a child of this process outside `running`
     let (mut child, pid) = {
@@ -377,11 +350,11 @@ async fn spawn_and_wait(t: &TestCase, name: &str, log: &Path, run: &Run) -> Resu
 }
 
 /// Lane `pid` has ended (reaped): drop it from `running` and kill every process it
-/// left behind ([`oslayer::kill_strays`]), keeping the live lanes and the meter.
+/// left behind ([`oslayer::kill_strays`]), keeping the live lanes.
 fn end_lane(run: &Run, pid: u32) {
     let mut running = run.running.lock().expect("running");
     running.remove(&pid);
-    let keep: HashSet<u32> = running.iter().copied().chain(run.meter_pid).collect();
+    let keep: HashSet<u32> = running.iter().copied().collect();
     oslayer::kill_strays(&keep);
 }
 
@@ -436,34 +409,6 @@ fn last_line(log: &Path) -> String {
     crate::value::cut(line, 160)
 }
 
-async fn start_meter(logdir: &Path, bk: &Backend, repo: &Path) -> Result<(tokio::process::Child, String)> {
-    let var = METERED_ENDPOINT
-        .iter()
-        .find(|(b, _)| *b == bk.name)
-        .map(|(_, v)| *v)
-        .ok_or_else(|| format!("E2E_METER=1 has no endpoint to front for BACKEND={}", bk.name))?;
-    let full = std::env::var(var).ok().filter(|v| !v.is_empty())
-        .ok_or_else(|| format!("E2E_METER=1 needs {var} — the meter forwards to it"))?;
-    let port = crate::host::free_port()?;
-    let mut cmd = tokio::process::Command::new(std::env::current_exe()?);
-    cmd.args(["meter", "--port", &port.to_string(), "--upstream", &origin(&full), "--out"])
-        .arg(logdir.join("meter.jsonl"))
-        .current_dir(repo);
-    let mut child = cmd.spawn()?;
-    for _ in 0..100 {
-        let ok = crate::http::request(port, "GET", "/health", &[], b"", Duration::from_secs(1)).await;
-        if ok.is_ok_and(|r| r.status < 400) {
-            let url = format!("http://127.0.0.1:{port}");
-            println!("═══ meter: {url} → {}", logdir.join("meter.jsonl").display());
-            return Ok((child, url));
-        }
-        // NO EVENT: the meter's /health answers with no notice to the run
-        tokio::time::sleep(Duration::from_millis(200)).await;
-    }
-    let _ = child.kill().await;
-    Err("meter did not come up".into())
-}
-
 fn refuse(head: &str, lines: &[String]) -> i32 {
     println!("REFUSING TO RUN — {head}");
     for l in lines {
@@ -473,15 +418,11 @@ fn refuse(head: &str, lines: &[String]) -> i32 {
 }
 
 /// A HARNESS BINARY'S ENTRY, after its own subcommands: `probe <test dir>` runs that
-/// one probe in this process (what the launcher spawns per test); `meter …` is the usage
-/// meter (what the launcher spawns under `E2E_METER=1`); anything else is the launcher
+/// one probe in this process (what the launcher spawns per test); anything else is the launcher
 /// over this process's [`crate::harness`]. `reg` is the binary's generated registry
 /// ([`crate::probe_registry`]). Returns the process exit code.
 #[must_use]
 pub fn entry(argv: &[String], reg: &'static Registry) -> i32 {
-    if argv.first().map(String::as_str) == Some("meter") {
-        return crate::meter::serve_main(&argv[1..]);
-    }
     if argv.first().map(String::as_str) == Some("probe") {
         let Some(rel) = argv.get(1) else {
             println!("{USAGE}");
@@ -640,12 +581,6 @@ async fn launch(h: &crate::Harness, argv: &[String], reg: &'static Registry) -> 
     // BUILD EACH KERNEL ONCE, HERE — not once per cell, where concurrent builds would
     // serialise on the toolchain's lock and charge that time to the tests.
     let built = stage_kernels(&h.kernel, &repo, &picked).await? | stage_tui(&repo, &picked).await?;
-    let mut meter = None;
-    if std::env::var("E2E_METER").as_deref() == Ok("1") {
-        let (child, url) = start_meter(&logdir, &bk, &repo).await?;
-        std::env::set_var("E2E_METER_URL", &url);
-        meter = Some((child, url));
-    }
     if built {
         println!();
     }
@@ -656,8 +591,6 @@ async fn launch(h: &crate::Harness, argv: &[String], reg: &'static Registry) -> 
         e2e,
         exe: std::env::current_exe()?,
         bk,
-        meter: meter.as_ref().map(|(_, u)| u.clone()),
-        meter_pid: meter.as_ref().and_then(|(c, _)| c.id()),
         lanes: Semaphore::new(a.lanes),
         long: Semaphore::new(LONG_LANES.min(a.lanes)),
         chrome: Semaphore::new(chrome.min(a.lanes)),
@@ -694,28 +627,9 @@ async fn launch(h: &crate::Harness, argv: &[String], reg: &'static Registry) -> 
             oslayer::kill_group(*p);
         }
         // what the lanes started, in groups and sessions of their own
-        oslayer::kill_strays(&run.meter_pid.into_iter().collect());
+        oslayer::kill_strays(&HashSet::new());
         println!("\n═══ interrupted: {} lanes stopped", pids.len());
         return Ok(130);
-    }
-    if let Some((mut child, _)) = meter {
-        if let Some(pid) = child.id() {
-            #[cfg(unix)]
-            {
-                // SAFETY: SIGTERM to the meter we spawned.
-                if let Ok(p) = libc::pid_t::try_from(pid) {
-                    unsafe {
-                        libc::kill(p, libc::SIGTERM);
-                    }
-                }
-            }
-            #[cfg(windows)]
-            {
-                let _ = pid;
-                let _ = child.start_kill();
-            }
-        }
-        let _ = child.wait().await;
     }
     let results = run.results.lock().expect("results").clone();
     let ran: BTreeMap<String, (String, String)> = results.iter().map(|(n, r)| (n.clone(), (r.state.to_string(), r.note.clone()))).collect();
@@ -947,15 +861,6 @@ mod tests {
         assert!(parse_args(&s(&["--lanes"])).is_err());
     }
 
-    #[test]
-    fn the_meter_rewrites_the_endpoint() {
-        assert_eq!(
-            metered_endpoint("http://127.0.0.1:9", "agentic.plan:rust", "https://api.example/v1/messages/"),
-            "http://127.0.0.1:9/m/agentic.plan:rust/v1/messages"
-        );
-        assert_eq!(origin("https://api.example:8443/v1/x?q"), "https://api.example:8443");
-    }
-
     fn nothing(_: Ctx) -> ProbeFuture {
         Box::pin(async { Ok(Outcome::Pass(String::new())) })
     }
@@ -1055,8 +960,6 @@ mod tests {
             e2e: d.to_path_buf(),
             exe: PathBuf::from("/nonexistent/would-fail-loudly"),
             bk: Backend { name: "none".into(), model: "-".into() },
-            meter: None,
-            meter_pid: None,
             lanes: Semaphore::new(1),
             long: Semaphore::new(1),
             chrome: Semaphore::new(1),
