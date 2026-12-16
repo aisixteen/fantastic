@@ -91,6 +91,10 @@ pub fn remap_row(row: &Value, seen: &Seen) -> Value {
     if let Some(p) = out.get("parent").and_then(int_of).and_then(|p| seen.get(p)) {
         out.insert("parent".into(), json!(p));
     }
+    // a fold is placed by its anchor (its first member's id): unmoved, it names no row
+    if let Some(a) = out.get("anchor").and_then(int_of).and_then(|a| seen.get(a)) {
+        out.insert("anchor".into(), json!(a));
+    }
     if let Some(Value::Array(refs)) = out.get("refs").cloned() {
         let mapped: Vec<Value> = refs.iter().map(|x| int_of(x).and_then(|i| seen.get(i)).map_or_else(|| x.clone(), |n| json!(n))).collect();
         out.insert("refs".into(), Value::Array(mapped));
@@ -269,6 +273,12 @@ async fn fit_planted(rig: &Rig, fb: &str, def: &ArmDef, rows: &mut Vec<Value>, w
         for j in 0..n_fill / 2 {
             let u_id = out[1 + 2 * j]["id"].clone();
             out[2 + 2 * j]["parent"] = u_id;
+        }
+        // the past goes on AFTER the fillers: its first row's parent was the goal, which
+        // would sort it before them and leave its fold at the head, past every newer row
+        if n_fill > 0 && out.len() > 1 + n_fill && out[1 + n_fill]["parent"] == out[0]["id"] {
+            let last = out[n_fill]["id"].clone();
+            out[1 + n_fill]["parent"] = last;
         }
         *rows = out;
         added = n_fill;
@@ -474,9 +484,10 @@ mod tests {
         assert_eq!(remap_row(&reply, &s)["content"], "[reply to 1000000050 · notes read · \"r\" · ↑8]\nbody");
         // a fold names itself in its head, and its refs are remapped
         let fold = json!({"role": "user", "id": 1_000_000_001_i64, "kind": "fold", "refs": [1_000_000_002_i64, 5],
-            "content": "[fold 1000000001 · 2 refs · L1] \"t\"\nbody"});
+            "anchor": 1_000_000_002_i64, "content": "[fold 1000000001 · 2 refs · L1] \"t\"\nbody"});
         let r = remap_row(&fold, &s);
         assert_eq!((r["refs"].clone(), r["content"].as_str().unwrap()), (json!([8, 5]), "[fold 7 · 2 refs · L1] \"t\"\nbody"));
+        assert_eq!(r["anchor"], 8, "a fold's anchor moves with its first member");
     }
 
     #[test]

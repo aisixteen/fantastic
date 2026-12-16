@@ -1134,8 +1134,10 @@ fn reckon_recall(pass: Option<&Pass>, at: &Recall, rows_in: Vec<Value>) -> Resul
     let thread = rows.clone();
     // the history BEFORE the pass's messages: they, and whatever landed after them
     // (another message meanwhile), follow the view
+    // A FOLD stored after them (written while they waited) summarises rows before
+    // them: it stays, or its members come back unfolded
     if let Some(first) = unread.iter().copied().min() {
-        rows.retain(|r| row_id(r).is_none_or(|id| id < first));
+        rows.retain(|r| crate::folds::is_fold(r) || row_id(r).is_none_or(|id| id < first));
     }
     if rows.is_empty() {
         return Ok(RecallPlan::Answer(
