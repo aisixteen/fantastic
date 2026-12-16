@@ -73,11 +73,15 @@ pub const PRODUCT_ROOT_FIELDS: &str = "root_fields.yaml";
 pub fn root_fields_of(state: &std::path::Path) -> Result<Map<String, Value>, String> {
     let mut fields = root_fields()?;
     let file = state.join(PRODUCT_ROOT_FIELDS);
-    if let Ok(text) = std::fs::read_to_string(&file) {
-        let more: Map<String, Value> =
-            serde_yaml::from_str(&text).map_err(|e| format!("{}: {e}", file.display()))?;
-        fields.extend(more);
-    }
+    // none written is none given; a file that cannot be read stops the boot (a field like
+    // `position_creates` must not be dropped silently)
+    let text = match std::fs::read_to_string(&file) {
+        Ok(t) => t,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(fields),
+        Err(e) => return Err(format!("{}: {e}", file.display())),
+    };
+    let more: Map<String, Value> = serde_yaml::from_str(&text).map_err(|e| format!("{}: {e}", file.display()))?;
+    fields.extend(more);
     Ok(fields)
 }
 

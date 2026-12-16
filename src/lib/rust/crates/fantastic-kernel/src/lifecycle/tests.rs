@@ -2712,4 +2712,11 @@ async fn position_creates_false_makes_every_create_need_a_create_line() {
     assert!(r.get("error").is_none(), "{r}");
     // the operator is never limited
     assert_eq!(op(make("pc_lead", "pc_e", "chatlike")).await["id"], "pc_e");
+    // its own tree's catalog lists only what its lines create
+    let flags: crate::declared::common::Reflect = serde_json::from_value(json!({"bundles": "all", "tree": "none"})).unwrap();
+    let me = kernel.resolve_target("pc_lead").unwrap();
+    let mut r = json!({"id": "pc_lead"});
+    crate::reflect::apply_reflect_flags(&kernel, Some(&AgentId::from("pc_lead")), &me, &flags, &mut r).await.unwrap();
+    let names: Vec<&str> = r["bundles"].as_array().unwrap_or_else(|| panic!("{r}")).iter().filter_map(|b| b["name"].as_str()).collect();
+    assert_eq!(names, vec!["counting"], "the line names counting.tools only");
 }
