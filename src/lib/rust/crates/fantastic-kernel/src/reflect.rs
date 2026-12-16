@@ -645,10 +645,11 @@ pub async fn apply_reflect_flags(
     }
     // The catalog pages with the SAME `limit`/`after` as `tree=ids`, and names
     // its cursor `bundles_next` only when a further page exists. Below the whole
-    // reply it shows only at `create`, cut to the bundles the caller may create.
+    // reply it shows only at `create`, cut to the bundles the caller may create; its own tree
+    // shows them all while position creates (the root's `position_creates`), else cut too.
     let catalog = |schemas: bool| -> Vec<Value> {
         let all = available_bundles(kernel, schemas);
-        if whole {
+        if whole && kernel.position_creates() {
             all
         } else {
             creatable(&sight, target, all)

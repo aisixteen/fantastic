@@ -16,6 +16,9 @@ The `file_bridge` in its own tree that persists its records (its `root` is the l
 @@ record.Record.web_id
 The web host that serves the tree's pages (an agent id): the one HTTP/WS listener a shell sets `--port`/`--host` on before it boots.
 
+@@ record.Record.position_creates
+On the root: `false` makes every create go by a create line naming the bundle, even an agent's create under itself (position creates nothing then); absent or `true`, an agent creates anything under itself. A product sets it in its blueprint's `root:`.
+
 @@ verb.boot
 Start the auto-flush loop and install the record writer, once (a second boot installs nothing). Sent by the kernel at start.
 

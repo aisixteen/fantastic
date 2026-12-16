@@ -24,6 +24,8 @@ pub struct Record {
     /// shell sets `--port`/`--host` on before it boots.
     #[schemars(length(min = 1))]
     pub web_id: Option<String>,
+    /// On the root: `false` makes every create go by a create line naming the bundle, even an agent's create under itself (position creates nothing then); absent or `true`, an agent creates anything under itself. A product sets it in its blueprint's `root:`.
+    pub position_creates: Option<bool>,
 }
 
 fantastic_kernel::record!(texts: crate::SCHEMA_TEXTS; Record, open);
