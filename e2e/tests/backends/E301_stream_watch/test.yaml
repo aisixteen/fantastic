@@ -1,0 +1,11 @@
+# WHAT to measure and HOW LONG to allow. NO MODEL: a scripted OpenAI-compatible server
+# (the shared vLLM mock, a slow stream) plays the model for the kernel's own openai_backend
+# provider and its ai_chat.tools chats, driven over web_rest.
+id: stream_watch
+group: backends
+title: "the stream watch (#1192): the end of an answer, the thinking cap and the repeat check each alone and together on a real stream; a looping answer is dropped early and asked again as a wrong call is, max_loops loops in a row fail the pass, the check is per model and off by default"
+runner: probe.rs
+runtimes: [rust]
+costs: free
+limits:
+  idle_seconds: 120

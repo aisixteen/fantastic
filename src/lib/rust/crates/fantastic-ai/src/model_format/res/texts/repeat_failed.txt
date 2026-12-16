@@ -1,0 +1,1 @@
+repeat_check: {loops} answers in a row repeated themselves (the last repeated "{text}" {seen} times); the pass is failed

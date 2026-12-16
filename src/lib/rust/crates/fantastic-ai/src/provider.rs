@@ -544,25 +544,21 @@ pub async fn begin(
         return remote.begin(messages, max_tokens, effort, deadline, live, done, launched).await;
     }
     let done = DoneOnce(Some(done), fantastic_kernel::Inherited::capture());
-    // THE END OF THE ANSWER (#947): read while it streams, dropped where it ends
-    let mut end = crate::model_format::end::Live::new(
+    // THE STREAM WATCH (#1192): read while it streams, dropped where it ends
+    let meta = crate::helpers::agent_meta(owner, kernel);
+    let repeat = crate::repeat_check::config_for(&meta, &provider.model()).filter(|_| max_tokens.is_none());
+    let watch = crate::stream_watch::Watch::new(
         &provider.model(),
-        crate::remote_provider::call_form(owner, kernel).as_deref(),
+        crate::remote_provider::call_form_of(&meta).as_deref(),
+        None,
+        repeat,
     );
     let pid = kernel.spawn_task(owner, "complete", async move {
         let mut done = done;
         let read = async {
-            let mut stream = provider.chat(&messages, max_tokens).await?;
-            let mut text = String::new();
-            while let Some(ev) = futures_util::StreamExt::next(&mut stream).await {
-                let ProviderEvent::Token(t) = ev?;
-                live.token(&t).await;
-                text.push_str(&t);
-                if let Some(at) = end.end(&text) {
-                    text.truncate(at);
-                    break;
-                }
-            }
+            let stream = provider.chat(&messages, max_tokens).await?;
+            let live = &live;
+            let (text, _) = crate::stream_watch::read(stream, watch, |t| async move { live.token(&t).await }).await?;
             Ok(text)
         };
         let (within, ceiling) = deadline;

@@ -147,6 +147,10 @@ pub(crate) const RECALL_IMAGES_FAILED: &str = include_str!("res/texts/recall_ima
 pub(crate) const CUT_WHY: &str = include_str!("res/texts/cut_why.txt");
 /// Why a pass was cut by a `send` with `force`, in the cut marker's head (`[cut off by a new message]`).
 pub(crate) const FORCE_WHY: &str = include_str!("res/texts/force_why.txt");
+/// The notice after a repeat cut (#1192): `{text}` the repeated stretch, `{seen}` how often.
+pub(crate) const REPEAT_NOTICE: &str = include_str!("res/texts/repeat_notice.txt");
+/// The error of a pass whose answers looped `{loops}` times in a row (#1192).
+pub(crate) const REPEAT_FAILED: &str = include_str!("res/texts/repeat_failed.txt");
 /// The title of the fold that stands for a reply cut by a `send` with `force`.
 pub(crate) const FORCE_FOLD_TITLE: &str = include_str!("res/texts/force_fold_title.txt");
 /// The body of that fold, and the call that reads the reply whole: `{self}`, `{id}`.

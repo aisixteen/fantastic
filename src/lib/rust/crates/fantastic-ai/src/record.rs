@@ -127,6 +127,8 @@ pub struct AiRecord {
     pub image_max_pixels: Option<i64>,
     /// What the chat's provider says its model can do; written by the chat itself.
     pub provider_capabilities: Option<ProviderCapabilities>,
+    /// THE REPEAT CHECK (#1192): cut an answer that repeats itself, by model id; `all_models` for every model, a model's own keys overriding it; absent = off.
+    pub repeat_check: Option<std::collections::BTreeMap<String, crate::repeat_check::Config>>,
 }
 
 fn default_image_bytes() -> Option<i64> {

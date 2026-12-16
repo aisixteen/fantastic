@@ -30,11 +30,10 @@ use fantastic_kernel::refusal::{
     refusal, with, MISSING_ARG, NOT_FOUND, STORE_REFUSED, TRANSPORT_ERROR,
 };
 use fantastic_kernel::{AgentId, Item, Kernel, Status};
-use futures_util::StreamExt;
 use serde_json::{json, Map, Value};
 
 use crate::declared::{Complete, SetDefaultModel};
-use crate::provider::{Provider, ProviderError, ProviderEvent, ProviderReport, ProviderStream, Unconfigured};
+use crate::provider::{Provider, ProviderError, ProviderReport, ProviderStream, Unconfigured};
 use crate::think::{ThinkMeter, THINKING_CUT};
 
 /// The event type a provider's tokens carry on its stream.
@@ -524,52 +523,45 @@ pub async fn complete(agent_id: &AgentId, args: &Complete, kernel: &Arc<Kernel>,
     }
     provider.clear_prompt_tokens();
     provider.clear_stop_reason();
-    let mut stream = match provider.chat(&messages, max_tokens).await {
+    let stream = match provider.chat(&messages, max_tokens).await {
         Ok(s) => s,
         Err(e) => return failed(&rid, &e),
     };
-    let mut meter = harness_meter(args, provider.as_ref());
-    let mut cut = false;
-    // THE END OF THE ANSWER (#947): read while it streams, dropped where it ends
-    let mut end = crate::model_format::end::Live::new(&provider.model(), args.call_form.map(crate::record::CallForm::id));
+    // THE STREAM WATCH (#1192): the thinking cap, the end of the answer and the repeat
+    // check of a chat's PASS (a side call is bounded by its `max_tokens`)
+    let model = provider.model();
+    let pass = args.max_tokens.is_none();
+    let repeat = args
+        .repeat_check
+        .as_ref()
+        .filter(|_| pass)
+        .and_then(|m| crate::repeat_check::config_in(m, &model));
+    let watch = crate::stream_watch::Watch::new(
+        &model,
+        args.call_form.map(crate::record::CallForm::id),
+        harness_meter(args, provider.as_ref()),
+        repeat,
+    );
     // THE WHOLE ANSWER rides the reply (#795): the chat parses it, never the tokens,
     // which feed only the live view
-    let mut whole = String::new();
-    loop {
-        // HIDDEN THINKING (#973): a span open with no text is bounded by its time
-        let next = match meter.as_ref().and_then(ThinkMeter::hidden_left) {
-            Some(left) => tokio::time::timeout(left, stream.next()).await.ok(),
-            None => Some(stream.next().await),
-        };
-        let Some(next) = next else {
-            cut_thinking(agent_id, kernel, &rid, &mut whole).await;
-            cut = true;
-            break;
-        };
-        let Some(ev) = next else { break };
-        match ev {
-            Ok(ProviderEvent::Token(text)) => {
-                let over = meter.as_mut().is_some_and(|m| m.feed(&text) && m.is_open());
-                whole.push_str(&text);
-                kernel
-                    .emit_quiet(agent_id, json!({"type": TOKEN_EVENT, "rid": rid, "text": text}))
-                    .await;
-                if over {
-                    cut_thinking(agent_id, kernel, &rid, &mut whole).await;
-                    cut = true;
-                    break;
-                }
-                if let Some(at) = end.end(&whole) {
-                    whole.truncate(at);
-                    break;
-                }
-            }
-            Err(e) => return failed(&rid, &e),
+    let (k, me, r_id) = (Arc::clone(kernel), agent_id.clone(), rid.clone());
+    let read = crate::stream_watch::read(stream, watch, move |text| {
+        let (k, me, r_id) = (Arc::clone(&k), me.clone(), r_id.clone());
+        async move {
+            k.emit_quiet(&me, json!({"type": TOKEN_EVENT, "rid": r_id, "text": text})).await;
         }
-    }
-    drop(stream);
+    })
+    .await;
+    let (whole, why) = match read {
+        Ok(r) => r,
+        Err(e) => return failed(&rid, &e),
+    };
     let r = provider.report();
-    let stop_reason = if cut { Some(THINKING_CUT.to_string()) } else { r.stop_reason };
+    let stop_reason = if why == Some(crate::stream_watch::Why::Thinking) {
+        Some(THINKING_CUT.to_string())
+    } else {
+        r.stop_reason
+    };
     let mut reply = json!({"rid": rid, "model": provider.model(), "prompt_tokens": r.prompt_tokens,
            "completion_tokens": r.completion_tokens, "stop_reason": stop_reason, "text": whole});
     // the cache counts, only when the endpoint has them
@@ -581,24 +573,9 @@ pub async fn complete(agent_id: &AgentId, args: &Complete, kernel: &Arc<Kernel>,
     reply
 }
 
-/// The thinking ends here, past the cap: its span is closed (on the stream too) and the
-/// request is dropped by the caller.
-async fn cut_thinking(agent_id: &AgentId, kernel: &Arc<Kernel>, rid: &str, whole: &mut String) {
-    let close = crate::grammar::Grammar::shipped().think_close();
-    whole.push_str(close);
-    kernel
-        .emit_quiet(agent_id, json!({"type": TOKEN_EVENT, "rid": rid, "text": close}))
-        .await;
-}
-
 /// The call form a chat's record names ([`crate::dialect::CALL_FORM`], #1149).
 pub(crate) fn call_form_of(meta: &Map<String, Value>) -> Option<String> {
     meta.get(crate::dialect::CALL_FORM).and_then(Value::as_str).map(str::to_string)
-}
-
-/// The call form the chat `chat`'s record names.
-pub(crate) fn call_form(chat: &AgentId, kernel: &Arc<Kernel>) -> Option<String> {
-    call_form_of(&crate::helpers::agent_meta(chat, kernel))
 }
 
 /// THE HARNESS THINKING CAP (#782): a meter for a chat's PASS (no `max_tokens` of its
@@ -655,6 +632,8 @@ pub struct RemoteProvider {
     knobs: Map<String, Value>,
     /// the chat's call form (#1149), sent with every pass
     call_form: Option<String>,
+    /// The chat's `repeat_check` map (#1192), carried by each `complete`.
+    repeat_check: Option<Map<String, Value>>,
 }
 
 impl RemoteProvider {
@@ -670,10 +649,12 @@ impl RemoteProvider {
             .map(String::from);
         let model = chat_model.clone().unwrap_or_default();
         let call_form = call_form_of(&meta);
+        let repeat_check = meta.get(crate::repeat_check::FIELD).and_then(Value::as_object).cloned();
         Self {
             chat_model,
             knobs,
             call_form,
+            repeat_check,
             kernel: Arc::clone(kernel),
             chat: chat.clone(),
             provider: AgentId::from(provider),
@@ -841,6 +822,9 @@ impl RemoteProvider {
         if let Some(f) = &self.call_form {
             payload.insert(crate::dialect::CALL_FORM.into(), json!(f));
         }
+        if let Some(m) = &self.repeat_check {
+            payload.insert(crate::repeat_check::FIELD.into(), Value::Object(m.clone()));
+        }
         if !self.knobs.is_empty() {
             payload.insert("knobs".into(), Value::Object(self.knobs.clone()));
         }
@@ -977,6 +961,7 @@ impl RemoteProvider {
             chat_model: self.chat_model.clone(),
             knobs: self.knobs.clone(),
             call_form: self.call_form.clone(),
+            repeat_check: self.repeat_check.clone(),
         }
     }
 

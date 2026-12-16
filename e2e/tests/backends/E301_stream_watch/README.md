@@ -1,0 +1,26 @@
+# `stream_watch` (E301) — the stream's checks, alone and together (#1192)
+
+No model, `costs: free`, Rust lane. The shared vLLM mock plays the model on a slow stream
+(12 characters a frame, a frame every 2 ms); the kernel's own `openai_backend` provider and
+one `ai_chat.tools` chat per case, over `web_rest`. Each case reads the requests the mock
+got and how long the pass took.
+
+Alone:
+- **end**: a `done` mid-answer ends it: one request, the text after the done never stored.
+- **thinking**: a thought past the chat's cap (half its `max_tokens`): asked again with the
+  thinking note.
+- **repeat**: a looping answer (`repeat_check: {all_models: {}}`) is dropped early (far
+  sooner than its whole stream) and asked again as a wrong call is: its answer, then the
+  note naming the repeat.
+- **off / override**: no `repeat_check`, or `repeats: 0` on the model: the loop runs to its end.
+- **max_loops**: `max_loops: 2`, two loops in a row: the pass fails with the
+  `repeat_check` error.
+
+Together:
+- a `done` before a loop: the end wins, no note;
+- a loop inside a thought past its cap: the thinking cut wins (its note, not the repeat's);
+- a short thought, then a loop: the repeat check catches it.
+
+```sh
+cargo run --manifest-path e2e/Cargo.toml --locked -- --id stream_watch --lanes 1
+```

@@ -1,5 +1,5 @@
-//! THE END OF AN ANSWER (#947): the provider reads its stream while it streams and drops
-//! it at the answer's first `done`; the reply's text ends with that `done`.
+//! THE END OF AN ANSWER (#947): the provider reads its stream a block at a time (#1192) and
+//! drops it at the answer's first `done`; the reply's text ends with that `done`.
 
 use super::*;
 use futures_util::StreamExt;
@@ -43,5 +43,7 @@ async fn complete_stops_reading_after_a_whole_done() {
     let r = crate::remote_provider::complete(&AgentId::from("p"), &a, &kernel, p).await;
     assert_eq!(r["text"], json!(head.trim_end()), "{r}");
     let read = pulled.load(Ordering::SeqCst);
-    assert!(read < 20 && read < total, "the stream is dropped at the end: {read} of {total} chunks read");
+    // read a block at a time (#1192): dropped at the first block past the done
+    let block = (crate::stream_watch::MIN_BLOCK + crate::model_format::end::HOLD + head.len()).div_ceil(8) + 1;
+    assert!(read <= block && read < total, "the stream is dropped at the end: {read} of {total} chunks read (a block: {block})");
 }

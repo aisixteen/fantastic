@@ -8,9 +8,10 @@
 //! closer) has arrived: a closed block that reads bad ends the answer even when only
 //! loose text follows it.
 //!
-//! The provider reads its stream with [`Live`]: only the STABLE prefix (up to the last
-//! newline before the last [`HOLD`] bytes) is read, and only when a new call block opens
-//! in it or it grew by an eighth since the last read; the stream is dropped at the end.
+//! The stream is read with [`crate::stream_watch::Watch`]: only the STABLE prefix (up to
+//! the last newline before the last [`HOLD`] bytes) is read, a block at a time, and parsed
+//! only when a new call block opens in it or it grew by an eighth since the last parse;
+//! the stream is dropped at the end.
 //! Nothing is dispatched before the settle: the chat reads the answer whole, and applies
 //! [`settle`] to it, so an answer is cut the same way whether the stream ran on or not.
 //! The rules hold for every call form, ours and native.
@@ -140,46 +141,5 @@ pub(crate) fn settle<'a>(raw: &'a str, decl: &Decl) -> (&'a str, Option<String>)
         Some((at, End::Terminal)) => (raw[..at].trim_end(), None),
         Some((at, End::Repeat(name))) => (raw[..at].trim_end(), Some(name)),
         _ => (raw, None),
-    }
-}
-
-/// The provider's reader of one stream.
-pub(crate) struct Live {
-    decl: &'static Decl,
-    /// The stable length last read.
-    read: usize,
-}
-
-impl Live {
-    /// The reader for `model` on a provider whose record names `call_form`.
-    pub(crate) fn new(model: &str, call_form: Option<&str>) -> Self {
-        Self { decl: super::of(crate::dialect::for_model(model, call_form).id), read: 0 }
-    }
-
-    /// Fed the whole stream so far: `Some(at)` when the answer ended at byte `at`.
-    pub(crate) fn end(&mut self, text: &str) -> Option<usize> {
-        let mut cap = text.len().saturating_sub(HOLD);
-        while !text.is_char_boundary(cap) {
-            cap -= 1;
-        }
-        let stable = text[..cap].rfind('\n').map_or(0, |i| i + 1);
-        if stable <= self.read {
-            return None;
-        }
-        // a new block in the new text (read with a margin, a marker may straddle), or an
-        // eighth more text: anything less is not read again
-        let from = self.read.saturating_sub(HOLD);
-        let mut from_at = from;
-        while !text.is_char_boundary(from_at) {
-            from_at -= 1;
-        }
-        let opened = (self.decl.dialect.marker)(&text[from_at..stable]);
-        if !opened && stable - self.read < (self.read / 8).max(256) {
-            return None;
-        }
-        self.read = stable;
-        // read in its own fault scope: what the settle reads again is judged there
-        let at = super::map::capture(|| end_of(&text[..stable], self.decl, false)).0?.0;
-        Some(text[..at].trim_end().len())
     }
 }
