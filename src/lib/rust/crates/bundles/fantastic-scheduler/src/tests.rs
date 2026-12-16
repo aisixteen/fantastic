@@ -58,7 +58,7 @@ struct ProbeBundle {
 
 fantastic_kernel::stand_in_verbs!(probe_verbs {
     HitV "hit" { block: Option<f64> },
-    SendV "send" { text: Option<String> },
+    SendV "send" { text: Option<String>, client_id: String },
 });
 
 #[async_trait]
@@ -104,7 +104,7 @@ impl Handler for ProbeBundle {
             }
             // AN AI'S ACCEPT, as ai-core answers it: the message is stored and
             // acked at once; its pass runs on, on its own, long after
-            probe_verbs::Call::SendV(_) => {
+            probe_verbs::Call::SendV(send) => {
                 self.hits
                     .0
                     .lock()
@@ -113,7 +113,7 @@ impl Handler for ProbeBundle {
                 tokio::spawn(async {
                     tokio::time::sleep(Duration::from_secs(30)).await;
                 });
-                Ok(Some(json!({"accepted": true, "re": 7, "client_id": "sched"})))
+                Ok(Some(json!({"accepted": true, "re": 7, "client_id": send.client_id})))
             }
         }
     }
@@ -548,7 +548,8 @@ async fn tick_now_reports_a_refused_fire() {
 
 /// A FIRE TO AN AI SETTLES WITH ITS ACK (#795): the fire is a message; the AI's
 /// accept is its settle, recorded in the history and answered by `tick_now`, and
-/// nothing waits for the AI's pass.
+/// nothing waits for the AI's pass. The stored payload names no client, which the AI's
+/// `send` requires (#920): the fire names the scheduler.
 #[tokio::test]
 async fn a_fire_to_an_ai_settles_with_its_ack() {
     let tmp = TempDir::new().unwrap();
@@ -574,6 +575,7 @@ async fn a_fire_to_an_ai_settles_with_its_ack() {
     assert!(t0.elapsed() < Duration::from_secs(2), "{:?}", t0.elapsed());
     assert_eq!(fired["fired"], true, "{fired}");
     assert_eq!(fired["result"]["accepted"], true, "{fired}");
+    assert_eq!(fired["result"]["client_id"], sch.as_str(), "{fired}");
     assert!(hits.0.lock().unwrap().contains_key("p_ai"), "the message reached the AI");
     let hist = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(sch.clone(), json!({"type": "history", "schedule_id": sid}))])
         .await
@@ -1460,11 +1462,13 @@ async fn a_failed_persist_prints_a_bare_line() {
 }
 
 /// A fire carries the stored `fire_timeout` as the item's timeout; none stored, none set.
-#[test]
-fn a_fire_carries_the_stored_timeout() {
-    let item = fire_item(&json!({"target": "t", "payload": {"type": "x"}, "fire_timeout": 5}));
+#[tokio::test]
+async fn a_fire_carries_the_stored_timeout() {
+    let tmp = TempDir::new().unwrap();
+    let (kernel, sch) = mk_kernel(&tmp).await;
+    let item = fire_item(&sch, &kernel, &json!({"target": "t", "payload": {"type": "x"}, "fire_timeout": 5}));
     assert_eq!(item.timeout, Some(5.0));
-    let item = fire_item(&json!({"target": "t", "payload": {"type": "x"}, "fire_timeout": null}));
+    let item = fire_item(&sch, &kernel, &json!({"target": "t", "payload": {"type": "x"}, "fire_timeout": null}));
     assert!(item.timeout.is_none());
 }
 

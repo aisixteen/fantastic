@@ -20,7 +20,8 @@
 //!
 //! A SCHEDULE FIRES AS THE SCHEDULER. The tick loop is a task the scheduler's own
 //! `boot` spawned, so every fire is the scheduler's send: the gate judges the
-//! scheduler's own lines. Every caller the gate admits
+//! scheduler's own lines, and a fire to a verb that requires a client (an AI's `send`)
+//! whose stored payload names none names the scheduler as its client (#920). Every caller the gate admits
 //! sees, ticks, pauses, resumes and unschedules every schedule, and reads the
 //! whole history.
 //!
@@ -45,7 +46,7 @@ use fantastic_kernel::bundle::{BundleError, Handler, Reply};
 use fantastic_kernel::yaml_io;
 use fantastic_kernel::{AgentId, Item, Kernel, Status, SubscriberToken};
 use futures_util::FutureExt;
-use serde_json::{json, Value};
+use serde_json::{json, Map, Value};
 use std::collections::HashMap;
 use std::panic::AssertUnwindSafe;
 use std::sync::{Arc, Mutex, OnceLock};
@@ -559,11 +560,20 @@ fn sched_payload(sch: &Value) -> Value {
     sch["payload"].clone()
 }
 
-fn fire_item(sch: &Value) -> Item {
-    let mut item = Item::new(
-        AgentId::from(sched_target(sch).as_str()),
-        sched_payload(sch),
-    );
+fn fire_item(agent_id: &AgentId, kernel: &Arc<Kernel>, sch: &Value) -> Item {
+    let target = sched_target(sch);
+    let mut payload = sched_payload(sch);
+    // EVERY CALL NAMES ITS CLIENT (#920): a fire to a verb that requires one and whose
+    // stored payload names none is the scheduler's own, as an AI's call is its pass's
+    if let Some(p) = payload.as_object_mut() {
+        let verb = p.get("type").and_then(Value::as_str).unwrap_or_default().to_string();
+        let requires = fantastic_kernel::typing::verb_schema(kernel, &target, &verb, &Map::new())
+            .is_some_and(|s| s["required"].as_array().is_some_and(|r| r.iter().any(|f| f == "client_id")));
+        if requires && !p.contains_key("client_id") {
+            p.insert("client_id".to_string(), json!(agent_id.as_str()));
+        }
+    }
+    let mut item = Item::new(AgentId::from(target.as_str()), payload);
     // the stored `fire_timeout` (a number, declared by the record) bounds the fire
     if let Some(t) = sch.get("fire_timeout").and_then(Value::as_f64) {
         item = item.with_timeout(t);
@@ -608,7 +618,7 @@ async fn fire_one(
     // a task its own `boot` spawned — identity comes from that dispatch.
     let (id, k, s) = (agent_id.clone(), Arc::clone(kernel), sch.clone());
     let ack = kernel
-        .call(fire_item(sch), move |out| async move {
+        .call(fire_item(agent_id, kernel, sch), move |out| async move {
             fired(&id, &k, &s, ts, out, answer).await;
         })
         .await;
