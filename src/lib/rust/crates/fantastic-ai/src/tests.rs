@@ -5297,7 +5297,7 @@ fn the_chat_declares_its_verbs_each_with_what_it_does() {
             "context_clear",
             "context_fold",
             "context_forget",
-            "fork",
+            "subagent",
             "mark",
             "fork_points",
             "watch",
@@ -6883,9 +6883,9 @@ mod stall;
 /// A `send` with `force` (#1103).
 #[path = "tests_force.rs"]
 mod force;
-/// What a chat passes on to a chat it creates (#1192).
-#[path = "tests_carry.rs"]
-mod carry;
+/// `subagent`: a child made as a copy of its parent (#1196).
+#[path = "tests_subagent.rs"]
+mod subagent;
 /// The repeat check (#1192).
 #[path = "tests_repeat.rs"]
 mod repeat;

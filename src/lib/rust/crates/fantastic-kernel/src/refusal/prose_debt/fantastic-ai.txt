@@ -67,13 +67,10 @@ fork.rs: row {at} cuts fold {id}: some of its members are before it, some after
 fork.rs: fork at a row before the fold or after all of it
 fork.rs: row {at} is inside a pass that is not finished
 fork.rs: fork at the end of a finished pass, or at a `mark`
-fork.rs: no one asked for this fork
 fork.rs: the memory store refused the copy: {e}
 fork.rs: this agent must hold `copy` on its memory store
 fork.rs: the agent is gone
 fork.rs: the agent runs no bundle
-fork.rs: a pass is running for {agent_id}
-fork.rs: fork once the running pass has answered, or at a `mark`
 fork.rs: a non-empty string
 fork.rs: a pass is running for {agent_id}
 fork.rs: mark once the running pass has answered

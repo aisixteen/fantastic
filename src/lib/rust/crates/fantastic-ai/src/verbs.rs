@@ -1347,8 +1347,9 @@ where
             crate::retrieval::context_forget(agent_id, a.include_cleared == Some(true), kernel, settle).await;
             Value::Null
         }
-        // A NEW agent from this one's first rows; a mark to fork from; this agent's marks.
-        Call::Fork(a) => crate::fork::fork(agent_id, a, kernel).await,
+        // A child made as a copy of this agent (its rows too, with `fork`); a mark to fork
+        // at; this agent's marks.
+        Call::Subagent(a) => crate::fork::subagent(agent_id, a, kernel).await,
         Call::Mark(a) => crate::fork::mark(agent_id, &a, kernel).await,
         Call::ForkPoints(a) => {
             crate::fork::fork_points(agent_id, a, kernel, crate::steps::deferred(kernel)).await;

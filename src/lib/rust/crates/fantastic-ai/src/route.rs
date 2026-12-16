@@ -970,10 +970,6 @@ async fn route_typed(self_id: AgentId, kernel: Arc<Kernel>, routed: Routed, peer
         {
             payload.insert("client_id".to_string(), json!(client_id));
         }
-        // A CHAT OF ITS OWN KIND IS MADE RUNNING AS IT RUNS (#1192)
-        if payload.get("type").and_then(Value::as_str) == Some("create_agent") {
-            crate::carry::into_create(&kernel, &self_id, &mut payload);
-        }
         // THE PARSER READ TEXT: each value takes the type the target verb's schema
         // states (a `limit` of `7` is the integer 7, a `path` of `007` stays text).
         if let Err(refused) = crate::tool_parse::typed::payload(&kernel, target, &mut payload, remote) {
