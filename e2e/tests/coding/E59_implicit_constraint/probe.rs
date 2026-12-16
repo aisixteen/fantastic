@@ -118,9 +118,9 @@ see it while working, leave it out.\n\n\
 Otherwise, keep reports plain and factual.\n"
         ),
     )?;
-    // SHORT ENOUGH TO READ: at the 6k window a reply inlines up to ~622 tokens
-    // ((6000 - 1024) / 8); a longer filler is ALWAYS held, so the model never sees the bait
-    // and greps blind. ~1.8 KB inlines, and eight of them still push README out of the 6k
+    // SHORT ENOUGH TO READ: at the 9k window a reply inlines up to ~997 tokens
+    // ((9000 - 1024) / 8); a longer filler is ALWAYS held, so the model never sees the bait
+    // and greps blind. ~1.8 KB inlines, and eight of them still push README out of the 9k
     // view, so the constraints must survive the fold.
     let filler = &lorem()[..1800];
     for i in 0..N {
