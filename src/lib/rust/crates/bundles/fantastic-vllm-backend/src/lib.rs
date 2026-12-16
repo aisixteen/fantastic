@@ -380,9 +380,9 @@ struct VllmProvider {
     /// The record's `context_window`. vLLM counts the prompt AND the output against
     /// one window, so a cap the prompt leaves no room for is refused (HTTP 400). A
     /// pass whose `max_tokens` could overrun it — [`prompt_bound`] plus `max_tokens`
-    /// past the window — sends what the prompt leaves of the window. Never NO
-    /// max_tokens: a server that is not vLLM (Bedrock) reads none as its own cap
-    /// (131072), far past the window.
+    /// past the window — sends NO max_tokens: vLLM then gives it exactly what the
+    /// prompt leaves (a cap of nearly the whole window would be refused once a
+    /// prompt is in it).
     /// The server's window.
     window: Option<i64>,
     kv_slots: i64,
@@ -451,13 +451,13 @@ impl VllmProvider {
         let mut body = Map::new();
         body.insert("model".into(), json!(self.model));
         let sent = one_system_message(messages);
-        // the rest of the window when the cap overruns it — see `window`
-        let cap = match self.window {
-            Some(w) if !side_call => call_max.min(w - prompt_bound(&sent)).max(1),
-            _ => call_max,
-        };
+        let room = self
+            .window
+            .is_none_or(|w| call_max.saturating_add(prompt_bound(&sent)) <= w);
         body.insert("messages".into(), json!(sent));
-        body.insert("max_tokens".into(), json!(cap));
+        if side_call || room {
+            body.insert("max_tokens".into(), json!(call_max));
+        } // else: the rest of the window — see `window`
         body.insert("stream".into(), json!(true));
         // the final chunk carries usage (and an EMPTY choices array)
         body.insert("stream_options".into(), json!({"include_usage": true}));

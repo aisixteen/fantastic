@@ -577,12 +577,12 @@ fn a_timeout_is_printed_with_the_g_format() {
 
 // ─── the request ────────────────────────────────────────────────────────────
 
-/// A cap that is the whole window sends what the prompt leaves of it: vLLM counts
+/// A cap that is the whole window sends no `max_tokens`: vLLM counts
 /// prompt AND output against one window, so a pass capped at the window asks for
-/// the rest of it; a side call keeps its own bound; a cap below the window is sent
-/// as set.
+/// the rest of it — no `max_tokens`; a side call keeps its own bound; a cap below
+/// the window is sent as set.
 #[tokio::test]
-async fn a_cap_that_is_the_whole_window_sends_the_rest_of_it() {
+async fn a_cap_that_is_the_whole_window_sends_no_max_tokens() {
     let (server, endpoint) = server_with(sse(&[delta(Some("stop"), json!({}))], true), 200).await;
     let mut p = provider(&endpoint);
     p.max_tokens = 262144;
@@ -590,7 +590,7 @@ async fn a_cap_that_is_the_whole_window_sends_the_rest_of_it() {
     drain(&p, &hi(), None).await.expect("pass");
     drain(&p, &hi(), Some(2000)).await.expect("side call");
     let sent = bodies(&server).await;
-    assert_eq!(sent[0]["max_tokens"], json!(262144 - prompt_bound(&hi())));
+    assert!(sent[0].get("max_tokens").is_none(), "{:?}", sent[0]);
     assert_eq!(sent[1]["max_tokens"], json!(2000));
     let (server2, endpoint2) = server_with(sse(&[delta(Some("stop"), json!({}))], true), 200).await;
     let mut q = provider(&endpoint2);
@@ -599,12 +599,12 @@ async fn a_cap_that_is_the_whole_window_sends_the_rest_of_it() {
     assert_eq!(bodies(&server2).await[0]["max_tokens"], json!(8000));
 }
 
-/// A cap the prompt leaves no room for sends the rest of the window: 64000 on
-/// a 65536 window with a 1537-token prompt is refused by vLLM, and NO max_tokens
-/// is read by Bedrock as its own 131072 cap. A prompt that leaves the room keeps
-/// the cap.
+/// A cap the prompt leaves no room for sends no `max_tokens`: 64000 on
+/// a 65536 window with a 1537-token prompt is refused by vLLM. The prompt's bound
+/// plus the cap past the window asks for the rest of it; a prompt that leaves the
+/// room keeps the cap.
 #[tokio::test]
-async fn a_cap_the_prompt_leaves_no_room_for_sends_the_rest_of_the_window() {
+async fn a_cap_the_prompt_leaves_no_room_for_sends_no_max_tokens() {
     let (server, endpoint) = server_with(sse(&[delta(Some("stop"), json!({}))], true), 200).await;
     let mut p = provider(&endpoint);
     p.max_tokens = 64000;
@@ -614,7 +614,7 @@ async fn a_cap_the_prompt_leaves_no_room_for_sends_the_rest_of_the_window() {
     assert_eq!(prompt_bound(&big), 4 + 6000 + MESSAGE_OVERHEAD);
     drain(&p, &hi(), None).await.expect("small");
     let sent = bodies(&server).await;
-    assert_eq!(sent[0]["max_tokens"], json!(65536 - prompt_bound(&big)));
+    assert!(sent[0].get("max_tokens").is_none(), "{:?}", sent[0]);
     assert_eq!(sent[1]["max_tokens"], json!(64000));
 }
 
