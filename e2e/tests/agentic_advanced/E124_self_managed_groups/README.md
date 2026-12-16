@@ -29,9 +29,8 @@ a worker's last reply wakes the master.
 | suites | every task's own suite passes, rerun by the probe, test files untouched |
 | master bounded | the master's largest pass input (prompt + conversation, chars) ≤ `MASTER_INPUT_CHARS_MAX` |
 
-It also prints the model per role, the wall time, each group's lifetime, passes per
-agent and — on a metered run — tokens, cache hits and cost (for the whole test: the
-meter tags per test, not per agent).
+It also prints the model per role, the wall time, each group's lifetime and passes per
+agent.
 
 ## Run it
 
@@ -40,7 +39,7 @@ same queue, as two separate runs (each its own kernel and log):
 
 ```sh
 export BACKEND=anthropic ANTHROPIC_ENDPOINT=<…/v1/messages> ANTHROPIC_API_KEY=<key> \
-       FANTASTIC_AI_MODEL=<worker model> FANTASTIC_AI_MODEL_MASTER=<master model> E2E_METER=1
+       FANTASTIC_AI_MODEL=<worker model> FANTASTIC_AI_MODEL_MASTER=<master model>
 MAX_GROUPS=1 cargo run --manifest-path e2e/Cargo.toml --locked -- --id self_managed_groups
 MAX_GROUPS=3 cargo run --manifest-path e2e/Cargo.toml --locked -- --id self_managed_groups
 ```
@@ -53,6 +52,5 @@ Without a key (or a ready backend) or without the polyglot clone, the probe prin
 `E2E-SKIP: <reason>` and the runner reports SKIP. An unset `MAX_GROUPS`
 with a ready backend still fails loud.
 
-The metered cost report is `agentic/pricing.rs` (`report_main`, for a `meter-report <run dir>`
-subcommand). The scripted proof of the probe (a perfect master, and one that breaks its
+The scripted proof of the probe (a perfect master, and one that breaks its
 bound) is the free `agentic_new_tool` harness test.

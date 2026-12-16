@@ -278,7 +278,6 @@ fn opts(practice: &std::path::Path, tasks: &[&str], test_cmd: Vec<String>) -> Op
         limits: Limits::default(),
         practice: practice.to_path_buf(),
         test_cmd,
-        meter_dir: None,
         suite_timeout: 60.0,
     }
 }

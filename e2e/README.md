@@ -10,7 +10,7 @@ self-description, actually use it?*
 ```
 e2e/
   Cargo.toml, src/      the Rust harness (#779): the launcher `fantastic-e2e` and its lib
-                        (kernel host, ws/REST, mocks, fixtures, meter, AI drive loop, MCP,
+                        (kernel host, ws/REST, mocks, fixtures, AI drive loop, MCP,
                         TUI, CDP) — DESIGN.md
   backends/             THE PLUG's data: `sampling.default.json`, `foundation_models.prompt.md` (the plug itself is `src/ai/backends.rs`)
   tests/<group>/<id>/   one folder per test
@@ -38,7 +38,7 @@ cargo run --manifest-path e2e/Cargo.toml --locked -- [flags]
 ```
 
 Flags: `--group`, `--id`, `--no-model`, `--lanes`, `--shard i/n`; the environment:
-`BACKEND`, the plug variables below, `E2E_METER`. Each run writes `runs/<stamp>/`
+`BACKEND`, the plug variables below. Each run writes `runs/<stamp>/`
 (verdict lines and `SUMMARY.txt`). Run one launcher at a time on a machine: it stops
 stray kernels it finds.
 
@@ -112,7 +112,6 @@ FANTASTIC_AI_MODEL=<the model id> \
 ANTHROPIC_CACHING=provider_cache \
 ANTHROPIC_PRICE_INPUT_PER_MTOK=<USD per MTok in> \
 ANTHROPIC_PRICE_OUTPUT_PER_MTOK=<USD per MTok out> \
-E2E_METER=1 \
 cargo run --manifest-path e2e/Cargo.toml --locked -- --group agentic --lanes 1
 ```
 
@@ -124,9 +123,8 @@ cargo run --manifest-path e2e/Cargo.toml --locked -- --group agentic --lanes 1
   `ANTHROPIC_PRICE_INPUT_LONG_PER_MTOK` / `ANTHROPIC_PRICE_OUTPUT_LONG_PER_MTOK`.
 - `MAX_TOKENS` overrides the output cap (default 32000 in `src/ai/backends.rs`).
 - `CALL_FORM` (`json` | `xml`) is the call form of every chat a run makes, on any plug (#1149); unset, json.
-- `E2E_METER=1` writes `meter.jsonl` and `passes/` beside the run's logs; the key is
-  forwarded as a header and never written there. `fantastic-e2e meter-report <run dir>` prints the
-  per-test tokens and dollars.
+- Nothing sits between the product and the model: tokens, cache hits and cost are the
+  provider's own `usage`, which a driven test prints in its log (`· usage` lines).
 - Each AI chat's `last_system_block.txt` (the system block of its last request, #942) is copied
   into `system_blocks/<test tree>/<its path>` in the run dir before the test's tree is removed.
   Audit only.
@@ -137,9 +135,9 @@ cargo run --manifest-path e2e/Cargo.toml --locked -- --group agentic --lanes 1
 ### Measured cost of one full run
 
 > **PLACEHOLDER — not measured yet.** Fill this in from one paid smoke run on the
-> maintainer's key: run one `agentic/` test with `BACKEND=anthropic` and `E2E_METER=1`,
-> then read the `usd` column of `fantastic-e2e meter-report`, and record the model, the
-> test, the tokens and the dollars here.
+> maintainer's key: run one `agentic/` test with `BACKEND=anthropic`, then read its log's
+> `· usage` lines (the provider's own count), and record the model, the test, the tokens and
+> the dollars here.
 
 | model | test | requests | prompt tokens | completion tokens | USD |
 |---|---|---|---|---|---|

@@ -4,9 +4,6 @@
 //!
 //! `fantastic-e2e probe <test dir>` (in [`fantastic_e2e::runner::entry`]) runs ONE probe in this process (what the
 //! launcher spawns per test, in its own process group, its output the test's log).
-//! `fantastic-e2e meter --port P --upstream URL --out meter.jsonl` is the usage meter the launcher starts
-//! (`E2E_METER=1`; also in `entry`, so every harness binary has it).
-//! `fantastic-e2e meter-report <run dir>…` prints the per-test tokens and dollars of a metered run.
 //! `fantastic-e2e build --out <dir> [--profile p] [--target t]` writes the prebuilt artifacts a run takes from `E2E_ARTIFACTS=<dir>`.
 //! `fantastic-e2e gym …` is the Exercism benchmark (`gym --help` for the flags).
 //! `fantastic-e2e app-e2e --app <fantastic-app>` and `app-smoke --root <dir> -- <cmd>` are the desktop app's CI drivers.
@@ -22,9 +19,6 @@ fn main() {
     // (nothing is read until a subcommand reads it).
     fantastic_e2e::init(fantastic_e2e::Harness::base()).expect("the harness, set first");
     let argv: Vec<String> = std::env::args().skip(1).collect();
-    if argv.first().map(String::as_str) == Some("meter-report") {
-        std::process::exit(fantastic_e2e::agentic::pricing::report_main(&argv[1..]));
-    }
     match argv.first().map(String::as_str) {
         Some("build") => std::process::exit(fantastic_e2e::build_out::main(&argv[1..])),
         Some("gym") => std::process::exit(fantastic_e2e::gym::main(&argv[1..])),

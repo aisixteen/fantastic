@@ -1,6 +1,6 @@
 //! A minimal HTTP/1.1 client — one request per connection (`Connection: close`),
 //! just what the REST face and a health probe need. Loopback only: the harness
-//! talks to the kernel it spawned (and its own meter), never to a guessed host.
+//! talks to the kernel it spawned, never to a guessed host.
 
 use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
