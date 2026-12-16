@@ -7,7 +7,7 @@
 //! ### HTTP
 //!
 //! `POST {endpoint}/chat/completions` with `{model, messages, stream:true,
-//! stream_options:{include_usage:true}, max_tokens, temperature?, stop?,
+//! stream_options:{include_usage:true}, max_tokens, temperature?, top_p?, stop?,
 //! reasoning_effort?}` (`stop`: the chat's knob; `reasoning_effort`: the pass's effort,
 //! #965, `low|medium|high`, our `max` its `high`) → SSE; each
 //! `data:` line carries `{choices:[{delta:{content?, reasoning_content?}}]}`
@@ -64,6 +64,8 @@ struct OpenAiProvider {
     model: String,
     /// The chat's `temperature` knob; `None` sends none, so the server's own setting applies.
     temperature: Option<f64>,
+    /// The chat's `top_p` knob; `None` sends none, so the server's own setting applies.
+    top_p: Option<f64>,
     max_tokens: u64,
     /// The chat's `stop` knob (fantastic#632): strings that end the completion, sent as is.
     stop: Option<Value>,
@@ -131,6 +133,9 @@ impl Provider for OpenAiProvider {
         });
         if let (Some(t), Some(obj)) = (self.temperature, body.as_object_mut()) {
             obj.insert("temperature".into(), json!(t));
+        }
+        if let (Some(p), Some(obj)) = (self.top_p, body.as_object_mut()) {
+            obj.insert("top_p".into(), json!(p));
         }
         if let (Some(stop), Some(obj)) = (&self.stop, body.as_object_mut()) {
             obj.insert("stop".into(), stop.clone());
@@ -478,6 +483,7 @@ fn build_provider_with(
         endpoint,
         model,
         temperature: meta.get("temperature").and_then(Value::as_f64),
+        top_p: meta.get("top_p").and_then(Value::as_f64),
         max_tokens: RECORD
             .get(&meta, "max_tokens")
             .and_then(|v| v.as_u64())

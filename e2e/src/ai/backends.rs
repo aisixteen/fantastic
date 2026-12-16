@@ -252,6 +252,34 @@ fn responses(env: Env<'_>) -> Result<Backend> {
     Ok(b)
 }
 
+/// An OpenAI Chat Completions server (`…/v1/chat/completions`): OpenAI itself or any
+/// OpenAI-compatible endpoint (Bedrock's OpenAI wire). Reached DIRECTLY: its URL is the
+/// operator's to name, the key is read by the `creds` store (`OPENAI_API_KEY`). A server
+/// with no `/models` cannot name its window, so the run names it (`CTX`). Its sampling
+/// knobs (`temperature`, `top_p`) come from the sampling files beside this file — the
+/// chat's own knobs, never defaulted in code.
+fn openai(env: Env<'_>, params: &Map<String, Value>) -> Result<Backend> {
+    let mut b = Backend::new("openai", "openai_backend.tools", &model_or_die("openai", env)?);
+    b.extra.insert("max_tokens".into(), json!(max_tokens(env, THINK_BUDGET)?));
+    if let Some(ep) = nonempty(env, "OPENAI_ENDPOINT") {
+        b.extra.insert("endpoint".into(), json!(ep));
+    }
+    if let Some(ctx) = int(env, "CTX")? {
+        b.extra.insert("context_window".into(), json!(ctx));
+    }
+    for knob in ["temperature", "top_p"] {
+        if let Some(v) = params.get(knob) {
+            b.extra.insert(knob.into(), v.clone());
+        }
+    }
+    b.key_ref = Some("openai".into());
+    b.requires = vec![
+        req("OPENAI_ENDPOINT", "the server's /v1 URL; no host is guessed"),
+        req(key_var("openai"), "the `creds` store reads the key from it"),
+    ];
+    Ok(b)
+}
+
 /// A vLLM server reached DIRECTLY (no proxy) — its `/v1` URL, the served model, and the
 /// KV-cache session table's size and rotation policy are all the operator's to name:
 /// the backend requires every one of them, and so does this plug. THE KEY is optional
@@ -345,7 +373,7 @@ fn foundation_models(dir: &std::path::Path) -> Result<Backend> {
 }
 
 /// The plugs there are.
-pub const REGISTRY: [&str; 5] = ["anthropic", "foundation_models", "ollama", "responses", "vllm"];
+pub const REGISTRY: [&str; 6] = ["anthropic", "foundation_models", "ollama", "openai", "responses", "vllm"];
 
 /// Resolve the plug `name` against `env`, the sampling files in `dir`.
 ///
@@ -354,6 +382,7 @@ pub const REGISTRY: [&str; 5] = ["anthropic", "foundation_models", "ollama", "re
 pub fn backend_in(name: &str, env: Env<'_>, dir: &std::path::Path) -> Result<Backend> {
     let mut b = match name {
         "ollama" => ollama(env),
+        "openai" => openai(env, &runner_params(dir)),
         "responses" => responses(env),
         "vllm" => vllm(env, &runner_params(dir)),
         "anthropic" => anthropic(env),
@@ -421,7 +450,7 @@ mod tests {
         let err = backend_in("vllm", &e, &dir()).unwrap_err().to_string();
         assert!(err.starts_with("FANTASTIC_AI_MODEL is unset."), "{err}");
         let err = backend_in("nope", &e, &dir()).unwrap_err().to_string();
-        assert_eq!(err, "unknown BACKEND \"nope\"; known: anthropic | foundation_models | ollama | responses | vllm");
+        assert_eq!(err, "unknown BACKEND \"nope\"; known: anthropic | foundation_models | ollama | openai | responses | vllm");
     }
 
     #[test]
@@ -484,7 +513,7 @@ mod tests {
 
     #[test]
     fn call_form_reaches_every_plug_and_lands_on_the_chat() {
-        for name in ["ollama", "responses", "vllm", "anthropic"] {
+        for name in ["ollama", "openai", "responses", "vllm", "anthropic"] {
             let e = env_of(&[("FANTASTIC_AI_MODEL", "m"), ("CALL_FORM", "xml")]);
             let rec = backend_in(name, &e, &dir()).unwrap().record(None, &Map::new());
             assert_eq!(rec["call_form"], json!("xml"), "{name}: {rec:?}");
@@ -539,5 +568,20 @@ mod tests {
         assert!(rec.get("model").is_none());
         assert!(rec["system_prompt"].as_str().is_some_and(|p| p.contains("call")));
         assert!(b.blockers_with(&env_of(&[])).is_empty());
+    }
+
+    /// the openai plug takes `temperature` and `top_p` from the sampling files, and only
+    /// those: a vLLM knob there is not an OpenAI field
+    #[test]
+    fn the_openai_plug_takes_its_sampling_from_the_sampling_files() {
+        let d = std::env::temp_dir().join(format!("e2e-openai-plug-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(d.join("sampling.json"), r#"{"temperature": 1.0, "top_p": 0.99, "repetition_penalty": 1.1}"#).unwrap();
+        let e = env_of(&[("FANTASTIC_AI_MODEL", "m"), ("OPENAI_ENDPOINT", "http://h:1/v1")]);
+        let rec = backend_in("openai", &e, &d).unwrap().record(None, &Map::new());
+        assert_eq!((rec["temperature"].clone(), rec["top_p"].clone()), (json!(1.0), json!(0.99)), "{rec:?}");
+        assert!(rec.get("repetition_penalty").is_none(), "{rec:?}");
+        assert_eq!(rec["handler_module"], json!("openai_backend.tools"));
+        std::fs::remove_dir_all(&d).ok();
     }
 }
