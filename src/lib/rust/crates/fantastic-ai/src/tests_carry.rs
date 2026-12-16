@@ -61,3 +61,12 @@ async fn a_chat_of_its_own_kind_runs_as_its_creator() {
         assert!(!fb.contains_key(k), "another kind gets nothing: {k} in {fb:?}");
     }
 }
+
+/// The model is told what a create carries, every field of it by name.
+#[test]
+fn the_model_is_told_every_carried_field() {
+    let told = crate::model_format::texts::HOWTO_REFLECT;
+    for k in crate::record::KNOBS.iter().chain(crate::carry::CARRIED.iter()) {
+        assert!(told.contains(&format!("`{k}`")), "{k} is carried but not told");
+    }
+}

@@ -1,3 +1,4 @@
 ## What an agent IS — `reflect`
 Send it to any agent you are granted; to `kernel` for the tree, and with `bundles` the bundles' records (the fields `create_agent` takes); name only the ones you need, e.g. "payload":{"type":"reflect","bundles":"all","bundle_names":["BUNDLE"]}.
+An AI chat you create on your own bundle starts with your `call_form`, `repeat_check` and request settings (`temperature`, `top_p`, `top_k`, `min_p`, `effort`, `presence_penalty`, `frequency_penalty`, `repetition_penalty`, `no_repeat_ngram_size`, `seed`, `stop`, `max_tokens`); a field you name in its `create_agent` is set instead.
 {detail}
