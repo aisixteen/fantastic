@@ -394,6 +394,11 @@ pub fn backend_in(name: &str, env: Env<'_>, dir: &std::path::Path) -> Result<Bac
     if let Some(f) = nonempty(env, "CALL_FORM") {
         b.extra.insert("call_form".into(), json!(f));
     }
+    // the chat's repeat check (#1192), as JSON: `{"all_models": {}}` turns it on
+    if let Some(r) = nonempty(env, "REPEAT_CHECK") {
+        let v: Value = serde_json::from_str(&r).map_err(|e| format!("REPEAT_CHECK is not JSON: {e}"))?;
+        b.extra.insert("repeat_check".into(), v);
+    }
     Ok(b)
 }
 
@@ -523,6 +528,19 @@ mod tests {
             let rec = backend_in(name, &env_of(&[("FANTASTIC_AI_MODEL", "m")]), &dir()).unwrap().record(None, &Map::new());
             assert!(rec.get("call_form").is_none(), "{name}: {rec:?}");
         }
+    }
+
+    #[test]
+    fn repeat_check_reaches_every_plug_and_lands_on_the_chat() {
+        for name in ["ollama", "openai", "responses", "vllm", "anthropic"] {
+            let e = env_of(&[("FANTASTIC_AI_MODEL", "m"), ("REPEAT_CHECK", r#"{"all_models": {}}"#)]);
+            let rec = backend_in(name, &e, &dir()).unwrap().record(None, &Map::new());
+            let (prov, chat) = crate::ai::connect::split_record(&rec, &Map::new());
+            assert!(prov.get("repeat_check").is_none(), "{name}: {prov:?}");
+            assert_eq!(chat["repeat_check"], json!({"all_models": {}}), "{name}: {chat:?}");
+        }
+        let bad = env_of(&[("FANTASTIC_AI_MODEL", "m"), ("REPEAT_CHECK", "on")]);
+        assert!(backend_in("openai", &bad, &dir()).is_err());
     }
 
     #[test]

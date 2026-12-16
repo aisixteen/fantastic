@@ -62,8 +62,9 @@ pub const KNOBS: [&str; 12] = [
     "max_tokens",
 ];
 /// The fields every chat takes (the kernel's `ai_core` record): the CHAT's alone too.
-pub const CHAT_ONLY_EXTRA: [&str; 12] = [
+pub const CHAT_ONLY_EXTRA: [&str; 13] = [
     "call_form",
+    "repeat_check",
     "output_reserve",
     "context_strategy",
     "recent_n",

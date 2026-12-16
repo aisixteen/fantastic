@@ -6883,6 +6883,9 @@ mod stall;
 /// A `send` with `force` (#1103).
 #[path = "tests_force.rs"]
 mod force;
+/// What a chat passes on to a chat it creates (#1192).
+#[path = "tests_carry.rs"]
+mod carry;
 /// The repeat check (#1192).
 #[path = "tests_repeat.rs"]
 mod repeat;

@@ -118,6 +118,7 @@ pub mod route;
 mod row_attrs;
 pub mod record;
 pub mod repeat_check;
+pub(crate) mod carry;
 pub(crate) mod stream_watch;
 pub mod state;
 pub mod strategies;
