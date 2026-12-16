@@ -146,11 +146,10 @@ pub async fn read_view(k: &HostKernel, aid: &str) -> Result<Option<Value>> {
 /// same record. `create_agent` fires `boot`, and a booted agent with a store runs
 /// `context_recall`. Returns the new connection.
 ///
-/// THE LINES THAT NAME IT SURVIVE. A delete prunes nothing: the human's line on the arm
-/// stays in the human's own record, so the re-created agent answers the human, the ws leg
-/// (by its `rest` line) and its provider with NO re-grant. Asserted: before the delete no
-/// other record's `can` names the arm but the leg's (`rest`, `web`, `ws`, seeded from
-/// the probe's `reach`) and the human's; after it both lines are still there.
+/// NO LINE OUTLIVES ITS TARGET (#918): the delete drops the human's line on the arm, so
+/// the re-created agent gets it again, as the first connect did; the legs reach it by
+/// position. Asserted: before the delete no other record's `can` names the arm but the
+/// human's; after it none does.
 ///
 /// # Errors
 /// A violated assertion above, or a refused delete or create.
@@ -169,31 +168,21 @@ pub async fn reboot_agent(rig: &Rig, bk: &Backend, fb: &str, def: &ArmDef, watch
         }
     }
     named.sort();
-    // the seeded legs (`rest`, and `web` / `ws` the host driver's other faces, all seeded
-    // from the probe's `reach`) and the human
-    if named != ["rest", "user", "web", "ws"] {
-        return Err(format!("reboot_agent({aid}): lines naming it: {named:?}, want ['rest', 'user', 'web', 'ws'] (the legs and the human)").into());
-    }
-    let mut legs = serde_json::Map::new();
-    for leg in ["rest", "web", "ws"] {
-        legs.insert(leg.into(), wire::record(k, leg).await?["can"][aid].clone());
+    // the human's alone: the legs reach the arm by position, with no line on it
+    if named != ["user"] {
+        return Err(format!("reboot_agent({aid}): lines naming it: {named:?}, want ['user'] (the human)").into());
     }
     let r = rig.call(&k.root_id, json!({"type": "delete_agent", "id": aid, "keep_memory": true})).await?;
     if crate::value::truthy(&r["error"]) {
         return Err(format!("delete_agent({aid}): {r}").into());
     }
-    let kept = wire::record(k, "user").await?["can"][aid].clone();
-    if kept != lines::all() {
-        return Err(format!("reboot_agent({aid}): the human's line did not survive the delete: {}", wire::record(k, "user").await?["can"]).into());
-    }
-    for leg in ["rest", "web", "ws"] {
-        let kept = wire::record(k, leg).await?["can"][aid].clone();
-        if kept != legs[leg] {
-            return Err(format!("reboot_agent({aid}): the line of {leg} did not survive the delete: {kept}, was {}", legs[leg]).into());
-        }
+    if wire::record(k, "user").await?["can"].get(aid).is_some() {
+        return Err(format!("reboot_agent({aid}): the human's line outlived the delete: {}", wire::record(k, "user").await?["can"]).into());
     }
     let w = arm_window(aid);
-    connect(k, bk, ConnectOpts { can: arm_can(fb), agent_id: Some(aid.into()), limits: Some(Limits::from_env()?), record: record_of(def, w) }).await
+    let conn = connect(k, bk, ConnectOpts { can: arm_can(fb), agent_id: Some(aid.into()), limits: Some(Limits::from_env()?), record: record_of(def, w) }).await?;
+    human_line(k, aid, None).await?;
+    Ok(conn)
 }
 
 /// What a probe passes beyond the arm and its task.
