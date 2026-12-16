@@ -123,6 +123,7 @@ cargo run --manifest-path e2e/Cargo.toml --locked -- --group agentic --lanes 1
   `ANTHROPIC_PRICE_INPUT_LONG_PER_MTOK` / `ANTHROPIC_PRICE_OUTPUT_LONG_PER_MTOK`.
 - `MAX_TOKENS` overrides the output cap (default 32000 in `src/ai/backends.rs`).
 - `CALL_FORM` (`json` | `xml`) is the call form of every chat a run makes, on any plug (#1149); unset, json.
+- `REPEAT_CHECK` (JSON) is the repeat check of every chat a run makes (#1192), e.g. `{"all_models": {}}`; unset, off. A chat its model creates of its own kind carries it on.
 - Nothing sits between the product and the model: tokens, cache hits and cost are the
   provider's own `usage`, which a driven test prints in its log (`· usage` lines).
 - Each AI chat's `last_system_block.txt` (the system block of its last request, #942) is copied
