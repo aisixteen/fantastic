@@ -104,7 +104,13 @@ pub async fn drive(k: &HostKernel, conn: &mut Connected, task: &str, opts: Drive
     phases.borrow_and_update();
     let mut ends_read = conn.pass_watch.ends();
     let mut woke = Instant::now();
+    // THE APP'S OWN COUNT, once a minute and at the end: the provider's `usage` verb
+    let mut counted = Instant::now();
     while idle < limits.idle {
+        if counted.elapsed() >= USAGE_EVERY {
+            counted = Instant::now();
+            usage_line(k, &conn.provider_id).await;
+        }
         let _ = tokio::time::timeout(Duration::from_secs_f64(TICK), phases.changed()).await;
         // seen BEFORE the read: a phase landing during the read below wakes the next wait
         phases.borrow_and_update();
@@ -208,7 +214,28 @@ pub async fn drive(k: &HostKernel, conn: &mut Connected, task: &str, opts: Drive
     if !capped.is_empty() {
         println!("\n  ** CAPPED: {capped} · {} passes **", conn.transcript.n);
     }
+    usage_line(k, &conn.provider_id).await;
     Ok(capped)
+}
+
+/// How often the drive loop prints the app's own usage count.
+const USAGE_EVERY: Duration = Duration::from_secs(60);
+
+/// One `  · usage …` line: the provider's own count (requests, tokens, cache read and
+/// write, hit rate, cost when the record prices the model) — what the app itself saw
+/// the endpoint report, no meter between. A refused or failed read is printed, never fatal.
+async fn usage_line(k: &HostKernel, provider: &str) {
+    match wire::send(k, provider, serde_json::json!({"type": "usage"})).await {
+        Ok(v) if v.get("error").is_none() => {
+            let mut v = v;
+            if let Some(o) = v.as_object_mut() {
+                o.retain(|key, _| !key.starts_with("by_"));
+            }
+            println!("  · usage {provider}: {v}");
+        }
+        Ok(v) => println!("  · usage {provider}: refused {v}"),
+        Err(e) => println!("  · usage {provider}: failed {e}"),
+    }
 }
 
 #[cfg(test)]

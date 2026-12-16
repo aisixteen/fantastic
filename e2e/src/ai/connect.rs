@@ -216,6 +216,8 @@ pub struct Connected {
     pub pass_watch: Passes,
     /// What it said, read from its rows.
     pub transcript: Transcript,
+    /// The chat's provider: its `usage` verb is the app's own token, cache and cost count.
+    pub provider_id: String,
     spy: Option<crate::fixtures::passes::Watch>,
 }
 
@@ -366,7 +368,7 @@ pub async fn connect(k: &HostKernel, backend: &Backend, opts: ConnectOpts) -> Re
     meta.extend(ai_memory_meta(&can));
     meta.extend(opts.record);
     // THE PAIR: the provider from the backend record, the chat from the rest.
-    let (aid, _) = make_chat(k, backend, &meta, None, None).await?;
+    let (aid, provider_id) = make_chat(k, backend, &meta, None, None).await?;
 
     let pass_watch = Passes::new();
     register(&aid, &pass_watch);
@@ -380,7 +382,7 @@ pub async fn connect(k: &HostKernel, backend: &Backend, opts: ConnectOpts) -> Re
     }
     let trips = transcript.trips.clone();
     let compactions: Arc<Mutex<Vec<Value>>> = Arc::default();
-    let mut conn = Connected { id: aid.clone(), limits, trips, compactions, pass_watch, transcript, spy: None };
+    let mut conn = Connected { id: aid.clone(), limits, trips, compactions, pass_watch, transcript, provider_id, spy: None };
 
     // SEE A DEAD CHAIN — over the socket. A failed pass announces itself as a `status`
     // carrying `detail.error`; with nobody listening a chain that died mid-flight looks
