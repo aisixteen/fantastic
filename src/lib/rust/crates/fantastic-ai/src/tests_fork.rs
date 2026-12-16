@@ -310,6 +310,8 @@ async fn the_fork_has_the_parents_card_and_grants() {
     patch.insert("system_prompt".into(), json!("you are the parser agent"));
     patch.insert("endpoint".into(), json!("http://127.0.0.1:1"));
     patch.insert("output_reserve".into(), json!(512));
+    // past the fork point: a row the fork never gets
+    patch.insert("cache_primer_until".into(), json!(1_000_000));
     fantastic_kernel::test_support::update(&kernel, &parent, patch);
     let all = three_exchanges(&kernel, &parent).await;
     let out = verb(&kernel, &parent, json!({"type": "fork", "at": all[1]})).await;
@@ -328,6 +330,8 @@ async fn the_fork_has_the_parents_card_and_grants() {
         assert_eq!(f.get(key), p.get(key), "{key}");
         assert!(f.get(key).is_some(), "{key} is on the card");
     }
+    assert_eq!(p["cache_primer_until"], json!(1_000_000));
+    assert!(f.get("cache_primer_until").is_none(), "a row past the fork point: {f:?}");
     let (pa, fa) = (
         kernel
             .resolve_target(parent.as_str())

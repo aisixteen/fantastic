@@ -281,6 +281,10 @@ fn fork_card(
     // Its `can` rides along: written by the asker's create, checked as the asker's write.
     let mut meta = agent_meta(agent_id, kernel);
     meta.remove("delete_lock");
+    // a row of the parent's conversation: the fork holds it only up to `at` (ids are kept)
+    if meta.get("cache_primer_until").and_then(Value::as_i64).is_some_and(|r| r > at) {
+        meta.remove("cache_primer_until");
+    }
     let shown = parent.name_or_id();
     meta.insert(
         "display_name".to_string(),
