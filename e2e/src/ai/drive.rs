@@ -106,7 +106,13 @@ pub async fn drive(k: &HostKernel, conn: &mut Connected, task: &str, opts: Drive
     let mut woke = Instant::now();
     // THE APP'S OWN COUNT, once a minute and at the end: the provider's `usage` verb
     let mut counted = Instant::now();
+    // the first pass's count alone: its prompt is the system block and the task
+    let mut first_counted = false;
     while idle < limits.idle {
+        if !first_counted && conn.transcript.n >= 1 {
+            first_counted = true;
+            usage_line(k, &conn.provider_id).await;
+        }
         if counted.elapsed() >= USAGE_EVERY {
             counted = Instant::now();
             usage_line(k, &conn.provider_id).await;
