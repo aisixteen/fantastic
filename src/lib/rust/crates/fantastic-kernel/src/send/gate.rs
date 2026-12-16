@@ -114,8 +114,26 @@ impl Kernel {
     /// target. The root holds every agent in its tree, so it is always skipped
     /// and needs no lines. A remote target is refused for every agent caller: no
     /// line can name one.
+    ///
+    /// A create, when the root's record says `position_creates: false`, is checked on the
+    /// caller's written lines only: position (its own tree) creates nothing, so even under
+    /// itself it needs a create line naming the bundle.
     pub(crate) fn allowed(&self, caller: &AgentId, act: &Act, target: &Agent) -> bool {
-        self.capped_on(caller, act, target, Basis::Whole)
+        let basis = if matches!(act, Act::Create { .. }) && !self.position_creates() {
+            Basis::Written
+        } else {
+            Basis::Whole
+        };
+        self.capped_on(caller, act, target, basis)
+    }
+
+    /// Does position (an agent's own tree) let it create? The root's record says, by
+    /// `position_creates` (true when absent): a product that wants every create to go by a
+    /// create line sets it false in its blueprint.
+    pub(crate) fn position_creates(&self) -> bool {
+        self.root()
+            .and_then(|r| r.record().meta.get("position_creates").and_then(serde_json::Value::as_bool))
+            .unwrap_or(true)
     }
 
     /// [`Self::allowed`] with the caller's written lines only (no position);

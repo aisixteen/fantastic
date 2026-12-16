@@ -359,12 +359,13 @@ pub async fn boot(
         return started(Err(KernelErr::Boot("the kernel booted with no root".into()))).await;
     };
 
-    // The blueprint's root fields, each only while the root lacks it.
+    // The blueprints' root fields (the stock one's and a product's), each only while the root
+    // lacks it.
     let mut patch = serde_json::Map::new();
     {
         let r = kernel.root().expect("root checked above");
         let meta = r.record().meta;
-        let fields = match crate::boot::seed::root_fields() {
+        let fields = match crate::boot::seed::root_fields_of(&paths.store) {
             Ok(f) => f,
             Err(e) => return started(Err(KernelErr::Boot(e))).await,
         };

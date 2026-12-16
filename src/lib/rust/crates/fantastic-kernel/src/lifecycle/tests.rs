@@ -2673,3 +2673,43 @@ async fn the_hierarchy_cap_holds_inside_create() {
     let r = send_as(&k, "maker2", "kernel", mk("asker.tools", "capped")).await;
     assert!(r.get("error").is_some() && !k.exists("capped"), "{r}");
 }
+
+/// THE ROOT'S `position_creates: false`: position creates nothing, so an agent creates even
+/// under itself only by a create line naming the bundle; calls on its own tree stay
+/// position's. Absent (or true), it creates under itself as before.
+#[tokio::test]
+async fn position_creates_false_makes_every_create_need_a_create_line() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let kernel = mk_v9_kernel(&tmp);
+    let make = |parent: &str, id: &str, hm: &str| {
+        json!({"type": "create_agent", "parent_id": parent, "handler_module": hm, "id": id})
+    };
+    let op = |p: Value| {
+        let k = Arc::clone(&kernel);
+        async move { crate::test_support::send_settled(&k, vec![Item::new(AgentId::from("kernel"), p)]).await.remove(0).result }
+    };
+    assert_eq!(op(make("kernel", "pc_lead", "counting.tools")).await["id"], "pc_lead");
+    // default: position creates
+    let r = send_as(&kernel, "pc_lead", "kernel", make("pc_lead", "pc_a", "chatlike")).await;
+    assert_eq!(r["id"], "pc_a", "{r}");
+    let root = kernel.root().unwrap().id.clone();
+    let mut patch = Map::new();
+    patch.insert("position_creates".into(), json!(false));
+    crate::test_support::update(&kernel, &root, patch);
+    assert!(!kernel.position_creates());
+    // no create line: refused, even under itself
+    let r = send_as(&kernel, "pc_lead", "kernel", make("pc_lead", "pc_b", "chatlike")).await;
+    assert!(r.get("error").is_some(), "{r}");
+    assert!(kernel.resolve_target("pc_b").is_none());
+    // a create line naming `counting.tools`: that bundle only
+    crate::test_support::grant(&kernel, "pc_lead", "pc_lead", create_line(json!(["*"]), json!({"counting.tools": {}})));
+    let r = send_as(&kernel, "pc_lead", "kernel", make("pc_lead", "pc_c", "counting.tools")).await;
+    assert_eq!(r["id"], "pc_c", "{r}");
+    let r = send_as(&kernel, "pc_lead", "kernel", make("pc_lead", "pc_d", "chatlike")).await;
+    assert!(r.get("error").is_some(), "{r}");
+    // position still calls and deletes in its own tree
+    let r = send_as(&kernel, "pc_lead", "kernel", json!({"type": "delete_agent", "id": "pc_c"})).await;
+    assert!(r.get("error").is_none(), "{r}");
+    // the operator is never limited
+    assert_eq!(op(make("pc_lead", "pc_e", "chatlike")).await["id"], "pc_e");
+}

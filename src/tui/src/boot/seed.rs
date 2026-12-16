@@ -60,6 +60,42 @@ pub fn root_fields() -> Result<Map<String, Value>, String> {
     }
 }
 
+/// Where the seeder keeps a product blueprint's `root:` fields: the kernel writes the root's
+/// own record, so they wait in the state folder until the first boot sets them.
+pub const PRODUCT_ROOT_FIELDS: &str = "root_fields.yaml";
+
+/// The root fields boot sets on the kernel's root of the state folder `state`: the stock
+/// blueprint's, then the ones a product blueprint gave when it seeded `state`
+/// ([`PRODUCT_ROOT_FIELDS`]).
+///
+/// # Errors
+/// A blueprint or that file that does not parse.
+pub fn root_fields_of(state: &std::path::Path) -> Result<Map<String, Value>, String> {
+    let mut fields = root_fields()?;
+    let file = state.join(PRODUCT_ROOT_FIELDS);
+    if let Ok(text) = std::fs::read_to_string(&file) {
+        let more: Map<String, Value> =
+            serde_yaml::from_str(&text).map_err(|e| format!("{}: {e}", file.display()))?;
+        fields.extend(more);
+    }
+    Ok(fields)
+}
+
+/// A product blueprint's `root:` fields (none when it has no `root:`): never one the stock
+/// blueprint sets, which is the shell's.
+fn product_root(text: &str, who: &str) -> Result<Map<String, Value>, String> {
+    let doc: Value = serde_yaml::from_str(text).map_err(|e| format!("blueprint: {e}"))?;
+    let stock = root_fields()?;
+    match doc.get("root") {
+        None => Ok(Map::new()),
+        Some(Value::Object(m)) => match m.keys().find(|k| stock.contains_key(*k)) {
+            Some(k) => Err(format!("blueprint: `root.{k}` in {who} is the stock blueprint's")),
+            None => Ok(m.clone()),
+        },
+        Some(_) => Err(format!("blueprint: `root:` in {who} must be a map of the root's fields")),
+    }
+}
+
 /// Every id written so far, with where it sits on disk and which blueprint wrote
 /// it. Ids are one namespace across the whole tree, so a second writer of an id
 /// (other than as a parent entry, see [`write_blueprint`]) is a clash.
@@ -326,6 +362,10 @@ pub fn seed_dir(state: &std::path::Path) -> Result<bool, String> {
 /// parent entry is refused, and so is any other reuse of an earlier id, naming
 /// both writers. On a refusal the tree
 /// written so far stays on disk.
+///
+/// An embedder's blueprint may carry `root:`, fields of the kernel's root (never one the
+/// stock blueprint sets): they are kept in [`PRODUCT_ROOT_FIELDS`] and the first boot sets
+/// them, each while the root lacks it, as the stock ones.
 pub fn seed_dir_with(state: &std::path::Path, blueprints: &[&str]) -> Result<bool, String> {
     if state.exists() {
         return Ok(false);
@@ -344,6 +384,10 @@ fn write_from(state: &std::path::Path, texts: &[&str]) -> Result<(), String> {
     // Parse every blueprint before the first write: a text that does not parse
     // must not leave a half-seeded store behind.
     let lists = texts.iter().map(|t| entries(t)).collect::<Result<Vec<_>, _>>()?;
+    let mut root = Map::new();
+    for (i, t) in texts.iter().enumerate().skip(1) {
+        root.extend(product_root(t, &format!("blueprint {i}"))?);
+    }
     let cli = state.join("cli");
     std::fs::create_dir_all(&cli).map_err(|e| format!("could not write {}: {e}", cli.display()))?;
 
@@ -355,6 +399,11 @@ fn write_from(state: &std::path::Path, texts: &[&str]) -> Result<(), String> {
     for (i, list) in lists.iter().enumerate() {
         let who = if i == 0 { "the stock blueprint".to_string() } else { format!("blueprint {i}") };
         write_blueprint(&cli, &agents, list, &mut seen, &who)?;
+    }
+    if !root.is_empty() {
+        let file = state.join(PRODUCT_ROOT_FIELDS);
+        let text = serde_yaml::to_string(&root).map_err(|e| format!("blueprint: {e}"))?;
+        std::fs::write(&file, text).map_err(|e| format!("could not write {}: {e}", file.display()))?;
     }
     Ok(())
 }
@@ -677,6 +726,26 @@ mod tests {
         assert!(x["can"].get(ROOT_PLACEHOLDER).is_none(), "the placeholder never reaches disk");
         assert_eq!(x["can"][ROOT_ID], json!({"call": ["reflect"]}));
         let _ = std::fs::remove_dir_all(&p.work);
+    }
+
+    #[test]
+    fn a_product_blueprints_root_fields_wait_for_the_first_boot_beside_the_stock_ones() {
+        let p = sandbox("product_root");
+        write_from(&p.store, &[BLUEPRINT, "root:\n  position_creates: false\nagents: []\n"]).unwrap();
+        let f = root_fields_of(&p.store).unwrap();
+        assert_eq!(f["position_creates"], json!(false));
+        assert_eq!(f["store_id"], json!("store"), "the stock ones stay");
+        // the stock blueprint's own fields are not a product's to set
+        let q = sandbox("product_root_stock");
+        let err = write_from(&q.store, &[BLUEPRINT, "root:\n  store_id: mine\nagents: []\n"]).unwrap_err();
+        assert!(err.contains("root.store_id"), "{err}");
+        // no product `root:`: only the stock fields
+        let r = sandbox("product_root_none");
+        write_from(&r.store, &[BLUEPRINT]).unwrap();
+        assert_eq!(root_fields_of(&r.store).unwrap(), root_fields().unwrap());
+        for x in [p, q, r] {
+            let _ = std::fs::remove_dir_all(&x.work);
+        }
     }
 
     fn snapshot(root: &std::path::Path) -> std::collections::BTreeMap<String, Vec<u8>> {
