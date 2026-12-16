@@ -933,9 +933,9 @@ async fn settled(mut rec: Box<PassRec>, r: Result<String, ProviderError>) {
     let bound = crate::model_format::read::at_bound(report.stop_reason.as_deref());
     // THE END OF THE ANSWER (#947): it ends at its first `done` or `stop`, or on a repeat
     let decl = rec.cur().decl;
-    let ((mut read, repeated), refused) = crate::model_format::map::capture(|| {
+    let ((mut read, repeated, kept_len), refused) = crate::model_format::map::capture(|| {
         let (kept, repeated) = crate::model_format::end::settle(&raw, decl);
-        (crate::model_format::read::read_at(kept, decl, bound), repeated)
+        (crate::model_format::read::read_at(kept, decl, bound), repeated, kept.len())
     });
     if let Some(fault) = refused {
         let e = ProviderError::permanent(crate::model_format::texts::FAULT_RENDER_REFUSED.replace("{detail}", &fault), "call_forms");
@@ -965,7 +965,7 @@ async fn settled(mut rec: Box<PassRec>, r: Result<String, ProviderError>) {
     let looped = if read.bad.is_none() {
         let model = rec.cur().provider.model();
         crate::repeat_check::config_for(&rec.meta, &model)
-            .and_then(|c| crate::repeat_check::settle(&raw, &c).map(|hit| (hit, c.max_loops)))
+            .and_then(|c| crate::repeat_check::settle(&raw[..kept_len], &c).map(|hit| (hit, c.max_loops)))
     } else {
         None
     };
@@ -1045,6 +1045,7 @@ async fn settled(mut rec: Box<PassRec>, r: Result<String, ProviderError>) {
             rec.cut_before = false;
             rec.reason = None;
             rec.attempt = 1;
+            rec.loops = 0;
             return ask(rec).await;
         }
     }
@@ -1053,7 +1054,7 @@ async fn settled(mut rec: Box<PassRec>, r: Result<String, ProviderError>) {
     }
     rec.cut_before |= thought_cut;
     // a loop is asked again apart: its own count fails it
-    if attempt - rec.loops > CALL_RETRIES || rec.reason.is_some() {
+    if attempt.saturating_sub(rec.loops) > CALL_RETRIES || rec.reason.is_some() {
         discard(&rec.run, &rec.parts, None).await;
         drop(rec.view.take());
         return stopped(rec).await;

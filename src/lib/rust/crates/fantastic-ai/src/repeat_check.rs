@@ -74,7 +74,7 @@ pub fn config_in(map: &Map<String, Value>, model: &str) -> Option<Config> {
         merged.extend(entry.as_object()?.clone());
     }
     let c: Config = serde_json::from_value(Value::Object(merged)).ok()?;
-    (c.chunk_chars > 0 && c.repeats > 1).then_some(c)
+    (c.chunk_chars > 0 && c.repeats > 1 && c.window_chars >= c.chunk_chars).then_some(c)
 }
 
 /// The `repeat_check` entry that holds the parameters for every model of the provider.
@@ -120,13 +120,13 @@ impl Check {
         self.line.push_str(text);
         while let Some(i) = self.line.find('\n') {
             let whole: String = self.line.drain(..=i).collect();
-            if let Some(hit) = self.take_line(&whole) {
+            if let Some(hit) = self.take_long(whole) {
                 return Some(hit);
             }
         }
-        // one line that never ends is read in pieces of exactly `window_chars`, whatever
-        // the pieces it came in
-        while let Some((at, _)) = self.line.char_indices().nth(self.cfg.window_chars) {
+        // a line still coming, longer than the window: its whole pieces are read now
+        let n = self.cfg.window_chars;
+        while let Some((at, _)) = self.line.char_indices().nth(n) {
             let piece: String = self.line.drain(..at).collect();
             if let Some(hit) = self.take_line(&piece) {
                 return Some(hit);
@@ -135,13 +135,26 @@ impl Check {
         None
     }
 
+    /// A line read in pieces of exactly `window_chars` from its start, the rest last: the
+    /// same pieces whether it came whole or a token at a time.
+    fn take_long(&mut self, mut line: String) -> Option<Hit> {
+        let n = self.cfg.window_chars;
+        while let Some((at, _)) = line.char_indices().nth(n) {
+            let piece: String = line.drain(..at).collect();
+            if let Some(hit) = self.take_line(&piece) {
+                return Some(hit);
+            }
+        }
+        self.take_line(&line)
+    }
+
     /// The answer ended: its last line, unfinished, is read too.
     pub fn finish(&mut self) -> Option<Hit> {
         let rest = std::mem::take(&mut self.line);
         if rest.is_empty() {
             return None;
         }
-        self.take_line(&rest)
+        self.take_long(rest)
     }
 
     fn take_line(&mut self, line: &str) -> Option<Hit> {
@@ -295,6 +308,17 @@ mod tests {
         assert_eq!(run(prose), None, "prose");
     }
 
+    /// A line longer than the window gets the same verdict streamed or whole (the settle
+    /// reads it whole).
+    #[test]
+    fn a_long_line_reads_the_same_streamed_or_whole() {
+        let line = "I'll call now. ".repeat(800) + "\n";
+        let whole = settle(&line, &Config::default());
+        let streamed = run(&line);
+        assert_eq!(whole.is_some(), streamed.is_some(), "{whole:?} vs {streamed:?}");
+        assert!(whole.is_some());
+    }
+
     /// One line that never ends is read as it grows.
     #[test]
     fn a_loop_with_no_new_line_is_caught() {
@@ -311,6 +335,7 @@ mod tests {
         let c = config_for(&meta(json!({"repeat_check": {"m": {"repeats": 4, "window_chars": 900}}})), "m").unwrap();
         assert_eq!((c.repeats, c.window_chars, c.chunk_chars), (4, 900, 50));
         assert_eq!(config_for(&meta(json!({"repeat_check": {"m": {"bogus": 1}}})), "m"), None, "unknown key");
+        assert_eq!(config_for(&meta(json!({"repeat_check": {"m": {"window_chars": 0}}})), "m"), None, "a window smaller than a chunk");
         let both = meta(json!({"repeat_check": {"all_models": {"repeats": 6, "chunk_chars": 40}, "m": {"repeats": 4}}}));
         let c = config_for(&both, "m").unwrap();
         assert_eq!((c.repeats, c.chunk_chars), (4, 40), "the model's keys override all_models");
