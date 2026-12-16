@@ -4756,6 +4756,39 @@ async fn long_head(kernel: &Arc<Kernel>, backend: &AgentId, strategy: &str) -> i
     goal
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_recall_keeps_a_fold_stored_after_the_message_it_owes() {
+    // A fold can land after a message that is still unread (it came in while the
+    // fold was written). The recall reads the history before that message, but the
+    // fold summarises rows from before it: it stays, and its members stay hidden.
+    let tmp = TempDir::new().unwrap();
+    let (kernel, backend) = mk_kernel(&tmp, "recall_late_fold").await;
+    let goal = put_row(&kernel, &backend, json!({"role": "user", "content": "THE GOAL: read two files"})).await;
+    let a1 = put_row(&kernel, &backend, json!({"role": "assistant", "parent": goal, "content": "Reading a."})).await;
+    let r1 = put_row(&kernel, &backend, json!({"role": "user", "parent": a1, "content": "[reply to 1 · notes read · \"a\"]\nalpha"})).await;
+    let a2 = put_row(&kernel, &backend, json!({"role": "assistant", "parent": r1, "content": "Reading b."})).await;
+    let unread = put_row(&kernel, &backend, json!({"role": "user", "parent": a2, "content": "[reply to 2 · notes read · \"b\"]\nbeta"})).await;
+    let fold = put_row(&kernel, &backend, json!({"role": "user", "parent": goal, "kind": "fold", "refs": [a1, r1],
+        "anchor": a1, "level": 1, "title": "read a", "content": "[fold 0 · 2 refs · L1] \"read a\"\nalpha read"})).await;
+    let provider: Arc<dyn Provider> = Arc::new(MockProvider { script: script_for(&backend) });
+    let decl = crate::model_format::pass::Pass::for_test(Arc::clone(&provider)).decl;
+    let me = fantastic_kernel::test_support::as_agent(backend.clone(), crate::assembly::self_reflect(&backend, &kernel)).await;
+    fantastic_kernel::test_support::as_agent(
+        backend.clone(),
+        crate::retrieval::recalled(&backend, true, &kernel, None, decl, crate::constants::DEFAULT_CONTEXT_WINDOW, None, &[unread], &me),
+    )
+    .await
+    .expect("recall");
+    let view = fantastic_kernel::test_support::as_agent(backend.clone(), crate::memory::load_view(&backend, &kernel))
+        .await
+        .expect("store read")
+        .expect("the view must be persisted");
+    let ids: Vec<i64> = view["ids"].as_array().unwrap().iter().filter_map(|e| e["id"].as_i64()).collect();
+    assert!(ids.contains(&fold), "the fold stays in the view: {ids:?}");
+    assert!(!ids.contains(&a1) && !ids.contains(&r1), "its members stay hidden: {ids:?}");
+    assert_eq!(ids.last(), Some(&unread), "the unread message follows the view: {ids:?}");
+}
+
 /// `context_recall` over `long_head`, as the agent, with a scripted model: every
 /// pass a summary, so the recall's own question finds no JSON (mechanical fit).
 async fn recall_long_head(
