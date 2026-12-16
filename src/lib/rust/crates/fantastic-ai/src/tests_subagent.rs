@@ -32,7 +32,7 @@ async fn parent_with_settings(kernel: &Arc<Kernel>, a: &AgentId) -> Map<String, 
         kernel,
         json!({"type": "update_agent", "id": a.as_str(), "call_form": "json", "temperature": 0.3,
             "top_p": 0.9, "repeat_check": {"all_models": {"max_loops": 2}},
-            "post_system_prompt": "the parent's directive"}),
+            "post_system_prompt": "the parent's directive", "cache_primer_until": 40}),
     )
     .await;
     agent_meta(a, kernel)
@@ -47,13 +47,15 @@ async fn a_subagent_is_a_copy_of_its_parent_and_holds_send_on_it() {
     assert_eq!(out, json!({"id": "sa_kid"}));
     let km = agent_meta(&AgentId::from("sa_kid"), &kernel);
     for (k, v) in &pm {
-        if ["id", "parent_id", "display_name", "delete_lock", "can"].contains(&k.as_str()) {
+        if ["id", "parent_id", "display_name", "delete_lock", "can", "cache_primer_until"].contains(&k.as_str()) {
             continue;
         }
         assert_eq!(km.get(k), Some(v), "{k} is copied: {km:?}");
     }
     assert_eq!(parent_of(&kernel, "sa_kid"), Some(a.to_string()));
     assert_eq!(km["display_name"], json!("kid"));
+    assert_eq!(pm["cache_primer_until"], json!(40));
+    assert!(km.get("cache_primer_until").is_none(), "a row of the parent's own conversation: {km:?}");
     let (pc, kc) = (can_of(&pm), can_of(&km));
     for (t, line) in pc.iter().filter(|(t, _)| *t != "$parent") {
         assert_eq!(kc.get(t), Some(line), "the line on {t} is copied: {kc:?}");

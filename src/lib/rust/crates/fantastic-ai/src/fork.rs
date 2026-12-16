@@ -180,8 +180,9 @@ fn plan(rows: &[Value], at: i64) -> Result<Vec<Value>, NoFork> {
 }
 
 /// What a subagent never takes from its parent's record: who the parent is, where it
-/// sits and its own lock.
-const PARENTS_ALONE: [&str; 6] = ["id", "parent_id", "handler_module", "display_name", "delete_lock", "type"];
+/// sits, its own lock, and a row id of its own conversation (`cache_primer_until`).
+const PARENTS_ALONE: [&str; 7] =
+    ["id", "parent_id", "handler_module", "display_name", "delete_lock", "type", "cache_primer_until"];
 
 /// A `create_agent` reply that is a refusal.
 fn refused(made: &Value) -> bool {
