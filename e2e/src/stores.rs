@@ -16,7 +16,8 @@ pub const CREDS: &str = "creds";
 
 /// Per keyed plug: `(ref, the env var the store reads, the env var naming the
 /// plug's endpoint)`. The ref IS the plug name.
-pub const KEYED: [(&str, &str, &str); 3] = [
+pub const KEYED: [(&str, &str, &str); 4] = [
+    ("openai", "OPENAI_API_KEY", "OPENAI_ENDPOINT"),
     ("responses", "OPENAI_API_KEY", "RESPONSES_ENDPOINT"),
     ("vllm", "VLLM_API_KEY", "VLLM_ENDPOINT"),
     ("anthropic", "ANTHROPIC_API_KEY", "ANTHROPIC_ENDPOINT"),

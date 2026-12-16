@@ -1,3 +1,3 @@
 {
-  "_note": "Runner (meta) params \u2014 sampling knobs, SEPARATE from connection (endpoint/key/model). EMPTY BY DEFAULT (owner 2026-12-02): our side sends no sampling, the server's defaults (the model card) apply. Copy this file to `sampling.json` (gitignored) to set a knob for a sweep: the vllm plug copies `no_repeat_ngram_size` and `repetition_penalty` from it onto the chat record."
+  "_note": "Runner (meta) params \u2014 sampling knobs, SEPARATE from connection (endpoint/key/model). EMPTY BY DEFAULT (owner 2026-12-02): our side sends no sampling, the server's defaults (the model card) apply. Copy this file to `sampling.json` (gitignored) to set a knob for a sweep: the vllm plug copies `no_repeat_ngram_size` and `repetition_penalty` from it onto the chat record, the openai plug `temperature` and `top_p`."
 }

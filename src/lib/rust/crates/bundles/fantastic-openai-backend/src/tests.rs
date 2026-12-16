@@ -129,6 +129,7 @@ async fn http_errors_are_classed_by_the_shared_classifier() {
             endpoint: format!("{}/v1", server.uri()),
             model: "m".into(),
             temperature: None,
+            top_p: None,
             max_tokens: 16,
             stop: None,
             effort: None,
@@ -511,4 +512,29 @@ async fn image_support_comes_from_the_capabilities_setting_not_detection() {
     let r = ask(&kernel, "oa1", json!({"type": "reflect"})).await;
     assert_eq!(r["capabilities"]["vis"], kept["vis"], "{r}");
     assert_eq!(r["capabilities"]["txt"], json!({"images": false}), "{r}");
+}
+
+/// The chat's `temperature` and `top_p` reach the wire as set; a chat that names
+/// neither sends neither, so the server's own settings apply.
+#[tokio::test]
+async fn temperature_and_top_p_are_sent_only_when_the_chat_names_them() {
+    use wiremock::matchers::method;
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+    let server = MockServer::start().await;
+    let sse = "data: {\"choices\":[{\"delta\":{\"content\":\"ok\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n";
+    Mock::given(method("POST"))
+        .respond_with(ResponseTemplate::new(200).insert_header("content-type", "text/event-stream").set_body_string(sse))
+        .mount(&server)
+        .await;
+    for knobs in [json!({}), json!({"temperature": 1.0, "top_p": 0.99})] {
+        let mut meta = json!({"endpoint": format!("{}/v1", server.uri()), "model": "m"});
+        meta.as_object_mut().unwrap().extend(knobs.as_object().cloned().unwrap());
+        let p = build_provider_with(meta.as_object().cloned().unwrap(), Arc::new(NoKey), fantastic_ai::usage::Counter::default());
+        let mut s = p.chat(&[json!({"role": "user", "content": "hi"})], None).await.expect("pass");
+        while s.next().await.is_some() {}
+    }
+    let req = server.received_requests().await.unwrap();
+    let body = |i: usize| serde_json::from_slice::<Value>(&req[i].body).unwrap();
+    assert!(body(0).get("temperature").is_none() && body(0).get("top_p").is_none(), "{}", body(0));
+    assert_eq!((body(1)["temperature"].clone(), body(1)["top_p"].clone()), (json!(1.0), json!(0.99)));
 }
