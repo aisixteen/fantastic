@@ -349,6 +349,8 @@ pub struct Complete {
     pub max_tokens: Option<i64>,
     /// The calling chat's request knobs (temperature, top_p, …, max_tokens): this pass's request carries them; absent ones are the backend's defaults.
     pub knobs: Option<crate::record::RequestKnobs>,
+    /// The calling chat's repeat check (#1192), its record's `repeat_check` map as it stands: read with this pass's model; absent, none.
+    pub repeat_check: Option<Map<String, Value>>,
     /// Tags every token event.
     #[schemars(length(min = 1))]
     pub rid: String,

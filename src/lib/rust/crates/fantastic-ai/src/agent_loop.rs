@@ -659,6 +659,8 @@ pub(crate) struct PassRec {
     errors: Vec<String>,
     window: Option<Window>,
     cut_before: bool,
+    /// Looping answers in a row (#1192): asked again apart from the wrong-call retries.
+    loops: usize,
     reason: Option<String>,
     attempt: usize,
     parts: Arc<tokio::sync::Mutex<PassParts>>,
@@ -694,6 +696,7 @@ impl PassRec {
             errors: Vec::new(),
             window: None,
             cut_before: false,
+            loops: 0,
             reason: None,
             attempt: 1,
             parts: p.parts,
@@ -956,6 +959,34 @@ async fn settled(mut rec: Box<PassRec>, r: Result<String, ProviderError>) {
         let n = crate::model_format::end::REPEATS.to_string();
         read.bad = Some(crate::model_format::fill(crate::model_format::NOTICE_REPEAT, &[("name", name), ("count", &n)]));
     }
+    // A LOOPING ANSWER (#1192), when the chat's record checks its model: a malformed
+    // answer like a wrong call, asked again with what is wrong; `max_loops` of them in a
+    // row fail the pass
+    let looped = if read.bad.is_none() {
+        let model = rec.cur().provider.model();
+        crate::repeat_check::config_for(&rec.meta, &model)
+            .and_then(|c| crate::repeat_check::settle(&raw, &c).map(|hit| (hit, c.max_loops)))
+    } else {
+        None
+    };
+    if let Some((hit, max_loops)) = &looped {
+        let said = hit.chunk.split_whitespace().collect::<Vec<_>>().join(" ");
+        let seen = hit.seen.to_string();
+        rec.loops += 1;
+        if rec.loops >= *max_loops {
+            let text = crate::model_format::fill(
+                crate::model_format::texts::REPEAT_FAILED,
+                &[("text", &said), ("seen", &seen), ("loops", &rec.loops.to_string())],
+            );
+            let f = abort_parts(&rec.parts, ProviderError::permanent(text, "repeat_check")).await;
+            drop(rec.view.take());
+            let PassRec { run, .. } = *rec;
+            return failed(run, f).await;
+        }
+        read.bad = Some(crate::model_format::fill(crate::model_format::texts::REPEAT_NOTICE, &[("text", &said), ("seen", &seen)]));
+    } else if read.bad.is_some() {
+        rec.loops = 0;
+    }
     // AN ANSWER WITH NO CALL (#795, Q3): re-asked like a malformed one. A cut answer (a
     // call still open at its end) is the cut path, never re-asked.
     if read.bad.is_none() && !read.open && !read.cut && !crate::route::acts(&read.text) {
@@ -1021,7 +1052,8 @@ async fn settled(mut rec: Box<PassRec>, r: Result<String, ProviderError>) {
         rec.reason = Some(thinking_note(crate::model_format::STOP_REASON_THINKING, &rec.meta));
     }
     rec.cut_before |= thought_cut;
-    if attempt > CALL_RETRIES || rec.reason.is_some() {
+    // a loop is asked again apart: its own count fails it
+    if attempt - rec.loops > CALL_RETRIES || rec.reason.is_some() {
         discard(&rec.run, &rec.parts, None).await;
         drop(rec.view.take());
         return stopped(rec).await;

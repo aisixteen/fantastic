@@ -1,0 +1,1 @@
+Your answer repeated "{text}" {seen} times and was cut off. There is no separate tool channel: a call written in your answer is the call. Write the call now, or end with done.

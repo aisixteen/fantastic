@@ -88,7 +88,7 @@ fn dated_form(model: &str, id: &str) -> bool {
 
 /// The id among `ids` that prices `model`: `model` itself, else the longest id `model`
 /// is a dated form of.
-fn match_id<'a>(ids: impl Iterator<Item = &'a String>, model: &str) -> Option<&'a String> {
+pub(crate) fn match_id<'a>(ids: impl Iterator<Item = &'a String>, model: &str) -> Option<&'a String> {
     let mut best: Option<&String> = None;
     for id in ids {
         if id == model {

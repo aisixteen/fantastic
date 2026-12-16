@@ -3,7 +3,8 @@
 //! reader reads only the stable prefix and drops the stream there.
 
 use crate::grammar::Grammar;
-use super::end::{end_of, settle, End, Live};
+use super::end::{end_of, settle, End};
+use crate::stream_watch::{Watch, Why};
 use super::of;
 use crate::dialect::{DEFAULT_ID, XML_ID};
 
@@ -25,14 +26,12 @@ fn json_send(target: &str) -> String {
 
 const JSON_DONE: &str = "{\"name\":\"done\",\"arguments\":{}}\n";
 
-/// The text fed to a live reader one character at a time: where it ended, if it did.
+/// The text fed to the stream watch one character at a time: where it ended, if it did.
 fn live(model: &str, form: Option<&str>, text: &str) -> Option<usize> {
-    let mut l = Live::new(model, form);
-    let mut so_far = String::new();
+    let mut w = Watch::new(model, form, None, None);
     for ch in text.chars() {
-        so_far.push(ch);
-        if let Some(at) = l.end(&so_far) {
-            return Some(at);
+        if w.token(&ch.to_string()) == Some(Why::End) {
+            return Some(w.into_text().len());
         }
     }
     None

@@ -6883,6 +6883,9 @@ mod stall;
 /// A `send` with `force` (#1103).
 #[path = "tests_force.rs"]
 mod force;
+/// The repeat check (#1192).
+#[path = "tests_repeat.rs"]
+mod repeat;
 /// The `stop` call: the harness's and the model's (#766).
 #[path = "tests_stopped.rs"]
 mod stopped;

@@ -1,5 +1,6 @@
 //! The split: a chat completes through a provider agent it knows only by id.
 use super::*;
+use crate::provider::ProviderEvent;
 use fantastic_kernel::bundle::{BundleError, Handler, Reply};
 use std::time::Duration;
 
