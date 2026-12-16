@@ -530,6 +530,18 @@ fn xml_args(g: &Grammar, body: &str) -> Option<Result<Value, String>> {
     Some(Ok(Value::Object(args)))
 }
 
+/// A call opener `head` (the text after `call_open`) closed on itself: the name ends with
+/// `name_close` written as an empty element (`">` → `"/>`), before any plain `name_close`.
+/// Its name and the length of name plus closer.
+fn self_closed<'a>(g: &Grammar, head: &'a str) -> Option<(&'a str, usize)> {
+    let shut = format!("{}/>", g.name_close().strip_suffix('>')?);
+    let s = head.find(&shut)?;
+    if head.find(g.name_close()).is_some_and(|n| n < s) {
+        return None;
+    }
+    Some((&head[..s], s + shut.len()))
+}
+
 /// Where each XML call opens in `text`.
 fn xml_starts(g: &Grammar, text: &str) -> Vec<usize> {
     text.match_indices(g.call_open()).map(|(i, _)| i).collect()
@@ -552,6 +564,13 @@ pub fn xml_dialect(g: &'static Grammar) -> Dialect {
                 }
                 prose.push_str(&text[at..o]);
                 let head = &text[o + g.call_open().len()..];
+                // A SELF-CLOSING CALL (`<invoke name="done"/>`, as XML writes an empty
+                // element) is that call with no arguments
+                if let Some((name, len)) = self_closed(g, head) {
+                    calls.push(Call { name: name.to_string(), arguments: Value::Object(Map::new()) });
+                    at = o + g.call_open().len() + len;
+                    continue;
+                }
                 let (name, body) = head.split_once(g.name_close()).ok_or_else(|| crate::model_format::texts::FAULT_CUT.to_string())?;
                 let end = body.find(g.call_close()).ok_or_else(|| crate::model_format::texts::FAULT_CUT.to_string())?;
                 // a block whose body is no parameters is not read, as a native parser leaves it

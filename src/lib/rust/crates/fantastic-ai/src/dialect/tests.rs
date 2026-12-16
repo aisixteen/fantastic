@@ -670,6 +670,27 @@ fn xml_keeps_a_raw_string_as_written() {
     assert_eq!(got, vec![Call { name: "stop".into(), arguments: json!({"reason": "the file is gone"}) }]);
 }
 
+/// A self-closing call (`<invoke name="done"/>`) is that call with no arguments, next to a
+/// full block; a `"/>` inside a later parameter does not close the call it sits in.
+#[test]
+fn xml_reads_a_self_closing_call_as_one_with_no_arguments() {
+    let d = by_id(XML_ID);
+    let text = "Waiting.\n<invoke name=\"stop\">\n<parameter name=\"reason\">\"a \\\"/> b\"</parameter>\n</invoke>\n<invoke name=\"done\"/>";
+    let (prose, got) = (d.parse)(text).unwrap();
+    assert_eq!(
+        got,
+        vec![
+            Call { name: "stop".into(), arguments: json!({"reason": "a \"/> b"}) },
+            Call { name: "done".into(), arguments: json!({}) },
+        ]
+    );
+    assert_eq!(prose, "Waiting.\n\n");
+    let x = crate::model_format::of(XML_ID);
+    let real = crate::model_format::read::read("Nothing more now.\n<invoke name=\"done\"/>", x);
+    assert_eq!(real.bad, None);
+    assert_eq!(crate::tool_parse::calls_of(Grammar::shipped(), &real.text).len(), 1, "{}", real.text);
+}
+
 /// A block that is no parameters is not read: the unread block is a fault, never a loss;
 /// a block that never closes is cut.
 #[test]
