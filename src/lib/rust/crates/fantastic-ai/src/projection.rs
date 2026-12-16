@@ -25,6 +25,15 @@ use std::sync::Arc;
 
 pub use crate::constants::{RECALL_EVERY, TRIGGER};
 
+/// The body a compaction keeps: the WHOLE prompt (system block included) lands at `LOW`
+/// of the window, the frame TRIGGER fires in. A body landing at `LOW` of the body budget
+/// left the whole prompt at `LOW` + 0.4 × the system block, a few hundred tokens under
+/// TRIGGER on a small window: the next pass compacted again, and each compaction
+/// rewrites the summary near the head, so the prompt cache missed every other pass.
+pub(crate) fn landing(window: i64, sys_tokens: i64) -> i64 {
+    ((window as f64 * crate::constants::LOW) as i64 - sys_tokens).max(0)
+}
+
 /// `round(x, 3)` — how the calibration is reported.
 #[must_use]
 pub fn round3(x: f64) -> f64 {
@@ -403,10 +412,10 @@ fn fit(pass: &Pass, who: &For, messages: &[Value]) -> Result<Fitted, ProjectFail
         kernel,
         client_id,
     };
-    // EVERY STRATEGY LANDS AT `LOW` of the body budget (#868, owner 2026-12-07), so the
-    // request after a compaction is well under TRIGGER and extends it until the prompt
-    // grows to the trigger again; strip and fold take `LOW` themselves
-    let low = (body_budget as f64 * crate::constants::LOW) as i64;
+    // EVERY STRATEGY LANDS AT `LOW` (#868, owner 2026-12-07), so the request after a
+    // compaction is well under TRIGGER and extends it until the prompt grows to the
+    // trigger again; strip and fold take `LOW` themselves
+    let low = landing(b, sys_tokens);
     let mut proj = match strat_name.as_str() {
         "truncate" => truncate(&body, low, &size),
         "strip" => strip(&body, &pctx),
@@ -643,8 +652,18 @@ pub fn reaction_from(self_id: &str, rows: &[Value]) -> Value {
 
 #[cfg(test)]
 mod tests {
-    use super::reaction_from;
+    use super::{landing, reaction_from, TRIGGER};
     use serde_json::json;
+
+    /// a compaction leaves the whole prompt at LOW of the window, 0.2 of it under the
+    /// trigger, however big the system block: on a 12000 window with a 4500-token system
+    /// block the body lands at 2700, so system + body = 7200, 2400 under the trigger
+    #[test]
+    fn a_compaction_lands_the_whole_prompt_at_low_of_the_window() {
+        assert_eq!(landing(12000, 4500), 2700);
+        assert_eq!((12000.0 * TRIGGER) as i64 - (4500 + landing(12000, 4500)), 2400);
+        assert_eq!(landing(12000, 9000), 0);
+    }
 
     fn message(content: &str) -> serde_json::Value {
         json!({"role": "assistant", "content": content})
