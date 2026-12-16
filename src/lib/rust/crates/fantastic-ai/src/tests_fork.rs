@@ -1,5 +1,4 @@
-//! `subagent {fork}`, `mark`, `fork_points` (#425, #1196): a new agent from the first N
-//! rows of one.
+//! `fork`, `mark`, `fork_points` (#425): a new agent from the first N rows of one.
 //! The copy keeps the ids, the card and grants match, the prefix assembles to the
 //! same prompt; every refusal names its reason and leaves nothing behind.
 //!
@@ -106,7 +105,7 @@ async fn fork_copies_rows_up_to_at_with_their_ids() {
     let (kernel, parent) = mk_kernel(&tmp, "fk_copy").await;
     let all = three_exchanges(&kernel, &parent).await;
     let at = all[3];
-    let out = verb(&kernel, &parent, json!({"type": "subagent", "fork": true, "at": at})).await;
+    let out = verb(&kernel, &parent, json!({"type": "fork", "at": at})).await;
     assert_eq!(out["copied"], 4, "{out}");
     assert_eq!(out["at"], at, "{out}");
     let fork = AgentId::from(out["id"].as_str().expect("the fork's id"));
@@ -130,7 +129,7 @@ async fn fork_copies_a_whole_fold_with_its_members() {
     let all = three_exchanges(&kernel, &parent).await;
     // the first exchange is folded AFTER the second one ran: the fold's id is above `at`
     let fid = fold_over(&kernel, &parent, &all[..2]).await;
-    let out = verb(&kernel, &parent, json!({"type": "subagent", "fork": true, "at": all[1]})).await;
+    let out = verb(&kernel, &parent, json!({"type": "fork", "at": all[1]})).await;
     assert_eq!(out["copied"], 3, "{out}");
     let fork = AgentId::from(out["id"].as_str().unwrap());
     let theirs = store(&kernel, &fork).await;
@@ -152,7 +151,7 @@ async fn fork_refuses_an_at_that_cuts_a_fold() {
     let out = verb(
         &kernel,
         &parent,
-        json!({"type": "subagent", "fork": true, "at": all[1], "id": "fk_cutfold_new"}),
+        json!({"type": "fork", "at": all[1], "id": "fk_cutfold_new"}),
     )
     .await;
     assert_eq!(out["reason"], "bad_arg", "{out}");
@@ -189,14 +188,14 @@ async fn fork_refuses_an_at_that_cuts_an_exchange() {
         let out = verb(
             &kernel,
             &parent,
-            json!({"type": "subagent", "fork": true, "at": at, "id": "fk_cutturn_new"}),
+            json!({"type": "fork", "at": at, "id": "fk_cutturn_new"}),
         )
         .await;
         assert_eq!(out["reason"], "bad_arg", "at {at}: {out}");
         assert!(!kernel.exists("fk_cutturn_new"));
     }
     // the end of the finished exchange is a boundary
-    let out = verb(&kernel, &parent, json!({"type": "subagent", "fork": true, "at": done})).await;
+    let out = verb(&kernel, &parent, json!({"type": "fork", "at": done})).await;
     assert_eq!(out["copied"], 4, "{out}");
 }
 
@@ -213,7 +212,7 @@ async fn fork_refuses_an_open_chain() {
         json!({"role": "assistant", "content": call, "parent": u}),
     )
     .await;
-    let out = verb(&kernel, &parent, json!({"type": "subagent", "fork": true, "at": a})).await;
+    let out = verb(&kernel, &parent, json!({"type": "fork", "at": a})).await;
     assert_eq!(out["reason"], "bad_arg", "{out}");
 }
 
@@ -222,46 +221,40 @@ async fn fork_refuses_an_at_that_names_no_row() {
     let tmp = TempDir::new().unwrap();
     let (kernel, parent) = mk_kernel(&tmp, "fk_norow").await;
     three_exchanges(&kernel, &parent).await;
-    let out = verb(&kernel, &parent, json!({"type": "subagent", "fork": true, "at": 999_999})).await;
+    let out = verb(&kernel, &parent, json!({"type": "fork", "at": 999_999})).await;
     assert_eq!(out["reason"], "not_found", "{out}");
     assert_eq!(out["at"], 999_999, "{out}");
     // a view row is no conversation row either
     let view = put_row(&kernel, &parent, json!({"kind": "view", "ids": []})).await;
-    let out = verb(&kernel, &parent, json!({"type": "subagent", "fork": true, "at": view})).await;
+    let out = verb(&kernel, &parent, json!({"type": "fork", "at": view})).await;
     assert_eq!(out["reason"], "not_found", "{out}");
-    // an `at` that is not a row id (an integer) is refused by name; one without `fork` too
+    // an `at` that is not a row id (an integer) is refused by name; none at all is missing
     for bad in [json!("x"), json!(1.5)] {
-        let out = verb(&kernel, &parent, json!({"type": "subagent", "fork": true, "at": bad})).await;
+        let out = verb(&kernel, &parent, json!({"type": "fork", "at": bad})).await;
         assert_eq!(out["reason"], "bad_arg", "{out}");
         assert_eq!(out["arg"], "at", "{out}");
     }
-    let out = verb(&kernel, &parent, json!({"type": "subagent", "at": 1})).await;
-    assert_eq!(out["reason"], "bad_arg", "{out}");
+    let out = verb(&kernel, &parent, json!({"type": "fork"})).await;
+    assert_eq!(out["reason"], "missing_arg", "{out}");
     assert_eq!(out["arg"], "at", "{out}");
-    let out = verb(&kernel, &parent, json!({"type": "subagent", "fork": true, "at": -1})).await;
+    let out = verb(&kernel, &parent, json!({"type": "fork", "at": -1})).await;
     assert_eq!(out["reason"], "not_found", "{out}");
 }
 
-/// A chat forks itself from inside its own pass: no `at` copies up to its newest row that
-/// ends no open chain, the message that started the pass included.
 #[tokio::test]
-async fn a_fork_mid_pass_copies_up_to_the_last_finished_pass() {
+async fn fork_refuses_while_the_parent_is_mid_pass() {
     let tmp = TempDir::new().unwrap();
     let (kernel, parent) = mk_kernel(&tmp, "fk_busy").await;
     let all = three_exchanges(&kernel, &parent).await;
-    let open = put_row(&kernel, &parent, json!({"role": "user", "content": "one more"})).await;
     let _mid = crate::tests::MidPass::new(&kernel, &parent);
     let out = verb_mid_pass(
         &kernel,
         &parent,
-        json!({"type": "subagent", "fork": true, "id": "fk_busy_new"}),
+        json!({"type": "fork", "at": all[1], "id": "fk_busy_new"}),
     )
     .await;
-    assert_eq!(out["at"], json!(open), "{out}");
-    // the copied prefix; rows the child writes itself come after
-    let copied: Vec<i64> = ids(&store(&kernel, &AgentId::from("fk_busy_new")).await).into_iter().filter(|&i| i <= open).collect();
-    let want: Vec<i64> = all.iter().copied().chain([open]).collect();
-    assert_eq!(copied, want);
+    assert_eq!(out["reason"], "locked", "{out}");
+    assert!(!kernel.exists("fk_busy_new"));
 }
 
 #[tokio::test]
@@ -269,7 +262,7 @@ async fn the_parents_later_rows_folds_and_forgets_do_not_reach_the_fork() {
     let tmp = TempDir::new().unwrap();
     let (kernel, parent) = mk_kernel(&tmp, "fk_later").await;
     let all = three_exchanges(&kernel, &parent).await;
-    let out = verb(&kernel, &parent, json!({"type": "subagent", "fork": true, "at": all[3]})).await;
+    let out = verb(&kernel, &parent, json!({"type": "fork", "at": all[3]})).await;
     let fork = AgentId::from(out["id"].as_str().unwrap());
     let before = store(&kernel, &fork).await;
     // the parent goes on: a new exchange, a fold of the whole history, a forget
@@ -291,7 +284,7 @@ async fn the_forks_rows_do_not_reach_the_parent() {
     let tmp = TempDir::new().unwrap();
     let (kernel, parent) = mk_kernel(&tmp, "fk_back").await;
     let all = three_exchanges(&kernel, &parent).await;
-    let out = verb(&kernel, &parent, json!({"type": "subagent", "fork": true, "at": all[3]})).await;
+    let out = verb(&kernel, &parent, json!({"type": "fork", "at": all[3]})).await;
     let fork = AgentId::from(out["id"].as_str().unwrap());
     let before = store(&kernel, &parent).await;
     exchange(
@@ -319,7 +312,7 @@ async fn the_fork_has_the_parents_card_and_grants() {
     patch.insert("output_reserve".into(), json!(512));
     fantastic_kernel::test_support::update(&kernel, &parent, patch);
     let all = three_exchanges(&kernel, &parent).await;
-    let out = verb(&kernel, &parent, json!({"type": "subagent", "fork": true, "at": all[1]})).await;
+    let out = verb(&kernel, &parent, json!({"type": "fork", "at": all[1]})).await;
     let fork = AgentId::from(out["id"].as_str().unwrap());
     assert_ne!(fork, parent);
     let (p, f) = (agent_meta(&parent, &kernel), agent_meta(&fork, &kernel));
@@ -330,13 +323,11 @@ async fn the_fork_has_the_parents_card_and_grants() {
         "memory_store_id",
         "context_window",
         "output_reserve",
+        "can",
     ] {
         assert_eq!(f.get(key), p.get(key), "{key}");
         assert!(f.get(key).is_some(), "{key} is on the card");
     }
-    let mut want = p["can"].as_object().cloned().unwrap_or_default();
-    want.insert("$parent".into(), json!({"call": ["send"]}));
-    assert_eq!(f["can"], Value::Object(want), "the parent's lines, and `send` on it");
     let (pa, fa) = (
         kernel
             .resolve_target(parent.as_str())
@@ -354,7 +345,7 @@ async fn the_fork_has_the_parents_card_and_grants() {
     let named = verb(
         &kernel,
         &parent,
-        json!({"type": "subagent", "fork": true, "at": all[1], "name": "the twin", "id": "fk_card_twin"}),
+        json!({"type": "fork", "at": all[1], "name": "the twin", "id": "fk_card_twin"}),
     )
     .await;
     assert_eq!(named["id"], "fk_card_twin", "{named}");
@@ -379,7 +370,7 @@ async fn fork_is_all_or_nothing_on_a_store_refusal() {
     let out = verb(
         &kernel,
         &parent,
-        json!({"type": "subagent", "fork": true, "at": all[3], "id": "fk_refused_new"}),
+        json!({"type": "fork", "at": all[3], "id": "fk_refused_new"}),
     )
     .await;
     assert_eq!(out["reason"], "store_refused", "{out}");
@@ -435,7 +426,7 @@ async fn the_forks_prompt_equals_the_parents_for_the_same_prefix() {
     .await;
     exchange(&kernel, &parent, "question three", "answer three").await;
 
-    let out = verb(&kernel, &parent, json!({"type": "subagent", "fork": true, "at": at})).await;
+    let out = verb(&kernel, &parent, json!({"type": "fork", "at": at})).await;
     let fork = AgentId::from(out["id"].as_str().unwrap_or_else(|| panic!("{out}")));
     let copied = store(&kernel, &fork).await;
     assert_eq!(ids(&copied), vec![u1, a1, fid, u2, view_id, at]);
@@ -527,7 +518,7 @@ async fn mark_lands_on_an_exchange_boundary_outside_a_fold() {
     assert_eq!(out["at"], fid, "{out}");
     assert_eq!(out["label"], "after the fold", "{out}");
     assert!(out["marked"].as_i64().unwrap() > fid, "{out}");
-    let forked = verb(&kernel, &parent, json!({"type": "subagent", "fork": true, "at": out["at"]})).await;
+    let forked = verb(&kernel, &parent, json!({"type": "fork", "at": out["at"]})).await;
     assert_eq!(forked["copied"], 7, "{forked}");
     let _ = all;
 }
@@ -668,8 +659,8 @@ async fn two_forks_of_one_mark_start_from_the_same_rows() {
     exchange(&kernel, &parent, "later", "ok later").await;
     let point = verb(&kernel, &parent, json!({"type": "fork_points"})).await["points"][0].clone();
     assert_eq!(point["at"], mark["at"]);
-    let a = verb(&kernel, &parent, json!({"type": "subagent", "fork": true, "at": point["at"]})).await;
-    let b = verb(&kernel, &parent, json!({"type": "subagent", "fork": true, "at": point["at"]})).await;
+    let a = verb(&kernel, &parent, json!({"type": "fork", "at": point["at"]})).await;
+    let b = verb(&kernel, &parent, json!({"type": "fork", "at": point["at"]})).await;
     let (a, b) = (
         AgentId::from(a["id"].as_str().unwrap()),
         AgentId::from(b["id"].as_str().unwrap()),
@@ -680,26 +671,24 @@ async fn two_forks_of_one_mark_start_from_the_same_rows() {
     assert_eq!(rows, store(&kernel, &b).await, "ids and content alike");
 }
 
-/// Another agent asks a chat for a subagent: the child is made under THAT chat, checked
-/// as the asker, with that chat's rows.
 #[tokio::test]
-async fn a_peer_asks_another_chat_for_a_subagent() {
+async fn fork_from_forks_the_named_agent() {
+    // `fork {from:{agent, at}}` on a peer: the same verb, run on the agent named
     let tmp = TempDir::new().unwrap();
     let (kernel, parent) = mk_kernel(&tmp, "fk_from").await;
     let peer = add_peer(&kernel, &tmp, &parent).await;
-    // THE ASKER'S LINES: the child goes under `parent` and is made as the peer, so the
-    // peer holds a create line whose tree holds `parent`, and the card's lines are ones
-    // it holds itself.
+    // THE ASKER'S LINES: the fork goes under `parent` and is made as the peer, so
+    // the peer holds a create line whose tree holds `parent` (which also calls
+    // `parent`, strictly under it), and the card's lines are ones it holds itself.
     let (ff_parent, ff_peer) = (format!("ff_{parent}"), format!("ff_{peer}"));
     for (who, can) in [
         (
             parent.as_str(),
-            json!({ff_parent.as_str(): {"call": ["*"]}, MEMORY: {"call": ["*"]}}),
+            json!({ff_parent: {"call": ["*"]}, MEMORY: {"call": ["*"]}}),
         ),
         (
             peer.as_str(),
-            json!({ff_peer: {"call": ["*"]}, MEMORY: {"call": ["*"]}, ff_parent.as_str(): {"call": ["*"]},
-                parent.as_str(): {"call": ["*"]},
+            json!({ff_peer: {"call": ["*"]}, MEMORY: {"call": ["*"]},
                 "kernel_state": {"create": {"who": ["*"], "what": "*"}}}),
         ),
     ] {
@@ -712,19 +701,34 @@ async fn a_peer_asks_another_chat_for_a_subagent() {
         assert_eq!(r["updated"], true, "{r}");
     }
     let all = three_exchanges(&kernel, &parent).await;
-    let out = as_agent(
-        peer.clone(),
-        verb(&kernel, &parent, json!({"type": "subagent", "fork": true, "at": all[1]})),
+    let out = verb(
+        &kernel,
+        &peer,
+        json!({"type": "fork", "from": {"agent": parent.as_str(), "at": all[1]}}),
     )
     .await;
     assert_eq!(out["copied"], 2, "{out}");
-    let child = AgentId::from(out["id"].as_str().unwrap());
-    assert_eq!(ids(&store(&kernel, &child).await), all[..2].to_vec());
-    let under = kernel.resolve_target(child.as_str()).and_then(|r| r.parent_id.clone());
-    assert_eq!(under.map(|p| p.to_string()), Some(parent.to_string()));
+    let fork = AgentId::from(out["id"].as_str().unwrap());
+    assert_eq!(ids(&store(&kernel, &fork).await), all[..2].to_vec());
+    let bad = verb(
+        &kernel,
+        &peer,
+        json!({"type": "fork", "from": {"agent": 3}}),
+    )
+    .await;
+    assert_eq!(bad["reason"], "missing_arg", "{bad}");
+    assert_eq!(bad["arg"], "from.at", "{bad}");
+    let bad = verb(
+        &kernel,
+        &peer,
+        json!({"type": "fork", "from": {"agent": 3, "at": 1}}),
+    )
+    .await;
+    assert_eq!(bad["reason"], "bad_arg", "{bad}");
+    assert_eq!(bad["arg"], "from.agent", "{bad}");
 }
 
-/// `subagent` and `mark` already answer in the kernel's shape: the sentence in
+/// `fork` and `mark` already answer in the kernel's shape: the sentence in
 /// `error`, the code in `reason`. Pinned so they stay that way (#451).
 #[tokio::test]
 async fn fork_and_mark_refusals_put_sentence_in_error_code_in_reason() {
@@ -750,7 +754,7 @@ async fn fork_and_mark_refusals_put_sentence_in_error_code_in_reason() {
         json!({"role": "assistant", "content": "fine", "parent": r}),
     )
     .await;
-    let out = verb(&kernel, &parent, json!({"type": "subagent", "fork": true, "at": a})).await;
+    let out = verb(&kernel, &parent, json!({"type": "fork", "at": a})).await;
     assert_eq!(out["reason"], "bad_arg", "{out}");
     assert_ne!(out["error"], out["reason"], "{out}");
     assert!(out["error"].as_str().unwrap().contains(' '), "{out}");

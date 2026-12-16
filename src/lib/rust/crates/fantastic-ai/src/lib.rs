@@ -118,6 +118,7 @@ pub mod route;
 mod row_attrs;
 pub mod record;
 pub mod repeat_check;
+pub(crate) mod carry;
 pub(crate) mod stream_watch;
 pub mod state;
 pub mod strategies;
@@ -139,10 +140,6 @@ pub use verbs::SEND_TIMEOUT_SECS;
 /// The descriptions of this crate's verb and record schemas, by key (#760).
 pub(crate) static SCHEMA_TEXTS: fantastic_kernel::texts::Texts =
     fantastic_kernel::texts::Texts::new(include_str!("res/schema.txt"));
-
-/// This crate's refusal texts, by key (#760); the older ones still owe their move here.
-pub(crate) static REFUSALS: fantastic_kernel::texts::Texts =
-    fantastic_kernel::texts::Texts::new(include_str!("res/refusals.txt"));
 
 #[cfg(test)]
 mod tests;

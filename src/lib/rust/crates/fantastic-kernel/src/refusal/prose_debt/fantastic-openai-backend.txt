@@ -7,4 +7,3 @@ lib.rs: openai: request failed: {e}
 lib.rs: {error} (status code: {code})
 lib.rs: openai: stream error: {e}
 lib.rs: openai: stream error
-lib.rs: {BACKEND}: the pass was cut at max_tokens={bound} (finish_reason=length) — it did not finish; raise the chat's max_tokens, or lower its effort
