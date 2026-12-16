@@ -177,6 +177,8 @@ impl Provider for OpenAiProvider {
             wrap: ThinkWrap::new(fantastic_ai::grammar::Grammar::shipped()),
             report: Arc::clone(&self.report),
             usage: self.usage.clone(),
+            // a main pass runs at the record's bound; a side call names its own
+            main_pass_max: max_tokens.is_none().then_some(cap),
         };
         Ok(consume_sse(resp, st, self.stream_idle, self.endpoint.clone()))
     }
@@ -220,6 +222,9 @@ fn consume_sse(
                         if let Some(m) = st.wrap.close_marker() {
                             pending.push_back(Ok(ProviderEvent::Token(m.to_string())));
                         }
+                        if let Some(e) = main_pass_cut(&st) {
+                            pending.push_back(Err(e));
+                        }
                         continue;
                     };
                     match chunk_res {
@@ -254,6 +259,21 @@ struct SseState {
     report: ReportCell,
     /// The agent's counts: the reply's `usage` adds to them.
     usage: fantastic_ai::usage::Counter,
+    /// The bound of a MAIN pass (none for a side call, which passed its own).
+    main_pass_max: Option<u64>,
+}
+
+/// A CUT: a bounded side call (a fold summary) that stopped at its bound got what it
+/// asked for, and its caller reads the stop reason. A MAIN pass that stopped at the
+/// record's `max_tokens` did not finish: it fails, naming the cut — the contract every
+/// backend keeps.
+fn main_pass_cut(st: &SseState) -> Option<ProviderError> {
+    let cut = st.report.lock().expect("report poisoned").stop_reason.as_deref() == Some("max_tokens");
+    let bound = st.main_pass_max.filter(|_| cut)?;
+    Some(ProviderError::raised(format!(
+        "{BACKEND}: the pass was cut at max_tokens={bound} (finish_reason=length) — it did not \
+         finish; raise the chat's max_tokens, or lower its effort"
+    )))
 }
 
 /// One SSE line: `data: {json}` (or `data: [DONE]`); anything else is skipped.

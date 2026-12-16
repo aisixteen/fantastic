@@ -1,7 +1,7 @@
 use super::*;
 
 fn st() -> SseState {
-    SseState { buf: Vec::new(), wrap: ThinkWrap::new(fantastic_ai::grammar::Grammar::shipped()), report: ReportCell::default(), usage: fantastic_ai::usage::Counter::default() }
+    SseState { buf: Vec::new(), wrap: ThinkWrap::new(fantastic_ai::grammar::Grammar::shipped()), report: ReportCell::default(), usage: fantastic_ai::usage::Counter::default(), main_pass_max: None }
 }
 
 fn tokens(out: &VecDeque<Result<ProviderEvent, ProviderError>>) -> String {
@@ -537,4 +537,33 @@ async fn temperature_and_top_p_are_sent_only_when_the_chat_names_them() {
     let body = |i: usize| serde_json::from_slice::<Value>(&req[i].body).unwrap();
     assert!(body(0).get("temperature").is_none() && body(0).get("top_p").is_none(), "{}", body(0));
     assert_eq!((body(1)["temperature"].clone(), body(1)["top_p"].clone()), (json!(1.0), json!(0.99)));
+}
+
+/// A MAIN pass stopped at the record's `max_tokens` fails, naming the cut; a side call
+/// that passed its own bound gets its answer.
+#[tokio::test]
+async fn a_main_pass_cut_at_max_tokens_fails_naming_it() {
+    use wiremock::matchers::method;
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+    let server = MockServer::start().await;
+    let sse = "data: {\"choices\":[{\"delta\":{\"content\":\"Rivers form\"},\"finish_reason\":\"length\"}]}\n\ndata: [DONE]\n\n";
+    Mock::given(method("POST"))
+        .respond_with(ResponseTemplate::new(200).insert_header("content-type", "text/event-stream").set_body_string(sse))
+        .mount(&server)
+        .await;
+    let meta = json!({"endpoint": format!("{}/v1", server.uri()), "model": "m", "max_tokens": 16});
+    let p = build_provider_with(meta.as_object().cloned().unwrap(), Arc::new(NoKey), fantastic_ai::usage::Counter::default());
+    let mut errs = Vec::new();
+    for bound in [None, Some(16)] {
+        let mut s = p.chat(&[json!({"role": "user", "content": "hi"})], bound).await.expect("pass");
+        let mut err = None;
+        while let Some(ev) = s.next().await {
+            if let Err(e) = ev {
+                err = Some(e.message);
+            }
+        }
+        errs.push(err);
+    }
+    assert!(errs[0].as_deref().is_some_and(|m| m.contains("cut at max_tokens=16")), "{errs:?}");
+    assert_eq!(errs[1], None, "a side call's own bound is no failure");
 }
