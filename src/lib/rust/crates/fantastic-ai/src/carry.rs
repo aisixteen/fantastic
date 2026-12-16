@@ -9,11 +9,12 @@ use fantastic_kernel::{AgentId, Kernel};
 use serde_json::{Map, Value};
 
 /// The fields carried besides the request knobs ([`crate::record::KNOBS`]).
-pub(crate) const CARRIED: [&str; 2] = [crate::dialect::CALL_FORM, crate::repeat_check::FIELD];
+pub const CARRIED: [&str; 2] = [crate::dialect::CALL_FORM, crate::repeat_check::FIELD];
 
-/// A `create_agent` payload `self_id`'s model wrote: the creator's carried fields added
-/// where the new agent is a chat of the creator's kind and names none of its own.
-pub(crate) fn into_create(kernel: &Arc<Kernel>, self_id: &AgentId, payload: &mut Map<String, Value>) {
+/// A `create_agent` payload made for `self_id` (its model's own, or one a product's
+/// registry makes for it): the creator's carried fields added where the new agent is a chat
+/// of the creator's kind and names none of its own.
+pub fn into_create(kernel: &Arc<Kernel>, self_id: &AgentId, payload: &mut Map<String, Value>) {
     let Some(child) = payload.get("handler_module").and_then(Value::as_str).map(str::to_string) else {
         return;
     };
