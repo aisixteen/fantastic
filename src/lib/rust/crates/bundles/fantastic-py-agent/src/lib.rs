@@ -55,6 +55,51 @@ pub const SECURITY: &str = "a py_agent program runs with the user's OS rights â€
                             subprocesses, files and network never pass a gate";
 /// Chars of the program's stderr kept for its instance's reflect.
 pub const STDERR_TAIL: usize = 2000;
+/// Chars of one program output line written to the kernel's log; the rest is cut.
+pub const LOG_LINE: usize = 2000;
+
+/// One line the program printed (stdout or stderr), into the kernel's own log:
+/// `  [py_agent <id>] <line>`, cut at [`LOG_LINE`] chars.
+fn log_line(id: &str, line: &str) {
+    use std::io::Write;
+    // a closed or failing stderr loses the line, never the drain
+    let _ = writeln!(std::io::stderr(), "{}", log_text(id, line));
+}
+
+/// Read `pipe` to its end, handing `line` each line (lossy UTF-8, no newline) with at
+/// most [`LOG_LINE`] chars' worth of bytes kept: the rest of a longer line is read and
+/// dropped, so neither a line with no newline nor bytes that are not UTF-8 grow memory
+/// or stop the drain (an undrained pipe blocks the program once it fills).
+async fn drain_lines<R: tokio::io::AsyncRead + Unpin>(mut pipe: R, mut line: impl FnMut(&str)) {
+    use tokio::io::AsyncReadExt;
+    let cap = LOG_LINE * 4;
+    let mut buf = vec![0u8; 65536];
+    let mut cur: Vec<u8> = Vec::new();
+    loop {
+        let n = match pipe.read(&mut buf).await {
+            Ok(0) => break,
+            Ok(n) => n,
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(_) => break,
+        };
+        for &b in &buf[..n] {
+            if b == b'\n' {
+                line(&String::from_utf8_lossy(&cur));
+                cur.clear();
+            } else if cur.len() < cap {
+                cur.push(b);
+            }
+        }
+    }
+    if !cur.is_empty() {
+        line(&String::from_utf8_lossy(&cur));
+    }
+}
+
+fn log_text(id: &str, line: &str) -> String {
+    let cut: String = line.chars().take(LOG_LINE).collect();
+    format!("  [py_agent {id}] {cut}")
+}
 /// Is `verb` one the kernel or py_agent answers (a record cannot declare it)? The
 /// declared lists say, not a second copy.
 fn reserved(verb: &str) -> bool {
@@ -441,32 +486,32 @@ impl PyAgentBundle {
             }
         };
         // stdout/stderr are PIPES: unread, a chatty program blocks once one fills.
-        // stdout is the program's own; stderr's tail is kept for reflect (a crash's
-        // traceback is the one thing that says why it died).
-        let (mut so, mut se) = (child.stdout.take(), child.stderr.take());
+        // Each line of either goes to the kernel's own log (stderr), prefixed with the
+        // agent id and cut at [`LOG_LINE`] chars, so a program logs by printing.
+        // stderr's tail is also kept for reflect (a crash's traceback is the one thing
+        // that says why it died).
+        let (so, se) = (child.stdout.take(), child.stderr.take());
         let r3 = Arc::clone(&run);
+        let (me_out, me_err) = (id.as_str().to_string(), id.as_str().to_string());
         let output = async move {
-            use tokio::io::AsyncReadExt;
             let out = async {
-                if let Some(o) = so.as_mut() {
-                    let mut buf = vec![0u8; 65536];
-                    while matches!(o.read(&mut buf).await, Ok(n) if n > 0) {}
+                if let Some(o) = so {
+                    drain_lines(o, |l| log_line(&me_out, l)).await;
                 }
             };
             let err = async {
-                if let Some(e) = se.as_mut() {
-                    let mut buf = vec![0u8; 65536];
-                    while let Ok(n) = e.read(&mut buf).await {
-                        if n == 0 {
-                            break;
-                        }
+                if let Some(e) = se {
+                    drain_lines(e, |l| {
+                        log_line(&me_err, l);
                         let mut t = r3.stderr.lock().expect("stderr");
-                        t.push_str(&String::from_utf8_lossy(&buf[..n]));
+                        t.push_str(l);
+                        t.push('\n');
                         let extra = t.chars().count().saturating_sub(STDERR_TAIL);
                         if extra > 0 {
                             *t = t.chars().skip(extra).collect();
                         }
-                    }
+                    })
+                    .await;
                 }
             };
             tokio::join!(out, err);
