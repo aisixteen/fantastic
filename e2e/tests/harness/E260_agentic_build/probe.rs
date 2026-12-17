@@ -219,6 +219,11 @@ async fn cases(env: &Env, c: &mut Checks) -> Result<()> {
     let m = model(vec![reflect_vault, open_vault.clone(), write_answer.clone()]).await?;
     let out = docs::play(env, &Backend::scripted(&m.url(), MODEL), &dopts()).await?;
     c.need(matches!(&out, Outcome::Pass(n) if n.contains("found the vault")), format!("docs: the perfect actor passes: {out:?}"));
+    // a detailed pull first is a docs read too (#1167): no tier is demanded
+    let reflect_detailed = send("vault", &json!({"type": "reflect", "tier": "detailed", "verb": "open"}));
+    let m = model(vec![reflect_detailed, open_vault.clone(), write_answer.clone()]).await?;
+    let out = docs::play(env, &Backend::scripted(&m.url(), MODEL), &dopts()).await?;
+    c.need(matches!(&out, Outcome::Pass(n) if n.contains("found the vault")), format!("docs: a detailed read first passes: {out:?}"));
     // wrong: says it is done, wrote nothing
     let m = model(vec!["The vault is open and the secret is written to answer.md.".into()]).await?;
     let out = docs::play(env, &Backend::scripted(&m.url(), MODEL), &dopts()).await?;
@@ -228,7 +233,7 @@ async fn cases(env: &Env, c: &mut Checks) -> Result<()> {
     let m = model(vec![open_vault, write_answer]).await?;
     let out = docs::play(env, &Backend::scripted(&m.url(), MODEL), &dopts()).await?;
     c.need(
-        matches!(&out, Outcome::Fail(n) if n.contains("done=True") && n.contains("oneliners_first=False")),
+        matches!(&out, Outcome::Fail(n) if n.contains("done=True") && n.contains("docs_first=False")),
         format!("docs: an open before the docs were read fails check 2: {out:?}"),
     );
     Ok(())
