@@ -311,3 +311,14 @@ fn waiting_settles_come_back_with_their_rows_in_id_order() {
     assert_eq!(released.iter().map(|r| r.exec).collect::<Vec<_>>(), vec![3]);
     assert_eq!(s.waiting(), 0);
 }
+
+#[test]
+fn len_and_is_empty_follow_the_rows_held() {
+    let s = RowStore::new();
+    assert!(s.is_empty());
+    assert_eq!(s.len(), 0);
+    s.put(&aid("ai"), row("call")).unwrap();
+    s.put(&aid("ai"), row("call")).unwrap();
+    assert!(!s.is_empty());
+    assert_eq!(s.len(), 2);
+}

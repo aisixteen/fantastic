@@ -2720,3 +2720,12 @@ async fn position_creates_false_makes_every_create_need_a_create_line() {
     let names: Vec<&str> = r["bundles"].as_array().unwrap_or_else(|| panic!("{r}")).iter().filter_map(|b| b["name"].as_str()).collect();
     assert_eq!(names, vec!["counting"], "the line names counting.tools only");
 }
+
+#[test]
+fn a_token_is_twice_its_byte_count_in_lowercase_hex_and_fresh_each_time() {
+    let t = token_hex(16);
+    assert_eq!(t.len(), 32);
+    assert!(t.chars().all(|c| c.is_ascii_digit() || ('a'..='f').contains(&c)));
+    assert_ne!(t, token_hex(16));
+    assert!(token_hex(0).is_empty());
+}

@@ -343,3 +343,34 @@ fn reopen(kernel: &Arc<Kernel>, who: &AgentId, at: usize, q: Held) {
         store(kernel, who, &list);
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_answer_reads_as_words_a_joined_list_or_yes_no() {
+        assert_eq!(Answer::Words("  go ahead \n".into()).text(), "go ahead");
+        assert_eq!(Answer::Picks(vec!["a".into(), "b".into()]).text(), "a, b");
+        assert_eq!(Answer::Flag(true).text(), "yes");
+        assert_eq!(Answer::Flag(false).text(), "no");
+    }
+
+    #[test]
+    fn answers_parse_by_their_json_shape() {
+        let words: Answer = serde_json::from_value(json!("hi")).unwrap();
+        assert_eq!(words.text(), "hi");
+        let picks: Answer = serde_json::from_value(json!(["x", "y"])).unwrap();
+        assert_eq!(picks.text(), "x, y");
+        let flag: Answer = serde_json::from_value(json!(false)).unwrap();
+        assert_eq!(flag.text(), "no");
+    }
+
+    #[test]
+    fn a_client_id_schema_wants_a_non_blank_string() {
+        let mut gen = schemars::gen::SchemaGenerator::default();
+        let v = serde_json::to_value(client_id(&mut gen)).unwrap();
+        assert_eq!(v["type"], "string");
+        assert_eq!(v["pattern"], r"[^\s\x1c-\x1f]");
+    }
+}

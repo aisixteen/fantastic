@@ -894,3 +894,25 @@ fn record_root_follows_the_one_rule() {
         Err("@self: the agent has no folder".to_string())
     );
 }
+
+#[tokio::test]
+async fn a_shutdown_request_wakes_the_serve_loop_even_when_made_first() {
+    let k = Kernel::new();
+    // Made BEFORE anyone waits: the permit is kept, so the wait returns.
+    k.request_shutdown();
+    tokio::time::timeout(std::time::Duration::from_secs(5), k.shutdown_requested())
+        .await
+        .expect("a shutdown asked for first still wakes the waiter");
+    // Idempotent: extra requests collapse to one wake-up.
+    k.request_shutdown();
+    k.request_shutdown();
+    tokio::time::timeout(std::time::Duration::from_secs(5), k.shutdown_requested())
+        .await
+        .expect("one wake-up");
+    assert!(
+        tokio::time::timeout(std::time::Duration::from_millis(100), k.shutdown_requested())
+            .await
+            .is_err(),
+        "the second request collapsed into the first"
+    );
+}
