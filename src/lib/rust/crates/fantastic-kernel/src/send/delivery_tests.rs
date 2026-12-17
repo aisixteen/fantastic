@@ -57,6 +57,7 @@ crate::stand_in_verbs!(rcv_verbs {
     AskV "ask" { to: Option<String>, reply_to: Option<String> },
     CallThenV "call_then" { to: Option<String> },
     AskForV "ask_for" { to: Option<String> },
+    AskForThenV "ask_for_then" { to: Option<String> },
 });
 
 #[async_trait]
@@ -153,6 +154,18 @@ impl Handler for Rcv {
                     })
                     .await;
                 ack.to_value()
+            }
+            "ask_for_then" => {
+                let to = AgentId::from(p["to"].as_str().unwrap_or(""));
+                let seen = Arc::clone(&self.seen);
+                let asker = crate::Asker::current().expect("a dispatch has an asker");
+                kernel
+                    .call_for_then(&asker, Item::new(to, json!({"type": "work"})), move |o| async move {
+                        let me = crate::send::current_sender().map(|s| s.0);
+                        seen.thens.lock().unwrap().push((me, o));
+                    })
+                    .await;
+                json!({"asker": asker.id().map(|a| a.0.clone())})
             }
             other => json!({"error": format!("unknown verb {other}")}),
         };
@@ -579,6 +592,40 @@ async fn a_call_for_the_asker_is_gated_as_it_and_continues_as_the_caller() {
     assert!(refused["result"]["error"].is_string(), "{refused}");
     tokio::time::sleep(Duration::from_millis(50)).await;
     assert_eq!(seen.thens().len(), 1, "a refused call has no settle");
+}
+
+/// `call_for_then` names its asker (`Asker::id`) and runs its continuation once, as the
+/// agent that made the call; a call refused at launch runs it at once with the refusal.
+#[tokio::test]
+async fn call_for_then_runs_its_continuation_once_for_the_asker() {
+    let seen = Arc::new(Seen::default());
+    let k = mk(&seen);
+    agent(&k, "a", Value::Null).await;
+    agent(&k, "b", Value::Null).await;
+    agent(&k, "x", json!({"a": {"call": ["*"]}, "b": {"call": ["*"]}})).await;
+    agent(&k, "y", json!({"a": {"call": ["*"]}})).await;
+    let reply = as_agent(
+        AgentId::from("x"),
+        crate::test_support::settled(&k, vec![Item::new(AgentId::from("a"), json!({"type": "ask_for_then", "to": "b"}))]),
+    )
+    .await
+    .remove(0)
+    .result;
+    assert_eq!(reply["asker"], json!("x"), "{reply}");
+    assert!(until(|| !seen.thens().is_empty()).await);
+    let thens = seen.thens();
+    assert_eq!(thens[0].0.as_deref(), Some("a"), "the continuation is a's");
+    assert_eq!(thens[0].1.result, json!({"done": true}));
+    // y holds no line on b: the refusal reaches the continuation at once, once
+    as_agent(
+        AgentId::from("y"),
+        crate::test_support::settled(&k, vec![Item::new(AgentId::from("a"), json!({"type": "ask_for_then", "to": "b"}))]),
+    )
+    .await;
+    assert!(until(|| seen.thens().len() == 2).await);
+    assert!(seen.thens()[1].1.result["error"].is_string(), "{:?}", seen.thens()[1].1);
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert_eq!(seen.thens().len(), 2, "once each");
 }
 
 /// `call_then` runs its continuation EXACTLY ONCE: with the settle of an accepted
