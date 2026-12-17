@@ -464,4 +464,91 @@ pub(crate) mod tests {
         assert!(matches!(Host::read(out), Err(KernelErr::Refused(_))));
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    /// The kernel's store is the one the root's `memory_store_id` names; none named is said.
+    #[test]
+    fn the_kernel_store_is_the_one_the_root_names() {
+        let (h, dir) = host("kernel-store");
+        assert_eq!(h.kernel_store().unwrap_err(), "the root names no `memory_store_id`");
+        let mut m = Map::new();
+        m.insert("memory_store_id".into(), json!("mem"));
+        fantastic_kernel::test_support::update(&h.kernel, &AgentId::from("kernel"), m);
+        assert_eq!(h.kernel_store().as_deref(), Ok("mem"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The persistence bridge is the agent the root's `store_id` names, if any.
+    #[test]
+    fn the_store_id_is_the_one_the_root_names() {
+        let (h, dir) = host("store-id");
+        assert_eq!(h.store_id(), None);
+        let mut m = Map::new();
+        m.insert("store_id".into(), json!("files"));
+        fantastic_kernel::test_support::update(&h.kernel, &AgentId::from("kernel"), m);
+        assert_eq!(h.store_id().as_deref(), Some("files"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// With no file surface rooted at the state folder, records stay in RAM and the host says so.
+    #[test]
+    fn a_kernel_with_no_file_store_is_volatile() {
+        let (h, dir) = host("volatile");
+        assert!(h.volatile());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Nothing is running on an idle kernel.
+    #[test]
+    fn an_idle_kernel_runs_no_tasks() {
+        let (h, dir) = host("tasks");
+        assert!(h.tasks().is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// With no `memory_store_id` there is nowhere to read: no rows, and the cursor is
+    /// handed back as it came.
+    #[tokio::test]
+    async fn rows_with_no_kernel_store_are_none_and_keep_the_cursor() {
+        let (h, dir) = host("rows");
+        let (rows, next) = cps::run(|d| h.rows("anyone", None, d)).await;
+        assert!(rows.is_empty());
+        assert_eq!(next, RowsAfter::default());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// An agent that ships no ratatui view subscribes to nothing: `then` runs once with `None`.
+    #[tokio::test]
+    async fn subscribing_to_an_agent_with_no_view_gives_none() {
+        let (h, dir) = host("subscribe");
+        let got = cps::run(|d| h.subscribe_then("kernel", move |c| async move { d(c.is_some()).await })).await;
+        assert!(!got);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A secret-marked operator call reaches its target and settles in the continuation.
+    #[tokio::test]
+    async fn the_operators_secret_call_settles_in_its_continuation() {
+        let (h, dir) = host("operator-secret");
+        let out = cps::run(|d| h.operator_secret_then("kernel", json!({"type": "reflect"}), &["token"], move |o| async move { d(o).await })).await;
+        assert!(Host::read(out.clone()).is_ok(), "{out:?}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// With no origin scope (a bare spawn) the agent's own call is nobody's and is refused.
+    #[tokio::test]
+    async fn an_agents_call_with_no_origin_scope_is_refused() {
+        let (h, dir) = host("agent-then");
+        let out = cps::agent_op(&h, "kernel", json!({"type": "reflect"})).await;
+        assert!(matches!(Host::read(out), Err(KernelErr::Refused(_))));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A secret-marked asker call with no asker is refused at once, like the plain one.
+    #[tokio::test]
+    async fn an_askers_secret_call_with_no_asker_is_refused_at_once() {
+        let (h, dir) = host("asker-secret");
+        let out = cps::run(|d| h.asker_secret_then(&None, "kernel", json!({"type": "reflect", "token": "s3cret"}), &["token"], move |o| async move { d(o).await })).await;
+        assert!(matches!(Host::read(out), Err(KernelErr::Refused(_))));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

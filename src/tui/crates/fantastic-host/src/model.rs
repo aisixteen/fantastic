@@ -334,3 +334,16 @@ mod tests {
         assert_eq!(ids, vec![("root", 0), ("a", 1), ("a1", 2), ("b", 1)]);
     }
 }
+
+#[cfg(test)]
+mod kind_tests {
+    use super::*;
+
+    #[test]
+    fn a_row_is_of_its_kind_only() {
+        let row = Row { kind: Some("call".into()), ..Row::default() };
+        assert!(row.kind_is("call"));
+        assert!(!row.kind_is("task"));
+        assert!(!Row::default().kind_is("call"), "a row with no kind is of none");
+    }
+}
