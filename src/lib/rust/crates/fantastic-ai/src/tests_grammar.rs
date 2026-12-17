@@ -385,8 +385,8 @@ fn off_the_not_a_tool_refusal_names_only_the_offered_tools() {
     let on = tool_call(Grammar::offering(true), &call).expect("on: a tool");
     assert_eq!(on.name, "line_summary");
     let off = tool_call(Grammar::offering(false), &call).expect_err("off: no tool");
-    assert!(off.contains("\"line_summary\" is not a tool"), "{off}");
-    assert!(off.contains("the tools are send, done, inquiry_answer, keep, stop."), "{off}");
+    assert!(off.contains("`line_summary` is not a tool"), "{off}");
+    assert!(off.contains("the tools are send, done, inquiry_answer, keep, stop;"), "{off}");
 }
 
 #[test]

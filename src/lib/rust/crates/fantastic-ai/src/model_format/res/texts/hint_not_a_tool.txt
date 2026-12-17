@@ -1,0 +1,4 @@
+{head} {reason}. {write}
+
+your block:
+{block}

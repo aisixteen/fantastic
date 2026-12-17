@@ -64,7 +64,9 @@ fn json_re(g: &Grammar) -> Regex {
 
 /// The placeholder for a destructive command's `command` and `args` (#255).
 /// Copied as it is, exec refuses it, so no harm comes of it.
-const LEFT_OUT: &str = "LEFT OUT — write the command yourself";
+const LEFT_OUT: &str = include_str!("model_format/res/texts/hint_left_out.txt");
+/// The line that opens a rewrite.
+const WRITE_IT: &str = include_str!("model_format/res/texts/hint_write_it.txt");
 
 fn strip_tags_re() -> &'static Regex {
     static R: OnceLock<Regex> = OnceLock::new();
@@ -166,9 +168,7 @@ pub(crate) fn left_out(payload: &[(String, Value)]) -> Option<(String, Args)> {
         })
         .collect();
     Some((
-        format!(
-            "careful: this command runs `{what}`, which changes state outside this task (a stash, reset, clean or force-push acts on the whole repository, and every worktree shares it; rm -rf deletes for good). It is left out of the form below: if you still mean it, write the command yourself, and prefer one that touches only your own files."
-        ),
+        fill(include_str!("model_format/res/texts/hint_careful.txt"), &[("what", what)]),
         shown,
     ))
 }
@@ -200,7 +200,7 @@ pub(crate) fn rewrite(d: &Dialect, call: &Call) -> Vec<String> {
         obj.map(|o| o.into_iter().collect()).unwrap_or_default()
     };
     match left_out(&payload_of(call)) {
-        None => written(d, call).map(|w| vec!["write it as:".to_string(), w]).unwrap_or_default(),
+        None => written(d, call).map(|w| vec![WRITE_IT.to_string(), w]).unwrap_or_default(),
         Some((careful, shown)) => {
             let mut c = call.clone();
             if let Value::Object(a) = &mut c.arguments {
@@ -219,7 +219,7 @@ pub(crate) fn rewrite(d: &Dialect, call: &Call) -> Vec<String> {
             }
             let mut v = vec![careful];
             if let Some(w) = written(d, &c) {
-                v.extend(["write it as:".to_string(), w]);
+                v.extend([WRITE_IT.to_string(), w]);
             }
             v
         }
@@ -616,22 +616,14 @@ pub fn check(answer: &str, ran: usize, d: &Dialect) -> Vec<String> {
         .collect();
     if total > MAX_REPORTS {
         if let Some(last) = reports.last_mut() {
-            last.push_str(&format!(
-                "\n({} more malformed calls not shown.)",
-                total - MAX_REPORTS
-            ));
+            last.push_str(&fill(include_str!("model_format/res/texts/hint_more.txt"), &[("n", &(total - MAX_REPORTS).to_string())]));
         }
     }
     if ran > 0 {
         let tail = if ran == 1 {
-            "The other call of this answer ran — its reply is in this batch; do not write it \
-             again."
-                .to_string()
+            include_str!("model_format/res/texts/hint_ran_one.txt").to_string()
         } else {
-            format!(
-                "The other {ran} calls of this answer ran — their replies are in this batch; do \
-                 not write them again."
-            )
+            fill(include_str!("model_format/res/texts/hint_ran_many.txt"), &[("ran", &ran.to_string())])
         };
         for r in &mut reports {
             r.push('\n');

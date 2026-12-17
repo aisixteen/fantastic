@@ -2155,7 +2155,7 @@ async fn a_call_with_no_target_is_reported_not_swallowed() {
     let pass2 = s.request(1);
     assert!(pass2.contains("a send names its target"), "{pass2}");
     assert!(
-        pass2.contains("\\\"target_id\\\": \\\"agent id\\\"") && pass2.contains("\\\"to\\\": [\\\"id\\\""),
+        pass2.contains("`target_id` (one agent id)") && pass2.contains("`to` (several recipients)"),
         "it must state the fix, not just the fault: {pass2}"
     );
 }
@@ -2259,9 +2259,9 @@ async fn a_verb_in_the_tool_slot_is_refused_by_name() {
         .result;
     assert!(until_passes(&s, 2).await, "the refusal never came back");
     let pass2 = s.request(1);
-    assert!(pass2.contains("\\\"reflect\\\" is not a tool"), "{pass2}");
+    assert!(pass2.contains("`reflect` is not a tool"), "{pass2}");
     assert!(
-        pass2.contains("goes in \\\"type\\\" inside \\\"payload\\\""),
+        pass2.contains("goes in `type` inside `payload`"),
         "it must show where the verb goes: {pass2}"
     );
     assert!(
@@ -7434,11 +7434,11 @@ async fn an_inline_send_is_refused_and_nothing_reaches_the_target() {
     );
     let pass_req = s.request(1);
     assert!(
-        crate::tests::has(&pass_req, "\"target_id\" directly in the arguments"),
+        crate::tests::has(&pass_req, "`target_id` stands directly in the arguments"),
         "{pass_req}"
     );
     assert!(
-        crate::tests::has(&pass_req, "a send has \"routing\" (where it goes) and \"payload\" (the verb and its arguments)"),
+        crate::tests::has(&pass_req, "a send has `routing` (where it goes) and `payload` (the verb and its arguments)"),
         "the refusal shows the routing form: {pass_req}"
     );
     assert!(

@@ -20,12 +20,16 @@ pub(crate) enum Fault {
     NoArguments,
     /// The call is written in another call form.
     OtherForm,
+    /// The call names no tool of the chat.
+    NotATool,
+    /// The call names a tool and its arguments are refused.
+    Arguments,
 }
 
 impl Fault {
     /// Every fault, in declaration order.
     #[cfg(test)]
-    pub(crate) const ALL: [Fault; 4] = [Fault::BrokenBody, Fault::Unclosed, Fault::NoArguments, Fault::OtherForm];
+    pub(crate) const ALL: [Fault; 6] = [Fault::BrokenBody, Fault::Unclosed, Fault::NoArguments, Fault::OtherForm, Fault::NotATool, Fault::Arguments];
 
     /// The fault's id.
     #[cfg(test)]
@@ -35,6 +39,8 @@ impl Fault {
             Self::Unclosed => "unclosed",
             Self::NoArguments => "no_arguments",
             Self::OtherForm => "other_form",
+            Self::NotATool => "not_a_tool",
+            Self::Arguments => "arguments",
         }
     }
 
@@ -45,6 +51,18 @@ impl Fault {
             Self::Unclosed => include_str!("res/texts/hint_unclosed.txt"),
             Self::NoArguments => include_str!("res/texts/hint_no_arguments.txt"),
             Self::OtherForm => include_str!("res/texts/hint_other_form.txt"),
+            Self::NotATool => include_str!("res/texts/hint_not_a_tool.txt"),
+            Self::Arguments => include_str!("res/texts/hint_arguments.txt"),
+        }
+    }
+
+    /// The fault of a call [`crate::tool_parse::from_call::tool_call`] refused: no tool of
+    /// the grammar is named, or one is and its arguments are not accepted.
+    pub(crate) fn of_refusal(g: &crate::grammar::Grammar, call: &Call) -> Self {
+        if g.tool_id(&call.name).is_none() {
+            Self::NotATool
+        } else {
+            Self::Arguments
         }
     }
 
@@ -87,9 +105,23 @@ pub(crate) fn skeleton_call(d: &Dialect) -> Call {
     Call { name: g.tool("send").into(), arguments: Value::Object(args) }
 }
 
+/// The shape a refused call is told to write instead, when it is not a send: a `stop` is
+/// written with its reason in the hole of `res/texts/hint_skeleton.json`.
+pub(crate) fn shape_of(d: &Dialect, call: &Call) -> Option<String> {
+    let g = d.grammar;
+    if g.tool_id(&call.name) != Some("stop") {
+        return None;
+    }
+    let holes: Value = serde_json::from_str(include_str!("res/texts/hint_skeleton.json")).expect("the skeleton resource is JSON");
+    let mut args = Map::new();
+    args.insert("reason".into(), holes.get("reason").cloned().unwrap_or(Value::Null));
+    let stop = written(d, &Call { name: g.tool("stop").into(), arguments: Value::Object(args) });
+    Some(fill(include_str!("res/texts/hint_shape.txt"), &[("skeleton", &stop)]))
+}
+
 /// One call, written in `d`'s form; empty when its template refuses it (the refusal is the
 /// pass's fault, recorded by the dialect layer).
-fn written(d: &Dialect, call: &Call) -> String {
+pub(crate) fn written(d: &Dialect, call: &Call) -> String {
     match (d.render)(std::slice::from_ref(call)) {
         Ok(w) => w,
         Err(e) => {

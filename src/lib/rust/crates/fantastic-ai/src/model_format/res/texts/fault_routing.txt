@@ -1,1 +1,1 @@
-[malformed call — nothing ran] a send needs "routing", an object naming where it goes: "routing": {"target_id": "agent id"}.
+a send needs `{routing}`, an object naming where it goes, with the agent id in `{target_id}`

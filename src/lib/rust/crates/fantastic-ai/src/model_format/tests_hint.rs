@@ -17,6 +17,19 @@ fn block(id: &str, routing: &str) -> String {
     }
 }
 
+/// One call of the form `id` named `name`; its only argument, `payload` (XML) or the whole
+/// arguments object (JSON), is `args`.
+fn call_of(name: &str, args: &str, id: &str) -> String {
+    let g = Grammar::shipped();
+    if id == DEFAULT_ID {
+        format!("{{\"name\":\"{name}\",\"arguments\":{args}}}")
+    } else if name == "send" {
+        format!("{}send{}\n{}payload{}{args}{}\n{}", g.call_open(), g.name_close(), g.argument_open(), g.name_close(), g.argument_close(), g.call_close())
+    } else {
+        format!("{}{name}{}\n{}", g.call_open(), g.name_close(), g.call_close())
+    }
+}
+
 /// The call syntax of the other form: a JSON call object, or an XML call opener.
 fn foreign_syntax(id: &str) -> &'static str {
     if id == DEFAULT_ID {
@@ -44,6 +57,10 @@ fn cases() -> Vec<Case> {
         Case { fault: Fault::Unclosed, json: String::new(), xml: format!("{}send{}\n", g.call_open(), g.name_close()) },
         // a call that names its tool and holds no arguments: only the JSON form can write it
         Case { fault: Fault::NoArguments, json: "{\"name\":\"send\"}".into(), xml: String::new() },
+        // a name that is no tool
+        Case { fault: Fault::NotATool, json: call_of("nope", "{}", DEFAULT_ID), xml: call_of("nope", "{}", XML_ID) },
+        // a send with no routing: the arguments are refused
+        Case { fault: Fault::Arguments, json: call_of("send", "{\"payload\":{\"type\":\"reflect\"}}", DEFAULT_ID), xml: call_of("send", "{\"type\":\"reflect\"}", XML_ID) },
     ]
 }
 
@@ -64,7 +81,10 @@ fn every_fault_in_both_forms_gives_the_same_fields() {
             seen += 1;
             let bad = read(raw, of(id)).bad.unwrap_or_else(|| panic!("{} / {id}: no report", case.fault.id()));
             let at = format!("{} / {id}: {bad}", case.fault.id());
-            assert!(bad.starts_with("[malformed call — nothing ran] line 1, col "), "the head and the position: {at}");
+            assert!(bad.starts_with("[malformed call — nothing ran]"), "the head: {at}");
+            if id == DEFAULT_ID || !matches!(case.fault, Fault::NotATool | Fault::Arguments) {
+                assert!(bad.contains(" line 1, col "), "the position: {at}");
+            }
             assert!(bad.contains(&lead(case.fault)), "the fault's own words: {at}");
             assert!(bad.contains("\n\nyour block:\n"), "the model's block is shown: {at}");
             assert!(!bad.contains(foreign_syntax(id)), "no syntax of the other form: {at}");
@@ -78,7 +98,7 @@ fn every_fault_in_both_forms_gives_the_same_fields() {
             }
         }
     }
-    assert_eq!(seen, 6);
+    assert_eq!(seen, 10);
 }
 
 #[test]

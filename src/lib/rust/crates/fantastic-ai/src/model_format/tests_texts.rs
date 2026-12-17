@@ -101,7 +101,7 @@ fn a_tool_that_is_not_one_is_refused_by_name() {
     let r = read(&raw, of(DEFAULT));
     let bad = r.bad.expect("reported");
     assert!(bad.contains("write"), "{bad}");
-    let want = fill(FAULT_NOT_A_TOOL, &[("name", "write"), ("tools", &crate::tool_parse::TOOLS.join(", "))]);
+    let want = crate::tool_parse::from_call::keyed(Grammar::shipped(), FAULT_NOT_A_TOOL, &[("name", "write"), ("tools", &crate::tool_parse::TOOLS.join(", "))]);
     assert!(bad.contains(&want), "{bad}");
 }
 

@@ -11,6 +11,7 @@ use serde_json::json;
 use super::{calls_of, render_call};
 use crate::dialect::Call;
 use crate::model_format::read::read;
+use crate::tool_parse::from_call::keyed;
 use crate::model_format::texts::{FAULT_NOT_A_TOOL, FAULT_NO_TARGET};
 use crate::model_format::{fill, of, DEFAULT};
 
@@ -43,7 +44,7 @@ fn the_report_is_one_composed_sentence_and_the_block() {
 #[test]
 fn the_body_delivered_to_the_model_is_plain_text() {
     let bad = bad_of(&send(json!({"routing": {"reply_to": "self"}, "payload": {"type": "reflect"}}))).expect("reported");
-    assert!(bad.starts_with("[malformed call — nothing ran] a send names its target"), "{bad}");
+    assert!(bad.starts_with("[malformed call — nothing ran]") && bad.contains("a send names its target"), "{bad}");
     assert!(!bad.starts_with('{'));
 }
 
@@ -57,10 +58,10 @@ fn every_broken_call_gets_its_own_report() {
         render_call(Grammar::shipped(), &Call { name: "nope".into(), arguments: json!({"target_id": "n"}) })
     );
     let bad = bad_of(&text).expect("reported");
-    let parts: Vec<&str> = bad.split("\n\n").collect();
+    let parts: Vec<&str> = bad.split("[malformed call").skip(1).collect();
     assert_eq!(parts.len(), 2, "{bad}");
     assert!(parts[0].contains("a send names its target"), "{bad}");
-    assert!(parts[1].contains("\"nope\" is not a tool"), "{bad}");
+    assert!(parts[1].contains("`nope` is not a tool"), "{bad}");
 }
 
 /// A pass that parsed is silent: nothing to report, nothing to nudge.
@@ -77,9 +78,9 @@ fn a_good_pass_reports_nothing() {
 #[test]
 fn the_reader_words_reach_the_model_verbatim() {
     let no_target = bad_of(&send(json!({"routing": {"reply_to": "self"}, "payload": {"type": "reflect"}}))).expect("reported");
-    assert_eq!(no_target, FAULT_NO_TARGET);
+    assert!(no_target.contains(&keyed(Grammar::shipped(), FAULT_NO_TARGET, &[])), "{no_target}");
     let not_a_tool = bad_of(&render_call(Grammar::shipped(), &Call { name: "nope".into(), arguments: json!({}) })).expect("reported");
-    assert_eq!(not_a_tool, fill(FAULT_NOT_A_TOOL, &[("name", "nope"), ("tools", &super::TOOLS.join(", "))]));
+    assert!(not_a_tool.contains(&keyed(Grammar::shipped(), FAULT_NOT_A_TOOL, &[("name", "nope"), ("tools", &super::TOOLS.join(", "))])), "{not_a_tool}");
 }
 
 /// A trailing code fence after the last call is prose, not a call: the calls before it
@@ -161,7 +162,8 @@ fn a_good_native_pass_reports_nothing() {
 fn a_native_call_with_no_target_gets_the_readers_sentence() {
     for id in NATIVE {
         let raw = native(id, &[call_of("send", json!({"routing": {"reply_to": "self"}, "payload": {"type": "reflect"}}))]);
-        assert_eq!(native_bad(id, &raw).as_deref(), Some(FAULT_NO_TARGET), "{id}: {raw}");
+        let bad = native_bad(id, &raw).unwrap_or_default();
+        assert!(bad.contains(&keyed(Grammar::shipped(), FAULT_NO_TARGET, &[])), "{id}: {bad}");
         assert!(calls_of(Grammar::shipped(), &read(&raw, of(id)).text).is_empty(), "{id}");
     }
 }
@@ -171,8 +173,9 @@ fn a_native_call_with_no_target_gets_the_readers_sentence() {
 fn a_native_call_that_is_no_tool_is_refused_by_name() {
     for id in NATIVE {
         let raw = native(id, &[call_of("nope", json!({}))]);
-        let want = fill(FAULT_NOT_A_TOOL, &[("name", "nope"), ("tools", &super::TOOLS.join(", "))]);
-        assert_eq!(native_bad(id, &raw), Some(want), "{id}: {raw}");
+        let want = keyed(Grammar::shipped(), FAULT_NOT_A_TOOL, &[("name", "nope"), ("tools", &super::TOOLS.join(", "))]);
+        let bad = native_bad(id, &raw).unwrap_or_default();
+        assert!(bad.contains(&want), "{id}: {bad}");
     }
 }
 
@@ -188,10 +191,10 @@ fn every_broken_native_call_gets_its_own_report() {
             ],
         );
         let bad = native_bad(id, &raw).expect("reported");
-        let parts: Vec<&str> = bad.split("\n\n").collect();
+        let parts: Vec<&str> = bad.split("[malformed call").skip(1).collect();
         assert_eq!(parts.len(), 2, "{id}: {bad}");
         assert!(parts[0].contains("a send names its target"), "{id}: {bad}");
-        assert!(parts[1].contains("\"nope\" is not a tool"), "{id}: {bad}");
+        assert!(parts[1].contains("`nope` is not a tool"), "{id}: {bad}");
     }
 }
 
