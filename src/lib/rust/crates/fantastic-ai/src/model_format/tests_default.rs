@@ -149,10 +149,10 @@ fn roundtrip_stop() {
 #[test]
 fn golden_tool_list() {
     let r = read(&render_call(Grammar::shipped(), &call("grep", json!({}))), of(DEFAULT)).bad.expect("a refusal");
-    assert!(r.contains(&format!("the tools are {}.", TOOLS.join(", "))), "{r}");
+    assert!(r.contains(&format!("the tools are {};", TOOLS.join(", "))), "{r}");
     assert_eq!(TOOLS.len(), 6);
     assert_eq!(TOOLS.last(), Some(&"stop"));
-    assert!(r.contains("the tools are send, done, inquiry_answer, keep, line_summary, stop."), "{r}");
+    assert!(r.contains("the tools are send, done, inquiry_answer, keep, line_summary, stop;"), "{r}");
 }
 
 // R9: the render is the identity on a recorded history, and the type is registered
@@ -265,10 +265,10 @@ fn marker_in_bytes() {
 fn not_a_tool() {
     let text = render_call(Grammar::shipped(), &call("grep", json!({"query": "x"})));
     let r = report_head(&text).expect("reported");
-    assert!(r.contains("\"grep\" is not a tool"), "{r}");
+    assert!(r.contains("`grep` is not a tool"), "{r}");
     let whole = read(&text, of(DEFAULT)).bad.expect("reported");
-    assert!(whole.contains(&format!("the tools are {}.", TOOLS.join(", "))), "{whole}");
-    assert!(whole.contains("keep, line_summary, stop."), "{whole}");
+    assert!(whole.contains(&format!("the tools are {};", TOOLS.join(", "))), "{whole}");
+    assert!(whole.contains("keep, line_summary, stop;"), "{whole}");
 }
 
 // S25: the reason's report is the resource's, and shows the call to write
@@ -276,7 +276,7 @@ fn not_a_tool() {
 fn the_stop_report_shows_the_call_to_write() {
     let r = read(&render_call(Grammar::shipped(), &call("stop", json!({}))), of(DEFAULT)).bad.expect("reported");
     assert!(r.starts_with("[malformed call — nothing ran] "), "{r}");
-    assert!(r.contains(r#"{"name":"stop","arguments":{"reason":"#), "{r}");
+    assert!(r.contains("a stop needs a reason") && r.contains(r#"{"name":"stop","arguments":{"reason":"#), "{r}");
 }
 
 // The how-to teaches `stop` in its section on ending an answer, after `done` (1.8)
@@ -418,8 +418,8 @@ fn a_line_summary_call_reads_as_a_tool_only_where_the_record_offers_it() {
     assert_eq!(on.bad, None, "on");
     let off = read(text, super::offering(DEFAULT, false));
     let bad = off.bad.expect("off: the answer is re-asked");
-    assert!(bad.contains("\"line_summary\" is not a tool"), "{bad}");
-    assert!(bad.contains("the tools are send, done, inquiry_answer, keep, stop."), "{bad}");
+    assert!(bad.contains("`line_summary` is not a tool"), "{bad}");
+    assert!(bad.contains("the tools are send, done, inquiry_answer, keep, stop;"), "{bad}");
     // the whole set is still `of`'s: a stored text reads every tool
     assert!(std::ptr::eq(of(DEFAULT), super::offering(DEFAULT, true)));
 }

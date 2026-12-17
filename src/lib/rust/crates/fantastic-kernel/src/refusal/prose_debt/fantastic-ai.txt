@@ -14,17 +14,10 @@ audit.rs: the chat's folder is not there
 cache_usage.rs: cache_usage: no one asked
 caching.rs: caching={} is not one of the legal values: {}
 caching.rs: cache_primer_until={} must be a row id (a positive int)
-call_check.rs: LEFT OUT — write the command yourself
 call_check.rs: git stash
 call_check.rs: git reset --hard
 call_check.rs: git clean -f
 call_check.rs: git push --force
-call_check.rs: careful: this command runs `{what}`, which changes state outside this task (a stash, reset, clean or force-push acts on the whole repository, and every worktree shares it; rm -rf deletes for good). It is left out of the form below: if you still mean it, write the command yourself, and prefer one that touches only your own files.
-call_check.rs: write it as:
-call_check.rs: write it as:
-call_check.rs: \n({} more malformed calls not shown.)
-call_check.rs: The other call of this answer ran — its reply is in this batch; do not write it again.
-call_check.rs: The other {ran} calls of this answer ran — their replies are in this batch; do not write them again.
 credentials.rs: the key was read for {}, not for {}
 credentials.rs: {backend}: credential {} in {}: {} is not a legal HTTP header value (a control or non-ASCII character, or whitespace at an edge) — store it again without
 credentials.rs: {backend}: no `credentials` on {id} — name the key's credential store and ref (update_agent {id} credentials={{store: <id>, ref: <ref>}})

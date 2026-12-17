@@ -47,6 +47,18 @@ fn malformed(d: &Dialect, reason: &str, raw: &str, start: usize, end: usize, rew
     hint::report(d, Fault::of_reason(reason), reason, Some(position(d, raw, start, end)), &raw[start..end], rewritten)
 }
 
+/// The report of a call that parsed and that no tool of the chat accepts: the refusal's
+/// words (`reason`), the call shown as the model wrote it (`block`, with where it starts) or,
+/// when only the parsed call is known, written in the chat's form.
+fn refused(d: &Dialect, call: &dialect::Call, reason: &str, block: Option<(&str, (usize, usize))>) -> String {
+    let fault = Fault::of_refusal(d.grammar, call);
+    let shape = hint::shape_of(d, call);
+    match block {
+        Some((text, at)) => hint::report(d, fault, reason, Some(at), text, shape.as_deref()),
+        None => hint::report(d, fault, reason, None, &hint::written(d, call), shape.as_deref()),
+    }
+}
+
 /// Read the finished answer `raw` for a pass of `decl`.
 #[cfg(test)]
 pub(crate) fn read(raw: &str, decl: &Decl) -> Read {
@@ -83,8 +95,8 @@ fn ours(raw: &str, d: &Dialect) -> Read {
         match &s.found.body {
             Body::Bad(fault) => blocks.push(malformed(d, fault, raw, s.found.start, s.found.end, None)),
             Body::Call(c) => {
-                if let Err(fault) = tool_call(g, c) {
-                    blocks.push(fault);
+                if let Err(reason) = tool_call(g, c) {
+                    blocks.push(refused(d, c, &reason, Some((&raw[s.found.start..s.found.end], position(d, raw, s.found.start, s.found.end)))));
                 }
             }
             Body::Open => {}
@@ -191,8 +203,8 @@ fn theirs_guarded(raw: &str, d: &Dialect, bound: bool) -> Read {
     let (prose, own) = crate::call_check::other_form(d, &prose);
     let mut blocks: Vec<String> = own;
     for c in &calls {
-        if let Err(fault) = tool_call(g, c) {
-            blocks.push(fault);
+        if let Err(reason) = tool_call(g, c) {
+            blocks.push(refused(d, c, &reason, None));
         }
     }
     blocks.extend(crate::call_check::check(&prose, 0, d));

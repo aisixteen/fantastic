@@ -20,18 +20,32 @@ use crate::model_format::texts::{
     FAULT_SEND_ARGS, FAULT_STOP_REASON,
 };
 
+/// A refusal's text with the key names of `g` filled in (`{routing}`, `{payload}`, `{type}`,
+/// `{target_id}`, `{to}`) and `extra`: the texts spell no key of their own (#1159).
+pub(crate) fn keyed(g: &Grammar, text: &str, extra: &[(&str, &str)]) -> String {
+    let mut values: Vec<(&str, &str)> = extra.to_vec();
+    values.extend([
+        ("routing", g.key("routing")),
+        ("payload", g.key("payload")),
+        ("type", "type"),
+        ("target_id", g.route("target_id")),
+        ("to", g.route("to")),
+    ]);
+    fill(text, &values)
+}
+
 /// `call`, written in the grammar `g`, as the router's call, or the fault that refuses it.
 pub fn tool_call(g: &Grammar, call: &Call) -> Result<ToolCall, String> {
     let written = call.name.as_str();
     let Some(name) = g.tool_id(written) else {
-        return Err(fill(FAULT_NOT_A_TOOL, &[("name", written), ("tools", &g.tools().join(", "))]));
+        return Err(keyed(g, FAULT_NOT_A_TOOL, &[("name", written), ("tools", &g.tools().join(", "))]));
     };
     let Value::Object(args) = &call.arguments else {
-        return Err(FAULT_ARGS_SHAPE.to_string());
+        return Err(keyed(g, FAULT_ARGS_SHAPE, &[]));
     };
     if name != "send" {
         if name == "stop" && !has_text(args.get("reason")) {
-            return Err(FAULT_STOP_REASON.to_string());
+            return Err(keyed(g, FAULT_STOP_REASON, &[]));
         }
         return Ok(ToolCall::new(name, args.clone()));
     }
@@ -42,23 +56,20 @@ pub fn tool_call(g: &Grammar, call: &Call) -> Result<ToolCall, String> {
 fn send(g: &Grammar, args: &Map<String, Value>) -> Result<ToolCall, String> {
     let (routing_key, payload_key) = (g.key("routing"), g.key("payload"));
     if let Some(k) = args.keys().find(|k| *k != routing_key && *k != payload_key) {
-        return Err(fill(FAULT_SEND_ARGS, &[("key", k.as_str())]));
+        return Err(keyed(g, FAULT_SEND_ARGS, &[("key", k.as_str())]));
     }
     let Some(Value::Object(written)) = args.get(routing_key) else {
-        return Err(FAULT_ROUTING.to_string());
+        return Err(keyed(g, FAULT_ROUTING, &[]));
     };
     if let Some(k) = written.keys().find(|k| g.route_id(k).is_none()) {
-        return Err(fill(
-            FAULT_ROUTING_KEY,
-            &[("key", k.as_str()), ("fields", g.routes().join(", ").as_str())],
-        ));
+        return Err(keyed(g, FAULT_ROUTING_KEY, &[("key", k.as_str()), ("fields", g.routes().join(", ").as_str())]));
     }
     // the routing under its ids
     let routing: Map<String, Value> = written.iter().filter_map(|(k, v)| g.route_id(k).map(|id| (id.to_string(), v.clone()))).collect();
     let payload = match args.get(payload_key) {
         None => Map::new(),
         Some(Value::Object(p)) => p.clone(),
-        Some(_) => return Err(FAULT_PAYLOAD.to_string()),
+        Some(_) => return Err(keyed(g, FAULT_PAYLOAD, &[])),
     };
     let target = match routing.get("target_id") {
         Some(Value::String(s)) => (!s.trim().is_empty()).then(|| Value::String(s.trim().to_string())),
@@ -68,7 +79,7 @@ fn send(g: &Grammar, args: &Map<String, Value>) -> Result<ToolCall, String> {
     };
     let to = normalize_to(routing.get("to").cloned());
     if target.is_none() && !to.as_ref().is_some_and(given) {
-        return Err(FAULT_NO_TARGET.to_string());
+        return Err(keyed(g, FAULT_NO_TARGET, &[]));
     }
     let mut out = Map::new();
     if let Some(t) = target {

@@ -1621,11 +1621,9 @@ mod tests {
         let raw = r#"{"name":"send","arguments":{"routing":{"reply_to":"self"},"payload":{"type":"reflect"}}}"#;
         let read = crate::model_format::read::read(raw, crate::model_format::of(crate::model_format::DEFAULT));
         let bad = read.bad.expect("one unreadable call is one report");
-        assert!(
-            bad.starts_with("[malformed call \u{2014} nothing ran] a send names its target"),
-            "verbatim prefix: {bad:?}"
-        );
-        assert_eq!(bad, crate::model_format::texts::FAULT_NO_TARGET, "verbatim sentence");
+        assert!(bad.starts_with("[malformed call \u{2014} nothing ran] line 1, col 1:"), "head: {bad:?}");
+        let want = crate::tool_parse::from_call::keyed(crate::grammar::Grammar::shipped(), crate::model_format::texts::FAULT_NO_TARGET, &[]);
+        assert!(bad.contains(&want), "verbatim sentence: {bad:?}");
     }
 
     /// `target` is accepted beside `target_id`: an absent `target_id` yields to

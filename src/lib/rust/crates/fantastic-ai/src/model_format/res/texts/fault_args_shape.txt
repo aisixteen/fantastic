@@ -1,1 +1,1 @@
-[malformed call — nothing ran] the call's arguments are one JSON object: {"key": value, …}.
+the arguments of a call are one object of named values

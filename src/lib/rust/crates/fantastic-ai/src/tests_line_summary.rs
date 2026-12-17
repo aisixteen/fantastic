@@ -196,7 +196,8 @@ async fn not_offered_the_call_is_refused_reflect_has_no_line_and_the_prompt_no_l
     assert!(until_passes(&s, 2).await);
     // record-aware reading (#709 item 2): the answer is read in the grammar without the
     // call, so it is no tool there, and the refusal lists only the offered tools
-    let off = crate::model_format::fill(
+    let off = crate::tool_parse::from_call::keyed(
+        crate::grammar::Grammar::shipped(),
         crate::model_format::texts::FAULT_NOT_A_TOOL,
         &[("name", "line_summary"), ("tools", "send, done, inquiry_answer, keep, stop")],
     );

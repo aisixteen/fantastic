@@ -1,1 +1,1 @@
-[malformed call — nothing ran] "{name}" is not a tool — the tools are {tools}. A VERB goes in "type" inside "payload" of a send.
+`{name}` is not a tool — the tools are {tools}; a verb goes in `{type}` inside `{payload}` of a send
