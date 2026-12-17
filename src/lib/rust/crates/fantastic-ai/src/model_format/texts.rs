@@ -33,6 +33,10 @@ pub(crate) const HOWTO_CONTEXT: &str = include_str!("res/texts/howto_context.txt
 pub(crate) const HOWTO_TITLES: &str = include_str!("res/texts/howto_titles.txt");
 /// Replies as rows, when the record sets `context_async` (`_ASYNC_HOWTO`).
 pub(crate) const HOWTO_ASYNC: &str = include_str!("res/texts/howto_async.txt");
+/// The digest of a reply held in RAM instead of inlined: `{size}`, `{cap_mb}`, `{origin}`, `{pid}`.
+pub(crate) const BODY_HELD: &str = include_str!("res/texts/body_held.txt");
+/// What a grep answers for a held body dropped past the cap: `{pid}`, `{cap_mb}`.
+pub(crate) const BODY_GONE: &str = include_str!("res/texts/body_gone.txt");
 /// The markers, in the reply notation: each names its row's id and the `recall` call.
 pub(crate) const MARKERS: Markers = Markers {
     folded_reply: include_str!("res/texts/marker_folded_reply.txt"),
@@ -102,7 +106,12 @@ pub(crate) fn texts(s: Section) -> &'static str {
         Section::Reflect => HOWTO_REFLECT,
         Section::Context => HOWTO_CONTEXT,
         Section::Titles => HOWTO_TITLES,
-        Section::Async => HOWTO_ASYNC,
+        Section::Async => {
+            static ASYNC: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+            ASYNC.get_or_init(|| {
+                HOWTO_ASYNC.replace("{cap_mb}", &(crate::memory::HELD_BODIES_CAP / (1024 * 1024)).to_string())
+            })
+        }
         Section::Working => HOWTO_WORKING,
         Section::StopReason => STOP_REASON,
         Section::NoCall => REPORT_NO_CALL,

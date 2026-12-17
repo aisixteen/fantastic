@@ -169,7 +169,6 @@ route.rs: [exec job
 route.rs: reply_to={} names no agent, so nothing was dispatched to {}. `reply_to` is where this call's reply goes (left out: back to you) and never reaches the target — an argument of the target's verb needs the name its docs give.
 route.rs: text or an integer
 route.rs: your message to {} hit its {}s deadline \u{2192} dead letter {pid}; resend or drop
-route.rs: (settled, {size} bytes — NOT inlined, held in memory only until this agent restarts. origin: {}. To find a line in it: send yourself {{\"type\":\"grep\",\"query\":\"substring\",\"ids\":[{}]}})
 route.rs: [your own pass \u{b7} dead letter {}] a reply or reminder on its way to you was cut before you read it
 route.rs: [restart] The kernel stopped while this work was in flight, and a new kernel started on the same records. What was in flight cannot finish; each is a dead letter now:\n{}\nGo on from here.
 row_attrs.rs: save_history: the attributes of row {} in the store of {} are {size} bytes, over the cap of {ATTRIBUTES_CAP} (parts excluded)
