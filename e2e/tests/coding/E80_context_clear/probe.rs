@@ -96,17 +96,20 @@ async fn ask(k: &HostKernel, text: &str, timeout: f64) -> Result<()> {
 
 /// The agent's THREAD as the model sees it — the `history` verb, every runtime.
 async fn thread(k: &HostKernel) -> Result<Vec<Value>> {
-    let (mut out, mut after) = (Vec::new(), None::<Value>);
+    // the newest page first, then back with `before`: each older page goes in front
+    let (mut out, mut before) = (Vec::new(), None::<Value>);
     loop {
         let mut p = json!({"type": "history", "limit": 200});
-        if let Some(a) = &after {
-            p["after"] = a.clone();
+        if let Some(b) = &before {
+            p["before"] = b.clone();
         }
         let r = fantastic_e2e::ai::wire::send(k, AI, p).await?;
         let Some(rows) = r["rows"].as_array() else { return Err(format!("history refused: {r}").into()) };
-        out.extend(rows.iter().cloned());
-        after = Some(r["next"].clone()).filter(fantastic_e2e::value::truthy);
-        if after.is_none() {
+        let mut page: Vec<Value> = rows.clone();
+        page.extend(out);
+        out = page;
+        before = Some(r["next"].clone()).filter(fantastic_e2e::value::truthy);
+        if before.is_none() {
             return Ok(out);
         }
     }

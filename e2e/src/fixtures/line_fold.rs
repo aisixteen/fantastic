@@ -273,15 +273,18 @@ impl Rig {
             let first = self.hk.send(AI, q.clone()).await?.data;
             let mut rows: Vec<Value> = first["rows"].as_array().cloned().unwrap_or_default();
             let mut h = first.clone();
+            // the newest page first; `next` pages back (`before`), so each older
+            // page goes in front and the rows stay oldest first
             while !h["next"].is_null() {
                 let mut q2 = q.clone();
-                q2["after"] = h["next"].clone();
+                q2["before"] = h["next"].clone();
                 h = self.hk.send(AI, q2).await?.data;
-                let got = h["rows"].as_array().cloned().unwrap_or_default();
+                let mut got = h["rows"].as_array().cloned().unwrap_or_default();
                 if got.is_empty() {
                     break;
                 }
-                rows.extend(got);
+                got.extend(rows);
+                rows = got;
             }
             Ok::<_, crate::Error>((rows, first))
         };

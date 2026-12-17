@@ -918,13 +918,20 @@ async fn the_totals_of_a_scripted_run_validate_against_the_request_and_the_provi
     }
 
     // 5. `history` and `rows` return it whole; the request holds none of it
-    let h = ask(&kernel, &agent, json!({"type": "history"})).await;
-    let digests: Vec<&Value> = h["rows"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .filter(|d| d["role"] == "assistant")
-        .collect();
+    // (every page: the newest first, then back with `before`)
+    let mut all: Vec<Value> = Vec::new();
+    let mut args = json!({"type": "history"});
+    loop {
+        let h = ask(&kernel, &agent, args.clone()).await;
+        let mut page = h["rows"].as_array().cloned().unwrap_or_default();
+        page.extend(all);
+        all = page;
+        match h["next"].as_i64() {
+            Some(n) => args = json!({"type": "history", "before": n}),
+            None => break,
+        }
+    }
+    let digests: Vec<&Value> = all.iter().filter(|d| d["role"] == "assistant").collect();
     for (d, a) in digests.iter().zip(&answers) {
         assert_eq!(d["attributes"], a["attributes"]);
     }

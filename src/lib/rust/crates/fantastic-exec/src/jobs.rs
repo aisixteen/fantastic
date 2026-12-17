@@ -16,6 +16,14 @@ use tokio::io::{AsyncBufReadExt, BufReader};
 /// read RAISES, and the pump reports the raise as the job's stderr.
 const LINE_LIMIT: usize = 16 * 1024 * 1024; 
 
+/// How often a pipe job's live `progress` goes out, per stream. A program can print
+/// far faster than any view reads: one event per line pinned a kernel worker and
+/// flooded every watcher. A line inside the window is held and replaces the held
+/// one; the newest goes out when the window closes or the stream ends, so the last
+/// line is always seen. Every line still reaches the job's ring, its counter and
+/// its monitors: `tail` and `grep` read them all.
+const PROGRESS_EVERY: std::time::Duration = std::time::Duration::from_millis(100);
+
 /// The text a read raises past [`LINE_LIMIT`], verbatim.
 const LINE_LIMIT_ERROR: &str = "Separator is not found, and chunk exceed the limit";
 
@@ -298,6 +306,7 @@ async fn read_stream<R: tokio::io::AsyncRead + Unpin>(
     counter: Arc<Mutex<Counter>>,
 ) -> Result<(), ()> {
     let mut rd = BufReader::with_capacity(LINE_LIMIT, reader);
+    let mut pace = Pace::default();
     loop {
         // One line, assembled a buffered chunk at a time so the LIMIT is checked as
         // the data arrives — the whole point of it is that an unterminated stream is
@@ -305,7 +314,20 @@ async fn read_stream<R: tokio::io::AsyncRead + Unpin>(
         let mut raw: Vec<u8> = Vec::new();
         let mut eof = false;
         loop {
-            let chunk = match rd.fill_buf().await {
+            // a held line goes out when its window closes, even while the program
+            // prints nothing more (`fill_buf` is cancel safe: a lost race reads nothing)
+            let read = match pace.due() {
+                Some(at) => tokio::select! {
+                    r = rd.fill_buf() => Some(r),
+                    () = tokio::time::sleep_until(at) => None,
+                },
+                None => Some(rd.fill_buf().await),
+            };
+            let Some(read) = read else {
+                pace.flush(&kernel, &owner).await;
+                continue;
+            };
+            let chunk = match read {
                 Ok(c) => c,
                 Err(_) => &[][..],
             };
@@ -325,11 +347,13 @@ async fn read_stream<R: tokio::io::AsyncRead + Unpin>(
                 // while the child goes on writing blocks it: nobody
                 // reads, and a pipe left unread blocks the child's next write, so
                 // the process never exits and `wait()` never returns.
+                pace.flush(&kernel, &owner).await;
                 drain_to_eof(&mut rd).await;
                 return Err(());
             }
         }
         if raw.is_empty() {
+            pace.flush(&kernel, &owner).await;
             return Ok(());
         }
         let text = String::from_utf8_lossy(&raw).into_owned();
@@ -351,14 +375,53 @@ async fn read_stream<R: tokio::io::AsyncRead + Unpin>(
                 crate::tail::line_ring_add(j, n, stream, &line);
             }
         }
-        kernel
-            .emit(
-                &owner,
-                json!({"type": "progress", "job_id": job_id.get(), "n": n, "line": line, "stream": stream}),
-            )
-            .await;
+        // QUIET: watchers get it, the state stream does not (as a streaming
+        // `part_delta`): every tap re-framed every line
+        pace.offer(
+            &kernel,
+            &owner,
+            json!({"type": "progress", "job_id": job_id.get(), "n": n, "line": line, "stream": stream}),
+        )
+        .await;
         if eof {
+            pace.flush(&kernel, &owner).await;
             return Ok(());
+        }
+    }
+}
+
+/// One stream's `progress` pacing ([`PROGRESS_EVERY`]): when the last event went
+/// out, and the newest line held since.
+#[derive(Default)]
+struct Pace {
+    sent: Option<tokio::time::Instant>,
+    held: Option<Value>,
+}
+
+impl Pace {
+    /// When the held line is due; `None` when nothing is held.
+    fn due(&self) -> Option<tokio::time::Instant> {
+        self.held.as_ref()?;
+        self.sent.map(|t| t + PROGRESS_EVERY)
+    }
+
+    /// A new line: out now when the window is open, else held in place of the last.
+    async fn offer(&mut self, kernel: &Arc<Kernel>, owner: &AgentId, ev: Value) {
+        let now = tokio::time::Instant::now();
+        if self.sent.is_some_and(|t| now < t + PROGRESS_EVERY) {
+            self.held = Some(ev);
+            return;
+        }
+        self.held = None;
+        self.sent = Some(now);
+        kernel.emit_quiet(owner, ev).await;
+    }
+
+    /// The held line, out now (its window closed, or the stream ended).
+    async fn flush(&mut self, kernel: &Arc<Kernel>, owner: &AgentId) {
+        if let Some(ev) = self.held.take() {
+            self.sent = Some(tokio::time::Instant::now());
+            kernel.emit_quiet(owner, ev).await;
         }
     }
 }

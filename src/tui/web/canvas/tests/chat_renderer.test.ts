@@ -13,7 +13,7 @@ const to = src.indexOf("// end pure");
 assert.ok(from >= 0 && to > from, "the renderer marks its pure block");
 type Obj = Record<string, unknown>;
 const ctx = vm.createContext({});
-vm.runInContext(`${src.slice(from, to)}\nthis.api = { shapeRows, thoughtsOf, historyTail, readHead, sendNowShown, sendArgs, toolText };`, ctx);
+vm.runInContext(`${src.slice(from, to)}\nthis.api = { shapeRows, thoughtsOf, historyTail, readHead, firstId, sendNowShown, sendArgs, toolText };`, ctx);
 interface Fake {
   tag: string;
   cls: string;
@@ -27,7 +27,8 @@ type Api = {
   shapeRows(rows: unknown[]): Obj[];
   thoughtsOf(rows: unknown[]): Map<number, Obj>;
   historyTail(call: Call, keep?: number): Promise<Obj>;
-  readHead(call: Call, pageSize?: number): Promise<Obj[]>;
+  readHead(call: Call, pageSize?: number, from?: number): Promise<Obj[]>;
+  firstId(rows: Obj[]): number | undefined;
   sendNowShown(phase: string): boolean;
   sendArgs(typed: string, me: string, force: boolean): Obj;
   toolText(mk: (tag: string, cls: string, txt?: string) => Fake, text: string): Fake[];
@@ -81,13 +82,14 @@ test("a row whose thinking is EMPTY (the pass thought, text hidden, #973) gets n
 
 const MALFORMED = "[malformed call — nothing ran]";
 
-test("historyTail keeps the newest rows over every page, oldest first, and counts the earlier ones", async () => {
-  const pages: Obj[][] = [0, 1, 2].map((p) => Array.from({ length: 200 }, (_, i) => ({ id: p * 200 + i + 1, role: "user", head: "m", bytes: 2 })));
+test("historyTail reads the newest page, then pages back only until `keep` rows are drawn", async () => {
+  // 600 rows in pages of 200: the newest page has no cursor, an older one `before` its first id
+  const page = (to: number) => Array.from({ length: 200 }, (_, i) => ({ id: to - 199 + i, role: "user", head: "m", bytes: 2 }));
   const asked: Obj[] = [];
   const call: Call = async (args) => {
     asked.push(args);
-    const p = args["after"] === undefined ? 0 : (args["after"] as number) / 200;
-    return { rows: pages[p], next: p < 2 ? (p + 1) * 200 : null };
+    const to = args["before"] === undefined ? 600 : (args["before"] as number) - 1;
+    return { rows: page(to), next: to > 200 ? to - 199 : null, total: 600 };
   };
   const t = plain([await api.historyTail(call, 300)])[0]!;
   const ids = (t["rows"] as Obj[]).map((r) => r["id"]);
@@ -95,9 +97,9 @@ test("historyTail keeps the newest rows over every page, oldest first, and count
   assert.equal(ids[0], 301, "the 300 newest of 600");
   assert.equal(ids[299], 600, "oldest first, the newest last");
   assert.equal(t["lastId"], 600);
-  assert.equal(t["bytes"], 1200, "the bytes of every row read");
-  assert.equal(t["earlier"], 300, "the rows not kept");
-  assert.deepEqual(plain(asked), [{ type: "history" }, { type: "history", after: 200 }, { type: "history", after: 400 }]);
+  assert.equal(t["bytes"], 800, "the bytes of the pages read");
+  assert.equal(t["earlier"], 300, "the rows not drawn");
+  assert.deepEqual(plain(asked), [{ type: "history" }, { type: "history", before: 401 }], "never the oldest page");
 });
 
 test("historyTail stops on a null answer and keeps what it read", async () => {
@@ -153,6 +155,19 @@ test("readHead pages the rows verb from the head, follows next, stops on a null 
   const m = api.thoughtsOf(rows);
   assert.deepEqual([...m.keys()], [1, 3]);
   assert.deepEqual(plain([m.get(3)])[0], { text: "third", cut: 40 });
+});
+
+test("readHead starts at the drawn rows: `from` is the id before the first one (firstId)", async () => {
+  const asked: Obj[] = [];
+  const call: Call = async (args) => {
+    asked.push(args);
+    return { rows: [{ id: 41 }, { id: 42 }], next: null };
+  };
+  const from = api.firstId([{ kind: "card" }, { id: 41 }, { id: 42 }]);
+  assert.equal(from, 40, "the first row WITH an id, less one");
+  assert.deepEqual(plain(await api.readHead(call, 200, from)).map((r) => r["id"]), [41, 42]);
+  assert.deepEqual(plain(asked), [{ type: "rows", limit: 200, after: 40 }], "never from the head's first row");
+  assert.equal(api.firstId([]), undefined);
 });
 
 test("readHead stops on a null answer and keeps the rows read", async () => {

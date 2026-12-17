@@ -129,21 +129,6 @@ test("the socket is the canvas's own leg", () => {
   assert.equal(socketUrl({ protocol: "https:", host: "x.dev" }, "canvas_a"), "wss://x.dev/canvas_a/ws");
 });
 
-test("call ids differ across loads: names live kernel-wide", () => {
-  const f = fakeSockets();
-  const a = new Ws({ url: "ws://h/c/ws", canvas: "c", socket: f.factory });
-  f.last().open();
-  void a.call("t", { type: "state" });
-  const ida = f.last().frames("call")[0]!["id"];
-  const b = new Ws({ url: "ws://h/c/ws", canvas: "c", socket: f.factory });
-  f.last().open();
-  void b.call("t", { type: "state" });
-  const idb = f.last().frames("call")[0]!["id"];
-  assert.notEqual(ida, idb, "a second tab or a reload never reuses the first call's name");
-  a.close();
-  b.close();
-});
-
 test("reflect_is_the_kernels_plain_reflect", async () => {
   const f = fakeSockets();
   const ws = new Ws({ url: "ws://h/canvas_root/ws", canvas: "canvas_root", socket: f.factory });

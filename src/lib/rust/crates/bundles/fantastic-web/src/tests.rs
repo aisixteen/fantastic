@@ -964,6 +964,23 @@ async fn a_call_frame_answers_its_ack_then_its_settle_event() {
     assert_eq!(p["status"], "completed", "{settle}");
     assert!(p["data"]["tree"].is_array(), "the result rides the settle: {settle}");
     assert!(settle.get("src").is_none(), "a settle is told to the connection, not an agent's event: {settle}");
+    // THE FRAME ID NAMES NOTHING: a named execution keeps its whole result in the
+    // ledger, and a page's reads are re-sent on every redraw
+    let rows = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+            AgentId::from("kernel"),
+            json!({"type": "ledger"}),
+        )])
+        .await
+        .remove(0)
+        .result["executions"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    let row = rows
+        .iter()
+        .find(|r| r["id"] == ack["pid"])
+        .unwrap_or_else(|| panic!("the call has a ledger row: {rows:?}"));
+    assert_eq!(row["named"], json!(false), "{row}");
     stop(&kernel, web_id).await;
 }
 
