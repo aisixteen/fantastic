@@ -385,7 +385,7 @@ pub(crate) fn prune_below(kernel: &Kernel, holder: &AgentId) {
             Ok(true)
         });
         if let Err(e) = pruned {
-            eprintln!("  [can] the dead lines of {} stay: {e}", id.0);
+            crate::elog!("  [can] the dead lines of {} stay: {e}", id.0);
         }
     }
 }

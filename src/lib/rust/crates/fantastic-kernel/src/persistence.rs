@@ -264,7 +264,7 @@ fn persist_failed(kernel: &Kernel, loader: &AgentId, store: &AgentId, path: &str
         Value::Object(o) => o.get("error").cloned().unwrap_or_else(|| why.clone()),
         other => other.clone(),
     };
-    eprintln!(
+    crate::elog!(
         "  [{loader}] persist through {} failed: {path}: {msg}",
         fantastic_bundle::quote_str(&store.0)
     );
@@ -586,7 +586,7 @@ pub(crate) fn clamp(root: &Path, rel: &str) -> Result<PathBuf, String> {
     };
     if !target.starts_with(&root_p) {
         // the two paths said, LOUD: the `fs` text names neither
-        eprintln!(
+        crate::elog!(
             "  [fs] {} resolved to {} — not under {}",
             fantastic_bundle::quote_str(rel),
             target.display(),

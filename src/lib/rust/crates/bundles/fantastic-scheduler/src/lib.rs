@@ -144,7 +144,7 @@ fn log_line(msg: String) {
         buf.push(msg);
         return;
     }
-    eprintln!("{msg}");
+    fantastic_kernel::elog!("{msg}");
 }
 
 struct OnceLockLogSink(OnceLock<Mutex<Option<Vec<String>>>>);
@@ -310,7 +310,7 @@ where
     kernel
         .write_own(agent_id, patch, move |r| async move {
             if fantastic_kernel::is_refused(&r) {
-                eprintln!("  [scheduler] {me}: {key} not written: {r}");
+                fantastic_kernel::elog!("  [scheduler] {me}: {key} not written: {r}");
             }
             then(r).await;
         })

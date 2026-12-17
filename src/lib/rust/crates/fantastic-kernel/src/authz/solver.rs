@@ -391,7 +391,7 @@ fn who_set(principal: &str, lines: &[Line]) -> Option<PolicySet> {
             .map_err(|e| e.to_string())
             .and_then(|p| ps.add(p).map_err(|e| e.to_string()));
         if let Err(e) = added {
-            eprintln!("  [kernel] grant policies do not parse: {e}");
+            crate::elog!("  [kernel] grant policies do not parse: {e}");
         }
     }
     let any = ps.policies().next().is_some();
@@ -402,7 +402,7 @@ fn who_set(principal: &str, lines: &[Line]) -> Option<PolicySet> {
 /// error, logged, and holds nothing.
 fn parse_set(text: &str) -> PolicySet {
     text.parse().unwrap_or_else(|e| {
-        eprintln!("  [kernel] grant policies do not parse: {e}");
+        crate::elog!("  [kernel] grant policies do not parse: {e}");
         PolicySet::new()
     })
 }
@@ -457,7 +457,7 @@ impl Cedar {
         }
         let parents: HashSet<EntityUid> = chain.iter().map(|id| self.uid(id.as_str())).collect();
         Entity::new(self.uid(a.id.as_str()), attrs, parents)
-            .map_err(|e| eprintln!("  [kernel] agent {} is no grant entity: {e}", a.id.as_str()))
+            .map_err(|e| crate::elog!("  [kernel] agent {} is no grant entity: {e}", a.id.as_str()))
             .ok()
     }
 

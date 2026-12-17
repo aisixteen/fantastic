@@ -492,7 +492,7 @@ pub(crate) fn deliver(kernel: &Arc<Kernel>, view: &str, payload: Value) -> bool 
             true
         }
         None => {
-            eprintln!("  [file_bridge] view relay: {view:?} has no relay inbox; change dropped");
+            fantastic_kernel::elog!("  [file_bridge] view relay: {view:?} has no relay inbox; change dropped");
             false
         }
     }
@@ -505,7 +505,7 @@ pub(crate) fn relay_event(kind: &str, own: &str, ev: &Value) -> Option<Value> {
     let Some(raw) = raw.filter(|k| matches!(*k, "added" | "modified" | "deleted")) else {
         // The bridge reports added / modified / deleted, always. Anything else is a bug
         // upstream: dropped and logged, never relabelled as a change.
-        eprintln!("  [file_bridge] view relay: dropped event with kind {raw:?} for {p:?}");
+        fantastic_kernel::elog!("  [file_bridge] view relay: dropped event with kind {raw:?} for {p:?}");
         return None;
     };
     if kind == FILE {

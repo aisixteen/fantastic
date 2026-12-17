@@ -408,7 +408,7 @@ impl Kernel {
                 if out.status == Status::Completed {
                     booted.push(id.0.clone());
                 } else {
-                    eprintln!(
+                    crate::elog!(
                         "  [kernel] boot {}: {} {}",
                         quote_str(&id.0),
                         out.status.as_str(),
@@ -447,7 +447,7 @@ impl Kernel {
                 let out = self.flush_held().await;
                 match (out.get("error"), stalled.as_mut()) {
                     (Some(e), None) => {
-                        eprintln!(
+                        crate::elog!(
                             "  [kernel] STALL: the store {} refuses the execution rows ({e}); the settles waiting for them wait, retried every {} ms",
                             self.store_id().map_or_else(String::new, |s| quote_str(&s.0)),
                             RETRY_AFTER_REFUSAL.as_millis(),
@@ -456,7 +456,7 @@ impl Kernel {
                     }
                     (Some(_), Some((_, tries))) => *tries += 1,
                     (None, Some((since, tries))) => {
-                        eprintln!(
+                        crate::elog!(
                             "  [kernel] the store accepts the execution rows again, after {} ms and {} refused write(s)",
                             since.elapsed().as_millis(),
                             tries,
@@ -484,7 +484,7 @@ impl Kernel {
     pub async fn flush_executions(self: &Arc<Self>) -> Value {
         let out = self.flush_held().await;
         if let Some(e) = out.get("error") {
-            eprintln!(
+            crate::elog!(
                 "  [kernel] flush of the execution rows to {} failed: {e}",
                 self.store_id().map_or_else(String::new, |s| quote_str(&s.0)),
             );
@@ -565,7 +565,7 @@ impl Kernel {
             if there.is_empty() {
                 return Err(out.result);
             }
-            eprintln!(
+            crate::elog!(
                 "  [kernel] the store {} already holds {} of the {} execution rows it refused: written",
                 quote_str(&store.id.0),
                 there.len(),
@@ -632,7 +632,7 @@ impl Kernel {
         let rows = match self.store_read(Map::new()).await {
             Ok(r) => r,
             Err(e) => {
-                eprintln!("  [kernel] prune of the kernel's store failed: {e}");
+                crate::elog!("  [kernel] prune of the kernel's store failed: {e}");
                 return 0;
             }
         };
@@ -746,7 +746,7 @@ impl Kernel {
             .await
             .result;
         if crate::refusal::is_refused(&out) {
-            eprintln!("  [kernel] prune of the kernel's store failed: {out}");
+            crate::elog!("  [kernel] prune of the kernel's store failed: {out}");
             return 0;
         }
         let mut st = self.exec.lock();
@@ -991,7 +991,7 @@ impl Kernel {
         let rows = match self.store_read(q).await {
             Ok(r) => r,
             Err(e) => {
-                eprintln!("  [kernel] the calls a restart cut could not be read: {e}");
+                crate::elog!("  [kernel] the calls a restart cut could not be read: {e}");
                 return;
             }
         };
@@ -1048,7 +1048,7 @@ impl Kernel {
             settle.insert("outcome".to_string(), kept.clone());
             settle.insert("attempts".to_string(), Value::from(attempts));
             if let Err(e) = self.rows_put(&root.id, settle) {
-                eprintln!("  [kernel] the cut call {id} could not be settled: {e}");
+                crate::elog!("  [kernel] the cut call {id} could not be settled: {e}");
                 continue;
             }
             if let Value::Object(kept) = &kept {
@@ -1179,12 +1179,12 @@ impl Kernel {
         if !self.rows.is_empty() {
             let out = crate::send::with_shutdown(self.flush_held()).await;
             if let Some(e) = out.get("error") {
-                eprintln!("  [kernel] the last execution rows at the stop were refused: {e}");
+                crate::elog!("  [kernel] the last execution rows at the stop were refused: {e}");
             }
         }
         let gone = self.rows.abandon_waiting();
         if gone > 0 {
-            eprintln!(
+            crate::elog!(
                 "  [kernel] {gone} settle(s) never reached the store before the stop: abandoned (a restart cuts them)"
             );
         }

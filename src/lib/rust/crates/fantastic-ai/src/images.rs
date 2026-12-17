@@ -218,7 +218,7 @@ async fn took_capabilities(
         kernel
             .write_own(agent_id, patch, move |written| async move {
                 if fantastic_kernel::is_refused(&written) {
-                    eprintln!("  [ai] {me}: the model's capabilities were not kept: {written}");
+                    fantastic_kernel::elog!("  [ai] {me}: the model's capabilities were not kept: {written}");
                 }
             })
             .await;

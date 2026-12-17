@@ -115,7 +115,7 @@ pub(crate) async fn deliver_with(
             crate::life::owe(kernel, self_id, 1);
             crate::verbs::save_late(self_id, kernel, text, (), move |(), r| async move {
                 if let Err(e) = r {
-                    eprintln!("  [ai] {me}: a late reply could not be kept: {e}");
+                    fantastic_kernel::elog!("  [ai] {me}: a late reply could not be kept: {e}");
                 }
                 crate::life::owe(&k, &me, -1);
             })
@@ -132,7 +132,7 @@ pub(crate) async fn deliver_with(
         let me = self_id.clone();
         crate::life::arrive(kernel, self_id, m, wakes, (), move |(), r| async move {
             if let Err(e) = r {
-                eprintln!("  [ai] {me}: a reply could not be stored: {}", e.0);
+                fantastic_kernel::elog!("  [ai] {me}: a reply could not be stored: {}", e.0);
             }
         })
         .await;

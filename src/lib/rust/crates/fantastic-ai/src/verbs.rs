@@ -112,7 +112,7 @@ where
 pub(crate) fn settle_with<E: Into<BundleError>>(kernel: &Kernel, d: Option<fantastic_kernel::Deferred>, result: Result<Value, E>) {
     let Some(d) = d else {
         if let Err(e) = result {
-            eprintln!("  [ai] a message the kernel handed over was not taken: {}", e.into());
+            fantastic_kernel::elog!("  [ai] a message the kernel handed over was not taken: {}", e.into());
         }
         return;
     };
@@ -1138,7 +1138,7 @@ pub async fn boot(agent_id: &AgentId, kernel: &Arc<Kernel>) -> Value {
 fn boot_refused(kernel: &Kernel, agent_id: &AgentId, settle: crate::steps::Settle, e: crate::memory::MemoryStoreError) {
     crate::life::set_booting(kernel, agent_id, false);
     if settle.pid().is_none() {
-        eprintln!("  [ai] {agent_id}: boot: {}", e.0);
+        fantastic_kernel::elog!("  [ai] {agent_id}: boot: {}", e.0);
     }
     settle.reply(refusal(fantastic_kernel::refusal::STORE_REFUSED, e.0));
 }

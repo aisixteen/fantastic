@@ -102,7 +102,7 @@ pub fn resolve(root: &Path, path: &str) -> Result<PathBuf, String> {
     };
     if !target.starts_with(&root_p) {
         // the two paths said, LOUD: the error text names neither
-        eprintln!(
+        fantastic_kernel::elog!(
             "  [fs] {} resolved to {} — not under {}",
             quote_str(path),
             target.display(),

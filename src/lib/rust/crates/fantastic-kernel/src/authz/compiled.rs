@@ -480,7 +480,7 @@ impl<'a> Ask<'a> {
                 vec![pn.entity.clone(), self.c.node(self.r)?.entity.clone()]
             };
             Entities::from_entities(es, None)
-                .map_err(|e| eprintln!("  [kernel] grant entities do not build: {e}"))
+                .map_err(|e| crate::elog!("  [kernel] grant entities do not build: {e}"))
                 .ok()
                 .map(Rc::new)
         })();

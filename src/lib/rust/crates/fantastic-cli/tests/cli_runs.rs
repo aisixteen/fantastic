@@ -1733,3 +1733,96 @@ fn workdir_and_statedir_flags_place_the_state_folder() {
     let bad = Command::new(fantastic_bin()).args(["reflect", "--statedir"]).current_dir(elsewhere.path()).output().unwrap();
     assert!(!bad.status.success() && String::from_utf8_lossy(&bad.stderr).contains("--statedir needs a folder"));
 }
+
+/// A daemon tree with a store and the daemon flag, nothing else.
+fn daemon_dir() -> tempfile::TempDir {
+    let tmp = tempfile::TempDir::new().unwrap();
+    create_store(tmp.path());
+    name_memory_store(tmp.path());
+    mark_daemon(tmp.path());
+    tmp
+}
+
+/// Wait for `child` to exit, bounded; the child is killed and the test fails on a miss.
+fn wait_bounded(child: &mut std::process::Child, secs: u64) -> std::process::ExitStatus {
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(secs);
+    loop {
+        if let Some(status) = child.try_wait().expect("poll the daemon") {
+            return status;
+        }
+        if std::time::Instant::now() > end {
+            let _ = child.kill();
+            panic!("the daemon did not exit within {secs}s");
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+}
+
+/// `--exit-on-stdin-eof`: the host closes the daemon's stdin (it died) and the daemon
+/// takes its stop path — graceful teardown, lock released, exit 0.
+#[test]
+fn the_daemon_stops_when_its_stdin_ends() {
+    let tmp = daemon_dir();
+    let mut child = sys::stoppable(&mut Command::new(fantastic_bin()))
+        .arg("--exit-on-stdin-eof")
+        .current_dir(tmp.path())
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .expect("spawn the daemon");
+    let stdout = child.stdout.take().expect("piped stdout");
+    let up = read_line_bounded(stdout, std::time::Duration::from_secs(10)).expect("up within 10s");
+    assert_eq!(up, "[kernel] up");
+    drop(child.stdin.take());
+    let status = wait_bounded(&mut child, 10);
+    let out = child.wait_with_output().expect("collect");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(status.success(), "status={status:?} stderr={stderr}");
+    assert!(stderr.contains("[kernel] stdin EOF — shutting down...\n"), "stderr={stderr}");
+    assert!(stderr.contains("[kernel] down\n"), "stderr={stderr}");
+    assert!(!tmp.path().join(".fantastic/lock.yaml").exists(), "the lock is released");
+}
+
+/// Without the flag an ended stdin changes nothing: the daemon keeps running.
+#[test]
+fn the_daemon_ignores_its_stdin_without_the_flag() {
+    let tmp = daemon_dir();
+    let mut child = sys::stoppable(&mut Command::new(fantastic_bin()))
+        .current_dir(tmp.path())
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .expect("spawn the daemon");
+    let stdout = child.stdout.take().expect("piped stdout");
+    let up = read_line_bounded(stdout, std::time::Duration::from_secs(10)).expect("up within 10s");
+    assert_eq!(up, "[kernel] up");
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    assert!(child.try_wait().expect("poll").is_none(), "still running");
+    sys::stop(&child);
+    assert!(wait_bounded(&mut child, 10).success());
+}
+
+/// The reader of the daemon's stderr is gone before the stop: every log line fails to
+/// write, and the daemon still tears down and exits 0 (a panic in a log call exits 101
+/// and leaves the lock held).
+#[test]
+fn a_closed_stderr_pipe_does_not_panic_the_daemon() {
+    let tmp = daemon_dir();
+    let mut child = sys::stoppable(&mut Command::new(fantastic_bin()))
+        .current_dir(tmp.path())
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .expect("spawn the daemon");
+    let stdout = child.stdout.take().expect("piped stdout");
+    let up = read_line_bounded(stdout, std::time::Duration::from_secs(10)).expect("up within 10s");
+    assert_eq!(up, "[kernel] up");
+    drop(child.stderr.take());
+    sys::stop(&child);
+    let status = wait_bounded(&mut child, 10);
+    assert!(status.success(), "a closed stderr must not panic: {status:?}");
+    assert!(!tmp.path().join(".fantastic/lock.yaml").exists(), "the lock is released");
+}

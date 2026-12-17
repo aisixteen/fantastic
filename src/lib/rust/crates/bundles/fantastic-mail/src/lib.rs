@@ -233,7 +233,7 @@ async fn drop_open(kernel: &Arc<Kernel>, id: &AgentId, re: i64) {
     kernel
         .write_own(id, patch, move |written| async move {
             if fantastic_kernel::is_refused(&written) {
-                eprintln!("  [mail] {me}: the answered inquiry {re} stayed open: {written}");
+                fantastic_kernel::elog!("  [mail] {me}: the answered inquiry {re} stayed open: {written}");
             }
         })
         .await;

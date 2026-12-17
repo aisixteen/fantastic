@@ -267,8 +267,9 @@ fn is_test_file(path: &Path) -> bool {
 }
 
 /// The callees whose arguments no model reads: the terminal, a panic, an assertion.
-const UNSEEN_CALLEES: [&str; 14] = [
+const UNSEEN_CALLEES: [&str; 15] = [
     "eprintln!(",
+    "elog!(",
     "println!(",
     "eprint!(",
     "print!(",
