@@ -177,6 +177,9 @@ pub struct Kernel {
     /// Has [`Self::shutdown`] already run? The SIGTERM handler and any atexit
     /// safety net must not double-walk the tree.
     shutdown_complete: std::sync::atomic::AtomicBool,
+    /// A SECOND stop signal arrived: the stop's quiet wait for in-flight work ends at once and
+    /// goes on to settle, checkpoint and release. See [`Self::hurry_shutdown`].
+    hurried: std::sync::atomic::AtomicBool,
     /// The TASK TABLE — every in-flight dispatch, a tree through the send
     /// chain. The `ps` system verb reads it; `cancel` kills a task and its
     /// subtree. See [`crate::tasks`].
@@ -265,6 +268,7 @@ impl Kernel {
             draining: std::sync::atomic::AtomicBool::new(false),
             record_writer: std::sync::Mutex::new(None),
             shutdown_complete: std::sync::atomic::AtomicBool::new(false),
+            hurried: std::sync::atomic::AtomicBool::new(false),
             tasks: TaskTable::new(),
             ledger: crate::ledger::Ledger::default(),
             rows: crate::rows::RowStore::new(),
@@ -438,6 +442,13 @@ impl Kernel {
     /// returns `ExitCode::SUCCESS`.
     pub async fn shutdown_requested(&self) {
         self.shutdown.notified().await;
+    }
+
+    /// A second stop signal: the stop no longer waits for in-flight work to finish. What is
+    /// still running is cancelled and settled as usual, then rows are flushed and the stores
+    /// checkpointed. Idempotent.
+    pub fn hurry_shutdown(&self) {
+        self.hurried.store(true, std::sync::atomic::Ordering::SeqCst);
     }
 
     /// Is the kernel draining? New ROOT sends are refused while it is.
@@ -701,6 +712,7 @@ impl Kernel {
         let deadline = std::time::Instant::now() + QUIET_TIMEOUT;
         // QUIET WAITS ON DISPATCHES ONLY — a forked service loop never settles.
         while std::time::Instant::now() < deadline
+            && !self.hurried.load(std::sync::atomic::Ordering::SeqCst)
             && !self.tasks.pending_dispatches(&mine).is_empty()
         {
             tokio::time::sleep(std::time::Duration::from_millis(50)).await;

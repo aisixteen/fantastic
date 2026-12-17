@@ -698,11 +698,22 @@ async fn dispatch(
     if sig != "kernel_stop" {
         fantastic_kernel::elog!("\n[kernel] {sig} — shutting down...");
     }
+    // A SECOND stop signal while the stop is waiting for in-flight work: stop waiting
+    // and go on to the checkpoint.
+    let hurry = {
+        let k = Arc::clone(&kernel);
+        tokio::spawn(async move {
+            let again = stop.recv().await;
+            fantastic_kernel::elog!("[kernel] {again} again — not waiting for in-flight work");
+            k.hurry_shutdown();
+        })
+    };
     // ALWAYS-RUN CLEANUP: depth-first call each
     // agent's `on_shutdown`/`on_delete` hook. Idempotent — `Kernel::
     // shutdown`'s own completion flag makes a second call a no-op.
     fantastic_kernel::elog!("[kernel] tearing down agents...");
     stop_kernel(&kernel).await;
+    hurry.abort();
     fantastic_kernel::elog!("[kernel] down");
     // Lock release LAST — it wraps the whole
     // boot-through-teardown body, so it runs AFTER the teardown prints above.
