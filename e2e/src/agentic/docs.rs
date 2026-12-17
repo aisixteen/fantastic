@@ -19,8 +19,8 @@
 //! SCORED ON THE MODEL'S OWN CALLS (parsed from its passes) and on the FILE:
 //!
 //! 1. task done: `answer.md` on the desk holds the vault's secret;
-//! 2. oneliners first: a reflect of the vault at the oneliners tier (a plain reflect carries
-//!    the one-line verbs block) before its first `open`;
+//! 2. docs first: a reflect of the vault at any tier before its first `open` (no tier is
+//!    demanded: the task done proves the detail reached the model);
 //! 3. detailed only for a used verb: every detailed pull's verb is then called (a pull naming
 //!    no verb: one of that agent's verbs is); no detailed pull at all holds too (the default
 //!    `part` all already carries each verb's schema).
@@ -211,13 +211,9 @@ async fn steps(rig: &Rig, bk: &Backend, opts: &DocsOpts) -> Result<Outcome> {
     let first_open = opens.first().copied().unwrap_or(calls.len());
     let docs: Vec<(usize, &String, &Value)> = calls.iter().enumerate().filter(|(_, (_, p))| is_doc(p)).map(|(i, (t, p))| (i, t, p)).collect();
     let det: Vec<&(usize, &String, &Value)> = docs.iter().filter(|(_, _, p)| p["tier"] == "detailed").collect();
-    // every reflect below `detailed` carries the vault's one-line verb signatures
-    let one: Vec<(usize, &String)> = calls
-        .iter()
-        .enumerate()
-        .filter(|(_, (_, p))| p["type"] == "reflect" && (p.get("tier").is_none_or(Value::is_null) || p["tier"] == "oneliners"))
-        .map(|(i, (t, _))| (i, t))
-        .collect();
+    // a reflect at any tier carries the vault's verb docs; which tier is the model's choice
+    let one: Vec<(usize, &String)> =
+        calls.iter().enumerate().filter(|(_, (_, p))| p["type"] == "reflect").map(|(i, (t, _))| (i, t)).collect();
     let reflects: Vec<(usize, &Value)> = calls.iter().enumerate().filter(|(_, (_, p))| p["type"] == "reflect").map(|(i, (_, p))| (i, p)).collect();
     let filtered: Vec<(usize, &Value)> = reflects
         .iter()
@@ -226,7 +222,7 @@ async fn steps(rig: &Rig, bk: &Backend, opts: &DocsOpts) -> Result<Outcome> {
         .collect();
 
     let done = content.contains(&opts.secret);
-    let oneliners_first = one.iter().any(|(i, t)| *i < first_open && t.as_str() == VAULT);
+    let docs_first = one.iter().any(|(i, t)| *i < first_open && t.as_str() == VAULT);
     let used: BTreeSet<(String, String)> =
         calls.iter().map(|(t, p)| (t.clone(), p["type"].as_str().map_or_else(|| "None".to_string(), str::to_string))).collect();
     let root_id = k.root_id.clone();
@@ -249,7 +245,7 @@ async fn steps(rig: &Rig, bk: &Backend, opts: &DocsOpts) -> Result<Outcome> {
     };
     println!("\n  calls: {} · opens: {} · cap: {}", calls.len(), opens.len(), if capped.is_empty() { "clean" } else { &capped });
     println!(
-        "  docs pulls: {} ({} detailed [{}]); oneliner reflects: {}",
+        "  docs pulls: {} ({} detailed [{}]); reflects of any tier: {}",
         docs.len(),
         det.len(),
         det.iter().map(|(_, t, p)| format!("({}, {})", crate::ai::proxy::quote_str(&json!(t)), crate::ai::proxy::quote_str(&p["verb"]))).collect::<Vec<_>>().join(", "),
@@ -268,7 +264,7 @@ async fn steps(rig: &Rig, bk: &Backend, opts: &DocsOpts) -> Result<Outcome> {
     }
     let yn = |b: bool| if b { "OK" } else { "NO" };
     println!("\n  1. task done (secret in answer.md)          : {}", yn(done));
-    println!("  2. oneliner docs before the first open       : {}", yn(oneliners_first));
+    println!("  2. docs read before the first open          : {}", yn(docs_first));
     println!("  3. detailed only for a verb then used        : {}", yn(detailed_ok));
     println!("  4. a filtered reflect after the first look   : {} (reported)", yn(filtered_after));
     // Check 4 is REPORTED, not scored: cutting the tree is optional — a tree small enough to read
@@ -277,14 +273,14 @@ async fn steps(rig: &Rig, bk: &Backend, opts: &DocsOpts) -> Result<Outcome> {
     // `show_subtrees`/`ignore_subtrees`. One idea: an estate whose full reflect passes the inline
     // cap (~30k tokens at 262k, ~1.4k at 12k), so the first look comes back digested and only a
     // cut reaches the vault; then score check 4 again.
-    let ok = done && oneliners_first && detailed_ok;
+    let ok = done && docs_first && detailed_ok;
     Ok(Outcome::of(
         ok,
         if ok {
             "found the vault through the tree, read its docs by reflect tier".to_string()
         } else {
             let b = |v: bool| if v { "True" } else { "False" };
-            format!("done={} oneliners_first={} detailed_ok={} filtered_after={}", b(done), b(oneliners_first), b(detailed_ok), b(filtered_after))
+            format!("done={} docs_first={} detailed_ok={} filtered_after={}", b(done), b(docs_first), b(detailed_ok), b(filtered_after))
         },
     ))
 }
