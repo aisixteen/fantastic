@@ -853,6 +853,11 @@ fn builder_can(present: &BTreeSet<String>) -> Map<String, Value> {
     can
 }
 
+/// A solver's record holds a line to each of its peers: the team is wired.
+fn wired(sid: &str, rec: &Value) -> bool {
+    SOLVERS.iter().filter(|p| **p != sid).all(|p| rec["can"].get(*p).is_some())
+}
+
 /// The operator's `brain → <solver>` line, the moment the creator has made each solver (a
 /// line naming a missing id is refused, so it cannot be written in advance); then it
 /// snapshots each solver's record while it lives (the creator deletes the fleet last).
@@ -864,8 +869,11 @@ async fn operator_loop(k: &HostKernel, seen: &std::sync::Mutex<BTreeMap<String, 
         for sid in SOLVERS {
             if live.contains(sid) {
                 let rec = wire::record(k, sid).await?;
-                if crate::value::truthy(&rec) {
-                    seen.lock().expect("seen").insert(sid.to_string(), rec);
+                let mut seen = seen.lock().expect("seen");
+                // the snapshot of the wiring is the first read once the solver's lines to its
+                // peers are in: later reads (after the creator is woken) do not replace it
+                if crate::value::truthy(&rec) && !seen.get(sid).is_some_and(|old| wired(sid, old)) {
+                    seen.insert(sid.to_string(), rec);
                 }
             }
         }
@@ -1189,7 +1197,8 @@ async fn team_of(
 ) -> Result<(BTreeMap<String, Value>, Vec<String>)> {
     let mut records: BTreeMap<String, Value> = seen.lock().expect("seen").clone();
     for (id, rec) in records_of(k).await? {
-        if crate::value::truthy(&rec) {
+        // a solver's wiring is judged on its snapshot, taken when the team was built
+        if crate::value::truthy(&rec) && !records.get(&id).is_some_and(|old| wired(&id, old)) {
             records.insert(id, rec);
         }
     }
