@@ -180,12 +180,19 @@ pub async fn reflect_verb(agent_id: &AgentId, kernel: &Arc<Kernel>, base: Value,
     .await;
 }
 
-/// `capabilities`, as a STEP: the same map `reflect` shows, with the record's model.
-pub async fn capabilities_verb(agent_id: &AgentId, kernel: &Arc<Kernel>, settle: crate::steps::Settle) {
+/// `capabilities`, as a STEP: the same map `reflect` shows, with the provider's model: its
+/// record's `model`, else its `default_model` (a chat with no `model` of its own takes it).
+/// `fallback` answers a model the `capabilities` setting does not name ([`capabilities_of`]).
+pub async fn capabilities_verb(agent_id: &AgentId, kernel: &Arc<Kernel>, fallback: fn(&str) -> Value, settle: crate::steps::Settle) {
     let (id, k) = (agent_id.clone(), Arc::clone(kernel));
-    capabilities_of(agent_id, kernel, no_images, settle, move |settle, capabilities| async move {
-        let model = crate::helpers::agent_meta(&id, &k).get("model").cloned().unwrap_or(Value::Null);
-        settle.reply(json!({"capabilities": capabilities, "model": model}));
+    default_model(agent_id, kernel, settle, move |settle, default| async move {
+        let (id2, k2) = (id.clone(), Arc::clone(&k));
+        capabilities_of(&id2, &k2, fallback, settle, move |settle, capabilities| async move {
+            let own = crate::helpers::agent_meta(&id, &k).get("model").and_then(Value::as_str).filter(|s| !s.is_empty()).map(String::from);
+            let model = own.or(default).map_or(Value::Null, Value::String);
+            settle.reply(json!({"capabilities": capabilities, "model": model}));
+        })
+        .await;
     })
     .await;
 }
@@ -1127,7 +1134,7 @@ where
             Value::Null
         }
         Call::Capabilities(_) => {
-            capabilities_verb(agent_id, kernel, crate::steps::deferred(kernel)).await;
+            capabilities_verb(agent_id, kernel, no_images, crate::steps::deferred(kernel)).await;
             Value::Null
         }
         Call::Boot(_) => crate::verbs::boot(agent_id, kernel).await,

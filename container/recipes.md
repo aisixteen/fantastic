@@ -225,7 +225,7 @@ FRONTEND:     canvas — one tile per project, iframing that project's own webap
 ```
 
 **Wiring:** `local_runner` start/stop/status a project's own `fantastic` (truth from
-its `.fantastic/lock.json` pid+port); `ws_bridge` dials a peer **by URL** (weak
+its `.fantastic/lock.yaml` pid+port); `ws_bridge` dials a peer **by URL** (weak
 binding — memory / ws transports); from **either** kernel a routine reads
 memory anywhere + spawns ai/py **by id**. Each project can also be a **container** —
 **a unit at `host:port`** (no shared network): the bridge dials

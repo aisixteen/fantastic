@@ -19,6 +19,8 @@ tokio = { workspace = true }
 # `getentropy` — the OS CSPRNG.
 libc = { workspace = true }
 futures-util = { workspace = true }
+# a daily `at` time in an IANA time zone (`tz`), daylight saving included
+jiff = "0.2"
 
 [dev-dependencies]
 fantastic-ratatui = { path = "../../fantastic-ratatui" }

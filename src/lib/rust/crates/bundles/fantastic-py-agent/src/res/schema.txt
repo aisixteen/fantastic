@@ -16,6 +16,9 @@ The ES module the page mounts, relative to `folder`.
 @@ record.Record.folder
 The program's folder: its working directory, and where `renderer` is read.
 
+@@ record.Record.restart
+Start the program again when it exits on its own (not when the agent is deleted or the kernel stops), after a backoff: 1 s, doubling to 60 s while it keeps exiting within a minute of its start. Absent or false: nothing respawns.
+
 @@ record.Record.inherit_env
 Names of the kernel's environment variables the program gets (`["*"]` = every one); it gets nothing else.
 

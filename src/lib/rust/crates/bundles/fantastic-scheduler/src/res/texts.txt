@@ -1,0 +1,8 @@
+@@ at_format
+`at` must be HH:MM (24-hour), got {at}
+
+@@ unknown_tz
+unknown time zone {name}: {error}
+
+@@ tz_needs_at
+scheduler.schedule: `tz` is the time zone of `at`; give `at` too

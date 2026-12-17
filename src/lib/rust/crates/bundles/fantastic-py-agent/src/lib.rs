@@ -11,7 +11,8 @@
 //! ([`fantastic_exec::relay::serve`]) with two more ops: child → kernel
 //! `{op:"hello", verbs}` first (must equal the record's `verbs`), kernel → child
 //! `{op:"call", rid, payload}`, child → kernel `{op:"result", rid, result}`.
-//! Nothing respawns. SECURITY: the program runs with the user's OS rights; the
+//! Nothing respawns, unless the record says `restart: true`: a program that exits on its
+//! own is then started again after a backoff ([`respawn`]). SECURITY: the program runs with the user's OS rights; the
 //! command is one word, never a shell line.
 //!
 //! THE WEB SIDE: the record's `renderer` names an ES module in `folder`
@@ -22,6 +23,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
 use fantastic_bundle::{py_repr_value, quote_str};
@@ -183,6 +185,71 @@ struct Run {
     task_ids: Mutex<HashSet<i64>>,
     /// The last [`STDERR_TAIL`] chars of the program's stderr — said in reflect.
     stderr: Mutex<String>,
+    /// When the program was started: a run shorter than [`STEADY`] counts toward the backoff.
+    started: Instant,
+}
+
+/// A run at least this long resets the restart backoff.
+const STEADY: Duration = Duration::from_secs(60);
+/// The longest wait before a restart.
+const MAX_BACKOFF: Duration = Duration::from_secs(60);
+
+/// instance id → how many times in a row its program exited before [`STEADY`], kept on the
+/// kernel: the backoff of the next restart.
+fn quick_exits(kernel: &Kernel) -> Arc<Mutex<HashMap<String, u32>>> {
+    kernel.extension::<Mutex<HashMap<String, u32>>>("py_agent.quick_exits")
+}
+
+/// `start`, boxed as a `Send` future: the restart runs inside a run's own task, which
+/// `start` spawns, so the call must not name `start`'s own future type.
+fn start_again(id: AgentId, kernel: Arc<Kernel>) -> std::pin::Pin<Box<dyn std::future::Future<Output = Value> + Send>> {
+    Box::pin(async move { PyAgentBundle.start(&id, &kernel).await })
+}
+
+/// THE RESTART of a program that exited on its own, when its record says `restart: true`:
+/// wait the backoff (1 s doubling to [`MAX_BACKOFF`] while each run is shorter than
+/// [`STEADY`]; a steady run starts it over), say so as a `status` event, then start it
+/// again. After each wait it reads the record again and stops if `restart` is no longer
+/// true, the agent is gone, or `exited` is no longer its run (it was started, or deleted
+/// and created again). A start that fails before a new run exists is tried again after the
+/// next backoff; a run that starts has its own exit watcher. Runs in the exited run's own
+/// task, so stopping the kernel cancels the wait.
+async fn respawn(kernel: &Arc<Kernel>, id: &AgentId, exited: &Arc<Run>) {
+    let mut ran = exited.started.elapsed();
+    loop {
+        let restarts = |k: &Arc<Kernel>| {
+            k.resolve_target(id.as_str())
+                .is_some_and(|a| a.record().meta.get("restart").and_then(Value::as_bool) == Some(true))
+        };
+        if !restarts(kernel) {
+            return;
+        }
+        let n = {
+            let map = quick_exits(kernel);
+            let mut m = map.lock().expect("quick exits");
+            let n = if ran >= STEADY { 1 } else { m.get(id.as_str()).copied().unwrap_or(0) + 1 };
+            m.insert(id.as_str().to_string(), n);
+            n
+        };
+        let wait = Duration::from_secs(1u64 << (n - 1).min(6)).min(MAX_BACKOFF);
+        kernel
+            .emit(id, json!({"type": "status", "phase": "restarting", "attempt": n, "in_seconds": wait.as_secs()}))
+            .await;
+        tokio::time::sleep(wait).await;
+        let ours = |k: &Arc<Kernel>| run_of(k, id).is_some_and(|r| Arc::ptr_eq(&r, exited));
+        if !restarts(kernel) || !ours(kernel) {
+            return;
+        }
+        let reply = start_again(id.clone(), Arc::clone(kernel)).await;
+        if reply.is_null() {
+            return;
+        }
+        kernel.emit(id, json!({"type": "status", "phase": "stopped", "reason": TEXTS.text("restart_failed"), "error": reply})).await;
+        if !ours(kernel) {
+            return;
+        }
+        ran = Duration::ZERO;
+    }
 }
 
 /// instance id → its running program, kept on the kernel ([`Kernel::extension`]): two
@@ -293,6 +360,7 @@ impl PyAgentBundle {
             stop: Arc::clone(&stop),
             task_ids: Mutex::new(HashSet::new()),
             stderr: Mutex::new(String::new()),
+            started: Instant::now(),
         });
         runs(kernel)
             .lock()
@@ -424,6 +492,7 @@ impl PyAgentBundle {
                     json!({"type": "status", "phase": "stopped", "reason": "exited", "code": code}),
                 )
                 .await;
+                respawn(&k2, &me2, &r2).await;
             }
         };
         let tasks = [
@@ -445,11 +514,11 @@ impl PyAgentBundle {
             let why = run_of(kernel, id)
                 .and_then(|r| r.error.lock().expect("error").clone())
                 .unwrap_or_else(|| format!("{}: its program is not running", id.as_str()));
-            return refusal_hint(
-                TRANSPORT_CLOSED,
-                why,
-                "nothing respawns: delete the agent and create it again",
-            );
+            let restarts = kernel
+                .resolve_target(id.as_str())
+                .is_some_and(|a| a.record().meta.get("restart").and_then(Value::as_bool) == Some(true));
+            let hint = TEXTS.text(if restarts { "restart_hint" } else { "no_respawn_hint" });
+            return refusal_hint(TRANSPORT_CLOSED, why, hint);
         };
         let mut rx = run.phase.subscribe();
         let _ = rx.wait_for(|p| *p != Phase::Starting).await;
@@ -623,6 +692,9 @@ impl Handler for PyAgentBundle {
         kernel: &Arc<Kernel>,
     ) -> Result<(), BundleError> {
         stop_by_id(kernel, agent_id, format!("{}: deleted", agent_id.as_str()));
+        // an agent created again under this id starts with no run and no backoff
+        runs(kernel).lock().expect("py_agent runs").remove(agent_id.as_str());
+        quick_exits(kernel).lock().expect("quick exits").remove(agent_id.as_str());
         Ok(())
     }
 
@@ -664,5 +736,8 @@ impl Handler for PyAgentBundle {
 mod tests;
 
 /// The descriptions of this crate's verb and record schemas, by key (#760).
+/// The model-visible text this crate builds (#760), by key.
+static TEXTS: fantastic_kernel::texts::Texts = fantastic_kernel::texts::Texts::new(include_str!("res/texts.txt"));
+
 pub(crate) static SCHEMA_TEXTS: fantastic_kernel::texts::Texts =
     fantastic_kernel::texts::Texts::new(include_str!("res/schema.txt"));

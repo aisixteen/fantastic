@@ -1695,3 +1695,41 @@ fn sqlite_store_is_in_the_headless_catalog_and_survives_a_stop() {
     );
     no_wal();
 }
+
+/// `--workdir DIR` and `--statedir DIR` place the kernel's state wherever the process
+/// runs: a one-shot started from another folder writes its records under
+/// `<workdir>/.fantastic`, or under the named state folder.
+#[test]
+fn workdir_and_statedir_flags_place_the_state_folder() {
+    let elsewhere = tempfile::TempDir::new().unwrap();
+    let run = |flags: &[&str], store_root: &str| {
+        for (id, root) in [("store", store_root), ("ff", "/tmp")] {
+            let mut args: Vec<&str> = flags.to_vec();
+            args.extend(["kernel_state", "create_agent", "parent_id=kernel", "handler_module=file_bridge.tools", r#"allow=["."]"#]);
+            let (id_arg, root_arg) = (format!("id={id}"), format!("root={root}"));
+            args.extend([id_arg.as_str(), root_arg.as_str()]);
+            let out = Command::new(fantastic_bin()).args(&args).current_dir(elsewhere.path()).output().expect("create");
+            assert!(out.status.success(), "{flags:?} {id}: {}", String::from_utf8_lossy(&out.stderr));
+        }
+    };
+    let seed = |state: &std::path::Path| {
+        std::fs::create_dir_all(state).unwrap();
+        std::fs::write(
+            state.join("agent.yaml"),
+            "{\"id\": \"kernel_state\", \"handler_module\": \"kernel_state.tools\", \"store_id\": \"store\"}",
+        )
+        .unwrap();
+    };
+    let work = tempfile::TempDir::new().unwrap();
+    seed(&work.path().join(".fantastic"));
+    run(&["--workdir", work.path().to_str().unwrap()], ".fantastic");
+    assert!(work.path().join(".fantastic/agents/ff/agent.yaml").exists(), "--workdir: no record under <workdir>/.fantastic");
+    let state = tempfile::TempDir::new().unwrap();
+    let st = state.path().join("st");
+    seed(&st);
+    run(&["--statedir", st.to_str().unwrap()], "@state");
+    assert!(st.join("agents/ff/agent.yaml").exists(), "--statedir: no record under the state folder");
+    assert!(!elsewhere.path().join(".fantastic").exists(), "nothing is written in the folder the process runs in");
+    let bad = Command::new(fantastic_bin()).args(["reflect", "--statedir"]).current_dir(elsewhere.path()).output().unwrap();
+    assert!(!bad.status.success() && String::from_utf8_lossy(&bad.stderr).contains("--statedir needs a folder"));
+}

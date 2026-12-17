@@ -1570,6 +1570,7 @@ dependencies = [
  "fantastic-bundle",
  "fantastic-kernel",
  "futures-util",
+ "jiff",
  "libc",
  "schemars 0.8.22",
  "serde",

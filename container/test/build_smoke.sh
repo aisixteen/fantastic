@@ -91,7 +91,7 @@ echo "== serve (bind 0.0.0.0 + -p mapping + workdir) =="
 rt=rust
 P=$(freeport); tmp=$(mktemp -d); c="ftsmoke-$rt-$$"
 CONTAINERS="$CONTAINERS $c"
-bin=$RUSTBIN; root=core
+bin=$RUSTBIN; root=kernel_state
 compose_web "$tmp" "$bin" "$root" "$P"   # explicit composition (image autocreates nothing)
 $ENGINE run -d --name "$c" -p "127.0.0.1:$P:$P" -v "$tmp:/work" \
   -e FANTASTIC_PORT="$P" "$TAG" >/dev/null
@@ -132,17 +132,17 @@ $ENGINE rm -f "$c" >/dev/null 2>&1 || true; rm -rf "$tmp"
 echo "== shutdown_kernel (--rm container stops + auto-removes; workdir persists) =="
 P=$(freeport); tmp=$(mktemp -d); c="ftsmoke-shutdown-$$"
 CONTAINERS="$CONTAINERS $c"
-compose_web "$tmp" "$RUSTBIN" core "$P"
+compose_web "$tmp" "$RUSTBIN" kernel_state "$P"
 $ENGINE run -d --rm --name "$c" -p "127.0.0.1:$P:$P" -v "$tmp:/work" \
   -e FANTASTIC_PORT="$P" "$TAG" >/dev/null
 up=""; i=0; while [ $i -lt 100 ]; do curl -sf -o /dev/null "http://127.0.0.1:$P/_assets/favicon.png" && { up=1; break; }; sleep 0.5; i=$((i+1)); done
 if [ -z "$up" ]; then
   bad "shutdown_kernel: container never bound :$P ($($ENGINE logs "$c" 2>&1 | tail -2 | tr '\n' '|'))"
 else
-  # lock.json is present while up → the post-shutdown persistence/exit is a
+  # lock.yaml is present while up → the post-shutdown persistence/exit is a
   # real transition, not a vacuous pass.
-  [ -f "$tmp/.fantastic/lock.json" ] && ok "lock.json present while the kernel is up" \
-    || bad "lock.json missing while the kernel is up"
+  [ -f "$tmp/.fantastic/lock.yaml" ] && ok "lock.yaml present while the kernel is up" \
+    || bad "lock.yaml missing while the kernel is up"
   ack=$(curl -s -X POST -H 'Content-Type: application/json' "http://127.0.0.1:$P/rest/kernel" -d '{"type":"shutdown_kernel"}' 2>/dev/null || true)
   printf '%s' "$ack" | grep -q '"ok"[[:space:]]*:[[:space:]]*true' \
     && ok "shutdown_kernel acked {ok:true} over REST" \
@@ -184,7 +184,7 @@ fi
 # all-readmes head page is served the one gated way — a read-only file_bridge
 # over /opt/fantastic/head, reached at /head/file/index.html (read_stream).
 echo "== / is a 404; head served via /head/file/index.html (gated) =="
-rt=rust; bin=$RUSTBIN; root=core
+rt=rust; bin=$RUSTBIN; root=kernel_state
 P=$(freeport); tmp=$(mktemp -d); c="ftsmoke-head-$rt-$$"
 CONTAINERS="$CONTAINERS $c"
 compose_web  "$tmp" "$bin" "$root" 8088

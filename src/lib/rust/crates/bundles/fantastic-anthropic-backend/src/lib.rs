@@ -1761,16 +1761,10 @@ async fn run_verb(agent_id: &AgentId, call: declared::Call, kernel: &Arc<Kernel>
             })
             .await;
         }
-        // the chat's own ask: the same map `reflect` shows, with the record's model
+        // the chat's own ask: the same map `reflect` shows, with the record's model, else
+        // the provider's `default_model`
         Call::Capabilities(_) => {
-            capabilities_of(agent_id, kernel, settle, move |settle, capabilities| async move {
-                let model = helpers::agent_meta(&id, &k)
-                    .get("model")
-                    .cloned()
-                    .unwrap_or(Value::Null);
-                settle.reply(json!({"capabilities": capabilities, "model": model}));
-            })
-            .await;
+            fantastic_ai::remote_provider::capabilities_verb(agent_id, kernel, static_capability, settle).await;
         }
         Call::UsageVerb(_) => settle.reply(usage_reply(agent_id, kernel)),
         Call::Complete(a) => {

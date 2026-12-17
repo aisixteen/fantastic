@@ -3617,3 +3617,18 @@ async fn a_chats_images_on_the_anthropic_wire_whole_then_anchor_then_alt_and_bac
 /// A signed thought folds to its marker on the wire, and the cached prefix only grows (#532).
 #[path = "tests_thought_fold.rs"]
 mod thought_fold;
+
+/// A provider whose record names no model answers `capabilities` with its
+/// `default_model`, so a chat with no model of its own takes the provider's.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_capabilities_verb_names_the_default_model_when_the_record_has_none() {
+    let tmp = TempDir::new().unwrap();
+    let kernel = mk_with_store(&tmp, "http://unused.test/v1/messages", json!({"model": ""}), json!({})).await;
+    let c = call(&kernel, STALL_AGENT, json!({"type": "capabilities"})).await;
+    assert_eq!(c["model"], Value::Null, "{c}");
+    let set = call(&kernel, STALL_AGENT, json!({"type": "set_default_model", "model": "claude-opus-4-1"})).await;
+    assert_eq!(set, json!({"default": "claude-opus-4-1"}));
+    let c = call(&kernel, STALL_AGENT, json!({"type": "capabilities"})).await;
+    assert_eq!(c["model"], json!("claude-opus-4-1"), "{c}");
+    assert_eq!(c["capabilities"]["claude-opus-4-1"]["images"], json!(true), "{c}");
+}
