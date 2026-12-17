@@ -26,6 +26,9 @@ fn required_int<T: std::str::FromStr>(var: &str) -> Result<T> {
 }
 
 async fn main(ctx: Ctx) -> Result<Outcome> {
+    if let Err(why) = fantastic_e2e::fetch::ensure(&ctx.repo, &fantastic_e2e::fetch::POLYGLOT) {
+        return Ok(Outcome::Skip(why));
+    }
     let bk = match backend(None) {
         Ok(b) => b,
         Err(e) => return Ok(Outcome::Skip(format!("no model plug: {}", e.to_string().lines().next().unwrap_or("")))),

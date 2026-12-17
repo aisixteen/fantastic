@@ -42,8 +42,8 @@ file, nothing else. Then end your run by calling done — emit {\"name\":\"done\
 /// Copy the REAL package into `repo/` + mint one synthetic module, then compute the ground
 /// truth the probe scores against (first class per file).
 fn plant(ctx: &Ctx, rig: &Rig) -> Result<(BTreeMap<String, String>, String)> {
-    // the local research clone the subject is copied from — a REAL codebase. Fail loud if
-    // absent; nothing is fetched from the network.
+    // the research clone the subject is copied from — a REAL codebase; `main` has the runner
+    // fetch it (pinned, `fetch.rs`) when absent.
     let pkg = ctx.repo.join("tmp/repos/coding/aider/aider");
     if !pkg.is_dir() {
         return Err(format!("research clone missing: {}", pkg.display()).into());
@@ -68,6 +68,9 @@ fn plant(ctx: &Ctx, rig: &Rig) -> Result<(BTreeMap<String, String>, String)> {
 
 async fn main(ctx: Ctx) -> Result<Outcome> {
     let bk = backend(None)?;
+    if let Err(why) = fantastic_e2e::fetch::ensure(&ctx.repo, &fantastic_e2e::fetch::AIDER) {
+        return Ok(Outcome::Skip(why));
+    }
     let rig = Rig::open(&ctx, "coding_rm_", &[XID, FB, "notes", "ai", "user"]).await?;
     // CLEANUP STAGE — the copied repo is a run artifact, never left behind: `finish` drops
     // the whole run dir.

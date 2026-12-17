@@ -124,7 +124,7 @@ pub fn skip_reason(bk: &Backend, practice: &std::path::Path) -> Option<String> {
     }
     if !practice.is_dir() {
         return Some(format!(
-            "polyglot-benchmark clone missing at {} (see tests/coding_exercism/README.md)",
+            "polyglot-benchmark clone missing at {} and the runner could not fetch it",
             practice.display()
         ));
     }
@@ -550,7 +550,7 @@ mod tests {
         assert_eq!(skip_reason(&bk, &d), None);
         let gone = d.join("nope");
         let why = skip_reason(&bk, &gone).unwrap();
-        assert!(why.starts_with("polyglot-benchmark clone missing at ") && why.ends_with("(see tests/coding_exercism/README.md)"), "{why}");
+        assert!(why.starts_with("polyglot-benchmark clone missing at ") && why.ends_with("and the runner could not fetch it"), "{why}");
         let mut blocked = Backend::new("vllm", "vllm_backend.tools", "m");
         blocked.requires.push(("E2E_UNIT_NEVER_SET_VAR".into(), "the endpoint".into()));
         assert_eq!(skip_reason(&blocked, &d).unwrap(), "vllm is not ready: E2E_UNIT_NEVER_SET_VAR is unset — the endpoint");
