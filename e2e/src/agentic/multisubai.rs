@@ -858,6 +858,14 @@ fn wired(sid: &str, rec: &Value) -> bool {
     SOLVERS.iter().filter(|p| **p != sid).all(|p| rec["can"].get(*p).is_some())
 }
 
+/// Keep `rec` as the snapshot of `id` unless the snapshot already held is wired: the
+/// first read with the lines to the peers in stands, later reads do not replace it.
+fn keep_snapshot(snaps: &mut BTreeMap<String, Value>, id: &str, rec: Value) {
+    if crate::value::truthy(&rec) && !snaps.get(id).is_some_and(|old| wired(id, old)) {
+        snaps.insert(id.to_string(), rec);
+    }
+}
+
 /// The operator's `brain → <solver>` line, the moment the creator has made each solver (a
 /// line naming a missing id is refused, so it cannot be written in advance); then it
 /// snapshots each solver's record while it lives (the creator deletes the fleet last).
@@ -869,12 +877,7 @@ async fn operator_loop(k: &HostKernel, seen: &std::sync::Mutex<BTreeMap<String, 
         for sid in SOLVERS {
             if live.contains(sid) {
                 let rec = wire::record(k, sid).await?;
-                let mut seen = seen.lock().expect("seen");
-                // the snapshot of the wiring is the first read once the solver's lines to its
-                // peers are in: later reads (after the creator is woken) do not replace it
-                if crate::value::truthy(&rec) && !seen.get(sid).is_some_and(|old| wired(sid, old)) {
-                    seen.insert(sid.to_string(), rec);
-                }
+                keep_snapshot(&mut seen.lock().expect("seen"), sid, rec);
             }
         }
         for sid in pending.clone() {
@@ -1198,10 +1201,37 @@ async fn team_of(
     let mut records: BTreeMap<String, Value> = seen.lock().expect("seen").clone();
     for (id, rec) in records_of(k).await? {
         // a solver's wiring is judged on its snapshot, taken when the team was built
-        if crate::value::truthy(&rec) && !records.get(&id).is_some_and(|old| wired(&id, old)) {
-            records.insert(id, rec);
-        }
+        keep_snapshot(&mut records, &id, rec);
     }
     let solvers = records.iter().filter(|(id, rec)| !mine.contains(*id) && bundle(rec) == ai_module).map(|(id, _)| id.clone()).collect();
     Ok((records, solvers))
+}
+
+#[cfg(test)]
+mod snapshot_tests {
+    use super::*;
+    use serde_json::json;
+
+    fn rec(peers: &[&str]) -> Value {
+        json!({ "handler_module": "ai", "can": peers.iter().map(|p| (p.to_string(), json!({}))).collect::<Map<String, Value>>() })
+    }
+
+    #[test]
+    fn wired_snapshot_is_not_replaced_by_a_later_read() {
+        let mut snaps = BTreeMap::new();
+        keep_snapshot(&mut snaps, "solver_1", rec(&["solver_2", "solver_3"]));
+        // after the fleet is deleted the record has lost its lines
+        keep_snapshot(&mut snaps, "solver_1", rec(&[]));
+        assert!(wired("solver_1", &snaps["solver_1"]));
+    }
+
+    #[test]
+    fn unwired_snapshot_is_replaced_until_wired() {
+        let mut snaps = BTreeMap::new();
+        keep_snapshot(&mut snaps, "solver_1", rec(&[]));
+        keep_snapshot(&mut snaps, "solver_1", rec(&["solver_2"]));
+        assert!(!wired("solver_1", &snaps["solver_1"]));
+        keep_snapshot(&mut snaps, "solver_1", rec(&["solver_2", "solver_3"]));
+        assert!(wired("solver_1", &snaps["solver_1"]));
+    }
 }
