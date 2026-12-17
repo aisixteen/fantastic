@@ -575,3 +575,30 @@ fn a_sealed_execution_is_in_flight_until_it_is_released() {
     l.forget_done([id]);
     assert!(!l.has(id));
 }
+
+#[test]
+fn set_cap_replaces_the_ring_and_lowering_it_evicts_settled_rows() {
+    let l = Ledger::new(None);
+    assert_eq!(l.cap(), None);
+    for i in 0..4 {
+        let id = 2000 + i;
+        let _ = l.open(
+            id,
+            &Value::Null,
+            &tid("d"),
+            &std::sync::Arc::new(json!({"type": "probe"})),
+            0,
+            None,
+            None,
+        );
+        l.attempt(id);
+        let _ = l.settle(id, done("u"));
+        let _ = l.release(id);
+    }
+    assert_eq!(ids_for(&l, None).len(), 4);
+    l.set_cap(Some(2));
+    assert_eq!(l.cap(), Some(2));
+    assert_eq!(ids_for(&l, None).len(), 2);
+    l.set_cap(None);
+    assert_eq!(l.cap(), None);
+}

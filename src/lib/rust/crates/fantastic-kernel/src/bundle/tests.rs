@@ -133,3 +133,12 @@ fn a_bare_bundle_name_resolves_to_its_tools_module() {
     assert!(reg.get("fake.tools").is_some());
     assert!(reg.get("missing").is_none());
 }
+
+#[test]
+fn a_folder_name_clashes_with_a_registered_bundle() {
+    let mut reg = BundleRegistry::new();
+    reg.register("fake.tools", FakeBundle);
+    assert!(reg.clashes("fake.tools"), "the handler module");
+    assert!(reg.clashes("fake"), "its package");
+    assert!(!reg.clashes("other"));
+}

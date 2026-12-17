@@ -1,6 +1,7 @@
 //! The batch vocabulary — the wire spellings ARE the contract.
 
 use super::*;
+use serde_json::json;
 
 #[test]
 fn the_status_spellings_are_the_wire_contract() {
@@ -86,4 +87,29 @@ fn the_wire_shape_is_pid_status_result_attempts() {
     // A refusal serializes with a null pid, never a missing key.
     let r = Outcome::refused(serde_json::json!({"reason": "unauthorized"}));
     assert!(r.to_value()["pid"].is_null());
+}
+
+#[test]
+fn a_blob_under_a_key_steps_one_level_down_and_only_for_that_key() {
+    let b = Blob::new(vec![Step::Key("payload".into()), Step::Key("data".into())], b"x".to_vec());
+    assert_eq!(b.steps().len(), 2);
+    let down = b.clone().under("payload").expect("below the payload key");
+    assert_eq!(down.steps(), &[Step::Key("data".into())]);
+    assert_eq!(down.bytes, b.bytes);
+    // Another key, or a body that IS the key's value, has no level below.
+    assert!(b.under("other").is_none());
+    assert!(Blob::key("payload", b"x".to_vec()).under("payload").is_none());
+    assert!(Blob::new(vec![Step::Index(0)], b"x".to_vec()).under("payload").is_none());
+}
+
+#[test]
+fn a_reply_settles_errored_when_refused_and_completed_otherwise() {
+    let ok = Outcome::of_reply(None, json!({"fine": true}));
+    assert!(ok.is_completed());
+    assert_eq!(ok.result, json!({"fine": true}));
+    let refused = crate::refusal::missing("create_agent", "parent_id");
+    let bad = Outcome::of_reply(None, refused.clone());
+    assert!(!bad.is_completed());
+    assert_eq!(bad.status, Status::Errored);
+    assert_eq!(bad.result, refused);
 }

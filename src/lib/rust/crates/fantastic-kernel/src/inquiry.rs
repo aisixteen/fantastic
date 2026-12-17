@@ -343,3 +343,111 @@ fn reopen(kernel: &Arc<Kernel>, who: &AgentId, at: usize, q: Held) {
         store(kernel, who, &list);
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_answer_reads_as_words_a_joined_list_or_yes_no() {
+        assert_eq!(Answer::Words("  go ahead \n".into()).text(), "go ahead");
+        assert_eq!(Answer::Picks(vec!["a".into(), "b".into()]).text(), "a, b");
+        assert_eq!(Answer::Flag(true).text(), "yes");
+        assert_eq!(Answer::Flag(false).text(), "no");
+    }
+
+    #[test]
+    fn answers_parse_by_their_json_shape() {
+        let words: Answer = serde_json::from_value(json!("hi")).unwrap();
+        assert_eq!(words.text(), "hi");
+        let picks: Answer = serde_json::from_value(json!(["x", "y"])).unwrap();
+        assert_eq!(picks.text(), "x, y");
+        let flag: Answer = serde_json::from_value(json!(false)).unwrap();
+        assert_eq!(flag.text(), "no");
+    }
+
+    #[test]
+    fn a_client_id_schema_wants_a_non_blank_string() {
+        let mut gen = schemars::gen::SchemaGenerator::default();
+        let v = serde_json::to_value(client_id(&mut gen)).unwrap();
+        assert_eq!(v["type"], "string");
+        assert_eq!(v["pattern"], r"[^\s\x1c-\x1f]");
+    }
+
+    fn holder(k: &Arc<Kernel>, id: &str) -> AgentId {
+        let a = crate::agent::Agent::new(
+            id.into(),
+            None,
+            None,
+            Map::new(),
+            std::env::temp_dir().join(id),
+            true,
+        );
+        k.register(a);
+        AgentId::from(id)
+    }
+
+    #[test]
+    fn nothing_is_open_on_a_fresh_agent() {
+        let k = Arc::new(Kernel::new());
+        let who = holder(&k, "inq_fresh");
+        assert_eq!(open_count(&k, &who), json!(0));
+        let r = list(&who, &Inquiries { asker: None }, &k);
+        assert_eq!(r["inquiries"], json!([]));
+    }
+
+    #[test]
+    fn a_malformed_open_list_is_refused_not_dropped() {
+        let k = Arc::new(Kernel::new());
+        let who = holder(&k, "inq_bad");
+        let mut patch = Map::new();
+        patch.insert(OPEN_FIELD.to_string(), json!("not a list"));
+        k.update(&who, patch);
+        assert_eq!(open_count(&k, &who)["reason"], refusal::BAD_ARG);
+        let r = list(&who, &Inquiries { asker: None }, &k);
+        assert_eq!(r["reason"], refusal::BAD_ARG);
+    }
+
+    #[tokio::test]
+    async fn an_inquiry_is_held_listed_and_filtered_by_asker() {
+        let k = Arc::new(Kernel::new());
+        let who = holder(&k, "inq_holder");
+        let a: Inquiry = serde_json::from_value(json!({
+            "text": "  which one?  ",
+            "reply_client_id": "c1",
+            "request_id": "r1"
+        }))
+        .unwrap();
+        let held = crate::CURRENT_TASK.scope(crate::TaskId(7), ask(&who, a, &k)).await;
+        assert_eq!(held["accepted"], json!(true));
+        assert_eq!(held["re"], json!(7));
+        assert_eq!(held["request_id"], json!("r1"));
+        assert_eq!(held["open"], json!(1));
+        assert_eq!(open_count(&k, &who), json!(1));
+        let all = list(&who, &Inquiries { asker: None }, &k);
+        assert_eq!(all["inquiries"][0]["text"], json!("which one?"));
+        let none = list(&who, &Inquiries { asker: Some("someone_else".into()) }, &k);
+        assert_eq!(none["inquiries"], json!([]));
+    }
+
+    #[tokio::test]
+    async fn an_inquiry_outside_a_task_is_refused() {
+        let k = Arc::new(Kernel::new());
+        let who = holder(&k, "inq_no_task");
+        let a: Inquiry =
+            serde_json::from_value(json!({"text": "hi", "reply_client_id": "c"})).unwrap();
+        let r = ask(&who, a, &k).await;
+        assert_eq!(r["reason"], refusal::NOT_CONNECTED);
+        assert_eq!(open_count(&k, &who), json!(0));
+    }
+
+    #[tokio::test]
+    async fn answering_a_question_that_is_not_open_is_refused() {
+        let k = Arc::new(Kernel::new());
+        let who = holder(&k, "inq_answer");
+        let a = AnswerInquiry { re: 99, answer: Answer::Flag(true) };
+        let r = answer(&who, a, &k).await;
+        assert_eq!(r["reason"], refusal::NOT_FOUND);
+        assert_eq!(r["arg"], json!("re"));
+    }
+}
