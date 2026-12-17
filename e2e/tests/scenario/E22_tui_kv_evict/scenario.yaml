@@ -12,7 +12,8 @@
 # never printed). The shared GPU serves production: one scenario at a time.
 #
 # The chat view shows no kv table (the Pass block reads `generating` and `phase` only), so
-# the eviction is seen in each agent's answer, not in a frame text.
+# the eviction is seen in the answer: a's second answer is spelled out (A-L-P-H-A), a form
+# that is on screen nowhere before it, so it can only come from the re-prefilled history.
 
 id: tui_kv_evict
 title: 'fantastic — three vLLM agents on two KV slots: streamed drafts, LRU eviction, stop'
@@ -221,7 +222,9 @@ runs:
           - watch
   timeout: 420
   script: |
-    wait 3500
+    # the agent list is filled once the last agent is on screen
+    until 20000 ai_c
+    wait 300
     type /ai_a
     key enter
     wait 300
@@ -276,7 +279,7 @@ runs:
     key enter
     wait 1200
     key tab
-    type Repeat the one word you replied with before, nothing else.
+    type Repeat the one word you replied with before, in capitals with a hyphen between every letter, nothing else.
     key enter
     wait 60000
     shot a2
@@ -317,7 +320,7 @@ runs:
       - CHARLIE
     a2:
       contains:
-      - ALPHA
+      - A-L-P-H-A
     b_streaming:
       contains:
       - generating true
