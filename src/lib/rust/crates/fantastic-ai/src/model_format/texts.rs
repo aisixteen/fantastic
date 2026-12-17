@@ -106,7 +106,12 @@ pub(crate) fn texts(s: Section) -> &'static str {
         Section::Reflect => HOWTO_REFLECT,
         Section::Context => HOWTO_CONTEXT,
         Section::Titles => HOWTO_TITLES,
-        Section::Async => HOWTO_ASYNC,
+        Section::Async => {
+            static ASYNC: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+            ASYNC.get_or_init(|| {
+                HOWTO_ASYNC.replace("{cap_mb}", &(crate::memory::HELD_BODIES_CAP / (1024 * 1024)).to_string())
+            })
+        }
         Section::Working => HOWTO_WORKING,
         Section::StopReason => STOP_REASON,
         Section::NoCall => REPORT_NO_CALL,

@@ -674,10 +674,9 @@ pub fn store_reply(self_id: &AgentId, kernel: &Kernel, pid: i64, body: &str) -> 
     let m = mem(kernel);
     let mut all = m.bodies.lock().expect("bodies poisoned");
     let list = all.entry(self_id.0.clone()).or_default();
-    match list.iter_mut().find(|(p, _)| *p == pid) {
-        Some(slot) => slot.1 = body.to_string(),
-        None => list.push((pid, body.to_string())),
-    }
+    // a body stored again is the newest, so the eviction below never takes it
+    list.retain(|(p, _)| *p != pid);
+    list.push((pid, body.to_string()));
     let mut total: usize = list.iter().map(|(_, t)| t.len()).sum();
     let mut gone = Vec::new();
     while total > HELD_BODIES_CAP {

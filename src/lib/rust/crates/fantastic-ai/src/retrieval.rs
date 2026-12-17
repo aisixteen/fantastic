@@ -329,7 +329,7 @@ async fn search(
         }
     }
     // A DROPPED BODY answers that it is gone and why, never an empty match.
-    for pid in ids.iter().flatten().copied().collect::<HashSet<i64>>() {
+    for pid in in_reach.iter().flatten().copied() {
         if crate::memory::dropped(agent_id, kernel, pid) {
             let text = crate::model_format::texts::BODY_GONE
                 .replace("{pid}", &pid.to_string())
