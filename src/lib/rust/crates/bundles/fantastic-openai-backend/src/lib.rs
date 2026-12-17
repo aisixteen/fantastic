@@ -92,6 +92,8 @@ impl Provider for OpenAiProvider {
         let mut r = self.report.lock().expect("report poisoned");
         r.prompt_tokens = None;
         r.completion_tokens = None;
+        r.cache_read = None;
+        r.cache_write = None;
     }
 
     fn clear_stop_reason(&self) {
@@ -302,25 +304,9 @@ fn decode_line(line: &[u8], st: &mut SseState, out: &mut VecDeque<Result<Provide
 /// `usage` (the last chunk, with `include_usage`), added to the agent's counts, and
 /// `finish_reason` (`length` ⇒ `max_tokens`: the output stopped at its bound).
 fn note_usage(chunk: &Value, report: &ReportCell, counts: &fantastic_ai::usage::Counter) {
-    let mut r = report.lock().expect("report poisoned");
+    fantastic_ai::think::note_openai_usage(chunk, report);
     if let Some(u) = chunk.get("usage").filter(|u| u.is_object()) {
-        let prompt = u.get("prompt_tokens").and_then(Value::as_i64);
-        let completion = u.get("completion_tokens").and_then(Value::as_i64);
-        if let Some(n) = prompt {
-            r.prompt_tokens = Some(n);
-        }
-        if let Some(n) = completion {
-            r.completion_tokens = Some(n);
-        }
         counts.add_openai(u);
-    }
-    let reason = chunk
-        .get("choices")
-        .and_then(|c| c.get(0))
-        .and_then(|c| c.get("finish_reason"))
-        .and_then(Value::as_str);
-    if let Some(fr) = reason {
-        r.stop_reason = Some(if fr == "length" { "max_tokens".to_string() } else { fr.to_string() });
     }
 }
 

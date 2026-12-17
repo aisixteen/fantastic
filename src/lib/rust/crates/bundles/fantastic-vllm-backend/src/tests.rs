@@ -1544,6 +1544,18 @@ fn the_usage_chunks_cache_split_counts_its_writes_and_reads() {
     );
 }
 
+/// #1201: the cache split of the usage chunk reaches the pass report, and the clear drops it.
+#[test]
+fn the_usage_chunks_cache_split_reaches_the_report() {
+    let report = ReportCell::default();
+    let mut st = SseState::new(Arc::clone(&report), fantastic_ai::usage::Counter::default(), "http://u.test/v1".into(), (5.0, 60.0), None);
+    let mut out = VecDeque::new();
+    let chunk = r#"data: {"choices":[],"usage":{"prompt_tokens":100,"completion_tokens":5,"prompt_tokens_details":{"cached_tokens":70,"cache_write_tokens":20}}}"#;
+    assert!(!st.decode_line(chunk, &mut out).expect("decoded"));
+    let r = report.lock().unwrap().clone();
+    assert_eq!((r.cache_read, r.cache_write), (Some(70), Some(20)));
+}
+
 /// The split is priced at the record's cache prices; a record with no cache prices prices
 /// every prompt token at the input price, as before.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

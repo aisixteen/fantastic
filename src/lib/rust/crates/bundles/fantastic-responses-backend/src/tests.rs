@@ -168,6 +168,22 @@ fn decode_all(body: &str, bounded: bool) -> (String, Option<String>, ReportCell)
     (out, verdict, report)
 }
 
+/// #1201: `usage.input_tokens_details.cached_tokens` reaches the report and the counter; a usage
+/// naming none leaves `cache_read` `None`.
+#[test]
+fn cached_tokens_reach_the_report_and_the_counter() {
+    let counter = fantastic_ai::usage::Counter::default();
+    let report = ReportCell::default();
+    let mut st = SseState::new(Arc::clone(&report), counter.clone(), false);
+    let ev = json!({"type": "response.completed", "response": {"status": "completed",
+        "usage": {"input_tokens": 100, "output_tokens": 5, "input_tokens_details": {"cached_tokens": 70}}}});
+    decode_sse_line(&mut st, &format!("data: {ev}")).expect("decoded");
+    let r = report.lock().unwrap().clone();
+    assert_eq!((r.prompt_tokens, r.cache_read, r.cache_write), (Some(100), Some(70), None));
+    let (_, _, plain) = decode_all(&sse(&[done("completed", None, 12)]), false);
+    assert_eq!(plain.lock().unwrap().cache_read, None);
+}
+
 /// The error a `chat` call returns when the endpoint answers `code` before any stream.
 async fn status_refusal(code: u16) -> ProviderError {
     let server = MockServer::start().await;

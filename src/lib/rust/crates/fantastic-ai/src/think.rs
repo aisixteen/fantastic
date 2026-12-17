@@ -434,6 +434,20 @@ pub fn note_openai_usage(chunk: &serde_json::Value, report: &crate::provider::Re
     {
         r.completion_tokens = Some(n);
     }
+    // the cache split, each only when the response names it (`None` stays "unknown")
+    let details = chunk.get("usage").and_then(|u| u.get("prompt_tokens_details"));
+    if let Some(n) = details
+        .and_then(|d| d.get("cached_tokens"))
+        .and_then(serde_json::Value::as_i64)
+    {
+        r.cache_read = Some(n);
+    }
+    if let Some(n) = details
+        .and_then(|d| d.get("cache_write_tokens"))
+        .and_then(serde_json::Value::as_i64)
+    {
+        r.cache_write = Some(n);
+    }
     let fr = chunk
         .get("choices")
         .and_then(serde_json::Value::as_array)
@@ -621,5 +635,37 @@ mod thinking_fields_tests {
             Some(json!({"messages": [{"content": "a"}], "total": 1}))
         );
         assert_eq!(without_thinking_fields(&json!({"rows": [{"content": "a"}]})), None);
+    }
+
+    /// #1201: the cache split of an OpenAI-wire usage reaches the report and the row's `used`;
+    /// a usage naming none leaves it `None`, and a later pass does not carry the earlier one's.
+    #[test]
+    fn openai_usage_carries_the_cache_split() {
+        let report = crate::provider::ReportCell::default();
+        super::note_openai_usage(
+            &serde_json::json!({"usage": {"prompt_tokens": 100, "completion_tokens": 5,
+                "prompt_tokens_details": {"cached_tokens": 70, "cache_write_tokens": 20}}}),
+            &report,
+        );
+        let r = report.lock().unwrap().clone();
+        assert_eq!((r.cache_read, r.cache_write), (Some(70), Some(20)));
+        let c = crate::used::Counts::of(&r).expect("counts");
+        assert_eq!((c.prompt, c.cache_read, c.cache_write, c.completion), (10, 70, 20, 5));
+        // the next pass: cleared first, its usage names no cache
+        {
+            let mut r = report.lock().unwrap();
+            r.prompt_tokens = None;
+            r.completion_tokens = None;
+            r.cache_read = None;
+            r.cache_write = None;
+        }
+        super::note_openai_usage(
+            &serde_json::json!({"usage": {"prompt_tokens": 40, "completion_tokens": 2}}),
+            &report,
+        );
+        let r = report.lock().unwrap().clone();
+        assert_eq!((r.cache_read, r.cache_write), (None, None));
+        let c = crate::used::Counts::of(&r).expect("counts");
+        assert_eq!((c.prompt, c.cache_read, c.cache_write), (40, 0, 0));
     }
 }
