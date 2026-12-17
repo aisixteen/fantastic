@@ -250,6 +250,8 @@ impl Provider for ResponsesProvider {
         let mut r = self.report.lock().expect("report poisoned");
         r.prompt_tokens = None;
         r.completion_tokens = None;
+        r.cache_read = None;
+        r.cache_write = None;
     }
 
     fn clear_stop_reason(&self) {
@@ -547,13 +549,23 @@ fn decode_sse_line(st: &mut SseState, line: &str) -> Result<Vec<ProviderEvent>, 
                 .and_then(|u| u.get("output_tokens"))
                 .and_then(Value::as_i64)
                 .unwrap_or(0);
+            let cached = resp
+                .get("usage")
+                .and_then(|u| u.get("input_tokens_details"))
+                .and_then(|d| d.get("cached_tokens"))
+                .and_then(Value::as_i64);
             {
                 let mut r = st.report.lock().expect("report poisoned");
                 r.prompt_tokens = (n != 0).then_some(n);
                 r.completion_tokens = (output != 0).then_some(output);
+                r.cache_read = cached;
             }
             if resp.get("usage").is_some_and(Value::is_object) {
-                st.usage.add(n, output);
+                st.usage.add_openai(&json!({
+                    "prompt_tokens": n,
+                    "completion_tokens": output,
+                    "prompt_tokens_details": {"cached_tokens": cached.unwrap_or(0)},
+                }));
             }
             st.final_response = Some(resp);
             // A pass spent ENTIRELY reasoning ends inside the span — balance it.

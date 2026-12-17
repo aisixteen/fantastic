@@ -568,6 +568,8 @@ impl Provider for VllmProvider {
         let mut r = self.report.lock().expect("report poisoned");
         r.prompt_tokens = None;
         r.completion_tokens = None;
+        r.cache_read = None;
+        r.cache_write = None;
     }
 
     fn clear_stop_reason(&self) {

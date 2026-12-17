@@ -51,6 +51,25 @@ fn usage_and_length_stop_are_reported() {
     assert_eq!(r.stop_reason.as_deref(), Some("max_tokens"));
 }
 
+/// #1201: the cache split of the last chunk's usage reaches the pass report; a usage that names
+/// none leaves it `None`.
+#[test]
+fn usage_cache_split_reaches_the_report() {
+    let mut s = st();
+    let mut out = VecDeque::new();
+    decode_line(
+        br#"data: {"choices":[],"usage":{"prompt_tokens":100,"completion_tokens":5,"prompt_tokens_details":{"cached_tokens":70,"cache_write_tokens":20}}}"#,
+        &mut s,
+        &mut out,
+    );
+    let r = s.report.lock().unwrap().clone();
+    assert_eq!((r.prompt_tokens, r.cache_read, r.cache_write), (Some(100), Some(70), Some(20)));
+    let mut s = st();
+    decode_line(br#"data: {"choices":[],"usage":{"prompt_tokens":12,"completion_tokens":3}}"#, &mut s, &mut out);
+    let r = s.report.lock().unwrap().clone();
+    assert_eq!((r.cache_read, r.cache_write), (None, None));
+}
+
 #[test]
 fn non_data_lines_are_skipped() {
     let mut s = st();
