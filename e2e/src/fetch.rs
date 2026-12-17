@@ -82,8 +82,10 @@ pub fn ensure(root: &Path, pin: &Pin) -> Result<(), String> {
     if crate::oslayer::which("git").is_none() {
         return Err(skip("git is not on PATH".into()));
     }
-    // a failed earlier attempt leaves a half checkout; start clean
-    let _ = std::fs::remove_dir_all(&dest);
+    // a failed fetch removes its own half checkout, so anything already here is the user's: leave it
+    if std::fs::read_dir(&dest).is_ok_and(|mut it| it.next().is_some()) {
+        return Err(skip(format!("{} exists without {}; left untouched", pin.dest, pin.marker)));
+    }
     std::fs::create_dir_all(&dest).map_err(|e| skip(e.to_string()))?;
     for args in git_steps(pin, &dest) {
         let out = Command::new("git").args(&args).output().map_err(|e| skip(e.to_string()))?;
