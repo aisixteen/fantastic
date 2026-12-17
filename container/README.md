@@ -102,11 +102,11 @@ podman|docker run -d --name fantastic-<nodeId> \
   default — `8088` is **unprivileged**, so uid 1000 binds it with no root / no
   capabilities. Reach it via host loopback `-p 127.0.0.1:8088:8088` (same port in
   and out — the documented default). The host port is arbitrary; pick any free one
-  (`-p <H>:8088`, recommend `H == 8088` so the port recorded in `lock.json` stays
+  (`-p <H>:8088`, recommend `H == 8088` so the port recorded in `lock.yaml` stays
   host-valid). To change the **inside** port too, set `-e FANTASTIC_PORT=<C>` and
   `-p <H>:<C>`.
 - **Workdir:** bind-mount `/work` (your own project folder works — the kernel
-  reads your existing files and writes `/work/.fantastic/`: records, `lock.json`).
+  reads your existing files and writes `/work/.fantastic/`: records, `lock.yaml`).
   Runs as `USER fantastic` (uid 1000), so mounting a host folder it can't write is
   the one gotcha — the entrypoint fails fast with the fix if so:
   - **macOS (podman/docker):** just works — the VM maps mount ownership, files
@@ -116,9 +116,9 @@ podman|docker run -d --name fantastic-<nodeId> \
   - **docker on Linux:** add **`-u $(id -u):$(id -g)`** (run as your host uid).
   `:Z` (SELinux relabel) is supported; the image never relies on `:U`.
 - **Signals / PID1:** `tini` is the entrypoint init (the kernel `exec`s under it);
-  `SIGTERM` → graceful (release `lock.json`, drain the HTTP server), no zombies.
+  `SIGTERM` → graceful (release `lock.yaml`, drain the HTTP server), no zombies.
   Passing `--init` as well is harmless.
-- **lock.json:** holds the **container-internal pid** — the host must **never
+- **lock.yaml:** holds the **container-internal pid** — the host must **never
   `kill()`** it (maps to an unrelated host process). Stop by **container name**;
   liveness is a **port ping** (connectability-first), so the namespaced pid never
   matters.

@@ -30,6 +30,12 @@ pub struct Schedule {
     #[serde(default = "sixty")]
     #[schemars(range(min = 1))]
     pub interval_seconds: u64,
+    /// A daily wall-clock time instead of the interval: `HH:MM` (24-hour), fired once a day at that time in `tz`.
+    #[serde(default)]
+    pub at: Option<String>,
+    /// The IANA time zone of `at` (e.g. `Europe/Kyiv`); absent = UTC. Daylight saving is followed.
+    #[serde(default)]
+    pub tz: Option<String>,
     /// Seconds each fire may take; absent = wait forever. Not `timeout`, which is a call's own routing field.
     #[serde(default)]
     #[schemars(schema_with = "positive_seconds")]

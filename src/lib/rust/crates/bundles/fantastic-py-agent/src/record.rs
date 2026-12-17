@@ -30,6 +30,10 @@ pub struct Record {
     pub inherit_env: Option<Vec<String>>,
     /// Environment variables set for the program, over what it inherits.
     pub env: Option<Map<String, Value>>,
+    /// Start the program again when it exits on its own (not when the agent is deleted or the
+    /// kernel stops), after a backoff: 1 s, doubling to 60 s while it keeps exiting within a
+    /// minute of its start. Absent or false: nothing respawns.
+    pub restart: Option<bool>,
     /// The starter the agent is born from (`python_agent`): at its first boot it writes the
     /// starter's files into `folder` (a new folder) and takes the starter's `command`,
     /// `args`, `verbs` and `renderer` on its own record.

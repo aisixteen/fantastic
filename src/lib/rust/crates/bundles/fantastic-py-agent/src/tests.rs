@@ -567,3 +567,86 @@ async fn an_unknown_starter_or_no_folder_is_refused() {
     let r = create(&kernel, "py_s3", json!({"starter": "python_agent"})).await;
     assert!(r["error"].as_str().unwrap_or_default().contains("folder"), "{r}");
 }
+
+/// `restart: true`: a program that exits on its own is started again after the backoff
+/// (1 s, then 2 s), and answers again from a new process; deleting the agent while it
+/// waits starts nothing.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_program_with_restart_true_is_started_again_after_it_exits() {
+    let tmp = TempDir::new().unwrap();
+    let kernel = kernel_for(&tmp);
+    let folder = folder_of(&tmp, "rs_r1", ECHO);
+    let mut f = fields(&folder, verbs());
+    f["restart"] = json!(true);
+    create(&kernel, "rs_r1", f).await;
+    let echo = |k: Arc<Kernel>| async move { call(&k, "rs_r1", json!({"type": "echo", "text": "x"})).await };
+    let first = echo(Arc::clone(&kernel)).await["pid"].as_i64().expect("first pid");
+    let out = call(&kernel, "rs_r1", json!({"type": "die"})).await;
+    assert_eq!(out["reason"], "transport_closed", "{out}");
+    let refused = echo(Arc::clone(&kernel)).await;
+    assert!(refused["hint"].as_str().unwrap_or("").contains("restart: true"), "{refused}");
+    let mut second = None;
+    for _ in 0..50 {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        if let Some(p) = echo(Arc::clone(&kernel)).await["pid"].as_i64() {
+            second = Some(p);
+            break;
+        }
+    }
+    let second = second.expect("the program was never started again");
+    assert_ne!(second, first, "a new process");
+    assert!(gone(first).await, "the first process is gone");
+    // the second quick exit waits 2 s; deleting the agent inside the wait starts nothing
+    let _ = call(&kernel, "rs_r1", json!({"type": "die"})).await;
+    delete(&kernel, "rs_r1").await;
+    tokio::time::sleep(Duration::from_millis(2_600)).await;
+    assert!(run_of(&kernel, &AgentId::from("rs_r1")).is_none_or(|r| *r.phase.borrow() == Phase::Stopped), "nothing started after delete");
+}
+
+/// A LONG-LIVED PROGRAM keeps talking while a call is in flight: a background thread of
+/// the program emits and sends into the kernel while the worker thread is inside a slow
+/// call (a gateway that keeps receiving events while it answers a verb).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_programs_own_thread_emits_and_sends_while_a_call_is_in_flight() {
+    const GATEWAY: &str = r#"import threading, time
+import fantastic_agent as fa
+
+def pump():
+    n = 0
+    while True:
+        n += 1
+        r = fa.send("kernel_state", {"type": "reflect"})
+        fa.emit({"type": "tick", "n": n, "sent": isinstance(r, dict) and "error" not in r})
+        time.sleep(0.2)
+
+def wait2(p):
+    time.sleep(2)
+    return {"waited": True}
+
+threading.Thread(target=pump, daemon=True).start()
+fa.serve({"wait2": wait2})
+"#;
+    let tmp = TempDir::new().unwrap();
+    let kernel = kernel_for(&tmp);
+    let folder = folder_of(&tmp, "rs_g1", GATEWAY);
+    let mut f = fields(&folder, json!({"wait2": verb("Sleeps 2 s.", none())}));
+    f["can"] = json!({"kernel_state": {"call": ["reflect"]}});
+    create(&kernel, "rs_g1", f).await;
+    let watcher = AgentId::from("_t_watch_g");
+    let mut rx = kernel.ensure_inbox(&watcher);
+    assert!(fantastic_kernel::send::as_operator(kernel.watch(&AgentId::from("rs_g1"), watcher)).await.is_none());
+    let k = Arc::clone(&kernel);
+    let slow = tokio::spawn(async move { call(&k, "rs_g1", json!({"type": "wait2"})).await });
+    let mut ticks = Vec::new();
+    while !slow.is_finished() {
+        if let Ok(Some(item)) = tokio::time::timeout(Duration::from_millis(100), rx.recv()).await {
+            if item.payload["type"] == "tick" && !slow.is_finished() {
+                ticks.push(item.payload.clone());
+            }
+        }
+    }
+    assert_eq!(slow.await.unwrap()["waited"], json!(true));
+    assert!(ticks.len() >= 3, "emits while the call was in flight: {ticks:?}");
+    assert!(ticks.iter().all(|t| t["sent"] == json!(true)), "each send was answered while the call was in flight: {ticks:?}");
+    delete(&kernel, "rs_g1").await;
+}

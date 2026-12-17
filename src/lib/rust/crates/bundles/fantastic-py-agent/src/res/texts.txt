@@ -1,0 +1,8 @@
+@@ restart_hint
+its record says restart: true, so it starts again after a backoff; call again then
+
+@@ no_respawn_hint
+nothing respawns: delete the agent and create it again, or set restart: true on its record
+
+@@ restart_failed
+restart failed

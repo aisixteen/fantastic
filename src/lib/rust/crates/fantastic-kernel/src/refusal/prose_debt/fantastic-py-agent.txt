@@ -16,7 +16,6 @@ lib.rs: {}: spawn failed: {}
 lib.rs: {name}: the program serves {got} but the record declares {} — they must match
 lib.rs: {}: its program exited (code {shown})
 lib.rs: {}: its program is not running
-lib.rs: nothing respawns: delete the agent and create it again
 lib.rs: {}: its program stopped
 lib.rs: {}: its program stopped
 lib.rs: {}: the kernel stopped

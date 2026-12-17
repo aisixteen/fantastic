@@ -6,7 +6,7 @@
 #
 #   FANTASTIC_PORT    = suggested port for a web you compose (default 8088); used
 #                       only in the "compose a web" hint, not bound by the entrypoint
-#   FANTASTIC_WORKDIR = /work (bind-mounted; holds .fantastic/lock.json)
+#   FANTASTIC_WORKDIR = /work (bind-mounted; holds .fantastic/lock.yaml)
 #
 # On EVERY runtime the web's `/` is a 404 — the kernel's own web renders nothing
 # and owns no `fs` surface. A custom landing (e.g. the all-readmes head page baked at
@@ -27,7 +27,7 @@ PORT="${FANTASTIC_PORT:-8088}"
 RUST="${FANTASTIC_RUST:-/opt/fantastic/bin/fantastic-rust}"
 
 BIN="$RUST"
-ROOT="core" # the rust kernel's root agent
+ROOT="kernel_state" # the rust kernel's root agent
 
 cd "$WORKDIR"
 
@@ -67,5 +67,5 @@ fi
 
 echo "entrypoint: exec the rust kernel — workdir $WORKDIR (binds the port of the web you composed)"
 # exec → the kernel becomes the process tini supervises; SIGTERM reaches it for
-# graceful shutdown (release .fantastic/lock.json, drain uvicorn/axum).
+# graceful shutdown (release .fantastic/lock.yaml, drain axum).
 exec "$BIN"

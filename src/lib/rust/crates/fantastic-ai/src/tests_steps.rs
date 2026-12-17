@@ -763,3 +763,23 @@ async fn a_providers_setting_write_and_read_are_steps() {
         .unwrap();
     assert_eq!(out.result["default"], json!("m-2"), "{}", out.result);
 }
+
+/// A PROVIDER'S DEFAULT IS ITS MODEL TO A CHAT: with no `model` on its record,
+/// `capabilities` names the `default_model` setting (a chat with no `model` takes it);
+/// with one, the record's.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn capabilities_names_the_default_model_when_the_record_has_none() {
+    let tmp = TempDir::new().unwrap();
+    let p = "steps_p_caps";
+    let kernel = provider_setup(&tmp, p).await;
+    let caps = |k: &Arc<Kernel>| call_bg(k, p, json!({"type": "capabilities"}));
+    let out = caps(&kernel).await.unwrap();
+    assert_eq!(out.result["model"], Value::Null, "{}", out.result);
+    let set = call_bg(&kernel, p, json!({"type": "set_default_model", "model": "m-def"})).await.unwrap();
+    assert_eq!(set.result, json!({"default": "m-def"}));
+    let out = caps(&kernel).await.unwrap();
+    assert_eq!(out.result["model"], json!("m-def"), "{}", out.result);
+    create(&kernel, json!({"type": "update_agent", "id": p, "model": "m-own"})).await;
+    let out = caps(&kernel).await.unwrap();
+    assert_eq!(out.result["model"], json!("m-own"), "{}", out.result);
+}

@@ -139,10 +139,10 @@ up=""; i=0; while [ $i -lt 100 ]; do curl -sf -o /dev/null "http://127.0.0.1:$P/
 if [ -z "$up" ]; then
   bad "shutdown_kernel: container never bound :$P ($($ENGINE logs "$c" 2>&1 | tail -2 | tr '\n' '|'))"
 else
-  # lock.json is present while up → the post-shutdown persistence/exit is a
+  # lock.yaml is present while up → the post-shutdown persistence/exit is a
   # real transition, not a vacuous pass.
-  [ -f "$tmp/.fantastic/lock.json" ] && ok "lock.json present while the kernel is up" \
-    || bad "lock.json missing while the kernel is up"
+  [ -f "$tmp/.fantastic/lock.yaml" ] && ok "lock.yaml present while the kernel is up" \
+    || bad "lock.yaml missing while the kernel is up"
   ack=$(curl -s -X POST -H 'Content-Type: application/json' "http://127.0.0.1:$P/rest/kernel" -d '{"type":"shutdown_kernel"}' 2>/dev/null || true)
   printf '%s' "$ack" | grep -q '"ok"[[:space:]]*:[[:space:]]*true' \
     && ok "shutdown_kernel acked {ok:true} over REST" \

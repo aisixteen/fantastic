@@ -4,7 +4,8 @@
 //! via `load_blob`/`persist_blob` — nothing to wire; a write failfasts only when
 //! the loader has no store, reads are empty until then):
 //!
-//! - `schedules.yaml` — a YAML sequence of `{id, target, payload, interval_seconds, created_at, next_run, run_count, paused, timeout?}`
+//! - `schedules.yaml` — a YAML sequence of `{id, target, payload, interval_seconds, created_at, next_run, run_count, paused, timeout?, at?, tz?}`
+//!   (`at` + `tz`: a daily wall-clock schedule; its `next_run` is the next `at` in `tz`, not `now + interval`)
 //! - `schedule_events.yaml` — a YAML STREAM, one `---` document per `schedule_fired`
 //!   event, ring-trimmed to `HISTORY_MAX`.
 //!
@@ -508,7 +509,11 @@ async fn tick_loop(agent_id: AgentId, kernel: Arc<Kernel>) {
                 let count = sch["run_count"].as_u64().unwrap_or_default();
                 let interval = sch["interval_seconds"].as_f64().unwrap_or_default();
                 sch["run_count"] = json!(count + 1);
-                sch["next_run"] = json!(now + interval);
+                sch["next_run"] = json!(match sch["at"].as_str() {
+                    // a daily schedule: the next `at` after now (a reboot past it fires once, then the next day)
+                    Some(at) => next_at(at, sch["tz"].as_str(), now).unwrap_or(now + interval),
+                    None => now + interval,
+                });
                 due.push(sch.clone());
             }
             if !due.is_empty() {
@@ -787,16 +792,31 @@ async fn schedule_reply(agent_id: &AgentId, a: verbs::Schedule, kernel: &Arc<Ker
     // It is STORED AS SENT — an int `5` stays `5`, it does not become `5.0`.
     let timeout = a.fire_timeout.map(Value::Number);
     let now = now_secs();
+    let first = match a.at.as_deref() {
+        Some(at) => match next_at(at, a.tz.as_deref(), now) {
+            Ok(t) => t,
+            Err(e) => return fantastic_kernel::refusal::refusal(fantastic_kernel::refusal::BAD_ARG, format!("scheduler.schedule: {e}")),
+        },
+        None if a.tz.is_some() => {
+            return fantastic_kernel::refusal::refusal(fantastic_kernel::refusal::BAD_ARG, TEXTS.text("tz_needs_at"))
+        }
+        None => now + interval as f64,
+    };
+    let interval = if a.at.is_some() { 86_400 } else { interval };
     let mut sch = json!({
         "id": mint_id(),
         "target": target,
         "payload": sched_payload,
         "interval_seconds": interval,
         "created_at": now,
-        "next_run": now + interval as f64,
+        "next_run": first,
         "run_count": 0,
         "paused": false,
     });
+    if let Some(at) = a.at {
+        sch["at"] = json!(at);
+        sch["tz"] = json!(a.tz.unwrap_or_else(|| "UTC".to_string()));
+    }
     if let Some(t) = timeout {
         sch["fire_timeout"] = t;
     }
@@ -822,6 +842,33 @@ async fn schedule_reply(agent_id: &AgentId, a: verbs::Schedule, kernel: &Arc<Ker
     }
     poke(kernel, agent_id);
     json!({"schedule_id": sch["id"], "schedule": sch})
+}
+
+/// THE NEXT DAILY FIRE: epoch seconds of the first `at` (`HH:MM`) in `tz` (IANA, absent =
+/// UTC) strictly after `after`. A time that a daylight-saving jump skips fires at the
+/// jump's other side (jiff's compatible choice).
+fn next_at(at: &str, tz: Option<&str>, after: f64) -> Result<f64, String> {
+    let bad = || TEXTS.render("at_format", &[("at", &format!("{at:?}"))]);
+    let (h, m) = at.split_once(':').ok_or_else(bad)?;
+    let (h, m): (i8, i8) = (h.parse().map_err(|_| bad())?, m.parse().map_err(|_| bad())?);
+    if !(0..24).contains(&h) || !(0..60).contains(&m) || at.len() != 5 {
+        return Err(bad());
+    }
+    let zone = match tz {
+        Some(name) => jiff::tz::TimeZone::get(name).map_err(|e| TEXTS.render("unknown_tz", &[("name", &format!("{name:?}")), ("error", &e.to_string())]))?,
+        None => jiff::tz::TimeZone::UTC,
+    };
+    #[allow(clippy::cast_possible_truncation)]
+    let now = jiff::Timestamp::from_millisecond((after * 1000.0) as i64).map_err(|e| e.to_string())?;
+    let mut day = now.to_zoned(zone.clone()).date();
+    loop {
+        let t = day.at(h, m, 0, 0).to_zoned(zone.clone()).map_err(|e| e.to_string())?.timestamp();
+        if t > now {
+            #[allow(clippy::cast_precision_loss)]
+            return Ok(t.as_millisecond() as f64 / 1000.0);
+        }
+        day = day.tomorrow().map_err(|e| e.to_string())?;
+    }
 }
 
 /// Does this stored schedule carry `sid`? A stored id is compared with `==` against the RAW
@@ -949,5 +996,8 @@ async fn history_reply(agent_id: &AgentId, a: verbs::History, kernel: &Arc<Kerne
 mod tests;
 
 /// The descriptions of this crate's verb and record schemas, by key (#760).
+/// The model-visible text this crate builds (#760), by key.
+static TEXTS: fantastic_kernel::texts::Texts = fantastic_kernel::texts::Texts::new(include_str!("res/texts.txt"));
+
 pub(crate) static SCHEMA_TEXTS: fantastic_kernel::texts::Texts =
     fantastic_kernel::texts::Texts::new(include_str!("res/schema.txt"));

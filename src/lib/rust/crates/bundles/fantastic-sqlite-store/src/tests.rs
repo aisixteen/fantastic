@@ -620,3 +620,38 @@ fn store_ratatui_view_draws_owners_and_never_a_row_body() {
     let reads = view.blocks.iter().filter(|b| b.read.as_ref().is_some_and(|r| r.verb == "dump")).count();
     assert_eq!(reads, 1, "one dump read per refresh");
 }
+
+/// SEARCH IN ANY SCRIPT AND AT ANY LENGTH: a case-insensitive substring over Cyrillic
+/// (Ukrainian) text, and queries shorter than the index's three characters, answer
+/// the same as longer ones.
+#[tokio::test]
+async fn search_is_case_insensitive_in_cyrillic_and_at_any_length() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let k = kernel(tmp.path());
+    add_store(&k, "mem.db");
+    let out = call(
+        &k,
+        "mem",
+        json!({"type": "append", "rows": [
+            {"content": "Київ — столиця України"},
+            {"content": "ok, noted"},
+            {"content": "Ґанок і їжак"}
+        ]}),
+        Some("alice"),
+    )
+    .await;
+    let ids = out["ids"].as_array().unwrap().clone();
+    let hits = |q: &'static str| {
+        let k = Arc::clone(&k);
+        async move {
+            let r = call(&k, "mem", json!({"type": "search", "query": q}), Some("alice")).await;
+            r["matches"].as_array().unwrap_or_else(|| panic!("{q}: {r}")).iter().map(|m| m["id"].clone()).collect::<Vec<_>>()
+        }
+    };
+    assert_eq!(hits("КИЇВ").await, vec![ids[0].clone()], "upper-case Cyrillic finds lower-case");
+    assert_eq!(hits("україн").await, vec![ids[0].clone()]);
+    assert_eq!(hits("ґ").await, vec![ids[2].clone()], "one Cyrillic letter, its capital in the text");
+    assert_eq!(hits("Ї").await, vec![ids[0].clone(), ids[2].clone()], "one letter in two rows");
+    assert_eq!(hits("OK").await, vec![ids[1].clone()], "two letters");
+    assert!(hits("львів").await.is_empty());
+}

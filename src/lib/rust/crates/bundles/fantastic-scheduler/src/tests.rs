@@ -1724,3 +1724,51 @@ fn scheduler_ratatui_view_draws_jobs_and_last_runs() {
     let args = fantastic_ratatui::fill_row(&serde_json::Value::Object(enter.args.clone()), &row);
     assert_eq!(args["schedule_id"], "job_1");
 }
+
+/// THE NEXT DAILY FIRE: the first `at` strictly after the given time, in UTC and in a
+/// zone that keeps daylight saving (Kyiv is UTC+2 in winter, UTC+3 in summer).
+#[test]
+fn next_at_is_the_next_wall_clock_time_in_its_zone() {
+    // 2026-01-15T06:00:00Z
+    let winter = 1_768_456_800.0;
+    assert_eq!(next_at("07:30", None, winter).unwrap(), winter + 5_400.0, "later the same UTC day");
+    assert_eq!(next_at("05:00", None, winter).unwrap(), winter + 82_800.0, "passed today: tomorrow");
+    assert_eq!(next_at("06:00", None, winter).unwrap(), winter + 86_400.0, "strictly after: never now");
+    // 09:00 in Kyiv in January is 07:00Z
+    assert_eq!(next_at("09:00", Some("Europe/Kyiv"), winter).unwrap(), winter + 3_600.0);
+    // 2026-07-15T06:00:00Z: 09:00 in Kyiv in July is 06:00Z, so strictly after is the next day
+    let summer = 1_784_095_200.0;
+    assert_eq!(next_at("09:00", Some("Europe/Kyiv"), summer).unwrap(), summer + 86_400.0);
+    for bad in ["7:30", "24:00", "07:60", "0730", "ab:cd"] {
+        assert!(next_at(bad, None, winter).is_err(), "{bad}");
+    }
+    assert!(next_at("07:30", Some("Mars/Olympus"), winter).is_err());
+}
+
+/// A DAILY SCHEDULE is stored with its `at` and `tz`, and its first `next_run` is the next
+/// `at`; a bad `at`, or a `tz` with no `at`, is refused and stores nothing.
+#[tokio::test]
+async fn schedule_at_a_daily_time() {
+    let tmp = TempDir::new().unwrap();
+    let (kernel, sch) = mk_kernel(&tmp).await;
+    let call = |payload: Value| {
+        let (k, s) = (Arc::clone(&kernel), sch.clone());
+        async move { fantastic_kernel::test_support::send_settled(&k, vec![Item::new(s, payload)]).await.remove(0).result }
+    };
+    let before = now();
+    let r = call(json!({"type": "schedule", "target": "kernel_state", "payload": {"type": "list_agents"},
+                        "at": "07:30", "tz": "Europe/Kyiv"})).await;
+    let s = &r["schedule"];
+    assert_eq!((s["at"].clone(), s["tz"].clone()), (json!("07:30"), json!("Europe/Kyiv")), "{r}");
+    let next = s["next_run"].as_f64().unwrap();
+    assert!(next > before && next <= before + 86_400.0 + 1.0, "{r}");
+    assert_eq!(next, next_at("07:30", Some("Europe/Kyiv"), s["created_at"].as_f64().unwrap()).unwrap(), "{r}");
+    let utc = call(json!({"type": "schedule", "target": "kernel_state", "payload": {"type": "list_agents"}, "at": "23:59"})).await;
+    assert_eq!(utc["schedule"]["tz"], json!("UTC"), "{utc}");
+    let bad = call(json!({"type": "schedule", "target": "kernel_state", "payload": {"type": "list_agents"}, "at": "25:00"})).await;
+    assert_eq!(bad["reason"], "bad_arg", "{bad}");
+    let lone = call(json!({"type": "schedule", "target": "kernel_state", "payload": {"type": "list_agents"}, "tz": "UTC"})).await;
+    assert_eq!(lone["reason"], "bad_arg", "{lone}");
+    let listed = call(json!({"type": "list"})).await;
+    assert_eq!(listed["schedules"].as_array().unwrap().len(), 2, "{listed}");
+}

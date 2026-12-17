@@ -20,13 +20,15 @@
 //!    `daemon: true`. Otherwise it boots nothing and exits 0.
 //!
 //! Every mode autoloads `.env` first and honours `--ledger-cap` /
-//! `FANTASTIC_LEDGER_CAP`.
+//! `FANTASTIC_LEDGER_CAP`, `--statedir DIR` (the state folder, default
+//! `<workdir>/.fantastic`) and `--workdir DIR` (the work folder, default the current
+//! folder), each stripped from argv wherever it sits.
 
 use fantastic_bundle::{is_space, py_json_dumps, py_splitlines, py_strip};
 use fantastic_kernel::bootstrap::{self, BootedKernel, BootstrapOptions, DEFAULT_ROOT_ID};
 use fantastic_kernel::{lock, AgentId, BundleRegistry, Item, KernelError};
 use serde_json::{json, Map, Value};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
 
@@ -214,7 +216,14 @@ async fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    match dispatch(args, cap).await {
+    let (args, dirs) = match dirs_from(args) {
+        Ok(pair) => pair,
+        Err(e) => {
+            eprintln!("{e}");
+            return ExitCode::FAILURE;
+        }
+    };
+    match dispatch(args, cap, dirs).await {
         Ok(code) => code,
         Err(e) => {
             // The error prints as `[kernel] {e}` on stderr and exits 1 — a lock conflict (its
@@ -343,6 +352,34 @@ fn ledger_cap_from(argv: Vec<String>) -> Result<(Vec<String>, Option<Option<usiz
     }
 }
 
+/// The text this binary builds (#760), by key.
+static TEXTS: fantastic_kernel::texts::Texts = fantastic_kernel::texts::Texts::new(include_str!("res/texts.txt"));
+
+/// The `--statedir DIR` and `--workdir DIR` a command line names, as `(statedir, workdir)`.
+type Dirs = (Option<PathBuf>, Option<PathBuf>);
+
+/// `--statedir DIR` and `--workdir DIR` are removed from argv wherever they sit. A flag
+/// with no folder after it is an error, as on `fantastic`.
+fn dirs_from(argv: Vec<String>) -> Result<(Vec<String>, Dirs), String> {
+    let (mut out, mut dirs): (Vec<String>, Dirs) = (Vec::new(), (None, None));
+    let mut it = argv.into_iter();
+    while let Some(a) = it.next() {
+        let slot = match a.as_str() {
+            "--statedir" => &mut dirs.0,
+            "--workdir" => &mut dirs.1,
+            _ => {
+                out.push(a);
+                continue;
+            }
+        };
+        match it.next() {
+            Some(v) if !v.starts_with("--") => *slot = Some(PathBuf::from(v)),
+            _ => return Err(TEXTS.render("needs_folder", &[("flag", &a)])),
+        }
+    }
+    Ok((out, dirs))
+}
+
 /// Apply the parsed `--ledger-cap` to a freshly bootstrapped kernel. Every mode
 /// bootstraps its own kernel, so every mode applies it.
 fn apply_ledger_cap(booted: &BootedKernel, cap: Option<Option<usize>>) {
@@ -354,9 +391,13 @@ fn apply_ledger_cap(booted: &BootedKernel, cap: Option<Option<usize>>) {
 async fn dispatch(
     args: Vec<String>,
     cap: Option<Option<usize>>,
+    (statedir, workdir): Dirs,
 ) -> Result<ExitCode, Box<dyn std::error::Error>> {
-    let work_dir = std::env::current_dir()?;
-    let state_dir = bootstrap::state_dir_for(None, Some(&work_dir))?;
+    let work_dir = match workdir {
+        Some(w) => std::path::absolute(w)?,
+        None => std::env::current_dir()?,
+    };
+    let state_dir = bootstrap::state_dir_for(statedir.as_deref(), Some(&work_dir))?;
 
     // Mode 1: `help` / `-h` / `--help` as the FIRST word — later words are
     // IGNORED. The bootstrap here takes no
