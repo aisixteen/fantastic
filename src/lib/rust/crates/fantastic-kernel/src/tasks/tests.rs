@@ -1400,3 +1400,30 @@ async fn verb_docs_of_an_agent_render_its_dynamic_verbs_beside_the_bundles_own()
     let r = send("a1", json!({"type": "own_a2", "x": 3})).await;
     assert_eq!(r["reason"], "unhandled", "{r}");
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_hurried_stop_does_not_wait_for_in_flight_work() {
+    // A second stop signal: the quiet wait ends at once and the running dispatch is
+    // cancelled instead of waited for.
+    let kernel = mk_kernel(Arc::new(Shared::default()));
+    let a = mk_agent(&kernel, "sd_hurry").await;
+    let k = Arc::clone(&kernel);
+    let running = tokio::spawn(async move {
+        crate::test_support::send_settled(&k, vec![Item::new(a, json!({"type": "slow", "hold_ms": 5000}))])
+            .await
+            .remove(0)
+    });
+    while kernel.tasks.pending_dispatches(&[]).is_empty() {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    kernel.hurry_shutdown();
+    let t0 = std::time::Instant::now();
+    let out = kernel.shutdown_agents().await;
+    assert!(t0.elapsed() < Duration::from_secs(3), "a hurried stop does not wait: {:?}", t0.elapsed());
+    assert!(
+        out["cancelled"].as_array().is_some_and(|c| !c.is_empty()),
+        "the running dispatch is cancelled: {out}"
+    );
+    let done = running.await.expect("the dispatch task joined");
+    assert_eq!(done.status, crate::outcome::Status::Cancelled, "{done:?}");
+}
