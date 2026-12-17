@@ -706,12 +706,16 @@ async fn serve_with_concurrency_answers_a_quick_call_while_a_slow_one_runs() {
     const PROG: &str = r#"import sys, time
 import fantastic_agent as fa
 
+done = []
+
 def slow(p):
+    fa.emit({"type": "slow_started"})
     time.sleep(2)
+    done.append(1)
     return {"slow": True}
 
 def quick(p):
-    return {"quick": True}
+    return {"quick": True, "slow_done": bool(done)}
 
 fa.serve({"slow": slow, "quick": quick}, concurrency=int(sys.argv[1]))
 "#;
@@ -723,12 +727,26 @@ fa.serve({"slow": slow, "quick": quick}, concurrency=int(sys.argv[1]))
         let mut f = fields(&folder, vs.clone());
         f["args"] = json!(["agent.py", n]);
         create(&kernel, id, f).await;
+        let watcher = AgentId::from(format!("_t_watch_{id}"));
+        let mut rx = kernel.ensure_inbox(&watcher);
+        assert!(fantastic_kernel::send::as_operator(kernel.watch(&AgentId::from(id), watcher)).await.is_none());
         let k = Arc::clone(&kernel);
         let slow = tokio::spawn(async move { call(&k, id, json!({"type": "slow"})).await });
-        tokio::time::sleep(Duration::from_millis(300)).await;
+        // the program has taken `slow` once its handler announces it started
+        let started = tokio::time::timeout(Duration::from_secs(30), async {
+            loop {
+                if let Some(item) = rx.recv().await {
+                    if item.payload["type"] == "slow_started" {
+                        break;
+                    }
+                }
+            }
+        })
+        .await;
+        assert!(started.is_ok(), "{id}: the program never took the slow call");
         let quick = call(&kernel, id, json!({"type": "quick"})).await;
         assert_eq!(quick["quick"], json!(true), "{quick}");
-        assert_eq!(!slow.is_finished(), quick_first, "{id}: the quick call answered before the slow one ended: {quick_first}");
+        assert_eq!(quick["slow_done"], json!(!quick_first), "{id}: the quick call answered before the slow one ended: {quick_first}");
         assert_eq!(slow.await.unwrap()["slow"], json!(true));
         delete(&kernel, id).await;
     }
