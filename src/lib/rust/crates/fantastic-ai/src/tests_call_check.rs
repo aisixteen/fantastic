@@ -77,6 +77,7 @@ fn a_malformed_call_inside_a_wrapper_names_its_fault() {
         let answer = "<tool_call>{\"name\":\"send\",\"arguments\":{\"routing\":</tool_call>";
         let r = &check_ours(g, answer, 0)[0];
         assert!(r.contains("also: the call inside does not parse"), "{r}");
+        assert!(!r.contains('{') || !r.contains("{form}") && !r.contains("{done}"), "unfilled filler: {r}");
         assert!(!r.contains("write it as:"), "{r}");
     }
 }

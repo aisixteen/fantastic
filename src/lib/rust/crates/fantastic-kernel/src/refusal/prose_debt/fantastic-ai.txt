@@ -22,8 +22,6 @@ call_check.rs: git push --force
 call_check.rs: careful: this command runs `{what}`, which changes state outside this task (a stash, reset, clean or force-push acts on the whole repository, and every worktree shares it; rm -rf deletes for good). It is left out of the form below: if you still mean it, write the command yourself, and prefer one that touches only your own files.
 call_check.rs: write it as:
 call_check.rs: write it as:
-call_check.rs: agent id
-call_check.rs: also: the call inside does not parse — {fault}
 call_check.rs: \n({} more malformed calls not shown.)
 call_check.rs: The other call of this answer ran — its reply is in this batch; do not write it again.
 call_check.rs: The other {ran} calls of this answer ran — their replies are in this batch; do not write them again.

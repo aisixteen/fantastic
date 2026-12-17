@@ -1,1 +1,1 @@
-a call carries its arguments (an empty object when there are none), as your instructions show
+a call carries its arguments (written empty when there are none, as {done}), as your instructions show

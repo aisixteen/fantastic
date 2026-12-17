@@ -22,6 +22,7 @@
 use crate::dialect::{self, Body, Call, Dialect};
 use crate::grammar::Grammar;
 use crate::model_format::fill;
+use crate::model_format::hint::Fault;
 use crate::model_format::texts::{
     FORM, REPORT_FINISHED, REPORT_HEAD, REPORT_JSON, REPORT_NO_OPENER, REPORT_OTHER_FORM, REPORT_WRAPPED, REPORT_WRAPPER_ONLY,
 };
@@ -187,7 +188,7 @@ fn written(d: &Dialect, call: &Call) -> Option<String> {
 
 /// The lines for one call's rewrite: the form to write, or, for a destructive exec
 /// call, a `careful:` line with its command left out (#255).
-fn rewrite(d: &Dialect, call: &Call) -> Vec<String> {
+pub(crate) fn rewrite(d: &Dialect, call: &Call) -> Vec<String> {
     let g = d.grammar;
     let (send, payload) = (g.tool("send"), g.key("payload"));
     let payload_of = |c: &Call| -> Args {
@@ -232,7 +233,7 @@ fn newlines(s: &str, upto: usize) -> usize {
 /// (line, col, the quoted line, its caret) — 1-based, the line windowed to [`SHOWN`]
 /// chars around the span, defanged so the quote cannot arm the reader (`defang` swaps
 /// one char for one, so the caret still lines up).
-fn place(g: &Grammar, text: &str, start: usize, end: usize) -> (usize, usize, String, String) {
+pub(crate) fn place(g: &Grammar, text: &str, start: usize, end: usize) -> (usize, usize, String, String) {
     let line_start = text[..start].rfind('\n').map_or(0, |i| i + 1);
     let line_end = text[start..].find('\n').map_or(text.len(), |i| i + start);
     let line: Vec<char> = text[line_start..line_end].chars().collect();
@@ -295,7 +296,7 @@ fn wrapper_only(d: &Dialect, answer: &str) -> Option<(OpenTag, String)> {
     let outer = open_tags(g, answer).into_iter().next()?;
     let why = fill(REPORT_WRAPPER_ONLY, &[("tag", defang(g, &answer[outer.start..outer.end]).as_str())]);
     let mut out = pointed(g, answer, outer.start, outer.end, &why);
-    out.extend(rewrite(d, &Call { name: g.tool("send").into(), arguments: skeleton(g) }));
+    out.extend(rewrite(d, &Call { name: g.tool("send").into(), arguments: crate::model_format::hint::skeleton_call(d).arguments }));
     // The done path stays open: a finished answer that only wrote a wrapper still ends
     // the chain, as the no-call reminder says.
     if let Some(done) = written(d, &Call { name: g.tool("done").into(), arguments: Value::Object(Map::new()) }) {
@@ -305,16 +306,17 @@ fn wrapper_only(d: &Dialect, answer: &str) -> Option<(OpenTag, String)> {
     Some((outer, out.join("\n")))
 }
 
-/// The arguments of the call a report shows when the model's own cannot be read.
-fn skeleton(g: &Grammar) -> Value {
-    let mut routing = Map::new();
-    routing.insert(g.route("target_id").into(), Value::from("agent id"));
-    let mut payload = Map::new();
-    payload.insert("type".into(), Value::from("verb"));
-    let mut args = Map::new();
-    args.insert(g.key("routing").into(), Value::Object(routing));
-    args.insert(g.key("payload").into(), Value::Object(payload));
-    Value::Object(args)
+/// The call of our XML twin a JSON chat's answer holds in `block`, written in `d`'s form
+/// (through [`rewrite`], so a destructive command is still left out); `None` when the block
+/// is not the twin's, or cannot be read.
+pub(crate) fn rewrite_foreign(d: &Dialect, block: &str) -> Option<String> {
+    let g = d.grammar;
+    if !block.starts_with(g.call_open()) {
+        return None;
+    }
+    let (_, calls) = (dialect::xml_dialect(g).parse)(block).ok()?;
+    let lines: Vec<String> = calls.iter().flat_map(|c| rewrite(d, c)).collect();
+    (!lines.is_empty()).then(|| lines.join("\n"))
 }
 
 /// The JSON objects that name a tool, outside every call of the answer: `(start, end, report)`.
@@ -362,13 +364,13 @@ pub(crate) fn other_form(d: &Dialect, prose: &str) -> (String, Vec<String>) {
     for f in dialect::scan(d.grammar, prose) {
         kept.push_str(&prose[at..f.start]);
         at = f.end;
-        let mut lines = pointed(d.grammar, prose, f.start, f.end, REPORT_OTHER_FORM);
-        // a whole call is rewritten in the model's form; a broken or cut one is named only
-        if let Body::Call(call) = &f.body {
-            lines.extend(rewrite(d, call));
-        }
-        lines.push(crate::model_format::map::in_dialect(d, FORM));
-        reports.push(lines.join("\n"));
+        // a whole call is rewritten in the model's form; a broken or cut one is shown only
+        let rewritten = match &f.body {
+            Body::Call(call) => Some(rewrite(d, call).join("\n")).filter(|r| !r.is_empty()),
+            _ => None,
+        };
+        let (line, col, _, _) = place(d.grammar, prose, f.start, f.end);
+        reports.push(crate::model_format::hint::report(d, Fault::OtherForm, "", Some((line, col)), &prose[f.start..f.end], rewritten.as_deref()));
     }
     kept.push_str(&prose[at..]);
     (kept, reports)
@@ -390,7 +392,7 @@ fn found_all(d: &Dialect, answer: &str) -> Vec<(usize, String)> {
             (Some(w), Body::Bad(fault)) => {
                 covered.push((w.start, s.found.end));
                 let mut out = pointed(d.grammar, answer, w.start, w.end, REPORT_WRAPPED);
-                out.push(format!("also: the call inside does not parse — {fault}"));
+                out.push(crate::model_format::fill(include_str!("model_format/res/texts/hint_also_inner.txt"), &[("fault", &crate::model_format::hint::fill_reason(d, &fault.to_string()))]));
                 out.push(crate::model_format::map::in_dialect(d, FORM));
                 found.push((s.found.start, out.join("\n")));
             }

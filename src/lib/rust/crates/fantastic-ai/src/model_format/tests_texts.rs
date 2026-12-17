@@ -48,7 +48,7 @@ fn a_call_that_is_not_json_is_reported_with_its_whole_block() {
     let raw = "{\"name\": \"send\", \"arguments\": {oops}";
     let r = read(raw, of(DEFAULT));
     let bad = r.bad.expect("reported");
-    assert!(bad.starts_with("call NOT dispatched:"), "{bad}");
+    assert!(bad.starts_with("[malformed call — nothing ran] line 1, col 1:"), "{bad}");
     let (_, block) = bad.split_once("your block:\n").expect("the block is shown");
     assert!(block.contains("oops"), "{bad}");
     assert!(!block.contains("{\"name\"") && calls_of(Grammar::shipped(), block).is_empty(), "the block is defanged: {bad}");

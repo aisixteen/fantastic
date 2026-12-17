@@ -14,6 +14,7 @@
 
 pub(crate) mod cache;
 pub(crate) mod end;
+pub(crate) mod hint;
 pub(crate) mod map;
 pub(crate) mod model_id;
 pub(crate) mod pass;
@@ -21,6 +22,8 @@ pub(crate) mod read;
 pub(crate) mod texts;
 pub(crate) mod trace;
 
+#[cfg(test)]
+mod tests_hint;
 #[cfg(test)]
 mod tests_cache;
 #[cfg(test)]
