@@ -190,10 +190,10 @@ fn add_store_sync(k: &Arc<Kernel>, path: &str, synchronous: &str) {
     ));
 }
 
-/// `synchronous` picks the pragma of the opened file: `off` is 0, `normal` is 1; WAL either way.
+/// `synchronous` picks the pragma of the opened file: `full` is 2, `normal` is 1; WAL either way.
 #[tokio::test]
 async fn synchronous_option_sets_the_pragma() {
-    for (opt, want) in [("off", 0), ("normal", 1)] {
+    for (opt, want) in [("full", 2), ("normal", 1)] {
         let tmp = tempfile::TempDir::new().unwrap();
         let k = kernel(tmp.path());
         add_store_sync(&k, "mem.db", opt);
@@ -206,12 +206,12 @@ async fn synchronous_option_sets_the_pragma() {
     }
 }
 
-/// A value other than `off` / `normal` is refused at boot.
+/// A value other than `full` / `normal` (`off` included) is refused at boot.
 #[tokio::test]
 async fn synchronous_option_refuses_another_value() {
     let tmp = tempfile::TempDir::new().unwrap();
     let k = kernel(tmp.path());
-    add_store_sync(&k, "mem.db", "full");
+    add_store_sync(&k, "mem.db", "off");
     let out = call(&k, "mem", json!({"type": "boot"}), None).await;
     assert!(out.get("error").is_some(), "{out}");
 }

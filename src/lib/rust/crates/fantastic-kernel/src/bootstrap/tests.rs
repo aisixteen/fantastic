@@ -668,6 +668,51 @@ fn an_unreadable_root_record_refuses_the_boot_and_is_left_alone() {
     let _ = shutdown(&tmp.path().join(".fantastic"));
 }
 
+/// A crash between a record's staging write and its rename leaves a
+/// `<name>.tmp.<hex>` file: the next locked boot removes it and keeps the record.
+#[test]
+fn a_locked_boot_sweeps_leftover_tmp_files() {
+    let tmp = TempDir::new().unwrap();
+    let fdir = tmp.path().join(".fantastic");
+    let child = fdir.join("agents/child_a");
+    std::fs::create_dir_all(&child).unwrap();
+    let body = "id: kernel_state\nhandler_module: kernel_state.tools\nguid: g-1\n";
+    std::fs::write(fdir.join("agent.yaml"), body).unwrap();
+    std::fs::write(fdir.join("agent.yaml.tmp.deadbeef"), "id: half").unwrap();
+    std::fs::write(child.join("agent.yaml.tmp.0badf00d"), "").unwrap();
+    std::fs::write(child.join("keep.txt"), "x").unwrap();
+    let booted = bootstrap(
+        with_loader(BundleRegistry::new()),
+        BootstrapOptions::daemon(tmp.path().join(".fantastic"), tmp.path()),
+    )
+    .expect("boot");
+    assert!(!fdir.join("agent.yaml.tmp.deadbeef").exists());
+    assert!(!child.join("agent.yaml.tmp.0badf00d").exists());
+    assert!(child.join("keep.txt").exists());
+    assert_eq!(std::fs::read_to_string(fdir.join("agent.yaml")).unwrap(), body);
+    drop(booted);
+    let _ = shutdown(&tmp.path().join(".fantastic"));
+}
+
+/// An EMPTY root record (a torn write) is as unreadable as a corrupt one: the
+/// boot refuses and never reads it as an empty tree.
+#[test]
+fn an_empty_root_record_refuses_the_boot_and_is_left_alone() {
+    let tmp = TempDir::new().unwrap();
+    let fdir = tmp.path().join(".fantastic");
+    std::fs::create_dir_all(&fdir).unwrap();
+    std::fs::write(fdir.join("agent.yaml"), "").unwrap();
+    let Err(e) = bootstrap(
+        with_loader(BundleRegistry::new()),
+        BootstrapOptions::daemon(tmp.path().join(".fantastic"), tmp.path()),
+    ) else {
+        panic!("an empty root record booted");
+    };
+    assert!(e.to_string().contains("unreadable"), "{e}");
+    assert_eq!(std::fs::read_to_string(fdir.join("agent.yaml")).unwrap(), "");
+    let _ = shutdown(&tmp.path().join(".fantastic"));
+}
+
 /// THE COUNTER COMES BACK WITH THE GUID: a root record's reserved bound
 /// (`next_id`) is where the next run starts, a block is reserved in memory, and
 /// the load writes nothing (save → load → save is identical). There is no
