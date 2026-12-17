@@ -161,6 +161,8 @@ fn boot_disk(
             source: e,
         })?;
         lock::acquire(state_dir)?;
+        // The lock is ours: a `*.tmp.*` file left by a crashed write is debris.
+        persistence::sweep_tmp(&fantastic_dir);
     }
 
     // THE TREE, read from `.fantastic`. A

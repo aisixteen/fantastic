@@ -10,8 +10,8 @@ use serde::Deserialize;
 pub enum Synchronous {
     /// The file is synced at WAL checkpoints (SQLite `synchronous=NORMAL`).
     Normal,
-    /// No sync per write (SQLite `synchronous=OFF`): a write survives a process crash or kill, and a power loss or OS crash can lose the last seconds.
-    Off,
+    /// The file is synced at every commit (SQLite `synchronous=FULL`): a committed write survives a power loss or OS crash.
+    Full,
 }
 
 /// A SQLite store's own record fields.
@@ -23,7 +23,7 @@ pub struct Record {
     /// The SQLite files the `query` verb may read, each with the same rules as `path` (relative to the work folder or `@state/…`, `@self/…`; never absolute, never climbing out with `..`). Absent or empty: none.
     #[schemars(inner(length(min = 1), regex(pattern = r"^(?:[^./\s][^/]*|\.|\.[^./][^/]*|\.\.[^/]+)(?:/+(?:[^./][^/]*|\.|\.[^./][^/]*|\.\.[^/]+))*/*$")))]
     pub query_allow: Option<Vec<String>>,
-    /// How hard a write is pushed to the disk: `normal` (default) or `off`.
+    /// How hard a write is pushed to the disk: `normal` (default) or `full`; never off.
     pub synchronous: Option<Synchronous>,
 }
 

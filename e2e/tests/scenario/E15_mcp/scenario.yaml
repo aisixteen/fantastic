@@ -130,7 +130,7 @@ runs:
       lock_released: true
       files_exist: [.fantastic/agents/user/agents/web/agents/mcp/agent.yaml, .fantastic/memory.db]
       # no tape, no ledger, no JSON/XML — and the kernel rows go to
-      # kernel_memory.db (sqlite, synchronous off): memory.db holds AI rows only
+      # kernel_memory.db (sqlite): memory.db holds AI rows only
       files_absent: [.fantastic/messages.yaml, .fantastic/ledger.json, .fantastic/messages.xml, .fantastic/agent.json]
       no_kernel_rows: true
       record:

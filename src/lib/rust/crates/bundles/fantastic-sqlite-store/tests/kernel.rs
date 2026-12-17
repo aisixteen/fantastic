@@ -179,7 +179,7 @@ async fn wire(k: &Arc<Kernel>, dir: &Path, probes: &[&str]) {
     // the store keeps no list of readers: each holds its own line on it
     create(k, json!({
         "id": "memory", "handler_module": fantastic_sqlite_store::HANDLER_MODULE,
-        "path": "mem.db", "synchronous": "off",
+        "path": "mem.db", "synchronous": "normal",
     }))
     .await;
     let r = call(k, "kernel", json!({"type": "update_agent", "id": root_id(k), "memory_store_id": "memory"})).await;

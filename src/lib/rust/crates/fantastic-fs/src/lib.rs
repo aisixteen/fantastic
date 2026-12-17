@@ -296,6 +296,7 @@ pub fn write_bytes(
             let _ = sys::unlink(&tmp);
             return Err(io_error_str(&e, &target));
         }
+        sync_parent_dir(&target).map_err(|e| io_error_str(&e, &target))?;
         Ok(())
     } else {
         if mode.is_some() {
@@ -310,7 +311,39 @@ pub fn write_bytes(
 fn write_new_with_mode(tmp: &Path, data: &[u8], mode: Option<u32>) -> Result<(), String> {
     use std::io::Write;
     let mut f = sys::create_new_nofollow(tmp, mode).map_err(|e| io_error_str(&e, tmp))?;
-    f.write_all(data).map_err(|e| io_error_str(&e, tmp))
+    f.write_all(data).map_err(|e| io_error_str(&e, tmp))?;
+    // The bytes are on the disk before the name that publishes them exists.
+    f.sync_all().map_err(|e| io_error_str(&e, tmp))
+}
+
+/// Makes a rename durable: the directory that now holds `path` is fsynced, so the
+/// new name survives a power loss. A no-op on Windows (a directory has no fsync).
+fn sync_parent_dir(path: &Path) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        let dir = match path.parent() {
+            Some(p) if !p.as_os_str().is_empty() => p,
+            _ => Path::new("."),
+        };
+        // A filesystem that cannot fsync a directory (EINVAL/ENOTSUP) has
+        // nothing to sync; the rename already committed, so that is not a failure.
+        match std::fs::File::open(dir)?.sync_all() {
+            Err(e)
+                if matches!(
+                    fantastic_bundle::errno_of(&e),
+                    Some(libc::EINVAL | libc::ENOTSUP | libc::EBADF)
+                ) =>
+            {
+                Ok(())
+            }
+            r => r,
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+        Ok(())
+    }
 }
 
 /// What [`read_private`] refused, nothing read: the entry it found is not a
@@ -453,10 +486,22 @@ pub fn rename(root: &Path, old: &str, new: &str) -> Result<(), String> {
     let o = resolve(root, old)?;
     let n = resolve(root, new)?;
     mkdir_parents(&n)?;
-    std::fs::rename(&o, &n).map_err(|e| match fantastic_bundle::errno_of(&e) {
+    let fail = |e: std::io::Error| match fantastic_bundle::errno_of(&e) {
         Some(errno) => os_error_str2(errno, &o.to_string_lossy(), &n.to_string_lossy()),
         None => e.to_string(),
-    })
+    };
+    // A regular file's bytes reach the disk before its new name exists, and the
+    // new name's directory is synced after: a crash leaves the old name or the
+    // whole new file, never a renamed empty one.
+    if std::fs::symlink_metadata(&o).is_ok_and(|m| m.file_type().is_file()) {
+        std::fs::OpenOptions::new()
+            .read(true)
+            .open(&o)
+            .and_then(|f| f.sync_all())
+            .map_err(fail)?;
+    }
+    std::fs::rename(&o, &n).map_err(fail)?;
+    sync_parent_dir(&n).map_err(fail)
 }
 
 /// Delete a file, an empty dir, or (recursive) a dir tree.

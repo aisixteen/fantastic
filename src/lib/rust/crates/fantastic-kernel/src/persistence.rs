@@ -48,6 +48,36 @@ pub fn parse_record(raw: &str) -> Option<Map<String, Value>> {
     }
 }
 
+/// BOOT SWEEP: removes the leftovers of writes a crash cut short — every regular
+/// file under `dir` (symlinks never followed) named `agent.yaml.tmp.<hex>`, a
+/// record's staging file. Any other name (user files, a staged `lock.yaml` that
+/// another booting process may be mid-acquire) is left alone. Returns how many files
+/// went; an entry that cannot be removed is skipped (it is only debris).
+pub fn sweep_tmp(dir: &Path) -> usize {
+    let Ok(rd) = fs::read_dir(dir) else {
+        return 0;
+    };
+    let mut removed = 0;
+    for entry in rd.flatten() {
+        let Ok(kind) = entry.file_type() else {
+            continue;
+        };
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        if kind.is_dir() {
+            removed += sweep_tmp(&entry.path());
+        } else if kind.is_file()
+            && name
+                .strip_prefix(&format!("{RECORD_FILE}.tmp."))
+                .is_some_and(|h| !h.is_empty() && h.bytes().all(|b| b.is_ascii_hexdigit()))
+            && fs::remove_file(entry.path()).is_ok()
+        {
+            removed += 1;
+        }
+    }
+    removed
+}
+
 /// An agent record as the mapping its `agent.yaml` holds (id, handler_module,
 /// meta…, parent_id — the persisted key order).
 #[must_use]

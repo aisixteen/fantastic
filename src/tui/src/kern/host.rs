@@ -63,8 +63,8 @@ fn registry_with(state: &std::path::Path, extras: &[crate::Extra]) -> BundleRegi
     // refused rather than normalised.
     reg.register("file_bridge.tools", fantastic_file::FileBundle::default());
     // THE TWO MEMORY STORES: the KERNEL'S execution rows (call / settle / task /
-    // ack / flush) in the root's `kernel_memory`, a sqlite_store with `synchronous`
-    // off, and every AI agent's conversation in ONE shared SQLite file (`memory`).
+    // ack / flush) in the root's `kernel_memory`, a sqlite_store with the default
+    // `synchronous`, and every AI agent's conversation in ONE shared SQLite file (`memory`).
     reg.register(fantastic_ram_store::HANDLER_MODULE, fantastic_ram_store::RamStoreBundle::default());
     // THE SCHEDULER (#507): `scheduler.tools` runs a call on an interval, as itself.
     reg.register(fantastic_scheduler::HANDLER_MODULE, fantastic_scheduler::SchedulerBundle);

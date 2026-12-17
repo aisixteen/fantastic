@@ -37,7 +37,7 @@
 //!
 //! The file: `path` on the record, REQUIRED (no default), relative to the directory
 //! the kernel runs in, never absolute and never climbing out (`..`).
-//! `synchronous` (`normal`, the default, or `off`) sets the file's SQLite `synchronous` pragma; the file is WAL either way.
+//! `synchronous` (`normal`, the default, or `full`; never off) sets the file's SQLite `synchronous` pragma; the file is WAL either way.
 
 #![deny(missing_docs)]
 
@@ -569,7 +569,7 @@ impl SqliteStoreBundle {
         };
         let sync = match sync.unwrap_or(record::Synchronous::Normal) {
             record::Synchronous::Normal => "NORMAL",
-            record::Synchronous::Off => "OFF",
+            record::Synchronous::Full => "FULL",
         };
         c.pragma_update(None, "synchronous", sync).map_err(db_err)?;
         // A deleted row's bytes are zeroed in place, not left in a free page.
