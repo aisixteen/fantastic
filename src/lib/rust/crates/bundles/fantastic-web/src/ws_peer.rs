@@ -24,7 +24,6 @@ use fantastic_kernel::{AgentId, Kernel, PeerAnswer, PeerRoute};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex};
-use tokio::sync::mpsc::WeakUnboundedSender;
 use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
 use tokio_tungstenite::tungstenite::protocol::CloseFrame;
 
@@ -39,7 +38,7 @@ struct LegConn {
     me: String,
     route: Arc<PeerRoute>,
     calls: Arc<Mutex<Calls>>,
-    out: WeakUnboundedSender<Out>,
+    out: super::WeakOutTx,
 }
 
 /// This connection's peer: the pinned guid, its route, and the calls in flight.
@@ -106,7 +105,7 @@ fn settle_gone(calls: &Mutex<Calls>, guid: &str) {
 /// connection that is gone answers at once.
 async fn call_leg(
     calls: Arc<Mutex<Calls>>,
-    out: WeakUnboundedSender<Out>,
+    out: super::WeakOutTx,
     guid: String,
     agent_id: String,
     mut payload: Value,
@@ -152,7 +151,7 @@ async fn call_leg(
 /// Ask a kernel's leg to start (`on`) or stop streaming its agent `agent_id`:
 /// an outbound `{type:"watch"|"unwatch", src}` frame. A gone socket drops it —
 /// the host's watch stays, and is asked for again when the guid reconnects.
-async fn watch_leg(out: WeakUnboundedSender<Out>, agent_id: String, on: bool) {
+async fn watch_leg(out: super::WeakOutTx, agent_id: String, on: bool) {
     let Some(out) = out.upgrade() else {
         return;
     };
@@ -166,7 +165,7 @@ async fn watch_leg(out: WeakUnboundedSender<Out>, agent_id: String, on: bool) {
 /// frame. The body rides the binary channel at `payload.<its path>`, as on a
 /// call. No answer: a gone socket drops it.
 async fn emit_leg(
-    out: WeakUnboundedSender<Out>,
+    out: super::WeakOutTx,
     agent_id: String,
     mut payload: Value,
     body: Option<fantastic_kernel::Blob>,
@@ -216,7 +215,7 @@ impl PeerLink {
         &mut self,
         kernel: &Arc<Kernel>,
         leg: &AgentId,
-        out: &tokio::sync::mpsc::UnboundedSender<Out>,
+        out: &super::OutTx,
         frame: &Value,
         fid: &Value,
     ) {
@@ -469,7 +468,7 @@ impl PeerLink {
 }
 
 /// `{"type": "error", "id": <frame id or "">, ...refusal}`.
-async fn answer_error(out: &tokio::sync::mpsc::UnboundedSender<Out>, fid: &Value, r: &Value) {
+async fn answer_error(out: &super::OutTx, fid: &Value, r: &Value) {
     let _ = out
         .send(Out::Text(fantastic_io_bridge::codec::encode_frame(
             &error_frame(fid, r),

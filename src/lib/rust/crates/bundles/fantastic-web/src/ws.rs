@@ -28,6 +28,11 @@
 //!                                               `data` its result (`secret` = dotted
 //!                                               paths into `data` the reply's bundle
 //!                                               marked — absent when none)
+//! S→C {type:"event", payload:{type:"events_dropped"}}
+//!                                             → the socket's outbound queue held its
+//!                                               byte bound and live events were dropped
+//!                                               (#1227; replies and settles never are):
+//!                                               the page reads its state again
 //! S→C {type:"event", src, payload}            → an event from a watched agent
 //!                                               (`src` = the name the client watched)
 //! S→C {type:"event", payload}                 → an event emitted to THIS connection
@@ -82,6 +87,9 @@ use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
 use tokio_tungstenite::tungstenite::protocol::CloseFrame;
 use tokio_tungstenite::tungstenite::Message;
 
+#[path = "ws_out.rs"]
+mod out;
+use out::{Out, OutRx, OutTx, WeakOutTx};
 #[path = "ws_peer.rs"]
 mod peer;
 
@@ -113,16 +121,6 @@ const INBOUND_PAYLOAD_KEY: &str = "payload";
 pub(crate) type Socket = tokio_tungstenite::WebSocketStream<
     DeflateStream<hyper_util::rt::TokioIo<hyper::upgrade::Upgraded>>,
 >;
-
-/// One frame leaving the socket. Text and binary share one single-consumer
-/// sink, and the control frames (keepalive ping, the close echo) ride the same
-/// channel so they cannot overtake a queued reply.
-enum Out {
-    Text(String),
-    Binary(Vec<u8>),
-    Ping,
-    Close(Option<CloseFrame<'static>>),
-}
 
 /// Track one in-flight `call` dispatch, PRUNING the finished ones first.
 ///
@@ -242,7 +240,7 @@ enum InboundRaw {
 /// keeps `null` at the body's slot, in its place, and names it in
 /// `_binary_path` (`[key, …the body's own steps]`).
 async fn send_envelope(
-    out_tx: &tokio::sync::mpsc::UnboundedSender<Out>,
+    out_tx: &OutTx,
     envelope: Value,
     body: Option<fantastic_kernel::Blob>,
     key: &str,
@@ -272,7 +270,7 @@ fn binary_out(mut envelope: Value, body: &fantastic_kernel::Blob, key: &str) -> 
 /// _binary_path | body]`. The carrier keeps the body beside the payload, so
 /// the path is the item's own path nested under this envelope's `payload`.
 async fn forward_event(
-    out_tx: &tokio::sync::mpsc::UnboundedSender<Out>,
+    out_tx: &OutTx,
     item: fantastic_kernel::inbox::InboxItem,
     src: Option<&str>,
 ) -> bool {
@@ -280,13 +278,12 @@ async fn forward_event(
         None => json!({"type": "event", "payload": item.payload}),
         Some(s) => json!({"type": "event", "src": s, "payload": item.payload}),
     };
-    match item.body {
-        None => out_tx.send(Out::Text(encode_frame(&frame))).is_ok(),
-        Some(body) => {
-            send_envelope(out_tx, frame, Some(body), INBOUND_PAYLOAD_KEY).await;
-            true
-        }
-    }
+    // A LIVE EVENT: the one frame kind the bounded queue may drop (#1227).
+    let out = match item.body {
+        None => Out::Text(encode_frame(&frame)),
+        Some(body) => Out::Binary(binary_out(frame, &body, INBOUND_PAYLOAD_KEY)),
+    };
+    out_tx.send_event(out).is_ok()
 }
 
 /// A client id `_ws_<6 hex>`: 3 bytes from the OS CSPRNG as 6 lowercase hex. The process-global counter
@@ -316,7 +313,7 @@ pub(crate) async fn ws_loop(
 
     let (mut sink, mut stream) = socket.split();
 
-    let (out_tx, mut out_rx) = tokio::sync::mpsc::unbounded_channel::<Out>();
+    let (out_tx, mut out_rx): (OutTx, OutRx) = out::channel();
     // Hook the synthetic client inbox into the kernel. THE READER REGISTERS
     // FIRST; its queue is unbounded, so a delivery never waits for the browser.
     //
@@ -734,7 +731,7 @@ struct Conn {
     client_id: AgentId,
     /// WEAK: a settle that lands after the socket closed has nowhere to go and
     /// keeps nothing open.
-    out: tokio::sync::mpsc::WeakUnboundedSender<Out>,
+    out: WeakOutTx,
     readers: Readers,
     watching: std::sync::Mutex<Watches>,
     /// The executions of this connection's calls not yet settled (their ack pids)
@@ -752,7 +749,7 @@ struct AckGate {
 }
 
 impl Conn {
-    fn out(&self) -> Option<tokio::sync::mpsc::UnboundedSender<Out>> {
+    fn out(&self) -> Option<OutTx> {
         self.out.upgrade()
     }
 

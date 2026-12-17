@@ -11,6 +11,8 @@ import type { Envelope } from "./frame.ts";
 //                                            or a refusal at launch (the whole answer)
 //   S→C {type:"event", payload:{type:"settle", re:id, status, data}}   the result
 //   C→S {type:"watch"|"unwatch", src}
+//   S→C {type:"event", payload:{type:"events_dropped"}}   live events were dropped (a slow
+//                                            reader): the views read their state again
 //   S→C {type:"event", src, payload}        an event of a watched agent; the canvas's
 //                                            own emits arrive this way (auto-watch)
 //
@@ -103,13 +105,7 @@ export class Ws {
       for (const [src, c] of this.counts) if (c > 0) s.send(JSON.stringify({ type: "watch", src }));
       for (const f of this.queued.splice(0)) s.send(f);
       for (const f of this.queuedBin.splice(0)) s.send(f);
-      for (const fn of [...this.opened]) {
-        try {
-          fn();
-        } catch (e) {
-          console.error("[ws] an open listener threw:", e);
-        }
-      }
+      this.reread();
     };
     s.onmessage = (e) => this.onFrame(e.data);
     s.onerror = () => {};
@@ -126,6 +122,17 @@ export class Ws {
       }, this.retry);
       this.retry = Math.min(this.retry * 2, 5000);
     };
+  }
+
+  /** Every open listener: the views read their state again (a reconnect, or events the server dropped). */
+  private reread(): void {
+    for (const fn of [...this.opened]) {
+      try {
+        fn();
+      } catch (e) {
+        console.error("[ws] an open listener threw:", e);
+      }
+    }
   }
 
   private send(env: Envelope): void {
@@ -158,6 +165,12 @@ export class Ws {
     const payload = (msg["payload"] ?? {}) as Record<string, unknown>;
     const src = msg["src"];
     if (src === undefined || src === null) {
+      if (payload["type"] === "events_dropped") {
+        // the socket's queue overflowed and live events were dropped: re-read, as on a reconnect
+        console.warn("[ws] the server dropped live events; reading state again");
+        this.reread();
+        return;
+      }
       if (payload["type"] !== "settle") return;
       const id = String(payload["re"]);
       const done = this.pending.get(id);
