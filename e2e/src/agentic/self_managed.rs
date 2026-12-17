@@ -124,7 +124,7 @@ pub fn skip_reason(bk: &Backend, practice: &std::path::Path) -> Option<String> {
     }
     if !practice.is_dir() {
         return Some(format!(
-            "polyglot-benchmark clone missing at {} (see tests/coding_exercism/README.md)",
+            "polyglot-benchmark clone missing at {} and the runner could not fetch it",
             practice.display()
         ));
     }

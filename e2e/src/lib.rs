@@ -31,6 +31,7 @@ pub mod ai;
 pub mod app;
 pub mod artifacts;
 pub mod coding;
+pub mod fetch;
 pub mod fixtures;
 pub mod fswatch;
 pub mod group;
