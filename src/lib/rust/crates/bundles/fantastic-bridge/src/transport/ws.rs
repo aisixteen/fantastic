@@ -166,12 +166,12 @@ async fn connect_offering_deflate(url: &str) -> Result<WsStream, String> {
 /// configured, so the BARE message lands on stderr. The `<e>`
 /// tail is the codec's own text.
 fn skip_malformed(err: &str) {
-    eprintln!("ws_bridge: skipping malformed frame: {err}");
+    fantastic_kernel::elog!("ws_bridge: skipping malformed frame: {err}");
 }
 
 /// The warning `ws_bridge: skipping non-object frame` — a frame that decoded, but not to a dict.
 fn skip_non_object() {
-    eprintln!("ws_bridge: skipping non-object frame");
+    fantastic_kernel::elog!("ws_bridge: skipping non-object frame");
 }
 
 /// WebSocket client transport.

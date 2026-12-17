@@ -1,2 +1,5 @@
 @@ needs_folder
 {flag} needs a folder
+
+@@ stdin_eof
+stdin EOF

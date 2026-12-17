@@ -305,7 +305,7 @@ impl Kernel {
         let body = body.map(|b| crate::outcome::Blob::new(b.nested_in("result"), b.bytes));
         let r = self.bookkeeping(&agent, payload, body).await;
         if r.status != Status::Completed {
-            eprintln!(
+            crate::elog!(
                 "  [kernel] the settle of {} was not taken by {}: {} {}",
                 pid.map_or_else(|| "-".to_string(), |p| p.to_string()),
                 recipient,
@@ -397,7 +397,7 @@ impl Kernel {
         let Some(root) = self.root() else { return };
         let row = crate::rows::ExecRow::Delivered { parent: pid, settle };
         if let Err(e) = self.rows_put_exec(&root.id, None, row, None) {
-            eprintln!("  [kernel] the delivery of {pid} could not be recorded: {e}");
+            crate::elog!("  [kernel] the delivery of {pid} could not be recorded: {e}");
         }
     }
 
@@ -413,7 +413,7 @@ impl Kernel {
             match self.store_read(q).await {
                 Ok(r) => rows = r,
                 Err(e) => {
-                    eprintln!("  [kernel] the undelivered settles could not be read: {e}");
+                    crate::elog!("  [kernel] the undelivered settles could not be read: {e}");
                     return;
                 }
             }
@@ -549,7 +549,7 @@ async fn run_then(then: Then, out: Outcome, caller: Option<AgentId>) {
     use futures_util::FutureExt;
     let run = CURRENT_ORIGIN.scope(None, CURRENT_SENDER.scope(caller, then(out)));
     if let Err(p) = std::panic::AssertUnwindSafe(run).catch_unwind().await {
-        eprintln!(
+        crate::elog!(
             "  [kernel] a continuation panicked: {}",
             super::panic_message(&p)
         );

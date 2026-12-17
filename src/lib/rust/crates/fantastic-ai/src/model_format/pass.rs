@@ -413,7 +413,7 @@ impl Pass {
         // here (a corrupt stored row) is reported and the task sends nothing
         let (sent, refused) = super::map::capture(|| super::map::messages(self.decl, &self.own, messages));
         if let Some(f) = refused {
-            eprintln!("  [ai] {}: a task prompt could not be written: {f}", self.own);
+            fantastic_kernel::elog!("  [ai] {}: a task prompt could not be written: {f}", self.own);
             return Ok(None);
         }
         let asked = Asked { sent, max_tokens };

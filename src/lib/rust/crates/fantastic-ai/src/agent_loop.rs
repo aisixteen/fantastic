@@ -244,13 +244,13 @@ async fn begin_pass(
     let state = state_for(&kernel, &self_id);
     let machine = state.machine.lock().expect("machine poisoned").clone();
     let Some(machine) = machine else {
-        eprintln!("  [ai] {self_id}: a pass cannot start: no call to the agent has run yet");
+        fantastic_kernel::elog!("  [ai] {self_id}: a pass cannot start: no call to the agent has run yet");
         crate::life::end(&kernel, &self_id, epoch);
         return;
     };
     // a pass reads at least one message ([`crate::life::wake`]); its events carry the first's client
     let Some(client_id) = tail.first().map(|a| a.client_id.clone()) else {
-        eprintln!("  [ai] {self_id}: a pass cannot start: it has no message to read");
+        fantastic_kernel::elog!("  [ai] {self_id}: a pass cannot start: it has no message to read");
         crate::life::end(&kernel, &self_id, epoch);
         return;
     };
@@ -912,7 +912,7 @@ async fn settled(mut rec: Box<PassRec>, r: Result<String, ProviderError>) {
             let (k, me) = (Arc::clone(&run.kernel), run.self_id.clone());
             crate::verbs::close_stopped(&me, entry, &k, run, |run, r| async move {
                 if let Err(e) = r {
-                    eprintln!("  [ai] {}: the stopped pass's rows: {e}", run.self_id);
+                    fantastic_kernel::elog!("  [ai] {}: the stopped pass's rows: {e}", run.self_id);
                 }
                 crate::life::end(&run.kernel, &run.self_id, run.epoch);
             })
@@ -1415,7 +1415,7 @@ fn failed(run: Run, f: GenFailure) -> futures_util::future::BoxFuture<'static, (
                     let row = failed_row(&run, &pe.message);
                     crate::steps::append(&self_id, &kernel, &[row], run, move |run, r| async move {
                         if let Err(e) = r {
-                            eprintln!("  [ai] {}: the pass's error row could not be stored: {e}", run.self_id);
+                            fantastic_kernel::elog!("  [ai] {}: the pass's error row could not be stored: {e}", run.self_id);
                         }
                         told(run, pe.message, permanent).await;
                     })

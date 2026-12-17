@@ -133,7 +133,7 @@ fn fold(agent_id: &AgentId, kernel: &Arc<Kernel>, partial_id: i64, next: Next) -
         let budget = crate::context::budget(&crate::helpers::agent_meta(&me, &k), window);
         crate::steps::save_view(&me, &k, std::slice::from_ref(&fold), &ids, budget, "force", (), move |(), r| async move {
             if let Err(e) = r {
-                eprintln!("  [force] the fold of the cut reply was not stored: {}", e.0);
+                fantastic_kernel::elog!("  [force] the fold of the cut reply was not stored: {}", e.0);
             }
             next().await;
         })

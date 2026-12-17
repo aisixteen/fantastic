@@ -1071,7 +1071,7 @@ fn drop_lines_on(kernel: &Kernel, gone: &[AgentId]) {
             Ok(can.len() != before)
         });
         if let Err(e) = dropped {
-            eprintln!("  [delete_agent] the lines of {} on a deleted agent stay: {e}", holder.0);
+            crate::elog!("  [delete_agent] the lines of {} on a deleted agent stay: {e}", holder.0);
         }
     }
 }

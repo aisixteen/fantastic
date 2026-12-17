@@ -892,7 +892,7 @@ fn watch_last_cmd(kernel: &Arc<Kernel>, agent_id: &AgentId, job_id: TaskId) {
             let (k2, who) = (Arc::clone(&k), me.clone());
             k.write_own(&me, patch, move |r| async move {
                 if fantastic_kernel::is_refused(&r) {
-                    eprintln!("  [exec_bridge] {who}: last_cmd not written: {r}");
+                    fantastic_kernel::elog!("  [exec_bridge] {who}: last_cmd not written: {r}");
                     return;
                 }
                 k2.emit(&who, json!({"type": "last_cmd", "cmd": cmd})).await;

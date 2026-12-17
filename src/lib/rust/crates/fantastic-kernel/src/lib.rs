@@ -62,6 +62,19 @@ pub mod yaml_io;
 #[doc(hidden)]
 pub mod test_support;
 
+/// One diagnostic line on stderr; a write that fails (the reader of the pipe is
+/// gone) is ignored. `eprintln!` panics on a closed pipe, and the daemon's logs
+/// come from any task, so every daemon log goes through this.
+#[macro_export]
+macro_rules! elog {
+    ($($arg:tt)*) => {{
+        let _ = ::std::io::Write::write_fmt(
+            &mut ::std::io::stderr(),
+            ::std::format_args!("{}\n", ::std::format_args!($($arg)*)),
+        );
+    }};
+}
+
 pub use agent::{Agent, AgentId, AgentRecord, RESERVED_RECORD_KEYS};
 pub use bundle::{Bundle, BundleError, BundleRegistry, Handler, Reply};
 pub use errors::{KernelError, KernelResult};

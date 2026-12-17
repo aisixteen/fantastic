@@ -213,7 +213,7 @@ pub(crate) async fn notice(kernel: &Arc<Kernel>, self_id: &AgentId, text: &str, 
     let me = self_id.clone();
     arrive(kernel, self_id, m, true, (), move |(), r| async move {
         if let Err(e) = r {
-            eprintln!("  [ai] {me}: a notice could not be stored: {}", e.0);
+            fantastic_kernel::elog!("  [ai] {me}: a notice could not be stored: {}", e.0);
         }
     })
     .await;

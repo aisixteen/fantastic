@@ -468,7 +468,7 @@ impl Booting {
                 );
             }
             (None, Ok(_)) => {}
-            (None, Err(reason)) => eprintln!("webapp {} boot: RuntimeError: {reason}", self.agent_id),
+            (None, Err(reason)) => fantastic_kernel::elog!("webapp {} boot: RuntimeError: {reason}", self.agent_id),
         }
     }
 }
@@ -490,7 +490,7 @@ fn mount_all(mut b: Booting) -> std::pin::Pin<Box<dyn std::future::Future<Output
                 kernel
                     .write_own(&id, patch, move |written| async move {
                         if fantastic_kernel::is_refused(&written) {
-                            eprintln!("webapp {} :{port} its port was not recorded: {written}", b.agent_id);
+                            fantastic_kernel::elog!("webapp {} :{port} its port was not recorded: {written}", b.agent_id);
                         }
                         announce_and_end(b, port).await;
                     })
@@ -557,7 +557,7 @@ async fn start_serving(
         Ok(l) => l,
         Err(e) => {
             // A bind failure goes to bare stderr.
-            eprintln!("webapp {agent_id} :{port} serve failed: {e}");
+            fantastic_kernel::elog!("webapp {agent_id} :{port} serve failed: {e}");
             SERVERS.lock().remove(agent_id);
             return None;
         }
@@ -572,7 +572,7 @@ async fn start_serving(
     let task = fantastic_kernel::spawn_inherit(async move {
         if let Err(e) = serve.await {
             // Same line: a failure anywhere in `serve.await` is reported, not just the bind.
-            eprintln!("webapp {failed_id} :{port} serve failed: {e}");
+            fantastic_kernel::elog!("webapp {failed_id} :{port} serve failed: {e}");
         }
     });
     if let Some(h) = SERVERS.lock().get_mut(agent_id) {

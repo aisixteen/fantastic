@@ -166,7 +166,7 @@ pub fn send_exit(owner: &AgentId, job_id: TaskId, mail: ExitMail) {
     mail.kernel.spawn_task(owner, "exec_exit_mail", async move {
         k.call_for_then(&asker, item, move |out| async move {
             if out.status != fantastic_kernel::Status::Completed {
-                eprintln!("  [exec_bridge] {owner_id}: the exit of job {} was not taken by {starter}: {}", job_id.get(), out.result);
+                fantastic_kernel::elog!("  [exec_bridge] {owner_id}: the exit of job {} was not taken by {starter}: {}", job_id.get(), out.result);
             }
         })
         .await;

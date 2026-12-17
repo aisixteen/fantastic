@@ -107,7 +107,7 @@ pub(crate) fn publish_state_to(
 fn call_state_subscriber(cb: &StateSubscriber, event: &Value, body: Option<&crate::outcome::Blob>) {
     let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| cb(event, body)));
     if let Err(payload) = outcome {
-        eprintln!(
+        crate::elog!(
             "  [kernel] state subscriber raised: {}",
             crate::send::panic_message(&payload)
         );
@@ -503,7 +503,7 @@ impl Kernel {
             // context): written while draining, the store would
             // answer "draining" and the last records would never land.
             if let Err(e) = crate::send::with_shutdown(bundle.flush_pending(&root.id, self)).await {
-                eprintln!("  [shutdown] flush_pending raised: {e}");
+                crate::elog!("  [shutdown] flush_pending raised: {e}");
             }
         }
         if self.started() {
@@ -606,7 +606,7 @@ impl Kernel {
                 // The bundle is looked up to find its hook, and the log SAYS when it
                 // cannot be: an agent whose bundle this runtime
                 // lacks is named in the log, not skipped silently.
-                eprintln!(
+                crate::elog!(
                     "  [shutdown] {} import {} raised: {}",
                     agent.id.0,
                     fantastic_bundle::quote_str(hm),
@@ -617,7 +617,7 @@ impl Kernel {
             // The text is "hook raised", not "on_shutdown
             // raised".
             if let Err(e) = bundle.on_shutdown(&agent.id, self).await {
-                eprintln!("  [shutdown] {} hook raised: {e}", agent.id.0);
+                crate::elog!("  [shutdown] {} hook raised: {e}", agent.id.0);
             }
         })
     }
@@ -1213,7 +1213,7 @@ impl Kernel {
                 // always loads.
                 if let Some(hm) = rec.handler_module.as_deref() {
                     if self.bundles.get(hm).is_none() {
-                        eprintln!(
+                        crate::elog!(
                             "[kernel] skipping agent {}: bundle {} not installed in this runtime",
                             rec.id, hm,
                         );

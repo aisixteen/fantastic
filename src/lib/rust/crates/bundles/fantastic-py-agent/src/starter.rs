@@ -95,7 +95,7 @@ pub(crate) async fn seed(id: &AgentId, kernel: &Arc<Kernel>, record: &Map<String
     kernel
         .write_own(id, patch, move |r| async move {
             if fantastic_kernel::is_refused(&r) {
-                eprintln!("  [py_agent] {me}: the starter's settings not written: {r}");
+                fantastic_kernel::elog!("  [py_agent] {me}: the starter's settings not written: {r}");
                 return;
             }
             run(k, me).await;

@@ -385,7 +385,7 @@ fn log_line(msg: String) {
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     match g.as_mut() {
         Some(buf) => buf.push(msg),
-        None => eprintln!("{msg}"),
+        None => fantastic_kernel::elog!("{msg}"),
     }
 }
 

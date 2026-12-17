@@ -19,6 +19,8 @@
 //!    SIGINT/SIGTERM, then `shutdown` gracefully — when the root record says
 //!    `daemon: true`. Otherwise it boots nothing and exits 0.
 //!
+//! The daemon stops on stdin end of file when `--exit-on-stdin-eof` is given.
+//!
 //! Every mode autoloads `.env` first and honours `--ledger-cap` /
 //! `FANTASTIC_LEDGER_CAP`, `--statedir DIR` (the state folder, default
 //! `<workdir>/.fantastic`) and `--workdir DIR` (the work folder, default the current
@@ -40,7 +42,7 @@ mod sys;
 async fn stop_kernel(kernel: &Arc<fantastic_kernel::Kernel>) {
     kernel.shutdown().await;
     for line in fantastic_sqlite_store::close_all(kernel) {
-        eprintln!("[kernel] shutdown: {line}");
+        fantastic_kernel::elog!("[kernel] shutdown: {line}");
     }
 }
 
@@ -223,7 +225,8 @@ async fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    match dispatch(args, cap, dirs).await {
+    let (args, exit_on_stdin_eof) = exit_on_stdin_eof_from(args);
+    match dispatch(args, cap, dirs, exit_on_stdin_eof).await {
         Ok(code) => code,
         Err(e) => {
             // The error prints as `[kernel] {e}` on stderr and exits 1 — a lock conflict (its
@@ -380,6 +383,28 @@ fn dirs_from(argv: Vec<String>) -> Result<(Vec<String>, Dirs), String> {
     Ok((out, dirs))
 }
 
+/// `--exit-on-stdin-eof`: removed from argv wherever it sits. The daemon then
+/// stops, on the SIGTERM path, when its stdin reaches end of file — the host
+/// that holds the other end of the pipe died or closed it.
+fn exit_on_stdin_eof_from(argv: Vec<String>) -> (Vec<String>, bool) {
+    let n = argv.len();
+    let out: Vec<String> = argv.into_iter().filter(|a| a != "--exit-on-stdin-eof").collect();
+    let found = out.len() != n;
+    (out, found)
+}
+
+/// Resolves when `input` reaches end of file or fails to read. A plain thread, not
+/// a runtime blocking task: the process may leave while the read is still waiting.
+fn stdin_eof_from<R: std::io::Read + Send + 'static>(mut input: R) -> tokio::sync::oneshot::Receiver<()> {
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    std::thread::spawn(move || {
+        let mut buf = [0u8; 4096];
+        while matches!(input.read(&mut buf), Ok(n) if n > 0) {}
+        let _ = tx.send(());
+    });
+    rx
+}
+
 /// Apply the parsed `--ledger-cap` to a freshly bootstrapped kernel. Every mode
 /// bootstraps its own kernel, so every mode applies it.
 fn apply_ledger_cap(booted: &BootedKernel, cap: Option<Option<usize>>) {
@@ -392,6 +417,7 @@ async fn dispatch(
     args: Vec<String>,
     cap: Option<Option<usize>>,
     (statedir, workdir): Dirs,
+    exit_on_stdin_eof: bool,
 ) -> Result<ExitCode, Box<dyn std::error::Error>> {
     let work_dir = match workdir {
         Some(w) => std::path::absolute(w)?,
@@ -642,8 +668,16 @@ async fn dispatch(
     println!("[kernel] up");
     let _ = std::io::Write::flush(&mut std::io::stdout());
 
+    let stdin_eof = exit_on_stdin_eof.then(|| stdin_eof_from(std::io::stdin()));
     let sig = tokio::select! {
         sig = stop.recv() => sig,
+        // The host is gone: the same stop path as a SIGTERM.
+        _ = async {
+            match stdin_eof {
+                Some(rx) => { let _ = rx.await; }
+                None => std::future::pending::<()>().await,
+            }
+        } => TEXTS.text("stdin_eof"),
         // A root-only `kernel_stop` verb fired (over web_rest / web_ws).
         // The verb already DEFERRED this signal ~100ms (see send.rs) so the
         // ack was enqueued + flushed over the web surface (WS frame across
@@ -662,17 +696,14 @@ async fn dispatch(
     // The exact per-OS-signal line: a
     // leading blank line, the signal's name, stderr, flushed.
     if sig != "kernel_stop" {
-        eprintln!("\n[kernel] {sig} — shutting down...");
-        let _ = std::io::Write::flush(&mut std::io::stderr());
+        fantastic_kernel::elog!("\n[kernel] {sig} — shutting down...");
     }
     // ALWAYS-RUN CLEANUP: depth-first call each
     // agent's `on_shutdown`/`on_delete` hook. Idempotent — `Kernel::
     // shutdown`'s own completion flag makes a second call a no-op.
-    eprintln!("[kernel] tearing down agents...");
-    let _ = std::io::Write::flush(&mut std::io::stderr());
+    fantastic_kernel::elog!("[kernel] tearing down agents...");
     stop_kernel(&kernel).await;
-    eprintln!("[kernel] down");
-    let _ = std::io::Write::flush(&mut std::io::stderr());
+    fantastic_kernel::elog!("[kernel] down");
     // Lock release LAST — it wraps the whole
     // boot-through-teardown body, so it runs AFTER the teardown prints above.
     bootstrap::shutdown(&state_dir)?;
@@ -891,6 +922,26 @@ mod cli_shell_tests {
         assert_eq!(lines[2].len(), 84);
         assert_eq!(lines[3].len(), 84);
         assert!(lines[3].starts_with("                                               daemon "));
+    }
+
+    #[test]
+    fn the_stdin_flag_is_stripped_wherever_it_sits() {
+        let argv = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<String>>();
+        let (rest, on) = super::exit_on_stdin_eof_from(argv(&["--exit-on-stdin-eof", "a", "b"]));
+        assert_eq!((rest, on), (argv(&["a", "b"]), true));
+        let (rest, on) = super::exit_on_stdin_eof_from(argv(&["a", "--exit-on-stdin-eof"]));
+        assert_eq!((rest, on), (argv(&["a"]), true));
+        let (rest, on) = super::exit_on_stdin_eof_from(argv(&["a", "b"]));
+        assert_eq!((rest, on), (argv(&["a", "b"]), false));
+    }
+
+    #[tokio::test]
+    async fn the_stdin_end_resolves_when_the_input_ends() {
+        let rx = super::stdin_eof_from(std::io::Cursor::new(b"some bytes".to_vec()));
+        tokio::time::timeout(std::time::Duration::from_secs(5), rx)
+            .await
+            .expect("an input that ends resolves")
+            .expect("the thread sends");
     }
 
     #[test]
