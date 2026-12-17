@@ -101,5 +101,9 @@ pub fn defang(g: &Grammar, text: &str) -> String {
         at = k + 1;
     }
     out.push_str(&text[at..]);
-    out
+    // an XML call block is armed by its opener: the same one-char swap disarms it
+    match g.call_open().strip_prefix('<') {
+        Some(rest) => out.replace(g.call_open(), &format!("\u{FF1C}{rest}")),
+        None => out,
+    }
 }

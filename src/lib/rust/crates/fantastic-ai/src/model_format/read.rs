@@ -20,12 +20,12 @@
 //!
 //! [`from_call`]: crate::tool_parse::from_call
 
-use super::texts::HINT;
+use super::hint::{self, Fault};
 use super::Decl;
 use crate::dialect::{self, Body, Dialect, DEFAULT_ID};
 use crate::grammar::Grammar;
 use crate::tool_parse::from_call::tool_call;
-use crate::tool_parse::{defang, markup};
+use crate::tool_parse::markup;
 
 /// One finished answer, read.
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -40,13 +40,11 @@ pub(crate) struct Read {
     pub(crate) cut: bool,
 }
 
-/// The `call NOT dispatched` report of a call that is not JSON, or not closed: `fault`,
-/// then `block`, WHOLE and defanged.
-fn malformed(d: &Dialect, fault: &str, block: &str) -> String {
-    crate::model_format::texts::REPORT_NOT_DISPATCHED
-        .replace("{fault}", fault)
-        .replace("{hint}", &crate::model_format::map::in_dialect(d, HINT))
-        .replace("{block}", &defang(d.grammar, fantastic_bundle::py_strip(block)))
+/// The report of a call that cannot be read: the fault the reader gave, where the call starts
+/// in `raw` (`start`), then its `block`, WHOLE and defanged ([`hint::report`]). `rewritten`
+/// is the call as the chat's form writes it, when it could be read.
+fn malformed(d: &Dialect, reason: &str, raw: &str, start: usize, end: usize, rewritten: Option<&str>) -> String {
+    hint::report(d, Fault::of_reason(reason), reason, Some(position(d, raw, start, end)), &raw[start..end], rewritten)
 }
 
 /// Read the finished answer `raw` for a pass of `decl`.
@@ -83,7 +81,7 @@ fn ours(raw: &str, d: &Dialect) -> Read {
     let mut blocks: Vec<String> = Vec::new();
     for s in scanned.iter().filter(|s| s.wrapper.is_none()) {
         match &s.found.body {
-            Body::Bad(fault) => blocks.push(malformed(d, fault, &raw[s.found.start..s.found.end])),
+            Body::Bad(fault) => blocks.push(malformed(d, fault, raw, s.found.start, s.found.end, None)),
             Body::Call(c) => {
                 if let Err(fault) = tool_call(g, c) {
                     blocks.push(fault);
@@ -97,10 +95,17 @@ fn ours(raw: &str, d: &Dialect) -> Read {
     // its calls run, it is re-asked and kept as an attempt, never stored as a plain row
     if blocks.is_empty() {
         if let Some((_, start, end)) = markup::native_block(g, raw) {
-            blocks.push(malformed(d, super::texts::REPORT_OTHER_FORM, &raw[start..end]));
+            let rewritten = crate::call_check::rewrite_foreign(d, &raw[start..end]);
+            blocks.push(hint::report(d, Fault::OtherForm, "", Some(position(d, raw, start, end)), &raw[start..end], rewritten.as_deref()));
         }
     }
     Read { text: raw.to_string(), bad: (!blocks.is_empty()).then(|| blocks.join("\n\n")), open: false, cut: false }
+}
+
+/// The 1-based line and column of `start` in `raw`.
+fn position(d: &Dialect, raw: &str, start: usize, end: usize) -> (usize, usize) {
+    let (line, col, _, _) = crate::call_check::place(d.grammar, raw, start, end);
+    (line, col)
 }
 
 /// Two stand-ins for `<` and `[` inside code (fences, backtick spans) and thinking, so a
@@ -178,7 +183,9 @@ fn theirs_guarded(raw: &str, d: &Dialect, bound: bool) -> Read {
         (None, Ok((prose, calls))) => (prose, calls, None),
         (None, Err(fault)) => {
             let text = stored(g, head, &answer, &[]);
-            return Read { text, bad: Some(malformed(d, &fault, &answer)), open: false, cut: false };
+            let at = (d.starts)(&answer).first().copied().unwrap_or(0);
+            let end = answer.len();
+            return Read { text, bad: Some(malformed(d, &fault, &answer, at, end, None)), open: false, cut: false };
         }
     };
     let (prose, own) = crate::call_check::other_form(d, &prose);

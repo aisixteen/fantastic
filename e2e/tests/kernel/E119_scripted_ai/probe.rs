@@ -175,7 +175,7 @@ async fn steps(hk: &HostKernel, m: &Mock, work: &std::path::Path, root: &str, to
         reask1.0 == "assistant" && content_text(&reask1.1).starts_with("I will write it.\n<invoke name=\"send\">"),
         format!("request 4's re-ask pair holds attempt 1 as written: {:?}", cut(&content_text(&reask1.1), 120)),
     );
-    c.need(u[4].contains("call NOT dispatched: a call is not JSON"), "request 5 carries the broken call's fault");
+    c.need(u[4].contains("the call cannot be read — a call is not a valid JSON object"), "request 5 carries the broken call's fault");
     c.need(
         msgs[4].len() == msgs[3].len() + 2
             && msgs[4][..msgs[4].len() - 2] == msgs[3][..]

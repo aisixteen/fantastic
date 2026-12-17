@@ -1,0 +1,1 @@
+Write a call as one {form}: the tool's name and its arguments, as in {skeleton}

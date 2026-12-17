@@ -382,8 +382,8 @@ fn a_native_block_fails_an_answer_of_our_form() {
     for text in [format!("Sending.\n{INVOKE}"), format!("{INVOKE}\n{INVOKE}"), format!("Reading it.\n{INVOKE}\n{done}")] {
         let r = read(&text, of(DEFAULT));
         let bad = r.bad.unwrap_or_else(|| panic!("re-asked: {text}"));
-        assert!(bad.starts_with("call NOT dispatched: this is not your call form: it is not run. Nothing ran."), "{bad}");
-        assert!(bad.ends_with(&format!("your block:\n{INVOKE}")), "the first block, whole: {bad}");
+        assert!(bad.starts_with("[malformed call — nothing ran] line ") && bad.contains("this is not your call form: it is not run."), "{bad}");
+        assert!(bad.ends_with(&format!("your block:\n{}", crate::tool_parse::defang(Grammar::shipped(), INVOKE))), "the first block, whole: {bad}");
         assert_eq!(r.text, text, "{text}");
     }
     // a block in code or in thinking is a mention: the answer stands

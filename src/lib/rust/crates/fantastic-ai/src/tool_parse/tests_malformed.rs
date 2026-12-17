@@ -11,7 +11,7 @@ use serde_json::json;
 use super::{calls_of, render_call};
 use crate::dialect::Call;
 use crate::model_format::read::read;
-use crate::model_format::texts::{FAULT_NOT_A_TOOL, FAULT_NO_TARGET, HINT};
+use crate::model_format::texts::{FAULT_NOT_A_TOOL, FAULT_NO_TARGET};
 use crate::model_format::{fill, of, DEFAULT};
 
 fn bad_of(raw: &str) -> Option<String> {
@@ -26,26 +26,14 @@ fn reflect_to(target: &str) -> String {
     send(json!({"routing": {"target_id": target}, "payload": {"type": "reflect"}}))
 }
 
-/// The advice is a PROMPT, not a diagnostic: a model reads it and retries from it. Pinned
-/// as LITERAL TEXT, so "tidying" a sentence shows up as a failing test rather than as
-/// silent drift.
-#[test]
-fn the_hint_is_verbatim() {
-    assert_eq!(
-        HINT,
-        "The shape: {\"name\":\"send\",\"arguments\":{\"routing\":{\"target_id\":\"agent id\"},\
-         \"payload\":{\"type\":\"verb\",\"path\":\"a.md\",\"bytes\":\"document, escaped as a JSON string\"}}}"
-    );
-}
-
 /// A call that is not JSON: the composed sentence is the reader's, with the hint, and
 /// the block is what sat between the opener and the closer, whole and defanged.
 #[test]
 fn the_report_is_one_composed_sentence_and_the_block() {
     let bad = bad_of("{\"name\": \"send\", \"arguments\": {oops}").expect("reported");
     let (head, block) = bad.split_once("\n\nyour block:\n").expect("a block follows");
-    assert!(head.starts_with("call NOT dispatched: a call is not JSON: "), "{head}");
-    assert!(head.ends_with(&format!(". Nothing ran. {HINT}")), "{head}");
+    assert!(head.starts_with("[malformed call — nothing ran] line 1, col 1: the call cannot be read — a call is not a valid JSON object: "), "{head}");
+    assert!(head.contains(". The shape: {\"name\":\"send\""), "{head}");
     assert!(block.contains("oops"), "{block}");
     assert!(!block.contains("{\"name\"") && crate::tool_parse::calls_of(Grammar::shipped(), block).is_empty(), "the block is defanged: {block}");
 }
@@ -122,7 +110,7 @@ fn a_leading_invoke_block_fails_the_valid_calls_after_it() {
     assert_eq!(calls.len(), 2, "{calls:?}");
     assert_eq!((calls[0].name.as_str(), calls[1].name.as_str()), ("send", "done"));
     let bad = bad_of(&text).expect("re-asked");
-    assert!(bad.ends_with("your block:\n<invoke name=\"x\"></invoke>"), "{bad}");
+    assert!(bad.ends_with("your block:\n\u{FF1C}invoke name=\"x\"></invoke>"), "{bad}");
 }
 
 /// Both at once: an `<invoke …>` block before the calls and a fence after them. The calls
@@ -136,7 +124,7 @@ fn a_leading_invoke_block_and_a_trailing_fence_together() {
     );
     let calls = calls_of(Grammar::shipped(), &text);
     assert_eq!(calls.len(), 2, "{calls:?}");
-    assert!(bad_of(&text).is_some_and(|b| b.ends_with("your block:\n<invoke name=\"x\"></invoke>")));
+    assert!(bad_of(&text).is_some_and(|b| b.ends_with("your block:\n\u{FF1C}invoke name=\"x\"></invoke>")));
 }
 
 // ── the same cases, in a model's own (native) form ───────────────────────────────────
@@ -217,7 +205,7 @@ fn an_unparsable_native_block_is_reported() {
     assert!(calls_of(Grammar::shipped(), &r.text).is_empty(), "{r:?}");
     assert!(!r.open && !r.cut, "{r:?}");
     let bad = r.bad.expect("reported");
-    assert!(bad.starts_with("call NOT dispatched: only 0 of 1 call blocks could be read"), "{bad}");
+    assert!(bad.contains("only 0 of 1 call blocks could be read"), "{bad}");
     assert!(bad.contains("{oops}"), "{bad}");
 }
 
@@ -229,7 +217,7 @@ fn a_good_block_and_an_unparsable_one_are_reported() {
     let raw = format!("{good}\n<tool_call>\n{{\"name\": \"send\", \"arguments\": {{oops}}\n</tool_call>");
     let r = read(&raw, of("qwen3"));
     let bad = r.bad.expect("reported");
-    assert!(bad.starts_with("call NOT dispatched: only 1 of 2 call blocks could be read"), "{bad}");
+    assert!(bad.contains("only 1 of 2 call blocks could be read"), "{bad}");
 }
 
 /// A section format (one marker for every call) cut inside its last call: the whole calls

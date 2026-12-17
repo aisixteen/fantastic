@@ -51,9 +51,6 @@ pub(crate) const MARKERS: Markers = Markers {
 };
 /// The last line of every checker report: the form, in one sentence.
 pub(crate) const FORM: &str = include_str!("res/texts/form.txt");
-/// The shape appended to every parser refusal: literal, minimal, copyable. Advice, not a
-/// repair: the block is never re-parsed leniently.
-pub(crate) const HINT: &str = include_str!("res/texts/report_hint.txt");
 /// Where a call's body goes, in the tag form: shown on a refusal for a missing body
 /// (#818). Another type swaps it by exact match for its own form.
 pub(crate) const BODY: &str = include_str!("res/texts/report_body.txt");
@@ -177,8 +174,6 @@ pub(crate) const FAULT_PARAM_TAIL: &str = include_str!("res/texts/fault_param_ta
 pub(crate) const REPLY_FAULT_CALLER: &str = include_str!("res/texts/reply_fault_caller.txt");
 /// The line before an error reply whose `reason` says the call did not get through: `{reason}`.
 pub(crate) const REPLY_FAULT_SYSTEM: &str = include_str!("res/texts/reply_fault_system.txt");
-/// The report of a call that ran nothing: `{fault}`, `{hint}`, `{block}`.
-pub(crate) const REPORT_NOT_DISPATCHED: &str = include_str!("res/texts/report_not_dispatched.txt");
 /// A context that mixes call forms: `{detail}` (owner, 2026-12-03: never a mix).
 pub(crate) const FAULT_MIXED_FORMS: &str = include_str!("res/texts/fault_mixed_forms.txt");
 /// A pass that failed because its history could not be written in the model's call form: `{detail}`.

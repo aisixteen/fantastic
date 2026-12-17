@@ -2209,7 +2209,7 @@ async fn an_unparseable_call_reaches_the_model_as_an_error() {
         until_passes(&s, 2).await,
         "the malformed call produced no next pass"
     );
-    assert!(s.request(1).contains("NOT dispatched"), "{}", s.request(1));
+    assert!(s.request(1).contains("[malformed call — nothing ran]"), "{}", s.request(1));
 }
 
 /// Malformed reports come FIRST and come even when a sibling call parsed fine: a
@@ -2237,7 +2237,7 @@ async fn a_broken_call_beside_a_good_one_is_still_reported() {
         until_passes(&s, 2).await,
         "the broken sibling was swallowed"
     );
-    assert!(s.request(1).contains("NOT dispatched"), "{}", s.request(1));
+    assert!(s.request(1).contains("[malformed call — nothing ran]"), "{}", s.request(1));
 }
 
 /// A VERB IN THE TOOL SLOT IS REFUSED BY NAME — `{"name":"reflect",…}` is never
@@ -7117,7 +7117,7 @@ async fn a_broken_call_beside_a_good_one_fails_the_attempt() {
     assert!(until_passes(&s, 2).await, "the re-ask did not come");
     let batch = last_content(&s, 1);
     assert_eq!(batch.matches("kernel reflect").count(), 0, "{batch}");
-    assert!(batch.contains("call NOT dispatched:"), "{batch}");
+    assert!(batch.contains("[malformed call — nothing ran]"), "{batch}");
 }
 
 /// #188 end to end: a valid call wrapped in `<tool_call>` is NOT dispatched, the

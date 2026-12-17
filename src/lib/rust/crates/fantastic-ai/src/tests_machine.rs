@@ -320,7 +320,7 @@ async fn s5_failed_attempts_and_reasks_are_kept_as_sent() {
 /// A native `<invoke>` block, written by a model trained on another call form (#971).
 const INVOKE: &str = "<invoke name=\"send\">\n<parameter name=\"routing\">{\"target_id\":\"notes\"}</parameter>\n<parameter name=\"payload\">{\"type\":\"read\",\"path\":\"a.md\"}</parameter>\n</invoke>";
 /// The first line of the re-ask a foreign answer gets.
-const FOREIGN_NOTE: &str = "call NOT dispatched: this is not your call form: it is not run.";
+const FOREIGN_NOTE: &str = "this is not your call form: it is not run.";
 
 /// The chat's assistant rows that are no kept attempt.
 async fn accepted(rig: &Rig) -> Vec<String> {
@@ -355,7 +355,7 @@ async fn s5b_a_foreign_answer_is_an_attempt_and_the_chat_goes_on() {
     assert_eq!(reqs.len(), 5, "each foreign answer is re-asked once, its done never ran");
     for k in [1, 3] {
         let note = text_of(reqs[k].last().unwrap());
-        assert!(note.starts_with(FOREIGN_NOTE), "request {k} re-asks with the note: {note}");
+        assert!(note.starts_with("[malformed call — nothing ran] line ") && note.contains(FOREIGN_NOTE), "request {k} re-asks with the note: {note}");
         assert!(text_of(&reqs[k][reqs[k].len() - 2]).contains(INVOKE), "request {k} holds the foreign answer as sent");
     }
     let attempts: Vec<Value> = rig.rows().await.into_iter().filter(|r| r["kind"] == json!("attempt")).collect();
