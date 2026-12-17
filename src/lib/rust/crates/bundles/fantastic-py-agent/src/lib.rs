@@ -55,6 +55,19 @@ pub const SECURITY: &str = "a py_agent program runs with the user's OS rights â€
                             subprocesses, files and network never pass a gate";
 /// Chars of the program's stderr kept for its instance's reflect.
 pub const STDERR_TAIL: usize = 2000;
+/// Chars of one program output line written to the kernel's log; the rest is cut.
+pub const LOG_LINE: usize = 2000;
+
+/// One line the program printed (stdout or stderr), into the kernel's own log:
+/// `  [py_agent <id>] <line>`, cut at [`LOG_LINE`] chars.
+fn log_line(id: &str, line: &str) {
+    eprintln!("{}", log_text(id, line));
+}
+
+fn log_text(id: &str, line: &str) -> String {
+    let cut: String = line.chars().take(LOG_LINE).collect();
+    format!("  [py_agent {id}] {cut}")
+}
 /// Is `verb` one the kernel or py_agent answers (a record cannot declare it)? The
 /// declared lists say, not a second copy.
 fn reserved(verb: &str) -> bool {
@@ -441,27 +454,31 @@ impl PyAgentBundle {
             }
         };
         // stdout/stderr are PIPES: unread, a chatty program blocks once one fills.
-        // stdout is the program's own; stderr's tail is kept for reflect (a crash's
-        // traceback is the one thing that says why it died).
-        let (mut so, mut se) = (child.stdout.take(), child.stderr.take());
+        // Each line of either goes to the kernel's own log (stderr), prefixed with the
+        // agent id and cut at [`LOG_LINE`] chars, so a program logs by printing.
+        // stderr's tail is also kept for reflect (a crash's traceback is the one thing
+        // that says why it died).
+        let (so, se) = (child.stdout.take(), child.stderr.take());
         let r3 = Arc::clone(&run);
+        let (me_out, me_err) = (id.as_str().to_string(), id.as_str().to_string());
         let output = async move {
-            use tokio::io::AsyncReadExt;
+            use tokio::io::AsyncBufReadExt;
             let out = async {
-                if let Some(o) = so.as_mut() {
-                    let mut buf = vec![0u8; 65536];
-                    while matches!(o.read(&mut buf).await, Ok(n) if n > 0) {}
+                if let Some(o) = so {
+                    let mut lines = tokio::io::BufReader::new(o).lines();
+                    while let Ok(Some(l)) = lines.next_line().await {
+                        log_line(&me_out, &l);
+                    }
                 }
             };
             let err = async {
-                if let Some(e) = se.as_mut() {
-                    let mut buf = vec![0u8; 65536];
-                    while let Ok(n) = e.read(&mut buf).await {
-                        if n == 0 {
-                            break;
-                        }
+                if let Some(e) = se {
+                    let mut lines = tokio::io::BufReader::new(e).lines();
+                    while let Ok(Some(l)) = lines.next_line().await {
+                        log_line(&me_err, &l);
                         let mut t = r3.stderr.lock().expect("stderr");
-                        t.push_str(&String::from_utf8_lossy(&buf[..n]));
+                        t.push_str(&l);
+                        t.push('\n');
                         let extra = t.chars().count().saturating_sub(STDERR_TAIL);
                         if extra > 0 {
                             *t = t.chars().skip(extra).collect();

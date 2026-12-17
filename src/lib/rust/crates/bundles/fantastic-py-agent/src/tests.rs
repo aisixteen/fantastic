@@ -680,3 +680,107 @@ fa.serve({"wait2": wait2})
     assert!(ticks.iter().all(|t| t["sent"] == json!(true)), "each send was answered while the call was in flight: {ticks:?}");
     delete(&kernel, "rs_g1").await;
 }
+
+/// CONCURRENT CALLS: with `serve(handlers, concurrency=2)` a quick call is answered
+/// while a slow one runs; with the default (one at a time) it waits behind it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn serve_with_concurrency_answers_a_quick_call_while_a_slow_one_runs() {
+    const PROG: &str = r#"import sys, time
+import fantastic_agent as fa
+
+def slow(p):
+    time.sleep(2)
+    return {"slow": True}
+
+def quick(p):
+    return {"quick": True}
+
+fa.serve({"slow": slow, "quick": quick}, concurrency=int(sys.argv[1]))
+"#;
+    let tmp = TempDir::new().unwrap();
+    let kernel = kernel_for(&tmp);
+    let vs = json!({"slow": verb("Sleeps 2 s.", none()), "quick": verb("Answers at once.", none())});
+    for (id, n, quick_first) in [("rs_c2", "2", true), ("rs_c1", "1", false)] {
+        let folder = folder_of(&tmp, id, PROG);
+        let mut f = fields(&folder, vs.clone());
+        f["args"] = json!(["agent.py", n]);
+        create(&kernel, id, f).await;
+        let k = Arc::clone(&kernel);
+        let slow = tokio::spawn(async move { call(&k, id, json!({"type": "slow"})).await });
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        let quick = call(&kernel, id, json!({"type": "quick"})).await;
+        assert_eq!(quick["quick"], json!(true), "{quick}");
+        assert_eq!(!slow.is_finished(), quick_first, "{id}: the quick call answered before the slow one ended: {quick_first}");
+        assert_eq!(slow.await.unwrap()["slow"], json!(true));
+        delete(&kernel, id).await;
+    }
+}
+
+/// WATCH FROM A PROGRAM: `fa.watch(src, handler)` runs the handler for each event
+/// of `src`; `fa.unwatch(src)` stops it; a watch the grants refuse hands the handler
+/// the refusal.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_program_watches_another_agents_events_and_unwatches() {
+    const WATCHER: &str = r#"import fantastic_agent as fa
+
+def seen(p):
+    fa.emit({"type": "seen", "payload": p})
+
+def start(p):
+    fa.watch(p["src"], seen)
+    return {"watching": p["src"]}
+
+def stop(p):
+    fa.unwatch(p["src"])
+    return {"stopped": p["src"]}
+
+fa.serve({"start": start, "stop": stop})
+"#;
+    let tmp = TempDir::new().unwrap();
+    let kernel = kernel_for(&tmp);
+    let src_folder = folder_of(&tmp, "rs_src", ECHO);
+    create(&kernel, "rs_src", fields(&src_folder, verbs())).await;
+    let src_arg = json!({"type": "object", "properties": {"src": {"type": "string"}}, "required": ["src"], "additionalProperties": false});
+    let w_folder = folder_of(&tmp, "rs_w", WATCHER);
+    let mut f = fields(&w_folder, json!({"start": verb("Watch src.", src_arg.clone()), "stop": verb("Unwatch src.", src_arg)}));
+    f["can"] = json!({"rs_src": {"call": ["*"]}});
+    create(&kernel, "rs_w", f).await;
+    let watcher = AgentId::from("_t_watch_w");
+    let mut rx = kernel.ensure_inbox(&watcher);
+    assert!(fantastic_kernel::send::as_operator(kernel.watch(&AgentId::from("rs_w"), watcher)).await.is_none());
+    let seen = |rx: &mut fantastic_kernel::inbox::InboxReceiver| {
+        let mut out = Vec::new();
+        while let Some(item) = rx.try_recv() {
+            if item.payload["type"] == "seen" {
+                out.push(item.payload["payload"].clone());
+            }
+        }
+        out
+    };
+    assert_eq!(call(&kernel, "rs_w", json!({"type": "start", "src": "rs_src"})).await["watching"], "rs_src");
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let _ = call(&kernel, "rs_src", json!({"type": "echo", "text": "one"})).await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let got = seen(&mut rx);
+    assert!(got.iter().any(|p| p["type"] == "echoed" && p["text"] == "one"), "the handler saw src's event: {got:?}");
+    assert_eq!(call(&kernel, "rs_w", json!({"type": "stop", "src": "rs_src"})).await["stopped"], "rs_src");
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let _ = call(&kernel, "rs_src", json!({"type": "echo", "text": "two"})).await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let got = seen(&mut rx);
+    assert!(!got.iter().any(|p| p["text"] == "two"), "nothing after unwatch: {got:?}");
+    // no grant on the source: the handler gets the refusal
+    let _ = call(&kernel, "rs_w", json!({"type": "start", "src": "kernel_state"})).await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let got = seen(&mut rx);
+    assert!(got.iter().any(|p| p.get("error").is_some()), "the refusal reached the handler: {got:?}");
+    delete(&kernel, "rs_w").await;
+    delete(&kernel, "rs_src").await;
+}
+
+#[test]
+fn a_program_output_line_is_logged_with_its_agent_id_and_cut() {
+    assert_eq!(super::log_text("bot", "hello"), "  [py_agent bot] hello");
+    let long = "é".repeat(super::LOG_LINE + 10);
+    assert_eq!(super::log_text("bot", &long).chars().count(), "  [py_agent bot] ".chars().count() + super::LOG_LINE);
+}

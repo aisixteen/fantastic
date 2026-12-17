@@ -51,8 +51,16 @@ before mount; `ctx.agent.reflect()` reads it again) and `ctx.fit({max_width?})`
     }
 
 `fa.send(target, payload)` calls another agent AS this agent (its grants decide) and
-returns the answer. Calls run one at a time, in order, on a worker thread, so a
-handler may itself `send`. The kernel closing the channel ends the program.
+returns the answer. Calls run on worker threads, so a handler may itself `send`:
+`serve(handlers)` runs one at a time, in order; `serve(handlers, concurrency=N)` runs up
+to N at once (each answered by its own rid), so a long verb does not hold the others
+back — handlers then guard any state they share. The kernel closing the channel ends
+the program.
+
+`fa.watch(src, handler)` subscribes to the events of agent `src` (gated like a send:
+a refusal arrives as the handler's first payload, `{"error", ...}`, and nothing is
+registered); `handler(payload)` runs for each, in order, on one events thread.
+`fa.unwatch(src)` stops it. Events arrive once `serve` runs.
 
 Wire: frames `[4-byte BE length | kind | body]` on the inherited fd FANTASTIC_CTRL_FD —
 kind `T` UTF-8 JSON, kind `B` the io_bridge binary frame `[4-byte BE H | H-byte JSON
@@ -76,6 +84,8 @@ _sock = socket.socket(fileno=int(os.environ["FANTASTIC_CTRL_FD"]))
 _wlock = threading.Lock()
 _pending: dict = {}
 _rid = [0]
+_watchers: dict = {}
+_events: queue.Queue = queue.Queue()
 
 
 def _write(obj: dict) -> None:
@@ -127,9 +137,37 @@ def emit(payload: dict) -> None:
     _write({"op": "emit", "payload": payload})
 
 
-def serve(handlers: dict) -> None:
+def watch(src: str, handler) -> None:
+    """Run `handler(payload)` for every event of agent `src`, in order, on the
+    events thread (a refusal of the watch is its first payload)."""
+    _watchers[src] = handler
+    _write({"op": "watch", "src": src})
+
+
+def unwatch(src: str) -> None:
+    """Stop watching agent `src`."""
+    _watchers.pop(src, None)
+    _write({"op": "unwatch", "src": src})
+
+
+def _events_loop() -> None:
+    while True:
+        m = _events.get()
+        fn = _watchers.get(m.get("src"))
+        if fn is None:
+            continue
+        try:
+            fn(m.get("payload"))
+        except Exception:  # noqa: BLE001 — one handler's raise ends nothing
+            traceback.print_exc()
+
+
+def serve(handlers: dict, concurrency: int = 1) -> None:
     """Say hello with `handlers`' verbs, then answer every call until the kernel
-    closes the channel (the renderer's `ctx.agent.call(payload)` among them)."""
+    closes the channel (the renderer's `ctx.agent.call(payload)` among them), up to
+    `concurrency` at once."""
+    if concurrency < 1:
+        raise ValueError("fantastic_agent: concurrency is at least 1")
     _write({"op": "hello", "verbs": sorted(handlers)})
     calls: queue.Queue = queue.Queue()
 
@@ -151,7 +189,9 @@ def serve(handlers: dict) -> None:
                     }
             _write({"op": "result", "rid": m.get("rid"), "result": result})
 
-    threading.Thread(target=_worker, daemon=True).start()
+    for _ in range(concurrency):
+        threading.Thread(target=_worker, daemon=True).start()
+    threading.Thread(target=_events_loop, daemon=True).start()
     while True:
         head = _read_exact(4)
         if head is None:
@@ -167,6 +207,8 @@ def serve(handlers: dict) -> None:
         op = m.get("op")
         if op == "call":
             calls.put(m)
+        elif op == "event":
+            _events.put(m)
         elif op == "reply":
             q = _pending.pop(m.get("rid"), None)
             if q is not None:
