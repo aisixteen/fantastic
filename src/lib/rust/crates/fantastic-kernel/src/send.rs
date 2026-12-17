@@ -370,6 +370,11 @@ struct Dispatch {
     /// `ps`, in `cancel`, in the ledger and in the reply. A retry re-registers
     /// under the same handle.
     task_id: TaskId,
+    /// The first attempt's task-table row, put there by [`Kernel::start_item`]
+    /// BEFORE the ack leaves, so the pid the ack names is already cancel-able.
+    /// `None` until then, and for a first attempt that takes no row (the named
+    /// `kernel` reflect fast path).
+    handle: Option<TaskHandle>,
     /// A RAW request body and the payload path it sits at.
     binary: Option<crate::outcome::Blob>,
     /// The CALLER, as the gate judged it: the sending agent, or `None` for an
@@ -903,6 +908,7 @@ impl Kernel {
             timeout,
             execution_id,
             task_id,
+            handle: None,
             binary: item.binary,
             caller,
             marks,
@@ -929,7 +935,7 @@ impl Kernel {
         then: Option<deliver::Then>,
         caller: Option<AgentId>,
     ) -> Outcome {
-        let launched = match launched {
+        let mut launched = match launched {
             Launched::Settled(o) => return o,
             Launched::Joining(j) => {
                 let ack = Outcome::accepted(Some(TaskId(j.execution_id)));
@@ -950,6 +956,16 @@ impl Kernel {
             }
             other => other,
         };
+        // REGISTER BEFORE THE ACK: the pid the ack names must be in the task
+        // table the moment the caller holds it, or a `cancel` sent at once finds
+        // no row and is a silent no-op while the call runs on.
+        if let Launched::Dispatched(d) = &mut launched {
+            if !d.named_fast_reflect {
+                let handle = TaskHandle::new();
+                self.tasks.register(&d.task_id, &d.target.id, &d.verb, current_task(), handle.clone());
+                d.handle = Some(handle);
+            }
+        }
         let (pid, fast) = match &launched {
             Launched::Dispatched(d) => (Some(d.task_id), None),
             Launched::KernelReflectFast(fr) => (None, Some((fr.target.id.clone(), fr.recipient.clone()))),
@@ -1069,12 +1085,15 @@ impl Kernel {
             timeout,
             execution_id,
             task_id,
+            handle,
             binary,
             caller,
             marks,
             recipient,
             named_fast_reflect,
         } = d;
+        // the first attempt runs under the row the ack's pid already names
+        let mut first_handle = handle;
 
         // A KILLED CALLER STILL SETTLES. Killing a subtree drops its futures
         // without unwinding, so the settle below never runs for a call whose
@@ -1143,6 +1162,7 @@ impl Kernel {
                     Some(&mut this_pid),
                     timeout.clone(),
                     next_pid,
+                    first_handle.take(),
                     binary.clone(),
                     caller.clone(),
                     Arc::clone(&marks),
@@ -1295,6 +1315,7 @@ impl Kernel {
                 None,
                 None,
                 TaskId(pid),
+                None,
                 None,
                 caller,
                 Arc::new(Vec::new()),
@@ -1547,6 +1568,7 @@ impl Kernel {
         task_out: Option<&mut Option<TaskId>>,
         timeout: Option<Deadline>,
         task_id: TaskId,
+        registered: Option<TaskHandle>,
         binary: Option<crate::outcome::Blob>,
         caller: Option<AgentId>,
         marks: Arc<Vec<String>>,
@@ -1563,14 +1585,19 @@ impl Kernel {
         if let Some(slot) = task_out {
             *slot = Some(task_id);
         }
-        let handle = TaskHandle::new();
-        self.tasks.register(
-            &task_id,
-            &target.id,
-            verb,
-            current_task(), // the dispatch we are nested inside, if any
-            handle.clone(),
-        );
+        // The first attempt of a call arrives ALREADY registered (`start_item`
+        // did it before the ack left); a retry and an internal dispatch register here.
+        let handle = registered.unwrap_or_else(|| {
+            let handle = TaskHandle::new();
+            self.tasks.register(
+                &task_id,
+                &target.id,
+                verb,
+                current_task(), // the dispatch we are nested inside, if any
+                handle.clone(),
+            );
+            handle
+        });
 
         // BEFORE THE HANDLER, once per attempt — the dispatch bumps
         // `_in_flight`, fans out, and only then resolves the verb. The events

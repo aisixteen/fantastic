@@ -139,7 +139,8 @@ async fn cancel_kills_a_call_still_running() {
     let reply = core.handle(&call(10_000), move |t| { let _ = tx.send(t); }, push).await.expect("a reply");
     let task = rx.await.expect("a task id");
     assert_eq!(ack(&reply)["pid"], task.get(), "the ack names the task");
-    assert!(k.tasks.contains(&task));
+    // the ack names a pid that is already in the task table
+    assert!(k.tasks.contains(&task), "the call is registered in the task table");
     let r = core.cancel(&task).await;
     assert_eq!(r["cancelled"], true, "{r}");
     assert!(!k.tasks.contains(&task), "gone from the task table");
