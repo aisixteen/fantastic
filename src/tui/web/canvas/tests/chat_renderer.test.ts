@@ -82,7 +82,7 @@ test("a row whose thinking is EMPTY (the pass thought, text hidden, #973) gets n
 
 const MALFORMED = "[malformed call — nothing ran]";
 
-test("historyTail reads the newest page, then pages back only until `keep` rows are drawn", async () => {
+test("historyTail reads the newest page, then pages back only until keep rows are drawn", async () => {
   // 600 rows in pages of 200: the newest page has no cursor, an older one `before` its first id
   const page = (to: number) => Array.from({ length: 200 }, (_, i) => ({ id: to - 199 + i, role: "user", head: "m", bytes: 2 }));
   const asked: Obj[] = [];
