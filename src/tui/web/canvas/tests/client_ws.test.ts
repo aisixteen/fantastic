@@ -146,3 +146,18 @@ test("reflect_is_the_kernels_plain_reflect", async () => {
   assert.equal((s.frames("call")[1]!["payload"] as Record<string, unknown>)["type"], "reflect");
   ws.close();
 });
+
+// #1227: the server dropped live events from an overflowing queue: the views read again
+test("events_dropped_runs_the_open_listeners_like_a_reconnect", () => {
+  const f = fakeSockets();
+  const ws = new Ws({ url: "ws://h/c/ws", canvas: "c", socket: f.factory });
+  const s = f.last();
+  s.open();
+  let reread = 0;
+  ws.onOpen(() => reread++);
+  s.push({ type: "event", payload: { type: "events_dropped" } });
+  assert.equal(reread, 1);
+  s.push({ type: "event", payload: { type: "other" } });
+  assert.equal(reread, 1, "any other srcless event does not");
+  ws.close();
+});
