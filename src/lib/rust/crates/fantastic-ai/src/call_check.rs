@@ -392,7 +392,7 @@ fn found_all(d: &Dialect, answer: &str) -> Vec<(usize, String)> {
             (Some(w), Body::Bad(fault)) => {
                 covered.push((w.start, s.found.end));
                 let mut out = pointed(d.grammar, answer, w.start, w.end, REPORT_WRAPPED);
-                out.push(format!("also: the call inside does not parse — {}", crate::model_format::hint::fill_reason(d, &fault.to_string())));
+                out.push(crate::model_format::fill(include_str!("model_format/res/texts/hint_also_inner.txt"), &[("fault", &crate::model_format::hint::fill_reason(d, &fault.to_string()))]));
                 out.push(crate::model_format::map::in_dialect(d, FORM));
                 found.push((s.found.start, out.join("\n")));
             }
