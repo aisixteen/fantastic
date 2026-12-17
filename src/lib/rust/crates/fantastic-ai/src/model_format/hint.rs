@@ -99,6 +99,13 @@ fn written(d: &Dialect, call: &Call) -> String {
     }
 }
 
+/// A parser's reason with its `form` and `done` fillers written in `d`'s words.
+pub(crate) fn fill_reason(d: &Dialect, reason: &str) -> String {
+    let g = d.grammar;
+    let done = written(d, &Call { name: g.tool("done").into(), arguments: Value::Object(Map::new()) });
+    fill(reason, &[("form", form_name(d)), ("done", &done)])
+}
+
 /// The report of a call fault, written once in `d`'s form.
 ///
 /// `reason` is what the reader said (its own text, with `{form}` and `{done}` still to
