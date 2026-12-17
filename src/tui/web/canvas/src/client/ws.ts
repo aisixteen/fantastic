@@ -63,14 +63,6 @@ export class Ws {
   private readonly o: Required<Pick<WsOptions, "url" | "canvas" | "retryMs">> & { socket: SocketFactory };
   private sock: SocketLike | null = null;
   private n = 0;
-  /** A random per-load prefix: the server sends a call's id as the execution's
-   *  NAME, and names live kernel-wide, so a counter alone would collide across
-   *  tabs and reloads (every load would start at `c1`). */
-  private readonly nonce = (() => {
-    const b = new Uint8Array(8);
-    crypto.getRandomValues(b);
-    return Array.from(b, (x) => x.toString(16).padStart(2, "0")).join("");
-  })();
   private readonly pending = new Map<string, (data: Answer) => void>();
   private readonly queued: string[] = [];
   private readonly queuedBin: ArrayBuffer[] = [];
@@ -213,7 +205,7 @@ export class Ws {
   }
 
   private sendCall(target: string, payload: Record<string, unknown>): Promise<Answer> {
-    const id = `c${this.nonce}_${++this.n}`;
+    const id = `c${++this.n}`;
     return new Promise<Answer>((resolve) => {
       this.pending.set(id, resolve);
       try {

@@ -4296,25 +4296,24 @@ async fn history_limit_below_one_is_refused_by_name() {
     assert_eq!(r["arg"], json!("limit"), "{r:#?}");
 }
 
-/// Paging: `limit` cuts the page, `next` names where to resume, and an `after`
-/// the store does not know pages NOTHING rather than starting over.
+/// Paging: no cursor is the NEWEST page, `before` pages back, `after` pages
+/// forward, a cursor is a bound (an id past every row pages nothing, never the
+/// head again), and both cursors at once are refused by name.
 #[tokio::test]
-async fn the_history_digest_pages_forward() {
+async fn the_history_digest_pages_back_from_the_newest() {
     let tmp = TempDir::new().unwrap();
     let (kernel, backend) = mk_kernel(&tmp, "hpage").await;
-    script(
+    let ids = store_append(
+        &kernel,
         &backend,
-        vec![pass(r#"{"name":"done","arguments":{}}"#)],
-        Duration::ZERO,
-    );
-    let _rx = rebind_backend_inbox(&kernel, &backend);
-    let _ = crate::tests::settled(&kernel, fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
-            backend.clone(),
-            json!({"type": "send", "client_id": "cli", "text": "ping"}),
-        )]))
-        .await
-        .remove(0)
-        .result;
+        json!([
+            {"role": "user", "content": "one"},
+            {"role": "assistant", "content": "two"},
+            {"role": "user", "content": "three"},
+            {"role": "assistant", "content": "four"},
+        ]),
+    )
+    .await;
     let page = |args: Value| {
         let kernel = Arc::clone(&kernel);
         let backend = backend.clone();
@@ -4325,22 +4324,66 @@ async fn the_history_digest_pages_forward() {
                 .result
         }
     };
-    let first = page(json!({"type": "history", "limit": 1})).await;
-    assert_eq!(first["rows"].as_array().unwrap().len(), 1);
-    let next = first["next"].as_i64().expect("a cursor");
-    let second = page(json!({"type": "history", "after": next})).await;
-    assert!(
-        second["rows"].as_array().unwrap()[0]["id"]
-            .as_i64()
-            .unwrap()
-            > next,
-        "the second page must resume past the cursor"
-    );
+    let id_list = |p: &Value| -> Vec<i64> {
+        p["rows"].as_array().unwrap_or_else(|| panic!("{p:#?}")).iter().filter_map(|r| r["id"].as_i64()).collect()
+    };
+    let newest = page(json!({"type": "history", "limit": 2})).await;
+    assert_eq!(id_list(&newest), ids[2..].to_vec(), "the newest page, oldest first: {newest:#?}");
+    assert_eq!(newest["total"], json!(4));
+    let cursor = newest["next"].as_i64().expect("older rows remain: a cursor");
+    assert_eq!(cursor, ids[2], "`next` is where the page starts");
+    let older = page(json!({"type": "history", "before": cursor, "limit": 2})).await;
+    assert_eq!(id_list(&older), ids[..2].to_vec(), "{older:#?}");
+    assert!(older["next"].is_null(), "nothing older: {older:#?}");
+    let forward = page(json!({"type": "history", "after": ids[0], "limit": 2})).await;
+    assert_eq!(id_list(&forward), ids[1..3].to_vec(), "{forward:#?}");
+    assert_eq!(forward["next"], json!(ids[2]), "forward, `next` is the page's last row");
     let nowhere = page(json!({"type": "history", "after": 999_999})).await;
-    assert!(
-        nowhere["rows"].as_array().unwrap().is_empty(),
-        "an unknown cursor pages nothing, never the head again"
-    );
+    assert!(id_list(&nowhere).is_empty(), "past every row pages nothing, never the head again");
+    let both = page(json!({"type": "history", "after": ids[0], "before": ids[3]})).await;
+    assert_eq!(both["reason"], json!("bad_arg"), "{both:#?}");
+    assert_eq!(both["arg"], json!("before"), "{both:#?}");
+}
+
+/// A fold's members page by id whatever order its `refs` hold: the cursors are id
+/// bounds, so paging back one member at a time gives each member exactly once.
+#[tokio::test]
+async fn fold_members_page_back_in_id_order() {
+    let tmp = TempDir::new().unwrap();
+    let (kernel, backend) = mk_kernel(&tmp, "hfoldpage").await;
+    let ids = store_append(
+        &kernel,
+        &backend,
+        json!([
+            {"role": "user", "content": "one"},
+            {"role": "assistant", "content": "two"},
+            {"role": "user", "content": "three"},
+        ]),
+    )
+    .await;
+    let fid = store_append(
+        &kernel,
+        &backend,
+        json!([{"role": "user", "kind": "fold", "refs": [ids[2], ids[0], ids[1]], "title": "t", "content": "f"}]),
+    )
+    .await[0];
+    let mut seen: Vec<i64> = Vec::new();
+    let mut args = json!({"type": "history", "fold": fid, "limit": 1});
+    for _ in 0..6 {
+        let page = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(backend.clone(), args.clone())])
+            .await
+            .remove(0)
+            .result;
+        let rows = page["rows"].as_array().unwrap_or_else(|| panic!("{page:#?}"));
+        let mut got: Vec<i64> = rows.iter().filter_map(|r| r["id"].as_i64()).collect();
+        got.extend(seen);
+        seen = got;
+        match page["next"].as_i64() {
+            Some(n) => args = json!({"type": "history", "fold": fid, "limit": 1, "before": n}),
+            None => break,
+        }
+    }
+    assert_eq!(seen, ids, "each member once, in id order");
 }
 
 /// #1069: in a small window, ONE row whose digest is over the inline cap still
@@ -4369,11 +4412,11 @@ async fn history_pages_through_a_row_whose_digest_is_over_the_cap() {
     )
     .await;
     let mut seen: Vec<i64> = Vec::new();
-    let mut after: Option<i64> = None;
+    let mut before: Option<i64> = None;
     for _ in 0..10 {
         let mut args = json!({"type": "history"});
-        if let Some(a) = after {
-            args["after"] = json!(a);
+        if let Some(b) = before {
+            args["before"] = json!(b);
         }
         let page = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(backend.clone(), args)])
             .await
@@ -4384,7 +4427,7 @@ async fn history_pages_through_a_row_whose_digest_is_over_the_cap() {
         match page["next"].as_i64() {
             Some(n) => {
                 assert!(!rows.is_empty(), "a cursor with an empty page: {page:#?}");
-                after = Some(n);
+                before = Some(n);
             }
             None => break,
         }

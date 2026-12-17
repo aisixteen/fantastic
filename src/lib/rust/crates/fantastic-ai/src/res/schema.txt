@@ -458,7 +458,7 @@ Text added to the resumed row.
 A view of this agent's conversation exactly as it HOLDS it in memory — its loaded head, no store read. Returns {rows, next, total, loaded}.
 
 @@ verb.rows.after
-A row id: the page starts after it.
+A row id: the page starts with the rows newer than it.
 
 @@ verb.rows.limit
 At most this many rows.
@@ -485,7 +485,7 @@ The asker's own tag, echoed in the reply.
 Whose conversation the answer returns to.
 
 @@ verb.history
-The conversation at DIGEST resolution, oldest first, paged; with `fold`, that fold's title and summary and its members. A row's text is behind `recall` and `grep`. Returns {rows, next, total, fold?}.
+The conversation at DIGEST resolution, paged: the NEWEST page first (oldest first within it); `next` is the cursor for `before` (older rows), or with `after` for `after` (newer rows). With `fold`, that fold's title and summary and its members. A row's text is behind `recall` and `grep`. Returns {rows, next, total, fold?}.
 
 @@ verb.history.fold
 A fold or clear id: list ITS members instead.
@@ -494,7 +494,10 @@ A fold or clear id: list ITS members instead.
 At most this many rows; absent, as many as fit inline.
 
 @@ verb.history.after
-A row id: page forward from it.
+A row id: page forward, rows newer than it.
+
+@@ verb.history.before
+A row id: page back, the newest rows older than it.
 
 @@ verb.embed
 Show an agent as a card in this chat, at this place in the conversation, drawn by its bundle's renderer; stored as a row, so it survives a reload. Returns {embedded, row, card, hint}.

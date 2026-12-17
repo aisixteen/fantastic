@@ -763,7 +763,66 @@ async fn a_start_acks_its_job_at_once_and_records_the_invocation() {
         .result;
 }
 
-/// One `progress` per line, and `n` is ONE sequence across stdout AND stderr.
+/// A FLOOD IS PACED: a program printing far faster than a view reads sends a few
+/// `progress` events, not one per line, and the last line still goes out with the
+/// whole count; `tail` still reads every line from the ring.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_flood_of_lines_is_paced_and_the_last_line_goes_out() {
+    let Some(py) = find_real_python() else {
+        return;
+    };
+    let tmp = TempDir::new().unwrap();
+    let (kernel, a) = mk_kernel(&tmp).await;
+    let mut rx = inbox(&kernel, &a);
+    let _ = started(&kernel, &a.clone(), py_start(
+                &py,
+                "for i in range(1, 20001):\n    print(f'line {i}')\n",
+                false,
+            )).await;
+    let mut progress: Vec<Value> = Vec::new();
+    let done = loop {
+        let Some(v) = until(&mut rx, |v| v["type"] == "progress" || v["type"] == "job_done", 30).await else {
+            panic!("no job_done; {} progress events", progress.len());
+        };
+        if v["type"] == "job_done" {
+            break v;
+        }
+        progress.push(v);
+    };
+    assert_eq!(done["ok"], true, "job failed: {done}");
+    assert!(
+        progress.len() < 2_000,
+        "20000 lines must not be 20000 events: {} events",
+        progress.len()
+    );
+    let last = progress.last().expect("at least the last line goes out");
+    assert_eq!(last["line"], json!("line 20000"), "{last}");
+    assert_eq!(last["n"], json!(20000), "{last}");
+    let ns: Vec<i64> = progress.iter().filter_map(|p| p["n"].as_i64()).collect();
+    assert!(ns.windows(2).all(|w| w[0] < w[1]), "in order: {ns:?}");
+}
+
+/// A HELD LINE GOES OUT WHILE THE PROGRAM IS SILENT: a burst then a long sleep
+/// still delivers the burst's last line within the pacing window, not at exit.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_held_line_goes_out_while_the_program_is_silent() {
+    let Some(py) = find_real_python() else {
+        return;
+    };
+    let tmp = TempDir::new().unwrap();
+    let (kernel, a) = mk_kernel(&tmp).await;
+    let mut rx = inbox(&kernel, &a);
+    let _ = started(&kernel, &a.clone(), py_start(
+                &py,
+                "import time\nfor i in range(1, 501):\n    print(f'b {i}', flush=True)\ntime.sleep(30)\n",
+                false,
+            )).await;
+    let last = until(&mut rx, |v| v["type"] == "progress" && v["line"] == "b 500", 10).await;
+    assert!(last.is_some(), "the burst's last line never went out while the job slept");
+    let _ = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(a.clone(), json!({"type": "stop"}))]).await;
+}
+
+/// Every line is printed to its stream, and `n` is ONE sequence across stdout AND stderr.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn progress_streams_per_line_with_a_shared_counter() {
     let Some(py) = find_real_python() else {

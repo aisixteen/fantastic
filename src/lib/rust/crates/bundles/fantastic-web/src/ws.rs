@@ -481,8 +481,7 @@ pub(crate) async fn ws_loop(
         };
         // The URL host is NEVER the default.
         let target = AgentId::from(env.target.as_deref().unwrap_or_default());
-        // Kept RAW (any JSON type) and always
-        // echoed; only a non-empty STRING names the execution.
+        // Kept RAW (any JSON type) and always echoed.
         let fid = env.id.take().unwrap_or_else(|| json!(""));
         let secret = env.secret.take();
         let kernel = Arc::clone(&state.kernel);
@@ -503,16 +502,16 @@ pub(crate) async fn ws_loop(
                 }
                 // The payload, `{}` when absent.
                 let payload = env.payload.take().unwrap_or_else(|| json!({}));
-                // THE FRAME ID IS THE EXECUTION ID. One id space: the same
-                // id arriving twice — a double-click, a second tab, a
-                // reconnect replaying its queue — is ONE intent, deduped
-                // and joined by the ledger instead of running twice.
+                // THE FRAME ID IS NOT AN EXECUTION NAME: it only pairs this
+                // call's reply and settle frames (`re`) on this socket. A named
+                // execution keeps its whole result in the kernel's ledger (a
+                // name is a dedup contract), and a page re-reads big results on
+                // every redraw — kept whole, each read grew the kernel's store.
+                // A client never re-sends a frame id, so there is nothing to
+                // dedup here.
                 let mut item = serde_json::Map::new();
                 item.insert("target".into(), json!(target.as_str()));
                 item.insert("payload".into(), payload);
-                if let Some(s) = fid.as_str().filter(|s| !s.is_empty()) {
-                    item.insert("id".into(), json!(s));
-                }
                 // paths into `payload`, shown as `[secret]`
                 if let Some(m) = secret {
                     item.insert("secret".into(), m);

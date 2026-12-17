@@ -94,7 +94,7 @@ pub struct Resume {
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Rows {
-    /// A row id: the page starts after it.
+    /// A row id: the page starts with the rows newer than it.
     pub after: Option<i64>,
     /// At most this many rows.
     #[schemars(range(min = 1))]
@@ -121,7 +121,7 @@ pub struct Inquiry {
     pub reply_client_id: String,
 }
 
-/// The conversation at DIGEST resolution, oldest first, paged; with `fold`, that fold's title and summary and its members. A row's text is behind `recall` and `grep`. Returns {rows, next, total, fold?}.
+/// The conversation at DIGEST resolution, paged: the NEWEST page first (oldest first within it); `next` is the cursor for `before` (older rows), or with `after` for `after` (newer rows). With `fold`, that fold's title and summary and its members. A row's text is behind `recall` and `grep`. Returns {rows, next, total, fold?}.
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct History {
@@ -130,8 +130,10 @@ pub struct History {
     /// At most this many rows; absent, as many as fit inline.
     #[schemars(range(min = 1))]
     pub limit: Option<i64>,
-    /// A row id: page forward from it.
+    /// A row id: page forward, rows newer than it.
     pub after: Option<i64>,
+    /// A row id: page back, the newest rows older than it.
+    pub before: Option<i64>,
 }
 
 /// Show an agent as a card in this chat, at this place in the conversation, drawn by its bundle's renderer; stored as a row, so it survives a reload. Returns {embedded, row, card, hint}.

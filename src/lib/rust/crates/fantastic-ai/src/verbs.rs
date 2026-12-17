@@ -363,13 +363,7 @@ pub fn rows(agent_id: &AgentId, args: &Rows, kernel: &Kernel) -> Value {
     let total = head.len();
     let mut rows = head;
     if let Some(after) = args.after {
-        rows = match rows
-            .iter()
-            .position(|r| r.get("id").and_then(Value::as_i64) == Some(after))
-        {
-            Some(at) => rows.split_off(at + 1),
-            None => Vec::new(),
-        };
+        rows.retain(|r| r.get("id").and_then(Value::as_i64).is_some_and(|i| i > after));
     }
     let limit = args
         .limit
@@ -501,9 +495,11 @@ fn history_page(
                 "summary": f.get("body").filter(|b| !b.is_null()).cloned().unwrap_or(json!("")),
                 "members": refs.len(),
             }));
-            refs.iter()
-                .filter_map(|m| by_id.get(m).map(|r| (*r).clone()))
-                .collect()
+            // in id order (the conversation's order): the cursors are id bounds, so a
+            // page boundary must be one
+            let mut members: Vec<Value> = refs.iter().filter_map(|m| by_id.get(m).map(|r| (*r).clone())).collect();
+            members.sort_by_key(|r| r.get("id").and_then(Value::as_i64).unwrap_or(0));
+            members
         }
         None => rows,
     };
@@ -527,25 +523,37 @@ fn history_page(
             digests.sort_by_key(|d| d["id"].as_i64().unwrap_or(0));
         }
     }
+    if args.after.is_some() && args.before.is_some() {
+        let mut r = refusal(BAD_ARG, crate::model_format::texts::HISTORY_ONE_WAY.to_string());
+        with(&mut r, "arg", json!("before"));
+        return r;
+    }
+    // A CURSOR IS A BOUND, not a position: an id past every row pages nothing,
+    // rather than starting over.
     if let Some(after) = args.after {
-        // AN UNKNOWN CURSOR PAGES NOTHING, rather than starting over.
-        digests = match digests.iter().position(|d| d["id"].as_i64() == Some(after)) {
-            Some(i) => digests.split_off(i + 1),
-            None => Vec::new(),
-        };
+        digests.retain(|d| d["id"].as_i64().is_some_and(|i| i > after));
+    }
+    if let Some(before) = args.before {
+        digests.retain(|d| d["id"].as_i64().is_some_and(|i| i < before));
     }
     let total = rows.len() + card_count;
     // THE CAP INVARIANT: a digest page must answer UNDER the inline cap.
     let meta = agent_meta(agent_id, kernel);
-    let (kept, truncated) = crate::context::fit_reply(
-        &digests,
-        crate::context::inline_cap(&meta, model_window),
-        args.limit,
-    );
-    let next = truncated
-        .then(|| kept.last().map(|d| d["id"].clone()))
-        .flatten()
-        .unwrap_or(Value::Null);
+    let cap = crate::context::inline_cap(&meta, model_window);
+    // FORWARD only from `after`; otherwise the NEWEST page, so a long chat is
+    // opened with one call, never by walking every page from its first row.
+    let (kept, next) = if args.after.is_some() {
+        let (kept, truncated) = crate::context::fit_reply(&digests, cap, args.limit);
+        let next = truncated.then(|| kept.last().map(|d| d["id"].clone())).flatten();
+        (kept, next)
+    } else {
+        digests.reverse();
+        let (mut kept, truncated) = crate::context::fit_reply(&digests, cap, args.limit);
+        kept.reverse();
+        let next = truncated.then(|| kept.first().map(|d| d["id"].clone())).flatten();
+        (kept, next)
+    };
+    let next = next.unwrap_or(Value::Null);
     let mut out = json!({ "rows": kept, "next": next, "total": total });
     if let Some(h) = head {
         out["fold"] = h;

@@ -442,29 +442,29 @@ function shapeRows(rows, thoughts, texts) {
   });
   return out;
 }
-// the newest `keep` history rows, oldest first, over every page (`next` is the cursor)
+// the newest `keep` history rows, oldest first: the newest page, then back with `before` until `keep` are drawn
 async function historyTail(call, keep) {
   keep = keep || 300;
-  var win = [], bytes = 0, lastId = 0, seen = 0, args = { type: "history" };
-  for (var page = 0; page < 1000; page++) {
+  var win = [], bytes = 0, lastId = 0, total = 0, args = { type: "history" };
+  for (var page = 0; page < 1000 && win.length < keep; page++) {
     var r = await call(args);
     if (r === null || r === undefined) break;
     var rows = Array.isArray(r.rows) ? r.rows : [];
-    seen += rows.length;
+    if (page === 0 && typeof r.total === "number") total = r.total;
     rows.forEach(function (m) {
       if (typeof m.bytes === "number") bytes += m.bytes;
       if (typeof m.id === "number") lastId = Math.max(lastId, m.id);
     });
-    win = win.concat(rows);
-    if (win.length > keep) win = win.slice(win.length - keep);
+    win = rows.concat(win);
     if (typeof r.next !== "number") break;
-    args = { type: "history", after: r.next };
+    args = { type: "history", before: r.next };
   }
-  return { rows: win, bytes: bytes, lastId: lastId, earlier: seen - win.length };
+  if (win.length > keep) win = win.slice(win.length - keep);
+  return { rows: win, bytes: bytes, lastId: lastId, earlier: Math.max(0, total - win.length) };
 }
-// the loaded head (the `rows` verb), from its first row, following `next`
-async function readHead(call, pageSize) {
-  var out = [], after;
+// the loaded head (the `rows` verb), from the rows newer than `from` (absent: its first row), following `next`
+async function readHead(call, pageSize, from) {
+  var out = [], after = from;
   for (var page = 0; page < 20; page++) {
     var args = { type: "rows", limit: pageSize || 200 };
     if (after !== undefined) args.after = after;
@@ -475,6 +475,11 @@ async function readHead(call, pageSize) {
     after = r.next;
   }
   return out;
+}
+// the id just before the first drawn row: where the full rows of the drawn ones start
+function firstId(rows) {
+  for (var i = 0; i < rows.length; i++) if (typeof rows[i].id === "number") return rows[i].id - 1;
+  return undefined;
 }
 // the thoughts kept on rows: id -> {text, cut}
 function thoughtsOf(rows) {
@@ -957,7 +962,7 @@ export function mount(ctx) {
     if (gone) return false;
     var long = tl.rows.some(function (m) { return typeof m.bytes === "number" && m.bytes > CUT; });
     var head = long || tl.rows.some(function (m) { return m.has_thinking === true; })
-      ? await readHead(function (p) { return call(p).catch(function () { return null; }); }, 200) : [];
+      ? await readHead(function (p) { return call(p).catch(function () { return null; }); }, 200, firstId(tl.rows)) : [];
     if (gone) return false;
     // a redraw on the way (soft) waits for this view's queued sends: their rows are stored
     // while their bubbles sit in #queue (another client's call draws nothing live here)
