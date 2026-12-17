@@ -248,6 +248,18 @@ fn rename_commits_a_file_and_a_directory_with_the_names_synced() {
     assert!(err.contains("missing"), "{err}");
 }
 
+#[cfg(unix)]
+#[test]
+fn rename_moves_a_read_only_file() {
+    use std::os::unix::fs::PermissionsExt;
+    let tmp = tempfile::TempDir::new().unwrap();
+    let root = tmp.path();
+    std::fs::write(root.join("ro.txt"), b"x").unwrap();
+    std::fs::set_permissions(root.join("ro.txt"), std::fs::Permissions::from_mode(0o444)).unwrap();
+    rename(root, "ro.txt", "moved.txt").unwrap();
+    assert_eq!(std::fs::read(root.join("moved.txt")).unwrap(), b"x");
+}
+
 #[test]
 fn an_atomic_write_replaces_the_target_and_leaves_no_tmp() {
     let tmp = tempfile::TempDir::new().unwrap();

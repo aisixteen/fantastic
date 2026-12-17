@@ -681,11 +681,13 @@ fn a_locked_boot_sweeps_leftover_tmp_files() {
     std::fs::write(fdir.join("agent.yaml.tmp.deadbeef"), "id: half").unwrap();
     std::fs::write(child.join("agent.yaml.tmp.0badf00d"), "").unwrap();
     std::fs::write(child.join("keep.txt"), "x").unwrap();
+    std::fs::write(child.join("notes.tmp.md"), "mine").unwrap();
     let booted = bootstrap(
         with_loader(BundleRegistry::new()),
         BootstrapOptions::daemon(tmp.path().join(".fantastic"), tmp.path()),
     )
     .expect("boot");
+    assert!(child.join("notes.tmp.md").exists());
     assert!(!fdir.join("agent.yaml.tmp.deadbeef").exists());
     assert!(!child.join("agent.yaml.tmp.0badf00d").exists());
     assert!(child.join("keep.txt").exists());

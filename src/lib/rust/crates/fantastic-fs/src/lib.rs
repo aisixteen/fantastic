@@ -325,7 +325,19 @@ fn sync_parent_dir(path: &Path) -> std::io::Result<()> {
             Some(p) if !p.as_os_str().is_empty() => p,
             _ => Path::new("."),
         };
-        std::fs::File::open(dir)?.sync_all()
+        // A filesystem that cannot fsync a directory (EINVAL/ENOTSUP) has
+        // nothing to sync; the rename already committed, so that is not a failure.
+        match std::fs::File::open(dir)?.sync_all() {
+            Err(e)
+                if matches!(
+                    fantastic_bundle::errno_of(&e),
+                    Some(libc::EINVAL | libc::ENOTSUP | libc::EBADF)
+                ) =>
+            {
+                Ok(())
+            }
+            r => r,
+        }
     }
     #[cfg(not(unix))]
     {
@@ -484,7 +496,6 @@ pub fn rename(root: &Path, old: &str, new: &str) -> Result<(), String> {
     if std::fs::symlink_metadata(&o).is_ok_and(|m| m.file_type().is_file()) {
         std::fs::OpenOptions::new()
             .read(true)
-            .write(true)
             .open(&o)
             .and_then(|f| f.sync_all())
             .map_err(fail)?;

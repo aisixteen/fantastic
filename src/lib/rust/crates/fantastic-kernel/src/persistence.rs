@@ -49,9 +49,9 @@ pub fn parse_record(raw: &str) -> Option<Map<String, Value>> {
 }
 
 /// BOOT SWEEP: removes the leftovers of writes a crash cut short — every regular
-/// file under `dir` (symlinks never followed) whose name carries `.tmp.`, the
-/// shape of a record's `<name>.tmp.<hex>` staging file. A staged `lock.yaml` is
-/// left alone: another booting process may be mid-acquire. Returns how many files
+/// file under `dir` (symlinks never followed) named `agent.yaml.tmp.<hex>`, a
+/// record's staging file. Any other name (user files, a staged `lock.yaml` that
+/// another booting process may be mid-acquire) is left alone. Returns how many files
 /// went; an entry that cannot be removed is skipped (it is only debris).
 pub fn sweep_tmp(dir: &Path) -> usize {
     let Ok(rd) = fs::read_dir(dir) else {
@@ -67,8 +67,9 @@ pub fn sweep_tmp(dir: &Path) -> usize {
         if kind.is_dir() {
             removed += sweep_tmp(&entry.path());
         } else if kind.is_file()
-            && name.contains(".tmp.")
-            && !name.starts_with(&format!("{LOCK_FILE}.tmp."))
+            && name
+                .strip_prefix(&format!("{RECORD_FILE}.tmp."))
+                .is_some_and(|h| !h.is_empty() && h.bytes().all(|b| b.is_ascii_hexdigit()))
             && fs::remove_file(entry.path()).is_ok()
         {
             removed += 1;
