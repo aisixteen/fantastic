@@ -522,7 +522,7 @@ fn history_page(
         }
     }
     if args.after.is_some() && args.before.is_some() {
-        let mut r = refusal(BAD_ARG, "history: page one way: `after` or `before`, not both".to_string());
+        let mut r = refusal(BAD_ARG, crate::model_format::texts::HISTORY_ONE_WAY.to_string());
         with(&mut r, "arg", json!("before"));
         return r;
     }

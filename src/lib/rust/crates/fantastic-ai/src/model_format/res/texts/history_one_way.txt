@@ -1,0 +1,1 @@
+history: page one way: `after` or `before`, not both
