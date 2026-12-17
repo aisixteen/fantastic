@@ -784,3 +784,17 @@ fn a_program_output_line_is_logged_with_its_agent_id_and_cut() {
     let long = "é".repeat(super::LOG_LINE + 10);
     assert_eq!(super::log_text("bot", &long).chars().count(), "  [py_agent bot] ".chars().count() + super::LOG_LINE);
 }
+
+/// THE DRAIN never stops and never grows: a line with no newline is kept to its cap,
+/// bytes that are not UTF-8 are read lossily, and every line after them still comes.
+#[tokio::test]
+async fn drain_lines_survives_long_lines_and_bytes_that_are_not_utf8() {
+    let mut input = vec![b'x'; super::LOG_LINE * 10];
+    input.extend_from_slice(b"\n\xff\xfe bad\nlast");
+    let mut got = Vec::new();
+    super::drain_lines(&input[..], |l| got.push(l.to_string())).await;
+    assert_eq!(got.len(), 3, "{got:?}");
+    assert_eq!(got[0].len(), super::LOG_LINE * 4);
+    assert!(got[1].ends_with(" bad"), "{:?}", got[1]);
+    assert_eq!(got[2], "last");
+}

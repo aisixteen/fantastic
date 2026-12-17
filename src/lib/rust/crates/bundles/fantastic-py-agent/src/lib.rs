@@ -61,7 +61,39 @@ pub const LOG_LINE: usize = 2000;
 /// One line the program printed (stdout or stderr), into the kernel's own log:
 /// `  [py_agent <id>] <line>`, cut at [`LOG_LINE`] chars.
 fn log_line(id: &str, line: &str) {
-    eprintln!("{}", log_text(id, line));
+    use std::io::Write;
+    // a closed or failing stderr loses the line, never the drain
+    let _ = writeln!(std::io::stderr(), "{}", log_text(id, line));
+}
+
+/// Read `pipe` to its end, handing `line` each line (lossy UTF-8, no newline) with at
+/// most [`LOG_LINE`] chars' worth of bytes kept: the rest of a longer line is read and
+/// dropped, so neither a line with no newline nor bytes that are not UTF-8 grow memory
+/// or stop the drain (an undrained pipe blocks the program once it fills).
+async fn drain_lines<R: tokio::io::AsyncRead + Unpin>(mut pipe: R, mut line: impl FnMut(&str)) {
+    use tokio::io::AsyncReadExt;
+    let cap = LOG_LINE * 4;
+    let mut buf = vec![0u8; 65536];
+    let mut cur: Vec<u8> = Vec::new();
+    loop {
+        let n = match pipe.read(&mut buf).await {
+            Ok(0) => break,
+            Ok(n) => n,
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(_) => break,
+        };
+        for &b in &buf[..n] {
+            if b == b'\n' {
+                line(&String::from_utf8_lossy(&cur));
+                cur.clear();
+            } else if cur.len() < cap {
+                cur.push(b);
+            }
+        }
+    }
+    if !cur.is_empty() {
+        line(&String::from_utf8_lossy(&cur));
+    }
 }
 
 fn log_text(id: &str, line: &str) -> String {
@@ -462,28 +494,24 @@ impl PyAgentBundle {
         let r3 = Arc::clone(&run);
         let (me_out, me_err) = (id.as_str().to_string(), id.as_str().to_string());
         let output = async move {
-            use tokio::io::AsyncBufReadExt;
             let out = async {
                 if let Some(o) = so {
-                    let mut lines = tokio::io::BufReader::new(o).lines();
-                    while let Ok(Some(l)) = lines.next_line().await {
-                        log_line(&me_out, &l);
-                    }
+                    drain_lines(o, |l| log_line(&me_out, l)).await;
                 }
             };
             let err = async {
                 if let Some(e) = se {
-                    let mut lines = tokio::io::BufReader::new(e).lines();
-                    while let Ok(Some(l)) = lines.next_line().await {
-                        log_line(&me_err, &l);
+                    drain_lines(e, |l| {
+                        log_line(&me_err, l);
                         let mut t = r3.stderr.lock().expect("stderr");
-                        t.push_str(&l);
+                        t.push_str(l);
                         t.push('\n');
                         let extra = t.chars().count().saturating_sub(STDERR_TAIL);
                         if extra > 0 {
                             *t = t.chars().skip(extra).collect();
                         }
-                    }
+                    })
+                    .await;
                 }
             };
             tokio::join!(out, err);
