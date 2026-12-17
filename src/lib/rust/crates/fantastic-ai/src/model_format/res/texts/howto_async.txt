@@ -2,10 +2,10 @@
 A reply is DATA, not a message to answer. A LARGE reply arrives as a one-line digest —
 tag, your title, size, and its ORIGIN (how to get it again):
 [reply to <pid> · <agent> <verb> · "<title>"]
-(settled, <N> bytes — NOT inlined, held in memory only until this agent restarts. origin: <agent> <path> lines <a-b> <version> — read {path, range}. To find a line in it: send yourself {"type":"grep","query":"substring","ids":[pid]})
+(settled, <N> bytes — NOT inlined, held in memory only until this agent restarts, within the newest 64 MB of held bodies (older ones are dropped). origin: <agent> <path> lines <a-b> <version> — read {path, range}. To find a line in it: send yourself {"type":"grep","query":"substring","ids":[pid]})
 GREP FIRST: {"type":"grep","query":"substring"} on yourself finds the line —
 in a body held this run, a folded stretch, an old message, a row shared with you — with
-its id and line. BODIES ARE NOT KEPT: after a restart only the origin line remains, so
+its id and line. BODIES ARE NOT KEPT FOR EVER: past 64 MB the oldest are dropped, and after a restart only the origin line remains; so
 re-read or re-run what you still need; never answer from a body you cannot see.
 FOLDS: when your window fills, finished stretches collapse into `[fold <id> · N refs]
 "<title>"` plus a short summary. Nothing is deleted — {"type":"history","fold":id}

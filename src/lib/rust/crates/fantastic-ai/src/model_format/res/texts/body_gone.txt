@@ -1,0 +1,1 @@
+The body of reply {pid} is gone: held bodies are bounded to {cap_mb} MB per agent and the oldest are dropped first, and this one was dropped. Re-read or re-run it from its origin line.

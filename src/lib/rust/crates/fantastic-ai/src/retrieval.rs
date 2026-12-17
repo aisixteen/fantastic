@@ -328,6 +328,23 @@ async fn search(
             }
         }
     }
+    // A DROPPED BODY answers that it is gone and why, never an empty match.
+    for pid in ids.iter().flatten().copied().collect::<HashSet<i64>>() {
+        if crate::memory::dropped(agent_id, kernel, pid) {
+            let text = crate::model_format::texts::BODY_GONE
+                .replace("{pid}", &pid.to_string())
+                .replace("{cap_mb}", &(crate::memory::HELD_BODIES_CAP / (1024 * 1024)).to_string());
+            let held = holder.get(&pid);
+            let mut lab = labels(
+                held.map(|(i, _, _)| &rows[*i]),
+                agent_id,
+                false,
+                held.map(|(_, a, v)| (a.clone(), v.clone())),
+            );
+            lab.insert("kind".to_string(), json!("reply"));
+            hits.push((json!(pid), json!(0), lab, text));
+        }
+    }
     // THE KEPT THINKING of the answers in scope, by row (the store searches content)
     let pos: HashMap<i64, usize> = rows
         .iter()

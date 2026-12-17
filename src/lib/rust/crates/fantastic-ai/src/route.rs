@@ -1353,13 +1353,11 @@ impl Reply {
             let over = crate::context::estimate_one(&json!({"role": "user", "content": body})) > self.batch.cap;
             if over && crate::memory::store_reply(me, kernel, p.0, &body) {
                 let size = body.chars().count();
-                body = format!(
-                    "(settled, {size} bytes — NOT inlined, held in memory only \
-                     until this agent restarts. origin: {}. To find a line in it: \
-                     send yourself {{\"type\":\"grep\",\"query\":\"substring\",\"ids\":[{}]}})",
-                    origin_line(&out.result, &o.target, &o.verb, &self.sent.1),
-                    p.0
-                );
+                body = crate::model_format::texts::BODY_HELD
+                    .replace("{size}", &size.to_string())
+                    .replace("{cap_mb}", &(crate::memory::HELD_BODIES_CAP / (1024 * 1024)).to_string())
+                    .replace("{pid}", &p.0.to_string())
+                    .replace("{origin}", &origin_line(&out.result, &o.target, &o.verb, &self.sent.1));
             }
         }
         if let Some(line) = fault_line(&shown) {

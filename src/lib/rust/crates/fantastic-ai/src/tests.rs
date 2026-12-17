@@ -8524,3 +8524,43 @@ async fn a_call_to_a_peer_agent_asks_the_peers_schema_as_a_step() {
     let told = sa.request(0);
     assert!(told.contains("board"), "the refusal names the target: {told}");
 }
+
+/// HELD BODIES ARE BOUNDED: past [`crate::memory::HELD_BODIES_CAP`] per agent the oldest
+/// go first, memory stays under the cap; a dropped pid greps as gone, a kept one still
+/// finds its line.
+#[tokio::test]
+async fn held_bodies_are_bounded_and_the_oldest_go_first() {
+    let tmp = TempDir::new().unwrap();
+    let (kernel, backend) = mk_kernel(&tmp, "heldcap").await;
+    let cap = crate::memory::HELD_BODIES_CAP;
+    let big = |tag: &str| format!("{tag} needle\n{}", "x".repeat(cap / 3 - 100));
+    let pids: Vec<i64> = (0..5).map(|_| kernel.mint_id()).collect();
+    for (i, p) in pids.iter().enumerate() {
+        assert!(crate::memory::store_reply(&backend, &kernel, *p, &big(&format!("body{i}"))));
+    }
+    let held = crate::memory::bodies(&backend, &kernel);
+    let total: usize = held.iter().map(|(_, t)| t.len()).sum();
+    assert!(total <= cap, "held {total} over the cap {cap}");
+    assert_eq!(held.iter().map(|(p, _)| *p).collect::<Vec<_>>(), pids[2..].to_vec(), "oldest dropped first");
+    assert!(crate::memory::dropped(&backend, &kernel, pids[0]));
+    assert!(!crate::memory::dropped(&backend, &kernel, pids[4]));
+
+    let grep = |p: i64| {
+        let (k, b) = (kernel.clone(), backend.clone());
+        async move {
+            fantastic_kernel::test_support::send_settled(&k, vec![Item::new(
+                b,
+                json!({"type": "grep", "query": "needle", "ids": [p]}),
+            )])
+            .await
+            .remove(0)
+            .result
+        }
+    };
+    let gone = grep(pids[0]).await;
+    let m = gone["matches"].as_array().unwrap();
+    assert_eq!(m.len(), 1, "a dropped id answers, never empty: {gone}");
+    assert!(m[0]["text"].as_str().unwrap().contains("gone"), "{gone}");
+    let kept = grep(pids[4]).await;
+    assert!(kept["matches"][0]["text"].as_str().unwrap().contains("body4"), "{kept}");
+}

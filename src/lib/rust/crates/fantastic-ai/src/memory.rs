@@ -71,6 +71,8 @@ pub struct Mem {
     pub(crate) heads: Mutex<HashMap<String, Vec<Value>>>,
     /// `agent → [(pid, body)]`, in the order the bodies arrived.
     pub(crate) bodies: Mutex<HashMap<String, Vec<(i64, String)>>>,
+    /// `agent → pids` whose body was dropped past [`HELD_BODIES_CAP`] (a grep names them gone).
+    pub(crate) dropped: Mutex<HashMap<String, std::collections::HashSet<i64>>>,
     /// `agent → [(watcher id, wants bodies)]`, in registration order.
     pub(crate) watchers: Mutex<HashMap<String, Vec<(String, bool)>>>,
 }
@@ -643,6 +645,7 @@ pub fn forget(self_id: &AgentId, kernel: &Kernel) {
     let m = mem(kernel);
     m.heads.lock().expect("heads poisoned").remove(&self_id.0);
     m.bodies.lock().expect("bodies poisoned").remove(&self_id.0);
+    m.dropped.lock().expect("dropped poisoned").remove(&self_id.0);
     m.watchers
         .lock()
         .expect("watchers poisoned")
@@ -656,9 +659,18 @@ pub fn forget_head(self_id: &AgentId, kernel: &Kernel) {
     m.heads.lock().expect("heads poisoned").remove(&self_id.0);
 }
 
+/// The most bytes of held reply bodies ONE agent keeps in RAM (the total length of the
+/// held texts). Past it the OLDEST bodies are dropped first.
+pub const HELD_BODIES_CAP: usize = 64 * 1024 * 1024;
+
 /// A reply too big to hand the model as a message: kept IN RAM under its pid (never
-/// persisted); the model is handed its digest + `origin` line.
+/// persisted); the model is handed its digest + `origin` line. The agent's held bodies
+/// stay within [`HELD_BODIES_CAP`]: the oldest go first, and their pids are remembered as
+/// dropped ([`dropped`]). Returns false when the body alone is over the cap (not held).
 pub fn store_reply(self_id: &AgentId, kernel: &Kernel, pid: i64, body: &str) -> bool {
+    if body.len() > HELD_BODIES_CAP {
+        return false;
+    }
     let m = mem(kernel);
     let mut all = m.bodies.lock().expect("bodies poisoned");
     let list = all.entry(self_id.0.clone()).or_default();
@@ -666,7 +678,29 @@ pub fn store_reply(self_id: &AgentId, kernel: &Kernel, pid: i64, body: &str) -> 
         Some(slot) => slot.1 = body.to_string(),
         None => list.push((pid, body.to_string())),
     }
+    let mut total: usize = list.iter().map(|(_, t)| t.len()).sum();
+    let mut gone = Vec::new();
+    while total > HELD_BODIES_CAP {
+        let (p, t) = list.remove(0);
+        total -= t.len();
+        gone.push(p);
+    }
+    let mut dropped = m.dropped.lock().expect("dropped poisoned");
+    let set = dropped.entry(self_id.0.clone()).or_default();
+    set.remove(&pid);
+    set.extend(gone);
     true
+}
+
+/// Whether the body held under `pid` was dropped for the cap ([`HELD_BODIES_CAP`]).
+#[must_use]
+pub fn dropped(self_id: &AgentId, kernel: &Kernel, pid: i64) -> bool {
+    mem(kernel)
+        .dropped
+        .lock()
+        .expect("dropped poisoned")
+        .get(&self_id.0)
+        .is_some_and(|s| s.contains(&pid))
 }
 
 /// Every body held this run for this agent, `(pid, text)` in arrival order.

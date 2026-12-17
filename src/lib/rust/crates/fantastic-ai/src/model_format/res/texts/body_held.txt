@@ -1,0 +1,1 @@
+(settled, {size} bytes — NOT inlined, held in memory only until this agent restarts, and while it is within the newest {cap_mb} MB of held bodies (older ones are dropped first). origin: {origin}. To find a line in it: send yourself {"type":"grep","query":"substring","ids":[{pid}]})
