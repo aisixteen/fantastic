@@ -164,11 +164,9 @@ async fn steps(spec: &KernelSpec, work: &Path, served: &Path, c: &mut Checks) ->
     let ww = call_rows(&hk, "write", FB, "ws").await?.pop().unwrap_or(json!({}));
     c.need(digest_of(&rw, "write"), format!("REST write's call row keeps a digest: {}", rw["payload"]));
     c.need(rw["secret"] == json!(["bytes"]), format!("REST write's row records the marks: {}", rw["secret"]));
-    // the ws frame's `id` names its call: a NAMED call keeps its whole payload, the marked value as `[secret]`
-    c.need(
-        ww["payload"] == json!({"type": "write", "path": "ws.txt", "bytes": "[secret]"}),
-        format!("ws write's call row (named) shows bytes=[secret]: {}", ww["payload"]),
-    );
+    // the ws frame's `id` names nothing (it only pairs the reply on the socket): the call
+    // is unnamed and keeps a digest, as the REST one does
+    c.need(digest_of(&ww, "write"), format!("ws write's call row keeps a digest: {}", ww["payload"]));
     c.need(ww["secret"] == json!(["bytes"]), format!("ws write's row records the marks: {}", ww["secret"]));
     let rows = store_rows(&hk).await?;
     let legs: Vec<&Value> = rows.iter()
