@@ -209,35 +209,46 @@ fn start_again(id: AgentId, kernel: Arc<Kernel>) -> std::pin::Pin<Box<dyn std::f
 /// THE RESTART of a program that exited on its own, when its record says `restart: true`:
 /// wait the backoff (1 s doubling to [`MAX_BACKOFF`] while each run is shorter than
 /// [`STEADY`]; a steady run starts it over), say so as a `status` event, then start it
-/// again unless the agent was deleted or started meanwhile. Runs in the exited run's own
-/// task, so deleting the agent or stopping the kernel cancels the wait.
-async fn respawn(kernel: &Arc<Kernel>, id: &AgentId, ran: Duration) {
-    let restart = kernel
-        .resolve_target(id.as_str())
-        .is_some_and(|a| a.record().meta.get("restart").and_then(Value::as_bool) == Some(true));
-    if !restart {
-        return;
-    }
-    let n = {
-        let map = quick_exits(kernel);
-        let mut m = map.lock().expect("quick exits");
-        let n = if ran >= STEADY { 1 } else { m.get(id.as_str()).copied().unwrap_or(0) + 1 };
-        m.insert(id.as_str().to_string(), n);
-        n
-    };
-    let wait = Duration::from_secs(1u64 << (n - 1).min(6)).min(MAX_BACKOFF);
-    kernel
-        .emit(id, json!({"type": "status", "phase": "restarting", "attempt": n, "in_seconds": wait.as_secs()}))
-        .await;
-    tokio::time::sleep(wait).await;
-    let gone = kernel.resolve_target(id.as_str()).is_none();
-    let started = run_of(kernel, id).is_some_and(|r| *r.phase.borrow() != Phase::Stopped);
-    if gone || started {
-        return;
-    }
-    let reply = start_again(id.clone(), Arc::clone(kernel)).await;
-    if !reply.is_null() {
+/// again. After each wait it reads the record again and stops if `restart` is no longer
+/// true, the agent is gone, or `exited` is no longer its run (it was started, or deleted
+/// and created again). A start that fails before a new run exists is tried again after the
+/// next backoff; a run that starts has its own exit watcher. Runs in the exited run's own
+/// task, so stopping the kernel cancels the wait.
+async fn respawn(kernel: &Arc<Kernel>, id: &AgentId, exited: &Arc<Run>) {
+    let mut ran = exited.started.elapsed();
+    loop {
+        let restarts = |k: &Arc<Kernel>| {
+            k.resolve_target(id.as_str())
+                .is_some_and(|a| a.record().meta.get("restart").and_then(Value::as_bool) == Some(true))
+        };
+        if !restarts(kernel) {
+            return;
+        }
+        let n = {
+            let map = quick_exits(kernel);
+            let mut m = map.lock().expect("quick exits");
+            let n = if ran >= STEADY { 1 } else { m.get(id.as_str()).copied().unwrap_or(0) + 1 };
+            m.insert(id.as_str().to_string(), n);
+            n
+        };
+        let wait = Duration::from_secs(1u64 << (n - 1).min(6)).min(MAX_BACKOFF);
+        kernel
+            .emit(id, json!({"type": "status", "phase": "restarting", "attempt": n, "in_seconds": wait.as_secs()}))
+            .await;
+        tokio::time::sleep(wait).await;
+        let ours = |k: &Arc<Kernel>| run_of(k, id).is_some_and(|r| Arc::ptr_eq(&r, exited));
+        if !restarts(kernel) || !ours(kernel) {
+            return;
+        }
+        let reply = start_again(id.clone(), Arc::clone(kernel)).await;
+        if reply.is_null() {
+            return;
+        }
         kernel.emit(id, json!({"type": "status", "phase": "stopped", "reason": TEXTS.text("restart_failed"), "error": reply})).await;
+        if !ours(kernel) {
+            return;
+        }
+        ran = Duration::ZERO;
     }
 }
 
@@ -481,7 +492,7 @@ impl PyAgentBundle {
                     json!({"type": "status", "phase": "stopped", "reason": "exited", "code": code}),
                 )
                 .await;
-                respawn(&k2, &me2, r2.started.elapsed()).await;
+                respawn(&k2, &me2, &r2).await;
             }
         };
         let tasks = [
@@ -681,6 +692,9 @@ impl Handler for PyAgentBundle {
         kernel: &Arc<Kernel>,
     ) -> Result<(), BundleError> {
         stop_by_id(kernel, agent_id, format!("{}: deleted", agent_id.as_str()));
+        // an agent created again under this id starts with no run and no backoff
+        runs(kernel).lock().expect("py_agent runs").remove(agent_id.as_str());
+        quick_exits(kernel).lock().expect("quick exits").remove(agent_id.as_str());
         Ok(())
     }
 

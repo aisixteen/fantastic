@@ -1262,7 +1262,7 @@ impl Handler for VllmBundle {
                 Value::Null
             }
             Call::Capabilities(_) => {
-                fantastic_ai::remote_provider::capabilities_verb(agent_id, kernel, fantastic_ai::steps::deferred(kernel)).await;
+                fantastic_ai::remote_provider::capabilities_verb(agent_id, kernel, fantastic_ai::remote_provider::no_images, fantastic_ai::steps::deferred(kernel)).await;
                 Value::Null
             }
             Call::Boot(_) => verbs::boot(agent_id, kernel).await,

@@ -596,11 +596,41 @@ async fn a_program_with_restart_true_is_started_again_after_it_exits() {
     let second = second.expect("the program was never started again");
     assert_ne!(second, first, "a new process");
     assert!(gone(first).await, "the first process is gone");
-    // the second quick exit waits 2 s; deleting the agent inside the wait starts nothing
+    // the second quick exit waits 2 s; `restart: false` set inside the wait starts nothing
     let _ = call(&kernel, "rs_r1", json!({"type": "die"})).await;
-    delete(&kernel, "rs_r1").await;
+    let r = call(&kernel, "kernel_state", json!({"type": "update_agent", "id": "rs_r1", "restart": false})).await;
+    assert!(r.get("error").is_none(), "{r}");
     tokio::time::sleep(Duration::from_millis(2_600)).await;
-    assert!(run_of(&kernel, &AgentId::from("rs_r1")).is_none_or(|r| *r.phase.borrow() == Phase::Stopped), "nothing started after delete");
+    let stopped = |k: &Arc<Kernel>, id: &str| run_of(k, &AgentId::from(id)).is_none_or(|r| *r.phase.borrow() == Phase::Stopped);
+    assert!(stopped(&kernel, "rs_r1"), "nothing started after restart: false");
+    // deleting the agent inside the wait starts nothing
+    let r = call(&kernel, "kernel_state", json!({"type": "update_agent", "id": "rs_r1", "restart": true})).await;
+    assert!(r.get("error").is_none(), "{r}");
+    delete(&kernel, "rs_r1").await;
+    let mut f = fields(&folder, verbs());
+    f["restart"] = json!(true);
+    create(&kernel, "rs_r2", f.clone()).await;
+    let _ = call(&kernel, "rs_r2", json!({"type": "die"})).await;
+    delete(&kernel, "rs_r2").await;
+    tokio::time::sleep(Duration::from_millis(1_600)).await;
+    assert!(run_of(&kernel, &AgentId::from("rs_r2")).is_none(), "nothing started after delete");
+    // an agent created again under the id inside the wait is never started by the old run's wait
+    create(&kernel, "rs_r3", f).await;
+    let p3 = echo_pid(&kernel, "rs_r3").await;
+    let _ = call(&kernel, "rs_r3", json!({"type": "die"})).await;
+    delete(&kernel, "rs_r3").await;
+    let mut g = fields(&folder, verbs());
+    g["restart"] = json!(false);
+    create(&kernel, "rs_r3", g).await;
+    let p3b = echo_pid(&kernel, "rs_r3").await;
+    assert_ne!(p3, p3b);
+    tokio::time::sleep(Duration::from_millis(1_600)).await;
+    assert_eq!(echo_pid(&kernel, "rs_r3").await, p3b, "the new agent's program is the one its create started");
+}
+
+async fn echo_pid(k: &Arc<Kernel>, id: &str) -> i64 {
+    let r = call(k, id, json!({"type": "echo", "text": "x"})).await;
+    r["pid"].as_i64().unwrap_or_else(|| panic!("{id}: {r}"))
 }
 
 /// A LONG-LIVED PROGRAM keeps talking while a call is in flight: a background thread of

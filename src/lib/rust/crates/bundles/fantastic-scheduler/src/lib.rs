@@ -850,8 +850,11 @@ async fn schedule_reply(agent_id: &AgentId, a: verbs::Schedule, kernel: &Arc<Ker
 fn next_at(at: &str, tz: Option<&str>, after: f64) -> Result<f64, String> {
     let bad = || TEXTS.render("at_format", &[("at", &format!("{at:?}"))]);
     let (h, m) = at.split_once(':').ok_or_else(bad)?;
+    if h.len() != 2 || m.len() != 2 || !h.bytes().chain(m.bytes()).all(|b| b.is_ascii_digit()) {
+        return Err(bad());
+    }
     let (h, m): (i8, i8) = (h.parse().map_err(|_| bad())?, m.parse().map_err(|_| bad())?);
-    if !(0..24).contains(&h) || !(0..60).contains(&m) || at.len() != 5 {
+    if !(0..24).contains(&h) || !(0..60).contains(&m) {
         return Err(bad());
     }
     let zone = match tz {

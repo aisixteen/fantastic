@@ -1743,6 +1743,9 @@ fn next_at_is_the_next_wall_clock_time_in_its_zone() {
         assert!(next_at(bad, None, winter).is_err(), "{bad}");
     }
     assert!(next_at("07:30", Some("Mars/Olympus"), winter).is_err());
+    for bad in ["+7:30", "07:+5", "7:30", "07:3", " 7:30", "07:30 "] {
+        assert!(next_at(bad, None, 0.0).is_err(), "{bad} is refused");
+    }
 }
 
 /// A DAILY SCHEDULE is stored with its `at` and `tz`, and its first `next_run` is the next
