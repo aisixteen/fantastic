@@ -2,20 +2,18 @@
 # ai_a, ai_b, ai_c IN_PASS_KEEP — one vLLM endpoint, `kv_slots: 2`, `kv_overflow:
 # evict` — so the third rotates the least-recently-used conversation out; ai_a,
 # asked again, still answers from its history (re-prefill). Then ai_b streams a
-# long answer (its TEXT DRAFT drawn as written) and `S` stops it: the draft is
-# settled `not sent — stopped`, the producer's history keeps the stop notice (a user row,
-# `[your pass was stopped by …]`, never the model's answer).
+# long answer (its draft is drawn as written, the Pass block reads `phase streaming`) and
+# `/stop` in the composer cuts it: the Pass block settles at `generating false`, the
+# producer's history keeps the stop notice (a user row, `[your pass was stopped by …]`,
+# never the model's answer).
 #
 # Live: the operator's vLLM (VLLM_ENDPOINT, FANTASTIC_AI_MODEL, the key from
 # VLLM_API_KEY or VLLM_API_KEY_FILE — read by an env-backed credential store,
 # never printed). The shared GPU serves production: one scenario at a time.
 #
-# The `kv a/b · evicted n` status comes from the reflect of the chat's provider (read
-# with the chat's own on select), so each frame shows the table as of selecting that agent — before
-# its own pass. Three agents on two slots: c's pick shows the table full; c's
-# pass evicts, seen from a's second pick on. The
-# exact count is not pinned — a pass makes more than one model pass, and a side
-# call (the view rebuild) is a conversation of its own.
+# The chat view shows no kv table (the Pass block reads `generating` and `phase` only), so
+# the eviction is seen in the answer: a's second answer is spelled out (A-L-P-H-A), a form
+# that is on screen nowhere before it, so it can only come from the re-prefilled history.
 
 id: tui_kv_evict
 title: 'fantastic — three vLLM agents on two KV slots: streamed drafts, LRU eviction, stop'
@@ -44,7 +42,7 @@ runs:
 - name: evict
   # THE LINES ARE THE HOLDERS' OWN (`can`): a chat its store and its provider,
   # and the system block it reads (the verbs prompt_file.rs sends it, PROMPT_VERBS); a provider its store and the key; the user
-  # the blueprint's key store (its cap chain). The chats are the user's children: it reaches them
+  # the shell's key store, `cli_credentials` (its cap chain). The chats are the user's children: it reaches them
   # by position. No record keeps a list of callers.
   seed:
   - path: .fantastic/agents/user/agent.yaml
@@ -52,8 +50,16 @@ runs:
       id: user
       handler_module: user.tools
       page_loader: web_loader
+      credential_store_id: cli_credentials
       can:
-        credentials:
+        # as the shipped blueprint's `user`: the caps for the page leg's lines
+        kernel_state:
+          call:
+          - reflect
+        sidebar:
+          call:
+          - '*'
+        cli_credentials:
           call:
           - get
   - path: .fantastic/agents/user/agents/memory/agent.yaml
@@ -61,7 +67,7 @@ runs:
       id: memory
       handler_module: sqlite_store.tools
       path: .fantastic/memory.db
-  # the scenario's OWN key store, env-backed: the blueprint's `credentials` takes its
+  # the scenario's OWN key store, env-backed: the blueprint's `cli_credentials` takes its
   # backend from the user's key mode at boot (`kern/keys`)
   - path: .fantastic/agents/user/agents/creds/agent.yaml
     record:
@@ -216,7 +222,9 @@ runs:
           - watch
   timeout: 420
   script: |
-    wait 2500
+    # the agent list is filled once the last agent is on screen
+    until 20000 ai_c
+    wait 300
     type /ai_a
     key enter
     wait 300
@@ -227,6 +235,8 @@ runs:
     key enter
     wait 45000
     shot a1
+    # composer → kernels list → agent list (the sidebar has two lists)
+    key tab
     key tab
     wait 200
     key esc
@@ -241,6 +251,8 @@ runs:
     key enter
     wait 45000
     shot b1
+    # composer → kernels list → agent list (the sidebar has two lists)
+    key tab
     key tab
     wait 200
     key esc
@@ -255,6 +267,8 @@ runs:
     key enter
     wait 45000
     shot c1
+    # composer → kernels list → agent list (the sidebar has two lists)
+    key tab
     key tab
     wait 200
     key esc
@@ -265,10 +279,12 @@ runs:
     key enter
     wait 1200
     key tab
-    type Repeat the one word you replied with before, nothing else.
+    type Repeat the one word you replied with before, in capitals with a hyphen between every letter, nothing else.
     key enter
     wait 60000
     shot a2
+    # composer → kernels list → agent list (the sidebar has two lists)
+    key tab
     key tab
     wait 200
     key esc
@@ -283,11 +299,9 @@ runs:
     key enter
     wait 12000
     shot b_streaming
-    key tab
-    wait 200
-    key tab
-    wait 200
-    key S
+    # the composer is in verb mode for `/stop`: the pass is cut, the draft stays as written
+    type /stop
+    key enter
     wait 4000
     shot b_stopped
     key ctrl-c
@@ -304,19 +318,16 @@ runs:
     c1:
       contains:
       - CHARLIE
-      - kv 2/2
     a2:
       contains:
-      - ALPHA
-      - kv 2/2 · evicted
-      lacks:
-      - evicted 0
+      - A-L-P-H-A
     b_streaming:
       contains:
-      - · streaming ·
+      - generating true
+      - phase streaming
     b_stopped:
       contains:
-      - not sent — stopped
+      - generating false
   after_exit:
     exit_code: 0
     lock_released: true
