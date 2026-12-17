@@ -331,4 +331,13 @@ mod tests {
             Some(Blob::key("bytes", vec![0xde, 0xad, 0xbe, 0xef]))
         );
     }
+
+    #[tokio::test]
+    async fn a_put_before_the_wait_is_not_missed() {
+        let (tx, rx) = inbox();
+        tx.send(InboxItem::text(json!({"n": 1})));
+        tokio::time::timeout(Duration::from_secs(5), rx.ready())
+            .await
+            .expect("the stored permit wakes the waiter");
+    }
 }

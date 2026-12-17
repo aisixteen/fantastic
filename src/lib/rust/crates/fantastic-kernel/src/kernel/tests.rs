@@ -916,3 +916,30 @@ async fn a_shutdown_request_wakes_the_serve_loop_even_when_made_first() {
         "the second request collapsed into the first"
     );
 }
+
+#[test]
+fn a_restart_cut_is_worded_and_nothing_is_taken_from_a_fresh_kernel() {
+    assert!(!crate::executions::cut_by_restart().is_empty());
+    let k = Kernel::new();
+    assert!(k.take_cut(&AgentId::from("nobody")).is_empty());
+}
+
+#[test]
+fn the_ledger_cap_is_set_through_the_kernel() {
+    let k = Kernel::new();
+    k.set_ledger_cap(Some(3));
+    assert_eq!(k.ledger.cap(), Some(3));
+    k.set_ledger_cap(None);
+    assert_eq!(k.ledger.cap(), None);
+}
+
+#[tokio::test]
+async fn pruning_without_a_store_removes_nothing() {
+    let k = Arc::new(Kernel::new());
+    assert_eq!(k.prune_executions().await, 0);
+}
+
+#[test]
+fn the_kernel_declares_its_verbs() {
+    assert!(!crate::declared::kernel_verbs().is_empty());
+}
