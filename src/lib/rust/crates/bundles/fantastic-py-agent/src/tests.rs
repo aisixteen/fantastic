@@ -233,6 +233,24 @@ async fn an_exit_settles_the_call_and_nothing_respawns() {
     delete(&kernel, "rs_m1").await;
 }
 
+/// A boot the program settings refuse (a bare command, no PATH) leaves its refusal as the
+/// answer of every call, not the respawn hint.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_refused_boot_is_what_a_call_answers() {
+    let tmp = TempDir::new().unwrap();
+    let kernel = kernel_for(&tmp);
+    let folder = folder_of(&tmp, "rs_nb", ECHO);
+    let mut f = fields(&folder, verbs());
+    f.as_object_mut().unwrap().remove("inherit_env");
+    create(&kernel, "rs_nb", f).await;
+    let out = call(&kernel, "rs_nb", json!({"type": "echo", "text": "x"})).await;
+    assert_eq!(out["reason"], "missing_arg", "{out}");
+    assert_eq!(out["arg"], "PATH", "{out}");
+    assert!(out["error"].as_str().unwrap().contains("bare command"), "{out}");
+    assert!(out["hint"].as_str().unwrap().contains("inherit_env"), "{out}");
+    delete(&kernel, "rs_nb").await;
+}
+
 /// A `shutdown` call with no reason stops the program at that call.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn shutdown_without_a_reason_stops_the_program() {

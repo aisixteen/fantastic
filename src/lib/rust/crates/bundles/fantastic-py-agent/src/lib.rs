@@ -303,6 +303,11 @@ fn runs(kernel: &Kernel) -> Arc<Mutex<HashMap<String, Arc<Run>>>> {
     kernel.extension::<Mutex<HashMap<String, Arc<Run>>>>("py_agent.runs")
 }
 
+/// instance id → the refusal its last `start` returned (cleared by a start that succeeds).
+fn start_errors(kernel: &Kernel) -> Arc<Mutex<HashMap<String, Value>>> {
+    kernel.extension::<Mutex<HashMap<String, Value>>>("py_agent.start_errors")
+}
+
 fn run_of(kernel: &Kernel, id: &AgentId) -> Option<Arc<Run>> {
     runs(kernel)
         .lock()
@@ -339,8 +344,21 @@ impl PyAgentBundle {
         out
     }
 
-    /// Spawn the instance's program (idempotent while it runs).
+    /// Spawn the instance's program (idempotent while it runs). A refusal is kept as the
+    /// agent's last start error — [`PyAgentBundle::call`] answers with it — until a start succeeds.
     pub(crate) async fn start(&self, id: &AgentId, kernel: &Arc<Kernel>) -> Value {
+        let reply = self.try_start(id, kernel).await;
+        let errors = start_errors(kernel);
+        let mut errors = errors.lock().expect("start errors");
+        if reply.is_null() {
+            errors.remove(id.as_str());
+        } else {
+            errors.insert(id.as_str().to_string(), reply.clone());
+        }
+        reply
+    }
+
+    async fn try_start(&self, id: &AgentId, kernel: &Arc<Kernel>) -> Value {
         if let Some(r) = run_of(kernel, id) {
             if *r.phase.borrow() != Phase::Stopped {
                 return Value::Null;
@@ -556,6 +574,14 @@ impl PyAgentBundle {
     async fn call(&self, id: &AgentId, kernel: &Kernel, payload: &Value) -> Value {
         let run = run_of(kernel, id);
         let Some(run) = run.filter(|r| *r.phase.borrow() != Phase::Stopped) else {
+            if let Some(refused) = start_errors(kernel)
+                .lock()
+                .expect("start errors")
+                .get(id.as_str())
+                .cloned()
+            {
+                return refused;
+            }
             let why = run_of(kernel, id)
                 .and_then(|r| r.error.lock().expect("error").clone())
                 .unwrap_or_else(|| format!("{}: its program is not running", id.as_str()));
@@ -740,6 +766,7 @@ impl Handler for PyAgentBundle {
         // an agent created again under this id starts with no run and no backoff
         runs(kernel).lock().expect("py_agent runs").remove(agent_id.as_str());
         quick_exits(kernel).lock().expect("quick exits").remove(agent_id.as_str());
+        start_errors(kernel).lock().expect("start errors").remove(agent_id.as_str());
         Ok(())
     }
 
