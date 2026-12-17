@@ -1085,7 +1085,9 @@ impl Conn {
                     None => Out::Text(encode_frame(&frame)),
                     Some(b) => Out::Binary(binary_out(frame, b, INBOUND_PAYLOAD_KEY)),
                 };
-                let _ = out_for_cb.send(out);
+                // A LIVE EVENT like a watch event (#1227): droppable under the
+                // bound; the page re-reads by subscribing again (`state_snapshot`).
+                let _ = out_for_cb.send_event(out);
             },
         ));
         let refused = {
