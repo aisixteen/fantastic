@@ -4345,6 +4345,47 @@ async fn the_history_digest_pages_back_from_the_newest() {
     assert_eq!(both["arg"], json!("before"), "{both:#?}");
 }
 
+/// A fold's members page by id whatever order its `refs` hold: the cursors are id
+/// bounds, so paging back one member at a time gives each member exactly once.
+#[tokio::test]
+async fn fold_members_page_back_in_id_order() {
+    let tmp = TempDir::new().unwrap();
+    let (kernel, backend) = mk_kernel(&tmp, "hfoldpage").await;
+    let ids = store_append(
+        &kernel,
+        &backend,
+        json!([
+            {"role": "user", "content": "one"},
+            {"role": "assistant", "content": "two"},
+            {"role": "user", "content": "three"},
+        ]),
+    )
+    .await;
+    let fid = store_append(
+        &kernel,
+        &backend,
+        json!([{"role": "user", "kind": "fold", "refs": [ids[2], ids[0], ids[1]], "title": "t", "content": "f"}]),
+    )
+    .await[0];
+    let mut seen: Vec<i64> = Vec::new();
+    let mut args = json!({"type": "history", "fold": fid, "limit": 1});
+    for _ in 0..6 {
+        let page = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(backend.clone(), args.clone())])
+            .await
+            .remove(0)
+            .result;
+        let rows = page["rows"].as_array().unwrap_or_else(|| panic!("{page:#?}"));
+        let mut got: Vec<i64> = rows.iter().filter_map(|r| r["id"].as_i64()).collect();
+        got.extend(seen);
+        seen = got;
+        match page["next"].as_i64() {
+            Some(n) => args = json!({"type": "history", "fold": fid, "limit": 1, "before": n}),
+            None => break,
+        }
+    }
+    assert_eq!(seen, ids, "each member once, in id order");
+}
+
 /// #1069: in a small window, ONE row whose digest is over the inline cap still
 /// goes out (alone on its page), so `history` pages through EVERY row: the page
 /// before was empty, `next` was null, and paging stopped before the older rows.

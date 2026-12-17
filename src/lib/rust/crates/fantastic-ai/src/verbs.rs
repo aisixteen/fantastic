@@ -495,9 +495,11 @@ fn history_page(
                 "summary": f.get("body").filter(|b| !b.is_null()).cloned().unwrap_or(json!("")),
                 "members": refs.len(),
             }));
-            refs.iter()
-                .filter_map(|m| by_id.get(m).map(|r| (*r).clone()))
-                .collect()
+            // in id order (the conversation's order): the cursors are id bounds, so a
+            // page boundary must be one
+            let mut members: Vec<Value> = refs.iter().filter_map(|m| by_id.get(m).map(|r| (*r).clone())).collect();
+            members.sort_by_key(|r| r.get("id").and_then(Value::as_i64).unwrap_or(0));
+            members
         }
         None => rows,
     };
