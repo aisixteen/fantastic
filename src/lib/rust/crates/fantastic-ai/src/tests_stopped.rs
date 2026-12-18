@@ -7,7 +7,7 @@ use super::*;
 
 const DONE: &str = r#"{"name":"done","arguments":{}}"#;
 /// A foreign call tag: the `default` reader fails every attempt at it.
-const FOREIGN: &str = "Sending.\n<invoke name=\"send\">";
+use crate::dialect::written::foreign;
 /// The model id of a `qwen` chat.
 const QWEN: &str = "qwen3-8b";
 
@@ -174,7 +174,7 @@ async fn run_chain(tag: &str, model: Option<&str>, passes: Vec<Vec<ScriptEvent>>
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn harness_stop_fails_pass() {
     let (reason, n) = harness_reason();
-    let out = run_chain("st_t9", None, (0..12).map(|_| pass(FOREIGN)).collect()).await;
+    let out = run_chain("st_t9", None, (0..12).map(|_| pass(foreign())).collect()).await;
     assert_eq!(out.passes, n, "no nudge, no reroll");
     let st = &out.status;
     assert_eq!(st["phase"], json!("failed"), "{st}");
@@ -197,9 +197,9 @@ async fn stopped_row_is_a_stop_call() {
     let s = script(
         &a,
         vec![
-            pass(FOREIGN),
-            pass(FOREIGN),
-            pass(FOREIGN),
+            pass(foreign()),
+            pass(foreign()),
+            pass(foreign()),
             pass(DONE),
             pass(DONE),
         ],
@@ -218,7 +218,7 @@ async fn stopped_row_is_a_stop_call() {
     let content = rows[0]["content"].as_str().expect("the stop row");
     assert_eq!(content, stop_call(&reason));
     assert!(
-        !reason.contains("invoke") && !reason.contains("Sending"),
+        !reason.contains(Grammar::shipped().call_open()) && !reason.contains("Sending"),
         "{reason}"
     );
     let calls = crate::tool_parse::calls_of(Grammar::shipped(), content);
@@ -271,9 +271,9 @@ async fn next_pass_after_stop() {
     let s = script(
         &a,
         vec![
-            pass(FOREIGN),
-            pass(FOREIGN),
-            pass(FOREIGN),
+            pass(foreign()),
+            pass(foreign()),
+            pass(foreign()),
             pass("All good.\n{\"name\":\"done\",\"arguments\":{}}"),
         ],
         Duration::ZERO,
@@ -435,7 +435,7 @@ async fn stop_beside_other_calls() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn two_writers_same_outcome() {
     let (reason, n) = harness_reason();
-    let harness = run_chain("st_t26a", None, (0..12).map(|_| pass(FOREIGN)).collect()).await;
+    let harness = run_chain("st_t26a", None, (0..12).map(|_| pass(foreign())).collect()).await;
     let model = run_chain("st_t26b", None, vec![pass(stop_call(&reason)), pass(DONE)]).await;
     for key in ["reason", "error"] {
         assert_eq!(

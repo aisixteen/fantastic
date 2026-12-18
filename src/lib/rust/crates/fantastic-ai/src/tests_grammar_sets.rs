@@ -98,7 +98,7 @@ pub(crate) fn in_set(g: &Grammar, text: &str) -> String {
     // the escaped form of a markup entry: its quotes as `\"`
     let esc = |m: &str| m.replace('"', "\\\"");
     let mut alts: Vec<String> = Vec::new();
-    // an XML opener with the name it holds: `<invoke name="send">`, `<parameter name="routing">`
+    // an XML opener with the name it holds: a call's, an argument's
     for (open, close) in [(a.call_open(), a.name_close()), (a.argument_open(), a.name_close())] {
         alts.push(format!("(?:{}([A-Za-z_][A-Za-z0-9_]*){})", regex::escape(open), regex::escape(close)));
         alts.push(format!("(?:{}([A-Za-z_][A-Za-z0-9_]*){})", regex::escape(&esc(open)), regex::escape(&esc(close))));

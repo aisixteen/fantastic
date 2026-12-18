@@ -61,7 +61,7 @@ use super::tests_cache::{conv, finish, open, plain, refs, rows_n, run, Count, Op
 use super::tests_determinism::{fingerprint, recorded, rendered_history};
 use super::tests_trace::{
     answered, assembled, booted, chat_on, generate, names, operator, restart, set_model, store,
-    store_agent, traces, traces_of, verb, Scripted, Step, DONE, FOREIGN, H_BAD, H_DONE, PLAIN, QWEN,
+    store_agent, traces, traces_of, verb, Scripted, Step, DONE, foreign, h_bad, h_done, PLAIN, QWEN,
 };
 use crate::provider::ProviderReport;
 
@@ -430,7 +430,7 @@ async fn clean_restart_cold_then_warm() {
 /// BEFORE the restart (the bundle reads its script when the pass starts): the summary
 /// of the recall the boot owes (`recall_due`, a task pass), then `kind`'s `done`.
 fn boot_script(chat: &str, kind: &str) -> Arc<crate::tests::MockScript> {
-    let done = if kind == "qwen3" { H_DONE } else { DONE };
+    let done = if kind == "qwen3" { h_done() } else { DONE.to_string() };
     crate::tests::script(
         &AgentId::from(chat),
         vec![
@@ -529,11 +529,11 @@ async fn crash_at(kind: &str, model: &str, steps: Vec<Step>, what: &str, dead: &
 }
 
 /// The answer the reader of `kind` fails an attempt at.
-fn bad(kind: &str) -> &'static str {
+fn bad(kind: &str) -> String {
     if kind == "qwen3" {
-        H_BAD
+        h_bad()
     } else {
-        FOREIGN
+        foreign()
     }
 }
 
@@ -571,16 +571,16 @@ async fn crash_mid_retry() {
         let b = bad(kind);
         // a mark of the failed attempt, which no stored row of the chat holds
         let form = if kind == "qwen3" {
-            "\"extra\": 1"
+            "\"extra\": 1".to_string()
         } else {
-            "<invoke name="
+            crate::grammar::Grammar::shipped().call_open().to_string()
         };
-        let dead = ["streaming the re-ask", form];
+        let dead = ["streaming the re-ask", form.as_str()];
         for m in [2, 3] {
-            let mut streams: Vec<Step> = (1..m).map(|_| Step::raw(b)).collect();
+            let mut streams: Vec<Step> = (1..m).map(|_| Step::raw(&b)).collect();
             streams.push(Step::hangs("streaming the re-ask"));
             crash_at(kind, model, streams, &format!("retry{m}_stream"), &dead).await;
-            let mut asks: Vec<Step> = (1..m).map(|_| Step::raw(b)).collect();
+            let mut asks: Vec<Step> = (1..m).map(|_| Step::raw(&b)).collect();
             asks.push(Step::stalls());
             crash_at(kind, model, asks, &format!("retry{m}_request"), &dead).await;
         }
@@ -1013,7 +1013,7 @@ async fn rs7_child(role: &str) {
         &json!({"request": last(&p), "rows": store(&s.kernel, &s.agent).await}),
     );
     let steps = if role == "rs7_reask" {
-        vec![Step::says(FOREIGN), Step::hangs("STREAMING-THE-REASK")]
+        vec![Step::says(foreign()), Step::hangs("STREAMING-THE-REASK")]
     } else {
         vec![Step::hangs("STREAMING-THE-ANSWER")]
     };
@@ -1113,7 +1113,7 @@ async fn killed_process_recovers() {
         );
         let rows_before = pre_rows.clone();
         let text = Value::Array(rows).to_string();
-        for dead in ["STREAMING-THE-ANSWER", "STREAMING-THE-REASK", "invoke name"] {
+        for dead in ["STREAMING-THE-ANSWER", "STREAMING-THE-REASK", crate::grammar::Grammar::shipped().call_open()] {
             assert!(!text.contains(dead), "{role}: {dead:?} is stored");
         }
         let asked = boot_requests(&boot);
@@ -1150,8 +1150,8 @@ async fn restart_as_qwen(tag: &str, before: Value, after: Value, way: &str) {
         p.set_model(QWEN);
     }
     p.push(vec![
-        Step::says(&format!("ok\n{H_DONE}")),
-        Step::says(&format!("ok\n{H_DONE}")),
+        Step::says(&format!("ok\n{}", h_done())),
+        Step::says(&format!("ok\n{}", h_done())),
     ]);
     answered(&s.kernel, &s.agent, &p, &format!("{tag}_1")).await;
     answered(&s.kernel, &s.agent, &p, &format!("{tag}_2")).await;

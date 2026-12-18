@@ -17,11 +17,12 @@ use super::tests_trace::{
     answered, chat_on, names, set_model, traces_of, Scripted, Step, PLAIN, QWEN,
 };
 use super::DEFAULT;
+use crate::dialect::written::{opener, NATIVE_ID};
 
 /// A model id of the `qwen` type (Qwen 2.5).
 const QWEN25: &str = "Qwen/Qwen3-14B";
 /// The `done` call, as a `qwen` model writes it.
-use super::tests_trace::H_DONE;
+use super::tests_trace::h_done;
 
 // ─── the history ─────────────────────────────────────────────────────────────
 
@@ -472,7 +473,7 @@ async fn custom_system_prompt_no_howto() {
     answered(&kernel, &a, &p, "m18_a").await;
     set_model(&kernel, &a, QWEN).await;
     p.set_model(QWEN);
-    p.push(vec![Step::says(&format!("ok\n{H_DONE}"))]);
+    p.push(vec![Step::says(&format!("ok\n{}", h_done()))]);
     answered(&kernel, &a, &p, "m18_b").await;
     answered(&kernel, &a, &p, "m18_c").await;
     for (i, req) in p.asked().iter().enumerate() {
@@ -570,7 +571,7 @@ fn after_cut() {
 #[test]
 fn mixed_rows_uniform() {
     // rows are stored in the internal form whichever type wrote them
-    let h_written = read_back(QWEN_TYPE.decl(), &format!("Читаю.\n{H_DONE}"));
+    let h_written = read_back(QWEN_TYPE.decl(), &format!("Читаю.\n{}", h_done()));
     assert_eq!(h_written, format!("Читаю.\n{}", call("done", json!({}))));
     let rows: Vec<(i64, &str, String)> = vec![
         (1, "user", "a".into()),
@@ -602,7 +603,7 @@ fn mixed_rows_uniform() {
     assert_eq!(h.messages, plain(&QWEN_TYPE, &m));
     let d = run(&c, &Tags, &m, &model(PLAIN));
     for text in contents(&d.messages) {
-        assert!(!text.contains("<tool_call>"), "{text}");
+        assert!(!text.contains(&opener(NATIVE_ID)), "{text}");
     }
 }
 
@@ -616,7 +617,7 @@ fn stop_call_uniform() {
     let reason = "Немає доступу до kernel.";
     let model_written = read_back(
         QWEN_TYPE.decl(),
-        &format!("<tool_call>\n{{\"name\": \"stop\", \"arguments\": {{\"reason\": \"{reason}\"}}}}\n</tool_call>"),
+        &crate::dialect::written::call(NATIVE_ID, "stop", json!({"reason": reason})),
     );
     assert_eq!(model_written, stop(reason));
     for (who, text, why) in [
@@ -625,7 +626,7 @@ fn stop_call_uniform() {
     ] {
         assert_eq!(Tags.render(&text), text, "{who}: D verbatim");
         let shown = QWEN_TYPE.render(&text);
-        assert!(shown.contains("<tool_call>"), "{who}: written in the model's own form: {shown}");
+        assert!(shown.contains(&opener(NATIVE_ID)), "{who}: written in the model's own form: {shown}");
         assert_eq!(read_back(QWEN_TYPE.decl(), &shown), text, "{who}: round trip");
         assert_eq!(read_back(Tags.decl(), &text), text, "{who}: D round trip");
         let parsed = crate::tool_parse::calls_of(Grammar::shipped(), &text);

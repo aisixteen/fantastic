@@ -126,7 +126,7 @@ fn a_hint_holds_no_syntax_outside_a_filler() {
         include_str!("res/texts/fault_not_json.txt"),
         include_str!("res/texts/fault_no_arguments.txt"),
     ] {
-        assert!(!text.contains("{\"") && !text.contains("<invoke"), "{text}");
+        assert!(!text.contains("{\"") && !text.contains(g.call_open()), "{text}");
     }
 }
 

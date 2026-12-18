@@ -7,14 +7,33 @@ use crate::grammar::Grammar;
 use super::end::{end_of, settle, End, REPEATS};
 use crate::stream_watch::{Watch, Why};
 use super::of;
+use crate::dialect::written::{closer, opener, NATIVE_ID};
 use crate::dialect::{DEFAULT_ID, XML_ID};
 
+/// The opening of a block of the `xml` form naming `name`, as the shipped grammar writes it.
+fn open_of(name: &str) -> String {
+    let g = Grammar::shipped();
+    format!("{}{name}{}\n", g.call_open(), g.name_close())
+}
+
+/// The opening of one argument of that form.
+fn param_open(k: &str) -> String {
+    let g = Grammar::shipped();
+    format!("{}{k}{}", g.argument_open(), g.name_close())
+}
+
+/// One argument line of that form.
+fn param(k: &str, v: &str) -> String {
+    let g = Grammar::shipped();
+    format!("{}{k}{}{v}{}\n", g.argument_open(), g.name_close(), g.argument_close())
+}
+
 fn xml(name: &str, params: &[(&str, &str)]) -> String {
-    let mut s = format!("<invoke name=\"{name}\">\n");
+    let mut s = open_of(name);
     for (k, v) in params {
-        s.push_str(&format!("<parameter name=\"{k}\">{v}</parameter>\n"));
+        s.push_str(&param(k, v));
     }
-    s + "</invoke>\n\n"
+    s + Grammar::shipped().call_close() + "\n\n"
 }
 
 fn xml_send(target: &str) -> String {
@@ -62,7 +81,7 @@ fn the_first_done_or_stop_ends_the_answer() {
     let t = format!("{}{JSON_DONE}{}", json_send("a"), JSON_DONE.repeat(50));
     assert_eq!(&t[..live("claude-sonnet-5-5", None, &t).expect("cut")], format!("{}{JSON_DONE}", json_send("a")).trim_end());
     // a native dialect (hermes, qwen3)
-    let call = |c: &str| format!("<tool_call>\n{}</tool_call>\n", c);
+    let call = |c: &str| format!("{}\n{}{}\n", opener(NATIVE_ID), c, closer(NATIVE_ID));
     let t = format!("{}{}{}", call(&json_send("a")), call(JSON_DONE), call(JSON_DONE).repeat(30));
     let at = live("qwen3-8b", None, &t).expect("cut native");
     assert_eq!(&t[..at], format!("{}{}", call(&json_send("a")), call(JSON_DONE)).trim_end());
@@ -91,7 +110,7 @@ fn a_finished_malformed_block_reads_on_one_still_forming_is_no_fault() {
     assert_eq!(live("claude-sonnet-5-5", Some(XML_ID), &t), None, "the stream reads past the bad block");
     assert_eq!(end_of(&t, of(XML_ID)), None);
     // a block still forming at the end is no fault
-    let forming = format!("{}<invoke name=\"send\">\n<parameter name=\"routing\">{{\"target_id\"", xml_send("a"));
+    let forming = format!("{}{}{}{{\"target_id\"", xml_send("a"), open_of("send"), param_open("routing"));
     assert_eq!(end_of(&forming, of(XML_ID)), None);
     let forming = format!("{}{{\"name\":\"send\",\"arguments\":{{\"routing\"", json_send("a"));
     assert_eq!(end_of(&forming, of(DEFAULT_ID)), None);
@@ -112,7 +131,10 @@ fn prose_after_one_done_and_long_answers_read_on() {
 
 /// What a looping answer wrote after its one block: argument lines and closers, never a
 /// new opener.
-const LOOSE: &str = "<parameter name=\"bundles\">ids</parameter>\n</invoke>\n\n<parameter name=\"detail\">distilled</parameter>\n</invoke>\n\n";
+fn loose() -> String {
+    let close = Grammar::shipped().call_close();
+    format!("{}{close}\n\n{}{close}\n\n", param("bundles", "ids"), param("detail", "distilled"))
+}
 
 /// `calls` in dialect `id`'s own form, as its renderer writes them.
 fn rendered(id: &str, calls: &[(&str, serde_json::Value)]) -> String {
@@ -171,7 +193,7 @@ fn unclosed(id: &str, block: &str) -> String {
 #[test]
 fn a_closed_block_that_names_no_tool_ends_nothing_by_itself() {
     let block = xml("reflect", &[("tier", "oneliners"), ("tree", "none")]);
-    let t = format!("I'll start by checking what I'm allowed to call.\n\n\n{block}{}", LOOSE.repeat(150));
+    let t = format!("I'll start by checking what I'm allowed to call.\n\n\n{block}{}", loose().repeat(150));
     assert_eq!(live("claude-sonnet-5-5", Some(XML_ID), &t), None, "the stream reads past the block");
     assert_eq!(end_of(&t, of(XML_ID)), None);
     assert_eq!(settle(&t, of(XML_ID)), (t.as_str(), None), "the settle cuts nothing either");
@@ -189,7 +211,7 @@ fn a_closed_block_that_names_no_tool_ends_nothing_by_itself() {
 fn every_form_reads_on_past_a_closed_bad_block_followed_by_loose_text() {
     for id in closing_forms() {
         let block = nope(id);
-        let t = format!("Checking.\n{block}{}", LOOSE.repeat(20));
+        let t = format!("Checking.\n{block}{}", loose().repeat(20));
         assert_eq!(end_of(&t, of(id)), None, "{id}: {t}");
         let t = format!("Checking.\n{block}{}", "and then some more words\n".repeat(40));
         assert_eq!(end_of(&t, of(id)), None, "{id}");
@@ -261,7 +283,7 @@ fn a_block_without_its_end_is_still_forming_in_every_form() {
         assert_eq!(end_of(&t, of(id)), None, "{id}: {t}");
     }
     let open = unclosed(XML_ID, &xml("send", &[("routing", "{\"target_id\":\"a\"}")]));
-    let t = format!("{open}\n<parameter name=\"payload\">{{\"type\":\"write\",\"bytes\":\"\n{}", "é a line of a file\n".repeat(300));
+    let t = format!("{open}\n{}{{\"type\":\"write\",\"bytes\":\"\n{}", param_open("payload"), "é a line of a file\n".repeat(300));
     assert_eq!(live("claude-sonnet-5-5", Some(XML_ID), &t), None);
 }
 
@@ -278,7 +300,7 @@ fn a_good_closed_block_followed_by_text_reads_on() {
         assert_eq!(end_of(&t, of(id)), None, "{id}");
     }
     // a done before the bad block still ends the answer at the done
-    let t = format!("{}{}{}{}", xml_send("a"), xml("done", &[]), xml("reflect", &[("tier", "x")]), LOOSE.repeat(10));
+    let t = format!("{}{}{}{}", xml_send("a"), xml("done", &[]), xml("reflect", &[("tier", "x")]), loose().repeat(10));
     assert_eq!(end_of(&t, of(XML_ID)).map(|e| e.1), Some(End::Terminal));
 }
 
@@ -286,7 +308,8 @@ fn a_good_closed_block_followed_by_text_reads_on() {
 /// to judge, the call itself can run, so the answer is not ended at it.
 #[test]
 fn a_good_call_in_a_wrapper_does_not_end_our_form() {
-    let t = format!("<tool_call>\n{}</tool_call>\n<tool_call>\n", json_send("a"));
+    let (o, c) = (opener(NATIVE_ID), closer(NATIVE_ID));
+    let t = format!("{o}\n{}{c}\n{o}\n", json_send("a"));
     assert_eq!(end_of(&t, of(DEFAULT_ID)), None);
 }
 

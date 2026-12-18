@@ -1,0 +1,10 @@
+# WHAT to measure and HOW LONG to allow. NO MODEL: a scripted OpenAI-compatible server plays the
+# model for the kernel's own ai_chat.tools chats over a vllm_backend provider, driven over web_rest.
+id: call_fault_forms
+group: kernel
+title: "the call-fault hinter in both call forms (#1159): a call naming no tool, written in the chat's own form (`json`, then `xml`), is refused with the malformed-call head and a hint that shows a call in that chat's form only, and the chat re-asks inside its pass"
+runner: probe.rs
+runtimes: [rust]
+costs: free
+limits:
+  idle_seconds: 120

@@ -1116,8 +1116,6 @@ const BODIES: &[&str] = &[
     "fn main() {\n    println!(\"ї й\");\n}\n",
     "</call>",
     "{\"name\":\"done\",\"arguments\":{}}",
-    "<tool_call>",
-    "</tool_call>",
     "{\"name\": \"x\", \"arguments\": {}}",
     "\"}",
     "\\\\ back\\slash",
@@ -1152,7 +1150,14 @@ impl Seeded {
     }
 
     fn body(&mut self) -> String {
-        (0..=self.below(4)).map(|_| *self.pick(BODIES)).collect()
+        // the listed bodies, and the opener and closer of a native dialect's block
+        let wrappers = [crate::dialect::written::opener(crate::dialect::written::NATIVE_ID), crate::dialect::written::closer(crate::dialect::written::NATIVE_ID)];
+        (0..=self.below(4))
+            .map(|_| {
+                let i = self.below(BODIES.len() + wrappers.len());
+                BODIES.get(i).map_or_else(|| wrappers[i - BODIES.len()].clone(), |b| (*b).to_string())
+            })
+            .collect()
     }
 
     fn send(&mut self) -> String {

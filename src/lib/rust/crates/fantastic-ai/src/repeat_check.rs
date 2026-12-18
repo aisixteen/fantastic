@@ -299,7 +299,7 @@ mod tests {
         assert_eq!(run(&prefixed), None, "lines sharing a prefix");
         let code = "```\n".to_string() + &"assert add(1, 2) == 3\n".repeat(40) + "```\n";
         assert_eq!(run(&code), None, "code");
-        let call = "<invoke name=\"send\">\n<parameter name=\"routing\">{\"target_id\":\"x\"}</parameter>\n</invoke>\n";
+        let call = crate::dialect::written::send(crate::dialect::XML_ID, "x", json!({})) + "\n";
         assert_eq!(run(&call.repeat(20)), None, "calls");
         let json_call = "{\"name\":\"send\",\"arguments\":{\"routing\":{\"target_id\":\"x\"}}}\n";
         assert_eq!(run(&json_call.repeat(20)), None, "json calls");

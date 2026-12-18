@@ -258,9 +258,17 @@ pub(crate) fn script(
 }
 
 /// The `done` call, as a Qwen 3 model writes it.
-pub(crate) const H_DONE: &str = "<tool_call>\n{\"name\": \"done\", \"arguments\": {}}\n</tool_call>";
+pub(crate) fn h_done() -> String {
+    crate::dialect::written::done(crate::dialect::written::NATIVE_ID)
+}
 /// A call of that form no tool takes: an extra argument beside `routing` and `payload`.
-pub(crate) const H_BAD: &str = "<tool_call>\n{\"name\": \"send\", \"arguments\": {\"routing\": {\"target_id\": \"notes\"}, \"payload\": {\"type\": \"read\"}, \"extra\": 1}}\n</tool_call>";
+pub(crate) fn h_bad() -> String {
+    crate::dialect::written::call(
+        crate::dialect::written::NATIVE_ID,
+        "send",
+        json!({"routing": {"target_id": "notes"}, "payload": {"type": "read"}, "extra": 1}),
+    )
+}
 
 /// A call in our form from the old flat arguments: for a `send`, the routing names beside
 /// `payload` are its `routing`.
@@ -7074,6 +7082,8 @@ async fn an_unclosed_thought_with_a_call_does_not_dispatch() {
 
 // ─── the call checker through the agent ───────
 
+use crate::dialect::written::NATIVE_ID as NATIVE;
+
 /// The last message pass `n` was sent, as text.
 fn last_content(s: &MockScript, n: usize) -> String {
     s.request_messages(n)
@@ -7083,8 +7093,13 @@ fn last_content(s: &MockScript, n: usize) -> String {
         .to_string()
 }
 
-const E59_ANSWER: &str =
-    "I'll look at the files agent.\n<tool_call>\n<function=send>\n<parameter=routing>{\"target_id\": \"files\"}</parameter>\n</function>";
+/// A call of the `qwen3coder` dialect cut before the end of its block.
+fn e59_answer() -> String {
+    use crate::dialect::written::{call, closer};
+    let whole = call("qwen3coder", "send", json!({"routing": {"target_id": "files"}}));
+    let cut = whole.trim_end().strip_suffix(closer("qwen3coder").as_str()).unwrap_or(&whole).trim_end().to_string();
+    format!("I'll look at the files agent.\n{cut}")
+}
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_broken_call_is_reported_instead_of_the_no_call_reminder() {
@@ -7092,7 +7107,7 @@ async fn a_broken_call_is_reported_instead_of_the_no_call_reminder() {
     let (kernel, backend) = mk_kernel(&tmp, "cc_a").await;
     let s = script(
         &backend,
-        vec![pass(E59_ANSWER), pass("{\"name\":\"done\",\"arguments\":{}}")],
+        vec![pass(e59_answer()), pass("{\"name\":\"done\",\"arguments\":{}}")],
         Duration::ZERO,
     );
     let _ = crate::tests::settled(&kernel, fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
@@ -7256,7 +7271,7 @@ async fn an_unoffered_line_summary_beside_a_call_is_told_once() {
     assert_eq!(named(&notice), named(&report), "{notice}");
 }
 
-/// #188 end to end: a valid call wrapped in `<tool_call>` is NOT dispatched, the
+/// #188 end to end: a valid call wrapped in a native block is NOT dispatched, the
 /// top-level call beside it runs, and the batch carries the wrapper's report.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_wrapped_call_is_not_dispatched_and_the_top_level_one_runs() {
@@ -7266,7 +7281,7 @@ async fn a_wrapped_call_is_not_dispatched_and_the_top_level_one_runs() {
     let s = script(
         &backend,
         vec![
-            pass(format!("<tool_call>{good}</tool_call>\n{good}")),
+            pass(format!("{}{good}{}\n{good}", crate::dialect::written::opener(NATIVE), crate::dialect::written::closer(NATIVE))),
             pass("{\"name\":\"done\",\"arguments\":{}}"),
         ],
         Duration::ZERO,
@@ -7301,7 +7316,7 @@ async fn an_empty_wrapper_is_reported_by_name_not_only_reminded() {
     let s = script(
         &backend,
         vec![
-            pass("<tool_call>\n<function_calls>\n<function_calls>\n</function_calls>"),
+            pass(format!("{o}\n{o}\n{o}\n", o = crate::dialect::written::opener(NATIVE))),
             pass("{\"name\":\"done\",\"arguments\":{}}"),
         ],
         Duration::ZERO,
@@ -7316,7 +7331,7 @@ async fn an_empty_wrapper_is_reported_by_name_not_only_reminded() {
     assert!(until_passes(&s, 2).await, "the report did not come back");
     let nxt = last_content(&s, 1);
     assert!(!nxt.contains("[no call was dispatched]"), "{nxt}");
-    assert!(nxt.contains("`<tool_call>` holds no call"), "{nxt}");
+    assert!(nxt.contains(&format!("`{}` holds no call", crate::dialect::written::opener(NATIVE))), "{nxt}");
     assert!(
         nxt.contains("If it is finished, end the chain explicitly: {\"name\":\"done\",\"arguments\":{}}"),
         "{nxt}"

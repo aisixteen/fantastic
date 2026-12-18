@@ -11,14 +11,14 @@
 
 use super::*;
 use crate::agent_loop::{run_generation, GenFailure, Generation};
-use crate::tests::{H_BAD, H_DONE};
+use crate::tests::{h_bad, h_done};
 use crate::model_format::pass::Pass;
 use crate::provider::ProviderReport;
 use futures_util::StreamExt;
 
 const DONE: &str = r#"{"name":"done","arguments":{}}"#;
 /// A foreign call tag: the `default` reader fails the attempt at it.
-const FOREIGN: &str = "Sending.\n<invoke name=\"send\">";
+use crate::dialect::written::foreign;
 /// A model id of the `default` type.
 const PLAIN: &str = "test-model";
 /// A model id of the `qwen` type.
@@ -91,9 +91,9 @@ struct Step {
 }
 
 impl Step {
-    fn says(text: &str, report: ProviderReport) -> Self {
+    fn says(text: impl AsRef<str>, report: ProviderReport) -> Self {
         Self {
-            text: text.to_string(),
+            text: text.as_ref().to_string(),
             model: "",
             report: Some(report),
             transport: false,
@@ -362,8 +362,8 @@ async fn retries_split() {
     let tmp = TempDir::new().unwrap();
     let (kernel, a) = mk_kernel(&tmp, "u_split").await;
     let p = Metered::new(vec![
-        Step::says(FOREIGN, rep(1000, 30, Some(200), None)),
-        Step::says(FOREIGN, rep(1100, 35, Some(900), None)),
+        Step::says(foreign(), rep(1000, 30, Some(200), None)),
+        Step::says(foreign(), rep(1100, 35, Some(900), None)),
         Step::says(DONE, rep(1200, 7, Some(1000), None)),
     ]);
     answers(&kernel, &a, &p).await;
@@ -395,7 +395,7 @@ async fn harness_stop_accepts_nothing() {
     let n = 1 + crate::constants::CALL_RETRIES;
     let p = Metered::new(
         (0..n)
-            .map(|i| Step::says(FOREIGN, rep(100 + i as i64, 10, None, None)))
+            .map(|i| Step::says(foreign(), rep(100 + i as i64, 10, None, None)))
             .collect(),
     );
     let g = generate(&kernel, &a, &p).await;
@@ -471,7 +471,7 @@ async fn running_is_the_sum() {
     let state = crate::state::state_for(&kernel, &a);
     let p = Metered::new(vec![
         // 1: a retry
-        Step::says(FOREIGN, rep(100, 10, Some(5), None)),
+        Step::says(foreign(), rep(100, 10, Some(5), None)),
         Step::says(DONE, rep(110, 11, Some(6), None)),
         // 2: plain
         Step::says(DONE, rep(120, 12, None, Some(7))),
@@ -550,10 +550,10 @@ async fn pending_lands_on_next_row() {
         Step::says(DONE, rep(10, 1, None, None)),
         // a thinking-only attempt and a reported bad attempt, then the link fails
         Step::says("<think>hmm</think>", rep(20, 2, None, None)),
-        Step::says(FOREIGN, rep(30, 3, None, None)),
+        Step::says(foreign(), rep(30, 3, None, None)),
         Step::link_fails(),
         // a reported bad attempt, then the pass is cancelled mid-stream
-        Step::says(FOREIGN, rep(40, 4, None, None)),
+        Step::says(foreign(), rep(40, 4, None, None)),
         Step::hangs(),
         // the next stored row
         Step::says(DONE, rep(50, 5, None, None)),
@@ -585,7 +585,7 @@ async fn window_calibrates() {
     let (kernel, a) = mk_kernel(&tmp, "u_window").await;
     let mut rx = watch(&kernel, &a).await;
     let p = Metered::new(vec![
-        Step::says(FOREIGN, rep(2000, 50, Some(500), None)),
+        Step::says(foreign(), rep(2000, 50, Some(500), None)),
         Step::says(DONE, rep(2600, 7, Some(1900), None)),
     ]);
     answers(&kernel, &a, &p).await;
@@ -633,7 +633,7 @@ async fn cost_from_total() {
     assert!(r.get("error").is_none(), "{r}");
     let p = Metered::new(vec![
         Step::says("SUMMARY", rep(50, 4, None, None)),
-        Step::says(FOREIGN, rep(100, 10, None, None)),
+        Step::says(foreign(), rep(100, 10, None, None)),
         Step::says(DONE, rep(200, 20, None, None)),
         Step::says(DONE, rep(10, 1, None, None)).named_model("unpriced-model"),
     ]);
@@ -677,12 +677,12 @@ async fn cleanliness_ratio() {
     let mut steps = vec![
         // a task pass, then U2's pass
         Step::says("SUMMARY", rep(900, 90, None, None)),
-        Step::says(FOREIGN, rep(100, 10, None, None)),
-        Step::says(FOREIGN, rep(100, 10, None, None)),
+        Step::says(foreign(), rep(100, 10, None, None)),
+        Step::says(foreign(), rep(100, 10, None, None)),
         Step::says(DONE, rep(100, 20, None, None)),
     ];
     // U3's pass
-    steps.extend((0..n).map(|_| Step::says(FOREIGN, rep(100, 10, None, None))));
+    steps.extend((0..n).map(|_| Step::says(foreign(), rep(100, 10, None, None))));
     let p = Metered::new(steps);
     summarize(&kernel, &a, &p).await;
     answers(&kernel, &a, &p).await;
@@ -747,7 +747,7 @@ async fn no_usage_report() {
     *crate::state::state_for(&kernel, &a).calib.lock().unwrap() = Some(2.5);
     let p = Metered::new(vec![
         Step::says("SUMMARY", no_usage()),
-        Step::says(FOREIGN, no_usage()),
+        Step::says(foreign(), no_usage()),
         Step::says(DONE, no_usage()),
     ]);
     summarize(&kernel, &a, &p).await;
@@ -780,7 +780,7 @@ async fn cache_counts_exceed_prompt() {
     let tmp = TempDir::new().unwrap();
     let (kernel, a) = mk_kernel(&tmp, "u_exceed").await;
     let p = Metered::new(vec![
-        Step::says(FOREIGN, rep(100, 5, Some(80), Some(50))),
+        Step::says(foreign(), rep(100, 5, Some(80), Some(50))),
         Step::says(DONE, rep(10, 1, Some(i64::MAX), Some(i64::MAX))),
     ]);
     answers(&kernel, &a, &p).await;
@@ -812,7 +812,7 @@ async fn calib_cleared_on_type_change() {
     let (kernel, a) = mk_kernel(&tmp, "u_calib").await;
     let state = crate::state::state_for(&kernel, &a);
     // a qwen model's answer is a `done` call (#795: an answer has a call)
-    let h_done = H_DONE.to_string();
+    let h_done = h_done();
     let p = Metered::new(vec![
         Step::says(DONE, no_usage()),
         Step::says(&h_done, no_usage()).named_model(QWEN),
@@ -891,7 +891,7 @@ async fn stopped_pass_counts() {
     let (kernel, a) = mk_kernel(&tmp, "u_stopped").await;
     let n = 1 + crate::constants::CALL_RETRIES;
     let mut steps: Vec<Step> = (0..n)
-        .map(|_| Step::says(FOREIGN, rep(100, 10, None, None)))
+        .map(|_| Step::says(foreign(), rep(100, 10, None, None)))
         .collect();
     steps.push(Step::says(DONE, rep(50, 5, None, None)));
     let p = Metered::new(steps);
@@ -928,7 +928,7 @@ async fn restart_counts() {
     set_model(&kernel, &a, QWEN).await;
     // a qwen pass; the reply names a `default` model and its call is not a qwen call
     let p = Metered::new(vec![
-        Step::says(H_BAD, rep(100, 10, None, None)).named_model(PLAIN),
+        Step::says(h_bad(), rep(100, 10, None, None)).named_model(PLAIN),
         Step::says(DONE, rep(200, 20, None, None)).named_model(PLAIN),
     ]);
     answers(&kernel, &a, &p).await;
@@ -1047,7 +1047,7 @@ async fn used_shape() {
     let (kernel, a) = mk_kernel(&tmp, "u_shape").await;
     let p = Metered::new(vec![
         Step::says("SUMMARY", rep(30, 3, Some(1), None)),
-        Step::says(FOREIGN, rep(100, 10, Some(2), Some(3))),
+        Step::says(foreign(), rep(100, 10, Some(2), Some(3))),
         Step::says(DONE, rep(200, 20, Some(4), Some(5))),
     ]);
     summarize(&kernel, &a, &p).await;
