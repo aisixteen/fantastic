@@ -245,23 +245,24 @@ function inquiryAnswer(t) {
   if (!q) return null;
   try { return JSON.parse('"' + q[1] + '"'); } catch (e2) { return q[1]; }
 }
-// who wrote a stored row: its `attributes.source`, "" when it names none
-function writerOf(m) {
+// who wrote a stored row: its `attributes.source`; a row naming none is the chat's own (`own`), as
+// the Rust readers take it
+function writerOf(m, own) {
   var a = m && m.attributes;
-  return a && typeof a.source === "string" ? a.source : "";
+  return a && typeof a.source === "string" ? a.source : own;
 }
 // "[from planner · msg 4] hello" -> the sender is the meta line, the rest the text. The line is
 // the chat's own, read only when its sender is the row's writer: a person's typed one, naming
-// another sender, is plain text (#1243)
-function parseFrom(text, writer) {
+// another sender, is plain text (#1243); the chat's own row (`own`) carries its line as written
+function parseFrom(text, writer, own) {
   var m = FROM.exec(text);
-  return m && writer !== "" && m[1] === writer ? { sender: m[1], text: text.slice(m[0].length) } : { sender: "", text: text };
+  return m && writer && (m[1] === writer || writer === own) ? { sender: m[1], text: text.slice(m[0].length) } : { sender: "", text: text };
 }
 // a stored person message, as shown: setup block, spot and sender header taken off
-function personText(text, writer) {
+function personText(text, writer, own) {
   var spot = SPOT.exec(text);
   var t = (spot ? text.slice(0, spot.index) : text).replace(SETUP_BLOCK, "");
-  var f = parseFrom(t, writer);
+  var f = parseFrom(t, writer, own);
   // the person's answer to an inquiry arrives as a message: it shows as the answer itself
   var a = inquiryAnswer(f.text);
   return a !== null ? { sender: f.sender, text: a.trim() } : f;
@@ -277,8 +278,8 @@ function execEndText(text) {
   } catch (e) { /* not JSON: shown as it is */ }
   return text;
 }
-function monitorOf(text, writer) {
-  var f = parseFrom(text, writer);
+function monitorOf(text, writer, own) {
+  var f = parseFrom(text, writer, own);
   if (f.sender === "") return null;
   var m = MONITOR_HEAD.exec(f.text);
   if (!m) return null;
@@ -429,7 +430,7 @@ function shapeRows(rows, thoughts, texts, agent) {
       return;
     }
     var t = thoughts && typeof m.id === "number" ? thoughts.get(m.id) : undefined;
-    var writer = writerOf(m);
+    var writer = writerOf(m, agent);
     var tool = kind === "notice" ? null : toolOf(role, head, writer === agent);
     if (tool) {
       if (!group) { group = newGroup(); out.push(group); }
@@ -443,10 +444,10 @@ function shapeRows(rows, thoughts, texts, agent) {
     if (kind === "notice") return;
     var ex = role === "user" ? execEndText(head) : null;
     if (ex !== null) { out.push({ kind: "msg", role: "user", sender: "", muted: true, text: ex }); return; }
-    var mon = role === "user" ? monitorOf(head, writer) : null;
+    var mon = role === "user" ? monitorOf(head, writer, agent) : null;
     if (mon) { out.push({ kind: "monitor", tag: mon.tag, text: mon.lines }); return; }
     if (role === "user") {
-      var p = personText(head, writer);
+      var p = personText(head, writer, agent);
       out.push({ kind: "msg", role: "user", sender: p.sender, text: p.text });
     } else {
       var w = words(head);
@@ -944,12 +945,12 @@ export function mount(ctx) {
     // among it) gives way to the row as drawn
     if (settling && fresh.some(function (m) { return m.role === "assistant"; })) { settling = false; model.stale = true; }
     // tool calls and their replies are rows, not events: a run that ended is drawn from the stored rows
-    if (model.stale || fresh.some(function (m) { return m.kind !== "notice" && toolOf(String(m.role || ""), typeof m.head === "string" ? m.head : "", writerOf(m) === AGENT) !== null; })) {
+    if (model.stale || fresh.some(function (m) { return m.kind !== "notice" && toolOf(String(m.role || ""), typeof m.head === "string" ? m.head : "", writerOf(m, AGENT) === AGENT) !== null; })) {
       await drawHistory(keepRows);
     }
   }
   // the person's text of a stored row (a queued send settles by it while its ack is not here yet)
-  function rowPerson(m) { return m.role === "user" ? personText(s(m, "head"), writerOf(m)).text : null; }
+  function rowPerson(m) { return m.role === "user" ? personText(s(m, "head"), writerOf(m, AGENT), AGENT).text : null; }
   var timer = null, rowTimer = null;
   function soon() { if (timer) return; timer = setTimeout(function () { timer = null; followStatus().then(function () { if (gone) return; inquiries(); newRows(); }); }, 250); }
   // THE PAGE'S RECONNECT (#1244): the socket came back or live events were dropped: whatever the

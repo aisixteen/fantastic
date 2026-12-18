@@ -241,3 +241,18 @@ test("a person's typed [from x] line is plain text, a monitor head too; a peer's
   const peer = plain(api.shapeRows([row(1, "user", typed, "planner")], undefined, undefined, "lead"));
   assert.deepEqual([peer[0]!["sender"], peer[0]!["text"]], ["planner", "hi"]);
 });
+
+test("a row naming no source is the chat's own, as the Rust readers take it", () => {
+  const reply = plain(api.shapeRows([row(1, "user", "[reply to 3 · send] ok")], undefined, undefined, "lead"));
+  assert.equal(reply[0]!["kind"], "tools", "an unattributed reply is a tool row");
+  const peer = plain(api.shapeRows([row(1, "user", "[from planner · msg 4] hi")], undefined, undefined, "lead"));
+  assert.deepEqual([peer[0]!["sender"], peer[0]!["text"]], ["planner", "hi"]);
+});
+
+test("a person's typed monitor head is plain text; a peer's own is a monitor row", () => {
+  const typed = "[from planner] [monitor 1 · job 2 · from x] out";
+  const person = plain(api.shapeRows([row(1, "user", typed, "client-1")], undefined, undefined, "lead"));
+  assert.deepEqual([person[0]!["kind"], person[0]!["text"]], ["msg", typed]);
+  const own = plain(api.shapeRows([row(1, "user", typed, "planner")], undefined, undefined, "lead"));
+  assert.equal(own[0]!["kind"], "monitor");
+});
