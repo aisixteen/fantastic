@@ -68,7 +68,47 @@ impl Default for Composer {
     }
 }
 
+/// What one agent's composer held when the person selected another (#1251 step 3): the
+/// unsent line, its caret, the row it answers and its mode. The history stays shared.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Draft {
+    text: String,
+    caret: usize,
+    re: Option<fantastic_host::model::RowId>,
+    mode: Mode,
+}
+
 impl Composer {
+    /// Take the unsent line out (the composer is then empty); `None` when it held nothing
+    /// worth keeping. A locked composer keeps its lock and gives no draft.
+    pub fn stash(&mut self) -> Option<Draft> {
+        self.palette = Palette::None;
+        self.recall = 0;
+        if self.mode == Mode::Locked {
+            return None;
+        }
+        let d = Draft {
+            text: std::mem::take(&mut self.text),
+            caret: std::mem::take(&mut self.caret),
+            re: self.re.take(),
+            mode: std::mem::replace(&mut self.mode, Mode::Message),
+        };
+        (!d.text.is_empty() || d.re.is_some() || d.mode != Mode::Message).then_some(d)
+    }
+
+    /// Put a stashed line back; a locked composer stays locked and empty.
+    pub fn restore(&mut self, d: Draft) {
+        if self.mode == Mode::Locked {
+            return;
+        }
+        self.text = d.text;
+        self.caret = d.caret.min(self.text.len());
+        self.re = d.re;
+        self.mode = d.mode;
+        self.palette = Palette::None;
+        self.recall = 0;
+    }
+
     pub fn insert(&mut self, c: char) {
         self.text.insert(self.caret, c);
         self.caret += c.len_utf8();

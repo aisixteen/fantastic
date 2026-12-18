@@ -22,7 +22,7 @@ use crate::panel::setup::{SetupPanel, SETUP_ID};
 use crate::panel::{self, Cx, Panel, PanelKind};
 use crate::ui::layout::{COMPOSER_H, STATUS_H, TITLE_H};
 use crate::store::Store;
-use crate::ui::composer::{Composer, Mode};
+use crate::ui::composer::{Composer, Draft, Mode};
 use crate::ui::left::agents::tree::TreeRow;
 
 /// Where keys go.
@@ -130,6 +130,10 @@ pub struct App {
     pub panels: HashMap<AgentId, Box<dyn Panel>>,
     pub focus: Focus,
     pub composer: Composer,
+    /// Each agent's unsent line while another is selected (#1251 step 3), and the agent the
+    /// composer's line now belongs to: a switch keeps the line, a switch back restores it.
+    drafts: HashMap<AgentId, Draft>,
+    draft_of: Option<AgentId>,
 
     // ── chrome ───────────────────────────────────────────────────────────
     /// Loud failures, in the order they happened. Never a modal, never dropped.
@@ -217,6 +221,8 @@ impl App {
             system_folded: 0,
             provider: None,
             composer: Composer::default(),
+            drafts: HashMap::new(),
+            draft_of: None,
             notes: Vec::new(),
             help: false,
             dirty: true,
@@ -445,6 +451,25 @@ impl App {
 
     pub fn selected(&self) -> Option<&AgentId> {
         self.trows.get(self.sel).map(|r| &r.id)
+    }
+
+    /// THE COMPOSER FOLLOWS THE SELECTION (#1251 step 3): the line typed for one agent is
+    /// kept while another is selected and comes back when it is selected again. Run by the
+    /// ViewModel step of every pass (`ui::frame::layout`) and before a send.
+    pub fn composer_follows(&mut self) {
+        let now = self.selected().cloned();
+        if now == self.draft_of {
+            return;
+        }
+        if let Some(was) = self.draft_of.take() {
+            if let Some(d) = self.composer.stash() {
+                self.drafts.insert(was, d);
+            }
+        }
+        if let Some(d) = now.as_ref().and_then(|a| self.drafts.remove(a)) {
+            self.composer.restore(d);
+        }
+        self.draft_of = now;
     }
 
     pub fn selected_kind(&self) -> PanelKind {
@@ -951,6 +976,7 @@ impl App {
             self.note("acts are unavailable in this kernel — see the note above.");
             return;
         }
+        self.composer_follows();
         let Some(target) = self.selected().cloned().filter(|a| !a.starts_with('#')) else {
             self.note("select an agent first.");
             return;
@@ -1034,6 +1060,46 @@ mod tests {
         app.reflow();
         app.sel = app.trows.iter().position(|r| r.id.as_str() == id).expect("the row");
         app
+    }
+
+    /// #1251 step 3: the line typed for one agent stays with it while another is selected,
+    /// comes back on the way back, and the other agent starts from its own (empty) line.
+    #[test]
+    fn each_agents_unsent_line_survives_a_switch_away_and_back() {
+        let leaf = |id: &str| TreeNode {
+            id: id.into(),
+            parent_id: None,
+            handler_module: Some("x.tools".into()),
+            display_name: None,
+            description: None,
+            children: vec![],
+        };
+        let mut app = App::new();
+        app.tree = Some(TreeNode { children: ["a", "b"].map(leaf).to_vec(), ..leaf("root") });
+        app.reflow();
+        let at = |app: &App, id: &str| app.trows.iter().position(|r| r.id.as_str() == id).expect("the row");
+        app.sel = at(&app, "a");
+        app.composer_follows();
+        app.composer.insert_str("half a thought");
+        app.composer.re = Some(7);
+        app.sel = at(&app, "b");
+        app.composer_follows();
+        assert_eq!((app.composer.text.as_str(), app.composer.re), ("", None), "b starts from its own line");
+        app.composer.insert_str("for b");
+        app.composer.mode = Mode::Verb;
+        app.sel = at(&app, "a");
+        app.composer_follows();
+        assert_eq!((app.composer.text.as_str(), app.composer.re, app.composer.mode), ("half a thought", Some(7), Mode::Message));
+        assert_eq!(app.composer.caret, "half a thought".len());
+        app.sel = at(&app, "b");
+        app.composer_follows();
+        assert_eq!((app.composer.text.as_str(), app.composer.mode), ("for b", Mode::Verb));
+        // a send takes the line of the agent it goes to; the one left behind is not sent
+        app.submit();
+        assert_eq!(app.composer.text, "");
+        app.sel = at(&app, "a");
+        app.composer_follows();
+        assert_eq!(app.composer.text, "half a thought");
     }
 
     /// #1125: the shell's terminal is the agent the root names (`term_id`): a tree holding
