@@ -15,7 +15,7 @@
 //!   3. THE OPERATOR'S STOP (SIGTERM: drain, then a graceful shutdown) with a call
 //!      in flight: new work is refused `{reason:"draining"}` while the process
 //!      drains, the control surface (`ps`, `reflect`) still answers and `ps` lists
-//!      the call, the call is cancelled after the quiet window and its REST caller
+//!      the call, the call is cancelled at the quiesce limit and its REST caller
 //!      gets the settlement, the process exits 0, the port closes, the lock
 //!      releases (the next boot of the directory serves);
 //!   4. A STALE LOCK — a `lock.yaml` naming a DEAD pid — does not block a boot, nor
@@ -36,9 +36,13 @@ use std::time::Duration;
 
 pub const PROBE: Probe = Probe { id: "drain_lock", endpoints: &[], roster: &[], run: |ctx| Box::pin(main(ctx)) };
 
-/// A drain waits out the kernel's quiet window before it cancels; every wait below
-/// is bounded well past it.
+/// Every wait below that does not span a stop.
 const BOUND: Duration = Duration::from_secs(60);
+
+/// A SIGTERM stop lets the call in flight run up to the kernel's quiesce limit (95 s, #1153)
+/// before it cancels it, and the whole stop fits the kernel's 120 s budget: the waits that span
+/// a stop are bounded past that.
+const STOP_BOUND: Duration = Duration::from_secs(130);
 
 async fn port_open(port: u16) -> bool {
     tokio::time::timeout(Duration::from_secs(2), tokio::net::TcpStream::connect(("127.0.0.1", port)))
@@ -96,7 +100,7 @@ async fn sigterm_with_call(hk: &mut HostKernel, c: &mut Checks, tag: &str) -> Re
     let pid = hk.pid().ok_or("no kernel pid")?;
     let (out, ()) = {
         let h: &HostKernel = hk;
-        let bg = h.send_timeout("slow", json!({"type": "slow"}), BOUND);
+        let bg = h.send_timeout("slow", json!({"type": "slow"}), STOP_BOUND);
         let watch = async {
             let tid = running_task(h, before).await.unwrap_or(None);
             c.need(tid.is_some(), format!("{tag}: a slow call is in flight (task {})", tid.map_or("None".into(), |t| t.to_string())));
@@ -134,7 +138,7 @@ async fn sigterm_with_call(hk: &mut HostKernel, c: &mut Checks, tag: &str) -> Re
 }
 
 async fn stopped(hk: &mut HostKernel, c: &mut Checks, tag: &str) -> Result<()> {
-    let rc = hk.wait_exit(BOUND).await?;
+    let rc = hk.wait_exit(STOP_BOUND).await?;
     c.need(rc == Some(0), format!("{tag}: the process exits 0 (got {})", rc.map_or("None".into(), |r| r.to_string())));
     c.need(!port_open(hk.port).await, format!("{tag}: the port is closed"));
     Ok(())
