@@ -7159,7 +7159,13 @@ async fn a_slip_in_every_pass_counts_toward_the_retries() {
         .remove(0)
         .result;
     assert!(until_passes(&s, n).await, "the passes did not come");
-    assert_eq!(s.passes_served(), n);
+    // the passes of the slips ran their good calls and told only the bad block, each time
+    assert_eq!(s.request(n - 1).matches("[malformed call — the other calls ran]").count(), n - 1);
+    // the pass past the retries is the harness stop: a later wake-up (a reply landing) finds
+    // its reason in the history
+    if s.passes_served() > n {
+        assert!(s.request(n).contains("attempts in a row wrote malformed calls"), "{}", s.request(n));
+    }
 }
 
 /// #188 end to end: a valid call wrapped in `<tool_call>` is NOT dispatched, the
