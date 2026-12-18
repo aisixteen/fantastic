@@ -33,14 +33,14 @@ use crate::agent_loop::{run_generation, BackendConfig, GenFailure, Generation};
 use crate::provider::{Provider, ProviderError, ProviderEvent, ProviderReport, ProviderStream};
 use crate::tests::{base_kernel, mk_kernel};
 
-pub(super) use crate::tests::{H_BAD, H_DONE};
+pub(super) use crate::tests::{h_bad, h_done};
 
 pub(super) const CFG: BackendConfig = BackendConfig {
     name: "mock_backend",
     model_window: crate::constants::DEFAULT_CONTEXT_WINDOW,
 };
 /// A foreign call tag: the `default` reader fails the attempt at it.
-pub(super) const FOREIGN: &str = "Sending.\n<invoke name=\"send\">";
+pub(super) use crate::dialect::written::foreign;
 /// The internal form, foreign to a `qwen` model.
 pub(super) const DONE: &str = r#"{"name":"done","arguments":{}}"#;
 /// An answer with prose and a call (#795: an answer with no call is re-asked).
@@ -70,9 +70,9 @@ pub(super) struct Step {
 }
 
 impl Step {
-    pub(super) fn says(text: &str) -> Self {
+    pub(super) fn says(text: impl AsRef<str>) -> Self {
         Self {
-            text: text.to_string(),
+            text: text.as_ref().to_string(),
             model: "",
             report: Some(ProviderReport::default()),
             hang: false,
@@ -82,7 +82,7 @@ impl Step {
     }
 
     /// `text` as written, whatever type the request is: a call form foreign to it.
-    pub(super) fn raw(text: &str) -> Self {
+    pub(super) fn raw(text: impl AsRef<str>) -> Self {
         Self {
             raw: true,
             ..Self::says(text)
@@ -598,7 +598,7 @@ async fn each_event_has_ids() {
     let p = Scripted::new(
         PLAIN,
         vec![
-            Step::says(FOREIGN).reports(rep(1000, 30, Some(200), None)),
+            Step::says(foreign()).reports(rep(1000, 30, Some(200), None)),
             Step::says(DONE).reports(rep(1100, 5, Some(900), None)),
             Step::says("<think>only thinking</think>"),
             Step::says(DONE),
@@ -948,7 +948,7 @@ async fn refused_trace_never_fails_pass() {
     store_agent(&kernel, "tr_e7_np", "refuse_prune.tools", json!({})).await;
 
     let a = chat_on(&kernel, "tr_e7_append", "tr_e7_na", Some(PLAIN)).await;
-    let p = Scripted::new(PLAIN, vec![Step::says(FOREIGN), Step::says(ANSWER)]);
+    let p = Scripted::new(PLAIN, vec![Step::says(foreign()), Step::says(ANSWER)]);
     let (text, mid) = answered(&kernel, &a, &p, "e7_a").await;
     assert_eq!(text, ANSWER);
     let rows = store(&kernel, &a).await;
@@ -1021,7 +1021,7 @@ async fn zero_cap_writes_nothing() {
     let p = Scripted::new(
         PLAIN,
         vec![
-            Step::says(FOREIGN).reports(rep(10, 1, Some(5), None)),
+            Step::says(foreign()).reports(rep(10, 1, Some(5), None)),
             Step::says(DONE).reports(rep(10, 1, Some(5), None)),
         ],
     );
@@ -1057,7 +1057,7 @@ async fn cancelled_pass_writes_no_rows() {
     let before = traces(&kernel, &a).await;
     let rest0 = p.at_rest();
     p.push(vec![
-        Step::says(FOREIGN).reports(rep(10, 1, None, None)),
+        Step::says(foreign()).reports(rep(10, 1, None, None)),
         Step::hangs("thinking it over"),
     ]);
     let h = spawn_generate(&kernel, &a, &p, "e11_b");
@@ -1174,8 +1174,8 @@ async fn retry_and_stop_rows() {
     let p = Scripted::new(
         PLAIN,
         vec![
-            Step::says(FOREIGN).unreported(),
-            Step::says(FOREIGN).reports(rep(1000, 30, Some(200), None)),
+            Step::says(foreign()).unreported(),
+            Step::says(foreign()).reports(rep(1000, 30, Some(200), None)),
             Step::says(DONE).reports(rep(1000, 5, None, None)),
         ],
     );
@@ -1210,7 +1210,7 @@ async fn retry_and_stop_rows() {
     let tmp = TempDir::new().unwrap();
     let (kernel, a) = mk_kernel(&tmp, "tr_e13_harness").await;
     let n = 1 + crate::constants::CALL_RETRIES;
-    let p = Scripted::new(PLAIN, (0..n).map(|_| Step::says(FOREIGN)).collect());
+    let p = Scripted::new(PLAIN, (0..n).map(|_| Step::says(foreign())).collect());
     let (reason, mid) = match generate(&kernel, &a, &p, "e13_h").await {
         Ok(Generation::Stopped { reason, message_id }) => (reason, message_id),
         _ => panic!("not stopped"),
@@ -1454,21 +1454,21 @@ async fn crashed_pass_writes_no_rows() {
         // RS4, m = 2: while the re-ask streams, and before its request
         (
             "retry2_stream",
-            vec![Step::says(FOREIGN), Step::hangs("again")],
+            vec![Step::says(foreign()), Step::hangs("again")],
         ),
-        ("retry2_request", vec![Step::says(FOREIGN), Step::stalls()]),
+        ("retry2_request", vec![Step::says(foreign()), Step::stalls()]),
         // RS4, m = 3
         (
             "retry3_stream",
             vec![
-                Step::says(FOREIGN),
-                Step::says(FOREIGN),
+                Step::says(foreign()),
+                Step::says(foreign()),
                 Step::hangs("again"),
             ],
         ),
         (
             "retry3_request",
-            vec![Step::says(FOREIGN), Step::says(FOREIGN), Step::stalls()],
+            vec![Step::says(foreign()), Step::says(foreign()), Step::stalls()],
         ),
     ];
     for (point, steps) in points {
@@ -1515,7 +1515,7 @@ async fn clean_pass_exact_rows_cap_across_restarts() {
         "no entry of the type was hit yet"
     );
     // a warm pass with one retry
-    p.push(vec![Step::raw(H_BAD), Step::says(DONE)]);
+    p.push(vec![Step::raw(h_bad()), Step::says(DONE)]);
     answered(&kernel, &a, &p, "e20_retry").await;
     let rows = traces_of(&kernel, &a, "e20_retry").await;
     assert_eq!(names(&rows), ["retry", "render_warm"], "{rows:?}");

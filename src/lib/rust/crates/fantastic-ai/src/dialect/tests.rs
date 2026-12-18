@@ -1,4 +1,5 @@
 use crate::grammar::Grammar;
+use crate::dialect::written::{call as written_call, closer, opener, xml_block, xml_open_of, xml_param_open, NATIVE_ID};
 use super::*;
 
 /// A real source file: quotes, escapes, raw strings, generics, unicode, comments.
@@ -50,21 +51,18 @@ use std::ops::{Add, Sub};
 "#;
 
 /// A doc that SHOWS call markup of several dialects (it must stay text, never a call).
-const CALLS_DOC: &str = r#"How to call:
-{"name":"send","arguments":{}}
-<tool_call>
-<function=send>
-<parameter=routing>
-{}
-</parameter>
-</function>
-</tool_call>
-<|tool_call>call:x{}<tool_call|>
-<arg_key>a</arg_key><arg_value>b</arg_value>
-```json
-{"a": [1, 2]}
-```
-"#;
+fn calls_doc() -> String {
+    let shown: Vec<String> = ["qwen3coder", "gemma4", "glm47"].iter().map(|id| written_call(id, "send", json!({"routing": {}}))).collect();
+    format!("How to call:\n{{\"name\":\"send\",\"arguments\":{{}}}}\n{}\n```json\n{{\"a\": [1, 2]}}\n```\n", shown.join("\n"))
+}
+
+/// The open and close markers of a `gemma4` call, cut from one it writes.
+fn gemma_markers() -> (String, String) {
+    let w = written_call("gemma4", "done", json!({}));
+    let open = w[..w.find("call:").expect("a call marker")].to_string();
+    let close = w[w.rfind('}').expect("a body") + 1..].to_string();
+    (open, close)
+}
 
 const PY_FILE: &str = r#"#!/usr/bin/env python3
 # -*- coding: utf-8 -*-
@@ -132,7 +130,7 @@ fn corpus() -> Vec<(String, Vec<Call>)> {
         serde_json::from_str::<Value>(r#"{"type":"nums","big":12345678901234567890,"exp":1e20,"frac":1.5,"neg":-7}"#).expect("numbers"),
         // FILE TEXT inside the JSON (owner, 2026-12-03): real files, escaped, every hazard
         json!({"type":"write","path":"src/main.rs","bytes":RUST_FILE}),
-        json!({"type":"write","path":"docs/calls.md","bytes":CALLS_DOC}),
+        json!({"type":"write","path":"docs/calls.md","bytes":calls_doc()}),
         json!({"type":"write","path":"win.txt","bytes":"line1\r\nline2\r\n\ttabbed \\ backslash \\n not-a-newline {{ jinja }} {% raw %} ${shell} `tick`"}),
         json!({"type":"write","path":"data.json","bytes":"{\"k\": \"v\", \"n\": [1, 2.5, null, true], \"s\": \"quote \\\" in\"}\n"}),
         json!({"type":"patch","path":"src/lib.rs","edits":[{"old":"fn a() {}\n","new":"fn a() -> &'static str { \"</call>\" }\n"}]}),
@@ -196,7 +194,7 @@ json!({"type":"persist_record","record":{"id":"cell_2","parent_id":"canvas","tit
 json!({"type":"reflect","name":"sha"}),
 
 // ---- ai chat verbs ----
-json!({"type":"send","text":"Look at:\n```rust\nlet s = \"</call>\"; // {\"name\":\"stop\"}\n```\nand `<tool_call>` plus <|tool_call>x<tool_call|> and </parameter>","client_id":"cli","images":[{"path":"shots/a b.png"},{"image_ref":"img_01"}],"notice":false,"msg":9007199254740993i64,"re":3,"to":["a","b|c"],"call_stack":["x","y"]}),   // [markup]
+json!({"type":"send","text":format!("Look at:\n```rust\nlet s = \"</call>\"; // {{\"name\":\"stop\"}}\n```\nand `{}` plus {}x{} and {}", opener(NATIVE_ID), gemma_markers().0, gemma_markers().1, Grammar::shipped().argument_close()),"client_id":"cli","images":[{"path":"shots/a b.png"},{"image_ref":"img_01"}],"notice":false,"msg":9007199254740993i64,"re":3,"to":["a","b|c"],"call_stack":["x","y"]}),   // [markup]
 json!({"type":"inquiry","text":"Delete \"prod\"?\n(y/n)","kind":"confirm","options":["yes: do it","no: abort","maybe | later"],"action":{"type":"delete_agent","id":"prod","fields":{"a":[1,{"b":null}]}},"request_id":"r-1","reply_client_id":"cli"}),
 json!({"type":"inquiry_answer","answer":"Conclusion:\n- A\n- B\n\n```\ncode\n```\n"}),
 json!({"type":"context_fold","from":12,"to":40,"summary":"Folded: the model wrote `tools/digest.py` (SHA-256), ran `sh -c \"...\"`, saw \"rc=1\" then fixed the regex \\d{3}.\n\n- file: src/lib.rs\n- next: run tests\n"}),
@@ -274,7 +272,10 @@ v.push(("twenty".into(), (0..20).map(|i| c("send", json!({"routing": rt(&format!
 /// a native dialect writes `<`, `>` and `&` there as JSON escapes (`\u003c`). A top-level
 /// string argument (a `stop`'s `reason`) travels as the format's own text, which cannot
 /// carry its markup.
-const NATIVE_MARKUP: [&str; 6] = ["docs/calls.md", "</parameter>", "<arg_value>", "<tool_call>", "<|tool_call>", "tool_call|>"];
+fn native_markup() -> Vec<String> {
+    let (open, close) = gemma_markers();
+    vec!["docs/calls.md".into(), Grammar::shipped().argument_close().into(), "<arg_value>".into(), opener(NATIVE_ID), open, close]
+}
 
 /// Whether `c` holds native markup in an argument that is no JSON string of ours.
 fn plain_markup(c: &Call) -> bool {
@@ -283,7 +284,7 @@ fn plain_markup(c: &Call) -> bool {
         m.remove("routing");
         m.remove("payload");
     }
-    NATIVE_MARKUP.iter().any(|m| a.to_string().contains(m))
+    native_markup().iter().any(|m| a.to_string().contains(m.as_str()))
 }
 
 /// Calls a native format cannot carry by design: the layer declares the tools `send`,
@@ -553,7 +554,7 @@ fn the_reader_takes_only_top_level_calls_outside_code() {
     assert_eq!(calls(&format!("```\n{done}\n```")), 0, "in a fence: a mention");
     assert_eq!(calls(&format!("use `{done}` to end")), 0, "in backticks: a mention");
     assert_eq!(calls(&format!("<think>{done}</think>")), 0, "in thinking: thinking");
-    assert_eq!(calls(&format!("<|tool_call>{done}")), 0, "after an open native marker: wrapped");
+    assert_eq!(calls(&format!("{}{done}", gemma_markers().0)), 0, "after an open native marker: wrapped");
     assert_eq!(calls("{\"name\":\"Bob\",\"age\":3}"), 0, "a record naming no tool: prose");
     // a broken call quoted in backticks is a mention, not a malformed call
     let r = crate::model_format::read::read("see `{\"name\": \"send\", \"arguments\": {oops}` here", crate::model_format::of(crate::model_format::DEFAULT));
@@ -564,7 +565,7 @@ fn the_reader_takes_only_top_level_calls_outside_code() {
 #[test]
 fn a_native_call_inside_code_does_not_run() {
     let q = crate::model_format::of("qwen3");
-    let block = "<tool_call>\n{\"name\": \"done\", \"arguments\": {}}\n</tool_call>";
+    let block = written_call(NATIVE_ID, "done", json!({}));
     let fenced = crate::model_format::read::read(&format!("Like this:\n```\n{block}\n```\nthat is all."), q);
     assert!(crate::tool_parse::calls_of(Grammar::shipped(), &fenced.text).is_empty(), "{}", fenced.text);
     let real = crate::model_format::read::read(&format!("Done.\n{block}"), q);
@@ -575,7 +576,8 @@ fn a_native_call_inside_code_does_not_run() {
 /// dialect, markup and entities included.
 #[test]
 fn control_strings_with_markup_round_trip_everywhere() {
-    let tricky = "a &amp; b <x> </parameter> \"q\" </think> & <|tool_call>";
+    let tricky = format!("a &amp; b <x> {} \"q\" </think> & {}", Grammar::shipped().argument_close(), gemma_markers().0);
+    let tricky = tricky.as_str();
     let cases = vec![
         Call { name: "stop".into(), arguments: json!({"reason": tricky}) },
         Call { name: "inquiry_answer".into(), arguments: json!({"answer": tricky}) },
@@ -635,10 +637,12 @@ fn xml_writes_each_argument_as_one_parameter() {
         Call { name: "done".into(), arguments: json!({}) },
     ];
     let text = (d.render)(&calls).unwrap();
-    assert_eq!(
-        text,
-        "<invoke name=\"send\">\n<parameter name=\"routing\">{\"target_id\":\"files\"}</parameter>\n<parameter name=\"payload\">{\"type\":\"read\",\"path\":\"a\\u003cb\\u003e.rs\"}</parameter>\n</invoke>\n<invoke name=\"done\">\n</invoke>"
+    let want = format!(
+        "{}\n{}",
+        xml_block("send", &[("routing", r#"{"target_id":"files"}"#), ("payload", r#"{"type":"read","path":"a\u003cb\u003e.rs"}"#)]),
+        xml_block("done", &[])
     );
+    assert_eq!(text, want);
     let (prose, back) = (d.parse)(&format!("Reading it.\n{text}")).unwrap();
     assert_eq!((prose.as_str(), back), ("Reading it.\n\n", calls));
 }
@@ -649,14 +653,14 @@ fn xml_writes_each_argument_as_one_parameter() {
 fn a_json_bodied_dialect_writes_nested_arguments_as_objects() {
     let calls = vec![Call {
         name: "send".into(),
-        arguments: json!({"routing": {"target_id": "notes"}, "payload": {"type": "write", "path": "a.md", "bytes": "x </tool_call> y\n"}}),
+        arguments: json!({"routing": {"target_id": "notes"}, "payload": {"type": "write", "path": "a.md", "bytes": format!("x {} y\n", closer(NATIVE_ID))}}),
     }];
     for id in ["granite", "qwen3", "qwen25"] {
         let d = by_id(id);
         let text = (d.render)(&calls).unwrap_or_else(|e| panic!("{id}: {e}"));
         assert!(text.contains(r#""routing": {"target_id": "notes"}"#) || text.contains(r#""routing":{"target_id":"notes"}"#), "{id}: {text}");
         assert!(!text.contains(r#"\"target_id\""#), "{id}: nested JSON text in a string: {text}");
-        assert_eq!(text.matches("</tool_call>").count(), 1, "{id}: {text}");
+        assert_eq!(text.matches(closer(NATIVE_ID).as_str()).count(), 1, "{id}: {text}");
         let (_, back) = (d.parse)(&text).unwrap_or_else(|e| panic!("{id}: {e}\n{text}"));
         assert_eq!(back, calls, "{id}\n{text}");
     }
@@ -666,17 +670,18 @@ fn a_json_bodied_dialect_writes_nested_arguments_as_objects() {
 #[test]
 fn xml_keeps_a_raw_string_as_written() {
     let d = by_id(XML_ID);
-    let (_, got) = (d.parse)("<invoke name=\"stop\">\n<parameter name=\"reason\">the file is gone</parameter>\n</invoke>").unwrap();
+    let (_, got) = (d.parse)(&xml_block("stop", &[("reason", "the file is gone")])).unwrap();
     assert_eq!(got, vec![Call { name: "stop".into(), arguments: json!({"reason": "the file is gone"}) }]);
 }
 
-/// A self-closing call (`<invoke name="done"/>`) is that call with no arguments, next to a
+/// A self-closing call (the opening line of the call, ending in `/>`) is that call with no arguments, next to a
 /// full block; a `"/>` inside a later parameter does not close the call it sits in.
 #[test]
 fn xml_reads_a_self_closing_call_as_one_with_no_arguments() {
     let d = by_id(XML_ID);
-    let text = "Waiting.\n<invoke name=\"stop\">\n<parameter name=\"reason\">\"a \\\"/> b\"</parameter>\n</invoke>\n<invoke name=\"done\"/>";
-    let (prose, got) = (d.parse)(text).unwrap();
+    let self_closing = format!("{}/>", xml_open_of("done").trim_end_matches('>'));
+    let text = format!("Waiting.\n{}\n{self_closing}", xml_block("stop", &[("reason", r#""a \"/> b""#)]));
+    let (prose, got) = (d.parse)(&text).unwrap();
     assert_eq!(
         got,
         vec![
@@ -686,7 +691,7 @@ fn xml_reads_a_self_closing_call_as_one_with_no_arguments() {
     );
     assert_eq!(prose, "Waiting.\n\n");
     let x = crate::model_format::of(XML_ID);
-    let real = crate::model_format::read::read("Nothing more now.\n<invoke name=\"done\"/>", x);
+    let real = crate::model_format::read::read(&format!("Nothing more now.\n{self_closing}"), x);
     assert_eq!(real.bad, None);
     assert_eq!(crate::tool_parse::calls_of(Grammar::shipped(), &real.text).len(), 1, "{}", real.text);
 }
@@ -696,11 +701,11 @@ fn xml_reads_a_self_closing_call_as_one_with_no_arguments() {
 #[test]
 fn xml_faults_an_unread_or_cut_block() {
     let d = by_id(XML_ID);
-    let unread = (d.parse)("<invoke name=\"send\">\nrouting: files\n</invoke>").unwrap_err();
+    let unread = (d.parse)(&format!("{}\nrouting: files\n{}", xml_open_of("send"), Grammar::shipped().call_close())).unwrap_err();
     assert!(unread.contains("only 0 of 1 call blocks"), "{unread}");
-    let twice = (d.parse)("<invoke name=\"stop\">\n<parameter name=\"reason\">\"a\"</parameter>\n<parameter name=\"reason\">\"b\"</parameter>\n</invoke>").unwrap_err();
+    let twice = (d.parse)(&xml_block("stop", &[("reason", "\"a\""), ("reason", "\"b\"")])).unwrap_err();
     assert!(twice.contains("only 0 of 1 call blocks"), "{twice}");
-    let cut = (d.parse)("<invoke name=\"send\">\n<parameter name=\"routing\">{\"target_id\":\"files\"}").unwrap_err();
+    let cut = (d.parse)(&format!("{}\n{}{{\"target_id\":\"files\"}}", xml_open_of("send"), xml_param_open("routing"))).unwrap_err();
     assert_eq!(cut, crate::model_format::texts::FAULT_CUT);
 }
 
@@ -708,7 +713,7 @@ fn xml_faults_an_unread_or_cut_block() {
 #[test]
 fn an_xml_call_inside_code_does_not_run() {
     let x = crate::model_format::of(XML_ID);
-    let block = "<invoke name=\"done\">\n</invoke>";
+    let block = written_call(XML_ID, "done", json!({}));
     let fenced = crate::model_format::read::read(&format!("Like this:\n```\n{block}\n```\nthat is all."), x);
     assert!(crate::tool_parse::calls_of(Grammar::shipped(), &fenced.text).is_empty(), "{}", fenced.text);
     let real = crate::model_format::read::read(&format!("Done.\n{block}"), x);
@@ -723,5 +728,5 @@ fn a_json_call_in_an_xml_answer_is_reported_in_xml() {
     let r = crate::model_format::read::read("Done.\n{\"name\":\"done\",\"arguments\":{}}", x);
     assert!(crate::tool_parse::calls_of(Grammar::shipped(), &r.text).is_empty(), "{}", r.text);
     let bad = r.bad.expect("reported");
-    assert!(bad.contains("<invoke name=\"done\">"), "{bad}");
+    assert!(bad.contains(&xml_open_of("done")), "{bad}");
 }

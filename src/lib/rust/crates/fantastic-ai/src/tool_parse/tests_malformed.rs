@@ -11,9 +11,10 @@ use serde_json::json;
 use super::{calls_of, render_call};
 use crate::dialect::Call;
 use crate::model_format::read::read;
+use crate::tool_parse::defang;
 use crate::tool_parse::from_call::keyed;
 use crate::model_format::texts::{FAULT_NOT_A_TOOL, FAULT_NO_TARGET};
-use crate::model_format::{fill, of, DEFAULT};
+use crate::model_format::{of, DEFAULT};
 
 fn bad_of(raw: &str) -> Option<String> {
     read(raw, of(DEFAULT)).bad
@@ -98,12 +99,18 @@ fn a_trailing_fence_after_the_calls_leaves_them_dispatchable() {
     assert_eq!(bad_of(&text), None);
 }
 
-/// A native block (`<invoke …>`) BEFORE valid calls is no call of ours, and it fails the
+/// A block of the `xml` form: a native block to a chat of the default form.
+fn xml_block() -> String {
+    crate::dialect::written::call(crate::dialect::XML_ID, "x", json!({}))
+}
+
+/// A native block BEFORE valid calls is no call of ours, and it fails the
 /// whole answer (#971): the calls after it still read, none of them runs, it is re-asked.
 #[test]
 fn a_leading_invoke_block_fails_the_valid_calls_after_it() {
     let text = format!(
-        "<invoke name=\"x\"></invoke>\n{}\n{}",
+        "{}\n{}\n{}",
+        xml_block(),
         send(json!({"routing": {"target_id": "exec"}, "payload": {"type": "tail", "text": "go"}})),
         render_call(Grammar::shipped(), &Call { name: "done".into(), arguments: json!({}) })
     );
@@ -111,21 +118,22 @@ fn a_leading_invoke_block_fails_the_valid_calls_after_it() {
     assert_eq!(calls.len(), 2, "{calls:?}");
     assert_eq!((calls[0].name.as_str(), calls[1].name.as_str()), ("send", "done"));
     let bad = bad_of(&text).expect("re-asked");
-    assert!(bad.ends_with("your block:\n\u{FF1C}invoke name=\"x\"></invoke>"), "{bad}");
+    assert!(bad.ends_with(&format!("your block:\n{}", defang(Grammar::shipped(), &xml_block()))), "{bad}");
 }
 
-/// Both at once: an `<invoke …>` block before the calls and a fence after them. The calls
+/// Both at once: a native block before the calls and a fence after them. The calls
 /// still read, in order, and the block is reported (#971).
 #[test]
 fn a_leading_invoke_block_and_a_trailing_fence_together() {
     let text = format!(
-        "<invoke name=\"x\"></invoke>\n{}\n{}\n```\n",
+        "{}\n{}\n{}\n```\n",
+        xml_block(),
         send(json!({"routing": {"target_id": "exec"}, "payload": {"type": "tail", "text": "go"}})),
         render_call(Grammar::shipped(), &Call { name: "done".into(), arguments: json!({}) })
     );
     let calls = calls_of(Grammar::shipped(), &text);
     assert_eq!(calls.len(), 2, "{calls:?}");
-    assert!(bad_of(&text).is_some_and(|b| b.ends_with("your block:\n\u{FF1C}invoke name=\"x\"></invoke>")));
+    assert!(bad_of(&text).is_some_and(|b| b.ends_with(&format!("your block:\n{}", defang(Grammar::shipped(), &xml_block())))));
 }
 
 // ── the same cases, in a model's own (native) form ───────────────────────────────────
@@ -141,6 +149,11 @@ fn native_bad(id: &str, raw: &str) -> Option<String> {
 
 fn call_of(name: &str, arguments: serde_json::Value) -> Call {
     Call { name: name.into(), arguments }
+}
+
+/// A block of the `qwen3` dialect whose body is not JSON.
+fn broken_native() -> String {
+    format!("{}\n{{\"name\": \"send\", \"arguments\": {{oops}}\n{}", crate::dialect::written::opener("qwen3"), crate::dialect::written::closer("qwen3"))
 }
 
 const NATIVE: [&str; 4] = ["qwen3", "qwen3coder", "glm47", "deepseek_v3"];
@@ -203,8 +216,8 @@ fn every_broken_native_call_gets_its_own_report() {
 /// or skips it, and the layer names the block no call came out of.
 #[test]
 fn an_unparsable_native_block_is_reported() {
-    let raw = "<tool_call>\n{\"name\": \"send\", \"arguments\": {oops}\n</tool_call>";
-    let r = read(raw, of("qwen3"));
+    let raw = broken_native();
+    let r = read(&raw, of("qwen3"));
     assert!(calls_of(Grammar::shipped(), &r.text).is_empty(), "{r:?}");
     assert!(!r.open && !r.cut, "{r:?}");
     let bad = r.bad.expect("reported");
@@ -217,7 +230,7 @@ fn an_unparsable_native_block_is_reported() {
 #[test]
 fn a_good_block_and_an_unparsable_one_are_reported() {
     let good = native("qwen3", &[call_of("done", json!({}))]);
-    let raw = format!("{good}\n<tool_call>\n{{\"name\": \"send\", \"arguments\": {{oops}}\n</tool_call>");
+    let raw = format!("{good}\n{}", broken_native());
     let r = read(&raw, of("qwen3"));
     // the good block runs; only the broken one is told, and that one call ran
     assert_eq!(r.bad, None, "{r:?}");

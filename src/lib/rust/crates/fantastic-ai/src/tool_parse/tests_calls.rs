@@ -134,12 +134,13 @@ fn a_call_in_a_wrapper_is_not_dispatched() {
         let call = render_call(g, &c(g, "done", json!({})));
         assert_eq!(calls_of(g, &call).len(), 1);
         // only the form's own markers wrap; any other tag is prose (#1243)
-        for wrapper in ["tool_call", "think"] {
+        let native = crate::dialect::written::opener(crate::dialect::written::NATIVE_ID);
+        for wrapper in [native.trim_matches(|c| c == '<' || c == '>'), "think"] {
             let text = format!("<{wrapper}>\n{call}\n</{wrapper}>");
             assert!(calls_of(g, &text).is_empty(), "{wrapper}");
             assert!(markup::scan(g, &text).iter().all(|s| s.wrapper.is_some()), "{wrapper}");
         }
-        for prose in ["function_calls", "tool_use", "div", "x"] {
+        for prose in ["section", "aside", "div", "x"] {
             let text = format!("<{prose}>\n{call}\n</{prose}>");
             assert_eq!(calls_of(g, &text).len(), 1, "{prose}");
             assert!(markup::scan(g, &text).iter().all(|s| s.wrapper.is_none()), "{prose}");
@@ -153,7 +154,7 @@ fn a_call_in_a_wrapper_is_not_dispatched() {
 fn a_call_in_code_is_still_read_but_the_wrapper_in_code_is_not_one() {
     for g in sets() {
         let call = render_call(g, &c(g, "done", json!({})));
-        let text = format!("`<tool_call>` then\n{call}");
+        let text = format!("`{}` then\n{call}", crate::dialect::written::opener(crate::dialect::written::NATIVE_ID));
         assert_eq!(calls_of(g, &text).len(), 1);
     }
 }

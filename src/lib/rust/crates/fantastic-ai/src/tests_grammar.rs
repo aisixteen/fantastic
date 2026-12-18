@@ -18,9 +18,11 @@ use crate::tool_parse::{calls_of, ROUTING, TOOLS};
 fn the_shipped_set_loads_and_writes_todays_form() {
     let g = Grammar::load(SHIPPED).expect("the shipped set loads");
     assert_eq!((g.think_open(), g.think_close()), ("<think>", "</think>"));
+    let shipped: Value = serde_json::from_str(SHIPPED).expect("the shipped set is JSON");
+    let tag = |k: &str| shipped["xml"][k].as_str().expect("a tag").to_string();
     assert_eq!(
         [g.call_open(), g.name_close(), g.call_close(), g.argument_open(), g.argument_close()],
-        ["<invoke name=\"", "\">", "</invoke>", "<parameter name=\"", "</parameter>"]
+        [tag("call_open"), tag("name_close"), tag("call_close"), tag("argument_open"), tag("argument_close")]
     );
     assert_eq!(g.tools(), TOOLS);
     assert_eq!(g.routes(), ROUTING);
@@ -71,14 +73,14 @@ fn a_header_set_that_cannot_be_read_back_is_refused() {
 #[test]
 fn a_duplicated_tag_is_refused() {
     assert_eq!(
-        refused(&with("xml.argument_close", json!("</invoke>"))),
+        refused(&with("xml.argument_close", json!(Grammar::shipped().call_close()))),
         GrammarError::Duplicate("xml.call_close".into(), "xml.argument_close".into())
     );
 }
 
 #[test]
 fn a_tag_that_is_a_prefix_of_another_is_refused() {
-    assert_eq!(refused(&with("think.open", json!("<invoke"))), GrammarError::Prefix("think.open".into(), "xml.call_open".into()));
+    assert_eq!(refused(&with("think.open", json!(&Grammar::shipped().call_open()[..4]))), GrammarError::Prefix("think.open".into(), "xml.call_open".into()));
 }
 
 #[test]
@@ -88,16 +90,22 @@ fn colliding_open_and_close_tags_are_refused() {
 
 #[test]
 fn a_char_that_breaks_escaping_is_refused() {
+    let g = Grammar::shipped();
+    let inside = |tag: &str, c: char| {
+        let mut v = tag.to_string();
+        v.insert(tag.len() - 1, c);
+        v
+    };
     for (entry, v, c) in [
-        ("think.open", "<th\\ink>", '\\'),
-        ("xml.call_close", "</inv`oke>", '`'),
-        ("xml.argument_close", "</param{>", '{'),
+        ("think.open", "<th\\ink>".to_string(), '\\'),
+        ("xml.call_close", inside(g.call_close(), '`'), '`'),
+        ("xml.argument_close", inside(g.argument_close(), '{'), '{'),
         // a value is searched for this tag: compact JSON writes `a` outside a string
-        ("xml.call_open", "a<invoke name=\"", 'a'),
+        ("xml.call_open", format!("a{}", g.call_open()), 'a'),
         // a name runs up to this delimiter, and a name may hold `x`
-        ("xml.name_close", "x>", 'x'),
+        ("xml.name_close", "x>".to_string(), 'x'),
         // a name is an identifier
-        ("tools.done", "all-done", '-'),
+        ("tools.done", "all-done".to_string(), '-'),
     ] {
         assert_eq!(refused(&with(entry, json!(v))), GrammarError::Escaping(entry.into(), c), "{entry}");
     }
@@ -244,10 +252,11 @@ fn a_shipped_text_reads_in_set_b() {
         in_set(b, r#"<think>x</think> {"name":"send","arguments":{"routing":{"target_id":"a"},"payload":{"type":"t","id":"\"done\""}}}"#),
         r#"<ponder>x</ponder> {"tool_name":"send","args":{"route":{"dest":"a"},"body":{"type":"t","ref":"\"finish\""}}}"#
     );
-    assert_eq!(
-        in_set(b, "<invoke name=\"done\">\n<parameter name=\"routing\">{}</parameter>\n</invoke>"),
-        "<call tool=\"finish\">\n<arg key=\"route\">{}</arg>\n</call>"
-    );
+    let s = Grammar::shipped();
+    let block = |g: &Grammar, tool: &str, arg: &str| {
+        format!("{}{tool}{}\n{}{arg}{}{{}}{}\n{}", g.call_open(), g.name_close(), g.argument_open(), g.name_close(), g.argument_close(), g.call_close())
+    };
+    assert_eq!(in_set(b, &block(s, "done", "routing")), block(b, "finish", "route"));
     let shipped = "<think>{\"name\":\"done\"}</think>";
     assert_eq!(in_set(Grammar::shipped(), shipped), shipped);
 }
@@ -359,8 +368,9 @@ fn the_source_check_finds_a_planted_literal() {
     assert!(!got.is_empty() && got.iter().all(|l| l.starts_with("planted.rs: ") && l.ends_with(&format!("in: \"{tag}\""))), "{got:?}");
     assert!(got.iter().any(|l| l.contains(&format!("`{tag}`"))));
     assert!(literals_in("clean.rs", "fn f() {}\n", &tags).is_empty());
-    let code = code_of("fn f() -> &'static str {\n    \"</invoke>\"\n}\n// \"<think>\" in a comment\n#[cfg(test)]\nmod tests {\n    const T: &str = \"<think>\";\n}\n");
-    assert!(code.contains("</invoke>") && !code.contains("<think>"));
+    let closer = Grammar::shipped().call_close();
+    let code = code_of(&format!("fn f() -> &'static str {{\n    \"{closer}\"\n}}\n// \"<think>\" in a comment\n#[cfg(test)]\nmod tests {{\n    const T: &str = \"<think>\";\n}}\n"));
+    assert!(code.contains(closer) && !code.contains("<think>"));
 }
 
 // ─── record-aware: the set a chat reads in (#709 item 2) ──────────────────────
