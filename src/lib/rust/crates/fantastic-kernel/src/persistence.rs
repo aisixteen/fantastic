@@ -1108,7 +1108,7 @@ async fn flush_records(
     if failed.is_empty() {
         Ok(())
     } else {
-        Err(format!("records not written: {}", failed.join(", ")))
+        Err(crate::refusal::text("persistence.records_not_written", &[("ids", &failed.join(", "))]))
     }
 }
 

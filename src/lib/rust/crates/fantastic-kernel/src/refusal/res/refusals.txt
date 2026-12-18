@@ -477,6 +477,9 @@ lock.yaml malformed
 @@ persistence.escapes_root
 fs: path {path} escapes root
 
+@@ persistence.records_not_written
+records not written: {ids}
+
 @@ persistence.not_a_mapping
 not a YAML mapping
 
