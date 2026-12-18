@@ -351,8 +351,9 @@ pub(crate) fn unread_count(kernel: &Kernel, self_id: &AgentId) -> usize {
 /// AT BOOT (#795), as a step: the messages the store holds after the last answer —
 /// stored, acked, never read by a pass because the process stopped first — go back on
 /// the unread list, so the next wake reads them. Read from the store's tail; the
-/// conversation is not loaded. The next step gets how many came back, or the store's
-/// refusal of the read.
+/// conversation is not loaded. The next step gets how many MESSAGES came back (a stored
+/// notice — the harness's own text, a restart notice among them — goes back on the list
+/// but is not counted), or the store's refusal of the read.
 pub(crate) async fn restore_unread<R, F, Fut>(kernel: &Arc<Kernel>, self_id: &AgentId, rec: R, next: F)
 where
     R: Send + 'static,
@@ -368,7 +369,8 @@ where
 }
 
 /// The messages among the store's tail `rows` (newest first) that no pass read, put
-/// back on the unread list; how many.
+/// back on the unread list; how many of them are messages (notices are not counted: a
+/// restart notice left unread is never told again as a message, #1153).
 fn unread_back(kernel: &Kernel, self_id: &AgentId, rows: &[Value]) -> usize {
     let mut back: Vec<Arrival> = Vec::new();
     for r in rows {
@@ -405,7 +407,7 @@ fn unread_back(kernel: &Kernel, self_id: &AgentId, rows: &[Value]) -> usize {
         });
     }
     back.reverse();
-    let n = back.len();
+    let n = back.iter().filter(|a| !a.notice).count();
     let state = state_for(kernel, self_id);
     {
         let mut life = state.life.lock().expect("life poisoned");
@@ -434,6 +436,20 @@ mod tests_owed {
         assert_eq!(open_of(&kernel, &id), 1);
         drop(o);
         assert_eq!(open_of(&kernel, &id), 0, "a cancelled arrival leaks no debt");
+    }
+
+    /// #1153: a restart notice left unread goes back on the list but is not counted as a
+    /// message, so the next restart does not tell it again as one.
+    #[test]
+    fn an_unread_notice_is_put_back_but_not_counted_as_a_message() {
+        let kernel = Arc::new(Kernel::new());
+        let id = AgentId::from("unread_count_probe");
+        let rows = vec![
+            json!({"id": 3, "role": "user", "kind": "notice", "content": "a notice"}),
+            json!({"id": 2, "role": "user", "content": "a message", "attributes": {"source": "p"}}),
+        ];
+        assert_eq!(unread_back(&kernel, &id, &rows), 1, "only the message counts");
+        assert_eq!(unread_count(&kernel, &id), 2, "both are read by the next pass");
     }
 
     #[test]
