@@ -495,12 +495,13 @@ mod tests {
     /// thought marker only, no cut marker.
     #[test]
     fn old_correction_is_a_plain_block() {
-        let before = "Sending.\n<function=send>";
-        let mut a = row(30, "assistant", before);
+        let opener = crate::dialect::written::opener(crate::dialect::XML_ID);
+        let before = format!("Sending.\n{opener}");
+        let mut a = row(30, "assistant", &before);
         a["thinking"] = json!("t".repeat(28));
-        let malformed =
-            "[reply to - · - - · ↑30]\n[malformed call — nothing ran] line 2, col 1:\n  \
-                         <function=send>\n  ^~~~~~~~~~~~~~~ not a call tag\n";
+        let malformed = format!(
+            "[reply to - · - - · ↑30]\n[malformed call — nothing ran] line 2, col 1:\n  {opener}\n  ^~~~~~~~~~~~~~~ not a call tag\n");
+        let malformed = malformed.as_str();
         let unsupported =
             "[reply to - · - - · ↑30]\n[unsupported tag — not read] line 1, col 1:\n  \
                            <b>\n  ^~~ `<b>` is not part of the call grammar — delete it\n";

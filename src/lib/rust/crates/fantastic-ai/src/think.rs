@@ -518,11 +518,12 @@ mod tests {
     #[test]
     fn a_native_call_block_holds_a_think_closer_as_text() {
         // a `</think>` inside a native call's value is the value's text, not a thought's end
-        let t = "<think>plan</think>do it <tool_call>{\"name\":\"send\",\"arguments\":{\"payload\":\"a </think> b\"}}</tool_call>";
+        let native = crate::dialect::written::call(crate::dialect::written::NATIVE_ID, "send", serde_json::json!({"payload": "a </think> b"}));
+        let t = &format!("<think>plan</think>do it {native}");
         assert_eq!(without_thinking(g(), t), &t["<think>plan</think>".len()..]);
         assert_eq!(thinking_fields(g(), t)["thinking"], "plan");
-        let gemma = "<|tool_call>call:x{v:\"</think>\"}<tool_call|>";
-        assert_eq!(without_thinking(g(), gemma), gemma);
+        let gemma = &crate::dialect::written::call("gemma4", "send", serde_json::json!({"payload": "</think>"}));
+        assert_eq!(without_thinking(g(), gemma), *gemma);
     }
 
     #[test]
@@ -547,7 +548,7 @@ mod tests {
     fn text_before_a_stray_closer_is_thinking() {
         // a reasoning channel split early: the rest of the thought, a call it quotes
         // and its closer arrive as content after the wrapped part
-        let quoted = "<tool_call>{\"name\": \"send\"}</tool_call>";
+        let quoted = crate::dialect::written::call(crate::dialect::written::NATIVE_ID, "send", serde_json::json!({}));
         let text =
             format!("<think>part one</think> part two quotes {quoted}\n</think>\n\nanswer");
         assert_eq!(without_thinking(g(), &text), "answer");
