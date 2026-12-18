@@ -3,7 +3,6 @@
 //! (`fantastic_io_bridge::leg`): how an admitted frame becomes the leg's own call.
 
 pub use fantastic_io_bridge::leg::{InboundCall, InboundEmit, InboundStateSubscribe, InboundWatch, OnwardCall};
-pub use fantastic_kernel::inquiry::{AnswerInquiry, Inquiries, Inquiry};
 use schemars::JsonSchema;
 use serde::Deserialize;
 
@@ -19,7 +18,4 @@ fantastic_kernel::verbs! {
     "inbound_emit" => InboundEmit,
     "inbound_watch" => InboundWatch,
     "inbound_state_subscribe" => InboundStateSubscribe,
-    "inquiry" => Inquiry,
-    "inquiries" => Inquiries,
-    "answer_inquiry" => AnswerInquiry,
 }

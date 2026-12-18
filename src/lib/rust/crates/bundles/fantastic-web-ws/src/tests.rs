@@ -62,7 +62,7 @@ async fn unknown_verb_is_unhandled_refusal() {
         assert!(
             error.contains(
                 "ws answers: get_routes, inbound_call, inbound_emit, inbound_watch, \
-                 inbound_state_subscribe, inquiry, inquiries, answer_inquiry"
+                 inbound_state_subscribe"
             ),
             "{error}"
         );

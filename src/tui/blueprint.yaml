@@ -314,9 +314,6 @@ agents:
               sidebar: {call: ["*"]}
               # the person's answer to a chat's question: the page sends it, never a chat (#918)
               user: {call: [answer_inquiry]}
-              # the questions held on this leg: the page lists them, answers them and follows
-              # their events (#1260)
-              canvas_ws: {call: [inquiries, answer_inquiry, watch]}
               # the '+' popup's coding agents: the one line the `programs` agent runs
               programs: {call: [run, status, watch]}
               exec: {call: [status, watch]}
@@ -404,8 +401,6 @@ agents:
           # the person's questions for its chats (`inquiry`, `inquiries`: it holds them to
           # hand them down); the person's page answers them (`canvas_ws`)
           user: {call: [inquiry, inquiries]}
-          # the same for the page's leg, where the person's page shows them (#1260)
-          canvas_ws: {call: [inquiry, inquiries]}
           # the one line that finds the coding agents on the person's login PATH
           programs: {call: [run]}
           # the canvas `spawn` loads a set-up's tree

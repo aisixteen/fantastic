@@ -8,8 +8,6 @@
 //! - `reflect` — identity + the URL pattern this surface mounts + leg posture
 //! - `get_routes` — declares `{routes:[{kind:"websocket", path:"/{host_id}/ws"}]}`
 //!   (the catch-all), or the record's `route` literal when set
-//! - `inquiry` / `inquiries` / `answer_inquiry` — the person's questions held on this
-//!   leg (the page the person is on); the page shows them and answers
 //! - `inbound_call` / `inbound_emit` / `inbound_watch` / `inbound_state_subscribe`
 //!   — the INBOUND half (`fantastic_io_bridge::leg`): the socket loop hands
 //!   each admitted frame to this leg, which acts AS ITSELF, gated as the leg
@@ -72,14 +70,6 @@ async fn serve(
         verbs::Call::InboundWatch(a) => (Some(fantastic_io_bridge::leg::watch(a, kernel).await), None),
         verbs::Call::InboundStateSubscribe(a) => {
             (Some(fantastic_io_bridge::leg::state_subscribe(a, agent_id, kernel)), None)
-        }
-        // THE PERSON'S INQUIRIES on the page's leg: held on its record, listed, answered
-        // (the kernel's `inquiry` module; the page draws them from `inquiries` and the
-        // leg's `inquiry_opened` / `inquiry_closed` events)
-        verbs::Call::Inquiry(a) => (Some(fantastic_kernel::inquiry::ask(agent_id, a, kernel).await), None),
-        verbs::Call::Inquiries(a) => (Some(fantastic_kernel::inquiry::list(agent_id, &a, kernel)), None),
-        verbs::Call::AnswerInquiry(a) => {
-            (Some(fantastic_kernel::inquiry::answer(agent_id, a, kernel).await), None)
         }
     }
 }
