@@ -4,7 +4,7 @@
 //! via `load_blob`/`persist_blob` — nothing to wire; a write failfasts only when
 //! the loader has no store, reads are empty until then):
 //!
-//! - `schedules.yaml` — a YAML sequence of `{id, target, payload, interval_seconds, created_at, next_run, run_count, paused, timeout?, at?, tz?}`
+//! - `schedules.yaml` — a YAML sequence of `{id, target, payload, interval_seconds, created_at, next_run, run_count, paused, timeout?, at?, tz?, only_if?}`
 //!   (`at` + `tz`: a daily wall-clock schedule; its `next_run` is the next `at` in `tz`, not `now + interval`)
 //! - `schedule_events.yaml` — a YAML STREAM, one `---` document per `schedule_fired`
 //!   event, ring-trimmed to `HISTORY_MAX`.
@@ -529,7 +529,7 @@ async fn tick_loop(agent_id: AgentId, kernel: Arc<Kernel>) {
                 // the next tick. The loop is the scheduler's own task, so every
                 // fire is the scheduler's send.
                 for sch in &due {
-                    fire_one(&agent_id, &kernel, sch, None).await;
+                    fire_if(&agent_id, &kernel, sch).await;
                 }
                 continue;
             }
@@ -566,8 +566,12 @@ fn sched_payload(sch: &Value) -> Value {
 }
 
 fn fire_item(agent_id: &AgentId, kernel: &Arc<Kernel>, sch: &Value) -> Item {
-    let target = sched_target(sch);
-    let mut payload = sched_payload(sch);
+    call_item(agent_id, kernel, sch, &sched_target(sch), sched_payload(sch))
+}
+
+/// The call a schedule makes for `target` + `payload` — a fire, or its `only_if` check —
+/// bounded by the schedule's `fire_timeout`.
+fn call_item(agent_id: &AgentId, kernel: &Arc<Kernel>, sch: &Value, target: &str, mut payload: Value) -> Item {
     // EVERY CALL NAMES ITS CLIENT (#920): a fire to a verb that requires one and whose
     // stored payload names none is the scheduler's own, as an AI's call is its pass's
     if let Some(p) = payload.as_object_mut() {
@@ -578,12 +582,65 @@ fn fire_item(agent_id: &AgentId, kernel: &Arc<Kernel>, sch: &Value) -> Item {
             p.insert("client_id".to_string(), json!(agent_id.as_str()));
         }
     }
-    let mut item = Item::new(AgentId::from(target.as_str()), payload);
+    let mut item = Item::new(AgentId::from(target), payload);
     // the stored `fire_timeout` (a number, declared by the record) bounds the fire
     if let Some(t) = sch.get("fire_timeout").and_then(Value::as_f64) {
         item = item.with_timeout(t);
     }
     item
+}
+
+/// Whether a check's reply says "go": a non-empty array at the top level, or under the
+/// reply's first array-valued key, or a true boolean / a true `ok`.
+fn check_passes(reply: &Value) -> bool {
+    match reply {
+        Value::Array(a) => !a.is_empty(),
+        Value::Bool(b) => *b,
+        Value::Object(o) => match o.values().find_map(Value::as_array) {
+            Some(a) => !a.is_empty(),
+            None => o.get("ok").and_then(Value::as_bool) == Some(true),
+        },
+        _ => false,
+    }
+}
+
+/// A due schedule's fire, behind its `only_if` when it has one: the check goes out AS THE
+/// SCHEDULER, acked at once, and the fire starts only from the check's settle — nothing
+/// waits, so no other schedule is held. A check that errors (or is refused) fires nothing
+/// this tick and is logged once.
+async fn fire_if(agent_id: &AgentId, kernel: &Arc<Kernel>, sch: &Value) {
+    let Some(cond) = sch.get("only_if").filter(|c| c.is_object()) else {
+        fire_one(agent_id, kernel, sch, None).await;
+        return;
+    };
+    let target = cond["target"].as_str().unwrap_or_default().to_string();
+    let item = call_item(agent_id, kernel, sch, &target, cond["payload"].clone());
+    let (id, k, s) = (agent_id.clone(), Arc::clone(kernel), sch.clone());
+    let ack = kernel
+        .call(item, move |out| async move {
+            checked(&id, &k, &s, out).await;
+        })
+        .await;
+    if ack.status != Status::Accepted {
+        checked(agent_id, kernel, sch, ack).await;
+    }
+}
+
+/// A check settled: the fire starts when the reply is "go"; an error reply is logged.
+async fn checked(agent_id: &AgentId, kernel: &Arc<Kernel>, sch: &Value, out: fantastic_kernel::Outcome) {
+    let failed = out.status != Status::Completed || fantastic_kernel::refusal::error_text(&out.result).is_some();
+    if failed {
+        let (_, error) = fire_outcome(out.status, out.result);
+        let why = error.as_str().map_or_else(|| TEXTS.text("only_if_error_reply").to_string(), str::to_string);
+        log_line(TEXTS.render(
+            "only_if_failed",
+            &[("scheduler", agent_id.as_str()), ("schedule", sch["id"].as_str().unwrap_or_default()), ("why", &why)],
+        ));
+        return;
+    }
+    if check_passes(&out.result) {
+        fire_one(agent_id, kernel, sch, None).await;
+    }
 }
 
 /// One fire's `(result, error)` pair for the `schedule_fired` event.
@@ -819,6 +876,9 @@ async fn schedule_reply(agent_id: &AgentId, a: verbs::Schedule, kernel: &Arc<Ker
     }
     if let Some(t) = timeout {
         sch["fire_timeout"] = t;
+    }
+    if let Some(c) = a.only_if {
+        sch["only_if"] = json!({"target": c.target, "payload": c.payload});
     }
     let mut schedules = load_schedules(agent_id, kernel).await;
     schedules.push(sch.clone());

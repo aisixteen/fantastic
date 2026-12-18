@@ -28,6 +28,18 @@ Seconds between fires.
 @@ verb.schedule.fire_timeout
 Seconds each fire may take; absent = wait forever. Not `timeout`, which is a call's own routing field.
 
+@@ verb.schedule.only_if
+A check the tick sends first, as the scheduler and asynchronously: the schedule fires only when the reply is non-empty (a non-empty array at the top level or under its first array-valued key, or a true boolean or `ok`). An error reply fires nothing this tick and is logged. Absent = every tick fires. `tick_now` does not check.
+
+@@ verb.schedule.only_if.target
+The agent the check calls.
+
+@@ verb.schedule.only_if.payload
+The check call: an object whose `type` is any verb `target` answers, with that verb's arguments.
+
+@@ verb.schedule.only_if.payload.type
+The verb the check target answers.
+
 @@ verb.unschedule
 Remove one schedule. Returns {removed:bool, schedule_id}.
 

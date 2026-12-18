@@ -58,6 +58,7 @@ struct ProbeBundle {
 
 fantastic_kernel::stand_in_verbs!(probe_verbs {
     HitV "hit" { block: Option<f64> },
+    CheckV "check" { reply: Option<serde_json::Value> },
     SendV "send" { text: Option<String>, client_id: String },
 });
 
@@ -102,6 +103,8 @@ impl Handler for ProbeBundle {
                 }
                 Ok(Some(json!({"hit": agent_id.as_str()})))
             }
+            // A CHECK: answers whatever `reply` it was given
+            probe_verbs::Call::CheckV(c) => Ok(Some(c.reply.unwrap_or(Value::Null))),
             // AN AI'S ACCEPT, as ai-core answers it: the message is stored and
             // acked at once; its pass runs on, on its own, long after
             probe_verbs::Call::SendV(send) => {
@@ -1774,4 +1777,55 @@ async fn schedule_at_a_daily_time() {
     assert_eq!(lone["reason"], "bad_arg", "{lone}");
     let listed = call(json!({"type": "list"})).await;
     assert_eq!(listed["schedules"].as_array().unwrap().len(), 2, "{listed}");
+}
+
+/// Run a schedule `target` hit behind `only_if` (the `chk` probe asked `check_payload`)
+/// for ~1.6s and say whether `tgt` was hit.
+async fn only_if_fires(check_target: &str, check_payload: Value) -> bool {
+    let tmp = TempDir::new().unwrap();
+    let (kernel, sch, hits) = mk_probed(&tmp, &["tgt", "chk"], None, true).await;
+    let r = schedule(
+        &kernel,
+        &sch,
+        "tgt",
+        1,
+        json!({"only_if": {"target": check_target, "payload": check_payload}}),
+    )
+    .await;
+    assert!(r.get("error").is_none(), "{r}");
+    let _ = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(sch.clone(), json!({"type": "boot"}))]).await;
+    let fired = wait_for(|| hits.has("tgt"), 1.8).await;
+    stop_tick(&kernel, &sch).await;
+    fired
+}
+
+#[tokio::test]
+async fn only_if_true_fires() {
+    assert!(only_if_fires("chk", json!({"type": "check", "reply": {"tasks": [{"id": 1}]}})).await);
+    assert!(only_if_fires("chk", json!({"type": "check", "reply": [1]})).await);
+    assert!(only_if_fires("chk", json!({"type": "check", "reply": {"ok": true}})).await);
+}
+
+#[tokio::test]
+async fn only_if_false_does_not_fire() {
+    assert!(!only_if_fires("chk", json!({"type": "check", "reply": {"tasks": []}})).await);
+    assert!(!only_if_fires("chk", json!({"type": "check", "reply": {"ok": false}})).await);
+    assert!(!only_if_fires("chk", json!({"type": "check"})).await);
+}
+
+#[tokio::test]
+async fn only_if_error_does_not_fire() {
+    assert!(!only_if_fires("chk", json!({"type": "no_such_verb"})).await);
+    assert!(!only_if_fires("chk", json!({"type": "check", "reply": {"error": "boom"}})).await);
+}
+
+#[tokio::test]
+async fn a_schedule_without_only_if_still_fires() {
+    let tmp = TempDir::new().unwrap();
+    let (kernel, sch, hits) = mk_probed(&tmp, &["tgt"], None, true).await;
+    let r = schedule(&kernel, &sch, "tgt", 1, json!({})).await;
+    assert!(r.get("error").is_none(), "{r}");
+    let _ = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(sch.clone(), json!({"type": "boot"}))]).await;
+    assert!(wait_for(|| hits.has("tgt"), 1.8).await);
+    stop_tick(&kernel, &sch).await;
 }
