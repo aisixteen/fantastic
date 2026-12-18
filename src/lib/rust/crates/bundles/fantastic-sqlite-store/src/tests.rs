@@ -655,3 +655,161 @@ async fn search_is_case_insensitive_in_cyrillic_and_at_any_length() {
     assert_eq!(hits("OK").await, vec![ids[1].clone()], "two letters");
     assert!(hits("львів").await.is_empty());
 }
+
+thread_local! {
+    /// How many documents this thread has parsed out of the file.
+    pub(crate) static DOCS_PARSED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+fn docs_parsed() -> usize {
+    DOCS_PARSED.with(std::cell::Cell::get)
+}
+
+/// An in-memory store of `n` rows for `owner`: ids 1..=n, `kind` from `kinds` in turn, a heavy body each.
+fn seeded(owner: &str, n: i64, kinds: &[&str]) -> Connection {
+    let c = Connection::open_in_memory().unwrap();
+    c.execute_batch(SCHEMA).unwrap();
+    let rows: Vec<Row> = (1..=n)
+        .map(|i| rec(json!({"id": i, "kind": kinds[(i as usize) % kinds.len()], "content": "x".repeat(2000)})))
+        .collect();
+    Db(&c).insert(owner, &rows).unwrap();
+    c
+}
+
+#[test]
+fn prune_picks_its_ids_in_sql_and_loads_no_document() {
+    let c = seeded("o", 200, &["call", "settle", "clear"]);
+    let db = Db(&c);
+    let wanted: HashSet<i64> = [150, 151, 152, 9999].into_iter().collect();
+    let keep = [json!("clear")];
+    let before = docs_parsed();
+    let doomed = db.doomed("o", Some(100), &wanted, &keep).unwrap();
+    assert_eq!(docs_parsed(), before, "the doomed ids come from the index, no document is read");
+    // the rule, spelled out over the rows
+    let want: HashSet<i64> = (1..=200)
+        .filter(|i| (*i as usize) % 3 != 2)
+        .filter(|i| *i < 100 || wanted.contains(i))
+        .collect();
+    assert_eq!(doomed, want);
+    // another owner's rows are never touched
+    assert!(db.doomed("other", Some(100), &wanted, &keep).unwrap().is_empty());
+}
+
+#[test]
+fn prune_keep_holds_for_null_and_missing_kinds() {
+    let c = Connection::open_in_memory().unwrap();
+    c.execute_batch(SCHEMA).unwrap();
+    let rows: Vec<Row> = vec![
+        rec(json!({"id": 1, "kind": "a", "content": "t"})),
+        rec(json!({"id": 2, "content": "t"})),
+        rec(json!({"id": 3, "kind": null, "content": "t"})),
+        rec(json!({"id": 4, "kind": 7, "content": "t"})),
+        rec(json!({"id": 5, "kind": "b", "content": "t"})),
+    ];
+    Db(&c).insert("o", &rows).unwrap();
+    let db = Db(&c);
+    let none = HashSet::new();
+    let ids = |keep: &[Value]| {
+        let mut v: Vec<i64> = db.doomed("o", Some(99), &none, keep).unwrap().into_iter().collect();
+        v.sort_unstable();
+        v
+    };
+    assert_eq!(ids(&[]), [1, 2, 3, 4, 5]);
+    assert_eq!(ids(&[json!("a")]), [2, 3, 4, 5]);
+    assert_eq!(ids(&[Value::Null]), [1, 4, 5], "a missing kind and a null kind are the same");
+    assert_eq!(ids(&[json!("a"), Value::Null, json!(7)]), [5]);
+}
+
+#[test]
+fn a_marker_is_found_in_the_index_and_a_page_reads_only_its_own_rows() {
+    let c = seeded("o", 5000, &["call", "settle", "clear"]);
+    let db = Db(&c);
+    let before = docs_parsed();
+    assert_eq!(db.marker("o", "clear").unwrap(), Some(5000));
+    assert_eq!(db.marker("o", "none").unwrap(), None);
+    assert_eq!(db.marker("other", "clear").unwrap(), None);
+    let (page, total) = db.ids_page("o", (Some(10), None), Some(&["call".to_string()]), false, Some(7)).unwrap();
+    assert_eq!((page.len(), total), (7, 1663));
+    let (page, total) = db.ids_page("o", (None, Some(100)), None, true, Some(3)).unwrap();
+    assert_eq!((page, total), (vec![99, 98, 97], 99));
+    assert_eq!(docs_parsed(), before, "markers and pages are ids from the index, no document");
+}
+
+#[tokio::test]
+async fn a_pager_over_the_store_returns_every_row_once_with_the_same_totals() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let k = kernel(tmp.path());
+    add_store(&k, "mem.db");
+    let rows: Vec<Value> = (0..25).map(|i| json!({"kind": if i % 2 == 0 { "call" } else { "settle" }, "content": i})).collect();
+    call(&k, "mem", json!({"type": "append", "rows": rows}), Some("alice")).await;
+    let mut seen: Vec<Value> = Vec::new();
+    let mut after = Value::Null;
+    loop {
+        let mut q = json!({"type": "read", "kinds": ["call"], "limit": 4});
+        if !after.is_null() {
+            q["after"] = after.clone();
+        }
+        let out = call(&k, "mem", q, Some("alice")).await;
+        assert!(out.get("error").is_none(), "{out}");
+        seen.extend(out["rows"].as_array().unwrap().iter().map(|r| r["content"].clone()));
+        after = out["next"].clone();
+        if after.is_null() {
+            break;
+        }
+    }
+    assert_eq!(seen, (0..25).step_by(2).map(|i| json!(i)).collect::<Vec<_>>());
+    let newest = call(&k, "mem", json!({"type": "read", "order": "desc", "limit": 2}), Some("alice")).await;
+    assert_eq!(newest["total"], json!(25));
+    assert_eq!(newest["rows"][0]["content"], json!(24));
+    assert!(!newest["next"].is_null());
+}
+
+#[tokio::test]
+async fn from_last_kind_reads_from_the_newest_marker() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let k = kernel(tmp.path());
+    add_store(&k, "mem.db");
+    let kinds = ["a", "clear", "b", "clear", "c", "d"];
+    let rows: Vec<Value> = kinds.iter().enumerate().map(|(i, kind)| json!({"kind": kind, "content": i})).collect();
+    call(&k, "mem", json!({"type": "append", "rows": rows}), Some("alice")).await;
+    let out = call(&k, "mem", json!({"type": "read", "from_last_kind": "clear"}), Some("alice")).await;
+    let got: Vec<Value> = out["rows"].as_array().unwrap().iter().map(|r| r["content"].clone()).collect();
+    assert_eq!(got, [json!(3), json!(4), json!(5)]);
+    assert_eq!(out["total"], json!(3));
+    let out = call(&k, "mem", json!({"type": "read", "from_last_kind": "clear", "kinds": ["d", "clear"]}), Some("alice")).await;
+    let got: Vec<Value> = out["rows"].as_array().unwrap().iter().map(|r| r["content"].clone()).collect();
+    assert_eq!(got, [json!(3), json!(5)]);
+    let out = call(&k, "mem", json!({"type": "read", "from_last_kind": "absent"}), Some("alice")).await;
+    assert_eq!(out["total"], json!(6), "no marker: every row");
+}
+
+/// A store call that takes a long time on the connection holds a blocking-pool thread, not the
+/// runtime's only worker: another task on that runtime keeps running meanwhile.
+#[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+async fn a_slow_store_call_leaves_the_one_worker_free() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let k = kernel(tmp.path());
+    add_store(&k, "mem.db");
+    assert!(call(&k, "mem", json!({"type": "boot"}), None).await.get("error").is_none());
+    let held = conns(&k).0.lock().unwrap().get("mem").cloned().expect("the store is open");
+    let (locked_tx, locked_rx) = std::sync::mpsc::channel::<()>();
+    let (free_tx, free_rx) = std::sync::mpsc::channel::<()>();
+    let holder = std::thread::spawn(move || {
+        let _guard = held.lock().unwrap();
+        locked_tx.send(()).unwrap();
+        let _ = free_rx.recv();
+    });
+    locked_rx.recv().unwrap();
+    let k2 = Arc::clone(&k);
+    let read = tokio::spawn(async move { call(&k2, "mem", json!({"type": "read"}), None).await });
+    let started = std::time::Instant::now();
+    for _ in 0..10 {
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    assert!(started.elapsed() < std::time::Duration::from_secs(2), "a timer ran on time while the read waited");
+    assert!(!read.is_finished(), "the read is still waiting for the connection");
+    free_tx.send(()).unwrap();
+    holder.join().unwrap();
+    let out = read.await.unwrap();
+    assert!(out.get("error").is_none(), "{out}");
+}
