@@ -17,7 +17,7 @@
 //!      those bytes; the next request carries the `write` reply;
 //!   - 3-5 are ONE pass, re-asked inside it (#766: at most 3 attempts):
 //!   3. attempt 1, a call written WRONG (a foreign form, an `<invoke>` tag): reported at its tag, nothing runs;
-//!      request 4 is the RE-ASK with the compiler-style report;
+//!      request 4 is the RE-ASK with the report (its line and column, "not your call form", the shape);
 //!   4. attempt 2, a call with text after its JSON: not dispatched; request 5 is
 //!      request 4's messages, then this attempt and its fault;
 //!   5. attempt 3, a call INSIDE the thought and a real call in the answer: accepted;
@@ -163,7 +163,7 @@ async fn steps(hk: &HostKernel, m: &Mock, work: &std::path::Path, root: &str, to
     msgs.resize(n.max(msgs.len()), Vec::new());
     c.need(!work.join("files/bad.txt").exists(), "a call written wrong ran nothing");
     c.need(
-        u[3].contains("[malformed call — nothing ran] line 2, col 1") && u[3].contains("^~") && u[3].contains("write it as:") && u[3].contains("{\"name\":\"send\""),
+        u[3].contains("[malformed call — nothing ran] line 2, col 1") && u[3].contains("not your call form") && u[3].contains("{\"name\":\"send\""),
         format!("request 4 carries the compiler-style report: {:?}", cut(&u[3], 200)),
     );
     c.need(
