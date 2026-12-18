@@ -15,7 +15,7 @@ exact `create_agent` / `send` calls. That's the bar — capability *emerges* fro
 self-description, it isn't hand-coded.
 
 Distilled from a real federated canvas (a spatial board whose tiles were live
-sub-projects: a genomic transformer visualization, LoRA / diffusion **training**
+sub-projects: a transformer visualization, LoRA / diffusion **training**
 pipelines, generative **audio-visual** panels, dev terminals).
 
 ## The one thing to know first — two kernels
@@ -165,7 +165,7 @@ panel/board the same either way.
 ## 5. Live data / WebGL visualization panel
 
 **Build:** a live WebGL panel rendering data a Python job produces (point clouds,
-Gaussians, an attention/search-space collapse). *(distilled from a genomic
+Gaussians, an attention/search-space collapse). *(distilled from a
 diffusion-transformer visualization: a looping point-cloud → Gaussian → collapse
 motif beside a manim animation.)*
 
