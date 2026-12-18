@@ -69,14 +69,7 @@ fn cut_title(t: &str) -> String {
 /// The sections every fold summary writes, in order, and how it merges earlier folds.
 macro_rules! fold_sections {
     () => {
-        "sections, each one line or a few, in this order, omitting none (write `none`):\n\
-ASKED: what was asked.\n\
-DONE: what was found or decided — AND WHY.\n\
-BINDING: rules, constraints and choices that still bind.\n\
-ERRORS: every error, quoted verbatim.\n\
-OPEN: what is unfinished.\n\
-If the piece contains earlier fold summaries, MERGE them — on a conflict the newer \
-statement wins, and unfinished work is carried forward. Output only that.\n\n"
+        include_str!("../res/fold_sections.txt")
     };
 }
 
@@ -100,6 +93,10 @@ pub const RESUMMARIZE: &str =
     "Your summary below is ~{got} tokens; the budget is {budget}. Rewrite it to fit — \
 keep the title line, the reasons, the binding rules and every quoted error; drop \
 narration. Output only the summary.\n\n";
+
+/// The one re-summarise for a summary that leaves out ids or paths its members name
+/// (`{missing}`, `{budget}`).
+pub const RESUMMARIZE_STATE: &str = include_str!("../res/fold_state_missing.txt");
 
 /// The one re-summarise for a CUT summary.
 pub const RESUMMARIZE_CUT: &str =
@@ -152,6 +149,39 @@ fn ident_re() -> &'static regex::Regex {
     RE.get_or_init(|| regex::Regex::new(r"\b[0-9a-f]{8,}\b").expect("ident pattern"))
 }
 
+/// The files (at most 30) and identifiers (at most 20) the members of `chain` name.
+fn named_in(rows: &[Value], chain: &[usize]) -> (Vec<String>, Vec<String>) {
+    let text = chain
+        .iter()
+        .map(|&i| {
+            rows[i]
+                .get("content")
+                .map_or_else(String::new, crate::helpers::shown)
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    let find = |re: &regex::Regex, cap: usize| -> Vec<String> {
+        re.find_iter(&text)
+            .map(|m| m.as_str().to_string())
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .take(cap)
+            .collect()
+    };
+    (find(path_re(), 30), find(ident_re(), 20))
+}
+
+/// The ids and paths the summarizer was shown (`seen`, the ask's member text) and that
+/// `summary` lacks: the STATE items it dropped.
+fn dropped_state(rows: &[Value], chain: &[usize], seen: &str, summary: &str) -> Vec<String> {
+    let (files, idents) = named_in(rows, chain);
+    files
+        .into_iter()
+        .chain(idents)
+        .filter(|item| seen.contains(item.as_str()) && !summary.contains(item.as_str()))
+        .collect()
+}
+
 /// What a fold must never lose, extracted WITHOUT the model: the files and the
 /// identifiers its members name, and what the USER said, verbatim (newest kept
 /// first when over the cap). Appended to the summary — no summariser can drop it.
@@ -162,25 +192,7 @@ pub fn mechanical_index(rows: &[Value], chain: &[usize]) -> String {
         r.get("content")
             .map_or_else(String::new, crate::helpers::shown)
     };
-    let text = chain
-        .iter()
-        .map(|&i| content(&rows[i]))
-        .collect::<Vec<_>>()
-        .join("\n");
-    let files: Vec<String> = path_re()
-        .find_iter(&text)
-        .map(|m| m.as_str().to_string())
-        .collect::<BTreeSet<_>>()
-        .into_iter()
-        .take(30)
-        .collect();
-    let idents: Vec<String> = ident_re()
-        .find_iter(&text)
-        .map(|m| m.as_str().to_string())
-        .collect::<BTreeSet<_>>()
-        .into_iter()
-        .take(20)
-        .collect();
+    let (files, idents) = named_in(rows, chain);
     let mut said: Vec<String> = Vec::new();
     let mut used = 0usize;
     for &i in chain.iter().rev() {
@@ -359,17 +371,23 @@ pub(crate) fn summarize(
         )?;
         Ok((py_strip(&text).to_string(), cut))
     };
+    let seen = chain_text(rows, chain);
     let (mut text, mut cut) = ask(format!(
-        "{}{}",
+        "{}{seen}",
         prompt.replace("{budget}", &budget.to_string()),
-        chain_text(rows, chain)
     ))?;
     if text.is_empty() {
         return degraded();
     }
     let mut got = estimate_one(&json!({"role": "user", "content": text}));
     let mut retries = 0usize;
-    while cut || got > budget {
+    let mut dropped = dropped_state(rows, chain, &seen, &text);
+    while cut || got > budget || !dropped.is_empty() {
+        if retries == SUMMARY_RETRIES && !(cut || got > budget) {
+            // Only STATE items missing after every retry: kept as is — the mechanical
+            // index beside the summary still names them.
+            break;
+        }
         if retries == SUMMARY_RETRIES {
             let ids: Vec<i64> = chain.iter().filter_map(|&i| row_id(&rows[i])).collect();
             return Err(FoldFail::Summary(FoldSummaryError(format!(
@@ -387,6 +405,10 @@ pub(crate) fn summarize(
         retries += 1;
         let tell = if cut {
             resummarize_cut.replace("{budget}", &budget.to_string())
+        } else if got <= budget {
+            RESUMMARIZE_STATE
+                .replace("{missing}", &dropped.join(", "))
+                .replace("{budget}", &budget.to_string())
         } else {
             resummarize
                 .replace("{got}", &got.to_string())
@@ -398,6 +420,7 @@ pub(crate) fn summarize(
             text = again;
         }
         got = estimate_one(&json!({"role": "user", "content": text}));
+        dropped = dropped_state(rows, chain, &seen, &text);
     }
     match line {
         Some(title) => match body_only(&text) {
@@ -897,5 +920,50 @@ mod tests {
             !idx.contains("[reply to"),
             "runtime lines are not the user's words"
         );
+    }
+
+    #[test]
+    fn the_fold_prompt_has_a_state_section() {
+        for p in [FOLD_PROMPT, FOLD_BODY_PROMPT] {
+            assert!(p.contains("STATE:") && p.contains("open task ids"), "{p}");
+        }
+        assert!(RESUMMARIZE_STATE.contains("STATE"));
+    }
+
+    /// Rows that create an agent, start a task and write a path.
+    fn working_rows() -> Vec<Value> {
+        vec![
+            json!({"role": "user", "id": 1, "content": "goal"}),
+            json!({"role": "assistant", "id": 2, "content": "created agent a1b2c3d4e5f6"}),
+            json!({"role": "assistant", "id": 3, "content": "started task 0badcafe1234"}),
+            json!({"role": "assistant", "id": 4, "content": "wrote out/result.md"}),
+        ]
+    }
+
+    #[tokio::test]
+    async fn a_summary_that_drops_state_items_is_asked_again() {
+        let full = "STATE: agent a1b2c3d4e5f6 (row 2), task 0badcafe1234 open (row 3), out/result.md (row 4)";
+        let p = Scripted::new(&["T\n\nDONE: all\nSTATE: none", full], 0);
+        let dp = Pass::for_test(p.clone());
+        let (_, body, _) = summarize(&dp, &working_rows(), &[1, 2, 3], None)
+            .await
+            .unwrap();
+        assert!(body.contains("a1b2c3d4e5f6") && body.contains("out/result.md"), "{body}");
+        let asked = p.asked.lock().unwrap();
+        assert_eq!(asked.len(), 2, "one re-summarise");
+        assert!(
+            asked[1].1.contains("0badcafe1234") && asked[1].1.contains("out/result.md"),
+            "{}",
+            asked[1].1
+        );
+    }
+
+    #[tokio::test]
+    async fn a_summary_that_keeps_every_state_item_is_accepted() {
+        let full = "T\n\nSTATE: agent a1b2c3d4e5f6 (row 2), task 0badcafe1234 open (row 3), out/result.md (row 4)";
+        let p = Scripted::new(&[full], 0);
+        let dp = Pass::for_test(p.clone());
+        summarize(&dp, &working_rows(), &[1, 2, 3], None).await.unwrap();
+        assert_eq!(p.asked.lock().unwrap().len(), 1);
     }
 }

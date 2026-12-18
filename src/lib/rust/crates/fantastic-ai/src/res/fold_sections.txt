@@ -1,0 +1,9 @@
+sections, each one line or a few, in this order, omitting none (write `none`):
+ASKED: what was asked.
+DONE: what was found or decided — AND WHY.
+BINDING: rules, constraints and choices that still bind.
+ERRORS: every error, quoted verbatim.
+OPEN: what is unfinished.
+STATE: the working state, one item a line, each naming the row it came from (`row N`): open task ids and their states; agent ids created or awaited; paths produced; questions still open to the person. Copy every id and path exactly as written.
+If the piece contains earlier fold summaries, MERGE them — on a conflict the newer statement wins, and unfinished work, and every STATE item still open, is carried forward. Output only that.
+
