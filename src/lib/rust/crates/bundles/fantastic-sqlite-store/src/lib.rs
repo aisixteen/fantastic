@@ -292,6 +292,7 @@ impl Db<'_> {
         hi: Option<i64>,
         eq: &[(String, Value)],
         kinds: Option<&[String]>,
+        only: Option<&[i64]>,
     ) -> rusqlite::Result<HashMap<i64, Row>> {
         let pushed = |k: &str| eq.iter().any(|(x, v)| x == k && (v.is_string() || v.as_i64().is_some()));
         let index = if pushed("name") {
@@ -329,11 +330,20 @@ impl Db<'_> {
             sql.push(')');
             args.extend(ks.iter().map(|k| rusqlite::types::Value::from(k.clone())));
         }
+        // `only`: the ids asked for are one bound JSON array, narrowed in the SQL, so a read of a
+        // few ids parses a few documents, not every row of the kinds.
+        if let Some(only) = only {
+            sql.push(' ');
+            sql.push_str(STORE_TEXTS.text("only_ids"));
+            args.push(json!(only).to_string().into());
+        }
+        fn run(st: &mut rusqlite::Statement<'_>, args: Vec<rusqlite::types::Value>) -> rusqlite::Result<HashMap<i64, Row>> {
+            st.query_map(rusqlite::params_from_iter(args), |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))?
+                .map(|x| x.map(|(i, t)| (i, doc(&t))))
+                .collect()
+        }
         let mut st = self.0.prepare_cached(&sql)?;
-        let out = st
-            .query_map(rusqlite::params_from_iter(args), |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))?
-            .map(|x| x.map(|(i, t)| (i, doc(&t))))
-            .collect();
+        let out = run(&mut st, args);
         out
     }
 
@@ -1039,7 +1049,7 @@ impl SqliteStoreBundle {
                     .as_ref()
                     .map(|m| m.iter().map(|(k, v)| (k.clone(), v.clone())).collect())
                     .unwrap_or_default();
-                let rows = db.rows_between(&owner, lo, hi, &eq, kinds.as_deref()).map_err(db_err)?;
+                let rows = db.rows_between(&owner, lo, hi, &eq, kinds.as_deref(), a.ids.as_deref()).map_err(db_err)?;
                 let mut ids: Vec<i64> = rows.keys().copied().collect();
                 ids.sort_unstable();
                 (ids, rows)

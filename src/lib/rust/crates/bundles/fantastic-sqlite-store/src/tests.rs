@@ -695,6 +695,20 @@ fn prune_picks_its_ids_in_sql_and_loads_no_document() {
     assert!(db.doomed("other", Some(100), &wanted, &keep).unwrap().is_empty());
 }
 
+/// Rows asked for by id among a kind are narrowed in SQL: only those documents are parsed.
+#[test]
+fn a_read_of_kind_and_ids_parses_only_the_ids() {
+    let c = seeded("o", 300, &["call", "task"]);
+    let db = Db(&c);
+    let kinds = ["task".to_string()];
+    let before = docs_parsed();
+    let got = db.rows_between("o", None, None, &[], Some(&kinds), Some(&[2, 4, 5, 9999])).unwrap();
+    let mut ids: Vec<i64> = got.keys().copied().collect();
+    ids.sort_unstable();
+    assert_eq!(ids, vec![5], "only the ids asked for, of the kind (odd ids are tasks here)");
+    assert!(docs_parsed() - before <= 1, "no other document is parsed");
+}
+
 #[test]
 fn prune_keep_holds_for_null_and_missing_kinds() {
     let c = Connection::open_in_memory().unwrap();

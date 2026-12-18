@@ -35,3 +35,6 @@ sqlite_store: the store call did not finish: {why}
 
 @@ close_busy
 sqlite_store {id}: still in use after {secs} s, left open and not checkpointed (the next open recovers its WAL)
+
+@@ only_ids
+AND id IN (SELECT value FROM json_each(?))
