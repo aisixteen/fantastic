@@ -99,7 +99,7 @@ pub(crate) async fn arrive_with<R, F, Fut>(
         crate::agent_loop::incoming_row(
             &m.text,
             id,
-            crate::agent_loop::incoming_parent(&m.text),
+            crate::agent_loop::incoming_parent(&m.text, &m.origin, self_id.as_str()),
             m.notice,
         ),
         m.attached.as_ref(),

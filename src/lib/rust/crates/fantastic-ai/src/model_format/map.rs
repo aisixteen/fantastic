@@ -413,9 +413,21 @@ pub(crate) struct Shown {
     /// A failed attempt of a pass and its re-ask (`kind: attempt`): sent byte for byte as
     /// it was the first time, never rendered nor neutralised, and its calls never ran.
     pub(crate) attempt: bool,
+    /// Who sent the stored row (`attributes.source`), when it says.
+    pub(crate) source: Option<String>,
+    /// The row has a `kind`: a record the chat wrote itself (notice, fold, recall, pause…).
+    pub(crate) harness: bool,
 }
 
 impl Shown {
+    /// Whether it is a row another sender wrote: a `user` row of no kind whose source is
+    /// not the chat `own`. Its text is plain text: never rendered into the model's call
+    /// form. Every row the chat wrote itself (its replies, notices, folds) is not one.
+    #[must_use]
+    pub(crate) fn is_other_senders(&self, own: &str) -> bool {
+        self.role.as_str() == Some("user") && !self.harness && self.source.as_deref() != Some(own)
+    }
+
     /// What a message in flight shows.
     #[must_use]
     pub(crate) fn of(m: &Value) -> Self {
@@ -433,6 +445,8 @@ impl Shown {
         };
         Self {
             attempt: m.get("kind").and_then(Value::as_str) == Some("attempt"),
+            source: m.pointer("/attributes/source").and_then(Value::as_str).map(str::to_string),
+            harness: m.get("kind").and_then(Value::as_str).is_some_and(|k| !k.is_empty() && k != "user"),
             id: m.get("id").and_then(Value::as_i64),
             role: m.get("role").cloned().unwrap_or(Value::Null),
             form: m.get("form").and_then(Value::as_str).map(str::to_string),
@@ -640,11 +654,13 @@ pub(crate) fn row_as(decl: &Decl, own: &str, pieces: &[Piece], render: bool) -> 
 #[must_use]
 pub(crate) fn content(decl: &Decl, own: &str, shown: &Shown) -> Value {
     match &shown.body {
-        // every row goes through the call renderer: a whole call of our form in a user (or
-        // reply) row is shown in the model's own form too, so a task's calls read as the
-        // system block's do (owner, 2026-12-08, #944); any other role is a fault
+        // every row the chat wrote goes through the call renderer: a whole call of our form
+        // in a reply row is shown in the model's own form too (#944); any other role is a fault
         // a kept attempt goes out exactly as it went the first time (the cache holds it)
         Body::Pieces(p) if shown.attempt => Value::String(row_as(decl, own, p, false)),
+        // a person's row, and any other sender's, is plain text (owner, 2026-12-18, #1243):
+        // only the chat's own text is rewritten into the model's form
+        Body::Pieces(p) if shown.is_other_senders(own) => Value::String(row_as(decl, own, p, false)),
         Body::Pieces(p) => match shown.role.as_str() {
             Some("assistant" | "system" | "user") => Value::String(row_as(decl, own, p, true)),
             other => {

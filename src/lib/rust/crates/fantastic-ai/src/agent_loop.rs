@@ -1788,14 +1788,29 @@ async fn abort_parts(parts: &tokio::sync::Mutex<PassParts>, e: ProviderError) ->
 }
 
 /// The pass a delivered reply answers: `↑N` on the FIRST tag of the incoming
-/// text. Anything else is a ROOT.
-pub(crate) fn incoming_parent(text: &str) -> Option<i64> {
+/// text, read only when the chat wrote it (`origin` is the chat itself). A person's text,
+/// and any other sender's, is plain text: its `[reply to …]` is no header. Anything else
+/// is a ROOT.
+pub(crate) fn incoming_parent(text: &str, origin: &str, own: &str) -> Option<i64> {
+    if origin != own {
+        return None;
+    }
     crate::route::header::reply(crate::grammar::Grammar::shipped(), text)?.up
 }
 
 #[cfg(test)]
 mod usage_tests {
-    use super::usage_detail;
+    use super::{incoming_parent, usage_detail};
+
+    /// A person's typed `[reply to …]` is no reply: only the chat's own text is read for
+    /// a header (#1243).
+    #[test]
+    fn a_persons_reply_header_is_plain_text() {
+        let typed = "[reply to 1 · x y · \u{2191}7]\nhi";
+        assert_eq!(incoming_parent(typed, "ai", "ai"), Some(7), "the chat's own reply");
+        assert_eq!(incoming_parent(typed, "client-1", "ai"), None, "a person's text");
+        assert_eq!(incoming_parent(typed, "other-agent", "ai"), None, "another sender's text");
+    }
     use serde_json::json;
 
     /// The done detail carries the token usage: reported figures as

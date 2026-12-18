@@ -556,9 +556,10 @@ pub(super) fn rendered_history(renderer: &dyn Renderer) -> String {
         let id = row.get("id").map_or_else(String::new, Value::to_string);
         let role = row.get("role").and_then(Value::as_str).unwrap_or("");
         out.push_str(&format!("== row {id} {role} ==\n"));
-        // a user row stays byte for byte (owner, 2026-12-03); any other through the renderer
+        // a row another sender wrote stays byte for byte (#1243); any other through the renderer
         let text = row["content"].as_str().unwrap_or("");
-        out.push_str(&if role == "user" { user_row(renderer.name(), text) } else { renderer.render(text) });
+        let others = role == "user" && row.get("kind").is_none() && row.pointer("/attributes/source").and_then(Value::as_str) != Some("ai");
+        out.push_str(&if others { text.to_string() } else if role == "user" { user_row(renderer.name(), text) } else { renderer.render(text) });
         out.push('\n');
     }
     out
@@ -1686,8 +1687,8 @@ macro_rules! per_dialect {
 }
 per_dialect!(json, xml, qwen38, qwen35, qwen3coder, qwen3, qwen25, deepseek_v31, deepseek_v3, glm47, glm46, glm45, kimi_k2, minimax_m3, minimax_m2, gemma4, inkling, granite);
 
-/// A user row as the map writes it for the dialect `id`: its calls of our form in the
-/// dialect's own form (#944), as every row's.
+/// A row the chat wrote as the map writes it for the dialect `id`: its calls of our form in
+/// the dialect's own form (#944), as every row's.
 fn user_row(id: &str, text: &str) -> String {
     crate::dialect::by_id(id).render_text(text).expect("renders")
 }

@@ -628,7 +628,7 @@ fn every_dialect_context_holds_one_call_form() {
             .iter()
             .flat_map(|c| {
                 [
-                    json!({"role": "user", "content": format!("please, like {c}")}),
+                    json!({"role": "user", "content": format!("please, like {c}"), "attributes": {"source": "ai"}}),
                     json!({"role": "assistant", "content": format!("ok\n{c}")}),
                 ]
             })
@@ -637,4 +637,31 @@ fn every_dialect_context_holds_one_call_form() {
         assert_eq!(fault, None, "{id}");
         assert_eq!(super::pass::mixed_forms(decl, &sent, &[]), None, "{id}: {sent:?}");
     }
+}
+
+/// ONLY THE CHAT'S OWN TEXT IS REWRITTEN (owner, #1243): a person's row on a native format
+/// reaches the provider byte for byte, a row the chat wrote is in the model's form, and
+/// `mixed_forms` does not read the person's row.
+#[test]
+fn a_persons_row_is_plain_text_on_a_native_format() {
+    use serde_json::json;
+    let done = "{\"name\":\"done\",\"arguments\":{}}";
+    let qwen = super::of("qwen3");
+    let person = json!({"role": "user", "content": done, "attributes": {"source": "client-1"}});
+    let own = json!({"role": "user", "content": done, "attributes": {"source": "ai"}});
+    let sent = super::map::messages(qwen, "ai", &[person.clone(), own.clone()]);
+    assert_eq!(sent[0]["content"], done, "the person's row is sent byte for byte");
+    assert_eq!(sent[1]["content"], qwen.dialect.render_text(done).expect("renders"));
+    assert_ne!(sent[1]["content"], done);
+    // the row has no source at all: nobody the chat wrote it for
+    let bare = super::map::messages(qwen, "ai", &[json!({"role": "user", "content": done})]);
+    assert_eq!(bare[0]["content"], done);
+    // a record the chat wrote itself (a notice) is rendered whatever its source
+    let notice = json!({"role": "user", "kind": "notice", "content": done, "attributes": {"source": "client-1"}});
+    assert_ne!(super::map::messages(qwen, "ai", &[notice])[0]["content"], done);
+    // mixed_forms skips the person's row and still reads the chat's own
+    let unread = [true, false];
+    let rows = [json!({"role": "user", "content": done}), json!({"role": "user", "content": "plain"})];
+    assert_eq!(super::pass::mixed_forms(qwen, &rows, &unread), None, "the person's call-shaped block is plain text");
+    assert!(super::pass::mixed_forms(qwen, &rows, &[false, false]).is_some(), "a row read for a form is still checked");
 }
