@@ -216,9 +216,23 @@ fn plan(rows: &[Value], at: i64, explicit_at: bool) -> Result<Vec<Value>, NoFork
 }
 
 /// What a subagent never takes from its parent's record: who the parent is, where it
-/// sits, its own lock, and a row id of its own conversation (`cache_primer_until`).
+/// sits, its own lock, and a row id of its own conversation (`cache_primer_until`; a fork
+/// keeps it when the copy holds that row, see [`primer_for_fork`]).
 const PARENTS_ALONE: [&str; 7] =
     ["id", "parent_id", "handler_module", "display_name", "delete_lock", "type", "cache_primer_until"];
+
+/// A fork's `create_agent`: the parent's `cache_primer_until` added back when the copy
+/// holds that row (ids are kept, so it names the same row in the child's store).
+fn primer_for_fork(create: &Value, parent: &AgentId, kernel: &Kernel, at: Option<i64>) -> Value {
+    let mut create = create.clone();
+    let primer = agent_meta(parent, kernel).get("cache_primer_until").and_then(Value::as_i64);
+    if let (Some(p), Some(at), Some(m)) = (primer, at, create.as_object_mut()) {
+        if p <= at && !m.contains_key("cache_primer_until") {
+            m.insert("cache_primer_until".to_string(), json!(p));
+        }
+    }
+    create
+}
 
 /// A `create_agent` reply that is a refusal.
 fn refused(made: &Value) -> bool {
@@ -260,8 +274,8 @@ pub async fn subagent(
         Err(r) => return r,
     };
     let settle = crate::steps::deferred(kernel);
-    let make = Item::new(AgentId::from("kernel"), create);
     if !fork {
+        let make = Item::new(AgentId::from("kernel"), create);
         crate::steps::call_for(kernel, &asker, make, settle, move |settle, made| async move {
             let made = made.result;
             let out = if refused(&made) { made } else { json!({"id": made.get("id").cloned().unwrap_or(Value::Null)}) };
@@ -286,6 +300,7 @@ pub async fn subagent(
             Some(Err(no)) => return settle.with(Ok::<_, MemoryStoreError>(refuse(verb, no.code, &no.why, no.hint, at))),
             None => Vec::new(),
         };
+        let make = Item::new(AgentId::from("kernel"), primer_for_fork(&create, &me, &k, at));
         let (me2, k2) = (me.clone(), Arc::clone(&k));
         crate::steps::call_for(&k, &asker.clone(), make, settle, move |settle, made| async move {
             let made = made.result;

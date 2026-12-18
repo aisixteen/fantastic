@@ -404,6 +404,29 @@ async fn the_fork_has_the_parents_card_and_grants() {
     );
 }
 
+/// The parent's `cache_primer_until` names a row of its conversation: a fork keeps it
+/// when the copy holds that row (ids are kept), and drops it when the row is past `at`.
+#[tokio::test]
+async fn a_fork_keeps_the_cache_primer_only_up_to_its_fork_point() {
+    let tmp = TempDir::new().unwrap();
+    let (kernel, parent) = mk_kernel(&tmp, "fk_primer").await;
+    let all = three_exchanges(&kernel, &parent).await;
+    let mut patch = Map::new();
+    patch.insert("cache_primer_until".into(), json!(all[1]));
+    fantastic_kernel::test_support::update(&kernel, &parent, patch);
+    let held = verb(&kernel, &parent, json!({"type": "subagent", "fork": true, "at": all[3], "id": "fk_primer_held"})).await;
+    assert_eq!(held["at"], json!(all[3]), "{held}");
+    assert_eq!(agent_meta(&AgentId::from("fk_primer_held"), &kernel)["cache_primer_until"], json!(all[1]));
+    let mut patch = Map::new();
+    patch.insert("cache_primer_until".into(), json!(all[3]));
+    fantastic_kernel::test_support::update(&kernel, &parent, patch);
+    let past = verb(&kernel, &parent, json!({"type": "subagent", "fork": true, "at": all[1], "id": "fk_primer_past"})).await;
+    assert_eq!(past["at"], json!(all[1]), "{past}");
+    let f = agent_meta(&AgentId::from("fk_primer_past"), &kernel);
+    assert!(f.get("cache_primer_until").is_none(), "a row past the fork point: {f:?}");
+    assert_eq!(agent_meta(&parent, &kernel)["cache_primer_until"], json!(all[3]));
+}
+
 #[tokio::test]
 async fn fork_is_all_or_nothing_on_a_store_refusal() {
     let tmp = TempDir::new().unwrap();
