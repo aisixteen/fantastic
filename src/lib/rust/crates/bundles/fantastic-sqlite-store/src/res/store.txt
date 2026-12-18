@@ -1,0 +1,40 @@
+@@ marker
+SELECT max(id) FROM rows INDEXED BY rows_by_kind WHERE owner = ?1 AND json_extract(doc, '$."kind"') = ?2
+
+@@ count_kinds
+SELECT count(*) FROM rows INDEXED BY rows_by_kind WHERE owner = ? AND json_extract(doc, '$."kind"') IN ({marks}) AND id > ? AND id < ?
+
+@@ count_all
+SELECT count(*) FROM rows WHERE owner = ? AND id > ? AND id < ?
+
+@@ page_kinds
+SELECT id FROM rows INDEXED BY rows_by_kind WHERE owner = ? AND json_extract(doc, '$."kind"') IN ({marks}) AND id > ? AND id < ? ORDER BY id {dir} LIMIT ?
+
+@@ page_all
+SELECT id FROM rows WHERE owner = ? AND id > ? AND id < ? ORDER BY id {dir} LIMIT ?
+
+@@ keep_null
+AND json_extract(doc, '$."kind"') IS NOT NULL
+
+@@ keep_in
+AND (json_extract(doc, '$."kind"') IS NULL OR json_extract(doc, '$."kind"') NOT IN ({marks}))
+
+@@ keep_in_null
+AND json_extract(doc, '$."kind"') NOT IN ({marks})
+
+@@ doomed_before
+SELECT id, json_type(doc, '$."kind"') FROM rows WHERE owner = ?1 AND id < ?2
+{keep}
+
+@@ doomed_one
+SELECT id, json_type(doc, '$."kind"') FROM rows WHERE owner = ?1 AND id = ?2
+{keep}
+
+@@ store_task_failed
+sqlite_store: the store call did not finish: {why}
+
+@@ close_busy
+sqlite_store {id}: still in use after {secs} s, left open and not checkpointed (the next open recovers its WAL)
+
+@@ only_ids
+AND id IN (SELECT value FROM json_each(?))

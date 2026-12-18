@@ -6,9 +6,7 @@ lib.rs: \nPRAGMA foreign_keys = ON;\nCREATE TABLE IF NOT EXISTS rows (\n  owner 
 lib.rs: SELECT 1 FROM rows WHERE owner = ?1 AND id = ?2
 lib.rs: SELECT id FROM rows WHERE owner = ?1 ORDER BY id
 lib.rs: SELECT doc FROM rows WHERE owner = ?1 AND id = ?2
-lib.rs: SELECT id, doc FROM rows WHERE owner = ?1
 lib.rs: SELECT id FROM rows WHERE owner = ?1 AND id > ?2 AND id < ?3 ORDER BY id
-lib.rs: SELECT id FROM rows INDEXED BY rows_by_kind WHERE owner = ? AND json_extract(doc, '$.\"kind\"') IN ({marks}) AND id > ? AND id < ? ORDER BY id
 lib.rs:  INDEXED BY rows_by_name
 lib.rs:  INDEXED BY rows_by_parent
 lib.rs: SELECT id, doc FROM rows{index} WHERE owner = ?

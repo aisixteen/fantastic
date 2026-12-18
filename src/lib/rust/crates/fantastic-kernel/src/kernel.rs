@@ -229,7 +229,11 @@ pub struct Kernel {
 /// The verbs [`Kernel::announce`] tells an agent: its lifecycle, nothing else.
 const LIFECYCLE_VERBS: [&str; 2] = ["boot", "shutdown"];
 
-const SHUTDOWN_VERB_TIMEOUT: f64 = 30.0;
+/// How long one step of a stop may take, in seconds: an agent's `shutdown` verb, the root's
+/// `flush_pending`, the last flush of the execution rows, the stop of the flusher, and an
+/// agent's `on_shutdown` hook. A step that is still running then is given up on and named
+/// in the log, so a stop ends in a known time even when a store call is stuck.
+pub const SHUTDOWN_VERB_TIMEOUT: f64 = 30.0;
 /// How long in-flight work may take to settle before it is cancelled.
 const QUIET_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 /// How long a cancelled batch may take to record its ending.
@@ -513,16 +517,22 @@ impl Kernel {
             // Its writes are the kernel's own traffic (the hook runs in the shutdown
             // context): written while draining, the store would
             // answer "draining" and the last records would never land.
-            if let Err(e) = crate::send::with_shutdown(bundle.flush_pending(&root.id, self)).await {
-                crate::elog!("  [shutdown] flush_pending raised: {e}");
+            match Self::bounded(crate::send::with_shutdown(bundle.flush_pending(&root.id, self))).await {
+                Some(Err(e)) => crate::elog!("  [shutdown] flush_pending raised: {e}"),
+                Some(Ok(_)) => {}
+                None => crate::elog!("  [shutdown] flush_pending did not finish in {SHUTDOWN_VERB_TIMEOUT} s: given up"),
             }
         }
         if self.started() {
             // THE LAST EXECUTION ROWS, while the store is still alive: everything
             // settled by the drain (done, or cancelled into the dead letters)
             // lands.
-            let _ = crate::send::with_shutdown(self.flush_executions()).await;
-            self.stop_flusher().await;
+            if Self::bounded(crate::send::with_shutdown(self.flush_executions())).await.is_none() {
+                crate::elog!("  [shutdown] the last flush did not finish in {SHUTDOWN_VERB_TIMEOUT} s: given up");
+            }
+            if Self::bounded(self.stop_flusher()).await.is_none() {
+                crate::elog!("  [shutdown] the flusher did not stop in {SHUTDOWN_VERB_TIMEOUT} s: given up");
+            }
         }
         self.shutdown_walk(&root).await;
     }
@@ -598,6 +608,13 @@ impl Kernel {
         )
     }
 
+    /// `step`, given [`SHUTDOWN_VERB_TIMEOUT`] seconds: its output, or `None` when it did not finish.
+    async fn bounded<T>(step: impl std::future::Future<Output = T>) -> Option<T> {
+        tokio::time::timeout(std::time::Duration::from_secs_f64(SHUTDOWN_VERB_TIMEOUT), step)
+            .await
+            .ok()
+    }
+
     /// KERNEL BOOKKEEPING on the live agent `target` on behalf of `owner`: no
     /// gate, no call row, and the handler's origin is `owner` — so a store keys
     /// the work to `owner`'s rows. The delete cascade uses it to clear a deleted
@@ -642,8 +659,13 @@ impl Kernel {
             };
             // The text is "hook raised", not "on_shutdown
             // raised".
-            if let Err(e) = bundle.on_shutdown(&agent.id, self).await {
-                crate::elog!("  [shutdown] {} hook raised: {e}", agent.id.0);
+            match Self::bounded(bundle.on_shutdown(&agent.id, self)).await {
+                Some(Err(e)) => crate::elog!("  [shutdown] {} hook raised: {e}", agent.id.0),
+                Some(Ok(())) => {}
+                None => crate::elog!(
+                    "  [shutdown] {} hook did not finish in {SHUTDOWN_VERB_TIMEOUT} s: given up",
+                    agent.id.0
+                ),
             }
         })
     }

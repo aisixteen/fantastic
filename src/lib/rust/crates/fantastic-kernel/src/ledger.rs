@@ -41,6 +41,12 @@ const SHRINK_ABOVE: usize = 1024;
 /// a long-lived kernel cannot grow without limit.
 pub const DEFAULT_LEDGER_CAP: usize = 1_000_000;
 
+/// The most JSON bytes a NAMED call keeps whole in a ledger row — its payload on
+/// the call row, its result on the settle row. Over it the row keeps the digest
+/// (`{type, bytes}` / `{status, bytes}`), so the store is bounded by bytes per
+/// row as well as by [`DEFAULT_LEDGER_CAP`] rows.
+pub const LEDGER_KEEP_WHOLE_BYTES: usize = 262_144;
+
 /// One execution and what it became.
 struct Row {
     target: AgentId,
@@ -689,7 +695,7 @@ pub fn is_dead_status(status: &str) -> bool {
 /// WHAT A FLUSHED CALL ROW KEEPS of its payload — the one definition, the call
 /// side of [`stored_outcome`].
 ///
-/// A NAMED call keeps its whole payload (its name is a dedup contract and a
+/// A NAMED call keeps its whole payload up to `LEDGER_KEEP_WHOLE_BYTES` (its name is a dedup contract and a
 /// joiner of the recalled execution is authorized against it), and so does a call
 /// that is a DEAD LETTER at the moment of the flush (its outcome stamp is already
 /// dead). A call that dies after its row was flushed keeps the digest it was
@@ -699,18 +705,19 @@ pub fn is_dead_status(status: &str) -> bool {
 /// would grow the RAM store by one copy of the conversation each time.
 #[must_use]
 pub fn stored_payload(payload: &Value, named: bool, dead: bool) -> Value {
-    if named || dead {
+    let size = fantastic_bundle::py_json_dumps_len(payload, true);
+    if (named && size <= LEDGER_KEEP_WHOLE_BYTES) || dead {
         return payload.clone();
     }
     let mut kept = Map::new();
     kept.insert("type".to_string(), payload.get("type").cloned().unwrap_or(Value::Null));
-    kept.insert("bytes".to_string(), json!(fantastic_bundle::py_json_dumps_len(payload, true)));
+    kept.insert("bytes".to_string(), json!(size));
     Value::Object(kept)
 }
 
 /// WHAT A SETTLE ROW KEEPS of an outcome — the one definition.
 ///
-/// A NAMED call keeps its whole result: its name is a dedup contract, and a
+/// A NAMED call keeps its whole result up to `LEDGER_KEEP_WHOLE_BYTES` (`{status, bytes}` beyond): its name is a dedup contract, and a
 /// re-send returns the recorded outcome. A DEAD LETTER keeps its error text:
 /// someone has to read why it died. Every other settle keeps a digest —
 /// `{status, bytes}`.
@@ -734,8 +741,22 @@ pub fn stored_outcome(out: &Outcome, named: bool, body_as: crate::jsonsafe::Body
     };
     let mut kept = Map::new();
     kept.insert("status".to_string(), status);
-    if named {
+    // The JSON length with `py_json_dumps` separators and ASCII escaping,
+    // measured over the STORE form (bytes as `{len}`): counted, not written out.
+    let size = || match out.body.as_ref() {
+        None => fantastic_bundle::py_json_dumps_len(&out.result, true),
+        Some(_) => fantastic_bundle::py_json_dumps_len(
+            &crate::jsonsafe::with_body(&out.result, out.body.as_ref(), crate::jsonsafe::BodyAs::Len),
+            true,
+        ),
+    };
+    let size = size();
+    if named && size <= LEDGER_KEEP_WHOLE_BYTES {
         kept.insert("result".to_string(), res());
+        return Value::Object(kept);
+    }
+    if named {
+        kept.insert("bytes".to_string(), json!(size));
         return Value::Object(kept);
     }
     if is_dead(out.status) {
@@ -753,16 +774,6 @@ pub fn stored_outcome(out: &Outcome, named: bool, body_as: crate::jsonsafe::Body
         }
         return Value::Object(kept);
     }
-    // The JSON length with `py_json_dumps` separators and
-    // ASCII escaping, measured over the STORE form (bytes as `{len}`).
-    // counted, not written out; the result is copied only to place a body's `{len}`
-    let size = match out.body.as_ref() {
-        None => fantastic_bundle::py_json_dumps_len(&out.result, true),
-        Some(_) => fantastic_bundle::py_json_dumps_len(
-            &crate::jsonsafe::with_body(&out.result, out.body.as_ref(), crate::jsonsafe::BodyAs::Len),
-            true,
-        ),
-    };
     kept.insert("bytes".to_string(), json!(size));
     Value::Object(kept)
 }
