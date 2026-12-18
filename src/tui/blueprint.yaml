@@ -14,8 +14,7 @@
 # THE SEEDED LINES ARE HERE: each line below is ONE line in the holder's own `can`,
 # and every agent reaches its own tree by position, which is never written into a
 # record. Code writes lines only on the agents it makes or configures, each line held
-# by the writer and capped like any other: `new_canvas` (a new canvas's own lines,
-# `kern/web::canvas_lines`), the canvas's AI pair (`fantastic_setup::ai::pair_specs`: the
+# by the writer and capped like any other: the canvas's AI pair (`fantastic_setup::ai::pair_specs`: the
 # chat's lines on `user`, its store, the prompt view and its provider, the provider's
 # key line), `add_mcp` / `configure_mcp` (an MCP agent's key line), and a file view's
 # forced line on its bridge (`fantastic-file` views).

@@ -394,6 +394,10 @@ struct Dispatch {
     /// still applies. A retry is a real dispatch whose reply is not decorated
     /// again (`flags_done` stays set).
     named_fast_reflect: bool,
+    /// INTENT FIRST (#1153): told once the store accepted the call row; the handler does not
+    /// act before. `None` while no flusher runs (nothing is durable then), inside the flush's
+    /// own writes, and in the stop's own traffic.
+    intent: Option<tokio::sync::oneshot::Receiver<bool>>,
 }
 
 /// An item that is JOINING an execution someone else is running, or that is
@@ -805,6 +809,7 @@ impl Kernel {
         // handler share it; a holder that needs it different builds its own cut.
         let payload = Arc::new(item.payload);
         let mirror: Arc<Value>;
+        let intent: Option<tokio::sync::oneshot::Receiver<bool>>;
 
         match self.ledger.open(
             execution_id,
@@ -891,11 +896,21 @@ impl Kernel {
                     secret: (!marks.is_empty()).then(|| marks.as_ref().clone()),
                     outcome: None,
                 };
+                // INTENT FIRST (#1153): the call row is stored before the call acts, so
+                // nothing is in flight without a row after a crash. The wake-up is the
+                // store's acceptance (a message); the ack does not wait for it.
+                let (release, stored) = if self.flushing() && !flush_write() && !in_shutdown() {
+                    let (done, stored) = tokio::sync::oneshot::channel();
+                    (Some(crate::rows::Release { exec: execution_id, settle: false, done }), Some(stored))
+                } else {
+                    (None, None)
+                };
+                intent = stored;
                 let _ = self.rows_put_exec(
                     &target.id,
                     Some(execution_id),
                     crate::rows::ExecRow::Call(Box::new(call)),
-                    None,
+                    release,
                 );
             }
         }
@@ -915,6 +930,7 @@ impl Kernel {
             recipient,
             // A JOIN never reaches here; a fresh NAMED `kernel` reflect does.
             named_fast_reflect: kernel_reflect,
+            intent,
         }))
     }
 
@@ -1091,6 +1107,7 @@ impl Kernel {
             marks,
             recipient,
             named_fast_reflect,
+            intent,
         } = d;
         // the first attempt runs under the row the ack's pid already names
         let mut first_handle = handle;
@@ -1108,12 +1125,25 @@ impl Kernel {
             verb: verb.clone(),
             recipient: recipient.clone(),
         };
+        // INTENT FIRST: the handler acts once the store holds the call's row. A store that
+        // never takes it holds the call (the flusher's stall is logged); a flusher that
+        // stopped for good drops the sender, and the call goes on (nothing can be stored).
+        // A row the store refused ON ITS OWN (#860) is a dead letter: the call never acts,
+        // it settles failed, and the dead letter is announced like any.
+        let refused = match intent {
+            Some(stored) => stored.await == Ok(false),
+            None => false,
+        };
         let mut next_pid = task_id;
         let mut fast_first = named_fast_reflect;
         // The pid of the attempt that actually SETTLED — a retry re-dispatches
         // under a fresh row, so the last one is what the outcome names.
         let mut noted_marks: Vec<String> = Vec::new();
-        let (pid, reply, status, body) = loop {
+        let (pid, reply, status, body) = 'ran: {
+            if refused {
+                break 'ran (Some(task_id), crate::executions::row_refused(crate::refusal::text("executions.call_refused", &[])), Status::Failed, None);
+            }
+            loop {
             let attempts = self.ledger.attempt(execution_id);
             if attempts > 1 {
                 // THE ROW COUNTS REAL RUNS. The call row went down with
@@ -1217,6 +1247,7 @@ impl Kernel {
             // work it is aimed at. Cancelling the id kills the current attempt
             // AND this loop: a cancel is absorbing.
             next_pid = TaskId(execution_id);
+            }
         };
 
         // NO FANOUT HERE. It ran in `run_dispatch`, BEFORE the handler — which is
@@ -1252,11 +1283,25 @@ impl Kernel {
         // the outcome then; a settle that waits for nothing was released already
         // CUT BY THE STOP: the kernel stopped before the row was stored — the
         // caller is answered an error, never the sealed success
-        let cut = match wait {
-            Some(stored) => stored.await.is_err(),
-            None => false,
+        let stored = match wait {
+            Some(stored) => stored.await,
+            None => Ok(true),
         };
-        if cut {
+        // REFUSED ON ITS OWN (#860): the settle row was dead-lettered, so the sealed outcome
+        // is never released; the caller and the joiners get the dead letter instead
+        if stored == Ok(false) {
+            let (out, dead) = self.dead_settle(execution_id);
+            self.announce_deadletter(dead).await;
+            let owed = deliver::Owed {
+                pid: execution_id,
+                target: target.id.clone(),
+                verb,
+                recipient: reply_verb.then_some(recipient).flatten(),
+                settle_row: None,
+            };
+            return (out, Some(owed));
+        }
+        if stored.is_err() {
             let out = self.abandon_settle(execution_id);
             let owed = deliver::Owed {
                 pid: execution_id,
@@ -1458,7 +1503,7 @@ impl Kernel {
     ) -> (
         Option<crate::executions::Deadletter>,
         Option<i64>,
-        Option<tokio::sync::oneshot::Receiver<()>>,
+        Option<tokio::sync::oneshot::Receiver<bool>>,
     ) {
         let Some(pid) = pid else {
             self.release_settle(exec);
@@ -1510,7 +1555,7 @@ impl Kernel {
             // for that flush
             let (release, stored) = if self.flushing() && !flush_write() {
                 let (done, stored) = tokio::sync::oneshot::channel();
-                (Some(crate::rows::Release { exec: pid.get(), done }), Some(stored))
+                (Some(crate::rows::Release { exec: pid.get(), settle: true, done }), Some(stored))
             } else {
                 self.release_settle(exec);
                 (None, None)
@@ -2356,11 +2401,21 @@ impl Drop for SettleOnDrop {
             };
             rt.spawn(async move {
                 if let Some(stored) = wait {
-                    if stored.await.is_err() {
-                        let out = kernel.abandon_settle(owed.pid);
-                        let owed = deliver::Owed { settle_row: None, ..owed };
-                        kernel.finish(Some(owed), out, None, None).await;
-                        return;
+                    match stored.await {
+                        Ok(true) => {}
+                        Ok(false) => {
+                            let (out, dead) = kernel.dead_settle(owed.pid);
+                            kernel.announce_deadletter(dead).await;
+                            let owed = deliver::Owed { settle_row: None, ..owed };
+                            kernel.finish(Some(owed), out, None, None).await;
+                            return;
+                        }
+                        Err(_) => {
+                            let out = kernel.abandon_settle(owed.pid);
+                            let owed = deliver::Owed { settle_row: None, ..owed };
+                            kernel.finish(Some(owed), out, None, None).await;
+                            return;
+                        }
                     }
                 }
                 if let Some(dead) = dead {

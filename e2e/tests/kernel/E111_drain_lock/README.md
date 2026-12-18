@@ -10,7 +10,7 @@ probe bundle as the call that is in flight:
    `{reason: not_allowed, error: "<verb>: operator only"}`; the kernel keeps serving;
 3. **the operator's stop** (SIGTERM: drain, then graceful shutdown) with a call in
    flight — new work is refused `{reason:"draining"}` while it drains, `ps` and
-   `reflect` still answer, the call is cancelled after the quiet window and its
+   `reflect` still answer, the call is cancelled at the quiesce limit and its
    REST caller gets `{cancelled:true}`, exit 0, port closed, the lock released;
 4. **stale locks** — a `lock.yaml` naming a dead pid, and one naming a live pid
    that holds no lock, do not block the next boot;
@@ -19,7 +19,8 @@ probe bundle as the call that is in flight:
    with a call in flight once more settles the caller and exits 0.
 
 The one-shot CLI's lock is in the parity `cli` family.
-A drain waits out the kernel's quiet window (10 s), so this runs ~30 s.
+A drain lets the call in flight run up to the kernel's quiesce limit (95 s, #1153) before
+it cancels it, and this stops twice with a call in flight, so this runs ~3.5 min.
 
 ```sh
 # from the repo root

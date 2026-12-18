@@ -15,8 +15,8 @@ use serde_json::Map;
 use tempfile::TempDir;
 
 /// Build a kernel with the bridge + file bundles registered and a
-/// root agent. Each test gets its own tempdir so the global
-/// `BRIDGES` map can carry concurrent test agents without id clashes.
+/// root agent. Each test gets its own tempdir so the process-wide
+/// injection seam can carry concurrent test agents without id clashes.
 /// THE ANSWER to a call frame a test sent as the far side (#795): the leg's `reply`
 /// carries the ACK and is skipped (a refusal at launch is the whole answer, returned as
 /// it came); the result is the `settle` event that follows, returned re-rooted as
@@ -84,7 +84,7 @@ async fn mk_kernel(tmp: &TempDir) -> Arc<Kernel> {
 }
 
 /// Mint a unique-per-test id derived from the tempdir basename so
-/// global `BRIDGES` doesn't collide under parallel test runs.
+/// the process-wide injection seam doesn't collide under parallel test runs.
 fn id_for(prefix: &str, tmp: &TempDir) -> String {
     let suffix = tmp
         .path()
@@ -313,7 +313,7 @@ async fn boot_pairs_succeed_via_memory() {
         .result;
     assert_eq!(ref_a["connected"], true);
 
-    // Cleanup so global BRIDGES doesn't carry into other tests.
+    // Cleanup: the legs shut down.
     let _ = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
             AgentId::from(a_id.as_str()),
             json!({"type": "shutdown"}),

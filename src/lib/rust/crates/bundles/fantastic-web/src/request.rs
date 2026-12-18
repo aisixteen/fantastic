@@ -6,7 +6,7 @@
 //! never holding a header, a body or a key).
 
 use std::collections::{HashMap, VecDeque};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use base64::Engine as _;
@@ -324,9 +324,13 @@ fn key_of(out: &fantastic_kernel::Outcome, store: &str, r: &str, loc: &str) -> R
 
 // ─── the recent ring ────────────────────────────────────────────────
 
-fn ring() -> &'static Mutex<HashMap<AgentId, VecDeque<Value>>> {
-    static RING: OnceLock<Mutex<HashMap<AgentId, VecDeque<Value>>>> = OnceLock::new();
-    RING.get_or_init(|| Mutex::new(HashMap::new()))
+/// The recent outcomes of every `web` agent of one kernel, kept ON that kernel
+/// ([`fantastic_kernel::Kernel::extension`]).
+#[derive(Default)]
+struct Ring(Mutex<HashMap<AgentId, VecDeque<Value>>>);
+
+fn ring(kernel: &fantastic_kernel::Kernel) -> Arc<Ring> {
+    kernel.extension::<Ring>("web.recent_requests")
 }
 
 fn now_secs() -> u64 {
@@ -336,16 +340,18 @@ fn now_secs() -> u64 {
 }
 
 /// One finished call's row: method, host, status (null when it failed), time.
-fn remember(agent: &AgentId, method: &str, host: &str, status: Option<u16>) {
-    let mut ring = ring().lock().expect("request ring poisoned");
+fn remember(kernel: &fantastic_kernel::Kernel, agent: &AgentId, method: &str, host: &str, status: Option<u16>) {
+    let ring = ring(kernel);
+    let mut ring = ring.0.lock().expect("request ring poisoned");
     let rows = ring.entry(agent.clone()).or_default();
     rows.push_front(json!({"method": method, "host": host, "status": status, "at": now_secs()}));
     rows.truncate(RECENT_MAX);
 }
 
 /// The latest outcomes of `agent`, newest first.
-pub(crate) fn recent(agent: &AgentId) -> Value {
-    let ring = ring().lock().expect("request ring poisoned");
+pub(crate) fn recent(kernel: &fantastic_kernel::Kernel, agent: &AgentId) -> Value {
+    let ring = ring(kernel);
+    let ring = ring.0.lock().expect("request ring poisoned");
     Value::Array(
         ring.get(agent)
             .map(|r| r.iter().cloned().collect())
@@ -354,8 +360,8 @@ pub(crate) fn recent(agent: &AgentId) -> Value {
 }
 
 /// Forget `agent`'s ring (the agent is gone).
-pub(crate) fn forget(agent: &AgentId) {
-    ring().lock().expect("request ring poisoned").remove(agent);
+pub(crate) fn forget(kernel: &fantastic_kernel::Kernel, agent: &AgentId) {
+    ring(kernel).0.lock().expect("request ring poisoned").remove(agent);
 }
 
 // ─── the call ───────────────────────────────────────────────────────
@@ -666,7 +672,7 @@ fn timed_out() -> Value {
 /// The last hop: the outcome kept in the recent ring, published on the agent's inbox
 /// (its view re-reads `recent_requests`), and the deferred call settled with it.
 async fn finish(hop: Hop, out: Value, last_host: String, status: Option<u16>) {
-    remember(&hop.agent, &hop.verb, &last_host, status);
+    remember(&hop.kernel, &hop.agent, &hop.verb, &last_host, status);
     hop.kernel
         .emit(
             &hop.agent,
@@ -979,14 +985,18 @@ mod tests {
     #[test]
     fn the_ring_keeps_the_latest_first_and_is_bounded() {
         let id = AgentId::from("ring_test_agent");
+        let kernel = fantastic_kernel::Kernel::new();
         for i in 0..(RECENT_MAX + 5) {
-            remember(&id, "GET", "h", Some(200 + u16::try_from(i).unwrap()));
+            remember(&kernel, &id, "GET", "h", Some(200 + u16::try_from(i).unwrap()));
         }
-        let rows = recent(&id);
+        let rows = recent(&kernel, &id);
         let rows = rows.as_array().unwrap();
         assert_eq!(rows.len(), RECENT_MAX);
         assert_eq!(rows[0]["status"], json!(200 + RECENT_MAX as u64 + 4));
-        forget(&id);
-        assert_eq!(recent(&id), json!([]));
+        forget(&kernel, &id);
+        assert_eq!(recent(&kernel, &id), json!([]));
+        // another kernel's ring is its own
+        remember(&kernel, &id, "GET", "h", None);
+        assert_eq!(recent(&fantastic_kernel::Kernel::new(), &id), json!([]));
     }
 }

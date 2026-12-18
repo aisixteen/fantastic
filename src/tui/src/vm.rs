@@ -577,7 +577,7 @@ fn spawn_stream(h: Arc<Host>, boot: Boot) {
     let tail_boot = boot.clone();
     let hh = Arc::clone(&h);
     tokio::spawn(async move {
-        let mut tail = hh.kernel.rows.subscribe(hh.kernel.rows.next_id() - 1);
+        let mut tail = hh.kernel.tail_rows(hh.kernel.rows.next_id() - 1);
         // The row rides the tail: the flusher may drop it from RAM before this
         // task reads a burst, and a read by id would lose the line.
         while let Some((_, row)) = tail.recv_row().await {

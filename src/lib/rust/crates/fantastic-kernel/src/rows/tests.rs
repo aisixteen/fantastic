@@ -70,16 +70,14 @@ fn the_first_mint_reserves_a_block_and_the_bound_is_reported() {
     let (n, bound) = s.mint();
     assert_eq!(n, 1);
     assert_eq!(bound, Some(1 + ID_BLOCK));
-    for _ in 0..(ID_BLOCK - 1) {
-        assert_eq!(s.mint().1, None, "inside the block: nothing to persist");
+    for _ in 0..(ID_BLOCK / 2 - 1) {
+        assert_eq!(s.mint().1, None, "inside the first half of the block: nothing to persist");
     }
+    // the next block is reserved while half of this one is still unspent
     let (n, bound) = s.mint();
-    assert_eq!(n, 1 + ID_BLOCK);
-    assert_eq!(
-        bound,
-        Some(1 + 2 * ID_BLOCK),
-        "a spent block reserves the next"
-    );
+    assert_eq!(n, 1 + ID_BLOCK / 2);
+    assert_eq!(bound, Some(1 + 2 * ID_BLOCK), "half a block left reserves the next");
+    assert!(n < 1 + ID_BLOCK, "no id of the new block is handed out yet");
 }
 
 #[test]
@@ -99,12 +97,19 @@ fn restore_resumes_at_the_persisted_bound_and_never_lowers() {
     );
 }
 
+/// A kernel for the tail tests: the tail reaches its table, and the store a catch-up
+/// reads, through the kernel.
+fn kernel() -> Arc<Kernel> {
+    Arc::new(Kernel::new())
+}
+
 #[tokio::test]
 async fn the_tail_replays_above_the_cursor_then_follows_live() {
-    let s = RowStore::new();
+    let k = kernel();
+    let s = &k.rows;
     let (a, _) = s.put(&aid("probe"), row("call")).unwrap();
     let (b, _) = s.put(&aid("probe"), row("call")).unwrap();
-    let mut tail = s.subscribe(a);
+    let mut tail = k.tail_rows(a);
     let (c, _) = s.put(&aid("probe"), row("call")).unwrap();
     let (d, _) = s.put(&aid("other"), row("call")).unwrap();
     let mut got = Vec::new();
@@ -116,8 +121,9 @@ async fn the_tail_replays_above_the_cursor_then_follows_live() {
 
 #[tokio::test]
 async fn a_dropped_tail_is_pruned() {
-    let s = RowStore::new();
-    let tail = s.subscribe(0);
+    let k = kernel();
+    let s = &k.rows;
+    let tail = k.tail_rows(0);
     assert_eq!(s.tail_count(), 1);
     drop(tail);
     let _ = s.put(&aid("a"), row("call")).unwrap();
@@ -126,8 +132,9 @@ async fn a_dropped_tail_is_pruned() {
 
 #[tokio::test]
 async fn a_row_flushed_before_the_tail_reads_it_is_still_delivered() {
-    let s = RowStore::new();
-    let mut tail = s.subscribe(0);
+    let k = kernel();
+    let s = &k.rows;
+    let mut tail = k.tail_rows(0);
     let ids: Vec<i64> = (0..5).map(|_| s.put(&aid("probe"), row("call")).unwrap().0).collect();
     for id in &ids {
         s.remove_many(&[*id]);
@@ -143,8 +150,9 @@ async fn a_row_flushed_before_the_tail_reads_it_is_still_delivered() {
 
 #[tokio::test]
 async fn every_tail_shares_the_held_row_and_none_copies_it() {
-    let s = RowStore::new();
-    let mut tails: Vec<RowTail> = (0..3).map(|_| s.subscribe(0)).collect();
+    let k = kernel();
+    let s = &k.rows;
+    let mut tails: Vec<RowTail> = (0..3).map(|_| k.tail_rows(0)).collect();
     let (id, _) = s.put(&aid("probe"), row("call")).unwrap();
     let held = Arc::clone(s.lock().rows.get(&id).unwrap());
     // the table, this test and the three tails hold ONE row: no tail made a copy
@@ -158,6 +166,49 @@ async fn every_tail_shares_the_held_row_and_none_copies_it() {
     }
     // read by every tail: nothing of it is left but this test's own handle
     assert_eq!(Arc::strong_count(&held), 1);
+}
+
+/// #860: a reader that stops reading holds at most [`TAIL_BOUND`] rows: past it the tail
+/// is LAGGING and is sent nothing, so the rows the flusher takes out of RAM are freed.
+/// Every put returns at once: no writer waits for it.
+#[tokio::test]
+async fn a_stuck_reader_holds_at_most_the_bound_and_no_writer_waits() {
+    let k = kernel();
+    let s = &k.rows;
+    let _stuck = k.tail_rows(0);
+    let n = 5 * TAIL_BOUND;
+    for _ in 0..n {
+        s.put(&aid("probe"), row("call")).unwrap();
+    }
+    assert_eq!(s.tail_backlog(), vec![(TAIL_BOUND, true)], "the channel is full and the tail lags");
+    let held: Vec<(i64, std::sync::Weak<Held>)> =
+        s.batch().into_iter().map(|(id, h)| (id, Arc::downgrade(&h))).collect();
+    assert_eq!(held.len(), n);
+    let ids: Vec<i64> = held.iter().map(|(id, _)| *id).collect();
+    s.remove_many(&ids);
+    let alive = held.iter().filter(|(_, w)| w.strong_count() > 0).count();
+    assert_eq!(alive, TAIL_BOUND, "out of RAM, only the rows in the stuck tail's channel are kept");
+}
+
+/// #860: a lagging reader catches up. It reads what its channel holds, then the rows it
+/// was not sent (here still in RAM), in id order, once each, then follows the puts again.
+#[tokio::test]
+async fn a_lagging_reader_gets_every_row_in_order_after_catching_up() {
+    let k = kernel();
+    let s = &k.rows;
+    let mut tail = k.tail_rows(0);
+    let put: Vec<i64> = (0..3 * TAIL_BOUND + 7).map(|_| s.put(&aid("probe"), row("call")).unwrap().0).collect();
+    assert_eq!(s.tail_backlog(), vec![(TAIL_BOUND, true)]);
+    let mut got = Vec::with_capacity(put.len());
+    for _ in 0..put.len() {
+        let (id, r) = tail.recv_row().await.unwrap();
+        assert_eq!(r.get("id").and_then(Value::as_i64), Some(id));
+        got.push(id);
+    }
+    assert_eq!(got, put, "every row, in order, once");
+    assert_eq!(s.tail_backlog(), vec![(0, false)], "caught up: no longer lagging");
+    let (live, _) = s.put(&aid("probe"), row("call")).unwrap();
+    assert_eq!(tail.recv_row().await.unwrap().0, live, "the puts are sent to it again");
 }
 
 // ─── typed rows render the bytes an open row had ────────────────────────────
@@ -295,7 +346,7 @@ fn waiting_settles_come_back_with_their_rows_in_id_order() {
     for exec in [7, 3, 9] {
         let (done, stored) = tokio::sync::oneshot::channel();
         let (id, _) = s
-            .put_exec(&aid("kernel_state"), None, ExecRow::Open(row("settle")), Some(Release { exec, done }))
+            .put_exec(&aid("kernel_state"), None, ExecRow::Open(row("settle")), Some(Release { exec, settle: true, done }))
             .unwrap();
         ids.push(id);
         rx.push(stored);
@@ -305,10 +356,10 @@ fn waiting_settles_come_back_with_their_rows_in_id_order() {
     // a flush of rows that hold no waiter releases nothing
     assert!(s.remove_many(&[other]).is_empty());
     let released = s.remove_many(&[ids[0], ids[2]]);
-    assert_eq!(released.iter().map(|r| r.exec).collect::<Vec<_>>(), vec![7, 9]);
+    assert_eq!(released.iter().map(|(_, r)| r.exec).collect::<Vec<_>>(), vec![7, 9]);
     assert_eq!(s.waiting(), 1);
     let released = s.remove_many(&[ids[1]]);
-    assert_eq!(released.iter().map(|r| r.exec).collect::<Vec<_>>(), vec![3]);
+    assert_eq!(released.iter().map(|(_, r)| r.exec).collect::<Vec<_>>(), vec![3]);
     assert_eq!(s.waiting(), 0);
 }
 

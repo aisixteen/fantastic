@@ -2,11 +2,12 @@
 //!
 //! Why whole product: real SIGTERM signals are sent to the kernel process with a call in flight, and exit codes, the lock and the run file are read.
 //!
-//! A stub model never answers, so a call is in flight at the stop: a chat seeded under the canvas
+//! A stub model answers the first call after 90 s, and later ones never, so a call is in flight at the stop: a chat seeded under the canvas
 //! (its provider line declared in its own record) is sent a message through the page's route, and
 //! its pass puts a `complete` in flight at its provider.
-//! a) SIGTERM: the kernel's clean stop runs (waits the quiet period), exits 0 inside
-//!    the 15 s grace, the lock and the run file gone.
+//! a) SIGTERM with a 90 s pass in flight: the stop waits for the pass, which finishes (it is not
+//!    cancelled: the stop ends before the 95 s quiesce limit), exits 0 inside the 120 s grace, the
+//!    lock and the run file gone.
 //! b) SIGTERM, then, once a call is refused (the stop has begun), SIGTERM again: the second
 //!    exits 1 at once, lock and run file gone.
 
@@ -103,12 +104,15 @@ async fn run(rig: &mut Rig, stub: &Mock, r: &mut Checks, info: &mut Map<String, 
     r.set("a1 the model call is in flight (a POST arrived)", stub.posts() > n);
     let t0 = Instant::now();
     host.term();
-    let rc = host.wait(30.0).await.ok_or("the host did not exit in 30 s")?;
+    let rc = host.wait(130.0).await.ok_or("the host did not exit in 130 s")?;
     let dt = t0.elapsed().as_secs_f64();
     info.insert("a".into(), json!({"rc": rc, "dt": (dt * 100.0).round() / 100.0}));
     r.set("a2 a clean stop exits 0", rc == 0);
-    r.set("a3 it waited the quiet period", dt >= 9.0);
-    r.set("a4 under the grace", dt < 15.0);
+    // the pass is held 90 s from its start; the stop ends when it finished, before the
+    // quiesce limit (95 s) would have cancelled it
+    r.set("a3 it waited for the pass", dt >= 60.0);
+    r.set("a3b the pass was not cancelled (the stop ended before the quiesce limit)", dt < 94.0);
+    r.set("a4 under the grace", dt < 120.0);
     r.set("a5 the lock is released", !lock.exists());
     r.set("a6 the run file is removed", !runf.exists());
 
@@ -144,9 +148,14 @@ async fn main(ctx: Ctx) -> Result<Outcome> {
     let mut rig = Rig::new(&ctx.dir, false)?;
     rig.build(&["vllm"], None).await?;
     rig.make_home(None, "plug")?;
-    // the stub never answers: a call is in flight at the stop
+    // the stub holds its answers: a call is in flight at the stop
     let stub = Mock::vllm("stub").await?;
-    stub.set_script(|_| (DONE.to_string(), Plan::stalled(120.0)));
+    // the first call is a 90 s pass; the ones after it never answer
+    let first = std::sync::atomic::AtomicBool::new(true);
+    stub.set_script(move |_| {
+        let held = if first.swap(false, std::sync::atomic::Ordering::SeqCst) { 90.0 } else { 120.0 };
+        (DONE.to_string(), Plan::stalled(held))
+    });
     let (mut r, mut info) = (Checks::default(), Map::new());
     let res = run(&mut rig, &stub, &mut r, &mut info).await;
     rig.stop().await;

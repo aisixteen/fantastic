@@ -301,3 +301,69 @@ fn a_chain_cut_by_a_restart_is_told_as_dead_letters_and_goes_on() {
         assert_eq!(sl.passes_served(), before, "no second notice");
     });
 }
+
+/// #1153: the first life of the unread case: a message is stored at the asker and acked,
+/// its pass held at the request, and nothing is in flight to anyone: no call is cut by the kill.
+async fn unread_life(tmp: &TempDir) -> (Value, i64) {
+    let (kernel, ids) = world(tmp, None).await;
+    assert_eq!(kernel.start(false).await["started"], json!(true));
+    let sa = script(&ids.asker, Vec::new(), Duration::ZERO);
+    let _held = sa.hold_next();
+    let r = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+            ids.asker.clone(),
+            json!({"type": "send", "text": "a question never read", "client_id": "o"}),
+        )])
+        .await
+        .remove(0)
+        .result;
+    assert!(r.get("error").is_none(), "{r}");
+    assert!(until_passes(&sa, 1).await, "the message woke no pass");
+    kernel.flush_executions().await;
+    let tables = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+            AgentId::from(MEMORY),
+            json!({"type": "dump"}),
+        )])
+        .await
+        .remove(0)
+        .result["tables"]
+        .clone();
+    (tables, kernel.mint_id() + 1)
+}
+
+/// An agent with a message stored and unread at the kill, and no call cut, is told of the
+/// restart too; an agent with nothing in flight and nothing unread is not.
+#[test]
+fn an_agent_with_an_unread_message_at_the_kill_is_told_of_the_restart() {
+    let tmp = TempDir::new().unwrap();
+    let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
+    let (tables, next_id) = rt.block_on(unread_life(&tmp));
+    drop(rt);
+    let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
+    rt.block_on(async {
+        let (kernel, ids) = world(&tmp, Some(next_id)).await;
+        let r = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+                AgentId::from(MEMORY),
+                json!({"type": "inject", "tables": tables}),
+            )])
+            .await
+            .remove(0)
+            .result;
+        assert!(r.get("error").is_none(), "{r}");
+        let answer = |msgs: &[Value]| -> Option<String> {
+            if last(msgs).trim_start().starts_with(RECALL) {
+                Some(r#"{"expand": [], "why": "fine"}"#.to_string())
+            } else {
+                Some(DONE.to_string())
+            }
+        };
+        let sa = script(&ids.asker, Vec::new(), Duration::ZERO);
+        *sa.responder.lock().unwrap() = Some(Box::new(answer));
+        let sl = script(&ids.lead, Vec::new(), Duration::ZERO);
+        *sl.responder.lock().unwrap() = Some(Box::new(answer));
+        assert_eq!(kernel.start(true).await["started"], json!(true));
+        let told = asked(&sa, "[restart]").await;
+        assert!(told.contains("1 message(s) to you had arrived and were not read yet"), "{told}");
+        assert!(settle(&kernel).await, "the agents never went quiet");
+        assert_eq!(sl.passes_served(), 0, "the lead had nothing in flight and nothing unread: told nothing");
+    });
+}

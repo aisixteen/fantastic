@@ -27,10 +27,14 @@ use std::sync::{Arc, Mutex};
 use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
 use tokio_tungstenite::tungstenite::protocol::CloseFrame;
 
-/// The ONE live connection of each `(kernel, hello guid)` a kernel's leg said
-/// hello on — the newest wins.
-type LegMap = BTreeMap<(usize, String), LegConn>;
-static LEGS: Mutex<LegMap> = Mutex::new(BTreeMap::new());
+/// The ONE live connection of each hello guid a kernel's leg said hello on — the newest
+/// wins. Kept ON the kernel ([`Kernel::extension`]): one kernel's legs are never another's.
+#[derive(Default)]
+struct Legs(Mutex<BTreeMap<String, LegConn>>);
+
+fn legs_of(kernel: &Kernel) -> Arc<Legs> {
+    kernel.extension::<Legs>("web.peer_legs")
+}
 
 /// What a newer hello needs to retire an older kernel-leg connection.
 struct LegConn {
@@ -47,8 +51,6 @@ pub(super) struct PeerLink {
     pinned: Option<(String, Arc<PeerRoute>)>,
     /// The calls waiting for an answer, by frame id (`h-<nonce>-<n>`).
     calls: Arc<Mutex<Calls>>,
-    /// The kernel's key in [`LEGS`].
-    kernel: usize,
     /// This connection's client id.
     me: String,
 }
@@ -186,8 +188,8 @@ impl PeerLink {
         self.pinned.as_ref().map(|(g, _)| g.clone())
     }
 
-    /// No peer yet: the connection `me` to `kernel`.
-    pub(super) fn new(kernel: &Arc<Kernel>, me: String) -> Self {
+    /// No peer yet: the connection `me`.
+    pub(super) fn new(me: String) -> Self {
         let mut nonce = [0u8; 6];
         fantastic_kernel::lifecycle::fill_random(&mut nonce);
         let hex: String = nonce.iter().map(|b| format!("{b:02x}")).collect();
@@ -200,7 +202,6 @@ impl PeerLink {
                 gone: false,
                 leg: String::new(),
             })),
-            kernel: Arc::as_ptr(kernel) as usize,
             me,
         }
     }
@@ -284,8 +285,8 @@ impl PeerLink {
         self.calls.lock().expect("peer calls poisoned").leg = dialer;
         // THE NEWEST CONNECTION WINS: the older one stops being the address
         // before this one becomes it, so no call is split across the two.
-        let older = LEGS.lock().expect("legs poisoned").insert(
-            (self.kernel, guid.to_string()),
+        let older = legs_of(&kernel).0.lock().expect("legs poisoned").insert(
+            guid.to_string(),
             LegConn {
                 me: self.me.clone(),
                 route: Arc::clone(&route),
@@ -455,12 +456,12 @@ impl PeerLink {
             return;
         };
         kernel.unregister_peer(&guid, &route);
-        let key = (self.kernel, guid.clone());
         {
             // only this connection's own entry — a newer hello's stays
-            let mut legs = LEGS.lock().expect("legs poisoned");
-            if legs.get(&key).is_some_and(|l| l.me == self.me) {
-                legs.remove(&key);
+            let legs = legs_of(kernel);
+            let mut legs = legs.0.lock().expect("legs poisoned");
+            if legs.get(&guid).is_some_and(|l| l.me == self.me) {
+                legs.remove(&guid);
             }
         }
         settle_gone(&self.calls, &guid);

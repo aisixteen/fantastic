@@ -1436,11 +1436,13 @@ pub(crate) fn route_deadline(kernel: &Kernel) -> f64 {
 /// it held or was answering was cut, and its sender is told by its own dead letter.
 /// Never silent. A call made inside a dispatch (a pass's own store or provider call)
 /// is the pass's plumbing, not the agent's work: the cut message that ran the pass
-/// says it. Nothing cut, nothing told.
+/// says it. An agent with messages stored and unread at the stop is told too. Nothing cut
+/// and nothing unread, nothing told.
 pub(crate) async fn resume_cut(
     kernel: &Arc<Kernel>,
     self_id: &AgentId,
     cut: &[fantastic_kernel::executions::CutCall],
+    unread: usize,
 ) {
     let me = self_id.as_str();
     let lines: Vec<String> = cut
@@ -1473,6 +1475,11 @@ pub(crate) async fn resume_cut(
         })
         .collect();
     if lines.is_empty() {
+        // no call was cut, but messages were stored and unread at the stop: told too
+        if unread > 0 {
+            let text = crate::model_format::fill(crate::model_format::texts::RESTART_UNREAD, &[("n", &unread.to_string())]);
+            crate::life::notice(kernel, self_id, &text, self_id.as_str()).await;
+        }
         return;
     }
     let text = format!(

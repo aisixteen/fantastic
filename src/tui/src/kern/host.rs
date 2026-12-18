@@ -29,12 +29,10 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-/// The whole budget of a signal stop: the kernel's quiet window
-/// (`QUIET_TIMEOUT`, 10 s) plus 5 s for what runs after it (cancel, the last
-/// rows flushed, the teardown walk). A clean stop finishes inside it; only a
-/// real hang is cut at it (#562). No page writes records, so nothing stops
-/// before the drain.
-pub(crate) const STOP_GRACE: Duration = Duration::from_secs(15);
+/// The whole budget of a signal stop: the kernel's own ([`fantastic_kernel::kernel::STOP_BUDGET`]),
+/// sized to a 120 s preemption notice. A clean stop finishes inside it; only a real hang is
+/// cut at it (#562). No page writes records, so nothing stops before the drain.
+pub(crate) const STOP_GRACE: Duration = fantastic_kernel::kernel::STOP_BUDGET;
 
 use fantastic_kernel::{
     bootstrap::{self, BootstrapOptions},
@@ -1136,8 +1134,8 @@ mod tests {
     }
 
     #[test]
-    fn stop_grace_is_the_quiet_window_plus_the_teardown() {
-        assert_eq!(STOP_GRACE, Duration::from_secs(15));
+    fn stop_grace_is_the_kernels_whole_stop_budget() {
+        assert_eq!(STOP_GRACE, Duration::from_secs(120));
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -1169,6 +1167,13 @@ mod tests {
             ENTERED.load(std::sync::atomic::Ordering::SeqCst),
             "the call is in flight"
         );
+        // the stop waits for the call (the quiesce limit is 95 s); a second signal, here
+        // 1.5 s in, ends the wait, and what remains is cancelled and settled
+        let hurry = k.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(1500)).await;
+            hurry.hurry_shutdown();
+        });
         let t0 = std::time::Instant::now();
         let out = stop_bounded(
             k.shutdown(),
@@ -1180,8 +1185,8 @@ mod tests {
         let dt = t0.elapsed();
         assert_eq!(out, Stopped::Clean);
         assert!(
-            dt >= Duration::from_secs(9),
-            "the quiet window was waited: {dt:?}"
+            dt >= Duration::from_millis(1400),
+            "the call was waited for, not cancelled at once: {dt:?}"
         );
         assert!(dt < STOP_GRACE, "inside the grace: {dt:?}");
         let led = send(&k, "kernel", json!({"type": "ledger"})).await;

@@ -7144,6 +7144,7 @@ async fn a_broken_call_beside_a_good_one_fails_the_attempt() {
                 "{good}\n{{\"name\":\"send\",\"arguments\":{{oops}}}}"
             )),
             pass("{\"name\":\"done\",\"arguments\":{}}"),
+            pass("{\"name\":\"done\",\"arguments\":{}}"),
         ],
         Duration::ZERO,
     );

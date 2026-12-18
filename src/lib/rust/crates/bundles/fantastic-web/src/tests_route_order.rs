@@ -99,7 +99,7 @@ async fn a_literal_route_beats_a_catch_all_mounted_before_it() {
         .remove(0)
         .result;
     assert_eq!(r["running"], true, "boot: {r}");
-    let table = SERVERS
+    let table = servers(&kernel)
         .lock()
         .get(&AgentId::from(web_id))
         .map(|h| Arc::clone(&h.table))
@@ -200,7 +200,7 @@ async fn a_web_ws_route_leg_beside_a_catch_all_leg_gets_its_own_url() {
         .result;
     assert_eq!(r["running"], true, "boot: {r}");
     let port = bound(&kernel, web_id).await;
-    let table = SERVERS
+    let table = servers(&kernel)
         .lock()
         .get(&AgentId::from(web_id))
         .map(|h| Arc::clone(&h.table))

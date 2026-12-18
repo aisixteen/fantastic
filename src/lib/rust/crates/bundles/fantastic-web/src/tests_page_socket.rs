@@ -3,8 +3,7 @@
 //! frames run as the leg and reach exactly what the leg's `can` lines give; no host
 //! (and no bundle) is special.
 //!
-//! The tree: `web_<port>` (the port makes the host's id unique, as `SERVERS` is one
-//! map per process) with its open leg `web_<port>_ws`, beside the canvas stand-in `c`
+//! The tree: `web_<port>` (the port makes the host's id unique) with its open leg `web_<port>_ws`, beside the canvas stand-in `c`
 //! and its sibling `s`; `c` holds `x`. The leg holds the page's line, `c: {call:
 //! [hi, reflect, watch]}` (the verbs pages may call, `hi` among them, `poke` not), and
 //! the web host holds the same line (it caps its leg), as `canvas_ws` and `web` do in
