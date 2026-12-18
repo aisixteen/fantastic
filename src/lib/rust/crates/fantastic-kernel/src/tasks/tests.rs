@@ -1163,15 +1163,15 @@ async fn the_quiet_phase_still_waits_for_a_real_in_flight_dispatch() {
     assert_eq!(done.status, crate::outcome::Status::Completed, "{done:?}");
 }
 
-/// A stop lets a pass finish: work that outlasts the old 10 s window is waited for, not
-/// cancelled, up to the quiesce limit (95 s). Run on a paused clock.
+/// A stop lets a pass finish: work that outlasts the interactive 10 s window is waited for,
+/// not cancelled, up to the quiesce limit (15 s). Run on a paused clock.
 #[tokio::test(start_paused = true)]
 async fn a_pass_longer_than_ten_seconds_finishes_inside_the_stop() {
     let kernel = mk_kernel(Arc::new(Shared::default()));
     let a = mk_agent(&kernel, "sd_long").await;
     let k = Arc::clone(&kernel);
     let running = tokio::spawn(async move {
-        crate::test_support::send_settled(&k, vec![Item::new(a, json!({"type": "slow", "hold_ms": 90_000}))])
+        crate::test_support::send_settled(&k, vec![Item::new(a, json!({"type": "slow", "hold_ms": 13_000}))])
             .await
             .remove(0)
     });
@@ -1201,7 +1201,7 @@ async fn work_past_the_quiesce_limit_is_cancelled() {
     let t0 = tokio::time::Instant::now();
     let out = kernel.shutdown_agents().await;
     let took = t0.elapsed();
-    assert!(took >= Duration::from_secs(95) && took < crate::kernel::STOP_BUDGET, "{took:?}");
+    assert!(took >= crate::kernel::QUIET_TIMEOUT && took < crate::kernel::STOP_BUDGET, "{took:?}");
     assert!(out["cancelled"].as_array().is_some_and(|c| !c.is_empty()), "{out}");
     let done = running.await.expect("joined");
     assert_eq!(done.status, crate::outcome::Status::Cancelled, "{done:?}");

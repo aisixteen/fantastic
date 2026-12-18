@@ -207,7 +207,7 @@ impl Kernel {
                     return Err(Value::from(e.to_string()));
                 }
                 None => {
-                    crate::elog!("  [kernel] the reserved id bound was not written in {} s", crate::kernel::SHUTDOWN_VERB_TIMEOUT);
+                    crate::elog!("  [kernel] the reserved id bound was not written in {} s", crate::kernel::FLUSH_STEP_TIMEOUT);
                     return Err(Value::from(crate::refusal::TIMEOUT));
                 }
             }
@@ -2079,10 +2079,11 @@ mod a_stop_over_a_stuck_store_tests {
         k
     }
 
-    /// The bound a stop holds with a stuck store: each of its steps (the flush, the flusher's stop)
-    /// gets the shutdown timeout, in virtual time here.
+    /// The bound a stop holds with a stuck store: each of its flush steps (the root's records,
+    /// the last flush, the flusher's stop) gets the flush step limit and the walk its own, in
+    /// virtual time here.
     fn bound() -> std::time::Duration {
-        std::time::Duration::from_secs_f64(crate::kernel::SHUTDOWN_VERB_TIMEOUT * 3.0 + 20.0)
+        std::time::Duration::from_secs_f64(crate::kernel::FLUSH_STEP_TIMEOUT * 3.0 + crate::kernel::SHUTDOWN_VERB_TIMEOUT + 20.0)
     }
 
     #[tokio::test(start_paused = true)]

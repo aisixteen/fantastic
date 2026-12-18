@@ -19,8 +19,8 @@ probe bundle as the call that is in flight:
    with a call in flight once more settles the caller and exits 0.
 
 The one-shot CLI's lock is in the parity `cli` family.
-A drain lets the call in flight run up to the kernel's quiesce limit (95 s, #1153) before
-it cancels it, and this stops twice with a call in flight, so this runs ~3.5 min.
+A drain lets the call in flight run up to the kernel's quiesce limit (15 s, #1153) before
+it cancels it, and this stops twice with a call in flight.
 
 ```sh
 # from the repo root

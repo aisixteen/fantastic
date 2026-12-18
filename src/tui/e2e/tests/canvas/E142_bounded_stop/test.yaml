@@ -1,9 +1,9 @@
 # WHAT to measure and HOW LONG to allow — never a model or an endpoint. Scripted: no model.
 id: bounded_stop
 group: canvas
-title: "a signal stop is bounded: a 90 s pass in flight finishes inside the grace; a second signal hurries it"
+title: "a signal stop is bounded: a 10 s pass in flight finishes inside the grace; a second signal hurries it"
 runner: probe.rs
 costs: free
 limits: {seconds: 240}
 env: {}
-duration: 110  # seconds in a green run (rig 2026-11-11): the pool starts the longest first (the launcher)
+duration: 40  # seconds in a green run: the pool starts the longest first (the launcher)

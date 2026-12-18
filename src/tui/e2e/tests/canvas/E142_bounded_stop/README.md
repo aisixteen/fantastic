@@ -1,9 +1,9 @@
 # E142 · bounded_stop — a signal stop is bounded
 
-Scripted, no model (`costs: free`). #562: a bounded stop. A stub model answers its first call after 90 s and never answers later ones, so a model call is in flight at every stop. No page is open and none is flushed (the thin client has no page kernel): the stop bound is the kernel's alone.
+Scripted, no model (`costs: free`). #562: a bounded stop. A stub model answers its first call after 10 s and never answers later ones, so a model call is in flight at every stop. No page is open and none is flushed (the thin client has no page kernel): the stop bound is the kernel's alone.
 
 1. First boot creates the root AI, then stops. `fantastic send` speaks as the `mcp` leg, which holds no line on the provider: the probe writes `ai_provider: {call: [complete]}` into the records of `mcp` and its parent `web` (a line is capped by the parent's).
-2. (a) `SIGTERM` with the 90 s pass in flight: the stop waits for the pass, which finishes (it is not cancelled: the stop ends before the 95 s quiesce limit), inside the 120 s grace.
+2. (a) `SIGTERM` with the 10 s pass in flight: the stop waits for the pass, which finishes (it is not cancelled: the stop ends before the 15 s quiesce limit, #1153), inside the 120 s grace.
 3. (b) `SIGTERM`; once a `send` is refused as draining (the stop has begun), `SIGTERM` again: the second hurries the stop (#1153): the call in flight is cancelled and settled, the rows are still flushed, and it exits 0 soon.
 
 **PASS** when every check holds:
@@ -13,8 +13,8 @@ Scripted, no model (`costs: free`). #562: a bounded stop. A stub model answers i
 | a0 | the lock and the run file exist while it runs |
 | a1 | the model call is in flight (a POST reached the stub) |
 | a2 | a clean stop exits 0 |
-| a3 | it waited for the pass (>= 60 s) |
-| a3b | the pass was not cancelled (< 94 s, before the quiesce limit) |
+| a3 | it waited for the pass (>= 6 s) |
+| a3b | the pass was not cancelled (< 14.5 s, before the quiesce limit) |
 | a4 | under the grace (< 120 s) |
 | a5 | the lock is released |
 | a6 | the run file is removed |

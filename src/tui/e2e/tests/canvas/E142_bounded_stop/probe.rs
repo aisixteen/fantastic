@@ -2,11 +2,11 @@
 //!
 //! Why whole product: real SIGTERM signals are sent to the kernel process with a call in flight, and exit codes, the lock and the run file are read.
 //!
-//! A stub model answers the first call after 90 s, and later ones never, so a call is in flight at the stop: a chat seeded under the canvas
+//! A stub model answers the first call after 10 s, and later ones never, so a call is in flight at the stop: a chat seeded under the canvas
 //! (its provider line declared in its own record) is sent a message through the page's route, and
 //! its pass puts a `complete` in flight at its provider.
-//! a) SIGTERM with a 90 s pass in flight: the stop waits for the pass, which finishes (it is not
-//!    cancelled: the stop ends before the 95 s quiesce limit), exits 0 inside the 120 s grace, the
+//! a) SIGTERM with a 10 s pass in flight: the stop waits for the pass, which finishes (it is not
+//!    cancelled: the stop ends before the 15 s quiesce limit), exits 0 inside the 120 s grace, the
 //!    lock and the run file gone.
 //! b) SIGTERM, then, once a call is refused (the stop has begun), SIGTERM again: the second
 //!    hurries the stop (#1153: the call in flight is no longer waited for, it is cancelled and
@@ -109,10 +109,10 @@ async fn run(rig: &mut Rig, stub: &Mock, r: &mut Checks, info: &mut Map<String, 
     let dt = t0.elapsed().as_secs_f64();
     info.insert("a".into(), json!({"rc": rc, "dt": (dt * 100.0).round() / 100.0}));
     r.set("a2 a clean stop exits 0", rc == 0);
-    // the pass is held 90 s from its start; the stop ends when it finished, before the
-    // quiesce limit (95 s) would have cancelled it
-    r.set("a3 it waited for the pass", dt >= 60.0);
-    r.set("a3b the pass was not cancelled (the stop ended before the quiesce limit)", dt < 94.0);
+    // the pass is held 10 s from its start; the stop ends when it finished, before the
+    // quiesce limit (15 s) would have cancelled it
+    r.set("a3 it waited for the pass", dt >= 6.0);
+    r.set("a3b the pass was not cancelled (the stop ended before the quiesce limit)", dt < 14.5);
     r.set("a4 under the grace", dt < 120.0);
     r.set("a5 the lock is released", !lock.exists());
     r.set("a6 the run file is removed", !runf.exists());
@@ -152,10 +152,10 @@ async fn main(ctx: Ctx) -> Result<Outcome> {
     rig.make_home(None, "plug")?;
     // the stub holds its answers: a call is in flight at the stop
     let stub = Mock::vllm("stub").await?;
-    // the first call is a 90 s pass; the ones after it never answer
+    // the first call is a 10 s pass; the ones after it never answer
     let first = std::sync::atomic::AtomicBool::new(true);
     stub.set_script(move |_| {
-        let held = if first.swap(false, std::sync::atomic::Ordering::SeqCst) { 90.0 } else { 120.0 };
+        let held = if first.swap(false, std::sync::atomic::Ordering::SeqCst) { 10.0 } else { 120.0 };
         (DONE.to_string(), Plan::stalled(held))
     });
     let (mut r, mut info) = (Checks::default(), Map::new());

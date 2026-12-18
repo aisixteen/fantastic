@@ -231,22 +231,26 @@ const LIFECYCLE_VERBS: [&str; 2] = ["boot", "shutdown"];
 
 /// THE WHOLE BUDGET OF A GRACEFUL STOP: sized so a stop fits a 120 s preemption notice (a cloud
 /// provider's spot reclaim). The sum of the limits below, at their worst, is it:
-/// [`QUIET_TIMEOUT`] (95 s: the drain, with the agents' `shutdown` verbs inside it) +
-/// [`SETTLE_TIMEOUT`] (5 s) + the four bounded steps after it ([`SHUTDOWN_VERB_TIMEOUT`],
-/// 5 s each: the root's `flush_pending`, the last flush, the flusher's stop, and the WHOLE
-/// `on_shutdown` walk, whose hooks share one limit). A host that cuts a stop (the shells'
-/// `STOP_GRACE`) cuts at this.
+/// [`QUIET_TIMEOUT`] (15 s: the drain, with the agents' `shutdown` verbs inside it) +
+/// [`SETTLE_TIMEOUT`] (5 s) + the three FLUSH STEPS ([`FLUSH_STEP_TIMEOUT`], 30 s each: the
+/// root's `flush_pending`, the last flush, the flusher's stop) + the WHOLE `on_shutdown` walk,
+/// whose hooks share one limit ([`SHUTDOWN_VERB_TIMEOUT`], 5 s) + the host's checkpoint of its
+/// stores after it (the same 5 s). A host that cuts a stop (the shells' `STOP_GRACE`) cuts at this.
 pub const STOP_BUDGET: std::time::Duration = std::time::Duration::from_secs(120);
 
-/// How long one step of a stop may take, in seconds: an agent's `shutdown` verb, the root's
-/// `flush_pending`, the last flush of the execution rows, the stop of the flusher, and the
+/// How long one FLUSH STEP of a stop may take, in seconds: the root's `flush_pending` (the
+/// records), the last flush of the execution rows, and the stop of the flusher (its last
+/// rows); the id bound's write on the hot path too. A step that is still running then is given
+/// up on and named in the log, so a stop ends in a known time even when a store call is stuck.
+pub const FLUSH_STEP_TIMEOUT: f64 = 30.0;
+/// How long each other step of a stop may take, in seconds: an agent's `shutdown` verb, the
 /// `on_shutdown` walk as a whole (each hook gets what is left of it; one that starts after it
-/// ran out still runs until it first waits). A step that is still running then is given up
-/// on and named in the log, so a stop ends in a known time even when a store call is stuck.
+/// ran out still runs until it first waits), and a host's checkpoint of its stores.
 pub const SHUTDOWN_VERB_TIMEOUT: f64 = 5.0;
 /// How long in-flight work may take to finish, from the start of the drain, before what
-/// remains is cancelled: the quiesce limit. A pass of 90 s finishes inside it.
-pub const QUIET_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(95);
+/// remains is cancelled: the quiesce limit of a headless or server stop, what the 120 s
+/// budget leaves once every later step is given its limit.
+pub const QUIET_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
 /// The quiesce limit of an INTERACTIVE quit (a person at the TUI, the app's quit, its folder
 /// switch): running calls get this long to finish, then the stop hurries ([`Kernel::hurry_shutdown`]:
 /// what remains is cancelled and settled, and the rows are flushed). Headless and server stops
@@ -546,7 +550,7 @@ impl Kernel {
             match Self::bounded(crate::send::with_shutdown(bundle.flush_pending(&root.id, self))).await {
                 Some(Err(e)) => crate::elog!("  [shutdown] flush_pending raised: {e}"),
                 Some(Ok(_)) => {}
-                None => crate::elog!("  [shutdown] flush_pending did not finish in {SHUTDOWN_VERB_TIMEOUT} s: given up"),
+                None => crate::elog!("  [shutdown] flush_pending did not finish in {FLUSH_STEP_TIMEOUT} s: given up"),
             }
         }
         if self.started() {
@@ -554,10 +558,10 @@ impl Kernel {
             // settled by the drain (done, or cancelled into the dead letters)
             // lands.
             if Self::bounded(crate::send::with_shutdown(self.flush_executions())).await.is_none() {
-                crate::elog!("  [shutdown] the last flush did not finish in {SHUTDOWN_VERB_TIMEOUT} s: given up");
+                crate::elog!("  [shutdown] the last flush did not finish in {FLUSH_STEP_TIMEOUT} s: given up");
             }
             if Self::bounded(self.stop_flusher()).await.is_none() {
-                crate::elog!("  [shutdown] the flusher did not stop in {SHUTDOWN_VERB_TIMEOUT} s: given up");
+                crate::elog!("  [shutdown] the flusher did not stop in {FLUSH_STEP_TIMEOUT} s: given up");
             }
         }
         let walk = tokio::time::Instant::now() + std::time::Duration::from_secs_f64(SHUTDOWN_VERB_TIMEOUT);
@@ -635,9 +639,9 @@ impl Kernel {
         )
     }
 
-    /// `step`, given [`SHUTDOWN_VERB_TIMEOUT`] seconds: its output, or `None` when it did not finish.
+    /// A flush `step`, given [`FLUSH_STEP_TIMEOUT`] seconds: its output, or `None` when it did not finish.
     pub(crate) async fn bounded<T>(step: impl std::future::Future<Output = T>) -> Option<T> {
-        tokio::time::timeout(std::time::Duration::from_secs_f64(SHUTDOWN_VERB_TIMEOUT), step)
+        tokio::time::timeout(std::time::Duration::from_secs_f64(FLUSH_STEP_TIMEOUT), step)
             .await
             .ok()
     }
