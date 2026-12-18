@@ -980,7 +980,10 @@ export function mount(ctx) {
         return;
       }
       var settled = cmAcked(model, q, r ? r.re : undefined);
-      if (!gone && settled) { unqueued([q]); refresh(); }
+      if (gone) return;
+      // the stored row is read now (or drawn again) whatever the agent is doing: no event may come
+      if (settled) { unqueued([q]); model.stale = true; refresh(); }
+      rowsSoon();
     }).catch(function (e) { cmUnqueue(model, q); if (!gone) { notice("✕ " + e.message, "error"); drop(); } });
   }
   function stop() { call({ type: "stop" }); }
