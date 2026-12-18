@@ -12,6 +12,10 @@
 //!   call that is not JSON, a call no tool is named by, a call [`from_call`] refuses, a
 //!   wrapper around a call, a foreign call syntax ([`crate::call_check`]). The words are
 //!   the router's (S10).
+//! - `slips`, the same report when other calls of the answer read cleanly: those are
+//!   dispatched, in their written order, and only the bad blocks are told back. An answer of
+//!   our form holding a native call block or a wrapper tag is the exception: its stored
+//!   text would hold the foreign block and refuse every later pass (#971), so it is `bad`.
 //! - `open`, the answer of our own form ended inside a call: the cut path, never re-asked;
 //!   nothing of the pass is dispatched.
 //! - `cut`, a native answer the provider stopped at its output bound with a tool marker of
@@ -34,6 +38,10 @@ pub(crate) struct Read {
     pub(crate) text: String,
     /// The report that re-asks the answer.
     pub(crate) bad: Option<String>,
+    /// The report of the bad blocks of an answer whose other calls read cleanly: those
+    /// run, the answer is not re-asked, and the report reaches the model as a message
+    /// beside their replies. It names only the bad blocks and how many calls ran.
+    pub(crate) slips: Option<String>,
     /// The answer of our own form ended inside a call.
     pub(crate) open: bool,
     /// A native answer cut at the output bound inside a call: its whole calls go out.
@@ -88,7 +96,7 @@ fn ours(raw: &str, d: &Dialect) -> Read {
     let g = d.grammar;
     let scanned = markup::scan(g, raw);
     if scanned.last().is_some_and(|s| matches!(s.found.body, Body::Open)) {
-        return Read { text: raw.to_string(), bad: None, open: true, cut: false };
+        return Read { text: raw.to_string(), open: true, ..Read::default() };
     }
     let mut blocks: Vec<String> = Vec::new();
     for s in scanned.iter().filter(|s| s.wrapper.is_none()) {
@@ -104,14 +112,52 @@ fn ours(raw: &str, d: &Dialect) -> Read {
     }
     blocks.extend(crate::call_check::check(&answer_of(g, raw), 0, d));
     // A NATIVE CALL BLOCK (#971): not our form, whatever else the answer holds — none of
-    // its calls run, it is re-asked and kept as an attempt, never stored as a plain row
+    // its calls run, it is re-asked and kept as an attempt, never stored as a plain row (the
+    // stored text would hold the foreign block, and every later pass would be refused)
+    let native = markup::native_block(g, raw);
+    if let (true, Some((_, start, end))) = (blocks.is_empty(), native) {
+        let rewritten = crate::call_check::rewrite_foreign(d, &raw[start..end]);
+        blocks.push(hint::report(d, Fault::OtherForm, "", Some(position(d, raw, start, end)), &raw[start..end], rewritten.as_deref()));
+    }
+    // THE GOOD ONES RUN: the calls that read cleanly are dispatched, the re-ask names the bad
+    let ran = if native.is_some() { 0 } else { crate::tool_parse::calls_of(g, raw).len() };
+    let (bad, slips) = verdict(blocks, ran);
+    Read { text: raw.to_string(), bad, slips, ..Read::default() }
+}
+
+/// The reports of an answer's bad blocks as its verdict: the whole answer is re-asked
+/// (`bad`), or, when `ran` of its calls read cleanly and are dispatched, only the bad
+/// blocks are told (`slips`).
+fn verdict(blocks: Vec<String>, ran: usize) -> (Option<String>, Option<String>) {
     if blocks.is_empty() {
-        if let Some((_, start, end)) = markup::native_block(g, raw) {
-            let rewritten = crate::call_check::rewrite_foreign(d, &raw[start..end]);
-            blocks.push(hint::report(d, Fault::OtherForm, "", Some(position(d, raw, start, end)), &raw[start..end], rewritten.as_deref()));
+        return (None, None);
+    }
+    if ran == 0 {
+        return (Some(blocks.join("\n\n")), None);
+    }
+    (None, Some(crate::call_check::ran_reports(blocks, ran).join("\n\n")))
+}
+
+/// A whole answer the dialect's parser refused, read block by block: each call block from
+/// one start to the next is parsed alone. The prose, the calls that read, and the blocks
+/// that did not (their start, end and fault). `None` when no block reads or every one
+/// does (the answer is then reported whole, from its first block start).
+fn by_block(d: &Dialect, answer: &str) -> Option<(String, Vec<dialect::Call>, Vec<(usize, usize, String)>)> {
+    let starts = (d.starts)(answer);
+    let first = *starts.first()?;
+    let mut prose = answer[..first].to_string();
+    let (mut calls, mut faults) = (Vec::new(), Vec::new());
+    for (i, &at) in starts.iter().enumerate() {
+        let end = starts.get(i + 1).copied().unwrap_or(answer.len());
+        match (d.parse)(&answer[at..end]) {
+            Ok((p, cs)) => {
+                prose.push_str(&p);
+                calls.extend(cs);
+            }
+            Err(fault) => faults.push((at, end, fault)),
         }
     }
-    Read { text: raw.to_string(), bad: (!blocks.is_empty()).then(|| blocks.join("\n\n")), open: false, cut: false }
+    (!calls.is_empty() && !faults.is_empty()).then_some((prose, calls, faults))
 }
 
 /// The 1-based line and column of `start` in `raw`.
@@ -177,6 +223,7 @@ fn theirs(raw: &str, d: &Dialect, bound: bool) -> Read {
     let mut r = theirs_guarded(&guarded(d.grammar, raw, pair), d, bound);
     r.text = unguarded(&r.text, pair);
     r.bad = r.bad.map(|b| unguarded(&b, pair));
+    r.slips = r.slips.map(|b| unguarded(&b, pair));
     r
 }
 
@@ -187,9 +234,22 @@ fn theirs_guarded(raw: &str, d: &Dialect, bound: bool) -> Read {
     let (head, tail) = call_split(raw, d);
     let answer = format!("{}{tail}", crate::think::without_thinking(g, head));
     let parsed = (d.parse)(&answer);
+    let mut blocks: Vec<String> = Vec::new();
     // THE CUT (owner, 2026-12-03): the provider stopped at its output bound AND a tool
     // marker of the dialect stands after the last call it could read
     let cut = if bound { cut_of(&answer, d, &parsed) } else { None };
+    // A refused parse of an answer of several blocks: each block is read alone; the ones that
+    // read are kept, the others are reported, each from where it starts
+    let parsed = match parsed {
+        Err(fault) if cut.is_none() => match by_block(d, &answer) {
+            Some((prose, calls, faults)) => {
+                blocks.extend(faults.iter().map(|(at, end, f)| malformed(d, f, &answer, *at, *end, None)));
+                Ok((prose, calls))
+            }
+            None => Err(fault),
+        },
+        other => other,
+    };
     let (prose, calls, tail) = match (cut, parsed) {
         (Some((prose, calls, tail)), _) => (prose, calls, Some(tail)),
         (None, Ok((prose, calls))) => (prose, calls, None),
@@ -197,18 +257,20 @@ fn theirs_guarded(raw: &str, d: &Dialect, bound: bool) -> Read {
             let text = stored(g, head, &answer, &[]);
             let at = (d.starts)(&answer).first().copied().unwrap_or(0);
             let end = answer.len();
-            return Read { text, bad: Some(malformed(d, &fault, &answer, at, end, None)), open: false, cut: false };
+            return Read { text, bad: Some(malformed(d, &fault, &answer, at, end, None)), ..Read::default() };
         }
     };
     let (prose, own) = crate::call_check::other_form(d, &prose);
-    let mut blocks: Vec<String> = own;
-    for c in &calls {
-        if let Err(reason) = tool_call(g, c) {
-            blocks.push(refused(d, c, &reason, None));
+    blocks.extend(own);
+    let mut good: Vec<dialect::Call> = Vec::new();
+    for c in calls {
+        match tool_call(g, &c) {
+            Err(reason) => blocks.push(refused(d, &c, &reason, None)),
+            Ok(_) => good.push(c),
         }
     }
     blocks.extend(crate::call_check::check(&prose, 0, d));
-    let mut text = stored(g, head, &prose, &calls);
+    let mut text = stored(g, head, &prose, &good);
     if let Some(tail) = &tail {
         if !text.is_empty() && !text.ends_with('\n') {
             text.push('\n');
@@ -216,8 +278,9 @@ fn theirs_guarded(raw: &str, d: &Dialect, bound: bool) -> Read {
         text.push_str(&crate::stream_parts::unsent_line(tail));
     }
     // every report reaches the model in its own form (owner, 2026-12-03: one form per context)
-    let bad = (!blocks.is_empty()).then(|| crate::model_format::map::in_dialect(d, &blocks.join("\n\n")));
-    Read { text, bad, open: false, cut: tail.is_some() }
+    let (bad, slips) = verdict(blocks, good.len());
+    let told = |r: String| crate::model_format::map::in_dialect(d, &r);
+    Read { text, bad: bad.map(told), slips: slips.map(told), open: false, cut: tail.is_some() }
 }
 
 /// A cut answer of a native dialect: (the prose before the cut call, the whole calls

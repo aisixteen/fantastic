@@ -417,7 +417,9 @@ fn a_line_summary_call_reads_as_a_tool_only_where_the_record_offers_it() {
     let on = read(text, super::offering(DEFAULT, true));
     assert_eq!(on.bad, None, "on");
     let off = read(text, super::offering(DEFAULT, false));
-    let bad = off.bad.expect("off: the answer is re-asked");
+    // off: the `done` beside it runs, and the bad block alone is told back
+    assert_eq!(off.bad, None);
+    let bad = off.slips.expect("off: the bad block is told");
     assert!(bad.contains("`line_summary` is not a tool"), "{bad}");
     assert!(bad.contains("the tools are send, done, inquiry_answer, keep, stop;"), "{bad}");
     // the whole set is still `of`'s: a stored text reads every tool

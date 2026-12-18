@@ -646,6 +646,9 @@ pub(crate) struct Routed {
     /// The model stopped with a block open: the pass sends nothing, its closed calls
     /// included.
     pub(crate) cut: bool,
+    /// The report of the answer's bad blocks, its other calls going out: told to the
+    /// agent as its own text, beside their replies.
+    pub(crate) slips: Option<String>,
 }
 
 /// The schemas a pass's calls to agents on CONNECTED kernels are read by, asked of each
@@ -733,6 +736,7 @@ async fn route_typed(self_id: AgentId, kernel: Arc<Kernel>, routed: Routed, peer
         model_window,
         message_id,
         cut,
+        slips,
     } = routed;
     // ONLY THE ANSWER ACTS: calls written inside thinking are
     // read as thinking — dispatch reads the answer ([`calls_of`]).
@@ -783,6 +787,18 @@ async fn route_typed(self_id: AgentId, kernel: Arc<Kernel>, routed: Routed, peer
                 title: None,
             });
         }
+    }
+
+    // THE BAD BLOCKS of an answer whose other calls go out: told once, as this layer's text
+    if let Some(report) = slips.filter(|_| !cut) {
+        units.push(Unit {
+            dest: self_id.as_str().to_string(),
+            target: "-".to_string(),
+            verb: "-".to_string(),
+            idx: None,
+            body: Some(report),
+            title: None,
+        });
     }
 
     // WHAT THE MODEL KEEPS of a reply that will fold (#641): stored for the fold; a

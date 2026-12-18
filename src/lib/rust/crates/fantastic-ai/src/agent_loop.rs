@@ -1010,7 +1010,7 @@ async fn settled(mut rec: Box<PassRec>, r: Result<String, ProviderError>) {
             view.finish(&mut events, Mode::Pass.name());
         }
         let accepted = rec.cur().accepted(&report);
-        return answered(rec, read.text, report, accepted, (read.open, read.cut)).await;
+        return answered(rec, read.text, report, accepted, (read.open, read.cut), read.slips).await;
     };
     // a thrown-away attempt: its counts go to the next row's `pass.rejected`
     rec.cur().rejected(&report);
@@ -1191,6 +1191,7 @@ async fn answered(
     report: crate::provider::ProviderReport,
     accepted: crate::used::Accepted,
     (open, native_cut): (bool, bool),
+    slips: Option<String>,
 ) {
     let (window, sent, request_parts) = closing(&rec);
     let run = &rec.run;
@@ -1273,7 +1274,7 @@ async fn answered(
     // THE ROW IS WRITTEN AS A STEP (#795): the pass ends, and its calls go out, once the
     // store took it
     let (k, me) = (Arc::clone(&run.kernel), run.self_id.clone());
-    let done = Answered { last_text, message_id, cut, short };
+    let done = Answered { last_text, message_id, cut, short, slips };
     rows.push(row);
     crate::steps::append(&me, &k, &rows, (rec, landing, next, done), move |(rec, landing, next, done), r| async move {
         if let Err(e) = r {
@@ -1296,6 +1297,9 @@ struct Answered {
     /// The pass ended at its output bound inside a call (`cut`, or a native cut whose
     /// whole calls go out).
     short: bool,
+    /// The report of the answer's bad blocks, its other calls having gone out: told to
+    /// the model beside their replies.
+    slips: Option<String>,
 }
 
 /// THE ANSWER ROW IS STORED: the pass's trace rows (steps), then the route.
@@ -1315,7 +1319,7 @@ async fn stored(rec: Box<PassRec>, done: Answered) {
 
 /// The trace rows are written: the pass ends, and its calls go out.
 async fn traced(rec: Box<PassRec>, done: Answered) {
-    let Answered { last_text, message_id, cut, short } = done;
+    let Answered { last_text, message_id, cut, short, slips } = done;
     #[cfg(not(test))]
     let _ = short;
     // a driven pass (tests) is told, and its answer is not routed
@@ -1334,12 +1338,12 @@ async fn traced(rec: Box<PassRec>, done: Answered) {
         }
         rec
     };
-    route(rec, last_text, message_id, cut)
+    route(rec, last_text, message_id, cut, slips)
 }
 
 /// THE PASS ENDS with its row written, and its calls go out: the route is owed work
 /// until they are.
-fn route(rec: Box<PassRec>, last_text: String, message_id: i64, cut: bool) {
+fn route(rec: Box<PassRec>, last_text: String, message_id: i64, cut: bool, slips: Option<String>) {
     let run = &rec.run;
     let mut clients: Vec<String> = run.tail.iter().map(|a| a.client_id.clone()).collect();
     clients.dedup();
@@ -1353,6 +1357,7 @@ fn route(rec: Box<PassRec>, last_text: String, message_id: i64, cut: bool) {
         model_window: run.cfg.model_window,
         message_id: Some(message_id),
         cut,
+        slips,
     };
     let (k, me) = (Arc::clone(&run.kernel), run.self_id.clone());
     run.kernel.spawn_task(&run.self_id, "route_reply", async move {

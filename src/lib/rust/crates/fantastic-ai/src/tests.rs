@@ -2212,9 +2212,8 @@ async fn an_unparseable_call_reaches_the_model_as_an_error() {
     assert!(s.request(1).contains("[malformed call — nothing ran]"), "{}", s.request(1));
 }
 
-/// Malformed reports come FIRST and come even when a sibling call parsed fine: a
-/// partially-read pass dispatched half the model's intent, and which half was lost
-/// is not something it can infer from the replies it got.
+/// A broken call beside a good one is still reported (#1252): the good one runs, and the
+/// batch names only the broken one and says the other ran.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_broken_call_beside_a_good_one_is_still_reported() {
     let tmp = TempDir::new().unwrap();
@@ -2237,7 +2236,7 @@ async fn a_broken_call_beside_a_good_one_is_still_reported() {
         until_passes(&s, 2).await,
         "the broken sibling was swallowed"
     );
-    assert!(s.request(1).contains("[malformed call — nothing ran]"), "{}", s.request(1));
+    assert!(s.request(1).contains("[malformed call — the other calls ran]"), "{}", s.request(1));
 }
 
 /// A VERB IN THE TOOL SLOT IS REFUSED BY NAME — `{"name":"reflect",…}` is never
@@ -2898,6 +2897,7 @@ async fn every_model_call_carries_the_layer_default_timeout() {
                 model_window: crate::constants::DEFAULT_CONTEXT_WINDOW,
                 message_id: None,
                 cut: false,
+                slips: None,
             },
         ),
     )
@@ -2959,6 +2959,7 @@ async fn a_malformed_timeout_arg_is_refused_by_name() {
                 model_window: crate::constants::DEFAULT_CONTEXT_WINDOW,
                 message_id: None,
                 cut: false,
+                slips: None,
             },
         ),
     )
@@ -3010,6 +3011,7 @@ async fn a_reply_to_naming_no_agent_dispatches_nothing_and_says_so() {
                 model_window: crate::constants::DEFAULT_CONTEXT_WINDOW,
                 message_id: None,
                 cut: false,
+                slips: None,
             },
         ),
     )
@@ -3554,6 +3556,7 @@ async fn a_batch_of_calls_without_reply_to_all_come_back() {
                 model_window: crate::constants::DEFAULT_CONTEXT_WINDOW,
                 message_id: None,
                 cut: false,
+                slips: None,
             },
         ),
     )
@@ -7106,8 +7109,8 @@ async fn a_broken_call_is_reported_instead_of_the_no_call_reminder() {
     assert!(nxt.contains("{\"name\":\"send\",\"arguments\":{\"routing\":{\"target_id\":\"agent id\"}"), "{nxt}");
 }
 
-/// A broken call beside a good one fails the attempt (#766): nothing of it runs, and the
-/// re-ask carries the report for the whole answer.
+/// A broken call beside a good one (#1252): the good one runs, and the batch carries the
+/// report of the broken one alone.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_broken_call_beside_a_good_one_fails_the_attempt() {
     let tmp = TempDir::new().unwrap();
@@ -7131,9 +7134,10 @@ async fn a_broken_call_beside_a_good_one_fails_the_attempt() {
         .remove(0)
         .result;
     assert!(until_passes(&s, 2).await, "the re-ask did not come");
-    let batch = last_content(&s, 1);
-    assert_eq!(batch.matches("kernel reflect").count(), 0, "{batch}");
-    assert!(batch.contains("[malformed call — nothing ran]"), "{batch}");
+    let batch = s.request(1);
+    assert!(batch.contains("kernel reflect"), "{batch}");
+    assert!(batch.contains("[malformed call — the other calls ran]"), "{batch}");
+    assert!(batch.contains("The other call of this answer ran"), "{batch}");
 }
 
 /// #188 end to end: a valid call wrapped in `<tool_call>` is NOT dispatched, the
@@ -7165,7 +7169,9 @@ async fn a_wrapped_call_is_not_dispatched_and_the_top_level_one_runs() {
         "{batch}"
     );
     // the wrapper fails the attempt: neither the wrapped call nor the top-level one
-    // beside it ran, and the report shows the call bare, to write at the top level.
+    // beside it ran, and the report shows the call bare, to write at the top level. The
+    // stored answer would hold a native call block, and every later pass would be refused
+    // (`mixed_forms`), so this answer is re-asked whole.
     assert!(batch.contains("drop the wrapper"), "{batch}");
     assert_eq!(batch.matches("kernel reflect").count(), 0, "{batch}");
 }
@@ -7457,9 +7463,10 @@ async fn an_inline_send_is_refused_and_nothing_reaches_the_target() {
         crate::tests::has(&pass_req, "a send has `routing` (where it goes) and `payload` (the verb and its arguments)"),
         "the refusal shows the routing form: {pass_req}"
     );
-    assert!(
-        got.lock().unwrap().is_empty(),
-        "nothing of a malformed attempt runs, the good call beside it included (#766)"
+    assert_eq!(
+        *got.lock().unwrap(),
+        ["ping"],
+        "the call that reads runs, the refused inline one does not (#1252)"
     );
 }
 
@@ -8546,6 +8553,7 @@ async fn a_call_to_a_peer_agent_asks_the_peers_schema_as_a_step() {
                 model_window: crate::constants::DEFAULT_CONTEXT_WINDOW,
                 message_id: None,
                 cut: false,
+                slips: None,
             },
         ),
     )
