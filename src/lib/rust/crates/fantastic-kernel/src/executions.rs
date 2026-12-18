@@ -1517,8 +1517,10 @@ mod a_row_the_store_holds_tests {
         assert!(!in_ram.is_empty());
         let out = k.flush_executions().await;
         assert!(out.get("error").is_some(), "{out}");
+        // the call answered before its delivery's row was put (nothing waits for the store),
+        // so a row may join RAM meanwhile: every row that was there is still there
         let still: Vec<i64> = k.rows.batch().into_iter().map(|(id, _)| id).collect();
-        assert_eq!(still, in_ram, "nothing left RAM unwritten");
+        assert!(in_ram.iter().all(|id| still.contains(id)), "nothing left RAM unwritten: {in_ram:?} -> {still:?}");
         assert!(held.lock().unwrap().is_empty());
     }
 
