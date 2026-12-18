@@ -172,7 +172,6 @@ route.rs: your message to {} hit its {}s deadline \u{2192} dead letter {pid}; re
 route.rs: [your own pass \u{b7} dead letter {}] a reply or reminder on its way to you was cut before you read it
 route.rs: [restart] The kernel stopped while this work was in flight, and a new kernel started on the same records. What was in flight cannot finish; each is a dead letter now:\n{}\nGo on from here.
 row_attrs.rs: save_history: the attributes of row {} in the store of {} are {size} bytes, over the cap of {ATTRIBUTES_CAP} (parts excluded)
-strategies/fold.rs: sections, each one line or a few, in this order, omitting none (write `none`):\nASKED: what was asked.\nDONE: what was found or decided — AND WHY.\nBINDING: rules, constraints and choices that still bind.\nERRORS: every error, quoted verbatim.\nOPEN: what is unfinished.\nIf the piece contains earlier fold summaries, MERGE them — on a conflict the newer statement wins, and unfinished work is carried forward. Output only that.\n\n
 strategies/fold.rs: FOLD this finished piece of work in AT MOST ~{budget} tokens. First line: a one-sentence title (what it was and how it ended). Then a blank line. Then these 
 strategies/fold.rs: FOLD this finished piece of work in AT MOST ~{budget} tokens. Its title is written already: write only these 
 strategies/fold.rs: Your summary below is ~{got} tokens; the budget is {budget}. Rewrite it to fit — keep the title line, the reasons, the binding rules and every quoted error; drop narration. Output only the summary.\n\n
