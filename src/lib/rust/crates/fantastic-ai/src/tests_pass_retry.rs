@@ -1733,7 +1733,7 @@ async fn a_retyped_reply_keeps_the_slip_stop() {
     for _ in 0..crate::constants::CALL_RETRIES {
         answered(one_pass(&kernel, &backend, "a", &slip(), PLAIN).await.1);
     }
-    let steps = Steps::new(vec![Step::says(&slip(), QWEN), Step::says(H_DONE, QWEN)]);
+    let steps = Steps::new(vec![Step::says(&slip(), QWEN), Step::says(&h_done(), QWEN)]);
     let g = generate_for(&kernel, &backend, &steps, "a").await;
     assert!(matches!(g, Ok(Generation::Stopped { .. })), "the stop is lost");
     assert_eq!(steps.asked().len(), 1, "no restart");
