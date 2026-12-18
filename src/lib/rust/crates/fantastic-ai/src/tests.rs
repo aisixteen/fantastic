@@ -7894,6 +7894,26 @@ async fn delete_agent_removes_its_rows_and_index() {
     assert_eq!(hit["total"], json!(0), "{hit}");
 }
 
+/// #1240: the purge is kernel bookkeeping, so an agent whose line on the store is
+/// the default `append, read, search` (no `prune`) still has its rows removed.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn delete_agent_purges_rows_without_a_prune_line() {
+    let tmp = TempDir::new().unwrap();
+    let (kernel, backend) = mk_kernel(&tmp, "noprune").await;
+    let id = backend.as_str().to_string();
+    fantastic_kernel::test_support::grant(&kernel, &id, MEMORY, json!({"call": ["append", "read", "search"]}));
+    plant_memory(&kernel, &backend, "zq-noprune-token-31").await;
+    let (rows, _) = rows_of_owner(&kernel, &id).await;
+    assert_eq!(rows.len(), 3, "{rows:?}");
+
+    let out = delete_agent_verb(&kernel, &backend, json!({})).await;
+    assert_eq!(out["deleted"], true, "{out}");
+
+    let (rows, folds) = rows_of_owner_after_purge(&kernel, &id).await;
+    assert!(rows.is_empty(), "rows survived the delete: {rows:?}");
+    assert!(folds.is_empty(), "fold refs survived: {folds:?}");
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn delete_agent_keep_memory_keeps_them() {
     let tmp = TempDir::new().unwrap();

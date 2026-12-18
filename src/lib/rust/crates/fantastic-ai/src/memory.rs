@@ -610,33 +610,32 @@ pub(crate) fn appended(self_id: &AgentId, kernel: &Arc<Kernel>, rows: Vec<Map<St
 }
 
 /// Purge a deleted agent's rows from its memory store ([`crate::verbs::on_delete`]),
-/// unless the delete asked to `keep_memory`. ONE gated `prune` of every row the
-/// agent owns (no `keep`: fold, view and bookkeeping rows go too; fold refs and
-/// the text index follow in the store). The hook runs AS the agent, so the
-/// store's key is the deleted agent's. Delete is not refusable: a store that is
-/// missing, already gone or refuses is logged and the cascade goes on.
+/// unless the delete asked to `keep_memory`. ONE `prune` of every row the agent
+/// owns (no `keep`: fold, view and bookkeeping rows go too; fold refs and the
+/// text index follow in the store). It runs as KERNEL BOOKKEEPING on behalf of
+/// the deleted agent (its key in the store), like the ledger prune: deleting is
+/// already granted, the purge is its consequence, and no agent holds `prune` on
+/// memory. Delete is not refusable: a store that is missing, already gone or
+/// refuses is logged and the cascade goes on.
 pub async fn purge(self_id: &AgentId, kernel: &Arc<Kernel>) {
     if fantastic_kernel::lifecycle::keep_memory(kernel, self_id) {
         return;
     }
-    let Ok((item, sid, verb)) = store_request(
-        self_id,
-        kernel,
-        json!({"type": "prune", "before_id": i64::MAX}),
-        None,
-    ) else {
+    let Ok(sid) = store_of(self_id, kernel) else {
         return;
     };
-    // the prune is a call (#795): its settle is read when it comes, and nothing
-    // waits for it — the cascade goes on
-    let me = self_id.clone();
-    kernel
-        .call_then(item, move |out| async move {
-            if let Err(e) = checked(&me, &sid, &verb, out) {
-                println!("  [cascade] {me} memory purge failed: {e}");
-            }
-        })
-        .await;
+    // the purge is its own task (#795): the cascade never waits for the store; its
+    // answer is read when it comes
+    let (me, k) = (self_id.clone(), kernel.clone());
+    tokio::spawn(async move {
+        let payload = json!({"type": "prune", "before_id": i64::MAX});
+        let Some(out) = k.bookkeeping_for(&sid, &me, payload).await else {
+            return;
+        };
+        if let Err(e) = checked(&me, &sid, "prune", out) {
+            println!("  [cascade] {me} memory purge failed: {e}");
+        }
+    });
 }
 
 /// Drop a deleted agent's head, bodies and watchers on this kernel

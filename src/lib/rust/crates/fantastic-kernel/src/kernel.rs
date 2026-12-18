@@ -615,6 +615,21 @@ impl Kernel {
             .ok()
     }
 
+    /// KERNEL BOOKKEEPING on the live agent `target` on behalf of `owner`: no
+    /// gate, no call row, and the handler's origin is `owner` — so a store keys
+    /// the work to `owner`'s rows. The delete cascade uses it to clear a deleted
+    /// agent's rows from its memory store, which no agent is granted a verb for.
+    /// `None` when `target` is not a live agent.
+    pub async fn bookkeeping_for(
+        self: &Arc<Self>,
+        target: &AgentId,
+        owner: &AgentId,
+        payload: Value,
+    ) -> Option<crate::outcome::Outcome> {
+        let agent = self.agents.get(target).map(|e| Arc::clone(&e))?;
+        Some(self.bookkeeping_as(&agent, payload, None, Some(owner.clone())).await)
+    }
+
     /// DEPTH-FIRST `on_shutdown`, children before their parent. A hook that
     /// errors is printed and the walk continues — teardown is not refusable.
     fn shutdown_walk<'a>(
