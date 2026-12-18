@@ -15,18 +15,6 @@ fn meta(h: &Host, id: &str) -> Map<String, Value> {
         .unwrap_or_default()
 }
 
-/// THE LINES A CHILD CANVAS `node` OF `parent` HOLDS, written by its creator in the create
-/// spec: the parent's own CREATE line, keyed to `node` (its own subtree), and nothing
-/// else. No other line of the parent is copied.
-#[must_use]
-pub fn child_canvas_lines(parent_can: &Value, parent: &str, node: &str) -> Value {
-    let mut out = Map::new();
-    if let Some(create) = parent_can.get(parent).and_then(|l| l.get("create")) {
-        out.insert(node.to_string(), json!({"create": create}));
-    }
-    Value::Object(out)
-}
-
 /// Every canvas: each canvas under the person the root names (`person_id`), and each
 /// canvas nested under a canvas (`new_canvas` on it), at any depth. Sorted; none when the
 /// root names no person.
@@ -50,7 +38,8 @@ pub fn canvases(h: &Host) -> Vec<String> {
 }
 
 /// `new_canvas {name}` (`canvas.tools`, sent to the canvas `parent`): a CHILD
-/// canvas `canvas_<name>` of `parent`, holding [`child_canvas_lines`]. The PARENT
+/// canvas `canvas_<name>` of `parent`, holding NO line: grants are explicit, so whoever
+/// makes the canvas writes the lines it should hold. The PARENT
 /// sends the create AS ITSELF (`by`'s own call): its create line and its cap judge the
 /// child and every line it hands out, so a canvas whose create line does not name
 /// `canvas.tools` makes none. Returns its node id. A name taken anywhere is refused.
@@ -78,11 +67,6 @@ pub async fn new_canvas(h: &Host, by: &fantastic_setup::ai::By, parent: &str, na
     if let Err(refused) = fantastic_setup::ai::asker_may_create(h, by, &fantastic_kernel::AgentId::from(parent), &asked).await {
         return done(Err(fantastic_kernel::refusal::error_text(&refused).unwrap_or_else(|| "refused".into()))).await;
     }
-    // a line on the new canvas itself names an id that is not there yet, so no writer holds
-    // it at the create (non-elevating: the writer must hold every line it hands out): the
-    // create is made bare, and its one line is written when the parent's create line
-    // selects the new canvas.
-    let can = child_canvas_lines(meta(h, parent).get("can").unwrap_or(&Value::Null), parent, &node);
     let mut spec = json!({"type": "create_agent", "parent_id": parent, "id": node,
         "handler_module": HANDLER_MODULE, "main": false});
     // what its chats are given, as its parent names it: their store, system block and person
@@ -92,31 +76,11 @@ pub async fn new_canvas(h: &Host, by: &fantastic_setup::ai::By, parent: &str, na
             spec[k] = v.clone();
         }
     }
-    let (h2, by2) = (h.clone(), by.clone());
     by.own(h, "kernel", spec, move |out| async move {
-        if let Some(e) = fantastic_kernel::refusal::error_text(&out.result) {
-            return done(Err(format!("could not create `{node}`: {e}"))).await;
+        match fantastic_kernel::refusal::error_text(&out.result) {
+            Some(e) => done(Err(format!("could not create `{node}`: {e}"))).await,
+            None => done(Ok(node)).await,
         }
-        let lines = json!({"type": "update_agent", "id": node, "can": can});
-        let (h3, by3) = (h2.clone(), by2.clone());
-        by2.own(&h2, "kernel", lines, move |out| async move {
-            let Some(e) = fantastic_kernel::refusal::error_text(&out.result) else {
-                return done(Ok(node)).await;
-            };
-            // ALL OR NOTHING: a canvas without its line is not left standing (a retry
-            // would hit "already exists"); the parent made it, the parent deletes it
-            let refused = format!("could not give `{node}` its line: {e}");
-            let gone = json!({"type": "delete_agent", "id": node});
-            by3.own(&h3, "kernel", gone, move |out| async move {
-                done(Err(match fantastic_kernel::refusal::error_text(&out.result) {
-                    Some(d) => format!("{refused}; and it could not be deleted: {d}"),
-                    None => refused,
-                }))
-                .await;
-            })
-            .await;
-        })
-        .await;
     })
     .await;
 }

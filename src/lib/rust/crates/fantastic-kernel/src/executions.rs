@@ -544,7 +544,10 @@ impl Kernel {
     /// holds, and every later `append` of them is refused for good (an id twice):
     /// the flusher would retry forever and every settle behind them would wait,
     /// stalling the kernel. So a refused batch asks the store which of its rows it
-    /// holds; those leave RAM as written, and the rest go in the next batch.
+    /// holds; those leave RAM as written, and the rest go in the next batch. A batch the
+    /// store refuses and holds none of is retried once, then written row by row: a row
+    /// refused on its own while others are taken is DEAD-LETTERED (logged, and it leaves
+    /// RAM), and a store that takes none is down: the rows stay and the flusher retries.
     async fn flush_batch(
         self: &Arc<Self>,
         store: &Arc<crate::agent::Agent>,
@@ -563,32 +566,51 @@ impl Kernel {
             rows.push((id, h.row().is_call(), h.row().settles()));
             batch.push(Value::Object(h.render_stored(id)));
         }
-        let mut payload = Map::new();
-        payload.insert("type".to_string(), Value::from("append"));
-        payload.insert("rows".to_string(), Value::Array(batch));
-        // nothing of this write is published on the state stream
-        // and no call it makes waits for a flush (this one is it)
-        let write = self.bookkeeping(store, Value::Object(payload), None);
-        let write = crate::send::FLUSH_WRITE.scope(true, write);
-        let out = crate::send::STATE_QUIET.scope(true, write).await;
-        let refused = crate::refusal::is_refused(&out.result);
-        if out.status != Status::Completed || refused {
+        let mut dead: HashSet<i64> = HashSet::new();
+        if let Err(first) = self.append_rows(store, batch.clone()).await {
             let all: Vec<i64> = rows.iter().map(|r| r.0).collect();
             let there = self.held_by_store(&all).await;
-            if there.is_empty() {
-                return Err(out.result);
+            if !there.is_empty() {
+                crate::elog!(
+                    "  [kernel] the store {} already holds {} of the {} execution rows it refused: written",
+                    quote_str(&store.id.0),
+                    there.len(),
+                    all.len(),
+                );
+                rows.retain(|r| there.contains(&r.0));
+            } else if self.append_rows(store, batch.clone()).await.is_err() {
+                // RETRIED, STILL REFUSED (#860): the rows go one by one. A store that takes
+                // none is down, and the rows stay held (a stall); a row it refuses ON ITS OWN
+                // while it takes others is the refused row, and only it is dead-lettered
+                // with a line in the log: the kernel goes on.
+                if rows.len() < 2 {
+                    return Err(first);
+                }
+                let mut refused: Vec<(i64, Value)> = Vec::new();
+                let mut kept = Vec::with_capacity(rows.len());
+                for (row, rendered) in rows.iter().zip(batch) {
+                    match self.append_rows(store, vec![rendered]).await {
+                        Ok(()) => kept.push(*row),
+                        Err(e) => refused.push((row.0, e)),
+                    }
+                }
+                if kept.is_empty() {
+                    return Err(first);
+                }
+                for (id, e) in &refused {
+                    crate::elog!(
+                        "  [kernel] the store {} refuses execution row {id} on its own ({e}): dead-lettered, the kernel goes on",
+                        quote_str(&store.id.0),
+                    );
+                    dead.insert(*id);
+                }
+                // the dead-lettered rows leave RAM with the written ones
+                rows.retain(|r| dead.contains(&r.0) || kept.iter().any(|k| k.0 == r.0));
             }
-            crate::elog!(
-                "  [kernel] the store {} already holds {} of the {} execution rows it refused: written",
-                quote_str(&store.id.0),
-                there.len(),
-                all.len(),
-            );
-            rows.retain(|r| there.contains(&r.0));
         }
         let (mut calls, mut ids, mut settled) = (0, Vec::with_capacity(rows.len()), Vec::new());
         for (id, call, settles) in rows {
-            calls += usize::from(call);
+            calls += usize::from(call && !dead.contains(&id));
             ids.push(id);
             settled.extend(settles);
         }
@@ -614,6 +636,22 @@ impl Kernel {
             pruned = self.prune_executions().await;
         }
         Ok(Some((ids.len(), pruned)))
+    }
+
+    /// ONE `append` of rendered `rows` to the store: kernel bookkeeping, silent on the state
+    /// stream, no call of it waits for a flush (this is one). The store's refusal or failure
+    /// as `Err`.
+    async fn append_rows(self: &Arc<Self>, store: &Arc<crate::agent::Agent>, rows: Vec<Value>) -> Result<(), Value> {
+        let mut payload = Map::new();
+        payload.insert("type".to_string(), Value::from("append"));
+        payload.insert("rows".to_string(), Value::Array(rows));
+        let write = self.bookkeeping(store, Value::Object(payload), None);
+        let write = crate::send::FLUSH_WRITE.scope(true, write);
+        let out = crate::send::STATE_QUIET.scope(true, write).await;
+        if out.status != Status::Completed || crate::refusal::is_refused(&out.result) {
+            return Err(out.result);
+        }
+        Ok(())
     }
 
     /// Of `ids`, the rows the store ALREADY holds under the kernel's key, read
@@ -1338,6 +1376,8 @@ mod a_row_the_store_holds_tests {
         held: Arc<Mutex<BTreeMap<i64, Value>>>,
         /// Refuse every `append` (a store down for good).
         refuse_all: bool,
+        /// Refuse an `append` that holds a row of this kind (a row the store cannot take).
+        poison: Option<&'static str>,
     }
 
     #[async_trait::async_trait]
@@ -1372,6 +1412,9 @@ mod a_row_the_store_holds_tests {
                     if self.refuse_all {
                         return Ok(Some(json!({"error": "append: the disk is full"})));
                     }
+                    if let Some(kind) = self.poison.filter(|k| a.rows.iter().any(|r| r["kind"] == *k)) {
+                        return Ok(Some(json!({"error": format!("append: a `{kind}` row cannot be stored")})));
+                    }
                     if let Some(twice) = a.rows.iter().map(id).find(|i| held.contains_key(i)) {
                         return Ok(Some(json!({"error": format!("append: row {twice} already exists for this owner")})));
                     }
@@ -1393,7 +1436,7 @@ mod a_row_the_store_holds_tests {
     async fn a_refused_batch_whose_rows_the_store_holds_is_written_not_stalled() {
         let held = Arc::new(Mutex::new(BTreeMap::new()));
         let mut reg = BundleRegistry::new();
-        reg.register("strict.store", Strict { held: Arc::clone(&held), refuse_all: false });
+        reg.register("strict.store", Strict { held: Arc::clone(&held), refuse_all: false, poison: None });
         crate::test_support::register_root_loader(&mut reg);
         let k = Arc::clone(&bootstrap(reg, BootstrapOptions::in_memory()).expect("boot").kernel);
         let made = crate::test_support::send_settled(
@@ -1430,7 +1473,7 @@ mod a_row_the_store_holds_tests {
     async fn a_refused_batch_the_store_does_not_hold_stays_in_ram() {
         let held = Arc::new(Mutex::new(BTreeMap::new()));
         let mut reg = BundleRegistry::new();
-        reg.register("strict.store", Strict { held: Arc::clone(&held), refuse_all: true });
+        reg.register("strict.store", Strict { held: Arc::clone(&held), refuse_all: true, poison: None });
         crate::test_support::register_root_loader(&mut reg);
         let k = Arc::clone(&bootstrap(reg, BootstrapOptions::in_memory()).expect("boot").kernel);
         crate::test_support::send_settled(
@@ -1447,6 +1490,36 @@ mod a_row_the_store_holds_tests {
         let still: Vec<i64> = k.rows.batch().into_iter().map(|(id, _)| id).collect();
         assert_eq!(still, in_ram, "nothing left RAM unwritten");
         assert!(held.lock().unwrap().is_empty());
+    }
+
+    /// #860: a batch the store refuses and holds none of is retried, then written row by
+    /// row; the row it refuses on its own is dead-lettered (it leaves RAM, with a line in
+    /// the log) and the rows it takes land: the kernel is not stalled.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_row_the_store_refuses_on_its_own_is_dead_lettered_and_the_rest_land() {
+        let held = Arc::new(Mutex::new(BTreeMap::new()));
+        let mut reg = BundleRegistry::new();
+        reg.register("strict.store", Strict { held: Arc::clone(&held), refuse_all: false, poison: Some("call") });
+        crate::test_support::register_root_loader(&mut reg);
+        let k = Arc::clone(&bootstrap(reg, BootstrapOptions::in_memory()).expect("boot").kernel);
+        crate::test_support::send_settled(
+            &k,
+            vec![Item::new("kernel", json!({"type": "create_agent", "parent_id": "kernel", "handler_module": "strict.store", "id": "memory"}))],
+        )
+        .await;
+        crate::test_support::use_memory_store(&k, &AgentId::from("memory"));
+        for _ in 0..2 {
+            crate::test_support::send_settled(&k, vec![Item::new("memory", json!({"type": "reflect"}))]).await;
+        }
+        let in_ram: Vec<i64> = k.rows.batch().into_iter().map(|(id, _)| id).collect();
+        assert!(in_ram.len() >= 4, "{in_ram:?}");
+        let out = k.flush_executions().await;
+        assert!(out.get("error").is_none(), "the flush is not stalled: {out}");
+        let left: Vec<i64> = k.rows.batch().into_iter().map(|(id, _)| id).collect();
+        assert!(in_ram.iter().all(|id| !left.contains(id)), "every row left RAM: {left:?}");
+        let stored = held.lock().unwrap();
+        assert!(stored.values().all(|r| r["kind"] != "call"), "the refused rows are not in the store");
+        assert!(stored.values().any(|r| r["kind"] == "settle"), "the rows it takes landed: {stored:?}");
     }
 }
 

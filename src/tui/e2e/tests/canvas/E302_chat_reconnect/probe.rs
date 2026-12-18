@@ -17,7 +17,7 @@ use fantastic_e2e::verdict::Outcome;
 use fantastic_e2e::Result;
 use serde_json::{json, Map, Value};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 pub const PROBE: Probe = Probe { id: "chat_reconnect", endpoints: &[], roster: &[], run: |ctx| Box::pin(main(ctx)) };
 
@@ -63,7 +63,7 @@ async fn drawn(pg: &Page, id: &str) -> (i64, usize, bool) {
 const CUT_JS: &str = "(() => { const O = window.__WS0 || (window.__WS0 = WebSocket); window.__blockUntil = Date.now() + BLOCK; window.WebSocket = function (u, p) { return Date.now() < window.__blockUntil ? new O('ws://127.0.0.1:1/x') : new O(u, p); }; window.WebSocket.prototype = O.prototype; window.WebSocket.OPEN = 1; window.__old = window.__ws; window.__ws && window.__ws.close(); })()";
 
 /// Swallow the page's live events for `block_ms`, then deliver the notice the server sends when it dropped events.
-const DROP_JS: &str = "(() => { const s = window.__ws; const keep = s.onmessage; s.onmessage = (e) => { try { if (JSON.parse(e.data).type === 'event' && JSON.parse(e.data).src) return; } catch (x) {} keep(e); }; setTimeout(() => { s.onmessage = keep; keep({ data: JSON.stringify({ type: 'event', payload: { type: 'events_dropped' } }) }); }, BLOCK); })()";
+const DROP_JS: &str = "(() => { const s = window.__ws; const keep = s.onmessage; s.onmessage = (e) => { try { if (JSON.parse(e.data).type === 'event' && JSON.parse(e.data).src) return; } catch (x) {} keep(e); }; setTimeout(() => { s.onmessage = keep; keep({ data: JSON.stringify({ type: 'event', payload: { type: 'events_dropped' } }) }); window.__noticed = true; }, BLOCK); })()";
 
 async fn variant(rig: &Rig, pg: &Page, r: &mut Checks, info: &mut Map<String, Value>, name: &str, cut: bool) -> Result<()> {
     PASS.store(0, Ordering::SeqCst);
@@ -77,7 +77,8 @@ async fn variant(rig: &Rig, pg: &Page, r: &mut Checks, info: &mut Map<String, Va
     pg.js("(() => { if (!window.__wsHook) { window.__wsHook = 1; const o = WebSocket.prototype.send; WebSocket.prototype.send = function (d) { window.__ws = this; return o.call(this, d); }; } })()").await?;
     let t0 = Instant::now();
     chat.say("go").await?;
-    tokio::time::sleep(Duration::from_millis(300)).await;
+    // the run has begun when its first tool call is stored: from there the cut lands mid-run
+    ui.until(30.0, || async { Ok(stored_calls(rig, &id).await > 0) }).await?;
     let (block_ms, hold) = if cut { (8000, 8.0) } else { (6000, 6.0) };
     let js = if cut { CUT_JS } else { DROP_JS };
     pg.js(&js.replace("BLOCK", &block_ms.to_string())).await?;
@@ -86,29 +87,24 @@ async fn variant(rig: &Rig, pg: &Page, r: &mut Checks, info: &mut Map<String, Va
         let back = ui.until(60.0, || async { Ok(pg.js_true("window.__ws && window.__ws !== window.__old && window.__ws.readyState === 1").await?) }).await?;
         r.set("a) cut: the page's socket came back", back);
     } else {
-        tokio::time::sleep(Duration::from_secs_f64(hold + 0.3)).await;
+        // the notice is delivered by the page itself when the swallowing ends
+        let noticed = ui.until(hold + 30.0, || async { Ok(pg.js_true("window.__noticed === true").await?) }).await?;
+        r.set("a) dropped: the page was told its events were dropped", noticed);
     }
     let back = Instant::now();
-    let mut equal_at = None;
-    while back.elapsed().as_secs_f64() < 2.0 {
-        let (calls, _, _) = drawn(pg, &id).await;
-        let stored = stored_calls(rig, &id).await;
-        if calls == stored && stored > 0 {
-            equal_at = Some(back.elapsed().as_secs_f64());
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(200)).await;
-    }
+    let same = ui
+        .until(2.0, || async {
+            let (calls, _, _) = drawn(pg, &id).await;
+            let stored = stored_calls(rig, &id).await;
+            Ok(calls == stored && stored > 0)
+        })
+        .await?;
+    let equal_at = same.then(|| back.elapsed().as_secs_f64());
     info.insert(format!("{name}_equal_after_s"), json!(equal_at));
     r.set(&format!("a) {name}: the tool calls drawn equal the stored ones within 2 s of the return"), equal_at.is_some());
     // the run goes on to its answer, drawn once, with the person's message drawn once
-    let mut done = false;
-    while t0.elapsed().as_secs_f64() < 90.0 && !done {
-        done = drawn(pg, &id).await.2;
-        if !done {
-            tokio::time::sleep(Duration::from_millis(250)).await;
-        }
-    }
+    let left = (90.0 - t0.elapsed().as_secs_f64()).max(1.0);
+    let done = ui.until(left, || async { Ok(drawn(pg, &id).await.2) }).await?;
     let (calls, users, _) = drawn(pg, &id).await;
     info.insert(format!("{name}_end"), json!({"calls": calls, "users": users, "answer": done}));
     r.set(&format!("c) {name}: the answer is drawn"), done);
