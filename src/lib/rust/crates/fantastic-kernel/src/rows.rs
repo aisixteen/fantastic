@@ -17,7 +17,7 @@
 //! reserves and writes the next block (`Kernel::mint_id`).
 
 use serde_json::{Map, Value};
-use std::collections::{BTreeMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, VecDeque};
 use std::ops::Bound;
 use std::sync::{Arc, Mutex, Weak};
 use tokio::sync::mpsc::error::{TryRecvError, TrySendError};
@@ -39,9 +39,11 @@ pub const ID_BLOCK: i64 = 1000;
 /// reads from the store.
 pub const TAIL_BOUND: usize = 1024;
 
-/// How many of the ids a tail yielded it remembers, so a catch-up never yields one twice.
-/// A call row is put right after its id is minted, so the rows that land out of id order
-/// lie close together: this many covers them.
+/// How many RUNS of consecutive ids a tail remembers having yielded, so an id is yielded
+/// once, however many rows a catch-up yields in between. Ids are yielded mostly in order,
+/// so one run covers many: a new run starts only past an id not put yet (a pre-minted call
+/// id put after later ids). Past this many, the lowest run is forgotten: an id of it seen
+/// again would be yielded twice, never dropped.
 const TAIL_RECENT: usize = 2 * TAIL_BOUND;
 
 /// THE KERNEL'S OWN ROWS, TYPED. The `call`, `settle` and `delivered` rows every
@@ -343,6 +345,8 @@ struct CatchUp {
     cursor: i64,
     hi: i64,
     ram: BTreeMap<i64, Arc<Held>>,
+    /// A store read of this catch-up failed: said once in the log.
+    failed: bool,
 }
 
 /// The table. ONE mutex: minting an id and inserting the row must be a single
@@ -642,8 +646,7 @@ impl RowStore {
             replay: replay.into_iter(),
             catching: None,
             caught: VecDeque::new(),
-            recent: VecDeque::new(),
-            recent_ids: HashSet::new(),
+            yielded: BTreeMap::new(),
             after,
         }
     }
@@ -666,7 +669,7 @@ impl RowStore {
             .range(lo..=hi)
             .map(|(id, held)| (*id, Arc::clone(held)))
             .collect();
-        Some(CatchUp { cursor: lo - 1, hi, ram })
+        Some(CatchUp { cursor: lo - 1, hi, ram, failed: false })
     }
 
     /// How many tails are registered (a dropped one is pruned at the next append).
@@ -710,10 +713,9 @@ pub struct RowTail {
     catching: Option<CatchUp>,
     /// The page of a catch-up not yielded yet, in id order.
     caught: VecDeque<(i64, Row)>,
-    /// The last [`TAIL_RECENT`] ids yielded, oldest first, and the same as a set: an id
-    /// is yielded once.
-    recent: VecDeque<i64>,
-    recent_ids: HashSet<i64>,
+    /// The ids yielded, as runs `first -> last` of consecutive ids, at most
+    /// [`TAIL_RECENT`] runs: an id is yielded once.
+    yielded: BTreeMap<i64, i64>,
     after: i64,
 }
 
@@ -727,7 +729,9 @@ impl RowTail {
     /// re-reads the rows it was not sent, in id order — from RAM, or from the store
     /// when the flusher took them out (a row read back from the store is the row the
     /// store holds: an unnamed call carries its payload's digest) — then follows the
-    /// appends again. Nothing is dropped, and no writer waited for it.
+    /// appends again. Nothing is dropped, and no writer waited for it. A store read that
+    /// fails skips nothing: the catch-up stays where it was, and the next row put is
+    /// the wake-up that reads it again.
     pub async fn recv_row(&mut self) -> Option<(i64, Row)> {
         loop {
             if let Some((id, held)) = self.replay.next() {
@@ -765,20 +769,32 @@ impl RowTail {
     /// ONE PAGE of a catch-up into [`Self::caught`]: the store's next [`TAIL_BOUND`]
     /// rows past the cursor, and the rows RAM held of the same ids (RAM's copy wins: it
     /// is the whole row). `None` when the kernel is gone.
+    ///
+    /// A FAILED READ SKIPS NOTHING: the cursor stays, and the reader waits for the next
+    /// row put (a message, no timer) before it reads again. That row joins the catch-up
+    /// (its range grows to it), so it is yielded in id order after the rows missed.
     async fn read_missed(&mut self) -> Option<()> {
         let kernel = self.kernel.upgrade()?;
         let Some(c) = self.catching.as_mut() else { return Some(()) };
         let mut q = Map::new();
         q.insert("after".to_string(), Value::from(c.cursor));
-        let stored = match kernel.store_read_upto(q, Some(TAIL_BOUND)).await {
+        let read = kernel.store_read_upto(q, Some(TAIL_BOUND)).await;
+        drop(kernel);
+        let stored = match read {
             Ok(rows) => rows,
             Err(e) => {
-                crate::elog!(
-                    "  [kernel] a lagging row tail could not read rows {}..={} back from the store ({e}): it goes on with the rows RAM holds",
-                    c.cursor + 1,
-                    c.hi,
-                );
-                Vec::new()
+                if !c.failed {
+                    c.failed = true;
+                    crate::elog!(
+                        "  [kernel] a lagging row tail could not read rows {}..={} back from the store ({e}): it reads them again at the next row put",
+                        c.cursor + 1,
+                        c.hi,
+                    );
+                }
+                let (id, held) = self.rx.recv().await?;
+                c.hi = c.hi.max(id);
+                c.ram.insert(id, held);
+                return Some(());
             }
         };
         let id_of = |r: &Row| r.get("id").and_then(Value::as_i64);
@@ -807,16 +823,23 @@ impl RowTail {
         Some(())
     }
 
-    /// Is `id` above the cursor and not yielded yet? Remembers it.
+    /// Is `id` above the cursor and not yielded yet? Remembers it, in its run.
     fn fresh(&mut self, id: i64) -> bool {
-        if id <= self.after || !self.recent_ids.insert(id) {
+        if id <= self.after {
             return false;
         }
-        self.recent.push_back(id);
-        if self.recent.len() > TAIL_RECENT {
-            if let Some(old) = self.recent.pop_front() {
-                self.recent_ids.remove(&old);
-            }
+        let below = self.yielded.range(..=id).next_back().map(|(first, last)| (*first, *last));
+        if below.is_some_and(|(_, last)| last >= id) {
+            return false;
+        }
+        let first = match below {
+            Some((first, last)) if last + 1 == id => first,
+            _ => id,
+        };
+        let last = self.yielded.remove(&(id + 1)).unwrap_or(id);
+        self.yielded.insert(first, last);
+        if self.yielded.len() > TAIL_RECENT {
+            self.yielded.pop_first();
         }
         true
     }

@@ -1715,6 +1715,87 @@ mod a_row_the_store_holds_tests {
         assert_eq!(got, put, "every row, in id order, once");
     }
 
+    /// A `probe` row put by `probe`, under its pre-minted `id` if given.
+    fn probe_put(k: &Kernel, id: Option<i64>) -> i64 {
+        let mut row = serde_json::Map::new();
+        row.insert("kind".to_string(), Value::from("probe"));
+        k.rows_put_exec(&AgentId::from("probe"), id, crate::rows::ExecRow::Open(row), None).unwrap()
+    }
+
+    /// The id of the next `probe` row the tail yields.
+    async fn next_probe(tail: &mut crate::rows::RowTail) -> i64 {
+        loop {
+            let next = tokio::time::timeout(std::time::Duration::from_secs(20), tail.recv_row()).await;
+            let (id, row) = next.expect("the tail goes on").expect("the kernel is there");
+            if row.get("kind").and_then(Value::as_str) == Some("probe") {
+                return id;
+            }
+        }
+    }
+
+    /// #860: a catch-up whose store read fails skips nothing: it stays where it was, and
+    /// each row put is the wake-up that reads again; once the store answers, every row
+    /// missed comes, in id order, then the rows put meanwhile.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_failed_store_read_skips_nothing_and_the_next_put_reads_again() {
+        use crate::rows::TAIL_BOUND;
+        use futures_util::FutureExt;
+        let held = Arc::new(Mutex::new(BTreeMap::new()));
+        let k = strict_kernel(Strict { held: Arc::clone(&held), refuse_all: false, poison: None, room: Arc::new(AtomicUsize::new(usize::MAX)) }).await;
+        let mut tail = k.tail_rows(k.rows.next_id() - 1);
+        let mut put: Vec<i64> = (0..2 * TAIL_BOUND + 5).map(|_| probe_put(&k, None)).collect();
+        let out = k.flush_executions().await;
+        assert!(out.get("error").is_none(), "{out}");
+        let mut got = Vec::new();
+        for _ in 0..TAIL_BOUND {
+            got.push(next_probe(&mut tail).await);
+        }
+        // the store is not there: the rows it missed cannot be read back
+        k.use_store(&AgentId::from("gone"));
+        assert!(tail.recv_row().now_or_never().is_none(), "the read failed: nothing skipped, it waits");
+        put.push(probe_put(&k, None));
+        assert!(tail.recv_row().now_or_never().is_none(), "a put reads again; still failing, nothing skipped");
+        k.use_store(&AgentId::from("memory"));
+        put.push(probe_put(&k, None));
+        while got.len() < put.len() {
+            got.push(next_probe(&mut tail).await);
+        }
+        assert_eq!(got, put, "every row, in id order, once");
+    }
+
+    /// #860: a row whose pre-minted id lies inside a catch-up, put after the catch-up began
+    /// and flushed before its page was read, is yielded once: from the page, not again from
+    /// the channel, however many rows the catch-up yields in between.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_row_put_late_inside_a_catch_up_is_yielded_once() {
+        use crate::rows::TAIL_BOUND;
+        use futures_util::FutureExt;
+        let held = Arc::new(Mutex::new(BTreeMap::new()));
+        let k = strict_kernel(Strict { held: Arc::clone(&held), refuse_all: false, poison: None, room: Arc::new(AtomicUsize::new(usize::MAX)) }).await;
+        let mut tail = k.tail_rows(k.rows.next_id() - 1);
+        let mut put: Vec<i64> = (0..2 * TAIL_BOUND + 10).map(|_| probe_put(&k, None)).collect();
+        // minted while the tail lags, past the first page of the catch-up; put later
+        let late = k.mint_id();
+        put.push(late);
+        put.extend((0..3 * TAIL_BOUND).map(|_| probe_put(&k, None)));
+        let out = k.flush_executions().await;
+        assert!(out.get("error").is_none(), "{out}");
+        // what the channel holds, then the first row of the catch-up: it began
+        let mut got = Vec::new();
+        for _ in 0..=TAIL_BOUND {
+            got.push(next_probe(&mut tail).await);
+        }
+        // put now (the tail no longer lags: it goes in the channel too), and stored
+        assert_eq!(probe_put(&k, Some(late)), late);
+        let out = k.flush_executions().await;
+        assert!(out.get("error").is_none(), "{out}");
+        while got.len() < put.len() {
+            got.push(next_probe(&mut tail).await);
+        }
+        assert_eq!(got, put, "every row, in id order");
+        assert!(tail.recv_row().now_or_never().is_none(), "the late row is not yielded twice");
+    }
+
     /// #1153: a block reserved since the bound was last written is written by the flush
     /// before any of its rows is stored.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
