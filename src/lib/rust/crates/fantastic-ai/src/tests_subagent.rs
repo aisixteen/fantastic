@@ -1,6 +1,8 @@
 //! `subagent` (#1196): a child made under a chat as a copy of its record, `can`
 //! included, with the call's `fields` set instead; another bundle's record wins over the
 //! copy; the child holds `send` on its parent; the create is checked as the asker.
+//! `parent_id` makes it under another agent: the asker's create line over that one is
+//! judged, and the child's lines are capped by it.
 
 use super::*;
 use crate::helpers::agent_meta;
@@ -158,6 +160,78 @@ async fn the_model_starts_a_subagent_of_its_own() {
     assert_eq!(km["temperature"], json!(0.3));
     assert_eq!(km["top_p"], json!(0.5));
     assert_eq!(can_of(&km)["$parent"], json!({"call": ["send"]}));
+}
+
+/// No `parent_id`: the child is made under the agent that receives `subagent`, as
+/// before; naming that agent is the same place.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn with_no_parent_id_the_child_is_made_under_the_receiver() {
+    let tmp = TempDir::new().unwrap();
+    let (kernel, a) = mk_kernel(&tmp, "sa_place").await;
+    let out = verb(&kernel, &a, json!({"type": "subagent", "id": "sa_place_kid"})).await;
+    assert_eq!(out, json!({"id": "sa_place_kid"}));
+    assert_eq!(parent_of(&kernel, "sa_place_kid"), Some(a.to_string()));
+    let named = verb(&kernel, &a, json!({"type": "subagent", "id": "sa_place_named", "parent_id": a.as_str()})).await;
+    assert_eq!(named, json!({"id": "sa_place_named"}));
+    assert_eq!(parent_of(&kernel, "sa_place_named"), Some(a.to_string()));
+}
+
+/// The asker holds a create line over the receiver's children, none over the receiver's
+/// parent: a child under the receiver is made, one beside it is refused and nothing is
+/// made.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_asker_with_no_create_line_over_the_given_parent_makes_nothing() {
+    let tmp = TempDir::new().unwrap();
+    let (kernel, a) = mk_kernel(&tmp, "sa_noline").await;
+    let mut can = can_of(&agent_meta(&a, &kernel));
+    // the fixture's line on `cli` names no agent: a copied line must name one
+    can.remove("cli");
+    can.insert(a.as_str().into(), json!({"call": ["*"], "create": {"who": ["*"], "what": "*"}}));
+    update(&kernel, json!({"type": "update_agent", "id": a.as_str(), "can": can})).await;
+    let mine = as_agent(a.clone(), verb(&kernel, &a, json!({"type": "subagent", "id": "sa_noline_mine"}))).await;
+    assert_eq!(mine, json!({"id": "sa_noline_mine"}));
+    let up = parent_of(&kernel, a.as_str()).expect("the receiver's parent");
+    let out = as_agent(
+        a.clone(),
+        verb(&kernel, &a, json!({"type": "subagent", "id": "sa_noline_up", "parent_id": up})),
+    )
+    .await;
+    assert!(out.get("error").is_some_and(|e| !e.is_null()), "{out}");
+    assert!(!kernel.exists("sa_noline_up"), "{out}");
+}
+
+/// The child's lines are capped by the parent it is made under: under the receiver it
+/// keeps the receiver's line on its own file leg; under a peer that holds no line there,
+/// the operator's create trims it and an agent's create is refused, naming `can`.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_childs_lines_are_capped_by_the_given_parent() {
+    let tmp = TempDir::new().unwrap();
+    let (kernel, a) = mk_kernel(&tmp, "sa_cap").await;
+    let peer = add_peer(&kernel, &tmp, &a).await;
+    let ff_a = format!("ff_{a}");
+    assert!(can_of(&agent_meta(&a, &kernel)).contains_key(&ff_a));
+    assert!(!can_of(&agent_meta(&peer, &kernel)).contains_key(&ff_a), "the peer holds no line on it");
+    let mine = verb(&kernel, &a, json!({"type": "subagent", "id": "sa_cap_mine"})).await;
+    assert_eq!(mine, json!({"id": "sa_cap_mine"}));
+    assert!(can_of(&agent_meta(&AgentId::from("sa_cap_mine"), &kernel)).contains_key(&ff_a));
+    let there = verb(&kernel, &a, json!({"type": "subagent", "id": "sa_cap_there", "parent_id": peer.as_str()})).await;
+    assert_eq!(there, json!({"id": "sa_cap_there"}));
+    assert_eq!(parent_of(&kernel, "sa_cap_there"), Some(peer.to_string()));
+    let kc = can_of(&agent_meta(&AgentId::from("sa_cap_there"), &kernel));
+    assert!(!kc.contains_key(&ff_a), "over the peer's cap: {kc:?}");
+    assert_eq!(kc.get(MEMORY), can_of(&agent_meta(&a, &kernel)).get(MEMORY), "within it: {kc:?}");
+    // an agent asking, with a create line over the peer: the line over the cap refuses it
+    let mut can = can_of(&agent_meta(&a, &kernel));
+    can.remove("cli");
+    can.insert(peer.as_str().into(), json!({"call": ["*"], "create": {"who": ["*"], "what": "*"}}));
+    update(&kernel, json!({"type": "update_agent", "id": a.as_str(), "can": can})).await;
+    let out = as_agent(
+        a.clone(),
+        verb(&kernel, &a, json!({"type": "subagent", "id": "sa_cap_asked", "parent_id": peer.as_str()})),
+    )
+    .await;
+    assert_eq!(out["arg"], "can", "{out}");
+    assert!(!kernel.exists("sa_cap_asked"), "{out}");
 }
 
 /// The model is told it can start a subagent, and how.

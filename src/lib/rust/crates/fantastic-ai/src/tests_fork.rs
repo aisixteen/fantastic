@@ -793,6 +793,46 @@ async fn a_peer_asks_another_chat_for_a_subagent() {
     assert_eq!(under.map(|p| p.to_string()), Some(parent.to_string()));
 }
 
+/// `parent_id` set to the source's own parent: the copy is made BESIDE it, with its rows
+/// up to `at`. Asked by the operator, and by the source itself holding a create line over
+/// its parent (the copy then goes for the asker, whose line covers the new sibling).
+#[tokio::test]
+async fn parent_id_places_the_copy_beside_its_source() {
+    let tmp = TempDir::new().unwrap();
+    let (kernel, src) = mk_kernel(&tmp, "fk_beside").await;
+    let all = three_exchanges(&kernel, &src).await;
+    let up = kernel
+        .resolve_target(src.as_str())
+        .and_then(|r| r.parent_id.clone())
+        .expect("the source's parent");
+    let under = |id: &str| kernel.resolve_target(id).and_then(|r| r.parent_id.clone());
+    let out = verb(
+        &kernel,
+        &src,
+        json!({"type": "subagent", "fork": true, "at": all[3], "id": "fk_beside_op", "parent_id": up.as_str()}),
+    )
+    .await;
+    assert_eq!(out["copied"], 4, "{out}");
+    assert_eq!(under("fk_beside_op"), Some(up.clone()), "beside the source");
+    let twin = AgentId::from("fk_beside_op");
+    assert_eq!(ids(&store(&kernel, &twin).await), all[..4].to_vec(), "ids kept, none above");
+    assert_eq!(agent_meta(&twin, &kernel)["can"]["$parent"], json!({"call": ["send"]}));
+    // the source asks for itself: a create line and `send` over its parent
+    let ff = format!("ff_{src}");
+    let can = json!({ff: {"call": ["*"]}, MEMORY: {"call": ["*"]},
+        up.as_str(): {"call": ["send"], "create": {"who": ["*"], "what": "*"}}});
+    let r = verb(&kernel, &AgentId::from("kernel_state"), json!({"type": "update_agent", "id": src.as_str(), "can": can})).await;
+    assert_eq!(r["updated"], true, "{r}");
+    let asked = as_agent(
+        src.clone(),
+        verb(&kernel, &src, json!({"type": "subagent", "fork": true, "at": all[1], "id": "fk_beside_self", "parent_id": up.as_str()})),
+    )
+    .await;
+    assert_eq!(asked["copied"], 2, "{asked}");
+    assert_eq!(under("fk_beside_self"), Some(up), "beside the source");
+    assert_eq!(ids(&store(&kernel, &AgentId::from("fk_beside_self")).await), all[..2].to_vec());
+}
+
 /// `subagent` and `mark` already answer in the kernel's shape: the sentence in
 /// `error`, the code in `reason`. Pinned so they stay that way (#451).
 #[tokio::test]

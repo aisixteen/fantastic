@@ -245,7 +245,7 @@ pub struct ContextForget {
     pub include_cleared: Option<bool>,
 }
 
-/// Start a CHILD of this agent: a copy of its record (`can` included), with `fields` set instead of the copy, made under it and checked as the asker. `fork` also copies its conversation. Returns {id} (and {copied, at} with `fork`).
+/// Start a CHILD of this agent, or of `parent_id`: a copy of its record (`can` included), with `fields` set instead of the copy, checked as the asker. `fork` also copies its conversation. Returns {id} (and {copied, at} with `fork`).
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Subagent {
@@ -253,7 +253,9 @@ pub struct Subagent {
     pub id: Option<String>,
     /// The new agent's name.
     pub name: Option<String>,
-    /// Record fields set instead of the copy. A `handler_module` of another bundle makes that bundle's record win over the copy; its `can` is that bundle's lines, this agent's, and `send` on this agent.
+    /// The agent the new one is made under, this agent when absent; its parent puts the copy beside it. The asker needs a `create` line over it, and the new agent's lines are capped by it.
+    pub parent_id: Option<String>,
+    /// Record fields set instead of the copy. A `handler_module` of another bundle makes that bundle's record win over the copy; its `can` is that bundle's lines, this agent's, and `send` on the new agent's parent.
     pub fields: Option<Map<String, Value>>,
     /// Also copy this agent's conversation, up to `at` or its last finished pass.
     pub fork: Option<bool>,
