@@ -7172,6 +7172,61 @@ async fn a_slip_in_every_pass_counts_toward_the_retries() {
     }
 }
 
+/// A `keep` beside a broken call (#1252): a note is no call that ran, so the re-ask names
+/// the broken call — never the bare no-call reminder in its place.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_broken_call_beside_only_a_keep_is_reported() {
+    let tmp = TempDir::new().unwrap();
+    let (kernel, backend) = mk_kernel(&tmp, "cc_k").await;
+    let keep = crate::tests::call_text("keep", json!({"of": [1], "summary": "the point"}).as_object().expect("an object"));
+    let s = script(
+        &backend,
+        vec![pass(format!("{keep}\n{{\"name\":\"send\",\"arguments\":{{oops}}}}")), pass("{\"name\":\"done\",\"arguments\":{}}")],
+        Duration::ZERO,
+    );
+    let _ = crate::tests::settled(&kernel, fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+            backend.clone(),
+            json!({"type": "send", "client_id": "cli", "text": "go"}),
+        )]))
+        .await
+        .remove(0)
+        .result;
+    assert!(until_passes(&s, 2).await, "the re-ask did not come");
+    let nxt = last_content(&s, 1);
+    assert!(nxt.starts_with("[malformed call — nothing ran] line 2, col 1:"), "{nxt}");
+}
+
+/// A chat whose record leaves `line_summary` off writes one beside a good call (#1252): the
+/// good call runs, and the unoffered call is told once — by the reader's report, which the
+/// router does not repeat.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_unoffered_line_summary_beside_a_call_is_told_once() {
+    let tmp = TempDir::new().unwrap();
+    let (kernel, backend) = mk_kernel(&tmp, "cc_l").await;
+    let good = call_envelope("kernel", json!({"type": "reflect", "tree": "none"}), None);
+    let line = crate::tests::call_text("line_summary", json!({"text": "reading"}).as_object().expect("an object"));
+    let answer = format!("{good}\n{line}");
+    let report = crate::model_format::read::read(&answer, crate::model_format::offering(crate::model_format::DEFAULT, false)).slips.expect("the reader tells it");
+    let s = script(&backend, vec![pass(answer), pass("{\"name\":\"done\",\"arguments\":{}}")], Duration::ZERO);
+    let _ = crate::tests::settled(&kernel, fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+            backend.clone(),
+            json!({"type": "send", "client_id": "cli", "text": "go"}),
+        )]))
+        .await
+        .remove(0)
+        .result;
+    assert!(until_passes(&s, 2).await, "the replies did not come");
+    // the notice of this layer's own text: the reader's report, and nothing more about it
+    let notice = s
+        .request_messages(1)
+        .iter()
+        .filter_map(|m| m["content"].as_str().map(str::to_string))
+        .find(|c| c.contains("[malformed call"))
+        .expect("the report is told");
+    let named = |t: &str| t.matches(crate::line_summary::CALL).count();
+    assert_eq!(named(&notice), named(&report), "{notice}");
+}
+
 /// #188 end to end: a valid call wrapped in `<tool_call>` is NOT dispatched, the
 /// top-level call beside it runs, and the batch carries the wrapper's report.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -7403,7 +7458,8 @@ async fn a_peer_cannot_mark_its_message_a_notice() {
 
 /// ONE CALL FORM (#528): a send written without `<routing>` (`title`, `type` and the
 /// verb's arguments directly in the call) is refused by the parser, with the routing
-/// form; nothing reaches the target. The send beside it, in the routing form, runs.
+/// form; nothing reaches the target. The send before it, in the routing form, runs (an
+/// answer ends at its first bad block, #1252).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_inline_send_is_refused_and_nothing_reaches_the_target() {
     struct Store(Arc<std::sync::Mutex<Vec<String>>>);
@@ -7470,7 +7526,7 @@ async fn an_inline_send_is_refused_and_nothing_reaches_the_target() {
         &backend,
         vec![
             pass(format!(
-                "{create}\n{}",
+                "{}\n{create}",
                 crate::tests::call_text("send", &ping)
             )),
             pass("saw it {\"name\":\"done\",\"arguments\":{}}"),

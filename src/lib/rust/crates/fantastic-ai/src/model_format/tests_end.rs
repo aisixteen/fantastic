@@ -70,9 +70,9 @@ fn the_same_call_three_times_in_a_row_ends_the_answer() {
     assert_eq!(settle(&loop_, of(XML_ID)), (xml_send("a").repeat(3).trim_end(), Some("send".to_string())));
     // three sends, not one call thrice: no end
     let t = format!("{}{}{}{}", xml_send("a"), xml_send("b"), xml_send("a"), xml_send("a"));
-    assert_eq!(end_of(&t, of(XML_ID), true), None);
+    assert_eq!(end_of(&t, of(XML_ID)), None);
     let t = format!("{}{}", json_send("a").repeat(2), json_send("b"));
-    assert_eq!(end_of(&t, of(DEFAULT_ID), true), None);
+    assert_eq!(end_of(&t, of(DEFAULT_ID)), None);
 }
 
 #[test]
@@ -81,12 +81,12 @@ fn a_finished_malformed_block_ends_the_answer_one_still_forming_does_not() {
     let t = format!("{}{bad}{}", xml_send("a"), xml_send("b").repeat(40));
     let at = live("claude-sonnet-5-5", Some(XML_ID), &t).expect("cut at the block after the bad one");
     assert_eq!(&t[..at], format!("{}{bad}", xml_send("a")).trim_end());
-    assert_eq!(end_of(&t, of(XML_ID), false).map(|e| e.1), Some(End::Malformed));
+    assert_eq!(end_of(&t, of(XML_ID)).map(|e| e.1), Some(End::Malformed));
     // a block still forming at the end is no fault
     let forming = format!("{}<invoke name=\"send\">\n<parameter name=\"routing\">{{\"target_id\"", xml_send("a"));
-    assert_eq!(end_of(&forming, of(XML_ID), false), None);
+    assert_eq!(end_of(&forming, of(XML_ID)), None);
     let forming = format!("{}{{\"name\":\"send\",\"arguments\":{{\"routing\"", json_send("a"));
-    assert_eq!(end_of(&forming, of(DEFAULT_ID), false), None);
+    assert_eq!(end_of(&forming, of(DEFAULT_ID)), None);
 }
 
 #[test]
@@ -158,10 +158,10 @@ fn a_closed_block_that_names_no_tool_ends_the_answer_though_no_block_follows() {
     let at = live("claude-sonnet-5-5", Some(XML_ID), &t).expect("cut live");
     assert_eq!(&t[..at], head.trim_end(), "the block is kept whole, nothing after it");
     assert!(at < head.len() + 300, "dropped within one read of the block's end, not at the stream's end");
-    assert_eq!(end_of(&t, of(XML_ID), false), Some((head.trim_end().len(), End::Malformed)));
-    // the settle (a whole answer) cuts nothing: the answer is re-asked as malformed
-    assert_eq!(settle(&t, of(XML_ID)), (t.as_str(), None));
-    assert!(super::read::read_at(&t, of(XML_ID), false).bad.is_some(), "and it reads bad: nothing runs");
+    assert_eq!(end_of(&t, of(XML_ID)), Some((head.trim_end().len(), End::Malformed)));
+    // the settle (a whole answer) cuts it the same way, and it reads bad: nothing runs
+    assert_eq!(settle(&t, of(XML_ID)), (head.trim_end(), None));
+    assert!(super::read::read_at(head.trim_end(), of(XML_ID), false).bad.is_some(), "and it reads bad: nothing runs");
 }
 
 /// The same rule in every call form: a closed block that cannot run, then text that opens
@@ -173,13 +173,13 @@ fn every_form_ends_at_a_closed_bad_block_followed_by_loose_text() {
         let t = format!("Checking.\n{block}{}", LOOSE.repeat(20));
         let head = format!("Checking.\n{block}");
         assert_eq!(
-            end_of(&t, of(id), false),
+            end_of(&t, of(id)),
             Some((head.trim_end().len(), End::Malformed)),
             "{id}: {t}"
         );
         // prose instead of loose markup ends it the same way
         let t = format!("Checking.\n{block}{}", "and then some more words\n".repeat(40));
-        assert_eq!(end_of(&t, of(id), false).map(|e| e.1), Some(End::Malformed), "{id}");
+        assert_eq!(end_of(&t, of(id)).map(|e| e.1), Some(End::Malformed), "{id}");
     }
 }
 
@@ -201,7 +201,7 @@ fn a_block_without_its_end_is_still_forming_in_every_form() {
     for id in closing_forms() {
         let open = unclosed(id, &nope(id));
         let t = format!("Checking.\n{open}\n{}", "a long value line\n".repeat(60));
-        assert_eq!(end_of(&t, of(id), false), None, "{id}: {t}");
+        assert_eq!(end_of(&t, of(id)), None, "{id}: {t}");
     }
     let open = unclosed(XML_ID, &xml("send", &[("routing", "{\"target_id\":\"a\"}")]));
     let t = format!("{open}\n<parameter name=\"payload\">{{\"type\":\"write\",\"bytes\":\"\n{}", "é a line of a file\n".repeat(300));
@@ -214,15 +214,15 @@ fn a_block_without_its_end_is_still_forming_in_every_form() {
 fn a_good_closed_block_followed_by_text_reads_on() {
     for id in crate::dialect::ids() {
         let t = format!("Checking.\n{}{}", send(id), "and then some more words\n".repeat(40));
-        assert_eq!(end_of(&t, of(id), false), None, "{id}: {t}");
+        assert_eq!(end_of(&t, of(id)), None, "{id}: {t}");
     }
     for id in closing_forms() {
         let t = format!("{}{}{}", send(id), nope(id), "more words\n".repeat(40));
-        assert_eq!(end_of(&t, of(id), false), Some((format!("{}{}", send(id), nope(id)).trim_end().len(), End::Malformed)), "{id}");
+        assert_eq!(end_of(&t, of(id)), Some((format!("{}{}", send(id), nope(id)).trim_end().len(), End::Malformed)), "{id}");
     }
     // a done before the bad block still ends the answer at the done
     let t = format!("{}{}{}{}", xml_send("a"), xml("done", &[]), xml("reflect", &[("tier", "x")]), LOOSE.repeat(10));
-    assert_eq!(end_of(&t, of(XML_ID), false).map(|e| e.1), Some(End::Terminal));
+    assert_eq!(end_of(&t, of(XML_ID)).map(|e| e.1), Some(End::Terminal));
 }
 
 /// A good call inside a wrapper tag, read in our JSON form: the wrapper is the settle's
@@ -230,5 +230,26 @@ fn a_good_closed_block_followed_by_text_reads_on() {
 #[test]
 fn a_good_call_in_a_wrapper_does_not_end_our_form() {
     let t = format!("<tool_call>\n{}</tool_call>\n<tool_call>\n", json_send("a"));
-    assert_eq!(end_of(&t, of(DEFAULT_ID), false), None);
+    assert_eq!(end_of(&t, of(DEFAULT_ID)), None);
+}
+
+// ─── THE SAME CUT, streamed or whole (#1252) ─────────────────────────────────────────
+
+/// A good call, a bad block, a good call, in our form and the XML one (each written by its
+/// own renderer): the live reader drops the stream after the bad block, and the settle of
+/// the whole answer cuts it there too, so only the first call runs either way.
+#[test]
+fn a_bad_block_cuts_the_whole_answer_where_it_cuts_the_stream() {
+    for id in [DEFAULT_ID, XML_ID] {
+        let head = format!("{}{}", send(id), nope(id));
+        let t = format!("{head}{}", send(id).repeat(40));
+        let kept = settle(&t, of(id)).0;
+        assert_eq!(kept, head.trim_end(), "{id}: the settle cuts after the bad block");
+        let form = (id == XML_ID).then_some(XML_ID);
+        let at = live("claude-sonnet-5-5", form, &t).unwrap_or_else(|| panic!("{id}: cut live"));
+        assert_eq!(&t[..at], kept, "{id}: the stream is cut at the same place");
+        let r = super::read::read_at(kept, of(id), false);
+        assert_eq!(crate::tool_parse::calls_of(Grammar::shipped(), &r.text).len(), 1, "{id}: {r:?}");
+        assert!(r.slips.is_some(), "{id}: the bad block is told: {r:?}");
+    }
 }

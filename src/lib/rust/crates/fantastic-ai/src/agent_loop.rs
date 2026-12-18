@@ -952,12 +952,12 @@ async fn settled(mut rec: Box<PassRec>, r: Result<String, ProviderError>) {
     // stops the pass
     let thought_cut = read.bad.is_none() && report.stop_reason.as_deref() == Some(THINKING_CUT);
     if thought_cut {
-        read.bad = Some(thinking_note(crate::model_format::NOTICE_THINKING_CUT, &rec.meta));
+        reask_whole(&mut read, thinking_note(crate::model_format::NOTICE_THINKING_CUT, &rec.meta));
     }
     // A REPEAT (#947): nothing of the answer runs, it is re-asked with a note naming the call
     if let (None, Some(name)) = (&read.bad, &repeated) {
         let n = crate::model_format::end::REPEATS.to_string();
-        read.bad = Some(crate::model_format::fill(crate::model_format::NOTICE_REPEAT, &[("name", name), ("count", &n)]));
+        reask_whole(&mut read, crate::model_format::fill(crate::model_format::NOTICE_REPEAT, &[("name", name), ("count", &n)]));
     }
     // A LOOPING ANSWER (#1192), when the chat's record checks its model: a malformed
     // answer like a wrong call, asked again with what is wrong; `max_loops` of them in a
@@ -983,7 +983,7 @@ async fn settled(mut rec: Box<PassRec>, r: Result<String, ProviderError>) {
             let PassRec { run, .. } = *rec;
             return failed(run, f).await;
         }
-        read.bad = Some(crate::model_format::fill(crate::model_format::texts::REPEAT_NOTICE, &[("text", &said), ("seen", &seen)]));
+        reask_whole(&mut read, crate::model_format::fill(crate::model_format::texts::REPEAT_NOTICE, &[("text", &said), ("seen", &seen)]));
     } else if read.bad.is_some() {
         rec.loops = 0;
     }
@@ -1001,21 +1001,27 @@ async fn settled(mut rec: Box<PassRec>, r: Result<String, ProviderError>) {
             let PassRec { run, .. } = *rec;
             return failed(run, f).await;
         }
-        read.bad = Some(text);
+        reask_whole(&mut read, text);
     }
     // A BAD BLOCK BESIDE CALLS THAT RAN (#1252) counts toward `CALL_RETRIES` like a whole bad
-    // answer: the passes in a row that slipped; the last one allowed stops the pass
+    // answer: the passes in a row of the same client that slipped; the last one allowed
+    // stops the pass, and nothing of its answer runs, so its blocks are told as unran
     if read.bad.is_none() && !read.open && !read.cut {
         let mut slipped = rec.run.state.slipped.lock().expect("slipped poisoned");
-        if read.slips.is_some() {
-            *slipped += 1;
+        let client = rec.run.client_id.clone();
+        let n = if read.slips.is_some() {
+            let n = slipped.entry(client.clone()).or_insert(0);
+            *n += 1;
+            *n
         } else {
-            *slipped = 0;
-        }
-        if *slipped > CALL_RETRIES {
-            let n = std::mem::take(&mut *slipped).to_string();
-            rec.reason = Some(crate::model_format::fill(crate::model_format::texts::texts(crate::model_format::Section::StopReason), &[("n", &n)]));
-            read.bad = read.slips.take();
+            slipped.remove(&client);
+            0
+        };
+        if n > CALL_RETRIES {
+            slipped.remove(&client);
+            rec.reason = Some(crate::model_format::fill(crate::model_format::texts::texts(crate::model_format::Section::StopReason), &[("n", &n.to_string())]));
+            read.slips = None;
+            read.bad = read.unran.take();
         }
     }
     let Some(why) = read.bad.take() else {
@@ -1038,8 +1044,9 @@ async fn settled(mut rec: Box<PassRec>, r: Result<String, ProviderError>) {
     rec.cur().events().push(Mode::Pass.name(), kind, "retry", fields);
     rec.errors.push(error.clone());
     // A REPLY NAMING A MODEL OF ANOTHER TYPE (Q26): the sequence restarts once under
-    // the new type, with the same view mapped for it
-    if rec.may_restart {
+    // the new type, with the same view mapped for it — unless the harness stop is already
+    // decided (the slip limit): that stop stands
+    if rec.may_restart && rec.reason.is_none() {
         let model = rec.cur().provider.model();
         if let Some(next) = rec.cur().retyped(&model) {
             discard(&rec.run, &rec.parts, Some((attempt, &error))).await;
@@ -1075,8 +1082,9 @@ async fn settled(mut rec: Box<PassRec>, r: Result<String, ProviderError>) {
         return stopped(rec).await;
     }
     discard(&rec.run, &rec.parts, Some((attempt, &error))).await;
-    // the re-ask pair holds the answer the model wrote, its thinking dropped
-    let answer = crate::model_format::read::answer_of(crate::grammar::Grammar::shipped(), &raw);
+    // the re-ask pair holds the answer the model wrote, its thinking dropped, cut where its
+    // stream would have been
+    let answer = crate::model_format::read::answer_of(crate::grammar::Grammar::shipped(), &raw[..kept_len]);
     // a cut pass or a thinking-only answer is mostly thinking: an empty answer is no
     // message
     if !answer.trim().is_empty() {
@@ -1085,6 +1093,17 @@ async fn settled(mut rec: Box<PassRec>, r: Result<String, ProviderError>) {
     rec.reask.push(json!({"role": "user", "content": why}));
     rec.attempt += 1;
     ask(rec).await;
+}
+
+/// A check that re-asks the whole answer after all (`note`): nothing of it runs, so the
+/// bad blocks a slip report would have told beside its calls are told with the note, as
+/// unran (the model is always told about a wrong block).
+fn reask_whole(read: &mut crate::model_format::read::Read, note: String) {
+    read.slips = None;
+    read.bad = Some(match read.unran.take() {
+        Some(blocks) => format!("{note}\n\n{blocks}"),
+        None => note,
+    });
 }
 
 /// The sequence ended: the provider's cache is warm, and the calibration and the type

@@ -424,11 +424,21 @@ async fn generate(
     agent: &AgentId,
     provider: &Arc<Steps>,
 ) -> Result<Generation, GenFailure> {
+    generate_for(kernel, agent, provider, "probe").await
+}
+
+/// [`generate`] over a message of `client`.
+async fn generate_for(
+    kernel: &Arc<Kernel>,
+    agent: &AgentId,
+    provider: &Arc<Steps>,
+    client: &str,
+) -> Result<Generation, GenFailure> {
     let p: Arc<dyn Provider> = Arc::clone(provider) as Arc<dyn Provider>;
     let state = crate::state::state_for(kernel, agent);
     fantastic_kernel::test_support::as_agent(
         agent.clone(),
-        run_generation(&p, agent, &state, "go", kernel, "probe", CFG),
+        run_generation(&p, agent, &state, "go", kernel, client, CFG),
     )
     .await
 }
@@ -1665,4 +1675,90 @@ async fn a_harness_stop_is_told_to_the_asker() {
 
 fn was_role_user(role: &serde_json::Value) -> bool {
     role == "user"
+}
+
+// ─── slips (#1252) ────────────────────────────────────────────────────────────────
+
+/// A good call and a broken one: the good one runs, the broken one is a slip.
+fn slip() -> String {
+    format!("{}\n{{\"name\":\"send\",\"arguments\":{{oops}}}}", reflect())
+}
+
+/// One driven pass of `client` answering `text` (model `model`).
+async fn one_pass(kernel: &Arc<Kernel>, agent: &AgentId, client: &str, text: &str, model: &'static str) -> (Arc<Steps>, Result<Generation, GenFailure>) {
+    let steps = Steps::new(vec![Step::says(text, model)]);
+    let g = generate_for(kernel, agent, &steps, client).await;
+    (steps, g)
+}
+
+/// The slips of one client count toward `CALL_RETRIES` apart from another's: a's two slips
+/// do not stop b's first one, and b's clean answer does not reset a's count.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn slips_count_per_client() {
+    let tmp = TempDir::new().unwrap();
+    let (kernel, backend) = mk_kernel(&tmp, "tr_sl_c").await;
+    for client in ["a", "a", "b"] {
+        answered(one_pass(&kernel, &backend, client, &slip(), PLAIN).await.1);
+    }
+    answered(one_pass(&kernel, &backend, "b", DONE, PLAIN).await.1);
+    match one_pass(&kernel, &backend, "a", &slip(), PLAIN).await.1 {
+        Ok(Generation::Stopped { reason, .. }) => assert!(reason.contains("attempts in a row wrote malformed calls"), "{reason}"),
+        _ => panic!("a's third slip in a row stops its pass"),
+    }
+}
+
+/// The slip past the limit stops the pass and nothing of its answer runs: its retry and
+/// stop events tell the bad block as unran, never that the other calls ran.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_slip_past_the_limit_is_told_as_unran() {
+    let tmp = TempDir::new().unwrap();
+    let (kernel, backend) = mk_kernel(&tmp, "tr_sl_u").await;
+    for _ in 0..crate::constants::CALL_RETRIES {
+        answered(one_pass(&kernel, &backend, "a", &slip(), PLAIN).await.1);
+    }
+    assert!(matches!(one_pass(&kernel, &backend, "a", &slip(), PLAIN).await.1, Ok(Generation::Stopped { .. })));
+    let stops: Vec<Value> = store_rows(&kernel, &backend)
+        .await
+        .into_iter()
+        .filter(|r| r["kind"] == json!("trace") && r["event"] == json!("stop"))
+        .collect();
+    assert_eq!(stops.len(), 1, "{stops:?}");
+    let errors = stops[0]["errors"].to_string();
+    assert!(errors.contains("[malformed call — nothing ran]"), "{errors}");
+    assert!(!errors.contains("the other calls ran"), "{errors}");
+}
+
+/// The slip past the limit in a reply naming a model of another type: the harness stop
+/// stands; the sequence does not restart under the new type.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_retyped_reply_keeps_the_slip_stop() {
+    let tmp = TempDir::new().unwrap();
+    let (kernel, backend) = mk_kernel(&tmp, "tr_sl_r").await;
+    for _ in 0..crate::constants::CALL_RETRIES {
+        answered(one_pass(&kernel, &backend, "a", &slip(), PLAIN).await.1);
+    }
+    let steps = Steps::new(vec![Step::says(&slip(), QWEN), Step::says(H_DONE, QWEN)]);
+    let g = generate_for(&kernel, &backend, &steps, "a").await;
+    assert!(matches!(g, Ok(Generation::Stopped { .. })), "the stop is lost");
+    assert_eq!(steps.asked().len(), 1, "no restart");
+    assert!(switches(&kernel, &backend).await.is_empty());
+}
+
+/// A thinking cut on an answer with a slip: the answer is re-asked whole for the cut, and
+/// the re-ask tells the bad block too, as unran.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_thinking_cut_beside_a_slip_tells_the_bad_block() {
+    let tmp = TempDir::new().unwrap();
+    let (kernel, backend) = mk_kernel(&tmp, "tr_sl_t").await;
+    let steps = Steps::new(vec![
+        Step { stop: Some(crate::think::THINKING_CUT), ..Step::says(&slip(), PLAIN) },
+        Step::says(DONE, PLAIN),
+    ]);
+    let (text, _) = answered(generate(&kernel, &backend, &steps).await);
+    assert_eq!(text, DONE);
+    let asked = steps.asked();
+    assert_eq!(asked.len(), 2);
+    let why = asked[1].last().and_then(|m| m["content"].as_str()).unwrap_or_default().to_string();
+    assert!(why.contains("[malformed call — nothing ran]"), "{why}");
+    assert!(!why.contains("the other calls ran"), "{why}");
 }

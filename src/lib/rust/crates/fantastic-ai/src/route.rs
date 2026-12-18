@@ -741,8 +741,12 @@ async fn route_typed(self_id: AgentId, kernel: Arc<Kernel>, routed: Routed, peer
     // ONLY THE ANSWER ACTS: calls written inside thinking are
     // read as thinking — dispatch reads the answer ([`calls_of`]).
     // A malformed or foreign call never reaches this point: the pass re-asked its model
-    // inside the attempt loop (#766), so the answer routed is the accepted one.
-    let calls: Vec<crate::tool_parse::ToolCall> = if cut { Vec::new() } else { calls_of(crate::grammar::Grammar::shipped(), &text) };
+    // inside the attempt loop (#766), so the answer routed is the accepted one. Its calls
+    // are read in the set the chat offers (#709): a call the reader refused as no tool of
+    // it (a `line_summary` the record leaves off) stands in a stored answer of our form
+    // beside the calls that ran, and is told once, by the reader (#1252).
+    let offering = crate::grammar::Grammar::offering(crate::line_summary::offered(&crate::helpers::agent_meta(&self_id, &kernel)));
+    let calls: Vec<crate::tool_parse::ToolCall> = if cut { Vec::new() } else { calls_of(offering, &text) };
     // Everything owed to a destination, in the order the model wrote it: each reply is
     // its own message, tagged with its place in the batch (`k of M`).
     let mut units: Vec<Unit> = Vec::new();
@@ -816,8 +820,8 @@ async fn route_typed(self_id: AgentId, kernel: Arc<Kernel>, routed: Routed, peer
         }
     }
 
-    // WHAT THE CHAT DOES NOW (#709): its current line, kept and published; a chat that
-    // does not offer it, or a call without a line, is told so.
+    // WHAT THE CHAT DOES NOW (#709): its current line, kept and published; a call without
+    // a line is told so (a chat that does not offer it never reads the call).
     for call in calls.iter().filter(|c| c.name == crate::line_summary::CALL) {
         if let Some(err) = crate::line_summary::take(&kernel, &self_id, call).await {
             units.push(Unit {
@@ -1503,7 +1507,7 @@ struct Unit {
 }
 
 /// A call that acts: anything but the notes `keep` and `line_summary` (#641, #709).
-fn acting(call: &crate::tool_parse::ToolCall) -> bool {
+pub(crate) fn acting(call: &crate::tool_parse::ToolCall) -> bool {
     call.name != "keep" && call.name != crate::line_summary::CALL
 }
 
