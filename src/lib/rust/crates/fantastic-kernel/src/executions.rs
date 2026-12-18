@@ -1766,6 +1766,45 @@ mod a_row_the_store_holds_tests {
         assert_eq!(got, put, "every row, in id order, once");
     }
 
+    /// #860: a tail that lags AGAIN during a catch-up, and whose store read then fails, does
+    /// not stall for good: it reads every row its channel holds into the catch-up, is sent
+    /// rows again, and the next row put once the store is back wakes it to read again.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_tail_that_lags_again_while_its_store_read_fails_resumes_at_the_next_put() {
+        use crate::rows::TAIL_BOUND;
+        use futures_util::FutureExt;
+        let held = Arc::new(Mutex::new(BTreeMap::new()));
+        let k = strict_kernel(Strict { held: Arc::clone(&held), refuse_all: false, poison: None, room: Arc::new(AtomicUsize::new(usize::MAX)) }).await;
+        let mut tail = k.tail_rows(k.rows.next_id() - 1);
+        let mut put: Vec<i64> = (0..2 * TAIL_BOUND + 5).map(|_| probe_put(&k, None)).collect();
+        let out = k.flush_executions().await;
+        assert!(out.get("error").is_none(), "{out}");
+        // the channel, then the first row of the catch-up: its first page was read
+        let mut got = Vec::new();
+        for _ in 0..=TAIL_BOUND {
+            got.push(next_probe(&mut tail).await);
+        }
+        // the catch-up is under way, and the tail lags again: its channel fills
+        put.extend((0..TAIL_BOUND + 3).map(|_| probe_put(&k, None)));
+        assert_eq!(k.rows.tail_backlog(), vec![(TAIL_BOUND, true)], "the channel is full and the tail lags again");
+        // the store is not there: the rest of the catch-up cannot be read
+        k.use_store(&AgentId::from("gone"));
+        // every failed read takes one row of the channel: read on until the reader waits
+        // (no co-op budget: it would stop this part way)
+        while let Some(Some((id, row))) = tokio::task::unconstrained(tail.recv_row()).now_or_never() {
+            if row.get("kind").and_then(Value::as_str) == Some("probe") {
+                got.push(id);
+            }
+        }
+        assert_eq!(k.rows.tail_backlog(), vec![(0, false)], "the channel was read into the catch-up, and the tail is sent rows again");
+        k.use_store(&AgentId::from("memory"));
+        put.push(probe_put(&k, None));
+        while got.len() < put.len() {
+            got.push(next_probe(&mut tail).await);
+        }
+        assert_eq!(got, put, "every row, in id order, once");
+    }
+
     /// #860: a row whose pre-minted id lies inside a catch-up, put after the catch-up began
     /// and flushed before its page was read, is yielded once: from the page, not again from
     /// the channel, however many rows the catch-up yields in between.

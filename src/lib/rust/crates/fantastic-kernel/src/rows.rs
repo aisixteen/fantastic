@@ -672,6 +672,25 @@ impl RowStore {
         Some(CatchUp { cursor: lo - 1, hi, ram, failed: false })
     }
 
+    /// A CATCH-UP WHOSE STORE READ FAILED TAKES IN WHAT ITS TAIL MISSED SINCE (#860): the
+    /// tail is no longer lagging, so the next row put is sent to it again — the message
+    /// that wakes the reader to read again — and the ids it missed meanwhile join the
+    /// catch-up (with the rows RAM holds of them), under ONE lock, so a row put meanwhile
+    /// lands in exactly one of the two. Without it, a tail that lagged again during the
+    /// catch-up would be sent nothing, and a reader waiting for its next row would wait
+    /// for good.
+    fn rejoin(&self, key: u64, c: &mut CatchUp) {
+        let mut guard = self.lock();
+        let inner = &mut *guard;
+        let Some(t) = inner.tails.iter_mut().find(|t| t.key == key) else { return };
+        let Some((lo, hi)) = t.missed.take() else { return };
+        c.cursor = c.cursor.min(lo - 1);
+        c.hi = c.hi.max(hi);
+        for (id, held) in inner.rows.range(lo..=hi) {
+            c.ram.insert(*id, Arc::clone(held));
+        }
+    }
+
     /// How many tails are registered (a dropped one is pruned at the next append).
     #[must_use]
     pub fn tail_count(&self) -> usize {
@@ -680,7 +699,7 @@ impl RowStore {
 
     /// Each tail's rows waiting in its channel, and whether it lags, by tail.
     #[cfg(test)]
-    fn tail_backlog(&self) -> Vec<(usize, bool)> {
+    pub(crate) fn tail_backlog(&self) -> Vec<(usize, bool)> {
         self.lock()
             .tails
             .iter()
@@ -772,7 +791,9 @@ impl RowTail {
     ///
     /// A FAILED READ SKIPS NOTHING: the cursor stays, and the reader waits for the next
     /// row put (a message, no timer) before it reads again. That row joins the catch-up
-    /// (its range grows to it), so it is yielded in id order after the rows missed.
+    /// (its range grows to it), so it is yielded in id order after the rows missed. A
+    /// tail that lagged again meanwhile is first sent rows again ([`RowStore::rejoin`]),
+    /// so that wake-up comes.
     async fn read_missed(&mut self) -> Option<()> {
         let kernel = self.kernel.upgrade()?;
         let Some(c) = self.catching.as_mut() else { return Some(()) };
@@ -791,6 +812,9 @@ impl RowTail {
                         c.hi,
                     );
                 }
+                // lagging again: it is sent rows again, and the ids it missed join this
+                // catch-up, so the next put still wakes it
+                self.kernel.upgrade()?.rows.rejoin(self.key, c);
                 let (id, held) = self.rx.recv().await?;
                 c.hi = c.hi.max(id);
                 c.ram.insert(id, held);
