@@ -7140,6 +7140,28 @@ async fn a_broken_call_beside_a_good_one_fails_the_attempt() {
     assert!(batch.contains("The other call of this answer ran"), "{batch}");
 }
 
+/// A bad block beside a good call, pass after pass (#1252): each slip counts toward
+/// `CALL_RETRIES`; the one past it stops the pass, so the provider is asked `1 + CALL_RETRIES`
+/// times and never again.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_slip_in_every_pass_counts_toward_the_retries() {
+    let tmp = TempDir::new().unwrap();
+    let (kernel, backend) = mk_kernel(&tmp, "cc_s").await;
+    let good = call_envelope("kernel", json!({"type": "reflect", "tree": "none"}), None);
+    let slip = format!("{good}\n{{\"name\":\"send\",\"arguments\":{{oops}}}}");
+    let n = 1 + crate::constants::CALL_RETRIES;
+    let s = script(&backend, (0..n + 3).map(|_| pass(slip.clone())).collect(), Duration::ZERO);
+    let _ = crate::tests::settled(&kernel, fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+            backend.clone(),
+            json!({"type": "send", "client_id": "cli", "text": "go"}),
+        )]))
+        .await
+        .remove(0)
+        .result;
+    assert!(until_passes(&s, n).await, "the passes did not come");
+    assert_eq!(s.passes_served(), n);
+}
+
 /// #188 end to end: a valid call wrapped in `<tool_call>` is NOT dispatched, the
 /// top-level call beside it runs, and the batch carries the wrapper's report.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

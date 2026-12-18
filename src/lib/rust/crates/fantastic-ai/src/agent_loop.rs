@@ -1003,6 +1003,21 @@ async fn settled(mut rec: Box<PassRec>, r: Result<String, ProviderError>) {
         }
         read.bad = Some(text);
     }
+    // A BAD BLOCK BESIDE CALLS THAT RAN (#1252) counts toward `CALL_RETRIES` like a whole bad
+    // answer: the passes in a row that slipped; the last one allowed stops the pass
+    if read.bad.is_none() && !read.open && !read.cut {
+        let mut slipped = rec.run.state.slipped.lock().expect("slipped poisoned");
+        if read.slips.is_some() {
+            *slipped += 1;
+        } else {
+            *slipped = 0;
+        }
+        if *slipped > CALL_RETRIES {
+            let n = std::mem::take(&mut *slipped).to_string();
+            rec.reason = Some(crate::model_format::fill(crate::model_format::texts::texts(crate::model_format::Section::StopReason), &[("n", &n)]));
+            read.bad = read.slips.take();
+        }
+    }
     let Some(why) = read.bad.take() else {
         // THE ACCEPTED ATTEMPT: its view's chain is kept, its pins go
         if let Some(view) = rec.view.take() {

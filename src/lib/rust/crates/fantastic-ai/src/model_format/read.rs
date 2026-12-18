@@ -13,8 +13,8 @@
 //!   wrapper around a call, a foreign call syntax ([`crate::call_check`]). The words are
 //!   the router's (S10).
 //! - `slips`, the same report when other calls of the answer read cleanly: those are
-//!   dispatched, in their written order, and only the bad blocks are told back. An answer of
-//!   our form holding a native call block or a wrapper tag is the exception: its stored
+//!   dispatched, in their written order, and only the bad blocks are told back. An answer
+//!   of our form holding a native call block or a wrapper tag is the exception: its stored
 //!   text would hold the foreign block and refuse every later pass (#971), so it is `bad`.
 //! - `open`, the answer of our own form ended inside a call: the cut path, never re-asked;
 //!   nothing of the pass is dispatched.
@@ -140,9 +140,11 @@ fn verdict(blocks: Vec<String>, ran: usize) -> (Option<String>, Option<String>) 
 
 /// A whole answer the dialect's parser refused, read block by block: each call block from
 /// one start to the next is parsed alone. The prose, the calls that read, and the blocks
-/// that did not (their start, end and fault). `None` when no block reads or every one
-/// does (the answer is then reported whole, from its first block start).
-fn by_block(d: &Dialect, answer: &str) -> Option<(String, Vec<dialect::Call>, Vec<(usize, usize, String)>)> {
+/// that did not (their start, end and fault). When every block reads alone and the parser
+/// still broke over the answer, the break is the last block's (the calls before it run).
+/// `None` when no block reads (the answer is then reported whole, from its first block
+/// start).
+fn by_block(d: &Dialect, answer: &str, whole: &str) -> Option<(String, Vec<dialect::Call>, Vec<(usize, usize, String)>)> {
     let starts = (d.starts)(answer);
     let first = *starts.first()?;
     let mut prose = answer[..first].to_string();
@@ -157,7 +159,10 @@ fn by_block(d: &Dialect, answer: &str) -> Option<(String, Vec<dialect::Call>, Ve
             Err(fault) => faults.push((at, end, fault)),
         }
     }
-    (!calls.is_empty() && !faults.is_empty()).then_some((prose, calls, faults))
+    if faults.is_empty() {
+        faults.push((*starts.last()?, answer.len(), whole.to_string()));
+    }
+    (!calls.is_empty()).then_some((prose, calls, faults))
 }
 
 /// The 1-based line and column of `start` in `raw`.
@@ -241,7 +246,7 @@ fn theirs_guarded(raw: &str, d: &Dialect, bound: bool) -> Read {
     // A refused parse of an answer of several blocks: each block is read alone; the ones that
     // read are kept, the others are reported, each from where it starts
     let parsed = match parsed {
-        Err(fault) if cut.is_none() => match by_block(d, &answer) {
+        Err(fault) if cut.is_none() => match by_block(d, &answer, &fault) {
             Some((prose, calls, faults)) => {
                 blocks.extend(faults.iter().map(|(at, end, f)| malformed(d, f, &answer, *at, *end, None)));
                 Ok((prose, calls))

@@ -324,3 +324,15 @@ fn a_duplicated_closing_tag_is_reported_by_name() {
     assert!(bad.contains("</parameter>"), "{bad}");
     assert!(calls_of(Grammar::shipped(), &read(text, of(XML_ID)).text).is_empty());
 }
+
+/// Good XML calls followed by text that breaks the parser outright: the calls before the
+/// break run, and the re-ask names the break and says how many ran.
+#[test]
+fn the_calls_before_a_parser_break_run() {
+    let at = |t: &str| xml_call("send", &[("routing", &format!("{{\"target_id\":\"{t}\"}}")), ("payload", "{\"type\":\"reflect\"}")]);
+    let r = read(&format!("{}{}<invoke name=\"send\">\n<parameter name=\"routing\">{{\"tar", at("a"), at("b")), of(XML_ID));
+    assert_eq!(r.bad, None, "{r:?}");
+    assert_eq!(calls_of(Grammar::shipped(), &r.text).len(), 2, "{r:?}");
+    let slips = r.slips.expect("the break is told");
+    assert!(slips.contains("The other 2 calls of this answer ran"), "{slips}");
+}
