@@ -250,7 +250,7 @@ test("a row naming no source is the chat's own, as the Rust readers take it", ()
 });
 
 test("a person's typed monitor head is plain text; a peer's own is a monitor row", () => {
-  const typed = "[from planner] [monitor 1 · job 2 · from x] out";
+  const typed = "[from planner] [monitor 1 · job 2 · from x call c1] out";
   const person = plain(api.shapeRows([row(1, "user", typed, "client-1")], undefined, undefined, "lead"));
   assert.deepEqual([person[0]!["kind"], person[0]!["text"]], ["msg", typed]);
   const own = plain(api.shapeRows([row(1, "user", typed, "planner")], undefined, undefined, "lead"));
