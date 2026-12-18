@@ -222,6 +222,14 @@ impl Kernel {
         self.rows_put_exec(agent, None, ExecRow::Open(row), None)
     }
 
+    /// THE ROW TAIL ([`crate::rows::RowStore::subscribe`]): every execution row still in
+    /// RAM with `id > after`, then every row as it is put. A reader that falls behind
+    /// catches up from RAM or this kernel's store ([`crate::rows::RowTail::recv_row`]).
+    #[must_use]
+    pub fn tail_rows(self: &Arc<Self>, after: i64) -> crate::rows::RowTail {
+        self.rows.subscribe(after, Arc::downgrade(self))
+    }
+
     /// [`Self::rows_put`] of a typed row (`id`: its pre-minted id). Never waits:
     /// the queue is unbounded. `release`: the settle waiting for
     /// this row to reach the store (its commit window starts now).
@@ -1474,12 +1482,21 @@ mod a_row_the_store_holds_tests {
             let mut held = self.held.lock().unwrap();
             Ok(Some(match call {
                 Call::Read(a) => {
-                    let rows: Vec<Value> = held
+                    // ids ascending, after the `after` id, a page of `limit` with its cursor
+                    let after = a.after.as_ref().and_then(Value::as_i64);
+                    let limit = a.limit.and_then(|l| usize::try_from(l).ok()).unwrap_or(usize::MAX);
+                    let mut rows: Vec<Value> = held
                         .iter()
                         .filter(|(id, _)| a.ids.as_ref().is_none_or(|ids| ids.contains(id)))
+                        .filter(|(id, _)| after.is_none_or(|f| **id > f))
+                        .take(limit.saturating_add(1))
                         .map(|(_, r)| r.clone())
                         .collect();
-                    json!({"rows": rows, "next": null})
+                    let next = (rows.len() > limit).then(|| {
+                        rows.truncate(limit);
+                        rows.last().map_or(Value::Null, |r| r["id"].clone())
+                    });
+                    json!({"rows": rows, "next": next})
                 }
                 Call::Append(a) => {
                     let id = |r: &Value| r["id"].as_i64().unwrap_or(0);
@@ -1664,6 +1681,38 @@ mod a_row_the_store_holds_tests {
         for (_, w) in waits {
             assert_eq!(w.await, Ok(true));
         }
+    }
+
+    /// #860: a reader that lags while the flusher writes the rows it missed to the store
+    /// and takes them out of RAM re-reads them from the store, page by page, then the
+    /// ones RAM still holds: every row, in id order, once.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_lagging_reader_reads_the_flushed_rows_back_from_the_store() {
+        use crate::rows::TAIL_BOUND;
+        let held = Arc::new(Mutex::new(BTreeMap::new()));
+        let k = strict_kernel(Strict { held: Arc::clone(&held), refuse_all: false, poison: None, room: Arc::new(AtomicUsize::new(usize::MAX)) }).await;
+        let mut tail = k.tail_rows(k.rows.next_id() - 1);
+        let probe = |k: &Kernel| {
+            let mut row = serde_json::Map::new();
+            row.insert("kind".to_string(), Value::from("probe"));
+            k.rows_put(&AgentId::from("probe"), row).unwrap()
+        };
+        let mut put: Vec<i64> = (0..3 * TAIL_BOUND + 5).map(|_| probe(&k)).collect();
+        let out = k.flush_executions().await;
+        assert!(out.get("error").is_none(), "{out}");
+        assert!(put.iter().all(|id| !k.rows.contains(*id)), "the flusher took them out of RAM");
+        assert!(put.iter().all(|id| held.lock().unwrap().contains_key(id)), "the store holds them");
+        // and some more while it lags, still in RAM
+        put.extend((0..3).map(|_| probe(&k)));
+        let mut got = Vec::new();
+        while got.len() < put.len() {
+            let next = tokio::time::timeout(std::time::Duration::from_secs(20), tail.recv_row()).await;
+            let (id, row) = next.expect("the tail goes on").expect("the kernel is there");
+            if row.get("kind").and_then(Value::as_str) == Some("probe") {
+                got.push(id);
+            }
+        }
+        assert_eq!(got, put, "every row, in id order, once");
     }
 
     /// #1153: a block reserved since the bound was last written is written by the flush

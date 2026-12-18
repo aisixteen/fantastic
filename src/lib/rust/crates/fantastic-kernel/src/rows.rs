@@ -17,12 +17,14 @@
 //! reserves and writes the next block (`Kernel::mint_id`).
 
 use serde_json::{Map, Value};
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashSet, VecDeque};
 use std::ops::Bound;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Weak};
+use tokio::sync::mpsc::error::{TryRecvError, TrySendError};
 use tokio::sync::{mpsc, oneshot};
 
 use crate::agent::AgentId;
+use crate::kernel::Kernel;
 
 /// One execution row as a store holds it. An OPEN map: `kind`, `verb`, `parent`, `caller`, `payload`, `outcome` and
 /// whatever else the kernel writes all ride in the same shape.
@@ -30,6 +32,17 @@ pub type Row = Map<String, Value>;
 
 /// How many ids one reservation covers.
 pub const ID_BLOCK: i64 = 1000;
+
+/// How many rows one tail's channel holds (#860). A reader that lets more pile up is
+/// LAGGING: nothing more is sent to it, and it re-reads what it missed by id, from RAM
+/// or the store, once it has read what its channel holds. Also the page a catch-up
+/// reads from the store.
+pub const TAIL_BOUND: usize = 1024;
+
+/// How many of the ids a tail yielded it remembers, so a catch-up never yields one twice.
+/// A call row is put right after its id is minted, so the rows that land out of id order
+/// lie close together: this many covers them.
+const TAIL_RECENT: usize = 2 * TAIL_BOUND;
 
 /// THE KERNEL'S OWN ROWS, TYPED. The `call`, `settle` and `delivered` rows every
 /// call mints are held as their fields and RENDERED into a [`Row`] once, when
@@ -309,7 +322,27 @@ struct Inner {
     /// THE TAILS (#860 5.1): each gets the HELD row itself, one `Arc` shared with
     /// the table and every other tail, never a copy. A row a tail has not read yet
     /// costs a pointer, and its bytes only once the flusher removed it from RAM.
-    tails: Vec<mpsc::UnboundedSender<(i64, Arc<Held>)>>,
+    tails: Vec<Tail>,
+    /// The key the next tail gets.
+    tail_key: u64,
+}
+
+/// One registered tail, as the table holds it.
+struct Tail {
+    key: u64,
+    /// BOUNDED ([`TAIL_BOUND`]): a writer never waits on it.
+    tx: mpsc::Sender<(i64, Arc<Held>)>,
+    /// LAGGING: its channel was full, and these are the lowest and highest ids of the rows
+    /// put since, which it was not sent. Two ids, however long it lags.
+    missed: Option<(i64, i64)>,
+}
+
+/// What a lagging tail re-reads ([`RowStore::catch_up`]): every row with an id in
+/// `(cursor, hi]`, from the rows RAM held when it caught up, else from the store.
+struct CatchUp {
+    cursor: i64,
+    hi: i64,
+    ram: BTreeMap<i64, Arc<Held>>,
 }
 
 /// The table. ONE mutex: minting an id and inserting the row must be a single
@@ -336,6 +369,7 @@ impl RowStore {
                 waiting: BTreeMap::new(),
                 stopped: false,
                 tails: Vec::new(),
+                tail_key: 0,
             }),
         }
     }
@@ -422,8 +456,27 @@ impl RowStore {
         if !inner.tails.is_empty() {
             // the row travels with its id (#855): the flusher may remove it from RAM
             // before a slow consumer reads it. The held row itself goes, SHARED: no
-            // copy per tail, and no render under this lock (the reader renders it)
-            inner.tails.retain(|tx| tx.send((rid, Arc::clone(&held))).is_ok());
+            // copy per tail, and no render under this lock (the reader renders it).
+            // THE WRITER NEVER WAITS (#860): a full channel marks its tail lagging, and
+            // a lagging tail is sent nothing; it only widens the ids it will re-read.
+            inner.tails.retain_mut(|t| {
+                if t.tx.is_closed() {
+                    return false;
+                }
+                if let Some((lo, hi)) = &mut t.missed {
+                    *lo = (*lo).min(rid);
+                    *hi = (*hi).max(rid);
+                    return true;
+                }
+                match t.tx.try_send((rid, Arc::clone(&held))) {
+                    Ok(()) => true,
+                    Err(TrySendError::Full(_)) => {
+                        t.missed = Some((rid, rid));
+                        true
+                    }
+                    Err(TrySendError::Closed(_)) => false,
+                }
+            });
         }
         inner.rows.insert(rid, held);
         // after the stop a release is dropped here, under the lock the stop
@@ -568,28 +621,68 @@ impl RowStore {
     ///
     /// Registering and snapshotting happen under ONE lock acquisition: two steps
     /// would leave a window where a row lands in neither half.
-    #[must_use]
-    pub fn subscribe(&self, after: i64) -> RowTail {
+    ///
+    /// `kernel` is where a lagging tail re-reads the rows the flusher took out of RAM
+    /// ([`Kernel::tail_rows`]).
+    pub(crate) fn subscribe(&self, after: i64, kernel: Weak<Kernel>) -> RowTail {
         let mut inner = self.lock();
-        let (tx, rx) = mpsc::unbounded_channel();
-        inner.tails.push(tx);
+        let (tx, rx) = mpsc::channel(TAIL_BOUND);
+        let key = inner.tail_key;
+        inner.tail_key += 1;
+        inner.tails.push(Tail { key, tx, missed: None });
         let replay: Vec<(i64, Arc<Held>)> = inner
             .rows
             .range((Bound::Excluded(after), Bound::Unbounded))
             .map(|(id, held)| (*id, Arc::clone(held)))
             .collect();
         RowTail {
+            key,
+            kernel,
             rx,
-            seen: replay.iter().map(|(id, _)| *id).collect(),
             replay: replay.into_iter(),
+            catching: None,
+            caught: VecDeque::new(),
+            recent: VecDeque::new(),
+            recent_ids: HashSet::new(),
             after,
         }
+    }
+
+    /// A LAGGING TAIL CATCHES UP, once it has read every row its channel holds: it is
+    /// no longer lagging (the rows put from now on are sent to it again), and it is
+    /// handed the ids it missed with the rows RAM holds of them, under ONE lock, so a
+    /// row put meanwhile lands in exactly one of the two. `None` while the tail is not
+    /// lagging, or its channel still holds rows (they were put before the missed ones).
+    fn catch_up(&self, key: u64) -> Option<CatchUp> {
+        let mut guard = self.lock();
+        let inner = &mut *guard;
+        let t = inner.tails.iter_mut().find(|t| t.key == key)?;
+        if t.tx.capacity() < t.tx.max_capacity() {
+            return None;
+        }
+        let (lo, hi) = t.missed.take()?;
+        let ram = inner
+            .rows
+            .range(lo..=hi)
+            .map(|(id, held)| (*id, Arc::clone(held)))
+            .collect();
+        Some(CatchUp { cursor: lo - 1, hi, ram })
     }
 
     /// How many tails are registered (a dropped one is pruned at the next append).
     #[must_use]
     pub fn tail_count(&self) -> usize {
-        self.lock().tails.iter().filter(|t| !t.is_closed()).count()
+        self.lock().tails.iter().filter(|t| !t.tx.is_closed()).count()
+    }
+
+    /// Each tail's rows waiting in its channel, and whether it lags, by tail.
+    #[cfg(test)]
+    fn tail_backlog(&self) -> Vec<(usize, bool)> {
+        self.lock()
+            .tails
+            .iter()
+            .map(|t| (t.tx.max_capacity() - t.tx.capacity(), t.missed.is_some()))
+            .collect()
     }
 }
 
@@ -608,10 +701,19 @@ fn mint_locked(inner: &mut Inner) -> (i64, Option<i64>) {
 
 /// A live subscription: the replay, then the appends.
 pub struct RowTail {
-    rx: mpsc::UnboundedReceiver<(i64, Arc<Held>)>,
+    key: u64,
+    /// Where a catch-up reads the rows the flusher took out of RAM.
+    kernel: Weak<Kernel>,
+    rx: mpsc::Receiver<(i64, Arc<Held>)>,
     replay: std::vec::IntoIter<(i64, Arc<Held>)>,
-    /// The REPLAY set only — an id appended live is yielded once.
-    seen: HashSet<i64>,
+    /// A catch-up under way: what is left of the ids it missed.
+    catching: Option<CatchUp>,
+    /// The page of a catch-up not yielded yet, in id order.
+    caught: VecDeque<(i64, Row)>,
+    /// The last [`TAIL_RECENT`] ids yielded, oldest first, and the same as a set: an id
+    /// is yielded once.
+    recent: VecDeque<i64>,
+    recent_ids: HashSet<i64>,
     after: i64,
 }
 
@@ -620,17 +722,103 @@ impl RowTail {
     /// remove a row from RAM before a slow consumer asks for it by id; the held
     /// row travels with the id (shared, rendered here, by the reader), so a burst
     /// is never lost to a late read. `None` only when the store is gone.
+    ///
+    /// A LAGGING READER CATCHES UP (#860): once it read what its channel holds, it
+    /// re-reads the rows it was not sent, in id order — from RAM, or from the store
+    /// when the flusher took them out (a row read back from the store is the row the
+    /// store holds: an unnamed call carries its payload's digest) — then follows the
+    /// appends again. Nothing is dropped, and no writer waited for it.
     pub async fn recv_row(&mut self) -> Option<(i64, Row)> {
-        if let Some((id, held)) = self.replay.next() {
-            return Some((id, held.render(id)));
-        }
         loop {
-            let (id, held) = self.rx.recv().await?;
-            if id <= self.after || !self.seen.insert(id) {
+            if let Some((id, held)) = self.replay.next() {
+                if self.fresh(id) {
+                    return Some((id, held.render(id)));
+                }
                 continue;
             }
-            return Some((id, held.render(id)));
+            if let Some(next) = self.caught.pop_front() {
+                return Some(next);
+            }
+            if self.catching.is_some() {
+                self.read_missed().await?;
+                continue;
+            }
+            let (id, held) = match self.rx.try_recv() {
+                Ok(next) => next,
+                Err(TryRecvError::Disconnected) => return None,
+                Err(TryRecvError::Empty) => {
+                    let missed = self.kernel.upgrade()?.rows.catch_up(self.key);
+                    if missed.is_some() {
+                        self.catching = missed;
+                        continue;
+                    }
+                    // not lagging: the next row sent wakes this
+                    self.rx.recv().await?
+                }
+            };
+            if self.fresh(id) {
+                return Some((id, held.render(id)));
+            }
         }
+    }
+
+    /// ONE PAGE of a catch-up into [`Self::caught`]: the store's next [`TAIL_BOUND`]
+    /// rows past the cursor, and the rows RAM held of the same ids (RAM's copy wins: it
+    /// is the whole row). `None` when the kernel is gone.
+    async fn read_missed(&mut self) -> Option<()> {
+        let kernel = self.kernel.upgrade()?;
+        let Some(c) = self.catching.as_mut() else { return Some(()) };
+        let mut q = Map::new();
+        q.insert("after".to_string(), Value::from(c.cursor));
+        let stored = match kernel.store_read_upto(q, Some(TAIL_BOUND)).await {
+            Ok(rows) => rows,
+            Err(e) => {
+                crate::elog!(
+                    "  [kernel] a lagging row tail could not read rows {}..={} back from the store ({e}): it goes on with the rows RAM holds",
+                    c.cursor + 1,
+                    c.hi,
+                );
+                Vec::new()
+            }
+        };
+        let id_of = |r: &Row| r.get("id").and_then(Value::as_i64);
+        // a full page may stop short of `hi`: this page covers the ids up to its last
+        let upto = match stored.iter().filter_map(id_of).max() {
+            Some(last) if stored.len() >= TAIL_BOUND => last.min(c.hi),
+            _ => c.hi,
+        };
+        let mut page: BTreeMap<i64, Row> = stored
+            .into_iter()
+            .filter_map(|r| id_of(&r).filter(|id| *id > c.cursor && *id <= upto).map(|id| (id, r)))
+            .collect();
+        let rest = c.ram.split_off(&(upto + 1));
+        for (id, held) in std::mem::replace(&mut c.ram, rest) {
+            page.insert(id, held.render(id));
+        }
+        c.cursor = upto;
+        if upto >= c.hi {
+            self.catching = None;
+        }
+        for (id, row) in page {
+            if self.fresh(id) {
+                self.caught.push_back((id, row));
+            }
+        }
+        Some(())
+    }
+
+    /// Is `id` above the cursor and not yielded yet? Remembers it.
+    fn fresh(&mut self, id: i64) -> bool {
+        if id <= self.after || !self.recent_ids.insert(id) {
+            return false;
+        }
+        self.recent.push_back(id);
+        if self.recent.len() > TAIL_RECENT {
+            if let Some(old) = self.recent.pop_front() {
+                self.recent_ids.remove(&old);
+            }
+        }
+        true
     }
 }
 
