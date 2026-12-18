@@ -257,6 +257,8 @@ fn a_shipped_text_reads_in_set_b() {
         format!("{}{tool}{}\n{}{arg}{}{{}}{}\n{}", g.call_open(), g.name_close(), g.argument_open(), g.name_close(), g.argument_close(), g.call_close())
     };
     assert_eq!(in_set(b, &block(s, "done", "routing")), block(b, "finish", "route"));
+    // set B's own tags, written out: the expected side does not read them back from the accessors
+    assert_eq!(block(b, "finish", "route"), "<call tool=\"finish\">\n<arg key=\"route\">{}</arg>\n</call>");
     let shipped = "<think>{\"name\":\"done\"}</think>";
     assert_eq!(in_set(Grammar::shipped(), shipped), shipped);
 }

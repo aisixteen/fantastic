@@ -75,7 +75,7 @@ fn a_call_inside_a_wrapper_is_refused_with_the_bare_rewrite() {
 #[test]
 fn a_tag_that_is_no_call_marker_is_prose() {
     for g in sets() {
-        for prose in ["I see <div> here", "<foo>", "<bar>", "<baz>", "a < b and <b>bold"] {
+        for prose in ["I see <div> here", "<foo>", "<bar>", "<function_calls>", "<tool_use>", "a < b and <b>bold"] {
             let answer = t(g, &format!("{prose}\n{SEND}"));
             assert_eq!(calls_of(g, &answer).len(), 1, "{prose}");
             assert!(check_ours(g, &answer, 1).is_empty(), "{prose}: {:?}", check_ours(g, &answer, 1));

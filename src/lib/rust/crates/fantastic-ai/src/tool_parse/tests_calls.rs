@@ -140,7 +140,7 @@ fn a_call_in_a_wrapper_is_not_dispatched() {
             assert!(calls_of(g, &text).is_empty(), "{wrapper}");
             assert!(markup::scan(g, &text).iter().all(|s| s.wrapper.is_some()), "{wrapper}");
         }
-        for prose in ["section", "aside", "div", "x"] {
+        for prose in ["section", "aside", "function_calls", "tool_use", "div", "x"] {
             let text = format!("<{prose}>\n{call}\n</{prose}>");
             assert_eq!(calls_of(g, &text).len(), 1, "{prose}");
             assert!(markup::scan(g, &text).iter().all(|s| s.wrapper.is_none()), "{prose}");
