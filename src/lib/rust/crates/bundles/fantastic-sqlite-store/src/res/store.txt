@@ -38,3 +38,76 @@ sqlite_store {id}: still in use after {secs} s, left open and not checkpointed (
 
 @@ only_ids
 AND id IN (SELECT value FROM json_each(?))
+
+@@ reindex_clear
+DELETE FROM text_ids;
+
+@@ reindex_rows
+SELECT owner, id, doc FROM rows
+
+@@ text_id_put
+INSERT INTO text_ids (owner, id) VALUES (?1, ?2)
+
+@@ text_put
+INSERT INTO text_idx (rowid, text) VALUES (last_insert_rowid(), ?1)
+
+@@ text_idx_sql
+SELECT sql FROM sqlite_master WHERE name = 'text_idx'
+
+@@ text_idx_drop
+BEGIN; DROP TRIGGER IF EXISTS rows_text_gone; DROP TABLE text_idx;
+
+@@ text_match
+SELECT t.id FROM text_ids t JOIN text_idx x ON x.rowid = t.rowid WHERE t.owner = ?1 AND x.text MATCH ?2
+
+@@ text_ids_of
+SELECT id FROM text_ids WHERE owner = ?1
+
+@@ wipe_all
+DELETE FROM fold_refs; DELETE FROM ref_lists; DELETE FROM rows; DELETE FROM text_idx; DELETE FROM text_ids; DELETE FROM blobs;
+
+@@ schema
+PRAGMA foreign_keys = ON;
+CREATE TABLE IF NOT EXISTS rows (
+  owner TEXT NOT NULL, id INTEGER NOT NULL, doc TEXT NOT NULL,
+  PRIMARY KEY (owner, id)
+) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS ref_lists (
+  owner TEXT NOT NULL, fold INTEGER NOT NULL,
+  PRIMARY KEY (owner, fold),
+  FOREIGN KEY (owner, fold) REFERENCES rows (owner, id) ON DELETE CASCADE
+) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS fold_refs (
+  owner TEXT NOT NULL, fold INTEGER NOT NULL, pos INTEGER NOT NULL, member INTEGER NOT NULL,
+  PRIMARY KEY (owner, fold, pos),
+  FOREIGN KEY (owner, fold) REFERENCES ref_lists (owner, fold) ON DELETE CASCADE,
+  FOREIGN KEY (owner, member) REFERENCES rows (owner, id) ON DELETE CASCADE
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS fold_refs_member ON fold_refs (owner, member);
+-- THE KERNEL'S LOOKUPS, indexed (2026-10-09, the input-lag bug): a named call
+-- is looked up by `name`, its settle by `parent`, on EVERY named send — a scan
+-- of the whole history (json parsed per row) was ~160 ms at 66k rows, under the
+-- store's one lock, and every page call queued behind it. `read` writes these
+-- paths as literals and names the index (`INDEXED BY`): without statistics the
+-- planner preferred the primary key's owner range — the whole history.
+CREATE INDEX IF NOT EXISTS rows_by_name ON rows (owner, json_extract(doc, '$."name"'));
+CREATE INDEX IF NOT EXISTS rows_by_parent ON rows (owner, json_extract(doc, '$."parent"'));
+-- A restart reads the kernel's whole history by `kind`, a page at a time: the ids of a kind
+-- come from this index, and only the page's rows are decoded.
+CREATE INDEX IF NOT EXISTS rows_by_kind ON rows (owner, json_extract(doc, '$."kind"'));
+-- `put_bytes` / `get_bytes`: raw bytes per (owner, ref). Not rows: no text index, never in `dump`.
+CREATE TABLE IF NOT EXISTS blobs (
+  owner TEXT NOT NULL, ref TEXT NOT NULL, media_type TEXT NOT NULL, data BLOB NOT NULL,
+  PRIMARY KEY (owner, ref)
+) WITHOUT ROWID;
+-- The index keeps no text of its own (contentless): a row's number in it comes from `text_ids`.
+CREATE TABLE IF NOT EXISTS text_ids (
+  owner TEXT NOT NULL, id INTEGER NOT NULL, PRIMARY KEY (owner, id)
+);
+CREATE VIRTUAL TABLE IF NOT EXISTS text_idx USING fts5 (
+  text, content = '', contentless_delete = 1, tokenize = 'trigram case_sensitive 1'
+);
+CREATE TRIGGER IF NOT EXISTS rows_text_gone AFTER DELETE ON rows BEGIN
+  DELETE FROM text_idx WHERE rowid = (SELECT rowid FROM text_ids WHERE owner = old.owner AND id = old.id);
+  DELETE FROM text_ids WHERE owner = old.owner AND id = old.id;
+END;

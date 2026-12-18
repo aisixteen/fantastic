@@ -668,7 +668,7 @@ fn docs_parsed() -> usize {
 /// An in-memory store of `n` rows for `owner`: ids 1..=n, `kind` from `kinds` in turn, a heavy body each.
 fn seeded(owner: &str, n: i64, kinds: &[&str]) -> Connection {
     let c = Connection::open_in_memory().unwrap();
-    c.execute_batch(SCHEMA).unwrap();
+    c.execute_batch(STORE_TEXTS.text("schema")).unwrap();
     let rows: Vec<Row> = (1..=n)
         .map(|i| rec(json!({"id": i, "kind": kinds[(i as usize) % kinds.len()], "content": "x".repeat(2000)})))
         .collect();
@@ -712,7 +712,7 @@ fn a_read_of_kind_and_ids_parses_only_the_ids() {
 #[test]
 fn prune_keep_holds_for_null_and_missing_kinds() {
     let c = Connection::open_in_memory().unwrap();
-    c.execute_batch(SCHEMA).unwrap();
+    c.execute_batch(STORE_TEXTS.text("schema")).unwrap();
     let rows: Vec<Row> = vec![
         rec(json!({"id": 1, "kind": "a", "content": "t"})),
         rec(json!({"id": 2, "content": "t"})),
@@ -901,7 +901,7 @@ async fn an_index_that_kept_its_text_is_rebuilt_once_at_open_with_the_same_answe
     let path = tmp.path().join("mem.db");
     {
         let c = Connection::open(&path).unwrap();
-        c.execute_batch(SCHEMA).unwrap();
+        c.execute_batch(STORE_TEXTS.text("schema")).unwrap();
         c.execute_batch(
             "DROP TRIGGER rows_text_gone; DROP TABLE text_idx; DROP TABLE text_ids;
              CREATE VIRTUAL TABLE text_idx USING fts5 (owner UNINDEXED, id UNINDEXED, text, tokenize = 'trigram case_sensitive 1');
@@ -951,7 +951,7 @@ async fn a_failed_index_rebuild_rolls_back_whole_and_the_next_open_retries() {
     let path = tmp.path().join("mem.db");
     {
         let c = Connection::open(&path).unwrap();
-        c.execute_batch(SCHEMA).unwrap();
+        c.execute_batch(STORE_TEXTS.text("schema")).unwrap();
         c.execute_batch(
             "DROP TRIGGER rows_text_gone; DROP TABLE text_idx;
              CREATE VIRTUAL TABLE text_idx USING fts5 (text, tokenize = 'trigram case_sensitive 1');
