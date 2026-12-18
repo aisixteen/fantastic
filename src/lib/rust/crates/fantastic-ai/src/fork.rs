@@ -10,8 +10,9 @@
 //! `copy` its rows to the fork's key; the store asks the kernel's generic check
 //! first (the kernel knows no rows).
 //!
-//! A FORK POINT IS ALWAYS A PASS BOUNDARY OUTSIDE A FOLD. `subagent {fork, at}` refuses
-//! an `at` that names no row (`not_found`) and one that cuts a pass or a fold
+//! A FORK POINT IS A PASS BOUNDARY OUTSIDE A FOLD, OR A ROW DELIVERED TO THE AGENT (a reply
+//! or a message, even mid-pass: the copy ends with it). `subagent {fork, at}` refuses
+//! an `at` that names no row (`not_found`) and one that cuts a fold or an assistant row's pass
 //! (`bad_arg`); with no `at` it copies up to the last finished pass, so a parent may
 //! make one mid-pass. `mark` writes a `mark` row only where a fork would accept it, so a
 //! marked point always forks.
@@ -94,7 +95,7 @@ struct NoFork {
 
 /// The rows a fork at `at` carries over, in id order — or why `at` is no fork
 /// point. `rows` is the parent's WHOLE store.
-fn plan(rows: &[Value], at: i64) -> Result<Vec<Value>, NoFork> {
+fn plan(rows: &[Value], at: i64, mid_pass: bool) -> Result<Vec<Value>, NoFork> {
     let conv: Vec<&Value> = rows.iter().filter(|r| is_conversation(r)).collect();
     if !conv.iter().any(|r| row_id(r) == Some(at)) {
         return Err(NoFork {
@@ -131,7 +132,13 @@ fn plan(rows: &[Value], at: i64) -> Result<Vec<Value>, NoFork> {
         .filter(|r| !row_id(r).is_some_and(|id| whole.contains(&id)))
         .map(|r| (*r).clone())
         .collect();
-    for chain in chains(&in_chain) {
+    // `mid_pass`: a row DELIVERED to the agent (a message or a reply, role `user`) is a
+    // point inside a pass too: the copy ends with it and its next pass answers it.
+    let delivered = mid_pass
+        && conv
+            .iter()
+            .any(|r| row_id(r) == Some(at) && r.get("role").and_then(Value::as_str) == Some("user"));
+    for chain in chains(&in_chain).into_iter().filter(|_| !delivered) {
         let below = chain
             .iter()
             .any(|&i| row_id(&in_chain[i]).is_some_and(|id| id <= at));
@@ -195,7 +202,7 @@ fn last_point(rows: &[Value]) -> Option<i64> {
     let mut ids: Vec<i64> = rows.iter().filter(|r| is_conversation(r)).filter_map(row_id).collect();
     ids.sort_unstable();
     ids.dedup();
-    ids.into_iter().rev().find(|&at| plan(rows, at).is_ok())
+    ids.into_iter().rev().find(|&at| plan(rows, at, false).is_ok())
 }
 
 /// `subagent {id?, name?, fields?, fork?, at?}`: a CHILD of this agent, made as a copy of
@@ -245,7 +252,7 @@ pub async fn subagent(
             Err(e) => return settle.with(Err::<Value, _>(e)),
         };
         let at = want.or_else(|| last_point(&rows));
-        let copy = match at.map(|at| plan(&rows, at)) {
+        let copy = match at.map(|at| plan(&rows, at, want.is_some())) {
             Some(Ok(c)) => c,
             Some(Err(no)) => return settle.with(Ok::<_, MemoryStoreError>(refuse(verb, no.code, &no.why, no.hint, at))),
             None => Vec::new(),
@@ -399,7 +406,7 @@ pub async fn mark(
                 None,
             )));
         };
-        if let Err(no) = plan(&rows, at) {
+        if let Err(no) = plan(&rows, at, false) {
             return settle.with(Ok::<_, MemoryStoreError>(refuse(
                 verb,
                 BAD_ARG,

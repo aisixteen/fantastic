@@ -184,8 +184,9 @@ async fn fork_refuses_an_at_that_cuts_an_exchange() {
         json!({"role": "assistant", "content": "fine", "parent": r}),
     )
     .await;
-    // between the call and its reply, and between the question and its answer
-    for at in [a, u, r] {
+    // between the call and its reply: a row delivered to the agent (`u`, `r`) is a point
+    // even so (`a_fork_may_start_at_a_delivered_reply_row_mid_pass`), the assistant's own is not
+    for at in [a] {
         let out = verb(
             &kernel,
             &parent,
@@ -214,6 +215,28 @@ async fn fork_refuses_an_open_chain() {
     )
     .await;
     let out = verb(&kernel, &parent, json!({"type": "subagent", "fork": true, "at": a})).await;
+    assert_eq!(out["reason"], "bad_arg", "{out}");
+}
+
+/// A row delivered to the agent (a reply, a message) is a fork point even while the pass
+/// it belongs to goes on: the copy ends with it, the rows after it stay behind.
+#[tokio::test]
+async fn a_fork_may_start_at_a_delivered_reply_row_mid_pass() {
+    let tmp = TempDir::new().unwrap();
+    let (kernel, parent) = mk_kernel(&tmp, "fk_reply").await;
+    let u = put_row(&kernel, &parent, json!({"role": "user", "content": "go"})).await;
+    let call = call_envelope("kernel", json!({"type": "reflect"}), Some("self"));
+    let a = put_row(&kernel, &parent, json!({"role": "assistant", "content": call.clone(), "parent": u})).await;
+    let reply = put_row(&kernel, &parent, json!({"role": "user", "content": "the reply", "parent": a})).await;
+    let a2 = put_row(&kernel, &parent, json!({"role": "assistant", "content": call, "parent": reply})).await;
+    let before = store(&kernel, &parent).await.len();
+    let out = verb(&kernel, &parent, json!({"type": "subagent", "fork": true, "at": reply, "id": "fk_reply_new"})).await;
+    assert_eq!(out["at"], json!(reply), "{out}");
+    assert_eq!(out["copied"], 3, "{out}");
+    // the parent is untouched
+    assert_eq!(store(&kernel, &parent).await.len(), before);
+    // the assistant row itself is still no point: its call has no reply in the copy
+    let out = verb(&kernel, &parent, json!({"type": "subagent", "fork": true, "at": a2})).await;
     assert_eq!(out["reason"], "bad_arg", "{out}");
 }
 
