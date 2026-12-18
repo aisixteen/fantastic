@@ -624,13 +624,18 @@ pub async fn purge(self_id: &AgentId, kernel: &Arc<Kernel>) {
     let Ok(sid) = store_of(self_id, kernel) else {
         return;
     };
-    let payload = json!({"type": "prune", "before_id": i64::MAX});
-    let Some(out) = kernel.bookkeeping_for(&sid, self_id, payload).await else {
-        return;
-    };
-    if let Err(e) = checked(self_id, &sid, "prune", out) {
-        println!("  [cascade] {self_id} memory purge failed: {e}");
-    }
+    // the purge is its own task (#795): the cascade never waits for the store; its
+    // answer is read when it comes
+    let (me, k) = (self_id.clone(), kernel.clone());
+    tokio::spawn(async move {
+        let payload = json!({"type": "prune", "before_id": i64::MAX});
+        let Some(out) = k.bookkeeping_for(&sid, &me, payload).await else {
+            return;
+        };
+        if let Err(e) = checked(&me, &sid, "prune", out) {
+            println!("  [cascade] {me} memory purge failed: {e}");
+        }
+    });
 }
 
 /// Drop a deleted agent's head, bodies and watchers on this kernel
