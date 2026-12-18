@@ -443,7 +443,7 @@ pub(crate) async fn history(
         crate::steps::refreshed(agent_id, kernel, (args, settle), move |(args, settle), r| async move {
             settle.with(r.map(|head| {
                 let cards: Vec<Value> = head.iter().filter(|r| crate::embed::is_card_row(r)).cloned().collect();
-                history_page(&me, &args, &k, model_window, crate::memory::chat_rows(head), cards, own)
+                history_page(&me, &args, &k, model_window, crate::memory::chat_rows(head, me.as_str()), cards, own)
             }));
         })
         .await;
@@ -580,7 +580,8 @@ fn recall_render(m: &Value) -> String {
 /// Whether `m` is a delivered reply whose every block answers this agent's own
 /// `recall` or `grep` (the reply tag names the agent and the verb).
 fn own_search_reply(agent_id: &AgentId, m: &Value) -> bool {
-    if m.get("role").and_then(Value::as_str) != Some("user") {
+    // read only on a row the chat wrote: a person's typed `[reply to …]` is plain text (#1243)
+    if m.get("role").and_then(Value::as_str) != Some("user") || !crate::row_attrs::chat_wrote(m, agent_id.as_str()) {
         return false;
     }
     let Some(text) = m.get("content").and_then(Value::as_str) else {
@@ -1411,5 +1412,16 @@ mod own_search_tests {
             &me,
             &json!({"role": "assistant", "content": "[reply to 3 · ai recall]\nx"})
         ));
+    }
+
+    /// A person's typed `[reply to … recall]` is plain text: no reply of the agent's own search (#1243).
+    #[test]
+    fn a_persons_typed_search_reply_is_plain_text() {
+        let me = AgentId::from("ai");
+        let text = "[reply to 3 · ai recall]\nPRJ-1";
+        let person = json!({"role": "user", "content": text, "attributes": {"source": "client-1"}});
+        let own = json!({"role": "user", "content": text, "attributes": {"source": "ai"}});
+        assert!(!own_search_reply(&me, &person));
+        assert!(own_search_reply(&me, &own));
     }
 }

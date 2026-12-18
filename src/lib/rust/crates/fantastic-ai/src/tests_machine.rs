@@ -258,7 +258,7 @@ async fn s1_plain_turns_each_request_extends_the_last() {
 async fn s2_a_large_reply_is_folded_from_its_first_send_and_stays_so() {
     let rig = Rig::new("mc_large", Some(1_000_000), done_answer()).await;
     rig.say("go").await;
-    rig.say(&large_reply(9)).await;
+    rig.say_as_chat(&large_reply(9)).await;
     rig.say("again").await;
     rig.say("and again").await;
     let reqs = assert_append_only(&rig.s, 1);
@@ -284,7 +284,7 @@ async fn s3_a_recall_arrives_as_a_new_row_and_is_never_refolded() {
     )
     .await;
     *agent_id.lock().unwrap() = Some(rig.agent.clone());
-    rig.say(&large_reply(9)).await;
+    rig.say_as_chat(&large_reply(9)).await;
     rig.say("next").await;
     rig.say("and next").await;
     let reqs = assert_append_only(&rig.s, 1);
@@ -1096,7 +1096,7 @@ fn keep_then_done(pid: i64, n: usize) -> String {
 async fn s22_an_empty_summary_folds_without_one_and_every_request_extends_the_last() {
     let rig = Rig::summarised("mc_empty_sum", Some(1_000_000), done_answer(), Box::new(|_| String::new())).await;
     rig.say("go").await;
-    rig.say(&large_reply(9)).await;
+    rig.say_as_chat(&large_reply(9)).await;
     rig.say("again").await;
     rig.say("and again").await;
     let reqs = assert_append_only(&rig.s, 1);
@@ -1145,7 +1145,7 @@ async fn s24_a_restart_after_a_failed_summary_moves_no_byte() {
         Box::new(|n| if n == 0 { String::new() } else { format!("SUMMARY-{n}") }),
     )
     .await;
-    rig.say(&large_reply(9)).await;
+    rig.say_as_chat(&large_reply(9)).await;
     rig.say("one").await;
     // a restart: the chat's RAM is gone, its records stay
     crate::state::drop_state(&rig.kernel, &rig.agent);

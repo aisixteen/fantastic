@@ -25,6 +25,15 @@ async fn say(kernel: &Arc<Kernel>, agent: &AgentId, text: &str) {
         .await;
 }
 
+/// One send the chat wrote itself: only such text is read for a `[reply to …]` header (#1243).
+async fn say_as_chat(kernel: &Arc<Kernel>, agent: &AgentId, text: &str) {
+    let _ = crate::tests::settled(kernel, fantastic_kernel::test_support::as_agent(agent.clone(), fantastic_kernel::test_support::send_settled(kernel, vec![Item::new(
+            agent.clone(),
+            json!({"type": "send", "text": text, "client_id": "probe"}),
+        )])))
+        .await;
+}
+
 /// One verb on the agent; its result.
 async fn verb(kernel: &Arc<Kernel>, agent: &AgentId, payload: Value) -> Value {
     crate::tests::settled(kernel, fantastic_kernel::test_support::send_settled(kernel, vec![Item::new(agent.clone(), payload)]))
@@ -97,7 +106,7 @@ async fn a_large_reply_is_folded_with_its_summary_from_its_first_send() {
         Duration::ZERO,
     );
     let text = large_reply();
-    say(&kernel, &agent, &text).await;
+    say_as_chat(&kernel, &agent, &text).await;
     assert!(until_passes(&s, 2).await);
     let first = s.request(1);
     assert!(!first.contains(&"x".repeat(1000)), "folded on its first send");
@@ -202,7 +211,7 @@ async fn a_reflect_reply_never_folds() {
         "[reply to 9 · notes reflect]\nhead line\n{}",
         "x".repeat(crate::constants::AUTOFOLD_AT * 4 + 4)
     );
-    say(&kernel, &agent, &text).await;
+    say_as_chat(&kernel, &agent, &text).await;
     assert!(until_passes(&s, 1).await);
     assert!(s.request(0).contains(&"x".repeat(1000)), "whole on arrival");
     assert!(crate::tests::settle(&kernel).await, "the agents never went quiet");

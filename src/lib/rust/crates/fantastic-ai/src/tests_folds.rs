@@ -363,9 +363,18 @@ fn only_a_delivered_reply_is_strippable() {
     // The model's OWN prose is the distillation of the reply it just read — it
     // is tiny and it is what survives the body. Stripping it would delete the
     // only thing left.
-    assert!(is_reply(&reply(1, 7, None, "body")));
-    assert!(!is_reply(&chat_row(2, "assistant", None, "my reading of it")));
-    assert!(!is_reply(&chat_row(3, "user", None, "a person talking")));
+    assert!(is_reply(&reply(1, 7, None, "body"), "ai"));
+    assert!(!is_reply(&chat_row(2, "assistant", None, "my reading of it"), "ai"));
+    assert!(!is_reply(&chat_row(3, "user", None, "a person talking"), "ai"));
+}
+
+#[test]
+fn a_persons_typed_reply_is_not_strippable() {
+    let mut typed = reply(1, 7, None, "body");
+    typed["attributes"] = json!({"source": "client-1"});
+    assert!(!is_reply(&typed, "ai"));
+    typed["attributes"] = json!({"source": "ai"});
+    assert!(is_reply(&typed, "ai"));
 }
 
 #[test]

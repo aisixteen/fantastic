@@ -85,8 +85,10 @@ pub(crate) fn stub(block: &str, id: i64) -> Piece {
 
 /// A delivered reply message — the only rows whose bodies strip.
 #[must_use]
-pub fn is_reply(m: &Value) -> bool {
+/// Only one the chat `own` wrote counts: a person's typed `[reply to …]` is plain text (#1243).
+pub fn is_reply(m: &Value, own: &str) -> bool {
     m.get("role").and_then(Value::as_str) == Some("user")
+        && crate::row_attrs::chat_wrote(m, own)
         && m.get("content")
             .and_then(Value::as_str)
             .is_some_and(|c| c.starts_with(Grammar::shipped().header("reply")))
@@ -99,6 +101,7 @@ pub fn is_reply(m: &Value) -> bool {
 /// pass's type writes it (`stub_chars`).
 fn render(
     body: &[Value],
+    own: &str,
     done: &HashSet<String>,
     stub_chars: &dyn Fn(&Piece) -> i64,
 ) -> (Vec<Value>, usize, i64) {
@@ -109,7 +112,7 @@ fn render(
     let (mut n, mut saved) = (0usize, 0i64);
     for m in body {
         // a reply row with no id has no row to recall: it is never stubbed
-        let Some(id) = m.get("id").and_then(Value::as_i64).filter(|_| is_reply(m)) else {
+        let Some(id) = m.get("id").and_then(Value::as_i64).filter(|_| is_reply(m, own)) else {
             out.push(m.clone());
             continue;
         };
@@ -165,7 +168,7 @@ fn seed(ctx: &ProjectionCtx<'_>, body: &[Value]) -> HashSet<String> {
         let Some(id) = m.get("id").and_then(Value::as_i64) else {
             continue;
         };
-        if !stubbed.contains(&id) || !is_reply(m) {
+        if !stubbed.contains(&id) || !is_reply(m, ctx.self_id.as_str()) {
             continue;
         }
         let content = m.get("content").and_then(Value::as_str).unwrap_or("");
@@ -215,7 +218,7 @@ pub fn strip(body: &[Value], ctx: &ProjectionCtx<'_>) -> Projection {
             .chars()
             .count() as i64
     };
-    let (mut rendered, mut n, mut saved) = render(body, &done, &stub_chars);
+    let (mut rendered, mut n, mut saved) = render(body, ctx.self_id.as_str(), &done, &stub_chars);
     if total(&rendered) > budget {
         // OVER THE HIGH WATERMARK: strip oldest-first, in ONE batch, down to LOW.
         let target = (budget as f64 * LOW) as i64;
@@ -223,7 +226,7 @@ pub fn strip(body: &[Value], ctx: &ProjectionCtx<'_>) -> Projection {
             if total(&rendered) <= target {
                 break;
             }
-            if !is_reply(m) {
+            if !is_reply(m, ctx.self_id.as_str()) {
                 continue;
             }
             let content = m.get("content").and_then(Value::as_str).unwrap_or("");
@@ -232,7 +235,7 @@ pub fn strip(body: &[Value], ctx: &ProjectionCtx<'_>) -> Projection {
                     done.insert(p);
                 }
             }
-            let r = render(body, &done, &stub_chars);
+            let r = render(body, ctx.self_id.as_str(), &done, &stub_chars);
             rendered = r.0;
             n = r.1;
             saved = r.2;
