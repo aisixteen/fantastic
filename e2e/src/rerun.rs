@@ -109,17 +109,23 @@ pub fn changed_paths(repo: &Path, since: &str) -> Result<Vec<String>> {
     Ok(v)
 }
 
+/// The launcher's and the probes' shared code. A change under it can change what any test does,
+/// so it marks every test changed (#928).
+const SHARED: &str = "e2e/src/";
+
 /// The tests of `all` to rerun, each with its reason: failed in `last`, absent from it, or with a
-/// path of `changed` under its dir. A test that is several at once reports the first of that order.
+/// path of `changed` under its dir, or any path of `changed` under [`SHARED`]. A test that is
+/// several at once reports the first of that order.
 #[must_use]
 pub fn pick(all: &[TestCase], last: &BTreeMap<String, (String, String)>, changed: &[String]) -> BTreeMap<String, Why> {
+    let shared = changed.iter().any(|p| p.starts_with(SHARED));
     all.iter()
         .filter_map(|t| {
             let name = t.name();
             let why = match last.get(&name) {
                 Some((s, _)) if s == "fail" || s == "no verdict" => Why::Failed,
                 None => Why::New,
-                Some(_) if changed.iter().any(|p| p.starts_with(&format!("{}/", t.rel))) => Why::Changed,
+                Some(_) if shared || changed.iter().any(|p| p.starts_with(&format!("{}/", t.rel))) => Why::Changed,
                 Some(_) => return None,
             };
             Some((name, why))
@@ -218,6 +224,25 @@ mod tests {
     fn a_failed_test_that_also_changed_is_reported_failed() {
         let got = pick(&all(), &last(), &["e2e/tests/g/A2_bad/test.yaml".to_string()]);
         assert_eq!(got["g.A2_bad"], Why::Failed);
+    }
+
+    #[test]
+    fn a_change_under_the_shared_source_marks_every_test_changed() {
+        let got = pick(&all(), &last(), &["e2e/src/runner.rs".to_string()]);
+        let want: BTreeMap<String, Why> = [
+            ("g.A1_ok", Why::Changed),
+            ("g.A2_bad", Why::Failed),
+            ("g.A3_hung", Why::Failed),
+            ("g.A4_muted", Why::Changed),
+            ("g.A5_edited", Why::Changed),
+            ("g.A6_fresh", Why::New),
+        ]
+        .into_iter()
+        .map(|(n, w)| (n.to_string(), w))
+        .collect();
+        assert_eq!(got, want);
+        // a path that only starts like it is not shared source
+        assert!(pick(&all(), &last(), &["e2e/srcs/x.rs".to_string()]).get("g.A1_ok").is_none());
     }
 
     #[test]
