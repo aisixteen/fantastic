@@ -341,10 +341,12 @@ pub(crate) fn read_by_pass(kernel: &Kernel, self_id: &AgentId, read: &[i64]) {
     }
 }
 
-/// How many messages are stored and unread.
+/// How many messages are stored and unread: what a pause holds and a resume releases. A
+/// notice on the list (a restart notice, #1153) is read by the next pass but is not a
+/// message, so it is not counted.
 pub(crate) fn unread_count(kernel: &Kernel, self_id: &AgentId) -> usize {
     let state = state_for(kernel, self_id);
-    let n = state.life.lock().expect("life poisoned").unread.len();
+    let n = state.life.lock().expect("life poisoned").unread.iter().filter(|a| !a.notice).count();
     n
 }
 
@@ -449,7 +451,9 @@ mod tests_owed {
             json!({"id": 2, "role": "user", "content": "a message", "attributes": {"source": "p"}}),
         ];
         assert_eq!(unread_back(&kernel, &id, &rows), 1, "only the message counts");
-        assert_eq!(unread_count(&kernel, &id), 2, "both are read by the next pass");
+        assert_eq!(unread_count(&kernel, &id), 1, "a pause holds one message");
+        let listed = state_for(&kernel, &id).life.lock().unwrap().unread.len();
+        assert_eq!(listed, 2, "both are read by the next pass");
     }
 
     #[test]

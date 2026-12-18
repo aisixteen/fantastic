@@ -971,3 +971,14 @@ async fn pruning_without_a_store_removes_nothing() {
 fn the_kernel_declares_its_verbs() {
     assert!(!crate::declared::kernel_verbs().is_empty());
 }
+
+/// #1153: the stop's limits, each at its worst, sum to the 120 s budget: the quiet, the
+/// settle, three flush steps of 30 s, the walk and the host's checkpoint.
+#[test]
+fn the_stop_limits_sum_to_the_budget() {
+    use crate::kernel::{FLUSH_STEP_TIMEOUT, QUIET_TIMEOUT, SETTLE_TIMEOUT, SHUTDOWN_VERB_TIMEOUT, STOP_BUDGET};
+    assert_eq!(FLUSH_STEP_TIMEOUT, 30.0, "a flush step gets 30 s");
+    let steps = std::time::Duration::from_secs_f64(FLUSH_STEP_TIMEOUT * 3.0 + SHUTDOWN_VERB_TIMEOUT * 2.0);
+    assert_eq!(QUIET_TIMEOUT + SETTLE_TIMEOUT + steps, STOP_BUDGET);
+    assert!(crate::kernel::INTERACTIVE_QUIET < QUIET_TIMEOUT);
+}

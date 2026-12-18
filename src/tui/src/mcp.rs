@@ -212,12 +212,12 @@ async fn serve(paths: Paths, std_out: std::fs::File, err_out: &mut std::fs::File
     // The leg now, not on the first request: a refusal is said at start.
     if let Err(e) = served.core().await {
         let code = fatal(err_out, &e);
-        crate::kern::host::stop(&host.kernel).await;
+        crate::kern::host::stop(&host.kernel, fantastic_kernel::kernel::QUIET_TIMEOUT).await;
         return code;
     }
     if let Err(e) = listen(Arc::clone(&served), &paths.cli) {
         let code = fatal(err_out, &e);
-        crate::kern::host::stop(&host.kernel).await;
+        crate::kern::host::stop(&host.kernel, fantastic_kernel::kernel::QUIET_TIMEOUT).await;
         return code;
     }
 
@@ -232,7 +232,7 @@ async fn serve(paths: Paths, std_out: std::fs::File, err_out: &mut std::fs::File
     }
 
     // ── shutdown, in the kernel's order ──────────────────────────────────────
-    crate::kern::host::stop(&host.kernel).await;
+    crate::kern::host::stop(&host.kernel, fantastic_kernel::kernel::QUIET_TIMEOUT).await;
     close_socket(&paths.cli);
     0
 }

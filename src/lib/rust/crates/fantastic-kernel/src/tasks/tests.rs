@@ -39,6 +39,9 @@ pub(crate) struct Shared {
     /// still happens" path (`tasks.rs`'s `  [cancel] <id> bundle on_cancel
     /// raised: <e>` line).
     fail_on_cancel: std::sync::atomic::AtomicBool,
+    /// A `slow` dispatch began: the event a test waits on (a stored permit, so one
+    /// that began before the wait is not missed).
+    slow_started: tokio::sync::Notify,
 }
 
 impl Shared {
@@ -149,6 +152,7 @@ impl Handler for SlowBundle {
                 if let Some(t) = current_task() {
                     self.sh.held.lock().expect("held poisoned").insert(t.0);
                 }
+                self.sh.slow_started.notify_one();
                 // `hold_ms` — a dispatch that really does settle, for the
                 // shutdown quiet-phase twin. Default: outlives the test.
                 let ms = payload
@@ -1163,21 +1167,21 @@ async fn the_quiet_phase_still_waits_for_a_real_in_flight_dispatch() {
     assert_eq!(done.status, crate::outcome::Status::Completed, "{done:?}");
 }
 
-/// A stop lets a pass finish: work that outlasts the old 10 s window is waited for, not
-/// cancelled, up to the quiesce limit (95 s). Run on a paused clock.
+/// A stop lets a pass finish: work that outlasts the interactive 10 s window is waited for,
+/// not cancelled, up to the quiesce limit (15 s). Run on a paused clock.
 #[tokio::test(start_paused = true)]
 async fn a_pass_longer_than_ten_seconds_finishes_inside_the_stop() {
-    let kernel = mk_kernel(Arc::new(Shared::default()));
+    let sh = Arc::new(Shared::default());
+    let kernel = mk_kernel(Arc::clone(&sh));
     let a = mk_agent(&kernel, "sd_long").await;
     let k = Arc::clone(&kernel);
     let running = tokio::spawn(async move {
-        crate::test_support::send_settled(&k, vec![Item::new(a, json!({"type": "slow", "hold_ms": 90_000}))])
+        crate::test_support::send_settled(&k, vec![Item::new(a, json!({"type": "slow", "hold_ms": 13_000}))])
             .await
             .remove(0)
     });
-    while kernel.tasks.pending_dispatches(&[]).is_empty() {
-        tokio::time::sleep(Duration::from_millis(5)).await;
-    }
+    // the dispatch began: its event, not a poll
+    sh.slow_started.notified().await;
     let out = kernel.shutdown_agents().await;
     assert_eq!(out["cancelled"].as_array().map(Vec::len), Some(0), "nothing was cancelled: {out}");
     let done = running.await.expect("the dispatch task joined");
@@ -1187,7 +1191,8 @@ async fn a_pass_longer_than_ten_seconds_finishes_inside_the_stop() {
 /// Past the quiesce limit what remains is cancelled and settled (a hang does not hold the stop).
 #[tokio::test(start_paused = true)]
 async fn work_past_the_quiesce_limit_is_cancelled() {
-    let kernel = mk_kernel(Arc::new(Shared::default()));
+    let sh = Arc::new(Shared::default());
+    let kernel = mk_kernel(Arc::clone(&sh));
     let a = mk_agent(&kernel, "sd_hang").await;
     let k = Arc::clone(&kernel);
     let running = tokio::spawn(async move {
@@ -1195,16 +1200,62 @@ async fn work_past_the_quiesce_limit_is_cancelled() {
             .await
             .remove(0)
     });
-    while kernel.tasks.pending_dispatches(&[]).is_empty() {
-        tokio::time::sleep(Duration::from_millis(5)).await;
-    }
+    // the dispatch began: its event, not a poll
+    sh.slow_started.notified().await;
     let t0 = tokio::time::Instant::now();
     let out = kernel.shutdown_agents().await;
     let took = t0.elapsed();
-    assert!(took >= Duration::from_secs(95) && took < crate::kernel::STOP_BUDGET, "{took:?}");
+    assert!(took >= crate::kernel::QUIET_TIMEOUT && took < crate::kernel::STOP_BUDGET, "{took:?}");
     assert!(out["cancelled"].as_array().is_some_and(|c| !c.is_empty()), "{out}");
     let done = running.await.expect("joined");
     assert_eq!(done.status, crate::outcome::Status::Cancelled, "{done:?}");
+}
+
+/// #1153: an INTERACTIVE quit gives running calls [`crate::kernel::INTERACTIVE_QUIET`], then
+/// hurries: what remains is cancelled and settled, well before the full quiesce limit.
+#[tokio::test(start_paused = true)]
+async fn an_interactive_quit_waits_the_short_quiet_then_hurries() {
+    let sh = Arc::new(Shared::default());
+    let kernel = mk_kernel(Arc::clone(&sh));
+    let a = mk_agent(&kernel, "sd_quit").await;
+    let k = Arc::clone(&kernel);
+    let running = tokio::spawn(async move {
+        crate::test_support::send_settled(&k, vec![Item::new(a, json!({"type": "slow", "hold_ms": 60_000}))])
+            .await
+            .remove(0)
+    });
+    // the dispatch began: its event, not a poll
+    sh.slow_started.notified().await;
+    let t0 = tokio::time::Instant::now();
+    let out = kernel.drain_within(crate::kernel::INTERACTIVE_QUIET).await;
+    let took = t0.elapsed();
+    assert!(
+        took >= crate::kernel::INTERACTIVE_QUIET && took < crate::kernel::INTERACTIVE_QUIET + Duration::from_secs(6),
+        "the short quiet, then the settle: {took:?}"
+    );
+    assert!(out["cancelled"].as_array().is_some_and(|c| !c.is_empty()), "{out}");
+    let done = running.await.expect("joined");
+    assert_eq!(done.status, crate::outcome::Status::Cancelled, "{done:?}");
+}
+
+/// #1153: a call that ends inside the interactive quiet finishes; it is not cancelled.
+#[tokio::test(start_paused = true)]
+async fn a_call_shorter_than_the_interactive_quiet_finishes_at_a_quit() {
+    let sh = Arc::new(Shared::default());
+    let kernel = mk_kernel(Arc::clone(&sh));
+    let a = mk_agent(&kernel, "sd_short").await;
+    let k = Arc::clone(&kernel);
+    let running = tokio::spawn(async move {
+        crate::test_support::send_settled(&k, vec![Item::new(a, json!({"type": "slow", "hold_ms": 5_000}))])
+            .await
+            .remove(0)
+    });
+    // the dispatch began: its event, not a poll
+    sh.slow_started.notified().await;
+    let out = kernel.drain_within(crate::kernel::INTERACTIVE_QUIET).await;
+    assert_eq!(out["cancelled"].as_array().map(Vec::len), Some(0), "nothing was cancelled: {out}");
+    let done = running.await.expect("the dispatch task joined");
+    assert_eq!(done.status, crate::outcome::Status::Completed, "{done:?}");
 }
 
 // ── a fork is a message ────────────────────────────────────────────────

@@ -396,7 +396,7 @@ impl Kernel {
     fn append_delivered(&self, pid: i64, settle: i64) {
         let Some(root) = self.root() else { return };
         let row = crate::rows::ExecRow::Delivered { parent: pid, settle };
-        if let Err(e) = self.rows_put_exec(&root.id, None, row, None) {
+        if let Err(e) = self.rows_put_exec(&root.id, None, row) {
             crate::elog!("  [kernel] the delivery of {pid} could not be recorded: {e}");
         }
     }

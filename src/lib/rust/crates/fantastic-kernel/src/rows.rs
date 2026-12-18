@@ -21,7 +21,7 @@ use std::collections::{BTreeMap, VecDeque};
 use std::ops::Bound;
 use std::sync::{Arc, Mutex, Weak};
 use tokio::sync::mpsc::error::{TryRecvError, TrySendError};
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::mpsc;
 
 use crate::agent::AgentId;
 use crate::kernel::Kernel;
@@ -293,21 +293,6 @@ impl Held {
     }
 }
 
-/// A ROW WAITING FOR THE STORE: for a settle, execution `exec` is sealed, and its settle
-/// (the reply, the continuation, the joiners) is released once the batch
-/// holding its settle row was accepted ([`RowStore::remove_many`] hands it back).
-pub(crate) struct Release {
-    /// The execution.
-    pub(crate) exec: i64,
-    /// A SETTLE's row (its execution is released with it), or a CALL's (the intent: the
-    /// call may act once its row is stored, and nothing is released).
-    pub(crate) settle: bool,
-    /// Told when the store accepted the row (`true`), or refused it ON ITS OWN while it
-    /// took the rows around it (`false`: the row is DEAD-LETTERED, never stored). Dropped
-    /// when the flusher stopped for good.
-    pub(crate) done: oneshot::Sender<bool>,
-}
-
 struct Inner {
     next_id: i64,
     /// The bound the root record holds (or will hold, once started): ids below it
@@ -315,12 +300,6 @@ struct Inner {
     id_reserved: i64,
     /// Shared with a flush in progress, which renders them outside the lock.
     rows: BTreeMap<i64, Arc<Held>>,
-    /// The settles waiting for the store, by their settle row's id (a row held
-    /// in [`Self::rows`]).
-    waiting: BTreeMap<i64, Release>,
-    /// The flusher stopped for good: no settle may begin to wait for the store
-    /// (nothing would ever release it) — see [`RowStore::abandon_waiting`].
-    stopped: bool,
     /// THE TAILS (#860 5.1): each gets the HELD row itself, one `Arc` shared with
     /// the table and every other tail, never a copy. A row a tail has not read yet
     /// costs a pointer, and its bytes only once the flusher removed it from RAM.
@@ -370,8 +349,6 @@ impl RowStore {
                 next_id: 1,
                 id_reserved: 1,
                 rows: BTreeMap::new(),
-                waiting: BTreeMap::new(),
-                stopped: false,
                 tails: Vec::new(),
                 tail_key: 0,
             }),
@@ -419,20 +396,14 @@ impl RowStore {
     /// kernel is the only allocator. Returns `(id, new_bound)` like [`Self::mint`].
     #[cfg(test)]
     pub(crate) fn put(&self, agent: &AgentId, row: Row) -> Result<(i64, Option<i64>), String> {
-        self.put_exec(agent, None, ExecRow::Open(row), None).map(|(id, bound, ..)| (id, bound))
+        self.put_exec(agent, None, ExecRow::Open(row)).map(|(id, bound, ..)| (id, bound))
     }
 
     /// Append one execution row; `id` is a pre-minted id for a typed row (an open
-    /// row carries its own in its map). `release`: the settle that waits for this
-    /// row to be accepted by the store, registered under the same lock, so no
-    /// flush can take the row without it. Returns `(id, new_bound)`.
-    pub(crate) fn put_exec(
-        &self,
-        agent: &AgentId,
-        id: Option<i64>,
-        row: ExecRow,
-        release: Option<Release>,
-    ) -> Result<(i64, Option<i64>), String> {
+    /// row carries its own in its map). NOTHING WAITS FOR THE ROW (#1153): it is in RAM
+    /// when this returns, and the flusher stores it in the background. Returns
+    /// `(id, new_bound)`.
+    pub(crate) fn put_exec(&self, agent: &AgentId, id: Option<i64>, row: ExecRow) -> Result<(i64, Option<i64>), String> {
         let given = id.map(Value::from).or_else(|| row.given_id());
         let held = Held {
             row,
@@ -483,11 +454,6 @@ impl RowStore {
             });
         }
         inner.rows.insert(rid, held);
-        // after the stop a release is dropped here, under the lock the stop
-        // drains `waiting` under: its settle is abandoned like the ones drained
-        if let Some(r) = release.filter(|_| !inner.stopped) {
-            inner.waiting.insert(rid, r);
-        }
         Ok((rid, bound))
     }
 
@@ -528,48 +494,13 @@ impl RowStore {
             .collect()
     }
 
-    /// Drop the rows of `ids` (ascending; the store accepted them), under one
-    /// lock. Hands back what waited for these rows, each with its row's id, in row id
-    /// order.
-    pub(crate) fn remove_many(&self, ids: &[i64]) -> Vec<(i64, Release)> {
-        let mut released = Vec::new();
-        {
-            let mut inner = self.lock();
-            for id in ids {
-                inner.rows.remove(id);
-                if let Some(r) = inner.waiting.remove(id) {
-                    released.push((*id, r));
-                }
-            }
+    /// Drop the rows of `ids` (the store accepted them, or refused one on its own),
+    /// under one lock.
+    pub(crate) fn remove_many(&self, ids: &[i64]) {
+        let mut inner = self.lock();
+        for id in ids {
+            inner.rows.remove(id);
         }
-        released
-    }
-
-    /// How many settles wait for the store.
-    #[must_use]
-    pub fn waiting(&self) -> usize {
-        self.lock().waiting.len()
-    }
-
-    /// THE FLUSHER STOPPED FOR GOOD: every settle still waiting for the store is
-    /// ABANDONED — its `done` sender is dropped, so the settle's wait ends with an
-    /// error: it is never released as the success it sealed (its rows never
-    /// reached the store: D1) and its caller is answered an error instead
-    /// ([`crate::kernel::Kernel::abandon_settle`]). A settle that would begin to
-    /// wait from now on is abandoned the same way. A restart cuts them (D2).
-    /// Answers how many.
-    pub(crate) fn abandon_waiting(&self) -> usize {
-        let gone = {
-            let mut inner = self.lock();
-            inner.stopped = true;
-            std::mem::take(&mut inner.waiting)
-        };
-        gone.len()
-    }
-
-    /// The flusher (re)started: settles may wait for the store again.
-    pub(crate) fn accept_waiting(&self) {
-        self.lock().stopped = false;
     }
 
     /// Every id still in RAM, ascending.
@@ -672,6 +603,25 @@ impl RowStore {
         Some(CatchUp { cursor: lo - 1, hi, ram, failed: false })
     }
 
+    /// A CATCH-UP WHOSE STORE READ FAILED TAKES IN WHAT ITS TAIL MISSED SINCE (#860): the
+    /// tail is no longer lagging, so the next row put is sent to it again — the message
+    /// that wakes the reader to read again — and the ids it missed meanwhile join the
+    /// catch-up (with the rows RAM holds of them), under ONE lock, so a row put meanwhile
+    /// lands in exactly one of the two. Without it, a tail that lagged again during the
+    /// catch-up would be sent nothing, and a reader waiting for its next row would wait
+    /// for good.
+    fn rejoin(&self, key: u64, c: &mut CatchUp) {
+        let mut guard = self.lock();
+        let inner = &mut *guard;
+        let Some(t) = inner.tails.iter_mut().find(|t| t.key == key) else { return };
+        let Some((lo, hi)) = t.missed.take() else { return };
+        c.cursor = c.cursor.min(lo - 1);
+        c.hi = c.hi.max(hi);
+        for (id, held) in inner.rows.range(lo..=hi) {
+            c.ram.insert(*id, Arc::clone(held));
+        }
+    }
+
     /// How many tails are registered (a dropped one is pruned at the next append).
     #[must_use]
     pub fn tail_count(&self) -> usize {
@@ -680,7 +630,7 @@ impl RowStore {
 
     /// Each tail's rows waiting in its channel, and whether it lags, by tail.
     #[cfg(test)]
-    fn tail_backlog(&self) -> Vec<(usize, bool)> {
+    pub(crate) fn tail_backlog(&self) -> Vec<(usize, bool)> {
         self.lock()
             .tails
             .iter()
@@ -772,7 +722,9 @@ impl RowTail {
     ///
     /// A FAILED READ SKIPS NOTHING: the cursor stays, and the reader waits for the next
     /// row put (a message, no timer) before it reads again. That row joins the catch-up
-    /// (its range grows to it), so it is yielded in id order after the rows missed.
+    /// (its range grows to it), so it is yielded in id order after the rows missed. A
+    /// tail that lagged again meanwhile is first sent rows again ([`RowStore::rejoin`]),
+    /// so that wake-up comes.
     async fn read_missed(&mut self) -> Option<()> {
         let kernel = self.kernel.upgrade()?;
         let Some(c) = self.catching.as_mut() else { return Some(()) };
@@ -791,6 +743,9 @@ impl RowTail {
                         c.hi,
                     );
                 }
+                // lagging again: it is sent rows again, and the ids it missed join this
+                // catch-up, so the next put still wakes it
+                self.kernel.upgrade()?.rows.rejoin(self.key, c);
                 let (id, held) = self.rx.recv().await?;
                 c.hi = c.hi.max(id);
                 c.ram.insert(id, held);

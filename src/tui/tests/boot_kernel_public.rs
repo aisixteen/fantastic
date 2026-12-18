@@ -113,13 +113,13 @@ async fn boot_kernel_boots_and_stops_a_folder_in_process() {
     assert!(std::os::unix::net::UnixStream::connect(&channel).is_ok(), "the MCP channel answers at {}", channel.display());
 
     // 3. stop releases the lock and the channel; boot, stop, boot again works
-    stop_kernel(&k).await;
+    stop_kernel(&k, fantastic_kernel::kernel::QUIET_TIMEOUT).await;
     #[cfg(unix)]
     assert!(!channel.exists(), "stop removed the MCP channel's socket");
     let k = booted(&a.join(".fantastic"), &a, EXTRAS, None, None, fantastic_tui::done(|()| async {})).await.expect("boots again");
     #[cfg(unix)]
     assert!(std::os::unix::net::UnixStream::connect(&channel).is_ok(), "the second boot serves the channel again");
-    stop_kernel(&k).await;
+    stop_kernel(&k, fantastic_kernel::kernel::QUIET_TIMEOUT).await;
 
     // 2. the stock `web` given a port listens on it; stop releases the port
     let b = seeded("b", STOCK);
@@ -127,7 +127,7 @@ async fn boot_kernel_boots_and_stops_a_folder_in_process() {
     let port = free_port();
     let k = booted(&b.join(".fantastic"), &b, &[], Some(port), None, fantastic_tui::done(|()| async {})).await.expect("boots");
     assert!(accepts(port).await, "the web host listens on the given port");
-    stop_kernel(&k).await;
+    stop_kernel(&k, fantastic_kernel::kernel::QUIET_TIMEOUT).await;
     assert!(std::net::TcpListener::bind(("127.0.0.1", port)).is_ok(), "stop released the port");
 
     // 5. the stock port-less `web`, no port given: it listens, the record holds the port, a
@@ -143,11 +143,11 @@ async fn boot_kernel_boots_and_stops_a_folder_in_process() {
     tokio::time::timeout(std::time::Duration::from_secs(60), rx).await.expect("served (hang guard)").expect("served once");
     let picked = recorded_port(&k).expect("by the web's settle the record holds a port");
     assert!(accepts(picked as u16).await, "it listens on the picked port");
-    stop_kernel(&k).await;
+    stop_kernel(&k, fantastic_kernel::kernel::QUIET_TIMEOUT).await;
     let k = booted(&c.join(".fantastic"), &c, &[], None, None, fantastic_tui::done(|()| async {})).await.expect("boots again");
     assert_eq!(recorded_port(&k), Some(picked), "a later run reuses it");
     assert!(accepts(picked as u16).await);
-    stop_kernel(&k).await;
+    stop_kernel(&k, fantastic_kernel::kernel::QUIET_TIMEOUT).await;
 
     std::env::set_current_dir(std::env::temp_dir()).unwrap();
     for p in [&a, &b, &c, &home] {

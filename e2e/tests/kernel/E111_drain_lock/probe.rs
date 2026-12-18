@@ -39,7 +39,7 @@ pub const PROBE: Probe = Probe { id: "drain_lock", endpoints: &[], roster: &[], 
 /// Every wait below that does not span a stop.
 const BOUND: Duration = Duration::from_secs(60);
 
-/// A SIGTERM stop lets the call in flight run up to the kernel's quiesce limit (95 s, #1153)
+/// A SIGTERM stop lets the call in flight run up to the kernel's quiesce limit (15 s, #1153)
 /// before it cancels it, and the whole stop fits the kernel's 120 s budget: the waits that span
 /// a stop are bounded past that.
 const STOP_BOUND: Duration = Duration::from_secs(130);

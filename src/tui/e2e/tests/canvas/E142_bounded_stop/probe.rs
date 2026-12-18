@@ -2,14 +2,15 @@
 //!
 //! Why whole product: real SIGTERM signals are sent to the kernel process with a call in flight, and exit codes, the lock and the run file are read.
 //!
-//! A stub model answers the first call after 90 s, and later ones never, so a call is in flight at the stop: a chat seeded under the canvas
+//! A stub model answers the first call after 10 s, and later ones never, so a call is in flight at the stop: a chat seeded under the canvas
 //! (its provider line declared in its own record) is sent a message through the page's route, and
 //! its pass puts a `complete` in flight at its provider.
-//! a) SIGTERM with a 90 s pass in flight: the stop waits for the pass, which finishes (it is not
-//!    cancelled: the stop ends before the 95 s quiesce limit), exits 0 inside the 120 s grace, the
+//! a) SIGTERM with a 10 s pass in flight: the stop waits for the pass, which finishes (it is not
+//!    cancelled: the stop ends before the 15 s quiesce limit), exits 0 inside the 120 s grace, the
 //!    lock and the run file gone.
 //! b) SIGTERM, then, once a call is refused (the stop has begun), SIGTERM again: the second
-//!    exits 1 at once, lock and run file gone.
+//!    hurries the stop (#1153: the call in flight is no longer waited for, it is cancelled and
+//!    settled, and the rows are still flushed), which exits 0 soon, lock and run file gone.
 
 use fantastic_e2e::browser::canvas::tail_of;
 use fantastic_e2e::browser::ordered_checks::Checks;
@@ -108,15 +109,15 @@ async fn run(rig: &mut Rig, stub: &Mock, r: &mut Checks, info: &mut Map<String, 
     let dt = t0.elapsed().as_secs_f64();
     info.insert("a".into(), json!({"rc": rc, "dt": (dt * 100.0).round() / 100.0}));
     r.set("a2 a clean stop exits 0", rc == 0);
-    // the pass is held 90 s from its start; the stop ends when it finished, before the
-    // quiesce limit (95 s) would have cancelled it
-    r.set("a3 it waited for the pass", dt >= 60.0);
-    r.set("a3b the pass was not cancelled (the stop ended before the quiesce limit)", dt < 94.0);
+    // the pass is held 10 s from its start; the stop ends when it finished, before the
+    // quiesce limit (15 s) would have cancelled it
+    r.set("a3 it waited for the pass", dt >= 6.0);
+    r.set("a3b the pass was not cancelled (the stop ended before the quiesce limit)", dt < 14.5);
     r.set("a4 under the grace", dt < 120.0);
     r.set("a5 the lock is released", !lock.exists());
     r.set("a6 the run file is removed", !runf.exists());
 
-    // b) a second signal. The first run's pass was cut mid-call, so this boot may itself put a call
+    // b) a second signal hurries the stop. The first run's pass was cut mid-call, so this boot may itself put a call
     // in flight (the chat's restart notice): the count is taken BEFORE the boot, and the message
     // is sent regardless (it is queued behind that pass)
     let n = stub.posts();
@@ -137,8 +138,9 @@ async fn run(rig: &mut Rig, stub: &Mock, r: &mut Checks, info: &mut Map<String, 
     let rc2 = host.wait(30.0).await.ok_or("the host did not exit in 30 s")?;
     let dt2 = t1.elapsed().as_secs_f64();
     info.insert("b".into(), json!({"rc": rc2, "dt2": (dt2 * 100.0).round() / 100.0}));
-    r.set("b1 a second signal exits 1", rc2 == 1);
-    r.set("b2 at once", dt2 < 3.0);
+    // hurried, not cut: the stop runs to its end (the rows flushed), so it exits 0
+    r.set("b1 a second signal hurries the stop, which exits 0", rc2 == 0);
+    r.set("b2 soon (the call in flight is not waited for)", dt2 < 10.0);
     r.set("b3 the lock is released", !lock.exists());
     r.set("b4 the run file is removed", !runf.exists());
     Ok(())
@@ -150,10 +152,10 @@ async fn main(ctx: Ctx) -> Result<Outcome> {
     rig.make_home(None, "plug")?;
     // the stub holds its answers: a call is in flight at the stop
     let stub = Mock::vllm("stub").await?;
-    // the first call is a 90 s pass; the ones after it never answer
+    // the first call is a 10 s pass; the ones after it never answer
     let first = std::sync::atomic::AtomicBool::new(true);
     stub.set_script(move |_| {
-        let held = if first.swap(false, std::sync::atomic::Ordering::SeqCst) { 90.0 } else { 120.0 };
+        let held = if first.swap(false, std::sync::atomic::Ordering::SeqCst) { 10.0 } else { 120.0 };
         (DONE.to_string(), Plan::stalled(held))
     });
     let (mut r, mut info) = (Checks::default(), Map::new());

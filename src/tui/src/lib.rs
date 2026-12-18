@@ -138,9 +138,10 @@ pub async fn boot_kernel(
 
 /// STOP A KERNEL [`boot_kernel`] returned, in the kernel's order: the pages, the drain, the
 /// store close, then the lock release, then the MCP channel's socket. The same stop the modes end in.
-pub async fn stop_kernel(kernel: &std::sync::Arc<fantastic_kernel::Kernel>) {
+/// `quiet`: how long running calls get before the stop hurries (`kern::host::stop`).
+pub async fn stop_kernel(kernel: &std::sync::Arc<fantastic_kernel::Kernel>, quiet: std::time::Duration) {
     let cli = kernel.state_dir().and_then(|s| kernel.work_dir().map(|w| env::Paths::of(s, w).cli));
-    kern::host::stop(kernel).await;
+    kern::host::stop(kernel, quiet).await;
     // the MCP channel `boot_kernel` opened: its socket goes, so the next boot binds a fresh one
     if let Ok(cli) = cli {
         mcp::close_socket(&cli);

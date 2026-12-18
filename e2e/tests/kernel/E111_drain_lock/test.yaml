@@ -8,4 +8,4 @@ runtimes: [rust]
 costs: free
 limits:
   idle_seconds: 180
-duration: 210   # seconds in a green run: two stops each wait out the 95 s quiesce limit (#1153); the pool starts the longest first
+duration: 60   # seconds in a green run: two stops each wait out the 15 s quiesce limit (#1153); the pool starts the longest first

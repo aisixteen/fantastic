@@ -34,11 +34,14 @@
 //! above the path's start (sampled), the peak RSS growth, and the execution rows
 //! minted per message.
 //!
-//! NOTHING IS DROPPED, AND NOTHING GROWS WITH LENGTH. Every reader's inbox is
+//! NOTHING IS DROPPED, AND NOTHING IS KEPT. Every reader's inbox is
 //! counted on its own: each path must hand EXACTLY its share to every reader
 //! (an inbox never makes the sender wait, and never evicts). `call_reply` and
-//! `watch_fanout` run again four times longer: their peak live heap must stay
-//! flat (the kernel holds the in-flight window of rows and payloads, never the run).
+//! `watch_fanout` run again four times longer. `watch_fanout`'s peak live heap must
+//! stay flat. `call_reply`'s may not (#1153, owner 2026-12-18): NO CALL WAITS FOR THE
+//! STORE, so under load the rows the store has not taken yet stay in RAM and the peak
+//! grows with the backlog; once the flusher catches up the held rows drain, and the
+//! heap the run keeps returns near its 1x level.
 //!
 //! It FAILS on a BUDGET: CPU per
 //! message, a rate, rows per message, a small ABSOLUTE total of heap kept per
@@ -90,6 +93,16 @@ const LONGER: u64 = 4;
 /// [`FLAT_SLACK`] at most: what a run holds does not grow with its length.
 const FLAT_FACTOR: f64 = 1.5;
 const FLAT_SLACK: i64 = 4 * 1024 * 1024;
+
+/// The length runs whose unstored rows stay in RAM under load (#1153: no call waits for
+/// the store; owner 2026-12-18: RAM grows with the backlog). Their peak is not capped;
+/// they must DRAIN: no row held once the flusher caught up, and the heap kept back
+/// near the 1x run's ([`FLAT_FACTOR`], [`FLAT_SLACK`]).
+const BACKLOG_IN_RAM: [&str; 1] = ["call_reply x4"];
+
+/// Flushes a path awaits, at most, for the flusher to catch up with what it minted
+/// (each flush takes what is held when it starts; a store that refuses stops it here).
+const DRAIN_FLUSHES: usize = 64;
 
 /// Heap a path may still hold once it is over, in all (not per message): room
 /// for the runtime's own churn and the one-time growth step the first long run
@@ -446,6 +459,8 @@ struct Measured {
     readers: usize,
     /// Peak live heap above the path's start.
     peak_heap: i64,
+    /// Execution rows still held in RAM once the flusher caught up.
+    held_after: usize,
     peak_growth: i64,
     /// Readers that did not take exactly their share, and what else a path
     /// found wrong.
@@ -501,6 +516,7 @@ fn finish(
         mem_kept: heap_now() - p.heap,
         readers,
         peak_heap: peak_heap() - p.heap,
+        held_after: k.rows.len(),
         peak_growth: peak_rss() - p.peak,
         wrong,
         rows_per_msg: (k.rows.next_id() - p.rows) as f64 / n,
@@ -1087,8 +1103,14 @@ fn kernel_message_io_stays_within_budget() {
                 // every reader took its share, inside the measure
                 wrong.extend(settle_readers(&f.seen, &base, &r.owed, g).await);
                 wrong.extend(r.wrong);
-                // the rows the path minted leave RAM, inside the measure
-                fantastic_kernel::send::as_operator(f.k.flush_executions()).await;
+                // the rows the path minted leave RAM, inside the measure: each flush is
+                // awaited (its end is the event), until the flusher caught up
+                for _ in 0..DRAIN_FLUSHES {
+                    fantastic_kernel::send::as_operator(f.k.flush_executions()).await;
+                    if f.k.rows.is_empty() {
+                        break;
+                    }
+                }
                 // a stalled path is measured on what it got through
                 let msgs = if r.delivered < r.expected { r.delivered } else { r.expected };
                 out.push(finish($name, &f.k, p, msgs, r.delivered, r.expected, (warm.delivered, warm.expected), r.owed.len(), wrong, $budget));
@@ -1115,9 +1137,9 @@ fn kernel_message_io_stays_within_budget() {
         // message = one call, from 500 agents at once (nothing windows them:
         // the warm-up is the whole path)
         run!("many_agents", b(45.0, 50_000.0, 3.0), n_call, path_many_agents, 1, n_call);
-        // message = one CRUD call. Each batch of BATCH calls waits for its settles,
-        // and a settle is released only once the store took its rows: a flush
-        // mints no row of its own
+        // message = one CRUD call. Each batch of BATCH calls waits for its settles
+        // (released at once: no call waits for the store); a flush mints no row of
+        // its own
         run!("parent_crud", b(60.0, 7_000.0, 3.02), f.n(2_000), path_parent_crud);
         // THE LENGTH RUNS: the same paths, four times longer
         run!("call_reply x4", b(45.0, 50_000.0, 3.0), n_call * LONGER, path_call_reply, LONGER, n_call);
@@ -1164,8 +1186,25 @@ fn kernel_message_io_stays_within_budget() {
         if !m.wrong.is_empty() {
             why.push(format!("NOT EXACT {}", m.wrong.join(", ")));
         }
-        // a length run holds what its path held: nothing grows with the run
-        if let Some(short) = m.path.strip_suffix(" x4").and_then(|p| results.iter().find(|r| r.path == p)) {
+        // a length run holds what its path held: nothing grows with the run. Except the
+        // stored call path (#1153): no call waits for the store, so its PEAK grows with the
+        // backlog of rows not stored yet; what it must do is drain — every held row gone
+        // once the flusher caught up, and the heap it keeps near the 1x run's
+        let short = m.path.strip_suffix(" x4").and_then(|p| results.iter().find(|r| r.path == p));
+        if let Some(short) = short.filter(|_| BACKLOG_IN_RAM.contains(&m.path)) {
+            if m.held_after > 0 {
+                why.push(format!("NOT DRAINED: {} rows still held once the flusher caught up", m.held_after));
+            }
+            let near = (short.mem_kept.max(0) as f64 * FLAT_FACTOR) as i64 + FLAT_SLACK;
+            if m.mem_kept > near {
+                why.push(format!(
+                    "DID NOT RETURN: kept {} KiB > {} KiB ({} KiB at 1x)",
+                    m.mem_kept / 1024,
+                    near / 1024,
+                    short.mem_kept / 1024
+                ));
+            }
+        } else if let Some(short) = short {
             let cap = (short.peak_heap.max(0) as f64 * FLAT_FACTOR) as i64 + FLAT_SLACK;
             if m.peak_heap > cap {
                 why.push(format!(

@@ -55,7 +55,7 @@ fn a_flushed_row_leaves_ram() {
     let (a, _) = s.put(&aid("ai"), row("call")).unwrap();
     let (b, _) = s.put(&aid("ai"), row("settle")).unwrap();
     assert_eq!(s.ids(), vec![a, b]);
-    assert!(s.remove_many(&[a]).is_empty(), "no settle waited for it");
+    s.remove_many(&[a]);
     assert!(!s.contains(a));
     assert_eq!(s.ids(), vec![b]);
     // a stamp on a flushed row edits nothing
@@ -259,7 +259,7 @@ fn a_typed_call_row_renders_the_open_row_byte_for_byte() {
             secret: secret.clone(),
             outcome: None,
         };
-        s.put_exec(&aid("t0"), Some(id), ExecRow::Call(Box::new(call)), None).unwrap();
+        s.put_exec(&aid("t0"), Some(id), ExecRow::Call(Box::new(call))).unwrap();
         s.stamp_attempts(id, 2);
         let outcome = json!({"status": "failed", "error": "boom", "reason": "r"}).as_object().unwrap().clone();
         s.stamp_outcome(id, outcome.clone());
@@ -300,7 +300,6 @@ fn typed_settle_and_delivered_rows_render_the_open_rows_byte_for_byte() {
             &aid("kernel_state"),
             None,
             ExecRow::Settle(SettleRow { parent: 5, settled: "t1".into(), outcome: outcome.clone(), attempts: 3 }),
-            None,
         )
         .unwrap();
     let mut old = Map::new();
@@ -313,7 +312,7 @@ fn typed_settle_and_delivered_rows_render_the_open_rows_byte_for_byte() {
     assert_eq!(dumps(&s.get_one(sid).unwrap()), dumps(&want));
 
     let (did, ..) = s
-        .put_exec(&aid("kernel_state"), None, ExecRow::Delivered { parent: 5, settle: sid }, None)
+        .put_exec(&aid("kernel_state"), None, ExecRow::Delivered { parent: 5, settle: sid })
         .unwrap();
     let mut old = Map::new();
     old.insert("kind".into(), json!("delivered"));
@@ -334,33 +333,6 @@ fn an_open_row_renders_as_put_made_it() {
     s.put(&aid("ai"), given.clone()).unwrap();
     let want = as_put(given, pre, "ai", 0.0, &[]);
     assert_eq!(dumps(&s.get_one(pre).unwrap()), dumps(&want));
-}
-
-/// #851: a settle waiting for the store is handed back by the flush that wrote
-/// its row — in settle-row id order — and only by it.
-#[test]
-fn waiting_settles_come_back_with_their_rows_in_id_order() {
-    let s = RowStore::new();
-    let mut rx = Vec::new();
-    let mut ids = Vec::new();
-    for exec in [7, 3, 9] {
-        let (done, stored) = tokio::sync::oneshot::channel();
-        let (id, _) = s
-            .put_exec(&aid("kernel_state"), None, ExecRow::Open(row("settle")), Some(Release { exec, settle: true, done }))
-            .unwrap();
-        ids.push(id);
-        rx.push(stored);
-    }
-    let other = s.put(&aid("t"), row("call")).unwrap().0;
-    assert_eq!(s.waiting(), 3);
-    // a flush of rows that hold no waiter releases nothing
-    assert!(s.remove_many(&[other]).is_empty());
-    let released = s.remove_many(&[ids[0], ids[2]]);
-    assert_eq!(released.iter().map(|(_, r)| r.exec).collect::<Vec<_>>(), vec![7, 9]);
-    assert_eq!(s.waiting(), 1);
-    let released = s.remove_many(&[ids[1]]);
-    assert_eq!(released.iter().map(|(_, r)| r.exec).collect::<Vec<_>>(), vec![3]);
-    assert_eq!(s.waiting(), 0);
 }
 
 #[test]
