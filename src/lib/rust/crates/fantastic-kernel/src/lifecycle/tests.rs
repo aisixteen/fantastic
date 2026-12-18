@@ -2008,6 +2008,18 @@ async fn asker_check(
 }
 
 #[tokio::test]
+async fn the_asker_check_answers_not_installed_whatever_the_askers_lines() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let kernel = mk_rooted(&tmp);
+    op_create(&kernel, "kernel", "canvas", "counting.tools", json!({})).await;
+    op_create(&kernel, "kernel", "asker", "counting.tools", json!({})).await;
+    let r = asker_check(&kernel, Some("asker"), "canvas", "canvas",
+        json!({"handler_module": "ghost.tools", "id": "g1"})).await.unwrap_err();
+    assert_eq!(r["reason"], "bad_arg", "{r}");
+    assert_eq!(r["arg"], "handler_module", "{r}");
+}
+
+#[tokio::test]
 async fn the_asker_check_holds_the_asker_to_its_own_lines_beside_the_creators() {
     let tmp = tempfile::TempDir::new().unwrap();
     let kernel = mk_rooted(&tmp);
