@@ -120,12 +120,6 @@ impl ExecState {
     }
 }
 
-/// What a call whose row the store refused ON ITS OWN is answered (#860): a dead letter,
-/// `store_refused`, saying `text`.
-pub(crate) fn row_refused(text: String) -> Value {
-    crate::refusal::refusal(crate::refusal::STORE_REFUSED, text)
-}
-
 /// A refusal-shaped raise — dispatch records an exception out of a verb
 /// as `{"error": "<Class>: <message>", "raised": true}` and settles it `failed`.
 pub(crate) fn raised(class: &str, message: &str) -> Value {
@@ -222,7 +216,7 @@ impl Kernel {
     /// kernel is the only allocator. Bookkeeping from above, never gated. Wakes
     /// the flusher. Returns the id.
     pub fn rows_put(&self, agent: &AgentId, row: Row) -> Result<i64, String> {
-        self.rows_put_exec(agent, None, ExecRow::Open(row), None)
+        self.rows_put_exec(agent, None, ExecRow::Open(row))
     }
 
     /// THE ROW TAIL ([`crate::rows::RowStore::subscribe`]): every execution row still in
@@ -233,19 +227,13 @@ impl Kernel {
         self.rows.subscribe(after, Arc::downgrade(self))
     }
 
-    /// [`Self::rows_put`] of a typed row (`id`: its pre-minted id). Never waits:
-    /// the queue is unbounded. `release`: the settle waiting for
-    /// this row to reach the store (its commit window starts now).
-    pub(crate) fn rows_put_exec(
-        &self,
-        agent: &AgentId,
-        id: Option<i64>,
-        row: ExecRow,
-        release: Option<crate::rows::Release>,
-    ) -> Result<i64, String> {
+    /// [`Self::rows_put`] of a typed row (`id`: its pre-minted id). Never waits: the
+    /// row is in RAM when this returns, and the flusher (woken here) stores it in the
+    /// background. Nothing waits for the store (#1153).
+    pub(crate) fn rows_put_exec(&self, agent: &AgentId, id: Option<i64>, row: ExecRow) -> Result<i64, String> {
         // the row event is built only when a tap would read it
         let digest = self.state_wanted().then(|| row.digest());
-        let (rid, bound) = self.rows.put_exec(agent, id, row, release)?;
+        let (rid, bound) = self.rows.put_exec(agent, id, row)?;
         self.persist_bound(bound);
         self.exec.wake.notify_one();
         if let Some(mut digest) = digest {
@@ -267,42 +255,6 @@ impl Kernel {
                 j(Outcome::clone(&out));
             }
         }
-    }
-
-    /// A settle the stop cut before its rows were stored is never released as
-    /// the success it sealed: its caller, and every joiner, is ANSWERED with an
-    /// error saying so. Hands that error back for the caller to deliver.
-    pub(crate) fn abandon_settle(&self, exec: i64) -> Arc<Outcome> {
-        let out = Outcome::refused(crate::refusal::refusal(
-            crate::refusal::DRAINING,
-            crate::refusal::text("executions.abandoned", &[]),
-        ));
-        for j in self.ledger.take_joiners(exec) {
-            j(out.clone());
-        }
-        Arc::new(out)
-    }
-
-    /// A SETTLE WHOSE ROW THE STORE REFUSED ON ITS OWN (#860): its sealed outcome is never
-    /// released as it was; the execution settles FAILED (a dead letter: listed by `ledger`,
-    /// retired by `ack_deadletter`), and every joiner is handed that. Hands back the outcome
-    /// for the caller, and the `on_deadletter` event to announce.
-    pub(crate) fn dead_settle(&self, exec: i64) -> (Arc<Outcome>, Deadletter) {
-        let out = Outcome::new(Some(TaskId(exec)), Status::Failed, row_refused(crate::refusal::text("executions.settle_refused", &[])));
-        let out = self.ledger.seal(exec, out);
-        let dead = self.deadletter(exec, &out, out.attempts);
-        if let Some((_, joiners)) = self.ledger.release(exec) {
-            for j in joiners {
-                j(Outcome::clone(&out));
-            }
-        }
-        (out, dead)
-    }
-
-    /// Does the flusher run — started, and not yet stopped? Only then can a
-    /// row reach the store, and only then does a settle wait for it.
-    pub(crate) fn flushing(&self) -> bool {
-        self.exec.lock().flusher_task.is_some()
     }
 
     /// Has `kernel_start` run?
@@ -471,7 +423,6 @@ impl Kernel {
         let tid = self.spawn_keepalive_task(&root.id, "flush_executions", async move {
             k.flusher().await;
         });
-        self.rows.accept_waiting();
         self.exec.lock().flusher_task = Some(tid);
         self.exec.wake.notify_one();
         // WHAT THE PREVIOUS PROCESS LEFT IN FLIGHT becomes a dead letter now, before
@@ -511,11 +462,10 @@ impl Kernel {
     /// is on the way of a write that succeeds, and no producer ever waits: the
     /// queue is unbounded. A refused write is retried after
     /// [`RETRY_AFTER_REFUSAL`] while rows are held: they never leave RAM unwritten,
-    /// and the settles waiting for them keep waiting.
+    /// and no call waits for them (#1153).
     ///
     /// A REFUSAL STALLS, said once per episode: the first refused write is
-    /// logged as a stall (the settles waiting for its rows wait; no producer
-    /// does), the retries are silent, and the write that lands again says how
+    /// logged as a stall (its rows stay in RAM; no call waits), the retries are silent, and the write that lands again says how
     /// long the stall lasted.
     async fn flusher(self: Arc<Self>) {
         let mut stalled: Option<(tokio::time::Instant, u64)> = None;
@@ -529,7 +479,7 @@ impl Kernel {
                 match (out.get("error"), stalled.as_mut()) {
                     (Some(e), None) => {
                         crate::elog!(
-                            "  [kernel] STALL: the store {} refuses the execution rows ({e}); the settles waiting for them wait, retried every {} ms",
+                            "  [kernel] STALL: the store {} refuses the execution rows ({e}); they stay in RAM, retried every {} ms",
                             self.store_id().map_or_else(String::new, |s| quote_str(&s.0)),
                             RETRY_AFTER_REFUSAL.as_millis(),
                         );
@@ -614,13 +564,11 @@ impl Kernel {
     /// A ROW THE STORE ALREADY HOLDS IS WRITTEN (#860 8.4). A write that landed
     /// though its answer did not (cut, timed out) leaves rows in RAM that the store
     /// holds, and every later `append` of them is refused for good (an id twice):
-    /// the flusher would retry forever and every settle behind them would wait,
-    /// stalling the kernel. So a refused batch asks the store which of its rows it
+    /// the flusher would retry forever and every row behind them would stay in RAM. So a refused batch asks the store which of its rows it
     /// holds; those leave RAM as written, and the rest go in the next batch. A batch the
     /// store refuses and holds none of is retried once, then written row by row. A row
     /// refused while a LATER row is taken was refused on its own: it is DEAD-LETTERED (logged,
-    /// it leaves RAM, and what waits for it is told it was refused: a call does not act, a
-    /// settle answers a dead letter, [`Self::dead_settle`]). The rows refused after the last
+    /// and it leaves RAM; nothing waits for it, its call acted and settled already). The rows refused after the last
     /// one taken stay held, as do all when the store takes none (a store down or full part
     /// way through): the flusher retries them, and a row that lands after them shows which
     /// was refused on its own.
@@ -693,18 +641,10 @@ impl Kernel {
             ids.push(id);
             settled.extend(settles.filter(|_| stored));
         }
-        // the rows leave RAM; the settles that waited for them are RELEASED (in
-        // settle-row order); and a settled execution whose settle row landed
-        // leaves the ledger. What waited for a dead-lettered row is told it was refused:
-        // nothing is released for it.
-        let released = self.rows.remove_many(&ids);
-        for (row, r) in released {
-            let stored = !dead.contains(&row);
-            if r.settle && stored {
-                self.release_settle(r.exec);
-            }
-            let _ = r.done.send(stored);
-        }
+        // the rows leave RAM (nothing waited for them: each call acted and settled
+        // already), and a settled execution whose settle row landed leaves the ledger;
+        // one whose settle row was dead-lettered stays listed by `ledger` in RAM
+        self.rows.remove_many(&ids);
         self.ledger.forget_done(settled);
         let over = {
             let mut st = self.exec.lock();
@@ -1301,9 +1241,8 @@ impl Kernel {
     /// it, a UI included), or on the root for an operator send. Nothing retries
     /// it; the event is how a person learns there is something to decide.
     ///
-    /// The event is READ NOW ([`Self::deadletter`]) and announced later: a
-    /// settle waiting for the store reads it before the wait, since the flush
-    /// that releases an execution also takes it off the ledger.
+    /// The event is READ NOW ([`Self::deadletter`]) and announced later: the flush
+    /// that stores an execution's settle row also takes it off the ledger.
     pub(crate) async fn announce_deadletter(self: &Arc<Self>, dead: Deadletter) {
         let Deadletter { entry, caller } = dead;
         // STRAIGHT TO THE FANOUT, ungated. Through `emit` it was gated as the current sender, so
@@ -1355,13 +1294,9 @@ impl Kernel {
     /// its final flush).
     ///
     /// Taken BETWEEN BATCHES (under the flush lock), so no batch is half
-    /// written. From then on no settle begins to wait (`flushing()` is false).
-    /// Rows put since the final flush — a settle that began to wait just before
-    /// the stop among them — get ONE more write, and what still waits after it (a
-    /// refused write) is ABANDONED, never released without its rows: the settle
-    /// answers an error (the kernel stopped before the row was stored), and a
-    /// restart cuts it (D2). Nothing is left waiting on a
-    /// flusher that is gone.
+    /// written. Rows put since the final flush get ONE more write; what the store
+    /// still does not take is said in the log (a restart cuts a call whose settle
+    /// row is missing, D2). Nothing ever waited on the flusher.
     pub(crate) async fn stop_flusher(self: &Arc<Self>) {
         let tid = {
             let _batch = self.exec.lock.lock().await;
@@ -1376,11 +1311,9 @@ impl Kernel {
                 crate::elog!("  [kernel] the last execution rows at the stop were refused: {e}");
             }
         }
-        let gone = self.rows.abandon_waiting();
-        if gone > 0 {
-            crate::elog!(
-                "  [kernel] {gone} settle(s) never reached the store before the stop: abandoned (a restart cuts them)"
-            );
+        let left = self.rows.len();
+        if left > 0 {
+            crate::elog!("  [kernel] {left} execution row(s) the store did not take before the stop are lost with this process");
         }
     }
 }
@@ -1635,34 +1568,9 @@ mod a_row_the_store_holds_tests {
         k
     }
 
-    /// A row of `kind` put with a waiter, as a call's intent or a settle waits.
-    fn waited_row(k: &Kernel, kind: &str, settle: bool) -> (i64, tokio::sync::oneshot::Receiver<bool>) {
-        let (done, stored) = tokio::sync::oneshot::channel();
-        let mut row = serde_json::Map::new();
-        row.insert("kind".to_string(), Value::from(kind));
-        let id = k.mint_id();
-        let release = crate::rows::Release { exec: id, settle, done };
-        let id = k.rows_put_exec(&AgentId::from("probe"), Some(id), crate::rows::ExecRow::Open(row), Some(release)).unwrap();
-        (id, stored)
-    }
-
-    /// #860: what waits for a dead-lettered row is TOLD it was refused (a call does not
-    /// act, a settle answers a dead letter), never released as stored; a row that landed is.
-    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn a_dead_lettered_row_tells_its_waiter_it_was_refused() {
-        let held = Arc::new(Mutex::new(BTreeMap::new()));
-        let k = strict_kernel(Strict { held: Arc::clone(&held), refuse_all: false, poison: Some("call"), room: Arc::new(AtomicUsize::new(usize::MAX)) }).await;
-        let (_, call) = waited_row(&k, "call", false);
-        let (_, settle) = waited_row(&k, "settle", true);
-        let out = k.flush_executions().await;
-        assert!(out.get("error").is_none(), "{out}");
-        assert_eq!(call.await, Ok(false), "the refused call row is told so: the call does not act");
-        assert_eq!(settle.await, Ok(true), "the row that landed is released");
-    }
-
     /// #860: a store that takes rows and then refuses every one after them (a disk that
     /// fills up part way) dead-letters nothing: the rows after the last one it took stay
-    /// held (the flusher stalls on them and retries), and their waiters are not told.
+    /// held in RAM (the flusher stalls on them and retries).
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn rows_refused_after_the_last_one_taken_stay_held() {
         let held = Arc::new(Mutex::new(BTreeMap::new()));
@@ -1670,20 +1578,12 @@ mod a_row_the_store_holds_tests {
         let k = strict_kernel(Strict { held: Arc::clone(&held), refuse_all: false, poison: None, room: Arc::clone(&room) }).await;
         // two rows of room left
         room.store(held.lock().unwrap().len() + 2, Ordering::SeqCst);
-        let mut waits = Vec::new();
-        for _ in 0..4 {
-            waits.push(waited_row(&k, "settle", true));
-        }
+        let put: Vec<i64> = (0..4).map(|_| probe_put(&k, None)).collect();
         let out = k.flush_executions().await;
         assert_eq!(out["flushed"], json!(2), "two rows landed: {out}");
         assert!(out.get("error").is_some(), "the rest is a stall, not a dead letter: {out}");
         let left: Vec<i64> = k.rows.batch().into_iter().map(|(id, _)| id).collect();
-        assert_eq!(left, vec![waits[2].0, waits[3].0], "the rows after the last one taken stay held");
-        let (mut w3, mut w2) = (waits.pop().unwrap().1, waits.pop().unwrap().1);
-        assert!(w2.try_recv().is_err() && w3.try_recv().is_err(), "their waiters are not told");
-        for (_, w) in waits {
-            assert_eq!(w.await, Ok(true));
-        }
+        assert_eq!(left, vec![put[2], put[3]], "the rows after the last one taken stay held");
     }
 
     /// #860: a reader that lags while the flusher writes the rows it missed to the store
@@ -1722,7 +1622,7 @@ mod a_row_the_store_holds_tests {
     fn probe_put(k: &Kernel, id: Option<i64>) -> i64 {
         let mut row = serde_json::Map::new();
         row.insert("kind".to_string(), Value::from("probe"));
-        k.rows_put_exec(&AgentId::from("probe"), id, crate::rows::ExecRow::Open(row), None).unwrap()
+        k.rows_put_exec(&AgentId::from("probe"), id, crate::rows::ExecRow::Open(row)).unwrap()
     }
 
     /// The id of the next `probe` row the tail yields.
@@ -1850,7 +1750,7 @@ mod a_row_the_store_holds_tests {
             k.mint_id();
         }
         assert!(k.exec.lock().durable_bound < k.rows.id_reserved(), "a new block, not written yet");
-        let _ = waited_row(&k, "settle", true);
+        probe_put(&k, None);
         let out = k.flush_executions().await;
         assert!(out.get("error").is_none(), "{out}");
         assert_eq!(k.exec.lock().durable_bound, k.rows.id_reserved(), "the bound was written by the flush");

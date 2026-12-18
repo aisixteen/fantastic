@@ -166,15 +166,6 @@ the kernel stopped before this call settled; it was cut by the restart, so no re
 @@ raised
 {class}: {message}
 
-@@ executions.abandoned
-the kernel stopped before the row was stored
-
-@@ executions.call_refused
-the store refused this call's row on its own, so the call never ran; it is a dead letter
-
-@@ executions.settle_refused
-the store refused the row of this call's ending on its own, so its reply was not kept; it is a dead letter
-
 @@ kernel.no_root
 kernel: no root agent registered
 
