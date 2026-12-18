@@ -38,7 +38,7 @@ pub mod record;
 pub mod verbs;
 
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 use fantastic_kernel::{
@@ -137,9 +137,9 @@ impl Handler for WebMcpBundle {
         agent_id: &AgentId,
         kernel: &Arc<Kernel>,
     ) -> Result<(), BundleError> {
-        let key = error_key(kernel, agent_id);
-        config_errors().lock().expect("config errors").remove(&key);
-        sync_locks().lock().expect("sync locks").remove(&key);
+        let legs = legs(kernel);
+        legs.errors.lock().expect("config errors").remove(&agent_id.0);
+        legs.locks.lock().expect("sync locks").remove(&agent_id.0);
         Ok(())
     }
 }
@@ -169,30 +169,26 @@ pub const CONFIG_FILE_FIELD: &str = "mcp_config_file";
 /// The server name this kernel is registered under in the config.
 pub const SERVER_NAME: &str = "fantastic";
 
-/// Per kernel (its address in this process) and leg: why the last boot failed.
-type ErrorKey = (usize, String);
-
-fn config_errors() -> &'static Mutex<HashMap<ErrorKey, String>> {
-    static ERRORS: OnceLock<Mutex<HashMap<ErrorKey, String>>> = OnceLock::new();
-    ERRORS.get_or_init(Mutex::default)
+/// What the legs of one kernel keep, ON that kernel ([`Kernel::extension`]): per leg, why its
+/// last boot failed, and its config-sync lock. A leg's entries go when it stops.
+#[derive(Default)]
+struct Legs {
+    /// Why the last boot failed.
+    errors: Mutex<HashMap<String, String>>,
+    /// One config sync at a time. A boot the kernel runs directly answers at once while its
+    /// sync goes on; a boot sent right after must not read the file before that sync wrote it,
+    /// or both write (#1065).
+    locks: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
 }
 
-fn error_key(kernel: &Arc<Kernel>, agent_id: &AgentId) -> ErrorKey {
-    (Arc::as_ptr(kernel) as usize, agent_id.0.clone())
-}
-
-/// Per kernel and leg: one config sync at a time. A boot the kernel runs directly
-/// answers at once while its sync goes on; a boot sent right after must not read
-/// the file before that sync wrote it, or both write (#1065).
-fn sync_locks() -> &'static Mutex<HashMap<ErrorKey, Arc<tokio::sync::Mutex<()>>>> {
-    static LOCKS: OnceLock<Mutex<HashMap<ErrorKey, Arc<tokio::sync::Mutex<()>>>>> = OnceLock::new();
-    LOCKS.get_or_init(Mutex::default)
+fn legs(kernel: &Kernel) -> Arc<Legs> {
+    kernel.extension::<Legs>("web_mcp.legs")
 }
 
 /// Why the last boot could not make the config right, or `None`.
 #[must_use]
 pub fn config_error(kernel: &Arc<Kernel>, agent_id: &AgentId) -> Option<String> {
-    config_errors().lock().expect("config errors").get(&error_key(kernel, agent_id)).cloned()
+    legs(kernel).errors.lock().expect("config errors").get(&agent_id.0).cloned()
 }
 
 /// The entry this process registers: its own binary, absolute, with `mcp`.
@@ -237,14 +233,15 @@ async fn sync_config(agent_id: &AgentId, kernel: &Arc<Kernel>, done: Then<Result
         return done(Err(format!("{agent_id}: no such agent"))).await;
     };
     let name = |k: &str| meta.get(k).and_then(Value::as_str).map(str::to_string);
-    let key = error_key(kernel, agent_id);
-    let lock = Arc::clone(sync_locks().lock().expect("sync locks").entry(key.clone()).or_default());
+    let on_kernel = legs(kernel);
+    let key = agent_id.0.clone();
+    let lock = Arc::clone(on_kernel.locks.lock().expect("sync locks").entry(key.clone()).or_default());
     let held = lock.lock_owned().await;
     let recorded: Then<Result<(), String>> = Box::new(move |result| {
         Box::pin(async move {
             drop(held);
             {
-                let mut errors = config_errors().lock().expect("config errors");
+                let mut errors = on_kernel.errors.lock().expect("config errors");
                 match &result {
                     Ok(()) => errors.remove(&key),
                     Err(e) => errors.insert(key, e.clone()),

@@ -28,3 +28,8 @@ records:
     bridge: files
     can:
       files: {call: [list, read, watch_path, unwatch_path, watch]}
+  # a view group (#1099), made when one cell is dropped on another: the page adds its
+  # `layout` (the two cells side by side) and its place (the target's)
+  group:
+    handler_module: view_group.tools
+    display_name: group

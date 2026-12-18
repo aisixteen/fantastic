@@ -126,22 +126,19 @@ impl Family {
 /// The directory watch timeout is fixed at 10 s.
 const DIRECTORY_WATCH_TIMEOUT_SECS: f64 = 10.0;
 
-/// Live bridge state, keyed by bridge-agent id.
-static BRIDGES: OnceLockBridgeMap = OnceLockBridgeMap::new();
+/// The live bridge state of every bridge agent of one kernel, keyed by agent id: kept ON
+/// that kernel ([`Kernel::extension`]), so one kernel's bridges are never another's.
+#[derive(Default)]
+struct Bridges(Mutex<HashMap<AgentId, Arc<BridgeState>>>);
 
-// ── once-lock helpers ───────────────────────────────────────────────
-
-struct OnceLockBridgeMap(OnceLock<Mutex<HashMap<AgentId, Arc<BridgeState>>>>);
-impl OnceLockBridgeMap {
-    const fn new() -> Self {
-        Self(OnceLock::new())
-    }
+impl Bridges {
     fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<AgentId, Arc<BridgeState>>> {
-        self.0
-            .get_or_init(|| Mutex::new(HashMap::new()))
-            .lock()
-            .expect("BRIDGES poisoned")
+        self.0.lock().expect("bridges poisoned")
     }
+}
+
+fn bridges(kernel: &Kernel) -> Arc<Bridges> {
+    kernel.extension::<Bridges>("bridge.states")
 }
 
 /// A pending forward (#795): the `forward` execution that DEFERRED its settle. The
@@ -256,8 +253,8 @@ impl DirectoryOp {
     }
 }
 
-async fn directory_reply(agent_id: &AgentId, op: DirectoryOp) -> Result<Value, BundleError> {
-    let state = BRIDGES.lock().get(agent_id).cloned();
+async fn directory_reply(agent_id: &AgentId, op: DirectoryOp, kernel: &Kernel) -> Result<Value, BundleError> {
+    let state = bridges(kernel).lock().get(agent_id).cloned();
     let live = state.as_ref().filter(|s| !s.transport.closed());
     let Some(state) = live else {
         // `unwatch_directory` on a leg with no transport is simply `ok`.
@@ -317,7 +314,7 @@ async fn set_identity_reply(
     a: verbs::SetIdentity,
     kernel: &Arc<Kernel>,
 ) -> Value {
-    let Some(state) = BRIDGES
+    let Some(state) = bridges(kernel)
         .lock()
         .get(agent_id)
         .cloned()
@@ -491,10 +488,10 @@ macro_rules! bridge_handler {
                         });
                     }
                     verbs::$m::Call::WatchRemote(a) => {
-                        watch_remote_reply($agent, &a.target, "watch").await
+                        watch_remote_reply($agent, &a.target, "watch", $kern).await
                     }
                     verbs::$m::Call::UnwatchRemote(a) => {
-                        watch_remote_reply($agent, &a.target, "unwatch").await
+                        watch_remote_reply($agent, &a.target, "unwatch", $kern).await
                     }
                     $($extra)*
                 };
@@ -513,9 +510,9 @@ macro_rules! bridge_handler {
                 &self,
                 agent_id: &AgentId,
                 task_id: &fantastic_kernel::TaskId,
-                _kernel: &Arc<Kernel>,
+                kernel: &Arc<Kernel>,
             ) -> Result<(), BundleError> {
-                if let Some(state) = BRIDGES.lock().get(agent_id).cloned() {
+                if let Some(state) = bridges(kernel).lock().get(agent_id).cloned() {
                     state
                         .pending
                         .lock()
@@ -547,13 +544,13 @@ bridge_handler!(
     Family::Relay,
     |agent_id, kernel| {
         verbs::relay::Call::ListPeers(a) => {
-            directory_reply(agent_id, DirectoryOp::ListPeers(a.list_timeout)).await?
+            directory_reply(agent_id, DirectoryOp::ListPeers(a.list_timeout), kernel).await?
         }
         verbs::relay::Call::WatchDirectory(_) => {
-            directory_reply(agent_id, DirectoryOp::Watch).await?
+            directory_reply(agent_id, DirectoryOp::Watch, kernel).await?
         }
         verbs::relay::Call::UnwatchDirectory(_) => {
-            directory_reply(agent_id, DirectoryOp::Unwatch).await?
+            directory_reply(agent_id, DirectoryOp::Unwatch, kernel).await?
         }
         verbs::relay::Call::SetIdentity(a) => set_identity_reply(agent_id, a, kernel).await,
     }
@@ -665,7 +662,7 @@ fn meta_value(agent_id: &AgentId, kernel: &Kernel, key: &str) -> Option<Value> {
 // ── verb implementations ────────────────────────────────────────────
 
 fn reflect_reply(family: Family, agent_id: &AgentId, kernel: &Kernel) -> Value {
-    let bridge = BRIDGES.lock().get(agent_id).cloned();
+    let bridge = bridges(kernel).lock().get(agent_id).cloned();
     // the live transport's kind, else the record's `transport` as stored
     let transport_kind = match bridge.as_ref() {
         Some(b) => json!(b.transport_kind),
@@ -747,7 +744,7 @@ async fn boot_call(family: Family, agent_id: &AgentId, kernel: &Arc<Kernel>, rec
 fn boot_kind(agent_id: &AgentId, kernel: &Kernel) -> Result<String, Value> {
     // Idempotent only while the transport is OPEN — a closed leg is
     // rebuilt in place.
-    if let Some(existing) = BRIDGES.lock().get(agent_id).cloned() {
+    if let Some(existing) = bridges(kernel).lock().get(agent_id).cloned() {
         if !existing.transport.closed() {
             return Err(json!({"already": true, "transport": existing.transport_kind}));
         }
@@ -786,15 +783,13 @@ fn boot_ws<'a>(
     })
 }
 
-/// The relay legs whose boot is reading its password: what each later boot of the
-/// same leg runs with the first one's answer (one dial per leg, never two).
-static RELAY_BOOTING: OnceLock<Mutex<HashMap<AgentId, Vec<BootDone>>>> = OnceLock::new();
+/// The relay legs of one kernel whose boot is reading its password: what each later boot of the
+/// same leg runs with the first one's answer (one dial per leg, never two). Kept ON the kernel.
+#[derive(Default)]
+struct RelayBooting(Mutex<HashMap<AgentId, Vec<BootDone>>>);
 
-fn relay_booting() -> std::sync::MutexGuard<'static, HashMap<AgentId, Vec<BootDone>>> {
-    RELAY_BOOTING
-        .get_or_init(|| Mutex::new(HashMap::new()))
-        .lock()
-        .expect("relay booting poisoned")
+fn relay_booting(kernel: &Kernel) -> Arc<RelayBooting> {
+    kernel.extension::<RelayBooting>("bridge.relay_booting")
 }
 
 /// A relay leg's `boot`, as STEPS (#795): the transport's eager dial reads the
@@ -815,7 +810,8 @@ async fn boot_relay(agent_id: &AgentId, kernel: &Arc<Kernel>, done: BootDone) {
         None => {}
     }
     {
-        let mut booting = relay_booting();
+        let on_kernel = relay_booting(kernel);
+        let mut booting = on_kernel.0.lock().expect("relay booting poisoned");
         if let Some(joiners) = booting.get_mut(agent_id) {
             joiners.push(done);
             return;
@@ -832,7 +828,7 @@ async fn boot_relay(agent_id: &AgentId, kernel: &Arc<Kernel>, done: BootDone) {
                     Ok(t) => booted(Family::Relay, &id, &k, kind.clone(), t, HashSet::new()).await,
                     Err(e) => json!({"error": format!("bridge: {kind} boot failed: {e}")}),
                 };
-                let joiners = relay_booting().remove(&id).unwrap_or_default();
+                let joiners = relay_booting(&k).0.lock().expect("relay booting poisoned").remove(&id).unwrap_or_default();
                 for j in joiners {
                     let again = if v.get("error").is_none() {
                         json!({"already": true, "transport": kind})
@@ -903,7 +899,7 @@ fn booted<'a>(
         });
         *state.read_task.lock().await = Some(task_id);
 
-        BRIDGES.lock().insert(agent_id.clone(), Arc::clone(&state));
+        bridges(kernel).lock().insert(agent_id.clone(), Arc::clone(&state));
 
         // The watches the dropped link held, asked for again on this one. A failed
         // send is the link dropping already: the read loop sees it and redials.
@@ -1063,7 +1059,7 @@ fn own_guid(kernel: &Kernel) -> Option<String> {
 }
 
 async fn shutdown_reply(agent_id: &AgentId, kernel: &Arc<Kernel>) -> Value {
-    let removed = BRIDGES.lock().remove(agent_id);
+    let removed = bridges(kernel).lock().remove(agent_id);
     let Some(state) = removed else {
         return json!({"stopped": true, "reason": "not running"});
     };
@@ -1099,7 +1095,7 @@ async fn forward_core(
     mut inner: Value,
     body: Option<Blob>,
 ) -> Option<(Value, Option<Blob>)> {
-    let state = match BRIDGES
+    let state = match bridges(kernel)
         .lock()
         .get(agent_id)
         .cloned()
@@ -1180,8 +1176,8 @@ async fn forward_core(
 /// `watch_remote` / `unwatch_remote`: send `{type:"watch"|"unwatch",
 /// src:target}` over the transport. Inbound `event` frames arrive via
 /// the read loop and are re-emitted on this bridge agent's inbox.
-async fn watch_remote_reply(agent_id: &AgentId, target: &str, kind: &str) -> Value {
-    let state = match BRIDGES
+async fn watch_remote_reply(agent_id: &AgentId, target: &str, kind: &str, kernel: &Kernel) -> Value {
+    let state = match bridges(kernel)
         .lock()
         .get(agent_id)
         .cloned()
@@ -1756,7 +1752,7 @@ async fn redial(
         if !wait.is_zero() {
             tokio::time::sleep(wait).await;
         }
-        let current = BRIDGES.lock().get(agent_id).cloned();
+        let current = bridges(kernel).lock().get(agent_id).cloned();
         if !current.is_some_and(|c| Arc::ptr_eq(&c, dropped)) {
             return;
         }

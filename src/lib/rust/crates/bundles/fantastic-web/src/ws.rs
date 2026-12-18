@@ -422,7 +422,7 @@ pub(crate) async fn ws_loop(
     }
 
     // THE PEER HALF — a dialing kernel's address on the host, once it says hello.
-    let mut peer = peer::PeerLink::new(&state.kernel, client_id.0.clone());
+    let mut peer = peer::PeerLink::new(client_id.0.clone());
 
     let mut ping = tokio::time::interval(PING_INTERVAL);
     ping.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);

@@ -12,7 +12,8 @@ import { mountDock } from "./dock_view.js";
 /** The strip at the canvas's top the view switch sits in. */
 const STRIP = 28;
 
-/** The page's dock: `o` is {ws, canvas, store, el, cells(), ask(payload), toast(text), embed(id, el), land(items, x, y), redraw(), tell(marks)}. */
+/** The page's dock: `o` is {ws, canvas, store, el, cells(), ask(payload), toast(text), embed(id, el), land(items, x, y), redraw(), tell(marks), group()}
+ *  (`group()`: the canvas's `group` preset, the record a new view group is made from). */
 export function createDocking(o) {
   const dnd = createDnd();
   let book = new Map();
@@ -69,9 +70,9 @@ export function createDocking(o) {
       }
     }
   };
-  const drop = (id, target, zone) => {
+  const drop = async (id, target, zone) => {
     if (cols !== null && members(cols.tree).includes(id) && members(cols.tree).includes(target)) return cols.edit(insert(cols.tree, target, zone, id));
-    return run(dropSteps(docked, o.cells(), id, target, zone));
+    return run(dropSteps(docked, o.cells(), id, target, zone, await o.group()));
   };
 
   // ─── what the canvas feeds it: a frame's box, a cell head's drag, a tree row's drag ───

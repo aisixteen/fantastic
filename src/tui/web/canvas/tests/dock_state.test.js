@@ -41,8 +41,10 @@ test("the target under a point: the smallest box holding it, never the dragged o
   assert.equal(pickTarget([{ id: "z", rect: { x: 0, y: 0, width: 0, height: 5 } }], { x: 0, y: 0 }, null), null);
 });
 
+const PRESET = { handler_module: GROUP, display_name: "group" };
+
 test("a first drop of one cell on another makes a group at the target's place; the members are named, not moved", () => {
-  const steps = dropSteps(new Map(), cells("a", "b"), "a", "b", "right");
+  const steps = dropSteps(new Map(), cells("a", "b"), "a", "b", "right", PRESET);
   assert.equal(steps.length, 1);
   const [s] = steps;
   assert.equal(s.kind, "create");
@@ -52,6 +54,12 @@ test("a first drop of one cell on another makes a group at the target's place; t
   assert.deepEqual(members(s.layout), ["b", "a"]);
   assert.equal(s.payload.record.layout, s.layout);
   assert.equal(s.payload.type, "create");
+  assert.equal(s.payload.record.display_name, "group", "the record is the preset's");
+});
+
+test("with no group preset a first drop makes nothing and says why", () => {
+  const steps = dropSteps(new Map(), cells("a", "b"), "a", "b", "right", null);
+  assert.deepEqual(steps.map((s) => s.kind), ["say"]);
 });
 
 test("a drop on a member of a group docks into that group; from another group it leaves that first", () => {
