@@ -3,7 +3,7 @@
 //!
 //! Why whole product: a real model makes a script, an exec agent and a UI wired both ways, and the score is by clicking in a real browser.
 
-use fantastic_e2e::browser::rig::{ask, Rig};
+use fantastic_e2e::browser::rig::{ask_seeded, Rig};
 use fantastic_e2e::cdp::Page;
 use fantastic_e2e::probe::{Ctx, Probe};
 use fantastic_e2e::ui::Ui;
@@ -129,7 +129,7 @@ async fn drive(rig: &mut Rig, t0: SystemTime) -> Result<(Map<String, Value>, Val
     let (p1, p2, quiet) = (lim("pass1_seconds"), lim("pass2_seconds"), lim("quiet_seconds"));
     let rp = rig.page(1900, 1100, &[]).await?;
     // pass 1: its limit, less pass 2 and both passes' clicks
-    let (done1, said1) = ask(rig, &rp, 250, 300, ASK, p1, quiet).await?;
+    let (done1, said1) = ask_seeded(&rp, ASK, p1, quiet).await?;
     // the made scripts land on disk: the project's file events wake each read (10 s is the guard)
     fantastic_e2e::fswatch::until(&rig.proj, || !made_script(rig, t0).is_empty(), 10.0).await;
     let scripts = made_script(rig, t0);
@@ -170,7 +170,7 @@ async fn main(ctx: Ctx) -> Result<Outcome> {
     rig.build(&[], None).await?;
     let record = rig.plug_record();
     rig.make_home(Some(&record), "plug")?;
-    rig.init(&[], &[], false).await?;
+    rig.init_with_chat((250, 300), &json!({}), &[], &[]).await?;
     let t0 = SystemTime::now();
     let res = drive(&mut rig, t0).await;
     rig.stop().await;

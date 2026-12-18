@@ -5,7 +5,7 @@
 //! Why whole product: a real model builds a calculator behind a seeded panel, and the harness presses every button in a real browser.
 
 use fantastic_e2e::browser::canvas::page_call;
-use fantastic_e2e::browser::rig::{ask, Rig, FOLDER};
+use fantastic_e2e::browser::rig::{ask_seeded, exec_line, Rig, FOLDER};
 use fantastic_e2e::cdp::Page;
 use fantastic_e2e::probe::{Ctx, Probe};
 use fantastic_e2e::ui::Ui;
@@ -408,7 +408,7 @@ async fn drive(rig: &mut Rig) -> Result<Driven> {
     });
     let total = rig.limits["total_seconds"].as_f64().unwrap_or(0.0);
     let quiet = rig.limits["quiet_seconds"].as_f64().unwrap_or(0.0);
-    let asked = ask(rig, &rp, 250, 300, ASK, total, quiet).await;
+    let asked = ask_seeded(&rp, ASK, total, quiet).await;
     sampler.abort();
     let (done, said) = asked?;
     rp.settled().await?; // the made panel's frame has loaded and drawn
@@ -444,7 +444,7 @@ async fn main(ctx: Ctx) -> Result<Outcome> {
     rig.build(&[], None).await?;
     let record = rig.plug_record();
     rig.make_home(Some(&record), "plug")?;
-    rig.init(&[], &[(FOLDER.to_string(), exec_record())], false).await?;
+    rig.init_with_chat((250, 300), &json!({"calc_exec": exec_line()}), &[], &[(FOLDER.to_string(), exec_record())]).await?;
     rig.panel("calc", "calc", [700, 60, 520, 300], &renderer(), VERBS, PROGRAM, &panel_line()).await?;
 
     let res = drive(&mut rig).await;
