@@ -7458,8 +7458,8 @@ async fn a_peer_cannot_mark_its_message_a_notice() {
 
 /// ONE CALL FORM (#528): a send written without `<routing>` (`title`, `type` and the
 /// verb's arguments directly in the call) is refused by the parser, with the routing
-/// form; nothing reaches the target. The send before it, in the routing form, runs (an
-/// answer ends at its first bad block, #1252).
+/// form; nothing reaches the target. The send after it, in the routing form, runs (a bad
+/// block ends nothing, #1252).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_inline_send_is_refused_and_nothing_reaches_the_target() {
     struct Store(Arc<std::sync::Mutex<Vec<String>>>);
@@ -7526,7 +7526,7 @@ async fn an_inline_send_is_refused_and_nothing_reaches_the_target() {
         &backend,
         vec![
             pass(format!(
-                "{}\n{create}",
+                "{create}\n{}",
                 crate::tests::call_text("send", &ping)
             )),
             pass("saw it {\"name\":\"done\",\"arguments\":{}}"),

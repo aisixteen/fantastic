@@ -297,18 +297,39 @@ fn an_xml_call_with_a_stray_brace_is_told_alone_and_the_other_runs() {
     assert!(slips.ends_with("The other call of this answer ran — its reply is in this batch; do not write it again."), "{slips}");
 }
 
-/// A bad block in the middle: the calls before it run; the break and what follows it are
-/// told, and nothing after the break runs (owner, 2026-12-18: the calls before the break).
+/// A bad block in the middle: the calls before and after it run in their written order,
+/// and only the bad one is told (owner, 2026-12-18: good, bad, good runs both good ones).
 #[test]
-fn the_calls_after_a_bad_block_do_not_run() {
+fn the_good_calls_run_in_their_written_order_around_a_bad_one() {
     let bad = xml_send_stray("x");
     let r = read(&format!("{}{bad}{}", xml_send("a"), xml_send("c")), of(XML_ID));
     let calls = calls_of(Grammar::shipped(), &r.text);
-    assert_eq!(calls.len(), 1, "{r:?}");
-    assert!(format!("{calls:?}").contains("\"a\""), "{calls:?}");
-    let slips = r.slips.expect("the break is told");
+    assert_eq!(calls.len(), 2, "{r:?}");
+    assert!(calls[0].arguments.clone().into_iter().map(|(_, v)| v.to_string()).collect::<String>().contains("\"a\"") && calls[1].arguments.clone().into_iter().map(|(_, v)| v.to_string()).collect::<String>().contains("\"c\""), "{calls:?}");
+    let slips = r.slips.expect("the bad block is told");
+    assert_eq!(slips.matches("[malformed call").count(), 1, "{slips}");
     assert!(slips.contains("\"payload\"") && slips.contains("`}`"), "{slips}");
-    assert!(slips.ends_with("The other call of this answer ran — its reply is in this batch; do not write it again."), "{slips}");
+    assert!(slips.contains("The other 2 calls of this answer ran"), "{slips}");
+}
+
+/// The same in every form, each answer written by its own renderer and read as the chat
+/// reads it (the settle's cut, then the read): a good call, a call no tool is named by, a
+/// good call — both good ones run, the bad one is told.
+#[test]
+fn every_form_runs_the_good_calls_around_a_bad_one() {
+    let g = Grammar::shipped();
+    let to = |t: &str| call_of("send", json!({"routing": {"target_id": t}, "payload": {"type": "reflect"}}));
+    for id in crate::dialect::ids() {
+        let d = crate::model_format::of(id);
+        let one = |c: Call| (d.dialect.render)(&[c]).expect("renders") + "\n";
+        let t = format!("{}{}{}", one(to("a")), one(call_of("nope", json!({}))), one(to("c")));
+        let r = read(crate::model_format::end::settle(&t, d).0, d);
+        let calls = calls_of(g, &r.text);
+        assert_eq!(calls.len(), 2, "{id}: {r:?}");
+        assert!(format!("{:?}", calls[0]).contains("\"a\"") && format!("{:?}", calls[1]).contains("\"c\""), "{id}: {calls:?}");
+        let slips = r.slips.as_ref().unwrap_or_else(|| panic!("{id}: the bad block is told: {r:?}"));
+        assert!(slips.contains("The other 2 calls of this answer ran"), "{id}: {slips}");
+    }
 }
 
 /// Our form, five calls, the fifth with a payload that is not JSON: four run, one is told.

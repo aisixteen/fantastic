@@ -721,6 +721,43 @@ pub(crate) fn block_end(d: &Dialect, text: &str, start: usize) -> Option<usize> 
         .min()
 }
 
+/// The call blocks of `text` at its top level, in written order: (start, end) of each. A
+/// block that starts at its own opener (our JSON value, a native block) ends where
+/// [`block_end`] puts it, so a call quoted inside one of its values opens no block of its
+/// own; with no closer after it in the text (a form whose block ends with its message), at
+/// the next block start. A call inside a section of calls ends at the section's end or
+/// where the next one starts, whichever comes first, the last one at the end of `text`.
+/// The second value: where the last block, at its own opener, starts when its end never
+/// arrives (its boundaries cannot be read) and it does not read to the end of `text`
+/// either (an XML call closed on itself does); it is in no block.
+pub(crate) fn top_blocks(d: &Dialect, text: &str) -> (Vec<(usize, usize)>, Option<usize>) {
+    let starts = (d.starts)(text);
+    let openers = native_blocks(d.grammar);
+    let own = |s: usize| d.id == DEFAULT_ID || openers.iter().any(|(open, _)| text[s..].starts_with(open));
+    let (mut blocks, mut from) = (Vec::new(), 0usize);
+    for (i, &s) in starts.iter().enumerate() {
+        if s < from {
+            continue;
+        }
+        let next = starts.get(i + 1).copied();
+        let end = match (own(s), block_end(d, text, s)) {
+            (true, Some(e)) => e,
+            // a native form whose block ends with its message (no closer in the text): at
+            // the next start
+            (true, None) => match next.filter(|_| d.id != DEFAULT_ID) {
+                Some(n) => n,
+                None if (d.parse)(&text[s..]).is_ok_and(|(_, calls)| !calls.is_empty()) => text.len(),
+                None => return (blocks, Some(s)),
+            },
+            // inside a section: at the section's end or the next call, whichever comes first
+            (false, e) => e.into_iter().chain(next).min().unwrap_or(text.len()),
+        };
+        blocks.push((s, end));
+        from = end;
+    }
+    (blocks, None)
+}
+
 /// Whether `text` holds the closer of a native call block ([`native_blocks`]).
 #[cfg(test)]
 pub(crate) fn closes_block(g: &Grammar, text: &str) -> bool {

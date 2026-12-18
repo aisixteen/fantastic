@@ -149,20 +149,41 @@ fn verdict(blocks: Vec<String>, ran: usize) -> (Option<String>, Option<String>, 
     (None, Some(crate::call_check::ran_reports(blocks, ran).join("\n\n")), Some(whole))
 }
 
-/// A whole answer the dialect's parser refused: the calls BEFORE the break run (owner,
-/// 2026-12-18). The break is the last call block start before which the answer still
-/// reads whole; a start inside a block (a call quoted in a value) is none, as the text up
-/// to it does not read. (The prose and the calls before the break, the break's start, and
-/// its fault: the text from the break read alone, or the whole answer's fault when that
-/// reads.) `None` when no call reads before the break (the answer is then reported whole,
-/// from its first block start).
-fn by_block(d: &Dialect, answer: &str, whole: &str) -> Option<(String, Vec<dialect::Call>, (usize, String))> {
-    let (at, (prose, calls)) = (d.starts)(answer).into_iter().rev().find_map(|s| (d.parse)(&answer[..s]).ok().map(|r| (s, r)))?;
-    if calls.is_empty() {
-        return None;
+/// A whole answer the dialect's parser refused, read block by block (owner, 2026-12-18:
+/// a good call, a bad one and a good one run both good ones, and the bad one is told).
+/// Each top-level block ([`dialect::top_blocks`]: a call quoted inside a value opens none)
+/// is parsed alone, from its start to the next one's. Only a PARSER BREAK limits what runs
+/// to the calls before it: a block whose end never arrives (its boundaries cannot be read),
+/// or, when every block reads alone and the whole answer still does not, the last block
+/// start before which the answer reads whole — the block told as the break never runs.
+/// The prose, the calls that read, and the blocks that did not (their start, end and
+/// fault). `None` when no call reads (the answer is then reported whole, from its first
+/// block start).
+fn by_block(d: &Dialect, answer: &str, whole: &str) -> Option<(String, Vec<dialect::Call>, Vec<(usize, usize, String)>)> {
+    let (blocks, broken) = dialect::top_blocks(d, answer);
+    let first = blocks.first().map(|b| b.0).or(broken)?;
+    let mut prose = answer[..first].to_string();
+    let (mut calls, mut faults) = (Vec::new(), Vec::new());
+    for (i, &(at, _)) in blocks.iter().enumerate() {
+        let end = blocks.get(i + 1).map(|b| b.0).or(broken).unwrap_or(answer.len());
+        match (d.parse)(&answer[at..end]) {
+            Ok((p, cs)) => {
+                prose.push_str(&p);
+                calls.extend(cs);
+            }
+            Err(fault) => faults.push((at, end, fault)),
+        }
     }
-    let fault = (d.parse)(&answer[at..]).err().unwrap_or_else(|| whole.to_string());
-    Some((prose, calls, (at, fault)))
+    if let Some(at) = broken {
+        let fault = (d.parse)(&answer[at..]).err().unwrap_or_else(|| whole.to_string());
+        faults.push((at, answer.len(), fault));
+    } else if faults.is_empty() {
+        // every block reads alone: the break is where the answer stops reading whole
+        let (at, (p, cs)) = blocks.iter().rev().find_map(|&(s, _)| (d.parse)(&answer[..s]).ok().map(|r| (s, r)))?;
+        let fault = (d.parse)(&answer[at..]).err().unwrap_or_else(|| whole.to_string());
+        (prose, calls, faults) = (p, cs, vec![(at, answer.len(), fault)]);
+    }
+    (!calls.is_empty()).then_some((prose, calls, faults))
 }
 
 /// The 1-based line and column of `start` in `raw`.
@@ -244,12 +265,12 @@ fn theirs_guarded(raw: &str, d: &Dialect, bound: bool) -> Read {
     // THE CUT (owner, 2026-12-03): the provider stopped at its output bound AND a tool
     // marker of the dialect stands after the last call it could read
     let cut = if bound { cut_of(&answer, d, &parsed) } else { None };
-    // A refused parse of an answer of several blocks: the calls before the break are kept,
-    // the rest is reported from where the break starts
+    // A refused parse of an answer of several blocks: each block is read alone; the ones that
+    // read are kept, the others are reported, each from where it starts
     let parsed = match parsed {
         Err(fault) if cut.is_none() => match by_block(d, &answer, &fault) {
-            Some((prose, calls, (at, f))) => {
-                blocks.push(malformed(d, &f, &answer, at, answer.len(), None));
+            Some((prose, calls, faults)) => {
+                blocks.extend(faults.iter().map(|(at, end, f)| malformed(d, f, &answer, *at, *end, None)));
                 Ok((prose, calls))
             }
             None => Err(fault),
