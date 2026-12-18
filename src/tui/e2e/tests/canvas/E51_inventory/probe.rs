@@ -1,4 +1,4 @@
-//! E51 inventory — self-description of a big canvas (dara-sized).
+//! E51 inventory — self-description of a big canvas (about 30 cells).
 //!
 //! Why whole product: a real model describes a 27-cell canvas by `reflect` and its per-kind counts are exact; the cells are drawn in a real browser.
 

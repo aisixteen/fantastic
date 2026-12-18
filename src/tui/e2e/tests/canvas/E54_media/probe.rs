@@ -1,4 +1,4 @@
-//! E54 media — a served video and an AudioContext, as gaus_arta's final cuts and dawee's instruments.
+//! E54 media — a served video and an AudioContext, as video cuts and WebAudio instruments.
 //!
 //! Why whole product: a real browser plays a served video and starts an AudioContext through the canvas's deny-all file leg.
 

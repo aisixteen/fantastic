@@ -19,21 +19,21 @@ with `src/tui/e2e/wipe.sh`.
 
 | id | capability | inferred from | kind |
 |---|---|---|---|
-| E41 `deck_order` | read a two-language deck: order + the gap | gaus_arta, unified_vis | live |
+| E41 `deck_order` | read a two-language deck: order + the gap | bilingual slide decks | live |
 | E42 `lay_out` | arrange cells into an ordered row | every project | live |
-| E43 `make_panel` | author a working calculator panel | dara flows, gaus calculator | live |
-| E44 `bus_wire` | per-pair emit wiring, one source left unwired | dawee instruments → mixer | live |
-| E45 `run_service` | start / report / stop a server through exec | dara Compose Control, terminals | live |
-| E46 `embed_live` | frame a running service in a panel | dara :3001 / :8000 / :3002 | live |
-| E47 `pdf_panel` | show a served PDF through a deny-all file leg | dara PRD / patent / mockups | live |
-| E48 `set_scene` | set the singleton background (stays locked) | dara sunset, unified_vis motif | live |
+| E43 `make_panel` | author a working calculator panel | flow docs, a calculator panel | live |
+| E44 `bus_wire` | per-pair emit wiring, one source left unwired | instruments → mixer | live |
+| E45 `run_service` | start / report / stop a server through exec | a compose control panel, terminals | live |
+| E46 `embed_live` | frame a running service in a panel | live web apps as panels | live |
+| E47 `pdf_panel` | show a served PDF through a deny-all file leg | PDF docs as panels | live |
+| E48 `set_scene` | set the singleton background (stays locked) | a GL background | live |
 | E49 `terminal_task` | answer from a canvas terminal (git) | the terminals | live |
 | E50 `remember` | tell a fact → restart → reopen the dialog → recall | the html chat view | live |
-| E51 `inventory` | inventory a 27-cell canvas by kind, bounded calls | dara (33 cells) | live |
-| E52 `hydrate_scale` | 300 cells render within the bound | the dara 55 s regression | scripted |
+| E51 `inventory` | inventory a 27-cell canvas by kind, bounded calls | a large canvas (~30 cells) | live |
+| E52 `hydrate_scale` | 300 cells render within the bound | a 55 s load regression | scripted |
 | E53 `panel_types` | every kind renders and survives reloads | all | scripted |
-| E54 `media` | video + audio play, before and after a reload | gaus final cuts, dawee WebAudio | scripted |
-| E55 `dev_surface` | an AI builds a reactive dev surface (controls, logs, app, status) | dara Compose + terminals + webapp | live |
+| E54 `media` | video + audio play, before and after a reload | video cuts, WebAudio | scripted |
+| E55 `dev_surface` | an AI builds a reactive dev surface (controls, logs, app, status) | compose control + terminals + webapp | live |
 | E56 `dev_reactive` | a reference dev surface reacts to build / run / stop / edit | same | scripted |
 | E58 `prototype` | from an EMPTY canvas: a script, the exec agent that runs it, Start/Stop + a live log wired both ways; then a change (count by 10, the last value big) — scored by clicking | owner 2026-10-04: yes/no for the prototyping flow (a garage, no packaging) | live |
 | E59 `calc` | behind a SEEDED six-button panel (det, factor, simpson, roots, fib_mod, gcd_lcm) the AI writes `calc.py` + its own `test_calc.py` in one ask; scored by its tests, hidden vectors per function and every button | owner 2026-10-07: can the model write good multi-function code and test it |
