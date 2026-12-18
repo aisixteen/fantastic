@@ -40,6 +40,21 @@ pub struct Schedule {
     #[serde(default)]
     #[schemars(schema_with = "positive_seconds")]
     pub fire_timeout: Option<serde_json::Number>,
+    /// A check the tick sends first: the schedule fires only when its reply is non-empty.
+    #[serde(default)]
+    pub only_if: Option<OnlyIf>,
+}
+
+/// The call a schedule's tick makes before it fires.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct OnlyIf {
+    /// The agent the check calls.
+    #[schemars(length(min = 1))]
+    pub target: String,
+    /// The check itself: an object whose `type` is any verb `target` answers, with that verb's arguments.
+    #[schemars(schema_with = "fantastic_kernel::verbs::call_with_type")]
+    pub payload: Map<String, Value>,
 }
 
 /// The shape every stored schedule has (what `schedule` writes): decoded strictly

@@ -6,3 +6,9 @@ unknown time zone {name}: {error}
 
 @@ tz_needs_at
 scheduler.schedule: `tz` is the time zone of `at`; give `at` too
+
+@@ only_if_failed
+scheduler {scheduler}: schedule {schedule} not fired, its only_if check failed: {why}
+
+@@ only_if_error_reply
+an error reply
