@@ -160,8 +160,13 @@ fn named_in(rows: &[Value], chain: &[usize]) -> (Vec<String>, Vec<String>) {
         })
         .collect::<Vec<_>>()
         .join("\n");
+    named(&text)
+}
+
+/// The files (at most 30) and identifiers (at most 20) `text` names.
+fn named(text: &str) -> (Vec<String>, Vec<String>) {
     let find = |re: &regex::Regex, cap: usize| -> Vec<String> {
-        re.find_iter(&text)
+        re.find_iter(text)
             .map(|m| m.as_str().to_string())
             .collect::<BTreeSet<_>>()
             .into_iter()
@@ -171,15 +176,19 @@ fn named_in(rows: &[Value], chain: &[usize]) -> (Vec<String>, Vec<String>) {
     (find(path_re(), 30), find(ident_re(), 20))
 }
 
-/// The ids and paths the members name that `summary` lacks: the STATE items it dropped.
-/// An id counts only with a letter AND a digit — a bare number or a word is not state.
-fn dropped_state(rows: &[Value], chain: &[usize], summary: &str) -> Vec<String> {
-    let (files, idents) = named_in(rows, chain);
+/// The ids and paths the summariser was given (`seen`, the members as [`chain_text`]
+/// cut them) that `summary` lacks: the STATE items it dropped. What the cut left out of
+/// a long row was never shown, so it is never asked for. An id counts only with a letter
+/// AND a digit — a bare number or a word is not state; a path only with a directory in it
+/// (`out/result.md`) — a bare name with an extension may be a word (`Node.js`).
+fn dropped_state(seen: &str, summary: &str) -> Vec<String> {
+    let (files, idents) = named(seen);
     let state_id = |s: &String| {
         s.chars().any(|c| c.is_ascii_digit()) && s.chars().any(|c| c.is_ascii_alphabetic())
     };
     files
         .into_iter()
+        .filter(|f| f.contains('/'))
         .chain(idents.into_iter().filter(state_id))
         .filter(|item| !summary.contains(item.as_str()))
         .collect()
@@ -384,7 +393,7 @@ pub(crate) fn summarize(
     }
     let mut got = estimate_one(&json!({"role": "user", "content": text}));
     let mut retries = 0usize;
-    let mut dropped = dropped_state(rows, chain, &text);
+    let mut dropped = dropped_state(&seen, &text);
     while cut || got > budget || !dropped.is_empty() {
         if retries == SUMMARY_RETRIES && !(cut || got > budget) {
             // Only STATE items missing after every retry: kept as is — the mechanical
@@ -427,7 +436,7 @@ pub(crate) fn summarize(
             text = again;
         }
         got = estimate_one(&json!({"role": "user", "content": text}));
-        dropped = dropped_state(rows, chain, &text);
+        dropped = dropped_state(&seen, &text);
     }
     match line {
         Some(title) => match body_only(&text) {
@@ -963,7 +972,32 @@ mod tests {
     #[test]
     fn bare_numbers_and_words_are_not_state_ids() {
         let rows = vec![json!({"role": "assistant", "id": 1, "content": "at 1700000000 the defaced page, id a1b2c3d4e5f6"})];
-        assert_eq!(dropped_state(&rows, &[0], ""), vec!["a1b2c3d4e5f6".to_string()]);
+        assert_eq!(dropped_state(&chain_text(&rows, &[0]), ""), vec!["a1b2c3d4e5f6".to_string()]);
+    }
+
+    /// A word with an extension is no path: only a name with a directory in it is
+    /// demanded in STATE.
+    #[test]
+    fn words_with_an_extension_are_not_state_paths() {
+        let rows = vec![json!({"role": "assistant", "id": 1, "content": "built on Node.js and Next.js, wrote out/result.md"})];
+        assert_eq!(dropped_state(&chain_text(&rows, &[0]), ""), vec!["out/result.md".to_string()]);
+    }
+
+    /// An id and a path in the middle of a long row, which the summariser's copy cuts
+    /// out, are not asked for: the summary is taken at once.
+    #[tokio::test]
+    async fn state_items_the_summariser_never_saw_are_not_asked_for() {
+        let pad = "word ".repeat(crate::constants::SUMMARY_INPUT_CAP / 5);
+        let rows = vec![
+            json!({"role": "user", "id": 1, "content": "goal"}),
+            json!({"role": "assistant", "id": 2, "content": format!("{pad} started task 0badcafe1234, wrote out/hidden.md {pad}")}),
+        ];
+        let seen = chain_text(&rows, &[0, 1]);
+        assert!(!seen.contains("0badcafe1234") && !seen.contains("out/hidden.md"), "the cut keeps the middle out");
+        let p = Scripted::new(&["T\n\nDONE: all\nSTATE: none"], 0);
+        let dp = Pass::for_test(p.clone());
+        summarize(&dp, &rows, &[0, 1], None).await.unwrap();
+        assert_eq!(p.asked.lock().unwrap().len(), 1, "no re-summarise for what was never shown");
     }
 
     #[tokio::test]
