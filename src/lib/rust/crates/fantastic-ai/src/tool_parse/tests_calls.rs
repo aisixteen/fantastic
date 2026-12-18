@@ -133,10 +133,16 @@ fn a_call_in_a_wrapper_is_not_dispatched() {
     for g in sets() {
         let call = render_call(g, &c(g, "done", json!({})));
         assert_eq!(calls_of(g, &call).len(), 1);
-        for wrapper in ["tool_call", "function_calls", "tool_use", "x"] {
+        // only the form's own markers wrap; any other tag is prose (#1243)
+        for wrapper in ["tool_call", "think"] {
             let text = format!("<{wrapper}>\n{call}\n</{wrapper}>");
             assert!(calls_of(g, &text).is_empty(), "{wrapper}");
             assert!(markup::scan(g, &text).iter().all(|s| s.wrapper.is_some()), "{wrapper}");
+        }
+        for prose in ["function_calls", "tool_use", "div", "x"] {
+            let text = format!("<{prose}>\n{call}\n</{prose}>");
+            assert_eq!(calls_of(g, &text).len(), 1, "{prose}");
+            assert!(markup::scan(g, &text).iter().all(|s| s.wrapper.is_none()), "{prose}");
         }
         // a tag closed before the call wraps nothing
         assert_eq!(calls_of(g, &format!("<b>x</b> {call}")).len(), 1);

@@ -107,7 +107,7 @@ fn a_tool_that_is_not_one_is_refused_by_name() {
 
 #[test]
 fn a_wrapped_call_is_refused() {
-    let raw = format!("<tool_use>\n{}\n</tool_use>", send("a", json!({"type": "status"})));
+    let raw = format!("<tool_call>\n{}\n</tool_call>", send("a", json!({"type": "status"})));
     let r = read(&raw, of(DEFAULT));
     assert!(r.bad.is_some(), "a call inside a wrapper is not dispatched");
 }

@@ -48,13 +48,21 @@ fn a_call_inside_a_wrapper_is_refused_with_the_bare_rewrite() {
     }
 }
 
-/// The wrapper is any tag, not a fixed list of names.
+/// A wrapper is one of the active form's own call markers (#1243): any other tag is prose,
+/// so a call after or inside it is dispatched and nothing is refused.
 #[test]
-fn a_call_inside_an_arbitrary_tag_is_refused() {
+fn a_tag_that_is_no_call_marker_is_prose() {
     for g in sets() {
-        let r = &check_ours(g, &format!("<foo>\n{SEND}\n</foo>"), 0)[0];
-        assert!(r.starts_with("[malformed call — nothing ran] line 1, col 1:\n  <foo>\n  ^~~~~ "), "{r}");
-        assert!(r.contains(&t(g, &format!("write it as:\n{SEND}"))), "{r}");
+        for prose in ["I see <div> here", "<foo>", "<function_calls>", "<tool_use>", "a < b and <b>bold"] {
+            let answer = t(g, &format!("{prose}\n{SEND}"));
+            assert_eq!(calls_of(g, &answer).len(), 1, "{prose}");
+            assert!(check_ours(g, &answer, 1).is_empty(), "{prose}: {:?}", check_ours(g, &answer, 1));
+            let alone = format!("{prose} and nothing else");
+            assert!(check_ours(g, &alone, 0).is_empty(), "{alone}: {:?}", check_ours(g, &alone, 0));
+        }
+        let wrapped = t(g, &format!("<foo>\n{SEND}\n</foo>"));
+        assert_eq!(calls_of(g, &wrapped).len(), 1);
+        assert!(check_ours(g, &wrapped, 1).is_empty());
     }
 }
 
@@ -98,7 +106,7 @@ fn a_native_models_call_in_our_form_is_reported_and_not_stored() {
 #[test]
 fn the_rewrite_is_in_the_models_own_dialect() {
     let qwen = by_id("qwen3");
-    let r = &check(&format!("<function_calls>{SEND}</function_calls>"), 0, qwen)[0];
+    let r = &check(&format!("<tool_call>{SEND}</tool_call>"), 0, qwen)[0];
     let own = (qwen.render)(&[crate::dialect::Call {
         name: "send".into(),
         arguments: json!({"routing": {"target_id": "files"}, "payload": {"type": "reflect"}}),
@@ -210,7 +218,7 @@ fn a_multibyte_line_keeps_the_caret_under_the_token() {
 #[test]
 fn an_empty_wrapper_gets_the_wrapper_report() {
     for g in sets() {
-        let r = check_ours(g, "<tool_call>\n<function_calls>\n<function_calls>\n</function_calls>", 0);
+        let r = check_ours(g, "<tool_call>\n<tool_call>\n<tool_call>\n</tool_call>", 0);
         assert_eq!(r.len(), 1, "{r:?}");
         assert!(r[0].starts_with("[malformed call — nothing ran] line 1, col 1:\n  <tool_call>\n  ^~~~~~~~~~~ "), "{}", r[0]);
         assert!(r[0].contains("`<tool_call>` holds no call"), "{}", r[0]);

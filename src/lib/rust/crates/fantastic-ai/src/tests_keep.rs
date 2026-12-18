@@ -7,12 +7,17 @@ use crate::constants::{AUTOFOLD_AT, KEEP_SUMMARY_MAX};
 
 const DONE: &str = "{\"name\":\"done\",\"arguments\":{}}";
 
+/// The chat's own text arrives (a tool reply is delivered by the chat to itself): only
+/// what the chat wrote is read for a `[reply to …]` header (#1243).
 async fn say(kernel: &Arc<Kernel>, agent: &AgentId, text: &str) {
-    let _ = crate::tests::settled(kernel, fantastic_kernel::test_support::send_settled(kernel, vec![Item::new(
+    let _ = crate::tests::settled(kernel, fantastic_kernel::test_support::as_agent(
+        agent.clone(),
+        fantastic_kernel::test_support::send_settled(kernel, vec![Item::new(
             agent.clone(),
             json!({"type": "send", "text": text, "client_id": "probe"}),
-        )]))
-        .await;
+        )]),
+    ))
+    .await;
 }
 
 async fn widen(kernel: &Arc<Kernel>, agent: &AgentId) {

@@ -308,7 +308,8 @@ impl Pass {
             last_send,
         };
         let (mut view, refused) = super::map::capture(|| self.state.render_cache.view_shared(self.decl, &self.own, &shown, &ctx));
-        let attempts: Vec<bool> = shown.iter().map(|s| s.attempt).collect();
+        // rows no one reads for a call form: a kept failed attempt, and any other sender's text
+        let unread: Vec<bool> = shown.iter().map(|s| s.attempt || s.is_other_senders(&self.own)).collect();
         // NO MODEL ID, NO DIALECT: the call form the model is taught follows its id, so a pass
         // that cannot name its model sends nothing (a quiet JSON form would change the system
         // block once the model is known, and with it the whole cached prefix). A chat with no
@@ -316,7 +317,7 @@ impl Pass {
         view.fault = self.no_model().or_else(|| {
             refused
                 .map(super::map::PassFault::Render)
-                .or_else(|| mixed_forms(self.decl, &view.messages, &attempts).map(super::map::PassFault::Mixed))
+                .or_else(|| mixed_forms(self.decl, &view.messages, &unread).map(super::map::PassFault::Mixed))
         });
         view
     }
@@ -607,13 +608,14 @@ pub(crate) async fn settled<T>(pass: &Pass, kernel: Option<&Arc<Kernel>>, helper
 
 /// ONE CALL FORM PER CONTEXT (owner, 2026-12-03): a mapped model is sent only its own
 /// dialect, an unmapped one only our JSON; anything else fails the pass. `Some(detail)` when
-/// a message breaks it: a mapped context holding a call of ours outside code, or an unmapped
+/// a message breaks it (`unread` rows are skipped): a mapped context holding a call of ours outside code, or an unmapped
 /// one whose system block or assistant rows hold a native call block.
-pub(crate) fn mixed_forms(decl: &super::Decl, messages: &[Value], attempts: &[bool]) -> Option<String> {
+pub(crate) fn mixed_forms(decl: &super::Decl, messages: &[Value], unread: &[bool]) -> Option<String> {
     let native = decl.dialect.id != crate::dialect::DEFAULT_ID;
     for (i, m) in messages.iter().enumerate() {
-        // a kept failed attempt is the model's own mistake, already answered by its re-ask
-        if attempts.get(i).copied().unwrap_or(false) {
+        // a kept failed attempt is the model's own mistake, already answered by its re-ask;
+        // another sender's text is plain text, never read as a call (#1243)
+        if unread.get(i).copied().unwrap_or(false) {
             continue;
         }
         let Some(text) = m.get("content").and_then(Value::as_str) else { continue };

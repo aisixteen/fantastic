@@ -26,3 +26,15 @@ const NATIVE: [(&str, &str); 8] = [
 pub(crate) fn native_blocks(g: &Grammar) -> Vec<(&str, &str)> {
     std::iter::once((g.call_open(), g.call_close())).chain(NATIVE).collect()
 }
+
+/// The openers of every marker the active form reads as a wrapper: its call blocks, its
+/// reasoning span and the bundled thought tags. A `<name>` that is none of these is prose
+/// (`<div>`), never a wrapper around a call.
+pub(crate) fn wrapper_openers(g: &Grammar) -> Vec<&str> {
+    native_blocks(g)
+        .into_iter()
+        .map(|(open, _)| open)
+        .chain(std::iter::once(g.think_open()))
+        .chain(THOUGHT_TAGS.iter().map(|(open, _)| *open))
+        .collect()
+}

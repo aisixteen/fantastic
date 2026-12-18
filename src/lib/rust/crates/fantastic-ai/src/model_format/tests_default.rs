@@ -192,7 +192,7 @@ fn bad_calls_are_reported_and_none_runs() {
     let good = render_call(Grammar::shipped(), &send(json!({"routing": {"target_id": "n"}, "payload": {"type": "reflect"}})));
     for bad in [
         "{\"name\": \"send\", \"arguments\": {oops}".to_string(),
-        format!("<tool_use>\n{good}\n</tool_use>"),
+        format!("<tool_call>\n{good}\n</tool_call>"),
         "{\"tool\": \"send\", \"parameters\": {\"routing\": {\"target_id\": \"n\"}, \"payload\": {\"type\": \"reflect\"}}}".to_string(),
     ] {
         let r = read(&bad, of(DEFAULT));

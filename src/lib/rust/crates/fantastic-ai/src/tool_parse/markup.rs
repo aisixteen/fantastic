@@ -157,13 +157,26 @@ fn closer(text: &str, from: usize, len: usize) -> Option<usize> {
     None
 }
 
+/// Whether the tag `<name>` is one of the active form's own markers (its call blocks and
+/// reasoning tags). Any other tag is prose.
+fn is_marker(g: &Grammar, name: &str) -> bool {
+    dialect::wrapper_openers(g).into_iter().any(|o| {
+        o.strip_prefix('<')
+            .and_then(|r| r.strip_suffix('>'))
+            .is_some_and(|n| n == name)
+    })
+}
+
 /// Walks the tags of `text[from..to]`: an open tag is pushed; a close pops the most
 /// recent open tag of its name, and whatever opened after it. A close with no open
 /// tag of its name is stray and does nothing. A self-closing tag is not opened.
-fn track(text: &str, from: usize, to: usize, open: &mut Vec<OpenTag>) {
+fn track(g: &Grammar, text: &str, from: usize, to: usize, open: &mut Vec<OpenTag>) {
     for c in tag_re().captures_iter(&text[from..to]) {
         let whole = c.get(0).expect("match");
-        let name = c.get(2).map_or("", |g| g.as_str());
+        let name = c.get(2).map_or("", |m| m.as_str());
+        if !is_marker(g, name) {
+            continue;
+        }
         if !c.get(1).map_or("", |g| g.as_str()).is_empty() {
             if let Some(i) = open.iter().rposition(|t| t.name == name) {
                 open.truncate(i);
@@ -199,8 +212,8 @@ impl Scanned {
 /// Every call-shaped stretch of `text` in document order ([`dialect::scan`]), each with the
 /// tag it sits inside.
 ///
-/// A call inside a wrapper is NOT dispatched. A wrapper is markup the model put around
-/// the call (`<tool_call>`, `<function_calls>`, any name); the call is refused and
+/// A call inside a wrapper is NOT dispatched. A wrapper is a marker of the active form the model put around
+/// the call (`<tool_call>`, `<function_calls>`); any other tag is prose; the call is refused and
 /// reported by [`crate::call_check`] until it is written at the top level. A tag closed
 /// before the call (`<b>x</b> {"name":…}`) wraps nothing.
 pub fn scan(g: &Grammar, text: &str) -> Vec<Scanned> {
@@ -210,7 +223,7 @@ pub fn scan(g: &Grammar, text: &str) -> Vec<Scanned> {
     let mut open: Vec<OpenTag> = Vec::new();
     let mut at = 0usize;
     for f in found {
-        track(&masked, at, f.start, &mut open);
+        track(g, &masked, at, f.start, &mut open);
         at = f.end;
         // a native call marker still open before it wraps it too (`<|tool_call>`,
         // `<|content_invoke_tool_json|>`, `<｜tool▁calls▁begin｜>`: no tag by the tag rule)
@@ -268,6 +281,6 @@ pub fn blank_found(text: &str, found: &[Found]) -> String {
 pub fn open_tags(g: &Grammar, text: &str) -> Vec<OpenTag> {
     let masked = code_masked(g, text);
     let mut open = Vec::new();
-    track(&masked, 0, masked.len(), &mut open);
+    track(g, &masked, 0, masked.len(), &mut open);
     open
 }

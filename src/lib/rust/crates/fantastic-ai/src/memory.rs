@@ -484,6 +484,8 @@ pub(crate) fn keep_check(self_id: &AgentId, kernel: &Kernel, of: i64) -> Result<
     let rows = chat_rows(cached_head(self_id, kernel).unwrap_or_default());
     let is_reply = rows.iter().any(|r| {
         r.get("role").and_then(Value::as_str) == Some("user")
+            // only a reply the chat wrote: a person's typed `[reply to …]` is plain text (#1243)
+            && r.pointer("/attributes/source").and_then(Value::as_str).is_none_or(|s| s == self_id.as_str())
             && crate::route::header::blocks(crate::grammar::Grammar::shipped(), r.get("content").and_then(Value::as_str).unwrap_or(""))
                 .into_iter()
                 .any(|b| crate::route::header::reply(crate::grammar::Grammar::shipped(), b).and_then(|t| t.pid) == Some(of))

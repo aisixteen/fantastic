@@ -99,7 +99,7 @@ pub(crate) async fn arrive_with<R, F, Fut>(
         crate::agent_loop::incoming_row(
             &m.text,
             id,
-            crate::agent_loop::incoming_parent(&m.text),
+            crate::agent_loop::incoming_parent(&m.text, &m.origin, self_id.as_str()),
             m.notice,
         ),
         m.attached.as_ref(),
@@ -369,20 +369,21 @@ fn unread_back(kernel: &Kernel, self_id: &AgentId, rows: &[Value]) -> usize {
             break;
         }
         let text = r.get("content").and_then(Value::as_str).unwrap_or_default();
-        // an ack of a message sent to an AI is stored, never woken on (Q2)
+        let origin = r
+            .pointer("/attributes/source")
+            .and_then(Value::as_str)
+            .unwrap_or(self_id.as_str());
+        // an ack of a message sent to an AI is stored, never woken on (Q2); read only on a
+        // row the chat wrote: a person's typed `[reply to …]` is plain text (#1243)
         if role != Some("user")
             || kind.is_some_and(|k| NOT_ARRIVALS.contains(&k))
-            || crate::route::is_ack_text(text)
+            || (origin == self_id.as_str() && crate::route::is_ack_text(text))
         {
             continue;
         }
         let Some(row_id) = r.get("id").and_then(Value::as_i64) else {
             continue;
         };
-        let origin = r
-            .pointer("/attributes/source")
-            .and_then(Value::as_str)
-            .unwrap_or(self_id.as_str());
         // the row keeps its sender, not its client: the sender stands as the client
         back.push(Arrival {
             row_id,

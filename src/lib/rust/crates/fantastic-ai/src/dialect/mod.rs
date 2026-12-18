@@ -26,7 +26,7 @@ use tool_parser::ParserFactory;
 use crate::grammar::Grammar;
 
 mod native;
-pub(crate) use native::native_blocks;
+pub(crate) use native::{native_blocks, wrapper_openers};
 use native::THOUGHT_TAGS;
 
 /// One call, pure JSON, AS WRITTEN: its names are the grammar's ([`Grammar`]).

@@ -192,6 +192,21 @@ impl Rig {
         assert!(crate::tests::settle(&self.kernel).await, "the agents never went quiet");
     }
 
+    /// One message the chat wrote itself (a tool reply it delivers to itself), then wait
+    /// until every agent is quiet: only such text is read for a `[reply to …]` header (#1243).
+    async fn say_as_chat(&self, text: &str) {
+        let me = self.agent.clone();
+        let r = crate::tests::settled(&self.kernel, fantastic_kernel::test_support::as_agent(
+            me.clone(),
+            fantastic_kernel::test_support::send_settled(&self.kernel, vec![Item::new(me, json!({"type": "send", "text": text, "client_id": "probe"}))]),
+        ))
+        .await
+        .remove(0)
+        .result;
+        assert!(r.get("error").is_none(), "{r}");
+        assert!(crate::tests::settle(&self.kernel).await, "the agents never went quiet");
+    }
+
     async fn rows(&self) -> Vec<Value> {
         self.verb(json!({"type": "rows"})).await["rows"].as_array().cloned().unwrap_or_default()
     }
@@ -1106,7 +1121,7 @@ async fn s23_a_keep_call_after_the_first_send_moves_no_byte() {
         )
         .await;
         rig.say("go").await;
-        rig.say(&large_reply(9)).await;
+        rig.say_as_chat(&large_reply(9)).await;
         rig.say("again").await;
         rig.say("and again").await;
         let reqs = assert_append_only(&rig.s, 1);
