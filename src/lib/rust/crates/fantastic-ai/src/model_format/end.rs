@@ -38,10 +38,11 @@ pub(crate) enum End {
     Repeat(String),
 }
 
-/// The answer's calls (read in OUR form) and whether it reads clean.
+/// The answer's calls (read in OUR form) and whether it reads clean (a bad block
+/// is no clean read, even when the answer's other calls run).
 fn calls(raw: &str, decl: &Decl) -> (Vec<ToolCall>, bool) {
     let r = read_at(raw, decl, false);
-    (calls_of(decl.dialect.grammar, &r.text), r.bad.is_none() && !r.open)
+    (calls_of(decl.dialect.grammar, &r.text), r.bad.is_none() && r.slips.is_none() && !r.open)
 }
 
 /// The first call that ends the answer in `calls`: (its index, why).

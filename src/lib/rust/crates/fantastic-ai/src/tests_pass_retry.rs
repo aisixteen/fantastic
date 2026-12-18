@@ -723,8 +723,8 @@ async fn retry_thinking() {
 }
 
 // T3
-/// Attempt 1 writes a good call then a bad one; attempt 2 the good call and a fixed one:
-/// the good call runs once, attempt 2's; nothing of attempt 1 is dispatched.
+/// Attempt 1 writes a good call then a bad one: the good call runs (once), the bad one is
+/// told back alone, and the next answer writes only the fixed one (#1252).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn failed_attempt_dispatches_nothing() {
     let tmp = TempDir::new().unwrap();
@@ -739,14 +739,14 @@ async fn failed_attempt_dispatches_nothing() {
             pass(format!(
                 "{call_b}\n{{\"name\":\"send\",\"arguments\":{{\"routing\":{{\"target_id\":\"kernel\"}},\"payload\":{{\"type\":\"ps\"}},\"extra\":1}}}}"
             )),
-            pass(format!("{call_b}\n{}", reflect())),
+            pass(reflect()),
             pass(DONE),
         ],
     );
     send_go(&kernel, &a).await;
     assert!(until_passes(&s, 3).await, "the replies never came back");
     assert!(crate::tests::settle(&kernel).await, "the agents never went quiet");
-    assert_eq!(fb.passes_served(), 1, "the peer ran once: attempt 2's call");
+    assert_eq!(fb.passes_served(), 1, "the peer ran once: attempt 1's good call");
     let replies = crate::tests::reply_rows(&kernel, &a).await;
     assert_eq!(
         replies.iter().filter(|r| r.contains("kernel reflect")).count(),
