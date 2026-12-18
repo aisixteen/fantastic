@@ -29,7 +29,7 @@
 //! apart from "no list".
 //!
 //! SEARCH keeps ram_store's semantics exactly — a case-insensitive SUBSTRING, then
-//! line by line — with the trigram index doing the candidate filter (`GLOB`), so a
+//! line by line — with the trigram index doing the candidate filter (`MATCH`), so a
 //! query of any length gives the same answer and one of three chars or more is
 //! answered by the index.
 //!
@@ -140,8 +140,9 @@ fn text_of(row: &Row) -> String {
 }
 
 /// The search index again from every stored row (once, for a database made before the index went contentless).
+/// The caller holds the transaction.
 fn reindex(c: &Connection) -> rusqlite::Result<()> {
-    c.execute_batch("BEGIN; DELETE FROM text_ids;")?;
+    c.execute_batch("DELETE FROM text_ids;")?;
     let all: Vec<(String, i64, String)> = {
         let mut st = c.prepare("SELECT owner, id, doc FROM rows")?;
         let found = st
@@ -153,7 +154,7 @@ fn reindex(c: &Connection) -> rusqlite::Result<()> {
     for (owner, rid, text) in all {
         db.index(&owner, rid, &text_of(&doc(&text)))?;
     }
-    c.execute_batch("COMMIT")
+    Ok(())
 }
 
 fn db_err(e: rusqlite::Error) -> Value {
@@ -398,7 +399,6 @@ impl Db<'_> {
         Ok(())
     }
 
-    /// ram_store `insert`: the caller validated every row and every ref.
     /// Put one row's lowercased text into the search index (which keeps trigrams, not the text).
     fn index(&self, owner: &str, rid: i64, text: &str) -> rusqlite::Result<()> {
         self.0.execute("INSERT INTO text_ids (owner, id) VALUES (?1, ?2)", params![owner, rid])?;
@@ -409,6 +409,7 @@ impl Db<'_> {
         Ok(())
     }
 
+    /// ram_store `insert`: the caller validated every row and every ref.
     fn insert(&self, owner: &str, rows: &[Row]) -> rusqlite::Result<()> {
         for row in rows {
             let Some(rid) = row.get("id").and_then(Value::as_i64) else {
@@ -828,12 +829,16 @@ impl SqliteStoreBundle {
             .ok()
             .filter(|sql| !sql.contains("contentless_delete"));
         if old_index.is_some() {
-            c.execute_batch("DROP TRIGGER IF EXISTS rows_text_gone; DROP TABLE text_idx;").map_err(db_err)?;
-        }
-        c.execute_batch(SCHEMA).map_err(db_err)?;
-        if old_index.is_some() {
             // A database whose index still holds its own copy of the text: built again, once.
-            reindex(&c).map_err(db_err)?;
+            // Drop, schema and re-insert are ONE transaction, so a failure rolls all back and the next open retries.
+            c.execute_batch("BEGIN; DROP TRIGGER IF EXISTS rows_text_gone; DROP TABLE text_idx;").map_err(db_err)?;
+            let done = c.execute_batch(SCHEMA).and_then(|()| reindex(&c)).and_then(|()| c.execute_batch("COMMIT"));
+            if let Err(e) = done {
+                let _ = c.execute_batch("ROLLBACK");
+                return Err(db_err(e));
+            }
+        } else {
+            c.execute_batch(SCHEMA).map_err(db_err)?;
         }
         let c = Arc::new(Mutex::new(c));
         conns(kernel)
@@ -1130,24 +1135,30 @@ impl SqliteStoreBundle {
                 }
                 ids.retain(|i| scope.contains(i));
             }
-            // THE INDEX picks the candidate rows (trigram GLOB = substring).
+            // THE INDEX picks the candidate rows (a trigram phrase MATCH = substring).
             let hits: HashSet<i64> = {
                 // The contentless index answers a phrase of three characters or more; a shorter
                 // query has no trigram to look up, so every row is a candidate and the line scan decides.
-                let (sql, arg) = if q.chars().count() >= 3 {
-                    (
-                        "SELECT t.id FROM text_ids t JOIN text_idx x ON x.rowid = t.rowid WHERE t.owner = ?1 AND x.text MATCH ?2",
-                        format!("\"{}\"", q.replace('"', "\"\"")),
-                    )
+                let found = if q.chars().count() >= 3 {
+                    let mut st = db
+                        .0
+                        .prepare_cached("SELECT t.id FROM text_ids t JOIN text_idx x ON x.rowid = t.rowid WHERE t.owner = ?1 AND x.text MATCH ?2")
+                        .map_err(db_err)?;
+                    let found = st
+                        .query_map(params![owner, format!("\"{}\"", q.replace('"', "\"\""))], |r| r.get::<_, i64>(0))
+                        .map_err(db_err)?
+                        .collect::<rusqlite::Result<HashSet<i64>>>()
+                        .map_err(db_err)?;
+                    found
                 } else {
-                    ("SELECT id FROM text_ids WHERE owner = ?1 AND ?2 = ?2", String::new())
+                    let mut st = db.0.prepare_cached("SELECT id FROM text_ids WHERE owner = ?1").map_err(db_err)?;
+                    let found = st
+                        .query_map(params![owner], |r| r.get::<_, i64>(0))
+                        .map_err(db_err)?
+                        .collect::<rusqlite::Result<HashSet<i64>>>()
+                        .map_err(db_err)?;
+                    found
                 };
-                let mut st = db.0.prepare_cached(sql).map_err(db_err)?;
-                let found = st
-                    .query_map(params![owner, arg], |r| r.get::<_, i64>(0))
-                    .map_err(db_err)?
-                    .collect::<rusqlite::Result<HashSet<i64>>>()
-                    .map_err(db_err)?;
                 found
             };
             let limit = usize::try_from(a.limit).unwrap_or(usize::MAX);

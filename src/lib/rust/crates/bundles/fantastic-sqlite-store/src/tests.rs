@@ -934,4 +934,46 @@ async fn an_index_that_kept_its_text_is_rebuilt_once_at_open_with_the_same_answe
     assert!(sql.contains("contentless_delete"), "{sql}");
     let n: i64 = c.query_row("SELECT COUNT(*) FROM text_ids", [], |r| r.get(0)).unwrap();
     assert_eq!(n, 2);
+    drop(c);
+    // a second open finds the new index and builds nothing again
+    let k = kernel(tmp.path());
+    add_store(&k, "mem.db");
+    assert_eq!(search_ids(&k, "ALPHA").await, vec![json!(1)]);
+    close_all(&k);
+    let c = Connection::open(&path).unwrap();
+    let n: i64 = c.query_row("SELECT COUNT(*) FROM text_ids", [], |r| r.get(0)).unwrap();
+    assert_eq!(n, 2);
+}
+
+#[tokio::test]
+async fn a_failed_index_rebuild_rolls_back_whole_and_the_next_open_retries() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let path = tmp.path().join("mem.db");
+    {
+        let c = Connection::open(&path).unwrap();
+        c.execute_batch(SCHEMA).unwrap();
+        c.execute_batch(
+            "DROP TRIGGER rows_text_gone; DROP TABLE text_idx;
+             CREATE VIRTUAL TABLE text_idx USING fts5 (text, tokenize = 'trigram case_sensitive 1');
+             CREATE TRIGGER rows_text_gone AFTER DELETE ON rows BEGIN
+               DELETE FROM text_ids WHERE owner = old.owner AND id = old.id;
+             END;
+             INSERT INTO rows (owner, id, doc) VALUES ('g1|alice', 1, '{\"id\":1,\"content\":\"Old Alpha\"}');
+             CREATE TRIGGER no_ids BEFORE INSERT ON text_ids BEGIN SELECT RAISE(ABORT, 'disk full'); END;",
+        )
+        .unwrap();
+    }
+    let k = kernel(tmp.path());
+    add_store(&k, "mem.db");
+    let r = call(&k, "mem", json!({"type": "search", "query": "alpha"}), Some("alice")).await;
+    assert!(r.get("reason").is_some(), "{r}");
+    close_all(&k);
+    let c = Connection::open(&path).unwrap();
+    let sql: String = c.query_row("SELECT sql FROM sqlite_master WHERE name = 'text_idx'", [], |r| r.get(0)).unwrap();
+    assert!(!sql.contains("contentless_delete"), "the failed rebuild left the old index in place: {sql}");
+    c.execute_batch("DROP TRIGGER no_ids").unwrap();
+    drop(c);
+    let k = kernel(tmp.path());
+    add_store(&k, "mem.db");
+    assert_eq!(search_ids(&k, "alpha").await, vec![json!(1)]);
 }
