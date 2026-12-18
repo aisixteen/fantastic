@@ -185,8 +185,11 @@ impl Kernel {
     /// (#1153). Run by the flush, ahead of its batches: when a new block was reserved
     /// since the bound was last written, the root's pending records are flushed now (not
     /// at the record writer's debounce), so a kill never lets an id the store holds be
-    /// handed out again. The bound the flush covers, or why it was not written (the
-    /// flush then stores nothing, and the flusher retries).
+    /// handed out again. The bound is marked saved only when the root's write LANDED:
+    /// a write the store refused, or one cut by the limit, is an error here, and the
+    /// record writer queues the root again (it is cancel-safe), so the next try writes
+    /// it. The bound the flush covers, or why it was not written (the flush then
+    /// stores nothing, and the flusher retries).
     async fn secure_bound(self: &Arc<Self>) -> Result<i64, Value> {
         let bound = self.rows.id_reserved();
         if bound <= self.exec.lock().durable_bound {
@@ -2056,5 +2059,170 @@ mod a_stop_over_a_stuck_store_tests {
         let k = kernel_with_rows_to_flush().await;
         k.hurry_shutdown();
         tokio::time::timeout(bound(), k.shutdown()).await.expect("the hurried stop ends within its bound");
+    }
+}
+
+#[cfg(test)]
+mod a_bound_not_written_tests {
+    use crate::test_support::declared_fixtures::store_verbs::Call;
+    use crate::test_support::{boot_root, register_root_loader, wire_fake_store, FakeStore};
+    use crate::{Agent, AgentId, BundleError, BundleRegistry, Handler, Kernel, Reply, StorageMode};
+    use serde_json::{json, Map, Value};
+    use std::path::{Path, PathBuf};
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Arc;
+    use tokio::sync::{Notify, Semaphore};
+
+    /// The fake file store, with the ROOT record's write failing (a full disk) or held until
+    /// `gate` is closed (a slow disk), as the test says.
+    struct RootStore {
+        inner: FakeStore,
+        fail: Arc<AtomicBool>,
+        hold: Arc<AtomicBool>,
+        gate: Arc<Semaphore>,
+        entered: Arc<Notify>,
+    }
+
+    #[async_trait::async_trait]
+    impl Handler for RootStore {
+        type Call = Call;
+        fn man(&self) -> &'static str {
+            "A test stand-in."
+        }
+        fn name(&self) -> &str {
+            "file_bridge"
+        }
+        fn verbs(&self) -> &'static [crate::Verb] {
+            crate::test_support::declared_fixtures::store_verbs::VERBS
+        }
+        fn record(&self) -> &'static crate::RecordDecl {
+            crate::fixture_record!()
+        }
+        async fn handle(&self, id: &AgentId, call: Call, k: &Arc<Kernel>) -> Result<Reply, BundleError> {
+            self.inner.handle(id, call, k).await
+        }
+        async fn handle_binary(
+            &self,
+            id: &AgentId,
+            call: Call,
+            body: Option<crate::Blob>,
+            k: &Arc<Kernel>,
+        ) -> Result<(Reply, Option<crate::Blob>), BundleError> {
+            let header = call.payload();
+            let root_write = header.get("type").and_then(Value::as_str) == Some("write_stream")
+                && header.get("path").and_then(Value::as_str).is_some_and(|p| p.starts_with("agent.yaml"));
+            if root_write && self.fail.load(Ordering::SeqCst) {
+                return Ok((Some(json!({"error": "no space left on device"})), None));
+            }
+            if root_write && self.hold.load(Ordering::SeqCst) {
+                self.entered.notify_one();
+                // closed ⇒ `Err` at once: the gate is open
+                let _ = self.gate.acquire().await;
+            }
+            self.inner.handle_binary(id, call, body, k).await
+        }
+    }
+
+    struct Disk {
+        k: Arc<Kernel>,
+        dir: PathBuf,
+        fail: Arc<AtomicBool>,
+        hold: Arc<AtomicBool>,
+        gate: Arc<Semaphore>,
+        entered: Arc<Notify>,
+    }
+
+    /// A started kernel whose root record is written through [`RootStore`] under `dir`, its
+    /// bound written once.
+    async fn disk_kernel(dir: &Path) -> Disk {
+        let (fail, hold) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(false)));
+        let (gate, entered) = (Arc::new(Semaphore::new(0)), Arc::new(Notify::new()));
+        let mut kernel = Kernel::with_storage(StorageMode::Disk { state_dir: dir.join(".fantastic"), work_dir: dir.to_path_buf() });
+        let mut reg = BundleRegistry::new();
+        register_root_loader(&mut reg);
+        reg.register(
+            "file_bridge.tools",
+            RootStore {
+                inner: FakeStore { root: dir.to_path_buf() },
+                fail: Arc::clone(&fail),
+                hold: Arc::clone(&hold),
+                gate: Arc::clone(&gate),
+                entered: Arc::clone(&entered),
+            },
+        );
+        kernel.bundles = reg;
+        let k = Arc::new(kernel);
+        let root = Agent::new(AgentId::from("kernel_state"), Some("kernel_state.tools".to_string()), None, Map::new(), dir.to_path_buf(), false);
+        crate::test_support::register(&k, Arc::clone(&root));
+        k.set_root(root);
+        boot_root(&k).await;
+        wire_fake_store(&k, dir).await;
+        // the bound goes to the root record, as `kernel_start` puts it there
+        let mut patch = Map::new();
+        patch.insert("next_id".to_string(), Value::from(k.rows.id_reserved()));
+        k.update(&AgentId::from("kernel_state"), patch);
+        k.flush_records().await;
+        k.exec.lock().started = true;
+        let first = k.secure_bound().await.expect("the first bound is written");
+        assert_eq!(next_id_on_disk(dir), first);
+        Disk { k, dir: dir.to_path_buf(), fail, hold, gate, entered }
+    }
+
+    /// The `next_id` the root record on disk holds.
+    fn next_id_on_disk(dir: &Path) -> i64 {
+        let text = std::fs::read_to_string(dir.join("agent.yaml")).expect("the root record");
+        text.lines()
+            .find_map(|l| l.strip_prefix("next_id:"))
+            .and_then(|v| v.trim().parse().ok())
+            .expect("next_id in the root record")
+    }
+
+    /// Mint until a new block is reserved; its bound.
+    fn new_block(k: &Kernel) -> i64 {
+        let before = k.rows.id_reserved();
+        while k.rows.id_reserved() == before {
+            k.mint_id();
+        }
+        k.rows.id_reserved()
+    }
+
+    /// #1153: a root record write the store refuses (a full disk) is not taken as saved:
+    /// the bound stays unmarked, and the next try writes the root again.
+    #[tokio::test]
+    async fn a_failed_root_write_leaves_the_bound_unsaved_and_the_next_try_writes_it() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let d = disk_kernel(tmp.path()).await;
+        d.fail.store(true, Ordering::SeqCst);
+        let bound = new_block(&d.k);
+        assert!(d.k.secure_bound().await.is_err(), "a refused root write is an error");
+        assert!(d.k.exec.lock().durable_bound < bound, "the bound is not marked saved");
+        assert!(next_id_on_disk(&d.dir) < bound);
+        d.fail.store(false, Ordering::SeqCst);
+        assert_eq!(d.k.secure_bound().await, Ok(bound), "the next try writes the root");
+        assert_eq!(d.k.exec.lock().durable_bound, bound);
+        assert_eq!(next_id_on_disk(&d.dir), bound);
+        d.k.shutdown().await;
+    }
+
+    /// #1153: a root write cut part way (a slow disk; the flush given up on) is not taken as
+    /// saved, and the record it took goes back on the queue: the next try writes it.
+    #[tokio::test]
+    async fn a_cut_root_write_leaves_the_bound_unsaved_and_the_next_try_writes_it() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let d = disk_kernel(tmp.path()).await;
+        d.hold.store(true, Ordering::SeqCst);
+        let bound = new_block(&d.k);
+        let cut = tokio::select! {
+            r = d.k.secure_bound() => Some(r),
+            () = d.entered.notified() => None,
+        };
+        assert!(cut.is_none(), "the root write is held: the try is cut mid-write");
+        assert!(d.k.exec.lock().durable_bound < bound, "the bound is not marked saved");
+        d.hold.store(false, Ordering::SeqCst);
+        d.gate.close();
+        assert_eq!(d.k.secure_bound().await, Ok(bound), "the next try writes the root again");
+        assert_eq!(d.k.exec.lock().durable_bound, bound);
+        assert_eq!(next_id_on_disk(&d.dir), bound);
+        d.k.shutdown().await;
     }
 }

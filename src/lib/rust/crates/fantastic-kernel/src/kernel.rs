@@ -493,11 +493,14 @@ impl Kernel {
     }
 
     /// Drain the record writer's dirty set NOW. A no-op
-    /// when no loader has booted (nothing is queued and nothing would land).
+    /// when no loader has booted (nothing is queued and nothing would land). A
+    /// write that did not land is said in the log and stays queued for the next drain.
     pub async fn flush_records(self: &Arc<Self>) {
         let w = self.record_writer.lock().expect("writer poisoned").clone();
         if let Some(w) = w {
-            w.flush(self).await;
+            if let Err(e) = w.flush(self).await {
+                crate::elog!("  [kernel] {e}");
+            }
         }
     }
 
