@@ -164,11 +164,16 @@ async fn pass_messages(kernel: &Arc<Kernel>, agent: &AgentId, starts: &str, text
         Duration::ZERO,
     );
     let _rx = rebind_backend_inbox(kernel, agent);
-    let reply = crate::tests::settled(kernel, fantastic_kernel::test_support::send_settled(kernel, vec![Item::new(
+    // a `[reply to …]` text is read as a header only on a row the chat wrote (#1243): it is sent as the chat
+    let sent = fantastic_kernel::test_support::send_settled(kernel, vec![Item::new(
             agent.clone(),
             json!({"type": "send", "text": text, "client_id": "c"}),
-        )]))
-        .await
+        )]);
+    let reply = if text.starts_with("[reply to") {
+        crate::tests::settled(kernel, fantastic_kernel::test_support::as_agent(agent.clone(), sent)).await
+    } else {
+        crate::tests::settled(kernel, sent).await
+    }
         .remove(0)
         .result;
     assert!(

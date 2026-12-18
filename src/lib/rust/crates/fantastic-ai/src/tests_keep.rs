@@ -568,10 +568,10 @@ async fn a_restart_while_the_summary_is_out_summarises_the_reply_once_after_it()
     let s = script(&agent, vec![pass("LOST-SUMMARY"), pass("AFTER-BOOT"), pass(DONE), pass(DONE)], Duration::ZERO);
     let gate = s.hold_next();
     // acked once stored: the pass it wakes is cut by the restart, so nothing waits for it
-    let sent = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+    let sent = fantastic_kernel::test_support::as_agent(agent.clone(), fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
             agent.clone(),
             json!({"type": "send", "text": large_reply(), "client_id": "probe"}),
-        )])
+        )]))
         .await
         .remove(0)
         .result;

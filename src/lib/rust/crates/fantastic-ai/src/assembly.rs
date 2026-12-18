@@ -575,7 +575,7 @@ pub(crate) fn assemble_read(
     let mut thoughts: Vec<Piece> = Vec::new();
     for r in rendered {
         let folded = if caching.folds() && r.res == "full" {
-            crate::history_view::autofold(&store, r.idx, &r.msg)
+            crate::history_view::autofold(&store, r.idx, &r.msg, self_id.as_str())
         } else {
             crate::history_view::Autofolded {
                 msg: r.msg,

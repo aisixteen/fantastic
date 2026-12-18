@@ -315,8 +315,8 @@ function store() {
     if (p["type"] === "inquiries") return { inquiries: [] };
     return {};
   };
-  const add = (role: string, head: string): void => {
-    rows.push({ id: rows.length + 1, role, head, kind: "msg" });
+  const add = (role: string, head: string, source?: string): void => {
+    rows.push({ id: rows.length + 1, role, head, kind: "msg", ...(source === undefined ? {} : { attributes: { source } }) });
   };
   return { rows, answer, add };
 }
@@ -358,7 +358,7 @@ test("a view mounted again on the same root draws new rows; the mount that went 
   assert.equal(pg.calls.length, before, "the gone mount asked nothing more");
 
   // another client's call stores a new row: the second mount draws it
-  st.add("user", "[from planner · msg 4] the plan is ready");
+  st.add("user", "[from planner · msg 4] the plan is ready", "planner");
   pg.emit({ type: "status", source: "lead", client_id: "web_other", phase: "thinking", detail: { send_id: "s9" } });
   pg.t.fire();
   await drain();
@@ -427,8 +427,8 @@ test("a chain of calls this view started keeps drawing the stored rows while its
   // the call's row (a send to the planner) and its reply are stored; the reply wakes the
   // next call AT ONCE, before this view reads the rows
   st.add("assistant", '{"name":"send","arguments":{"routing":{"target_id":"planner"},"payload":{"type":"send","text":"plan"}}}');
-  st.add("user", "[reply to 2 · send] ok");
-  st.add("user", "[from planner · msg 4] the plan is ready");
+  st.add("user", "[reply to 2 · send] ok", "lead");
+  st.add("user", "[from planner · msg 4] the plan is ready", "planner");
   ev({ type: "status", phase: "thinking", detail: { send_id: "b" } });
   ev({ type: "part_start", kind: "thinking", stream_id: "b1" });
   ev({ type: "part_delta", stream_id: "b1", text: "now the tests" });
@@ -456,7 +456,7 @@ test("a chain of calls this view started keeps drawing the stored rows while its
   ev({ type: "part_end", stream_id: "b2" });
   ev({ type: "status", phase: "done", detail: { send_id: "b", reason: "ok" } });
   st.add("assistant", "release planned");
-  st.add("user", "[from tester · msg 7] tests pass");
+  st.add("user", "[from tester · msg 7] tests pass", "tester");
   ev({ type: "status", phase: "thinking", detail: { send_id: "c" } });
   while (pg.t.fire() > 0) await drain();
   const shown = bubbles(pg.root);
@@ -550,7 +550,7 @@ test("the view registers for the page's reconnect and drops it at unmount; a rec
   // rows stored while the socket was down: no event reached the view
   st.add("user", "hello");
   st.add("assistant", '{"name":"send","arguments":{"routing":{"target_id":"files"},"payload":{"type":"read"}}}');
-  st.add("user", "[reply to 2 · read] contents");
+  st.add("user", "[reply to 2 · read] contents", "lead");
   st.add("assistant", "all done");
   assert.deepEqual(bubbles(pg.root), [], "nothing drawn without an event");
   const before = pg.calls.length;

@@ -391,12 +391,12 @@ pub async fn load_history(
     } else {
         refresh_head(self_id, kernel).await?
     };
-    Ok(chat_rows(rows))
+    Ok(chat_rows(rows, self_id.as_str()))
 }
 
 /// The conversation among stored `rows`: its messages, in order, each reply block carrying
 /// what the model kept of it ([`load_history`]).
-pub(crate) fn chat_rows(rows: Vec<Value>) -> Vec<Value> {
+pub(crate) fn chat_rows(rows: Vec<Value>, own: &str) -> Vec<Value> {
     // THE CONVERSATION IS ITS MESSAGES — rows with a chat `role`. The agent may also
     // `append` a row of its own straight to its store (a note to itself); that row
     // is memory, not a message: it stays in the store, `grep` finds it, the view never
@@ -419,7 +419,7 @@ pub(crate) fn chat_rows(rows: Vec<Value>) -> Vec<Value> {
                 .is_some_and(|role| CHAT_ROLES.contains(&role))
         })
         .collect();
-    crate::history_view::attach_kept(&mut rows, &kept);
+    crate::history_view::attach_kept(&mut rows, &kept, own);
     sent_order(rows)
 }
 
@@ -481,11 +481,11 @@ pub(crate) fn sent_order(rows: Vec<Value>) -> Vec<Value> {
 /// The model's `keep` (#641) checked: the reply block `of` (its pid) is in the conversation
 /// the pass read (the head cache its history step loaded). `Err` names why not.
 pub(crate) fn keep_check(self_id: &AgentId, kernel: &Kernel, of: i64) -> Result<(), String> {
-    let rows = chat_rows(cached_head(self_id, kernel).unwrap_or_default());
+    let rows = chat_rows(cached_head(self_id, kernel).unwrap_or_default(), self_id.as_str());
     let is_reply = rows.iter().any(|r| {
         r.get("role").and_then(Value::as_str) == Some("user")
             // only a reply the chat wrote: a person's typed `[reply to …]` is plain text (#1243)
-            && r.pointer("/attributes/source").and_then(Value::as_str).is_none_or(|s| s == self_id.as_str())
+            && crate::row_attrs::chat_wrote(r, self_id.as_str())
             && crate::route::header::blocks(crate::grammar::Grammar::shipped(), r.get("content").and_then(Value::as_str).unwrap_or(""))
                 .into_iter()
                 .any(|b| crate::route::header::reply(crate::grammar::Grammar::shipped(), b).and_then(|t| t.pid) == Some(of))
