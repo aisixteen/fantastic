@@ -3632,3 +3632,116 @@ async fn the_capabilities_verb_names_the_default_model_when_the_record_has_none(
     assert_eq!(c["model"], json!("claude-opus-4-1"), "{c}");
     assert_eq!(c["capabilities"]["claude-opus-4-1"]["images"], json!(true), "{c}");
 }
+
+/// One scripted pass: the counts the local server reports for a request.
+struct Scripted {
+    model: &'static str,
+    input: i64,
+    write: i64,
+    read: i64,
+    out: i64,
+}
+
+/// A local server that answers each request in turn with the next scripted usage.
+async fn scripted_api(passes: &[Scripted]) -> (MockServer, String) {
+    let srv = MockServer::start().await;
+    for p in passes {
+        // the answer is a `stop` call (a bare text answer would be retried as a no-call pass)
+        let call = json!({"name": "stop", "arguments": {"reason": "done"}}).to_string();
+        let mut ev = vec![usage_start_as(p.model, p.input, p.write, p.read), text(&call)];
+        ev.extend(usage_stop(p.out));
+        Mock::given(method("POST"))
+            .and(path("/v1/messages"))
+            .respond_with(ResponseTemplate::new(200).set_body_raw(sse(&ev), "text/event-stream"))
+            .up_to_n_times(1)
+            .mount(&srv)
+            .await;
+    }
+    let ep = format!("{}/v1/messages", srv.uri());
+    (srv, ep)
+}
+
+/// #618: the provider's own `usage` reply (`by_model`, and `by_agent` for the chat) equals
+/// the totals of the chat's stored rows grouped the same way: tokens, requests and cost.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_providers_usage_equals_the_rows_group_totals() {
+    let prices = json!({
+        "claude-sonnet-5-5": {"input": 3.0, "output": 15.0, "cache_read": 0.3, "cache_write_5m": 3.75},
+        "claude-haiku-5-5": {"input": 1.0, "output": 5.0, "cache_read": 0.1, "cache_write_5m": 1.25}});
+    let run = [
+        Scripted { model: "claude-sonnet-5-5", input: 1000, write: 200, read: 0, out: 50 },
+        Scripted { model: "claude-sonnet-5-5", input: 300, write: 0, read: 1200, out: 80 },
+        Scripted { model: "claude-haiku-5-5", input: 700, write: 100, read: 400, out: 20 },
+        Scripted { model: "claude-sonnet-5-5", input: 250, write: 50, read: 1500, out: 60 },
+        Scripted { model: "claude-haiku-5-5", input: 90, write: 0, read: 800, out: 30 },
+    ];
+    let (_srv, ep) = scripted_api(&run).await;
+    let tmp = TempDir::new().unwrap();
+    let id = "xc_usage";
+    let kernel = mk_with_store_id(&tmp, &ep, json!({"prices": prices}), json!({}), id).await;
+    let chat = pair_chat(&kernel, &AgentId::from(id)).await;
+    for p in &run {
+        let r = call(
+            &kernel,
+            "kernel_state",
+            json!({"type": "update_agent", "id": chat.as_str(), "model": p.model}),
+        )
+        .await;
+        assert!(r.get("error").is_none(), "{r}");
+        let r = call(&kernel, id, json!({"type": "send", "text": "go", "client_id": "t"})).await;
+        assert_eq!(r["accepted"], json!(true), "{r}");
+        assert!(
+            fantastic_ai::state::settle(&kernel, Duration::from_secs(20)).await,
+            "the agents never went quiet"
+        );
+    }
+    let all = call(&kernel, id, json!({"type": "rows"})).await;
+    let answers: Vec<&Value> = all["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|r| r["role"] == "assistant")
+        .collect();
+    assert_eq!(answers.len(), run.len(), "{all}");
+    let got = call(&kernel, id, json!({"type": "usage"})).await;
+
+    // the rows' figures for a group: (requests, input, cache_write, cache_read, output, usd)
+    let group = |model: Option<&str>| -> (usize, i64, i64, i64, i64, f64) {
+        let rows: Vec<&&Value> = answers
+            .iter()
+            .filter(|r| model.is_none_or(|m| r["attributes"]["model"] == m))
+            .collect();
+        let n = |f: &str| -> i64 {
+            rows.iter()
+                .map(|r| r["attributes"]["used"]["pass"]["total"][f].as_i64().unwrap_or(0))
+                .sum()
+        };
+        let usd: f64 = rows
+            .iter()
+            .filter_map(|r| r["attributes"]["cost"]["usd"].as_f64())
+            .sum();
+        (rows.len(), n("prompt"), n("cache_write"), n("cache_read"), n("completion"), usd)
+    };
+    let reported = |u: &Value| -> (usize, i64, i64, i64, i64, f64) {
+        (
+            u["requests"].as_u64().unwrap() as usize,
+            u["input"].as_i64().unwrap(),
+            u["cache_write"].as_i64().unwrap(),
+            u["cache_read"].as_i64().unwrap(),
+            u["output"].as_i64().unwrap(),
+            u["cost_usd"].as_f64().unwrap(),
+        )
+    };
+    let same = |a: (usize, i64, i64, i64, i64, f64), b: (usize, i64, i64, i64, i64, f64), what: &str| {
+        assert_eq!((a.0, a.1, a.2, a.3, a.4), (b.0, b.1, b.2, b.3, b.4), "{what}: {got}");
+        assert!((a.5 - b.5).abs() < 1e-12, "{what}: {} vs {}: {got}", a.5, b.5);
+    };
+    for model in ["claude-sonnet-5-5", "claude-haiku-5-5"] {
+        same(reported(&got["by_model"][model]), group(Some(model)), model);
+    }
+    assert_eq!(got["by_model"].as_object().unwrap().len(), 2, "{got}");
+    same(reported(&got["by_agent"][chat.as_str()]), group(None), "the chat");
+    // the scripted figures themselves, so the two sides cannot agree on zeros
+    let sonnet = reported(&got["by_model"]["claude-sonnet-5-5"]);
+    assert_eq!((sonnet.0, sonnet.1, sonnet.3, sonnet.4), (3, 1550, 2700, 190), "{got}");
+}

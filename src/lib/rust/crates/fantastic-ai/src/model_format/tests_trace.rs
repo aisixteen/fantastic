@@ -752,7 +752,7 @@ async fn traces_hidden_from_readers() {
     }
     // a fork's copy
     let count = ram_count(&kernel, &a);
-    let forked = verb(&kernel, &a, json!({"type": "fork", "at": last})).await;
+    let forked = verb(&kernel, &a, json!({"type": "subagent", "fork": true, "at": last})).await;
     let child = AgentId::from(forked["id"].as_str().expect("the fork's id"));
     assert!(
         traces(&kernel, &child).await.is_empty(),
@@ -1337,7 +1337,7 @@ async fn fork_copies_no_trace() {
     assert_eq!(parent.len(), 2);
     let count = ram_count(&kernel, &a);
     assert_eq!(count, Some(2));
-    let forked = verb(&kernel, &a, json!({"type": "fork", "at": last})).await;
+    let forked = verb(&kernel, &a, json!({"type": "subagent", "fork": true, "at": last})).await;
     let child = AgentId::from(forked["id"].as_str().expect("the fork's id"));
     assert!(
         forked["copied"].as_i64().is_some_and(|n| n >= 4),

@@ -1,0 +1,11 @@
+@@ subagent.no_asker
+no one asked for this subagent
+
+@@ subagent.at_needs_fork
+a row only with `fork: true`
+
+@@ subagent.handler_module
+a bundle's handler module
+
+@@ subagent.fork_needs_store
+a fork needs this agent's memory store
