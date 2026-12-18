@@ -534,7 +534,7 @@ async fn delete_agent_purges_rows_and_overwrites_bytes() {
     assert_eq!(n(&db, "rows"), 3);
     assert_eq!(n(&db, "ref_lists"), 1);
     assert_eq!(n(&db, "fold_refs"), 2);
-    assert_eq!(n(&db, "text_idx"), 3);
+    assert_eq!(n(&db, "text_ids"), 3);
     drop(db);
     k.shutdown().await;
     assert!(fantastic_sqlite_store::close_all(&k).is_empty());
@@ -560,7 +560,7 @@ async fn delete_agent_purges_rows_and_overwrites_bytes() {
     assert_eq!(r.result["deleted"], json!(true), "{}", r.result);
 
     let db = open_db(&dir);
-    for table in ["rows", "ref_lists", "fold_refs", "text_idx"] {
+    for table in ["rows", "ref_lists", "fold_refs", "text_ids"] {
         assert_eq!(n(&db, table), 0, "{table} still holds the deleted agent's data");
     }
     let left: i64 = db.query_row("SELECT COUNT(*) FROM rows WHERE owner = ?1", [&alice], |r| r.get(0)).unwrap();
