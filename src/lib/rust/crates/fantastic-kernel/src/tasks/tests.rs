@@ -1207,6 +1207,53 @@ async fn work_past_the_quiesce_limit_is_cancelled() {
     assert_eq!(done.status, crate::outcome::Status::Cancelled, "{done:?}");
 }
 
+/// #1153: an INTERACTIVE quit gives running calls [`crate::kernel::INTERACTIVE_QUIET`], then
+/// hurries: what remains is cancelled and settled, well before the full quiesce limit.
+#[tokio::test(start_paused = true)]
+async fn an_interactive_quit_waits_the_short_quiet_then_hurries() {
+    let kernel = mk_kernel(Arc::new(Shared::default()));
+    let a = mk_agent(&kernel, "sd_quit").await;
+    let k = Arc::clone(&kernel);
+    let running = tokio::spawn(async move {
+        crate::test_support::send_settled(&k, vec![Item::new(a, json!({"type": "slow", "hold_ms": 60_000}))])
+            .await
+            .remove(0)
+    });
+    while kernel.tasks.pending_dispatches(&[]).is_empty() {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    let t0 = tokio::time::Instant::now();
+    let out = kernel.drain_within(crate::kernel::INTERACTIVE_QUIET).await;
+    let took = t0.elapsed();
+    assert!(
+        took >= crate::kernel::INTERACTIVE_QUIET && took < crate::kernel::INTERACTIVE_QUIET + Duration::from_secs(6),
+        "the short quiet, then the settle: {took:?}"
+    );
+    assert!(out["cancelled"].as_array().is_some_and(|c| !c.is_empty()), "{out}");
+    let done = running.await.expect("joined");
+    assert_eq!(done.status, crate::outcome::Status::Cancelled, "{done:?}");
+}
+
+/// #1153: a call that ends inside the interactive quiet finishes; it is not cancelled.
+#[tokio::test(start_paused = true)]
+async fn a_call_shorter_than_the_interactive_quiet_finishes_at_a_quit() {
+    let kernel = mk_kernel(Arc::new(Shared::default()));
+    let a = mk_agent(&kernel, "sd_short").await;
+    let k = Arc::clone(&kernel);
+    let running = tokio::spawn(async move {
+        crate::test_support::send_settled(&k, vec![Item::new(a, json!({"type": "slow", "hold_ms": 5_000}))])
+            .await
+            .remove(0)
+    });
+    while kernel.tasks.pending_dispatches(&[]).is_empty() {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    let out = kernel.drain_within(crate::kernel::INTERACTIVE_QUIET).await;
+    assert_eq!(out["cancelled"].as_array().map(Vec::len), Some(0), "nothing was cancelled: {out}");
+    let done = running.await.expect("the dispatch task joined");
+    assert_eq!(done.status, crate::outcome::Status::Completed, "{done:?}");
+}
+
 // ── a fork is a message ────────────────────────────────────────────────
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

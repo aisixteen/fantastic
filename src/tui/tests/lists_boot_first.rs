@@ -76,11 +76,11 @@ async fn a_chat_paused_before_a_restart_is_paused_in_the_agent_list_after_it() {
     let r = call(&k, CHAT, json!({"type": "pause"})).await;
     assert!(r.get("error").is_none(), "{r}");
     assert_eq!(phase_of(&k).await, json!({CHAT: "paused"}), "paused while running");
-    stop_kernel(&k).await;
+    stop_kernel(&k, fantastic_kernel::kernel::QUIET_TIMEOUT).await;
 
     let k = booted(&state, &dir, &[], None, None, fantastic_tui::done(|()| async {})).await.expect("boots again");
     assert_eq!(phase_of(&k).await, json!({CHAT: "paused"}), "the agent list heard the chat's boot");
-    stop_kernel(&k).await;
+    stop_kernel(&k, fantastic_kernel::kernel::QUIET_TIMEOUT).await;
 
     std::env::set_current_dir(std::env::temp_dir()).unwrap();
     for p in [&dir, &home] {

@@ -1,7 +1,7 @@
 # WHAT to measure and HOW LONG to allow — never a model or an endpoint. Scripted: no model.
 id: bounded_stop
 group: canvas
-title: "a signal stop is bounded: a 90 s pass in flight finishes inside the grace; a second signal exits at once"
+title: "a signal stop is bounded: a 90 s pass in flight finishes inside the grace; a second signal hurries it"
 runner: probe.rs
 costs: free
 limits: {seconds: 240}

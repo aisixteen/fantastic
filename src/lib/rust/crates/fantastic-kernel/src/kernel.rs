@@ -246,7 +246,12 @@ pub const STOP_BUDGET: std::time::Duration = std::time::Duration::from_secs(120)
 pub const SHUTDOWN_VERB_TIMEOUT: f64 = 5.0;
 /// How long in-flight work may take to finish, from the start of the drain, before what
 /// remains is cancelled: the quiesce limit. A pass of 90 s finishes inside it.
-const QUIET_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(95);
+pub const QUIET_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(95);
+/// The quiesce limit of an INTERACTIVE quit (a person at the TUI, the app's quit, its folder
+/// switch): running calls get this long to finish, then the stop hurries ([`Kernel::hurry_shutdown`]:
+/// what remains is cancelled and settled, and the rows are flushed). Headless and server stops
+/// keep the full [`QUIET_TIMEOUT`] of the 120 s budget.
+pub const INTERACTIVE_QUIET: std::time::Duration = std::time::Duration::from_secs(10);
 /// How long a cancelled batch may take to record its ending.
 const SETTLE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 
@@ -515,6 +520,13 @@ impl Kernel {
     ///
     /// IDEMPOTENT: a second call does nothing.
     pub async fn shutdown(self: &Arc<Self>) {
+        self.shutdown_within(QUIET_TIMEOUT).await;
+    }
+
+    /// [`Self::shutdown`], with running calls given `quiet` (from the start of the drain) to
+    /// finish before the stop hurries: [`INTERACTIVE_QUIET`] for a person waiting at a quit.
+    /// Every later step is the same.
+    pub async fn shutdown_within(self: &Arc<Self>, quiet: std::time::Duration) {
         if self
             .shutdown_complete
             .swap(true, std::sync::atomic::Ordering::SeqCst)
@@ -522,7 +534,7 @@ impl Kernel {
             return;
         }
         let Some(root) = self.root() else { return };
-        self.shutdown_agents().await;
+        self.drain_within(quiet).await;
         if let Some(bundle) = root
             .handler_module
             .as_deref()
@@ -713,7 +725,12 @@ impl Kernel {
     /// shutdown — plus, through `apply_reflect_flags`, an `internal` roster row
     /// on every node of the tree, which a direct call avoids.
     pub async fn shutdown_agents(self: &Arc<Self>) -> Value {
-        let deadline = tokio::time::Instant::now() + QUIET_TIMEOUT;
+        self.drain_within(QUIET_TIMEOUT).await
+    }
+
+    /// [`Self::shutdown_agents`] with the quiesce limit `quiet`.
+    pub(crate) async fn drain_within(self: &Arc<Self>, quiet: std::time::Duration) -> Value {
+        let deadline = tokio::time::Instant::now() + quiet;
         self.draining
             .store(true, std::sync::atomic::Ordering::SeqCst);
         // Not every agent: a bundle that merely ACCEPTS the verb as a lifecycle

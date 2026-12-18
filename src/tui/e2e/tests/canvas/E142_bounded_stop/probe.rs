@@ -9,7 +9,8 @@
 //!    cancelled: the stop ends before the 95 s quiesce limit), exits 0 inside the 120 s grace, the
 //!    lock and the run file gone.
 //! b) SIGTERM, then, once a call is refused (the stop has begun), SIGTERM again: the second
-//!    exits 1 at once, lock and run file gone.
+//!    hurries the stop (#1153: the call in flight is no longer waited for, it is cancelled and
+//!    settled, and the rows are still flushed), which exits 0 soon, lock and run file gone.
 
 use fantastic_e2e::browser::canvas::tail_of;
 use fantastic_e2e::browser::ordered_checks::Checks;
@@ -116,7 +117,7 @@ async fn run(rig: &mut Rig, stub: &Mock, r: &mut Checks, info: &mut Map<String, 
     r.set("a5 the lock is released", !lock.exists());
     r.set("a6 the run file is removed", !runf.exists());
 
-    // b) a second signal. The first run's pass was cut mid-call, so this boot may itself put a call
+    // b) a second signal hurries the stop. The first run's pass was cut mid-call, so this boot may itself put a call
     // in flight (the chat's restart notice): the count is taken BEFORE the boot, and the message
     // is sent regardless (it is queued behind that pass)
     let n = stub.posts();
@@ -137,8 +138,9 @@ async fn run(rig: &mut Rig, stub: &Mock, r: &mut Checks, info: &mut Map<String, 
     let rc2 = host.wait(30.0).await.ok_or("the host did not exit in 30 s")?;
     let dt2 = t1.elapsed().as_secs_f64();
     info.insert("b".into(), json!({"rc": rc2, "dt2": (dt2 * 100.0).round() / 100.0}));
-    r.set("b1 a second signal exits 1", rc2 == 1);
-    r.set("b2 at once", dt2 < 3.0);
+    // hurried, not cut: the stop runs to its end (the rows flushed), so it exits 0
+    r.set("b1 a second signal hurries the stop, which exits 0", rc2 == 0);
+    r.set("b2 soon (the call in flight is not waited for)", dt2 < 10.0);
     r.set("b3 the lock is released", !lock.exists());
     r.set("b4 the run file is removed", !runf.exists());
     Ok(())

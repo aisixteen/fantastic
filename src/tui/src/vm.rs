@@ -174,8 +174,8 @@ async fn served(app: &mut App, boot: &Boot, host: Option<&Arc<Host>>, paths: &Pa
     }
 }
 
-/// Set when the stop was cut (a hang past `STOP_GRACE`, or a second stop
-/// signal): the process then exits 1 (#562).
+/// Set when the stop was cut (a hang past `STOP_GRACE`; a second stop signal hurries
+/// the stop, it does not cut it): the process then exits 1 (#562).
 pub static CUT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 impl Boot {
@@ -525,8 +525,12 @@ async fn run(
         let second = async {
             tokio::select! { _ = term_sig.recv() => {}, _ = int_sig.recv() => {} }
         };
+        // a person at the TUI waits a short while for running calls, then the stop hurries;
+        // a headless stop keeps the full quiet of the 120 s budget (#1153)
+        let quiet = if boot.tui { fantastic_kernel::kernel::INTERACTIVE_QUIET } else { fantastic_kernel::kernel::QUIET_TIMEOUT };
         match crate::kern::host::stop_bounded(
-            crate::kern::host::stop(&h.kernel),
+            &h.kernel,
+            crate::kern::host::stop(&h.kernel, quiet),
             second,
             crate::kern::host::STOP_GRACE,
             &paths.store,
@@ -541,7 +545,7 @@ async fn run(
             crate::kern::host::Stopped::Cut => {
                 crate::mcp::close_socket(&paths.cli);
                 crate::share::close(&paths.cli);
-                app.note(format!("the stop was cut (a hang past {:?}, or a second signal)", crate::kern::host::STOP_GRACE));
+                app.note(format!("the stop was cut (a hang past {:?})", crate::kern::host::STOP_GRACE));
                 CUT.store(true, std::sync::atomic::Ordering::SeqCst);
             }
         }
