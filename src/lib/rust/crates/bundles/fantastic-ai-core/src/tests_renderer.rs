@@ -32,9 +32,24 @@ fn exec_end_message_is_muted_and_formatted() {
 #[test]
 fn gone_view_stops_and_redraw_keeps_live_parts() {
     let source = AiChatBundle.renderer(&Map::new()).expect("the chat has a renderer");
-    for kept in ["if (gone || !p || typeof p !== \"object\") return;", "live.push(node);", "if (soft && pending.length > 0) return false;", "kept.forEach(push);"] {
+    for kept in ["if (gone || !p || typeof p !== \"object\") return;", "live.push(node);", "kept.forEach(push);"] {
         assert!(source.contains(kept), "the renderer keeps {kept}");
     }
+}
+
+/// #1251: the chat view's state is its own module, served in front of the renderer; the view takes its
+/// model from the page, registers for the page's reconnect, and draws the status row and the down control
+/// from it. The behaviour is run in src/tui/web/canvas/tests/chat_state.test.ts and chat_view_live.test.ts.
+#[test]
+fn chat_state_module_is_served_with_the_renderer() {
+    let source = AiChatBundle.renderer(&Map::new()).expect("the chat has a renderer");
+    let state = source.find("function cmNew(").expect("the state module is in the served text");
+    let mount = source.find("export function mount(ctx)").expect("the renderer's mount");
+    assert!(state < mount, "the state comes before the renderer");
+    for kept in ["ctx.page.keep(", "ctx.page.onReconnect(", "cmSeen(model", "cmStatus(model)", "data-part=\"down\"", "\"live-status\""] {
+        assert!(source.contains(kept), "the renderer keeps {kept}");
+    }
+    assert!(!source.contains("soft && pending"), "a redraw never waits for a queued send");
 }
 
 /// The chat's ratatui view parses, draws the conversation it is given, shows the pass it

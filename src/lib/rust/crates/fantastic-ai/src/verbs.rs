@@ -246,8 +246,8 @@ pub(crate) async fn close_stopped<R, F, Fut>(
 /// `stop`. args: `stream_id:str?` (a part of the pass in flight).
 /// STOP this agent's pass in flight — how a receiver of its streaming parts stops it:
 /// the request is cancelled (its stream closes), open parts abort, the pass keeps a
-/// `[stopped by <you>]` marker (a step). Stop means stop: the messages not read yet
-/// stay stored and wake nothing. `next` gets `{stopped:bool}`: `false` when nothing is
+/// `[stopped by <you>]` marker (a step). The messages not read yet stay unread (#1245): the
+/// `stop` verb wakes the next pass over them, a `pause` holds them until its resume. `next` gets `{stopped:bool}`: `false` when nothing is
 /// in flight or `stream_id` is not one of this pass's parts.
 pub async fn stop<R, F, Fut>(
     agent_id: &AgentId,
@@ -1084,6 +1084,7 @@ pub async fn boot(agent_id: &AgentId, kernel: &Arc<Kernel>) -> Value {
     // A new incarnation starts with no pass: a request of the previous one that settles
     // now acts on nothing.
     crate::life::abandon(kernel, agent_id);
+    crate::life::forget_unread(kernel, agent_id);
     *state_for(kernel, agent_id).current_meta.lock().expect("current poisoned") = None;
     if let Err(e) = crate::memory::store_of(agent_id, kernel) {
         let mut r = refusal(MISSING_ARG, e.0);
@@ -1246,7 +1247,10 @@ where
         // A receiver of this agent's streaming parts stops the generation.
         Call::Stop(a) => {
             let settle = crate::steps::deferred(kernel);
-            stop(agent_id, a.stream_id.as_deref(), stopper(), kernel, settle, |settle, v| async move {
+            let (k, me) = (Arc::clone(kernel), agent_id.clone());
+            stop(agent_id, a.stream_id.as_deref(), stopper(), kernel, settle, move |settle, v| async move {
+                // the pass is over, its unread messages are not (#1245): the next pass reads them
+                crate::life::wake(&k, &me);
                 settle.with(Ok::<_, BundleError>(v));
             })
             .await;

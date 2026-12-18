@@ -39,6 +39,7 @@ tests:
   E297_line_summary_view: {tag: independent, guards: "#709", reason: "the line the tree row and the chat head show, not where they sit"}
   E298_embed_cards: {tag: independent, guards: "#515", reason: "which renderer a card draws, not where the card sits"}
   E299_force_send: {tag: independent, guards: "#1103", reason: "what the Send now control does to a reply in flight, not where it sits"}
+  E302_chat_reconnect: {tag: independent, guards: "#1244", reason: "what the chat view draws after the socket came back, not where it sits"}
   E41_deck_order: {tag: independent, guards: "none: from the first live canvas suite (E41-E57)", reason: "a model reads a deck through calls"}
   E42_lay_out: {tag: independent, guards: "none: from the first live canvas suite (E41-E57)", reason: "a model arranges slides in canvas coordinates, not the tab's"}
   E43_make_panel: {tag: independent, guards: "none: from the first live canvas suite (E41-E57)", reason: "a model authors a panel that works"}
