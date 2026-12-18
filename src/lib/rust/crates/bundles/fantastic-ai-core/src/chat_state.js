@@ -26,6 +26,8 @@ function cmNew(me) {
     firstRow: 0, lastRow: 0,
     // rows may have been missed (a reconnect, dropped events): the next read draws the stored rows again
     stale: false,
+    // the chat's running cost in USD (#970), from the newest row that carries it (`costRow`); null while no pass was priced
+    cost: null, costRow: 0,
     following: true, scroll: 0,
     draft: ""
   };
@@ -65,6 +67,9 @@ function cmSeen(m, rows, textOf) {
       if (q.re === r.id || (q.re === null && r.id > q.since && r.role === "user" && textOf(r) === q.text)) { at = i; break; }
     }
     if (at >= 0) settled.push(m.queued.splice(at, 1)[0]);
+    // the running cost the row carries (`attributes.cost.running`), the newest row's
+    var run = r.attributes && r.attributes.cost && r.attributes.cost.running;
+    if (run && typeof run.usd === "number" && r.id >= m.costRow) { m.costRow = r.id; m.cost = run.usd; }
     // an exec job's end message: the job is not waited on any more
     var j = /^\[exec job (\d+) ended\]/.exec(typeof r.head === "string" ? r.head : "");
     if (j && r.role === "user") delete m.jobs[j[1]];
@@ -76,6 +81,20 @@ function cmDrawn(m, first, last) {
   if (typeof last === "number" && last > 0) m.lastRow = last;
   if (typeof first === "number") m.firstRow = first;
 }
+
+// COST (#970): USD as the person reads it, from the row event's `attributes.cost`; an unpriced
+// pass (or a row with no cost) shows nothing, never $0
+function usdText(usd) {
+  if (typeof usd !== "number" || !isFinite(usd) || usd < 0) return "";
+  return "$" + usd.toFixed(usd >= 1 ? 2 : usd >= 0.01 ? 3 : 4);
+}
+// the small cost on an assistant row: its pass's `usd`; "" when unpriced
+function passCost(row) {
+  var c = row && row.attributes && row.attributes.cost;
+  return c && c.unpriced !== true && typeof c.usd === "number" ? usdText(c.usd) : "";
+}
+// the chat's total in the head; "" while no pass was priced
+function runningCost(m) { return m.cost === null ? "" : usdText(m.cost); }
 
 // THE AGENT'S STATE
 function cmPhase(m, phase, reason) {

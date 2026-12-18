@@ -155,7 +155,7 @@ on the store, so an agent a MODEL creates reads its key the same way.
 |---|---|
 | `--lanes N` | how many run at once |
 | `--group agentic` | one group |
-| `--id plan` | one test (repeatable) |
+| `--id plan` | one test (repeatable). A test that runs its scenarios as one group (one launch, `group::run`) is the unit of a launch: `--id <scenario>` runs the group that lists the scenario under `cases:` in its `test.yaml`, all of its scenarios |
 | `--free` / `--no-model` | include / run only the self-tests, which cost no passes |
 | `--list` | show what would run, run nothing |
 

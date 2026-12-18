@@ -141,11 +141,14 @@ or installed, and the gym is a paid benchmark with its own flags and campaign lo
 
 - Flags: `--lanes` (`LANES`, else 6), `--group`, `--id` (the full id `<id>:<rt>`, the stem `<id>`, or the bare name),
   `--runtime`, `--exclude-runtime`, `--free`, `--no-model`, `--shard i/n`, `--list`,
-  `--order long|short`, `--dry-run`, `--rerun-changed`. A shard that selects nothing says
+  `--order long|short`, `--dry-run`, `--rerun-changed`. A group (one launch, `group::run`) is the unit of
+  a launch: `--id <scenario>` selects the test whose `test.yaml` lists that scenario under `cases:` and runs the
+  group, all of its scenarios (no env var or flag carries a scenario id to the probe). A shard that selects nothing says
   `shard selects nothing` and returns 0; an empty selection without a shard is refused.
 - `--rerun-changed` (#928): of the selected tests, runs the last run's `fail` / `no verdict` ones, the ones it has no
   line for, and the ones with a file under their test dir that differs from the head the last run recorded (its
-  `HEAD` file). With none of the three it says so and returns 0. Every run writes `HEAD` and `COVERAGE.txt` beside
+  `HEAD` file). A file that differs under `e2e/src/` (the launcher and the shared probe code) marks every test
+  changed. With none of the three it says so and returns 0. Every run writes `HEAD` and `COVERAGE.txt` beside
   `SUMMARY.txt`: per test, its state, why it ran (failed, new, changed, or carried from the last run) and what it
   covers (title, cases).
 - Scheduling:

@@ -83,6 +83,8 @@ interface RigOptions {
   /** the canvas's answer to a `move` */
   moved?: unknown;
   gl?: (ctx: RendererCtx, part: GlFn | string) => () => void;
+  /** the kernel's refusal of `renderer {id}`, by id */
+  refuse?: Record<string, string>;
 }
 
 function rig(sources: Record<string, string | null>, modules: Record<string, { mount: (ctx: RendererCtx) => unknown }>, o: RigOptions = {}) {
@@ -92,6 +94,8 @@ function rig(sources: Record<string, string | null>, modules: Record<string, { m
   const calls: Calls = {
     call: async (target, payload) => {
       sent.push([target, payload]);
+      const no = o.refuse?.[String(payload["id"])];
+      if (payload["type"] === "renderer" && no !== undefined) return { error: no, reason: "not_allowed" };
       if (payload["type"] === "renderer") return { id: payload["id"], source: sources[String(payload["id"])] ?? null };
       if (payload["type"] === "move") return o.moved ?? { ok: true };
       return { ok: true };
@@ -189,6 +193,35 @@ test("no_renderer_shows_the_name_only", async () => {
   await r.mount("q", asked as unknown as HTMLElement, { name: "q agent" });
   assert.equal(asked.shadowRoot!.find("name-only")?.textContent, "q agent", "source null: the name");
   assert.deepEqual(reflected, [], "a name-only frame reads no reflect");
+});
+
+test("a_refused_renderer_says_the_same_reason_in_a_cell_and_in_a_card", async () => {
+  // #515: a cell and an embed card both draw through the one mount: the kernel's refusal of the
+  // agent's `renderer` is said under its name, word for word, in both
+  const why = "canvas_ws may not call renderer on secret";
+  const card = new El("div");
+  const { r, reflected } = rig({ chat: "C" }, { C: { mount: (c) => void c.page.mount("secret", card as unknown as HTMLElement) } }, { refuse: { secret: why } });
+  const err = console.error;
+  const said: unknown[] = [];
+  console.error = (...a: unknown[]) => void said.push(a.join(" "));
+  const cell = new El("div");
+  try {
+    await r.mount("secret", cell as unknown as HTMLElement, { name: "secret" });
+    await r.mount("chat", new El("div") as unknown as HTMLElement, { name: "chat" });
+    for (let i = 0; i < 4; i++) await flush();
+  } finally {
+    console.error = err;
+  }
+  assert.equal(cell.shadowRoot!.find("name-only")?.textContent, "secret");
+  assert.equal(cell.shadowRoot!.find("refused-why")?.textContent, why);
+  assert.equal(card.shadowRoot!.find("name-only")?.textContent, "secret");
+  assert.equal(card.shadowRoot!.find("refused-why")?.textContent, why, "the card says the cell's reason");
+  assert.deepEqual(reflected.map(([t]) => t), ["chat"], "a refused frame reads no reflect");
+  // no refusal: the name alone
+  const plain = new El("div");
+  await r.mount("q", plain as unknown as HTMLElement, { name: "q" });
+  assert.equal(plain.shadowRoot!.find("refused-why"), undefined);
+  assert.equal(said.length, 2);
 });
 
 test("agent_call_is_the_agents_own_verb", async () => {

@@ -31,6 +31,9 @@ button:focus-visible,input:focus-visible,textarea:focus-visible,summary:focus-vi
 .head .name{margin:0;font-size:18px;font-weight:600;letter-spacing:-.01em;line-height:1.3}
 .state{font-size:11px;font-weight:600;line-height:18px;padding:0 8px;border-radius:var(--fc-radius-pill);color:var(--fc-color-text-muted);background:var(--fc-color-surface-well);box-shadow:inset 0 0 0 1px var(--fc-color-line-button)}
 .state[hidden]{display:none}
+.cost{font-size:11px;line-height:18px;color:var(--fc-color-text-subtle);font-variant-numeric:tabular-nums}
+.cost[hidden]{display:none}
+.who .pass-cost{font-size:10px;color:var(--fc-color-text-subtle);font-variant-numeric:tabular-nums}
 .state[data-state=asks]{color:var(--fc-color-status-warn);background:var(--fc-color-status-warn-surface);box-shadow:inset 0 0 0 1px var(--fc-color-status-warn-line)}
 .state[data-state=failed]{color:var(--fc-color-status-error);background:var(--fc-color-status-error-surface);box-shadow:inset 0 0 0 1px var(--fc-color-status-error-line)}
 .head .stop{height:36px;padding:0 14px;border:1px solid var(--fc-color-status-error-line);border-radius:var(--fc-radius-card);background:var(--fc-color-status-error-surface);color:var(--fc-color-status-error);font-weight:600}
@@ -141,11 +144,11 @@ details.tools>summary,details.think>summary{min-height:40px}
 // `tools-verbs`, each call `tool-call`, each text it shows `tool-text`, the button for its lines past the first 20 `tool-more`); a thinking box is `think`
 // (`aria-busy` while open) with `think-body`; an inquiry card is `inquiry` (`data-state` open or
 // answered) with `inquiry-question`, `inquiry-option` and `inquiry-status`.
-var PARTS = ["card", "dialog", "msg:", "tools", "tools-name", "tools-verbs", "tool-call", "tool-text", "tool-more", "think", "think-body", "inquiry", "inquiry-question", "inquiry-option", "inquiry-answer", "inquiry-status", "code", "state", "badge", "name", "stop", "earlier", "text", "send", "send-now", "clear", "live-status", "down"];
+var PARTS = ["card", "dialog", "msg:", "tools", "tools-name", "tools-verbs", "tool-call", "tool-text", "tool-more", "think", "think-body", "inquiry", "inquiry-question", "inquiry-option", "inquiry-answer", "inquiry-status", "code", "state", "cost", "pass-cost", "badge", "name", "stop", "earlier", "text", "send", "send-now", "clear", "live-status", "down"];
 var MARKUP = `
 <div class="head">
 <div class="avatar" aria-hidden="true"><img class="face" alt="" src="data:image/png;base64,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"><span class="badge" id="badge" data-part="badge" data-state="idle" hidden></span></div>
-<div class="titles"><div class="line"><h1 class="name" id="name" data-part="name"></h1><span class="state" id="state" data-part="state" data-state="idle" hidden></span></div></div>
+<div class="titles"><div class="line"><h1 class="name" id="name" data-part="name"></h1><span class="state" id="state" data-part="state" data-state="idle" hidden></span><span class="cost" id="cost" data-part="cost" hidden></span></div></div>
 <button class="stop" id="stop" data-part="stop" type="button" hidden>Stop</button>
 </div>
 <div class="dialog" id="dialog" data-part="dialog"><button class="earlier" id="earlier" data-part="earlier" type="button" hidden></button><div class="live-status" id="livestatus" data-part="live-status" role="status" hidden></div></div>
@@ -451,7 +454,7 @@ function shapeRows(rows, thoughts, texts, agent) {
       out.push({ kind: "msg", role: "user", sender: p.sender, text: p.text });
     } else {
       var w = words(head);
-      if (w !== "") out.push({ kind: "msg", role: "assistant", sender: "", text: w });
+      if (w !== "") out.push({ kind: "msg", role: "assistant", sender: "", text: w, cost: passCost(m) });
       // the calls written in the same message are a run of their own, after its words
       var written = w !== "" ? callsOf(head).filter(function (c) { return c.target !== "done"; }) : [];
       if (written.length > 0) { group = newGroup(); out.push(group); addTool(group, { calls: written }); }
@@ -577,12 +580,13 @@ export function mount(ctx) {
     codeSpans(txt).forEach(function (sp) { node.append(sp.code ? codeChip(sp.text) : document.createTextNode(sp.text)); });
   }
   function codeChip(t) { var c = el("code", "", t); c.dataset.part = "code"; return c; }
-  function bubble(role, txt, sender, muted) {
+  function bubble(role, txt, sender, muted, cost) {
     var w = el("div", "who " + role + (muted ? " muted" : "")), m = el("div", "msg");
     m.dataset.part = "msg:" + role;
     if (sender) w.appendChild(el("div", "meta", sender));
     fill(m, txt, role);
     w.appendChild(m);
+    if (cost) { var pc = el("div", "pass-cost", cost); pc.dataset.part = "pass-cost"; w.appendChild(pc); }
     return w;
   }
 
@@ -649,7 +653,7 @@ export function mount(ctx) {
       else if (it.kind === "card") push(cardEl(it.agent));
       else if (it.kind === "report") notice(it.text, "report warn");
       else if (it.kind === "monitor") { var b = bubble("assistant", it.text, it.tag); push(b); }
-      else push(bubble(it.role, it.text, metaOf(it.sender, title), it.muted === true));
+      else push(bubble(it.role, it.text, metaOf(it.sender, title), it.muted === true, it.cost));
     });
   }
 
@@ -675,11 +679,20 @@ export function mount(ctx) {
     statusEl.textContent = t;
     statusEl.hidden = t === "";
   }
+  // the chat's running cost in the head (#970); nothing while no pass was priced
+  function drawCost() {
+    var c = $("cost");
+    if (!c) return;
+    var t = runningCost(model);
+    c.textContent = t;
+    c.hidden = t === "";
+  }
   // the header's state: the badge on the avatar and the pill by the name — the pill shows the
   // chat's latest line while it is recent, else the call state
   function drawState() {
     if (gone) return;
     drawLive();
+    drawCost();
     var st = stateOf(model.phase, model.reason, model.asks);
     var badge = $("badge"), pill = $("state");
     var glyph = { asks: "?", failed: "×", done: "✓" }[st] || "";
@@ -934,6 +947,7 @@ export function mount(ctx) {
     var settled = cmSeen(model, fresh, rowPerson);
     if (settled.length > 0) { unqueued(settled); model.stale = true; refresh(); }
     drawLive();
+    drawCost();
     fresh.forEach(function (m) {
       if (m.kind === "embed" || m.kind === "unembed") {
         var have = dialog.querySelector('.card[data-agent="' + CSS.escape(s(m, "head")) + '"]');
@@ -1026,6 +1040,7 @@ export function mount(ctx) {
     if (gone) return false;
     // the rows read settle the queued sends they hold (their stored rows are drawn below)
     unqueued(cmSeen(model, tl.rows, rowPerson));
+    drawCost();
     // this view's running call keeps what it drew live: its rows are not stored yet
     var kept = live.filter(function (n) { return n.parentNode === dialog; });
     var keptTail = tail && kept[kept.length - 1] === tail.box ? tail : null;

@@ -15,9 +15,12 @@ const to = src.indexOf("// end state");
 assert.ok(from >= 0 && to > from, "the state module marks its block");
 type Obj = Record<string, unknown>;
 const ctx = vm.createContext({ JSON, Object });
-vm.runInContext(`${src}\nthis.api = { cmNew, cmQueue, cmUnqueue, cmAcked, cmSeen, cmDrawn, cmPhase, cmTool, cmStale, cmLost, cmStatus, cmScrolled, cmFollow, cmDownShown, cmSendAction };`, ctx);
+vm.runInContext(`${src}\nthis.api = { cmNew, cmQueue, cmUnqueue, cmAcked, cmSeen, cmDrawn, cmPhase, cmTool, cmStale, cmLost, cmStatus, cmScrolled, cmFollow, cmDownShown, cmSendAction, passCost, runningCost, usdText };`, ctx);
 type Model = Obj & { queued: Obj[]; jobs: Obj; following: boolean; stale: boolean; inflight: unknown; lastRow: number; firstRow: number; scroll: number };
 const api = (ctx as { api: Record<string, (...a: never[]) => unknown> }).api as unknown as {
+  passCost(row: Obj): string;
+  runningCost(m: Model): string;
+  usdText(usd: number): string;
   cmNew(me: string): Model;
   cmQueue(m: Model, text: string): Obj;
   cmUnqueue(m: Model, q: Obj): boolean;
@@ -141,4 +144,30 @@ test("the send button sends while the composer holds text; with none it stops a 
   assert.equal(api.cmSendAction("more", true), "send");
   assert.equal(api.cmSendAction("   ", true), "stop");
   assert.equal(api.cmSendAction("", false), "send");
+});
+
+// COST (#970): a small cost on each assistant row and the chat's running total in the head, both
+// from the row's `attributes.cost`; an unpriced pass shows nothing
+const costed = (id: number, usd: number, running: number): Obj => ({ id, role: "assistant", head: "x", attributes: { cost: { usd, running: { usd: running, priced_passes: 1, unpriced_passes: 0 } } } });
+
+test("a priced pass shows its cost, an unpriced one or a row with none shows nothing", () => {
+  assert.equal(api.passCost(costed(5, 0.0123, 0.0123)), "$0.012");
+  assert.equal(api.passCost(costed(5, 0.00042, 0.00042)), "$0.0004");
+  assert.equal(api.passCost(costed(5, 2.5, 2.5)), "$2.50");
+  assert.equal(api.passCost({ id: 5, attributes: { cost: { unpriced: true, running: { priced_passes: 0, unpriced_passes: 1 } } } }), "");
+  assert.equal(api.passCost({ id: 5, attributes: {} }), "");
+  assert.equal(api.passCost({ id: 5 }), "");
+});
+
+test("the head total follows the newest row that carries it and shows nothing while none was priced", () => {
+  const m = api.cmNew("c");
+  assert.equal(api.runningCost(m), "");
+  api.cmSeen(m, [{ id: 3, role: "assistant", attributes: { cost: { unpriced: true, running: { priced_passes: 0, unpriced_passes: 1 } } } }], () => null);
+  assert.equal(api.runningCost(m), "", "an unpriced chat is never $0");
+  api.cmSeen(m, [costed(5, 0.01, 0.01), costed(9, 0.02, 0.03)], () => null);
+  assert.equal(api.runningCost(m), "$0.030");
+  api.cmSeen(m, [costed(4, 0.5, 0.5)], () => null);
+  assert.equal(api.runningCost(m), "$0.030", "an older row read later does not move the total back");
+  api.cmSeen(m, [costed(12, 0.02, 0.05)], () => null);
+  assert.equal(api.runningCost(m), "$0.050");
 });

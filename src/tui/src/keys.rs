@@ -578,6 +578,8 @@ fn commit_palette(app: &mut App) {
             app.sel = i;
             let kind = app.trows[i].kind;
             app.select(name, kind);
+            // the line typed so far is now the named agent's line (#1251 step 3)
+            app.composer_retarget();
         }
         // Drop the `@` the human typed to open the palette.
         app.composer.kill_word();
@@ -738,6 +740,47 @@ mod tests {
 
     fn key(c: KeyCode) -> KeyEvent {
         KeyEvent::new(c, KeyModifiers::NONE)
+    }
+
+    /// #1251 step 3: picking an agent in the `@` palette carries the line typed so far to
+    /// that agent; it is not left behind as the old agent's draft. A line the named agent
+    /// already held goes to the shared history.
+    #[test]
+    fn the_agent_palette_carries_the_typed_line_to_the_agent_it_names() {
+        use fantastic_host::model::TreeNode;
+        let leaf = |id: &str| TreeNode {
+            id: id.into(),
+            parent_id: None,
+            handler_module: Some("x.tools".into()),
+            display_name: None,
+            description: None,
+            children: vec![],
+        };
+        let mut app = App::new();
+        app.tree = Some(TreeNode { children: ["a", "b"].map(leaf).to_vec(), ..leaf("root") });
+        app.reflow();
+        let at = |app: &App, id: &str| app.trows.iter().position(|r| r.id.as_str() == id).expect("the row");
+        app.sel = at(&app, "b");
+        app.composer_follows();
+        app.composer.insert_str("older line for b");
+        app.sel = at(&app, "a");
+        app.composer_follows();
+        for c in "please review the diff @".chars() {
+            composer_key(&mut app, key(KeyCode::Char(c)));
+        }
+        assert!(matches!(app.composer.palette, Palette::Agents { .. }), "@ opens the agent palette");
+        let to_b = agent_options(&app, "").iter().position(|o| o == "b").expect("b is offered");
+        for _ in 0..to_b {
+            composer_key(&mut app, key(KeyCode::Down));
+        }
+        composer_key(&mut app, key(KeyCode::Enter));
+        assert_eq!(app.selected().map(|a| a.as_str()), Some("b"), "addressing b selects b");
+        app.composer_follows(); // the next layout pass
+        assert_eq!(app.composer.text, "please review the diff ", "the line went with the retarget");
+        assert_eq!(app.composer.history, vec!["older line for b"], "b's older line is kept in history");
+        app.sel = at(&app, "a");
+        app.composer_follows();
+        assert_eq!(app.composer.text, "", "nothing was left behind on a");
     }
 
     #[test]
