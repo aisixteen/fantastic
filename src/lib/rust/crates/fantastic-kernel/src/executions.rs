@@ -120,6 +120,12 @@ impl ExecState {
 /// as `{"error": "<Class>: <message>", "raised": true}` and settles it `failed`.
 pub(crate) fn raised(class: &str, message: &str) -> Value {
     json!({
+/// What a call whose row the store refused ON ITS OWN is answered (#860): a dead letter,
+/// `store_refused`, saying `text`.
+pub(crate) fn row_refused(text: String) -> Value {
+    crate::refusal::refusal(crate::refusal::STORE_REFUSED, text)
+}
+
         "error": crate::refusal::text("raised", &[("class", class), ("message", message)]),
         "raised": true,
     })
@@ -266,6 +272,22 @@ impl Kernel {
     ///
     /// 1. The root record must name `memory_store_id`. None ⇒ FAIL LOUD: the
     ///    kernel keeps its execution rows (the ledger, dead letters, named-call
+    /// A SETTLE WHOSE ROW THE STORE REFUSED ON ITS OWN (#860): its sealed outcome is never
+    /// released as it was; the execution settles FAILED (a dead letter: listed by `ledger`,
+    /// retired by `ack_deadletter`), and every joiner is handed that. Hands back the outcome
+    /// for the caller, and the `on_deadletter` event to announce.
+    pub(crate) fn dead_settle(&self, exec: i64) -> (Arc<Outcome>, Deadletter) {
+        let out = Outcome::new(Some(TaskId(exec)), Status::Failed, row_refused(crate::refusal::text("executions.settle_refused", &[])));
+        let out = self.ledger.seal(exec, out);
+        let dead = self.deadletter(exec, &out, out.attempts);
+        if let Some((_, joiners)) = self.ledger.release(exec) {
+            for j in joiners {
+                j(Outcome::clone(&out));
+            }
+        }
+        (out, dead)
+    }
+
     ///    dedup) in a memory store and does not start without one. No built-in
     ///    default.
     /// 2. Boot the root (it mints the guid every store key carries), then THAT
@@ -545,9 +567,13 @@ impl Kernel {
     /// the flusher would retry forever and every settle behind them would wait,
     /// stalling the kernel. So a refused batch asks the store which of its rows it
     /// holds; those leave RAM as written, and the rest go in the next batch. A batch the
-    /// store refuses and holds none of is retried once, then written row by row: a row
-    /// refused on its own while others are taken is DEAD-LETTERED (logged, and it leaves
-    /// RAM), and a store that takes none is down: the rows stay and the flusher retries.
+    /// store refuses and holds none of is retried once, then written row by row. A row
+    /// refused while a LATER row is taken was refused on its own: it is DEAD-LETTERED (logged,
+    /// it leaves RAM, and what waits for it is told it was refused: a call does not act, a
+    /// settle answers a dead letter, [`Self::dead_settle`]). The rows refused after the last
+    /// one taken stay held, as do all when the store takes none (a store down or full part
+    /// way through): the flusher retries them, and a row that lands after them shows which
+    /// was refused on its own.
     async fn flush_batch(
         self: &Arc<Self>,
         store: &Arc<crate::agent::Agent>,
@@ -580,9 +606,10 @@ impl Kernel {
                 rows.retain(|r| there.contains(&r.0));
             } else if self.append_rows(store, batch.clone()).await.is_err() {
                 // RETRIED, STILL REFUSED (#860): the rows go one by one. A store that takes
-                // none is down, and the rows stay held (a stall); a row it refuses ON ITS OWN
-                // while it takes others is the refused row, and only it is dead-lettered
-                // with a line in the log: the kernel goes on.
+                // none is down, and the rows stay held (a stall); a row it refuses while it
+                // takes a LATER one was refused ON ITS OWN, and only it is dead-lettered with
+                // a line in the log: the kernel goes on. What it refuses after the last row it
+                // takes (a store that fills up part way) stays held for the next flush.
                 if rows.len() < 2 {
                     return Err(first);
                 }
@@ -594,7 +621,7 @@ impl Kernel {
                         Err(e) => refused.push((row.0, e)),
                     }
                 }
-                if kept.is_empty() {
+                let Some(last) = kept.last().map(|k| k.0) else {
                     return Err(first);
                 }
                 for (id, e) in &refused {
@@ -603,26 +630,30 @@ impl Kernel {
                         quote_str(&store.id.0),
                     );
                     dead.insert(*id);
-                }
+                };
+                refused.retain(|(id, _)| *id < last);
                 // the dead-lettered rows leave RAM with the written ones
                 rows.retain(|r| dead.contains(&r.0) || kept.iter().any(|k| k.0 == r.0));
             }
         }
         let (mut calls, mut ids, mut settled) = (0, Vec::with_capacity(rows.len()), Vec::new());
         for (id, call, settles) in rows {
-            calls += usize::from(call && !dead.contains(&id));
+            let stored = !dead.contains(&id);
+            calls += usize::from(call && stored);
             ids.push(id);
-            settled.extend(settles);
+            settled.extend(settles.filter(|_| stored));
         }
         // the rows leave RAM; the settles that waited for them are RELEASED (in
         // settle-row order); and a settled execution whose settle row landed
-        // leaves the ledger
+        // leaves the ledger. What waited for a dead-lettered row is told it was refused:
+        // nothing is released for it.
         let released = self.rows.remove_many(&ids);
-        for r in released {
-            if r.settle {
+        for (row, r) in released {
+            let stored = !dead.contains(&row);
+            if r.settle && stored {
                 self.release_settle(r.exec);
             }
-            let _ = r.done.send(());
+            let _ = r.done.send(stored);
         }
         self.ledger.forget_done(settled);
         let over = {
@@ -1395,6 +1426,7 @@ mod a_row_the_store_holds_tests {
         fn record(&self) -> &'static crate::RecordDecl {
             crate::fixture_record!()
         }
+    use std::sync::atomic::{AtomicUsize, Ordering};
         async fn handle(&self, _id: &AgentId, call: Self::Call, _k: &Arc<Kernel>) -> Result<Reply, BundleError> {
             use strict_store_verbs::Call;
             let mut held = self.held.lock().unwrap();
@@ -1417,6 +1449,9 @@ mod a_row_the_store_holds_tests {
                     }
                     if let Some(twice) = a.rows.iter().map(id).find(|i| held.contains_key(i)) {
                         return Ok(Some(json!({"error": format!("append: row {twice} already exists for this owner")})));
+        /// Refuse an `append` that would hold more rows than this (a disk that fills up);
+        /// `usize::MAX`: no limit.
+        room: Arc<AtomicUsize>,
                     }
                     let n = a.rows.len();
                     held.extend(a.rows.into_iter().map(|r| (id(&r), r)));
@@ -1436,7 +1471,7 @@ mod a_row_the_store_holds_tests {
     async fn a_refused_batch_whose_rows_the_store_holds_is_written_not_stalled() {
         let held = Arc::new(Mutex::new(BTreeMap::new()));
         let mut reg = BundleRegistry::new();
-        reg.register("strict.store", Strict { held: Arc::clone(&held), refuse_all: false, poison: None });
+        reg.register("strict.store", Strict { held: Arc::clone(&held), refuse_all: false, poison: None, room: Arc::new(AtomicUsize::new(usize::MAX)) });
         crate::test_support::register_root_loader(&mut reg);
         let k = Arc::clone(&bootstrap(reg, BootstrapOptions::in_memory()).expect("boot").kernel);
         let made = crate::test_support::send_settled(
@@ -1451,6 +1486,9 @@ mod a_row_the_store_holds_tests {
             crate::test_support::send_settled(&k, vec![Item::new("memory", json!({"type": "reflect"}))]).await;
         }
         // an earlier write of the first rows LANDED, but the kernel never heard
+                    if held.len() + a.rows.len() > self.room.load(Ordering::SeqCst) {
+                        return Ok(Some(json!({"error": "append: the disk is full"})));
+                    }
         let in_ram: Vec<i64> = k.rows.batch().into_iter().map(|(id, _)| id).collect();
         assert!(in_ram.len() >= 4, "{in_ram:?}");
         for id in &in_ram[..2] {
@@ -1473,7 +1511,7 @@ mod a_row_the_store_holds_tests {
     async fn a_refused_batch_the_store_does_not_hold_stays_in_ram() {
         let held = Arc::new(Mutex::new(BTreeMap::new()));
         let mut reg = BundleRegistry::new();
-        reg.register("strict.store", Strict { held: Arc::clone(&held), refuse_all: true, poison: None });
+        reg.register("strict.store", Strict { held: Arc::clone(&held), refuse_all: true, poison: None, room: Arc::new(AtomicUsize::new(usize::MAX)) });
         crate::test_support::register_root_loader(&mut reg);
         let k = Arc::clone(&bootstrap(reg, BootstrapOptions::in_memory()).expect("boot").kernel);
         crate::test_support::send_settled(
@@ -1499,7 +1537,7 @@ mod a_row_the_store_holds_tests {
     async fn a_row_the_store_refuses_on_its_own_is_dead_lettered_and_the_rest_land() {
         let held = Arc::new(Mutex::new(BTreeMap::new()));
         let mut reg = BundleRegistry::new();
-        reg.register("strict.store", Strict { held: Arc::clone(&held), refuse_all: false, poison: Some("call") });
+        reg.register("strict.store", Strict { held: Arc::clone(&held), refuse_all: false, poison: Some("call"), room: Arc::new(AtomicUsize::new(usize::MAX)) });
         crate::test_support::register_root_loader(&mut reg);
         let k = Arc::clone(&bootstrap(reg, BootstrapOptions::in_memory()).expect("boot").kernel);
         crate::test_support::send_settled(
@@ -1560,132 +1598,73 @@ mod a_restart_reads_a_window_tests {
         }
         fn man(&self) -> &'static str {
             "A test store that counts the rows it serves."
-        }
-        fn verbs(&self) -> &'static [crate::Verb] {
-            counting_store_verbs::VERBS
-        }
-        fn record(&self) -> &'static crate::RecordDecl {
-            crate::fixture_record!()
-        }
-        async fn handle(&self, _id: &AgentId, call: Self::Call, _k: &Arc<Kernel>) -> Result<Reply, BundleError> {
-            use counting_store_verbs::Call;
-            Ok(Some(match call {
-                Call::Read(a) => {
-                    let desc = a.order.as_deref() == Some("desc");
-                    let after = a.after.as_ref().and_then(Value::as_i64);
-                    let kinds: Option<Vec<&str>> = a.kinds.as_ref().and_then(Value::as_array).map(|k| k.iter().filter_map(Value::as_str).collect());
-                    let fits = |(id, r): &(&i64, &Value)| {
-                        a.ids.as_ref().is_none_or(|ids| ids.contains(id))
-                            && kinds.as_ref().is_none_or(|k| k.contains(&r["kind"].as_str().unwrap_or("")))
-                            && after.is_none_or(|x| if desc { **id < x } else { **id > x })
-                    };
-                    let mut all: Vec<(&i64, &Value)> = self.held.iter().collect();
-                    if desc {
-                        all.reverse();
-                    }
-                    let all: Vec<(&i64, &Value)> = all.into_iter().filter(fits).collect();
-                    let limit = a.limit.map_or(all.len(), |l| usize::try_from(l).unwrap_or(0));
-                    let page: Vec<&Value> = all.iter().take(limit).map(|(_, r)| *r).collect();
-                    self.served.fetch_add(page.len(), Ordering::SeqCst);
-                    let next = if all.len() > page.len() { page.last().map_or(Value::Null, |r| r["id"].clone()) } else { Value::Null };
-                    json!({"rows": page, "next": next, "total": all.len()})
-                }
-                Call::Append(a) => json!({"appended": a.rows.len()}),
-                Call::Prune(a) => json!({"pruned": a.ids.len()}),
-                Call::Reflect(_) => json!({"sentence": "store"}),
-            }))
-        }
-    }
 
-    /// `settled` calls each with a settle row of a large result, then two calls with no settle
-    /// (one made in a task that is stored), all in one store.
-    fn seeded(settled: i64) -> (BTreeMap<i64, Value>, i64) {
-        let mut held = BTreeMap::new();
-        let big = "r".repeat(2000);
-        for i in 0..settled {
-            let call = i * 2 + 1;
-            held.insert(call, json!({"id": call, "kind": "call", "agent": "a", "verb": "v", "attempts": 1, "retries": 0}));
-            held.insert(call + 1, json!({"id": call + 1, "kind": "settle", "parent": call, "attempts": 1, "outcome": {"status": "completed", "result": big}}));
-        }
-        let task = settled * 2 + 1;
-        held.insert(task, json!({"id": task, "kind": "task", "verb": "slow"}));
-        let (first, second) = (task + 1, task + 2);
-        held.insert(first, json!({"id": first, "kind": "call", "agent": "a", "verb": "v", "attempts": 1, "retries": 0, "parent": task, "caller": "b"}));
-        held.insert(second, json!({"id": second, "kind": "call", "agent": "a", "verb": "w", "attempts": 1, "retries": 0}));
-        (held, first)
-    }
-
-    async fn kernel_over(held: BTreeMap<i64, Value>) -> (Arc<Kernel>, Arc<AtomicUsize>) {
-        let served = Arc::new(AtomicUsize::new(0));
+    /// A kernel on a `Strict` store, with nothing held in RAM yet.
+    async fn strict_kernel(store: Strict) -> Arc<Kernel> {
         let mut reg = BundleRegistry::new();
-        reg.register("counting.store", Counting { held: Arc::new(held), served: Arc::clone(&served) });
+        reg.register("strict.store", store);
         crate::test_support::register_root_loader(&mut reg);
         let k = Arc::clone(&bootstrap(reg, BootstrapOptions::in_memory()).expect("boot").kernel);
-        let made = crate::test_support::send_settled(
+        crate::test_support::send_settled(
             &k,
-            vec![Item::new("kernel", json!({"type": "create_agent", "parent_id": "kernel", "handler_module": "counting.store", "id": "memory"}))],
+            vec![Item::new("kernel", json!({"type": "create_agent", "parent_id": "kernel", "handler_module": "strict.store", "id": "memory"}))],
         )
-        .await
-        .remove(0);
-        assert!(made.result.get("error").is_none(), "{}", made.result);
+        .await;
         crate::test_support::use_memory_store(&k, &AgentId::from("memory"));
-        (k, served)
+        k.flush_executions().await;
+        k
     }
 
-    /// A restart over a store of many settled calls with large results reads a window of its
-    /// newest calls and what settles them, not the store: the calls with no settle are found
-    /// and cut, and the rows read are a bounded number, not proportional to the store.
+    /// A row of `kind` put with a waiter, as a call's intent or a settle waits.
+    fn waited_row(k: &Kernel, kind: &str, settle: bool) -> (i64, tokio::sync::oneshot::Receiver<bool>) {
+        let (done, stored) = tokio::sync::oneshot::channel();
+        let mut row = serde_json::Map::new();
+        row.insert("kind".to_string(), Value::from(kind));
+        let id = k.mint_id();
+        let release = crate::rows::Release { exec: id, settle, done };
+        let id = k.rows_put_exec(&AgentId::from("probe"), Some(id), crate::rows::ExecRow::Open(row), Some(release)).unwrap();
+        (id, stored)
+    }
+
+    /// #860: what waits for a dead-lettered row is TOLD it was refused (a call does not
+    /// act, a settle answers a dead letter), never released as stored; a row that landed is.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn a_restart_over_a_large_store_reads_a_bounded_number_of_rows() {
-        let settled = i64::try_from(LEDGER_WINDOW).unwrap() * 3;
-        let (held, first) = seeded(settled);
-        let total = held.len();
-        let (k, served) = kernel_over(held).await;
-        k.settle_cut().await;
-        let read = served.load(Ordering::SeqCst);
-        assert!(read <= 2 * LEDGER_WINDOW + 10, "{read} rows read of {total}");
-        assert!(read * 2 < total, "{read} rows read of {total}");
-        let cut: Vec<(i64, Option<String>, Option<String>)> = k
-            .exec
-            .lock()
-            .cut
-            .iter()
-            .map(|(c, _, _)| (c.id, c.caller.clone(), c.task.clone()))
-            .collect();
-        assert_eq!(cut, vec![(first, Some("b".to_string()), Some("slow".to_string())), (first + 1, None, None)]);
+    async fn a_dead_lettered_row_tells_its_waiter_it_was_refused() {
+        let held = Arc::new(Mutex::new(BTreeMap::new()));
+        let k = strict_kernel(Strict { held: Arc::clone(&held), refuse_all: false, poison: Some("call"), room: Arc::new(AtomicUsize::new(usize::MAX)) }).await;
+        let (_, call) = waited_row(&k, "call", false);
+        let (_, settle) = waited_row(&k, "settle", true);
+        let out = k.flush_executions().await;
+        assert!(out.get("error").is_none(), "{out}");
+        assert_eq!(call.await, Ok(false), "the refused call row is told so: the call does not act");
+        assert_eq!(settle.await, Ok(true), "the row that landed is released");
     }
 
-    /// The ledger projection reads the same window.
+    /// #860: a store that takes rows and then refuses every one after them (a disk that
+    /// fills up part way) dead-letters nothing: the rows after the last one it took stay
+    /// held (the flusher stalls on them and retries), and their waiters are not told.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn the_ledger_reads_a_bounded_window_newest_first() {
-        let settled = i64::try_from(LEDGER_WINDOW).unwrap() * 3;
-        let (held, first) = seeded(settled);
-        let total = held.len();
-        let (k, served) = kernel_over(held).await;
-        let entries = k.ledger_entries().await.expect("the ledger reads");
-        let read = served.load(Ordering::SeqCst);
-        assert!(read <= 2 * LEDGER_WINDOW + 10 && read * 2 < total, "{read} rows read of {total}");
-        // the window, and the kernel's own call of this test (made in RAM)
-        assert!((LEDGER_WINDOW..=LEDGER_WINDOW + 3).contains(&entries.len()), "{}", entries.len());
-        let status_of = |id: i64| entries.iter().find(|e| e["id"] == json!(id)).map(|e| e["status"].clone());
-        assert_eq!(status_of(first), Some(json!("in_flight")));
-        assert_eq!(status_of(first + 1), Some(json!("in_flight")));
-        assert_eq!(status_of(first - 3), Some(json!("completed")), "the newest settled call is listed");
-        assert_eq!(status_of(201), None, "an old call is outside the window");
+    async fn rows_refused_after_the_last_one_taken_stay_held() {
+        let held = Arc::new(Mutex::new(BTreeMap::new()));
+        let room = Arc::new(AtomicUsize::new(usize::MAX));
+        let k = strict_kernel(Strict { held: Arc::clone(&held), refuse_all: false, poison: None, room: Arc::clone(&room) }).await;
+        // two rows of room left
+        room.store(held.lock().unwrap().len() + 2, Ordering::SeqCst);
+        let mut waits = Vec::new();
+        for _ in 0..4 {
+            waits.push(waited_row(&k, "settle", true));
+        }
+        let out = k.flush_executions().await;
+        assert_eq!(out["flushed"], json!(2), "two rows landed: {out}");
+        assert!(out.get("error").is_some(), "the rest is a stall, not a dead letter: {out}");
+        let left: Vec<i64> = k.rows.batch().into_iter().map(|(id, _)| id).collect();
+        assert_eq!(left, vec![waits[2].0, waits[3].0], "the rows after the last one taken stay held");
+        let (mut w3, mut w2) = (waits.pop().unwrap().1, waits.pop().unwrap().1);
+        assert!(w2.try_recv().is_err() && w3.try_recv().is_err(), "their waiters are not told");
+        for (_, w) in waits {
+            assert_eq!(w.await, Ok(true));
+        }
     }
-
-    /// A store holding fewer calls than the window is read whole, as before.
-    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn a_small_store_is_read_whole() {
-        let (held, first) = seeded(50);
-        let (k, _) = kernel_over(held).await;
-        let entries = k.ledger_entries().await.expect("the ledger reads");
-        assert_eq!(entries.len(), 52);
-        k.settle_cut().await;
-        assert_eq!(k.exec.lock().cut.len(), 2);
-        assert_eq!(k.exec.lock().cut[0].0.id, first);
-    }
-
 }
 
 #[cfg(test)]

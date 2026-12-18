@@ -303,10 +303,10 @@ fn waiting_settles_come_back_with_their_rows_in_id_order() {
     // a flush of rows that hold no waiter releases nothing
     assert!(s.remove_many(&[other]).is_empty());
     let released = s.remove_many(&[ids[0], ids[2]]);
-    assert_eq!(released.iter().map(|r| r.exec).collect::<Vec<_>>(), vec![7, 9]);
+    assert_eq!(released.iter().map(|(_, r)| r.exec).collect::<Vec<_>>(), vec![7, 9]);
     assert_eq!(s.waiting(), 1);
     let released = s.remove_many(&[ids[1]]);
-    assert_eq!(released.iter().map(|r| r.exec).collect::<Vec<_>>(), vec![3]);
+    assert_eq!(released.iter().map(|(_, r)| r.exec).collect::<Vec<_>>(), vec![3]);
     assert_eq!(s.waiting(), 0);
 }
 

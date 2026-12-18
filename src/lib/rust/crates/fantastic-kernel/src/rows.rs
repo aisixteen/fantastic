@@ -287,8 +287,10 @@ pub(crate) struct Release {
     /// A SETTLE's row (its execution is released with it), or a CALL's (the intent: the
     /// call may act once its row is stored, and nothing is released).
     pub(crate) settle: bool,
-    /// Told when the store accepted the rows.
-    pub(crate) done: oneshot::Sender<()>,
+    /// Told when the store accepted the row (`true`), or refused it ON ITS OWN while it
+    /// took the rows around it (`false`: the row is DEAD-LETTERED, never stored). Dropped
+    /// when the flusher stopped for good.
+    pub(crate) done: oneshot::Sender<bool>,
 }
 
 struct Inner {
@@ -470,16 +472,16 @@ impl RowStore {
     }
 
     /// Drop the rows of `ids` (ascending; the store accepted them), under one
-    /// lock. Hands back the settles that
-    /// waited for these rows, in settle-row id order.
-    pub(crate) fn remove_many(&self, ids: &[i64]) -> Vec<Release> {
+    /// lock. Hands back what waited for these rows, each with its row's id, in row id
+    /// order.
+    pub(crate) fn remove_many(&self, ids: &[i64]) -> Vec<(i64, Release)> {
         let mut released = Vec::new();
         {
             let mut inner = self.lock();
             for id in ids {
                 inner.rows.remove(id);
                 if let Some(r) = inner.waiting.remove(id) {
-                    released.push(r);
+                    released.push((*id, r));
                 }
             }
         }
