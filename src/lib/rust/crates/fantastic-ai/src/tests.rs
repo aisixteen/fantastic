@@ -4884,7 +4884,11 @@ async fn context_recall_folds_a_head_longer_than_the_budget() {
         "{folds:?}"
     );
     // one summary per fold, then the recall's own question
-    assert_eq!(sc.passes_served(), folds.len() + 1);
+    // (a re-summarise for dropped STATE items is no further summary)
+    let asked = (0..sc.passes_served())
+        .filter(|&n| !sc.request(n).contains("user: Your summary below"))
+        .count();
+    assert_eq!(asked, folds.len() + 1);
     let view = fantastic_kernel::test_support::as_agent(
         backend.clone(),
         crate::memory::load_view(&backend, &kernel),

@@ -483,7 +483,10 @@ async fn not_offered_a_fold_keeps_the_summarisers_title() {
         "{fs:?}"
     );
     assert!(
-        (0..s.passes_served()).all(|n| s.request(n).contains("First line: a one-sentence title"))
+        (0..s.passes_served()).all(|n| {
+            let ask = s.request(n);
+            ask.contains("user: Your summary below") || ask.contains("First line: a one-sentence title")
+        })
     );
 }
 

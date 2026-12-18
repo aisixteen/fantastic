@@ -1,0 +1,2 @@
+Your summary below leaves out these ids or paths the piece names: {missing}. Write it again with each one in STATE where it is still open or produced, and keep the rest. Stay within the {budget}-token budget. Output only the summary.
+
