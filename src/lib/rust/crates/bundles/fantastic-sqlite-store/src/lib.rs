@@ -737,10 +737,31 @@ async fn blocking(f: impl FnOnce() -> Value + Send + 'static) -> Value {
 /// runs before the final flush, which still writes rows. Returns one line per
 /// store that could not checkpoint.
 pub fn close_all(kernel: &Kernel) -> Vec<String> {
+    close_all_within(kernel, std::time::Duration::from_secs_f64(fantastic_kernel::kernel::SHUTDOWN_VERB_TIMEOUT))
+}
+
+/// [`close_all`], giving a store `wait` to free its connection: a store a read or a prune still
+/// holds past that is left open, and named in the lines returned (SQLite recovers its WAL on the
+/// next open).
+fn close_all_within(kernel: &Kernel, wait: std::time::Duration) -> Vec<String> {
     let all: Vec<(String, Arc<Mutex<Connection>>)> = conns(kernel).0.lock().expect("sqlite_store poisoned").drain().collect();
+    let until = std::time::Instant::now() + wait;
     let mut errs = Vec::new();
     for (id, c) in all {
-        let c = c.lock().expect("sqlite_store connection poisoned");
+        let held = loop {
+            match c.try_lock() {
+                Ok(g) => break Some(g),
+                Err(std::sync::TryLockError::Poisoned(p)) => break Some(p.into_inner()),
+                Err(std::sync::TryLockError::WouldBlock) if std::time::Instant::now() < until => {
+                    std::thread::sleep(std::time::Duration::from_millis(10));
+                }
+                Err(std::sync::TryLockError::WouldBlock) => break None,
+            }
+        };
+        let Some(c) = held else {
+            errs.push(STORE_TEXTS.render("close_busy", &[("id", &id), ("secs", &format!("{:.0}", wait.as_secs_f64()))]));
+            continue;
+        };
         if let Err(e) = c.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(())) {
             errs.push(format!("sqlite_store {id}: checkpoint: {e}"));
         }

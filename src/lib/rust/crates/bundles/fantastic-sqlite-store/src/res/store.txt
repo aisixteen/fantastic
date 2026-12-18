@@ -32,3 +32,6 @@ SELECT id, json_type(doc, '$."kind"') FROM rows WHERE owner = ?1 AND id = ?2
 
 @@ store_task_failed
 sqlite_store: the store call did not finish: {why}
+
+@@ close_busy
+sqlite_store {id}: still in use after {secs} s, left open and not checkpointed (the next open recovers its WAL)

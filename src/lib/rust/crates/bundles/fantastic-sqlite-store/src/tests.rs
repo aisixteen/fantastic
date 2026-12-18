@@ -813,3 +813,32 @@ async fn a_slow_store_call_leaves_the_one_worker_free() {
     let out = read.await.unwrap();
     assert!(out.get("error").is_none(), "{out}");
 }
+
+/// A store a read still holds is not waited on for ever: `close_all` gives it its time, leaves it
+/// open, names it, and closes the others.
+#[tokio::test]
+async fn close_all_names_a_store_that_stays_busy_and_closes_the_rest() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let k = kernel(tmp.path());
+    add_store(&k, "busy.db");
+    fantastic_kernel::test_support::register(&k, agent("idle", Some(HANDLER_MODULE), Some("kernel_state"), json!({"path": "idle.db"})));
+    for id in ["mem", "idle"] {
+        assert!(call(&k, id, json!({"type": "boot"}), None).await.get("error").is_none());
+    }
+    let held = conns(&k).0.lock().unwrap().get("mem").cloned().expect("the store is open");
+    let (locked_tx, locked_rx) = std::sync::mpsc::channel::<()>();
+    let (free_tx, free_rx) = std::sync::mpsc::channel::<()>();
+    let holder = std::thread::spawn(move || {
+        let _guard = held.lock().unwrap();
+        locked_tx.send(()).unwrap();
+        let _ = free_rx.recv();
+    });
+    locked_rx.recv().unwrap();
+    let started = std::time::Instant::now();
+    let lines = close_all_within(&k, std::time::Duration::from_millis(150));
+    assert!(started.elapsed() < std::time::Duration::from_secs(5), "it did not wait for the holder");
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert!(lines[0].starts_with("sqlite_store mem: "), "{lines:?}");
+    free_tx.send(()).unwrap();
+    holder.join().unwrap();
+}

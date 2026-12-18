@@ -1602,3 +1602,82 @@ mod a_restart_reads_a_window_tests {
     }
 
 }
+
+#[cfg(test)]
+mod a_stop_over_a_stuck_store_tests {
+    use crate::bootstrap::{bootstrap, BootstrapOptions};
+    use crate::{AgentId, BundleError, BundleRegistry, Handler, Item, Kernel, Reply};
+    use serde_json::json;
+    use std::sync::Arc;
+
+    crate::stand_in_verbs!(stuck_store_verbs {
+        Read "read" { limit: Option<i64> },
+        Append "append" { rows: Vec<serde_json::Value> },
+    });
+
+    /// A store whose every write (and so every flush of the execution rows) never answers.
+    struct Stuck;
+
+    #[async_trait::async_trait]
+    impl Handler for Stuck {
+        type Call = stuck_store_verbs::Call;
+        fn name(&self) -> &str {
+            "store"
+        }
+        fn man(&self) -> &'static str {
+            "A test store whose writes never answer."
+        }
+        fn verbs(&self) -> &'static [crate::Verb] {
+            stuck_store_verbs::VERBS
+        }
+        fn record(&self) -> &'static crate::RecordDecl {
+            crate::fixture_record!()
+        }
+        async fn handle(&self, _id: &AgentId, call: Self::Call, _k: &Arc<Kernel>) -> Result<Reply, BundleError> {
+            use stuck_store_verbs::Call;
+            Ok(Some(match call {
+                Call::Read(_) => json!({"rows": [], "next": null}),
+                Call::Append(_) => std::future::pending().await,
+                Call::Reflect(_) => json!({"sentence": "store"}),
+            }))
+        }
+    }
+
+    async fn kernel_with_rows_to_flush() -> Arc<Kernel> {
+        let mut reg = BundleRegistry::new();
+        reg.register("stuck.store", Stuck);
+        crate::test_support::register_root_loader(&mut reg);
+        let k = Arc::clone(&bootstrap(reg, BootstrapOptions::in_memory()).expect("boot").kernel);
+        crate::test_support::send_settled(
+            &k,
+            vec![Item::new("kernel", json!({"type": "create_agent", "parent_id": "kernel", "handler_module": "stuck.store", "id": "memory"}))],
+        )
+        .await;
+        crate::test_support::use_memory_store(&k, &AgentId::from("memory"));
+        k.exec.lock().started = true;
+        crate::test_support::send_settled(&k, vec![Item::new("memory", json!({"type": "reflect"}))]).await;
+        assert!(!k.rows.is_empty(), "rows wait for the flush");
+        k
+    }
+
+    /// The bound a stop holds with a stuck store: each of its steps (the flush, the flusher's stop)
+    /// gets the shutdown timeout, in virtual time here.
+    fn bound() -> std::time::Duration {
+        std::time::Duration::from_secs_f64(crate::kernel::SHUTDOWN_VERB_TIMEOUT * 3.0 + 20.0)
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_stop_with_a_store_that_never_answers_returns_within_the_bound() {
+        let k = kernel_with_rows_to_flush().await;
+        let began = tokio::time::Instant::now();
+        tokio::time::timeout(bound(), k.shutdown()).await.expect("the stop ends within its bound");
+        assert!(began.elapsed() <= bound());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_hurried_stop_with_a_store_that_never_answers_returns_within_the_bound() {
+        let k = kernel_with_rows_to_flush().await;
+        k.hurry_shutdown();
+        tokio::time::timeout(bound(), k.shutdown()).await.expect("the hurried stop ends within its bound");
+    }
+}
