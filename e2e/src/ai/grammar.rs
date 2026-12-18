@@ -319,6 +319,30 @@ pub fn render(name: &str, arguments: &Value) -> String {
     json!({"name": name, "arguments": arguments}).to_string()
 }
 
+/// The XML tags of [`SHIPPED_GRAMMAR`] `xml`: `call_open`, `name_close`, `call_close`,
+/// `argument_open`, `argument_close`.
+fn xml_tags() -> &'static std::collections::HashMap<String, String> {
+    static T: std::sync::OnceLock<std::collections::HashMap<String, String>> = std::sync::OnceLock::new();
+    T.get_or_init(|| {
+        let g: Value = serde_json::from_str(SHIPPED_GRAMMAR).expect("the shipped grammar is JSON");
+        g["xml"].as_object().expect("the shipped grammar has xml tags").iter().filter_map(|(k, v)| v.as_str().map(|s| (k.clone(), s.to_string()))).collect()
+    })
+}
+
+/// One call as our `xml` form writes it: the tool's name, then one block per argument
+/// (a string as written, anything else as its JSON), the tags from the shipped grammar.
+#[must_use]
+pub fn render_xml(name: &str, arguments: &Value) -> String {
+    let t = xml_tags();
+    let mut out = format!("{}{name}{}\n", t["call_open"], t["name_close"]);
+    for (k, v) in arguments.as_object().into_iter().flatten() {
+        let body = v.as_str().map_or_else(|| v.to_string(), str::to_string);
+        out.push_str(&format!("{}{k}{}{body}{}\n", t["argument_open"], t["name_close"], t["argument_close"]));
+    }
+    out.push_str(&t["call_close"]);
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
