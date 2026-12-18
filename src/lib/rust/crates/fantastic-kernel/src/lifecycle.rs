@@ -376,6 +376,9 @@ impl Kernel {
             bundle: bundle.clone(),
             new_id: id.clone(),
         };
+        if !bundle.is_empty() && self.bundles.get(&bundle).is_none() {
+            return Err(not_installed(&bundle));
+        }
         if bundle.is_empty() || !self.allowed(&asker, &act, &p) {
             return Err(create_denial(self, &asker, &p, parent.as_str(), &bundle, &id));
         }
@@ -458,6 +461,20 @@ fn create_denial(
     }
 }
 
+/// The `not_installed` refusal of a create naming a bundle this kernel does not run.
+fn not_installed(hm: &str) -> Value {
+    let mut r = crate::refusal::refusal_hint(
+        crate::refusal::BAD_ARG,
+        crate::refusal::text(
+            "create_agent.not_installed",
+            &[("hm", &fantastic_bundle::quote_str(hm))],
+        ),
+        crate::refusal::text("create_agent.not_installed.hint", &[]),
+    );
+    crate::refusal::with(&mut r, "arg", json!("handler_module"));
+    r
+}
+
 /// The `create_agent` body, for the kernel verb alone (crate-private): a bundle
 /// that makes a child for its asker (a file bridge's view, `fork`)
 /// calls the verb with [`Kernel::call_for`], which reads the
@@ -468,9 +485,10 @@ fn create_denial(
 ///
 /// With an agent caller, in order: the parent must exist; the id is minted (from
 /// the caller's matching `who`, else the bundle's name) or taken as supplied;
+/// the bundle must be installed (`not_installed` whatever the caller's lines, #1254;
+/// a bare agent by an agent caller is the create line's); then
 /// `allowed(caller, create{bundle, id}, parent)` must hold, or the answer is
-/// [`create_denial`] (the unknown answer when the caller sees nothing there); then the bundle must be installed;
-/// then the lines' forced values are written over the bundle's and the
+/// [`create_denial`] (the unknown answer when the caller sees nothing there); then the lines' forced values are written over the bundle's and the
 /// creator's, and every key that ends up set must be named by a matching line
 /// of the caller and of every capping ancestor (rule 8); then every line of the
 /// new `can` (the bundle's default lines included) must be held by the caller's
@@ -510,6 +528,21 @@ fn stage(
         },
     };
 
+    // THE HANDLER MUST BE INSTALLED (issue #642): an agent of a bundle this kernel
+    // does not run would be created, and fail only when called. Checked BEFORE the
+    // create line (#1254): the installed list is public (`reflect bundles=ids`), so
+    // an uninstalled bundle answers `not_installed` whatever the caller's lines,
+    // not a grant gap no grant would fix. A bare agent (no handler) by an agent
+    // caller is still the create line's. The LOAD path still skips a record whose
+    // bundle is another runtime's (weak-load semantics).
+    if let (Some(c), true) = (caller, hm.is_empty()) {
+        return Err(create_denial(kernel, c, parent, pid, hm, &id));
+    }
+    let bundle = match kernel.bundles.get(hm) {
+        Some(b) => b,
+        None => return Err(not_installed(hm)),
+    };
+
     // THE CREATE LINE. An agent creates only what a line in its `can` (capped by
     // every ancestor) allows; anything else is `create_denial`.
     // A bare agent (no handler) is the operator's alone: the declaration requires a
@@ -523,24 +556,6 @@ fn stage(
             return Err(create_denial(kernel, c, parent, pid, hm, &id));
         }
     }
-
-    // THE HANDLER MUST BE INSTALLED (issue #642): an agent of a bundle this kernel
-    // does not run would be created, and fail only when called. Checked after the
-    // create line, so a bundle the caller may not create and one that is not
-    // installed answer the same `create_denial`. The LOAD path still skips a record whose bundle
-    // is another runtime's (weak-load semantics).
-    let Some(bundle) = kernel.bundles.get(hm) else {
-        let mut r = crate::refusal::refusal_hint(
-            crate::refusal::BAD_ARG,
-            crate::refusal::text(
-                "create_agent.not_installed",
-                &[("hm", &fantastic_bundle::quote_str(hm))],
-            ),
-            crate::refusal::text("create_agent.not_installed.hint", &[]),
-        );
-        crate::refusal::with(&mut r, "arg", json!("handler_module"));
-        return Err(r);
-    };
 
     // NO FIELD, NO SET (rule 8): the lines' forced values over the bundle's and the
     // creator's, and every key named by the caller's lines and the cap's.
