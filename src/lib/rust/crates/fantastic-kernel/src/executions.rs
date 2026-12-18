@@ -384,6 +384,16 @@ impl Kernel {
             patch.insert("next_id".to_string(), Value::from(self.rows.id_reserved()));
             self.update(&root.id, patch);
         }
+        // THE BLOCK IS ON DISK BEFORE ANY ROW OF IT IS STORED (#1153): the flusher starts
+        // below, so a kill right after the start finds the bound written, and the next
+        // boot never hands out an id the store holds.
+        if let Some(bundle) = root.handler_module.as_deref().and_then(|hm| self.bundles.get(hm)) {
+            match Self::bounded(crate::send::with_shutdown(bundle.flush_pending(&root.id, self))).await {
+                Some(Err(e)) => crate::elog!("  [kernel] the reserved id bound was not written: {e}"),
+                Some(Ok(_)) => {}
+                None => crate::elog!("  [kernel] the reserved id bound was not written in {} s", crate::kernel::SHUTDOWN_VERB_TIMEOUT),
+            }
+        }
         {
             let mut st = self.exec.lock();
             st.store_id = Some(store.id.clone());
@@ -587,7 +597,9 @@ impl Kernel {
         // leaves the ledger
         let released = self.rows.remove_many(&ids);
         for r in released {
-            self.release_settle(r.exec);
+            if r.settle {
+                self.release_settle(r.exec);
+            }
             let _ = r.done.send(());
         }
         self.ledger.forget_done(settled);

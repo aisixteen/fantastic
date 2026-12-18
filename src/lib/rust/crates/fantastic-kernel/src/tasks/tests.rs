@@ -1114,7 +1114,7 @@ async fn a_forked_service_loop_is_not_waited_for_but_is_cancelled() {
     let took = t0.elapsed();
     assert!(
         took < Duration::from_secs(1),
-        "the quiet phase must not wait on a forked loop (QUIET_TIMEOUT is 10 s), took {took:?}"
+        "the quiet phase must not wait on a forked loop (QUIET_TIMEOUT), took {took:?}"
     );
     assert!(
         out["cancelled"]
@@ -1161,6 +1161,50 @@ async fn the_quiet_phase_still_waits_for_a_real_in_flight_dispatch() {
     );
     let done = running.await.expect("the dispatch task joined");
     assert_eq!(done.status, crate::outcome::Status::Completed, "{done:?}");
+}
+
+/// A stop lets a pass finish: work that outlasts the old 10 s window is waited for, not
+/// cancelled, up to the quiesce limit (95 s). Run on a paused clock.
+#[tokio::test(start_paused = true)]
+async fn a_pass_longer_than_ten_seconds_finishes_inside_the_stop() {
+    let kernel = mk_kernel(Arc::new(Shared::default()));
+    let a = mk_agent(&kernel, "sd_long").await;
+    let k = Arc::clone(&kernel);
+    let running = tokio::spawn(async move {
+        crate::test_support::send_settled(&k, vec![Item::new(a, json!({"type": "slow", "hold_ms": 90_000}))])
+            .await
+            .remove(0)
+    });
+    while kernel.tasks.pending_dispatches(&[]).is_empty() {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    let out = kernel.shutdown_agents().await;
+    assert_eq!(out["cancelled"].as_array().map(Vec::len), Some(0), "nothing was cancelled: {out}");
+    let done = running.await.expect("the dispatch task joined");
+    assert_eq!(done.status, crate::outcome::Status::Completed, "{done:?}");
+}
+
+/// Past the quiesce limit what remains is cancelled and settled (a hang does not hold the stop).
+#[tokio::test(start_paused = true)]
+async fn work_past_the_quiesce_limit_is_cancelled() {
+    let kernel = mk_kernel(Arc::new(Shared::default()));
+    let a = mk_agent(&kernel, "sd_hang").await;
+    let k = Arc::clone(&kernel);
+    let running = tokio::spawn(async move {
+        crate::test_support::send_settled(&k, vec![Item::new(a, json!({"type": "slow", "hold_ms": 600_000}))])
+            .await
+            .remove(0)
+    });
+    while kernel.tasks.pending_dispatches(&[]).is_empty() {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    let t0 = tokio::time::Instant::now();
+    let out = kernel.shutdown_agents().await;
+    let took = t0.elapsed();
+    assert!(took >= Duration::from_secs(95) && took < crate::kernel::STOP_BUDGET, "{took:?}");
+    assert!(out["cancelled"].as_array().is_some_and(|c| !c.is_empty()), "{out}");
+    let done = running.await.expect("joined");
+    assert_eq!(done.status, crate::outcome::Status::Cancelled, "{done:?}");
 }
 
 // ── a fork is a message ────────────────────────────────────────────────

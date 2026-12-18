@@ -70,16 +70,14 @@ fn the_first_mint_reserves_a_block_and_the_bound_is_reported() {
     let (n, bound) = s.mint();
     assert_eq!(n, 1);
     assert_eq!(bound, Some(1 + ID_BLOCK));
-    for _ in 0..(ID_BLOCK - 1) {
-        assert_eq!(s.mint().1, None, "inside the block: nothing to persist");
+    for _ in 0..(ID_BLOCK / 2 - 1) {
+        assert_eq!(s.mint().1, None, "inside the first half of the block: nothing to persist");
     }
+    // the next block is reserved while half of this one is still unspent
     let (n, bound) = s.mint();
-    assert_eq!(n, 1 + ID_BLOCK);
-    assert_eq!(
-        bound,
-        Some(1 + 2 * ID_BLOCK),
-        "a spent block reserves the next"
-    );
+    assert_eq!(n, 1 + ID_BLOCK / 2);
+    assert_eq!(bound, Some(1 + 2 * ID_BLOCK), "half a block left reserves the next");
+    assert!(n < 1 + ID_BLOCK, "no id of the new block is handed out yet");
 }
 
 #[test]
@@ -295,7 +293,7 @@ fn waiting_settles_come_back_with_their_rows_in_id_order() {
     for exec in [7, 3, 9] {
         let (done, stored) = tokio::sync::oneshot::channel();
         let (id, _) = s
-            .put_exec(&aid("kernel_state"), None, ExecRow::Open(row("settle")), Some(Release { exec, done }))
+            .put_exec(&aid("kernel_state"), None, ExecRow::Open(row("settle")), Some(Release { exec, settle: true, done }))
             .unwrap();
         ids.push(id);
         rx.push(stored);

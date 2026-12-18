@@ -229,15 +229,23 @@ pub struct Kernel {
 /// The verbs [`Kernel::announce`] tells an agent: its lifecycle, nothing else.
 const LIFECYCLE_VERBS: [&str; 2] = ["boot", "shutdown"];
 
+/// THE WHOLE BUDGET OF A GRACEFUL STOP: sized so a stop fits a 120 s preemption notice (a cloud
+/// provider's spot reclaim). The sum of the limits below, at their worst, stays inside it:
+/// [`QUIET_TIMEOUT`] (the drain, with the agents' `shutdown` verbs inside it) + [`SETTLE_TIMEOUT`]
+/// + the bounded steps after it ([`SHUTDOWN_VERB_TIMEOUT`] each). A host that cuts a stop
+/// (the shells' `STOP_GRACE`) cuts at this.
+pub const STOP_BUDGET: std::time::Duration = std::time::Duration::from_secs(120);
+
 /// How long one step of a stop may take, in seconds: an agent's `shutdown` verb, the root's
 /// `flush_pending`, the last flush of the execution rows, the stop of the flusher, and an
 /// agent's `on_shutdown` hook. A step that is still running then is given up on and named
 /// in the log, so a stop ends in a known time even when a store call is stuck.
-pub const SHUTDOWN_VERB_TIMEOUT: f64 = 30.0;
-/// How long in-flight work may take to settle before it is cancelled.
-const QUIET_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+pub const SHUTDOWN_VERB_TIMEOUT: f64 = 5.0;
+/// How long in-flight work may take to finish, from the start of the drain, before what
+/// remains is cancelled: the quiesce limit. A pass of 90 s finishes inside it.
+const QUIET_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(95);
 /// How long a cancelled batch may take to record its ending.
-const SETTLE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
+const SETTLE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 
 impl Default for Kernel {
     fn default() -> Self {
@@ -609,7 +617,7 @@ impl Kernel {
     }
 
     /// `step`, given [`SHUTDOWN_VERB_TIMEOUT`] seconds: its output, or `None` when it did not finish.
-    async fn bounded<T>(step: impl std::future::Future<Output = T>) -> Option<T> {
+    pub(crate) async fn bounded<T>(step: impl std::future::Future<Output = T>) -> Option<T> {
         tokio::time::timeout(std::time::Duration::from_secs_f64(SHUTDOWN_VERB_TIMEOUT), step)
             .await
             .ok()
@@ -695,6 +703,7 @@ impl Kernel {
     /// shutdown — plus, through `apply_reflect_flags`, an `internal` roster row
     /// on every node of the tree, which a direct call avoids.
     pub async fn shutdown_agents(self: &Arc<Self>) -> Value {
+        let deadline = tokio::time::Instant::now() + QUIET_TIMEOUT;
         self.draining
             .store(true, std::sync::atomic::Ordering::SeqCst);
         // Not every agent: a bundle that merely ACCEPTS the verb as a lifecycle
@@ -746,9 +755,9 @@ impl Kernel {
         // pending work — nor is the chain carrying it (over a wire, the leg's
         // `inbound_call` is its root: cancelling it cancels this verb's own reply).
         let mine = self.tasks.carriers(crate::tasks::current_task());
-        let deadline = std::time::Instant::now() + QUIET_TIMEOUT;
-        // QUIET WAITS ON DISPATCHES ONLY — a forked service loop never settles.
-        while std::time::Instant::now() < deadline
+        // QUIET WAITS ON DISPATCHES ONLY — a forked service loop never settles. Nothing is
+        // cancelled while it waits: the limit runs from the start of the drain.
+        while tokio::time::Instant::now() < deadline
             && !self.hurried.load(std::sync::atomic::Ordering::SeqCst)
             && !self.tasks.pending_dispatches(&mine).is_empty()
         {
@@ -771,8 +780,8 @@ impl Kernel {
         // the stop that follows flushes the last rows, so it must not start before
         // those endings exist. Bounded: a batch that never settles is not waited
         // on forever.
-        let deadline = std::time::Instant::now() + SETTLE_TIMEOUT;
-        while std::time::Instant::now() < deadline
+        let deadline = tokio::time::Instant::now() + SETTLE_TIMEOUT;
+        while tokio::time::Instant::now() < deadline
             && self
                 .ledger
                 .unsettled()

@@ -7127,6 +7127,7 @@ async fn a_broken_call_beside_a_good_one_fails_the_attempt() {
                 "{good}\n{{\"name\":\"send\",\"arguments\":{{oops}}}}"
             )),
             pass("{\"name\":\"done\",\"arguments\":{}}"),
+            pass("{\"name\":\"done\",\"arguments\":{}}"),
         ],
         Duration::ZERO,
     );
@@ -7138,7 +7139,13 @@ async fn a_broken_call_beside_a_good_one_fails_the_attempt() {
         .remove(0)
         .result;
     assert!(until_passes(&s, 2).await, "the re-ask did not come");
-    let batch = s.request(1);
+    let mut batch = s.request(1);
+    // the good call's reply lands in this request or, when the pass was woken by the report
+    // first, in the next one
+    if !batch.contains("kernel reflect") {
+        assert!(until_passes(&s, 3).await, "the good call's reply never came: {batch}");
+        batch = format!("{batch}{}", s.request(2));
+    }
     assert!(batch.contains("kernel reflect"), "{batch}");
     assert!(batch.contains("[malformed call — the other calls ran]"), "{batch}");
     assert!(batch.contains("The other call of this answer ran"), "{batch}");

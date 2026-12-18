@@ -1,0 +1,1 @@
+[restart] The kernel stopped and a new kernel started on the same records. {n} message(s) to you had arrived and were not read yet; they are in your history, and your next pass reads them. Go on from here.

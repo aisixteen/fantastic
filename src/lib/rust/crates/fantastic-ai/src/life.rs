@@ -220,13 +220,14 @@ pub(crate) async fn notice(kernel: &Arc<Kernel>, self_id: &AgentId, text: &str, 
 }
 
 /// WAKE: start ONE pass over everything unread, when no pass runs and the agent is
-/// not paused. Its first step runs as a task of the agent's own (a `ps` row while it
+/// not paused and the kernel is not stopping (a stop takes in no new pass: what is unread
+/// stays stored, and the next start reads it, [`restore_unread`]). Its first step runs as a task of the agent's own (a `ps` row while it
 /// assembles); it ends when the request is sent.
 pub(crate) fn wake(kernel: &Arc<Kernel>, self_id: &AgentId) {
     let state = state_for(kernel, self_id);
     let next = {
         let mut life = state.life.lock().expect("life poisoned");
-        if life.running || life.paused || life.booting || life.unread.is_empty() {
+        if life.running || life.paused || life.booting || life.unread.is_empty() || kernel.draining() {
             None
         } else {
             life.running = true;

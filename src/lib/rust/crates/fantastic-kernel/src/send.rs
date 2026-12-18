@@ -394,6 +394,10 @@ struct Dispatch {
     /// still applies. A retry is a real dispatch whose reply is not decorated
     /// again (`flags_done` stays set).
     named_fast_reflect: bool,
+    /// INTENT FIRST (#1153): told once the store accepted the call row; the handler does not
+    /// act before. `None` while no flusher runs (nothing is durable then), inside the flush's
+    /// own writes, and in the stop's own traffic.
+    intent: Option<tokio::sync::oneshot::Receiver<()>>,
 }
 
 /// An item that is JOINING an execution someone else is running, or that is
@@ -805,6 +809,7 @@ impl Kernel {
         // handler share it; a holder that needs it different builds its own cut.
         let payload = Arc::new(item.payload);
         let mirror: Arc<Value>;
+        let intent: Option<tokio::sync::oneshot::Receiver<()>>;
 
         match self.ledger.open(
             execution_id,
@@ -891,11 +896,21 @@ impl Kernel {
                     secret: (!marks.is_empty()).then(|| marks.as_ref().clone()),
                     outcome: None,
                 };
+                // INTENT FIRST (#1153): the call row is stored before the call acts, so
+                // nothing is in flight without a row after a crash. The wake-up is the
+                // store's acceptance (a message); the ack does not wait for it.
+                let (release, stored) = if self.flushing() && !flush_write() && !in_shutdown() {
+                    let (done, stored) = tokio::sync::oneshot::channel();
+                    (Some(crate::rows::Release { exec: execution_id, settle: false, done }), Some(stored))
+                } else {
+                    (None, None)
+                };
+                intent = stored;
                 let _ = self.rows_put_exec(
                     &target.id,
                     Some(execution_id),
                     crate::rows::ExecRow::Call(Box::new(call)),
-                    None,
+                    release,
                 );
             }
         }
@@ -915,6 +930,7 @@ impl Kernel {
             recipient,
             // A JOIN never reaches here; a fresh NAMED `kernel` reflect does.
             named_fast_reflect: kernel_reflect,
+            intent,
         }))
     }
 
@@ -1091,6 +1107,7 @@ impl Kernel {
             marks,
             recipient,
             named_fast_reflect,
+            intent,
         } = d;
         // the first attempt runs under the row the ack's pid already names
         let mut first_handle = handle;
@@ -1108,6 +1125,12 @@ impl Kernel {
             verb: verb.clone(),
             recipient: recipient.clone(),
         };
+        // INTENT FIRST: the handler acts once the store holds the call's row. A store that
+        // never takes it holds the call (the flusher's stall is logged); a flusher that
+        // stopped for good drops the sender, and the call goes on (nothing can be stored).
+        if let Some(stored) = intent {
+            let _ = stored.await;
+        }
         let mut next_pid = task_id;
         let mut fast_first = named_fast_reflect;
         // The pid of the attempt that actually SETTLED — a retry re-dispatches
@@ -1510,7 +1533,7 @@ impl Kernel {
             // for that flush
             let (release, stored) = if self.flushing() && !flush_write() {
                 let (done, stored) = tokio::sync::oneshot::channel();
-                (Some(crate::rows::Release { exec: pid.get(), done }), Some(stored))
+                (Some(crate::rows::Release { exec: pid.get(), settle: true, done }), Some(stored))
             } else {
                 self.release_settle(exec);
                 (None, None)

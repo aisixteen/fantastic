@@ -13,7 +13,7 @@
 //! a settle, a conversation row an AI agent writes to its store — is the next value
 //! of this int64. It is PERSISTED BY BLOCK RESERVATION beside `guid` in the root
 //! record: `load` reserves a block past the persisted bound, `kernel_start` writes
-//! that bound into the root record (`next_id`), and a started kernel minting past it
+//! that bound into the root record (`next_id`), and a started kernel minting within half a block of it
 //! reserves and writes the next block (`Kernel::mint_id`).
 
 use serde_json::{Map, Value};
@@ -278,12 +278,15 @@ impl Held {
     }
 }
 
-/// A SETTLE WAITING FOR THE STORE: execution `exec` is sealed, and its settle
+/// A ROW WAITING FOR THE STORE: for a settle, execution `exec` is sealed, and its settle
 /// (the reply, the continuation, the joiners) is released once the batch
 /// holding its settle row was accepted ([`RowStore::remove_many`] hands it back).
 pub(crate) struct Release {
     /// The execution.
     pub(crate) exec: i64,
+    /// A SETTLE's row (its execution is released with it), or a CALL's (the intent: the
+    /// call may act once its row is stored, and nothing is released).
+    pub(crate) settle: bool,
     /// Told when the store accepted the rows.
     pub(crate) done: oneshot::Sender<()>,
 }
@@ -591,8 +594,11 @@ impl RowStore {
 fn mint_locked(inner: &mut Inner) -> (i64, Option<i64>) {
     let n = inner.next_id;
     inner.next_id = n + 1;
-    if n >= inner.id_reserved {
-        inner.id_reserved = n + ID_BLOCK;
+    // THE NEXT BLOCK IS RESERVED WHILE HALF OF THE LAST IS LEFT (#1153), so the bound that
+    // covers an id is on its way to the record well before any id of it is handed out:
+    // a crash cannot hand the same id out twice.
+    if n + ID_BLOCK / 2 >= inner.id_reserved {
+        inner.id_reserved = inner.id_reserved.max(n) + ID_BLOCK;
         return (n, Some(inner.id_reserved));
     }
     (n, None)
