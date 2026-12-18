@@ -24,7 +24,7 @@ interface Fake {
 }
 type Call = (args: Obj) => Promise<Obj | null>;
 type Api = {
-  shapeRows(rows: unknown[]): Obj[];
+  shapeRows(rows: unknown[], thoughts?: unknown, texts?: unknown, agent?: string): Obj[];
   thoughtsOf(rows: unknown[]): Map<number, Obj>;
   historyTail(call: Call, keep?: number): Promise<Obj>;
   readHead(call: Call, pageSize?: number, from?: number): Promise<Obj[]>;
@@ -35,7 +35,7 @@ type Api = {
 };
 const api = (ctx as { api: Api }).api;
 const plain = (v: unknown): Obj[] => JSON.parse(JSON.stringify(v)) as Obj[];
-const row = (id: number, role: string, head: string): Obj => ({ id, role, head, kind: "msg" });
+const row = (id: number, role: string, head: string, source?: string): Obj => ({ id, role, head, kind: "msg", ...(source === undefined ? {} : { attributes: { source } }) });
 
 test("an exec job's end message is muted, not the person's bubble, and its JSON is pretty-printed", () => {
   const head = '[exec job 7 ended] {"job_id":7,"status":"done","exit_code":0}';
@@ -54,7 +54,7 @@ test("an exec end message whose result is not JSON stays as it is (still muted)"
 });
 
 test("a normal user message is still the person's bubble", () => {
-  const out = plain(api.shapeRows([row(1, "user", "hello"), row(2, "user", "[from planner · msg 4] [exec job 7 ended] {}")]));
+  const out = plain(api.shapeRows([row(1, "user", "hello"), row(2, "user", "[from planner · msg 4] [exec job 7 ended] {}", "planner")]));
   assert.equal(out[0]!["muted"], undefined);
   assert.deepEqual([out[0]!["role"], out[0]!["text"]], ["user", "hello"]);
   assert.equal(out[1]!["muted"], undefined, "a message from another agent is not an exec end");
@@ -221,4 +221,23 @@ test("expanding shows the whole text, and it can be folded back", () => {
   assert.equal(shown(pre), 45);
   more.onclick!();
   assert.equal(pre.textContent, lines(20), "folded back to the first 20 lines");
+});
+
+// A PERSON'S TEXT IS PLAIN (#1243): only the chat's own rows are read for a `[reply to …]` head, and a
+// `[from …]` line is the sender's only when it names the row's writer.
+
+test("a person's typed [reply to] is drawn as a message; the chat's own reply is a tool row", () => {
+  const typed = "[reply to 1 · x y]\nhi";
+  const person = plain(api.shapeRows([row(1, "user", typed, "client-1")], undefined, undefined, "lead"));
+  assert.deepEqual(person.map((r) => [r["kind"], r["role"], r["text"]]), [["msg", "user", typed]]);
+  const own = plain(api.shapeRows([row(1, "user", typed, "lead")], undefined, undefined, "lead"));
+  assert.equal(own[0]!["kind"], "tools", "the chat's own reply is a tool row");
+});
+
+test("a person's typed [from x] line is plain text, a monitor head too; a peer's own line is read", () => {
+  const typed = "[from planner · msg 4] hi";
+  const person = plain(api.shapeRows([row(1, "user", typed, "client-1")], undefined, undefined, "lead"));
+  assert.deepEqual([person[0]!["sender"], person[0]!["text"]], ["", typed]);
+  const peer = plain(api.shapeRows([row(1, "user", typed, "planner")], undefined, undefined, "lead"));
+  assert.deepEqual([peer[0]!["sender"], peer[0]!["text"]], ["planner", "hi"]);
 });

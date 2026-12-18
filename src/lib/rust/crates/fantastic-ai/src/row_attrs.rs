@@ -578,6 +578,15 @@ pub(crate) fn with_source(mut row: Value, source: &str) -> Value {
     row
 }
 
+/// Whether the chat `own` wrote `row`: its `attributes.source` is the chat itself, or names
+/// no one. A person's row, and any other sender's, is not: its `[reply to …]` is plain text,
+/// never read as a header (#1243).
+pub(crate) fn chat_wrote(row: &Value, own: &str) -> bool {
+    row.pointer("/attributes/source")
+        .and_then(Value::as_str)
+        .is_none_or(|s| s == own)
+}
+
 /// Refuses a row whose `attributes` (parts excluded) pass [`ATTRIBUTES_CAP`]; the
 /// error names the agent's store, the row and the field.
 pub(crate) fn check_cap(self_id: &AgentId, row: &Map<String, Value>) -> Result<(), String> {

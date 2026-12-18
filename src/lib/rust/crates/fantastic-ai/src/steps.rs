@@ -139,7 +139,8 @@ where
     F: FnOnce(R, MemResult<Vec<Value>>) -> Fut + Send + 'static,
     Fut: Future<Output = ()> + Send + 'static,
 {
-    refreshed(self_id, kernel, rec, move |rec, r| next(rec, r.map(crate::memory::chat_rows))).await;
+    let own = self_id.as_str().to_string();
+    refreshed(self_id, kernel, rec, move |rec, r| next(rec, r.map(|rows| crate::memory::chat_rows(rows, &own)))).await;
 }
 
 /// THE HEAD BROUGHT UP TO THE STORE, as a step ([`crate::memory::refresh_head`]): read
@@ -180,7 +181,8 @@ where
     F: FnOnce(R, MemResult<Vec<Value>>) -> Fut + Send + 'static,
     Fut: Future<Output = ()> + Send + 'static,
 {
-    rows(self_id, kernel, json!({"type": "read"}), rec, move |rec, r| next(rec, r.map(crate::memory::chat_rows)))
+    let own = self_id.as_str().to_string();
+    rows(self_id, kernel, json!({"type": "read"}), rec, move |rec, r| next(rec, r.map(|rows| crate::memory::chat_rows(rows, &own))))
         .await;
 }
 

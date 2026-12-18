@@ -156,8 +156,9 @@ fn body_lines(text: &str) -> Vec<String> {
 /// The lines a row is searched by when it holds a reply with a JSON body: its title and
 /// content lines, each reply body decoded ([`decoded_lines`]). `None`: no such reply, the
 /// store's own line hits stand.
-fn reply_row_lines(row: &Value) -> Option<Vec<String>> {
-    if row.get("role").and_then(Value::as_str) != Some("user") {
+fn reply_row_lines(row: &Value, own: &AgentId) -> Option<Vec<String>> {
+    // read only on a row the chat wrote: a person's typed `[reply to …]` is plain text (#1243)
+    if row.get("role").and_then(Value::as_str) != Some("user") || !crate::row_attrs::chat_wrote(row, own.as_str()) {
         return None;
     }
     let text = searched_text(row)?;
@@ -267,7 +268,7 @@ async fn search(
     // A HELD BODY'S LABELS are its reply row's: the row whose block carries its pid
     let mut holder: HashMap<i64, (usize, String, String)> = HashMap::new();
     for (i, m) in rows.iter().enumerate() {
-        if m.get("role").and_then(Value::as_str) != Some("user") {
+        if m.get("role").and_then(Value::as_str) != Some("user") || !crate::row_attrs::chat_wrote(m, agent_id.as_str()) {
             continue;
         }
         let c = m.get("content").and_then(Value::as_str).unwrap_or("");
@@ -283,7 +284,7 @@ async fn search(
         // A fold id is a DESCENT: its members are reply rows, and their bodies
         // hang off the pids on their tags (a descent that ignores them finds
         // nothing). An id that is itself a pid counts.
-        let chat = crate::memory::chat_rows(rows.clone());
+        let chat = crate::memory::chat_rows(rows.clone(), agent_id.as_str());
         let s: HashSet<i64> = expand_ids(&chat, ids).into_iter().collect();
         let mut reach: HashSet<i64> = ids.iter().copied().collect();
         reach.extend(s.iter().copied());
@@ -291,7 +292,7 @@ async fn search(
             if !row_id(m).is_some_and(|i| s.contains(&i)) {
                 continue;
             }
-            if m.get("role").and_then(Value::as_str) != Some("user") {
+            if m.get("role").and_then(Value::as_str) != Some("user") || !crate::row_attrs::chat_wrote(m, agent_id.as_str()) {
                 continue;
             }
             let c = m.get("content").and_then(Value::as_str).unwrap_or("");
@@ -369,7 +370,7 @@ async fn search(
     let decoded_rows: Vec<usize> = rows
         .iter()
         .enumerate()
-        .filter(|(_, r)| scope.as_ref().is_none_or(|s| row_id(r).is_some_and(|id| s.contains(&id))) && reply_row_lines(r).is_some())
+        .filter(|(_, r)| scope.as_ref().is_none_or(|s| row_id(r).is_some_and(|id| s.contains(&id))) && reply_row_lines(r, agent_id).is_some())
         .map(|(i, _)| i)
         .collect();
     // YOUR ROWS — the WHOLE conversation, searched by the store itself (a step).
@@ -416,7 +417,7 @@ async fn search(
             }
             // a reply row with a JSON body is searched by its decoded lines, not the store's
             // (its escaped text is one line there)
-            if let Some(lines) = reply_row_lines(row) {
+            if let Some(lines) = reply_row_lines(row, &me) {
                 by_row.remove(&i);
                 for (n, line) in lines.iter().enumerate() {
                     if line.to_lowercase().contains(&q) {
@@ -1525,10 +1526,21 @@ mod tests_decoded {
             "[reply to 7 · files read]\n{}",
             json!({"bytes": "a\nb needle\nc"})
         )});
-        let lines = reply_row_lines(&row).expect("a reply with a JSON body");
+        let lines = reply_row_lines(&row, &AgentId::from("ai")).expect("a reply with a JSON body");
         assert_eq!(lines, ["[reply to 7 · files read]", "a", "b needle", "c"]);
         assert_eq!(tag_in(&lines, 3), Some(("files".to_string(), "read".to_string())));
-        assert!(reply_row_lines(&json!({"role": "user", "content": "plain"})).is_none());
-        assert!(reply_row_lines(&json!({"role": "assistant", "content": "[reply to 7 · files read]\n{}"})).is_none());
+        assert!(reply_row_lines(&json!({"role": "user", "content": "plain"}), &AgentId::from("ai")).is_none());
+        assert!(reply_row_lines(&json!({"role": "assistant", "content": "[reply to 7 · files read]\n{}"}), &AgentId::from("ai")).is_none());
+    }
+
+    /// A person's typed reply with a JSON body is searched as the store has it: no decoded lines (#1243).
+    #[test]
+    fn a_persons_typed_reply_is_not_searched_by_decoded_lines() {
+        let content = format!("[reply to 7 · files read]\n{}", json!({"bytes": "a\nb"}));
+        let me = AgentId::from("ai");
+        let person = json!({"role": "user", "content": content, "attributes": {"source": "client-1"}});
+        let own = json!({"role": "user", "content": content, "attributes": {"source": "ai"}});
+        assert!(reply_row_lines(&person, &me).is_none());
+        assert!(reply_row_lines(&own, &me).is_some());
     }
 }

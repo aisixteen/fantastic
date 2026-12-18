@@ -549,7 +549,7 @@ impl Prep {
         let need: Vec<(i64, String)> = match &store {
             Ok(rows) => {
                 let asked = tried.summaries_asked.lock().expect("summaries_asked poisoned");
-                crate::history_view::unsummarised_large(rows)
+                crate::history_view::unsummarised_large(rows, run.self_id.as_str())
                     .into_iter()
                     .filter(|(pid, _)| !asked.contains(pid))
                     .collect()
@@ -592,7 +592,7 @@ impl Prep {
                     return failed(run, GenFailure::Store(e)).await;
                 }
                 let store = store.map(|mut rows| {
-                    crate::history_view::attach_kept(&mut rows, &keeps);
+                    crate::history_view::attach_kept(&mut rows, &keeps, run.self_id.as_str());
                     rows
                 });
                 Self::assemble_now(run, caching, pass, store).await;

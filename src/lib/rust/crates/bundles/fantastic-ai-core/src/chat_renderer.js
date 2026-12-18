@@ -245,16 +245,23 @@ function inquiryAnswer(t) {
   if (!q) return null;
   try { return JSON.parse('"' + q[1] + '"'); } catch (e2) { return q[1]; }
 }
-// "[from planner · msg 4] hello" -> the sender is the meta line, the rest the text
-function parseFrom(text) {
+// who wrote a stored row: its `attributes.source`, "" when it names none
+function writerOf(m) {
+  var a = m && m.attributes;
+  return a && typeof a.source === "string" ? a.source : "";
+}
+// "[from planner · msg 4] hello" -> the sender is the meta line, the rest the text. The line is
+// the chat's own, read only when its sender is the row's writer: a person's typed one, naming
+// another sender, is plain text (#1243)
+function parseFrom(text, writer) {
   var m = FROM.exec(text);
-  return m ? { sender: m[1], text: text.slice(m[0].length) } : { sender: "", text: text };
+  return m && writer !== "" && m[1] === writer ? { sender: m[1], text: text.slice(m[0].length) } : { sender: "", text: text };
 }
 // a stored person message, as shown: setup block, spot and sender header taken off
-function personText(text) {
+function personText(text, writer) {
   var spot = SPOT.exec(text);
   var t = (spot ? text.slice(0, spot.index) : text).replace(SETUP_BLOCK, "");
-  var f = parseFrom(t);
+  var f = parseFrom(t, writer);
   // the person's answer to an inquiry arrives as a message: it shows as the answer itself
   var a = inquiryAnswer(f.text);
   return a !== null ? { sender: f.sender, text: a.trim() } : f;
@@ -270,8 +277,8 @@ function execEndText(text) {
   } catch (e) { /* not JSON: shown as it is */ }
   return text;
 }
-function monitorOf(text) {
-  var f = parseFrom(text);
+function monitorOf(text, writer) {
+  var f = parseFrom(text, writer);
   if (f.sender === "") return null;
   var m = MONITOR_HEAD.exec(f.text);
   if (!m) return null;
@@ -297,13 +304,14 @@ function callsOf(text) {
   });
   return calls;
 }
-// a row that is a tool call (assistant, calls only) or its replies (the next user message: one or several `[reply to …]`)
-function toolOf(role, text) {
+// a row that is a tool call (assistant, calls only) or its replies (the next user message the chat
+// wrote: one or several `[reply to …]`; `own`: the chat wrote it, a person's typed one is plain text)
+function toolOf(role, text, own) {
   if (role === "assistant" && words(text) === "") {
     var calls = callsOf(text);
     if (calls.length > 0) return { calls: calls };
   }
-  if (role === "user" && REPLY_HEAD.test(text)) {
+  if (role === "user" && own && REPLY_HEAD.test(text)) {
     var replies = [];
     text.split(/(?=\[reply to \d+ · )/).forEach(function (part) {
       var r = REPLY_HEAD.exec(part);
@@ -409,7 +417,7 @@ function bodyOf(m, texts) {
   return typeof m.bytes === "number" && m.bytes > CUT && typeof full === "string" ? full : head;
 }
 // history rows (+ the thoughts kept on their rows: id -> {text, cut}; + the whole texts: id -> text) -> what the transcript shows, in order
-function shapeRows(rows, thoughts, texts) {
+function shapeRows(rows, thoughts, texts, agent) {
   var out = [];
   var group = null;
   var shown = cardRows(rows);
@@ -421,7 +429,8 @@ function shapeRows(rows, thoughts, texts) {
       return;
     }
     var t = thoughts && typeof m.id === "number" ? thoughts.get(m.id) : undefined;
-    var tool = kind === "notice" ? null : toolOf(role, head);
+    var writer = writerOf(m);
+    var tool = kind === "notice" ? null : toolOf(role, head, writer === agent);
     if (tool) {
       if (!group) { group = newGroup(); out.push(group); }
       addTool(group, tool);
@@ -434,10 +443,10 @@ function shapeRows(rows, thoughts, texts) {
     if (kind === "notice") return;
     var ex = role === "user" ? execEndText(head) : null;
     if (ex !== null) { out.push({ kind: "msg", role: "user", sender: "", muted: true, text: ex }); return; }
-    var mon = role === "user" ? monitorOf(head) : null;
+    var mon = role === "user" ? monitorOf(head, writer) : null;
     if (mon) { out.push({ kind: "monitor", tag: mon.tag, text: mon.lines }); return; }
     if (role === "user") {
-      var p = personText(head);
+      var p = personText(head, writer);
       out.push({ kind: "msg", role: "user", sender: p.sender, text: p.text });
     } else {
       var w = words(head);
@@ -935,12 +944,12 @@ export function mount(ctx) {
     // among it) gives way to the row as drawn
     if (settling && fresh.some(function (m) { return m.role === "assistant"; })) { settling = false; model.stale = true; }
     // tool calls and their replies are rows, not events: a run that ended is drawn from the stored rows
-    if (model.stale || fresh.some(function (m) { return m.kind !== "notice" && toolOf(String(m.role || ""), typeof m.head === "string" ? m.head : "") !== null; })) {
+    if (model.stale || fresh.some(function (m) { return m.kind !== "notice" && toolOf(String(m.role || ""), typeof m.head === "string" ? m.head : "", writerOf(m) === AGENT) !== null; })) {
       await drawHistory(keepRows);
     }
   }
   // the person's text of a stored row (a queued send settles by it while its ack is not here yet)
-  function rowPerson(m) { return m.role === "user" ? personText(s(m, "head")).text : null; }
+  function rowPerson(m) { return m.role === "user" ? personText(s(m, "head"), writerOf(m)).text : null; }
   var timer = null, rowTimer = null;
   function soon() { if (timer) return; timer = setTimeout(function () { timer = null; followStatus().then(function () { if (gone) return; inquiries(); newRows(); }); }, 250); }
   // THE PAGE'S RECONNECT (#1244): the socket came back or live events were dropped: whatever the
@@ -1022,7 +1031,7 @@ export function mount(ctx) {
     tail = null;
     var kids = Array.prototype.slice.call(dialog.children, 1);
     kids.forEach(function (k) { if (k !== statusEl && kept.indexOf(k) < 0) { release(k); k.remove(); } });
-    drawItems(shapeRows(tl.rows, thoughtsOf(head), textsOf(head)));
+    drawItems(shapeRows(tl.rows, thoughtsOf(head), textsOf(head), AGENT));
     answered.forEach(push);
     Object.keys(shown).forEach(function (re) { if (answered.indexOf(shown[re]) < 0) push(shown[re]); });
     kept.forEach(push);
