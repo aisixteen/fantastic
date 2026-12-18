@@ -1232,7 +1232,7 @@ async fn a_minted_id_takes_the_who_prefix() {
 }
 
 #[tokio::test]
-async fn an_uninstalled_bundle_and_a_bundle_outside_what_answer_the_same() {
+async fn an_uninstalled_bundle_answers_not_installed_and_an_installed_one_the_grant_gap() {
     let tmp = tempfile::TempDir::new().unwrap();
     let k = mk_v9_kernel(&tmp);
     // a line outside the maker's own tree (in it, position creates any bundle)
@@ -1242,18 +1242,18 @@ async fn an_uninstalled_bundle_and_a_bundle_outside_what_answer_the_same() {
     }))
     .await;
     let mk = |hm: &str| json!({"type": "create_agent", "parent_id": "pen", "handler_module": hm, "id": "c1"});
-    // the same refusal, naming only the bundle asked for: an agent is never told
-    // which bundles are installed beyond its lines
+    // a bundle this kernel does not have: not installed, whatever the lines (#1254)
     let uninstalled = send_as(&k, "maker", "kernel", mk("ghost.tools")).await;
+    assert_eq!(uninstalled["reason"], "bad_arg", "{uninstalled}");
+    assert_eq!(uninstalled["arg"], "handler_module", "{uninstalled}");
+    assert!(
+        crate::refusal::error_text(&uninstalled).unwrap().contains("not installed"),
+        "{uninstalled}"
+    );
+    // an installed bundle without the line still gets the grant gap
     let outside = send_as(&k, "maker", "kernel", mk("chatlike")).await;
-    for r in [&uninstalled, &outside] {
-        assert_eq!(r["reason"], "not_allowed", "{r}");
-        assert_eq!(r["arg"], "handler_module", "{r}");
-    }
-    let named = |r: &Value, b: &str| {
-        crate::refusal::error_text(r).map(|t| t.replace(b, "<b>"))
-    };
-    assert_eq!(named(&uninstalled, "ghost.tools"), named(&outside, "chatlike"));
+    assert_eq!(outside["reason"], "not_allowed", "{outside}");
+    assert_eq!(outside["arg"], "handler_module", "{outside}");
     assert!(!k.exists("c1"));
     // the operator is told the bundle is not installed
     let r = crate::test_support::send_settled(&k, vec![Item::new(AgentId::from("kernel"), mk("ghost.tools"))])
