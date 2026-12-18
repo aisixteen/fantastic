@@ -252,7 +252,7 @@ export function embedRefusal(above: readonly string[], id: string): string | nul
   return null;
 }
 
-const NAME_CSS = `.name-only{display:flex;align-items:center;justify-content:center;height:100%;box-sizing:border-box;padding:12px;font:600 14px var(--fc-font-family-sans,system-ui,sans-serif);color:var(--fc-color-text-bright,inherit);opacity:.8;text-align:center;word-break:break-word}.view{position:relative;width:100%;height:100%;overflow:auto;box-sizing:border-box}`;
+const NAME_CSS = `.name-only:has(+ .refused-why){height:auto;padding-top:24px}.refused-why{padding:0 12px 12px;font:12px var(--fc-font-family-sans,system-ui,sans-serif);color:var(--fc-color-text-muted,inherit);text-align:center;word-break:break-word}.name-only{display:flex;align-items:center;justify-content:center;height:100%;box-sizing:border-box;padding:12px;font:600 14px var(--fc-font-family-sans,system-ui,sans-serif);color:var(--fc-color-text-bright,inherit);opacity:.8;text-align:center;word-break:break-word}.view{position:relative;width:100%;height:100%;overflow:auto;box-sizing:border-box}`;
 
 export class Renderers {
   private readonly o: RenderersOptions & { load: Loader };
@@ -315,13 +315,19 @@ export class Renderers {
     m.ears.clear();
   }
 
-  private nameOnly(m: Mounted): void {
+  /** The agent's name, and why it shows no view when its renderer was refused (`why`): a
+   *  canvas cell and an embed card both draw here, so both say the same reason (#515). */
+  private nameOnly(m: Mounted, why = ""): void {
     const style = document.createElement("style");
     style.textContent = NAME_CSS;
     const el = document.createElement("div");
     el.className = "name-only";
     el.textContent = m.o.name;
-    m.root.replaceChildren(style, el);
+    if (why === "") return m.root.replaceChildren(style, el);
+    const reason = document.createElement("div");
+    reason.className = "refused-why";
+    reason.textContent = why;
+    m.root.replaceChildren(style, el, reason);
   }
 
   private async draw(key: string, m: Mounted): Promise<void> {
@@ -332,8 +338,9 @@ export class Renderers {
     const r = (await this.o.calls.call(KERNEL, { type: "renderer", id: m.agent })) as Record<string, unknown> | null;
     if (my !== m.seq || this.mounted.get(key) !== m) return;
     const source = r !== null && typeof r === "object" && typeof r["source"] === "string" ? (r["source"] as string) : null;
-    if (r !== null && typeof r === "object" && typeof r["error"] === "string") console.error(`[renderer] ${m.agent}: ${r["error"]}`);
-    if (source === null) return this.nameOnly(m);
+    const why = r !== null && typeof r === "object" && typeof r["error"] === "string" ? (r["error"] as string) : "";
+    if (why !== "") console.error(`[renderer] ${m.agent}: ${why}`);
+    if (source === null) return this.nameOnly(m, why);
     // the agent's reflect (the kernel's own read) comes with the module: handed in as ctx.reflect
     const reflected = this.o.calls.reflect(m.agent);
     let mod: { mount?: unknown };
