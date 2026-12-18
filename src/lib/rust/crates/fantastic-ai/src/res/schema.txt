@@ -583,29 +583,26 @@ Compact this agent's OWN store: drop the rows the model can no longer see and ke
 @@ verb.context_forget.include_cleared
 Also drop every row before the last clear.
 
-@@ verb.fork
-Start a NEW agent from this one's first rows: the same card and a copy of every row up to `at`, in one all-or-nothing append. Returns {id, copied, at}.
+@@ verb.subagent
+Start a CHILD of this agent: a copy of its record (`can` included), with `fields` set instead of the copy, made under it and checked as the asker. `fork` also copies its conversation. Returns {id} (and {copied, at} with `fork`).
 
-@@ verb.fork.at
-The row id to fork at (required unless `from` names another agent).
+@@ verb.subagent.id
+The new agent's id (made up when absent).
 
-@@ verb.fork.name
+@@ verb.subagent.name
 The new agent's name.
 
-@@ verb.fork.id
-The new agent's id.
+@@ verb.subagent.fields
+Record fields set instead of the copy. A `handler_module` of another bundle makes that bundle's record win over the copy; its `can` is that bundle's lines, this agent's, and `send` on this agent.
 
-@@ verb.fork.from
-Fork THAT agent instead: sent to it as a gated call.
+@@ verb.subagent.fork
+Also copy this agent's conversation, up to `at` or its last finished pass.
 
-@@ verb.fork.from.agent
-The agent to fork.
-
-@@ verb.fork.from.at
-The row to fork it at.
+@@ verb.subagent.at
+With `fork`: the row to copy up to, a pass boundary outside any fold (a `mark`, see `fork_points`).
 
 @@ verb.mark
-Mark THIS agent's history at its newest row, a pass boundary outside any fold, so `fork {at}` there is always valid. The last 20 marks are kept. Returns {marked, at, label}.
+Mark THIS agent's history at its newest row, a pass boundary outside any fold, so `subagent {fork, at}` there is always valid. The last 20 marks are kept. Returns {marked, at, label}.
 
 @@ verb.mark.label
 The mark's name.
