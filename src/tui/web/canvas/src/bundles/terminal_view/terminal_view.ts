@@ -2,7 +2,7 @@ import { resolveRenderer, setRenderer } from "./renderer.ts";
 import { readShell } from "../shell.ts";
 import { attach as attachTo, launched, pressed, runLine, shortCmd, stoppedText } from "./last_cmd.ts";
 import type { TermState } from "./last_cmd.ts";
-import { earlyPlan, runEarly } from "./early.ts";
+import { coveredBy, earlyPlan, runEarly } from "./early.ts";
 import { cutOff, turns } from "./turns.ts";
 import type { Started } from "./turns.ts";
 import { skinNow } from "../skin/apply.ts";
@@ -455,7 +455,7 @@ async function startTerminal(ctx: RendererCtx, env: TerminalEnv): Promise<Unmoun
       await call({ type: "resize", job_id: jobId, cols: term.cols, rows: term.rows });
       const replay = (await call({ type: "output", job_id: jobId })) as { output?: string } | null;
       if (replay && typeof replay.output === "string") {
-        covered = early.length;
+        covered = coveredBy(early, replay.output, jobId);
         term.write(replay.output);
       }
       // THE PROGRAM REDRAWS: one row off and back, the size restored after its answer

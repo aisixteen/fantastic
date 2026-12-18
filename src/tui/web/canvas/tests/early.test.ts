@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { earlyPlan, runEarly } from "../src/bundles/terminal_view/early.ts";
+import { coveredBy, earlyPlan, runEarly } from "../src/bundles/terminal_view/early.ts";
 import type { Frame } from "../src/bundles/terminal_view/early.ts";
 
 const out = (job_id: number, data: string) => ({ job_id, data });
@@ -97,4 +97,27 @@ test("runEarly: a job_done is passed to end and acks nothing", () => {
   runEarly(earlyPlan([done], 1, 7), draw, (f) => seen.push(f));
   assert.deepEqual(seen, [done]);
   assert.equal(counter.acked, 0);
+});
+
+test("a frame written after the host cleared its count is not covered, though it arrived before the reply", () => {
+  const a = out(7, "TICK 1 aaaa");
+  const b = out(7, "TICK 2 bbbb");
+  const late = out(7, "TICK 3 cccc");
+  // the replay holds the first two; the third was written after the snapshot
+  const replay = "older TICK 1 aaaaTICK 2 bbbb";
+  assert.equal(coveredBy([a, b, late], replay, 7), 2);
+  assert.deepEqual(earlyPlan([a, b, late], 2, 7), [{ op: "skip" }, { op: "skip" }, { op: "draw", frame: late }]);
+});
+
+test("a frame that repeats what the replay holds is judged by the run before it, not alone", () => {
+  const x = out(7, "xxxxxxxx");
+  const a = out(7, "TICK 1 ");
+  // the replay holds `TICK 1 xxxxxxxx`; the early frames are TICK 1 then x, x (the second x came after)
+  assert.equal(coveredBy([a, x, x], "TICK 1 xxxxxxxx", 7), 2);
+});
+
+test("frames of another job, a job_done and an empty replay cover nothing", () => {
+  assert.equal(coveredBy([out(9, "xx")], "xx", 7), 0);
+  assert.equal(coveredBy([{ type: "job_done", job_id: 7 }], "", 7), 0);
+  assert.equal(coveredBy([out(7, "abc")], "", 7), 0);
 });
