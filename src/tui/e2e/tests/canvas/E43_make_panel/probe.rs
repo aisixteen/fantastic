@@ -2,7 +2,7 @@
 //!
 //! Why whole product: a real model makes a calculator panel and the page computes in a real browser.
 
-use fantastic_e2e::browser::rig::{ask, Rig, DEFAULT_SIZE};
+use fantastic_e2e::browser::rig::{ask_seeded, Rig, DEFAULT_SIZE};
 use fantastic_e2e::probe::{Ctx, Probe};
 use fantastic_e2e::ui::Ui;
 use fantastic_e2e::value::{py_bool};
@@ -41,11 +41,8 @@ async fn drive(rig: &mut Rig) -> Result<(String, Vec<String>, Option<String>)> {
     let rp = rig.page(DEFAULT_SIZE.0, DEFAULT_SIZE.1, &[]).await?;
     let total = rig.limits["total_seconds"].as_f64().unwrap_or(0.0);
     let quiet = rig.limits["quiet_seconds"].as_f64().unwrap_or(0.0);
-    let (_done, said) = ask(
-        rig,
+    let (_done, said) = ask_seeded(
         &rp,
-        250,
-        300,
         "Make me a small calculator panel next to you: kinetic energy in joules from mass (kg) and speed (m/s).",
         total,
         quiet,
@@ -78,7 +75,7 @@ async fn main(ctx: Ctx) -> Result<Outcome> {
     rig.build(&[], None).await?;
     let record = rig.plug_record();
     rig.make_home(Some(&record), "plug")?;
-    rig.init(&[], &[], false).await?;
+    rig.init_with_chat((250, 300), &json!({}), &[], &[]).await?;
 
     let res = drive(&mut rig).await;
     rig.stop().await;

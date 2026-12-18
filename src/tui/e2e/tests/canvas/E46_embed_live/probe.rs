@@ -3,7 +3,7 @@
 //! Why whole product: a real model frames a real running server's page in a panel, and the iframe is read in a real browser.
 
 use fantastic_e2e::browser::dev_surface::py;
-use fantastic_e2e::browser::rig::{ask, Rig, DEFAULT_SIZE};
+use fantastic_e2e::browser::rig::{ask_seeded, Rig, DEFAULT_SIZE};
 use fantastic_e2e::host::free_port;
 use fantastic_e2e::probe::{Ctx, Probe};
 use fantastic_e2e::ui::Ui;
@@ -27,7 +27,7 @@ async fn drive(rig: &mut Rig, url: &str) -> Result<(String, Vec<String>, Vec<Str
     let rp = rig.page(DEFAULT_SIZE.0, DEFAULT_SIZE.1, &[]).await?;
     let total = rig.limits["total_seconds"].as_f64().unwrap_or(0.0);
     let quiet = rig.limits["quiet_seconds"].as_f64().unwrap_or(0.0);
-    let (_done, said) = ask(rig, &rp, 250, 300, &format!("Show the page at {url} in a panel next to you."), total, quiet).await?;
+    let (_done, said) = ask_seeded(&rp, &format!("Show the page at {url} in a panel next to you."), total, quiet).await?;
     // the embedded page's frame is in the page's DOM: its changes wake each read (10 s is the guard)
     rp.until_fn(10.0, || async { Ok(!Ui::new(&rp).frame_urls().await?.is_empty()) }).await?;
     rp.settled().await?;
@@ -63,7 +63,7 @@ async fn main(ctx: Ctx) -> Result<Outcome> {
         .kill_on_drop(true)
         .spawn()?;
     let res: Result<(String, Vec<String>, Vec<String>)> = async {
-        rig.init(&[], &[], false).await?;
+        rig.init_with_chat((250, 300), &json!({}), &[], &[]).await?;
         let url = format!("http://127.0.0.1:{port}/");
         drive(&mut rig, &url).await
     }

@@ -55,6 +55,8 @@ pub const TREE_CELL: (&str, (i64, i64, i64, i64)) = ("tree", (0, 0, 360, 860));
 pub const FOLDER: &str = "agents/user/agents/canvas_root";
 /// The blueprint's garage: a nested canvas on the main canvas.
 pub const GARAGE: &str = "canvas_garage";
+/// The canvas's seeded AI ([`Rig::init_with_chat`]).
+pub const AI: &str = "canvas_ai";
 /// A panel's bundle program helper, in the repo: copied into every seeded panel bundle.
 pub const PY_HELPER: &str = "src/lib/rust/crates/bundles/fantastic-py-agent/res/fantastic_agent.py";
 /// The page size `page()` opens with by default, and the one `init()`'s Chrome is launched for.
@@ -116,6 +118,19 @@ fn env(k: &str) -> Option<String> {
 /// # Errors
 /// A file cannot be written.
 pub fn seed_key(home: &Path, record: &Value) -> crate::Result<Value> {
+    let rec = tuned(record);
+    let Some((r, host, key)) = key_of(&rec) else { return Ok(Value::Object(rec)) };
+    private_write(&keys_dir(home).join("mode"), "plain")?;
+    private_write(&keys_dir(home).join("refs.json"), &json!({"page_credentials": { r.clone(): host.clone() }}).to_string())?;
+    // at rest the value carries its HOST (`{host, fields}`): a stored value with no host is refused at read
+    let creds = json!({"refs": { r: {"host": host, "fields": {"api_key": key}} }});
+    private_write(&keys_dir(home).join("page_credentials.yaml"), &serde_yaml::to_string(&creds)?)?;
+    Ok(Value::Object(rec))
+}
+
+/// The plug's record as a saved set-up or a seeded provider holds it: without the plug's own
+/// `credentials`, the run's window and effort laid over it.
+fn tuned(record: &Value) -> Map<String, Value> {
     let mut rec: Map<String, Value> = record.as_object().cloned().unwrap_or_default().into_iter().filter(|(k, _)| k != "credentials").collect();
     // the window the model has (owner: 262144 for window AND output)
     if let Some(ctx) = env("CTX").and_then(|c| c.parse::<u64>().ok()) {
@@ -127,19 +142,95 @@ pub fn seed_key(home: &Path, record: &Value) -> crate::Result<Value> {
             rec.insert("effort".into(), json!(e));
         }
     }
+    rec
+}
+
+/// `(ref, host, key)` of the key the run holds for `rec`'s provider at its endpoint; none when
+/// the run holds no key or the record names no endpoint.
+fn key_of(rec: &Map<String, Value>) -> Option<(String, String, String)> {
     let provider = rec.get("handler_module").and_then(Value::as_str).unwrap_or("").trim_end_matches("_backend.tools").to_string();
     let key = KEY_VARS.iter().find(|(p, _)| *p == provider).and_then(|(_, v)| env(v)).unwrap_or_default();
     let endpoint = rec.get("endpoint").and_then(Value::as_str).unwrap_or("").to_string();
     if key.is_empty() || endpoint.is_empty() {
-        return Ok(Value::Object(rec));
+        return None;
     }
-    let (r, host) = (format!("{provider}/{}", host_of(&endpoint)), host_of(&endpoint));
-    private_write(&keys_dir(home).join("mode"), "plain")?;
-    private_write(&keys_dir(home).join("refs.json"), &json!({"page_credentials": { r.clone(): host.clone() }}).to_string())?;
-    // at rest the value carries its HOST (`{host, fields}`): a stored value with no host is refused at read
-    let creds = json!({"refs": { r: {"host": host, "fields": {"api_key": key}} }});
-    private_write(&keys_dir(home).join("page_credentials.yaml"), &serde_yaml::to_string(&creds)?)?;
-    Ok(Value::Object(rec))
+    Some((format!("{provider}/{}", host_of(&endpoint)), host_of(&endpoint), key))
+}
+
+/// The memory store, the system block's bridge, the person and the page's key store the
+/// canvas hands to a chat it makes (the blueprint's ids).
+const STORE: &str = "memory";
+const PROMPT_BRIDGE: &str = "prompt_file";
+const PERSON: &str = "user";
+const KEY_STORE: &str = "page_credentials";
+/// The request knobs: they sit on the chat's record, never the provider's.
+const KNOBS: [&str; 12] = [
+    "temperature", "top_p", "top_k", "min_p", "effort", "presence_penalty", "frequency_penalty", "repetition_penalty", "no_repeat_ngram_size", "seed", "stop", "max_tokens",
+];
+
+/// The canvas verbs a probe's AI calls: reading the canvas, placing and styling its cells,
+/// making and deleting them.
+const CANVAS_VERBS: [&str; 12] = ["reflect", "state", "move", "lock", "hide", "show", "min", "max", "bg", "skin", "create", "delete"];
+
+/// The lines a canvas probe's AI holds on the canvas and its work folder: the canvas verbs above
+/// with the creates it allows, and the folder's bridge. None on an agent seeded beside the AI:
+/// a probe names those in its own `lines`.
+#[must_use]
+pub fn canvas_hand() -> Map<String, Value> {
+    let mut m = Map::new();
+    m.insert(CANVAS.to_string(), json!({"call": CANVAS_VERBS, "create": {"who": ["*"], "what": "*"}}));
+    m.insert("files".to_string(), json!({"call": ["*"]}));
+    m
+}
+
+/// ONE AI as the product's records hold it (the E158 pattern), made from the plug's record
+/// `plug` (its provider's handler, endpoint, model, knobs): the CHAT `id` (`ai_chat.tools`,
+/// `provider_id` its provider) and its PROVIDER `<id>_provider`, with every line in the
+/// record itself: the person's questions, the memory store, the system block, the provider's
+/// verbs, the provider's own key line, and `lines` (the probe's own, which win on a clash).
+/// `key`: the ref of the key the provider reads from the page's store, when the run holds one.
+/// Returns `(chat, provider)`.
+#[must_use]
+pub fn chat_pair(plug: &Map<String, Value>, id: &str, lines: &Map<String, Value>, key: Option<&str>) -> (Value, Value) {
+    let provider_id = format!("{id}_provider");
+    let mut chat = Map::new();
+    let mut provider = Map::new();
+    for (k, v) in plug {
+        if KNOBS.contains(&k.as_str()) {
+            chat.insert(k.clone(), v.clone());
+        } else {
+            provider.insert(k.clone(), v.clone());
+        }
+    }
+    for k in ["model", "context_window"] {
+        if let Some(v) = plug.get(k) {
+            chat.insert(k.into(), v.clone());
+        }
+    }
+    chat.insert("id".into(), json!(id));
+    chat.insert("handler_module".into(), json!("ai_chat.tools"));
+    chat.insert("provider_id".into(), json!(provider_id));
+    chat.insert("memory_store_id".into(), json!(STORE));
+    chat.insert("file_bridge_id".into(), json!(PROMPT_BRIDGE));
+    chat.insert("system_prompt_file".into(), json!("prompt.md"));
+    let store = json!({"call": ["append", "read", "copy", "search"]});
+    let mut can = Map::new();
+    can.insert(PERSON.into(), json!({"call": ["inquiry", "inquiries"]}));
+    can.insert(STORE.into(), store.clone());
+    can.insert(PROMPT_BRIDGE.into(), json!({"call": ["read", "watch"]}));
+    can.insert(provider_id.clone(), json!({"call": ["complete", "watch", "capabilities"]}));
+    can.extend(lines.clone());
+    chat.insert("can".into(), Value::Object(can));
+    provider.insert("id".into(), json!(provider_id));
+    provider.insert("memory_store_id".into(), json!(STORE));
+    let mut pcan = Map::new();
+    pcan.insert(STORE.into(), store);
+    if let Some(r) = key {
+        provider.insert("credentials".into(), json!({"store": KEY_STORE, "ref": r}));
+        pcan.insert(KEY_STORE.into(), json!({"call": ["get"]}));
+    }
+    provider.insert("can".into(), Value::Object(pcan));
+    (Value::Object(chat), Value::Object(provider))
 }
 
 /// `(argv, its exact allowed line)` for a job that runs the interpreter on `args`.
@@ -638,6 +729,42 @@ impl Rig {
             }
         }
         self.touch().await
+    }
+
+    /// [`Rig::init`] with the canvas's AI SEEDED (the E158 pattern): its chat [`AI`] and the
+    /// provider beneath it are record files with every line in the record ([`chat_pair`]:
+    /// the canvas's hand ([`canvas_hand`]) and `lines`, the probe's own, on top), the chat's
+    /// cell at (x, y), 440 x 520. A page-made chat holds no line on a sibling agent seeded
+    /// beside it, so the AI a probe hands an exec is seeded with the line on it.
+    ///
+    /// # Errors
+    /// As [`Rig::init`].
+    ///
+    /// # Panics
+    /// When no plug was asked for.
+    pub async fn init_with_chat(&mut self, at: (i64, i64), lines: &Value, cells: &[Value], host_agents: &[(String, Value)]) -> crate::Result<()> {
+        let (mut cells, mut agents) = (cells.to_vec(), host_agents.to_vec());
+        let (chat, provider) = self.seeded_chat(at, lines);
+        cells.push(chat);
+        agents.push((format!("{FOLDER}/agents/{AI}"), provider));
+        self.init(&cells, &agents, false).await
+    }
+
+    /// The seeded AI's chat cell (placed at `at`) and provider record ([`Rig::init_with_chat`]).
+    ///
+    /// # Panics
+    /// When no plug was asked for.
+    #[must_use]
+    pub fn seeded_chat(&self, at: (i64, i64), lines: &Value) -> (Value, Value) {
+        let plug = tuned(&self.plug_record());
+        let key = key_of(&plug).map(|k| k.0);
+        let mut hand = canvas_hand();
+        hand.extend(lines.as_object().cloned().unwrap_or_default());
+        let (mut chat, provider) = chat_pair(&plug, AI, &hand, key.as_deref());
+        for (k, v) in [("x", at.0), ("y", at.1), ("w", 440), ("h", 520)] {
+            chat[k] = json!(v);
+        }
+        (chat, provider)
     }
 
     /// One page load on the main canvas, until it shows a frame for every child the canvas
@@ -1266,6 +1393,35 @@ pub async fn open_chat(rig: &Rig, pg: &Page, x: i64, y: i64) -> crate::Result<St
     Ok(made["id"].as_str().map_or_else(|| made["id"].to_string(), str::to_string))
 }
 
+/// Wait for the seeded AI's chat ([`Rig::init_with_chat`]) to draw on `pg`.
+///
+/// # Errors
+/// The chat never drew.
+pub async fn show_chat(pg: &Page) -> crate::Result<()> {
+    if !crate::ui::Ui::new(pg).chat(0).wait_drawn(30.0).await? {
+        return Err("show_chat: the seeded chat view never drew".into());
+    }
+    Ok(())
+}
+
+/// Send the seeded AI `text` ([`show_chat`] first). Returns `(done, its last words)`.
+///
+/// # Errors
+/// As [`show_chat`].
+pub async fn ask_seeded(pg: &Page, text: &str, total: f64, quiet: f64) -> crate::Result<(bool, String)> {
+    show_chat(pg).await?;
+    let chat = crate::ui::Ui::new(pg).chat(0);
+    chat.say(text).await?;
+    let done = chat.wait_quiet(total, quiet).await?;
+    Ok((done, chat.answer().await?))
+}
+
+/// The line an AI holds on an exec agent it runs commands through.
+#[must_use]
+pub fn exec_line() -> Value {
+    json!({"call": ["start", "run", "status", "stop", "output", "tail", "grep"]})
+}
+
 /// Open the canvas's AI at (x, y) ([`open_chat`]) and send it `text`. Returns `(done, its last words)`.
 ///
 /// # Errors
@@ -1306,6 +1462,61 @@ mod tests {
     }
 
     use super::*;
+
+    fn plug() -> Map<String, Value> {
+        json!({"handler_module": "vllm_backend.tools", "model": "m", "endpoint": "http://h:1/v1", "kv_slots": 4, "context_window": 32768, "max_tokens": 900, "effort": "low"})
+            .as_object()
+            .cloned()
+            .unwrap()
+    }
+
+    /// The seeded AI (E41-E59): a chat and its provider as records, the lines in the chat
+    /// itself, the knobs on the chat and the provider's fields on the provider.
+    #[test]
+    fn a_seeded_ai_holds_its_lines_in_its_records() {
+        let mut lines = canvas_hand();
+        lines.insert("svc".into(), exec_line());
+        let (chat, prov) = chat_pair(&plug(), "ai_x", &lines, Some("vllm/h:1"));
+        assert_eq!(chat["handler_module"], "ai_chat.tools");
+        assert_eq!(chat["provider_id"], "ai_x_provider");
+        assert_eq!((chat["model"].as_str(), chat["context_window"].as_i64()), (Some("m"), Some(32768)));
+        assert_eq!((chat["max_tokens"].as_i64(), chat["effort"].as_str()), (Some(900), Some("low")));
+        assert!(chat.get("endpoint").is_none() && chat.get("kv_slots").is_none(), "the provider's fields stay on the provider");
+        assert_eq!(chat["can"]["user"], json!({"call": ["inquiry", "inquiries"]}));
+        assert_eq!(chat["can"]["ai_x_provider"], json!({"call": ["complete", "watch", "capabilities"]}));
+        assert_eq!(chat["can"]["svc"], exec_line(), "the line on the exec the probe hands the AI");
+        assert_eq!(chat["can"]["canvas_root"]["call"], json!(CANVAS_VERBS));
+        assert!(chat["can"].get("exec").is_none(), "no line on an agent the probe did not hand it");
+        assert_eq!(chat["can"]["files"], json!({"call": ["*"]}));
+        assert_eq!(prov["id"], "ai_x_provider");
+        assert_eq!((prov["handler_module"].as_str(), prov["endpoint"].as_str(), prov["kv_slots"].as_i64()), (Some("vllm_backend.tools"), Some("http://h:1/v1"), Some(4)));
+        assert!(prov.get("max_tokens").is_none() && prov.get("effort").is_none(), "the knobs are the chat's");
+        assert_eq!(prov["credentials"], json!({"store": "page_credentials", "ref": "vllm/h:1"}));
+        assert_eq!(prov["can"]["page_credentials"], json!({"call": ["get"]}));
+        assert_eq!(prov["can"]["memory"], json!({"call": ["append", "read", "copy", "search"]}));
+    }
+
+    #[test]
+    fn a_seeded_ai_without_a_key_names_none_and_the_probes_lines_win() {
+        let mut lines = Map::new();
+        lines.insert("user".into(), json!({"call": ["inquiry"]}));
+        let (chat, prov) = chat_pair(&plug(), "a", &lines, None);
+        assert!(prov.get("credentials").is_none() && prov["can"].get("page_credentials").is_none());
+        assert_eq!(chat["can"]["user"], json!({"call": ["inquiry"]}));
+    }
+
+    #[test]
+    fn a_seeded_ai_is_placed_by_its_cell_and_its_provider_sits_under_it() {
+        let d = scratch("seeded_ai");
+        let mut rig = Rig::new(&d, false).unwrap();
+        rig.plug = Some(Backend::new("vllm", "vllm_backend.tools", "m"));
+        let (chat, prov) = rig.seeded_chat((250, 300), &json!({}));
+        let (fields, meta) = split_place(&chat);
+        assert_eq!(meta.unwrap(), json!({"x": 250, "y": 300, "w": 440, "h": 520}));
+        assert_eq!(fields["id"], AI);
+        assert_eq!(prov["id"], format!("{AI}_provider"));
+        let _ = std::fs::remove_dir_all(&d);
+    }
 
     /// A UI run's page size (#926): wide and narrow take the registry's, and the webkit run
     /// refuses a Chrome page instead of passing in the wrong webview.

@@ -2,7 +2,7 @@
 //!
 //! Why whole product: a dialog survives a closed cell and a host restart and is reopened on the canvas in a real browser.
 
-use fantastic_e2e::browser::rig::{open_chat, Rig, DEFAULT_SIZE};
+use fantastic_e2e::browser::rig::{show_chat, Rig, AI, DEFAULT_SIZE};
 use fantastic_e2e::ui::Ui;
 use fantastic_e2e::probe::{Ctx, Probe};
 use fantastic_e2e::value::{py_bool};
@@ -14,12 +14,17 @@ pub const PROBE: Probe = Probe { id: "remember", endpoints: &[], roster: &[], ru
 
 async fn first(rig: &mut Rig) -> Result<String> {
     let rp = rig.page(DEFAULT_SIZE.0, DEFAULT_SIZE.1, &[]).await?;
-    let ai = open_chat(rig, &rp, 250, 300).await?;
+    show_chat(&rp).await?;
     let chat = Ui::new(&rp).chat(0);
     chat.say("Remember this: my build code is ZEBRA-42. Just say OK.").await?;
     chat.wait_quiet(rig.limits["total_seconds"].as_f64().unwrap_or(0.0), rig.limits["quiet_seconds"].as_f64().unwrap_or(0.0)).await?;
+    // the dialog is KEPT (a seeded chat is not kept by a `spawn`): the canvas lists it for `reopen`
+    let kept = rig.page_call("canvas_root", "canvas_root", json!({"type": "keep", "id": AI})).await?;
+    if kept.get("kept").is_none() {
+        return Err(format!("the dialog was not kept: {kept}").into());
+    }
     rig.close_page(rp).await?;
-    Ok(ai)
+    Ok(AI.to_string())
 }
 
 async fn second(rig: &mut Rig, ai: &str) -> Result<String> {
@@ -58,7 +63,7 @@ async fn main(ctx: Ctx) -> Result<Outcome> {
     rig.build(&[], None).await?;
     let record = rig.plug_record();
     rig.make_home(Some(&record), "plug")?;
-    rig.init(&[], &[], false).await?;
+    rig.init_with_chat((250, 300), &json!({}), &[], &[]).await?;
 
     let res = both(&mut rig).await;
     rig.stop().await;

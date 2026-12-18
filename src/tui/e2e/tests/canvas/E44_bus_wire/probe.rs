@@ -2,7 +2,7 @@
 //!
 //! Why whole product: a real model wires cells over the message bus and real clicks in a real browser drive the counts.
 
-use fantastic_e2e::browser::rig::{ask, Rig};
+use fantastic_e2e::browser::rig::{ask_seeded, Rig};
 use fantastic_e2e::probe::{Ctx, Probe};
 use fantastic_e2e::ui::Ui;
 use fantastic_e2e::value::{py_bool};
@@ -66,7 +66,7 @@ async fn drive(rig: &mut Rig) -> Result<(String, Option<String>)> {
     let rp = rig.page(1800, 1000, &[]).await?;
     let total = rig.limits["total_seconds"].as_f64().unwrap_or(0.0);
     let quiet = rig.limits["quiet_seconds"].as_f64().unwrap_or(0.0);
-    let (_done, said) = ask(rig, &rp, 250, 300, "Wire Kick, Snare and Hat to the Mixer so their hits reach it. Leave Noise unwired.", total, quiet).await?;
+    let (_done, said) = ask_seeded(&rp, "Wire Kick, Snare and Hat to the Mixer so their hits reach it. Leave Noise unwired.", total, quiet).await?;
     for cid in ["kick", "snare", "hat", "noise"] {
         // the cell's frame has drawn its hit button
         let hit = Ui::new(&rp).cell(cid).guest("hit");
@@ -96,7 +96,10 @@ async fn main(ctx: Ctx) -> Result<Outcome> {
     let record = rig.plug_record();
     rig.make_home(Some(&record), "plug")?;
 
-    rig.init(&[], &[], false).await?;
+    // the AI's lines on the panels it wires: the sources and the mixer
+    let panels: Vec<&str> = vec!["kick", "snare", "hat", "noise", "mixer"];
+    let lines: Value = panels.iter().map(|p| ((*p).to_string(), json!({"call": ["*"]}))).collect::<serde_json::Map<String, Value>>().into();
+    rig.init_with_chat((250, 300), &lines, &[], &[]).await?;
     for (cid, name, x) in [("kick", "Kick", 700), ("snare", "Snare", 950), ("hat", "Hat", 1200), ("noise", "Noise", 1450)] {
         rig.panel(cid, cid, [x, 80, 220, 150], &source_js(name), SOURCE_VERBS, &source_py(cid), &json!({"display_name": name})).await?;
     }

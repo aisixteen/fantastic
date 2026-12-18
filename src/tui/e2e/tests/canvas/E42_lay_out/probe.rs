@@ -2,7 +2,7 @@
 //!
 //! Why whole product: a real model moves slide cells with canvas verbs and the cells' positions are read from the canvas's own state.
 
-use fantastic_e2e::browser::rig::{ask, Rig};
+use fantastic_e2e::browser::rig::{ask_seeded, Rig};
 use fantastic_e2e::probe::{Ctx, Probe};
 use fantastic_e2e::value::{py_bool};
 use fantastic_e2e::verdict::Outcome;
@@ -23,7 +23,7 @@ async fn drive(rig: &mut Rig) -> Result<((bool, String), Map<String, Value>)> {
     let rp = rig.page(1800, 1000, &[]).await?;
     let total = rig.limits["total_seconds"].as_f64().unwrap_or(0.0);
     let quiet = rig.limits["quiet_seconds"].as_f64().unwrap_or(0.0);
-    let r = ask(rig, &rp, 250, 300, "Put the six slides in one row, in order, left to right.", total, quiet).await?;
+    let r = ask_seeded(&rp, "Put the six slides in one row, in order, left to right.", total, quiet).await?;
     // the canvas applies its children's `agent_updated` after the model's pass ends: each read of
     // its state is asked again at the page's next change, until the six x's rise (10 s is the guard)
     rp.until_fn(10.0, || async {
@@ -49,7 +49,7 @@ async fn main(ctx: Ctx) -> Result<Outcome> {
 
     let spots = [(1300, 600), (760, 120), (1120, 380), (820, 700), (1500, 200), (980, 520)];
     let order = [4, 1, 6, 2, 5, 3];
-    rig.init(&[], &[], false).await?;
+    rig.init_with_chat((250, 300), &json!({}), &[], &[]).await?;
     for (n, (x, y)) in order.iter().zip(spots) {
         let id = format!("s{n}");
         rig.panel(&id, &id, [x, y, 260, 180], &html_renderer(&format!("<h1>Slide {n}</h1>")), "", STILL_PY, &json!({"display_name": format!("Slide {n}")})).await?;

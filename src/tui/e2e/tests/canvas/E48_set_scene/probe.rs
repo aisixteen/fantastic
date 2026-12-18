@@ -2,7 +2,7 @@
 //!
 //! Why whole product: the background singleton's fragment shader runs in a real browser and its console logs and the canvas's own state are read.
 
-use fantastic_e2e::browser::rig::{ask, Rig, DEFAULT_SIZE};
+use fantastic_e2e::browser::rig::{ask_seeded, Rig, DEFAULT_SIZE};
 use fantastic_e2e::probe::{Ctx, Probe};
 use fantastic_e2e::value::{py_bool};
 use fantastic_e2e::verdict::Outcome;
@@ -15,7 +15,7 @@ async fn drive(rig: &mut Rig) -> Result<(String, Vec<String>, Value)> {
     let rp = rig.page(DEFAULT_SIZE.0, DEFAULT_SIZE.1, &[]).await?;
     let total = rig.limits["total_seconds"].as_f64().unwrap_or(0.0);
     let quiet = rig.limits["quiet_seconds"].as_f64().unwrap_or(0.0);
-    let (_done, said) = ask(rig, &rp, 250, 300, "Make the canvas background a slow blue gradient.", total, quiet).await?;
+    let (_done, said) = ask_seeded(&rp, "Make the canvas background a slow blue gradient.", total, quiet).await?;
     // NO EVENT: the scene script marks nothing when it has finished logging; the settled page is the stand-in
     rp.settled().await?;
     let logs = rp.logs();
@@ -33,7 +33,7 @@ async fn main(ctx: Ctx) -> Result<Outcome> {
     rig.build(&[], None).await?;
     let record = rig.plug_record();
     rig.make_home(Some(&record), "plug")?;
-    rig.init(&[], &[], false).await?;
+    rig.init_with_chat((250, 300), &json!({}), &[], &[]).await?;
 
     let res = drive(&mut rig).await;
     rig.stop().await;
