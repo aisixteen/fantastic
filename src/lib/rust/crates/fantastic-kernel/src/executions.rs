@@ -31,6 +31,9 @@ const RETRY_AFTER_REFUSAL: std::time::Duration = std::time::Duration::from_milli
 /// Rows per store page when the kernel reads its own key back.
 const READ_PAGE: i64 = 1000;
 
+/// How many of the newest stored calls the ledger and a restart's settling read ([`Kernel::ledger_window`]).
+const LEDGER_WINDOW: usize = 10_000;
+
 /// What a row event carries of an EXECUTION row besides its id and kind — never a
 /// payload or an outcome: `parent` (the task, or the settled execution), `caller`
 /// (who made a call / an ack; null = the operator), `settled` (the agent a settle
@@ -760,6 +763,16 @@ impl Kernel {
         self: &Arc<Self>,
         payload: Map<String, Value>,
     ) -> Result<Vec<Row>, String> {
+        self.store_read_upto(payload, None).await
+    }
+
+    /// [`Self::store_read`], stopping at `max` rows (`None`: all). The pages follow the
+    /// store's cursor (`next`, sent back as `after`), so a page costs its own rows.
+    pub(crate) async fn store_read_upto(
+        self: &Arc<Self>,
+        payload: Map<String, Value>,
+        max: Option<usize>,
+    ) -> Result<Vec<Row>, String> {
         let Some(store_id) = self.store_id() else {
             return Ok(Vec::new());
         };
@@ -777,7 +790,10 @@ impl Kernel {
             for (k, v) in &payload {
                 q.insert(k.clone(), v.clone());
             }
-            q.insert("limit".to_string(), Value::from(READ_PAGE));
+            let page = max.map_or(READ_PAGE, |m| {
+                READ_PAGE.min(i64::try_from(m.saturating_sub(out.len())).unwrap_or(READ_PAGE))
+            });
+            q.insert("limit".to_string(), Value::from(page));
             if let Some(a) = &after {
                 q.insert("after".to_string(), a.clone());
             }
@@ -797,11 +813,39 @@ impl Kernel {
             if let Some(rows) = res.get("rows").and_then(Value::as_array) {
                 out.extend(rows.iter().filter_map(|r| r.as_object().cloned()));
             }
+            if max.is_some_and(|m| out.len() >= m) {
+                return Ok(out);
+            }
             match res.get("next") {
                 Some(n) if !n.is_null() => after = Some(n.clone()),
                 _ => return Ok(out),
             }
         }
+    }
+
+    /// THE LEDGER'S RECENT WINDOW from the store: the newest [`LEDGER_WINDOW`] `call` rows and
+    /// the `others` kinds (rows that settle or answer a call, minted after it) from the oldest
+    /// of those calls on. A store holding fewer calls is read whole. The calls come back
+    /// oldest first, then the others. Nothing older than the window is read: a call that old
+    /// is not listed, and a restart does not settle it.
+    async fn ledger_window(self: &Arc<Self>, others: &[&str]) -> Result<Vec<Row>, String> {
+        let mut q = Map::new();
+        q.insert("kinds".to_string(), json!(["call"]));
+        q.insert("order".to_string(), json!("desc"));
+        let mut rows = self.store_read_upto(q, Some(LEDGER_WINDOW)).await?;
+        rows.sort_by_key(|r| r.get("id").and_then(Value::as_i64).unwrap_or(0));
+        let floor = if rows.len() >= LEDGER_WINDOW {
+            rows.first().and_then(|r| r.get("id")).and_then(Value::as_i64)
+        } else {
+            None
+        };
+        let mut q = Map::new();
+        q.insert("kinds".to_string(), json!(others));
+        if let Some(f) = floor {
+            q.insert("after".to_string(), Value::from(f.saturating_sub(1)));
+        }
+        rows.extend(self.store_read(q).await?);
+        Ok(rows)
     }
 
     /// The LEDGER PROJECTION: flushed `call`/`settle`/`ack` rows from the store,
@@ -814,9 +858,7 @@ impl Kernel {
         let mut acked: HashSet<i64> = HashSet::new();
         let mut rows: Vec<Row> = Vec::new();
         if self.store_id().is_some() {
-            let mut q = Map::new();
-            q.insert("kinds".to_string(), json!(["call", "settle", "ack"]));
-            rows = self.store_read(q).await?;
+            rows = self.ledger_window(&["settle", "ack"]).await?;
         }
         rows.extend(
             self.rows
@@ -986,9 +1028,7 @@ impl Kernel {
     /// kept for its caller and its target to read once ([`Kernel::take_cut`]). A
     /// store that refuses the read is named in the log; the start goes on.
     async fn settle_cut(self: &Arc<Self>) {
-        let mut q = Map::new();
-        q.insert("kinds".to_string(), json!(["call", "settle", "task"]));
-        let rows = match self.store_read(q).await {
+        let rows = match self.ledger_window(&["settle"]).await {
             Ok(r) => r,
             Err(e) => {
                 crate::elog!("  [kernel] the calls a restart cut could not be read: {e}");
@@ -1000,9 +1040,32 @@ impl Kernel {
             .filter(|r| kind_of(r) == Some("settle"))
             .filter_map(|r| r.get("parent").and_then(Value::as_i64))
             .collect();
-        let tasks: HashMap<i64, &str> = rows
+        // the tasks only the calls to be settled were made in: asked for by id
+        let parents: Vec<i64> = rows
             .iter()
-            .filter(|r| kind_of(r) == Some("task"))
+            .filter(|r| kind_of(r) == Some("call"))
+            .filter(|r| {
+                r.get("id")
+                    .and_then(Value::as_i64)
+                    .is_some_and(|id| !settled.contains(&id) && !self.ledger.has(id))
+            })
+            .filter_map(|r| r.get("parent").and_then(Value::as_i64))
+            .collect();
+        let mut task_rows: Vec<Row> = Vec::new();
+        if !parents.is_empty() {
+            let mut q = Map::new();
+            q.insert("kinds".to_string(), json!(["task"]));
+            q.insert("ids".to_string(), json!(parents));
+            match self.store_read(q).await {
+                Ok(r) => task_rows = r,
+                Err(e) => {
+                    crate::elog!("  [kernel] the calls a restart cut could not be read: {e}");
+                    return;
+                }
+            }
+        }
+        let tasks: HashMap<i64, &str> = task_rows
+            .iter()
             .filter_map(|r| {
                 Some((
                     r.get("id").and_then(Value::as_i64)?,
@@ -1373,4 +1436,169 @@ mod a_row_the_store_holds_tests {
         assert_eq!(still, in_ram, "nothing left RAM unwritten");
         assert!(held.lock().unwrap().is_empty());
     }
+}
+
+#[cfg(test)]
+mod a_restart_reads_a_window_tests {
+    use super::LEDGER_WINDOW;
+    use crate::bootstrap::{bootstrap, BootstrapOptions};
+    use crate::{AgentId, BundleError, BundleRegistry, Handler, Item, Kernel, Reply};
+    use serde_json::{json, Value};
+    use std::collections::BTreeMap;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+
+    crate::stand_in_verbs!(counting_store_verbs {
+        Read "read" {
+            limit: Option<i64>,
+            after: Option<serde_json::Value>,
+            kinds: Option<serde_json::Value>,
+            ids: Option<Vec<i64>>,
+            order: Option<String>,
+        },
+        Append "append" { rows: Vec<serde_json::Value> },
+        Prune "prune" { ids: Vec<serde_json::Value> },
+    });
+
+    /// A store holding seeded rows that answers `read` as the real stores do (kinds, ids,
+    /// the `after` cursor, `order`, `limit`, `next`) and counts every row it hands out.
+    struct Counting {
+        held: Arc<BTreeMap<i64, Value>>,
+        served: Arc<AtomicUsize>,
+    }
+
+    #[async_trait::async_trait]
+    impl Handler for Counting {
+        type Call = counting_store_verbs::Call;
+        fn name(&self) -> &str {
+            "store"
+        }
+        fn man(&self) -> &'static str {
+            "A test store that counts the rows it serves."
+        }
+        fn verbs(&self) -> &'static [crate::Verb] {
+            counting_store_verbs::VERBS
+        }
+        fn record(&self) -> &'static crate::RecordDecl {
+            crate::fixture_record!()
+        }
+        async fn handle(&self, _id: &AgentId, call: Self::Call, _k: &Arc<Kernel>) -> Result<Reply, BundleError> {
+            use counting_store_verbs::Call;
+            Ok(Some(match call {
+                Call::Read(a) => {
+                    let desc = a.order.as_deref() == Some("desc");
+                    let after = a.after.as_ref().and_then(Value::as_i64);
+                    let kinds: Option<Vec<&str>> = a.kinds.as_ref().and_then(Value::as_array).map(|k| k.iter().filter_map(Value::as_str).collect());
+                    let fits = |(id, r): &(&i64, &Value)| {
+                        a.ids.as_ref().is_none_or(|ids| ids.contains(id))
+                            && kinds.as_ref().is_none_or(|k| k.contains(&r["kind"].as_str().unwrap_or("")))
+                            && after.is_none_or(|x| if desc { **id < x } else { **id > x })
+                    };
+                    let mut all: Vec<(&i64, &Value)> = self.held.iter().collect();
+                    if desc {
+                        all.reverse();
+                    }
+                    let all: Vec<(&i64, &Value)> = all.into_iter().filter(fits).collect();
+                    let limit = a.limit.map_or(all.len(), |l| usize::try_from(l).unwrap_or(0));
+                    let page: Vec<&Value> = all.iter().take(limit).map(|(_, r)| *r).collect();
+                    self.served.fetch_add(page.len(), Ordering::SeqCst);
+                    let next = if all.len() > page.len() { page.last().map_or(Value::Null, |r| r["id"].clone()) } else { Value::Null };
+                    json!({"rows": page, "next": next, "total": all.len()})
+                }
+                Call::Append(a) => json!({"appended": a.rows.len()}),
+                Call::Prune(a) => json!({"pruned": a.ids.len()}),
+                Call::Reflect(_) => json!({"sentence": "store"}),
+            }))
+        }
+    }
+
+    /// `settled` calls each with a settle row of a large result, then two calls with no settle
+    /// (one made in a task that is stored), all in one store.
+    fn seeded(settled: i64) -> (BTreeMap<i64, Value>, i64) {
+        let mut held = BTreeMap::new();
+        let big = "r".repeat(2000);
+        for i in 0..settled {
+            let call = i * 2 + 1;
+            held.insert(call, json!({"id": call, "kind": "call", "agent": "a", "verb": "v", "attempts": 1, "retries": 0}));
+            held.insert(call + 1, json!({"id": call + 1, "kind": "settle", "parent": call, "attempts": 1, "outcome": {"status": "completed", "result": big}}));
+        }
+        let task = settled * 2 + 1;
+        held.insert(task, json!({"id": task, "kind": "task", "verb": "slow"}));
+        let (first, second) = (task + 1, task + 2);
+        held.insert(first, json!({"id": first, "kind": "call", "agent": "a", "verb": "v", "attempts": 1, "retries": 0, "parent": task, "caller": "b"}));
+        held.insert(second, json!({"id": second, "kind": "call", "agent": "a", "verb": "w", "attempts": 1, "retries": 0}));
+        (held, first)
+    }
+
+    async fn kernel_over(held: BTreeMap<i64, Value>) -> (Arc<Kernel>, Arc<AtomicUsize>) {
+        let served = Arc::new(AtomicUsize::new(0));
+        let mut reg = BundleRegistry::new();
+        reg.register("counting.store", Counting { held: Arc::new(held), served: Arc::clone(&served) });
+        crate::test_support::register_root_loader(&mut reg);
+        let k = Arc::clone(&bootstrap(reg, BootstrapOptions::in_memory()).expect("boot").kernel);
+        let made = crate::test_support::send_settled(
+            &k,
+            vec![Item::new("kernel", json!({"type": "create_agent", "parent_id": "kernel", "handler_module": "counting.store", "id": "memory"}))],
+        )
+        .await
+        .remove(0);
+        assert!(made.result.get("error").is_none(), "{}", made.result);
+        crate::test_support::use_memory_store(&k, &AgentId::from("memory"));
+        (k, served)
+    }
+
+    /// A restart over a store of many settled calls with large results reads a window of its
+    /// newest calls and what settles them, not the store: the calls with no settle are found
+    /// and cut, and the rows read are a bounded number, not proportional to the store.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_restart_over_a_large_store_reads_a_bounded_number_of_rows() {
+        let settled = i64::try_from(LEDGER_WINDOW).unwrap() * 3;
+        let (held, first) = seeded(settled);
+        let total = held.len();
+        let (k, served) = kernel_over(held).await;
+        k.settle_cut().await;
+        let read = served.load(Ordering::SeqCst);
+        assert!(read <= 2 * LEDGER_WINDOW + 10, "{read} rows read of {total}");
+        assert!(read * 2 < total, "{read} rows read of {total}");
+        let cut: Vec<(i64, Option<String>, Option<String>)> = k
+            .exec
+            .lock()
+            .cut
+            .iter()
+            .map(|(c, _, _)| (c.id, c.caller.clone(), c.task.clone()))
+            .collect();
+        assert_eq!(cut, vec![(first, Some("b".to_string()), Some("slow".to_string())), (first + 1, None, None)]);
+    }
+
+    /// The ledger projection reads the same window.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn the_ledger_reads_a_bounded_window_newest_first() {
+        let settled = i64::try_from(LEDGER_WINDOW).unwrap() * 3;
+        let (held, first) = seeded(settled);
+        let total = held.len();
+        let (k, served) = kernel_over(held).await;
+        let entries = k.ledger_entries().await.expect("the ledger reads");
+        let read = served.load(Ordering::SeqCst);
+        assert!(read <= 2 * LEDGER_WINDOW + 10 && read * 2 < total, "{read} rows read of {total}");
+        // the window, and the kernel's own call of this test (made in RAM)
+        assert!((LEDGER_WINDOW..=LEDGER_WINDOW + 3).contains(&entries.len()), "{}", entries.len());
+        let status_of = |id: i64| entries.iter().find(|e| e["id"] == json!(id)).map(|e| e["status"].clone());
+        assert_eq!(status_of(first), Some(json!("in_flight")));
+        assert_eq!(status_of(first + 1), Some(json!("in_flight")));
+        assert_eq!(status_of(first - 3), Some(json!("completed")), "the newest settled call is listed");
+        assert_eq!(status_of(201), None, "an old call is outside the window");
+    }
+
+    /// A store holding fewer calls than the window is read whole, as before.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_small_store_is_read_whole() {
+        let (held, first) = seeded(50);
+        let (k, _) = kernel_over(held).await;
+        let entries = k.ledger_entries().await.expect("the ledger reads");
+        assert_eq!(entries.len(), 52);
+        k.settle_cut().await;
+        assert_eq!(k.exec.lock().cut.len(), 2);
+        assert_eq!(k.exec.lock().cut[0].0.id, first);
+    }
+
 }
