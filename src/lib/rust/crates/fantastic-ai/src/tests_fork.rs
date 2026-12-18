@@ -240,21 +240,27 @@ async fn a_fork_may_start_at_a_delivered_reply_row_mid_pass() {
     assert_eq!(out["reason"], "bad_arg", "{out}");
 }
 
-/// A delivered reply is a point only when every call above it is answered up to it: at the
-/// first of two replies of one batch the copy would end with a call that has no answer.
+/// Any delivered row is a point: the first of two replies of one batch, and a person's
+/// message that arrives while the pass's own call still waits for its reply.
 #[tokio::test]
-async fn a_fork_at_the_first_of_two_replies_is_refused() {
+async fn a_fork_may_start_at_any_delivered_row_even_with_a_call_unanswered() {
     let tmp = TempDir::new().unwrap();
     let (kernel, parent) = mk_kernel(&tmp, "fk_two").await;
     let u = put_row(&kernel, &parent, json!({"role": "user", "content": "go"})).await;
     let call = call_envelope("kernel", json!({"type": "reflect"}), Some("self"));
     let a = put_row(&kernel, &parent, json!({"role": "assistant", "content": format!("{call}\n{call}"), "parent": u})).await;
     let r1 = put_row(&kernel, &parent, json!({"role": "user", "content": "first", "parent": a})).await;
-    let r2 = put_row(&kernel, &parent, json!({"role": "user", "content": "second", "parent": a})).await;
-    let out = verb(&kernel, &parent, json!({"type": "subagent", "fork": true, "at": r1})).await;
+    let out = verb(&kernel, &parent, json!({"type": "subagent", "fork": true, "at": r1, "id": "fk_two_r1"})).await;
+    assert_eq!(out["at"], json!(r1), "{out}");
+    assert_eq!(out["copied"], 3, "{out}");
+    // a person's message, its own root, while the second call is still owed
+    let m = put_row(&kernel, &parent, json!({"role": "user", "content": "a person types"})).await;
+    let out = verb(&kernel, &parent, json!({"type": "subagent", "fork": true, "at": m, "id": "fk_two_m"})).await;
+    assert_eq!(out["at"], json!(m), "{out}");
+    assert_eq!(out["copied"], 4, "{out}");
+    // the assistant's own row with a call owed is still no point
+    let out = verb(&kernel, &parent, json!({"type": "subagent", "fork": true, "at": a})).await;
     assert_eq!(out["reason"], "bad_arg", "{out}");
-    let out = verb(&kernel, &parent, json!({"type": "subagent", "fork": true, "at": r2, "id": "fk_two_new"})).await;
-    assert_eq!(out["at"], json!(r2), "{out}");
 }
 
 #[tokio::test]

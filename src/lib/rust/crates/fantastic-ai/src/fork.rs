@@ -25,8 +25,7 @@ use fantastic_kernel::{AgentId, Item, Kernel};
 use serde_json::{json, Map, Value};
 
 use crate::constants::{CACHE_LIFETIME_SECS, MAX_MARKS};
-use crate::tool_parse::calls_of;
-use crate::folds::{chains, is_fold, is_open, refs_of, row_content, row_id, row_parent, row_role};
+use crate::folds::{chains, is_fold, is_open, refs_of, row_id};
 use crate::helpers::{agent_meta, now_secs};
 use crate::memory::{store_of, MemoryStoreError, BOOKKEEPING, CHAT_ROLES};
 
@@ -94,27 +93,6 @@ struct NoFork {
     hint: &'static str,
 }
 
-/// How many `send` calls made by assistant rows of `chain` at or before `at` have no reply
-/// row (a `user` row whose parent is the call's row) delivered at or before `at`.
-fn replies_owed(rows: &[Value], chain: &[usize], at: i64) -> usize {
-    let g = crate::grammar::Grammar::shipped();
-    chain
-        .iter()
-        .map(|&i| &rows[i])
-        .filter(|r| row_id(r).is_some_and(|id| id <= at) && row_role(r) == "assistant")
-        .map(|r| {
-            let id = row_id(r).unwrap_or_default();
-            let sends = calls_of(g, row_content(r)).iter().filter(|c| c.name == "send").count();
-            let got = chain
-                .iter()
-                .map(|&j| &rows[j])
-                .filter(|x| row_role(x) == "user" && row_parent(x) == Some(id) && row_id(x).is_some_and(|x| x <= at))
-                .count();
-            sends.saturating_sub(got)
-        })
-        .sum()
-}
-
 /// The rows a fork at `at` carries over, in id order — or why `at` is no fork
 /// point. `rows` is the parent's WHOLE store.
 fn plan(rows: &[Value], at: i64, explicit_at: bool) -> Result<Vec<Value>, NoFork> {
@@ -154,20 +132,14 @@ fn plan(rows: &[Value], at: i64, explicit_at: bool) -> Result<Vec<Value>, NoFork
         .filter(|r| !row_id(r).is_some_and(|id| whole.contains(&id)))
         .map(|r| (*r).clone())
         .collect();
-    // `explicit_at`: the caller named `at`. A row DELIVERED to the agent (a message or a
-    // reply, role `user`) is then a point inside a pass too: the copy ends with it and its
-    // next pass answers it. That relaxes the check for the chain holding `at` only, and
-    // only while every call made above it has its reply delivered up to `at`; every other
-    // chain keeps the strict rule.
+    // `explicit_at`: the caller named `at`. ANY row delivered to the agent (a message or a
+    // reply, role `user`) is then a fork point, mid-pass included: the copy ends with it
+    // and its next pass answers it; the rows after it stay behind.
     let delivered = explicit_at
         && conv
             .iter()
             .any(|r| row_id(r) == Some(at) && r.get("role").and_then(Value::as_str) == Some("user"));
-    for chain in chains(&in_chain) {
-        let holds_at = chain.iter().any(|&i| row_id(&in_chain[i]) == Some(at));
-        if delivered && holds_at && replies_owed(&in_chain, &chain, at) == 0 {
-            continue;
-        }
+    for chain in chains(&in_chain).into_iter().filter(|_| !delivered) {
         let below = chain
             .iter()
             .any(|&i| row_id(&in_chain[i]).is_some_and(|id| id <= at));
