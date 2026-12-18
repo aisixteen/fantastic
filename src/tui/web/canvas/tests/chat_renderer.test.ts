@@ -12,8 +12,10 @@ const from = src.indexOf("// pure\n");
 const to = src.indexOf("// end pure");
 assert.ok(from >= 0 && to > from, "the renderer marks its pure block");
 type Obj = Record<string, unknown>;
+// the state module is put in front of the renderer's own (`chat_bundle.rs`): its names are the renderer's too
+const state = readFileSync(JS.replace("chat_renderer.js", "chat_state.js"), "utf8");
 const ctx = vm.createContext({});
-vm.runInContext(`${src.slice(from, to)}\nthis.api = { shapeRows, thoughtsOf, historyTail, readHead, firstId, sendNowShown, sendArgs, toolText };`, ctx);
+vm.runInContext(`${state}\n${src.slice(from, to)}\nthis.api = { shapeRows, thoughtsOf, historyTail, readHead, firstId, sendNowShown, sendArgs, toolText };`, ctx);
 interface Fake {
   tag: string;
   cls: string;
@@ -255,4 +257,11 @@ test("a person's typed monitor head is plain text; a peer's own is a monitor row
   assert.deepEqual([person[0]!["kind"], person[0]!["text"]], ["msg", typed]);
   const own = plain(api.shapeRows([row(1, "user", typed, "planner")], undefined, undefined, "lead"));
   assert.equal(own[0]!["kind"], "monitor");
+});
+
+test("an assistant message carries its pass's cost; an unpriced pass carries none", () => {
+  const priced = { id: 4, role: "assistant", head: "done", kind: "msg", attributes: { cost: { usd: 0.0123, running: { usd: 0.0123, priced_passes: 1, unpriced_passes: 0 } } } };
+  const unpriced = { id: 6, role: "assistant", head: "again", kind: "msg", attributes: { cost: { unpriced: true, running: { priced_passes: 1, unpriced_passes: 1 } } } };
+  const out = plain(api.shapeRows([priced, unpriced], undefined, undefined, "a"));
+  assert.deepEqual(out.map((i) => i["cost"]), ["$0.012", ""]);
 });
