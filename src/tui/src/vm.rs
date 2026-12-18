@@ -613,7 +613,7 @@ fn spawn_stream(h: Arc<Host>, boot: Boot) {
 pub fn stream_line(row: &serde_json::Value) -> String {
     let s = |k: &str| row.get(k).and_then(serde_json::Value::as_str).unwrap_or("");
     let what = if s("kind").is_empty() { s("role") } else { s("kind") };
-    let head = crate::tags::head_of(s("content"), crate::tags::chat_wrote(row, s("agent")));
+    let head = crate::tags::head_of(row, s("agent"));
     let mut line = format!("[{}] {} {}", row.get("id").map(|v| v.to_string()).unwrap_or_default(), s("agent"), what);
     if !s("verb").is_empty() {
         line.push(' ');
