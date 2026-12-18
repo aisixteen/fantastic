@@ -1,0 +1,129 @@
+// THE CHAT VIEW'S STATE (#1251, #923): one plain model per agent per page, and the pure steps on it.
+// The page keeps the model (`ctx.page.keep`) when the view goes (an agent switch, a remount), so what
+// the person had in flight is still there when the view mounts again; the view only renders it.
+// No DOM, no calls, no clock in here: inputs (an ack, rows read, an event, a scroll) in, state out.
+// This text is put in front of the renderer's own (`chat_bundle.rs`): its names are the renderer's too.
+
+// state
+var FOLLOW_PX = 48; // the reader is "at the last message" within this many px of the end
+var RUNNING = { thinking: 1, streaming: 1, tool_calling: 1 };
+var OVER = { done: 1, failed: 1, stalled: 1, paused: 1, idle: 1 };
+
+// a fresh model; `me` is this page's client id for the agent (its pass events carry it back)
+function cmNew(me) {
+  return {
+    me: me,
+    n: 0,
+    // my queued sends, oldest first: {n, text, re, since} (`re`: the stored row id from the send ack, once it came; `since`: the last row read when it was sent)
+    queued: [],
+    // the phase of the agent's call, how its last call ended, the questions it asked, its own line
+    phase: "idle", reason: "", asks: 0, askTs: 0, line: null,
+    // a call of the agent runs (whoever made it); the send id of this page's own running call
+    running: false, inflight: null,
+    // the call in flight ({target, verb}) and the exec jobs started and not ended yet (id -> true)
+    call: null, jobs: {},
+    // the cursors: the first and the last stored row drawn
+    firstRow: 0, lastRow: 0,
+    // rows may have been missed (a reconnect, dropped events): the next read draws the stored rows again
+    stale: false,
+    following: true, scroll: 0,
+    draft: ""
+  };
+}
+
+// MY QUEUED SENDS
+function cmQueue(m, text) {
+  var q = { n: ++m.n, text: text, re: null, since: m.lastRow };
+  m.queued.push(q);
+  return q;
+}
+function cmUnqueue(m, q) {
+  var i = m.queued.indexOf(q);
+  if (i >= 0) m.queued.splice(i, 1);
+  return i >= 0;
+}
+// the send's ack named the stored row: `re`. A row already read (its read came first) settles it now.
+// True when the send settled.
+function cmAcked(m, q, re) {
+  if (typeof re !== "number") return false;
+  q.re = re;
+  if (re <= m.lastRow) return cmUnqueue(m, q);
+  return false;
+}
+// rows read from the store (their ids, roles and person texts, in order): the cursors move, and every
+// queued send whose stored row is among them settles, a send not acked yet by its text. Returns the
+// sends that settled. `textOf(row)`: the person's text of a user row, or null.
+function cmSeen(m, rows, textOf) {
+  var settled = [];
+  rows.forEach(function (r) {
+    if (typeof r.id !== "number") return;
+    m.lastRow = Math.max(m.lastRow, r.id);
+    if (m.firstRow === 0 || r.id < m.firstRow) m.firstRow = r.id;
+    var at = -1;
+    for (var i = 0; i < m.queued.length; i++) {
+      var q = m.queued[i];
+      if (q.re === r.id || (q.re === null && r.id > q.since && r.role === "user" && textOf(r) === q.text)) { at = i; break; }
+    }
+    if (at >= 0) settled.push(m.queued.splice(at, 1)[0]);
+    // an exec job's end message: the job is not waited on any more
+    var j = /^\[exec job (\d+) ended\]/.exec(typeof r.head === "string" ? r.head : "");
+    if (j && r.role === "user") delete m.jobs[j[1]];
+  });
+  return settled;
+}
+// the transcript was drawn from the stored rows `first`..`last`
+function cmDrawn(m, first, last) {
+  if (typeof last === "number" && last > 0) m.lastRow = last;
+  if (typeof first === "number") m.firstRow = first;
+}
+
+// THE AGENT'S STATE
+function cmPhase(m, phase, reason) {
+  m.phase = phase;
+  if (reason !== undefined) m.reason = reason;
+  if (OVER[phase] === 1) m.call = null;
+}
+// the agent's call starts or ends a tool call: {target, verb, reply}
+function cmTool(m, t) {
+  var done = typeof t.reply === "string";
+  m.call = done ? null : { target: t.target || "", verb: t.verb || "" };
+  if (done) {
+    // an exec job that started and is still running: waited on until its end message is stored
+    var j = null;
+    try { j = JSON.parse(t.reply); } catch (e) { /* not JSON: no job */ }
+    if (j && typeof j === "object" && typeof j.job_id === "number" && !("exit_code" in j) && j.status !== "done" && j.status !== "failed") m.jobs[String(j.job_id)] = true;
+  }
+}
+// rows may be missing: the next read draws the stored rows again
+function cmStale(m) { m.stale = true; }
+// a reconnect or dropped events: whatever the view held of a running call is not known any more
+function cmLost(m) {
+  m.stale = true;
+  m.inflight = null;
+  m.running = false;
+  m.call = null;
+}
+
+// THE LIVE STATUS ROW (#1250): never stored, drawn at the bottom of the conversation from the model
+function cmStatus(m) {
+  if (m.asks > 0) return "asks you";
+  if (RUNNING[m.phase] === 1) {
+    if (m.phase === "tool_calling" && m.call) return "calling " + (m.call.target ? m.call.target + " " : "") + m.call.verb + "…";
+    return m.phase === "thinking" ? "thinking…" : m.phase === "streaming" ? "writing…" : "using tools…";
+  }
+  var ids = Object.keys(m.jobs);
+  if (ids.length > 0) return "waiting on job " + ids[0] + (ids.length > 1 ? " (+" + (ids.length - 1) + ")" : "");
+  return "";
+}
+
+// FOLLOWING (#1242): at the last message the view follows new rows; scrolled up it does not
+function cmScrolled(m, top, height, client) {
+  m.scroll = top;
+  m.following = height - top - client < FOLLOW_PX;
+}
+function cmFollow(m) { m.following = true; }
+// the "down" control is offered while the reader is not at the last message
+function cmDownShown(m) { return !m.following; }
+// the composer: Enter or the button sends the text; with none, the button stops a running call
+function cmSendAction(typed, inflight) { return typed.trim() !== "" ? "send" : inflight ? "stop" : "send"; }
+// end state

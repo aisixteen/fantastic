@@ -267,7 +267,8 @@ pub(crate) fn end(kernel: &Arc<Kernel>, self_id: &AgentId, epoch: u64) {
 }
 
 /// END THE PASS IN FLIGHT NOW (a `stop`, a `pause`): its request's settle will act on
-/// nothing, and what is unread stays stored but wakes nothing. `true` when one ran.
+/// nothing, and what is unread stays unread (#1245): a `stop` wakes the next pass over it, a
+/// pause holds it until the resume. `true` when one ran.
 pub(crate) fn abandon(kernel: &Kernel, self_id: &AgentId) -> bool {
     let state = state_for(kernel, self_id);
     let ran = {
@@ -276,11 +277,18 @@ pub(crate) fn abandon(kernel: &Kernel, self_id: &AgentId) -> bool {
         life.running = false;
         life.epoch += 1;
         life.stops += 1;
-        life.unread.clear();
         ran
     };
     state.changed();
     ran
+}
+
+/// A NEW INCARNATION reads what is unread from the store again ([`restore_unread`]): the list
+/// of the old one goes.
+pub(crate) fn forget_unread(kernel: &Kernel, self_id: &AgentId) {
+    let state = state_for(kernel, self_id);
+    state.life.lock().expect("life poisoned").unread.clear();
+    state.changed();
 }
 
 /// How many times the agent's work was stopped: a routed reply reads it when the routing

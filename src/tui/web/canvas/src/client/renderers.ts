@@ -46,6 +46,11 @@ import type { Bus, ScopedBus } from "./bus.ts";
 //                               (its own line) → Promise<data>
 //   ctx.page.watch(id, fn) -> off  fn(payload) for every event emitted on agent `id` (the
 //                               page's leg's `watch`, its own line); ends with the frame
+//   ctx.page.onReconnect(fn) -> off  fn() when the page's socket came back or the server dropped
+//                               live events: the renderer reads what it shows again; ends with the frame
+//   ctx.page.keep(make) -> value  the page's one value for this frame's agent (a view-model): `make()`
+//                               the first time, the same one after the frame went and mounts again; an
+//                               embed card's is made anew each time
 //
 // No renderer (or the kernel answers `source: null`): the frame shows the agent's
 // name and nothing else. A `redraw` swaps the module IN PLACE: the old unmount
@@ -87,6 +92,8 @@ export interface PageServices {
   gl(ctx: RendererCtx, part: GlFn | string): Unmount;
   files(ctx: RendererCtx, o?: ServiceOptions): Unmount;
   preview(ctx: RendererCtx, o?: ServiceOptions): Unmount;
+  /** `fn` runs when the page's socket reopened or the server dropped live events */
+  onReconnect(fn: () => void): Unmount;
   readonly skin: string;
 }
 
@@ -116,6 +123,9 @@ export interface PageApi extends PageServices {
   schedules(id: string): Promise<unknown>;
   /** every event emitted on agent `id`, heard by the page's leg, until the returned off or the frame's end */
   watch(id: string, fn: (payload: Record<string, unknown>) => void): () => void;
+  /** the page's one value for this frame's agent: `make()` the first time, the same after the frame
+   *  is gone and mounted again (a view-model); an embed card's is made anew each time */
+  keep<T>(make: () => T): T;
 }
 
 /** What `ctx.fit` measured (and asked the canvas for). */
@@ -247,6 +257,8 @@ const NAME_CSS = `.name-only{display:flex;align-items:center;justify-content:cen
 export class Renderers {
   private readonly o: RenderersOptions & { load: Loader };
   private readonly mounted = new Map<string, Mounted>();
+  /** the values `ctx.page.keep` holds, by agent id: they outlive the frames that made them */
+  private readonly kept = new Map<string, unknown>();
   private embeds = 0;
 
   constructor(o: RenderersOptions) {
@@ -282,6 +294,7 @@ export class Renderers {
     const m = this.mounted.get(key);
     if (m === undefined) return;
     m.gone = gone;
+    if (gone && key === m.agent) this.kept.delete(m.agent);
     this.mounted.delete(key);
     m.seq++;
     this.release(m);
@@ -378,6 +391,20 @@ export class Renderers {
       dock: (c) => services.dock(c),
       files: (c, o) => services.files(c, o),
       preview: (c, o) => services.preview(c, o),
+      onReconnect: (fn) => {
+        const off = services.onReconnect(fn);
+        const ear = (): void => {
+          m.ears.delete(ear);
+          off();
+        };
+        m.ears.add(ear);
+        return ear;
+      },
+      keep: <T>(make: () => T): T => {
+        if (m.key !== m.agent) return make();
+        if (!this.kept.has(m.agent)) this.kept.set(m.agent, make());
+        return this.kept.get(m.agent) as T;
+      },
       get skin() {
         return services.skin;
       },

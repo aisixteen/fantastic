@@ -400,3 +400,33 @@ async fn a_message_the_history_read_holds_wakes_no_second_pass() {
     assert!(reading >= 1, "{reqs:#?}");
     assert_eq!(fresh_second, 1, "the second message is read anew by exactly one pass: {reqs:#?}");
 }
+
+/// STOP KEEPS WHAT IS UNREAD (#1245): a message stored while a pass runs is still unread when
+/// the person presses Stop; the stop ends the pass and the next pass reads that message.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_message_stored_during_a_pass_starts_the_next_pass_after_stop() {
+    let tmp = TempDir::new().unwrap();
+    let (kernel, a) = mk_kernel(&tmp, "stop_keeps").await;
+    let s = script(&a, vec![vec![ScriptEvent::Hang], pass(DONE)], Duration::ZERO);
+    let k = Arc::clone(&kernel);
+    let b = a.clone();
+    let first = tokio::spawn(async move {
+        fantastic_kernel::test_support::send_settled(&k, vec![Item::new(b, json!({"type": "send", "text": "one", "client_id": "cli"}))]).await
+    });
+    assert!(until_passes(&s, 1).await, "the first pass never started");
+    let r = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(a.clone(), json!({"type": "send", "text": "two", "client_id": "cli"}))])
+        .await
+        .remove(0)
+        .result;
+    assert_eq!(r["accepted"], json!(true), "{r}");
+    until_unread(&kernel, &a, 1).await;
+    let stopped = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(a.clone(), json!({"type": "stop"}))])
+        .await
+        .remove(0)
+        .result;
+    assert_eq!(stopped["stopped"], json!(true), "{stopped}");
+    assert!(until_passes(&s, 2).await, "the message stored during the stopped pass started no next pass");
+    assert!(s.request(1).to_string().contains("two"), "the next pass reads it: {}", s.request(1));
+    let _ = first.await;
+    assert!(crate::tests::settle(&kernel).await, "the agent never went quiet");
+}

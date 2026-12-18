@@ -7,6 +7,8 @@
 // chat sends on to `user` as itself. The person's answer is the page's own call on `user`
 // (`ctx.page.answer`), never the chat's. It hears the chat's events with `ctx.agent.on`.
 // An embedded agent's card is that agent's own renderer, mounted by the page (`ctx.page.mount`).
+// What the view holds (queued sends, phase, cursors, following, the draft) is the page's model for
+// this agent (`ctx.page.keep`, built by chat_state.js): it outlives the view; this text only draws it.
 
 var STYLE = `
 *{box-sizing:border-box}
@@ -48,6 +50,10 @@ button:focus-visible,input:focus-visible,textarea:focus-visible,summary:focus-vi
 .who.muted .msg{background:var(--fc-color-surface-well);color:var(--fc-color-text-muted);box-shadow:none;font:12px/1.45 var(--fc-font-family-mono)}
 .msg.not-sent{opacity:.5;text-decoration:line-through}
 .who.queued{max-width:100%;opacity:.6;font-style:italic}
+.live-status{align-self:flex-start;font-size:12px;font-style:italic;color:var(--fc-color-text-muted);animation:pulse var(--fc-duration-think) var(--fc-easing-in-out) infinite}
+.live-status[hidden]{display:none}
+.down{flex:none;align-self:center;height:28px;margin:4px 0;padding:0 14px;border:0;border-radius:var(--fc-radius-pill);background:var(--fc-color-surface-button);color:var(--fc-color-text-subtle);font-size:12px}
+.down[hidden]{display:none}
 .queue{flex:none;display:flex;flex-direction:column;gap:6px;padding:0 var(--pad)}
 .queue:empty{display:none}
 .notice{align-self:center;max-width:92%;padding:3px 10px;border-radius:var(--fc-radius-pill);font-size:12px;color:var(--fc-color-text-muted);background:var(--fc-color-surface-well);text-align:center;white-space:pre-wrap;overflow-wrap:anywhere}
@@ -135,14 +141,15 @@ details.tools>summary,details.think>summary{min-height:40px}
 // `tools-verbs`, each call `tool-call`, each text it shows `tool-text`, the button for its lines past the first 20 `tool-more`); a thinking box is `think`
 // (`aria-busy` while open) with `think-body`; an inquiry card is `inquiry` (`data-state` open or
 // answered) with `inquiry-question`, `inquiry-option` and `inquiry-status`.
-var PARTS = ["card", "dialog", "msg:", "tools", "tools-name", "tools-verbs", "tool-call", "tool-text", "tool-more", "think", "think-body", "inquiry", "inquiry-question", "inquiry-option", "inquiry-answer", "inquiry-status", "code", "state", "badge", "name", "stop", "earlier", "text", "send", "send-now", "clear"];
+var PARTS = ["card", "dialog", "msg:", "tools", "tools-name", "tools-verbs", "tool-call", "tool-text", "tool-more", "think", "think-body", "inquiry", "inquiry-question", "inquiry-option", "inquiry-answer", "inquiry-status", "code", "state", "badge", "name", "stop", "earlier", "text", "send", "send-now", "clear", "live-status", "down"];
 var MARKUP = `
 <div class="head">
 <div class="avatar" aria-hidden="true"><img class="face" alt="" src="data:image/png;base64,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"><span class="badge" id="badge" data-part="badge" data-state="idle" hidden></span></div>
 <div class="titles"><div class="line"><h1 class="name" id="name" data-part="name"></h1><span class="state" id="state" data-part="state" data-state="idle" hidden></span></div></div>
 <button class="stop" id="stop" data-part="stop" type="button" hidden>Stop</button>
 </div>
-<div class="dialog" id="dialog" data-part="dialog"><button class="earlier" id="earlier" data-part="earlier" type="button" hidden></button></div>
+<div class="dialog" id="dialog" data-part="dialog"><button class="earlier" id="earlier" data-part="earlier" type="button" hidden></button><div class="live-status" id="livestatus" data-part="live-status" role="status" hidden></div></div>
+<button class="down" id="down" data-part="down" type="button" hidden>↓ down</button>
 <div class="queue" id="queue"></div>
 <div class="foot"><span></span><button class="clear" id="clear" data-part="clear" type="button" title="start a new thread: nothing is deleted, the earlier one stays recallable">clear</button></div>
 <div class="input"><div class="field"><textarea id="text" data-part="text" rows="1" placeholder="Message" aria-label="Message"></textarea><button class="sendnow" id="sendnow" data-part="send-now" type="button" hidden>Send now</button><button class="send" id="send" data-part="send" type="button" aria-label="Send">Send</button></div></div>
@@ -524,7 +531,12 @@ export function mount(ctx) {
   var AGENT = ctx.id;
   // the agent holding the questions asked of the person (ai-core's `web::PERSON`)
   var PERSON = "__PERSON__";
-  var me = "web_" + Math.random().toString(36).slice(2, 10);
+  // the page's model for this agent: it was here before this view and stays after it
+  var model = ctx.page.keep(function () { return cmNew("web_" + Math.random().toString(36).slice(2, 10)); });
+  var me = model.me;
+  // what the last view left running is not known now: the first reads say (boot)
+  cmLost(model);
+  cmPhase(model, "idle");
   var $ = function (id) { return ctx.root.getElementById(id); };
   var dialog = $("dialog"), queue = $("queue"), text = $("text");
   var s = function (d, k) { return d && typeof d[k] === "string" ? d[k] : ""; };
@@ -533,13 +545,19 @@ export function mount(ctx) {
   var call = function (p) { return ctx.agent.call(p); };
   var el = function (tag, cls, txt) { var e = document.createElement(tag); if (cls) e.className = cls; if (txt !== undefined) e.textContent = txt; return e; };
 
-  var pinned = true;
-  dialog.addEventListener("scroll", function () { pinned = dialog.scrollHeight - dialog.scrollTop - dialog.clientHeight < 48; });
-  var follower = new MutationObserver(function () { if (pinned) dialog.scrollTop = dialog.scrollHeight; });
+  // FOLLOWING (#1242): at the last message new rows keep the view at the end; scrolled up they do
+  // not, and the "down" control jumps back and follows again
+  var statusEl = $("livestatus"), downBtn = $("down");
+  function drawDown() { downBtn.hidden = !cmDownShown(model); }
+  dialog.addEventListener("scroll", function () { cmScrolled(model, dialog.scrollTop, dialog.scrollHeight, dialog.clientHeight); drawDown(); });
+  downBtn.onclick = function () { cmFollow(model); dialog.scrollTop = dialog.scrollHeight; drawDown(); };
+  var follower = new MutationObserver(function () { if (model.following) dialog.scrollTop = dialog.scrollHeight; });
   follower.observe(dialog, { childList: true, subtree: true, characterData: true });
 
   var tail = null; // the open tool group: {g, box}
-  function push(node) { tail = null; dialog.appendChild(node); return node; }
+  // everything drawn in the conversation goes before the live status row, which stays the last
+  function put(node) { dialog.appendChild(node); dialog.appendChild(statusEl); return node; }
+  function push(node) { tail = null; put(node); return node; }
   function notice(txt, cls) { return push(el("div", "notice" + (cls ? " " + cls : ""), txt)); }
   var title = AGENT; // the agent's shown name, once reflect has answered
   // a message's words: `code` spans of an agent's text become chips; the text itself stays whole
@@ -585,7 +603,7 @@ export function mount(ctx) {
   function openGroup() {
     if (tail) return tail;
     var t = groupEl(newGroup());
-    dialog.appendChild(t.box);
+    put(t.box);
     live.push(t.box);
     tail = t;
     return t;
@@ -616,7 +634,7 @@ export function mount(ctx) {
   }
   function drawItems(items) {
     items.forEach(function (it) {
-      if (it.kind === "tools") { var t = groupEl(it); tail = null; dialog.appendChild(t.box); }
+      if (it.kind === "tools") { var t = groupEl(it); tail = null; put(t.box); }
       else if (it.kind === "think") push(thinkEl(it.text, it.cut));
       else if (it.kind === "card") push(cardEl(it.agent));
       else if (it.kind === "report") notice(it.text, "report warn");
@@ -627,27 +645,32 @@ export function mount(ctx) {
 
   // THE CALLS: this view's own (sent from here) and every other one of the agent (the
   // terminal, another page, another agent) — one model, many view-models
-  var pending = []; // my queued sends: {el, sendId}
-  var inflight = null;
+  var qel = new Map(); // a queued send of the model -> its bubble in #queue
   var drafts = {};
   // the nodes this view's running call drew live (its parts): not stored yet, so a redraw
   // keeps them after the rows it draws; they become plain nodes when the call ends
   var live = [];
-  var anyRunning = false; // a call of the agent runs, whoever made it (its `status` says)
-  function busy() { return inflight !== null || pending.length > 0 || anyRunning; }
-  function refresh() { if (gone) return; $("stop").hidden = !busy(); $("sendnow").hidden = !sendNowShown(curPhase); }
-  var curPhase = "idle", lastReason = "", asks = 0, askTs = 0, curLine = null;
+  function busy() { return model.inflight !== null || model.queued.length > 0 || model.running; }
+  function refresh() { if (gone) return; $("stop").hidden = !busy(); $("sendnow").hidden = !sendNowShown(model.phase); }
   function phase(p, reason) {
-    curPhase = p;
-    if (reason !== undefined) lastReason = reason;
+    cmPhase(model, p, reason);
     drawState();
     refresh();
+  }
+  // a queued send's bubble leaves #queue (its stored row is drawn from the history)
+  function unqueued(qs) { qs.forEach(function (q) { var b = qel.get(q); qel.delete(q); if (b) b.remove(); }); }
+  // THE LIVE STATUS ROW (#1250): never stored, drawn from the model, last in the conversation
+  function drawLive() {
+    var t = cmStatus(model);
+    statusEl.textContent = t;
+    statusEl.hidden = t === "";
   }
   // the header's state: the badge on the avatar and the pill by the name — the pill shows the
   // chat's latest line while it is recent, else the call state
   function drawState() {
     if (gone) return;
-    var st = stateOf(curPhase, lastReason, asks);
+    drawLive();
+    var st = stateOf(model.phase, model.reason, model.asks);
     var badge = $("badge"), pill = $("state");
     var glyph = { asks: "?", failed: "×", done: "✓" }[st] || "";
     if (badge) {
@@ -656,26 +679,22 @@ export function mount(ctx) {
       badge.hidden = st === "idle";
     }
     if (!pill) return;
-    var line = lineShown(curLine, Date.now());
-    var label = line !== "" ? line : st === "asks" ? "asks you" + (inquiryAge(askTs, Date.now()) ? " · " + inquiryAge(askTs, Date.now()) : "") : st === "working" ? phaseWord(curPhase) : st === "failed" ? "failed · " + lastReason : "";
+    var line = lineShown(model.line, Date.now());
+    var label = line !== "" ? line : st === "asks" ? "asks you" + (inquiryAge(model.askTs, Date.now()) ? " · " + inquiryAge(model.askTs, Date.now()) : "") : st === "working" ? phaseWord(model.phase) : st === "failed" ? "failed · " + model.reason : "";
     pill.dataset.state = st;
-    pill.dataset.phase = curPhase;
-    pill.dataset.reason = curPhase === "idle" ? lastReason : "";
+    pill.dataset.phase = model.phase;
+    pill.dataset.reason = model.phase === "idle" ? model.reason : "";
     pill.textContent = label;
     pill.hidden = label === "";
   }
   // THE CLOCK: the "asks you · N min" age, and whether the line is still recent, drawn again
   // from what the view holds; it reads nothing
   var clock = setInterval(drawState, 30000);
+  // this view's pass started: its messages are stored by now, and a queued send settles when its row is read, not here
   function promote(sendId) {
-    var i = pending.findIndex(function (q) { return q.sendId === sendId; });
-    if (i < 0) i = pending.findIndex(function (q) { return !q.sendId; });
-    if (i >= 0) {
-      var q = pending.splice(i, 1)[0];
-      q.el.classList.remove("queued");
-      push(q.el);
-    }
-    inflight = { sendId: sendId };
+    model.inflight = { sendId: sendId };
+    model.stale = true;
+    rowsSoon();
     refresh();
   }
   // THE AGENT'S STATE, read again on its events: whether a call runs (any client's), and its
@@ -685,10 +704,11 @@ export function mount(ctx) {
     return call({ type: "status", client_id: me }).then(function (snap) {
       if (gone || !snap || typeof snap !== "object" || typeof snap.error === "string") return;
       var cur = snap.current && typeof snap.current === "object" ? snap.current : null;
-      anyRunning = cur !== null;
-      if (!inflight) {
+      model.running = cur !== null;
+      if (!model.inflight && cur && cur.is_mine === true) model.inflight = { sendId: s(cur, "send_id") };
+      if (!model.inflight) {
         if (cur && s(cur, "phase")) phase(s(cur, "phase"));
-        else if (!cur && curPhase !== "idle") phase("idle");
+        else if (!cur && model.phase !== "idle") phase("idle");
       }
       refresh();
     }, function () {});
@@ -704,6 +724,7 @@ export function mount(ctx) {
 
   function tool(t) {
     var g = openGroup();
+    cmTool(model, { target: s(t, "target"), verb: s(t, "verb"), reply: "reply_preview" in t ? s(t, "reply_preview") : undefined });
     var id = s(t, "call_id");
     var c = id ? g.g.calls.find(function (x) { return x.id === id; }) : undefined;
     if (!c) {
@@ -712,6 +733,7 @@ export function mount(ctx) {
     }
     if ("reply_preview" in t) { c.reply = s(t, "reply_preview"); if (s(t, "target") === AGENT && /^(un)?embed$/.test(s(t, "verb"))) rowsSoon(); }
     drawGroup(g);
+    drawLive();
   }
   function settle(id, why) {
     var d = drafts[id];
@@ -737,16 +759,16 @@ export function mount(ctx) {
         if (endsCall(ph)) soon();
         if (!mine(p)) {
           // another client's call: Stop shows while it runs, its rows are drawn when it ends
-          if (endsCall(ph)) stale = true;
-          else { anyRunning = true; if (!inflight && ph !== "retrying") phase(ph); refresh(); follow(); }
+          if (endsCall(ph)) model.stale = true;
+          else { model.running = true; if (!model.inflight && ph !== "retrying") phase(ph); refresh(); follow(); }
           // its pass starts once what it reads is stored: the messages it answers are drawn now
-          if (ph === "thinking") { stale = true; rowsSoon(); }
+          if (ph === "thinking") { model.stale = true; rowsSoon(); }
           break;
         }
-        if (ph === "thinking" || ph === "streaming") { if (!inflight || inflight.sendId !== sid) promote(sid); phase(ph); }
+        if (ph === "thinking" || ph === "streaming") { if (!model.inflight || model.inflight.sendId !== sid) promote(sid); phase(ph); }
         else if (ph === "tool_calling") { tool(o(det, "tool")); phase(ph); }
         else if (endsCall(ph)) {
-          if (inflight && (!sid || inflight.sendId === sid)) inflight = null;
+          if (model.inflight && (!sid || model.inflight.sendId === sid)) model.inflight = null;
           live = [];
           // the text it streamed is drawn again from its stored row, once that row is read
           if (streamed) { streamed = false; settling = true; }
@@ -792,10 +814,10 @@ export function mount(ctx) {
         }
         break;
       case "part_abort": if (toMe(p)) settle(s(p, "stream_id"), s(p, "reason") || "aborted"); break;
-      case "done": soon(); if (mine(p)) { inflight = null; refresh(); } else stale = true; break;
+      case "done": soon(); if (mine(p)) { model.inflight = null; refresh(); } else model.stale = true; break;
       // the chat's new line (#709): the head shows it while it is recent
       case "line_summary_changed":
-        if (s(p, "source") === AGENT && typeof p.ts === "number") { curLine = { text: s(p, "text"), ts: p.ts }; drawState(); }
+        if (s(p, "source") === AGENT && typeof p.ts === "number") { model.line = { text: s(p, "text"), ts: p.ts }; drawState(); }
         break;
       // a question this agent asked the person opened or closed (the holder publishes it here too)
       case "inquiry_opened": case "inquiry_closed": if (s(p, "asker") === AGENT) inquiries(); break;
@@ -866,8 +888,8 @@ export function mount(ctx) {
     var r = await call({ type: "inquiries" }).catch(function () { return null; });
     if (gone) return;
     var open = r && Array.isArray(r.inquiries) ? r.inquiries : [];
-    asks = open.length;
-    askTs = open.reduce(function (lo, q) { return typeof q.ts === "number" && (lo === 0 || q.ts < lo) ? q.ts : lo; }, 0);
+    model.asks = open.length;
+    model.askTs = open.reduce(function (lo, q) { return typeof q.ts === "number" && (lo === 0 || q.ts < lo) ? q.ts : lo; }, 0);
     drawState();
     var still = {};
     open.forEach(function (q) {
@@ -888,18 +910,21 @@ export function mount(ctx) {
 
   // rows after the last seen: embed cards and the checker's reports arrive as rows, not events
   // streamed: this view's call drew text live; settling: that call ended, its answer row not read yet
-  var lastRow = 0, stale = false, streamed = false, settling = false;
+  var streamed = false, settling = false;
   async function newRows() {
     if (gone) return;
     var read = function (a) { return call(Object.assign({ type: "history" }, a)).catch(function () { return null; }); };
     var rowsOf = function (h) { return h && Array.isArray(h.rows) ? h.rows : []; };
-    var fresh = lastRow > 0 ? rowsOf(await read({ after: lastRow })) : [];
+    var fresh = model.lastRow > 0 ? rowsOf(await read({ after: model.lastRow })) : [];
     if (gone) return;
-    if (fresh.length === 0) fresh = rowsOf(await read({})).filter(function (m) { return typeof m.id === "number" && m.id > lastRow; });
+    if (fresh.length === 0) fresh = rowsOf(await read({})).filter(function (m) { return typeof m.id === "number" && m.id > model.lastRow; });
     if (gone) return;
 
+    // the rows read settle the queued sends they hold; the person's messages are drawn from the history
+    var settled = cmSeen(model, fresh, rowPerson);
+    if (settled.length > 0) { unqueued(settled); model.stale = true; refresh(); }
+    drawLive();
     fresh.forEach(function (m) {
-      if (typeof m.id === "number") lastRow = Math.max(lastRow, m.id);
       if (m.kind === "embed" || m.kind === "unembed") {
         var have = dialog.querySelector('.card[data-agent="' + CSS.escape(s(m, "head")) + '"]');
         if (m.kind === "unembed") { if (have) { release(have); have.remove(); } }
@@ -908,15 +933,24 @@ export function mount(ctx) {
     });
     // the answer row of a call that streamed is stored: its live text (a call form's raw text
     // among it) gives way to the row as drawn
-    if (settling && fresh.some(function (m) { return m.role === "assistant"; })) { settling = false; stale = true; }
+    if (settling && fresh.some(function (m) { return m.role === "assistant"; })) { settling = false; model.stale = true; }
     // tool calls and their replies are rows, not events: a run that ended is drawn from the stored rows
-    if (stale || fresh.some(function (m) { return m.kind !== "notice" && toolOf(String(m.role || ""), typeof m.head === "string" ? m.head : "") !== null; })) {
-      var drawn = await drawHistory(keepRows, true);
-      if (!gone) stale = !drawn;
+    if (model.stale || fresh.some(function (m) { return m.kind !== "notice" && toolOf(String(m.role || ""), typeof m.head === "string" ? m.head : "") !== null; })) {
+      await drawHistory(keepRows);
     }
   }
+  // the person's text of a stored row (a queued send settles by it while its ack is not here yet)
+  function rowPerson(m) { return m.role === "user" ? personText(s(m, "head")).text : null; }
   var timer = null, rowTimer = null;
   function soon() { if (timer) return; timer = setTimeout(function () { timer = null; followStatus().then(function () { if (gone) return; inquiries(); newRows(); }); }, 250); }
+  // THE PAGE'S RECONNECT (#1244): the socket came back or live events were dropped: whatever the
+  // view held of a running call is not known, rows may be missing; it reads all of it again
+  function resync() {
+    if (gone) return;
+    cmLost(model);
+    refresh();
+    followStatus().then(function () { if (gone) return; inquiries(); newRows(); });
+  }
   function rowsSoon() { if (rowTimer) return; rowTimer = setTimeout(function () { rowTimer = null; newRows(); }, 60); }
 
   // SEND / STOP / CLEAR
@@ -925,26 +959,38 @@ export function mount(ctx) {
     if (!typed) return;
     text.value = "";
     text.style.height = "";
-    pinned = true;
+    model.draft = "";
+    cmFollow(model);
+    drawDown();
+    var q = cmQueue(model, typed);
     var b = bubble("user", typed, "");
     b.classList.add("queued");
     queue.appendChild(b);
-    var q = { el: b, sendId: "" };
-    pending.push(q);
+    qel.set(q, b);
     refresh();
-    var drop = function () { b.remove(); var i = pending.indexOf(q); if (i >= 0) pending.splice(i, 1); refresh(); };
+    var drop = function () { cmUnqueue(model, q); unqueued([q]); refresh(); };
+    // the ack names the stored row: the send settles when that row is read (it may be read already,
+    // or while this view is not mounted: the model holds the entry)
     call(sendArgs(typed, me, force === true)).then(function (r) {
-      if (gone) return;
-      if (r && typeof r.error === "string") { notice("✕ " + r.error + (typeof r.hint === "string" && r.hint ? " — " + r.hint : ""), "error"); drop(); }
-    }).catch(function (e) { if (!gone) { notice("✕ " + e.message, "error"); drop(); } });
+      if (r && typeof r.error === "string") {
+        cmUnqueue(model, q);
+        if (gone) return;
+        notice("✕ " + r.error + (typeof r.hint === "string" && r.hint ? " — " + r.hint : ""), "error");
+        drop();
+        return;
+      }
+      var settled = cmAcked(model, q, r ? r.re : undefined);
+      if (!gone && settled) { unqueued([q]); refresh(); }
+    }).catch(function (e) { cmUnqueue(model, q); if (!gone) { notice("✕ " + e.message, "error"); drop(); } });
   }
   function stop() { call({ type: "stop" }); }
-  $("send").onclick = function () { if (inflight) stop(); else submit(); };
+  // the button sends while the composer holds text; with none it stops a running call
+  $("send").onclick = function () { if (cmSendAction(text.value, model.inflight !== null) === "stop") stop(); else submit(); };
   $("sendnow").onclick = function () { submit(true); };
   $("stop").onclick = stop;
   text.addEventListener("keydown", function (e) { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); submit(); } });
-  text.addEventListener("input", function () { text.style.height = "auto"; text.style.height = Math.min(text.scrollHeight, 140) + "px"; });
-  var onKey = function (e) { if (e.key === "Escape" && inflight) { e.preventDefault(); stop(); } };
+  text.addEventListener("input", function () { model.draft = text.value; text.style.height = "auto"; text.style.height = Math.min(text.scrollHeight, 140) + "px"; });
+  var onKey = function (e) { if (e.key === "Escape" && model.inflight) { e.preventDefault(); stop(); } };
   window.addEventListener("keydown", onKey);
   $("clear").onclick = function () {
     call({ type: "context_clear", why: "cleared from the chat" }).then(function (r) {
@@ -956,29 +1002,31 @@ export function mount(ctx) {
 
   // the transcript from the stored rows: the newest `keep`, their kept thoughts and whole texts
   var keepRows = 300;
-  async function drawHistory(keep, soft) {
+  async function drawHistory(keep) {
     keepRows = keep;
+    model.stale = false;
     var tl = await historyTail(call, keep);
     if (gone) return false;
     var long = tl.rows.some(function (m) { return typeof m.bytes === "number" && m.bytes > CUT; });
     var head = long || tl.rows.some(function (m) { return m.has_thinking === true; })
       ? await readHead(function (p) { return call(p).catch(function () { return null; }); }, 200, firstId(tl.rows)) : [];
     if (gone) return false;
-    // a redraw on the way (soft) waits for this view's queued sends: their rows are stored
-    // while their bubbles sit in #queue (another client's call draws nothing live here)
-    if (soft && pending.length > 0) return false;
+    // the rows read settle the queued sends they hold (their stored rows are drawn below)
+    unqueued(cmSeen(model, tl.rows, rowPerson));
     // this view's running call keeps what it drew live: its rows are not stored yet
     var kept = live.filter(function (n) { return n.parentNode === dialog; });
     var keptTail = tail && kept[kept.length - 1] === tail.box ? tail : null;
     tail = null;
     var kids = Array.prototype.slice.call(dialog.children, 1);
-    kids.forEach(function (k) { if (kept.indexOf(k) < 0) { release(k); k.remove(); } });
+    kids.forEach(function (k) { if (k !== statusEl && kept.indexOf(k) < 0) { release(k); k.remove(); } });
     drawItems(shapeRows(tl.rows, thoughtsOf(head), textsOf(head)));
     answered.forEach(push);
     Object.keys(shown).forEach(function (re) { if (answered.indexOf(shown[re]) < 0) push(shown[re]); });
     kept.forEach(push);
     tail = keptTail;
-    lastRow = tl.lastId;
+    cmDrawn(model, firstId(tl.rows) === undefined ? undefined : firstId(tl.rows) + 1, tl.lastId);
+    drawLive();
+    drawDown();
     var more = $("earlier");
     more.hidden = tl.earlier <= 0;
     more.textContent = "Earlier: " + tl.earlier + " message" + (tl.earlier === 1 ? "" : "s");
@@ -993,26 +1041,37 @@ export function mount(ctx) {
   // BOOT: head, history, live snapshot, then the watch
   async function boot() {
     off = ctx.agent.on(onEvent);
+    // the page's reconnect (#1244) and the model's own: the draft and the queued sends come back drawn
+    offBack = ctx.page.onReconnect(resync);
+    text.value = model.draft;
+    model.queued.forEach(function (q) {
+      var b = bubble("user", q.text, "");
+      b.classList.add("queued");
+      queue.appendChild(b);
+      qel.set(q, b);
+    });
     var rf = await ctx.agent.reflect();
     if (gone) return;
     title = s(rf, "display_name") || s(rf, "id") || AGENT;
     var ln = o(rf, "line_summary");
-    if (typeof ln.text === "string" && typeof ln.ts === "number") { curLine = { text: ln.text, ts: ln.ts }; drawState(); }
+    if (typeof ln.text === "string" && typeof ln.ts === "number") { model.line = { text: ln.text, ts: ln.ts }; drawState(); }
     $("name").textContent = title;
     text.placeholder = "Message " + title;
     var prov = s(rf, "provider_id");
     if (!prov) notice("No model set", "warn");
     if (!(await drawHistory(300))) return;
+    // scrolled up when the view went: the same place again
+    if (!model.following) dialog.scrollTop = model.scroll;
     var snap = await call({ type: "status", client_id: me });
     if (gone) return;
     if (snap && typeof snap === "object") {
       var cur = o(snap, "current");
-      anyRunning = Object.keys(cur).length > 0;
-      if (anyRunning && cur.is_mine !== true && s(cur, "phase")) phase(s(cur, "phase"));
+      model.running = Object.keys(cur).length > 0;
+      if (model.running && cur.is_mine !== true && s(cur, "phase")) phase(s(cur, "phase"));
       if (cur.is_mine === true) {
         push(bubble("user", s(cur, "text"), ""));
         if (s(cur, "text_so_far")) live.push(push(bubble("assistant", s(cur, "text_so_far"), "")));
-        inflight = { sendId: s(cur, "send_id") };
+        model.inflight = { sendId: s(cur, "send_id") };
         var lt = o(cur, "last_tool");
         if (Object.keys(lt).length > 0) tool(lt);
         phase(s(cur, "phase") || "thinking");
@@ -1021,13 +1080,14 @@ export function mount(ctx) {
     }
     inquiries();
   }
-  var off = null, gone = false;
+  var off = null, offBack = null, gone = false;
   boot().catch(function (e) { if (!gone) notice("✕ " + (e && e.message ? e.message : e), "error"); });
 
   // UNMOUNT: the events, the clock, the timers, the key and the cards go with the frame
   return function () {
     gone = true;
     if (typeof off === "function") off();
+    if (typeof offBack === "function") offBack();
     clearInterval(clock);
     if (timer) clearTimeout(timer);
     if (rowTimer) clearTimeout(rowTimer);

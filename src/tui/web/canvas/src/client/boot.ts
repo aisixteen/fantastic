@@ -70,6 +70,7 @@ export async function boot(): Promise<void> {
         dock: () => nope("dock"),
         files: () => nope("files"),
         preview: () => nope("preview"),
+        onReconnect: (fn) => ws.onOpen(fn),
         skin: first.skin.text,
       };
       await openAgentPage({ calls: ws, bus, id: canvas, mount: document.body, services, open });

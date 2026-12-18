@@ -422,6 +422,10 @@ export async function mountCanvas(o: CanvasOptions): Promise<void> {
     dock: (ctx) => dock.service(ctx),
     files: (ctx, opts) => mountFiles(ctx, opts),
     preview: (ctx, opts) => mountPreview(ctx, opts),
+    onReconnect: (fn) => {
+      reconnects.add(fn);
+      return () => reconnects.delete(fn);
+    },
     get skin(): string {
       return skinNow().skin.text;
     },

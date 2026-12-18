@@ -39,7 +39,7 @@ function rig(modules: Record<string, (ctx: RendererCtx) => void>, open?: (t: Ope
     status: async () => ({}),
     schedules: async () => ({}),
   };
-  const services: PageServices = { terminal: () => () => {}, gl: () => () => {}, files: () => () => {}, preview: () => () => {}, skin: "" };
+  const services: PageServices = { terminal: () => () => {}, gl: () => () => {}, files: () => () => {}, preview: () => () => {}, onReconnect: () => () => {}, skin: "" };
   return new Renderers({ calls, bus: new Bus("p", { channel: () => null }), canvas: "p", services, load: async (src) => ({ mount: modules[src]! }), ...(open !== undefined ? { open } : {}) });
 }
 

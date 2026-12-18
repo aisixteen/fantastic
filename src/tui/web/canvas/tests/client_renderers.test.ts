@@ -122,6 +122,7 @@ function rig(sources: Record<string, string | null>, modules: Record<string, { m
     gl: o.gl ?? (() => () => {}),
     files: () => () => {},
     preview: () => () => {},
+    onReconnect: () => () => {},
     skin: ":root{}",
   };
   const r = new Renderers({
@@ -343,4 +344,22 @@ test("an_embed_loop_shows_why_and_never_asks_for_the_renderer", async () => {
   assert.equal(sent.filter(([, p]) => p["type"] === "renderer").length, 2, "a and b asked once each, the looped a never");
   assert.equal(r.keys().length, 3, "the frame, b's card and the refused card");
   assert.match(String(said[0]), /embed loop/);
+});
+
+test("page_keep_holds_one_value_per_agent_over_unmount_and_reconnect_ends_with_the_frame", async () => {
+  const seen: RendererCtx[] = [];
+  const { r } = rig({ chat_1: "C" }, { C: { mount: (c) => void seen.push(c) } });
+  const host = new El("div");
+  await r.mount("chat_1", host as unknown as HTMLElement, { name: "c" });
+  const first = seen[0]!.page.keep(() => ({ queued: ["M2"] }));
+  assert.equal(seen[0]!.page.keep(() => ({ queued: [] })), first, "the same value while mounted");
+  r.unmount("chat_1");
+  await r.mount("chat_1", host as unknown as HTMLElement, { name: "c" });
+  assert.equal(seen[1]!.page.keep(() => ({ queued: [] })), first, "and after the frame went and mounted again");
+  r.unmount("chat_1", true);
+  await r.mount("chat_1", host as unknown as HTMLElement, { name: "c" });
+  assert.notEqual(seen[2]!.page.keep(() => ({ queued: [] })), first, "an agent the canvas dropped starts anew");
+  let back = 0;
+  const off = seen[2]!.page.onReconnect(() => void back++);
+  assert.equal(typeof off, "function");
 });

@@ -3863,33 +3863,6 @@ async fn messages_arriving_during_a_pass_are_read_by_one_next_pass() {
     }
 }
 
-/// `stop` ends the pass and wakes nothing (#795): a message that landed during it stays
-/// stored, unread, and no pass runs for it.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn stop_ends_the_pass_and_wakes_nothing() {
-    let tmp = TempDir::new().unwrap();
-    let (kernel, backend) = mk_kernel(&tmp, "stopnowake").await;
-    let s = script(&backend, vec![pass(r#"{"name":"done","arguments":{}}"#)], Duration::ZERO);
-    let gate = s.hold_next();
-    let _ = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(backend.clone(), json!({"type": "send", "text": "one", "client_id": "o"}))])
-        .await;
-    assert!(until_passes(&s, 1).await, "the first pass never started");
-    let two = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(backend.clone(), json!({"type": "send", "text": "two", "client_id": "t"}))])
-        .await
-        .remove(0)
-        .result;
-    assert_eq!(two["accepted"], json!(true), "{two}");
-    let stopped = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(backend.clone(), json!({"type": "stop"}))])
-        .await
-        .remove(0)
-        .result;
-    assert_eq!(stopped["stopped"], json!(true), "{stopped}");
-    gate.notify_one();
-    assert!(settle(&kernel).await, "the agent never went quiet");
-    assert!(crate::tests::settle(&kernel).await, "the agents never went quiet");
-    assert_eq!(s.passes_served(), 1, "stop woke the unread message");
-}
-
 /// A SEND TO AN AI IS AN ACK (#795): `{accepted, re, client_id}`, returned before the
 /// model has answered — the message is the stored row `re`, and the answer comes later
 /// as the agent's own row.
