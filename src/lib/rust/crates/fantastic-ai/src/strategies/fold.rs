@@ -171,14 +171,17 @@ fn named_in(rows: &[Value], chain: &[usize]) -> (Vec<String>, Vec<String>) {
     (find(path_re(), 30), find(ident_re(), 20))
 }
 
-/// The ids and paths the summarizer was shown (`seen`, the ask's member text) and that
-/// `summary` lacks: the STATE items it dropped.
-fn dropped_state(rows: &[Value], chain: &[usize], seen: &str, summary: &str) -> Vec<String> {
+/// The ids and paths the members name that `summary` lacks: the STATE items it dropped.
+/// An id counts only with a letter AND a digit — a bare number or a word is not state.
+fn dropped_state(rows: &[Value], chain: &[usize], summary: &str) -> Vec<String> {
     let (files, idents) = named_in(rows, chain);
+    let state_id = |s: &String| {
+        s.chars().any(|c| c.is_ascii_digit()) && s.chars().any(|c| c.is_ascii_alphabetic())
+    };
     files
         .into_iter()
-        .chain(idents)
-        .filter(|item| seen.contains(item.as_str()) && !summary.contains(item.as_str()))
+        .chain(idents.into_iter().filter(state_id))
+        .filter(|item| !summary.contains(item.as_str()))
         .collect()
 }
 
@@ -381,7 +384,7 @@ pub(crate) fn summarize(
     }
     let mut got = estimate_one(&json!({"role": "user", "content": text}));
     let mut retries = 0usize;
-    let mut dropped = dropped_state(rows, chain, &seen, &text);
+    let mut dropped = dropped_state(rows, chain, &text);
     while cut || got > budget || !dropped.is_empty() {
         if retries == SUMMARY_RETRIES && !(cut || got > budget) {
             // Only STATE items missing after every retry: kept as is — the mechanical
@@ -415,12 +418,16 @@ pub(crate) fn summarize(
                 .replace("{budget}", &budget.to_string())
         };
         let (again, again_cut) = ask(format!("{tell}{text}"))?;
+        if got <= budget && !cut && (again_cut || estimate_one(&json!({"role": "user", "content": again})) > budget) {
+            // A STATE retry that no longer fits is dropped: the acceptable summary stands.
+            break;
+        }
         cut = again_cut;
         if !again.is_empty() {
             text = again;
         }
         got = estimate_one(&json!({"role": "user", "content": text}));
-        dropped = dropped_state(rows, chain, &seen, &text);
+        dropped = dropped_state(rows, chain, &text);
     }
     match line {
         Some(title) => match body_only(&text) {
@@ -938,6 +945,25 @@ mod tests {
             json!({"role": "assistant", "id": 3, "content": "started task 0badcafe1234"}),
             json!({"role": "assistant", "id": 4, "content": "wrote out/result.md"}),
         ]
+    }
+
+    #[tokio::test]
+    async fn a_state_retry_that_overflows_leaves_the_acceptable_summary() {
+        let big = format!("T\n\nSTATE: a1b2c3d4e5f6\n{}", "word ".repeat(5000));
+        let p = Scripted::new(&["T\n\nDONE: all\nSTATE: none", &big, &big, &big], 0);
+        let dp = Pass::for_test(p.clone());
+        let (_, body, degraded) = summarize(&dp, &working_rows(), &[1, 2, 3], None)
+            .await
+            .unwrap();
+        assert!(!degraded);
+        assert!(body.contains("STATE: none"), "{body}");
+        assert_eq!(p.asked.lock().unwrap().len(), 2, "the overflow ends the retries");
+    }
+
+    #[test]
+    fn bare_numbers_and_words_are_not_state_ids() {
+        let rows = vec![json!({"role": "assistant", "id": 1, "content": "at 1700000000 the defaced page, id a1b2c3d4e5f6"})];
+        assert_eq!(dropped_state(&rows, &[0], ""), vec!["a1b2c3d4e5f6".to_string()]);
     }
 
     #[tokio::test]
