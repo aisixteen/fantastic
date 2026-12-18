@@ -668,7 +668,7 @@ fn docs_parsed() -> usize {
 /// An in-memory store of `n` rows for `owner`: ids 1..=n, `kind` from `kinds` in turn, a heavy body each.
 fn seeded(owner: &str, n: i64, kinds: &[&str]) -> Connection {
     let c = Connection::open_in_memory().unwrap();
-    c.execute_batch(SCHEMA).unwrap();
+    c.execute_batch(STORE_TEXTS.text("schema")).unwrap();
     let rows: Vec<Row> = (1..=n)
         .map(|i| rec(json!({"id": i, "kind": kinds[(i as usize) % kinds.len()], "content": "x".repeat(2000)})))
         .collect();
@@ -712,7 +712,7 @@ fn a_read_of_kind_and_ids_parses_only_the_ids() {
 #[test]
 fn prune_keep_holds_for_null_and_missing_kinds() {
     let c = Connection::open_in_memory().unwrap();
-    c.execute_batch(SCHEMA).unwrap();
+    c.execute_batch(STORE_TEXTS.text("schema")).unwrap();
     let rows: Vec<Row> = vec![
         rec(json!({"id": 1, "kind": "a", "content": "t"})),
         rec(json!({"id": 2, "content": "t"})),
@@ -855,4 +855,125 @@ async fn close_all_names_a_store_that_stays_busy_and_closes_the_rest() {
     assert!(lines[0].starts_with("sqlite_store mem: "), "{lines:?}");
     free_tx.send(()).unwrap();
     holder.join().unwrap();
+}
+
+/// The search answers for `q` as the ids of the matching rows.
+async fn search_ids(k: &Arc<Kernel>, q: &str) -> Vec<Value> {
+    let r = call(k, "mem", json!({"type": "search", "query": q}), Some("alice")).await;
+    r["matches"].as_array().unwrap_or_else(|| panic!("{q}: {r}")).iter().map(|m| m["id"].clone()).collect()
+}
+
+#[tokio::test]
+async fn the_text_index_keeps_no_copy_of_the_text() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let k = kernel(tmp.path());
+    add_store(&k, "mem.db");
+    let out = call(
+        &k,
+        "mem",
+        json!({"type": "append", "rows": [
+            {"content": "alpha \"quoted\" and [bracketed]*"},
+            {"content": "beta gamma"}
+        ]}),
+        Some("alice"),
+    )
+    .await;
+    let ids = out["ids"].as_array().unwrap().clone();
+    assert_eq!(search_ids(&k, "gamma").await, vec![ids[1].clone()]);
+    assert_eq!(search_ids(&k, "\"quoted\"").await, vec![ids[0].clone()]);
+    assert_eq!(search_ids(&k, "[bracketed]*").await, vec![ids[0].clone()]);
+    assert_eq!(call(&k, "mem", json!({"type": "prune", "ids": [ids[1].clone()]}), Some("alice")).await.get("reason"), None);
+    assert!(search_ids(&k, "gamma").await.is_empty(), "a deleted row leaves the index");
+    close_all(&k);
+    let c = Connection::open(tmp.path().join("mem.db")).unwrap();
+    let sql: String = c.query_row("SELECT sql FROM sqlite_master WHERE name = 'text_idx'", [], |r| r.get(0)).unwrap();
+    assert!(sql.contains("contentless_delete"), "{sql}");
+    let content_tables: i64 =
+        c.query_row("SELECT COUNT(*) FROM sqlite_master WHERE name = 'text_idx_content'", [], |r| r.get(0)).unwrap();
+    assert_eq!(content_tables, 0, "the index has no content table to hold the text");
+    let left: i64 = c.query_row("SELECT COUNT(*) FROM text_ids", [], |r| r.get(0)).unwrap();
+    assert_eq!(left, 1);
+}
+
+#[tokio::test]
+async fn an_index_that_kept_its_text_is_rebuilt_once_at_open_with_the_same_answers() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let path = tmp.path().join("mem.db");
+    {
+        let c = Connection::open(&path).unwrap();
+        c.execute_batch(STORE_TEXTS.text("schema")).unwrap();
+        c.execute_batch(
+            "DROP TRIGGER rows_text_gone; DROP TABLE text_idx; DROP TABLE text_ids;
+             CREATE VIRTUAL TABLE text_idx USING fts5 (owner UNINDEXED, id UNINDEXED, text, tokenize = 'trigram case_sensitive 1');
+             CREATE TRIGGER rows_text_gone AFTER DELETE ON rows BEGIN
+               DELETE FROM text_idx WHERE owner = old.owner AND id = old.id;
+             END;",
+        )
+        .unwrap();
+        for (id, text) in [(1, "Old Alpha text"), (2, "second row, other words")] {
+            c.execute(
+                "INSERT INTO rows (owner, id, doc) VALUES ('g1|alice', ?1, ?2)",
+                params![id, json!({"id": id, "content": text}).to_string()],
+            )
+            .unwrap();
+            c.execute(
+                "INSERT INTO text_idx (owner, id, text) VALUES ('g1|alice', ?1, ?2)",
+                params![id, text.to_lowercase()],
+            )
+            .unwrap();
+        }
+    }
+    let k = kernel(tmp.path());
+    add_store(&k, "mem.db");
+    assert_eq!(search_ids(&k, "ALPHA").await, vec![json!(1)]);
+    assert_eq!(search_ids(&k, "other words").await, vec![json!(2)]);
+    assert_eq!(search_ids(&k, "ro").await, vec![json!(2)]);
+    close_all(&k);
+    let c = Connection::open(&path).unwrap();
+    let sql: String = c.query_row("SELECT sql FROM sqlite_master WHERE name = 'text_idx'", [], |r| r.get(0)).unwrap();
+    assert!(sql.contains("contentless_delete"), "{sql}");
+    let n: i64 = c.query_row("SELECT COUNT(*) FROM text_ids", [], |r| r.get(0)).unwrap();
+    assert_eq!(n, 2);
+    drop(c);
+    // a second open finds the new index and builds nothing again
+    let k = kernel(tmp.path());
+    add_store(&k, "mem.db");
+    assert_eq!(search_ids(&k, "ALPHA").await, vec![json!(1)]);
+    close_all(&k);
+    let c = Connection::open(&path).unwrap();
+    let n: i64 = c.query_row("SELECT COUNT(*) FROM text_ids", [], |r| r.get(0)).unwrap();
+    assert_eq!(n, 2);
+}
+
+#[tokio::test]
+async fn a_failed_index_rebuild_rolls_back_whole_and_the_next_open_retries() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let path = tmp.path().join("mem.db");
+    {
+        let c = Connection::open(&path).unwrap();
+        c.execute_batch(STORE_TEXTS.text("schema")).unwrap();
+        c.execute_batch(
+            "DROP TRIGGER rows_text_gone; DROP TABLE text_idx;
+             CREATE VIRTUAL TABLE text_idx USING fts5 (text, tokenize = 'trigram case_sensitive 1');
+             CREATE TRIGGER rows_text_gone AFTER DELETE ON rows BEGIN
+               DELETE FROM text_ids WHERE owner = old.owner AND id = old.id;
+             END;
+             INSERT INTO rows (owner, id, doc) VALUES ('g1|alice', 1, '{\"id\":1,\"content\":\"Old Alpha\"}');
+             CREATE TRIGGER no_ids BEFORE INSERT ON text_ids BEGIN SELECT RAISE(ABORT, 'disk full'); END;",
+        )
+        .unwrap();
+    }
+    let k = kernel(tmp.path());
+    add_store(&k, "mem.db");
+    let r = call(&k, "mem", json!({"type": "search", "query": "alpha"}), Some("alice")).await;
+    assert!(r.get("reason").is_some(), "{r}");
+    close_all(&k);
+    let c = Connection::open(&path).unwrap();
+    let sql: String = c.query_row("SELECT sql FROM sqlite_master WHERE name = 'text_idx'", [], |r| r.get(0)).unwrap();
+    assert!(!sql.contains("contentless_delete"), "the failed rebuild left the old index in place: {sql}");
+    c.execute_batch("DROP TRIGGER no_ids").unwrap();
+    drop(c);
+    let k = kernel(tmp.path());
+    add_store(&k, "mem.db");
+    assert_eq!(search_ids(&k, "alpha").await, vec![json!(1)]);
 }

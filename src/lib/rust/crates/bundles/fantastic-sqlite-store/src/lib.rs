@@ -14,7 +14,9 @@
 //!   fold_refs  PRIMARY KEY (owner, fold, pos)      a fold's members, in order
 //!              FK (owner, fold)   → ref_lists ON DELETE CASCADE
 //!              FK (owner, member) → rows      ON DELETE CASCADE
-//!   text_idx   FTS5 (trigram) over the lowercased text — the search index
+//!   text_ids   PRIMARY KEY (owner, id), rowid          a row's number in the index
+//!   text_idx   FTS5 (trigram, contentless) over the lowercased text — the search
+//!              index; it keeps the trigrams only, never a second copy of the text
 //! ```
 //!
 //! OWNER = CALLER: every row is keyed by who wrote it, `<kernel guid>|<agent id>`
@@ -27,7 +29,7 @@
 //! apart from "no list".
 //!
 //! SEARCH keeps ram_store's semantics exactly — a case-insensitive SUBSTRING, then
-//! line by line — with the trigram index doing the candidate filter (`GLOB`), so a
+//! line by line — with the trigram index doing the candidate filter (`MATCH`), so a
 //! query of any length gives the same answer and one of three chars or more is
 //! answered by the index.
 //!
@@ -77,48 +79,6 @@ const RATATUI: &str = include_str!("store_ratatui.json");
 
 type Row = Map<String, Value>;
 
-const SCHEMA: &str = r#"
-PRAGMA foreign_keys = ON;
-CREATE TABLE IF NOT EXISTS rows (
-  owner TEXT NOT NULL, id INTEGER NOT NULL, doc TEXT NOT NULL,
-  PRIMARY KEY (owner, id)
-) WITHOUT ROWID;
-CREATE TABLE IF NOT EXISTS ref_lists (
-  owner TEXT NOT NULL, fold INTEGER NOT NULL,
-  PRIMARY KEY (owner, fold),
-  FOREIGN KEY (owner, fold) REFERENCES rows (owner, id) ON DELETE CASCADE
-) WITHOUT ROWID;
-CREATE TABLE IF NOT EXISTS fold_refs (
-  owner TEXT NOT NULL, fold INTEGER NOT NULL, pos INTEGER NOT NULL, member INTEGER NOT NULL,
-  PRIMARY KEY (owner, fold, pos),
-  FOREIGN KEY (owner, fold) REFERENCES ref_lists (owner, fold) ON DELETE CASCADE,
-  FOREIGN KEY (owner, member) REFERENCES rows (owner, id) ON DELETE CASCADE
-) WITHOUT ROWID;
-CREATE INDEX IF NOT EXISTS fold_refs_member ON fold_refs (owner, member);
--- THE KERNEL'S LOOKUPS, indexed (2026-10-09, the input-lag bug): a named call
--- is looked up by `name`, its settle by `parent`, on EVERY named send — a scan
--- of the whole history (json parsed per row) was ~160 ms at 66k rows, under the
--- store's one lock, and every page call queued behind it. `read` writes these
--- paths as literals and names the index (`INDEXED BY`): without statistics the
--- planner preferred the primary key's owner range — the whole history.
-CREATE INDEX IF NOT EXISTS rows_by_name ON rows (owner, json_extract(doc, '$."name"'));
-CREATE INDEX IF NOT EXISTS rows_by_parent ON rows (owner, json_extract(doc, '$."parent"'));
--- A restart reads the kernel's whole history by `kind`, a page at a time: the ids of a kind
--- come from this index, and only the page's rows are decoded.
-CREATE INDEX IF NOT EXISTS rows_by_kind ON rows (owner, json_extract(doc, '$."kind"'));
--- `put_bytes` / `get_bytes`: raw bytes per (owner, ref). Not rows: no text index, never in `dump`.
-CREATE TABLE IF NOT EXISTS blobs (
-  owner TEXT NOT NULL, ref TEXT NOT NULL, media_type TEXT NOT NULL, data BLOB NOT NULL,
-  PRIMARY KEY (owner, ref)
-) WITHOUT ROWID;
-CREATE VIRTUAL TABLE IF NOT EXISTS text_idx USING fts5 (
-  owner UNINDEXED, id UNINDEXED, text, tokenize = 'trigram case_sensitive 1'
-);
-CREATE TRIGGER IF NOT EXISTS rows_text_gone AFTER DELETE ON rows BEGIN
-  DELETE FROM text_idx WHERE owner = old.owner AND id = old.id;
-END;
-"#;
-
 /// ram_store `_text_of`: the content as text, a title prefixed on its own line.
 fn text_of(row: &Row) -> String {
     let text = match row.get("content") {
@@ -132,21 +92,22 @@ fn text_of(row: &Row) -> String {
     }
 }
 
-/// A GLOB pattern matching `q` as a substring (metacharacters bracketed).
-fn glob_substring(q: &str) -> String {
-    let mut out = String::from("*");
-    for c in q.chars() {
-        match c {
-            '*' | '?' | '[' | ']' => {
-                out.push('[');
-                out.push(c);
-                out.push(']');
-            }
-            c => out.push(c),
-        }
+/// The search index again from every stored row (once, for a database made before the index went contentless).
+/// The caller holds the transaction.
+fn reindex(c: &Connection) -> rusqlite::Result<()> {
+    c.execute_batch(STORE_TEXTS.text("reindex_clear"))?;
+    let all: Vec<(String, i64, String)> = {
+        let mut st = c.prepare(STORE_TEXTS.text("reindex_rows"))?;
+        let found = st
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+            .collect::<rusqlite::Result<_>>()?;
+        found
+    };
+    let db = Db(c);
+    for (owner, rid, text) in all {
+        db.index(&owner, rid, &text_of(&doc(&text)))?;
     }
-    out.push('*');
-    out
+    Ok(())
 }
 
 fn db_err(e: rusqlite::Error) -> Value {
@@ -391,6 +352,16 @@ impl Db<'_> {
         Ok(())
     }
 
+    /// Put one row's lowercased text into the search index (which keeps trigrams, not the text).
+    fn index(&self, owner: &str, rid: i64, text: &str) -> rusqlite::Result<()> {
+        self.0.execute(STORE_TEXTS.text("text_id_put"), params![owner, rid])?;
+        self.0.execute(
+            STORE_TEXTS.text("text_put"),
+            params![text.to_lowercase()],
+        )?;
+        Ok(())
+    }
+
     /// ram_store `insert`: the caller validated every row and every ref.
     fn insert(&self, owner: &str, rows: &[Row]) -> rusqlite::Result<()> {
         for row in rows {
@@ -406,10 +377,7 @@ impl Db<'_> {
                 "INSERT INTO rows (owner, id, doc) VALUES (?1, ?2, ?3)",
                 params![owner, rid, to_text(&stored)],
             )?;
-            self.0.execute(
-                "INSERT INTO text_idx (owner, id, text) VALUES (?1, ?2, ?3)",
-                params![owner, rid, text_of(row).to_lowercase()],
-            )?;
+            self.index(owner, rid, &text_of(row))?;
         }
         // Refs after every row of the batch is in: a fold may name a member that
         // arrives later in the same batch.
@@ -809,7 +777,22 @@ impl SqliteStoreBundle {
         c.pragma_update(None, "synchronous", sync).map_err(db_err)?;
         // A deleted row's bytes are zeroed in place, not left in a free page.
         c.pragma_update(None, "secure_delete", "ON").map_err(db_err)?;
-        c.execute_batch(SCHEMA).map_err(db_err)?;
+        let old_index = c
+            .query_row(STORE_TEXTS.text("text_idx_sql"), [], |r| r.get::<_, String>(0))
+            .ok()
+            .filter(|sql| !sql.contains("contentless_delete"));
+        if old_index.is_some() {
+            // A database whose index still holds its own copy of the text: built again, once.
+            // Drop, schema and re-insert are ONE transaction, so a failure rolls all back and the next open retries.
+            c.execute_batch(STORE_TEXTS.text("text_idx_drop")).map_err(db_err)?;
+            let done = c.execute_batch(STORE_TEXTS.text("schema")).and_then(|()| reindex(&c)).and_then(|()| c.execute_batch("COMMIT"));
+            if let Err(e) = done {
+                let _ = c.execute_batch("ROLLBACK");
+                return Err(db_err(e));
+            }
+        } else {
+            c.execute_batch(STORE_TEXTS.text("schema")).map_err(db_err)?;
+        }
         let c = Arc::new(Mutex::new(c));
         conns(kernel)
             .0
@@ -1105,17 +1088,30 @@ impl SqliteStoreBundle {
                 }
                 ids.retain(|i| scope.contains(i));
             }
-            // THE INDEX picks the candidate rows (trigram GLOB = substring).
+            // THE INDEX picks the candidate rows (a trigram phrase MATCH = substring).
             let hits: HashSet<i64> = {
-                let mut st = db
-                    .0
-                    .prepare_cached("SELECT id FROM text_idx WHERE owner = ?1 AND text GLOB ?2")
-                    .map_err(db_err)?;
-                let found = st
-                    .query_map(params![owner, glob_substring(&q)], |r| r.get::<_, i64>(0))
-                    .map_err(db_err)?
-                    .collect::<rusqlite::Result<HashSet<i64>>>()
-                    .map_err(db_err)?;
+                // The contentless index answers a phrase of three characters or more; a shorter
+                // query has no trigram to look up, so every row is a candidate and the line scan decides.
+                let found = if q.chars().count() >= 3 {
+                    let mut st = db
+                        .0
+                        .prepare_cached(STORE_TEXTS.text("text_match"))
+                        .map_err(db_err)?;
+                    let found = st
+                        .query_map(params![owner, format!("\"{}\"", q.replace('"', "\"\""))], |r| r.get::<_, i64>(0))
+                        .map_err(db_err)?
+                        .collect::<rusqlite::Result<HashSet<i64>>>()
+                        .map_err(db_err)?;
+                    found
+                } else {
+                    let mut st = db.0.prepare_cached(STORE_TEXTS.text("text_ids_of")).map_err(db_err)?;
+                    let found = st
+                        .query_map(params![owner], |r| r.get::<_, i64>(0))
+                        .map_err(db_err)?
+                        .collect::<rusqlite::Result<HashSet<i64>>>()
+                        .map_err(db_err)?;
+                    found
+                };
                 found
             };
             let limit = usize::try_from(a.limit).unwrap_or(usize::MAX);
@@ -1239,7 +1235,7 @@ impl SqliteStoreBundle {
             // The WHOLE store is replaced, in this one transaction.
             db.0
                 .execute_batch(
-                    "DELETE FROM fold_refs; DELETE FROM ref_lists; DELETE FROM rows; DELETE FROM text_idx; DELETE FROM blobs;",
+                    STORE_TEXTS.text("wipe_all"),
                 )
                 .map_err(db_err)?;
             let mut rows = 0usize;
