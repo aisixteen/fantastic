@@ -171,7 +171,7 @@ fn the_report_says_the_other_calls_ran() {
         assert_eq!(calls_of(g, &answer).len(), 1);
         let reports = check_ours(g, &answer, 1);
         assert_eq!(reports.len(), 1, "{reports:?}");
-        assert!(reports[0].starts_with("[malformed call — nothing ran] line 2, col 1:"));
+        assert!(reports[0].starts_with("[malformed call — the other calls ran] line 2, col 1:"));
         assert!(reports[0].ends_with("The other call of this answer ran — its reply is in this batch; do not write it again."));
         assert!(check_ours(g, &answer, 2)[0].ends_with(
             "The other 2 calls of this answer ran — their replies are in this batch; do not write them again."
@@ -290,7 +290,7 @@ fn a_backtick_inside_a_call_argument_does_not_hide_a_wrapper_after_it() {
         assert_eq!(calls_of(g, &answer).len(), 1);
         let r = check_ours(g, &answer, 1);
         assert_eq!(r.len(), 1, "{r:?}");
-        assert!(r[0].starts_with("[malformed call — nothing ran] line 2, col 1:\n  <tool_call>"), "{}", r[0]);
+        assert!(r[0].starts_with("[malformed call — the other calls ran] line 2, col 1:\n  <tool_call>"), "{}", r[0]);
         assert!(r[0].ends_with("The other call of this answer ran — its reply is in this batch; do not write it again."), "{}", r[0]);
     }
 }

@@ -219,8 +219,13 @@ fn a_good_block_and_an_unparsable_one_are_reported() {
     let good = native("qwen3", &[call_of("done", json!({}))]);
     let raw = format!("{good}\n<tool_call>\n{{\"name\": \"send\", \"arguments\": {{oops}}\n</tool_call>");
     let r = read(&raw, of("qwen3"));
-    let bad = r.bad.expect("reported");
-    assert!(bad.contains("only 1 of 2 call blocks could be read"), "{bad}");
+    // the good block runs; only the broken one is told, and that one call ran
+    assert_eq!(r.bad, None, "{r:?}");
+    assert_eq!(calls_of(Grammar::shipped(), &r.text).len(), 1, "{r:?}");
+    let slips = r.slips.expect("reported");
+    assert!(slips.starts_with("[malformed call — the other calls ran]"), "{slips}");
+    assert!(slips.contains("only 0 of 1 call blocks could be read"), "{slips}");
+    assert!(slips.ends_with("The other call of this answer ran — its reply is in this batch; do not write it again."), "{slips}");
 }
 
 /// A section format (one marker for every call) cut inside its last call: the whole calls
@@ -250,4 +255,84 @@ fn a_trailing_fence_after_native_calls_leaves_them_dispatchable() {
         assert_eq!(r.bad, None, "{id}: {raw}");
         assert_eq!(calls_of(Grammar::shipped(), &r.text).len(), 1, "{id}");
     }
+}
+
+// ── the good ones run (#1252) ────────────────────────────────────────────────────────
+
+const XML_ID: &str = crate::dialect::XML_ID;
+
+fn xml_call(name: &str, params: &[(&str, &str)]) -> String {
+    let mut s = format!("<invoke name=\"{name}\">\n");
+    for (k, v) in params {
+        s.push_str(&format!("<parameter name=\"{k}\">{v}</parameter>\n"));
+    }
+    s + "</invoke>\n"
+}
+
+/// Two XML calls, the second with a stray `}` after its `payload`: the first runs, and the
+/// re-ask names the key and the extra text, and says one other call ran.
+#[test]
+fn an_xml_call_with_a_stray_brace_is_told_alone_and_the_other_runs() {
+    let good = xml_call("send", &[("routing", "{\"target_id\":\"a\"}"), ("payload", "{\"type\":\"reflect\"}")]);
+    let bad = xml_call("send", &[("routing", "{\"target_id\":\"b\"}"), ("payload", "{\"type\":\"reflect\"}}")]);
+    let r = read(&format!("{good}{bad}"), of(XML_ID));
+    assert_eq!(r.bad, None, "{r:?}");
+    let calls = calls_of(Grammar::shipped(), &r.text);
+    assert_eq!(calls.len(), 1, "{calls:?}");
+    assert!(calls[0].arguments.clone().into_iter().map(|(_, v)| v.to_string()).collect::<String>().contains("\"a\""), "{calls:?}");
+    let slips = r.slips.expect("the bad block is told");
+    assert_eq!(slips.matches("[malformed call").count(), 1, "{slips}");
+    assert!(slips.contains("\"payload\"") && slips.contains("`}`"), "{slips}");
+    assert!(slips.ends_with("The other call of this answer ran — its reply is in this batch; do not write it again."), "{slips}");
+}
+
+/// A bad block in the middle: the calls before and after it run in their written order.
+#[test]
+fn the_good_calls_run_in_their_written_order_around_a_bad_one() {
+    let at = |t: &str| xml_call("send", &[("routing", &format!("{{\"target_id\":\"{t}\"}}")), ("payload", "{\"type\":\"reflect\"}")]);
+    let bad = xml_call("send", &[("routing", "{\"target_id\":\"x\"}"), ("payload", "{\"type\":\"reflect\"}}")]);
+    let r = read(&format!("{}{bad}{}", at("a"), at("c")), of(XML_ID));
+    let calls = calls_of(Grammar::shipped(), &r.text);
+    assert_eq!(calls.len(), 2, "{r:?}");
+    assert!(calls[0].arguments.clone().into_iter().map(|(_, v)| v.to_string()).collect::<String>().contains("\"a\"") && calls[1].arguments.clone().into_iter().map(|(_, v)| v.to_string()).collect::<String>().contains("\"c\""), "{calls:?}");
+    assert!(r.slips.is_some_and(|s| s.contains("The other 2 calls of this answer ran")));
+}
+
+/// Our form, five calls, the fifth with a payload that is not JSON: four run, one is told.
+#[test]
+fn four_of_five_calls_of_our_form_run_and_the_bad_one_is_told() {
+    let mut text = String::new();
+    for t in ["a", "b", "c", "d"] {
+        text.push_str(&reflect_to(t));
+        text.push('\n');
+    }
+    text.push_str("{\"name\":\"send\",\"arguments\":{oops}}");
+    let r = read(&text, of(DEFAULT));
+    assert_eq!(r.bad, None, "{r:?}");
+    assert_eq!(calls_of(Grammar::shipped(), &r.text).len(), 4, "{r:?}");
+    let slips = r.slips.expect("told");
+    assert!(slips.contains("The other 4 calls of this answer ran"), "{slips}");
+    assert_eq!(slips.matches("[malformed call").count(), 1, "{slips}");
+}
+
+/// A block of an XML call closed twice: the report names the extra closing tag.
+#[test]
+fn a_duplicated_closing_tag_is_reported_by_name() {
+    let text = "<invoke name=\"send\">\n<parameter name=\"routing\">{\"target_id\":\"a\"}</parameter>\n<parameter name=\"payload\">{\"type\":\"reflect\"}</parameter></parameter>\n</invoke>\n";
+    let r = read(text, of(XML_ID));
+    let bad = r.bad.or(r.slips).expect("reported");
+    assert!(bad.contains("</parameter>"), "{bad}");
+    assert!(calls_of(Grammar::shipped(), &read(text, of(XML_ID)).text).is_empty());
+}
+
+/// Good XML calls followed by text that breaks the parser outright: the calls before the
+/// break run, and the re-ask names the break and says how many ran.
+#[test]
+fn the_calls_before_a_parser_break_run() {
+    let at = |t: &str| xml_call("send", &[("routing", &format!("{{\"target_id\":\"{t}\"}}")), ("payload", "{\"type\":\"reflect\"}")]);
+    let r = read(&format!("{}{}<invoke name=\"send\">\n<parameter name=\"routing\">{{\"tar", at("a"), at("b")), of(XML_ID));
+    assert_eq!(r.bad, None, "{r:?}");
+    assert_eq!(calls_of(Grammar::shipped(), &r.text).len(), 2, "{r:?}");
+    let slips = r.slips.expect("the break is told");
+    assert!(slips.contains("The other 2 calls of this answer ran"), "{slips}");
 }

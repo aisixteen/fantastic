@@ -60,6 +60,8 @@ pub(crate) const FORM: &str = include_str!("res/texts/form.txt");
 pub(crate) const BODY: &str = include_str!("res/texts/report_body.txt");
 /// A checker report's first line: `{line}`, `{col}`.
 pub(crate) const REPORT_HEAD: &str = include_str!("res/texts/report_head.txt");
+/// [`REPORT_HEAD`] when the answer's other calls ran: `{line}`, `{col}`.
+pub(crate) const REPORT_HEAD_RAN: &str = include_str!("res/texts/report_head_ran.txt");
 /// Why a call inside a wrapper tag is refused.
 pub(crate) const REPORT_WRAPPED: &str = include_str!("res/texts/report_wrapped.txt");
 /// Why an answer that holds a wrapper tag and no call is refused: `{tag}`.

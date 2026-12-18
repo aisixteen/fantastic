@@ -24,7 +24,7 @@ use crate::grammar::Grammar;
 use crate::model_format::fill;
 use crate::model_format::hint::Fault;
 use crate::model_format::texts::{
-    FORM, REPORT_FINISHED, REPORT_HEAD, REPORT_JSON, REPORT_NO_OPENER, REPORT_OTHER_FORM, REPORT_WRAPPED, REPORT_WRAPPER_ONLY,
+    FORM, REPORT_FINISHED, REPORT_HEAD, REPORT_HEAD_RAN, REPORT_JSON, REPORT_NO_OPENER, REPORT_OTHER_FORM, REPORT_WRAPPED, REPORT_WRAPPER_ONLY,
 };
 use crate::tool_parse::markup::{blank_found, open_tags, scan, OpenTag};
 use crate::tool_parse::defang;
@@ -598,6 +598,26 @@ fn headless(d: &Dialect, answer: &str, covered: &[(usize, usize)]) -> Vec<(usize
     out
 }
 
+/// `reports` of the bad blocks of an answer whose other `ran` calls were dispatched: each
+/// report's head no longer says nothing ran, and each ends with how many did, so the model
+/// writes again only the bad block.
+#[must_use]
+pub(crate) fn ran_reports(reports: Vec<String>, ran: usize) -> Vec<String> {
+    let mark = |head: &'static str| head.split(" line {line}").next().unwrap_or(head);
+    let tail = if ran == 1 {
+        include_str!("model_format/res/texts/hint_ran_one.txt").to_string()
+    } else {
+        fill(include_str!("model_format/res/texts/hint_ran_many.txt"), &[("ran", &ran.to_string())])
+    };
+    reports
+        .into_iter()
+        .map(|r| {
+            let r = r.replacen(mark(REPORT_HEAD), mark(REPORT_HEAD_RAN), 1);
+            format!("{r}\n{tail}")
+        })
+        .collect()
+}
+
 /// One report per call the answer wrote wrongly, in document order (at most
 /// [`MAX_REPORTS`], then a count); empty when there is none. A wrongly written call is
 /// a call inside a wrapper tag (refused by the router, see [`scan`]), a call in the tag
@@ -620,15 +640,7 @@ pub fn check(answer: &str, ran: usize, d: &Dialect) -> Vec<String> {
         }
     }
     if ran > 0 {
-        let tail = if ran == 1 {
-            include_str!("model_format/res/texts/hint_ran_one.txt").to_string()
-        } else {
-            fill(include_str!("model_format/res/texts/hint_ran_many.txt"), &[("ran", &ran.to_string())])
-        };
-        for r in &mut reports {
-            r.push('\n');
-            r.push_str(&tail);
-        }
+        reports = ran_reports(reports, ran);
     }
     reports
 }
