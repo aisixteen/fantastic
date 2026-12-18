@@ -461,6 +461,8 @@ struct Measured {
     peak_heap: i64,
     /// Execution rows still held in RAM once the flusher caught up.
     held_after: usize,
+    /// Executions the ledger still holds in RAM then.
+    ledger_after: usize,
     peak_growth: i64,
     /// Readers that did not take exactly their share, and what else a path
     /// found wrong.
@@ -517,6 +519,7 @@ fn finish(
         readers,
         peak_heap: peak_heap() - p.heap,
         held_after: k.rows.len(),
+        ledger_after: k.ledger.entries().len(),
         peak_growth: peak_rss() - p.peak,
         wrong,
         rows_per_msg: (k.rows.next_id() - p.rows) as f64 / n,
@@ -1181,7 +1184,13 @@ fn kernel_message_io_stays_within_budget() {
         }
         let kept = MEM_KEPT + queue_room(m.readers);
         if m.mem_kept > kept {
-            why.push(format!("kept {} > {} KiB", m.mem_kept / 1024, kept / 1024));
+            why.push(format!(
+                "kept {} > {} KiB ({} rows, {} executions still held)",
+                m.mem_kept / 1024,
+                kept / 1024,
+                m.held_after,
+                m.ledger_after
+            ));
         }
         if !m.wrong.is_empty() {
             why.push(format!("NOT EXACT {}", m.wrong.join(", ")));
