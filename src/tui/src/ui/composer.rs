@@ -96,6 +96,15 @@ impl Composer {
         (!d.text.is_empty() || d.re.is_some() || d.mode != Mode::Message).then_some(d)
     }
 
+    /// File a held line in the shared history without touching the live one (an empty
+    /// line is not history), so Up brings it back.
+    pub fn keep_in_history(&mut self, d: Draft) {
+        let t = d.text.trim();
+        if !t.is_empty() && self.history.last().map(String::as_str) != Some(t) {
+            self.history.push(t.to_string());
+        }
+    }
+
     /// Put a stashed line back; a locked composer stays locked and empty.
     pub fn restore(&mut self, d: Draft) {
         if self.mode == Mode::Locked {

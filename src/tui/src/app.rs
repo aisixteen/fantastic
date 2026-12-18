@@ -466,10 +466,34 @@ impl App {
                 self.drafts.insert(was, d);
             }
         }
-        if let Some(d) = now.as_ref().and_then(|a| self.drafts.remove(a)) {
-            self.composer.restore(d);
+        // a locked composer takes no line back: the draft stays held for later
+        if self.composer.mode != Mode::Locked {
+            if let Some(d) = now.as_ref().and_then(|a| self.drafts.remove(a)) {
+                self.composer.restore(d);
+            }
         }
         self.draft_of = now;
+    }
+
+    /// The `@` palette moved the selection to the agent it names: the line typed so far
+    /// goes WITH it (addressing an agent is selecting it, so the message is now that
+    /// agent's), not left behind as the old agent's draft. A line already held for the
+    /// named agent is kept in the shared history, so Up still brings it back.
+    pub fn composer_retarget(&mut self) {
+        let now = self.selected().cloned();
+        if let Some(old) = now.as_ref().and_then(|a| self.drafts.remove(a)) {
+            self.composer.keep_in_history(old);
+        }
+        self.draft_of = now;
+    }
+
+    /// An agent gone from the tree takes its held line with it.
+    fn prune_drafts(&mut self) {
+        let Some(t) = &self.tree else { return };
+        let mut all = Vec::new();
+        t.walk(0, &mut all);
+        let live: HashSet<&AgentId> = all.iter().map(|(n, _)| &n.id).collect();
+        self.drafts.retain(|a, _| live.contains(a));
     }
 
     pub fn selected_kind(&self) -> PanelKind {
@@ -684,6 +708,7 @@ impl App {
             }
             Got::Tree(t) => {
                 self.tree = Some(t);
+                self.prune_drafts();
                 self.last_tree = Some(Instant::now());
                 self.ask_renderers();
                 self.reflow();
@@ -1100,6 +1125,13 @@ mod tests {
         app.sel = at(&app, "a");
         app.composer_follows();
         assert_eq!(app.composer.text, "half a thought");
+        // an agent gone from the tree takes its held line with it
+        app.composer.insert_str(" more");
+        app.sel = at(&app, "b");
+        app.composer_follows();
+        assert!(app.drafts.contains_key(&AgentId::from("a")));
+        app.on_got(Got::Tree(TreeNode { children: ["b"].map(leaf).to_vec(), ..leaf("root") }));
+        assert!(app.drafts.is_empty(), "a's line went with a");
     }
 
     /// #1125: the shell's terminal is the agent the root names (`term_id`): a tree holding
