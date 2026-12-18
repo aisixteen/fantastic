@@ -7113,8 +7113,10 @@ async fn a_broken_call_is_reported_instead_of_the_no_call_reminder() {
     assert!(nxt.contains("{\"name\":\"send\",\"arguments\":{\"routing\":{\"target_id\":\"agent id\"}"), "{nxt}");
 }
 
-/// A broken call beside a good one (#1252): the good one runs, and the batch carries the
-/// report of the broken one alone.
+/// A broken call beside a good one (#1252): the good one runs, and the model is told of the
+/// broken one alone. The report is this layer's own message, stored before the good call
+/// goes out, so it wakes the next pass; the good call's reply is a message of its own that
+/// lands when it lands, in that pass or a later one.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_broken_call_beside_a_good_one_fails_the_attempt() {
     let tmp = TempDir::new().unwrap();
@@ -7139,14 +7141,17 @@ async fn a_broken_call_beside_a_good_one_fails_the_attempt() {
         .result;
     assert!(until_passes(&s, 2).await, "the re-ask did not come");
     let batch = s.request(1);
-    assert!(batch.contains("kernel reflect"), "{batch}");
     assert!(batch.contains("[malformed call — the other calls ran]"), "{batch}");
     assert!(batch.contains("The other call of this answer ran"), "{batch}");
+    // the good call ran: its reply reaches the model, on whichever pass it woke
+    let replied = until_request(&s, |m| Value::Array(m.to_vec()).to_string().contains("kernel reflect")).await;
+    assert!(replied, "the good call's reply never reached the model: {}", s.request(s.passes_served() - 1));
 }
 
 /// A bad block beside a good call, pass after pass (#1252): each slip counts toward
-/// `CALL_RETRIES`; the one past it stops the pass, so the provider is asked `1 + CALL_RETRIES`
-/// times and never again.
+/// `CALL_RETRIES`, and the one past it (`1 + CALL_RETRIES` slips in a row) stops the pass:
+/// nothing of that answer runs. Which message wakes each pass is the chain's: a slip's
+/// report is a message that may land after a reply that wakes the next pass.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_slip_in_every_pass_counts_toward_the_retries() {
     let tmp = TempDir::new().unwrap();
@@ -7163,13 +7168,37 @@ async fn a_slip_in_every_pass_counts_toward_the_retries() {
         .remove(0)
         .result;
     assert!(until_passes(&s, n).await, "the passes did not come");
-    // the passes of the slips ran their good calls and told only the bad block, each time
-    assert_eq!(s.request(n - 1).matches("[malformed call — the other calls ran]").count(), n - 1);
-    // the pass past the retries is the harness stop: a later wake-up (a reply landing) finds
-    // its reason in the history
-    if s.passes_served() > n {
-        assert!(s.request(n).contains("attempts in a row wrote malformed calls"), "{}", s.request(n));
-    }
+    let rows = fantastic_kernel::test_support::as_agent(
+        backend.clone(),
+        crate::memory::store_call(&backend, &kernel, json!({"type": "read"})),
+    )
+    .await
+    .expect("store read")["rows"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    // the answers in order: `CALL_RETRIES` slips in a row, each kept with its good call run,
+    // then the harness stop in place of the next one
+    let answers: Vec<&str> = rows
+        .iter()
+        .filter(|r| r["role"] == json!("assistant") && r.get("kind").is_none_or(Value::is_null))
+        .filter_map(|r| r["content"].as_str())
+        .collect();
+    let reason = crate::model_format::fill(crate::model_format::texts::STOP_REASON, &[("n", &n.to_string())]);
+    assert!(answers.len() >= n, "{answers:?}");
+    assert!(answers[..n - 1].iter().all(|a| *a == slip), "{answers:?}");
+    assert!(answers[n - 1].contains(&reason), "the slip past the retries stops the pass: {answers:?}");
+    // the stop tells its bad block as unran: nothing of that answer ran
+    let stop = rows
+        .iter()
+        .find(|r| r["kind"] == json!("trace") && r["event"] == json!("stop"))
+        .unwrap_or_else(|| panic!("no stop event: {rows:?}"));
+    assert_eq!(stop["reason"].as_str(), Some(reason.as_str()), "{stop}");
+    let errors = stop["errors"].to_string();
+    assert!(errors.contains("[malformed call — nothing ran]") && !errors.contains("the other calls ran"), "{errors}");
+    // each slip before it told the model its bad block: a message of its own, stored
+    let told = rows.iter().filter(|r| r["content"].as_str().is_some_and(|c| c.contains("[malformed call — the other calls ran]"))).count();
+    assert!(told >= n - 1, "{rows:?}");
 }
 
 /// A `keep` beside a broken call (#1252): a note is no call that ran, so the re-ask names
