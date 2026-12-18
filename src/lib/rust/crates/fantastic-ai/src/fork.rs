@@ -6,9 +6,10 @@
 //! OWN key with their original ids and hits the parent's cache. The new agent is the
 //! parent's card (handler, model, endpoint, system prompt, `memory_store_id`,
 //! context settings, `can`, with the call's `fields` instead), made under the parent
-//! as its child and checked as the asker. The store keys a row by its writer, so the parent asks the store to
-//! `copy` its rows to the fork's key; the store asks the kernel's generic check
-//! first (the kernel knows no rows).
+//! as its child, or under the call's `parent_id` (beside the parent, under its own
+//! parent), and checked as the asker. The store keys a row by its writer, so the
+//! parent asks the store to `copy` its rows to the fork's key; the store asks the
+//! kernel's generic check first (the kernel knows no rows).
 //!
 //! A FORK POINT IS A PASS BOUNDARY OUTSIDE A FOLD, OR A ROW DELIVERED TO THE AGENT (a reply
 //! or a message, even mid-pass: the copy ends with it). `subagent {fork, at}` refuses
@@ -220,12 +221,14 @@ fn last_point(rows: &[Value]) -> Option<i64> {
     ids.into_iter().rev().find(|&at| plan(rows, at, false).is_ok())
 }
 
-/// `subagent {id?, name?, fields?, fork?, at?}`: a CHILD of this agent, made as a copy of
-/// its record and checked as the asker. With `fork`, this agent's rows up to `at` (or its
-/// last finished pass) are copied to it too. Returns `{id}`, and `{copied, at}` with
-/// `fork`. Its calls are steps (#795): the create (and its rollback) for the asker, and
-/// with `fork` the whole store's read and the copy. A refusal before any call is the
-/// reply.
+/// `subagent {id?, name?, parent_id?, fields?, fork?, at?}`: a CHILD of this agent (or of
+/// `parent_id`), made as a copy of its record and checked as the asker: the kernel judges
+/// the asker's `create` line over that parent, and caps the new agent's lines by it. With
+/// `fork`, this agent's rows up to `at` (or its last finished pass) are copied to it too.
+/// Returns `{id}`, and `{copied, at}` with `fork`. Its calls are steps (#795): the create
+/// (and its rollback) for the asker, and with `fork` the whole store's read and the copy
+/// (for the asker when the child is not under this agent). A refusal before any call is
+/// the reply.
 pub async fn subagent(
     agent_id: &AgentId,
     args: crate::declared::Subagent,
@@ -285,15 +288,19 @@ pub async fn subagent(
             if n == 0 {
                 return settle.with(Ok::<_, MemoryStoreError>(done));
             }
-            // THE COPY: ONE `copy` on the store, sent as this agent, of the planned rows
-            // from this agent's key to the child's, ids kept, all or nothing. The store
-            // asks the kernel whether the caller may read this agent and holds create or
-            // update over the child (its child: it does). A refusal deletes the half-made
-            // agent, as the asker, and the subagent is refused.
+            // THE COPY: ONE `copy` on the store of the planned rows from this agent's key
+            // to the child's, ids kept, all or nothing. The store asks the kernel whether
+            // the caller holds this agent's tree and create or update over the child. Made
+            // under this agent, the child is in its tree: the copy is sent as this agent.
+            // Made elsewhere (`parent_id`), it is sent for the asker, whose create line over
+            // that parent was judged. A refusal deletes the half-made agent, as the asker,
+            // and the subagent is refused.
             let ids: Vec<i64> = copy.iter().filter_map(row_id).collect();
             let payload = json!({"type": "copy", "from": me2.as_str(), "to": new_id.as_str(), "ids": ids});
+            let under_me = k2.resolve_target(new_id.as_str()).and_then(|r| r.parent_id.clone()).as_ref() == Some(&me2);
+            let by = (!under_me).then(|| asker.clone());
             let k3 = Arc::clone(&k2);
-            crate::steps::store(&me2, &k2, payload, None, settle, move |settle, wrote| async move {
+            crate::steps::store_as(&me2, &k2, by.as_ref(), payload, settle, move |settle, wrote| async move {
                 let Err(e) = wrote else {
                     return settle.with(Ok::<_, MemoryStoreError>(done));
                 };
@@ -320,8 +327,9 @@ pub async fn subagent(
 
 /// THE CARD of a subagent: the `create_agent` that makes it, or the reply that refuses
 /// it. The call's `fields` win, then (another bundle named) that bundle's record, then
-/// the parent's record. Its `can`: the parent's lines, the bundle's over them, and
-/// `send` on the parent (`$parent`) unless the bundle names that line.
+/// the record of this agent (`agent_id`, the source). Its `can`: the source's lines, the
+/// bundle's over them, and `send` on the child's own parent (`$parent`: the source, or
+/// `parent_id`) unless the bundle names that line.
 fn card(agent_id: &AgentId, kernel: &Arc<Kernel>, args: &crate::declared::Subagent) -> Result<Value, Value> {
     let verb = "subagent";
     let Some(parent) = kernel.resolve_target(agent_id.as_str()) else {
@@ -368,7 +376,10 @@ fn card(agent_id: &AgentId, kernel: &Arc<Kernel>, args: &crate::declared::Subage
     let mut create = meta;
     create.insert("type".to_string(), json!("create_agent"));
     create.insert("handler_module".to_string(), json!(hm));
-    create.insert("parent_id".to_string(), json!(parent.id.0));
+    // THE PLACE: under this agent, or under `parent_id` (the kernel judges the asker's
+    // `create` line over it and caps the child's lines by it).
+    let place = args.parent_id.clone().unwrap_or_else(|| parent.id.0.clone());
+    create.insert("parent_id".to_string(), json!(place));
     match &args.id {
         Some(id) => create.insert("id".to_string(), json!(id)),
         None => create.shift_remove("id"),
