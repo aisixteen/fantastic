@@ -602,3 +602,29 @@ fn set_cap_replaces_the_ring_and_lowering_it_evicts_settled_rows() {
     l.set_cap(None);
     assert_eq!(l.cap(), None);
 }
+
+/// A NAMED CALL'S ROW IS BOUNDED BY BYTES. A named call keeps its whole result
+/// (and payload) only up to `LEDGER_KEEP_WHOLE_BYTES`; a 10 MB result settles as
+/// `{status, bytes}` and a 10 MB payload is stored as its `{type, bytes}` digest.
+#[test]
+fn a_named_call_keeps_its_whole_result_only_up_to_the_size_bound() {
+    let small = Outcome::new(None, Status::Completed, json!({ "v": "x" }));
+    assert_eq!(
+        stored_outcome(&small, true, crate::jsonsafe::BodyAs::Len),
+        json!({"status": "completed", "result": {"v": "x"}})
+    );
+    let big = Outcome::new(None, Status::Completed, json!({ "v": "x".repeat(10_000_000) }));
+    let kept = stored_outcome(&big, true, crate::jsonsafe::BodyAs::Len);
+    assert_eq!(kept["status"], json!("completed"));
+    assert!(kept["bytes"].as_u64().unwrap() > 10_000_000);
+    assert!(kept.get("result").is_none());
+    assert!(kept.to_string().len() < LEDGER_KEEP_WHOLE_BYTES);
+
+    let payload = json!({"type": "write", "text": "y".repeat(10_000_000)});
+    let kept = stored_payload(&payload, true, false);
+    assert_eq!(kept["type"], json!("write"));
+    assert!(kept["bytes"].as_u64().unwrap() > 10_000_000);
+    assert!(kept.to_string().len() < LEDGER_KEEP_WHOLE_BYTES);
+    let small = json!({"type": "write", "text": "y"});
+    assert_eq!(stored_payload(&small, true, false), small);
+}
