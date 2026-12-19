@@ -153,7 +153,8 @@ fn bad_repeat(raw: &str, decl: &Decl) -> Option<usize> {
 
 /// The calls an answer wrote after the `done` or `stop` it ends at (#1159): that call's
 /// name and how many followed it. `None` when the answer ends otherwise, or nothing
-/// followed. The cut stays (#947); the chat tells the model what it left out.
+/// followed. The cut stays (#947); after a `done` the chat tells the model what it left
+/// out, after a `stop` nothing (the chain has ended).
 pub(crate) fn after_terminal(raw: &str, decl: &Decl) -> Option<(String, usize)> {
     if !matches!(end_of(raw, decl), Some((_, End::Terminal))) {
         return None;
