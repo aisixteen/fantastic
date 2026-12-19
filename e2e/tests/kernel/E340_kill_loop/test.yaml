@@ -1,0 +1,10 @@
+# WHAT to measure and HOW LONG to allow. NO MODEL: a scripted OpenAI-compatible server
+# plays the model of the kernel's own ai_chat agent (vllm_backend), driven over web_rest.
+id: kill_loop
+group: kernel
+title: "kill -9 at random points in a loop of runs (#1153): a chat on a sqlite_store runs one exec job per life, and the kernel process group is SIGKILLed at a seeded random point of that job (the send acked, the job's request at the model, the run's reply at the model, the answer served, all stored); after each kill a new kernel boots clean on the same folder, every row the store held before the kill is back unchanged, no row is stored twice, no message is stored twice, no execution has two settles, and every call of the earlier life is settled"
+runner: probe.rs
+runtimes: [rust]
+costs: free
+limits:
+  idle_seconds: 120
