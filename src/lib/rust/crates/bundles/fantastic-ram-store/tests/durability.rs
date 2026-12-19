@@ -416,7 +416,8 @@ async fn a_crash_before_the_store_took_the_settle_cuts_the_call_at_the_next_star
         .and_then(|a| a.iter().find(|e| e["id"] == json!(pid)).cloned())
         .unwrap_or_else(|| panic!("the cut call is in the ledger: {ledger}"));
     assert_eq!(cut["status"], json!("failed"), "{cut}");
-    assert_eq!(cut["outcome"]["error"], json!(cut_by_restart()), "{cut}");
+    // a named call's ledger entry keeps its whole result
+    assert_eq!(cut["outcome"]["result"]["error"], json!(cut_by_restart()), "{cut}");
 
     // a resend under the same name joins the cut execution: the same answer, no re-run
     let again = send_as_a(&w2.k, vec![Item::new("b", json!({"type": "wait"})).with_id("job-cut")]).await;
