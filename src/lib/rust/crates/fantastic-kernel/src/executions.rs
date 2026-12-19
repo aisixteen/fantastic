@@ -199,6 +199,12 @@ impl Kernel {
     /// lock and puts it on the root just after, so a flush running between the two would
     /// find the root clean and mark a bound the root does not hold. The root's value (never
     /// above the reserved one) is what its write carries.
+    ///
+    /// THE BOUND MARKED IS THE ONE THE ROOT'S LANDED WRITE CARRIED: `update` changes the meta
+    /// before it queues the root's write, so a flush between the two finds the new value
+    /// and nothing queued. The record writer keeps the `next_id` each landed write carried
+    /// (read before the write), and that is what is marked; a later value is written by the
+    /// next flush.
     async fn secure_bound(self: &Arc<Self>) -> Result<i64, Value> {
         let reserved = self.rows.id_reserved();
         let Some(root) = self.root() else {
@@ -226,6 +232,8 @@ impl Kernel {
                 }
             }
         }
+        let landed = if self.storage.is_in_memory() { None } else { self.record_landed_next_id(&root.id) };
+        let bound = landed.map_or(bound, |l| l.min(bound));
         let mut st = self.exec.lock();
         st.durable_bound = st.durable_bound.max(bound);
         Ok(bound)
@@ -439,6 +447,13 @@ impl Kernel {
             st.store_id = Some(store.id.clone());
             st.started = true;
         }
+        // a block reserved since the bound went to the root (a reservation before the start
+        // puts nothing on the root) goes to it now, so its rows are not held for good
+        let reserved = self.rows.id_reserved();
+        let on_root = root.meta.read().expect("meta poisoned").get("next_id").and_then(Value::as_i64);
+        if on_root.is_none_or(|b| b < reserved) {
+            self.persist_bound(Some(reserved));
+        }
         let k = Arc::clone(self);
         let tid = self.spawn_keepalive_task(&root.id, "flush_executions", async move {
             k.flusher().await;
@@ -558,10 +573,13 @@ impl Kernel {
         // what is held NOW, in ONE batch: rows put while this runs go to the next
         // flush, so a flush ends however busy the kernel is
         let upto = self.rows.next_id();
-        // every id below `upto` lies under the bound read after it: written first
-        if let Err(e) = self.secure_bound().await {
-            return json!({"flushed": 0, "error": e});
-        }
+        let bound = match self.secure_bound().await {
+            Ok(b) => b,
+            Err(e) => return json!({"flushed": 0, "error": e}),
+        };
+        // ONLY ROWS UNDER THE WRITTEN BOUND ARE STORED (#1153): a row of a block the root
+        // does not hold on disk yet stays held until a later flush writes the block
+        let upto = if self.started() && !self.storage.is_in_memory() { upto.min(bound) } else { upto };
         let (mut flushed, mut pruned) = (0, 0);
         loop {
             match self.flush_batch(&store, upto).await {
@@ -2482,6 +2500,65 @@ mod a_bound_not_written_tests {
         assert!(d.k.exec.lock().durable_bound >= bound);
         assert!(d.k.record_write_failed(&AgentId::from("unwritable")), "the child is queued again");
         d.fail_child.store(false, Ordering::SeqCst);
+        d.k.shutdown().await;
+    }
+
+    /// #1153: `update` changes the root's meta before it queues the root's write. A flush in
+    /// that gap finds the new bound on the meta and nothing queued: it marks only the bound
+    /// the root's landed write carried, which is the one on disk.
+    #[tokio::test]
+    async fn a_bound_on_the_meta_but_not_queued_yet_is_not_marked_saved() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let d = disk_kernel(tmp.path()).await;
+        let before = d.k.rows.id_reserved();
+        while d.k.rows.id_reserved() == before {
+            let _ = d.k.rows.mint();
+        }
+        // the meta holds the new block; its write is not queued yet
+        let mut patch = Map::new();
+        patch.insert("next_id".to_string(), Value::from(d.k.rows.id_reserved()));
+        d.k.root().expect("root").update_meta(patch);
+        let marked = d.k.secure_bound().await.expect("the flush goes on");
+        let on_disk = next_id_on_disk(&d.dir);
+        assert!(marked <= on_disk, "the bound marked ({marked}) is on the root record ({on_disk})");
+        assert!(
+            d.k.exec.lock().durable_bound <= on_disk,
+            "a bound the root record does not hold ({}) is marked saved ({on_disk} on disk)",
+            d.k.exec.lock().durable_bound
+        );
+        d.k.shutdown().await;
+    }
+
+    /// #1153: a row whose id is past the bound the root holds on disk is not stored: it stays
+    /// held until a flush has written its block to the root, and is stored then.
+    #[tokio::test]
+    async fn a_row_past_the_written_bound_stays_held_until_the_root_holds_its_block() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let d = disk_kernel(tmp.path()).await;
+        crate::test_support::send_settled(
+            &d.k,
+            vec![crate::Item::new("kernel", json!({"type": "create_agent", "parent_id": "kernel", "handler_module": "keep.store", "id": "memory"}))],
+        )
+        .await;
+        d.k.flush_records().await;
+        crate::test_support::use_memory_store(&d.k, &AgentId::from("memory"));
+        let _ = d.k.flush_executions().await;
+        let on_disk = next_id_on_disk(&d.dir);
+        // a block reserved, not on the root yet, and a row of it
+        while d.k.rows.next_id() <= on_disk {
+            let _ = d.k.rows.mint();
+        }
+        let mut row = Map::new();
+        row.insert("kind".to_string(), Value::from("probe"));
+        let rid = d.k.rows_put(&AgentId::from("kernel_state"), row).expect("put");
+        assert!(rid >= on_disk, "the row ({rid}) is past the bound on disk ({on_disk})");
+        let _ = d.k.flush_executions().await;
+        assert!(d.k.rows.contains(rid), "a row past the bound on disk is not stored");
+        // the block goes to the root: the next flush writes it, then stores the row
+        d.k.persist_bound(Some(d.k.rows.id_reserved()));
+        let _ = d.k.flush_executions().await;
+        assert!(next_id_on_disk(&d.dir) > rid);
+        assert!(!d.k.rows.contains(rid), "the row is stored once its block is on the root");
         d.k.shutdown().await;
     }
 
