@@ -13,7 +13,7 @@ use serde_json::Value;
 pub const HANDLER_MODULE: &str = "ai_chat.tools";
 
 /// THE CHAT'S RENDERER (an ES module, plain JS): the page mounts it in the chat's frame
-/// and it reaches the chat only by its own verbs ([`fantastic_ai::web`]).
+/// and it reaches the chat only by its own verbs.
 const CHAT_RENDERER: &str = include_str!("chat_renderer.js");
 
 /// THE CHAT VIEW'S STATE (plain JS, no DOM): its model and the steps on it, put in front of the
@@ -50,10 +50,7 @@ impl Handler for AiChatBundle {
 
     /// Drawn by its renderer, compiled in (no record field holds it).
     fn renderer(&self, _record: &serde_json::Map<String, Value>) -> Option<String> {
-        Some(
-            format!("{CHAT_STATE}\n{CHAT_RENDERER}")
-                .replace("__PERSON__", fantastic_ai::web::PERSON),
-        )
+        Some(format!("{CHAT_STATE}\n{CHAT_RENDERER}"))
     }
 
     /// Drawn in a terminal by its ratatui view, compiled in.

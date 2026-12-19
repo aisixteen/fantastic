@@ -158,12 +158,6 @@ export class Ws {
     return this.sendCall(target, payload);
   }
 
-  /** The person's answer to question `re`: `answer_inquiry` on `person`, sent as the
-   *  page's leg under its own line. Never rejects. */
-  answer(person, re, answer) {
-    return this.sendCall(person, { type: "answer_inquiry", re, answer });
-  }
-
   /** `run` `argv` on the exec agent `target`, sent as the page's leg
    *  under its own line: the settle's data (`{job_id, status, exit_code, lines}`), or the
    *  refusal. Never rejects. */

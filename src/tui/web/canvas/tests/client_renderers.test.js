@@ -83,10 +83,6 @@ function rig(sources, modules, o = {}) {
       if (payload["type"] === "move") return o.moved ?? { ok: true };
       return { ok: true };
     },
-    answer: async (person, re, answer) => {
-      sent.push([person, { type: "answer_inquiry", re, answer }]);
-      return { answered: true };
-    },
     status: async (target) => {
       sent.push([target, { type: "status" }]);
       return { jobs: [] };
@@ -218,15 +214,6 @@ test("agent_call_is_the_agents_own_verb", async () => {
   r.unmount("term_1");
   await flush();
   assert.deepEqual(r.keys(), []);
-});
-
-test("page_answer_goes_to_the_person_not_the_agent", async () => {
-  let ctx = null;
-  const { r, sent } = rig({ chat_1: "C" }, { C: { mount: (c) => void (ctx = c) } });
-  await r.mount("chat_1", new El("div"), { name: "c" });
-  const out = await ctx.page.answer("user", 7, "yes");
-  assert.deepEqual(sent[sent.length - 1], ["user", { type: "answer_inquiry", re: 7, answer: "yes" }], "the page's own call on the person, not a call on the chat");
-  assert.deepEqual(out, { answered: true });
 });
 
 // #1002: the agent list reads an exec agent's jobs and a scheduler's schedules as the page's leg,

@@ -80,6 +80,7 @@
 pub const PROVIDER_RATATUI: &str = include_str!("provider_ratatui.json");
 
 pub mod agent_loop;
+pub mod asked;
 pub mod assembly;
 mod audit;
 pub mod cache_usage;
@@ -128,7 +129,6 @@ pub mod usage;
 mod used;
 pub mod verbs;
 pub mod view;
-pub mod web;
 
 pub use agent_loop::BackendConfig;
 pub use constants::{CHAT_CARD_MAX_HEIGHT, USAGE_KEYS};

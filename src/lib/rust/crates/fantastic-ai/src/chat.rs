@@ -73,7 +73,7 @@ fn default_render_cache_bytes() -> Option<i64> {
 
 fantastic_kernel::record!(texts: crate::SCHEMA_TEXTS; ChatRecord);
 
-/// EVERY VERB OF A CHAT, its renderer's included ([`crate::web`]):
+/// EVERY VERB OF A CHAT, its renderer's included:
 /// answered by [`verbs::handle`] with the chat's provider and its own `reflect` extras.
 ///
 /// # Errors

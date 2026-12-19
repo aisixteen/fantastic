@@ -332,12 +332,20 @@ fn a_list_starts_at_its_end_and_follows_new_rows_until_scrolled_up() {
     let text = drawn_names(&view, &names(13), &mut state);
     assert_eq!(state.selected("names"), Some(8));
     assert!(!text.contains("row12"), "held:\n{text}");
+    assert!(
+        state.is_scrolled("names") && text.contains("↓ new"),
+        "scrolled back: the down mark shows:\n{text}"
+    );
     // scrolling back to the end resumes following
     state.move_selection("names", 99, 13);
     assert_eq!(state.selected("names"), Some(12));
     let text = drawn_names(&view, &names(15), &mut state);
     assert_eq!(state.selected("names"), Some(14));
     assert!(text.contains("row14"), "resumed:\n{text}");
+    assert!(
+        !state.is_scrolled("names") && !text.contains("↓"),
+        "at the end: no mark:\n{text}"
+    );
     // rows that shrink under a held selection keep it inside the rows
     state.move_selection("names", -3, 15);
     drawn_names(&view, &names(5), &mut state);

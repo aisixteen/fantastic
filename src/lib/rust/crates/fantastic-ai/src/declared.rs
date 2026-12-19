@@ -101,7 +101,7 @@ pub struct Rows {
     pub limit: Option<i64>,
 }
 
-/// Ask this agent an inquiry: accepted at once ({accepted, re, request_id}); the answer it later gives with `inquiry_answer` reaches the asker as a message under the inquiry's pid.
+/// Ask this agent an inquiry: accepted at once ({accepted, re, request_id}); the answer it later gives with `inquiry_answer` reaches the asker as a message under the inquiry's pid. Sent by the chat to itself, it asks the person: accepted with the question ({accepted, re, request_id, text, kind}), shown in this chat until a message with that `re` answers it.
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Inquiry {
@@ -312,7 +312,7 @@ pub struct Unwatch {
     pub watcher: Option<String>,
 }
 
-/// The open questions this chat asked the person, read from the person as this chat. Returns the person's `inquiries` reply.
+/// The open questions this chat asked the person (its own `inquiry`), read from its history. Returns {inquiries:[{re, asker, text, kind, options, request_id, ts}]}.
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Inquiries {}

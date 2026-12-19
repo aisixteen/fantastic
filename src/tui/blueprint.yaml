@@ -105,27 +105,23 @@ agents:
     handler_module: sidebar.tools
     # its children, left to right
     parts: [kernels, agents]
-    # the cap for the agent list's lines below: the files agent and the person are outside
-    # this tree, and the agent list reads the kernel tree (the root, its parent)
+    # the cap for the agent list's lines below: the files agent is outside this tree, and
+    # the agent list reads the kernel tree (the root, its parent)
     can:
       files: {call: [list, watch_path, unwatch_path]}
-      user: {call: [inquiries]}
       "@root": {call: [reflect]}
     agents:
       - id: kernels
         handler_module: kernels.tools
       - id: agents
         handler_module: agents.tools
-        # the person whose open questions it shows, and the files agent whose folder the
-        # tree shows
-        person_id: user
+        # the files agent whose folder the tree shows
         files_id: files
         # the project's name: the files agent's root, from its reflect; the agent tree and
         # the chats it draws: the kernel's reflect (`tree`, `chats`); the file rows: `list`
-        # and one watch per folder shown; the person's open questions: `inquiries`
+        # and one watch per folder shown
         can:
           files: {call: [list, watch_path, unwatch_path]}
-          user: {call: [inquiries]}
           "@root": {call: [reflect]}
 
   - id: user

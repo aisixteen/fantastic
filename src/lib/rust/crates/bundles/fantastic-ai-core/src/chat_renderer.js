@@ -4,9 +4,9 @@ import { ViewModel, batch, computed, effect, signal, untracked } from "@fantasti
 // the page mounts (`export function mount(ctx)`, no build): its DOM lives in the frame's shadow
 // root (`ctx.root`), inside `ctx.body`. It reads the chat's plain `reflect` and reaches the chat
 // otherwise only by the chat's own verbs (`ctx.agent.call`): history, rows, status, send, stop,
-// context_clear, and the questions it asked the person (inquiries), which the chat sends on to
-// `user` as itself. The person's answer is the page's own call on `user` (`ctx.page.answer`),
-// never the chat's. It hears the chat's events with `ctx.agent.on`. An embedded agent's card is
+// context_clear, and the questions it asked the person (inquiries, #1260: the chat's own
+// `inquiry`, held in its history). The person answers in the chat: a `send` whose `re` is the
+// question's. It hears the chat's events with `ctx.agent.on`. An embedded agent's card is
 // that agent's own renderer, mounted by the page (`ctx.page.mount`).
 //
 // MVVM (#1100): `ChatVM` holds everything shown and takes every reply and event; `render` draws
@@ -171,7 +171,6 @@ var SETUP_BLOCK = /\n\[canvas setup\][\s\S]*$/;
 var THINK = /<think>[\s\S]*?(?:<\/think>|$)/g;
 var REPLY_HEAD = /^\[reply to \d+ · ([^\]·]+?)(?: · [^\]]*)?\]/;
 var MONITOR_HEAD = /^\[monitor (\d+) · job (\d+) · from (.+?) call (\S+?)(?: · "([^"]*)")?( · job ended)?\]\s*/;
-var INQ_HEAD = /^\[reply to \d+ · user inquiry[^\]]*\]\s*/;
 var MALFORMED = "[malformed call — nothing ran]";
 
 // the end of the JSON value that opens at t[j] ({ or [): the index past its close, or -1 when the text ends first
@@ -244,16 +243,6 @@ export function words(t) {
   for (var i = spans.length - 1; i >= 0; i--) u = u.slice(0, spans[i].start) + u.slice(spans[i].end);
   return u.replace(THINK, "").trim();
 }
-// the answer a person gave to an inquiry: a JSON reply {"answer": …}, or its cut-off head; null when this is not one
-export function inquiryAnswer(t) {
-  var m = INQ_HEAD.exec(t);
-  if (!m) return null;
-  var rest = t.slice(m[0].length);
-  try { var o = JSON.parse(rest); return typeof o.answer === "string" ? o.answer : null; } catch (e) { /* cut off */ }
-  var q = /^\{\s*"answer"\s*:\s*"((?:[^"\\]|\\.)*)/.exec(rest);
-  if (!q) return null;
-  try { return JSON.parse('"' + q[1] + '"'); } catch (e2) { return q[1]; }
-}
 // who wrote a stored row: its `attributes.source`; a row naming none is the chat's own (`own`), as
 // the Rust readers take it
 export function writerOf(m, own) {
@@ -271,10 +260,7 @@ export function parseFrom(text, writer, own) {
 export function personText(text, writer, own) {
   var spot = SPOT.exec(text);
   var t = (spot ? text.slice(0, spot.index) : text).replace(SETUP_BLOCK, "");
-  var f = parseFrom(t, writer, own);
-  // the person's answer to an inquiry arrives as a message: it shows as the answer itself
-  var a = inquiryAnswer(f.text);
-  return a !== null ? { sender: f.sender, text: a.trim() } : f;
+  return parseFrom(t, writer, own);
 }
 // an exec job's end message ("[exec job <id> ended] {result}"): the head stays, the JSON result is pretty-printed; text that does not parse stays as it is
 var EXEC_END = /^\[exec job \d+ ended\]/;
@@ -540,8 +526,6 @@ export function toolText(mk, text) {
   paint();
   return [pre, more];
 }
-// the agent holding the questions asked of the person (ai-core's `web::PERSON`, put in when served)
-var PERSON = "__PERSON__";
 
 // a string field of `d`, or ""; an object field of `d`, or {}
 function str(d, k) { return d && typeof d[k] === "string" ? d[k] : ""; }
@@ -590,7 +574,7 @@ export function headOf(m, nowMs, st) {
 //   outputs    head (`headOf`), draft, queue, placeholder
 //   commands   typed, press, submit, stop, escape, clear, more, scrolled, down, answer, answerTyped,
 //              answerPicked, mountCard; heard (an event), resync (the page's reconnect)
-//   services   agent (ctx.agent: call, reflect, on), id, page (keep, answer, mount, onReconnect),
+//   services   agent (ctx.agent: call, reflect, on), id, page (keep, mount, onReconnect),
 //              state (chat_state's steps), clock (now, setTimeout, setInterval and their clears)
 export class ChatVM extends ViewModel {
   rev = signal(0);
@@ -920,7 +904,7 @@ export class ChatVM extends ViewModel {
           this.#bump();
         }
         break;
-      // a question this agent asked the person opened or closed (the holder publishes it here too)
+      // a question this agent asked the person opened or closed (its own event)
       case "inquiry_opened":
       case "inquiry_closed":
         if (str(p, "asker") === this.id) this.#inquiries();
@@ -947,7 +931,7 @@ export class ChatVM extends ViewModel {
     }
   }
 
-  // INQUIRIES this agent asked the person: `user` holds them
+  // INQUIRIES this agent asked the person: its own, read from its history
   async #inquiries() {
     if (this.disposed) return;
     const r = await this.#call({ type: "inquiries" }).catch(() => null);
@@ -974,16 +958,16 @@ export class ChatVM extends ViewModel {
     });
   }
 
-  /** The person answers inquiry card `e` with `answer` (shown as `shownAs`): the page's own call on
-   *  the person's agent, never through the chat. The card is kept over a redraw from the moment it
-   *  is sent: the call it wakes can redraw before the answer returns. */
-  answer(e, answer, shownAs) {
+  /** The person answers inquiry card `e` with `text` (shown as `shownAs`), in the chat: a message
+   *  whose `re` is the question's (#1260). The card is kept over a redraw from the moment it is
+   *  sent: the call it wakes can redraw before the answer returns. */
+  answer(e, text, shownAs = text) {
     if (e.state.peek() !== "open") return;
     const re = e.q.re;
     e.state.value = "sending";
     if (!this.#answered.includes(e)) this.#answered.push(e);
     this.#heldRe[re] = true;
-    this.page.answer(PERSON, re, answer).then((r) => {
+    this.#call({ type: "send", text: text, client_id: this.me, re: re }).then((r) => {
       if (this.disposed) return;
       if (r && typeof r.error === "string") {
         batch(() => {
@@ -1005,11 +989,11 @@ export class ChatVM extends ViewModel {
   /** A typed answer: sent when it holds text. */
   answerTyped(e, typed) {
     const v = String(typed).trim();
-    if (v) this.answer(e, v, v);
+    if (v) this.answer(e, v);
   }
   /** The picks of a several-choice question: sent when there is one. */
   answerPicked(e, values) {
-    if (values.length) this.answer(e, values, values.join(", "));
+    if (values.length) this.answer(e, values.join(", "));
   }
 
   // the person's text of a stored row (a queued send settles by it while its ack is not here yet)
@@ -1384,7 +1368,7 @@ export function render(root, vm) {
       controls.push(b);
       return b;
     };
-    if (q.kind === "confirm") row.append(button("Yes", () => vm.answer(e, true, "yes"), true), button("No", () => vm.answer(e, false, "no")));
+    if (q.kind === "confirm") row.append(button("Yes", () => vm.answer(e, "yes"), true), button("No", () => vm.answer(e, "no")));
     else if (q.kind === "single") q.options.forEach((x) => row.append(button(x.label, () => vm.answer(e, x.value, x.label))));
     else if (q.kind === "multi") {
       const picks = [];

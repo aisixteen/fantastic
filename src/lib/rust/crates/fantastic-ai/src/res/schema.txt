@@ -464,7 +464,7 @@ A row id: the page starts with the rows newer than it.
 At most this many rows.
 
 @@ verb.inquiry
-Ask this agent an inquiry: accepted at once ({accepted, re, request_id}); the answer it later gives with `inquiry_answer` reaches the asker as a message under the inquiry's pid.
+Ask this agent an inquiry: accepted at once ({accepted, re, request_id}); the answer it later gives with `inquiry_answer` reaches the asker as a message under the inquiry's pid. Sent by the chat to itself, it asks the person: accepted with the question ({accepted, re, request_id, text, kind}), shown in this chat until a message with that `re` answers it.
 
 @@ verb.inquiry.text
 The question.
@@ -644,4 +644,4 @@ Stop announcing rows to you. Returns {watching:false}.
 The inbox to stop (operator only).
 
 @@ verb.inquiries
-The open questions this chat asked the person, read from the person as this chat. Returns the person's `inquiries` reply.
+The open questions this chat asked the person (its own `inquiry`), read from its history. Returns {inquiries:[{re, asker, text, kind, options, request_id, ts}]}.

@@ -8034,6 +8034,9 @@ mod no_thinking_leak;
 /// A chain in flight across a kernel restart (#726).
 #[path = "tests_restart.rs"]
 mod restart;
+/// The person's questions: asked by the chat of itself, held in its history (#1260).
+#[path = "tests_asked.rs"]
+mod tests_asked;
 /// Cache use from stored rows (#781).
 #[path = "tests_cache_usage.rs"]
 mod tests_cache_usage;
@@ -8048,9 +8051,6 @@ mod tests_fork;
 mod tests_kernel_store_mem;
 #[path = "tests_retries.rs"]
 mod tests_retries;
-/// The chat's web side: its renderer's calls of its own verbs.
-#[path = "tests_web.rs"]
-mod tests_web;
 
 #[path = "tests_row_attrs.rs"]
 mod row_attrs;

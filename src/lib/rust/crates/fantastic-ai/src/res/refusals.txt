@@ -260,6 +260,9 @@ send to {target} carried no payload, so nothing was dispatched. A call names its
 @@ route.resend
 {target} {verb} {shown} — re-send it; the output may differ
 
+@@ asked.no_task
+{who}: inquiry outside a task — nothing to answer under
+
 @@ route.answer_lost
 [your inquiry answer did not reach {asker}: {why}]
 

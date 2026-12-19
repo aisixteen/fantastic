@@ -235,7 +235,6 @@ function page() {
       body,
       page: {
         skin: "",
-        answer: async () => ({}),
         mount: () => () => {},
         keep: (make) => {
           if (!kept.has("lead")) kept.set("lead", make());

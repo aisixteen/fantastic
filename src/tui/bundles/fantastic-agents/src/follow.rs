@@ -12,8 +12,9 @@
 //! - `line_summary_changed {agent, text, ts}` — a chat wrote a new one-line summary of what
 //!   it does now (its own `line_summary_changed {text, ts}`, #709). The agent list keeps each
 //!   chat's latest line;
-//! - `inquiries_changed {open}` — a question to the person (`user`) opened or closed;
-//!   `open` is how many are open now;
+//! - `inquiries_changed {agent, open}` — a question a chat asked the person opened or
+//!   closed (its own `inquiry_opened` / `inquiry_closed`, #1260); `open` is how many that
+//!   chat holds open now;
 //! - `files_changed {path, change}` — an entry of a folder the files agent watches was
 //!   `added` or `removed`. A file written in place (`modified`) is no change of the tree:
 //!   the process's own log in the files root is written on every call.
@@ -41,11 +42,10 @@ pub const LINE_SUMMARY_CHANGED: &str = fantastic_ai::line_summary::EVENT;
 pub const INQUIRIES_CHANGED: &str = "inquiries_changed";
 pub const FILES_CHANGED: &str = "files_changed";
 
-/// The agents an agent list reads, as its record names them: the person whose questions
-/// it counts (`person_id`) and the files agent whose folder the tree shows (`files_id`).
+/// The agent an agent list reads, as its record names it: the files agent whose folder the
+/// tree shows (`files_id`).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Named {
-    pub person: Option<String>,
     pub files: Option<String>,
 }
 
@@ -63,7 +63,6 @@ pub fn named(kernel: &Kernel, me: &AgentId) -> Named {
             .map(str::to_string)
     };
     Named {
-        person: s("person_id"),
         files: s("files_id"),
     }
 }
@@ -81,7 +80,10 @@ pub enum Change {
         text: String,
         ts: f64,
     },
-    Inquiries,
+    Inquiries {
+        agent: String,
+        open: u64,
+    },
     File {
         path: String,
         change: &'static str,
@@ -93,7 +95,7 @@ const TREE_EMITS: [&str; 1] = ["agent_updated"];
 
 /// One state-stream event → the change it is to the tree. An `emit` mirrored to a watcher is
 /// published again under the WATCHER's id: each rule names whose event it takes (a chat's own
-/// status is its `source`, a question's holder is `user`, a folder change is the files
+/// status is its `source`, so is a chat's question, a folder change is the files
 /// agent's), so a mirror is never taken for a second change.
 #[must_use]
 pub fn change_of(ev: &Value, ids: &Named) -> Option<Change> {
@@ -120,10 +122,10 @@ pub fn change_of(ev: &Value, ids: &Named) -> Option<Change> {
                         ts,
                     })
                 }
-                "inquiry_opened" | "inquiry_closed" => {
-                    let person = ids.person.as_deref()?;
-                    (at == person && s(p, "holder").as_deref() == Some(person))
-                        .then_some(Change::Inquiries)
+                fantastic_ai::asked::OPENED | fantastic_ai::asked::CLOSED => {
+                    let open = p.get("open").and_then(Value::as_u64)?;
+                    (s(p, "source").as_deref() == Some(at.as_str()))
+                        .then_some(Change::Inquiries { agent: at, open })
                 }
                 "changed" if ids.files.as_deref() == Some(at.as_str()) => {
                     let path = s(p, "path")?;
@@ -182,8 +184,8 @@ pub struct Held {
     pub paused: bool,
 }
 
-/// What each AI chat of `kernel` holds now, in roster order.
-fn held_now(kernel: &Kernel) -> Vec<Held> {
+/// The AI chats of `kernel`, in roster order.
+fn chats(kernel: &Kernel) -> Vec<AgentId> {
     kernel
         .agent_ids()
         .into_iter()
@@ -192,6 +194,13 @@ fn held_now(kernel: &Kernel) -> Vec<Held> {
                 .resolve_target(id.as_str())
                 .is_some_and(|a| a.handler_module.as_deref() == Some(AI_CHAT))
         })
+        .collect()
+}
+
+/// What each AI chat of `kernel` holds now, in roster order.
+fn held_now(kernel: &Kernel) -> Vec<Held> {
+    chats(kernel)
+        .into_iter()
         .map(|id| Held {
             agent: id.as_str().to_string(),
             line: fantastic_ai::line_summary::held(kernel, &id),
@@ -244,16 +253,28 @@ fn keep_phase(mine: &mut BTreeMap<String, String>, agent: &str, phase: &str) {
     }
 }
 
-/// How many questions to the person agent list `me` names are open now (0 when it names
-/// none, or the person holds none or is absent).
+/// The questions the AI chats of `kernel` asked the person and hold open, oldest first:
+/// what each chat read from its own history (#1260, [`fantastic_ai::asked::held`]).
 #[must_use]
-pub fn open_questions(kernel: &Arc<Kernel>, me: &AgentId) -> u64 {
-    let Some(person) = named(kernel, me).person.filter(|p| kernel.exists(p)) else {
-        return 0;
-    };
-    fantastic_kernel::inquiry::open_count(kernel, &AgentId::from(person.as_str()))
-        .as_u64()
-        .unwrap_or(0)
+pub fn asked(kernel: &Kernel) -> Vec<Value> {
+    let mut all: Vec<Value> = chats(kernel)
+        .iter()
+        .flat_map(|id| fantastic_ai::asked::held(kernel, id))
+        .collect();
+    all.sort_by(|a, b| {
+        let ts = |q: &Value| q.get("ts").and_then(Value::as_f64).unwrap_or(0.0);
+        ts(a).total_cmp(&ts(b))
+    });
+    all
+}
+
+/// How many questions the AI chats hold open now.
+#[must_use]
+pub fn open_questions(kernel: &Kernel) -> usize {
+    chats(kernel)
+        .iter()
+        .map(|id| fantastic_ai::asked::held(kernel, id).len())
+        .sum()
 }
 
 /// Start following the kernel for agent list `me`; a second call is a no-op.
@@ -300,8 +321,8 @@ pub fn start(kernel: &Arc<Kernel>, me: &AgentId) {
                     }
                     json!({"type": LINE_SUMMARY_CHANGED, "agent": agent, "text": text, "ts": ts})
                 }
-                Change::Inquiries => {
-                    json!({"type": INQUIRIES_CHANGED, "open": open_questions(k, &me)})
+                Change::Inquiries { agent, open } => {
+                    json!({"type": INQUIRIES_CHANGED, "agent": agent, "open": open})
                 }
                 Change::File { path, change } => {
                     json!({"type": FILES_CHANGED, "path": path, "change": change})
@@ -338,10 +359,9 @@ pub fn stop(kernel: &Arc<Kernel>, me: &AgentId) {
 mod tests {
     use super::*;
 
-    /// The blueprint's agent list: the person `user`, the files agent `files`.
+    /// The blueprint's agent list: the files agent `files`.
     fn ids() -> Named {
         Named {
-            person: Some("user".into()),
             files: Some("files".into()),
         }
     }
@@ -420,12 +440,15 @@ mod tests {
         assert_eq!(
             change_of(
                 &emit(
-                    "user",
-                    json!({"type": "inquiry_opened", "re": 4, "asker": "c1", "holder": "user"})
+                    "c1",
+                    json!({"type": "inquiry_opened", "re": 4, "asker": "c1", "holder": "c1", "source": "c1", "open": 1})
                 ),
                 &ids()
             ),
-            Some(Change::Inquiries)
+            Some(Change::Inquiries {
+                agent: "c1".into(),
+                open: 1
+            })
         );
         assert_eq!(
             change_of(
@@ -586,23 +609,24 @@ mod tests {
         assert_eq!(
             change_of(
                 &emit(
-                    "c1",
-                    json!({"type": "inquiry_opened", "re": 4, "asker": "c1", "holder": "user"})
-                ),
-                &ids()
-            ),
-            None
-        );
-        assert_eq!(
-            change_of(
-                &emit(
-                    "mail",
-                    json!({"type": "inquiry_opened", "re": 4, "asker": "c1", "holder": "mail"})
+                    "w",
+                    json!({"type": "inquiry_opened", "re": 4, "asker": "c1", "holder": "c1", "source": "c1", "open": 1})
                 ),
                 &ids()
             ),
             None,
-            "another holder's"
+            "a chat's question mirrored to a watcher"
+        );
+        assert_eq!(
+            change_of(
+                &emit(
+                    "user",
+                    json!({"type": "inquiry_opened", "re": 4, "asker": "c1", "holder": "user"})
+                ),
+                &ids()
+            ),
+            None,
+            "a question another agent holds is not a chat's"
         );
         // the log the process writes on every call, in place
         assert_eq!(
