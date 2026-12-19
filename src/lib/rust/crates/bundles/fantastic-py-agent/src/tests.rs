@@ -232,6 +232,20 @@ async fn an_exit_settles_the_call_and_nothing_respawns() {
         out["error"].as_str().unwrap().contains("exited (code 3)"),
         "{out}"
     );
+    // THE EXIT SETTLES AT ONCE (#1267): the program's last stderr line may come after
+    // it, and is kept when it does. The test waits for that line, told as the tail's
+    // change, not for the exit.
+    let mut tail = run_of(&kernel, &AgentId::from("rs_m1"))
+        .expect("the run")
+        .stderr
+        .subscribe();
+    tokio::time::timeout(
+        Duration::from_secs(20),
+        tail.wait_for(|t| t.contains("dying on purpose")),
+    )
+    .await
+    .expect("the stderr line came")
+    .expect("the tail is kept");
     let rf = call(&kernel, "rs_m1", json!({"type": "reflect"})).await;
     assert!(
         rf["stderr_tail"]

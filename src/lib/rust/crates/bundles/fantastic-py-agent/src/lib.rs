@@ -228,8 +228,11 @@ struct Run {
     pid: i32,
     stop: Arc<Notify>,
     task_ids: Mutex<HashSet<i64>>,
-    /// The last [`STDERR_TAIL`] chars of the program's stderr — said in reflect.
-    stderr: Mutex<String>,
+    /// The last [`STDERR_TAIL`] chars of the program's stderr — said in reflect. Lines
+    /// that come after the program exited are kept too (its exit settles at once, with
+    /// no wait for them, #1267): the next reflect shows them, and a watcher of the tail
+    /// is told each change.
+    stderr: watch::Sender<String>,
     /// When the program was started: a run shorter than [`STEADY`] counts toward the backoff.
     started: Instant,
 }
@@ -350,7 +353,7 @@ impl PyAgentBundle {
             if let Some(e) = r.error.lock().expect("error").clone() {
                 out["program_error"] = json!(e);
             }
-            let tail = r.stderr.lock().expect("stderr").clone();
+            let tail = r.stderr.borrow().clone();
             if !tail.is_empty() {
                 out["stderr_tail"] = json!(tail);
             }
@@ -436,7 +439,7 @@ impl PyAgentBundle {
             pid,
             stop: Arc::clone(&stop),
             task_ids: Mutex::new(HashSet::new()),
-            stderr: Mutex::new(String::new()),
+            stderr: watch::Sender::new(String::new()),
             started: Instant::now(),
         });
         runs(kernel)
@@ -535,13 +538,14 @@ impl PyAgentBundle {
                 if let Some(e) = se {
                     drain_lines(e, |l| {
                         log_line(&me_err, l);
-                        let mut t = r3.stderr.lock().expect("stderr");
-                        t.push_str(l);
-                        t.push('\n');
-                        let extra = t.chars().count().saturating_sub(STDERR_TAIL);
-                        if extra > 0 {
-                            *t = t.chars().skip(extra).collect();
-                        }
+                        r3.stderr.send_modify(|t| {
+                            t.push_str(l);
+                            t.push('\n');
+                            let extra = t.chars().count().saturating_sub(STDERR_TAIL);
+                            if extra > 0 {
+                                *t = t.chars().skip(extra).collect();
+                            }
+                        });
                     })
                     .await;
                 }
