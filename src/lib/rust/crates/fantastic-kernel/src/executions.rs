@@ -2562,6 +2562,30 @@ mod a_bound_not_written_tests {
         d.k.shutdown().await;
     }
 
+    /// #1153: a deleted agent whose last record write did not land leaves the list of
+    /// failed writes: nothing asks for it any more, and the list does not keep it.
+    #[tokio::test]
+    async fn a_deleted_agent_leaves_the_failed_writes() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let d = disk_kernel(tmp.path()).await;
+        d.fail_child.store(true, Ordering::SeqCst);
+        crate::test_support::send_settled(
+            &d.k,
+            vec![crate::Item::new("kernel", json!({"type": "create_agent", "parent_id": "kernel", "handler_module": "keep.store", "id": "unwritable"}))],
+        )
+        .await;
+        d.k.flush_records().await;
+        assert!(d.k.record_write_failed(&AgentId::from("unwritable")), "its write did not land");
+        let gone = crate::test_support::send_settled(&d.k, vec![crate::Item::new("kernel", json!({"type": "delete_agent", "id": "unwritable"}))])
+            .await
+            .remove(0);
+        assert!(gone.result.get("error").is_none(), "{}", gone.result);
+        d.fail_child.store(false, Ordering::SeqCst);
+        d.k.flush_records().await;
+        assert!(!d.k.record_write_failed(&AgentId::from("unwritable")), "a deleted agent is not kept as a failed write");
+        d.k.shutdown().await;
+    }
+
     /// #1153: a block reserved under the rows lock but not on the root yet (a mint between
     /// its reservation and its root update) is not marked saved by a flush running in that
     /// gap: the bound marked is the one the root holds, and the root record carries it.

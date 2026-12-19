@@ -984,6 +984,9 @@ pub fn install_persist_writer(kernel: &Arc<Kernel>, loader_id: &AgentId) -> Pers
             }
             Some("removed") => {
                 let mut d = d_sub.lock().expect("dirty poisoned");
+                // a deleted agent's write outcome is no longer asked for
+                d.failed.remove(&aid);
+                d.landed_next_id.remove(&aid);
                 let Some(path) = d.paths.remove(&aid) else {
                     return;
                 };
@@ -1102,6 +1105,9 @@ async fn flush_records(
     while let Some(aid) = taken.persist.front().cloned() {
         let Some(agent) = kernel.agents.get(&aid).map(|e| Arc::clone(&e)) else {
             taken.persist.pop_front();
+            let mut d = dirty.lock().expect("dirty poisoned");
+            d.failed.remove(&aid);
+            d.landed_next_id.remove(&aid);
             continue;
         };
         if agent.ephemeral {
