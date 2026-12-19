@@ -238,7 +238,13 @@ impl HostKernel {
     /// # Errors
     /// A seed that cannot be written.
     pub fn seed_tree(spec: &KernelSpec, workdir: &Path, faces: Faces) -> Result<u16> {
-        Self::unbooted(spec, workdir, faces, PathBuf::new()).seed()
+        let k = Self::unbooted(spec, workdir, faces, PathBuf::new());
+        let port = match k.fixed_port {
+            Some(p) => p,
+            None => free_port()?,
+        };
+        k.seed(port)?;
+        Ok(port)
     }
 
     /// A handle on a kernel somebody else runs, reachable over REST on `port` (its tree was
@@ -265,7 +271,9 @@ impl HostKernel {
     pub async fn boot_with(spec: &KernelSpec, workdir: &Path, faces: Faces) -> Result<Self> {
         let out_dir = oslayer::mkdtemp("fantastic-kernel-out-")?;
         let mut k = Self::unbooted(spec, workdir, faces, out_dir.join("kernel.out"));
-        k.port = k.seed()?;
+        // THE KERNEL PICKS ITS PORT (`port: 0`): a free port named here could be taken by another
+        // run's listener before this kernel binds it, and the wait below would reach that one
+        k.seed(k.fixed_port.unwrap_or(0))?;
         let log = std::fs::File::create(&k.klog_path)?;
         let mut cmd = std::process::Command::new(&k.cmd[0]);
         cmd.args(&k.cmd[1..])
@@ -279,6 +287,10 @@ impl HostKernel {
             .expect("live kernels")
             .push((child.id(), k.klog_path.clone()));
         k.child = Some(child);
+        k.port = match k.fixed_port {
+            Some(p) => p,
+            None => k.bound_port().await?,
+        };
         // WAIT ON THE PORT, never on a guessed sleep — long enough for a hydrated
         // host (a boot may recall context first): 120 s, bounded.
         for _ in 0..1200 {
@@ -302,12 +314,9 @@ impl HostKernel {
     /// agent the tree holds (#918: a line naming no agent is refused at load), so a
     /// `reach` id gets its lines only once its record is in the tree: an agent the
     /// fixture makes later sits in `rest`'s tree, which `rest` reaches by position.
-    /// A REOPEN (the same tree booted again) keeps the stores the first seed wrote.
-    fn seed(&self) -> Result<u16> {
-        let port = match self.fixed_port {
-            Some(p) => p,
-            None => free_port()?,
-        };
+    /// A REOPEN (the same tree booted again) keeps the stores the first seed wrote. The web
+    /// host's record asks for `port` (`0`: the kernel picks one and writes it back).
+    fn seed(&self, port: u16) -> Result<()> {
         let w = self.workdir.join(".fantastic");
         let root_file = w.join("agent.yaml");
         if !root_file.exists() {
@@ -399,7 +408,34 @@ impl HostKernel {
                               "can": with(&reach, &[(root, verbs(&[])), ("rest", lines::create_any())])}),
             )?,
         )?;
-        Ok(port)
+        Ok(())
+    }
+
+    /// The port the kernel's web host bound for a record that asked for `0`: it writes the bound
+    /// port to its own record once it serves, and the record's file event is the wake-up.
+    ///
+    /// # Errors
+    /// The kernel exited, or its web host never recorded a port in 120 s.
+    async fn bound_port(&mut self) -> Result<u16> {
+        let dir = self.workdir.join(".fantastic/agents/web");
+        let file = dir.join("agent.yaml");
+        let read = || {
+            std::fs::read_to_string(&file)
+                .ok()
+                .and_then(|t| serde_yaml::from_str::<Value>(&t).ok())
+                .and_then(|r| r["port"].as_u64())
+                .and_then(|p| u16::try_from(p).ok())
+                .filter(|p| *p != 0)
+        };
+        if crate::fswatch::until(&dir, || read().is_some(), 120.0).await {
+            if let Some(p) = read() {
+                return Ok(p);
+            }
+        }
+        if let Some(Ok(Some(st))) = self.child.as_mut().map(Child::try_wait) {
+            return Err(format!("kernel exited before its web host bound a port ({st})").into());
+        }
+        Err("the kernel's web host recorded no bound port in 120 s".into())
     }
 
     /// The kernel's pid (its process group's id).
@@ -829,7 +865,8 @@ mod tests {
             "id: outside\n",
         )
         .unwrap();
-        let port = k.seed().unwrap();
+        k.seed(4321).unwrap();
+        let port = 4321;
         let read = |p: &str| {
             serde_yaml::from_str::<Value>(&std::fs::read_to_string(wd.join(p)).unwrap()).unwrap()
         };
@@ -870,7 +907,7 @@ mod tests {
             "id: memory\nx: 1\n",
         )
         .unwrap();
-        k.seed().unwrap();
+        k.seed(0).unwrap();
         assert_eq!(
             read(".fantastic/agents/web/agents/rest/agents/memory/agent.yaml")["x"],
             json!(1)
