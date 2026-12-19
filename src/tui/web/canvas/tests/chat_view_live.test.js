@@ -1,18 +1,15 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
-import vm from "node:vm";
+import * as chatState from "../../../../lib/rust/crates/bundles/fantastic-ai-core/src/chat_state.js";
+import { attach } from "../../../../lib/rust/crates/bundles/fantastic-ai-core/src/chat_renderer.js";
 
 // THE CHAT VIEW, LIVE (#994): the whole renderer mounted on a small DOM stand-in, its calls
 // answered by the test, its timers fired by the test. A view mounted again on the same shadow
 // root draws new rows, and the mount that went does nothing more; a chain of calls this view
 // started keeps drawing the stored rows while its next call runs.
 
-const JS = fileURLToPath(new URL("../../../../lib/rust/crates/bundles/fantastic-ai-core/src/chat_renderer.js", import.meta.url));
-const STATE = fileURLToPath(new URL("../../../../lib/rust/crates/bundles/fantastic-ai-core/src/chat_state.js", import.meta.url));
-// the page gets the state module in front of the renderer, as one module (`chat_bundle.rs`)
-const src = `${readFileSync(STATE, "utf8")}\n${readFileSync(JS, "utf8")}`.replace(/^export function mount/m, "function mount");
+// the page gets the state module in front of the renderer (`chat_bundle.rs`), whose `mount` hands
+// its steps to the view-model; here the test hands chat_state.js's exports to `attach`.
 
 class Node_ {
   parentNode = null;
@@ -83,6 +80,13 @@ class El extends Node_ {
     c.remove();
     c.parentNode = this;
     this.children.push(c);
+    return c;
+  }
+  insertBefore(c, ref) {
+    if (ref === null) return this.appendChild(c);
+    c.remove();
+    c.parentNode = this;
+    this.children.splice(this.children.indexOf(ref), 0, c);
     return c;
   }
   append(...cs) {
@@ -203,27 +207,14 @@ function deferred() {
 /** The page: one shadow root per frame, the agent's event listeners, the renderer module. */
 function page() {
   const t = timers();
-  const ctx = vm.createContext({
-    document: { createElement: (tag) => new El(tag), createTextNode: (s) => new Text_(s) },
-    window: { addEventListener() {}, removeEventListener() {} },
-    MutationObserver: class {
-      observe() {}
-      disconnect() {}
-    },
-    CSS: { escape: (s) => s },
-    Date,
-    Math,
-    JSON,
-    Map,
-    Number,
-    Object,
-    Array,
-    String,
-    Promise,
-    ...t.api,
-  });
-  vm.runInContext(`${src}\nthis.mount = mount;`, ctx);
-  const mountFn = ctx.mount;
+  // the page's globals the view reads (no DOM in node)
+  globalThis.document = { createElement: (tag) => new El(tag), createTextNode: (s) => new Text_(s) };
+  globalThis.window = { addEventListener() {}, removeEventListener() {} };
+  globalThis.MutationObserver = class {
+    observe() {}
+    disconnect() {}
+  };
+  const clock = { ...t.api, now: () => Date.now() };
   const listeners = new Set();
   const root = new El("#shadow-root");
   // the page's own: what `ctx.page.keep` holds for the agent, and the reconnect hook
@@ -238,7 +229,7 @@ function page() {
     root.appendChild(body);
     const mine = new Set();
     const mine_off = new Set();
-    const unmount = mountFn({
+    const unmount = attach({
       id: "lead",
       root,
       body,
@@ -271,7 +262,7 @@ function page() {
           };
         },
       },
-    });
+    }, { state: chatState, clock });
     return {
       body,
       /** the page's unmount: the renderer's, then every listener it took, then an empty root */

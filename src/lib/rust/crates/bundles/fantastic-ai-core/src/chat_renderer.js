@@ -1,14 +1,20 @@
-// THE CHAT'S RENDERER (`ai_chat.tools`): the conversation, drawn in the chat's frame. A plain
-// ES module the page mounts (`export function mount(ctx)`, no imports, no build): its DOM lives
-// in the frame's shadow root (`ctx.root`), inside `ctx.body`. It reads the chat's plain
-// `reflect` (`ctx.agent.reflect`) and reaches the chat otherwise only by the chat's own
-// verbs (`ctx.agent.call`): history, rows, status, send, stop, context_clear, and
-// the questions it asked the person (inquiries), which the
-// chat sends on to `user` as itself. The person's answer is the page's own call on `user`
-// (`ctx.page.answer`), never the chat's. It hears the chat's events with `ctx.agent.on`.
-// An embedded agent's card is that agent's own renderer, mounted by the page (`ctx.page.mount`).
-// What the view holds (queued sends, phase, cursors, following, the draft) is the page's model for
-// this agent (`ctx.page.keep`, built by chat_state.js): it outlives the view; this text only draws it.
+import { ViewModel, batch, computed, effect, signal, untracked } from "@fantastic/client/vm.js";
+
+// THE CHAT'S RENDERER (`ai_chat.tools`): the conversation, drawn in the chat's frame. An ES module
+// the page mounts (`export function mount(ctx)`, no build): its DOM lives in the frame's shadow
+// root (`ctx.root`), inside `ctx.body`. It reads the chat's plain `reflect` and reaches the chat
+// otherwise only by the chat's own verbs (`ctx.agent.call`): history, rows, status, send, stop,
+// context_clear, and the questions it asked the person (inquiries), which the chat sends on to
+// `user` as itself. The person's answer is the page's own call on `user` (`ctx.page.answer`),
+// never the chat's. It hears the chat's events with `ctx.agent.on`. An embedded agent's card is
+// that agent's own renderer, mounted by the page (`ctx.page.mount`).
+//
+// MVVM (#1100): `ChatVM` holds everything shown and takes every reply and event; `render` draws
+// it and its handlers call the VM's commands. What outlives the view (queued sends, phase,
+// cursors, following, the draft) is the page's model for this agent (`ctx.page.keep`, built and
+// stepped by chat_state.js, put in front of this text by `chat_bundle.rs`): the VM steps it with
+// chat_state's functions, handed in as its `state` service (`mount` hands the ones in front of
+// it; a unit imports chat_state.js and hands its exports).
 
 var STYLE = `
 *{box-sizing:border-box}
@@ -158,7 +164,7 @@ var MARKUP = `
 <div class="input"><div class="field"><textarea id="text" data-part="text" rows="1" placeholder="Message" aria-label="Message"></textarea><button class="sendnow" id="sendnow" data-part="send-now" type="button" hidden>Send now</button><button class="send" id="send" data-part="send" type="button" aria-label="Send">Send</button></div></div>
 `;
 
-// pure
+// WHAT IS SHOWN: the rows and events shaped for the view (no DOM, no calls but the ones handed in)
 var FROM = /^\[from ([^\]\s·]+)[^\]]*\]\s*/;
 var SPOT = /\n?\[at (-?\d+),(-?\d+)\]$/;
 var SETUP_BLOCK = /\n\[canvas setup\][\s\S]*$/;
@@ -169,7 +175,7 @@ var INQ_HEAD = /^\[reply to \d+ · user inquiry[^\]]*\]\s*/;
 var MALFORMED = "[malformed call — nothing ran]";
 
 // the end of the JSON value that opens at t[j] ({ or [): the index past its close, or -1 when the text ends first
-function jsonEnd(t, j) {
+export function jsonEnd(t, j) {
   var depth = 0, str = false;
   for (var i = j; i < t.length; i++) {
     var c = t[i];
@@ -184,25 +190,25 @@ function jsonEnd(t, j) {
 // "name" or "arguments", naming one of our tools or carrying arguments; one inside code
 // (a fence, a backtick span) or thinking is a mention; one cut off runs to the end
 var TOOLS = ["send", "done", "inquiry_answer", "keep", "line_summary", "stop"];
-function isCall(o) {
+export function isCall(o) {
   if (!o || typeof o !== "object" || Array.isArray(o)) return false;
   var k = Object.keys(o)[0];
   if (k !== "name" && k !== "arguments") return false;
   // a call carries its arguments; one of our tools without them is a call written wrong
   return "arguments" in o && (typeof o.name === "string");
 }
-function oursHead(j) {
+export function oursHead(j) {
   var m = /^\{\s*"name"\s*:\s*"([^"\\]*)"/.exec(j);
   return m ? TOOLS.indexOf(m[1]) >= 0 : /^\{\s*"arguments"/.test(j);
 }
 // t with code (fences, backtick spans) and thinking blanked, every index kept
-function codeMasked(t) {
+export function codeMasked(t) {
   var blank = function (s) { return s.replace(/[^\n]/g, " "); };
   var u = t.replace(THINK, function (m) { return blank(m); });
   u = u.replace(/^([ ]*)(`{3,}|~{3,})[^\n]*\n[\s\S]*?(?:^\1?\2[`~]*[ \t]*$|(?![\s\S]))/gm, function (m) { return blank(m); });
   return u.replace(/(`+)(?:(?!\n\n)[\s\S])*?\1/g, function (m) { return blank(m); });
 }
-function callSpans(text) {
+export function callSpans(text) {
   var spans = [], i = 0;
   for (;;) {
     var m = /[\{\[]/.exec(text.slice(i));
@@ -233,13 +239,13 @@ function callSpans(text) {
   var masked = codeMasked(fill);
   return spans.filter(function (sp) { return sp.whole ? masked[sp.start] === "x" : masked[sp.start] === "{"; });
 }
-function words(t) {
+export function words(t) {
   var spans = callSpans(t), u = t;
   for (var i = spans.length - 1; i >= 0; i--) u = u.slice(0, spans[i].start) + u.slice(spans[i].end);
   return u.replace(THINK, "").trim();
 }
 // the answer a person gave to an inquiry: a JSON reply {"answer": …}, or its cut-off head; null when this is not one
-function inquiryAnswer(t) {
+export function inquiryAnswer(t) {
   var m = INQ_HEAD.exec(t);
   if (!m) return null;
   var rest = t.slice(m[0].length);
@@ -250,19 +256,19 @@ function inquiryAnswer(t) {
 }
 // who wrote a stored row: its `attributes.source`; a row naming none is the chat's own (`own`), as
 // the Rust readers take it
-function writerOf(m, own) {
+export function writerOf(m, own) {
   var a = m && m.attributes;
   return a && typeof a.source === "string" ? a.source : own;
 }
 // "[from planner · msg 4] hello" -> the sender is the meta line, the rest the text. The line is
 // the chat's own, read only when its sender is the row's writer: a person's typed one, naming
 // another sender, is plain text (#1243); the chat's own row (`own`) carries its line as written
-function parseFrom(text, writer, own) {
+export function parseFrom(text, writer, own) {
   var m = FROM.exec(text);
   return m && writer && (m[1] === writer || writer === own) ? { sender: m[1], text: text.slice(m[0].length) } : { sender: "", text: text };
 }
 // a stored person message, as shown: setup block, spot and sender header taken off
-function personText(text, writer, own) {
+export function personText(text, writer, own) {
   var spot = SPOT.exec(text);
   var t = (spot ? text.slice(0, spot.index) : text).replace(SETUP_BLOCK, "");
   var f = parseFrom(t, writer, own);
@@ -272,7 +278,7 @@ function personText(text, writer, own) {
 }
 // an exec job's end message ("[exec job <id> ended] {result}"): the head stays, the JSON result is pretty-printed; text that does not parse stays as it is
 var EXEC_END = /^\[exec job \d+ ended\]/;
-function execEndText(text) {
+export function execEndText(text) {
   var m = EXEC_END.exec(text);
   if (!m) return null;
   try {
@@ -281,7 +287,7 @@ function execEndText(text) {
   } catch (e) { /* not JSON: shown as it is */ }
   return text;
 }
-function monitorOf(text, writer, own) {
+export function monitorOf(text, writer, own) {
   var f = parseFrom(text, writer, own);
   if (f.sender === "") return null;
   var m = MONITOR_HEAD.exec(f.text);
@@ -289,7 +295,7 @@ function monitorOf(text, writer, own) {
   return { tag: "monitor " + m[1] + " · job " + m[2] + (m[5] ? ' "' + m[5] + '"' : "") + (m[6] ? " · ended" : ""), lines: f.text.slice(m[0].length).replace(/\s+$/, "") };
 }
 // the calls a text makes: one entry each (a cut-off call head still counts one)
-function callsOf(text) {
+export function callsOf(text) {
   var calls = [];
   callSpans(text).forEach(function (sp) {
     var target = "", verb = "", name = "";
@@ -310,7 +316,7 @@ function callsOf(text) {
 }
 // a row that is a tool call (assistant, calls only) or its replies (the next user message the chat
 // wrote: one or several `[reply to …]`; `own`: the chat wrote it, a person's typed one is plain text)
-function toolOf(role, text, own) {
+export function toolOf(role, text, own) {
   if (role === "assistant" && words(text) === "") {
     var calls = callsOf(text);
     if (calls.length > 0) return { calls: calls };
@@ -325,8 +331,8 @@ function toolOf(role, text, own) {
   }
   return null;
 }
-function newGroup() { return { kind: "tools", calls: [] }; }
-function addTool(g, t) {
+export function newGroup() { return { kind: "tools", calls: [] }; }
+export function addTool(g, t) {
   if (t.calls) { t.calls.forEach(function (c) { g.calls.push({ id: "", target: c.target, verb: c.verb, args: c.args, reply: null }); }); return; }
   t.replies.forEach(function (rp) {
     var open = null;
@@ -335,14 +341,14 @@ function addTool(g, t) {
     else g.calls.push({ id: "", target: "", verb: rp.label, args: "", reply: rp.text });
   });
 }
-function groupTitle(g) {
+export function groupTitle(g) {
   var verbs = [];
   g.calls.forEach(function (c) { var v = c.verb || c.target; if (v && verbs.indexOf(v) < 0) verbs.push(v); });
   var n = g.calls.length;
   return { n: n + " tool call" + (n === 1 ? "" : "s"), verbs: verbs.join(", ") };
 }
 // the agents on show: an embed row puts a name card in its place, a later unembed takes it out
-function cardRows(rows) {
+export function cardRows(rows) {
   var out = {};
   rows.forEach(function (m) {
     if ((m.kind !== "embed" && m.kind !== "unembed") || typeof m.head !== "string") return;
@@ -351,7 +357,7 @@ function cardRows(rows) {
   return out;
 }
 // a run of consecutive reports with one head is the first with repeat: n
-function collapseReports(rows) {
+export function collapseReports(rows) {
   var out = [];
   rows.forEach(function (m) {
     var last = out[out.length - 1];
@@ -363,31 +369,31 @@ function collapseReports(rows) {
 }
 // the phases that end a call, or come outside one (`paused`, `idle`): nothing of it runs any more
 var ENDS = { done: 1, failed: 1, stalled: 1, paused: 1, idle: 1 };
-function endsCall(phase) { return ENDS[phase] === 1; }
+export function endsCall(phase) { return ENDS[phase] === 1; }
 // a call that ended with one of these reasons is not a failure
 var CALM = { "": 1, ok: 1 };
 // the agent's state, as the header shows it: working while a call runs, asks you while an
 // inquiry is open, failed when the last call ended with a failure reason, done after a good one
-function stateOf(phase, reason, asks) {
+export function stateOf(phase, reason, asks) {
   if (asks > 0) return "asks";
   if (phase === "thinking" || phase === "streaming" || phase === "tool_calling") return "working";
   if (!CALM[reason || ""]) return "failed";
   return reason === "ok" ? "done" : "idle";
 }
 // "send now" is offered while a reply is being generated: the phases of a running call
-function sendNowShown(phase) { return phase === "thinking" || phase === "streaming" || phase === "tool_calling"; }
+export function sendNowShown(phase) { return phase === "thinking" || phase === "streaming" || phase === "tool_calling"; }
 // the `send` call of a typed message: `force` cuts the reply in flight (#1103)
-function sendArgs(typed, me, force) {
+export function sendArgs(typed, me, force) {
   var a = { type: "send", text: typed, client_id: me };
   if (force) a.force = true;
   return a;
 }
 // the word for a running call, as the tree shows it
-function phaseWord(phase) {
+export function phaseWord(phase) {
   return phase === "thinking" ? "thinking" : phase === "streaming" ? "writing" : phase === "tool_calling" ? "using tools" : "";
 }
 // "asks you · 12 min": the age of the oldest open inquiry (`ts` is seconds since the epoch)
-function inquiryAge(ts, nowMs) {
+export function inquiryAge(ts, nowMs) {
   if (typeof ts !== "number" || !(ts > 0)) return "";
   var min = Math.floor((nowMs / 1000 - ts) / 60);
   if (min < 1) return "just now";
@@ -396,14 +402,14 @@ function inquiryAge(ts, nowMs) {
 // the chat's latest line (`line_summary {text, ts}`, `ts` in seconds) while it is recent, else ""
 // (the head then shows the call state, as without a line)
 var RECENT_SECS = 600;
-function lineShown(line, nowMs) {
+export function lineShown(line, nowMs) {
   if (!line || typeof line.text !== "string" || typeof line.ts !== "number") return "";
   return nowMs / 1000 - line.ts <= RECENT_SECS ? line.text.replace(/\s+/g, " ").trim() : "";
 }
 // the meta line over a message from another agent
-function metaOf(sender, name) { return sender && sender !== "user" ? sender + " to " + name : ""; }
+export function metaOf(sender, name) { return sender && sender !== "user" ? sender + " to " + name : ""; }
 // `code` spans of a text, in order: [{text, code}]
-function codeSpans(text) {
+export function codeSpans(text) {
   var out = [], re = /`([^`\n]+)`/g, at = 0, m;
   while ((m = re.exec(text)) !== null) {
     if (m.index > at) out.push({ text: text.slice(at, m.index), code: false });
@@ -415,13 +421,14 @@ function codeSpans(text) {
 }
 // a digest cuts a long message at 120 characters; the loaded head holds it whole
 var CUT = 120;
-function bodyOf(m, texts) {
+export function bodyOf(m, texts) {
   var head = typeof m.head === "string" ? m.head : "";
   var full = texts && typeof m.id === "number" ? texts.get(m.id) : undefined;
   return typeof m.bytes === "number" && m.bytes > CUT && typeof full === "string" ? full : head;
 }
-// history rows (+ the thoughts kept on their rows: id -> {text, cut}; + the whole texts: id -> text) -> what the transcript shows, in order
-function shapeRows(rows, thoughts, texts, agent) {
+// history rows (+ the thoughts kept on their rows: id -> {text, cut}; + the whole texts: id -> text) -> what the transcript shows, in order;
+// `costOf(row)`: the small cost an assistant row shows (chat_state.js `passCost`)
+export function shapeRows(rows, thoughts, texts, agent, costOf) {
   var out = [];
   var group = null;
   var shown = cardRows(rows);
@@ -454,7 +461,7 @@ function shapeRows(rows, thoughts, texts, agent) {
       out.push({ kind: "msg", role: "user", sender: p.sender, text: p.text });
     } else {
       var w = words(head);
-      if (w !== "") out.push({ kind: "msg", role: "assistant", sender: "", text: w, cost: passCost(m) });
+      if (w !== "") out.push({ kind: "msg", role: "assistant", sender: "", text: w, cost: costOf(m) });
       // the calls written in the same message are a run of their own, after its words
       var written = w !== "" ? callsOf(head).filter(function (c) { return c.target !== "done"; }) : [];
       if (written.length > 0) { group = newGroup(); out.push(group); addTool(group, { calls: written }); }
@@ -463,7 +470,7 @@ function shapeRows(rows, thoughts, texts, agent) {
   return out;
 }
 // the newest `keep` history rows, oldest first: the newest page, then back with `before` until `keep` are drawn
-async function historyTail(call, keep) {
+export async function historyTail(call, keep) {
   keep = keep || 300;
   var win = [], bytes = 0, lastId = 0, total = 0, args = { type: "history" };
   for (var page = 0; page < 1000 && win.length < keep; page++) {
@@ -483,7 +490,7 @@ async function historyTail(call, keep) {
   return { rows: win, bytes: bytes, lastId: lastId, earlier: Math.max(0, total - win.length) };
 }
 // the loaded head (the `rows` verb), from the rows newer than `from` (absent: its first row), following `next`
-async function readHead(call, pageSize, from) {
+export async function readHead(call, pageSize, from) {
   var out = [], after = from;
   for (var page = 0; page < 20; page++) {
     var args = { type: "rows", limit: pageSize || 200 };
@@ -497,12 +504,12 @@ async function readHead(call, pageSize, from) {
   return out;
 }
 // the id just before the first drawn row: where the full rows of the drawn ones start
-function firstId(rows) {
+export function firstId(rows) {
   for (var i = 0; i < rows.length; i++) if (typeof rows[i].id === "number") return rows[i].id - 1;
   return undefined;
 }
 // the thoughts kept on rows: id -> {text, cut}
-function thoughtsOf(rows) {
+export function thoughtsOf(rows) {
   var out = new Map();
   rows.forEach(function (x) {
     // an EMPTY thinking ("", #973: the pass thought, its text hidden) draws no thought box
@@ -511,7 +518,7 @@ function thoughtsOf(rows) {
   return out;
 }
 // the whole texts of rows: id -> text
-function textsOf(rows) {
+export function textsOf(rows) {
   var out = new Map();
   rows.forEach(function (x) { if (typeof x.id === "number" && typeof x.content === "string") out.set(x.id, x.content); });
   return out;
@@ -519,7 +526,7 @@ function textsOf(rows) {
 // the text a tool call or reply shows: its first TOOL_LINES lines and, when there are more, a button that shows the rest.
 // `mk` makes an element, as `el` does (tag, class, text); the result is the nodes to put in the call's row.
 var TOOL_LINES = 20;
-function toolText(mk, text) {
+export function toolText(mk, text) {
   var lines = text.replace(/\n+$/, "").split("\n"), pre = mk("pre", "", text);
   pre.dataset.part = "tool-text";
   if (lines.length <= TOOL_LINES) return [pre];
@@ -533,594 +540,1077 @@ function toolText(mk, text) {
   paint();
   return [pre, more];
 }
-// end pure
+// the agent holding the questions asked of the person (ai-core's `web::PERSON`, put in when served)
+var PERSON = "__PERSON__";
 
-export function mount(ctx) {
-  var style = document.createElement("style");
-  style.textContent = (typeof ctx.page.skin === "string" ? ctx.page.skin + "\n" : "") + STYLE;
-  ctx.root.appendChild(style);
-  ctx.body.innerHTML = MARKUP;
+// a string field of `d`, or ""; an object field of `d`, or {}
+function str(d, k) { return d && typeof d[k] === "string" ? d[k] : ""; }
+function obj(d, k) { return d && d[k] !== null && typeof d[k] === "object" ? d[k] : {}; }
 
-  var AGENT = ctx.id;
-  // the agent holding the questions asked of the person (ai-core's `web::PERSON`)
-  var PERSON = "__PERSON__";
-  // the page's model for this agent: it was here before this view and stays after it
-  var model = ctx.page.keep(function () { return cmNew("web_" + Math.random().toString(36).slice(2, 10)); });
-  var me = model.me;
-  // what the last view left running is not known now: the first reads say (boot)
-  cmLost(model);
-  cmPhase(model, "idle");
-  var $ = function (id) { return ctx.root.getElementById(id); };
-  var dialog = $("dialog"), queue = $("queue"), text = $("text");
-  var s = function (d, k) { return d && typeof d[k] === "string" ? d[k] : ""; };
-  var o = function (d, k) { return d && d[k] !== null && typeof d[k] === "object" ? d[k] : {}; };
-  // THE ONE WAY OUT: the chat's own verbs (and the questions it asked the person)
-  var call = function (p) { return ctx.agent.call(p); };
-  var el = function (tag, cls, txt) { var e = document.createElement(tag); if (cls) e.className = cls; if (txt !== undefined) e.textContent = txt; return e; };
+// an open inquiry as its card shows it: {re, kind, text, options: [{value, label}]}
+export function inquiryShape(q) {
+  var opts = (Array.isArray(q.options) ? q.options : []).map(function (x) {
+    if (x !== null && typeof x === "object") { var v = String(x.value !== undefined ? x.value : x.label); return { value: v, label: String(x.label !== undefined ? x.label : v) }; }
+    return { value: String(x), label: String(x) };
+  });
+  return { re: Number(q.re), kind: str(q, "kind") || "text", text: str(q, "text"), options: opts };
+}
 
-  // FOLLOWING (#1242): at the last message new rows keep the view at the end; scrolled up they do
-  // not, and the "down" control jumps back and follows again
-  var statusEl = $("livestatus"), downBtn = $("down");
-  function drawDown() { downBtn.hidden = !cmDownShown(model); }
-  dialog.addEventListener("scroll", function () { cmScrolled(model, dialog.scrollTop, dialog.scrollHeight, dialog.clientHeight); drawDown(); });
-  downBtn.onclick = function () { cmFollow(model); dialog.scrollTop = dialog.scrollHeight; drawDown(); };
-  var follower = new MutationObserver(function () { if (model.following) dialog.scrollTop = dialog.scrollHeight; });
-  follower.observe(dialog, { childList: true, subtree: true, characterData: true });
+// THE HEAD, from the model (`m`), the time (`nowMs`) and chat_state's steps (`st`): the badge on the
+// avatar and the pill by the name (the chat's latest line while it is recent, else the call state),
+// the running cost, Stop, Send now, the live status row and the down control
+export function headOf(m, nowMs, st) {
+  var state = stateOf(m.phase, m.reason, m.asks);
+  var line = lineShown(m.line, nowMs), age = inquiryAge(m.askTs, nowMs);
+  var label = line !== "" ? line : state === "asks" ? "asks you" + (age ? " · " + age : "") : state === "working" ? phaseWord(m.phase) : state === "failed" ? "failed · " + m.reason : "";
+  return {
+    state: state,
+    glyph: { asks: "?", failed: "×", done: "✓" }[state] || "",
+    label: label,
+    phase: m.phase,
+    reason: m.phase === "idle" ? m.reason : "",
+    cost: st.runningCost(m),
+    status: st.cmStatus(m),
+    stop: m.inflight !== null || m.queued.length > 0 || m.running,
+    sendNow: sendNowShown(m.phase),
+    down: st.cmDownShown(m),
+  };
+}
 
-  var tail = null; // the open tool group: {g, box}
-  // everything drawn in the conversation goes before the live status row, which stays the last
-  function put(node) { dialog.appendChild(node); dialog.appendChild(statusEl); return node; }
-  function push(node) { tail = null; put(node); return node; }
-  function notice(txt, cls) { return push(el("div", "notice" + (cls ? " " + cls : ""), txt)); }
-  var title = AGENT; // the agent's shown name, once reflect has answered
-  // a message's words: `code` spans of an agent's text become chips; the text itself stays whole
-  function fill(node, txt, role) {
-    node.textContent = "";
-    if (role !== "assistant") { node.textContent = txt; return; }
-    codeSpans(txt).forEach(function (sp) { node.append(sp.code ? codeChip(sp.text) : document.createTextNode(sp.text)); });
-  }
-  function codeChip(t) { var c = el("code", "", t); c.dataset.part = "code"; return c; }
-  function bubble(role, txt, sender, muted, cost) {
-    var w = el("div", "who " + role + (muted ? " muted" : "")), m = el("div", "msg");
-    m.dataset.part = "msg:" + role;
-    if (sender) w.appendChild(el("div", "meta", sender));
-    fill(m, txt, role);
-    w.appendChild(m);
-    if (cost) { var pc = el("div", "pass-cost", cost); pc.dataset.part = "pass-cost"; w.appendChild(pc); }
-    return w;
-  }
+// THE TRANSCRIPT is a list of entries, in order (the view draws one node per entry):
+//   {kind: "msg", role, text, meta, muted, cost}     a bubble (`live`: text and notSent are signals)
+//   {kind: "think", text, cut}                       a kept thought (`live`: text, busy, summary signals)
+//   {kind: "tools", calls, rev}                      a run of tool calls (`rev` moves when one changes)
+//   {kind: "card", agent}                            an embedded agent, drawn by its own renderer
+//   {kind: "notice", text, cls}                      a notice, a report
+//   {kind: "inquiry", q, state, status}              a question for the person (state: open, sending, answered)
+//
+//   inputs     the kept model (chat_state.js), stepped by the commands and by the replies and events
+//              they take; `rev` moves on each step. now (the clock), name, entries, earlier, scrollTo
+//   outputs    head (`headOf`), draft, queue, placeholder
+//   commands   typed, press, submit, stop, escape, clear, more, scrolled, down, answer, answerTyped,
+//              answerPicked, mountCard; heard (an event), resync (the page's reconnect)
+//   services   agent (ctx.agent: call, reflect, on), id, page (keep, answer, mount, onReconnect),
+//              state (chat_state's steps), clock (now, setTimeout, setInterval and their clears)
+export class ChatVM extends ViewModel {
+  rev = signal(0);
+  now = signal(0);
+  name = signal("");
+  entries = signal([]);
+  earlier = signal({ n: 0, disabled: false });
+  scrollTo = signal(null);
+  head = computed(() => {
+    this.rev.value;
+    return headOf(this.model, this.now.value, this.st);
+  });
+  draft = computed(() => {
+    this.rev.value;
+    return this.model.draft;
+  });
+  queue = computed(() => {
+    this.rev.value;
+    return this.model.queued.slice();
+  });
+  placeholder = computed(() => (this.name.value ? "Message " + this.name.value : "Message"));
 
-  function drawGroup(t) {
-    var title = groupTitle(t.g);
-    t.sum.textContent = "";
-    var tn = el("span", "n", title.n), tv = el("span", "verbs", title.verbs);
-    tn.dataset.part = "tools-name"; tv.dataset.part = "tools-verbs";
-    t.sum.append(tn, tv);
-    t.body.textContent = "";
-    t.g.calls.forEach(function (c) {
-      var row = el("div", "call");
-      row.dataset.part = "tool-call";
-      row.appendChild(el("div", "ct" + (c.reply === null ? " run" : ""), (c.target ? c.target + " " : "") + c.verb));
-      if (c.args) toolText(el, c.args).forEach(function (n) { row.appendChild(n); });
-      if (c.reply !== null) toolText(el, c.reply).forEach(function (n) { row.appendChild(n); });
-      t.body.appendChild(row);
+  // the entries this view's running call drew live (its parts): not stored yet, so a redraw keeps
+  // them after the rows it draws; they become plain entries when the call ends
+  #live = [];
+  // the parts streaming now: stream id -> {entry, kind, text}
+  #drafts = {};
+  // the open tool run of this view's call
+  #tail = null;
+  // the open inquiry cards by `re`, kept over a redraw (a redraw never takes a card away under a click);
+  // this session's answered cards, kept over a redraw; the ones answered here
+  #shown = {};
+  #answered = [];
+  #heldRe = {};
+  // streamed: this view's call drew text live; settling: that call ended, its answer row not read yet
+  #streamed = false;
+  #settling = false;
+  #following = false;
+  #followAgain = false;
+  #timer = null;
+  #rowTimer = null;
+  #keepRows = 300;
+
+  constructor({ agent, id, page, state, clock }) {
+    super();
+    this.agent = agent;
+    this.id = id;
+    this.page = page;
+    this.st = state;
+    this.clock = clock;
+    // the page's model for this agent: it was here before this view and stays after it
+    this.model = page.keep(() => state.cmNew("web_" + Math.random().toString(36).slice(2, 10)));
+    this.me = this.model.me;
+    // what the last view left running is not known now: the first reads say (boot)
+    state.cmLost(this.model);
+    state.cmPhase(this.model, "idle");
+    this.now.value = clock.now();
+    // THE CLOCK: the "asks you · N min" age, and whether the line is still recent, drawn again; it reads nothing
+    const tick = clock.setInterval(() => {
+      this.now.value = clock.now();
+    }, 30000);
+    this.own(() => clock.clearInterval(tick));
+    this.own(() => {
+      if (this.#timer) clock.clearTimeout(this.#timer);
+      if (this.#rowTimer) clock.clearTimeout(this.#rowTimer);
+    });
+    this.#boot().catch((e) => {
+      if (!this.disposed) this.#notice("✕ " + (e && e.message ? e.message : e), "error");
     });
   }
-  function groupEl(g) {
-    var box = el("details", "tools"), sum = el("summary"), body = el("div");
-    box.dataset.part = "tools";
-    box.append(sum, body);
-    var t = { g: g, box: box, sum: sum, body: body };
-    drawGroup(t);
-    return t;
+
+  /** The person's name shown on messages from other agents: the reflect's, else the id. */
+  get title() {
+    return this.name.peek() || this.id;
   }
-  function openGroup() {
-    if (tail) return tail;
-    var t = groupEl(newGroup());
-    put(t.box);
-    live.push(t.box);
-    tail = t;
-    return t;
+
+  /** True while the view follows new rows (at the last message). */
+  following() {
+    return this.model.following;
   }
-  function thinkEl(txt, cut) {
-    var d = el("details", "think"), tb = el("div", "body", txt);
-    d.dataset.part = "think"; tb.dataset.part = "think-body";
-    d.append(el("summary", "", "thought · " + txt.length + " chars" + (cut > 0 ? " (+" + cut + " cut)" : "")), tb);
-    return d;
+
+  // THE ONE WAY OUT: the chat's own verbs
+  #call(p) {
+    return this.agent.call(p);
   }
-  // a CARD: the embedded agent drawn by its own renderer, mounted by the page (`ctx.page.mount`)
-  var mounted = new Map(); // card element -> its unmount
-  function cardEl(agent) {
-    var c = el("div", "card"), head = el("div", "ch"), cb = el("div", "cb");
-    c.dataset.agent = agent; c.dataset.part = "card";
-    head.append(el("span", "k", "embedded"), el("span", "id", agent));
-    c.append(head, cb);
-    try { mounted.set(c, ctx.page.mount(agent, cb)); } catch (e) { cb.append(el("div", "notice error", "✕ " + (e && e.message ? e.message : e))); }
-    return c;
-  }
-  // the cards inside `node` (or `node` itself) leave: each one's renderer unmounts
-  function release(node) {
-    mounted.forEach(function (off, c) {
-      if (c !== node && !node.contains(c)) return;
-      mounted.delete(c);
-      try { if (typeof off === "function") off(); } catch (e) {}
-    });
-  }
-  function drawItems(items) {
-    items.forEach(function (it) {
-      if (it.kind === "tools") { var t = groupEl(it); tail = null; put(t.box); }
-      else if (it.kind === "think") push(thinkEl(it.text, it.cut));
-      else if (it.kind === "card") push(cardEl(it.agent));
-      else if (it.kind === "report") notice(it.text, "report warn");
-      else if (it.kind === "monitor") { var b = bubble("assistant", it.text, it.tag); push(b); }
-      else push(bubble(it.role, it.text, metaOf(it.sender, title), it.muted === true, it.cost));
+
+  // the model was stepped: what is shown follows
+  #bump() {
+    batch(() => {
+      this.now.value = this.clock.now();
+      this.rev.value++;
     });
   }
 
-  // THE CALLS: this view's own (sent from here) and every other one of the agent (the
-  // terminal, another page, another agent) — one model, many view-models
-  var qel = new Map(); // a queued send of the model -> its bubble in #queue
-  var drafts = {};
-  // the nodes this view's running call drew live (its parts): not stored yet, so a redraw
-  // keeps them after the rows it draws; they become plain nodes when the call ends
-  var live = [];
-  function busy() { return model.inflight !== null || model.queued.length > 0 || model.running; }
-  function refresh() { if (gone) return; $("stop").hidden = !busy(); $("sendnow").hidden = !sendNowShown(model.phase); }
-  function phase(p, reason) {
-    cmPhase(model, p, reason);
-    drawState();
-    refresh();
+  #phase(p, reason) {
+    this.st.cmPhase(this.model, p, reason);
+    this.#bump();
   }
-  // a queued send's bubble leaves #queue (its stored row is drawn from the history)
-  function unqueued(qs) { qs.forEach(function (q) { var b = qel.get(q); qel.delete(q); if (b) b.remove(); }); }
-  // THE LIVE STATUS ROW (#1250): never stored, drawn from the model, last in the conversation
-  function drawLive() {
-    var t = cmStatus(model);
-    statusEl.textContent = t;
-    statusEl.hidden = t === "";
+
+  #busy() {
+    const m = this.model;
+    return m.inflight !== null || m.queued.length > 0 || m.running;
   }
-  // the chat's running cost in the head (#970); nothing while no pass was priced
-  function drawCost() {
-    var c = $("cost");
-    if (!c) return;
-    var t = runningCost(model);
-    c.textContent = t;
-    c.hidden = t === "";
+
+  // ENTRIES: everything drawn goes in order (the view keeps the live status row last)
+  #put(e) {
+    const list = this.entries.peek().filter((x) => x !== e);
+    list.push(e);
+    this.entries.value = list;
+    return e;
   }
-  // the header's state: the badge on the avatar and the pill by the name — the pill shows the
-  // chat's latest line while it is recent, else the call state
-  function drawState() {
-    if (gone) return;
-    drawLive();
-    drawCost();
-    var st = stateOf(model.phase, model.reason, model.asks);
-    var badge = $("badge"), pill = $("state");
-    var glyph = { asks: "?", failed: "×", done: "✓" }[st] || "";
-    if (badge) {
-      badge.dataset.state = st;
-      badge.textContent = glyph;
-      badge.hidden = st === "idle";
-    }
-    if (!pill) return;
-    var line = lineShown(model.line, Date.now());
-    var label = line !== "" ? line : st === "asks" ? "asks you" + (inquiryAge(model.askTs, Date.now()) ? " · " + inquiryAge(model.askTs, Date.now()) : "") : st === "working" ? phaseWord(model.phase) : st === "failed" ? "failed · " + model.reason : "";
-    pill.dataset.state = st;
-    pill.dataset.phase = model.phase;
-    pill.dataset.reason = model.phase === "idle" ? model.reason : "";
-    pill.textContent = label;
-    pill.hidden = label === "";
+  #push(e) {
+    this.#tail = null;
+    return this.#put(e);
   }
-  // THE CLOCK: the "asks you · N min" age, and whether the line is still recent, drawn again
-  // from what the view holds; it reads nothing
-  var clock = setInterval(drawState, 30000);
+  #remove(e) {
+    const list = this.entries.peek();
+    if (list.includes(e)) this.entries.value = list.filter((x) => x !== e);
+  }
+  #notice(text, cls) {
+    return this.#push({ kind: "notice", text: text, cls: cls || "" });
+  }
+
+  // the shaped rows as entries; a message from another agent carries its meta line
+  #entriesOf(items) {
+    return items.map((it) => {
+      if (it.kind === "tools") return { kind: "tools", calls: it.calls, rev: signal(0) };
+      if (it.kind === "think") return { kind: "think", text: it.text, cut: it.cut };
+      if (it.kind === "card") return { kind: "card", agent: it.agent };
+      if (it.kind === "report") return { kind: "notice", text: it.text, cls: "report warn" };
+      if (it.kind === "monitor") return { kind: "msg", role: "assistant", text: it.text, meta: it.tag, muted: false, cost: "" };
+      return { kind: "msg", role: it.role, text: it.text, meta: metaOf(it.sender, this.title), muted: it.muted === true, cost: it.cost || "" };
+    });
+  }
+
   // this view's pass started: its messages are stored by now, and a queued send settles when its row is read, not here
-  function promote(sendId) {
-    model.inflight = { sendId: sendId };
-    model.stale = true;
-    rowsSoon();
-    refresh();
+  #promote(sendId) {
+    this.model.inflight = { sendId: sendId };
+    this.model.stale = true;
+    this.#rowsSoon();
+    this.#bump();
   }
+
   // THE AGENT'S STATE, read again on its events: whether a call runs (any client's), and its
   // phase while none of this view's own runs
-  function followStatus() {
-    if (gone) return Promise.resolve();
-    return call({ type: "status", client_id: me }).then(function (snap) {
-      if (gone || !snap || typeof snap !== "object" || typeof snap.error === "string") return;
-      var cur = snap.current && typeof snap.current === "object" ? snap.current : null;
-      model.running = cur !== null;
-      if (!model.inflight && cur && cur.is_mine === true) model.inflight = { sendId: s(cur, "send_id") };
-      if (!model.inflight) {
-        if (cur && s(cur, "phase")) phase(s(cur, "phase"));
-        else if (!cur && model.phase !== "idle") phase("idle");
-      }
-      refresh();
-    }, function () {});
+  #followStatus() {
+    if (this.disposed) return Promise.resolve();
+    return this.#call({ type: "status", client_id: this.me }).then(
+      (snap) => {
+        if (this.disposed || !snap || typeof snap !== "object" || typeof snap.error === "string") return;
+        const m = this.model;
+        const cur = snap.current && typeof snap.current === "object" ? snap.current : null;
+        m.running = cur !== null;
+        if (!m.inflight && cur && cur.is_mine === true) m.inflight = { sendId: str(cur, "send_id") };
+        if (!m.inflight) {
+          if (cur && str(cur, "phase")) this.#phase(str(cur, "phase"));
+          else if (!cur && m.phase !== "idle") this.#phase("idle");
+        }
+        this.#bump();
+      },
+      () => {},
+    );
   }
-  var following = false, followAgain = false;
-  function follow() {
-    if (following) { followAgain = true; return; }
-    following = true;
-    followStatus().then(function () { following = false; if (followAgain && !gone) { followAgain = false; follow(); } });
-  }
-  var mine = function (p) { return (!s(p, "client_id") || s(p, "client_id") === me) && (!s(p, "source") || s(p, "source") === AGENT); };
-  var toMe = function (p) { return s(p, "client_id") === me && (!s(p, "source") || s(p, "source") === AGENT); };
-
-  function tool(t) {
-    var g = openGroup();
-    cmTool(model, { target: s(t, "target"), verb: s(t, "verb"), reply: "reply_preview" in t ? s(t, "reply_preview") : undefined });
-    var id = s(t, "call_id");
-    var c = id ? g.g.calls.find(function (x) { return x.id === id; }) : undefined;
-    if (!c) {
-      c = { id: id, target: s(t, "target"), verb: s(t, "verb"), args: JSON.stringify(o(t, "args"), null, 2), reply: null };
-      g.g.calls.push(c);
+  #follow() {
+    if (this.#following) {
+      this.#followAgain = true;
+      return;
     }
-    if ("reply_preview" in t) { c.reply = s(t, "reply_preview"); if (s(t, "target") === AGENT && /^(un)?embed$/.test(s(t, "verb"))) rowsSoon(); }
-    drawGroup(g);
-    drawLive();
+    this.#following = true;
+    this.#followStatus().then(() => {
+      this.#following = false;
+      if (this.#followAgain && !this.disposed) {
+        this.#followAgain = false;
+        this.#follow();
+      }
+    });
   }
-  function settle(id, why) {
-    var d = drafts[id];
+  #mine(p) {
+    return (!str(p, "client_id") || str(p, "client_id") === this.me) && (!str(p, "source") || str(p, "source") === this.id);
+  }
+  #toMe(p) {
+    return str(p, "client_id") === this.me && (!str(p, "source") || str(p, "source") === this.id);
+  }
+
+  #openGroup() {
+    if (this.#tail) return this.#tail;
+    const g = { kind: "tools", calls: [], rev: signal(0) };
+    this.#put(g);
+    this.#live.push(g);
+    this.#tail = g;
+    return g;
+  }
+  // the agent's call starts or ends a tool call: the open run shows it
+  #tool(t) {
+    const g = this.#openGroup();
+    this.st.cmTool(this.model, { target: str(t, "target"), verb: str(t, "verb"), reply: "reply_preview" in t ? str(t, "reply_preview") : undefined });
+    const id = str(t, "call_id");
+    let c = id ? g.calls.find((x) => x.id === id) : undefined;
+    if (!c) {
+      c = { id: id, target: str(t, "target"), verb: str(t, "verb"), args: JSON.stringify(obj(t, "args"), null, 2), reply: null };
+      g.calls.push(c);
+    }
+    if ("reply_preview" in t) {
+      c.reply = str(t, "reply_preview");
+      if (str(t, "target") === this.id && /^(un)?embed$/.test(str(t, "verb"))) this.#rowsSoon();
+    }
+    g.rev.value++;
+    this.#bump();
+  }
+  // a part that streamed ends without being kept: an empty thought goes, a text is marked not sent
+  #settle(id, why) {
+    const d = this.#drafts[id];
     if (!d) return;
-    delete drafts[id];
-    if (d.kind === "thinking" && d.text === "") { d.el.remove(); return; }
-    d.el.classList.remove("live");
-    if (d.kind === "thinking") d.el.setAttribute("aria-busy", "false");
-    if (d.kind === "text") { d.el.classList.add("not-sent"); d.el.title = "not sent — " + why; }
+    delete this.#drafts[id];
+    if (d.kind === "thinking" && d.text === "") {
+      this.#remove(d.entry);
+      return;
+    }
+    if (d.kind === "thinking") d.entry.busy.value = false;
+    if (d.kind === "text") d.entry.notSent.value = why;
   }
-  function onEvent(p) {
-    // the socket hands an event to every listener it held when the event came, one that
-    // went during that event included
-    if (gone || !p || typeof p !== "object") return;
-    if (typeof p.error === "string") { notice("✕ " + p.error, "error"); return; }
-    var d;
+
+  /** An event of the chat. The socket hands an event to every listener it held when the event
+   *  came, one that went during that event included: a gone view takes none. */
+  heard(p) {
+    if (this.disposed || !p || typeof p !== "object") return;
+    if (typeof p.error === "string") {
+      this.#notice("✕ " + p.error, "error");
+      return;
+    }
+    const m = this.model;
+    let d;
     switch (p.type) {
       case "status": {
-        var ph = s(p, "phase"), det = o(p, "detail"), sid = s(det, "send_id");
+        const ph = str(p, "phase"), det = obj(p, "detail"), sid = str(det, "send_id");
         // a COPY OF A `status` CALL (this view's own read, another view's) is no event: only
         // the agent's status event carries a phase
         if (!ph) break;
-        if (endsCall(ph)) soon();
-        if (!mine(p)) {
+        if (endsCall(ph)) this.#soon();
+        if (!this.#mine(p)) {
           // another client's call: Stop shows while it runs, its rows are drawn when it ends
-          if (endsCall(ph)) model.stale = true;
-          else { model.running = true; if (!model.inflight && ph !== "retrying") phase(ph); refresh(); follow(); }
+          if (endsCall(ph)) m.stale = true;
+          else {
+            m.running = true;
+            if (!m.inflight && ph !== "retrying") this.#phase(ph);
+            this.#bump();
+            this.#follow();
+          }
           // its pass starts once what it reads is stored: the messages it answers are drawn now
-          if (ph === "thinking") { model.stale = true; rowsSoon(); }
+          if (ph === "thinking") {
+            m.stale = true;
+            this.#rowsSoon();
+          }
           break;
         }
-        if (ph === "thinking" || ph === "streaming") { if (!model.inflight || model.inflight.sendId !== sid) promote(sid); phase(ph); }
-        else if (ph === "tool_calling") { tool(o(det, "tool")); phase(ph); }
-        else if (endsCall(ph)) {
-          if (model.inflight && (!sid || model.inflight.sendId === sid)) model.inflight = null;
-          live = [];
+        if (ph === "thinking" || ph === "streaming") {
+          if (!m.inflight || m.inflight.sendId !== sid) this.#promote(sid);
+          this.#phase(ph);
+        } else if (ph === "tool_calling") {
+          this.#tool(obj(det, "tool"));
+          this.#phase(ph);
+        } else if (endsCall(ph)) {
+          if (m.inflight && (!sid || m.inflight.sendId === sid)) m.inflight = null;
+          this.#live = [];
           // the text it streamed is drawn again from its stored row, once that row is read
-          if (streamed) { streamed = false; settling = true; }
-          refresh();
-          var why = s(det, "reason");
-          phase("idle", why);
+          if (this.#streamed) {
+            this.#streamed = false;
+            this.#settling = true;
+          }
+          this.#phase("idle", str(det, "reason"));
         }
         break;
       }
       case "part_start": {
-        if (!toMe(p)) break;
-        var kind = s(p, "kind");
-        if (kind === "call") break; // the tool group shows calls
-        if (kind === "text") streamed = true;
-        var node = kind === "thinking" ? el("details", "think live") : bubble("assistant", "");
-        if (kind === "thinking") {
-          var nb = el("div", "body");
-          node.dataset.part = "think"; nb.dataset.part = "think-body"; node.setAttribute("aria-busy", "true");
-          node.append(el("summary", "", "thinking"), nb); node.dataset.t0 = String(Date.now());
-        }
-        push(node);
-        live.push(node);
-        drafts[s(p, "stream_id")] = { el: kind === "thinking" ? node : node.querySelector(".msg"), kind: kind, text: "" };
+        if (!this.#toMe(p)) break;
+        const kind = str(p, "kind");
+        if (kind === "call") break; // the tool run shows calls
+        if (kind === "text") this.#streamed = true;
+        const e =
+          kind === "thinking"
+            ? { kind: "think", live: true, text: signal(""), busy: signal(true), summary: signal("thinking"), t0: this.clock.now() }
+            : { kind: "msg", role: "assistant", meta: "", live: true, text: signal(""), notSent: signal("") };
+        this.#push(e);
+        this.#live.push(e);
+        this.#drafts[str(p, "stream_id")] = { entry: e, kind: kind, text: "" };
         break;
       }
       case "part_delta":
-        if (!toMe(p)) break;
-        d = drafts[s(p, "stream_id")];
+        if (!this.#toMe(p)) break;
+        d = this.#drafts[str(p, "stream_id")];
         if (!d) break;
-        d.text += s(p, "text");
-        if (d.kind === "thinking") d.el.querySelector(".body").textContent = d.text;
-        else if (d.kind === "text") fill(d.el, d.text, "assistant");
+        d.text += str(p, "text");
+        if (d.kind === "thinking" || d.kind === "text") d.entry.text.value = d.text;
         break;
       case "part_end":
-        if (!toMe(p)) break;
-        d = drafts[s(p, "stream_id")];
+        if (!this.#toMe(p)) break;
+        d = this.#drafts[str(p, "stream_id")];
         if (!d) break;
-        if (p.ok === false) { settle(s(p, "stream_id"), "malformed"); break; }
-        delete drafts[s(p, "stream_id")];
+        if (p.ok === false) {
+          this.#settle(str(p, "stream_id"), "malformed");
+          break;
+        }
+        delete this.#drafts[str(p, "stream_id")];
         if (d.kind === "thinking") {
-          if (d.text.trim() === "") d.el.remove();
-          else { d.el.classList.remove("live"); d.el.setAttribute("aria-busy", "false"); d.el.querySelector("summary").textContent = "thought for " + ((Date.now() - Number(d.el.dataset.t0)) / 1000).toFixed(1) + "s"; }
+          if (d.text.trim() === "") this.#remove(d.entry);
+          else
+            batch(() => {
+              d.entry.busy.value = false;
+              d.entry.summary.value = "thought for " + ((this.clock.now() - d.entry.t0) / 1000).toFixed(1) + "s";
+            });
         }
         break;
-      case "part_abort": if (toMe(p)) settle(s(p, "stream_id"), s(p, "reason") || "aborted"); break;
-      case "done": soon(); if (mine(p)) { model.inflight = null; refresh(); } else model.stale = true; break;
+      case "part_abort":
+        if (this.#toMe(p)) this.#settle(str(p, "stream_id"), str(p, "reason") || "aborted");
+        break;
+      case "done":
+        this.#soon();
+        if (this.#mine(p)) {
+          m.inflight = null;
+          this.#bump();
+        } else m.stale = true;
+        break;
       // the chat's new line (#709): the head shows it while it is recent
       case "line_summary_changed":
-        if (s(p, "source") === AGENT && typeof p.ts === "number") { model.line = { text: s(p, "text"), ts: p.ts }; drawState(); }
+        if (str(p, "source") === this.id && typeof p.ts === "number") {
+          m.line = { text: str(p, "text"), ts: p.ts };
+          this.#bump();
+        }
         break;
       // a question this agent asked the person opened or closed (the holder publishes it here too)
-      case "inquiry_opened": case "inquiry_closed": if (s(p, "asker") === AGENT) inquiries(); break;
+      case "inquiry_opened":
+      case "inquiry_closed":
+        if (str(p, "asker") === this.id) this.#inquiries();
+        break;
       case "context": {
-        if (!mine(p)) break;
-        var cd = o(p, "detail");
-        if (s(p, "phase") === "too_small") { notice("context too small — " + s(cd, "hint"), "error"); phase("idle"); refresh(); break; }
-        var folded = typeof cd.folded === "number" ? cd.folded : 0, dropped = typeof cd.dropped_messages === "number" ? cd.dropped_messages : 0, kept = typeof cd.kept_messages === "number" ? cd.kept_messages : 0;
+        if (!this.#mine(p)) break;
+        const cd = obj(p, "detail");
+        if (str(p, "phase") === "too_small") {
+          this.#notice("context too small — " + str(cd, "hint"), "error");
+          this.#phase("idle");
+          break;
+        }
+        const folded = typeof cd.folded === "number" ? cd.folded : 0,
+          dropped = typeof cd.dropped_messages === "number" ? cd.dropped_messages : 0,
+          kept = typeof cd.kept_messages === "number" ? cd.kept_messages : 0;
         if (folded === 0 && dropped === 0) break;
-        notice(folded > 0 ? "context folded · " + folded + " older part" + (folded === 1 ? "" : "s") + " summarized · " + kept + " kept (recall to page back)" : "context compacted · " + s(cd, "strategy") + " · " + dropped + " dropped → " + kept + " kept (recall to page back)");
+        this.#notice(
+          folded > 0
+            ? "context folded · " + folded + " older part" + (folded === 1 ? "" : "s") + " summarized · " + kept + " kept (recall to page back)"
+            : "context compacted · " + str(cd, "strategy") + " · " + dropped + " dropped → " + kept + " kept (recall to page back)",
+        );
         break;
       }
     }
   }
 
   // INQUIRIES this agent asked the person: `user` holds them
-  // shown: the open cards by `re`, kept over a redraw (a redraw never takes a card away under a click);
-  // answered: this session's answered cards, kept over a redraw
-  var shown = {}, answered = [], heldRe = {};
-  function inquiryEl(q) {
-    var re = Number(q.re), kind = s(q, "kind") || "text";
-    var card = el("section", "inq"), row = el("div", "row"), st = el("div", "st"), qq = el("div", "q", s(q, "text"));
-    card.dataset.part = "inquiry"; qq.dataset.part = "inquiry-question"; st.dataset.part = "inquiry-status"; card.dataset.state = "open";
-    card.append(el("div", "k", "Question for you"), qq, row, st);
-    function lock(on) { row.querySelectorAll("button,input").forEach(function (b) { b.disabled = on; }); }
-    function reply(answer, shownAs) {
-      lock(true);
-      // kept over a redraw from the moment it is sent: the call it wakes can redraw before the answer returns
-      if (answered.indexOf(card) < 0) answered.push(card);
-      heldRe[re] = true;
-      // the person answers: the page's own call on the person's agent, never through the chat
-      ctx.page.answer(PERSON, re, answer).then(function (r) {
-        if (gone) return;
-        if (r && typeof r.error === "string") { st.textContent = "✕ " + r.error; lock(false); answered.splice(answered.indexOf(card), 1); delete heldRe[re]; return; }
-        card.classList.add("answered");
-        card.dataset.state = "answered";
-        row.textContent = "";
-        st.textContent = "✓ you answered: " + shownAs;
-        again();
-      });
-    }
-    function button(label, fn, primary) { var b = el("button", primary ? "primary" : "", label); b.dataset.part = "inquiry-option"; b.type = "button"; b.onclick = fn; return b; }
-    function again() { inquiries(); }
-    var opts = (Array.isArray(q.options) ? q.options : []).map(function (x) {
-      if (x !== null && typeof x === "object") { var v = String(x.value !== undefined ? x.value : x.label); return { value: v, label: String(x.label !== undefined ? x.label : v) }; }
-      return { value: String(x), label: String(x) };
-    });
-    if (kind === "confirm") row.append(button("Yes", function () { reply(true, "yes"); }, true), button("No", function () { reply(false, "no"); }));
-    else if (kind === "single") opts.forEach(function (x) { row.append(button(x.label, function () { reply(x.value, x.label); })); });
-    else if (kind === "multi") {
-      var picks = [];
-      opts.forEach(function (x) { var l = el("label"), c = el("input"); c.type = "checkbox"; c.value = x.value; picks.push(c); l.append(c, " " + x.label); row.append(l); });
-      row.append(button("Answer", function () { var ch = picks.filter(function (c) { return c.checked; }).map(function (c) { return c.value; }); if (ch.length) reply(ch, ch.join(", ")); }, true));
-    }
-    if (kind !== "confirm" && kind !== "multi") {
-      var inp = el("input"); inp.type = "text"; inp.placeholder = kind === "single" ? "Or answer in your own words" : "Your answer"; inp.setAttribute("aria-label", "Your answer");
-      var go = function () { var v = inp.value.trim(); if (v) reply(v, v); };
-      inp.onkeydown = function (e) { if (e.key === "Enter") go(); };
-      var free = el("div", "free");
-      var gb = button("Answer", go); gb.dataset.part = "inquiry-answer";
-      free.append(inp, gb);
-      row.append(free);
-    }
-    return card;
-  }
-  async function inquiries() {
-    if (gone) return;
-    var r = await call({ type: "inquiries" }).catch(function () { return null; });
-    if (gone) return;
-    var open = r && Array.isArray(r.inquiries) ? r.inquiries : [];
-    model.asks = open.length;
-    model.askTs = open.reduce(function (lo, q) { return typeof q.ts === "number" && (lo === 0 || q.ts < lo) ? q.ts : lo; }, 0);
-    drawState();
-    var still = {};
-    open.forEach(function (q) {
-      var re = Number(q.re);
+  async #inquiries() {
+    if (this.disposed) return;
+    const r = await this.#call({ type: "inquiries" }).catch(() => null);
+    if (this.disposed) return;
+    const m = this.model;
+    const open = r && Array.isArray(r.inquiries) ? r.inquiries : [];
+    m.asks = open.length;
+    m.askTs = open.reduce((lo, q) => (typeof q.ts === "number" && (lo === 0 || q.ts < lo) ? q.ts : lo), 0);
+    this.#bump();
+    const still = {};
+    open.forEach((q) => {
+      const re = Number(q.re);
       if (!Number.isFinite(re)) return;
       still[re] = true;
-      if (shown[re] || heldRe[re]) return;
-      shown[re] = inquiryEl(q);
-      push(shown[re]);
+      if (this.#shown[re] || this.#heldRe[re]) return;
+      this.#shown[re] = { kind: "inquiry", q: inquiryShape(q), state: signal("open"), status: signal("") };
+      this.#push(this.#shown[re]);
     });
     // closed elsewhere (another client answered, or it timed out): the card goes; one answered here stays
-    Object.keys(shown).forEach(function (re) {
-      if (still[re] || heldRe[re]) return;
-      shown[re].remove();
-      delete shown[re];
+    Object.keys(this.#shown).forEach((re) => {
+      if (still[re] || this.#heldRe[re]) return;
+      this.#remove(this.#shown[re]);
+      delete this.#shown[re];
     });
+  }
+
+  /** The person answers inquiry card `e` with `answer` (shown as `shownAs`): the page's own call on
+   *  the person's agent, never through the chat. The card is kept over a redraw from the moment it
+   *  is sent: the call it wakes can redraw before the answer returns. */
+  answer(e, answer, shownAs) {
+    if (e.state.peek() !== "open") return;
+    const re = e.q.re;
+    e.state.value = "sending";
+    if (!this.#answered.includes(e)) this.#answered.push(e);
+    this.#heldRe[re] = true;
+    this.page.answer(PERSON, re, answer).then((r) => {
+      if (this.disposed) return;
+      if (r && typeof r.error === "string") {
+        batch(() => {
+          e.status.value = "✕ " + r.error;
+          e.state.value = "open";
+        });
+        const i = this.#answered.indexOf(e);
+        if (i >= 0) this.#answered.splice(i, 1);
+        delete this.#heldRe[re];
+        return;
+      }
+      batch(() => {
+        e.state.value = "answered";
+        e.status.value = "✓ you answered: " + shownAs;
+      });
+      this.#inquiries();
+    });
+  }
+  /** A typed answer: sent when it holds text. */
+  answerTyped(e, typed) {
+    const v = String(typed).trim();
+    if (v) this.answer(e, v, v);
+  }
+  /** The picks of a several-choice question: sent when there is one. */
+  answerPicked(e, values) {
+    if (values.length) this.answer(e, values, values.join(", "));
+  }
+
+  // the person's text of a stored row (a queued send settles by it while its ack is not here yet)
+  #rowPerson(r) {
+    return r.role === "user" ? personText(str(r, "head"), writerOf(r, this.id), this.id).text : null;
   }
 
   // rows after the last seen: embed cards and the checker's reports arrive as rows, not events
-  // streamed: this view's call drew text live; settling: that call ended, its answer row not read yet
-  var streamed = false, settling = false;
-  async function newRows() {
-    if (gone) return;
-    var read = function (a) { return call(Object.assign({ type: "history" }, a)).catch(function () { return null; }); };
-    var rowsOf = function (h) { return h && Array.isArray(h.rows) ? h.rows : []; };
-    var fresh = model.lastRow > 0 ? rowsOf(await read({ after: model.lastRow })) : [];
-    if (gone) return;
-    if (fresh.length === 0) fresh = rowsOf(await read({})).filter(function (m) { return typeof m.id === "number" && m.id > model.lastRow; });
-    if (gone) return;
-
+  async #newRows() {
+    if (this.disposed) return;
+    const m = this.model;
+    const read = (a) => this.#call(Object.assign({ type: "history" }, a)).catch(() => null);
+    const rowsOf = (h) => (h && Array.isArray(h.rows) ? h.rows : []);
+    let fresh = m.lastRow > 0 ? rowsOf(await read({ after: m.lastRow })) : [];
+    if (this.disposed) return;
+    if (fresh.length === 0) fresh = rowsOf(await read({})).filter((r) => typeof r.id === "number" && r.id > m.lastRow);
+    if (this.disposed) return;
     // the rows read settle the queued sends they hold; the person's messages are drawn from the history
-    var settled = cmSeen(model, fresh, rowPerson);
-    if (settled.length > 0) { unqueued(settled); model.stale = true; refresh(); }
-    drawLive();
-    drawCost();
-    fresh.forEach(function (m) {
-      if (m.kind === "embed" || m.kind === "unembed") {
-        var have = dialog.querySelector('.card[data-agent="' + CSS.escape(s(m, "head")) + '"]');
-        if (m.kind === "unembed") { if (have) { release(have); have.remove(); } }
-        else if (!have) push(cardEl(s(m, "head")));
-      } else if (s(m, "head").indexOf(MALFORMED) >= 0) notice(s(m, "head").slice(s(m, "head").indexOf(MALFORMED)), "report warn");
+    if (this.st.cmSeen(m, fresh, (r) => this.#rowPerson(r)).length > 0) m.stale = true;
+    this.#bump();
+    fresh.forEach((r) => {
+      if (r.kind === "embed" || r.kind === "unembed") {
+        const have = this.entries.peek().find((e) => e.kind === "card" && e.agent === str(r, "head"));
+        if (r.kind === "unembed") {
+          if (have) this.#remove(have);
+        } else if (!have) this.#push({ kind: "card", agent: str(r, "head") });
+      } else if (str(r, "head").indexOf(MALFORMED) >= 0) this.#notice(str(r, "head").slice(str(r, "head").indexOf(MALFORMED)), "report warn");
     });
     // the answer row of a call that streamed is stored: its live text (a call form's raw text
     // among it) gives way to the row as drawn
-    if (settling && fresh.some(function (m) { return m.role === "assistant"; })) { settling = false; model.stale = true; }
+    if (this.#settling && fresh.some((r) => r.role === "assistant")) {
+      this.#settling = false;
+      m.stale = true;
+    }
     // tool calls and their replies are rows, not events: a run that ended is drawn from the stored rows
-    if (model.stale || fresh.some(function (m) { return m.kind !== "notice" && toolOf(String(m.role || ""), typeof m.head === "string" ? m.head : "", writerOf(m, AGENT) === AGENT) !== null; })) {
-      await drawHistory(keepRows);
+    if (m.stale || fresh.some((r) => r.kind !== "notice" && toolOf(String(r.role || ""), typeof r.head === "string" ? r.head : "", writerOf(r, this.id) === this.id) !== null)) {
+      await this.#drawHistory(this.#keepRows);
     }
   }
-  // the person's text of a stored row (a queued send settles by it while its ack is not here yet)
-  function rowPerson(m) { return m.role === "user" ? personText(s(m, "head"), writerOf(m, AGENT), AGENT).text : null; }
-  var timer = null, rowTimer = null;
-  function soon() { if (timer) return; timer = setTimeout(function () { timer = null; followStatus().then(function () { if (gone) return; inquiries(); newRows(); }); }, 250); }
-  // THE PAGE'S RECONNECT (#1244): the socket came back or live events were dropped: whatever the
-  // view held of a running call is not known, rows may be missing; it reads all of it again
-  function resync() {
-    if (gone) return;
-    cmLost(model);
-    refresh();
-    followStatus().then(function () { if (gone) return; inquiries(); newRows(); });
+  #soon() {
+    if (this.#timer) return;
+    this.#timer = this.clock.setTimeout(() => {
+      this.#timer = null;
+      this.#followStatus().then(() => {
+        if (this.disposed) return;
+        this.#inquiries();
+        this.#newRows();
+      });
+    }, 250);
   }
-  function rowsSoon() { if (rowTimer) return; rowTimer = setTimeout(function () { rowTimer = null; newRows(); }, 60); }
+  #rowsSoon() {
+    if (this.#rowTimer) return;
+    this.#rowTimer = this.clock.setTimeout(() => {
+      this.#rowTimer = null;
+      this.#newRows();
+    }, 60);
+  }
 
-  // SEND / STOP / CLEAR
-  function submit(force) {
-    var typed = text.value.trim();
-    if (!typed) return;
-    text.value = "";
-    text.style.height = "";
-    model.draft = "";
-    cmFollow(model);
-    drawDown();
-    var q = cmQueue(model, typed);
-    var b = bubble("user", typed, "");
-    b.classList.add("queued");
-    queue.appendChild(b);
-    qel.set(q, b);
-    refresh();
-    var drop = function () { cmUnqueue(model, q); unqueued([q]); refresh(); };
-    // the ack names the stored row: the send settles when that row is read (it may be read already,
-    // or while this view is not mounted: the model holds the entry)
-    call(sendArgs(typed, me, force === true)).then(function (r) {
-      if (r && typeof r.error === "string") {
-        cmUnqueue(model, q);
-        if (gone) return;
-        notice("✕ " + r.error + (typeof r.hint === "string" && r.hint ? " — " + r.hint : ""), "error");
-        drop();
-        return;
-      }
-      var settled = cmAcked(model, q, r ? r.re : undefined);
-      if (gone) return;
-      // the stored row is read now (or drawn again) whatever the agent is doing: no event may come
-      if (settled) { unqueued([q]); model.stale = true; refresh(); }
-      rowsSoon();
-    }).catch(function (e) { cmUnqueue(model, q); if (!gone) { notice("✕ " + e.message, "error"); drop(); } });
-  }
-  function stop() { call({ type: "stop" }); }
-  // the button sends while the composer holds text; with none it stops a running call
-  $("send").onclick = function () { if (cmSendAction(text.value, model.inflight !== null) === "stop") stop(); else submit(); };
-  $("sendnow").onclick = function () { submit(true); };
-  $("stop").onclick = stop;
-  text.addEventListener("keydown", function (e) { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); submit(); } });
-  text.addEventListener("input", function () { model.draft = text.value; text.style.height = "auto"; text.style.height = Math.min(text.scrollHeight, 140) + "px"; });
-  var onKey = function (e) { if (e.key === "Escape" && model.inflight) { e.preventDefault(); stop(); } };
-  window.addEventListener("keydown", onKey);
-  $("clear").onclick = function () {
-    call({ type: "context_clear", why: "cleared from the chat" }).then(function (r) {
-      if (gone) return;
-      if (r && typeof r.error === "string") notice("✕ " + r.error, "error");
-      else notice("— cleared: a new thread starts here (the earlier one is kept, recall pages back) —");
+  /** THE PAGE'S RECONNECT (#1244): the socket came back or live events were dropped: whatever the
+   *  view held of a running call is not known, rows may be missing; it reads all of it again. */
+  resync() {
+    if (this.disposed) return;
+    this.st.cmLost(this.model);
+    this.#bump();
+    this.#followStatus().then(() => {
+      if (this.disposed) return;
+      this.#inquiries();
+      this.#newRows();
     });
-  };
+  }
 
-  // the transcript from the stored rows: the newest `keep`, their kept thoughts and whole texts
-  var keepRows = 300;
-  async function drawHistory(keep) {
-    keepRows = keep;
-    model.stale = false;
-    var tl = await historyTail(call, keep);
-    if (gone) return false;
-    var long = tl.rows.some(function (m) { return typeof m.bytes === "number" && m.bytes > CUT; });
-    var head = long || tl.rows.some(function (m) { return m.has_thinking === true; })
-      ? await readHead(function (p) { return call(p).catch(function () { return null; }); }, 200, firstId(tl.rows)) : [];
-    if (gone) return false;
-    // the rows read settle the queued sends they hold (their stored rows are drawn below)
-    unqueued(cmSeen(model, tl.rows, rowPerson));
-    drawCost();
-    // this view's running call keeps what it drew live: its rows are not stored yet
-    var kept = live.filter(function (n) { return n.parentNode === dialog; });
-    var keptTail = tail && kept[kept.length - 1] === tail.box ? tail : null;
-    tail = null;
-    var kids = Array.prototype.slice.call(dialog.children, 1);
-    kids.forEach(function (k) { if (k !== statusEl && kept.indexOf(k) < 0) { release(k); k.remove(); } });
-    drawItems(shapeRows(tl.rows, thoughtsOf(head), textsOf(head), AGENT));
-    answered.forEach(push);
-    Object.keys(shown).forEach(function (re) { if (answered.indexOf(shown[re]) < 0) push(shown[re]); });
-    kept.forEach(push);
-    tail = keptTail;
-    cmDrawn(model, firstId(tl.rows) === undefined ? undefined : firstId(tl.rows) + 1, tl.lastId);
-    drawLive();
-    drawDown();
-    var more = $("earlier");
-    more.hidden = tl.earlier <= 0;
-    more.textContent = "Earlier: " + tl.earlier + " message" + (tl.earlier === 1 ? "" : "s");
-    more.disabled = false;
+  // THE COMPOSER
+  /** The composer holds `text` (the model keeps it while the view is away). */
+  typed(text) {
+    if (this.model.draft === text) return;
+    this.model.draft = text;
+    this.#bump();
+  }
+  /** The send button: it sends while the composer holds text; with none it stops a running call. */
+  press() {
+    if (this.st.cmSendAction(this.model.draft, this.model.inflight !== null) === "stop") this.stop();
+    else this.submit();
+  }
+  /** Send the composer's text (`force`: cut the reply in flight, #1103). The ack names the stored
+   *  row: the send settles when that row is read (it may be read already, or while this view is not
+   *  mounted: the model holds the entry). */
+  submit(force) {
+    const m = this.model, st = this.st;
+    const typed = m.draft.trim();
+    if (!typed) return;
+    m.draft = "";
+    st.cmFollow(m);
+    const q = st.cmQueue(m, typed);
+    this.#bump();
+    const drop = () => {
+      st.cmUnqueue(m, q);
+      this.#bump();
+    };
+    this.#call(sendArgs(typed, this.me, force === true))
+      .then((r) => {
+        if (r && typeof r.error === "string") {
+          st.cmUnqueue(m, q);
+          if (this.disposed) return;
+          this.#notice("✕ " + r.error + (typeof r.hint === "string" && r.hint ? " — " + r.hint : ""), "error");
+          drop();
+          return;
+        }
+        const settled = st.cmAcked(m, q, r ? r.re : undefined);
+        if (this.disposed) return;
+        // the stored row is read now (or drawn again) whatever the agent is doing: no event may come
+        if (settled) {
+          m.stale = true;
+          this.#bump();
+        }
+        this.#rowsSoon();
+      })
+      .catch((e) => {
+        st.cmUnqueue(m, q);
+        if (!this.disposed) {
+          this.#notice("✕ " + e.message, "error");
+          drop();
+        }
+      });
+  }
+  stop() {
+    this.#call({ type: "stop" });
+  }
+  /** Escape stops this view's running call; true when it did. */
+  escape() {
+    if (!this.model.inflight) return false;
+    this.stop();
     return true;
   }
-  $("earlier").onclick = function () {
-    if (busy()) return;
-    $("earlier").disabled = true;
-    drawHistory(keepRows + 300).catch(function (e) { if (!gone) notice("✕ " + (e && e.message ? e.message : e), "error"); });
-  };
-  // BOOT: head, history, live snapshot, then the watch
-  async function boot() {
-    off = ctx.agent.on(onEvent);
-    // the page's reconnect (#1244) and the model's own: the draft and the queued sends come back drawn
-    offBack = ctx.page.onReconnect(resync);
-    text.value = model.draft;
-    model.queued.forEach(function (q) {
-      var b = bubble("user", q.text, "");
-      b.classList.add("queued");
-      queue.appendChild(b);
-      qel.set(q, b);
+  /** A new thread: nothing is deleted, the earlier one stays recallable. */
+  clear() {
+    this.#call({ type: "context_clear", why: "cleared from the chat" }).then((r) => {
+      if (this.disposed) return;
+      if (r && typeof r.error === "string") this.#notice("✕ " + r.error, "error");
+      else this.#notice("— cleared: a new thread starts here (the earlier one is kept, recall pages back) —");
     });
-    var rf = await ctx.agent.reflect();
-    if (gone) return;
-    title = s(rf, "display_name") || s(rf, "id") || AGENT;
-    var ln = o(rf, "line_summary");
-    if (typeof ln.text === "string" && typeof ln.ts === "number") { model.line = { text: ln.text, ts: ln.ts }; drawState(); }
-    $("name").textContent = title;
-    text.placeholder = "Message " + title;
-    var prov = s(rf, "provider_id");
-    if (!prov) notice("No model set", "warn");
-    if (!(await drawHistory(300))) return;
-    // scrolled up when the view went: the same place again
-    if (!model.following) dialog.scrollTop = model.scroll;
-    var snap = await call({ type: "status", client_id: me });
-    if (gone) return;
-    if (snap && typeof snap === "object") {
-      var cur = o(snap, "current");
-      model.running = Object.keys(cur).length > 0;
-      if (model.running && cur.is_mine !== true && s(cur, "phase")) phase(s(cur, "phase"));
-      if (cur.is_mine === true) {
-        push(bubble("user", s(cur, "text"), ""));
-        if (s(cur, "text_so_far")) live.push(push(bubble("assistant", s(cur, "text_so_far"), "")));
-        model.inflight = { sendId: s(cur, "send_id") };
-        var lt = o(cur, "last_tool");
-        if (Object.keys(lt).length > 0) tool(lt);
-        phase(s(cur, "phase") || "thinking");
-      }
-      refresh();
-    }
-    inquiries();
   }
-  var off = null, offBack = null, gone = false;
-  boot().catch(function (e) { if (!gone) notice("✕ " + (e && e.message ? e.message : e), "error"); });
 
-  // UNMOUNT: the events, the clock, the timers, the key and the cards go with the frame
-  return function () {
-    gone = true;
-    if (typeof off === "function") off();
-    if (typeof offBack === "function") offBack();
-    clearInterval(clock);
-    if (timer) clearTimeout(timer);
-    if (rowTimer) clearTimeout(rowTimer);
+  // FOLLOWING (#1242): at the last message new rows keep the view at the end; scrolled up they do not
+  scrolled(top, height, client) {
+    this.st.cmScrolled(this.model, top, height, client);
+    this.#bump();
+  }
+  /** The down control: back to the end, following again. */
+  down() {
+    this.st.cmFollow(this.model);
+    this.#bump();
+  }
+
+  /** Mount embedded agent `agent`'s own renderer in `el` (the page's); returns its unmount. */
+  mountCard(agent, el) {
+    return this.page.mount(agent, el);
+  }
+
+  // the transcript from the stored rows: the newest `keep`, their kept thoughts and whole texts
+  async #drawHistory(keep) {
+    const m = this.model, st = this.st;
+    this.#keepRows = keep;
+    m.stale = false;
+    const tl = await historyTail((p) => this.#call(p), keep);
+    if (this.disposed) return false;
+    const long = tl.rows.some((r) => typeof r.bytes === "number" && r.bytes > CUT);
+    const head =
+      long || tl.rows.some((r) => r.has_thinking === true)
+        ? await readHead((p) => this.#call(p).catch(() => null), 200, firstId(tl.rows))
+        : [];
+    if (this.disposed) return false;
+    // the rows read settle the queued sends they hold (their stored rows are drawn below)
+    st.cmSeen(m, tl.rows, (r) => this.#rowPerson(r));
+    // this view's running call keeps what it drew live: its rows are not stored yet
+    const list = this.entries.peek();
+    const kept = this.#live.filter((e) => list.includes(e));
+    const keptTail = this.#tail && kept[kept.length - 1] === this.#tail ? this.#tail : null;
+    const open = Object.keys(this.#shown)
+      .map((re) => this.#shown[re])
+      .filter((e) => !this.#answered.includes(e));
+    const first = firstId(tl.rows);
+    st.cmDrawn(m, first === undefined ? undefined : first + 1, tl.lastId);
+    batch(() => {
+      this.entries.value = this.#entriesOf(shapeRows(tl.rows, thoughtsOf(head), textsOf(head), this.id, st.passCost)).concat(this.#answered, open, kept);
+      this.earlier.value = { n: tl.earlier, disabled: false };
+      this.#bump();
+    });
+    this.#tail = keptTail;
+    return true;
+  }
+  /** The earlier control: 300 rows more (not while a call of this view runs). */
+  more() {
+    if (this.#busy()) return;
+    this.earlier.value = { n: this.earlier.peek().n, disabled: true };
+    this.#drawHistory(this.#keepRows + 300).catch((e) => {
+      if (!this.disposed) this.#notice("✕ " + (e && e.message ? e.message : e), "error");
+    });
+  }
+
+  // BOOT: the watch, head, history, live snapshot, then the questions
+  async #boot() {
+    const m = this.model;
+    this.own(this.agent.on((p) => this.heard(p)));
+    // the page's reconnect (#1244); the draft and the queued sends come back drawn from the model
+    this.own(this.page.onReconnect(() => this.resync()));
+    const rf = await this.agent.reflect();
+    if (this.disposed) return;
+    this.name.value = str(rf, "display_name") || str(rf, "id") || this.id;
+    const ln = obj(rf, "line_summary");
+    if (typeof ln.text === "string" && typeof ln.ts === "number") {
+      m.line = { text: ln.text, ts: ln.ts };
+      this.#bump();
+    }
+    if (!str(rf, "provider_id")) this.#notice("No model set", "warn");
+    if (!(await this.#drawHistory(300))) return;
+    // scrolled up when the view went: the same place again
+    if (!m.following) this.scrollTo.value = { top: m.scroll };
+    const snap = await this.#call({ type: "status", client_id: this.me });
+    if (this.disposed) return;
+    if (snap && typeof snap === "object") {
+      const cur = obj(snap, "current");
+      m.running = Object.keys(cur).length > 0;
+      if (m.running && cur.is_mine !== true && str(cur, "phase")) this.#phase(str(cur, "phase"));
+      if (cur.is_mine === true) {
+        this.#push({ kind: "msg", role: "user", text: str(cur, "text"), meta: "", muted: false, cost: "" });
+        if (str(cur, "text_so_far")) this.#live.push(this.#push({ kind: "msg", role: "assistant", text: str(cur, "text_so_far"), meta: "", muted: false, cost: "" }));
+        m.inflight = { sendId: str(cur, "send_id") };
+        const lt = obj(cur, "last_tool");
+        if (Object.keys(lt).length > 0) this.#tool(lt);
+        this.#phase(str(cur, "phase") || "thinking");
+      }
+      this.#bump();
+    }
+    this.#inquiries();
+  }
+}
+
+// THE VIEW: the frame's markup, drawn from the VM by a few effects; the transcript keeps one node
+// per entry (its DOM cache), so a redraw moves nothing that stays and a live part keeps its node.
+export function render(root, vm) {
+  const $ = (id) => root.getElementById(id);
+  const dialog = $("dialog"), statusEl = $("livestatus"), down = $("down"), queue = $("queue"), text = $("text");
+  const el = (tag, cls, txt) => {
+    const e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (txt !== undefined) e.textContent = txt;
+    return e;
+  };
+  // a message's words: `code` spans of an agent's text become chips; the text itself stays whole
+  const fill = (node, txt, role) => {
+    node.textContent = "";
+    if (role !== "assistant") {
+      node.textContent = txt;
+      return;
+    }
+    codeSpans(txt).forEach((sp) => {
+      if (!sp.code) {
+        node.append(document.createTextNode(sp.text));
+        return;
+      }
+      const c = el("code", "", sp.text);
+      c.dataset.part = "code";
+      node.append(c);
+    });
+  };
+  const bubble = (role, txt, meta, muted, cost) => {
+    const w = el("div", "who " + role + (muted ? " muted" : "")), m = el("div", "msg");
+    m.dataset.part = "msg:" + role;
+    if (meta) w.appendChild(el("div", "meta", meta));
+    fill(m, txt, role);
+    w.appendChild(m);
+    if (cost) {
+      const pc = el("div", "pass-cost", cost);
+      pc.dataset.part = "pass-cost";
+      w.appendChild(pc);
+    }
+    return w;
+  };
+
+  // one node per entry, and what ends with it (its effect, an embedded card's unmount)
+  const msgNode = (e) => {
+    const w = bubble(e.role, e.live ? "" : e.text, e.meta, e.muted === true, e.cost);
+    if (!e.live) return { node: w };
+    const m = w.querySelector(".msg");
+    const off = effect(() => {
+      fill(m, e.text.value, "assistant");
+      const why = e.notSent.value;
+      if (why) {
+        m.classList.add("not-sent");
+        m.title = "not sent — " + why;
+      }
+    });
+    return { node: w, off: off };
+  };
+  const thinkNode = (e) => {
+    const d = el("details", "think" + (e.live ? " live" : "")), tb = el("div", "body", e.live ? "" : e.text);
+    d.dataset.part = "think";
+    tb.dataset.part = "think-body";
+    const sum = el("summary", "", e.live ? "" : "thought · " + e.text.length + " chars" + (e.cut > 0 ? " (+" + e.cut + " cut)" : ""));
+    d.append(sum, tb);
+    if (!e.live) return { node: d };
+    const off = effect(() => {
+      tb.textContent = e.text.value;
+      sum.textContent = e.summary.value;
+      const busy = e.busy.value;
+      if (busy) d.classList.add("live");
+      else d.classList.remove("live");
+      d.setAttribute("aria-busy", busy ? "true" : "false");
+    });
+    return { node: d, off: off };
+  };
+  const toolsNode = (e) => {
+    const box = el("details", "tools"), sum = el("summary"), body = el("div");
+    box.dataset.part = "tools";
+    box.append(sum, body);
+    const off = effect(() => {
+      e.rev.value;
+      const title = groupTitle(e);
+      sum.textContent = "";
+      const tn = el("span", "n", title.n), tv = el("span", "verbs", title.verbs);
+      tn.dataset.part = "tools-name";
+      tv.dataset.part = "tools-verbs";
+      sum.append(tn, tv);
+      body.textContent = "";
+      e.calls.forEach((c) => {
+        const row = el("div", "call");
+        row.dataset.part = "tool-call";
+        row.appendChild(el("div", "ct" + (c.reply === null ? " run" : ""), (c.target ? c.target + " " : "") + c.verb));
+        if (c.args) toolText(el, c.args).forEach((n) => row.appendChild(n));
+        if (c.reply !== null) toolText(el, c.reply).forEach((n) => row.appendChild(n));
+        body.appendChild(row);
+      });
+    });
+    return { node: box, off: off };
+  };
+  // a CARD: the embedded agent drawn by its own renderer, mounted by the page
+  const cardNode = (e) => {
+    const c = el("div", "card"), head = el("div", "ch"), cb = el("div", "cb");
+    c.dataset.agent = e.agent;
+    c.dataset.part = "card";
+    head.append(el("span", "k", "embedded"), el("span", "id", e.agent));
+    c.append(head, cb);
+    let unmount = null;
+    try {
+      unmount = vm.mountCard(e.agent, cb);
+    } catch (err) {
+      cb.append(el("div", "notice error", "✕ " + (err && err.message ? err.message : err)));
+    }
+    return {
+      node: c,
+      off: () => {
+        try {
+          if (typeof unmount === "function") unmount();
+        } catch (err) {}
+      },
+    };
+  };
+  const inquiryNode = (e) => {
+    const q = e.q;
+    const card = el("section", "inq"), row = el("div", "row"), st = el("div", "st"), qq = el("div", "q", q.text);
+    card.dataset.part = "inquiry";
+    qq.dataset.part = "inquiry-question";
+    st.dataset.part = "inquiry-status";
+    card.dataset.state = "open";
+    card.append(el("div", "k", "Question for you"), qq, row, st);
+    const controls = [];
+    const button = (label, fn, primary) => {
+      const b = el("button", primary ? "primary" : "", label);
+      b.dataset.part = "inquiry-option";
+      b.type = "button";
+      b.onclick = fn;
+      controls.push(b);
+      return b;
+    };
+    if (q.kind === "confirm") row.append(button("Yes", () => vm.answer(e, true, "yes"), true), button("No", () => vm.answer(e, false, "no")));
+    else if (q.kind === "single") q.options.forEach((x) => row.append(button(x.label, () => vm.answer(e, x.value, x.label))));
+    else if (q.kind === "multi") {
+      const picks = [];
+      q.options.forEach((x) => {
+        const l = el("label"), c = el("input");
+        c.type = "checkbox";
+        c.value = x.value;
+        picks.push(c);
+        controls.push(c);
+        l.append(c, " " + x.label);
+        row.append(l);
+      });
+      row.append(button("Answer", () => vm.answerPicked(e, picks.filter((c) => c.checked).map((c) => c.value)), true));
+    }
+    if (q.kind !== "confirm" && q.kind !== "multi") {
+      const inp = el("input");
+      inp.type = "text";
+      inp.placeholder = q.kind === "single" ? "Or answer in your own words" : "Your answer";
+      inp.setAttribute("aria-label", "Your answer");
+      controls.push(inp);
+      const go = () => vm.answerTyped(e, inp.value);
+      inp.onkeydown = (ev) => {
+        if (ev.key === "Enter") go();
+      };
+      const free = el("div", "free");
+      const gb = button("Answer", go);
+      gb.dataset.part = "inquiry-answer";
+      free.append(inp, gb);
+      row.append(free);
+    }
+    const off = effect(() => {
+      const state = e.state.value;
+      st.textContent = e.status.value;
+      controls.forEach((b) => {
+        b.disabled = state === "sending";
+      });
+      if (state === "answered") {
+        card.classList.add("answered");
+        card.dataset.state = "answered";
+        row.textContent = "";
+      }
+    });
+    return { node: card, off: off };
+  };
+  const make = (e) =>
+    untracked(() =>
+      e.kind === "msg" ? msgNode(e)
+      : e.kind === "think" ? thinkNode(e)
+      : e.kind === "tools" ? toolsNode(e)
+      : e.kind === "card" ? cardNode(e)
+      : e.kind === "inquiry" ? inquiryNode(e)
+      : { node: el("div", "notice" + (e.cls ? " " + e.cls : ""), e.text) },
+    );
+  const nodes = new Map();
+  const drop = (n) => {
+    if (n.off) n.off();
+    n.node.remove();
+  };
+
+  const offs = [
+    // THE TRANSCRIPT: entries in order after the earlier control; the live status row stays the last
+    effect(() => {
+      const list = vm.entries.value;
+      untracked(() => {
+        const want = new Set(list);
+        nodes.forEach((n, e) => {
+          if (want.has(e)) return;
+          nodes.delete(e);
+          drop(n);
+        });
+        let at = 1;
+        list.forEach((e) => {
+          let n = nodes.get(e);
+          if (!n) {
+            n = make(e);
+            nodes.set(e, n);
+          }
+          if (dialog.children[at] !== n.node) dialog.insertBefore(n.node, dialog.children[at] || null);
+          at++;
+        });
+        if (dialog.children[dialog.children.length - 1] !== statusEl) dialog.appendChild(statusEl);
+      });
+    }),
+    // THE HEAD, the composer's buttons, the live status row (#1250), the down control (#1242)
+    effect(() => {
+      const h = vm.head.value;
+      const badge = $("badge"), pill = $("state"), cost = $("cost");
+      badge.dataset.state = h.state;
+      badge.textContent = h.glyph;
+      badge.hidden = h.state === "idle";
+      pill.dataset.state = h.state;
+      pill.dataset.phase = h.phase;
+      pill.dataset.reason = h.reason;
+      pill.textContent = h.label;
+      pill.hidden = h.label === "";
+      cost.textContent = h.cost;
+      cost.hidden = h.cost === "";
+      $("stop").hidden = !h.stop;
+      $("sendnow").hidden = !h.sendNow;
+      statusEl.textContent = h.status;
+      statusEl.hidden = h.status === "";
+      down.hidden = !h.down;
+      // following: at the last message the view stays at the end
+      if (!h.down) dialog.scrollTop = dialog.scrollHeight;
+    }),
+    effect(() => {
+      $("name").textContent = vm.name.value;
+      text.placeholder = vm.placeholder.value;
+    }),
+    // THE COMPOSER: the model's draft (a sent one empties it)
+    effect(() => {
+      const d = vm.draft.value;
+      if (text.value === d) return;
+      text.value = d;
+      if (d === "") text.style.height = "";
+    }),
+    // MY QUEUED SENDS: one bubble each until its stored row is read
+    (() => {
+      const qnodes = new Map();
+      return effect(() => {
+        const qs = vm.queue.value;
+        untracked(() => {
+          qnodes.forEach((n, q) => {
+            if (qs.includes(q)) return;
+            qnodes.delete(q);
+            n.remove();
+          });
+          qs.forEach((q) => {
+            let n = qnodes.get(q);
+            if (!n) {
+              n = bubble("user", q.text, "");
+              n.classList.add("queued");
+              qnodes.set(q, n);
+            }
+            queue.appendChild(n);
+          });
+        });
+      });
+    })(),
+    effect(() => {
+      const e = vm.earlier.value, more = $("earlier");
+      more.hidden = e.n <= 0;
+      more.textContent = "Earlier: " + e.n + " message" + (e.n === 1 ? "" : "s");
+      more.disabled = e.disabled;
+    }),
+    // scrolled up when the view went: the same place again
+    effect(() => {
+      const t = vm.scrollTo.value;
+      if (t) dialog.scrollTop = t.top;
+    }),
+  ];
+
+  dialog.addEventListener("scroll", () => vm.scrolled(dialog.scrollTop, dialog.scrollHeight, dialog.clientHeight));
+  down.onclick = () => vm.down();
+  $("send").onclick = () => {
+    vm.typed(text.value);
+    vm.press();
+  };
+  $("sendnow").onclick = () => {
+    vm.typed(text.value);
+    vm.submit(true);
+  };
+  $("stop").onclick = () => vm.stop();
+  $("clear").onclick = () => vm.clear();
+  $("earlier").onclick = () => vm.more();
+  text.addEventListener("keydown", (ev) => {
+    if (ev.key !== "Enter" || ev.shiftKey) return;
+    ev.preventDefault();
+    vm.typed(text.value);
+    vm.submit();
+  });
+  text.addEventListener("input", () => {
+    vm.typed(text.value);
+    text.style.height = "auto";
+    text.style.height = Math.min(text.scrollHeight, 140) + "px";
+  });
+  const onKey = (ev) => {
+    if (ev.key === "Escape" && vm.escape()) ev.preventDefault();
+  };
+  window.addEventListener("keydown", onKey);
+  const follower = new MutationObserver(() => {
+    if (vm.following()) dialog.scrollTop = dialog.scrollHeight;
+  });
+  follower.observe(dialog, { childList: true, subtree: true, characterData: true });
+
+  return () => {
+    offs.forEach((off) => off());
     follower.disconnect();
     window.removeEventListener("keydown", onKey);
-    release(ctx.body);
+    // the cards' renderers unmount with the frame
+    nodes.forEach((n) => {
+      if (n.off) n.off();
+    });
+    nodes.clear();
   };
+}
+
+/** The chat's view in `ctx`, with chat_state's steps (`state`) and a clock: the VM and its view;
+ *  returns the unmount (the model stays with the page). */
+export function attach(ctx, services) {
+  const style = document.createElement("style");
+  style.textContent = (typeof ctx.page.skin === "string" ? ctx.page.skin + "\n" : "") + STYLE;
+  ctx.root.appendChild(style);
+  ctx.body.innerHTML = MARKUP;
+  const vm = new ChatVM({ agent: ctx.agent, id: ctx.id, page: ctx.page, state: services.state, clock: services.clock });
+  const off = render(ctx.root, vm);
+  return () => {
+    off();
+    vm.dispose();
+    style.remove();
+  };
+}
+
+// the page's clock
+var CLOCK = {
+  now: () => Date.now(),
+  setTimeout: (fn, ms) => setTimeout(fn, ms),
+  clearTimeout: (t) => clearTimeout(t),
+  setInterval: (fn, ms) => setInterval(fn, ms),
+  clearInterval: (t) => clearInterval(t),
+};
+
+export function mount(ctx) {
+  // chat_state.js is in front of this text (`chat_bundle.rs`): its steps are the VM's rules
+  return attach(ctx, {
+    state: { cmNew, cmQueue, cmUnqueue, cmAcked, cmSeen, cmDrawn, cmPhase, cmTool, cmLost, cmStatus, cmScrolled, cmFollow, cmDownShown, cmSendAction, passCost, runningCost },
+    clock: CLOCK,
+  });
 }

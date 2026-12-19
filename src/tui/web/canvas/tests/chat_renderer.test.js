@@ -1,21 +1,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
-import vm from "node:vm";
+import * as chatState from "../../../../lib/rust/crates/bundles/fantastic-ai-core/src/chat_state.js";
+import * as renderer from "../../../../lib/rust/crates/bundles/fantastic-ai-core/src/chat_renderer.js";
+import { fakeAgent, fakeClock, fakeKernel, flush } from "./testkit.js";
 
 // THE CHAT RENDERER (#983): an exec job's end message is not the person's bubble; its JSON result is pretty-printed.
 
-const JS = fileURLToPath(new URL("../../../../lib/rust/crates/bundles/fantastic-ai-core/src/chat_renderer.js", import.meta.url));
-const src = readFileSync(JS, "utf8");
-const from = src.indexOf("// pure\n");
-const to = src.indexOf("// end pure");
-assert.ok(from >= 0 && to > from, "the renderer marks its pure block");
-// the state module is put in front of the renderer's own (`chat_bundle.rs`): its names are the renderer's too
-const state = readFileSync(JS.replace("chat_renderer.js", "chat_state.js"), "utf8");
-const ctx = vm.createContext({});
-vm.runInContext(`${state}\n${src.slice(from, to)}\nthis.api = { shapeRows, thoughtsOf, historyTail, readHead, firstId, sendNowShown, sendArgs, toolText };`, ctx);
-const api = ctx.api;
+// the shaping functions; an assistant row's cost is chat_state's `passCost`, as the view-model hands it
+const api = { ...renderer, shapeRows: (rows, thoughts, texts, agent) => renderer.shapeRows(rows, thoughts, texts, agent, chatState.passCost) };
 const plain = (v) => JSON.parse(JSON.stringify(v));
 const row = (id, role, head, source) => ({ id, role, head, kind: "msg", ...(source === undefined ? {} : { attributes: { source } }) });
 
@@ -244,4 +236,133 @@ test("an assistant message carries its pass's cost; an unpriced pass carries non
   const unpriced = { id: 6, role: "assistant", head: "again", kind: "msg", attributes: { cost: { unpriced: true, running: { priced_passes: 1, unpriced_passes: 1 } } } };
   const out = plain(api.shapeRows([priced, unpriced], undefined, undefined, "a"));
   assert.deepEqual(out.map((i) => i["cost"]), ["$0.012", ""]);
+});
+
+// THE CHAT'S VIEW-MODEL (#1100): `ChatVM` over a fake kernel, a fake page and a fake clock; no DOM.
+// The model it steps is the page's (`page.keep`), chat_state.js's steps are handed in.
+
+const { ChatVM } = renderer;
+
+const chatPage = (kernel) => {
+  const page = { kept: null, back: new Set() };
+  page.keep = (make) => (page.kept ??= make());
+  page.answer = (person, re, a) => kernel.answer(person, re, a);
+  page.mount = () => () => {};
+  page.onReconnect = (fn) => {
+    page.back.add(fn);
+    return () => page.back.delete(fn);
+  };
+  return page;
+};
+const makeChat = (replies) => {
+  const kernel = fakeKernel({ replies: { reflect: { id: "lead", display_name: "Lead", provider_id: "p" }, status: { current: null }, inquiries: { inquiries: [] }, rows: { rows: [], next: null }, ...replies } });
+  const page = chatPage(kernel);
+  const clock = fakeClock(1_000_000);
+  const vm = new ChatVM({ agent: fakeAgent(kernel, "lead"), id: "lead", page, state: chatState, clock });
+  return { kernel, page, clock, vm };
+};
+const shownEntries = (vm) => vm.entries.value.map((e) => [e.kind, e.kind === "msg" ? (e.live ? e.text.value : e.text) : e.kind === "inquiry" ? e.q.text : e.kind === "notice" ? e.text : ""]);
+
+test("the view-model boots: reflect, the history, the agent's state, the questions; the head is idle", async () => {
+  const { kernel, vm } = makeChat({ history: { rows: [row(1, "user", "hello"), row(2, "assistant", "hi there")] } });
+  await flush();
+  assert.deepEqual(kernel.sent("lead").map((p) => p.type), ["reflect", "history", "status", "inquiries"]);
+  assert.equal(vm.name.value, "Lead");
+  assert.equal(vm.placeholder.value, "Message Lead");
+  assert.deepEqual(shownEntries(vm), [["msg", "hello"], ["msg", "hi there"]]);
+  assert.deepEqual(vm.head.value, { state: "idle", glyph: "", label: "", phase: "idle", reason: "", cost: "", status: "", stop: false, sendNow: false, down: false });
+});
+
+test("a send is queued, settles by its stored row, and the composer empties (#1245)", async () => {
+  const stored = [];
+  const { kernel, page, vm } = makeChat({ history: () => ({ rows: stored.slice() }), send: { accepted: true, re: 1 } });
+  await flush();
+  vm.typed("plan it");
+  vm.press();
+  assert.deepEqual(vm.queue.value.map((q) => q.text), ["plan it"]);
+  assert.equal(vm.draft.value, "");
+  assert.equal(vm.head.value.stop, true, "a queued send shows Stop");
+  assert.deepEqual(kernel.sent("lead", "send"), [{ type: "send", text: "plan it", client_id: page.kept.me }]);
+  stored.push(row(1, "user", "plan it"));
+  vm.resync();
+  await flush();
+  await flush();
+  assert.deepEqual(vm.queue.value, []);
+  assert.deepEqual(shownEntries(vm), [["msg", "plan it"]]);
+});
+
+test("the send button stops a running call of this view when the composer is empty", async () => {
+  const { kernel, page, vm } = makeChat({ history: { rows: [] }, stop: {} });
+  await flush();
+  kernel.emit("lead", { type: "status", source: "lead", client_id: page.kept.me, phase: "thinking", detail: { send_id: "a" } });
+  assert.deepEqual([vm.head.value.state, vm.head.value.label, vm.head.value.status, vm.head.value.sendNow], ["working", "thinking", "thinking…", true]);
+  vm.press();
+  assert.deepEqual(kernel.sent("lead", "stop"), [{ type: "stop" }]);
+  assert.equal(vm.escape(), true, "Escape stops it too");
+});
+
+test("a live thought streams into its entry and is summed up with its time at its end", async () => {
+  const { kernel, page, clock, vm } = makeChat({ history: { rows: [] } });
+  await flush();
+  const ev = (p) => kernel.emit("lead", { source: "lead", client_id: page.kept.me, ...p });
+  ev({ type: "part_start", kind: "thinking", stream_id: "t" });
+  ev({ type: "part_delta", stream_id: "t", text: "who " });
+  ev({ type: "part_delta", stream_id: "t", text: "first" });
+  const [e] = vm.entries.value;
+  assert.deepEqual([e.kind, e.text.value, e.busy.value, e.summary.value], ["think", "who first", true, "thinking"]);
+  clock.tick(2500);
+  ev({ type: "part_end", stream_id: "t" });
+  assert.deepEqual([e.busy.value, e.summary.value], [false, "thought for 2.5s"]);
+  ev({ type: "part_start", kind: "thinking", stream_id: "u" });
+  ev({ type: "part_end", stream_id: "u" });
+  assert.equal(vm.entries.value.length, 1, "an empty thought leaves no entry");
+  ev({ type: "part_start", kind: "text", stream_id: "x" });
+  ev({ type: "part_delta", stream_id: "x", text: "half" });
+  ev({ type: "part_abort", stream_id: "x", reason: "stopped" });
+  assert.equal(vm.entries.value[1].notSent.value, "stopped", "an aborted text is marked not sent");
+});
+
+test("a question opens a card; the answer is the page's call on the person, and the card shows it", async () => {
+  let open = [{ re: 4, text: "which one?", kind: "single", options: ["a", { value: "b", label: "Bee" }], ts: 280 }];
+  const { kernel, vm } = makeChat({ history: { rows: [] }, inquiries: () => ({ inquiries: open }), answer_inquiry: { ok: true } });
+  await flush();
+  const [card] = vm.entries.value;
+  assert.deepEqual(card.q, { re: 4, kind: "single", text: "which one?", options: [{ value: "a", label: "a" }, { value: "b", label: "Bee" }] });
+  assert.equal(vm.head.value.label, "asks you · 12 min");
+  assert.equal(vm.head.value.status, "asks you");
+  open = [];
+  vm.answer(card, "b", "Bee");
+  assert.equal(card.state.value, "sending");
+  vm.answer(card, "a", "a");
+  await flush();
+  await flush();
+  assert.deepEqual(kernel.sent("__PERSON__"), [{ type: "answer_inquiry", re: 4, answer: "b" }], "one answer, on the person's agent");
+  assert.deepEqual([card.state.value, card.status.value], ["answered", "✓ you answered: Bee"]);
+  assert.deepEqual(vm.entries.value, [card], "the answered card stays");
+  assert.equal(vm.head.value.state, "idle");
+});
+
+test("a refused answer opens the card again with the reason", async () => {
+  const { vm } = makeChat({ history: { rows: [] }, inquiries: { inquiries: [{ re: 2, text: "ok?", kind: "confirm" }] }, answer_inquiry: { error: "closed" } });
+  await flush();
+  const [card] = vm.entries.value;
+  vm.answerTyped(card, "   ");
+  assert.equal(card.state.value, "open", "an empty typed answer sends nothing");
+  vm.answer(card, true, "yes");
+  await flush();
+  assert.deepEqual([card.state.value, card.status.value], ["open", "✕ closed"]);
+});
+
+test("dispose ends the watch, the reconnect hook and the clock; a reply after it changes nothing", async () => {
+  const kernel = fakeKernel();
+  const page = chatPage(kernel);
+  const clock = fakeClock(0);
+  const vm = new ChatVM({ agent: fakeAgent(kernel, "lead"), id: "lead", page, state: chatState, clock });
+  assert.deepEqual([kernel.watching("lead"), page.back.size, clock.pending()], [1, 1, 1]);
+  vm.dispose();
+  assert.deepEqual([kernel.watching("lead"), page.back.size, clock.pending()], [0, 0, 0]);
+  kernel.resolve("reflect", { id: "lead", display_name: "Late" });
+  await flush();
+  assert.equal(vm.name.value, "");
+  assert.deepEqual(kernel.sent("lead").map((p) => p.type), ["reflect"]);
 });

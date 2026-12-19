@@ -1,22 +1,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
-import vm from "node:vm";
+import * as api from "../../../../lib/rust/crates/bundles/fantastic-ai-core/src/chat_state.js";
 
 // THE CHAT VIEW'S STATE (#1251): the model and its pure steps, run with no DOM. The cases of
 // #1244 (stale after a reconnect), #1245 (a queued send settles by its stored row), #1249 (the
 // queue and the draft are in the model), #1250 (the live status row) and #1242 following.
 
-const JS = fileURLToPath(new URL("../../../../lib/rust/crates/bundles/fantastic-ai-core/src/chat_state.js", import.meta.url));
-const src = readFileSync(JS, "utf8");
-const from = src.indexOf("// state\n");
-const to = src.indexOf("// end state");
-assert.ok(from >= 0 && to > from, "the state module marks its block");
-const ctx = vm.createContext({ JSON, Object });
-vm.runInContext(`${src}\nthis.api = { cmNew, cmQueue, cmUnqueue, cmAcked, cmSeen, cmDrawn, cmPhase, cmTool, cmStale, cmLost, cmStatus, cmScrolled, cmFollow, cmDownShown, cmSendAction, passCost, runningCost, usdText };`, ctx);
-const api = ctx.api
-;
 const texts = (r) => (typeof r["head"] === "string" ? (r["head"]) : null);
 const row = (id, role, head) => ({ id, role, head });
 

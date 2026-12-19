@@ -20,18 +20,10 @@ fn renderer_is_declared() {
         "\"who \"",
         "\"inq\"",
         "\"tools\"",
-        "ctx.agent.call",
-        "ctx.agent.reflect()",
-        "ctx.agent.on",
-        "ctx.page.mount",
     ] {
         assert!(source.contains(kept), "the renderer keeps {kept}");
     }
     assert!(!source.contains("fantastic."), "no page global: only ctx");
-    assert!(
-        source.contains("// pure\n") && source.contains("// end pure"),
-        "the pure block the logic tests read"
-    );
 }
 
 /// #983: an exec job's end message is drawn muted (not the person's bubble) with its JSON pretty-printed;
@@ -41,38 +33,15 @@ fn exec_end_message_is_muted_and_formatted() {
     let source = AiChatBundle
         .renderer(&Map::new())
         .expect("the chat has a renderer");
-    for kept in [
-        "[exec job ",
-        "JSON.stringify(v, null, 2)",
-        ".who.muted .msg",
-        "muted: true",
-        "(muted ? \" muted\" : \"\")",
-        "it.muted === true",
-    ] {
-        assert!(source.contains(kept), "the renderer keeps {kept}");
-    }
-}
-
-/// #994: a gone view does nothing more, and a redraw during this view's own call keeps what
-/// that call drew live; the behaviour is run in src/tui/web/canvas/tests/chat_view_live.test.js,
-/// this keeps the renderer's parts.
-#[test]
-fn gone_view_stops_and_redraw_keeps_live_parts() {
-    let source = AiChatBundle
-        .renderer(&Map::new())
-        .expect("the chat has a renderer");
-    for kept in [
-        "if (gone || !p || typeof p !== \"object\") return;",
-        "live.push(node);",
-        "kept.forEach(push);",
-    ] {
+    for kept in ["[exec job ", ".who.muted .msg"] {
         assert!(source.contains(kept), "the renderer keeps {kept}");
     }
 }
 
 /// #1251: the chat view's state is its own module, served in front of the renderer; the view takes its
 /// model from the page, registers for the page's reconnect, and draws the status row and the down control
-/// from it. The behaviour is run in src/tui/web/canvas/tests/chat_state.test.js and chat_view_live.test.js.
+/// from it. The behaviour is run in src/tui/web/canvas/tests/chat_state.test.js, chat_renderer.test.js
+/// (the view-model) and chat_view_live.test.js; this keeps the order and the parts.
 #[test]
 fn chat_state_module_is_served_with_the_renderer() {
     let source = AiChatBundle
@@ -85,20 +54,9 @@ fn chat_state_module_is_served_with_the_renderer() {
         .find("export function mount(ctx)")
         .expect("the renderer's mount");
     assert!(state < mount, "the state comes before the renderer");
-    for kept in [
-        "ctx.page.keep(",
-        "ctx.page.onReconnect(",
-        "cmSeen(model",
-        "cmStatus(model)",
-        "data-part=\"down\"",
-        "\"live-status\"",
-    ] {
+    for kept in ["data-part=\"down\"", "\"live-status\""] {
         assert!(source.contains(kept), "the renderer keeps {kept}");
     }
-    assert!(
-        !source.contains("soft && pending"),
-        "a redraw never waits for a queued send"
-    );
 }
 
 /// The chat's ratatui view parses, draws the conversation it is given, shows the pass it
