@@ -27,6 +27,11 @@ export function socketUrl(loc, canvas) {
 const OPEN = 1;
 const CUT = { error: "the page's socket closed before the answer came", reason: "transport_error", hint: "the page reconnects on its own; send it again" };
 
+/** A reply the page reads again on its next (re)connect, never a refusal to show: the socket
+ *  closed before the answer came (`transport_error`), or the kernel is shutting down
+ *  (`draining`), so the socket closes next and the reconnect reads it again. */
+export const readAgain = (r) => r !== null && typeof r === "object" && (r["reason"] === "transport_error" || r["reason"] === "draining");
+
 /** A reply's data is the ACK of a launched call (its result comes as the settle). */
 const isAck = (d) => {
   const r = d;

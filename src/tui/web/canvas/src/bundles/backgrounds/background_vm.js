@@ -1,4 +1,5 @@
 import { ViewModel, computed, signal } from "../../client/vm.js";
+import { readAgain } from "../../client/ws.js";
 import { DEFAULT_BACKGROUND, sourceNamed } from "./stock.js";
 
 // THE PAGE'S BACKGROUND (#1100, MVVM; its agent #845): one view-model the entrypoint owns, drawn
@@ -9,7 +10,9 @@ import { DEFAULT_BACKGROUND, sourceNamed } from "./stock.js";
 //   inputs     name (the agent's pick: "" until it answers), web (the skin's backdrop is the
 //              page's own: a native one shows the window's material, and no background is drawn)
 //   outputs    shown: {background: drawn | none, source}
-//   commands   read() (the agent's reflect again: on its `agent_updated`), backdrop(web)
+//   commands   read() (the agent's reflect again: on its `agent_updated` and on each reconnect; a
+//              read the socket cut off, or a draining kernel refused, keeps what is drawn),
+//              backdrop(web)
 //   services   kernel (reflect, watch), id (the background agent's; null: none, nothing drawn)
 
 /** What the background canvas draws: `drawn` (and its source) under a web backdrop once there is a source, else `none` (no source). */
@@ -47,6 +50,12 @@ export class BackgroundVM extends ViewModel {
 
   /** The agent's reflect: the name it picks. A name the page's list lacks is said, and the one drawn stays. */
   took(reply) {
+    if (readAgain(reply)) {
+      // the socket dropped before the agent answered, or the kernel is shutting down (the socket
+      // drops next): the reconnect reads it again; the background drawn stays
+      console.warn(`[background] the background agent ${this.id} was not reached (${reply["error"]}); reading it again on reconnect`);
+      return null;
+    }
     const name = pickedOf(reply);
     if (name === null) return `the background agent ${this.id} answered no pick: ${JSON.stringify(reply?.error ?? reply)}`;
     if (sourceNamed(name) === null) return `no background ${name} in the page's list`;

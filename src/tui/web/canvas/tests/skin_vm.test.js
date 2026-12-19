@@ -106,3 +106,19 @@ test("a first read the socket cut off draws the backdrop's stock skin, not a ref
   assert.equal(await vm.read(), null);
   assert.equal(vm.name.value, "day");
 });
+
+test("a read a draining kernel refuses is a cut, not a refusal: the skin shown stays, the reconnect reads it again", async () => {
+  const draining = { error: "send: the kernel is draining for shutdown", reason: "draining" };
+  let reply = draining;
+  const kernel = fakeKernel({ replies: { reflect: () => reply } });
+  const vm = new SkinVM({ kernel, id: "skin", backdrop: "web" });
+  assert.equal(await vm.read(), null, "the page draws: no 'could not open' box");
+  assert.equal(vm.name.value, "dark");
+  reply = { skin: "day", stock: STOCK_SKINS };
+  assert.equal(await vm.read(), null);
+  reply = draining;
+  assert.equal(await vm.read(), null);
+  assert.equal(vm.name.value, "day");
+  // any other refusal is said
+  assert.match(vm.took({ error: "gone", reason: "not_found" }), /answered no stock list/);
+});

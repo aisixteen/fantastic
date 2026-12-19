@@ -77,3 +77,15 @@ test("the page's socket came back: the background agent is read again, and what 
   assert.equal(kernel.sent("background", "reflect").length, 2);
   assert.deepEqual(vm.shown.value, { background: "drawn", source: sourceNamed("plasma-waves") });
 });
+
+test("a read the socket cut off, or a draining kernel refused, keeps what is drawn and says no refusal", async () => {
+  let reply = { background: "plasma-waves" };
+  const kernel = fakeKernel({ replies: { reflect: () => reply } });
+  const vm = new BackgroundVM({ kernel, id: "background" });
+  assert.equal(await vm.read(), null);
+  for (const r of [{ error: "cut", reason: "transport_error" }, { error: "send: the kernel is draining for shutdown", reason: "draining" }]) {
+    reply = r;
+    assert.equal(await vm.read(), null, r.reason);
+    assert.deepEqual(vm.shown.value, { background: "drawn", source: sourceNamed("plasma-waves") });
+  }
+});

@@ -1,4 +1,5 @@
 import { ViewModel, batch, computed, signal, untracked } from "../../client/vm.js";
+import { readAgain } from "../../client/ws.js";
 import { STOCK_SKINS } from "./stock.js";
 import { compileSkin } from "./tokens.js";
 
@@ -12,8 +13,9 @@ import { compileSkin } from "./tokens.js";
 //              skin shown); set by the agent's reflect (`took`) and by `pick`
 //   outputs    text (the token block), backdrop (web | native), colorScheme, values
 //   commands   read() (the agent's reflect again: on its `agent_updated` and on each reconnect; a
-//              read the socket cut off draws the backdrop's stock skin from the page's own copy
-//              when none is shown yet, and the next read corrects it), pick(name): the skin
+//              read the socket cut off, or a draining kernel refused, draws the backdrop's stock
+//              skin from the page's own copy when none is shown yet, and the next read corrects
+//              it), pick(name): the skin
 //              named, from the stock list, compiled; a name the list does not hold, or a skin
 //              that does not compile, is refused (said, and the skin shown stays)
 //   services   kernel (reflect, watch), id (the skin agent's), backdrop (this tab's: web or native)
@@ -58,9 +60,10 @@ export class SkinVM extends ViewModel {
 
   /** The agent's reflect: its stock list, and the skin its record picks (none: this tab's backdrop's). */
   took(reply) {
-    if (reply !== null && typeof reply === "object" && reply["reason"] === "transport_error") {
-      // the socket dropped before the agent answered: the reconnect reads it again; until then the
-      // backdrop's stock skin from the page's own copy (a skin shown stays)
+    if (readAgain(reply)) {
+      // the socket dropped before the agent answered, or the kernel is shutting down (the socket
+      // drops next): the reconnect reads it again; until then the backdrop's stock skin from the
+      // page's own copy (a skin shown stays)
       console.warn(`[skin] the skin agent ${this.id} was not reached (${reply["error"]}); reading it again on reconnect`);
       if (untracked(() => this.skin.value) !== null) return null;
       this.stock.value = STOCK_SKINS;
