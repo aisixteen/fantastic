@@ -86,13 +86,37 @@ const MAN: &str = include_str!("docs.md");
 const CANVAS_RENDERER: &str = include_str!("canvas_renderer.js");
 
 /// THE CANVAS'S PRESETS (`presets.yaml`): the records the page makes (a terminal,
-/// a file view) and the ids it names (the sidebar). Parsed when asked; a broken file is
-/// the verb's refusal.
+/// a file view) and the line a file view holds on its bridge. No id: the canvas's own record
+/// names what it consumes ([`consumed`]). Parsed when asked; a broken file is the verb's refusal.
 const PRESETS: &str = include_str!("presets.yaml");
 
 /// [`PRESETS`], parsed.
 fn stock_presets() -> Result<Map<String, Value>, String> {
     serde_yaml::from_str(PRESETS).map_err(|e| format!("presets.yaml: {e}"))
+}
+
+/// The presets as the canvas `rec` gives them (#920): its `sidebar_id` and `programs_id` as
+/// `sidebar` and `programs`, and the file view on its `files_id` with its line there. A field
+/// the record leaves out is left out; the page draws no sidebar, finds no coding agents, or
+/// makes a file view on no bridge.
+fn consumed(mut out: Map<String, Value>, rec: &Map<String, Value>) -> Map<String, Value> {
+    let line = out.remove("file_line").unwrap_or(Value::Null);
+    let named = |k: &str| rec.get(k).and_then(Value::as_str).map(str::to_string);
+    for (field, key) in [("sidebar_id", "sidebar"), ("programs_id", "programs")] {
+        if let Some(id) = named(field) {
+            out.insert(key.into(), json!(id));
+        }
+    }
+    if let (Some(files), Some(file)) = (
+        named("files_id"),
+        out.get_mut("records")
+            .and_then(|r| r.get_mut("file"))
+            .and_then(Value::as_object_mut),
+    ) {
+        file.insert("bridge".into(), json!(files));
+        file.insert("can".into(), json!({ files: line }));
+    }
+    out
 }
 
 /// The memory-store row kind a kept dialog is recorded as (under the canvas's own key).
@@ -129,17 +153,23 @@ impl CanvasBundle {
         })
     }
 
-    /// `presets`: the canvas's presets (`presets.yaml`: the records a pick or a drop makes,
-    /// the sidebar's id, the coding agents' finder's id) and the saved set-ups' default,
+    /// `presets`: the canvas's presets (`presets.yaml`: the records a pick or a drop makes;
+    /// with what its own record names it consumes, [`consumed`]) and the saved set-ups' default,
     /// `preferred` left out when the canvas may not read the saved set-ups (a nested canvas
     /// holds no line on them). It runs nothing: the '+' popup asks the finder itself.
-    async fn presets(host: &Host, done: Done<Value>) {
+    async fn presets(host: &Host, me: &AgentId, done: Done<Value>) {
+        let rec = host
+            .kernel
+            .resolve_target(me.as_str())
+            .map(|a| a.record().meta.clone())
+            .unwrap_or_default();
         fantastic_setup::saved::shelf(
             host,
             cps::done(
                 move |r: Result<fantastic_setup::saved::Shelf, String>| async move {
                     let answer = match stock_presets() {
-                        Ok(mut out) => {
+                        Ok(out) => {
+                            let mut out = consumed(out, &rec);
                             if let Ok(sh) = r {
                                 out.insert("preferred".into(), json!(sh.preferred));
                             }
@@ -1093,7 +1123,7 @@ impl CanvasBundle {
             }
             verbs::Call::Create(a) => Self::create(host, by, me, a.record, a.meta, done).await,
             verbs::Call::Delete(a) => Self::delete(host, by, me, &a.id, done).await,
-            verbs::Call::Presets(_) => Self::presets(host, done).await,
+            verbs::Call::Presets(_) => Self::presets(host, me, done).await,
             verbs::Call::Spawn(mut a) => {
                 let meta = a.meta.take();
                 Self::spawn(host, by, me, a, meta, done).await;
@@ -2324,6 +2354,8 @@ pub(crate) mod create_tests {
     #[tokio::test]
     async fn presets_answers_without_the_saved_set_ups_it_may_not_read() {
         let (h, dir) = host("presets_saved").await;
+        let named = cps::op(&h, "kernel", json!({"type": "update_agent", "id": "canvas_root", "sidebar_id": "left", "programs_id": "finder"})).await;
+        assert!(named.result.get("error").is_none(), "{:?}", named.result);
         let home = cps::op(&h, "kernel", json!({"type": "create_agent", "parent_id": "kernel", "id": fantastic_setup::testing::HOME, "handler_module": fantastic_user_home_store::user_store::HANDLER_MODULE})).await;
         assert!(home.result.get("error").is_none(), "{:?}", home.result);
         let me = AgentId::from("canvas_root");
@@ -2342,7 +2374,7 @@ pub(crate) mod create_tests {
         );
         let r = ask().await.remove(0).result;
         assert!(r.get("preferred").is_some(), "{r}");
-        assert_eq!(r["programs"], json!("programs"));
+        assert_eq!(r["programs"], json!("finder"), "the record's `programs_id`");
         // no line on the saved set-ups: the rest, no `preferred`
         fantastic_kernel::test_support::grant(
             &h.kernel,
@@ -2360,7 +2392,7 @@ pub(crate) mod create_tests {
                 r["sidebar"].clone(),
                 r["records"]["file"]["handler_module"].clone()
             ),
-            (json!("sidebar"), json!("file_bridge.tools"))
+            (json!("left"), json!("file_bridge.tools"))
         );
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -2387,25 +2419,40 @@ pub(crate) mod create_tests {
     }
 
     /// The pages records come from the canvass presets: a terminal is an exec agent with a
-    /// login shell, a file view sits on `files` with its line there, and the sidebar is named.
+    /// login shell, a file view sits on the bridge the canvas's record names with its line
+    /// there, and the sidebar and the finder are the ones its record names (#920).
     #[test]
-    fn the_presets_name_the_pages_records_and_ids() {
-        let p = stock_presets().expect("presets.yaml parses");
+    fn the_presets_name_the_pages_records_and_what_the_canvas_consumes() {
+        let p = consumed(
+            stock_presets().expect("presets.yaml parses"),
+            &serde_json::from_value(
+                json!({"sidebar_id": "left", "programs_id": "finder", "files_id": "project"}),
+            )
+            .expect("a record"),
+        );
         assert_eq!(
             p["records"]["terminal"]["handler_module"],
             json!("exec_bridge.tools")
         );
         assert_eq!(p["records"]["terminal"]["shell"], json!("login"));
-        assert_eq!(p["records"]["file"]["bridge"], json!("files"));
+        assert_eq!(p["records"]["file"]["bridge"], json!("project"));
         assert_eq!(
-            p["records"]["file"]["can"]["files"]["call"],
+            p["records"]["file"]["can"]["project"]["call"],
             json!(["list", "read", "watch_path", "unwatch_path", "watch"])
         );
-        assert_eq!(p["sidebar"], json!("sidebar"));
+        assert_eq!(p["sidebar"], json!("left"));
         assert_eq!(
             p["programs"],
-            json!("programs"),
-            "the coding agents' finder, by its id"
+            json!("finder"),
+            "the coding agents' finder, by the record's id"
+        );
+        assert!(p.get("file_line").is_none(), "{p:?}");
+        let bare = consumed(stock_presets().expect("parses"), &Map::new());
+        assert!(
+            bare.get("sidebar").is_none()
+                && bare.get("programs").is_none()
+                && bare["records"]["file"].get("bridge").is_none(),
+            "a canvas that names none consumes none: {bare:?}"
         );
     }
 }

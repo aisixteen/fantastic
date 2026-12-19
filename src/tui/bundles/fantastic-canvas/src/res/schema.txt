@@ -16,6 +16,15 @@ The file view the system block of its chats is read through (an agent id), named
 @@ record.Record.system_prompt_file
 The system block's file in that view, named with it.
 
+@@ record.Record.sidebar_id
+The agent whose renderer is the page's left column beside it (an agent id, #920).
+
+@@ record.Record.programs_id
+The agent that finds the coding agents on the person's login PATH (an agent id): the page's '+' popup runs its one line when it first opens.
+
+@@ record.Record.files_id
+The project's file bridge a dropped file's view sits on (an agent id).
+
 @@ verb.boot
 The kernel starts the canvas: it checks its state against its children (entries with no child dropped, children with no entry placed) and from here on follows its children's create, update and delete on its own inbox. Idempotent. Answers {following: true}.
 

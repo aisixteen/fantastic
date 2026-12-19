@@ -24,6 +24,16 @@ pub struct Record {
     /// The system block's file in that view, named with it.
     #[schemars(length(min = 1))]
     pub system_prompt_file: Option<String>,
+    /// The agent whose renderer is the page's left column beside it (an agent id, #920).
+    #[schemars(length(min = 1))]
+    pub sidebar_id: Option<String>,
+    /// The agent that finds the coding agents on the person's login PATH (an agent id): the
+    /// page's '+' popup runs its one line when it first opens.
+    #[schemars(length(min = 1))]
+    pub programs_id: Option<String>,
+    /// The project's file bridge a dropped file's view sits on (an agent id).
+    #[schemars(length(min = 1))]
+    pub files_id: Option<String>,
 }
 
 fantastic_kernel::record!(texts: crate::SCHEMA_TEXTS; Record);

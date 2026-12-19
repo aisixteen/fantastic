@@ -348,6 +348,11 @@ agents:
     memory_store_id: memory
     file_bridge_id: prompt_file
     system_prompt_file: prompt.md
+    # what the page beside it consumes (#920): the left column's agent, the coding agents'
+    # finder the '+' popup runs, and the project's file bridge a dropped file's view sits on
+    sidebar_id: sidebar
+    programs_id: programs
+    files_id: files
     can:
       # the main canvas: its cells, made as the canvas once the asker's own lines
       # allowed them (the page's, the coding CLI's), and placed by it. The bundles its
@@ -370,7 +375,7 @@ agents:
             responses_backend.tools: {endpoint: "*", model: "*", temperature: "*", top_p: "*", top_k: "*", min_p: "*", effort: "*", presence_penalty: "*", frequency_penalty: "*", repetition_penalty: "*", no_repeat_ngram_size: "*", seed: "*", stop: "*", max_tokens: "*", caching: "*", sampling: "*", credentials: "*", memory_store_id: "*", stream_idle_seconds: "*", models: "*", prices: "*", context_window: "*", display_name: "*", delete_lock: "*", can: "*"}
             py_agent.tools: {command: "*", args: "*", verbs: "*", renderer: "*", folder: "*", inherit_env: "*", env: "*", starter: "*", display_name: "*", delete_lock: "*"}
             mcp_client.tools: {url: "*", credentials: "*", display_name: "*", delete_lock: "*", can: "*"}
-            canvas.tools: {main: false, display_name: "*", delete_lock: "*", memory_store_id: "*", file_bridge_id: "*", system_prompt_file: "*", can: "*"}
+            canvas.tools: {main: false, display_name: "*", delete_lock: "*", memory_store_id: "*", file_bridge_id: "*", system_prompt_file: "*", sidebar_id: "*", programs_id: "*", files_id: "*", can: "*"}
             view_group.tools: {layout: "*", display_name: "*", delete_lock: "*", can: "*"}
       # a chat's store line (its rows, `copy` of them to a fork it makes) and the
       # canvas's own state
@@ -415,6 +420,9 @@ agents:
         handler_module: canvas.tools
         main: false
         memory_store_id: memory
+        sidebar_id: sidebar
+        programs_id: programs
+        files_id: files
         can:
           page_credentials: {call: [get]}
           memory: {call: [append, read, copy, search]}

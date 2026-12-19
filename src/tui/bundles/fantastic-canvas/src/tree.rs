@@ -91,9 +91,17 @@ pub async fn new_canvas(
     }
     let mut spec = json!({"type": "create_agent", "parent_id": parent, "id": node,
         "handler_module": HANDLER_MODULE, "main": false});
-    // what its chats are given, as its parent names it: their store and system block
+    // what its chats are given, as its parent names it: their store and system block; and
+    // what the page beside it consumes (#920): the sidebar, the finder, the files
     let pm = meta(h, parent);
-    for k in ["memory_store_id", "file_bridge_id", "system_prompt_file"] {
+    for k in [
+        "memory_store_id",
+        "file_bridge_id",
+        "system_prompt_file",
+        "sidebar_id",
+        "programs_id",
+        "files_id",
+    ] {
         if let Some(v) = pm.get(k) {
             spec[k] = v.clone();
         }

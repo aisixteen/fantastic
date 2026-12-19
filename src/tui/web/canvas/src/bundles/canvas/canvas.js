@@ -349,9 +349,9 @@ export async function mountCanvas(o) {
     if (r !== null) void renderers.redraw(r.id);
   });
 
-  // THE CANVAS'S PRESETS (its `presets` verb): the records a pick or a drop makes, the
-  // sidebar's id, the coding agents' finder's id. Asked when needed; the page holds none
-  // of its own.
+  // THE CANVAS'S PRESETS (its `presets` verb): the records a pick or a drop makes, and the
+  // sidebar's id and the coding agents' finder's id as the canvas's own record names them
+  // (#920). Asked when needed; the page holds none of its own.
   const presets = async () => presetsOf(await ws.call(CANVAS, { type: "presets" }));
   // THE CODING AGENTS: found once, when the '+' first opens (the finder runs its one line
   // through the person's login shell), and kept for every later open. A refused or failed
