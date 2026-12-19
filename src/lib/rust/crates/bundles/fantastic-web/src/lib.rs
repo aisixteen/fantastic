@@ -367,20 +367,9 @@ fn browser_reachable(web_id: &AgentId, kernel: &Kernel) -> Vec<String> {
     out
 }
 
-/// The client sink a web record names (`sink`); `cli` when it names none.
-#[must_use]
-pub fn sink_of(rec: &Map<String, Value>) -> String {
-    rec.get("sink")
-        .and_then(Value::as_str)
-        .unwrap_or(DEFAULT_SINK)
-        .to_string()
-}
-
-/// The client sink of a web record that names none.
-pub const DEFAULT_SINK: &str = "cli";
-
-/// Build the host on `rec.port`, mount every child's surface,
-/// THEN start serving, then announce the URL to the record's sink ([`sink_of`]).
+/// Build the host on `rec.port`, mount every child's surface, THEN start serving. The host
+/// names no client: a client learns where it listens from the boot's settle, the record's
+/// `port`, or its `reflect`.
 async fn boot_reply(agent_id: &AgentId, kernel: &Arc<Kernel>) -> Result<Value, BundleError> {
     let already = servers(kernel).lock().contains_key(agent_id);
     if !already {
@@ -535,24 +524,9 @@ fn mount_all(mut b: Booting) -> std::pin::Pin<Box<dyn std::future::Future<Output
     })
 }
 
-/// Announce OURSELVES to the record's client sink (`sink`, `cli` when absent; the
-/// boot-event convention): the web host owns its port, so it tells its sink where to
-/// attach — the sink never reaches in for it. No such agent (non-tty) ⇒ nobody is told;
-/// the bound port is on this agent's reflect. The URL names the BOUND host — a host bound
-/// to a LAN address does not answer at 127.0.0.1. Then the boot settles.
-async fn announce_and_end(b: Booting, port: u16) {
-    let line = REFUSALS.render(
-        "listening",
-        &[("host", &b.host.to_string()), ("port", &port.to_string())],
-    );
-    let _ack = b
-        .kernel
-        .send(vec![Item::new(
-            AgentId::from(sink_of(&read_rec(&b.agent_id, &b.kernel))),
-            json!({"type": "say", "source": "web", "text": line}),
-        )
-        .with_reply_to(fantastic_kernel::ReplyTo::Row)])
-        .await;
+/// The boot is over and the host serves on `port`: the boot settles with what it mounted. No
+/// client is told: a client reflects the host, or reads its record's `port`.
+async fn announce_and_end(b: Booting, _port: u16) {
     let surfaces = b.table.read().await.child_ids();
     b.end(Ok(json!({"running": true, "surfaces": surfaces})));
 }

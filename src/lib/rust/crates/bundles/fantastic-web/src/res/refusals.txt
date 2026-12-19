@@ -19,9 +19,6 @@ RuntimeError: webapp {agent_id}: rec.port is required (no default). Set port on 
 @@ bind_failed
 webapp {agent_id} cannot listen on {host}:{port}: {error}
 
-@@ listening
-listening on http://{host}:{port}/ · rest/ws are children (reflect kernel for ids)
-
 @@ mount_not_running
 web.mount: not running
 
