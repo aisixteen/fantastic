@@ -1509,7 +1509,6 @@ version = "0.1.0"
 dependencies = [
  "fantastic-home",
  "fantastic-tui",
- "fantastic-web",
  "objc2-app-kit",
  "serde_json",
  "tauri",

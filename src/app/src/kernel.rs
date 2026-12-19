@@ -3,7 +3,7 @@
 //! subprocess, no CLI. The same seed, boot and stop the CLI's modes run.
 //!
 //! ```text
-//!   serve(folder) ──seed_dir_with · boot_kernel──▶ the `web` record's port ──▶ the canvas URL
+//!   serve(folder) ──seed_dir_with · boot_kernel──▶ the web served ──▶ the canvas's `reflect`: its URL
 //!   stop(served)  ──stop_kernel (bounded)
 //! ```
 //!
@@ -14,7 +14,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use fantastic_tui::fantastic_kernel::Kernel;
+use fantastic_tui::fantastic_kernel::{AgentId, Item, Kernel};
+use serde_json::{json, Value};
 
 use crate::open;
 
@@ -37,7 +38,7 @@ pub struct Served {
 
 /// Seed `folder` when it is fresh (the stock tree), boot its kernel in this process
 /// (the `web` listener on the port its record holds, or a free one picked and
-/// recorded), and, once the web's boot settled, read its canvas's URL. A folder another kernel holds is
+/// recorded), and, once the web's boot settled, ask its canvas for its URL. A folder another kernel holds is
 /// refused with the lock error; every refusal names the folder.
 pub async fn serve(folder: &Path) -> Result<Served, String> {
     let named = |e: String| format!("{}: {e}", folder.display());
@@ -62,8 +63,11 @@ pub async fn serve(folder: &Path) -> Result<Served, String> {
     let url = match rx
         .await
         .map_err(|_| "the web never said it served".to_string())
-        .and_then(|()| canvas_of(&kernel))
     {
+        Ok(()) => canvas_of(&kernel).await,
+        Err(e) => Err(e),
+    };
+    let url = match url {
         Ok(u) => u,
         Err(e) => {
             fantastic_tui::stop_kernel(&kernel, QUIT_QUIET).await;
@@ -77,16 +81,32 @@ pub async fn serve(folder: &Path) -> Result<Served, String> {
     })
 }
 
-/// The canvas's page on the booted kernel: the canvas (a `main` one first), the web host its
-/// record names (`web_id`) and the canvas page that host holds (#1271).
-fn canvas_of(kernel: &Kernel) -> Result<String, String> {
+/// The canvas's page on the booted kernel (#1271, #920): the canvas (a `main` one first) is
+/// asked with a `reflect`, the shell's call, and its `url` (the one it got from the web host
+/// its record names) is opened when it is on this machine's loopback ([`open::canvas_url`]).
+/// No record of the web host is read here.
+async fn canvas_of(kernel: &Arc<Kernel>) -> Result<String, String> {
     let canvas = fantastic_tui::find::canvas(kernel)?;
-    let (web_id, page) = fantastic_tui::served_by(kernel, &canvas)?;
-    let web = kernel
-        .resolve_target(&web_id)
-        .map(|a| a.record().meta)
-        .ok_or_else(|| format!("the `{web_id}` record is not in the tree"))?;
-    open::canvas_url(&web, &page, &canvas)
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    let item = Item::new(AgentId::from(canvas.as_str()), json!({"type": "reflect"}));
+    fantastic_tui::fantastic_kernel::send::as_operator(kernel.call_then(
+        item,
+        move |out| async move {
+            let _ = tx.send(out.result);
+        },
+    ))
+    .await;
+    let r = rx
+        .await
+        .map_err(|_| format!("the canvas `{canvas}` never answered its reflect"))?;
+    if let Some(e) = r.get("error").and_then(Value::as_str) {
+        return Err(format!("the canvas `{canvas}`: {e}"));
+    }
+    let url = r
+        .get("url")
+        .and_then(Value::as_str)
+        .ok_or_else(|| format!("the canvas `{canvas}` reports no URL"))?;
+    open::canvas_url(url)
 }
 
 /// Stop `served`'s kernel in the kernel's order (bounded by [`STOP_GRACE`]), running calls

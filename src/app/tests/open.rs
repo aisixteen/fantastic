@@ -1,6 +1,6 @@
-//! WHAT THE WINDOW OPENS (`src/open.rs`, included as it is): a folder's paths and
-//! the canvas URL its `web` record names, a URL as it is, and a target that is not a
-//! folder refused by name.
+//! WHAT THE WINDOW OPENS (`src/open.rs`, included as it is): a folder's paths, the URL its
+//! canvas reports opened only on this machine's loopback, a URL as it is, and a target that
+//! is not a folder refused by name.
 
 #[path = "../src/open.rs"]
 #[allow(dead_code)]
@@ -10,7 +10,6 @@ use std::fs;
 use std::path::PathBuf;
 
 use open::{canvas_url, folder_of, url_target};
-use serde_json::{json, Map, Value};
 
 /// A fresh, empty folder of this test's own.
 fn folder(name: &str) -> PathBuf {
@@ -21,55 +20,32 @@ fn folder(name: &str) -> PathBuf {
     dir
 }
 
-fn web(v: Value) -> Map<String, Value> {
-    v.as_object().expect("an object").clone()
-}
-
-/// The URL of the blueprint's main canvas on its page (the ids its root names).
-fn canvas_url_of(web: &Map<String, Value>) -> Result<String, String> {
-    canvas_url(web, "canvas_page", "canvas_root")
-}
-
 #[test]
-fn the_web_record_names_the_main_canvas_url() {
+fn the_url_the_canvas_reports_on_the_loopback_opens_as_it_is() {
     let page = "/canvas_page/file/index.html?canvas=canvas_root";
-    assert_eq!(
-        canvas_url_of(&web(json!({"port": 8123}))),
-        Ok(format!("http://127.0.0.1:8123{page}")),
-        "no host: loopback"
-    );
-    assert_eq!(
-        canvas_url_of(&web(json!({"port": 8088, "bind": "::1"}))),
-        Ok(format!("http://[::1]:8088{page}")),
-        "an IPv6 literal is bracketed"
-    );
-    // the page and the canvas are the ones named (the root's ids), not fixed
-    assert_eq!(
-        canvas_url(&web(json!({"port": 8123})), "page2", "canvas_two"),
-        Ok("http://127.0.0.1:8123/page2/file/index.html?canvas=canvas_two".to_string())
-    );
+    for authority in ["127.0.0.1:8123", "localhost:8088", "[::1]:8088"] {
+        let url = format!("http://{authority}{page}");
+        assert_eq!(canvas_url(&url), Ok(url.clone()));
+    }
 }
 
 #[test]
-fn a_web_record_with_no_port_or_off_loopback_is_refused() {
-    assert_eq!(
-        canvas_url_of(&web(json!({}))),
-        Err("the `web` record has no port".into())
-    );
-    assert_eq!(
-        canvas_url_of(&web(json!({"port": 0}))),
-        Err("the `web` record has no port".into())
-    );
-    for any in ["0.0.0.0", "::"] {
+fn a_canvas_url_on_a_wildcard_or_off_the_loopback_is_refused() {
+    let page = "/canvas_page/file/index.html?canvas=canvas_root";
+    for (authority, host) in [("0.0.0.0:8088", "0.0.0.0"), ("[::]:8088", "::")] {
+        let url = format!("http://{authority}{page}");
         assert_eq!(
-            canvas_url_of(&web(json!({"port": 8088, "bind": any}))),
-            Err(format!("the folder's `web` listens on {any}, every interface, not only this machine's loopback")),
-            "a wildcard listens off the loopback too"
+            canvas_url(&url),
+            Err(format!("the canvas's URL {url} names {host}, every interface, not only this machine's loopback")),
+            "a wildcard names every interface"
         );
     }
+    let url = format!("http://192.168.1.5:8088{page}");
     assert_eq!(
-        canvas_url_of(&web(json!({"port": 8088, "bind": "192.168.1.5"}))),
-        Err("the folder's `web` listens on 192.168.1.5, not on this machine's loopback".into())
+        canvas_url(&url),
+        Err(format!(
+            "the canvas's URL {url} names 192.168.1.5, not this machine's loopback"
+        ))
     );
 }
 

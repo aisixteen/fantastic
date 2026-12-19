@@ -1,13 +1,12 @@
 //! WHAT THE WINDOW OPENS: a folder, whose canvas kernel the app runs in its own
 //! process (`kernel`), or a canvas URL, opened as it is. Pure: the folder's
-//! paths and the canvas URL its `web` record names.
+//! paths, and whether the URL its canvas reports may be opened.
 //!
 //! `tests/open.rs` includes this file as it is, so it names no `crate::` path.
 
 use std::path::{Path, PathBuf};
 
 use fantastic_home::Canvas;
-use serde_json::{Map, Value};
 
 /// A folder's state folder: its records and its lock.
 pub const STATE_DIR: &str = ".fantastic";
@@ -43,33 +42,30 @@ pub fn state_dir(folder: &Path) -> PathBuf {
     folder.join(STATE_DIR)
 }
 
-/// The URL of the main canvas `canvas`, on the canvas page `page` the `web` record `web`
-/// serves (the web host the canvas names, `kernel.rs`): the page on
-/// the address it listens on (`fantastic_web::listen_host`; an IPv6 literal bracketed).
-/// A record with no port, or one listening off this machine's loopback, is refused; a
-/// wildcard (`0.0.0.0`, `::`) listens on every interface, so it is refused too.
-pub fn canvas_url(web: &Map<String, Value>, page: &str, canvas: &str) -> Result<String, String> {
-    let port = web
-        .get("port")
-        .and_then(Value::as_u64)
-        .and_then(|p| u16::try_from(p).ok())
-        .filter(|p| *p != 0)
-        .ok_or("the `web` record has no port")?;
-    let host = fantastic_web::listen_host(web);
-    let authority = match host.as_str() {
-        "0.0.0.0" | "::" => {
-            return Err(format!(
-                "the folder's `web` listens on {host}, every interface, not only this machine's loopback"
-            ))
-        }
-        h if h.contains(':') => format!("[{h}]:{port}"),
-        h => format!("{h}:{port}"),
-    };
-    let url = format!("http://{authority}/{page}/file/index.html?canvas={canvas}");
-    match Canvas::local(&url) {
-        Some(_) => Ok(url),
+/// The main canvas's URL as the canvas reports it (its `reflect`'s `url`, `kernel.rs`), opened
+/// only on this machine's loopback: a URL naming a wildcard (`0.0.0.0`, `::`), every
+/// interface, is refused, and so is one naming any address off the loopback.
+pub fn canvas_url(url: &str) -> Result<String, String> {
+    let host = host_of(url);
+    if matches!(host, "0.0.0.0" | "::") {
+        return Err(format!(
+            "the canvas's URL {url} names {host}, every interface, not only this machine's loopback"
+        ));
+    }
+    match Canvas::local(url) {
+        Some(_) => Ok(url.to_string()),
         None => Err(format!(
-            "the folder's `web` listens on {host}, not on this machine's loopback"
+            "the canvas's URL {url} names {host}, not this machine's loopback"
         )),
+    }
+}
+
+/// The host of `url`'s authority, an IPv6 literal without its brackets.
+fn host_of(url: &str) -> &str {
+    let rest = url.split_once("://").map_or(url, |(_, r)| r);
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    match authority.strip_prefix('[') {
+        Some(v6) => v6.split(']').next().unwrap_or(""),
+        None => authority.rsplit_once(':').map_or(authority, |(h, _)| h),
     }
 }

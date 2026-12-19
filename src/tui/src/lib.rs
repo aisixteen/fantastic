@@ -76,9 +76,6 @@ pub use boot::seed::root_fields;
 /// They take the STATE folder: a launcher derives it from the command line with
 /// [`state_dir_of`] (`--statedir DIR`, else `<--workdir DIR or the current dir>/.fantastic`).
 pub use boot::seed::{seed_dir, seed_dir_with};
-/// A canvas's own link (#1271): the web host its record names (`web_id`) and the canvas page that
-/// host holds.
-pub use fantastic_canvas::link::served_by;
 /// The web host's address helpers, for a host that serves the canvas page itself: whether a
 /// bind address is a wildcard, and the authority a browser dials for it.
 pub use fantastic_canvas::link::{canvas_authority, is_wildcard};
