@@ -5,6 +5,12 @@
 //! Chrome that has exited fails at once, with its status and the tail of its
 //! output; a Chrome still running at the deadline fails with the last poll's
 //! error and that same tail. No deadline changes and nothing is retried twice.
+//!
+//! THE PORT IS CHROME'S OWN CHOICE: it is started on `--remote-debugging-port=0` and
+//! binds a free port itself, so no port the run picked can be taken by another lane
+//! between the pick and Chrome's bind. Once it listens, Chrome writes the port into
+//! `DevToolsActivePort` in its user-data dir: that file's event is the wake
+//! ([`Chrome::listening`]), never a poll of a port that may not be open yet.
 
 use std::future::Future;
 use std::path::{Path, PathBuf};
@@ -22,6 +28,10 @@ pub const MAC_CHROME: &str = "/Applications/Google Chrome.app/Contents/MacOS/Goo
 /// the canvas then rightly shows every cell's chrome, as on a phone.
 pub const DESKTOP_POINTER: &str = "--blink-settings=primaryHoverType=2,availableHoverTypes=2,primaryPointerType=4,availablePointerTypes=4";
 
+/// The file Chrome writes in its user-data dir once its debugging port listens: the
+/// port on the first line.
+pub const ACTIVE_PORT: &str = "DevToolsActivePort";
+
 /// One Chrome the harness started: its process, its command line, its port,
 /// and the file that holds its stdout and stderr.
 pub struct Chrome {
@@ -29,9 +39,23 @@ pub struct Chrome {
     pub argv: Vec<String>,
     /// The file holding its stdout and stderr.
     pub out: PathBuf,
-    /// Its remote-debugging port.
+    /// Its remote-debugging port: 0 until [`Chrome::listening`] read it.
     pub port: u16,
+    /// Its user-data dir, where it writes [`ACTIVE_PORT`].
+    user_data: PathBuf,
     child: Option<Child>,
+}
+
+/// The port an [`ACTIVE_PORT`] file names (its first line, ended: a file read while
+/// Chrome writes it may hold part of the line), if it names one yet.
+#[must_use]
+pub fn active_port(text: &str) -> Option<u16> {
+    text.split_once('\n')?
+        .0
+        .trim()
+        .parse()
+        .ok()
+        .filter(|p| *p != 0)
 }
 
 /// The Chrome names looked up on `PATH` on Linux, in order.
@@ -98,11 +122,17 @@ pub fn find_chrome(
 }
 
 impl Chrome {
-    /// Start `argv` with its output kept in `out`.
+    /// Start `argv` (its user-data dir `user_data`) with its output kept in `out`. A
+    /// port file a Chrome before it left in `user_data` is removed first: it names a
+    /// port that is not this Chrome's.
     ///
     /// # Errors
     /// The output file cannot be made or the process cannot start.
-    pub fn launch(argv: Vec<String>, out: &Path, port: u16) -> crate::Result<Self> {
+    pub fn launch(argv: Vec<String>, out: &Path, user_data: &Path) -> crate::Result<Self> {
+        match std::fs::remove_file(user_data.join(ACTIVE_PORT)) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
+            _ => {}
+        }
         let fh = std::fs::File::create(out)?;
         let fh2 = fh.try_clone()?;
         let child = Command::new(&argv[0])
@@ -114,9 +144,54 @@ impl Chrome {
         Ok(Self {
             argv,
             out: out.to_path_buf(),
-            port,
+            port: 0,
+            user_data: user_data.to_path_buf(),
             child: Some(child),
         })
+    }
+
+    /// Chrome's debugging port, once it listens: read from [`ACTIVE_PORT`], woken by that
+    /// file's event in the user-data dir, or by Chrome's exit; `timeout` is the guard.
+    ///
+    /// # Errors
+    /// Chrome exited, or wrote no port in `timeout`: the evidence.
+    pub async fn listening(&mut self, timeout: Duration) -> crate::Result<u16> {
+        if self.port != 0 {
+            return Ok(self.port);
+        }
+        let file = self.user_data.join(ACTIVE_PORT);
+        // the watch and the exit wake are up BEFORE the first read: nothing between is lost
+        let w = crate::fswatch::Watch::tree(&self.user_data);
+        let mut exits = crate::oslayer::ChildExits::arm();
+        let deadline = Instant::now() + timeout;
+        let last = "no port file yet";
+        loop {
+            if let Some(p) = std::fs::read_to_string(&file)
+                .ok()
+                .as_deref()
+                .and_then(active_port)
+            {
+                self.port = p;
+                return Ok(p);
+            }
+            self.check(last)?;
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return Err(self
+                    .evidence(
+                        &format!(
+                            "Chrome never opened its debugging port in {:.0} s (no {ACTIVE_PORT})",
+                            timeout.as_secs_f64()
+                        ),
+                        Some(last),
+                    )
+                    .into());
+            }
+            tokio::select! {
+                () = w.event() => {}
+                () = exits.next(left) => {}
+            }
+        }
     }
 
     /// Fail at once if Chrome has exited.
@@ -168,7 +243,8 @@ impl Chrome {
         lines.join("\n")
     }
 
-    /// `probe()` until it answers, at most `timeout`. Chrome is checked on every poll.
+    /// `probe()` until it answers, at most `timeout`: once Chrome listens
+    /// ([`Chrome::listening`]), then on each poll. Chrome is checked on every poll.
     ///
     /// # Errors
     /// Chrome exited, or never answered in `timeout`: the evidence.
@@ -183,6 +259,7 @@ impl Chrome {
         Fut: Future<Output = crate::Result<T>>,
     {
         let deadline = Instant::now() + timeout;
+        self.listening(timeout).await?;
         let mut last = "no poll yet".to_string();
         loop {
             self.check(&last)?;
@@ -284,14 +361,14 @@ impl Drop for Chrome {
 
 /// The launch line every e2e Chrome shares: headless on software WebGL
 /// (SwiftShader) unless `headful`, the desktop pointer, the window, the debugging
-/// port and a user-data dir of its own.
+/// port Chrome picks itself (`0`: read back by [`Chrome::listening`]) and a user-data
+/// dir of its own.
 #[must_use]
 pub fn launch_argv(
     exe: &str,
     headful: bool,
     width: u32,
     height: u32,
-    port: u16,
     user_data: &Path,
     extra: &[String],
 ) -> Vec<String> {
@@ -308,7 +385,7 @@ pub fn launch_argv(
     }
     v.push(DESKTOP_POINTER.to_string());
     v.push(format!("--window-size={width},{height}"));
-    v.push(format!("--remote-debugging-port={port}"));
+    v.push("--remote-debugging-port=0".to_string());
     v.push(format!("--user-data-dir={}", user_data.display()));
     v.extend(["--no-first-run", "--password-store=basic"].map(str::to_string));
     v.extend(extra.iter().cloned());
@@ -327,7 +404,7 @@ mod tests {
         let mut c = Chrome::launch(
             vec!["sh".into(), "-c".into(), "echo boom; exit 3".into()],
             &out,
-            1,
+            &d,
         )
         .unwrap();
         let rt = tokio::runtime::Builder::new_current_thread()
@@ -350,9 +427,11 @@ mod tests {
     }
 
     #[test]
-    fn a_chrome_that_never_listens_fails_at_the_deadline() {
+    fn a_chrome_whose_port_never_answers_fails_at_the_deadline() {
         let d = crate::oslayer::mkdtemp("e2e-unit-chrome-").unwrap();
-        let mut c = Chrome::launch(vec!["sleep".into(), "30".into()], &d.join("c.log"), 7).unwrap();
+        let mut c =
+            Chrome::launch(vec!["sleep".into(), "30".into()], &d.join("c.log"), &d).unwrap();
+        std::fs::write(d.join(ACTIVE_PORT), "7\n/devtools/browser/x\n").unwrap();
         let rt = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
@@ -370,6 +449,65 @@ mod tests {
             "{e}"
         );
         let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn the_port_is_the_one_chrome_writes_after_launch_never_a_stale_one() {
+        let d = crate::oslayer::mkdtemp("e2e-unit-chrome-").unwrap();
+        // a Chrome before this one left its port behind
+        std::fs::write(d.join(ACTIVE_PORT), "1111\n/devtools/browser/old\n").unwrap();
+        let mut c =
+            Chrome::launch(vec!["sleep".into(), "30".into()], &d.join("c.log"), &d).unwrap();
+        assert!(
+            !d.join(ACTIVE_PORT).exists(),
+            "the stale port file is gone at launch"
+        );
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let f = d.join(ACTIVE_PORT);
+        let port = rt.block_on(async {
+            let writer = tokio::spawn(async move {
+                tokio::task::yield_now().await;
+                std::fs::write(f, "4321\n/devtools/browser/new\n").unwrap();
+            });
+            let p = c.listening(Duration::from_secs(10)).await;
+            writer.await.unwrap();
+            p
+        });
+        assert_eq!(port.unwrap(), 4321);
+        assert_eq!(c.port, 4321);
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn a_chrome_that_writes_no_port_fails_at_the_deadline_naming_the_file() {
+        let d = crate::oslayer::mkdtemp("e2e-unit-chrome-").unwrap();
+        let mut c =
+            Chrome::launch(vec!["sleep".into(), "30".into()], &d.join("c.log"), &d).unwrap();
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let e = rt
+            .block_on(c.listening(Duration::from_millis(300)))
+            .unwrap_err()
+            .to_string();
+        assert!(
+            e.contains("never opened its debugging port") && e.contains(ACTIVE_PORT),
+            "{e}"
+        );
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn the_port_file_names_its_port_on_the_first_line() {
+        assert_eq!(active_port("9222\n/devtools/browser/abc\n"), Some(9222));
+        assert_eq!(active_port(""), None);
+        assert_eq!(active_port("0\n"), None);
+        // a line still being written is no port yet
+        assert_eq!(active_port("92"), None);
     }
 
     fn has(files: &'static [&'static str]) -> impl Fn(&Path) -> bool {
@@ -442,22 +580,15 @@ mod tests {
 
     #[test]
     fn the_launch_line_is_headless_desktop() {
-        let v = launch_argv(
-            "chrome",
-            false,
-            1500,
-            950,
-            9222,
-            Path::new("/u"),
-            &["--x".into()],
-        );
+        let v = launch_argv("chrome", false, 1500, 950, Path::new("/u"), &["--x".into()]);
         assert_eq!(v[1], "--headless=new");
         assert!(
             v.contains(&DESKTOP_POINTER.to_string())
                 && v.contains(&"--window-size=1500,950".to_string())
+                && v.contains(&"--remote-debugging-port=0".to_string())
         );
         assert_eq!(v.last().unwrap(), "about:blank");
-        assert!(launch_argv("c", true, 1, 1, 1, Path::new("/u"), &[])
+        assert!(launch_argv("c", true, 1, 1, Path::new("/u"), &[])
             .iter()
             .all(|a| a != "--headless=new"));
     }

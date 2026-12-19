@@ -1451,7 +1451,6 @@ impl Rig {
 
     // ── the browser ───────────────────────────────────────────────────────
     fn launch_chrome(&self, width: u32, height: u32, extra: &[String]) -> crate::Result<Chrome> {
-        let cdp = free_port()?;
         // CANVAS_HEADFUL=1: a visible Chrome on the real GPU (a load test's frame rate is
         // the GPU's, not the software rasterizer's); headless: software WebGL (SwiftShader)
         // — the terminals draw with WebGL
@@ -1459,16 +1458,15 @@ impl Rig {
         let exe = chrome_path()?;
         let mut ex = vec!["--autoplay-policy=no-user-gesture-required".to_string()];
         ex.extend(extra.iter().cloned());
-        let argv = launch_argv(
-            &exe,
-            headful,
-            width,
-            height,
-            cdp,
-            &self.art.join("chrome"),
-            &ex,
-        );
-        Chrome::launch(argv, &self.art.join(format!("chrome-{cdp}.log")), cdp)
+        let user_data = self.art.join("chrome");
+        let argv = launch_argv(&exe, headful, width, height, &user_data, &ex);
+        // one log per launch: a page with its own flags relaunches into the same art dir
+        let n = std::fs::read_dir(&self.art).map_or(0, |d| {
+            d.flatten()
+                .filter(|e| e.file_name().to_string_lossy().starts_with("chrome-"))
+                .count()
+        });
+        Chrome::launch(argv, &self.art.join(format!("chrome-{n}.log")), &user_data)
     }
 
     /// Open a page of `width` x `height` on the canvas, drawn. The Chrome `init()` left up

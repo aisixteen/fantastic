@@ -18,8 +18,6 @@ use std::time::Duration;
 
 /// One Chrome = one identity (its own storage).
 pub struct Browser {
-    /// Its debugging port.
-    pub port: u16,
     chrome: Chrome,
     used_first: bool,
     size: (u32, u32),
@@ -33,20 +31,11 @@ impl Browser {
     /// No Chrome, or it would not start.
     pub fn launch(tmp: &Path, name: &str, w: &Value) -> crate::Result<Self> {
         let exe = chrome_path()?;
-        let port = free_port()?;
         let size = super::canvas::window(w)?;
-        let argv = launch_argv(
-            &exe,
-            false,
-            size.0,
-            size.1,
-            port,
-            &tmp.join(format!("chrome-{name}")),
-            &[],
-        );
-        let chrome = Chrome::launch(argv, &tmp.join(format!("chrome-{name}.log")), port)?;
+        let user_data = tmp.join(format!("chrome-{name}"));
+        let argv = launch_argv(&exe, false, size.0, size.1, &user_data, &[]);
+        let chrome = Chrome::launch(argv, &tmp.join(format!("chrome-{name}.log")), &user_data)?;
         Ok(Self {
-            port,
             chrome,
             used_first: false,
             size,
@@ -58,7 +47,7 @@ impl Browser {
     /// # Errors
     /// Chrome never answered in 15 s.
     pub async fn ws_url(&mut self) -> crate::Result<String> {
-        let port = self.port;
+        let port = self.chrome.listening(Duration::from_secs(15)).await?;
         let used = self.used_first;
         let url = self
             .chrome

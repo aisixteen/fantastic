@@ -71,15 +71,36 @@ export async function createGlHost(opts) {
   const THREE = await import("three");
 
   // ALPHA ON, for every skin (a context attribute, set once): under a native
-  // backdrop the page's colour is transparent and the window's material shows
-  const renderer = new THREE.WebGLRenderer({ canvas: bg, antialias: false, alpha: true });
+  // backdrop the page's colour is transparent and the window's material shows.
+  // THE BUFFER IS KEPT (#175): the loop skips frames (the clock ticks at 30 Hz, a canvas at
+  // rest draws nothing) and counts on the last drawn frame staying on screen. WebKit (Safari,
+  // the macOS app's view) may composite a frame that was not drawn from a cleared buffer when
+  // it is not preserved: the background flickered there, never in Chrome.
+  const renderer = new THREE.WebGLRenderer({ canvas: bg, antialias: false, alpha: true, preserveDrawingBuffer: true });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
   // the clear colour follows the skin: set now, and again on each skin change
   const stopClear = clearFollowsSkin(renderer, skin);
-  renderer.setSize(window.innerWidth, window.innerHeight, false);
 
   const scene = new THREE.Scene();
-  const camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.1, 2000);
+  const camera = new THREE.PerspectiveCamera(60, 1, 0.1, 2000);
+
+  // THE BUFFER IS THE BACKGROUND ELEMENT'S OWN BOX (#224), as the page lays it out (its CSS
+  // box, the one the DOM world is laid out in): sized from the window instead, the buffer and
+  // the camera's aspect are the window's, and wherever the element's box differs from it the
+  // browser scales the buffer to the element: the background stretched (seen in Safari with an
+  // agent viewed full). A size that did not change is not set again: setting it clears the
+  // buffer, and the frame after it waits for the next tick.
+  let shown = { w: 0, h: 0 };
+  function fitBuffer() {
+    const w = bg.clientWidth;
+    const h = bg.clientHeight;
+    if (w === shown.w && h === shown.h) return false;
+    shown = { w, h };
+    camera.aspect = w / h;
+    renderer.setSize(w, h, false);
+    return true;
+  }
+  fitBuffer();
   camera.position.set(0, BASE_Y, BASE_Z);
   camera.lookAt(0, LOOK_Y, 0);
 
@@ -179,8 +200,8 @@ export async function createGlHost(opts) {
     wake();
     const fovRad = (camera.fov * Math.PI) / 180;
     const worldH = 2 * BASE_Z * Math.tan(fovRad / 2);
-    const W = window.innerWidth;
-    const H = window.innerHeight;
+    const W = shown.w;
+    const H = shown.h;
     const wpp = worldH / H;
     const view = cameraNow();
     const mid = viewportMiddleInWorld({ width: W, height: H }, box(), view);
@@ -226,6 +247,9 @@ export async function createGlHost(opts) {
   }
   wake(); // one loop only: applyCamera() above may have started it
 
+  // the element's box changing (whatever changed it) is the resize
+  const boxSeen = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(() => api.resize());
+
   const api = {
     hasView: (agentId) => views.has(agentId),
     installPart(key, part, t) {
@@ -246,11 +270,13 @@ export async function createGlHost(opts) {
         wake();
       }),
     resize() {
-      camera.aspect = window.innerWidth / window.innerHeight;
-      renderer.setSize(window.innerWidth, window.innerHeight, false);
+      if (!fitBuffer()) return;
       applyCamera(); // marks the frame dirty
+      // the resize cleared the buffer: it is drawn again NOW, not one composite later
+      renderer.render(scene, camera);
     },
     dispose() {
+      boxSeen?.disconnect();
       stopClear();
       cancelAnimationFrame(raf);
       for (const id of [...views.keys()]) teardown(id);
@@ -261,5 +287,6 @@ export async function createGlHost(opts) {
       }
     },
   };
+  boxSeen?.observe(bg);
   return api;
 }
