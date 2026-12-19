@@ -76,3 +76,16 @@ test("the page's socket came back: the agent's reflect is read again", async () 
   vm.dispose();
   assert.equal(page.listening(), 0);
 });
+
+test("reads overlap: only the newest lands, an older reply that comes after it changes nothing", async () => {
+  const kernel = fakeKernel();
+  const vm = new McpVM({ agent: fakeAgent(kernel, "m1"), id: "m1" });
+  void vm.read();
+  // two reads held: the first (from the constructor) and the newest
+  kernel.held[1].resolve({ url: "new", server: "s", tools: [] });
+  await flush();
+  kernel.held[0].resolve({ url: "old", server: "s", tools: [] });
+  await flush();
+  assert.equal(vm.reply.value.url, "new");
+  vm.dispose();
+});

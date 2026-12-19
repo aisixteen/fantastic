@@ -47,6 +47,7 @@ export function mcpShape(r, id) {
 export class McpVM extends ViewModel {
   reply = signal(null);
   shown = computed(() => mcpShape(this.reply.value, this.id));
+  #latest = 0;
 
   constructor({ agent, id, page = {} }) {
     super();
@@ -63,11 +64,16 @@ export class McpVM extends ViewModel {
     this.read();
   }
 
-  /** The agent's reflect again. */
+  /** The agent's reflect again. Reads may overlap (an event, a reconnect, a relist): only the newest lands. */
   read() {
+    const mine = ++this.#latest;
     return this.agent.reflect({ tier: "oneliners" }).then(
-      (r) => this.#took(r),
-      (e) => this.#took({ error: String(e) }),
+      (r) => {
+        if (mine === this.#latest) this.#took(r);
+      },
+      (e) => {
+        if (mine === this.#latest) this.#took({ error: String(e) });
+      },
     );
   }
 
