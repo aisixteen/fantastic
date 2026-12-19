@@ -84,16 +84,12 @@
 root:
   memory_store_id: kernel_memory
   store_id: store
-  # the key store of the shell's own flows (the terminal's set-up wizard, `fantastic-setup/keys`)
-  credential_store_id: cli_credentials
 
 agents:
-  # THE KERNEL'S STORE — a sqlite file, `synchronous` normal (WAL). The kernel writes as the operator; the shell
-  # reads any owner's rows as its admin (`kernel`).
+  # THE KERNEL'S STORE — a sqlite file, `synchronous` normal (WAL). The kernel writes as the operator.
   - id: kernel_memory
     handler_module: sqlite_store.tools
     path: "@state/kernel_memory.db"
-    admins: [kernel]
 
   # THE SIDEBAR (#871): the left column, a container of its children — the kernel list
   # beside the agent list, each an agent with its own views (web: the html view its
@@ -143,12 +139,10 @@ agents:
           $parent: {call: [read, watch_path, unwatch_path]}
 
   # THE AI STORE — ONE shared SQLite file for EVERY AI agent (owner
-  # 2026-10-09). Rows are keyed `<guid>|<agent>`, so agents never mix. The
-  # shell reads any owner's rows as its admin (`kernel`).
+  # 2026-10-09). Rows are keyed `<guid>|<agent>`, so agents never mix.
   - id: memory
     handler_module: sqlite_store.tools
     path: "@state/memory.db"
-    admins: [kernel]
 
   # THE CREDENTIAL STORES, one per trust area (#918), beside the agents that use
   # them, never under them: the page's (its leg, the main canvas and its cells) and
@@ -241,8 +235,6 @@ agents:
       files: {call: [list, read, watch_path, unwatch_path, watch, read_stream]}
       # the cap of canvas_ws's line on the sidebar (outside `web`'s tree, #904)
       sidebar: {call: ["*"]}
-      # the cap of canvas_ws's read of the kernel tree (a bare page URL finds its canvas, #920)
-      "@root": {call: [reflect]}
       # the cap of canvas_ws's one line on the coding agents' finder
       programs: {call: [run, status, watch]}
       # the job counts and the exec head read these exec agents' `status` and follow their events (#1002)
@@ -291,8 +283,6 @@ agents:
           page_credentials: {call: [set]}
           # the sidebar beside the canvas: its lists draw by their own renderers (#904)
           sidebar: {call: ["*"]}
-          # the kernel tree, read only: a bare page URL finds its canvas by bundle (#920)
-          "@root": {call: [reflect]}
           # the '+' popup's coding agents: the one line the `programs` agent runs
           programs: {call: [run, status, watch]}
           exec: {call: [status, watch]}
@@ -321,7 +311,8 @@ agents:
         handler_module: web_mcp.tools
         file_bridge_id: mcp_config
         mcp_config_file: .mcp.json
-        # the key store of the coding CLI's flows (`fantastic-setup/keys`)
+        # the key store of the coding CLI's flows, and of the shell's own (the terminal's
+        # set-up wizard finds this leg by its bundle, `fantastic-setup/keys`)
         credential_store_id: cli_credentials
         can:
           # what a coding CLI makes on the main canvas: file bridges and MCP servers;
@@ -376,6 +367,9 @@ agents:
     # the look of the page that opens it: the skin and the background it shows
     skin_id: skin
     background_id: background
+    # the web host that serves its page: its URL is that host's, the canvas page it holds and
+    # `?canvas=canvas_root` (#1271); a canvas it makes names the same
+    web_id: web
     can:
       # the main canvas: its cells, made as the canvas once the asker's own lines
       # allowed them (the page's, the coding CLI's), and placed by it. The bundles its
@@ -398,7 +392,7 @@ agents:
             responses_backend.tools: {endpoint: "*", model: "*", temperature: "*", top_p: "*", top_k: "*", min_p: "*", effort: "*", presence_penalty: "*", frequency_penalty: "*", repetition_penalty: "*", no_repeat_ngram_size: "*", seed: "*", stop: "*", max_tokens: "*", caching: "*", sampling: "*", credentials: "*", memory_store_id: "*", stream_idle_seconds: "*", models: "*", prices: "*", context_window: "*", display_name: "*", delete_lock: "*", can: "*"}
             py_agent.tools: {command: "*", args: "*", verbs: "*", renderer: "*", folder: "*", inherit_env: "*", env: "*", starter: "*", display_name: "*", delete_lock: "*"}
             mcp_client.tools: {url: "*", credentials: "*", display_name: "*", delete_lock: "*", can: "*"}
-            canvas.tools: {main: false, display_name: "*", delete_lock: "*", memory_store_id: "*", file_bridge_id: "*", system_prompt_file: "*", sidebar_id: "*", programs_id: "*", files_id: "*", skin_id: "*", background_id: "*", can: "*"}
+            canvas.tools: {main: false, display_name: "*", delete_lock: "*", memory_store_id: "*", file_bridge_id: "*", system_prompt_file: "*", sidebar_id: "*", programs_id: "*", files_id: "*", skin_id: "*", background_id: "*", web_id: "*", can: "*"}
             view_group.tools: {layout: "*", display_name: "*", delete_lock: "*", can: "*"}
       # a chat's store line (its rows, `copy` of them to a fork it makes) and the
       # canvas's own state
@@ -438,6 +432,7 @@ agents:
         files_id: files
         skin_id: skin
         background_id: background
+        web_id: web
         can:
           page_credentials: {call: [get]}
           memory: {call: [append, read, copy, search]}

@@ -94,8 +94,6 @@ pub struct RelayRecord {
     pub reconnect: f64,
     /// What this peer is in the relay's directory; absent, none is advertised.
     pub role: Option<Role>,
-    /// The guid of the manager this kernel belongs to; absent, standalone.
-    pub owner_guid: Option<String>,
     /// What this peer exposes, as the directory lists it.
     pub exposes: Option<Vec<String>>,
 }

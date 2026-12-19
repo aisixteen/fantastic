@@ -139,13 +139,12 @@ fn booted(app: &mut App, boot: &Boot, ev: &Ev) {
 }
 
 /// THE WEB SERVED (`Ev::Served`, the `web` boot's settle; #920): with the canvas asked for,
-/// its URL is said, the run file written and `home` told (a call: its refusal comes back as
-/// a note); no page is a loud stop, like a boot step that cannot be done. True once served.
+/// its URL is said and `home` told (a call: its refusal comes back as a note); no page is a
+/// loud stop, like a boot step that cannot be done. True once served.
 async fn served(
     app: &mut App,
     boot: &Boot,
     host: Option<&Arc<Host>>,
-    paths: &Paths,
     tx: &mpsc::Sender<Ev>,
     ev: &Ev,
 ) -> bool {
@@ -155,9 +154,6 @@ async fn served(
         Ok(Some(urls)) => {
             boot.say(&format!("fantastic: the canvas: {}", urls.canvas));
             app.note(format!("the canvas: {}", urls.canvas));
-            if let Err(e) = crate::kern::web::write_run_file(&paths.store, urls) {
-                app.note(format!("the run file: {e}"));
-            }
             if let Some(h) = host {
                 let tx2 = tx.clone();
                 crate::kern::user_store::set_canvas(
@@ -441,7 +437,7 @@ async fn run(
             }
             // a web settle that came before the start is said now, with the host
             for ev in std::mem::take(&mut held) {
-                web_up |= served(&mut app, &boot, host.as_ref(), &paths, &tx, &ev).await;
+                web_up |= served(&mut app, &boot, host.as_ref(), &tx, &ev).await;
                 app.apply(ev);
             }
             if mcp_up && web_up {
@@ -558,7 +554,7 @@ async fn run(
                         // the web served before the start: held until the host is known
                         Ev::Served(_) if host.is_none() => held.push(ev),
                         ev => {
-                            web_up |= served(&mut app, &boot, host.as_ref(), &paths, &tx, &ev).await;
+                            web_up |= served(&mut app, &boot, host.as_ref(), &tx, &ev).await;
                             booted(&mut app, &boot, &ev);
                             app.apply(ev);
                         }
@@ -617,7 +613,6 @@ async fn run(
             crate::kern::host::Stopped::Clean => {
                 crate::mcp::close_socket(&paths.cli);
                 crate::share::close(&paths.cli);
-                crate::kern::web::remove_run_file(&paths.store);
             }
             crate::kern::host::Stopped::Cut => {
                 crate::mcp::close_socket(&paths.cli);

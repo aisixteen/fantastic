@@ -88,7 +88,7 @@ const EXPECTED: &[(&str, &[&str], &[&str])] = &[
     ("ram_store", &["append", "copy", "dump", "get_bytes", "inject", "prune", "put_bytes", "read", "reflect", "search"],
      &[]),
     ("relay_connector", &["boot", "forward", "list_peers", "reconnect", "reflect", "set_identity", "shutdown", "unwatch_directory", "unwatch_remote", "watch_directory", "watch_remote"],
-     &["credentials", "exposes", "guid", "heartbeat", "owner_guid", "partner_guid", "reconnect", "relay_url", "role", "transport"]),
+     &["credentials", "exposes", "guid", "heartbeat", "partner_guid", "reconnect", "relay_url", "role", "transport"]),
     ("responses_backend", &["boot", "capabilities", "complete", "models", "reflect", "set_default_model", "usage"],
      &["caching", "context_window", "credentials", "effort", "endpoint", "frequency_penalty", "max_tokens", "memory_store_id", "min_p", "model", "models", "no_repeat_ngram_size", "presence_penalty", "prices", "repetition_penalty", "sampling", "seed", "stop", "stream_idle_seconds", "temperature", "top_k", "top_p"]),
     ("scheduler", &["boot", "history", "list", "pause", "reflect", "resume", "schedule", "shutdown", "tick_now", "unschedule"],

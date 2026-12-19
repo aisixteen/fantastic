@@ -83,8 +83,6 @@ getrandom = "0.2"
 fantastic-canvas-page = { path = "bundles/fantastic-canvas-page" }
 # THE BROWSER VIEW: the kernel's HTTP host, and the socket leg built HERE.
 fantastic-web = { path = "../lib/rust/crates/bundles/fantastic-web" }
-# THE MANAGER'S MODEL: its run file's path is defined there, once (`kern/web.rs`).
-fantastic-home = { path = "crates/fantastic-home" }
 # THE HOST'S CALL SURFACE (#932): `Host` and its continuations (`cps`), the kernel's wire types.
 fantastic-host = { path = "crates/fantastic-host" }
 fantastic-setup = { path = "crates/fantastic-setup" }

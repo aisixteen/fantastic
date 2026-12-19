@@ -70,6 +70,7 @@ pub(crate) static SCHEMA_TEXTS: fantastic_kernel::texts::Texts =
 pub const HANDLER_MODULE: &str = "canvas.tools";
 
 pub mod follow;
+pub mod link;
 pub mod page;
 pub mod record;
 pub mod state;
@@ -1047,8 +1048,9 @@ impl Handler for CanvasBundle {
         call: Self::Call,
         kernel: &Arc<Kernel>,
     ) -> Result<Reply, BundleError> {
-        // REFLECT: what it is, and the skin and background its record names for the page that
-        // opens it (#920: the page reads them here, it names no agent of its own)
+        // REFLECT: what it is, the skin and background its record names for the page that
+        // opens it (#920: the page reads them here, it names no agent of its own), and its own
+        // URL on the web host its record names (`link`, #1271)
         if let verbs::Call::Reflect(_) = call {
             let rec = kernel
                 .resolve_target(agent_id.as_str())
@@ -1062,6 +1064,9 @@ impl Handler for CanvasBundle {
                 if let Some(v) = rec.get(k).filter(|v| v.is_string()) {
                     out[k] = v.clone();
                 }
+            }
+            if let Ok(url) = link::url_of(kernel, agent_id.as_str()) {
+                out["url"] = json!(url);
             }
             return Ok(Some(out));
         }

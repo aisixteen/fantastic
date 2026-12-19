@@ -61,9 +61,6 @@ A manager kernel: others belong to it.
 @@ record.RelayRecord.role.anyOf0.oneOf1
 A plain kernel.
 
-@@ record.RelayRecord.owner_guid
-The guid of the manager this kernel belongs to; absent, standalone.
-
 @@ record.RelayRecord.exposes
 What this peer exposes, as the directory lists it.
 
@@ -123,9 +120,6 @@ A manager kernel: others belong to it.
 
 @@ verb.set_identity.role.anyOf0.anyOf0.oneOf1
 A plain kernel.
-
-@@ verb.set_identity.owner_guid
-The guid of the manager this kernel belongs to; null makes it standalone.
 
 @@ verb.set_identity.exposes
 What this peer exposes, as the relay's directory lists it.

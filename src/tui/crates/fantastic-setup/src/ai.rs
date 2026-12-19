@@ -216,12 +216,15 @@ pub async fn store_key(
 
 /// THE KEY STORE OF A FLOW AT canvas node `me` (#918): the one its asker names
 /// (`credential_store_id`, its own or its nearest ancestor's: the page leg's web host,
-/// the coding CLI's leg), else, for the operator, the one the canvas names.
+/// the coding CLI's leg), else, for the operator, the one the canvas names; the operator's
+/// flow at the root (the root's AI) is the shell's own and uses the shell's store
+/// ([`crate::keys::shell_store`]: the root names none, #1271).
 pub fn key_store(host: &Host, by: &By, me: &AgentId) -> Result<String, String> {
     match by {
         By::Asker { asker: Some(a), .. } if a.id().is_some() => {
             crate::keys::store_for(host, a.id().expect("an asking agent").as_str())
         }
+        _ if me.as_str() == host.root => crate::keys::shell_store(host),
         _ => crate::keys::store_for(host, me.as_str()),
     }
 }

@@ -364,10 +364,17 @@ mod tests {
         let root = agent("kernel_state", None, None);
         fantastic_kernel::test_support::register(&k, Arc::clone(&root));
         k.set_root(root);
-        // the shell's key store (#918, #1270: the root names it)
-        let ids = Map::from_iter([(crate::keys::STORE_FIELD.to_string(), json!("creds"))]);
-        fantastic_kernel::test_support::update(&k, &AgentId::from("kernel_state"), ids);
+        // the shell's key store (#918): the one the coding CLI's leg names (#1271)
         fantastic_kernel::test_support::register(&k, agent("creds", None, Some("kernel_state")));
+        let leg = Agent::new(
+            AgentId::from("mcp"),
+            Some(fantastic_host::find::MCP_LEG.to_string()),
+            Some(AgentId::from("kernel_state")),
+            Map::from_iter([(crate::keys::STORE_FIELD.to_string(), json!("creds"))]),
+            dir.to_path_buf(),
+            false,
+        );
+        fantastic_kernel::test_support::register(&k, leg);
         let canvas = Agent::new(
             AgentId::from(crate::testing::CANVAS),
             Some(fantastic_host::find::CANVAS.to_string()),

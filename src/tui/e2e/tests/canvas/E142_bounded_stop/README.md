@@ -10,17 +10,17 @@ Scripted, no model (`costs: free`). #562: a bounded stop. A stub model answers i
 
 | check | what |
 |---|---|
-| a0 | the lock and the run file exist while it runs |
+| a0 | the lock and the web record's port exist while it runs |
 | a1 | the model call is in flight (a POST reached the stub) |
 | a2 | a clean stop exits 0 |
 | a3 | it waited for the pass (>= 6 s) |
 | a3b | the pass was not cancelled (< 14.5 s, before the quiesce limit) |
 | a4 | under the grace (< 120 s) |
 | a5 | the lock is released |
-| a6 | the run file is removed |
+| a6 | the lock names the host no more |
 | b0 | the model call is in flight again |
 | b0b | the first signal is taken: a `send` is refused as draining |
 | b1 | a second signal hurries the stop, which exits 0 |
 | b2 | soon (< 10 s after it) |
 | b3 | the lock is released |
-| b4 | the run file is removed |
+| b4 | the lock names the host no more |

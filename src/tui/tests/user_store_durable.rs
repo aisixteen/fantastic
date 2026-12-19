@@ -25,7 +25,7 @@ fn seed(dir: &std::path::Path) {
     let a = dir.join(".fantastic").join("agents");
     write(
         &a.join("kernel_memory").join("agent.yaml"),
-        &json!({"id":"kernel_memory","handler_module":"ram_store.tools","admins":["kernel"]}),
+        &json!({"id":"kernel_memory","handler_module":"ram_store.tools"}),
     );
     write(
         &a.join("store").join("agent.yaml"),

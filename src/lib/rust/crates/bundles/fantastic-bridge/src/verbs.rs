@@ -78,9 +78,6 @@ pub struct SetIdentity {
     /// `manager` or `kernel`.
     #[serde(default, deserialize_with = "present")]
     pub role: Option<Option<Role>>,
-    /// The guid of the manager this kernel belongs to; null makes it standalone.
-    #[serde(default, deserialize_with = "present")]
-    pub owner_guid: Option<Option<String>>,
     /// What this peer exposes, as the relay's directory lists it.
     #[serde(default, deserialize_with = "present")]
     pub exposes: Option<Option<Vec<String>>>,

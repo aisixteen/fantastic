@@ -5,7 +5,7 @@ home knows about the fantastics on this machine, as plain data, and the home
 itself as events in, effects out.
 
 ```text
-  model      the registry entries and a folder's run file, parsed from text
+  model      the registry entries, parsed from text
   probe      what one fantastic looks like, asked one question at a time
   viewmodel  the home: events in, effects out, rows to draw
 ```
@@ -46,7 +46,7 @@ reference shell ticks every 2 s), `Start { id, now_ms }`, `Stop { id }`,
 kept from its last run; the home holds it until the first `RegistryRead`, the
 first moment a page's id can be checked.
 
-## The six questions
+## The five questions
 
 A `Prober` holds one probe procedure: `next()` is the question it needs
 answered (`None` once it is done), `answer()` feeds it, `probe()` is what is
@@ -57,7 +57,6 @@ known. Every OS layer must answer exactly so:
 | `IsFantastic { path }` | `Answer::IsFantastic`: `path` (the state folder) is a directory |
 | `Workdir { path }` | `Answer::Workdir`: the `workdir` of the root record in `<path>/agent.yaml`; none when the file or field is missing. Asked only for a registered row in `Lock` mode, right after `IsFantastic` |
 | `LockHolder { path }` | `Answer::LockHolder`: the pid in the folder's lock file if `pid_alive(pid)`, and then only if the lock is held (`lock::held`); a dead pid's stale file is never asked for its lock |
-| `RunFile { path }` | `Answer::RunFile`: `CanvasRun::parse` of `<path>/` + `RUN_FILE`; unreadable or invalid is `None` |
 | `CanvasUp { canvas }` | `Answer::CanvasUp`: an HTTP GET of `canvas.url` answers a status in 200–399 within 1.5 s |
 | `Guid { port }` | `Answer::Guid`: `reflect` (`tree: "none"`) on the root, sent over the kernel's web socket on `127.0.0.1:<port>`, answers a non-empty `guid` within 3 s |
 
@@ -82,7 +81,7 @@ One look over a scripted machine: a tick, the registry, the probe of each job,
 then the rows. A real shell answers the same effects and questions from the OS.
 
 ```rust
-use fantastic_home::{Answer, Ask, Canvas, CanvasRun, Config, Effect, Event, Home, Mode, Prober, Status};
+use fantastic_home::{Answer, Ask, Canvas, Config, Effect, Event, Home, Mode, Prober, Status};
 
 let now_ms = 1_760_800_000_000;
 let url = "http://127.0.0.1:8001/canvas_page/file/index.html";
@@ -106,7 +105,6 @@ let machine = |ask: &Ask| match ask {
     Ask::IsFantastic { .. } => Answer::IsFantastic(true),
     Ask::Workdir { .. } => Answer::Workdir(Some("/w/notes".to_string())),
     Ask::LockHolder { .. } => Answer::LockHolder(Some(41)),
-    Ask::RunFile { .. } => Answer::RunFile(CanvasRun::parse(&format!("pid: 41\nport: 8001\nurl: {url}\n"))),
     Ask::CanvasUp { .. } => Answer::CanvasUp(true),
     Ask::Guid { .. } => Answer::Guid(Some("g-1".to_string())),
 };

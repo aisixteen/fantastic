@@ -10,14 +10,14 @@
 //! word that is not an option is the app, found on `PATH` when it is a bare name.
 //!
 //! 1. The app, launched on alpha, announces its canvas on stderr
-//!    (`fantastic-app: the canvas: <url>`) within 60 s; alpha's run file
-//!    (`alpha/.fantastic/cli/canvas.yaml`) names the app's own pid (no subprocess) and that
-//!    url, which answers 200.
+//!    (`fantastic-app: the canvas: <url>`) within 60 s; alpha's state names the app's own
+//!    pid as its lock's holder (`alpha/.fantastic/lock.yaml`, no subprocess), and its web
+//!    record's port (`alpha/.fantastic/agents/web/agent.yaml`) gives that url, which answers 200.
 //! 2. The app stops. macOS and Linux: SIGTERM, the orderly quit, so it is gone within
 //!    20 s. Windows: TerminateProcess (`Stop-Process`'s), and the pid must be gone within
 //!    10 s.
 //! 3. The canvas stopped with the app: its url no longer answers, and after the orderly
-//!    quit the run file is gone.
+//!    quit the lock is released.
 //!
 //! Prints `SMOKE: PASS` or `SMOKE: FAIL: <why>` (exit 1). A failure also prints the
 //! `fantastic*` files beside the app's executable and the app's own output.
@@ -153,7 +153,7 @@ async fn steps(root: &Path, command: &[String], app: &Path, log: &Path) -> Resul
             .to_string();
         need(
             url == canvas_url,
-            format!("the app opened {url}, the run file says {canvas_url}"),
+            format!("the app opened {url}, its web record says {canvas_url}"),
         )?;
         let gone = |launched: &mut Proc| {
             if app_pid == launched_pid {

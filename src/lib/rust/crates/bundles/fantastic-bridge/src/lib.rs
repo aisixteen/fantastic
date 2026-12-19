@@ -322,7 +322,7 @@ async fn directory_reply(
 }
 
 /// `set_identity` (`relay_connector` only): advertise/update this peer's directory
-/// typing — `role`/`owner_guid`/`exposes` (all optional, merged over the record).
+/// typing — `role`/`exposes` (all optional, merged over the record).
 /// Persists the change so it re-announces on the next boot, then pushes it to the
 /// relay live (→ `peer_updated`). Mirrors py `_set_identity`.
 async fn set_identity_reply(
@@ -343,15 +343,12 @@ async fn set_identity_reply(
         );
     };
     // Merge only the provided well-known keys into the record + persist (explicit
-    // null retracts a field, e.g. owner_guid:null = become standalone).
+    // null retracts a field, e.g. role:null = a plain kernel again).
     // The leg's own fields, written with `update_agent` as itself — the `updated`
     // state event is what the root loader's writer persists.
     let mut patch = serde_json::Map::new();
     if let Some(role) = a.role {
         patch.insert("role".into(), json!(role));
-    }
-    if let Some(owner) = a.owner_guid {
-        patch.insert("owner_guid".into(), json!(owner));
     }
     if let Some(exposes) = a.exposes {
         patch.insert("exposes".into(), json!(exposes));
@@ -660,19 +657,14 @@ fn mint_guid() -> String {
 }
 
 /// Assemble the directory-attributes blob to advertise from the record's well-known
-/// keys (`role`/`owner_guid`/`exposes`). Defaults are OMITTED (role=kernel /
-/// owner_guid=null / exposes=[]) so a plain peer advertises nothing — the relay's
-/// own defaults stand. Opaque to the relay; mirrors py `_identity_from_record`.
+/// keys (`role`/`exposes`). Defaults are OMITTED (role=kernel / exposes=[]) so a
+/// plain peer advertises nothing — the relay's own defaults stand. Opaque to the
+/// relay; mirrors py `_identity_from_record`.
 fn identity_from_meta(agent_id: &AgentId, kernel: &Kernel) -> Value {
     let mut attrs = serde_json::Map::new();
     if let Some(role) = meta_string(agent_id, kernel, "role") {
         if role != "kernel" {
             attrs.insert("role".into(), Value::String(role));
-        }
-    }
-    if let Some(owner) = meta_value(agent_id, kernel, "owner_guid") {
-        if !owner.is_null() {
-            attrs.insert("owner_guid".into(), owner);
         }
     }
     if let Some(exposes) = meta_value(agent_id, kernel, "exposes") {
@@ -730,13 +722,14 @@ fn reflect_reply(family: Family, agent_id: &AgentId, kernel: &Kernel) -> Value {
             }
         }
         Family::Relay => {
-            for key in ["relay_url", "guid", "partner_guid", "reconnect", "role"] {
-                out.insert(
-                    key.into(),
-                    meta_value(agent_id, kernel, key).unwrap_or(Value::Null),
-                );
-            }
-            for key in ["owner_guid", "exposes"] {
+            for key in [
+                "relay_url",
+                "guid",
+                "partner_guid",
+                "reconnect",
+                "role",
+                "exposes",
+            ] {
                 out.insert(
                     key.into(),
                     meta_value(agent_id, kernel, key).unwrap_or(Value::Null),

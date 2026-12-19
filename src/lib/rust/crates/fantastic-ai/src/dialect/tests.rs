@@ -219,7 +219,7 @@ fn corpus() -> Vec<(String, Vec<Call>)> {
         json!({"type":"query","db":"main","sql":"SELECT id, \"text\" FROM rows WHERE text LIKE ? ESCAPE '\\' AND kind IN (?, ?) -- trailing; comment\n  AND meta->>'$.k' = ? OR 1=1; DROP TABLE rows;--","params":["%50\\%%","a","b",null,{"x":[1,2]},1.5,true],"limit":50}),
         json!({"type":"send","text":"Re: Звіт Q4 \u{1F4C8}\n\n> On Tue, Alex wrote:\n> > old\n> new\n\nThanks,\n-- \nAlex\n.\n..\nFrom the desk of \"A\" <a@b.c>\n","client_id":"cli"}),
         json!({"type":"set","ref":"github","fields":{"token":"ghp_a+b/c=","pem":PEM,"note":"has \"quotes\" and $dollar and `tick`"}}),
-        json!({"type":"set_identity","role":null,"owner_guid":"6f1c-2a9e","exposes":null}), // explicit null vs absent must survive
+        json!({"type":"set_identity","role":null,"exposes":null}), // explicit null vs absent must survive
         json!({"type":"set_identity","exposes":["files","ai|sub"]}),
         json!({"type":"append","rows":[{"id":5,"refs":[1,2],"kind":"message","role":"user","content":[{"type":"text","text":"hi \"x\"\n</call>"},{"type":"image","image_ref":"img_01"}]},{"kind":"reply","content":"plain"}]}), // [markup]
         json!({"type":"read","after":-1,"before":null,"limit":10,"order":"desc","kinds":["message",{"kind":"fold","title":"t"}],"ids":[1,2],"from_last_kind":"clear"}),

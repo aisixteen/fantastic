@@ -40,6 +40,10 @@ pub struct Record {
     /// The background agent the page that opens it draws (an agent id, `background.tools`).
     #[schemars(length(min = 1))]
     pub background_id: Option<String>,
+    /// The web host that serves its page (an agent id, `web.tools`): its URL is that host's,
+    /// the canvas page it holds and `?canvas=<id>` (#1271).
+    #[schemars(length(min = 1))]
+    pub web_id: Option<String>,
 }
 
 fantastic_kernel::record!(texts: crate::SCHEMA_TEXTS; Record);

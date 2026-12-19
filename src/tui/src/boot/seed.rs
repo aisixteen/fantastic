@@ -629,7 +629,6 @@ mod tests {
             mem["handler_module"],
             json!(fantastic_sqlite_store::HANDLER_MODULE)
         );
-        assert_eq!(mem["admins"], json!(["kernel"]));
     }
 
     /// #920: the root names what the kernel itself uses (its stores), and each field names a
@@ -751,11 +750,7 @@ mod tests {
                 json!("credential_store.tools")
             );
         }
-        // the shell's own flows: the store the root names
-        assert_eq!(
-            root_fields().unwrap()["credential_store_id"],
-            json!("cli_credentials")
-        );
+        // the shell's own flows use the store the coding CLI's leg names (#1271)
         for (rel, store) in [
             ("web/agent.yaml", "page_credentials"),
             ("web/agents/mcp/agent.yaml", "cli_credentials"),
