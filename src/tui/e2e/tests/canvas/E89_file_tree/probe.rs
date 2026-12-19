@@ -62,10 +62,12 @@ fn view_records(proj: &Path) -> Vec<std::path::PathBuf> {
     oslayer::walk(&proj.join(".fantastic").join(FOLDER)).into_iter().filter(|p| p.file_name().is_some_and(|n| n == "agent.yaml")).collect()
 }
 
-/// The paths of every file and folder view record still on the canvas.
+/// The paths of every file and folder view record still in the tree: the canvas's, and the
+/// web host's own `static_files` of `.` (under the web host since #920).
 fn view_paths(proj: &Path) -> BTreeSet<String> {
     let mut out = BTreeSet::new();
-    for f in view_records(proj) {
+    let all = oslayer::walk(&proj.join(".fantastic").join("agents")).into_iter().filter(|p| p.file_name().is_some_and(|n| n == "agent.yaml"));
+    for f in all {
         let Ok(text) = std::fs::read_to_string(&f) else { continue };
         let rec: Value = serde_yaml::from_str(&text).unwrap_or(Value::Null);
         if rec["handler_module"] == "file_bridge.tools" && (rec["view"] == "file" || rec["view"] == "folder") {
@@ -175,7 +177,7 @@ async fn run(rig: &mut Rig, r: &mut Checks, info: &mut Map<String, Value>) -> Re
         info.insert("10_paths".into(), json!(held));
         info.insert("10_views".into(), json!(views));
         // 12 deleting the three views this probe placed releases their relays (#157). Other views of
-        // the same paths (the canvas's own `static_files` of `.`) keep their own relays: a path one of
+        // the same paths (the web host's `static_files` of `.`) keep their own relays: a path one of
         // them still shows is theirs, so only a held path no remaining view shows is a leak.
         let on_disk: Vec<String> = view_records(&rig.proj).iter().filter_map(|f| f.parent().and_then(Path::file_name).map(|n| n.to_string_lossy().into_owned())).collect();
         let placed: Vec<&str> = [TREE, PIN, FOLLOW].into_iter().filter(|c| on_disk.iter().any(|d| d == c)).collect();
@@ -266,6 +268,12 @@ mod tests {
         let ids = view_ids(&d);
         assert_eq!(ids.len(), 1);
         assert_eq!(ids["src"], "file_bridge_one");
+        // the web host's own folder view is a view of the tree, not of the canvas (#920)
+        let w = d.join(".fantastic/agents/web/agents/static_files");
+        std::fs::create_dir_all(&w).unwrap();
+        std::fs::write(w.join("agent.yaml"), "id: static_files\nhandler_module: file_bridge.tools\nview: folder\npath: .\n").unwrap();
+        assert_eq!(view_ids(&d).len(), 1);
+        assert_eq!(view_paths(&d), BTreeSet::from([".".to_string(), "src".to_string()]));
         let _ = std::fs::remove_dir_all(&d);
     }
 }
