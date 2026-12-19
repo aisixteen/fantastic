@@ -132,6 +132,11 @@ pub const TABLE: &[Binding] = &[
     },
     Binding {
         scope: "ai",
+        keys: "End",
+        does: "back to the newest row: new rows follow again (↓ new shows while scrolled up)",
+    },
+    Binding {
+        scope: "ai",
         keys: "Space",
         does: "pin open / unpin — a pin survives the next fold",
     },

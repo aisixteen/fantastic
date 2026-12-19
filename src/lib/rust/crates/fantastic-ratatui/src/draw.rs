@@ -64,6 +64,19 @@ fn frame(b: &RatatuiBlock, focused: bool) -> Block<'static> {
     }
 }
 
+/// The mark at the bottom edge of a table or list scrolled back from its end (#1242): new
+/// rows do not move it; End (or a move to the last row) goes back and follows again.
+const DOWN_MARK: &str = "↓ new";
+
+/// `block` with the [`DOWN_MARK`] when block `id` is scrolled back from its end.
+fn marked(block: Block<'static>, state: &ViewState, id: &str) -> Block<'static> {
+    if state.is_scrolled(id) {
+        block.title_bottom(Line::from(DOWN_MARK).right_aligned())
+    } else {
+        block
+    }
+}
+
 fn span<'a>(s: &RatatuiSpan, root: &Value) -> Span<'a> {
     let text = match (&s.text, &s.path) {
         (Some(t), _) => t.clone(),
@@ -176,6 +189,7 @@ fn draw_block(
                     .style(Style::default().add_modifier(Modifier::BOLD));
                 let data = array(reply, b.rows.as_deref());
                 state.follow(&b.id, data.len());
+                let block = marked(block, state, &b.id);
                 let rows: Vec<Row> = data
                     .iter()
                     .map(|r| {
@@ -219,6 +233,7 @@ fn draw_block(
             let spans = b.item.as_deref().unwrap_or(&[]);
             let data = array(reply, b.items.as_deref());
             state.follow(&b.id, data.len());
+            let block = marked(block, state, &b.id);
             let items: Vec<ListItem> = data
                 .iter()
                 .map(|it| ListItem::new(line(spans, it)))

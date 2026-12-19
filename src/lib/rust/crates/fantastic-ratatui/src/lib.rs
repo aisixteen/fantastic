@@ -125,6 +125,13 @@ impl ViewState {
         self.appended.get(id).map_or("", String::as_str)
     }
 
+    /// Whether the table or list `id` was scrolled back from its end: it holds its row, and
+    /// new rows do not move it.
+    #[must_use]
+    pub fn is_scrolled(&self, id: &str) -> bool {
+        self.scrolled.contains(id)
+    }
+
     /// The selected row index of the table or list `id`.
     #[must_use]
     pub fn selected(&self, id: &str) -> Option<usize> {
