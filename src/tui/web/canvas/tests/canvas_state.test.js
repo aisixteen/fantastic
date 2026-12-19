@@ -7,8 +7,6 @@ import {
   NO_PRESETS,
   ZOOM_MAX,
   ZOOM_MIN,
-  bgOf,
-  bgSourceOf,
   centreOn,
   deleted,
   dropSteps,
@@ -31,7 +29,6 @@ import {
   pressedOf,
   presetsOf,
   groupPresetOf,
-  refitOf,
   remade,
   sideHidden,
   stateOf,
@@ -42,7 +39,6 @@ import {
   wheelZoom,
   zoomStep,
 } from "../src/bundles/canvas/canvas_state.js";
-import { DEFAULT_BG_SOURCE } from "../src/bundles/canvas/default_bg.js";
 import { SWITCH_H, VIEW_MODES } from "../src/bundles/canvas/view_mode.js";
 
 // THE CANVAS PAGE'S STATE (#923): the logic `canvas.js` binds to the DOM, as pure functions. The state
@@ -95,14 +91,6 @@ test("the presets reply: records only with both a terminal and a file record; a 
   assert.equal(presetsOf("x"), null);
 });
 
-test("the background: the stock one when none is set, nothing for an empty source, none under a native backdrop", () => {
-  assert.equal(bgSourceOf({ source: null }), DEFAULT_BG_SOURCE);
-  assert.equal(bgSourceOf({ source: "" }), "");
-  assert.equal(bgSourceOf({ source: "s" }), "s");
-  assert.deepEqual(bgOf(true, { source: null }), { background: "drawn", source: DEFAULT_BG_SOURCE });
-  assert.deepEqual(bgOf(true, { source: "s" }), { background: "drawn", source: "s" });
-  assert.deepEqual(bgOf(false, { source: "s" }), { background: "none", source: "" });
-});
 
 // ─── the canvas's events ──────────────────────────────────────────
 
@@ -389,15 +377,6 @@ test("every mode pair: the second mode draws its own frames, and the camera foll
       if (two.layout === "column") assert.deepEqual(b.before, one.layout === "column" ? a.before : start, `${tag}: what spatial held is kept`);
     }
   }
-});
-
-test("a refit: a new mode at the new width draws; fit's frame refits; otherwise nothing", () => {
-  assert.equal(refitOf("spatial", "col", false), "draw");
-  assert.equal(refitOf("fit", "col", true), "draw");
-  assert.equal(refitOf("fit", "fit", true), "fit");
-  assert.equal(refitOf("spatial", "spatial", false), "none");
-  assert.equal(refitOf(null, "fit", true), "fit", "before the first draw there is no mode to compare");
-  assert.equal(refitOf(null, "col", false), "none");
 });
 
 test("the switch: the chosen mode is pressed; under 768px it is hidden and col is drawn, the choice kept", () => {

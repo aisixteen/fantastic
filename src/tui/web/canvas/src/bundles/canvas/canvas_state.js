@@ -3,7 +3,6 @@
 // display state (flags, strings, lists, rects, the calls to send) comes out. No DOM, no socket:
 // `canvas.js` reads its inputs off the page, calls these and binds what they return.
 
-import { DEFAULT_BG_SOURCE } from "./default_bg.js";
 import { exactLine } from "./action_popup.js";
 import { layoutFor, ordered } from "./layout.js";
 import { VIEW_MODES, cameraAfterCol, effectiveMode, fitRect, fitTarget, guestKey } from "./view_mode.js";
@@ -71,13 +70,6 @@ export function presetsOf(raw) {
 
 /** The record a new view group is made from: the presets' `group` (null: none). */
 export const groupPresetOf = (p) => p?.records?.group ?? null;
-
-/** The background a canvas state draws: its `bg.source`, the stock one when none is set, nothing for "". */
-export const bgSourceOf = (bg) => (bg.source === null ? DEFAULT_BG_SOURCE : bg.source);
-
-/** What the background canvas draws: `drawn` (and its source) under a web backdrop, `none` (no source) under a native one. */
-export const bgOf = (web, bg) =>
-  web ? { background: "drawn", source: bgSourceOf(bg) } : { background: "none", source: "" };
 
 // ─── the model: the canvas as its state and events say, and fit's pick ───
 
@@ -252,12 +244,6 @@ export function planOf(m, mode, pane) {
     hash: viewedFull ? `#${encodeURIComponent(fullId)}` : "",
     hint: viewedFull ? titleOf(cell(fullId)) : null,
   };
-}
-
-/** What a refit does: draw again (the mode shown changed with the width), refit fit's frame to the pane, or nothing. */
-export function refitOf(modeShown, now, fitShown) {
-  if (modeShown !== null && now !== modeShown) return "draw";
-  return fitShown ? "fit" : "none";
 }
 
 /** The view switch's buttons: the pressed one, whether the strip is offered (not under 768px), and the canvas's `data-view`. */

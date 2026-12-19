@@ -2,7 +2,7 @@ import day from "./stock/day.tokens.json" with { type: "json" };
 import dark from "./stock/dark.tokens.json" with { type: "json" };
 import glass from "./stock/glass.tokens.json" with { type: "json" };
 
-// THE STOCK SKINS — read-only, built in; the skin agent (`skin_agent.js`) reads them.
+// THE STOCK SKINS — read-only, built in; the skin view-model (`skin_vm.js`) picks from them.
 //
 //   day    web     black and white glass over a light dotted page
 //   dark   web     the default: the canvas's own look, deep blue-black and a lilac accent

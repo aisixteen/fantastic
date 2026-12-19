@@ -1,4 +1,3 @@
-import { skinNow } from "../skin/apply.js";
 import { worldAt } from "../files/drag.js";
 
 // The canvas WebGL host: ONE shared THREE renderer/scene/camera (locked to the
@@ -39,18 +38,19 @@ export function viewportMiddleInWorld(
   return worldAt(viewport.width / 2, viewport.height / 2, box, view);
 }
 
-export async function createGlHost(opts
-) {
-  const { bg, view, box } = opts;
-  const THREE = (await import("three"))
-;
+/** The page's ONE GL scene. `opts`: {bg (the canvas element it draws on), camera() (the page's
+ *  camera now: {z, ox, oy}), box() (the canvas pane's box), skin (the page's skin view-model: the
+ *  clear colour)}. */
+export async function createGlHost(opts) {
+  const { bg, camera: cameraNow, box, skin } = opts;
+  const THREE = await import("three");
 
   // ALPHA ON, for every skin (a context attribute, set once): under a native
   // backdrop the page's colour is transparent and the window's material shows
   const renderer = new THREE.WebGLRenderer({ canvas: bg, antialias: false, alpha: true });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
   const clearFromSkin = () => {
-    const c = skinNow().skin.values.get("color.page.bg");
+    const c = skin.values.value.get("color.page.bg");
     renderer.setClearColor(c.hex, c.alpha);
   };
   clearFromSkin();
@@ -160,6 +160,7 @@ export async function createGlHost(opts
     const W = window.innerWidth;
     const H = window.innerHeight;
     const wpp = worldH / H;
+    const view = cameraNow();
     const mid = viewportMiddleInWorld({ width: W, height: H }, box(), view);
     const lookX = (mid.x - W / 2) * wpp;
     const lookY = -(mid.y - H / 2) * wpp + LOOK_Y;

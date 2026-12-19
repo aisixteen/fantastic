@@ -1,8 +1,10 @@
 import { agentUrl, connect, openAgentPage } from "./index.js";
 import { mountCanvas } from "../bundles/canvas/canvas.js";
 import { stateOf } from "../bundles/canvas/canvas_state.js";
-import { readShell } from "../bundles/shell.js";
-import { bootSkin, installSkin } from "../bundles/skin/apply.js";
+import { backdropNow, readShell } from "../bundles/shell.js";
+import { SkinVM } from "../bundles/skin/skin_vm.js";
+import { mountSkin } from "../bundles/skin/skin_view.js";
+import { BackgroundVM } from "../bundles/backgrounds/background_vm.js";
 import { tok } from "../bundles/skin/css.js";
 
 // THE CANVAS PAGE'S BOOT: `…/canvas_page/file/index.html?canvas=<id>` opens ONE
@@ -46,8 +48,10 @@ export async function boot() {
     document.body.textContent = e.message;
     throw e;
   }
-  const first = bootSkin();
-  installSkin(first.name, first.skin);
+  // the page's skin and background: one view-model each, owned here and handed to the views
+  const skin = new SkinVM({ backdrop: backdropNow() });
+  mountSkin(document, skin);
+  const background = new BackgroundVM();
   const canvas = canvasFromQuery(location.search);
   if (canvas === null) {
     refused("the page URL names no canvas (`?canvas=<id>`)");
@@ -70,7 +74,9 @@ export async function boot() {
         files: () => nope("files"),
         preview: () => nope("preview"),
         onReconnect: (fn) => ws.onOpen(fn),
-        skin: first.skin.text,
+        get skin() {
+          return skin.text.value;
+        },
       };
       await openAgentPage({ calls: ws, bus, id: canvas, mount: document.body, services, open });
       return;
@@ -80,7 +86,7 @@ export async function boot() {
     refused(e.message);
     return;
   }
-  await mountCanvas({ ws, bus, canvas, mount: document.body, state, open });
+  await mountCanvas({ ws, bus, canvas, mount: document.body, state, open, skin, background });
 }
 
 if (typeof document !== "undefined" && typeof location !== "undefined") void boot();

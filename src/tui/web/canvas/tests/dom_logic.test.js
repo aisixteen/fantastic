@@ -84,7 +84,7 @@ const STATE = [
 /** The DOM binders of the canvas and the file tree, and their budget of decision points. */
 const BUDGET = {
   "bundles/files/tree_panel.js": 49,
-  "bundles/canvas/canvas.js": 118,
+  "bundles/canvas/canvas.js": 93,
   "bundles/canvas/dock_page.js": 29,
   "bundles/canvas/dock_view.js": 25,
   "bundles/canvas/dock_dnd.js": 4,

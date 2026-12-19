@@ -4,51 +4,19 @@ import { PROGRAMS_ARGV, codingOf, openActionPopup, withCoding } from "./action_p
 import { onMac } from "./viewer.js";
 import { createGlHost } from "./gl_host.js";
 import { CELL_MENU, closeIntent } from "./cell_menu.js";
-import { frameControls, trackDrag } from "./frame_controls.js";
-import { SIDEBAR_TOPIC, VIEW_MODES, fitRect, fitSelect, viewSwitch } from "./view_mode.js";
-import {
-  DROP_SLOT,
-  EMPTY,
-  bgOf,
-  centreOn,
-  deleted,
-  landSteps,
-  escapes,
-  fitPicked,
-  headOf,
-  heard,
-  layoutCamera,
-  listTold,
-  makeOf,
-  mcpMake,
-  menuAt,
-  modelOf,
-  moveToOf,
-  planOf,
-  presetsOf,
-  groupPresetOf,
-  pressedOf,
-  refitOf,
-  remade,
-  sideHidden,
-  stateOf,
-  switchOf,
-  titleOf,
-  viewOf,
-  viewedOf,
-  wheelZoom,
-  zoomStep,
-} from "./canvas_state.js";
+import { trackDrag } from "./frame_controls.js";
+import { SIDEBAR_TOPIC, VIEW_MODES, effectiveMode, fitSelect } from "./view_mode.js";
+import { DROP_SLOT, headOf, landSteps, makeOf, mcpMake, menuAt, presetsOf, groupPresetOf, pressedOf, remade, sideHidden, titleOf } from "./canvas_state.js";
+import { CanvasVM } from "./canvas_vm.js";
 import { createDocking } from "./dock_page.js";
-import { DRAG_MIME, boxCentre, decodeDrag, dropPlan, openedItems, worldAt, zoomAbout } from "../files/drag.js";
+import { DRAG_MIME, boxCentre, decodeDrag, dropPlan, openedItems, worldAt } from "../files/drag.js";
 import { filesShown, renderFileTrees, setFilesDeps } from "../files/files_deps.js";
 import { mountFiles } from "../files/files_view.js";
 import { mountPreview } from "../preview/preview_view.js";
 import { mountTerminal } from "../terminal_view/terminal_view.js";
-import { installSkin, skinNow } from "../skin/apply.js";
-import { stockSkin } from "../skin/stock.js";
-import { compileSkin } from "../skin/tokens.js";
+import { mountBackground } from "../backgrounds/background_view.js";
 import { KERNEL, Renderers } from "../../client/renderers.js";
+import { effect, untracked } from "../../client/vm.js";
 
 // THE CANVAS PAGE: one canvas, opened by URL, everything else inside it. The
 // canvas AGENT (Rust, `canvas.tools`) holds the truth — its children are the
@@ -57,8 +25,9 @@ import { KERNEL, Renderers } from "../../client/renderers.js";
 // `canvas`). Every frame control is a verb of the canvas (`frame_controls.js`);
 // the page holds no records, no grants, no agents. A frame's body is its agent's
 // RENDERER, in a shadow root (`client/renderers.js`); with none, the agent's name.
-// What the page decides is `canvas_state.js` (pure); this file reads the page and binds the DOM to it.
-// The DOM, the pan / zoom, the frame and its buttons are as they were.
+// What the page decides is the canvas's view-model (`canvas_vm.js`, its rules `canvas_state.js`):
+// this file is its VIEW. It reads the page into the view-model's commands and draws the
+// view-model's signals in effects. The DOM, the pan / zoom, the frame and its buttons are as they were.
 //
 // THE PAGE'S SEMANTIC IDS (#921): an element a test needs carries `data-part="<name>"`
 // (what it is) and, where it stands for an agent, `data-agent="<id>"`. A part one of a
@@ -106,54 +75,12 @@ export const frameHtml = () => `
       <div class="resize-handle nw" data-part="resize:nw" data-corner="nw"></div>
     `;
 
-const BG_PART = "canvas:bg";
 
+/** The canvas page: `o` is {ws, bus, canvas, mount, state, open?, skin, background} (`skin` and
+ *  `background` are the page's view-models, owned by the entrypoint). */
 export async function mountCanvas(o) {
-  const { ws, bus, mount } = o;
+  const { ws, bus, mount, skin, background } = o;
   const CANVAS = o.canvas;
-
-  // ─── the canvas's state, as its events keep it (`canvas_state.js` `heard`) ───
-  let m = EMPTY;
-  const choiceEars = new Set();
-  // the next model: a skin or a terminal choice that changed is applied
-  const adopt = (next) => {
-    const was = m;
-    m = next;
-    if (next.skin !== was.skin && next.skin !== null) installNamed(next.skin);
-    if (next.terminal !== was.terminal) for (const fn of [...choiceEars]) fn();
-  };
-  const take = (s) => {
-    adopt(modelOf(s, m.picked, m.docked));
-    document.title = s.display_name;
-  };
-  function installNamed(name) {
-    const stock = stockSkin(name);
-    if (stock === undefined) return console.error(`[canvas] no stock skin ${name}`);
-    const c = compileSkin(stock.tokens);
-    if (!c.ok) return console.error(`[canvas] the skin ${name} does not compile: ${c.error}`);
-    installSkin(name, c.skin);
-  }
-
-  // ─── the canvas's verbs, and what a refusal says ───────────────
-  const toast = (t) => {
-    const el = document.createElement("div");
-    el.className = "canvas-toast";
-    el.textContent = t;
-    document.body.appendChild(el);
-    setTimeout(() => el.remove(), 6000);
-  };
-  const ask = async (payload) => {
-    const r = (await ws.call(CANVAS, payload));
-    if (r !== null && typeof r === "object" && typeof r["error"] === "string") {
-      toast(`✕ ${r["error"]}`);
-      return null;
-    }
-    return r;
-  };
-  const send = (payload) => void ask(payload);
-  const controls = frameControls(send);
-
-  // ─── THE VIEW SWITCH `fit | col | spatial` (#905): the browser's choice, kept in localStorage ───
   const store = (() => {
     try {
       return localStorage;
@@ -161,10 +88,22 @@ export async function mountCanvas(o) {
       return null;
     }
   })();
-  const vs = viewSwitch(store, CANVAS, () => {
-    paintSwitch();
-    refit();
-    draw();
+  const vm = new CanvasVM({ kernel: ws, canvas: CANVAS, bus, storage: store, clock: globalThis, width: innerWidth, pane: { width: innerWidth, height: innerHeight } });
+  const controls = vm.controls;
+  const ask = (payload) => vm.ask(payload);
+  const toast = (t) => vm.toast(t);
+
+  // the skin the canvas names is the page's (a name the stock list lacks is said, the skin stays);
+  // the background follows the canvas and the skin's backdrop
+  effect(() => {
+    const name = vm.skin.value;
+    if (name === null) return;
+    const why = untracked(() => skin.pick(name));
+    if (why !== null) console.error(`[canvas] ${why}`);
+  });
+  effect(() => {
+    background.show(vm.bg.value);
+    background.backdrop(skin.backdrop.value === "web");
   });
 
   // ─── DOM scaffold ───────────────────────────────────────────────
@@ -183,31 +122,30 @@ export async function mountCanvas(o) {
   world.className = "canvas-world";
   world.dataset["part"] = "world";
   canvas.appendChild(world);
-  // THE SWITCH, beside the sidebar's show/hide controls (the same strip): one button a mode
+  // THE SWITCH `fit | col | spatial` (#905), beside the sidebar's show/hide controls (the same strip): one button a mode
   const switchEl = document.createElement("div");
   switchEl.className = "view-switch";
   switchEl.dataset["part"] = "view-switch";
   switchEl.setAttribute("role", "group");
   switchEl.setAttribute("aria-label", "view");
   const switchBtns = new Map();
-  for (const m of VIEW_MODES) {
+  for (const mode of VIEW_MODES) {
     const b = document.createElement("button");
     b.type = "button";
-    b.dataset["mode"] = m;
-    b.dataset["part"] = `view:${m}`;
-    b.textContent = m;
-    b.addEventListener("click", () => vs.set(m));
-    switchBtns.set(m, b);
+    b.dataset["mode"] = mode;
+    b.dataset["part"] = `view:${mode}`;
+    b.textContent = mode;
+    b.addEventListener("click", () => vm.setMode(mode));
+    switchBtns.set(mode, b);
     switchEl.appendChild(b);
   }
   canvas.appendChild(switchEl);
-  const paintSwitch = () => {
-    const sw = switchOf(vs.mode(), innerWidth);
+  effect(() => {
+    const sw = vm.switchState.value;
     for (const [mode, b] of switchBtns) b.setAttribute("aria-pressed", String(sw.pressed[mode]));
     switchEl.hidden = sw.hidden;
     canvas.dataset["view"] = sw.view;
-  };
-  paintSwitch();
+  });
   // THE PAGE: the sidebar (kernels | agents) beside the canvas, which takes what is left
   const page = document.createElement("div");
   page.id = "page";
@@ -224,44 +162,58 @@ export async function mountCanvas(o) {
   const fullName = document.createElement("b");
   fullHint.append(fullName, " · press ", Object.assign(document.createElement("kbd"), { textContent: "Esc" }), " to return to the canvas");
   canvas.appendChild(fullHint);
+  // THE TOASTS: what the canvas refused, said for a while
+  const toastEls = new Map();
+  effect(() => {
+    const now = vm.toasts.value;
+    for (const t of now) {
+      if (toastEls.has(t.id)) continue;
+      const el = document.createElement("div");
+      el.className = "canvas-toast";
+      el.textContent = t.text;
+      document.body.appendChild(el);
+      toastEls.set(t.id, el);
+    }
+    for (const [id, el] of [...toastEls]) {
+      if (now.some((t) => t.id === id)) continue;
+      el.remove();
+      toastEls.delete(id);
+    }
+  });
 
   // ─── view: zoom + pan (DOM transform on .canvas-world; GL camera locked) ──
-  const view = { z: 1, ox: 0, oy: 0 };
-  let targetZ = view.z;
   let glHost = null;
   let glMaking = null;
-  let drawnRects = {};
-  const pane = () => ({ width: canvas.clientWidth, height: canvas.clientHeight });
-  const applyView = () => {
+  // the canvas pane and the tab, measured into the view-model (the plan follows them)
+  const measured = () => vm.resized(innerWidth, { width: canvas.clientWidth, height: canvas.clientHeight });
+  effect(() => {
+    const c = vm.camera.value;
     // WHOLE PIXELS (owner 2026-10-13, the flicker)
-    world.style.transform = `translate(${Math.round(view.ox)}px, ${Math.round(view.oy)}px) scale(${view.z})`;
+    world.style.transform = `translate(${Math.round(c.ox)}px, ${Math.round(c.oy)}px) scale(${c.z})`;
     glHost?.applyCamera();
-  };
+  });
 
   // The GL host (shared THREE renderer/scene) is made on the first GL part, so a
   // canvas that draws none never loads three.
   const ensureGlHost = () => {
     glMaking ??= createGlHost({
       bg,
-      view,
+      camera: () => vm.camera.value,
       box: () => canvas.getBoundingClientRect(),
+      skin,
     }).then((h) => (glHost = h));
     return glMaking;
   };
   // the sidebar is drawn once it is mounted, and not in the phone-wide column (a tab under 768px draws the canvas edge to edge)
   let sideMounted = false;
   const showSide = () => {
-    side.hidden = sideHidden(sideMounted, innerWidth);
+    side.hidden = sideHidden(sideMounted, vm.width.value);
   };
+  effect(showSide);
   const refit = () => {
-    showSide();
-    paintSwitch();
+    measured();
     glHost?.resize();
-    applyView();
-    // crossing 768px switches between the column and the free canvas; fit: the agent takes the pane's new size
-    const r = refitOf(modeShown, vs.shown(innerWidth), fitFrame !== null);
-    if (r === "draw") draw();
-    else if (r === "fit" && fitFrame !== null) applyRect(fitFrame, fitRect(canvas.clientWidth, canvas.clientHeight));
+    glHost?.applyCamera();
   };
   window.addEventListener("resize", refit);
   // THE CANVAS TAKES THE WIDTH THE SIDEBAR FREES: its own box changing (a column shown or hidden) refits it
@@ -284,11 +236,9 @@ export async function mountCanvas(o) {
   let ticking = false;
   const tick = () => {
     ticking = false;
-    if (view.z !== targetZ) {
+    const box = canvas.getBoundingClientRect();
+    if (vm.zoomTick({ x: box.width / 2, y: box.height / 2 })) {
       moving();
-      const box = canvas.getBoundingClientRect();
-      Object.assign(view, zoomAbout(view, { x: box.width / 2, y: box.height / 2 }, zoomStep(view.z, targetZ)));
-      applyView();
       zoomSoon();
     }
   };
@@ -297,14 +247,17 @@ export async function mountCanvas(o) {
     ticking = true;
     requestAnimationFrame(tick);
   };
+  effect(() => {
+    vm.zoomTarget.value;
+    untracked(zoomSoon);
+  });
   canvas.addEventListener(
     "wheel",
     (e) => {
       if (e.target.closest(".agent-frame")) return;
       e.preventDefault();
       // BACK TO 1 EXACTLY (owner 2026-10-13, the flicker): `wheelZoom` snaps to 1
-      targetZ = wheelZoom(targetZ, e.deltaY);
-      zoomSoon();
+      vm.wheel(e.deltaY);
     },
     { passive: false },
   );
@@ -314,8 +267,7 @@ export async function mountCanvas(o) {
     e.preventDefault();
     const sx = e.clientX;
     const sy = e.clientY;
-    const ox0 = view.ox;
-    const oy0 = view.oy;
+    const { ox: ox0, oy: oy0 } = vm.camera.value;
     let engaged = e.button === 1;
     const move = (ev) => {
       const dx = ev.clientX - sx;
@@ -326,9 +278,7 @@ export async function mountCanvas(o) {
       }
       if (engaged) {
         moving();
-        view.ox = ox0 + dx;
-        view.oy = oy0 + dy;
-        applyView();
+        vm.panTo(ox0 + dx, oy0 + dy);
       }
     };
     const up = () => {
@@ -339,7 +289,7 @@ export async function mountCanvas(o) {
     window.addEventListener("mousemove", move);
     window.addEventListener("mouseup", up);
   });
-  const screenToWorld = (clientX, clientY) => worldAt(clientX, clientY, canvas.getBoundingClientRect(), view);
+  const screenToWorld = (clientX, clientY) => worldAt(clientX, clientY, canvas.getBoundingClientRect(), vm.camera.value);
 
   // ─── THE PAGE SERVICES a renderer uses (`ctx.page`) ───────────────
   // the agents this page placed just now: their first start is due (a terminal)
@@ -348,23 +298,22 @@ export async function mountCanvas(o) {
   const reconnects = new Set();
   ws.onOpen(() => {
     // the socket came back: the state again, then whoever re-attaches
-    void ws.call(CANVAS, { type: "state" }).then((r) => {
-      try {
-        take(stateOf(r, CANVAS));
-        draw();
-      } catch (e) {
-        toast(`✕ ${e.message}`);
-      }
-    });
+    vm.reload();
     for (const fn of [...reconnects]) fn();
   });
   const services = {
     terminal: (ctx) =>
       mountTerminal(ctx, {
-        choice: () => m.terminal,
+        skin,
+        choice: () => vm.terminal.value,
+        // fn() on each CHANGE of the terminal choice (not the first read)
         onChoice: (fn) => {
-          choiceEars.add(fn);
-          return () => choiceEars.delete(fn);
+          let first = true;
+          return effect(() => {
+            vm.terminal.value;
+            if (first) first = false;
+            else untracked(fn);
+          });
         },
         ended: (id) => controls.hide(id),
         placed: async (id) => {
@@ -399,15 +348,20 @@ export async function mountCanvas(o) {
       return () => reconnects.delete(fn);
     },
     get skin() {
-      return skinNow().skin.text;
+      return skin.text.value;
     },
   };
   // ctx.fit keeps a frame where the canvas holds it and asks for the new w/h
   const placeOf = (id) => {
-    const p = m.cells.get(id)?.place;
+    const p = vm.model.value.cells.get(id)?.place;
     return p === undefined ? null : { x: p.x, y: p.y };
   };
   const renderers = new Renderers({ calls: ws, bus, canvas: CANVAS, services, placeOf, ...(o.open !== undefined ? { open: o.open } : {}) });
+  // a renderer the canvas says came again (its `redraw`): every frame of it mounts the new module
+  effect(() => {
+    const r = vm.remount.value;
+    if (r !== null) void renderers.redraw(r.id);
+  });
 
   // THE CANVAS'S PRESETS (its `presets` verb): the records a pick or a drop makes, the
   // sidebar's id, the coding agents' finder's id. Asked when needed; the page holds none
@@ -435,7 +389,7 @@ export async function mountCanvas(o) {
     const id = (await presets())?.sidebar;
     if (id === undefined) return;
     sidebar = id;
-    const r = (await ws.call(KERNEL, { type: "renderer", id }));
+    const r = await ws.call(KERNEL, { type: "renderer", id });
     if (r === null || typeof r !== "object" || typeof r["source"] !== "string") return;
     sideMounted = true;
     showSide();
@@ -460,7 +414,7 @@ export async function mountCanvas(o) {
     const origin = boxOf(el);
     // over another cell the zone shows (#1099); a drop there docks it, and the cell does not move
     const move = dock.dragCell(id, (b) => controls.moved(id, b));
-    trackDrag(window, e.clientX, e.clientY, origin, view.z, null, (b) => setBox(el, b), (b) => {
+    trackDrag(window, e.clientX, e.clientY, origin, vm.camera.value.z, null, (b) => setBox(el, b), (b) => {
       el.classList.remove("dragging");
       document.body.classList.remove("dragging-frame");
       // ONE move, when the drag ends — never per frame
@@ -473,39 +427,24 @@ export async function mountCanvas(o) {
     el.classList.add("resizing");
     document.body.classList.add("dragging-frame");
     const origin = boxOf(el);
-    trackDrag(window, e.clientX, e.clientY, origin, view.z, corner, (b) => setBox(el, b), (b) => {
+    trackDrag(window, e.clientX, e.clientY, origin, vm.camera.value.z, corner, (b) => setBox(el, b), (b) => {
       el.classList.remove("resizing");
       document.body.classList.remove("dragging-frame");
       if (!same(b, origin)) controls.moved(id, b);
     });
   };
-  // THE AGENTS LIST SELECTS (bus topic `sidebar`, `select {id}`): fit shows it
-  const selectFit = (id) => {
-    const r = fitPicked(m, id, vs.shown(innerWidth));
-    m = r.model;
-    if (r.draw) draw();
-  };
-  // the list's `select` of THIS page, never another tab's, and never the canvas itself or an agent the page mounts
+  // THE AGENTS LIST SELECTS (bus topic `sidebar`, `select {id}`): fit shows it — the list's
+  // `select` of THIS page, never another tab's, and never the canvas itself or an agent the page mounts
   bus.on(SIDEBAR_TOPIC, (msg, from, remote) => {
     // the list's open button (or its drag out of the panel): the file or folder lands as a
     // tree drop at the canvas's centre (nothing lands for any other message)
     const r = canvas.getBoundingClientRect();
     land(openedItems(msg, remote), r.left + r.width / 2, r.top + r.height / 2);
     const id = fitSelect(msg, from, remote, sidebar === null ? [CANVAS] : [CANVAS, sidebar]);
-    if (id !== null) selectFit(id);
+    if (id !== null) vm.select(id);
     // the list said `ready`: it is told the agent fit shows
-    else if (!remote && from !== null && msg?.type === "ready") told = "", tellList(from), dock.tell();
+    else if (!remote && from !== null && msg?.type === "ready") vm.listReady(from), dock.tell();
   });
-  // THE LIST HIGHLIGHTS WHAT FIT SHOWS when it was not clicked (at start, after a stale pick): the list's own `restore`
-  let told = "";
-  let listId = null;
-  const tellList = (to = listId) => {
-    if (to === null) return;
-    listId = to;
-    const r = listTold(m, fitFrame === null ? null : (fitFrame.dataset["id"] ?? ""), vs.shown(innerWidth) === "fit", told);
-    told = r.told;
-    if (r.selected !== null) bus.post(SIDEBAR_TOPIC, { type: "restore", to, state: { selected: r.selected } });
-  };
   const drawHead = (el, c) => {
     const h = headOf(c);
     const idEl = el.querySelector(".frame-head .id");
@@ -553,17 +492,17 @@ export async function mountCanvas(o) {
       controls.min(id);
     });
     const on = (sel, fn) =>
-      (el.querySelector(sel)).addEventListener("click", (e) => {
+      el.querySelector(sel).addEventListener("click", (e) => {
         e.stopPropagation();
         fn(e);
       });
     on(".min", () => controls.min(id));
     on(".max", () => controls.max(id));
     on(".reload", () => void renderers.redraw(id)); // page-only: the renderer mounts again
-    on(".lock", () => controls.lock(id, m.cells.get(id)?.delete_lock !== true));
+    on(".lock", () => controls.lock(id, vm.model.value.cells.get(id)?.delete_lock !== true));
     // ✕ HIDES the frame; Shift+✕ deletes the agent (`cell_menu.js`)
     on(".close", (e) => {
-      if (closeIntent(e.shiftKey) === "delete") deleteCell(id);
+      if (closeIntent(e.shiftKey) === "delete") vm.remove(id);
       else controls.hide(id);
     });
     for (const h of el.querySelectorAll(":scope > .resize-handle")) {
@@ -589,15 +528,6 @@ export async function mountCanvas(o) {
     frames.delete(id);
   };
 
-  // DELETE a cell's agent (Shift+✕ and the head's menu): a locked one is said, not sent
-  const deleteCell = (id) => {
-    const r = deleted(m, id, vs.shown(innerWidth));
-    if ("refuse" in r) return toast(r.refuse);
-    controls.delete(id);
-    // a deleted guest: fit falls back to the first cell
-    m = r.model;
-    if (r.draw) draw();
-  };
   // THE HEAD'S MENU (right-click, #133): one at a time, closed by a pick, a click outside it or Esc
   let cellMenuEl = null;
   const closeCellMenu = () => {
@@ -622,7 +552,7 @@ export async function mountCanvas(o) {
         e.stopPropagation();
         closeCellMenu();
         if (item.intent === "hide") controls.hide(id);
-        else deleteCell(id);
+        else vm.remove(id);
       });
       menu.appendChild(b);
     }
@@ -636,11 +566,7 @@ export async function mountCanvas(o) {
     if (cellMenuEl !== null && !cellMenuEl.contains(e.target)) closeCellMenu();
   });
 
-  // ─── DRAWING the state ───────────────────────────────────────────
-  let layoutShown = null;
-  let modeShown = null;
-  let beforeCol = null; // the camera spatial held when col began
-  let fitFrame = null; // the frame fit fills the pane with
+  // ─── DRAWING the plan ────────────────────────────────────────────
   const applyRect = (el, r) => {
     if (r === undefined) return;
     el.style.left = `${r.x}px`;
@@ -648,35 +574,8 @@ export async function mountCanvas(o) {
     el.style.width = `${r.width}px`;
     el.style.height = `${r.height}px`;
   };
-  let bgShown = "";
-  const drawBg = () => {
-    // ONLY UNDER A WEB SKIN: a native backdrop shows the window's own material
-    const { background, source } = bgOf(skinNow().skin.backdrop === "web", m.bg);
-    bg.dataset["background"] = background;
-    if (source === bgShown) return;
-    bgShown = source;
-    if (source === "") {
-      glHost?.removeView(BG_PART);
-      return;
-    }
-    void ensureGlHost().then((h) => {
-      if (bgShown !== source) return;
-      h.installPart(BG_PART, source, { agent_id: BG_PART });
-    });
-  };
-  function draw() {
-    // the view groups' cells: their members are drawn by them (#1099)
-    m = { ...m, docked: dock.track(m.cells) };
-    const plan = planOf(m, vs.shown(innerWidth), pane());
+  const draw = (plan) => {
     dock.columns(plan.dock);
-    drawnRects = plan.rects;
-    modeShown = plan.mode;
-    // col takes the camera for its own; leaving it gives spatial back what it held before
-    const cam = layoutCamera(layoutShown, plan.layout, { ...view }, beforeCol);
-    Object.assign(view, cam.view);
-    beforeCol = cam.before;
-    if (cam.zoom !== null) targetZ = cam.zoom;
-    layoutShown = plan.layout;
     const members = plan.frames.map((v) => v.id);
     for (const v of plan.frames) {
       const f = frames.get(v.id);
@@ -709,60 +608,37 @@ export async function mountCanvas(o) {
     }
     canvas.classList.toggle("full-view", plan.fullView);
     canvas.classList.toggle("fit", plan.fit);
-    fitFrame = plan.fitId !== null ? (frames.get(plan.fitId)?.el ?? null) : null;
-    tellList();
     // the address names the cell viewed full (`#<id>`), and nothing once it is back (fit keeps none)
     if (typeof history !== "undefined" && location.hash !== plan.hash) history.replaceState(null, "", `${location.pathname}${location.search}${plan.hash}`);
     fullHint.hidden = plan.hint === null;
     if (plan.hint !== null) fullName.textContent = plan.hint;
-    applyView();
-    drawBg();
     renderFileTrees();
-  }
+  };
 
-  // ─── THE CANVAS'S EVENTS ─────────────────────────────────────────
-  ws.onCanvas((p) => {
-    const r = heard(m, p);
-    adopt(r.model);
-    if (r.draw) draw();
-    if (r.remount !== null) void renderers.redraw(r.remount);
-  });
-
-  // ─── CAMERA moves the tree asks for ──────────────────────────────
-  // fit: the agent fills the pane; else the camera centres it, or it is viewed full
-  const reveal = (r) => {
-    if (r.kind === "none") return;
-    if (r.kind === "pick") return selectFit(r.id);
-    if (r.show) controls.show(r.id);
-    if (r.kind === "full") {
-      if (r.max) controls.max(r.id);
-      return;
-    }
-    Object.assign(view, centreOn(r.rect, canvas.getBoundingClientRect(), view.z));
-    applyView();
-    const f = frames.get(r.id);
+  // THE FLASH of a cell the camera centred
+  const flash = (id) => {
+    const f = id === null ? undefined : frames.get(id);
     if (f === undefined) return;
     f.el.classList.add("flash");
     setTimeout(() => f.el.classList.remove("flash"), 900);
   };
-  const moveTo = (id) => reveal(moveToOf(m, vs.shown(innerWidth), id, drawnRects));
   // THE FILE TREE and THE PREVIEWER (page services) read the canvas through this
   const asRec = (c) => ({ id: c.id, parent_id: CANVAS, handler_module: c.handler_module, display_name: c.display_name });
   setFilesDeps({
-    hostAgents: async () => [...m.cells.values()].map(asRec),
-    hostRecords: () => [...m.cells.values()].map(asRec),
+    hostAgents: async () => [...vm.model.value.cells.values()].map(asRec),
+    hostRecords: () => [...vm.model.value.cells.values()].map(asRec),
     // a tree cell reads ITS CANVAS through its `$parent`: the full tree below it
     reflectParent: () => ws.reflect(CANVAS, { tree: "all", detail: "full" }),
-    cellsFor: (id) => (m.cells.has(id) ? [id] : []),
-    isHidden: (id) => m.cells.get(id)?.place.hidden === true,
-    moveTo,
-    view: (id, focus) => reveal(viewOf(m, vs.shown(innerWidth), id, focus, drawnRects)),
-    viewed: () => viewedOf(m, fitFrame?.dataset["id"] ?? null, CANVAS),
+    cellsFor: (id) => (vm.model.value.cells.has(id) ? [id] : []),
+    isHidden: (id) => vm.model.value.cells.get(id)?.place.hidden === true,
+    moveTo: (id) => flash(vm.moveTo(id)),
+    view: (id, focus) => flash(vm.view(id, focus)),
+    viewed: () => vm.viewed.value,
     mac: onMac(),
     open: (id) => toast(`${id} is not on this canvas`),
     fresh: () => false,
     freshIds: () => [],
-    deleteAgent: (id) => deleteCell(id),
+    deleteAgent: (id) => vm.remove(id),
     mountAgentView: async (id, el) => {
       const off = renderers.embed(id, el);
       return { unmount: off };
@@ -818,9 +694,9 @@ export async function mountCanvas(o) {
 
   // items landing at a screen point: several sit around it, one slot each (no two overlap)
   const land = (items, x, y) => {
-    const plan = dropPlan(items, x, y, canvas.getBoundingClientRect(), view, DROP_SLOT);
+    const plan = dropPlan(items, x, y, canvas.getBoundingClientRect(), vm.camera.value, DROP_SLOT);
     void (async () => {
-      for (const step of await landSteps(m, plan, presets)) {
+      for (const step of await landSteps(vm.model.value, plan, presets)) {
         if (step.kind === "say" || step.kind === "stop") toast(step.text);
         else if (step.kind === "make") make(step.payload, null);
         else {
@@ -837,12 +713,12 @@ export async function mountCanvas(o) {
     canvas: CANVAS,
     store,
     el: canvas,
-    cells: () => m.cells,
+    cells: () => vm.model.value.cells,
     ask,
     toast,
     embed: (id, el) => renderers.embed(id, el),
     land,
-    redraw: draw,
+    redraw: () => vm.dockedNow(dock.track(vm.model.value.cells)),
     tell: (marks) => bus.post(SIDEBAR_TOPIC, { type: "groups", marks }),
     group: async () => groupPresetOf(await presets()),
   });
@@ -879,13 +755,9 @@ export async function mountCanvas(o) {
       return;
     }
     if (e.key !== "Escape") return;
-    const t = document.activeElement?.shadowRoot?.activeElement ?? document.activeElement;
-    const el = t;
+    const el = document.activeElement?.shadowRoot?.activeElement ?? document.activeElement;
     const typing = el !== null && (el.isContentEditable || el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.closest(".xterm") !== null);
-    const id = escapes(m, vs.shown(innerWidth), document.querySelector(".action-popup") !== null, typing);
-    if (id === null) return;
-    e.preventDefault();
-    controls.max(id);
+    if (vm.escape(document.querySelector(".action-popup") !== null, typing)) e.preventDefault();
   });
   window.addEventListener("keydown", (e) => {
     if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
@@ -894,9 +766,21 @@ export async function mountCanvas(o) {
     }
   });
 
-  take(o.state);
-  applyView();
-  draw();
+  vm.took(o.state);
+  measured();
+  // the cells the view groups draw follow the cells; the plan is drawn on each change
+  effect(() => {
+    const cells = vm.model.value.cells;
+    untracked(() => vm.dockedNow(dock.track(cells)));
+  });
+  effect(() => {
+    const plan = vm.plan.value;
+    untracked(() => draw(plan));
+  });
+  effect(() => {
+    document.title = vm.title.value;
+  });
+  mountBackground(bg, background, { gl: ensureGlHost, glNow: () => glHost });
 
   // THE DEBUG PAGE HOOK (#922): debug builds only. The import is inside the branch: a release
   // page does not serve `page_hook.js`, and never asks for it.
@@ -904,19 +788,17 @@ export async function mountCanvas(o) {
     const { installPageHook } = await import("./page_hook.js");
     installPageHook(window, {
       canvas: CANVAS,
-      cells: () => [...m.cells.values()],
-      order: () => m.order,
+      cells: () => [...vm.model.value.cells.values()],
+      order: () => vm.model.value.order,
       frames: () => [...frames.keys()],
-      picked: () => m.picked,
-      chosenMode: () => vs.mode(),
-      shownMode: (width) => vs.shown(width),
-      skin: () => skinNow().name,
+      picked: () => vm.model.value.picked,
+      chosenMode: () => vm.mode.value,
+      shownMode: (width) => effectiveMode(vm.mode.value, width),
+      skin: () => skin.name.value,
       openFiles: filesShown,
-      setSkin: (name) => {
-        adopt({ ...m, skin: name });
-        draw();
-      },
-      setMode: (mode) => vs.set(mode),
+      setSkin: (name) => vm.showSkin(name),
+      setMode: (mode) => vm.setMode(mode),
     });
   }
+  return vm;
 }

@@ -3,7 +3,6 @@ import { readShell } from "../shell.js";
 import { attach as attachTo, launched, pressed, runLine, shortCmd, stoppedText } from "./last_cmd.js";
 import { coveredBy, earlyPlan, runEarly } from "./early.js";
 import { cutOff, turns } from "./turns.js";
-import { skinNow } from "../skin/apply.js";
 import { tint, tok } from "../skin/css.js";
 import { xtermColor } from "../skin/tokens.js";
 
@@ -118,7 +117,7 @@ async function startTerminal(ctx, env) {
   if (typeof FitAddonCtor !== "function") throw new Error("the vendored addon-fit set no globalThis.FitAddon.FitAddon");
   const placed = await env.placed(ctx.id);
   const argv = placed.argv;
-  const look = termLook(skinNow().skin);
+  const look = termLook(env.skin.skin.value);
   const term = new TerminalCtor({
     cursorBlink: true,
     fontSize: 13,

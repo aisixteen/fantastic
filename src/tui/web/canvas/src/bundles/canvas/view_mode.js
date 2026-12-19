@@ -77,20 +77,3 @@ export const pickedAfterDelete = (picked, gone) => (picked === gone ? null : pic
 
 /** The agent fit shows: the one picked, else the first of the canvas's agents (null: there is none). */
 export const fitTarget = (picked, first) => picked ?? first[0] ?? null;
-
-/** The switch's own state: the chosen mode, kept; `onChange` hears each change. */
-export function viewSwitch(store, canvas, onChange = () => {}) {
-  let mode = readMode(store, canvas);
-  return {
-    mode: () => mode,
-    /** the mode a tab `width` px wide draws */
-    shown: (width) => effectiveMode(mode, width),
-    /** choose a mode: kept, and announced once (a mode already chosen is no change) */
-    set(next) {
-      if (!isMode(next) || next === mode) return;
-      mode = next;
-      writeMode(store, canvas, mode);
-      onChange(mode);
-    },
-  };
-}
