@@ -1,4 +1,4 @@
-//! THE CANVAS TREE: every canvas (the main one under `user`, each nested one under a canvas)
+//! THE CANVAS TREE: every canvas (the main one the root names, each nested one under a canvas)
 //! and `new_canvas`, which nests a child canvas under the canvas that asks (moved here from
 //! the host, #932).
 
@@ -16,12 +16,17 @@ fn meta(h: &Host, id: &str) -> Map<String, Value> {
         .unwrap_or_default()
 }
 
-/// Every canvas: each canvas under the person the root names (`person_id`), and each
-/// canvas nested under a canvas (`new_canvas` on it), at any depth. Sorted; none when the
-/// root names no person.
+/// Every canvas: the main one the root names (`canvas_id`), and each canvas nested under a
+/// canvas (`new_canvas` on it), at any depth. Sorted; none when the root names no canvas or
+/// the one it names is not a canvas.
 pub fn canvases(h: &Host) -> Vec<String> {
-    let mut out = Vec::new();
-    let mut parents: Vec<String> = h.root_id(fantastic_host::ids::PERSON).into_iter().collect();
+    let main = h.root_id(fantastic_host::ids::CANVAS).ok().filter(|c| {
+        h.kernel
+            .resolve_target(c)
+            .is_some_and(|a| a.record().handler_module.as_deref() == Some(HANDLER_MODULE))
+    });
+    let mut out: Vec<String> = main.iter().cloned().collect();
+    let mut parents: Vec<String> = main.into_iter().collect();
     while let Some(parent) = parents.pop() {
         for a in h
             .kernel
@@ -91,14 +96,9 @@ pub async fn new_canvas(
     }
     let mut spec = json!({"type": "create_agent", "parent_id": parent, "id": node,
         "handler_module": HANDLER_MODULE, "main": false});
-    // what its chats are given, as its parent names it: their store, system block and person
+    // what its chats are given, as its parent names it: their store and system block
     let pm = meta(h, parent);
-    for k in [
-        "memory_store_id",
-        "file_bridge_id",
-        "system_prompt_file",
-        "person_id",
-    ] {
+    for k in ["memory_store_id", "file_bridge_id", "system_prompt_file"] {
         if let Some(v) = pm.get(k) {
             spec[k] = v.clone();
         }

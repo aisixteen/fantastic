@@ -63,11 +63,6 @@ async fn key(host: &Host, module: &str, endpoint: &str, k: &KeyIn, done: Done<Re
     .await;
 }
 
-/// THE SHELL'S KEY STORE (#918): the one the person's agent names (`credential_store_id`).
-fn shell_store(h: &Host) -> Result<String, String> {
-    crate::keys::shell_holder(h).and_then(|p| crate::keys::store_for(h, &p))
-}
-
 async fn store_key(
     h: Host,
     module: String,
@@ -75,7 +70,7 @@ async fn store_key(
     secret: String,
     done: Done<Result<(), String>>,
 ) {
-    let keys = match shell_store(&h) {
+    let keys = match crate::keys::shell_store(&h) {
         Ok(k) => k,
         Err(e) => return done(Err(e)).await,
     };
@@ -105,7 +100,7 @@ async fn save(
         Err(e) => return done(Err(e)).await,
     };
     let mut record = fields.clone();
-    let keys = match shell_store(host) {
+    let keys = match crate::keys::shell_store(host) {
         Ok(k) => k,
         Err(e) => return done(Err(e)).await,
     };
@@ -343,7 +338,7 @@ mod tests {
     const VLLM: &str = fantastic_vllm_backend::HANDLER_MODULE;
 
     /// A host with the real vLLM backend, the real chat, and the user's home (`home` under
-    /// `user`) in `dir`.
+    /// the root) in `dir`.
     fn host(dir: &std::path::Path) -> Host {
         let mut k = Kernel::new();
         k.bundles.register(
@@ -370,33 +365,16 @@ mod tests {
         fantastic_kernel::test_support::register(&k, Arc::clone(&root));
         k.set_root(root);
         // the ids the shell's flows read off the root (#1125)
-        fantastic_kernel::test_support::update(
-            &k,
-            &AgentId::from("kernel_state"),
-            crate::testing::root_ids(),
-        );
-        // the person's agent names its key store (#918)
+        // and the shell's key store (#918, #1270: the root names it)
+        let mut ids = crate::testing::root_ids();
+        ids.insert(crate::keys::STORE_FIELD.into(), json!("creds"));
+        fantastic_kernel::test_support::update(&k, &AgentId::from("kernel_state"), ids);
         fantastic_kernel::test_support::register(&k, agent("creds", None, Some("kernel_state")));
-        let mut named = Map::new();
-        named.insert(crate::keys::STORE_FIELD.into(), json!("creds"));
-        let human = Agent::new(
-            AgentId::from(crate::testing::PERSON),
-            None,
-            Some(AgentId::from("kernel_state")),
-            named,
-            dir.to_path_buf(),
-            false,
-        );
-        fantastic_kernel::test_support::register(&k, human);
-        // the main canvas names the person the shell's flows key through
         let canvas = Agent::new(
             AgentId::from(crate::testing::CANVAS),
             None,
-            Some(AgentId::from(crate::testing::PERSON)),
-            Map::from_iter([
-                ("person_id".to_string(), json!(crate::testing::PERSON)),
-                ("memory_store_id".to_string(), json!("memory")),
-            ]),
+            Some(AgentId::from("kernel_state")),
+            Map::from_iter([("memory_store_id".to_string(), json!("memory"))]),
             dir.to_path_buf(),
             false,
         );
@@ -406,7 +384,7 @@ mod tests {
             agent(
                 crate::testing::HOME,
                 Some(user_store::HANDLER_MODULE),
-                Some(crate::testing::PERSON),
+                Some("kernel_state"),
             ),
         );
         Host {

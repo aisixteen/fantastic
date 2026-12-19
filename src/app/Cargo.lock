@@ -1618,7 +1618,6 @@ dependencies = [
  "fantastic-responses-backend",
  "fantastic-scheduler",
  "fantastic-sqlite-store",
- "fantastic-user",
  "fantastic-user-home-store",
  "fantastic-vllm-backend",
  "fantastic-web",
@@ -1641,20 +1640,6 @@ dependencies = [
  "unicode-width 0.2.3",
  "vt100",
  "windows-sys 0.61.2",
-]
-
-[[package]]
-name = "fantastic-user"
-version = "0.1.0"
-dependencies = [
- "async-trait",
- "fantastic-core",
- "fantastic-kernel",
- "schemars 0.8.22",
- "serde",
- "serde_json",
- "serde_yaml",
- "tokio",
 ]
 
 [[package]]

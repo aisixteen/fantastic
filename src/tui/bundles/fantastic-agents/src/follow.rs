@@ -12,8 +12,6 @@
 //! - `line_summary_changed {agent, text, ts}` — a chat wrote a new one-line summary of what
 //!   it does now (its own `line_summary_changed {text, ts}`, #709). The agent list keeps each
 //!   chat's latest line;
-//! - `inquiries_changed {open}` — a question to the person (`user`) opened or closed;
-//!   `open` is how many are open now;
 //! - `files_changed {path, change}` — an entry of a folder the files agent watches was
 //!   `added` or `removed`. A file written in place (`modified`) is no change of the tree:
 //!   the process's own log in the files root is written on every call.
@@ -38,14 +36,12 @@ use serde_json::{json, Value};
 pub const TREE_CHANGED: &str = "tree_changed";
 pub const STATUS_CHANGED: &str = "status_changed";
 pub const LINE_SUMMARY_CHANGED: &str = fantastic_ai::line_summary::EVENT;
-pub const INQUIRIES_CHANGED: &str = "inquiries_changed";
 pub const FILES_CHANGED: &str = "files_changed";
 
-/// The agents an agent list reads, as its record names them: the person whose questions
-/// it counts (`person_id`) and the files agent whose folder the tree shows (`files_id`).
+/// The agents an agent list reads, as its record names them: the files agent whose folder
+/// the tree shows (`files_id`).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Named {
-    pub person: Option<String>,
     pub files: Option<String>,
 }
 
@@ -63,7 +59,6 @@ pub fn named(kernel: &Kernel, me: &AgentId) -> Named {
             .map(str::to_string)
     };
     Named {
-        person: s("person_id"),
         files: s("files_id"),
     }
 }
@@ -81,7 +76,6 @@ pub enum Change {
         text: String,
         ts: f64,
     },
-    Inquiries,
     File {
         path: String,
         change: &'static str,
@@ -93,8 +87,7 @@ const TREE_EMITS: [&str; 1] = ["agent_updated"];
 
 /// One state-stream event → the change it is to the tree. An `emit` mirrored to a watcher is
 /// published again under the WATCHER's id: each rule names whose event it takes (a chat's own
-/// status is its `source`, a question's holder is `user`, a folder change is the files
-/// agent's), so a mirror is never taken for a second change.
+/// status is its `source`, a folder change is the files agent's), so a mirror is never taken for a second change.
 #[must_use]
 pub fn change_of(ev: &Value, ids: &Named) -> Option<Change> {
     let s = |v: &Value, k: &str| v.get(k).and_then(Value::as_str).map(str::to_string);
@@ -119,11 +112,6 @@ pub fn change_of(ev: &Value, ids: &Named) -> Option<Change> {
                         text,
                         ts,
                     })
-                }
-                "inquiry_opened" | "inquiry_closed" => {
-                    let person = ids.person.as_deref()?;
-                    (at == person && s(p, "holder").as_deref() == Some(person))
-                        .then_some(Change::Inquiries)
                 }
                 "changed" if ids.files.as_deref() == Some(at.as_str()) => {
                     let path = s(p, "path")?;
@@ -244,18 +232,6 @@ fn keep_phase(mine: &mut BTreeMap<String, String>, agent: &str, phase: &str) {
     }
 }
 
-/// How many questions to the person agent list `me` names are open now (0 when it names
-/// none, or the person holds none or is absent).
-#[must_use]
-pub fn open_questions(kernel: &Arc<Kernel>, me: &AgentId) -> u64 {
-    let Some(person) = named(kernel, me).person.filter(|p| kernel.exists(p)) else {
-        return 0;
-    };
-    fantastic_kernel::inquiry::open_count(kernel, &AgentId::from(person.as_str()))
-        .as_u64()
-        .unwrap_or(0)
-}
-
 /// Start following the kernel for agent list `me`; a second call is a no-op.
 pub fn start(kernel: &Arc<Kernel>, me: &AgentId) {
     let f = follow(kernel);
@@ -300,9 +276,6 @@ pub fn start(kernel: &Arc<Kernel>, me: &AgentId) {
                     }
                     json!({"type": LINE_SUMMARY_CHANGED, "agent": agent, "text": text, "ts": ts})
                 }
-                Change::Inquiries => {
-                    json!({"type": INQUIRIES_CHANGED, "open": open_questions(k, &me)})
-                }
                 Change::File { path, change } => {
                     json!({"type": FILES_CHANGED, "path": path, "change": change})
                 }
@@ -338,10 +311,9 @@ pub fn stop(kernel: &Arc<Kernel>, me: &AgentId) {
 mod tests {
     use super::*;
 
-    /// The blueprint's agent list: the person `user`, the files agent `files`.
+    /// The blueprint's agent list: the files agent `files`.
     fn ids() -> Named {
         Named {
-            person: Some("user".into()),
             files: Some("files".into()),
         }
     }
@@ -416,16 +388,6 @@ mod tests {
                 text: "reading the spec".into(),
                 ts: 12.5
             })
-        );
-        assert_eq!(
-            change_of(
-                &emit(
-                    "user",
-                    json!({"type": "inquiry_opened", "re": 4, "asker": "c1", "holder": "user"})
-                ),
-                &ids()
-            ),
-            Some(Change::Inquiries)
         );
         assert_eq!(
             change_of(
@@ -583,27 +545,6 @@ mod tests {
             ),
             None
         );
-        assert_eq!(
-            change_of(
-                &emit(
-                    "c1",
-                    json!({"type": "inquiry_opened", "re": 4, "asker": "c1", "holder": "user"})
-                ),
-                &ids()
-            ),
-            None
-        );
-        assert_eq!(
-            change_of(
-                &emit(
-                    "mail",
-                    json!({"type": "inquiry_opened", "re": 4, "asker": "c1", "holder": "mail"})
-                ),
-                &ids()
-            ),
-            None,
-            "another holder's"
-        );
         // the log the process writes on every call, in place
         assert_eq!(
             change_of(
@@ -630,7 +571,6 @@ mod tests {
         for t in [
             TREE_CHANGED,
             STATUS_CHANGED,
-            INQUIRIES_CHANGED,
             FILES_CHANGED,
             LINE_SUMMARY_CHANGED,
         ] {

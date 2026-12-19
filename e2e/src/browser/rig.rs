@@ -50,8 +50,8 @@ pub const GEOMETRY: [&str; 4] = ["x", "y", "w", "h"];
 /// and `agents`) sits under the kernel's root, out of the canvas's sight: a test's tree cell is the
 /// canvas's own agent list.
 pub const TREE_CELL: (&str, (i64, i64, i64, i64)) = ("tree", (0, 0, 360, 860));
-/// The main canvas's folder on the host (`canvas_root`, under `user`), under `.fantastic`: its children live in `agents/`.
-pub const FOLDER: &str = "agents/user/agents/canvas_root";
+/// The main canvas's folder on the host (`canvas_root`, under the root), under `.fantastic`: its children live in `agents/`.
+pub const FOLDER: &str = "agents/canvas_root";
 /// The blueprint's garage: a nested canvas on the main canvas.
 pub const GARAGE: &str = "canvas_garage";
 /// The canvas's seeded AI ([`Rig::init_with_chat`]).
@@ -200,11 +200,10 @@ fn key_of(rec: &Map<String, Value>) -> Option<(String, String, String)> {
     ))
 }
 
-/// The memory store, the system block's bridge, the person and the page's key store the
-/// canvas hands to a chat it makes (the blueprint's ids).
+/// The memory store, the system block's bridge and the page's key store the canvas hands
+/// to a chat it makes (the blueprint's ids).
 const STORE: &str = "memory";
 const PROMPT_BRIDGE: &str = "prompt_file";
-const PERSON: &str = "user";
 const KEY_STORE: &str = "page_credentials";
 /// The request knobs: they sit on the chat's record, never the provider's.
 const KNOBS: [&str; 12] = [
@@ -245,7 +244,7 @@ pub fn canvas_hand() -> Map<String, Value> {
 /// ONE AI as the product's records hold it (the E158 pattern), made from the plug's record
 /// `plug` (its provider's handler, endpoint, model, knobs): the CHAT `id` (`ai_chat.tools`,
 /// `provider_id` its provider) and its PROVIDER `<id>_provider`, with every line in the
-/// record itself: the person's questions, the memory store, the system block, the provider's
+/// record itself: the memory store, the system block, the provider's
 /// verbs, the provider's own key line, and `lines` (the probe's own, which win on a clash).
 /// `key`: the ref of the key the provider reads from the page's store, when the run holds one.
 /// Returns `(chat, provider)`.
@@ -279,7 +278,6 @@ pub fn chat_pair(
     chat.insert("system_prompt_file".into(), json!("prompt.md"));
     let store = json!({"call": ["append", "read", "copy", "search"]});
     let mut can = Map::new();
-    can.insert(PERSON.into(), json!({"call": ["inquiry", "inquiries"]}));
     can.insert(STORE.into(), store.clone());
     can.insert(PROMPT_BRIDGE.into(), json!({"call": ["read", "watch"]}));
     can.insert(
@@ -1949,10 +1947,6 @@ mod tests {
             "the provider's fields stay on the provider"
         );
         assert_eq!(
-            chat["can"]["user"],
-            json!({"call": ["inquiry", "inquiries"]})
-        );
-        assert_eq!(
             chat["can"]["ai_x_provider"],
             json!({"call": ["complete", "watch", "capabilities"]})
         );
@@ -1994,10 +1988,10 @@ mod tests {
     #[test]
     fn a_seeded_ai_without_a_key_names_none_and_the_probes_lines_win() {
         let mut lines = Map::new();
-        lines.insert("user".into(), json!({"call": ["inquiry"]}));
+        lines.insert("memory".into(), json!({"call": ["read"]}));
         let (chat, prov) = chat_pair(&plug(), "a", &lines, None);
         assert!(prov.get("credentials").is_none() && prov["can"].get("page_credentials").is_none());
-        assert_eq!(chat["can"]["user"], json!({"call": ["inquiry"]}));
+        assert_eq!(chat["can"]["memory"], json!({"call": ["read"]}));
     }
 
     #[test]

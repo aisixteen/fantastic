@@ -1,8 +1,8 @@
 //! THE IN-APP TERMINAL, as an agent. `t` in the tree opens it and `t` again
 //! closes it.
 //!
-//! It is an `exec_bridge` agent under the person, which no blueprint seeds: the root
-//! names its id (`term_id`, default `term`) and the person (`person_id`, #1125),
+//! It is an `exec_bridge` agent under the root, which no blueprint seeds: the root
+//! names its id (`term_id`, default `term`, #1125),
 //! running ONE PTY job: the human's `$SHELL`. It sits in the tree like everything
 //! else, and a coder run inside it reaches the kernel the same way any other
 //! client does.
@@ -187,14 +187,14 @@ fn exec_spec(parent: &str, id: &str, argv: &[String]) -> Value {
     create
 }
 
-/// Create the terminal under the person (the ids the root names), running exactly `argv`.
+/// Create the terminal under the root (the id the root names), running exactly `argv`.
 /// It holds no lines.
 async fn create(host: &Host, argv: &[String], done: Done<Result<(), String>>) {
-    let (id, person) = match (term_id(host), host.root_id(fantastic_host::ids::PERSON)) {
-        (Ok(id), Ok(person)) => (id, person),
-        (Err(e), _) | (_, Err(e)) => return done(Err(e)).await,
+    let id = match term_id(host) {
+        Ok(id) => id,
+        Err(e) => return done(Err(e)).await,
     };
-    let create = exec_spec(&person, &id, argv);
+    let create = exec_spec(&host.root, &id, argv);
     host.operator_then("kernel", create, move |out| async move {
         done(match out.result.get("error").and_then(Value::as_str) {
             Some(e) => Err(format!("could not create `{id}`: {e}")),

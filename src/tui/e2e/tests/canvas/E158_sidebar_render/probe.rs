@@ -22,7 +22,6 @@ use serde_json::{json, Map, Value};
 
 pub const PROBE: Probe = Probe { id: "sidebar_render", endpoints: &[], roster: &[], run: |ctx| Box::pin(main(ctx)) };
 
-const ASK: &str = r#"{"name":"send","arguments":{"routing":{"target_id":"user"},"payload":{"type":"inquiry","text":"Which colour?","kind":"single","options":["red","blue"]}}}"#;
 /// The two chats: A drives the states, B is the work A waits on.
 const A: &str = "c714a";
 const B: &str = "c714b";
@@ -64,9 +63,6 @@ fn responder(req: &Value) -> (String, Plan) {
     }
     if last.contains("S_HANDOFF") {
         return (handoff().to_string(), Plan::default());
-    }
-    if last.contains("S_ASK") {
-        return (ASK.to_string(), Plan::default());
     }
     (format!("ok {DONE}"), Plan::default())
 }
@@ -266,22 +262,6 @@ async fn states(rig: &mut Rig, pg: &Page, r: &mut Checks, info: &mut Map<String,
     let woke = p8.ends(n, &["done:done", "active:thinking", "done:done"], 30.0).await?;
     r.set("8i2 A ended its answer (Done), then B's answer woke it: Working, then Done", woke);
 
-    // Asks you: the chat's question to the person; the answer takes the badge away
-    let n = p8.seen().await?.len();
-    let ask = spawn_send(port, "S_ASK");
-    r.set("8j Asks you: the ? on warn, the word asks you", p8.state(A, "ask", None, 30.0).await?);
-    pg.frames(6).await?;
-    let x = p8.now("ask", info).await?;
-    r.set("8j2 drawn as the design: ? on warn", look(&x, "ask", "?", "warn", "warn_on", "asks you"));
-    let inq = rig.cell_call(A, json!({"type": "inquiries"})).await?["inquiries"].as_array().cloned().unwrap_or_default();
-    info.insert("inquiries".into(), json!(inq));
-    let mine: Vec<&Value> = inq.iter().filter(|q| q["asker"] == A).collect();
-    if let Some(q) = mine.first() {
-        info.insert("answered".into(), rig.page_call("canvas_root", "user", json!({"type": "answer_inquiry", "re": q["re"], "answer": "red"})).await?);
-    }
-    r.set("8j3 the answer takes the ? away", pg.until_fn(30.0, || async { Ok(list.badge_kind(A).await?.as_deref() != Some("ask")) }).await?);
-    info.insert("ask".into(), joined(ask).await);
-    r.set("8j4 the answer wakes it: Done", p8.ends(n, &["ask:asks you", "done:done"], 30.0).await?);
     info.insert("seen".into(), json!(p8.seen().await?));
     Ok(())
 }
@@ -324,11 +304,11 @@ async fn drive(rig: &mut Rig, pg: &Page, r: &mut Checks, info: &mut Map<String, 
     // the list opens compact (each top-level agent heads a group with its subtree); Full shows the whole kernel tree
     r.set("1d the list opens compact (the Full switch off)", !list.full_on().await?);
     list.set_full(true).await?;
-    let ok = pg.until_fn(20.0, || async { Ok(list.row("files").present().await? && list.row("user").present().await?) }).await?;
-    r.set("1e the Full switch on: the user and files agents are rows", ok);
+    let ok = pg.until_fn(20.0, || async { Ok(list.row("files").present().await? && list.row("canvas_root").present().await?) }).await?;
+    r.set("1e the Full switch on: the canvas and files agents are rows", ok);
     let rows = list.rows().await?;
     info.insert("rows".into(), json!(rows));
-    r.set("2a agent rows are drawn: the root first, then user and files", rows.len() > 2 && rows.iter().any(|x| x == "user") && rows.iter().any(|x| x == "files"));
+    r.set("2a agent rows are drawn: the root first, then the canvas and files", rows.len() > 2 && rows.iter().any(|x| x == "canvas_root") && rows.iter().any(|x| x == "files"));
     r.set("2b no file row while the switch is off", ui.files().rows().await?.is_empty());
 
     list.set_files(true).await?;
@@ -406,11 +386,10 @@ async fn drive(rig: &mut Rig, pg: &Page, r: &mut Checks, info: &mut Map<String, 
 }
 
 /// The two chats, SEEDED as record files under the canvas, as products declare agents: each chat
-/// (`ai_chat.tools`), its provider beneath it, every line declared in the record itself (the person's
-/// `inquiry` and `inquiries`, the peer's `send`, the chat's memory, prompt file and provider). The
+/// (`ai_chat.tools`), its provider beneath it, every line declared in the record itself (the peer's
+/// `send`, the chat's memory, prompt file and provider). The
 /// host is down while they are written and boots on them.
 async fn make_chats(rig: &mut Rig, stub_url: &str, info: &mut Map<String, Value>) -> Result<()> {
-    let asks = json!({"call": ["inquiry", "inquiries"]});
     let mem = json!({"call": ["append", "read", "copy", "search"]});
     rig.stop().await;
     for (id, peer) in [(B, A), (A, B)] {
@@ -418,7 +397,7 @@ async fn make_chats(rig: &mut Rig, stub_url: &str, info: &mut Map<String, Value>
         let chat = json!({"id": id, "handler_module": "ai_chat.tools", "model": "stub", "context_window": 32768, "max_tokens": 4096,
             "transport_retries": 1, "memory_store_id": "memory", "file_bridge_id": "prompt_file", "system_prompt_file": "prompt.md",
             "provider_id": provider,
-            "can": {"user": asks, "memory": mem, "prompt_file": {"call": ["read", "watch"]}, provider.as_str(): {"call": ["complete", "watch", "capabilities"]}, peer: {"call": ["send"]}, EXEC: {"call": ["start"]}}});
+            "can": {"memory": mem, "prompt_file": {"call": ["read", "watch"]}, provider.as_str(): {"call": ["complete", "watch", "capabilities"]}, peer: {"call": ["send"]}, EXEC: {"call": ["start"]}}});
         let backend = json!({"id": provider, "handler_module": "vllm_backend.tools", "endpoint": stub_url, "model": "stub", "context_window": 32768,
             "kv_slots": 4, "kv_overflow": "evict", "memory_store_id": "memory", "can": {"memory": mem}});
         rig.seed_host_agent(FOLDER, &chat)?;
@@ -481,7 +460,6 @@ mod tests {
         assert_eq!(pick("[no call was dispatched]\nx").0, "");
         assert_eq!(pick("[reply to 1]").0, format!("noted {DONE}"));
         assert!(pick("S_HANDOFF").0.contains(B) && pick("S_HANDOFF").0.contains("S_SLOWB"));
-        assert_eq!(pick("S_ASK").0, ASK);
         assert!(pick("S_JOB").0.contains(EXEC) && pick("S_JOB").0.contains(r#""start""#));
         assert_eq!(pick("anything").0, format!("ok {DONE}"));
     }

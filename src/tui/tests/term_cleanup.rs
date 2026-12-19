@@ -33,7 +33,6 @@ fn registry() -> BundleRegistry {
         fantastic_exec_bridge::HANDLER_MODULE,
         fantastic_exec_bridge::ExecBridgeBundle,
     );
-    reg.register(fantastic_user::HANDLER_MODULE, fantastic_user::UserBundle);
     reg
 }
 
@@ -42,17 +41,10 @@ fn write(path: &std::path::Path, v: &Value) {
     std::fs::write(path, fantastic_kernel::yaml_io::dump(v)).unwrap();
 }
 
-/// A part of the records `boot::seed::write_all` writes (`user`, `memory`, `exec`,
-/// `files`), none holding a line: `user` reaches them by position.
+/// A part of the records `boot::seed::write_all` writes (`memory`, `exec`, `files`, the
+/// root's children), none holding a line: the root reaches them by position.
 fn seed(dir: &std::path::Path) {
-    let a = dir.join(".fantastic").join("agents");
-    let under = a.join("user").join("agents");
-    write(
-        &a.join("user").join("agent.yaml"),
-        &json!({
-            "id":"user","handler_module":"user.tools"
-        }),
-    );
+    let under = dir.join(".fantastic").join("agents");
     write(
         &under.join("memory").join("agent.yaml"),
         &json!({
@@ -75,13 +67,13 @@ fn seed(dir: &std::path::Path) {
     );
 }
 
-/// Dispatch as `user`, as its own handler would: the send carries `user`, which
+/// Dispatch as the root, as its own handler would: the send carries the root, which
 /// reaches its own tree by position.
 async fn act(kernel: &std::sync::Arc<Kernel>, target: &str, payload: Value) -> Value {
     let k = std::sync::Arc::clone(kernel);
     let item = Item::new(AgentId::from(target), payload);
     fantastic_kernel::test_support::as_agent(
-        AgentId::from("user"),
+        AgentId::from(bootstrap::DEFAULT_ROOT_ID),
         fantastic_kernel::test_support::settled(&k, vec![item]),
     )
     .await

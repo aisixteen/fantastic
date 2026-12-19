@@ -2,8 +2,8 @@
 //!
 //!
 //! The canvas page is a thin client: it holds no store, no agents and no AI. Every cell
-//! is an AGENT, a child of the canvas (`canvas_root`, under `user`); where it sits (and
-//! hidden/min/max/pin) is the canvas's state in `user/memory`, read with the canvas's
+//! is an AGENT, a child of the canvas (`canvas_root`, under the root); where it sits (and
+//! hidden/min/max/pin) is the canvas's state in `memory`, read with the canvas's
 //! `state`. The page calls the agents' own verbs, as its leg.
 //! The runner:
 //!
@@ -43,7 +43,7 @@ pub const TREE_MODULE: &str = "agents.tools";
 pub const CANVAS_MODULE: &str = "canvas.tools";
 
 /// The main canvas's folder in a project: its children (the cells) are in `agents/`.
-pub const FOLDER: &str = ".fantastic/agents/user/agents/canvas_root";
+pub const FOLDER: &str = ".fantastic/agents/canvas_root";
 
 // ── the host: the product, headless ───────────────────────────────────────────
 /// `fantastic canvas` over a project dir.
@@ -979,11 +979,11 @@ async fn checks(
         state.member = Some(m.clone());
         state.rect = rect_of(host.port, m["id"].as_str().unwrap_or("")).await;
     }
-    // a cell is its agent, a child of the canvas: never written beside the canvas, under `user`
+    // a cell is its agent, a child of the canvas: never written beside the canvas, under the root
     if crate::value::truthy(&exp["not_top_level"]) {
         if let Some(m) = m {
             if cwd
-                .join(".fantastic/agents/user/agents")
+                .join(".fantastic/agents")
                 .join(m["id"].as_str().unwrap_or(""))
                 .exists()
             {

@@ -1,8 +1,7 @@
 //! Run the canvas user scenario (E21) — headless Chromes over CDP, no model
 //!
 //!
-//! One host, ONE user: a tab opens the canvas, and a popup cell is a child of the canvas
-//! (`user around` is fantastic-user's unit check, `around_answers_the_cells_of_a_canvas_near_a_point_nearest_first`).
+//! One host, ONE user: a tab opens the canvas, and a popup cell is a child of the canvas.
 
 use super::builds;
 use super::canvas::{cell_frames, Host, CANVAS, CANVAS_MODULE, FOLDER, TREE_MODULE};

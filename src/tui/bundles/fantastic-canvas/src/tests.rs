@@ -112,7 +112,7 @@ impl Handler for Plain {
 const MAIN: &str = "canvas_root";
 const OTHER: &str = "canvas_b";
 
-/// root `kernel` (with a guid: the store keys by it) ─ user {memory (sqlite), canvas_root,
+/// root `kernel` (with a guid: the store keys by it) ─ {memory (sqlite), canvas_root,
 /// canvas_b}, as the blueprint has them, each canvas holding the lines a canvas holds
 /// in the blueprint ([`lines`]).
 fn lines(node: &str) -> Value {
@@ -141,9 +141,6 @@ async fn world(name: &str) -> (Host, PathBuf) {
         fantastic_sqlite_store::HANDLER_MODULE,
         fantastic_sqlite_store::SqliteStoreBundle,
     );
-    kernel
-        .bundles
-        .register(fantastic_user::HANDLER_MODULE, fantastic_user::UserBundle);
     kernel.bundles.register("painted.tools", Painted);
     kernel.bundles.register("late.tools", Late);
     kernel.bundles.register("plain.tools", Plain);
@@ -170,12 +167,11 @@ async fn world(name: &str) -> (Host, PathBuf) {
         root: "kernel".to_string(),
     };
     for spec in [
-        json!({"parent_id": "kernel", "id": fantastic_setup::testing::PERSON, "handler_module": fantastic_user::HANDLER_MODULE}),
-        json!({"parent_id": fantastic_setup::testing::PERSON, "id": "memory", "handler_module": fantastic_sqlite_store::HANDLER_MODULE, "path": "@state/memory.db"}),
-        json!({"parent_id": fantastic_setup::testing::PERSON, "id": MAIN, "handler_module": HANDLER_MODULE, "main": true, "can": lines(MAIN),
-               "memory_store_id": "memory", "person_id": fantastic_setup::testing::PERSON}),
-        json!({"parent_id": fantastic_setup::testing::PERSON, "id": OTHER, "handler_module": HANDLER_MODULE, "can": lines(OTHER),
-               "memory_store_id": "memory", "person_id": fantastic_setup::testing::PERSON}),
+        json!({"parent_id": "kernel", "id": "memory", "handler_module": fantastic_sqlite_store::HANDLER_MODULE, "path": "@state/memory.db"}),
+        json!({"parent_id": "kernel", "id": MAIN, "handler_module": HANDLER_MODULE, "main": true, "can": lines(MAIN),
+               "memory_store_id": "memory"}),
+        json!({"parent_id": "kernel", "id": OTHER, "handler_module": HANDLER_MODULE, "can": lines(OTHER),
+               "memory_store_id": "memory"}),
     ] {
         let mut p = spec.as_object().unwrap().clone();
         p.insert("type".into(), json!("create_agent"));
@@ -742,7 +738,7 @@ async fn renderer_as(h: &Host, asker: &str, id: &str) -> Value {
 async fn the_kernels_renderer_serves_an_agent_outside_the_canvas_the_asker_holds_a_line_on() {
     let (h, dir) = world("web-renderer-outside").await;
     for (id, hm) in [("side", "painted.tools"), ("hidden", "painted.tools")] {
-        let r = make(&h, fantastic_setup::testing::PERSON, id, hm, json!({})).await;
+        let r = make(&h, "kernel", id, hm, json!({})).await;
         assert!(r.get("error").is_none(), "{r:?}");
     }
     // MAIN holds `reflect` on `side`: its renderer is served

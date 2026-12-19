@@ -228,7 +228,7 @@ runs:
       exit_code: 0
       lock_released: true
       files_exist:
-        - .fantastic/agents/user/agents/vllm-1/agent.yaml
+        - .fantastic/agents/vllm-1/agent.yaml
         - home/user/setups/ai_agent/vllm-1.yaml
         # its chat share (knobs), judged by the chat: an AI set-up is saved as two records
         - home/user/setups/ai_agent/vllm-1__chat.yaml

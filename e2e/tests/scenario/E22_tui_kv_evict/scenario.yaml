@@ -44,35 +44,17 @@ runs:
     lock_released: true
 - name: evict
   # THE LINES ARE THE HOLDERS' OWN (`can`): a chat its store and its provider,
-  # and the system block it reads (the verbs prompt_file.rs sends it, PROMPT_VERBS); a provider its store and the key; the user
-  # the shell's key store, `cli_credentials` (its cap chain). The chats are the user's children: it reaches them
-  # by position. No record keeps a list of callers.
+  # and the system block it reads (the verbs prompt_file.rs sends it, PROMPT_VERBS); a provider its store and the key.
+  # The chats are the root's children: it reaches them by position. No record keeps a list of callers.
   seed:
-  - path: .fantastic/agents/user/agent.yaml
-    record:
-      id: user
-      handler_module: user.tools
-      page_loader: web_loader
-      credential_store_id: cli_credentials
-      can:
-        # as the shipped blueprint's `user`: the caps for the page leg's lines
-        kernel_state:
-          call:
-          - reflect
-        sidebar:
-          call:
-          - '*'
-        cli_credentials:
-          call:
-          - get
-  - path: .fantastic/agents/user/agents/memory/agent.yaml
+  - path: .fantastic/agents/memory/agent.yaml
     record:
       id: memory
       handler_module: sqlite_store.tools
       path: .fantastic/memory.db
   # the scenario's OWN key store, env-backed: the blueprint's `cli_credentials` takes its
   # backend from the user's key mode at boot (`kern/keys`)
-  - path: .fantastic/agents/user/agents/creds/agent.yaml
+  - path: .fantastic/agents/creds/agent.yaml
     record:
       id: creds
       handler_module: credential_store.tools
@@ -82,7 +64,7 @@ runs:
           host: '{vllm_endpoint}'
           env:
             api_key: VLLM_API_KEY
-  - path: .fantastic/agents/user/agents/ai_a_provider/agent.yaml
+  - path: .fantastic/agents/ai_a_provider/agent.yaml
     record:
       id: ai_a_provider
       handler_module: vllm_backend.tools
@@ -103,7 +85,7 @@ runs:
         creds:
           call:
           - get
-  - path: .fantastic/agents/user/agents/ai_a/agent.yaml
+  - path: .fantastic/agents/ai_a/agent.yaml
     record:
       id: ai_a
       handler_module: ai_chat.tools
@@ -129,7 +111,7 @@ runs:
           call:
           - read
           - watch
-  - path: .fantastic/agents/user/agents/ai_b_provider/agent.yaml
+  - path: .fantastic/agents/ai_b_provider/agent.yaml
     record:
       id: ai_b_provider
       handler_module: vllm_backend.tools
@@ -150,7 +132,7 @@ runs:
         creds:
           call:
           - get
-  - path: .fantastic/agents/user/agents/ai_b/agent.yaml
+  - path: .fantastic/agents/ai_b/agent.yaml
     record:
       id: ai_b
       handler_module: ai_chat.tools
@@ -176,7 +158,7 @@ runs:
           call:
           - read
           - watch
-  - path: .fantastic/agents/user/agents/ai_c_provider/agent.yaml
+  - path: .fantastic/agents/ai_c_provider/agent.yaml
     record:
       id: ai_c_provider
       handler_module: vllm_backend.tools
@@ -197,7 +179,7 @@ runs:
         creds:
           call:
           - get
-  - path: .fantastic/agents/user/agents/ai_c/agent.yaml
+  - path: .fantastic/agents/ai_c/agent.yaml
     record:
       id: ai_c
       handler_module: ai_chat.tools

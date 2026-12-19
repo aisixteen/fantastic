@@ -26,8 +26,6 @@ use model::{AgentId as MyId, KernelErr, Record, Row, RowsAfter, Task, TreeNode};
 /// kernel's root record, as `store_id` and `web_id` are; their default ids are the seed's
 /// (`blueprint.yaml`, `root:`). Code reads the field ([`root_id`]), never an id.
 pub mod ids {
-    /// The person's own agent (the human): the shell creates its agents under it.
-    pub const PERSON: &str = "person_id";
     /// The main canvas: the page's default, and the parent of a `run` cell.
     pub const CANVAS: &str = "canvas_id";
     /// The root AI the shell's `ai BACKEND` makes (a chat; its provider is named on it).
@@ -67,7 +65,7 @@ pub fn root_id(kernel: &Kernel, field: &str) -> Result<String, String> {
 ///
 /// No host, no port and no leg id: this shell does not dial anything, and the
 /// wire between it and the kernel is not its decision to make. The person it acts for
-/// is the root's `person_id` ([`ids::PERSON`]).
+/// is outside the kernel (#1270): this terminal speaks as the operator.
 #[derive(Debug, Clone)]
 pub struct ClientCfg {
     /// `tui-<hex6>`: this terminal's own client, named by every message it sends
@@ -485,14 +483,14 @@ pub(crate) mod tests {
     fn a_root_id_field_names_the_agent_and_a_missing_one_is_said() {
         let (h, dir) = host("root-ids");
         assert_eq!(
-            h.root_id(ids::PERSON).unwrap_err(),
-            "the root names no `person_id`"
+            h.root_id(ids::CANVAS).unwrap_err(),
+            "the root names no `canvas_id`"
         );
         let mut m = Map::new();
-        m.insert(ids::PERSON.into(), json!("someone"));
+        m.insert(ids::CANVAS.into(), json!("someone"));
         m.insert(ids::TERM.into(), json!(""));
         fantastic_kernel::test_support::update(&h.kernel, &AgentId::from("kernel"), m);
-        assert_eq!(h.root_id(ids::PERSON).as_deref(), Ok("someone"));
+        assert_eq!(h.root_id(ids::CANVAS).as_deref(), Ok("someone"));
         assert!(h.root_id(ids::TERM).is_err(), "an empty id names nobody");
         let _ = std::fs::remove_dir_all(&dir);
     }

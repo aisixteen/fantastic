@@ -68,7 +68,7 @@ async fn headless(rig: &Rig, web: &std::path::Path, flags: &[String], want: Opti
 }
 
 async fn run(rig: &mut Rig, r: &mut Checks, info: &mut Map<String, Value>) -> Result<()> {
-    let web = rig.proj.join(".fantastic").join("agents").join("user").join("agents").join("web").join("agent.yaml");
+    let web = rig.proj.join(".fantastic").join("agents").join("web").join("agent.yaml");
     // the first `canvas` records `web` and the canvas page
     rig.start().await?;
     rig.stop().await;

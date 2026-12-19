@@ -68,7 +68,7 @@ use anyhow::Result;
 /// product printing the page of the main canvas, `canvas_id`, on a folder never booted).
 pub use boot::seed::root_fields;
 /// Seed a directory like the `fantastic` CLI's first run: writes the blueprint
-/// tree (the `user` record and its children) when `.fantastic` is absent and
+/// tree (the root's children and theirs) when `.fantastic` is absent and
 /// returns `Ok(true)`; a no-op returning `Ok(false)` once it exists.
 /// [`seed_dir_with`] also writes an embedder's own blueprints, ids as written.
 /// A launcher calls these before `main_with`, gated by [`starts_kernel`].

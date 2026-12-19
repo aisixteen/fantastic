@@ -12,8 +12,6 @@ use serde_json::{json, Map, Value};
 
 use crate::ai::STORE_VERBS;
 
-/// The person the test root names (`person_id`), as the blueprint seeds it.
-pub const PERSON: &str = "user";
 /// The main canvas the test root names (`canvas_id`).
 pub const CANVAS: &str = "canvas_root";
 /// The user-home store the test root names (`home_id`).
@@ -27,7 +25,6 @@ pub const TERM: &str = "term";
 pub fn root_ids() -> Map<String, Value> {
     use fantastic_host::ids;
     Map::from_iter([
-        (ids::PERSON.to_string(), json!(PERSON)),
         (ids::CANVAS.to_string(), json!(CANVAS)),
         (ids::HOME.to_string(), json!(HOME)),
         (ids::AI.to_string(), json!(AI)),
@@ -172,7 +169,7 @@ impl Handler for FakeStore {
     }
 }
 
-/// A host on a kernel whose root is `kernel`, the human `user`, a canvas `canvas_root`
+/// A host on a kernel whose root is `kernel`, a canvas `canvas_root`
 /// (handler `canvas_handler`, which `register` has put on the kernel's catalog) and the
 /// memory store `memory`. The test drives it as the operator.
 pub async fn host_on(
@@ -205,9 +202,6 @@ pub async fn host_on(
     kernel
         .bundles
         .register("file_bridge.tools", fantastic_file::FileBundle::default());
-    kernel
-        .bundles
-        .register(fantastic_user::HANDLER_MODULE, fantastic_user::UserBundle);
     kernel.bundles.register(
         fantastic_user_home_store::user_store::HANDLER_MODULE,
         fantastic_user_home_store::user_store::UserStore::new(
@@ -216,11 +210,14 @@ pub async fn host_on(
         ),
     );
     let kernel = Arc::new(kernel);
+    // the root names the shell's key store too, as the blueprint's does
+    let mut root_meta = root_ids();
+    root_meta.insert(crate::keys::STORE_FIELD.into(), json!("creds"));
     let root = Agent::new(
         AgentId::from("kernel"),
         Some(fantastic_core::HANDLER_MODULE.to_string()),
         None,
-        root_ids(),
+        root_meta,
         dir.join(".fantastic"),
         false,
     );
@@ -235,13 +232,11 @@ pub async fn host_on(
         json!({"parent_id": "kernel", "id": "memory", "handler_module": fantastic_core::HANDLER_MODULE}),
         // the key store each trust area names (#918)
         json!({"parent_id": "kernel", "id": "creds", "handler_module": fantastic_core::HANDLER_MODULE}),
-        json!({"parent_id": "kernel", "id": PERSON, "handler_module": "user.tools",
-               "credential_store_id": "creds"}),
         // the canvas holds the lines its agents are given, as the blueprint's does:
         // a line over its cap is trimmed at the write (#918)
         json!({"parent_id": "kernel", "id": CANVAS, "handler_module": canvas_handler,
-               "credential_store_id": "creds", "memory_store_id": "memory", "person_id": PERSON,
-               "can": {"memory": {"call": STORE_VERBS}, PERSON: {"call": ["inquiry", "inquiries"]}}}),
+               "credential_store_id": "creds", "memory_store_id": "memory",
+               "can": {"memory": {"call": STORE_VERBS}}}),
     ] {
         let mut payload = spec.as_object().unwrap().clone();
         payload.insert("type".into(), json!("create_agent"));

@@ -1,5 +1,5 @@
 //! THE PROJECT'S MCP CONFIG — `.mcp.json`, in the folder of its own bridge
-//! (`<state>/agents/user/agents/web/agents/mcp/agents/mcp_config/`), kept by the
+//! (`<state>/agents/web/agents/mcp/agents/mcp_config/`), kept by the
 //! `mcp` leg itself (owner 2026-10-08; inside the state folder: a project is never
 //! polluted). A coding CLI points at it (`claude --mcp-config <that file>`;
 //! `<state>/readme.md` names the path) to find THIS kernel:

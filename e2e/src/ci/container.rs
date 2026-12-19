@@ -478,9 +478,9 @@ async fn step_terminal(run: &Run, root: &str, step_s: f64) -> Res<String> {
                 .map_err(|e| fail!("{ty} on {target} over /user/ws: {e}"))
         }
     };
-    // a terminal sits under `user`, as the app's terminal does (kern/terminal.rs)
+    // a terminal sits under the root, as the app's terminal does (kern/terminal.rs)
     let made = call(root, json!({
-        "type": "create_agent", "parent_id": "user", "handler_module": "exec_bridge.tools", "id": TERM_ID,
+        "type": "create_agent", "parent_id": root, "handler_module": "exec_bridge.tools", "id": TERM_ID,
         "shell": true, "cwd": WORK_DIR, "inherit_env": ["*"],
     })).await?;
     if let Some(e) = made.get("error") {

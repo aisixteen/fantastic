@@ -7,10 +7,10 @@ own expressions there with `document` bound to that root. Seeded: the project's
 
 1. the tree cell is drawn at the canvas's left (not full screen) and the view's parts are drawn, in the mock's layout: the header, the Agents nav with the tree, the
    filter field and the Files switch (off); the "Waiting for you" box is hidden (nothing asks);
-2. agent rows are drawn: the root (depth 0), `user` and `files`; no file row yet;
+2. agent rows are drawn: the root (depth 0), `canvas_root` and `files`; no file row yet;
 3. the Files switch on: the project's `docs`, `notes.txt` (and the other root entries) are rows
    INSIDE the tree, one level below the `files` agent; opening `docs` shows `docs/a.md`;
-4. a click on the `user` agent row opens its view on the canvas (a cell is drawn for it, not full screen);
+4. a click on a chat's row opens its view on the canvas (a cell is drawn for it, not full screen);
 5. a reload: the switch is still on and `docs/a.md` is drawn again without a click (the open
    state is kept by the page and given back to the view);
 6. the filter narrows the tree to the match and the rows above it;
@@ -33,7 +33,6 @@ own expressions there with `document` bound to that root. Seeded: the project's
      states (a MutationObserver);
    - a hand-off: A sends B a slow message and ends its answer with `done` (#795): B thinking,
      A's own call done; B's answer wakes A: Working, then Done, read from the drawn states;
-   - Asks you: A's inquiry to the person: `?` on warn; answered, the badge goes;
    - a job (#1002): A (its record holds a `start` line on the seeded exec agent `c1002_exec`, which allows `sleep 8`) starts it; the exec agent's row in the list shows `1 job` while it runs and no job once it ended (9a-9c);
 
    With `E158_SHOTS=<dir>` the probe saves the tree cell (`tree-<state>.png`) and A's and B's rows

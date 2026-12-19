@@ -59,7 +59,7 @@ known. Every OS layer must answer exactly so:
 | `LockHolder { path }` | `Answer::LockHolder`: the pid in the folder's lock file if `pid_alive(pid)`, and then only if the lock is held (`lock::held`); a dead pid's stale file is never asked for its lock |
 | `RunFile { path }` | `Answer::RunFile`: `CanvasRun::parse` of `<path>/` + `RUN_FILE`; unreadable or invalid is `None` |
 | `CanvasUp { canvas }` | `Answer::CanvasUp`: an HTTP GET of `canvas.url` answers a status in 200–399 within 1.5 s |
-| `Guid { port }` | `Answer::Guid`: `reflect` (`tree: "none"`) on the root, sent as `user.forward` to `kernel` over `ws://127.0.0.1:<port>/user/ws`, answers a non-empty `guid` within 3 s |
+| `Guid { port }` | `Answer::Guid`: `reflect` (`tree: "none"`) on the root, sent over the kernel's web socket on `127.0.0.1:<port>`, answers a non-empty `guid` within 3 s |
 
 An answer of the wrong kind for the pending question is a bug of the OS layer,
 and panics naming both.

@@ -1,23 +1,17 @@
 @@ record.Record
 The agent list's own record fields.
 
-@@ record.Record.person_id
-The person whose open questions it counts and lists (an agent id).
-
 @@ record.Record.files_id
 The files agent whose folder the tree shows and watches (an agent id).
 
 @@ verb.boot
-The kernel starts the agent list: from here on it follows the kernel (agents created, deleted and updated, each chat's call phase, the person's open questions, the project's files added and removed) and publishes each change on its own inbox. Idempotent. Answers {following: true}.
+The kernel starts the agent list: from here on it follows the kernel (agents created, deleted and updated, each chat's call phase, the project's files added and removed) and publishes each change on its own inbox. Idempotent. Answers {following: true}.
 
 @@ verb.tree
 The agent tree: the kernel's `reflect {detail: full}`, read as the agent list.
 
 @@ verb.chats
 The AI chats' ids: the kernel's `reflect` of the `ai_chat.tools` agents, read as the agent list.
-
-@@ verb.inquiries
-The person's open questions: `inquiries` on the agent `person_id` names, read as the agent list.
 
 @@ verb.list
 A folder of the project: `list` on the agent `files_id` names, read as the agent list.

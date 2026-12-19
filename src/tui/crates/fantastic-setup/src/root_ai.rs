@@ -1,5 +1,5 @@
 //! THE ROOT AI: `fantastic [canvas] ai BACKEND …` (`recipe.rs`). ONE chat agent, the one
-//! the root names (`ai_id`, default `ai`), under the person the root names (`person_id`),
+//! the root names (`ai_id`, default `ai`), under the kernel's root,
 //! made from the main canvas (`canvas_id`), on the project's memory store: the terminal UI
 //! opens it; on a canvas, a chat cell shows it wherever one is placed (no main chat).
 //!
@@ -145,14 +145,14 @@ pub async fn run(h: &Host, b: &Backend, done: Done<Result<String, String>>) {
         )))
         .await;
     }
-    // the root AI, the person it is made under and the canvas it is made from: the ids the root names
+    // the root AI and the canvas it is made from: the ids the root names; it is made under
+    // the root
     let ids = match (
         h.root_id(fantastic_host::ids::AI),
-        h.root_id(fantastic_host::ids::PERSON),
         h.root_id(fantastic_host::ids::CANVAS),
     ) {
-        (Ok(ai), Ok(person), Ok(canvas)) => Ids { ai, person, canvas },
-        (Err(e), _, _) | (_, Err(e), _) | (_, _, Err(e)) => return done(Err(e)).await,
+        (Ok(ai), Ok(canvas)) => Ids { ai, canvas },
+        (Err(e), _) | (_, Err(e)) => return done(Err(e)).await,
     };
     let root_ai = ids.ai.clone();
     let had_chat = handler_of(h, &root_ai);
@@ -244,10 +244,9 @@ pub async fn run(h: &Host, b: &Backend, done: Done<Result<String, String>>) {
         .await;
 }
 
-/// The ids the root names for the root AI's make: the chat, its person and its canvas.
+/// The ids the root names for the root AI's make: the chat and its canvas.
 struct Ids {
     ai: String,
-    person: String,
     canvas: String,
 }
 
@@ -293,14 +292,14 @@ impl Remake {
     ) {
         let mut spec = self.b.fields();
         spec.insert("handler_module".into(), json!(self.b.handler()));
-        let user = fantastic_kernel::AgentId::from(self.ids.person.as_str());
+        let root = fantastic_kernel::AgentId::from(self.h.root.as_str());
         let canvas = fantastic_kernel::AgentId::from(self.ids.canvas.as_str());
         let root_ai = self.ids.ai.clone();
         let h = self.h.clone();
         crate::ai::make_ai(
             &h,
             &crate::ai::By::Operator,
-            &user,
+            &root,
             &canvas,
             &root_ai,
             spec,
@@ -442,7 +441,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// #1125: the root AI is the one the root names (`ai_id`), made under the person it names.
+    /// #1125: the root AI is the one the root names (`ai_id`), made under the root (#1270).
     #[tokio::test]
     async fn the_root_ai_is_the_one_the_root_names() {
         let (h, dir) = host("root-ai-named").await;
@@ -463,7 +462,7 @@ mod tests {
             .unwrap()
             .record()
             .parent_id;
-        assert_eq!(parent.as_deref(), Some(crate::testing::PERSON));
+        assert_eq!(parent.as_deref(), Some("kernel"));
         assert_eq!(
             record_of(&h, "helper")["provider_id"],
             json!("helper_provider")

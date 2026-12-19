@@ -1,12 +1,12 @@
 //! The verbs the agent list declares (issue #642): `boot`, which the kernel sends when it
-//! creates or loads the agent, its renderer's reads (`tree`, `chats`, `inquiries`, `list`,
+//! creates or loads the agent, its renderer's reads (`tree`, `chats`, `list`,
 //! `watch_path`, `unwatch_path`), each sent on as the agent list, and the `reflect` every
 //! agent answers.
 
 use schemars::JsonSchema;
 use serde::Deserialize;
 
-/// The kernel starts the agent list: from here on it follows the kernel (agents created, deleted and updated, each chat's call phase, the person's open questions, the project's files added and removed) and publishes each change on its own inbox. Idempotent. Answers {following: true}.
+/// The kernel starts the agent list: from here on it follows the kernel (agents created, deleted and updated, each chat's call phase, the project's files added and removed) and publishes each change on its own inbox. Idempotent. Answers {following: true}.
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Boot {}
@@ -20,11 +20,6 @@ pub struct Tree {}
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Chats {}
-
-/// The person's open questions: `inquiries` on the agent `person_id` names, read as the agent list.
-#[derive(Debug, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct Inquiries {}
 
 /// A folder of the project: `list` on the agent `files_id` names, read as the agent list.
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -55,7 +50,6 @@ fantastic_kernel::verbs! {
     "boot" => Boot,
     "tree" => Tree,
     "chats" => Chats,
-    "inquiries" => Inquiries,
     "list" => List,
     "watch_path" => WatchPath,
     "unwatch_path" => UnwatchPath,

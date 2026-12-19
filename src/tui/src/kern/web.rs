@@ -1,7 +1,7 @@
 //! THE CANVAS'S AGENTS — the blueprint's records (grant model v9, `initial-tree.md`):
 //!
 //! ```text
-//! user
+//! <root>
 //! ├── files
 //! │   └── static_files    file_bridge view   THE files every view's cells load:
 //! │                                          GET /static_files/file/<path>
@@ -245,7 +245,6 @@ pub(crate) mod canvas_tree_tests {
     use std::sync::Arc;
 
     // the ids the harness root names (#1125), as the blueprint seeds them
-    const PERSON: &str = "user";
     const MAIN: &str = "canvas_root";
     const WEB: &str = "web";
     const PAGE: &str = "canvas_page";
@@ -254,7 +253,6 @@ pub(crate) mod canvas_tree_tests {
     fn root_ids() -> Map<String, Value> {
         use fantastic_host::ids;
         Map::from_iter([
-            (ids::PERSON.to_string(), json!(PERSON)),
             (ids::CANVAS.to_string(), json!(MAIN)),
             (ids::WEB.to_string(), json!(WEB)),
             (ids::CANVAS_PAGE.to_string(), json!(PAGE)),
@@ -286,9 +284,6 @@ pub(crate) mod canvas_tree_tests {
             fantastic_canvas::CanvasBundle,
         );
         // the agents the canvas world creates (`create_agent` refuses a handler that is not installed)
-        kernel
-            .bundles
-            .register(fantastic_user::HANDLER_MODULE, fantastic_user::UserBundle);
         kernel.bundles.register(
             fantastic_canvas_page::HANDLER_MODULE,
             fantastic_canvas_page::CanvasPageBundle,
@@ -311,18 +306,15 @@ pub(crate) mod canvas_tree_tests {
         }
     }
 
-    /// The main canvas as the blueprint seeds it, under `user`.
+    /// The main canvas as the blueprint seeds it, under the root.
     async fn canvas_world(dir: &Path) -> Host {
         let h = harness(dir);
-        for spec in [
-            json!({"parent_id": "kernel", "id": PERSON, "handler_module": "user.tools"}),
-            json!({"parent_id": "kernel", "id": PAGE, "handler_module": "canvas_page.tools"}),
-        ] {
-            fantastic_host::cps::run(|d| create(&h, spec, d))
-                .await
-                .unwrap();
-        }
-        let main = json!({"parent_id": PERSON, "id": MAIN,
+        let page =
+            json!({"parent_id": "kernel", "id": PAGE, "handler_module": "canvas_page.tools"});
+        fantastic_host::cps::run(|d| create(&h, page, d))
+            .await
+            .unwrap();
+        let main = json!({"parent_id": "kernel", "id": MAIN,
             "handler_module": fantastic_canvas::HANDLER_MODULE, "main": true, "can": blueprint_lines()});
         fantastic_host::cps::run(|d| create(&h, main, d))
             .await
@@ -387,12 +379,12 @@ pub(crate) mod canvas_tree_tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// A new canvas names what its parent names for its chats: store, system block, person.
+    /// A new canvas names what its parent names for its chats: store and system block.
     #[tokio::test]
-    async fn a_new_canvas_names_its_parents_chat_store_block_and_person() {
+    async fn a_new_canvas_names_its_parents_chat_store_and_block() {
         let dir = scratch("fields");
         let h = canvas_world(&dir).await;
-        let fields = json!({"memory_store_id": "memory", "file_bridge_id": "prompt_file", "system_prompt_file": "prompt.md", "person_id": PERSON});
+        let fields = json!({"memory_store_id": "memory", "file_bridge_id": "prompt_file", "system_prompt_file": "prompt.md"});
         let mut p = fields.as_object().unwrap().clone();
         p.insert("type".into(), json!("update_agent"));
         p.insert("id".into(), json!(MAIN));
@@ -605,10 +597,10 @@ pub(crate) mod canvas_tree_tests {
     }
 
     #[tokio::test]
-    async fn a_canvas_that_is_not_under_user_is_not_listed() {
+    async fn a_canvas_that_is_neither_the_main_one_nor_under_a_canvas_is_not_listed() {
         let dir = scratch("unlisted");
         let h = canvas_world(&dir).await;
-        // a canvas.tools node under the root, not under `user` or any canvas
+        // a canvas.tools node under the root: not the one the root names, under no canvas
         fantastic_host::cps::run(|d| create(&h, json!({"parent_id": "kernel", "id": "stray", "handler_module": fantastic_canvas::HANDLER_MODULE}), d)).await.unwrap();
         assert!(!canvases(&h).iter().any(|n| n == "stray"));
         let _ = std::fs::remove_dir_all(&dir);
@@ -746,7 +738,7 @@ mod blueprint_grant_tests {
                 );
             }
         }
-        assert!(!may(&k, "canvas_ws", "run", "exec"), "no run on user/exec");
+        assert!(!may(&k, "canvas_ws", "run", "exec"), "no run on exec");
         // a scheduler or an exec agent the canvas holds, by the canvas's line
         stand_up(
             &k,
@@ -899,8 +891,8 @@ mod blueprint_grant_tests {
     fn the_main_canvas_holds_only_reflect_on_the_root() {
         let k = blueprint_kernel();
         // the line is the canvas's own, held to hand down to a team instantiated in it
-        // (non-elevating). The root is outside `user`'s tree, so `user` (its parent) holds
-        // the line as the cap too: the gate lets the reflect through.
+        // (non-elevating). Its parent is the root, whose cap covers it: the gate lets the
+        // reflect through.
         let can = k.resolve_target("canvas_root").unwrap().record().meta["can"].clone();
         assert_eq!(can[ROOT], serde_json::json!({"call": ["reflect"]}), "{can}");
         assert!(
@@ -931,22 +923,6 @@ mod blueprint_grant_tests {
     }
 
     #[test]
-    fn the_main_canvas_hands_its_chats_the_persons_questions_and_only_the_page_answers() {
-        let k = blueprint_kernel();
-        for verb in ["inquiry", "inquiries"] {
-            assert!(may(&k, "canvas_root", verb, "user"), "{verb}");
-        }
-        for verb in ["answer_inquiry", "send"] {
-            assert!(!may(&k, "canvas_root", verb, "user"), "no {verb}");
-        }
-        // the person answers through the page's leg (#918), nothing else on `user`
-        assert!(may(&k, "canvas_ws", "answer_inquiry", "user"));
-        for verb in ["inquiry", "inquiries", "reflect"] {
-            assert!(!may(&k, "canvas_ws", verb, "user"), "no {verb}");
-        }
-    }
-
-    #[test]
     fn the_pages_leg_calls_any_verb_on_the_canvas_root_subtree_and_the_sidebar() {
         let k = blueprint_kernel();
         // a listed verb is callable on every agent under the line's target: `*` lists them all
@@ -964,7 +940,6 @@ mod blueprint_grant_tests {
         }
         // nothing outside the canvases and the sidebar
         for target in [
-            "user",
             "page_credentials",
             "cli_credentials",
             "memory",
