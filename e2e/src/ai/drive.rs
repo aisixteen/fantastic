@@ -99,12 +99,27 @@ pub async fn drive(
     task: &str,
     opts: DriveOpts<'_>,
 ) -> Result<String> {
+    let first = opening(&conn.id, task, &opts);
+    drive_from(k, conn, first, opts).await
+}
+
+/// [`drive`] from an opening send of the caller's own, `(target, payload)` — e.g. the
+/// person's answer to a question the chat holds, a `send` carrying its `re` through the
+/// person's leg (`opts.via`).
+///
+/// # Errors
+/// As [`drive`].
+pub async fn drive_from(
+    k: &HostKernel,
+    conn: &mut Connected,
+    (target, payload): (String, Value),
+    opts: DriveOpts<'_>,
+) -> Result<String> {
     let (aid, limits) = (conn.id.clone(), conn.limits.clone());
     // THE TRANSCRIPT FOLLOWS THE DRIVEN CLIENT: a probe driving any other client than
     // the default would otherwise get no transcript checks that match.
     conn.transcript.client_id = opts.client_id.to_string();
     // SURFACE A FAILED SEND — the kernel returns errors, it does not raise.
-    let (target, payload) = opening(&aid, task, &opts);
     let first = first_answer(wire::send(k, &target, payload).await?, opts.via.is_some());
     if let Some(e) = first["error"].as_str().filter(|e| !e.is_empty()) {
         println!("\n  ** FIRST SEND FAILED: {e} **\n");

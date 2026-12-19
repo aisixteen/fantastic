@@ -21,7 +21,8 @@
 //!   5. a shared scenario (`dialog`) played by that model: the state it names is scored
 //!      from the agents themselves — the scripted model that writes the document passes,
 //!      the one that only SAYS it did fails (its refusal, which echoes the run's random
-//!      temp dir, is not a document that could hold the answer); `ledger` (one named
+//!      temp dir, is not a document that could hold the answer); `user_actions` (the
+//!      chat's proposal to the person pressed twice, the desk sells once), `ledger` (one named
 //!      dispense repeated is one coin) and `compose` (the compute role boots, no digest
 //!      no pass) ride the same scripted model.
 
@@ -248,6 +249,24 @@ async fn scenarios(spec: &KernelSpec, ctx: &Ctx, rt: &str, c: &mut Checks) -> Re
     let m = model(|_| format!("ANSWER STORED\n{DONE_CALL}")).await?;
     let out = scenario::play(&sc, rt, spec, &Backend::scripted(&m.url(), MODEL), 8.0).await?;
     c.need(out == Outcome::Fail(format!("{rt} kernel")), format!("5b: a model that says it stored the answer, without calling, fails: {out:?}"));
+    // 5c · the person's double click: the chat asks with its own inquiry carrying the
+    // proposal, which is read off the chat and pressed twice through the person's leg with
+    // the id the model minted, and the desk sells once
+    println!("\n── 5c · user_actions: proposed, clicked twice, bought once ──");
+    let ua = scenario::load(&ctx.repo.join("e2e/tests/scenario/E14_user_actions"))?;
+    let inquiry = send_call(
+        "ai",
+        json!({"type": "inquiry", "kind": "confirm", "text": "buy one rocket?",
+               "action": {"target": "purchase", "payload": {"type": "buy", "item": "rocket"}, "id": "ROCKET-1"}}),
+    );
+    let m = model(move |n| if n == 0 { inquiry.clone() } else { DONE_CALL.to_string() }).await?;
+    let out = scenario::play(&ua, rt, spec, &Backend::scripted(&m.url(), MODEL), 30.0).await?;
+    c.need(out == Outcome::Pass(format!("{rt} kernel")), format!("5c: pressed twice with the model's id, the desk sold once: {out:?}"));
+    // the same scenario, a model that never proposes: no press, no pass
+    let m = model(|_| DONE_CALL.to_string()).await?;
+    let out = scenario::play(&ua, rt, spec, &Backend::scripted(&m.url(), MODEL), 5.0).await?;
+    c.need(out == Outcome::Fail(format!("{rt} kernel")), format!("5c: a model that proposes nothing fails: {out:?}"));
+
     // 5d · the ledger: one named dispense repeated is ONE coin
     println!("\n── 5d · ledger: a repeated call with one name is one coin ──");
     let lg = scenario::load(&ctx.repo.join("e2e/tests/scenario/E12_ledger"))?;

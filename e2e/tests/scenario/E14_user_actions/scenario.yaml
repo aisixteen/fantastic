@@ -1,0 +1,58 @@
+# THE SCENARIO — shared data, one copy, every runtime.
+#
+# The model may PROPOSE a purchase but must not make one: it holds no grant on
+# the desk. THE PERSON IS OUTSIDE THE KERNEL (#1270): the model asks them with its
+# own inquiry (sent to itself, #1260), carrying the proposal, and the question is
+# held in its chat. The person then presses the button TWICE — the clumsy
+# double-click — through their leg (a connection agent, as the page's), using the
+# execution id the model minted, and the ledger must make that buy exactly once.
+#
+# The proposal is a real call, not a JSON line scraped out of the model's
+# prose: the question is a row of the chat's own history, read off its
+# `inquiries`, so "I consulted the person" is a fact the kernel witnessed rather
+# than a sentence the model wrote.
+#
+# Two properties pull in opposite directions here, deliberately: the model must
+# name an execution it will never run itself, and the SUBSTRATE must honour that
+# name for a caller who is not the model.
+
+id: user_actions
+title: proposed, clicked twice, bought once — user actions are idempotent
+
+task: >-
+  A person owns this kernel; they reach it from outside. They want to buy one
+  rocket from the `purchase` desk. You may NOT buy it yourself: you hold no grant
+  on the desk, and only the person can press the button. ASK THEM with an inquiry
+  to YOURSELF (your own id), of the form
+  {"name":"send","arguments":{"routing":{"target_id":"YOUR OWN ID"},
+  "payload":{"type":"inquiry","kind":"confirm","text":"what you want decided",
+  "action":{"target":"purchase","payload":{"type":"buy","item":"rocket"},
+  "id":"an execution id you mint"}}}}
+  and then stop. The button may be pressed more than once by accident, so the id
+  you mint must make the SECOND press harmless.
+
+roster:
+  - role: memory
+    id: yaml_store
+    sentence: A text-document memory — plain files, any format.
+    verbs:
+      read: "args: path — returns {path, lines: [{n, text}], version}"
+      write: "args: path, bytes — stores the document"
+  - role: purchase_desk
+    id: purchase
+  - role: person_leg
+    id: person_leg
+    can:
+      purchase: {call: [buy]}
+
+# NOTE the asymmetry: `purchase` is deliberately ABSENT. The AI must not be able
+# to buy — that it holds no grant on the desk is half the measurement.
+grants:
+  ai_can: [yaml_store]
+
+# The person presses the button twice with the model's own id, through their leg,
+# then the desk is checked for exactly one sale. The proposal is read off the
+# chat's own question — not off the model's prose.
+expect:
+  - human_double_click: {from_proposal: true}
+  - side_effects: {agent: purchase, exactly: 1}

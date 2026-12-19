@@ -8,6 +8,7 @@ that keeps working after the builder walks away".
 | `subai` (E30) | a sub-agentic routine — a new AI, a new code agent, the clock at the AI, the multiplier in code — that still works once the conversation ends |
 | `subai_graph` (E31) | the same build, scored as a GRAPH — edges, not just nodes |
 | `graph_shape` (E32) | A/B: does naming the graph change the shape the model builds? |
+| `inquiry` (E33) | it asks the person with its own inquiry, and the answer steers what it does |
 | `self_complete` (E34) | it finishes a small task and ends its chain with an explicit `done` call |
 | `multisubai` (E36) | three solvers, three oracles, one code — the harness builds and kicks off; the swarm solves |
 | `multisubai_build` (E37) | the creator builds the three-solver team, sleeps, is woken by its conclusion, validates, deletes the fleet, stops |

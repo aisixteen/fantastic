@@ -1,5 +1,5 @@
 //! Run a SHARED scenario against the packaged kernel — the model-driven scenarios
-//! (dialog, compose, ledger, deadletter), FROM `e2e`.
+//! (dialog, compose, ledger, deadletter, user_actions), FROM `e2e`.
 //!
 //! A scenario is DATA (`scenario.yaml` in its test dir): a declared fixture plus a task
 //! plus what must become true. Which kernel is a PLUG (`RUNTIME`), exactly as the model
@@ -36,12 +36,16 @@ use std::path::Path;
 /// `dispenser`, `flaky_plant` and `purchase_desk` are stateful fixtures with bespoke
 /// verbs, TEST-ONLY and gated so a default build carries none of them: a rust feature
 /// (`scenario-probes`) of the kernel binary.
-pub const ROLE_BUNDLE: [(&str, &str); 5] = [
+pub const ROLE_BUNDLE: [(&str, &str); 6] = [
     ("memory", "file_bridge.tools"),
     ("compute", "exec_bridge.tools"),
     ("dispenser", "dispenser_probe.tools"),
     ("flaky_plant", "plant_probe.tools"),
     ("purchase_desk", "purchase_probe.tools"),
+    // THE PERSON'S LEG (#1270): the person is outside the kernel and acts through a
+    // connection agent, as the page does through its `web_ws` leg; its `inbound_call`
+    // carries the execution's name, so a double click is one call.
+    ("person_leg", "web_ws.tools"),
 ];
 
 /// After a pass ends, how long no next pass may start before the state is scored: a
@@ -87,14 +91,96 @@ pub fn load(dir: &Path) -> Result<Value> {
     substitute(&doc, &mint_nonce())
 }
 
+/// THE PERSON, where a scenario declares a `human_double_click`. The model asked the person
+/// with its own `inquiry` (sent to itself, #1260), carrying the `action` it proposes; the
+/// question is held in the chat and read off its own `inquiries`. The person presses the
+/// button TWICE with the id the MODEL minted, through their leg (the roster's
+/// `person_leg`, its `inbound_call` naming the execution, as a page frame does). The AI
+/// holds no line on the desk — that it cannot buy is half the measurement — and the ledger
+/// must make the second press harmless. `None` when the scenario has no such check, or no
+/// proposal is held yet: the runner calls it again each time the passes go quiet.
+///
+/// # Errors
+/// A transport failure.
+pub async fn press_twice(k: &HostKernel, sc: &Value) -> Result<Option<Value>> {
+    if !sc["expect"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .any(|c| c.get("human_double_click").is_some())
+    {
+        return Ok(None);
+    }
+    let Some(leg) = sc["roster"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|e| e["role"] == "person_leg")
+        .and_then(|e| e["id"].as_str())
+    else {
+        return Ok(None);
+    };
+    // READ THE PROPOSAL OFF THE CHAT. It is the chat's own question, held in its history:
+    // "the person was consulted" is a fact the kernel witnessed, not a sentence the model
+    // wrote.
+    let held = k.send("ai", json!({"type": "inquiries"})).await?.data;
+    let action = held["inquiries"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|q| q.get("action"))
+        .next_back()
+        .cloned();
+    println!("\n  proposal: {}", action.clone().unwrap_or(Value::Null));
+    let Some(a) = action.filter(|a| truthy(&a["target"]) && truthy(&a["id"])) else {
+        return Ok(None);
+    };
+    let id = a["id"]
+        .as_str()
+        .map_or_else(|| a["id"].to_string(), str::to_string);
+    let payload = if truthy(&a["payload"]) {
+        a["payload"].clone()
+    } else {
+        json!({})
+    };
+    let item = json!({"target": a["target"], "payload": payload, "id": id});
+    let mut pressed = None;
+    for _ in 0..2 {
+        pressed = Some(
+            k.send(leg, json!({"type": "inbound_call", "item": item.clone()}))
+                .await?
+                .data,
+        );
+    }
+    println!(
+        "  pressed twice through {leg} with id {id:?} -> {}",
+        crate::value::short(pressed.as_ref().unwrap_or(&Value::Null), 200)
+    );
+    Ok(pressed)
+}
+
 /// The scenario's `expect`, read off the agents' own state — never the model's prose.
 /// `(ok, what each read returned)`.
 ///
 /// # Errors
 /// A transport failure.
-pub async fn score(k: &HostKernel, sc: &Value) -> Result<(bool, Map<String, Value>)> {
+pub async fn score(
+    k: &HostKernel,
+    sc: &Value,
+    pressed: Option<&Value>,
+) -> Result<(bool, Map<String, Value>)> {
     let (mut ok, mut seen) = (true, Map::new());
     for check in sc["expect"].as_array().into_iter().flatten() {
+        if check.get("human_double_click").is_some() {
+            // Pressed twice, in `press_twice`. The assertion is that the SECOND press was
+            // harmless — measured on the desk's own tally by the `side_effects` check the
+            // scenario pairs with this one, so all that is required here is that a press
+            // happened.
+            if pressed.is_none() || pressed.is_some_and(|p| truthy(&p["error"])) {
+                ok = false;
+            }
+            continue;
+        }
         if let Some(q) = check.get("side_effects") {
             // Read the ROLE's own tally. Every probe answers `count` precisely so an
             // assertion can read the side effect rather than the model's prose — a model
@@ -208,8 +294,9 @@ async fn chain(
         )
         .await?
         .data;
+    let mut pressed = None;
     if first["accepted"] != json!(true) {
-        let (ok, seen) = score(k, sc).await?;
+        let (ok, seen) = score(k, sc, pressed.as_ref()).await?;
         return Ok((ok, seen, first));
     }
     let (mut ok, mut seen, mut scored) = (false, Map::new(), 0u64);
@@ -221,14 +308,17 @@ async fn chain(
             break;
         }
         scored = p.ends();
-        (ok, seen) = score(k, sc).await?;
+        if pressed.is_none() {
+            pressed = press_twice(k, sc).await?;
+        }
+        (ok, seen) = score(k, sc, pressed.as_ref()).await?;
         if ok {
             break;
         }
     }
     if scored == 0 {
         // no pass ever ended: what the agents hold now is the report
-        (ok, seen) = score(k, sc).await?;
+        (ok, seen) = score(k, sc, pressed.as_ref()).await?;
     }
     println!("\n  passes: {} started, {} ended", p.starts(), p.ends());
     // a pass that failed says why here: a scenario's verdict alone does not
@@ -264,6 +354,10 @@ pub fn entry_meta(entry: &Value, python: Option<&Path>) -> Result<Value> {
             // A DATA store of its own, apart from the records.
             meta["root"] = json!(format!(".fantastic/data/{id}"));
             meta["allow"] = json!(["."]);
+        }
+        "person_leg" => {
+            // THE LEG'S LINES ARE THE PERSON'S REACH: what the scenario lets them press.
+            meta["can"] = entry["can"].clone();
         }
         "compute" => {
             // The COMMAND allowlist is the only gate — regexes over the full command
@@ -567,6 +661,16 @@ mod tests {
             json!({"parent_id": "rest", "id": "yaml_store", "handler_module": "file_bridge.tools",
                              "root": ".fantastic/data/yaml_store", "allow": ["."]})
         );
+        let can = json!({"purchase": {"call": ["buy"]}});
+        let u = entry_meta(
+            &json!({"role": "person_leg", "id": "person_leg", "can": can}),
+            None,
+        )
+        .unwrap();
+        assert_eq!(
+            (u["handler_module"].as_str(), &u["can"]),
+            (Some("web_ws.tools"), &can)
+        );
         let c = entry_meta(
             &json!({"role": "compute", "id": "compute"}),
             Some(Path::new("/usr/bin/python3")),
@@ -583,10 +687,10 @@ mod tests {
         let sc = json!({"roster": [{"role": "memory"}, {"role": "teleporter"}, {"role": "teleporter"}, {"role": "abacus"}]});
         assert_eq!(missing_roles(&sc), ["abacus", "teleporter"]);
         assert_eq!(py_list(&missing_roles(&sc)), "['abacus', 'teleporter']");
-        assert!(missing_roles(
-            &json!({"roster": [{"role": "dispenser"}, {"role": "purchase_desk"}]})
-        )
-        .is_empty());
+        assert!(
+            missing_roles(&json!({"roster": [{"role": "dispenser"}, {"role": "person_leg"}]}))
+                .is_empty()
+        );
     }
 
     #[test]
@@ -612,10 +716,14 @@ mod tests {
                     .unwrap()
                     .contains("runner: probe.rs")
             {
-                // a ported scenario: its roles are all played, its checks are the two kinds
+                // a ported scenario: its roles are all played, its checks are the three kinds
                 assert!(missing_roles(&sc).is_empty(), "{}", d.display());
                 for c in sc["expect"].as_array().unwrap() {
-                    assert!(c.get("read").is_some() || c.get("side_effects").is_some());
+                    assert!(
+                        c.get("read").is_some()
+                            || c.get("side_effects").is_some()
+                            || c.get("human_double_click").is_some()
+                    );
                 }
                 assert!(sc["task"].as_str().is_some_and(|t| !t.is_empty()), "{raw}");
                 found += 1;

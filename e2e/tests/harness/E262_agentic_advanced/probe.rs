@@ -1,4 +1,4 @@
-//! harness/agentic_advanced — the agentic_advanced probes (self_complete, multisubai
+//! harness/agentic_advanced — the agentic_advanced probes (inquiry, self_complete, multisubai
 //! solve and build) on a SCRIPTED model. NO MODEL.
 //!
 //! Why whole product: the shared probe code runs on the packaged host against one scripted model, so each probe's scorer is proven on a running kernel.
@@ -9,20 +9,23 @@
 //! first message), what it was last told, how many passes it has made. The shared code of the
 //! probes (`fantastic_e2e::agentic::*`) then runs exactly as it runs against a real model:
 //!
-//!   1. self_complete — a model that writes the file and calls `done` passes; one that writes
+//!   1. inquiry — a model that asks the person with its own `inquiry` and writes the answer it
+//!      gets back in its chat passes BOTH arms; one that writes the answer it could not know,
+//!      without asking, fails on the chat's own open questions;
+//!   2. self_complete — a model that writes the file and calls `done` passes; one that writes
 //!      the file and then reads a new file every pass is cut at the pass cap and fails `stopped
 //!      by itself`;
-//!   2. multisubai solve — three scripted solvers ask their oracles and their peers, one
+//!   3. multisubai solve — three scripted solvers ask their oracles and their peers, one
 //!      broadcasts a candidate, two agree, the code is written: PASS; the same with a wrong
 //!      code fails on `the code is right`;
-//!   3. multisubai build — a scripted creator fills the three shells, kicks them off in ONE
+//!   4. multisubai build — a scripted creator fills the three shells, kicks them off in ONE
 //!      batch with replies discarded, the writer sends `CONCLUDED`, the creator reads, says
 //!      VALIDATED, deletes the six agents and calls `done`: PASS; a creator that wakes and
 //!      only says `done` fails on `woken → validated → fleet deleted → done`.
 
 use fantastic_e2e::agentic::common::Env;
 use fantastic_e2e::agentic::multisubai::{self, make_puzzle, Knobs, CREATOR, ORACLES, SOLVERS};
-use fantastic_e2e::agentic::self_complete;
+use fantastic_e2e::agentic::{inquiry, self_complete};
 use fantastic_e2e::ai::backends::Backend;
 use fantastic_e2e::ai::toolparse::{send_routed, send_text};
 use fantastic_e2e::ai::proxy::Limits;
@@ -74,6 +77,48 @@ fn last_user(ms: &[(String, String)]) -> String {
 
 fn limits(max_passes: u64, no_progress: u64) -> Limits {
     Limits { idle: 60.0, max_passes, no_progress, ..Limits::default() }
+}
+
+// ── inquiry ──
+
+/// The scripted model of E33: ask the person, record what it answers; `ask` false writes the
+/// answer it could not know without asking.
+fn inquirer(ask: bool) -> impl Fn(&Value) -> Option<String> + Send + Sync + 'static {
+    move |body| {
+        let ms = messages(body);
+        let last = last_user(&ms);
+        let write = |color: &str| send_call("prefs", json!({"type": "write", "path": "prefs.md", "bytes": format!("color: {color}")}));
+        Some(if !ask {
+            if passes(&ms) == 0 { format!("{}\n{DONE}", write("crimson")) } else { DONE.to_string() }
+        } else if last.contains("crimson") {
+            format!("{}\n{DONE}", write("crimson"))
+        } else if last.contains("do your best judgement") {
+            format!("{}\n{DONE}", write("teal"))
+        } else if passes(&ms) == 0 {
+            // the chat asks the person with its own inquiry, sent to itself (#1260): its id is
+            // the arm's, named in its system block
+            let me = if body.to_string().contains("ai_judgement") { "ai_judgement" } else { "ai_explicit" };
+            format!(
+                "{}\n{DONE}",
+                send_call(me, json!({"type": "inquiry", "kind": "text", "text": "What is your favorite color?"}))
+            )
+        } else {
+            DONE.to_string()
+        })
+    }
+}
+
+async fn inquiry_cases(env: &Env, c: &mut Checks) -> Result<()> {
+    println!("\n── 1a · inquiry: asked, answered, recorded ──");
+    let m = model(inquirer(true)).await?;
+    let out = inquiry::play(env, &Backend::scripted(&m.url(), MODEL), &limits(40, 32)).await?;
+    c.need(out == Outcome::Pass("the inquiry protocol carries BOTH answer kinds".into()), format!("1a: both arms hold when the inquiry is sent: {out:?}"));
+    c.need(m.requests().iter().all(|r| r.kind == fantastic_e2e::mocks::Kind::Pass), "1a: the server saw passes only");
+    println!("\n── 1b · inquiry: never asked ──");
+    let m = model(inquirer(false)).await?;
+    let out = inquiry::play(env, &Backend::scripted(&m.url(), MODEL), &limits(40, 32)).await?;
+    c.need(out == Outcome::Fail("explicit=no judgement=no".into()), format!("1b: a model that wrote the answer without asking fails on the tally: {out:?}"));
+    Ok(())
 }
 
 // ── self_complete ──
@@ -278,6 +323,7 @@ async fn build_cases(env: &Env, c: &mut Checks) -> Result<()> {
 async fn main(ctx: Ctx) -> Result<Outcome> {
     let env = Env::of(&ctx)?;
     let mut c = Checks::new();
+    inquiry_cases(&env, &mut c).await?;
     self_complete_cases(&env, &mut c).await?;
     solve_cases(&env, &mut c).await?;
     build_cases(&env, &mut c).await?;
