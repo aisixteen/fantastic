@@ -1,12 +1,14 @@
 import { WatchHub, agentBridge, agentChanges } from "./file_bridge.js";
+import { filesVM } from "./files_deps.js";
 import { mountTreePanel } from "./tree_panel.js";
+import { TreeVM } from "./tree_vm.js";
 import { inRoot, norm } from "./paths.js";
 
 // THE FILE TREE as a page service (`ctx.page.files(ctx, o)`, waves §7): a folder
 // agent's renderer (`file_bridge.tools`, `view: folder`) gets the project's folder
 // — or the folder `o.root` names — live, drawn in its shadow root. Every listing
 // and watch is a verb of the renderer's own agent; its `changed` events keep the
-// tree live. The drawing, the marks and the drag are `tree_panel.js`.
+// tree live. The view-model is `tree_vm.js`; the drawing, the marks and the drag are `tree_panel.js`.
 //
 //   o.root      the folder the tree starts at ("" the project)
 //   o.state     {expanded, selected} to bring back
@@ -20,20 +22,27 @@ export function mountFiles(ctx, o = {}) {
     ctx.body.textContent = `file tree: its root '${root}' is outside the project`;
     return () => {};
   }
-  const saved = (o["state"] ?? {});
-  const persist = typeof o["persist"] === "function" ? (o["persist"]) : () => {};
+  const saved = o["state"] ?? {};
+  const persist = typeof o["persist"] === "function" ? o["persist"] : () => {};
   const bridge = agentBridge(ctx.agent);
-  const panel = mountTreePanel({
+  const files = filesVM("tree_panel");
+  files.ensureRoster();
+  const vm = new TreeVM({
     bridge,
     hub: new WatchHub(bridge, agentChanges(ctx.agent)),
     selfId: ctx.id,
-    root,
-    mount: ctx.body,
     persist,
+    publish: (s) => files.select(s),
+    root,
+    files,
   });
-  void panel.start({
+  const off = mountTreePanel(vm, ctx.body);
+  void vm.start({
     expanded: Array.isArray(saved.expanded) ? saved.expanded : [],
     ...(typeof saved.selected === "string" ? { selected: saved.selected } : {}),
   });
-  return () => panel.dispose();
+  return () => {
+    off();
+    vm.dispose();
+  };
 }

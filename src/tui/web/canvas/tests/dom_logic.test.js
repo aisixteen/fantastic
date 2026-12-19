@@ -71,7 +71,9 @@ const STATE = [
   "bundles/canvas/dock_state.js",
   "bundles/files/tree_model.js",
   "bundles/files/tree_view.js",
-  "bundles/files/files_controller.js",
+  "bundles/files/tree_vm.js",
+  "bundles/files/files_vm.js",
+  "bundles/preview/preview_vm.js",
   "bundles/files/watch_ledger.js",
   "bundles/files/paths.js",
   "bundles/files/drag.js",
@@ -83,7 +85,7 @@ const STATE = [
 
 /** The DOM binders of the canvas and the file tree, and their budget of decision points. */
 const BUDGET = {
-  "bundles/files/tree_panel.js": 49,
+  "bundles/files/tree_panel.js": 26,
   "bundles/canvas/canvas.js": 93,
   "bundles/canvas/dock_page.js": 29,
   "bundles/canvas/dock_view.js": 25,
