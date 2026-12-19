@@ -282,6 +282,39 @@ async fn resume_runs_one_pass_over_the_held_and_the_resumed_row() {
     assert_eq!(served.requests.lock().unwrap().len(), 1, "one pass, nothing re-sent");
 }
 
+/// #1153: a notice alone on the unread list (the restart notice of a call cut while the
+/// agent was paused) is not a message, so the resume releases none, but it still wakes the
+/// pass that reads it; the agent does not go idle on it.
+#[tokio::test]
+async fn a_resume_with_only_a_notice_unread_wakes_the_pass_that_reads_it() {
+    let tmp = TempDir::new().unwrap();
+    let (kernel, id) = setup(&tmp, "noticewake").await;
+    let served = served_for(&id);
+    let mut rx = kernel.ensure_inbox(&id);
+    send(&kernel, &id, json!({"type": "pause"})).await;
+    // stored as a notice and put on the unread list; the pause holds its pass
+    let m = crate::life::Incoming {
+        text: "notice-wake-probe".to_string(),
+        client_id: "cli".to_string(),
+        origin: id.as_str().to_string(),
+        notice: true,
+        attached: None,
+    };
+    fantastic_kernel::test_support::as_agent(id.clone(), crate::life::arrived(&kernel, &id, m, true))
+        .await
+        .expect("the notice is stored");
+    assert_eq!(crate::life::unread_count(&kernel, &id), 0, "a notice is not a message");
+    assert!(crate::life::has_unread(&kernel, &id), "the notice is unread");
+    let _ = phases(&mut rx);
+    let r = send(&kernel, &id, json!({"type": "resume"})).await;
+    assert_eq!(r["resumed"], true, "{r}");
+    assert_eq!(r["released"], 0, "no message was held: {r}");
+    assert!(!phases(&mut rx).iter().any(|p| p == "idle"), "a resume with a notice unread is not idle");
+    await_request(&served, "notice-wake-probe")
+        .await
+        .expect("the notice was never read: the resume did not wake a pass");
+}
+
 #[tokio::test]
 async fn held_messages_keep_their_order() {
     let tmp = TempDir::new().unwrap();
