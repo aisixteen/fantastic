@@ -917,8 +917,6 @@ mod tests {
             "view_group.tools",
             "kernels.tools",
             "agents.tools",
-            "skin.tools",
-            "background.tools",
             "sqlite_store.tools",
             "user_store.tools",
             "web.tools",
