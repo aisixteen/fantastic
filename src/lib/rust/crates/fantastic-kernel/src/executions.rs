@@ -584,14 +584,18 @@ impl Kernel {
             return Ok(None);
         }
         // each row's id, whether it is a call, and what its settle closes
-        let mut rows: Vec<(i64, bool, Option<i64>)> = Vec::with_capacity(held.len());
-        let mut batch: Vec<Value> = Vec::with_capacity(held.len());
-        for (id, h) in held {
-            rows.push((id, h.row().is_call(), h.row().settles()));
-            batch.push(Value::Object(h.render_stored(id)));
-        }
+        let mut rows: Vec<(i64, bool, Option<i64>)> = held
+            .iter()
+            .map(|(id, h)| (*id, h.row().is_call(), h.row().settles()))
+            .collect();
+        // THE RENDERED BATCH GOES TO THE STORE, NOTHING KEEPS A COPY (#1153): each
+        // write renders it and hands it over, so once the store took it no rendered
+        // row is left with the flush, and a retry renders again from the held rows
+        let render = |held: &[(i64, Arc<crate::rows::Held>)]| -> Vec<Value> {
+            held.iter().map(|(id, h)| Value::Object(h.render_stored(*id))).collect()
+        };
         let mut dead: HashSet<i64> = HashSet::new();
-        if let Err(first) = self.append_rows(store, batch.clone()).await {
+        if let Err(first) = self.append_rows(store, render(&held)).await {
             let all: Vec<i64> = rows.iter().map(|r| r.0).collect();
             let there = self.held_by_store(&all).await;
             if !there.is_empty() {
@@ -602,7 +606,7 @@ impl Kernel {
                     all.len(),
                 );
                 rows.retain(|r| there.contains(&r.0));
-            } else if self.append_rows(store, batch.clone()).await.is_err() {
+            } else if self.append_rows(store, render(&held)).await.is_err() {
                 // RETRIED, STILL REFUSED (#860): the rows go one by one. A store that takes
                 // none is down, and the rows stay held (a stall); a row it refuses while it
                 // takes a LATER one was refused ON ITS OWN, and only it is dead-lettered with
@@ -613,8 +617,8 @@ impl Kernel {
                 }
                 let mut refused: Vec<(i64, Value)> = Vec::new();
                 let mut kept = Vec::with_capacity(rows.len());
-                for (row, rendered) in rows.iter().zip(batch) {
-                    match self.append_rows(store, vec![rendered]).await {
+                for (row, (id, h)) in rows.iter().zip(&held) {
+                    match self.append_rows(store, vec![Value::Object(h.render_stored(*id))]).await {
                         Ok(()) => kept.push(*row),
                         Err(e) => refused.push((row.0, e)),
                     }
@@ -634,6 +638,9 @@ impl Kernel {
                 rows.retain(|r| dead.contains(&r.0) || kept.iter().any(|k| k.0 == r.0));
             }
         }
+        // the flush lets go of the held rows BEFORE they leave RAM: when the table no
+        // longer holds a row, neither does the flush
+        drop(held);
         let (mut calls, mut ids, mut settled) = (0, Vec::with_capacity(rows.len()), Vec::new());
         for (id, call, settles) in rows {
             let stored = !dead.contains(&id);

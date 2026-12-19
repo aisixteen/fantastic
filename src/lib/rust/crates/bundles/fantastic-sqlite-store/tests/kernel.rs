@@ -556,8 +556,21 @@ async fn delete_agent_purges_rows_and_overwrites_bytes() {
     let k = boot(&dir);
     let out = k.start(false).await;
     assert_eq!(out["started"], json!(true), "{out}");
+    // THE PURGE IS ITS OWN TASK (#1240) and the delete is answered at once (#1153: no
+    // call waits for the store): what tells the test it landed is the store's own
+    // `pruned` event, published once the prune committed
+    let pruned = Arc::new(tokio::sync::Notify::new());
+    let tap = Arc::clone(&pruned);
+    k.add_state_subscriber(Arc::new(move |ev: &Value, _body| {
+        if ev["kind"] == json!("emit") && ev["payload"]["type"] == json!("pruned") {
+            tap.notify_one();
+        }
+    }));
     let r = call(&k, "kernel", json!({"type": "delete_agent", "id": "ai"})).await;
     assert_eq!(r.result["deleted"], json!(true), "{}", r.result);
+    tokio::time::timeout(std::time::Duration::from_secs(20), pruned.notified())
+        .await
+        .expect("the deleted agent's rows were pruned");
 
     let db = open_db(&dir);
     for table in ["rows", "ref_lists", "fold_refs", "text_ids"] {
