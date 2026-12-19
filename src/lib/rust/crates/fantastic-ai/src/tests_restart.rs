@@ -235,7 +235,7 @@ fn a_chain_cut_by_a_restart_is_told_as_dead_letters_and_goes_on() {
         assert_eq!(kernel.start(true).await["started"], json!(true));
 
         // the start settled the cut calls; a settle row waits for its call row to be stored, so
-        // the ledger tells them cancelled once the held rows are flushed (as the first life's
+        // the ledger tells them failed (outcome unknown) once the held rows are flushed (as the first life's
         // dump waits for its flush)
         kernel.flush_executions().await;
         // THE LEDGER: the call that died is a dead letter, nothing is in flight; the
@@ -252,7 +252,7 @@ fn a_chain_cut_by_a_restart_is_told_as_dead_letters_and_goes_on() {
             .unwrap_or_default();
         let cut: Vec<&Value> = entries
             .iter()
-            .filter(|e| e["status"] == json!("cancelled"))
+            .filter(|e| e["status"] == json!("failed"))
             .collect();
         let work = cut
             .iter()
@@ -269,11 +269,11 @@ fn a_chain_cut_by_a_restart_is_told_as_dead_letters_and_goes_on() {
             "{cut:?}"
         );
 
-        // THE LEAD is told its reply will not come
+        // THE LEAD is told its call's outcome is unknown
         let told = asked(&sl, "[restart]").await;
         assert!(
             told.contains(&format!(
-                "[reply to {work} \u{b7} {} send] no reply will come \u{2192} dead letter {work}; resend or drop",
+                "[reply to {work} \u{b7} {} send] outcome unknown: it may have run, and its result was not stored \u{2192} dead letter {work}; resend or drop",
                 ids.slow
             )),
             "{told}"

@@ -138,6 +138,8 @@ impl Handler for GatedStore {
 struct Agents {
     /// `ping`s run.
     pings: AtomicU64,
+    /// `wait`s run.
+    waits: AtomicU64,
     /// Each `reply` taken: `(re, were its call and settle rows in the store yet)`.
     replies: Mutex<Vec<(i64, bool)>>,
     /// Permits for `wait` to answer.
@@ -149,6 +151,7 @@ impl Default for Agents {
     fn default() -> Self {
         Self {
             pings: AtomicU64::new(0),
+            waits: AtomicU64::new(0),
             replies: Mutex::default(),
             go: Semaphore::new(0),
             ev: Notify::new(),
@@ -200,6 +203,7 @@ impl Handler for Rec {
                 self.agents.pings.fetch_add(1, Ordering::SeqCst);
             }
             Some("wait") => {
+                self.agents.waits.fetch_add(1, Ordering::SeqCst);
                 self.agents.go.acquire().await.expect("go").forget();
             }
             Some("reply") => {
@@ -382,12 +386,15 @@ async fn calls_complete_while_the_stores_write_never_returns() {
 
 /// U9 (with a crash): the store never took the settle (its `append` is parked when the
 /// process dies). The caller was answered at once (no call waits for the store), and
-/// the next kernel cuts the call: its settle row never landed.
+/// the next kernel cuts the call: its settle row never landed. The call ran and its
+/// reply was delivered, which the store cannot tell from a call cut mid-run, so the
+/// cut is OUTCOME UNKNOWN (`failed`, never `cancelled`), and a resend under the same
+/// name gets that same answer and never runs the call again.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_crash_before_the_store_took_the_settle_cuts_the_call_at_the_next_start() {
     let tmp = tempfile::TempDir::new().unwrap();
     let w = world(tmp.path(), true).await;
-    let pid = send_as_a(&w.k, vec![Item::new("b", json!({"type": "wait"}))]).await[0];
+    let pid = send_as_a(&w.k, vec![Item::new("b", json!({"type": "wait"})).with_id("job-cut")]).await[0];
     // the call row reaches the store while the call runs
     w.k.flush_executions().await;
     assert!(w.gate.accepted().iter().flatten().any(|(id, kind, _)| *id == pid && kind == "call"));
@@ -408,8 +415,16 @@ async fn a_crash_before_the_store_took_the_settle_cuts_the_call_at_the_next_star
         .as_array()
         .and_then(|a| a.iter().find(|e| e["id"] == json!(pid)).cloned())
         .unwrap_or_else(|| panic!("the cut call is in the ledger: {ledger}"));
-    assert_eq!(cut["status"], json!("cancelled"), "{cut}");
-    assert_eq!(cut["outcome"]["error"], json!(cut_by_restart()), "{cut}");
+    assert_eq!(cut["status"], json!("failed"), "{cut}");
+    // a named call's ledger entry keeps its whole result
+    assert_eq!(cut["outcome"]["result"]["error"], json!(cut_by_restart()), "{cut}");
+
+    // a resend under the same name joins the cut execution: the same answer, no re-run
+    let again = send_as_a(&w2.k, vec![Item::new("b", json!({"type": "wait"})).with_id("job-cut")]).await;
+    assert_eq!(again, vec![pid], "the name resolves to the cut execution");
+    until(&w2.agents.ev, "the recorded answer", || !replies(&w2).is_empty()).await;
+    assert_eq!(replies(&w2)[0].0, pid);
+    assert_eq!(w2.agents.waits.load(Ordering::SeqCst), 0, "the cut call ran again");
 }
 
 /// U9, the other half: the store took the settle before the crash. The call is

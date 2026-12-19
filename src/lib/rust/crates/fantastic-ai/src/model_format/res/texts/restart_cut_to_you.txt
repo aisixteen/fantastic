@@ -1,1 +1,1 @@
-{head} a message to you was cut before it was answered; its sender is told — do not answer it
+{head} a message to you may have been answered, but its outcome was not stored; its sender is told — do not answer it

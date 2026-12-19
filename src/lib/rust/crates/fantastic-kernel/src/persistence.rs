@@ -840,6 +840,9 @@ struct Dirty {
     /// forget. An id leaves the set the moment a drain takes its write (before
     /// the write lands), so a `removed` racing that write still forgets the dir.
     unwritten: std::collections::HashSet<AgentId>,
+    /// Ids whose LAST write did not land (queued again): what the flush judges the root's
+    /// bound by, apart from every other record.
+    failed: std::collections::HashSet<AgentId>,
 }
 
 /// A running record writer: the state-stream subscription plus the keepalive
@@ -878,6 +881,11 @@ impl PersistWriter {
         if mark_persist(kernel, &self.dirty, id, false) {
             self.wake.notify_one();
         }
+    }
+
+    /// Whether `id`'s last write did not land (it is queued again).
+    pub(crate) fn failed(&self, id: &AgentId) -> bool {
+        self.dirty.lock().expect("dirty poisoned").failed.contains(id)
     }
 
     /// The ids queued for the next write — a test seam.
@@ -1097,8 +1105,11 @@ async fn flush_records(
         let landed = matches!(persist(kernel, &loader, &agent).await, Ok(true));
         taken.persist.pop_front();
         if !landed && !kernel.storage.is_in_memory() {
+            dirty.lock().expect("dirty poisoned").failed.insert(aid.clone());
             taken.requeue(aid.clone());
             failed.push(aid.0);
+        } else {
+            dirty.lock().expect("dirty poisoned").failed.remove(&aid);
         }
     }
     while let Some((_, path)) = taken.forget.front().cloned() {

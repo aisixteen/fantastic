@@ -1432,8 +1432,9 @@ pub(crate) fn route_deadline(kernel: &Kernel) -> f64 {
 /// settled the calls the previous process left in flight as dead letters
 /// ([`fantastic_kernel::executions::CutCall`]); the ones this agent's own tasks made
 /// and the messages sent to it reach it here, at its boot, as ONE notice message of a
-/// new chain. A reply it was waiting for will not come (resend or drop it); a message
-/// it held or was answering was cut, and its sender is told by its own dead letter.
+/// new chain. A call it made has an unknown outcome (it may have run; resend or drop
+/// it); a message it held or was answering may have been answered, and its sender is
+/// told by its own dead letter.
 /// Never silent. A call made inside a dispatch (a pass's own store or provider call)
 /// is the pass's plumbing, not the agent's work: the cut message that ran the pass
 /// says it. An agent with messages stored and unread at the stop is told too. Nothing cut

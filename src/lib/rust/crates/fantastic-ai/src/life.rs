@@ -350,6 +350,13 @@ pub(crate) fn unread_count(kernel: &Kernel, self_id: &AgentId) -> usize {
     n
 }
 
+/// Whether anything is on the unread list, a notice included: what a resume wakes on.
+pub(crate) fn has_unread(kernel: &Kernel, self_id: &AgentId) -> bool {
+    let state = state_for(kernel, self_id);
+    let any = !state.life.lock().expect("life poisoned").unread.is_empty();
+    any
+}
+
 /// AT BOOT (#795), as a step: the messages the store holds after the last answer —
 /// stored, acked, never read by a pass because the process stopped first — go back on
 /// the unread list, so the next wake reads them. Read from the store's tail; the

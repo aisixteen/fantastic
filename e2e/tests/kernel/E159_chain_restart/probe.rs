@@ -15,10 +15,10 @@
 //!   3. the kernel process group is KILLED (SIGKILL: no hook, no drain) and a NEW kernel
 //!      booted on the same folder.
 //!
-//! Checks: the kernel's own rows in the store hold a `settle` for the cut call (`cancelled`,
-//! the restart's error: a dead letter) and every call of the first life is settled; the
-//! lead's first request after the restart tells it its job's reply will not come (`[reply to
-//! <pid> · ex run] … dead letter <pid>; resend or drop`); the worker's message was not cut
+//! Checks: the kernel's own rows in the store hold a `settle` for the cut call (`failed`,
+//! outcome unknown: a dead letter) and every call of the first life is settled; the
+//! lead's first request after the restart tells it its job's outcome is unknown (`[reply to
+//! <pid> · ex run] outcome unknown … dead letter <pid>; resend or drop`); the worker's message was not cut
 //! (its ack is stored, and the worker is told nothing); the lead's work goes on: it resends
 //! the job and its next request carries the job's output.
 
@@ -199,17 +199,17 @@ async fn steps(spec: &fantastic_e2e::host::KernelSpec, work: &Path, hk: &mut Hos
     *hk = HostKernel::boot(spec, work).await?;
     c.need(work.join(DB).is_file(), format!("the ledger file is on disk: {DB}"));
 
-    // the lead is told: its job's reply will not come
+    // the lead is told: its job's outcome is unknown
     let lead_told = asked(lead_m, "[restart]", 90).await;
     println!("  lead was told: {:?}", cut(&lead_told, 600));
-    let note = Regex::new(r"^ no reply will come → dead letter (\d+); resend or drop")?;
+    let note = Regex::new(r"^ outcome unknown: it may have run, and its result was not stored → dead letter (\d+); resend or drop")?;
     let job = fantastic_e2e::ai::header::replies_in(&lead_told).into_iter().filter(|t| t.target == "ex" && t.verb == "run").find_map(|t| note.captures(&lead_told[t.end..]).map(|m| (t.pid.clone(), m[1].to_string())));
-    c.need(job.as_ref().is_some_and(|(a, b)| a == b), "the lead is told its job's reply will not come: a dead letter to resend or drop");
+    c.need(job.as_ref().is_some_and(|(a, b)| a == b), "the lead is told its job's outcome is unknown: a dead letter to resend or drop");
     c.need(!lead_told.contains(&format!("from {WORKER} · dead letter")), "the worker's message was not cut: it was stored and read before the kill");
 
     // THE RECORDS (the `ledger` verb is scoped to its caller, here the `rest` leg): the
-    // kernel's own rows in the store hold a `settle` for both cut calls, `cancelled` with
-    // the restart's error, and every call of the first life has its settle
+    // kernel's own rows in the store hold a `settle` for both cut calls, `failed` with
+    // the restart's outcome-unknown error, and every call of the first life has its settle
     // the second life's rows are in the store before the read: the marker, not a beat
     hk.flushed(Duration::from_secs(10)).await?; // past its 10 s guard the test fails
     let dump = hk.send("memory", json!({"type": "dump"})).await?;
@@ -224,7 +224,7 @@ async fn steps(spec: &fantastic_e2e::host::KernelSpec, work: &Path, hk: &mut Hos
     let job_id: Option<i64> = job.as_ref().and_then(|(a, _)| a.parse().ok());
     let st = job_id.and_then(|j| settles.iter().find(|r| r["parent"].as_i64() == Some(j)).copied());
     let oc = st.map(|s| s["outcome"].clone()).unwrap_or(json!({}));
-    c.need(oc["status"] == "cancelled" && oc["error"].to_string().contains("cut by the restart"),
+    c.need(oc["status"] == "failed" && oc["error"].to_string().contains("outcome unknown"),
            format!("the job is a dead letter on the kernel's records: {}", cut(&st.map_or("None".into(), Value::to_string), 300)));
     let settled: HashSet<i64> = settles.iter().filter_map(|r| r["parent"].as_i64()).collect();
     let stale: Vec<Value> = match job_id {

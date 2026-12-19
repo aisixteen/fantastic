@@ -501,6 +501,13 @@ impl Kernel {
         }
     }
 
+    /// Whether `id`'s last record write did not land; `true` when no loader has booted
+    /// (nothing says it landed).
+    pub(crate) fn record_write_failed(&self, id: &AgentId) -> bool {
+        let w = self.record_writer.lock().expect("writer poisoned").clone();
+        w.is_none_or(|w| w.failed(id))
+    }
+
     /// Drain the record writer's dirty set NOW. A no-op
     /// when no loader has booted (nothing is queued and nothing would land). A
     /// write that did not land is said in the log and stays queued for the next drain.

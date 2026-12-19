@@ -1,1 +1,1 @@
-{head} no reply will come → dead letter {id}; resend or drop
+{head} outcome unknown: it may have run, and its result was not stored → dead letter {id}; resend or drop

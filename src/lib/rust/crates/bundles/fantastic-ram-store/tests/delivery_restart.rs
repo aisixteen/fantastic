@@ -239,7 +239,7 @@ async fn a_cut_call_delivers_its_dead_letter_to_its_receiver() {
     let got = seen2.replies.lock().unwrap().clone();
     assert_eq!(got.len(), 1, "{got:?}");
     assert_eq!(got[0]["re"], json!(hung));
-    assert_eq!(got[0]["status"], json!("cancelled"));
+    assert_eq!(got[0]["status"], json!("failed"));
     assert_eq!(
         got[0]["result"]["error"],
         json!(fantastic_kernel::executions::cut_by_restart())
