@@ -524,7 +524,7 @@ pub(crate) mod tests {
     }
 
     /// The stock tree's shape for the left pane: the root, its sidebar with the kernel list
-    /// and the agent list, and a user agent beside it.
+    /// and the agent list, and a files agent beside it.
     pub(crate) fn seeded() -> TreeNode {
         node(
             "kernel",
@@ -538,7 +538,7 @@ pub(crate) mod tests {
                         node("agents", Some(fantastic_agents::HANDLER_MODULE), vec![]),
                     ],
                 ),
-                node("user", Some("user.tools"), vec![]),
+                node("files", Some("file_bridge.tools"), vec![]),
             ],
         )
     }
@@ -600,7 +600,7 @@ pub(crate) mod tests {
         app.tree = Some(node(
             "kernel",
             None,
-            vec![node("user", Some("user.tools"), vec![])],
+            vec![node("files", Some("file_bridge.tools"), vec![])],
         ));
         let a = areas(&app, Rect::new(0, 0, 120, 40));
         assert_eq!((a.left.len(), a.page_box.x), (0, 0), "no left pane");

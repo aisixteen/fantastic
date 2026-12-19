@@ -120,17 +120,10 @@ impl Handler for WebMcpBundle {
                 Value::Null
             }
             verbs::Call::SendBatch(a) => inbound_send(a, kernel).await,
-            // THE PERSON'S INQUIRIES (#307): held on the record, listed, answered.
-            verbs::Call::Inquiry(a) => fantastic_kernel::inquiry::ask(agent_id, a, kernel).await,
-            verbs::Call::Inquiries(a) => fantastic_kernel::inquiry::list(agent_id, &a, kernel),
-            verbs::Call::AnswerInquiry(a) => {
-                fantastic_kernel::inquiry::answer(agent_id, a, kernel).await
-            }
             verbs::Call::Reflect(_) => {
                 let mut r = json!({
                     "id": agent_id.as_str(),
                     "protocol": PROTOCOL_VERSION,
-                    "inquiries_open": fantastic_kernel::inquiry::open_count(kernel, agent_id),
                 });
                 if let Some(e) = config_error(kernel, agent_id) {
                     r["mcp_config_error"] = json!(e);

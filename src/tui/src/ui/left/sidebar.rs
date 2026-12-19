@@ -176,7 +176,7 @@ mod tests {
             "root",
             None,
             vec![
-                node("user", Some("user.tools"), vec![]),
+                node("files", Some("file_bridge.tools"), vec![]),
                 node(
                     "sidebar",
                     Some("sidebar.tools"),
@@ -266,7 +266,7 @@ mod tests {
             )],
         );
         assert_eq!(
-            parts(Some(&t), &records_with("sidebar", &["agents", "user"])),
+            parts(Some(&t), &records_with("sidebar", &["agents", "files"])),
             vec![Part::Agents("agents".into())]
         );
         assert!(

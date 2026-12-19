@@ -289,11 +289,11 @@ mod tests {
             all.iter().any(|r| r.id == "agents"),
             "the list shows its own agent too"
         );
-        app.filter = Some("user".into());
+        app.filter = Some("files".into());
         let (found, _) = rows(&app);
         assert_eq!(
             found.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(),
-            ["user"]
+            ["files"]
         );
         app.tree = None;
         app.filter = None;
@@ -309,17 +309,17 @@ mod tests {
         app.reflow();
         key(&mut app, key_of(KeyCode::Char('/')));
         assert!(app.filtering);
-        for c in "us".chars() {
+        for c in "fi".chars() {
             filter_key(&mut app, key_of(KeyCode::Char(c)));
         }
         assert_eq!(
             app.trows.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(),
-            ["user"]
+            ["files"]
         );
         filter_key(&mut app, key_of(KeyCode::Enter));
         assert_eq!(
             (app.filtering, app.filter.as_deref()),
-            (false, Some("us")),
+            (false, Some("fi")),
             "Enter keeps the filter"
         );
         key(&mut app, key_of(KeyCode::Esc));
@@ -334,12 +334,12 @@ mod tests {
         let want = app
             .trows
             .iter()
-            .position(|r| r.id == "user")
-            .expect("the user row");
+            .position(|r| r.id == "files")
+            .expect("the files row");
         click(&mut app, area, area.y + want as u16);
         assert_eq!(
             (app.sel, app.selected().map(String::as_str)),
-            (want, Some("user"))
+            (want, Some("files"))
         );
         click(&mut app, area, area.y + area.height - 1);
         assert_eq!(app.sel, want, "the hint line selects nothing");

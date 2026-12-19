@@ -2,7 +2,6 @@
 //! the list the agent's own entry checks every call against, and that `reflect` and
 //! `docs` render. `reflect` is declared once, in the kernel.
 
-use fantastic_kernel::inquiry::{AnswerInquiry, Inquiries, Inquiry};
 use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::{Map, Value};
@@ -96,7 +95,4 @@ fantastic_kernel::verbs! {
     texts: crate::SCHEMA_TEXTS;
     "boot" => Boot,
     "inbound_send" => SendBatch,
-    "inquiry" => Inquiry,
-    "inquiries" => Inquiries,
-    "answer_inquiry" => AnswerInquiry,
 }
