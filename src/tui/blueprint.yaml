@@ -83,12 +83,10 @@ root:
   store_id: store
 
 agents:
-  # THE KERNEL'S STORE — a sqlite file, `synchronous` normal (WAL). The kernel writes as the operator; the shell
-  # reads any owner's rows as its admin (`kernel`).
+  # THE KERNEL'S STORE — a sqlite file, `synchronous` normal (WAL). The kernel writes as the operator.
   - id: kernel_memory
     handler_module: sqlite_store.tools
     path: "@state/kernel_memory.db"
-    admins: [kernel]
 
   # THE SIDEBAR (#871): the left column, a container of its children — the kernel list
   # beside the agent list, each an agent with its own views (web: the html view its
@@ -138,12 +136,10 @@ agents:
           $parent: {call: [read, watch_path, unwatch_path]}
 
   # THE AI STORE — ONE shared SQLite file for EVERY AI agent (owner
-  # 2026-10-09). Rows are keyed `<guid>|<agent>`, so agents never mix. The
-  # shell reads any owner's rows as its admin (`kernel`).
+  # 2026-10-09). Rows are keyed `<guid>|<agent>`, so agents never mix.
   - id: memory
     handler_module: sqlite_store.tools
     path: "@state/memory.db"
-    admins: [kernel]
 
   # THE CREDENTIAL STORES, one per trust area (#918), beside the agents that use
   # them, never under them: the page's (its leg, the main canvas and its cells) and

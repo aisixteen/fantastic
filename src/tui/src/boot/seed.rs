@@ -550,7 +550,6 @@ mod tests {
             mem["handler_module"],
             json!(fantastic_sqlite_store::HANDLER_MODULE)
         );
-        assert_eq!(mem["admins"], json!(["kernel"]));
     }
 
     /// #920: the root names what the kernel itself uses (its stores), and each field names a

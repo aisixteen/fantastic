@@ -53,7 +53,7 @@ fn seed(dir: &std::path::Path) {
         &under.join("memory").join("agent.yaml"),
         &json!({
             "id":"memory","handler_module":"sqlite_store.tools",
-            "path":".fantastic/memory.db","operator":true,"admins":["kernel"]
+            "path":".fantastic/memory.db","operator":true
         }),
     );
     write(
