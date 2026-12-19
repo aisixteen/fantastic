@@ -64,6 +64,9 @@ runs:
           provider_id: vllm-1_provider
           model: '{vllm_model}'
           memory_store_id: memory
+          # the system block: the project's `prompt.md`, read through the `prompt_file` view
+          file_bridge_id: prompt_file
+          system_prompt_file: prompt.md
           can:
             memory: {call: [append, read, copy, search]}
             vllm-1_provider: {call: [complete, watch, capabilities]}

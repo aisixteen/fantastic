@@ -111,10 +111,11 @@ async fn variant(rig: &Rig, pg: &Page, r: &mut Checks, info: &mut Map<String, Va
 }
 
 async fn run(rig: &mut Rig, r: &mut Checks, info: &mut Map<String, Value>) -> Result<()> {
-    // a chat per variant, seeded as records with its provider at the stub
+    // a chat per variant, seeded as records with its provider at the stub, side by side: both
+    // are on the canvas from the start, so neither covers the other's composer
     let endpoint = ENDPOINT.lock().expect("lock").clone();
     let plug = json!({"handler_module": "vllm_backend.tools", "endpoint": endpoint, "model": "stub", "context_window": 32768, "max_tokens": 4096, "kv_slots": 4, "kv_overflow": "evict"});
-    let (cells, agents) = chat_cells(&plug, &[("chat_cut", [300, 200, 440, 520]), ("chat_dropped", [300, 200, 440, 520])]);
+    let (cells, agents) = chat_cells(&plug, &[("chat_cut", [300, 200, 440, 520]), ("chat_dropped", [800, 200, 440, 520])]);
     rig.init(&cells, &agents, false).await?;
     let rp = rig.page(1600, 1000, &[]).await?;
     let mut res: Result<()> = Ok(());
