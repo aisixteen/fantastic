@@ -144,6 +144,9 @@ export async function boot() {
   mountSkin(document, skin);
   const background = new BackgroundVM({ kernel: ws, id: look.background });
   readOnOpen(ws, skin, background);
+  // the socket is open already (the look was read through it), so its first open is past:
+  // the background is read now, the skin below
+  void background.read();
   // the page's ONE GL host and ONE terminal atlas (the terminal's WebGL addon draws through the
   // shared context): owned here, handed to whichever page draws them
   const gl = glOwner(skin);
