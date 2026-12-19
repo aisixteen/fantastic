@@ -795,6 +795,7 @@ pub fn origin_of(url: &str) -> String {
 /// Chrome exited, or no page attached in `timeout`: the evidence.
 pub async fn attach(chrome: &mut Chrome, timeout: Duration) -> crate::Result<Page> {
     let deadline = Instant::now() + timeout;
+    chrome.listening(timeout).await?;
     let mut why = "no poll yet".to_string();
     loop {
         chrome.check(&why)?;

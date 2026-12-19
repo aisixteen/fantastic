@@ -1202,9 +1202,9 @@ pub async fn run_all(sc: &Value, tmp: &Path) -> crate::Result<bool> {
     let w = &sc["window"];
     let (ww, wh) = window(w)?;
     let exe = chrome_path()?;
-    let cdp_port = free_port()?;
-    let argv = launch_argv(&exe, false, ww, wh, cdp_port, &tmp.join("chrome"), &[]);
-    let mut br = Chrome::launch(argv, &tmp.join("chrome.log"), cdp_port)?;
+    let user_data = tmp.join("chrome");
+    let argv = launch_argv(&exe, false, ww, wh, &user_data, &[]);
+    let mut br = Chrome::launch(argv, &tmp.join("chrome.log"), &user_data)?;
     let mut host = Host::new(&binary, &cwd, port);
     let mut failures = 0;
     let out: crate::Result<()> = async {
