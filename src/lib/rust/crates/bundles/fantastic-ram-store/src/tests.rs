@@ -1105,3 +1105,81 @@ async fn a_deleted_owner_writes_nothing_until_its_id_is_made_again() {
     let again = append(&k, "carol", json!([{"id": 3, "content": "new"}])).await;
     assert_eq!(again["ids"], json!([3]), "{again}");
 }
+
+/// The operator deletes agent `id`.
+async fn delete(k: &Arc<Kernel>, id: &str) {
+    let gone = fantastic_kernel::test_support::send_settled(
+        k,
+        vec![Item::new(
+            AgentId::from("kernel_state"),
+            json!({"type": "delete_agent", "id": id}),
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
+    assert_eq!(gone["deleted"], json!(true), "{gone}");
+}
+
+/// #1266: a copy whose target is a deleted owner is refused with the unknown answer for it,
+/// and no row lands under it.
+#[tokio::test]
+async fn a_copy_to_a_deleted_owner_is_refused_and_nothing_lands() {
+    let k = store();
+    fantastic_kernel::test_support::register(
+        &k,
+        agent(
+            "alice_kid",
+            None,
+            Some("alice"),
+            json!({"can": {"mem": {"call": ["*"]}}}),
+        ),
+    );
+    append(&k, "alice", json!([{"id": 1, "content": "a"}])).await;
+    delete(&k, "alice_kid").await;
+    let out = call(
+        &k,
+        json!({"type": "copy", "from": "alice", "to": "alice_kid"}),
+        Some("alice"),
+    )
+    .await;
+    assert_eq!(out, fantastic_kernel::unknown_agent("alice_kid"), "{out}");
+    let dump = call(&k, json!({"type": "dump"}), None).await;
+    assert!(
+        !dump["tables"]["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|r| r["owner"] == json!("g1|alice_kid")),
+        "a row landed under the deleted owner: {dump}"
+    );
+}
+
+/// #1266: bytes a deleted owner's pass sent before the delete reach the store after it
+/// (past the gate, as the deleted owner): refused, and the blob is not kept.
+#[tokio::test]
+async fn put_bytes_by_a_deleted_owner_is_refused_and_nothing_is_kept() {
+    let k = store();
+    delete(&k, "carol").await;
+    let late = fantastic_kernel::test_support::bookkeeping_for_with_body(
+        &k,
+        &AgentId::from("mem"),
+        &AgentId::from("carol"),
+        json!({"type": "put_bytes", "ref": "img-9", "media_type": "image/png"}),
+        fantastic_kernel::Blob::key("data", vec![1u8, 2, 3]),
+    )
+    .await
+    .expect("the store is up");
+    assert_eq!(late.result, fantastic_kernel::unknown_agent("carol"));
+    // nothing was kept under the deleted owner's key
+    let read = k
+        .bookkeeping_for(
+            &AgentId::from("mem"),
+            &AgentId::from("carol"),
+            json!({"type": "get_bytes", "ref": "img-9"}),
+        )
+        .await
+        .expect("the store is up");
+    assert!(read.body_bytes().is_none(), "{}", read.result);
+    assert!(read.result.get("bytes").is_none(), "{}", read.result);
+}

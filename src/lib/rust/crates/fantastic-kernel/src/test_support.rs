@@ -613,6 +613,25 @@ pub async fn bookkeeping(
     kernel.bookkeeping(agent, payload, None).await
 }
 
+/// [`Kernel::bookkeeping_for`] carrying a raw `body`: the handler of the live agent `target`
+/// runs with origin `owner`, past the gate, with `body` as the request's raw bytes. A test
+/// driver for a write (`put_bytes`) that reaches a store after its owner was deleted.
+/// `None` when `target` is not a live agent.
+pub async fn bookkeeping_for_with_body(
+    kernel: &Arc<Kernel>,
+    target: &AgentId,
+    owner: &AgentId,
+    payload: Value,
+    body: crate::outcome::Blob,
+) -> Option<crate::outcome::Outcome> {
+    let agent = kernel.agents.get(target).map(|e| Arc::clone(&e))?;
+    Some(
+        kernel
+            .bookkeeping_as(&agent, payload, Some(body), Some(owner.clone()))
+            .await,
+    )
+}
+
 /// THE ONE GRANT HELPER for tests: the operator sets `holder`'s line on `target`
 /// to `level` (`{call: [..]}`, `{update: [..]}` or `{create: {who, what}}`) —
 /// every other line kept — through [`Kernel::edit_can`]. A line lives in the
