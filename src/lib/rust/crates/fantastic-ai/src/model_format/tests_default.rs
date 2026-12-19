@@ -289,14 +289,15 @@ fn a_destructive_command_is_left_out_of_the_rewrite() {
         "{r}"
     );
     assert!(r.contains("LEFT OUT — write the command yourself"), "{r}");
-    // the rewrite, ready to run, holds no command; the model's own block after it is
-    // shown as written (defanged, it runs nothing)
+    // the rewrite, ready to run, holds no command; nor does the model's own block shown
+    // after it (#255)
     let rewrite = r.split("write it as:\n").nth(1).expect("a rewrite");
     let rewrite = rewrite
         .split("\n\nyour block:")
         .next()
         .expect("the rewrite");
     assert!(!rewrite.contains("origin/main"), "{r}");
+    assert!(!r.contains("origin/main"), "{r}");
 }
 
 // S15: reasoning markers inside a call's value are value bytes

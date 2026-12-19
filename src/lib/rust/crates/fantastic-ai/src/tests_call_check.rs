@@ -477,6 +477,9 @@ fn a_wrapped_exec_call_that_stashes_is_not_rewritten_ready_to_run() {
             form.contains(&t(g, "\"routing\":{\"target_id\":\"exec\"}")),
             "{r}"
         );
+        // the model's own block, shown after the form, leaves the command out too
+        let block = r.split_once("your block:\n").unwrap().1;
+        assert!(!block.contains("cd wt"), "{r}");
     }
 }
 
@@ -489,6 +492,7 @@ fn a_json_exec_call_in_another_shape_with_rm_rf_is_shown_without_its_command() {
         assert!(r.contains("careful: this command runs `rm -rf`,"), "{r}");
         let form = r.split_once("write it as:\n").unwrap().1;
         assert!(!form.contains("-rf"), "{r}");
+        assert!(!r.contains("/tmp/x"), "{r}");
     }
 }
 
