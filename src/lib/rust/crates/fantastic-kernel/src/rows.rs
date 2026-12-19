@@ -295,6 +295,8 @@ impl Held {
 
 struct Inner {
     next_id: i64,
+    /// The bound the records held when this process loaded them (0: none loaded).
+    restored: i64,
     /// The bound the root record holds (or will hold, once started): ids below it
     /// are reserved. Minting AT it reserves the next block.
     id_reserved: i64,
@@ -347,6 +349,7 @@ impl RowStore {
         Self {
             inner: Mutex::new(Inner {
                 next_id: 1,
+                restored: 0,
                 id_reserved: 1,
                 rows: BTreeMap::new(),
                 tails: Vec::new(),
@@ -365,6 +368,13 @@ impl RowStore {
         self.lock().next_id
     }
 
+    /// THE BOUND THIS PROCESS LOADED (#1153): every id an earlier process minted is below
+    /// it, and every id this process mints is at or above it. 0 when no bound was loaded.
+    #[must_use]
+    pub fn restored_bound(&self) -> i64 {
+        self.lock().restored
+    }
+
     /// The reserved bound — what `kernel_start` writes into the root record.
     #[must_use]
     pub fn id_reserved(&self) -> i64 {
@@ -379,6 +389,7 @@ impl RowStore {
         let mut inner = self.lock();
         if let Some(n) = persisted.filter(|n| *n > 0) {
             inner.next_id = inner.next_id.max(n);
+            inner.restored = inner.restored.max(n);
         }
         inner.id_reserved = inner.next_id + ID_BLOCK;
     }

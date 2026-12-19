@@ -378,8 +378,10 @@ where
 }
 
 /// The messages among the store's tail `rows` (newest first) that no pass read, put
-/// back on the unread list; how many of them are messages (notices are not counted: a
-/// restart notice left unread is never told again as a message, #1153).
+/// back on the unread list; how many of them are messages an EARLIER process stored
+/// (notices are not counted: a restart notice left unread is never told again as a
+/// message; nor is a message that arrived in this process while the agent booted, which
+/// did not wait through a stop, #1153).
 fn unread_back(kernel: &Kernel, self_id: &AgentId, rows: &[Value]) -> usize {
     let mut back: Vec<Arrival> = Vec::new();
     for r in rows {
@@ -416,7 +418,8 @@ fn unread_back(kernel: &Kernel, self_id: &AgentId, rows: &[Value]) -> usize {
         });
     }
     back.reverse();
-    let n = back.iter().filter(|a| !a.notice).count();
+    let earlier = kernel.rows.restored_bound();
+    let n = back.iter().filter(|a| !a.notice && a.row_id < earlier).count();
     let state = state_for(kernel, self_id);
     {
         let mut life = state.life.lock().expect("life poisoned");
@@ -452,6 +455,7 @@ mod tests_owed {
     #[test]
     fn an_unread_notice_is_put_back_but_not_counted_as_a_message() {
         let kernel = Arc::new(Kernel::new());
+        kernel.rows.restore_counter(Some(10));
         let id = AgentId::from("unread_count_probe");
         let rows = vec![
             json!({"id": 3, "role": "user", "kind": "notice", "content": "a notice"}),
@@ -459,6 +463,24 @@ mod tests_owed {
         ];
         assert_eq!(unread_back(&kernel, &id, &rows), 1, "only the message counts");
         assert_eq!(unread_count(&kernel, &id), 1, "a pause holds one message");
+        let listed = state_for(&kernel, &id).life.lock().unwrap().unread.len();
+        assert_eq!(listed, 2, "both are read by the next pass");
+    }
+
+    /// #1153: a message that arrived in THIS process while the agent booted (stored before
+    /// the boot read the store's tail) goes back on the list, but it did not wait through a
+    /// stop: it is not counted as unread at the stop, so no restart notice tells of it (a
+    /// notice that woke a second pass beside the one that reads the message).
+    #[test]
+    fn a_message_that_arrived_while_booting_is_not_counted_as_unread_at_the_stop() {
+        let kernel = Arc::new(Kernel::new());
+        kernel.rows.restore_counter(Some(100));
+        let id = AgentId::from("unread_boot_probe");
+        let rows = vec![
+            json!({"id": 150, "role": "user", "content": "arrived at this boot", "attributes": {"source": "p"}}),
+            json!({"id": 50, "role": "user", "content": "unread at the stop", "attributes": {"source": "p"}}),
+        ];
+        assert_eq!(unread_back(&kernel, &id, &rows), 1, "only the earlier process's message counts");
         let listed = state_for(&kernel, &id).life.lock().unwrap().unread.len();
         assert_eq!(listed, 2, "both are read by the next pass");
     }
