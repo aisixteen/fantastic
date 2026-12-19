@@ -326,11 +326,11 @@ async fn drive(rig: &mut Rig, pg: &Page, r: &mut Checks, info: &mut Map<String, 
     // the list opens compact (each top-level agent heads a group with its subtree); Full shows the whole kernel tree
     r.set("1d the list opens compact (the Full switch off)", !list.full_on().await?);
     list.set_full(true).await?;
-    let ok = pg.until_fn(20.0, || async { Ok(list.row("files").present().await? && list.row("user").present().await?) }).await?;
-    r.set("1e the Full switch on: the user and files agents are rows", ok);
+    let ok = pg.until_fn(20.0, || async { Ok(list.row("files").present().await? && list.row("canvas_root").present().await?) }).await?;
+    r.set("1e the Full switch on: the canvas and files agents are rows", ok);
     let rows = list.rows().await?;
     info.insert("rows".into(), json!(rows));
-    r.set("2a agent rows are drawn: the root first, then user and files", rows.len() > 2 && rows.iter().any(|x| x == "user") && rows.iter().any(|x| x == "files"));
+    r.set("2a agent rows are drawn: the root first, then the canvas and files", rows.len() > 2 && rows.iter().any(|x| x == "canvas_root") && rows.iter().any(|x| x == "files"));
     r.set("2b no file row while the switch is off", ui.files().rows().await?.is_empty());
 
     list.set_files(true).await?;

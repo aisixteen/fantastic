@@ -28,7 +28,6 @@ fn registry() -> BundleRegistry {
         fantastic_exec_bridge::HANDLER_MODULE,
         fantastic_exec_bridge::ExecBridgeBundle,
     );
-    reg.register(fantastic_user::HANDLER_MODULE, fantastic_user::UserBundle);
     reg
 }
 
@@ -61,7 +60,7 @@ fn seed(dir: &std::path::Path) {
     );
     write(
         &a.join("term").join("agent.yaml"),
-        &json!({"id":"term","handler_module":"user.tools","can":{"docs": {"call": ["read_stream"]}}}),
+        &json!({"id":"term","handler_module":"exec_bridge.tools","can":{"docs": {"call": ["read_stream"]}}}),
     );
 }
 

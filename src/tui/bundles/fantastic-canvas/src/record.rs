@@ -24,9 +24,6 @@ pub struct Record {
     /// The system block's file in that view, named with it.
     #[schemars(length(min = 1))]
     pub system_prompt_file: Option<String>,
-    /// The person its chats ask their questions of (an agent id): their line on it.
-    #[schemars(length(min = 1))]
-    pub person_id: Option<String>,
 }
 
 fantastic_kernel::record!(texts: crate::SCHEMA_TEXTS; Record);

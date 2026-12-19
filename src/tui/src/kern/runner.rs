@@ -7,8 +7,8 @@
 //!
 //! Reads never act: tasks and the tree are field accesses; an agent's rows are a
 //! `read` on the memory store made as the OPERATOR, its admin (`Host::rows`).
-//! There is no cursor to get wrong. Acts go through `user`, so the gate and the
-//! ledger both name a person.
+//! There is no cursor to get wrong. Acts go out as the operator: the person is outside
+//! the kernel (#1270).
 
 use std::sync::Arc;
 

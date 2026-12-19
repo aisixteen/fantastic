@@ -620,8 +620,8 @@ mod tests {
         assert_eq!(
             change_of(
                 &emit(
-                    "user",
-                    json!({"type": "inquiry_opened", "re": 4, "asker": "c1", "holder": "user"})
+                    "x",
+                    json!({"type": "inquiry_opened", "re": 4, "asker": "c1", "holder": "x"})
                 ),
                 &ids()
             ),

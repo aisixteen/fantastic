@@ -1,6 +1,6 @@
 //! THE AI AGENT'S SAVED SET-UPS, through the one agent that holds them.
 //!
-//! `home` is the user's home store under `user` (the blueprint's record). The
+//! `home` is the user's home store under the root (the blueprint's record). The
 //! binary fixes where its files live (`FANTASTIC_HOME`, else `~/.fantastic`;
 //! `kern/host` registry). The shell calls it as the operator.
 //!

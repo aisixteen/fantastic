@@ -16,9 +16,6 @@ The file view the system block of its chats is read through (an agent id), named
 @@ record.Record.system_prompt_file
 The system block's file in that view, named with it.
 
-@@ record.Record.person_id
-The person its chats ask their questions of (an agent id): their line on it.
-
 @@ verb.boot
 The kernel starts the canvas: it checks its state against its children (entries with no child dropped, children with no entry placed) and from here on follows its children's create, update and delete on its own inbox. Idempotent. Answers {following: true}.
 

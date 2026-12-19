@@ -59,9 +59,9 @@ async fn until_file(file: &Path) {
     }
 }
 
-/// The `mcp_config` bridge's own folder: under `user/web/mcp` (the blueprint's).
+/// The `mcp_config` bridge's own folder: under `web/mcp` (the blueprint's).
 fn mcp_config_dir(state: &Path) -> PathBuf {
-    state.join("agents/user/agents/web/agents/mcp/agents/mcp_config")
+    state.join("agents/web/agents/mcp/agents/mcp_config")
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -136,7 +136,7 @@ async fn the_readme_names_the_live_paths_and_is_rewritten_each_boot() {
         d.display().to_string(),
         "send".to_string(),
         "mcp".to_string(),
-        "user".to_string(),
+        "canvas_root".to_string(),
         "memory".to_string(),
         "store".to_string(),
     ] {

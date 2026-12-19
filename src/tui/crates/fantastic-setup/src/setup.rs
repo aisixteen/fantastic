@@ -10,8 +10,8 @@
 //! field with its hint.
 //!
 //! The record is written by the shell, the operator: it holds its own lines on
-//! each target it names and on the memory store. The person reaches it by
-//! position (it is under `user`); no target keeps a list of callers.
+//! each target it names and on the memory store. It sits under the root; no target
+//! keeps a list of callers.
 
 use std::sync::Arc;
 
@@ -250,13 +250,10 @@ pub async fn write(host: &Host, rec: &Record, done: Done<Result<String, String>>
     }
     // the pair: the provider (the backend, its fields and key) and the chat `id` naming it, on the
     // kernel's memory store; the targets the page names are the chat's to call: one line each.
-    // Both are made under the person by `make_ai`, from the main canvas (the ids the root names)
-    let (person, canvas) = match (
-        host.root_id(fantastic_host::ids::PERSON),
-        host.root_id(fantastic_host::ids::CANVAS),
-    ) {
-        (Ok(p), Ok(c)) => (p, c),
-        (Err(e), _) | (_, Err(e)) => return done(Err(e)).await,
+    // Both are made under the root by `make_ai`, from the main canvas (the id the root names)
+    let canvas = match host.root_id(fantastic_host::ids::CANVAS) {
+        Ok(c) => c,
+        Err(e) => return done(Err(e)).await,
     };
     let peer: Map<String, Value> = rec
         .may_call
@@ -269,7 +266,7 @@ pub async fn write(host: &Host, rec: &Record, done: Done<Result<String, String>>
     crate::ai::make_ai(
         host,
         &crate::ai::By::Operator,
-        &fantastic_kernel::AgentId::from(person.as_str()),
+        &fantastic_kernel::AgentId::from(host.root.as_str()),
         &fantastic_kernel::AgentId::from(canvas.as_str()),
         &id.clone(),
         spec,
@@ -279,7 +276,7 @@ pub async fn write(host: &Host, rec: &Record, done: Done<Result<String, String>>
                 return done(Err(e)).await;
             }
             let agents = [crate::ai::provider_id(&id), id.clone()];
-            boot_each(h, person, id, agents.into_iter().collect(), done).await;
+            boot_each(h, id, agents.into_iter().collect(), done).await;
         }),
     )
     .await;
@@ -288,7 +285,6 @@ pub async fn write(host: &Host, rec: &Record, done: Done<Result<String, String>>
 /// Boot the written agents in order, each when the one before settled; then the record's path.
 fn boot_each(
     host: Host,
-    person: String,
     id: String,
     mut agents: std::collections::VecDeque<String>,
     done: Done<Result<String, String>>,
@@ -300,8 +296,6 @@ fn boot_each(
                     .state_dir()
                     .map(|s| {
                         s.join("agents")
-                            .join(&person)
-                            .join("agents")
                             .join(&id)
                             .join("agent.yaml")
                             .display()
@@ -317,7 +311,7 @@ fn boot_each(
             .advertises(&fantastic_kernel::AgentId::from(agent.as_str()), "boot")
             .await
         {
-            return boot_each(host, person, id, agents, done).await;
+            return boot_each(host, id, agents, done).await;
         }
         let h = host.clone();
         host.operator_then(
@@ -327,7 +321,7 @@ fn boot_each(
                 if let Some(e) = err_of(&r) {
                     return done(Err(format!("`{agent}` was written but did not boot: {e}"))).await;
                 }
-                boot_each(h, person, id, agents, done).await;
+                boot_each(h, id, agents, done).await;
             },
         )
         .await;

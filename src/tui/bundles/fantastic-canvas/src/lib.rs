@@ -1,4 +1,4 @@
-//! THE CANVAS: `canvas_root` under `user` — THE USER SPACE — and every canvas nested
+//! THE CANVAS: `canvas_root`, the main canvas the root names — THE USER SPACE — and every canvas nested
 //! under it. Each of its direct children is a CELL on its page (the tree, owner
 //! 2026-10-04; v9 2026-11-23; the thin client, canvas phase).
 //!
@@ -25,9 +25,8 @@
 //! (`fantastic-setup/saved`), so the page asks `canvas_root`. The AI is its direct
 //! child, on the PROJECT's memory store from its first pass (owner D4,
 //! 2026-10-03: no per-cell RAM store; a closed, unkept cell's rows stay in
-//! SQLite). Its record holds its own lines (`user`'s inquiries, the store, the system
-//! block, its provider), handed out by the canvas node from its own lines; the person
-//! reaches it by position (it is in the user space).
+//! SQLite). Its record holds its own lines (the store, the system block, its provider),
+//! handed out by the canvas node from its own lines.
 //!
 //! Its verbs are declared in [`verbs`]; `reflect` and `docs` render them.
 //!
@@ -37,7 +36,7 @@
 //! more lines for the AI, merged into its `can`.
 //!
 //! KEPT DIALOGS. `keep {id, name?}` records the dialog: a `dialog` row in the
-//! memory store under `user`'s key (its name, saved set-up and the record to re-make
+//! memory store under the canvas's own key (its name, saved set-up and the record to re-make
 //! the AI), the newest row per AI winning — `rename` adds one. `dialogs` lists
 //! them. `reopen {id, stamp?, peer_grants?}` binds a new cell to the dialog: the
 //! live AI when another cell has it open (ONE dialog in several cells, updating
@@ -96,7 +95,7 @@ fn stock_presets() -> Result<Map<String, Value>, String> {
     serde_yaml::from_str(PRESETS).map_err(|e| format!("presets.yaml: {e}"))
 }
 
-/// The memory-store row kind a kept dialog is recorded as (under `user`'s key).
+/// The memory-store row kind a kept dialog is recorded as (under the canvas's own key).
 const DIALOG: &str = "dialog";
 
 /// A saved set-up-record field the dialog snapshot never carries (identity, wiring,
@@ -1139,7 +1138,7 @@ pub mod testing {
     use super::*;
     use std::path::PathBuf;
 
-    /// A host on a kernel whose root is `kernel`, the human `user`, a canvas `canvas_root`
+    /// A host on a kernel whose root is `kernel`, a canvas `canvas_root`
     /// and the memory store `memory`.
     pub async fn host(name: &str) -> (Host, PathBuf) {
         fantastic_setup::testing::host_on(name, HANDLER_MODULE, |k| {
@@ -1152,9 +1151,7 @@ pub mod testing {
 #[cfg(test)]
 pub(crate) mod create_tests {
     use super::*;
-    use fantastic_setup::ai::{
-        chat_fields, make_ai, pair_specs, ChatFields, STORE_VERBS, USER_VERBS,
-    };
+    use fantastic_setup::ai::{chat_fields, make_ai, pair_specs, ChatFields, STORE_VERBS};
     use std::path::PathBuf;
 
     /// `create` of a `{record}` payload.
@@ -1172,7 +1169,7 @@ pub(crate) mod create_tests {
         .await
     }
 
-    /// A host on a kernel whose root is `kernel`, the human `user`, a canvas `canvas_root`
+    /// A host on a kernel whose root is `kernel`, a canvas `canvas_root`
     /// and the memory store `memory`. The test drives it as the operator.
     pub(crate) async fn host(name: &str) -> (Host, PathBuf) {
         super::testing::host(name).await
@@ -1237,7 +1234,7 @@ pub(crate) mod create_tests {
         // the provider's complete/watch, the provider its store; the store keeps no list
         assert_eq!(
             chat["can"],
-            json!({"user": {"call": USER_VERBS}, "memory": {"call": STORE_VERBS}, "helper_provider": {"call": PV}})
+            json!({"memory": {"call": STORE_VERBS}, "helper_provider": {"call": PV}})
         );
         assert_eq!(prov["can"], json!({"memory": {"call": STORE_VERBS}}));
         assert!(
@@ -1335,7 +1332,7 @@ pub(crate) mod create_tests {
         assert_eq!(chat["provider_id"], json!("pg_provider"));
         assert_eq!(
             chat["can"],
-            json!({"user": {"call": USER_VERBS}, "memory": {"call": STORE_VERBS}, "pg_provider": {"call": PV}})
+            json!({"memory": {"call": STORE_VERBS}, "pg_provider": {"call": PV}})
         );
         assert_eq!(prov["can"], json!({"memory": {"call": STORE_VERBS}}));
         assert_eq!(
@@ -1572,7 +1569,7 @@ pub(crate) mod create_tests {
         let r = ask(
             "leg",
             "garage",
-            json!({"handler_module": "user.tools", "id": "u1"}),
+            json!({"handler_module": "user_store.tools", "id": "u1"}),
         )
         .await;
         assert!(r.get("error").is_none(), "{r}");
@@ -1905,12 +1902,6 @@ pub(crate) mod create_tests {
         let store = cps::op(&h, "kernel", json!({"type": "create_agent", "parent_id": "kernel", "id": "memory", "handler_module": "fake_store.tools"}))
             .await;
         assert!(store.result.get("error").is_none(), "{:?}", store.result);
-        fantastic_kernel::test_support::grant(
-            &h.kernel,
-            fantastic_setup::testing::PERSON,
-            "memory",
-            json!({"call": ["*"]}),
-        );
         // the shell's own calls: the operator's
         let out = fantastic_kernel::send::as_operator(cps::run(|d| {
             CanvasBundle::keep(
@@ -1981,12 +1972,6 @@ pub(crate) mod create_tests {
         let store = cps::op(&h, "kernel", json!({"type": "create_agent", "parent_id": "kernel", "id": "memory", "handler_module": "fake_store.tools"}))
             .await;
         assert!(store.result.get("error").is_none(), "{:?}", store.result);
-        fantastic_kernel::test_support::grant(
-            &h.kernel,
-            fantastic_setup::testing::PERSON,
-            "memory",
-            json!({"call": ["*"]}),
-        );
         // what `spawn` hands over: the set-up's name, kept on the row (ai_settings reads it from here)
         // the shell's own calls: the operator's
         let out = fantastic_kernel::send::as_operator(cps::run(|d| {
@@ -2262,12 +2247,7 @@ pub(crate) mod create_tests {
             chat.get("callable_by").is_none(),
             "no target keeps a list of callers"
         );
-        // the lines a new chat cell gets: the person's questions, the system block's `read` and `watch`
-        assert_eq!(
-            chat["can"]["user"],
-            json!({"call": ["inquiry", "inquiries"]}),
-            "a chat never answers a question"
-        );
+        // the lines a new chat cell gets: the system block's `read` and `watch`
         assert_eq!(
             chat["can"]["prompt_file"],
             json!({"call": ["read", "watch"]})
@@ -2295,10 +2275,10 @@ pub(crate) mod create_tests {
         );
     }
 
-    /// What a canvas's chats are given is what its record names: the store, the person, and
-    /// the system block once its view is in the tree; a canvas naming no store makes no chat.
+    /// What a canvas's chats are given is what its record names: the store, and the system
+    /// block once its view is in the tree; a canvas naming no store makes no chat.
     #[tokio::test]
-    async fn a_canvas_names_its_chats_store_person_and_system_block() {
+    async fn a_canvas_names_its_chats_store_and_system_block() {
         let (h, dir) = host("chatfields").await;
         let f = ChatFields::of(&h, "canvas_root").unwrap();
         assert_eq!(
@@ -2306,7 +2286,6 @@ pub(crate) mod create_tests {
             ChatFields {
                 store: "memory".into(),
                 prompt: None,
-                person: Some(fantastic_setup::testing::PERSON.into())
             },
             "no view in the tree: no block"
         );
@@ -2316,9 +2295,9 @@ pub(crate) mod create_tests {
             ChatFields::of(&h, "canvas_root").unwrap().prompt,
             Some(("creds".into(), "p.md".into()))
         );
-        let err = ChatFields::of(&h, fantastic_setup::testing::PERSON).unwrap_err();
+        let err = ChatFields::of(&h, "memory").unwrap_err();
         assert!(err.contains("memory_store_id"), "{err}");
-        // what `pair_specs` writes: the person's questions line and the block, on the chat
+        // what `pair_specs` writes: the block, on the chat
         let (_, chat, _) = pair_specs(
             &AgentId::from("canvas_root"),
             "c",
@@ -2328,10 +2307,6 @@ pub(crate) mod create_tests {
                 .unwrap()
                 .clone(),
             Map::new(),
-        );
-        assert_eq!(
-            chat["can"][fantastic_setup::testing::PERSON],
-            json!({"call": USER_VERBS})
         );
         assert_eq!(
             (

@@ -3,13 +3,11 @@
 //! `starts_kernel`, seeds the stock tree and its blueprint into the state folder the command
 //! line names (`state_dir_of`), then calls `main_with`. The blueprint is YAML, not boot code.
 
-/// The embedder's one blueprint: a store agent under `user`, next to the stock ones.
+/// The embedder's one blueprint: a store agent under the root, next to the stock ones.
 const BLUEPRINT: &str = "\
 agents:
-  - id: user
-    agents:
-      - id: embedder_store
-        handler_module: ram_store.tools
+  - id: embedder_store
+    handler_module: ram_store.tools
 ";
 
 fn main() -> anyhow::Result<()> {

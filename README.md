@@ -84,7 +84,7 @@ others), and what Fantastic does instead. "Not built" means exactly that.
 | **Graphs and workflows**: an explicit state-graph or workflow DSL with conditional edges, cycles and fan-out | No graph DSL. The graph is the agent tree plus its grant edges, and a node can be code, a model, a process or a file store — interchangeably. Models wire graphs from the agents' own self-descriptions; a scheduler drives recurring flows |
 | **Durable state**: a per-thread checkpointer; crash-resume through a durable execution engine (Temporal, DBOS, Restate, Inngest) that logs every step and replays to the point of the crash | A kernel ledger: every call and its outcome is a row in a memory-store agent. A named execution is idempotent — a repeat joins it or gets its recorded outcome — with retries and dead letters (listed, acked, never silently re-sent). The agent tree, schedules and conversations are persisted and rehydrate. Not built: replaying an interrupted pass to where it stopped — an interrupted call becomes a dead letter |
 | **Checkpoints and time travel**: replay or fork a run from a past checkpoint; coding CLIs rewind edits through a shadow git repo | The ledger already holds every conversation row and every tree change, so both are a projection away from rewind and fork. Not built: the rewind verb, and the record of replaced file bytes — today one undo slot per edited file |
-| **Human in the loop**: interrupt and resume; approve, edit or reject a tool call; permission modes | The human is an agent (`user`). A model asks through `inquiry` (text, single, multi, confirm) or a plain send and continues when answered; nothing blocks the kernel. Approval splits the rights: a model without the grant proposes a named action, the person who holds it approves, and it runs exactly once under the approver's authority. Not built: passing a denied call into an approval question automatically |
+| **Human in the loop**: interrupt and resume; approve, edit or reject a tool call; permission modes | The person is outside the kernel: they reach it through the terminal, the page or a coding CLI. A model asks through `inquiry` (text, single, multi, confirm) or a plain send and continues when answered; nothing blocks the kernel. Approval splits the rights: a model without the grant proposes a named action, the person who holds it approves, and it runs exactly once under the approver's authority. Not built: passing a denied call into an approval question automatically |
 | **Memory**: thread state, a long-term store with vector search, self-edited memory blocks, instruction files | Every message lives in a memory-store agent (RAM, or SQLite with full-text search in the CLI), per agent, searchable with `grep` and `recall`. Durable notes are files the model writes through a file agent. No vector search, by design: similarity is approximate, and a memory read should return exactly what was written |
 | **Context management**: summarize or compact at a threshold; tool-result clearing | Nested folds: the model summarizes spans of its own history, then folds of folds. Nothing is deleted — `recall`, `grep` and descending into a fold reach everything; `clear` is a boundary, not a deletion. The budget is calibrated from the server's own prompt-size reports |
 | **Streaming and cancellation**: token and event streams, an abort signal | Streamed parts (text, thinking, call drafts) to whoever watches; the receiver can stop a stream. Every dispatch is a kernel task: `ps` lists them, `cancel` kills a whole subtree, real OS processes included. Timeouts are per item and never defaulted |
@@ -322,10 +322,10 @@ content (`html`, `gl`).
   `?canvas=<node id>` opens it. Its page is a thin client (no kernel of its own)
   and shows only its own subtree. A tab under 768px wide draws the cells as one column, any other
   as the free canvas; the layout moves cells, never the agents.
-- **Grants**: `user`, and every AI under a canvas, may call every host agent
+- **Grants**: every AI under a canvas may call every host agent
   with every verb (god mode). You narrow it with
   `update_agent`.
-- **The system block**: `<state>/agents/user/agents/prompt_file/prompt.md` is every AI's system prompt. Edit
+- **The system block**: `<state>/prompt.md` is every AI's system prompt. Edit
   it, and every AI uses your text from its next pass.
 
 ### Agents, bundles and keys
@@ -340,8 +340,8 @@ content (`html`, `gl`).
   secure (the keychain). Your home is `FANTASTIC_HOME`, or
   `~/.fantastic`, and holds saved set-ups, key refs and the list of your
   fantastics (see [Where fantastic keeps your files](#where-fantastic-keeps-your-files)).
-- **Coding CLIs** connect through `<state>/agents/user/agents/mcp_config/.mcp.json`, which every start
-  writes (`claude --mcp-config <state>/agents/user/agents/mcp_config/.mcp.json`). The client is the `mcp`
+- **Coding CLIs** connect through `<state>/agents/web/agents/mcp/agents/mcp_config/.mcp.json`, which every start
+  writes (`claude --mcp-config <state>/agents/web/agents/mcp/agents/mcp_config/.mcp.json`). The client is the `mcp`
   agent, and each tool call is a kernel task that `ps` lists and MCP
   cancellation stops.
 

@@ -21,16 +21,14 @@ pub type PairSpecs = (
 
 /// WHAT A CANVAS NAMES FOR THE CHATS IT MAKES, read off its record (#920): their store
 /// (`memory_store_id`), the system block's view and file (`file_bridge_id`,
-/// `system_prompt_file`, copied to each chat), and the person whose questions they ask
-/// (`person_id`). The shell's own set-up flows read the main canvas's.
+/// `system_prompt_file`, copied to each chat). The shell's own set-up flows read the main
+/// canvas's.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ChatFields {
     /// The chats' memory store.
     pub store: String,
     /// The system block's file view and the file in it, when the view is in the tree.
     pub prompt: Option<(String, String)>,
-    /// The person a chat asks its questions of.
-    pub person: Option<String>,
 }
 
 impl ChatFields {
@@ -54,11 +52,7 @@ impl ChatFields {
             (Some(b), Some(f)) if host.kernel.exists(&b) => Some((b, f)),
             _ => None,
         };
-        Ok(Self {
-            store,
-            prompt,
-            person: s("person_id"),
-        })
+        Ok(Self { store, prompt })
     }
 }
 
@@ -68,7 +62,6 @@ pub fn chat_fields(prompt: bool) -> ChatFields {
     ChatFields {
         store: "memory".into(),
         prompt: prompt.then(|| ("prompt_file".into(), "prompt.md".into())),
-        person: Some("user".into()),
     }
 }
 
@@ -404,11 +397,6 @@ pub fn provider_of(host: &Host, ai: &str) -> Option<String> {
 /// of its own rows to a fork it makes, and `search` (its `grep` searches its rows there).
 pub const STORE_VERBS: [&str; 4] = ["append", "read", "copy", "search"];
 
-/// What a chat calls on `user`: the questions it asks the person. The canvas hands them out
-/// from its own line on `user` (round 3, owner); the answers are the person's alone, sent
-/// by the page's leg (#918).
-pub const USER_VERBS: [&str; 2] = ["inquiry", "inquiries"];
-
 /// What a chat calls on the project's system block (the `prompt_file` view): the
 /// verbs the lib's prompt loader sends it — its text (`read`) and its changes (`watch`).
 pub const PROMPT_VERBS: [&str; 2] = ["read", "watch"];
@@ -423,7 +411,7 @@ pub const PROMPT_VERBS: [&str; 2] = ["read", "watch"];
 /// provider; a new one is made only when none is named). A refused create makes neither.
 /// Its create goes as `by` ([`create_child`]: for an asker, checked as the asker with the
 /// lines the asker supplied, then made by the canvas node `me`).
-/// `from` is the record naming the chats' store, system block and person ([`ChatFields`]):
+/// `from` is the record naming the chats' store and system block ([`ChatFields`]):
 /// a canvas's own, or the main canvas's for the shell's flows.
 #[allow(clippy::too_many_arguments)]
 pub async fn make_ai(
@@ -542,7 +530,7 @@ fn is_provider(host: &Host, provider: &str, ai: &str) -> Result<(), String> {
 /// on memory `store`. The provider takes the spec but the chat's own fields (`chat_only`:
 /// those the chat's record declares, its request knobs among them): its line on the store and
 /// its key's `get`. The chat takes those and [`BOTH`]: the lines a new chat cell gets
-/// (`initial-tree.md`) — the person's questions on `user`, the store (`copy` included, for its forks), the
+/// (`initial-tree.md`) — the store (`copy` included, for its forks), the
 /// system block `prompt` when that view is here, and its provider's verbs — and the caller's
 /// own lines MERGED over them (the caller's win on a clash). A spec that is already a chat has
 /// no provider (`None`): its `provider_id` is its own. The third part is the lines the ASKER
@@ -577,9 +565,6 @@ pub fn pair_specs(
     // caller's (the caller's win on a clash); the provider's: the store and,
     // when its record names a key here, `get` on the key store
     let mut can = Map::new();
-    if let Some(person) = &fields.person {
-        can.insert(person.clone(), json!({"call": USER_VERBS}));
-    }
     can.insert(store.to_string(), json!({"call": STORE_VERBS}));
     if let Some((bridge, file)) = &fields.prompt {
         can.insert(bridge.clone(), json!({"call": PROMPT_VERBS}));

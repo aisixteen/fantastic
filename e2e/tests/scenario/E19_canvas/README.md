@@ -4,17 +4,17 @@
 
 The canvas is a thin web UI. The page holds no store, no agents and
 no AI; it calls the agents' own verbs. Every cell is an AGENT, a
-child of the canvas (`canvas_root`, under `user`): a terminal cell is an exec agent
+child of the canvas (`canvas_root`, under the root): a terminal cell is an exec agent
 (`shell: "login"`) drawn by its bundle's renderer, the page's xterm in the frame body's
 shadow root. Where a cell sits (and hidden/min/max/pin) is the canvas's own state in
-`user/memory`; the canvas rehydrates it at boot, dropping the entries of agents that
+`memory`; the canvas rehydrates it at boot, dropping the entries of agents that
 are gone. The agent lives its own life: the page connecting, leaving or reloading
 never touches it.
 
 | run | proves |
 |---|---|
-| `first-load` | the host tree is the blueprint's (`canvas_root` under `user`, `canvas_page` and `canvas_ws` under `web`, `static_files` under `files`); there is no page store (`.fantastic/web`) and no page loader; no cells |
-| `spawn-terminal` | a double click creates an exec agent under the canvas (the cell IS the agent, never beside the canvas under `user`); `echo hi-$((6*7))` prints `hi-42` |
+| `first-load` | the host tree is the blueprint's (`canvas_root` under the root, `canvas_page` and `canvas_ws` under `web`, `static_files` under `files`); there is no page store (`.fantastic/web`) and no page loader; no cells |
+| `spawn-terminal` | a double click creates an exec agent under the canvas (the cell IS the agent, never beside the canvas under the root); `echo hi-$((6*7))` prints `hi-42` |
 | `page-reload` | the page leaves and comes back with the host up: the same agent, its shell state intact (`export FC_MARK=7`, confirmed before leaving → `mark-77` after) |
 | `move` | a drag moves the cell: the canvas state's `x`/`y` change; nothing is duplicated |
 | `restart` | the host stops (lock released) and restarts; a different `--port` is refused first (creation-only, exit 2); the canvas state holds the one cell under `canvas_root`; the shell comes back STOPPED and ▶ starts it (`again-42`); the position is kept; the headless stdout is the message stream (`[<id>] <agent> <kind>` lines, no escapes) |

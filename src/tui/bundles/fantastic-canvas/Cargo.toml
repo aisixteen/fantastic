@@ -30,7 +30,6 @@ test-support = ["fantastic-setup/test-support"]
 
 [dev-dependencies]
 fantastic-core = { path = "../../../lib/rust/crates/bundles/fantastic-core" }
-fantastic-user = { path = "../fantastic-user" }
 fantastic-user-home-store = { path = "../../../lib/rust/crates/bundles/fantastic-user-home-store" }
 fantastic-sqlite-store = { path = "../../../lib/rust/crates/bundles/fantastic-sqlite-store" }
 fantastic-setup = { path = "../../crates/fantastic-setup", features = ["test-support"] }

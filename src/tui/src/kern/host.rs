@@ -94,9 +94,6 @@ fn registry_with(state: &std::path::Path, extras: &[crate::Extra]) -> BundleRegi
         fantastic_bridge::RELAY_HANDLER_MODULE,
         fantastic_bridge::RelayConnectorBundle,
     );
-    // THE HUMAN, as an agent. This is the id the terminal acts as, so every act
-    // carries a ledger row naming a person instead of an operator injection.
-    reg.register(fantastic_user::HANDLER_MODULE, fantastic_user::UserBundle);
     // THE MCP LEG — a bundle from outside the kernel tree; its record is the
     // blueprint's (`web/mcp`).
     reg.register(
@@ -744,7 +741,7 @@ mod tests {
                 Some("sidebar"),
             ),
             ("agents", fantastic_agents::HANDLER_MODULE, Some("sidebar")),
-            ("user", "user.tools", Some("kernel_state")),
+            ("exec", "exec_bridge.tools", Some("kernel_state")),
         ] {
             // the sidebar names its parts; nothing is picked by its handler
             let meta = if id == "sidebar" {
@@ -774,7 +771,7 @@ mod tests {
                 "canvas_root",
                 "c1",
                 "sidebar",
-                "user"
+                "exec"
             ]
         );
     }
@@ -833,7 +830,6 @@ mod tests {
             "skin.tools",
             "background.tools",
             "exec_bridge.tools",
-            "user.tools",
             "web_mcp.tools",
             "web.tools",
             "canvas_page.tools",
@@ -928,8 +924,9 @@ mod tests {
             "view_group.tools",
             "kernels.tools",
             "agents.tools",
+            "skin.tools",
+            "background.tools",
             "sqlite_store.tools",
-            "user.tools",
             "user_store.tools",
             "web.tools",
             "web_mcp.tools",

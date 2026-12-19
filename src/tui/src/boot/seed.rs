@@ -385,8 +385,8 @@ pub fn write_all(paths: &Paths) -> Result<(), String> {
 /// run. A launcher (fantastic's own, or an embedder's) calls this before `main_with` when `starts_kernel(argv)`.
 ///
 /// Idempotent: when `state` already exists it writes nothing and
-/// returns `Ok(false)`; otherwise it writes the blueprint tree (the `user`
-/// record and its children) and returns `Ok(true)`. Refuses the fantastic home
+/// returns `Ok(false)`; otherwise it writes the blueprint tree (the root's
+/// children and theirs) and returns `Ok(true)`. Refuses the fantastic home
 /// itself, like the CLI. The error text is the writer's.
 pub fn seed_dir(state: &std::path::Path) -> Result<bool, String> {
     seed_dir_with(state, &[])
@@ -466,8 +466,6 @@ mod tests {
 
     /// The root's id, as the kernel names it — never spelled in the tui.
     const ROOT_ID: &str = fantastic_kernel::bootstrap::DEFAULT_ROOT_ID;
-    /// The one level-one node the blueprint writes: everything is under it.
-    const USER: &str = "user";
 
     fn sandbox(tag: &str) -> Paths {
         let d = std::env::temp_dir().join(format!("fc-seed-{}-{tag}", std::process::id()));
@@ -487,25 +485,16 @@ mod tests {
         assert!(!p.store.exists());
         write_all(&p).unwrap();
 
-        // Level one: exactly these nodes.
+        // Level one: exactly these nodes, the root's children (#1270: no record stands for
+        // the person). The kernel reads the parent off the directory.
         let mut lvl1: Vec<String> = std::fs::read_dir(p.store.join("agents"))
             .unwrap()
             .filter_map(Result::ok)
             .map(|e| e.file_name().to_string_lossy().into_owned())
             .collect();
         lvl1.sort();
-        assert_eq!(lvl1, vec!["kernel_memory", "sidebar", USER]);
-
-        // Under `user`: exactly these, NESTED under it, which is what makes them
-        // its children — the kernel reads the parent off the directory.
-        let mut inset: Vec<String> = std::fs::read_dir(p.store.join("agents/user/agents"))
-            .unwrap()
-            .filter_map(Result::ok)
-            .map(|e| e.file_name().to_string_lossy().into_owned())
-            .collect();
-        inset.sort();
         assert_eq!(
-            inset,
+            lvl1,
             vec![
                 "background",
                 "canvas_root",
@@ -513,9 +502,11 @@ mod tests {
                 "exec",
                 "files",
                 "home",
+                "kernel_memory",
                 "memory",
                 "page_credentials",
                 "programs",
+                "sidebar",
                 "skin",
                 "store",
                 "web"
@@ -550,12 +541,7 @@ mod tests {
             km.get("synchronous").is_none_or(|s| s != "off"),
             "never off"
         );
-        let kids = list
-            .iter()
-            .find(|e| e["id"] == json!(USER))
-            .and_then(|u| u["agents"].as_array())
-            .expect("user holds the tree");
-        let mem = kids
+        let mem = list
             .iter()
             .find(|e| e["id"] == json!("memory"))
             .expect("the store is in the blueprint");
@@ -585,7 +571,6 @@ mod tests {
         let mut written = Vec::new();
         all(&entries(BLUEPRINT).unwrap(), &mut written);
         for field in [
-            ids::PERSON,
             ids::CANVAS,
             ids::HOME,
             ids::MCP,
@@ -643,11 +628,6 @@ mod tests {
         out
     }
 
-    /// The line the page's leg holds on what it draws: any verb (`*`).
-    fn page_call() -> Value {
-        json!({"call": ["*"]})
-    }
-
     /// The blueprint's records: `id → (parent id, can)`, `None` for a level-one record,
     /// a line on `@root` under the kernel's root id, as the writer puts them.
     fn blueprint_tree() -> std::collections::BTreeMap<String, (Option<String>, Value)> {
@@ -702,19 +682,23 @@ mod tests {
         for s in ["page_credentials", "cli_credentials"] {
             assert_eq!(
                 t[s],
-                (Some(USER.to_string()), Value::Null),
-                "{s} sits under user and holds no line"
+                (None, Value::Null),
+                "{s} sits under the root and holds no line"
             );
             assert_eq!(
-                rec(&p, &format!("user/agents/{s}/agent.yaml"))["handler_module"],
+                rec(&p, &format!("{s}/agent.yaml"))["handler_module"],
                 json!("credential_store.tools")
             );
         }
+        // the shell's own flows: the store the root names
+        assert_eq!(
+            root_fields().unwrap()["credential_store_id"],
+            json!("cli_credentials")
+        );
         for (rel, store) in [
-            ("user/agent.yaml", "cli_credentials"),
-            ("user/agents/web/agent.yaml", "page_credentials"),
-            ("user/agents/web/agents/mcp/agent.yaml", "cli_credentials"),
-            ("user/agents/canvas_root/agent.yaml", "page_credentials"),
+            ("web/agent.yaml", "page_credentials"),
+            ("web/agents/mcp/agent.yaml", "cli_credentials"),
+            ("canvas_root/agent.yaml", "page_credentials"),
         ] {
             assert_eq!(rec(&p, rel)["credential_store_id"], json!(store), "{rel}");
         }
@@ -795,7 +779,7 @@ mod tests {
     fn exec_can_run_anything() {
         let p = sandbox("exec");
         write_all(&p).unwrap();
-        let e = rec(&p, "user/agents/exec/agent.yaml");
+        let e = rec(&p, "exec/agent.yaml");
         // A leg with no `allowed` runs nothing; who may call it is the callers' lines.
         assert_eq!(e["allowed"], json!([".*"]));
         assert!(e.get("can").is_none(), "exec holds no lines");
@@ -806,24 +790,10 @@ mod tests {
     fn files_exposes_the_project_folder() {
         let p = sandbox("files");
         write_all(&p).unwrap();
-        let f = rec(&p, "user/agents/files/agent.yaml");
+        let f = rec(&p, "files/agent.yaml");
         assert_eq!(f["root"], ".");
         // the whole project root: the file views over it read, list and watch it
         assert_eq!(f["allow"], serde_json::json!(["."]));
-        let _ = std::fs::remove_dir_all(&p.work);
-    }
-
-    #[test]
-    fn the_human_holds_only_the_cap_chain_lines() {
-        let p = sandbox("grants");
-        write_all(&p).unwrap();
-        let u = rec(&p, "user/agent.yaml");
-        // the caps of lines outside its tree: the root (read only) and the sidebar; it
-        // holds none on its own tree's key stores
-        assert_eq!(
-            u["can"],
-            json!({ROOT_ID: {"call": ["reflect"]}, "sidebar": page_call()})
-        );
         let _ = std::fs::remove_dir_all(&p.work);
     }
 
@@ -851,7 +821,7 @@ mod tests {
         // Without it the kernel keeps the ledger and messages in RAM.
         let p = sandbox("store");
         write_all(&p).unwrap();
-        let s = rec(&p, "user/agents/store/agent.yaml");
+        let s = rec(&p, "store/agent.yaml");
         assert_eq!(s["handler_module"], "file_bridge.tools");
         assert_eq!(
             s["allow"],
@@ -940,13 +910,12 @@ mod tests {
         assert_eq!(sa, sb);
         for k in [
             "kernel_memory",
-            "user",
-            "user/agents/memory",
-            "user/agents/store",
-            "user/agents/exec",
-            "user/agents/files",
-            "user/agents/web",
-            "user/agents/canvas_root",
+            "memory",
+            "store",
+            "exec",
+            "files",
+            "web",
+            "canvas_root",
         ] {
             assert!(sa.contains_key(&format!("agents/{k}/agent.yaml")), "{k}");
         }
@@ -962,7 +931,7 @@ mod tests {
     fn seed_dir_twice_changes_nothing() {
         let p = sandbox("seed_twice");
         assert_eq!(seed_dir(&p.store), Ok(true));
-        let f = p.store.join("agents/user/agent.yaml");
+        let f = p.store.join("agents/files/agent.yaml");
         let mut text = std::fs::read_to_string(&f).unwrap();
         text.push_str("# marker\n");
         std::fs::write(&f, &text).unwrap();
@@ -1006,10 +975,10 @@ mod tests {
         );
         assert_eq!(r, Ok(true));
         assert_eq!(rec(&p, "probe/agent.yaml")["id"], "probe");
-        assert!(p.store.join("agents/user/agent.yaml").is_file());
+        assert!(p.store.join("agents/memory/agent.yaml").is_file());
         assert!(p
             .store
-            .join("agents/user/agents/memory/agent.yaml")
+            .join("agents/files/agents/static_files/agent.yaml")
             .is_file());
         let _ = std::fs::remove_dir_all(&p.work);
     }
@@ -1020,14 +989,14 @@ mod tests {
         write_all(&plain).unwrap();
         let (p, r) = seed_with(
             "emb_parent",
-            "agents:\n  - id: user\n    agents:\n      - id: probe2\n        handler_module: ram_store.tools\n        can:\n          '@root': {call: ['*']}\n",
+            "agents:\n  - id: files\n    agents:\n      - id: probe2\n        handler_module: ram_store.tools\n        can:\n          '@root': {call: ['*']}\n",
         );
         assert_eq!(r, Ok(true));
-        let kid = rec(&p, "user/agents/probe2/agent.yaml");
+        let kid = rec(&p, "files/agents/probe2/agent.yaml");
         assert_eq!(kid["id"], "probe2");
         assert!(kid["can"].get(ROOT_PLACEHOLDER).is_none());
         assert_eq!(kid["can"][ROOT_ID], json!({"call": ["*"]}));
-        assert_eq!(rec(&p, "user/agent.yaml"), rec(&plain, "user/agent.yaml"));
+        assert_eq!(rec(&p, "files/agent.yaml"), rec(&plain, "files/agent.yaml"));
         let _ = std::fs::remove_dir_all(&p.work);
         let _ = std::fs::remove_dir_all(&plain.work);
     }
@@ -1048,14 +1017,14 @@ mod tests {
         // the root's record is the kernel's: no line is added to it
         let (p, r) = seed_with(
             "emb_root_can",
-            "agents:\n  - id: '@root'\n    can:\n      user: {call: [reflect]}\n",
+            "agents:\n  - id: '@root'\n    can:\n      files: {call: [reflect]}\n",
         );
         assert!(r.unwrap_err().contains("`can`"));
         let _ = std::fs::remove_dir_all(&p.work);
         // a line on an agent no blueprint writes
         let (p, r) = seed_with(
             "emb_line",
-            "agents:\n  - id: user\n    can:\n      probe: {call: [ping]}\n",
+            "agents:\n  - id: files\n    can:\n      probe: {call: [ping]}\n",
         );
         assert!(r.unwrap_err().contains("probe"));
         let _ = std::fs::remove_dir_all(&p.work);
@@ -1068,10 +1037,10 @@ mod tests {
     fn a_parent_entry_adds_the_lines_its_ancestors_hold_to_a_stock_record() {
         let plain = sandbox("emb_can_plain");
         write_all(&plain).unwrap();
-        let bp = "agents:\n  - id: canvas_root\n    agents:\n      - id: probe\n        handler_module: ram_store.tools\n  - id: canvas_ws\n    can:\n      probe: {call: [reflect, watch]}\n      user: {call: [answer_inquiry, list]}\n      '@root': {call: [reflect]}\n";
+        let bp = "agents:\n  - id: canvas_root\n    agents:\n      - id: probe\n        handler_module: ram_store.tools\n  - id: canvas_ws\n    can:\n      probe: {call: [reflect, watch]}\n      programs: {call: [run, list]}\n      '@root': {call: [reflect]}\n";
         let (p, r) = seed_with("emb_can", "agents:\n  - id: canvas_root\n    agents:\n      - id: probe\n        handler_module: ram_store.tools\n  - id: canvas_ws\n    can:\n      probe: {call: [reflect, watch]}\n");
         assert_eq!(r, Ok(true));
-        let ws = "user/agents/web/agents/canvas_ws/agent.yaml";
+        let ws = "web/agents/canvas_ws/agent.yaml";
         let mut want = rec(&plain, ws);
         want["can"]["probe"] = json!({"call": ["reflect", "watch"]});
         assert_eq!(
@@ -1080,11 +1049,11 @@ mod tests {
             "the line is added; every other field and line stays"
         );
         let _ = std::fs::remove_dir_all(&p.work);
-        // `list` on `user`: the stock `web` holds no such verb there, so the leg may not
+        // `list` on `programs`: the stock `web` holds no such verb there, so the leg may not
         let (p, r) = seed_with("emb_can_cap", bp);
         let err = r.unwrap_err();
         assert!(
-            err.contains("canvas_ws") && err.contains("user") && err.contains("`web`"),
+            err.contains("canvas_ws") && err.contains("programs") && err.contains("`web`"),
             "{err}"
         );
         let _ = std::fs::remove_dir_all(&p.work);
@@ -1095,7 +1064,7 @@ mod tests {
     fn a_parent_entrys_line_merges_into_the_line_the_record_holds() {
         let plain = sandbox("emb_merge_plain");
         write_all(&plain).unwrap();
-        let ws = "user/agents/web/agents/canvas_ws/agent.yaml";
+        let ws = "web/agents/canvas_ws/agent.yaml";
         let held = rec(&plain, ws)["can"]["exec"]["call"]
             .as_array()
             .unwrap()
@@ -1110,12 +1079,12 @@ mod tests {
         let _ = std::fs::remove_dir_all(&p.work);
         // a call line beside a held one: another level is added beside it
         let p = sandbox("emb_merge_create");
-        let first = "agents:\n  - id: user\n    agents:\n      - id: probe\n        handler_module: ram_store.tools\n        can:\n          probe: {call: [send]}\n";
+        let first = "agents:\n  - id: files\n    agents:\n      - id: probe\n        handler_module: ram_store.tools\n        can:\n          probe: {call: [send]}\n";
         let second =
             "agents:\n  - id: probe\n    can:\n      probe: {create: {who: ['*'], what: '*'}}\n";
         assert_eq!(seed_dir_with(&p.store, &[first, second]), Ok(true));
         assert_eq!(
-            rec(&p, "user/agents/probe/agent.yaml")["can"]["probe"],
+            rec(&p, "files/agents/probe/agent.yaml")["can"]["probe"],
             json!({"call": ["send"], "create": {"who": ["*"], "what": "*"}})
         );
         let _ = std::fs::remove_dir_all(&p.work);
@@ -1126,11 +1095,11 @@ mod tests {
     fn a_parent_entry_with_another_field_is_refused() {
         let (p, r) = seed_with(
             "emb_field",
-            "agents:\n  - id: user\n    handler_module: x\n",
+            "agents:\n  - id: files\n    handler_module: x\n",
         );
         let err = r.unwrap_err();
         assert!(
-            err.contains("user") && err.contains("handler_module"),
+            err.contains("files") && err.contains("handler_module"),
             "{err}"
         );
         let _ = std::fs::remove_dir_all(&p.work);

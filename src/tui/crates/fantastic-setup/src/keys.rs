@@ -1,7 +1,7 @@
 //! PROVIDER KEYS — in the kernel's CREDENTIAL STORE, never the environment
 //! (owner, 2026-10-01: keys only through `credential_store`; no restarts).
 //!
-//! - ONE STORE PER TRUST AREA (#918), each a blueprint record under `user`, beside
+//! - ONE STORE PER TRUST AREA (#918), each a blueprint record under the root, beside
 //!   the user space: `page_credentials` for the page (its leg, the main canvas,
 //!   and its AI-setup flow) and `cli_credentials` for the shell's set-up wizard
 //!   and the coding CLI's leg. Which store a flow uses is NAMED, never found: the
@@ -33,11 +33,11 @@ use fantastic_host::Host;
 /// The record field naming the credential store a holder's flows use (an agent
 /// id), as `memory_store_id` names a memory store.
 pub const STORE_FIELD: &str = "credential_store_id";
-/// The agent whose `credential_store_id` the shell's own flows (the terminal's
-/// set-up wizard) use: the person the root names (`person_id`).
-pub fn shell_holder(h: &Host) -> Result<String, String> {
-    h.root_id(fantastic_host::ids::PERSON)
-        .map_err(|e| format!("{e}: the shell's flows have no key store"))
+/// The credential store the shell's own flows (the terminal's set-up wizard) use: the
+/// one the kernel's root names (`credential_store_id`; the person is outside the kernel,
+/// #1270).
+pub fn shell_store(h: &Host) -> Result<String, String> {
+    store_for(h, &h.root)
 }
 /// The one credential field a backend sends as its key.
 pub const FIELD: &str = "api_key";
@@ -378,11 +378,9 @@ pub fn stored(store: &str) -> Result<Vec<(String, String)>, String> {
     secrets().refs(store)
 }
 
-/// [`stored`] for the shell's own key store ([`shell_holder`]'s).
+/// [`stored`] for the shell's own key store ([`shell_store`]).
 pub fn shell_stored(h: &Host) -> Result<Vec<(String, String)>, String> {
-    shell_holder(h)
-        .and_then(|p| store_for(h, &p))
-        .and_then(|s| stored(&s))
+    shell_store(h).and_then(|s| stored(&s))
 }
 
 /// Whether `module`'s records take a key: `Some(required)` when its record

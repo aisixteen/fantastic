@@ -20,10 +20,9 @@ schemars = { version = "0.8", features = ["preserve_order"], optional = true }
 serde = { version = "1", features = ["derive"], optional = true }
 fantastic-core = { path = "../../../lib/rust/crates/bundles/fantastic-core", optional = true }
 fantastic-file = { path = "../../../lib/rust/crates/bundles/fantastic-file", optional = true }
-fantastic-user = { path = "../../bundles/fantastic-user", optional = true }
 
 [features]
-test-support = ["dep:async-trait", "dep:schemars", "dep:serde", "dep:fantastic-core", "dep:fantastic-file", "dep:fantastic-user", "fantastic-host/test-support", "fantastic-kernel/test-support"]
+test-support = ["dep:async-trait", "dep:schemars", "dep:serde", "dep:fantastic-core", "dep:fantastic-file", "fantastic-host/test-support", "fantastic-kernel/test-support"]
 
 [dev-dependencies]
 async-trait = "0.1"
@@ -31,7 +30,6 @@ schemars = { version = "0.8", features = ["preserve_order"] }
 serde = { version = "1", features = ["derive"] }
 fantastic-core = { path = "../../../lib/rust/crates/bundles/fantastic-core" }
 fantastic-file = { path = "../../../lib/rust/crates/bundles/fantastic-file" }
-fantastic-user = { path = "../../bundles/fantastic-user" }
 fantastic-host = { path = "../fantastic-host", features = ["test-support"] }
 fantastic-kernel = { path = "../../../lib/rust/crates/fantastic-kernel", features = ["test-support"] }
 fantastic-vllm-backend = { path = "../../../lib/rust/crates/bundles/fantastic-vllm-backend" }

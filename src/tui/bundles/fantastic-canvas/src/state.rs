@@ -1,5 +1,5 @@
 //! THE CANVAS'S STATE: one document per canvas in the project's memory store
-//! (`user/memory`, the blueprint's `memory`), under `ref: "canvas"`. The store keys
+//! (the blueprint's `memory`), under `ref: "canvas"`. The store keys
 //! every row by its caller, and each canvas writes as itself, so `ref: "canvas"` is
 //! ONE key PER CANVAS.
 //!

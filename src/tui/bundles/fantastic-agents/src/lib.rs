@@ -661,7 +661,7 @@ mod tests {
     #[tokio::test]
     async fn a_line_a_chat_restored_before_the_agent_list_booted_is_in_its_reflect() {
         let kernel = world();
-        for id in ["agents", "files", "user"] {
+        for id in ["agents", "files"] {
             agent(&kernel, id);
         }
         chat(&kernel, "c1", true);
@@ -765,7 +765,7 @@ mod tests {
     #[tokio::test]
     async fn from_its_boot_the_agent_list_publishes_what_its_tree_shows_on_its_own_inbox() {
         let kernel = world();
-        for id in ["agents", "c1", "files", "user", "web"] {
+        for id in ["agents", "c1", "files", "web"] {
             agent(&kernel, id);
         }
         let me = AgentId::from("agents");

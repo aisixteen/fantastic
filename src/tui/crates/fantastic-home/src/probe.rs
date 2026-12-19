@@ -10,7 +10,7 @@
 //!   LockHolder  { path }   the pid holding the folder's lock, if any
 //!   RunFile     { path }   the folder's run file, parsed (CanvasRun::parse)
 //!   CanvasUp    { canvas } does the page answer HTTP 2xx/3xx
-//!   Guid        { port }   the kernel's guid via `reflect` on ws://127.0.0.1:<port>/user/ws
+//!   Guid        { port }   the kernel's guid via `reflect` over the kernel's web socket on 127.0.0.1:<port>
 //! ```
 //!
 //! TWO MODES. `Lock` is the full app: it reads folders and locks, so a fantastic

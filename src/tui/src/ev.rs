@@ -194,9 +194,9 @@ pub enum Cmd {
         agent: AgentId,
         call: fantastic_ratatui::Call,
     },
-    /// THE ONE ACT PATH. Everything the human does to the kernel goes out as
-    /// `user.send{target,payload}`, so the ledger row and the vouched header
-    /// both name a person rather than a transport leg.
+    /// THE ONE ACT PATH. Everything the human does to the kernel goes out as one
+    /// `send{target,payload}` from this terminal, the operator (#1270: the person is
+    /// outside the kernel).
     ///
     /// An ANSWER to a question is not a distinct command: it is this, with `re`
     /// set in the payload to the id of the row that asked.
