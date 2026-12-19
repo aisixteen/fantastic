@@ -65,7 +65,7 @@ async fn the_booted_tree_equals_the_initial_tree() {
         })
         .collect();
     assert_eq!(booted, initial_tree());
-    stop_kernel(&k).await;
+    stop_kernel(&k, fantastic_kernel::kernel::QUIET_TIMEOUT).await;
 
     std::env::set_current_dir(std::env::temp_dir()).unwrap();
     for p in [&dir, &home] {

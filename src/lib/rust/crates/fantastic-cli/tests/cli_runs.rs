@@ -1492,7 +1492,7 @@ fn the_catalog_carries_the_on_device_backend() {
         .unwrap_or_else(|| panic!("no foundation_models_backend in {r}"));
     let fields = fm["schema"]["fields"].as_array().expect("a schema");
     let names: Vec<&str> = fields.iter().map(|f| f["name"].as_str().unwrap()).collect();
-    assert_eq!(names, ["caching", "call_form", "memory_store_id", "context_window", "prices"]);
+    assert_eq!(names, ["caching", "memory_store_id", "context_window", "prices"]);
     // the window is the model's own, read at use: the record declares no default
     assert!(fields[2].get("default").is_none(), "{}", fields[2]);
 }
@@ -1825,4 +1825,91 @@ fn a_closed_stderr_pipe_does_not_panic_the_daemon() {
     let status = wait_bounded(&mut child, 10);
     assert!(status.success(), "a closed stderr must not panic: {status:?}");
     assert!(!tmp.path().join(".fantastic/lock.yaml").exists(), "the lock is released");
+}
+
+/// #1153: a kernel killed (SIGKILL, no stop) at several points while calls are in flight
+/// boots cleanly every time, never hands out an id twice, and leaves no call without its
+/// ending: the calls a kill cut are settled at the next boot, none stays open, and the
+/// rows the store holds are one per id. The last run settles a call (the flusher is not
+/// stalled by a duplicated id) and stops with exit 0.
+#[test]
+fn a_kernel_killed_at_several_points_boots_clean_with_no_duplicated_or_open_rows() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let dir = tmp.path();
+    create_store(dir);
+    run_cli(
+        dir,
+        &[
+            "kernel_state",
+            "create_agent",
+            "parent_id=kernel",
+            "handler_module=sqlite_store.tools",
+            "id=memory",
+            "path=.fantastic/memory.db",
+        ],
+    );
+    run_cli(dir, &["kernel_state", "update_agent", "id=kernel_state", "memory_store_id=memory"]);
+    let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let port_kv = format!("port={port}");
+    let line = "can={\"kernel_state\": {\"call\": [\"*\"]}}";
+    run_cli(dir, &["kernel_state", "create_agent", "parent_id=kernel", "handler_module=web.tools", "id=web", &port_kv, line]);
+    mark_daemon(dir);
+    run_cli(dir, &["kernel_state", "create_agent", "parent_id=web", "handler_module=web_rest.tools", "id=rest", line]);
+    run_cli(
+        dir,
+        &["kernel_state", "create_agent", "parent_id=web", "handler_module=web_ws.tools", "id=ws", "can={\"rest\": {\"call\": [\"*\"]}}"],
+    );
+    let spawn = || {
+        let mut child = sys::stoppable(&mut Command::new(fantastic_bin()))
+            .current_dir(dir)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .expect("spawn the daemon");
+        let stdout = child.stdout.take().expect("piped stdout");
+        let up = read_line_bounded(stdout, std::time::Duration::from_secs(20));
+        assert_eq!(up.as_deref(), Some("[kernel] up"), "a clean boot after every kill");
+        child
+    };
+    for run in 0..5 {
+        let mut child = spawn();
+        // the face is up once a watcher is let in (the routes mount after the boot line)
+        let _watch = LegWatch::open(port, "rest");
+        // each run is killed after a different number of calls: at a different point
+        for n in 0..(run * 3 + 1) {
+            let reply = post_rest(port, "/rest/kernel_state", &format!("kill_{run}_{n}"), "{\"type\":\"reflect\"}");
+            assert!(reply.contains("\"status\":\"accepted\""), "{reply}");
+        }
+        child.kill().expect("SIGKILL");
+        let _ = child.wait();
+    }
+    // the last run: a call settles, then a clean stop
+    let mut child = spawn();
+    let mut watcher = LegWatch::open(port, "rest");
+    let reply = post_rest(port, "/rest/kernel_state", "after_the_kills", "{\"type\":\"reflect\"}");
+    let ack: serde_json::Value = serde_json::from_str(reply.split("\r\n\r\n").nth(1).unwrap_or("")).expect("a JSON ack");
+    let settle = watcher.settle(&ack["pid"]);
+    assert_eq!(settle["status"], "completed", "{settle}");
+    sys::stop(&child);
+    let out = child.wait_with_output().expect("the daemon exits after the stop");
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(
+        !String::from_utf8_lossy(&out.stderr).contains("STALL")
+            && !String::from_utf8_lossy(&out.stderr).contains("already holds"),
+        "the store refused rows (an id handed out twice): {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    // the rows: one per id, and every call has its ending
+    let read = one_shot_json(dir, &["memory", "read"]);
+    let rows = read["rows"].as_array().unwrap_or_else(|| panic!("{read}"));
+    let ids: Vec<i64> = rows.iter().filter_map(|r| r["id"].as_i64()).collect();
+    let unique: std::collections::HashSet<i64> = ids.iter().copied().collect();
+    assert_eq!(ids.len(), unique.len(), "an id was handed out twice: {ids:?}");
+    let settled: std::collections::HashSet<i64> =
+        rows.iter().filter(|r| r["kind"] == "settle").filter_map(|r| r["parent"].as_i64()).collect();
+    for r in rows.iter().filter(|r| r["kind"] == "call" && r["internal"] != true) {
+        let id = r["id"].as_i64().expect("a call row has an id");
+        assert!(settled.contains(&id), "call {id} has no ending: {r}");
+    }
 }

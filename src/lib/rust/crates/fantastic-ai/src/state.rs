@@ -106,9 +106,10 @@ pub struct BackendState {
     /// When the last provider pass ended (unix seconds) — `fork_points` reads it
     /// to say whether the prompt cache is still warm.
     pub last_send_secs: Mutex<Option<f64>>,
-    /// The passes in a row whose answer held a bad block beside calls that ran (#1252): a
-    /// slip counts toward `CALL_RETRIES`, a clean answer resets it.
-    pub slipped: Mutex<usize>,
+    /// The passes in a row whose answer held a bad block beside calls that ran (#1252), per
+    /// client the passes answer: a slip counts toward `CALL_RETRIES`, a clean answer for the
+    /// same client resets it.
+    pub slipped: Mutex<HashMap<String, usize>>,
     /// The provider and model the chat's `provider_capabilities` were last checked for in
     /// this incarnation: the provider is asked again at the first pass after a boot and
     /// whenever either changes (#622).
@@ -240,7 +241,7 @@ impl BackendState {
             calib: Mutex::new(None),
             reported: Mutex::new(None),
             last_send_secs: Mutex::new(None),
-            slipped: Mutex::new(0),
+            slipped: Mutex::new(HashMap::new()),
             caps_checked: Mutex::new(None),
             arrivals: Arc::new(tokio::sync::Mutex::new(())),
             system_block: Mutex::new(None),

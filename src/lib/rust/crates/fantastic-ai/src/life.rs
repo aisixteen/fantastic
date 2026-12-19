@@ -220,13 +220,14 @@ pub(crate) async fn notice(kernel: &Arc<Kernel>, self_id: &AgentId, text: &str, 
 }
 
 /// WAKE: start ONE pass over everything unread, when no pass runs and the agent is
-/// not paused. Its first step runs as a task of the agent's own (a `ps` row while it
+/// not paused and the kernel is not stopping (a stop takes in no new pass: what is unread
+/// stays stored, and the next start reads it, [`restore_unread`]). Its first step runs as a task of the agent's own (a `ps` row while it
 /// assembles); it ends when the request is sent.
 pub(crate) fn wake(kernel: &Arc<Kernel>, self_id: &AgentId) {
     let state = state_for(kernel, self_id);
     let next = {
         let mut life = state.life.lock().expect("life poisoned");
-        if life.running || life.paused || life.booting || life.unread.is_empty() {
+        if life.running || life.paused || life.booting || life.unread.is_empty() || kernel.draining() {
             None
         } else {
             life.running = true;
@@ -340,18 +341,28 @@ pub(crate) fn read_by_pass(kernel: &Kernel, self_id: &AgentId, read: &[i64]) {
     }
 }
 
-/// How many messages are stored and unread.
+/// How many messages are stored and unread: what a pause holds and a resume releases. A
+/// notice on the list (a restart notice, #1153) is read by the next pass but is not a
+/// message, so it is not counted.
 pub(crate) fn unread_count(kernel: &Kernel, self_id: &AgentId) -> usize {
     let state = state_for(kernel, self_id);
-    let n = state.life.lock().expect("life poisoned").unread.len();
+    let n = state.life.lock().expect("life poisoned").unread.iter().filter(|a| !a.notice).count();
     n
+}
+
+/// Whether anything is on the unread list, a notice included: what a resume wakes on.
+pub(crate) fn has_unread(kernel: &Kernel, self_id: &AgentId) -> bool {
+    let state = state_for(kernel, self_id);
+    let any = !state.life.lock().expect("life poisoned").unread.is_empty();
+    any
 }
 
 /// AT BOOT (#795), as a step: the messages the store holds after the last answer —
 /// stored, acked, never read by a pass because the process stopped first — go back on
 /// the unread list, so the next wake reads them. Read from the store's tail; the
-/// conversation is not loaded. The next step gets how many came back, or the store's
-/// refusal of the read.
+/// conversation is not loaded. The next step gets how many MESSAGES came back (a stored
+/// notice — the harness's own text, a restart notice among them — goes back on the list
+/// but is not counted), or the store's refusal of the read.
 pub(crate) async fn restore_unread<R, F, Fut>(kernel: &Arc<Kernel>, self_id: &AgentId, rec: R, next: F)
 where
     R: Send + 'static,
@@ -367,7 +378,10 @@ where
 }
 
 /// The messages among the store's tail `rows` (newest first) that no pass read, put
-/// back on the unread list; how many.
+/// back on the unread list; how many of them are messages an EARLIER process stored
+/// (notices are not counted: a restart notice left unread is never told again as a
+/// message; nor is a message that arrived in this process while the agent booted, which
+/// did not wait through a stop, #1153).
 fn unread_back(kernel: &Kernel, self_id: &AgentId, rows: &[Value]) -> usize {
     let mut back: Vec<Arrival> = Vec::new();
     for r in rows {
@@ -404,7 +418,8 @@ fn unread_back(kernel: &Kernel, self_id: &AgentId, rows: &[Value]) -> usize {
         });
     }
     back.reverse();
-    let n = back.len();
+    let earlier = kernel.rows.restored_bound();
+    let n = back.iter().filter(|a| !a.notice && a.row_id < earlier).count();
     let state = state_for(kernel, self_id);
     {
         let mut life = state.life.lock().expect("life poisoned");
@@ -433,6 +448,41 @@ mod tests_owed {
         assert_eq!(open_of(&kernel, &id), 1);
         drop(o);
         assert_eq!(open_of(&kernel, &id), 0, "a cancelled arrival leaks no debt");
+    }
+
+    /// #1153: a restart notice left unread goes back on the list but is not counted as a
+    /// message, so the next restart does not tell it again as one.
+    #[test]
+    fn an_unread_notice_is_put_back_but_not_counted_as_a_message() {
+        let kernel = Arc::new(Kernel::new());
+        kernel.rows.restore_counter(Some(10));
+        let id = AgentId::from("unread_count_probe");
+        let rows = vec![
+            json!({"id": 3, "role": "user", "kind": "notice", "content": "a notice"}),
+            json!({"id": 2, "role": "user", "content": "a message", "attributes": {"source": "p"}}),
+        ];
+        assert_eq!(unread_back(&kernel, &id, &rows), 1, "only the message counts");
+        assert_eq!(unread_count(&kernel, &id), 1, "a pause holds one message");
+        let listed = state_for(&kernel, &id).life.lock().unwrap().unread.len();
+        assert_eq!(listed, 2, "both are read by the next pass");
+    }
+
+    /// #1153: a message that arrived in THIS process while the agent booted (stored before
+    /// the boot read the store's tail) goes back on the list, but it did not wait through a
+    /// stop: it is not counted as unread at the stop, so no restart notice tells of it (a
+    /// notice that woke a second pass beside the one that reads the message).
+    #[test]
+    fn a_message_that_arrived_while_booting_is_not_counted_as_unread_at_the_stop() {
+        let kernel = Arc::new(Kernel::new());
+        kernel.rows.restore_counter(Some(100));
+        let id = AgentId::from("unread_boot_probe");
+        let rows = vec![
+            json!({"id": 150, "role": "user", "content": "arrived at this boot", "attributes": {"source": "p"}}),
+            json!({"id": 50, "role": "user", "content": "unread at the stop", "attributes": {"source": "p"}}),
+        ];
+        assert_eq!(unread_back(&kernel, &id, &rows), 1, "only the earlier process's message counts");
+        let listed = state_for(&kernel, &id).life.lock().unwrap().unread.len();
+        assert_eq!(listed, 2, "both are read by the next pass");
     }
 
     #[test]

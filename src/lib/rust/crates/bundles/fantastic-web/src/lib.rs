@@ -81,8 +81,21 @@ pub fn listen_host(rec: &Map<String, Value>) -> String {
 /// Bundled favicon, byte for byte.
 pub const FAVICON_PNG: &[u8] = include_bytes!("favicon.png");
 
-/// Live web servers, keyed by web-agent id.
-pub(crate) static SERVERS: once_cell_lock::OnceLockMap = once_cell_lock::OnceLockMap::new();
+/// The live web servers of one kernel, keyed by web-agent id: kept ON that kernel
+/// ([`Kernel::extension`]), so one kernel's servers are never another's.
+#[derive(Default)]
+pub(crate) struct Servers(Mutex<HashMap<AgentId, ServerHandle>>);
+
+impl Servers {
+    pub(crate) fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<AgentId, ServerHandle>> {
+        self.0.lock().expect("servers poisoned")
+    }
+}
+
+/// The live web servers of `kernel`.
+pub(crate) fn servers(kernel: &Kernel) -> Arc<Servers> {
+    kernel.extension::<Servers>("web.servers")
+}
 
 /// Per-agent live server bookkeeping. Tracked outside `Agent` so the
 /// substrate's plain record stays disk-shape only.
@@ -97,24 +110,6 @@ pub(crate) struct ServerHandle {
     /// The bind address, read off the record when the handle is built: what the listener binds and what
     /// the boot announcement names.
     pub host: String,
-}
-
-mod once_cell_lock {
-    use super::*;
-    use std::sync::OnceLock;
-    /// Lazy-initialized concurrent map of web-agent id → ServerHandle.
-    pub struct OnceLockMap(OnceLock<Mutex<HashMap<AgentId, ServerHandle>>>);
-    impl OnceLockMap {
-        pub const fn new() -> Self {
-            Self(OnceLock::new())
-        }
-        pub fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<AgentId, ServerHandle>> {
-            self.0
-                .get_or_init(|| Mutex::new(HashMap::new()))
-                .lock()
-                .expect("SERVERS poisoned")
-        }
-    }
 }
 
 /// Shared state available to every request handler.
@@ -146,9 +141,9 @@ async fn serve(
         verbs::Call::Reflect(_) => reflect_reply(agent_id, kernel).await,
         verbs::Call::Boot(_) => boot_reply(agent_id, kernel).await?,
         verbs::Call::Shutdown(_) => Value::Null,
-        verbs::Call::Stop(_) => stop_reply(agent_id).await,
+        verbs::Call::Stop(_) => stop_reply(agent_id, kernel).await,
         verbs::Call::Mount(a) => mount_reply(agent_id, &a.child_id, kernel).await,
-        verbs::Call::Unmount(a) => unmount_reply(agent_id, &a.child_id).await,
+        verbs::Call::Unmount(a) => unmount_reply(agent_id, &a.child_id, kernel).await,
         verbs::Call::Request(a) => {
             let rec = read_rec(agent_id, kernel);
             request::serve(agent_id, &a, &rec, kernel).await
@@ -213,10 +208,10 @@ impl Handler for WebBundle {
     async fn on_delete(
         &self,
         agent_id: &AgentId,
-        _kernel: &Arc<Kernel>,
+        kernel: &Arc<Kernel>,
     ) -> Result<(), BundleError> {
-        stop_reply(agent_id).await;
-        request::forget(agent_id);
+        stop_reply(agent_id, kernel).await;
+        request::forget(kernel, agent_id);
         Ok(())
     }
     /// Shutdown frees what delete frees — declared, never a fallback.
@@ -235,7 +230,8 @@ impl Handler for WebBundle {
 /// browser-facing route CONTRACT and the computed `browser_reachable` property.
 async fn reflect_reply(agent_id: &AgentId, kernel: &Arc<Kernel>) -> Value {
     let (running, surfaces, bound) = {
-        let handle = SERVERS.lock();
+        let servers = servers(kernel);
+        let handle = servers.lock();
         match handle.get(agent_id) {
             Some(h) => (true, Some(Arc::clone(&h.table)), h.task.is_some().then_some(h.port)),
             None => (false, None, None),
@@ -278,7 +274,7 @@ async fn reflect_reply(agent_id: &AgentId, kernel: &Arc<Kernel>) -> Value {
     out.insert("request_allow".into(), json!(allow));
     // its place in the reply; the store reads fill it (steps, #795)
     out.insert("request_credentials".into(), json!({}));
-    out.insert("recent_requests".into(), request::recent(agent_id));
+    out.insert("recent_requests".into(), request::recent(kernel, agent_id));
     if !request::looks_up(&rec, &allow) {
         // no store to read: the steps answer here and now
         let slot = Arc::new(std::sync::Mutex::new(Value::Null));
@@ -382,7 +378,7 @@ pub const DEFAULT_SINK: &str = "cli";
 /// Build the host on `rec.port`, mount every child's surface,
 /// THEN start serving, then announce the URL to the record's sink ([`sink_of`]).
 async fn boot_reply(agent_id: &AgentId, kernel: &Arc<Kernel>) -> Result<Value, BundleError> {
-    let already = SERVERS.lock().contains_key(agent_id);
+    let already = servers(kernel).lock().contains_key(agent_id);
     if !already {
         // A falsy `port` RAISES — no default, no fallback.
         let Some(port) = read_port(agent_id, kernel) else {
@@ -392,7 +388,7 @@ Set port on create_agent or via update_agent."
             )
             .into());
         };
-        SERVERS.lock().insert(
+        servers(kernel).lock().insert(
             agent_id.clone(),
             ServerHandle {
                 task: None,
@@ -403,7 +399,7 @@ Set port on create_agent or via update_agent."
             },
         );
     }
-    let Some((table, port, host)) = SERVERS
+    let Some((table, port, host)) = servers(kernel)
         .lock()
         .get(agent_id)
         .map(|h| (Arc::clone(&h.table), h.port, h.host.clone()))
@@ -546,7 +542,8 @@ async fn start_serving(
     host: &str,
     port: u16,
 ) -> Option<u16> {
-    if SERVERS
+    let kernel = &state.kernel;
+    if servers(kernel)
         .lock()
         .get(agent_id)
         .is_some_and(|h| h.task.is_some())
@@ -558,7 +555,7 @@ async fn start_serving(
         Err(e) => {
             // A bind failure goes to bare stderr.
             fantastic_kernel::elog!("webapp {agent_id} :{port} serve failed: {e}");
-            SERVERS.lock().remove(agent_id);
+            servers(kernel).lock().remove(agent_id);
             return None;
         }
     };
@@ -575,7 +572,7 @@ async fn start_serving(
             fantastic_kernel::elog!("webapp {failed_id} :{port} serve failed: {e}");
         }
     });
-    if let Some(h) = SERVERS.lock().get_mut(agent_id) {
+    if let Some(h) = servers(kernel).lock().get_mut(agent_id) {
         h.task = Some(task);
         h.port = port;
     }
@@ -586,8 +583,8 @@ async fn start_serving(
 /// abort only asks the runtime to cancel it, and the listener is dropped with the task's
 /// future, so the stop (and the `on_delete`/`on_shutdown` teardown) awaits that end and
 /// its port is free when it returns.
-async fn stop_reply(agent_id: &AgentId) -> Value {
-    let removed = SERVERS.lock().remove(agent_id);
+async fn stop_reply(agent_id: &AgentId, kernel: &Kernel) -> Value {
+    let removed = servers(kernel).lock().remove(agent_id);
     match removed {
         Some(handle) => {
             if let Some(task) = handle.task {
@@ -650,7 +647,7 @@ fn as_own_reply(out: fantastic_kernel::Outcome) -> fantastic_kernel::Outcome {
 /// `get_routes` is a call (#795): the verb defers, and its settle mounts the child.
 async fn mount_reply(agent_id: &AgentId, child_id: &str, kernel: &Arc<Kernel>) -> Value {
     let child = AgentId::from(child_id);
-    let Some(table) = SERVERS.lock().get(agent_id).map(|h| Arc::clone(&h.table)) else {
+    let Some(table) = servers(kernel).lock().get(agent_id).map(|h| Arc::clone(&h.table)) else {
         return json!({"error": "web.mount: not running"});
     };
     let d = match kernel.defer() {
@@ -672,9 +669,9 @@ async fn mount_reply(agent_id: &AgentId, child_id: &str, kernel: &Arc<Kernel>) -
 }
 
 /// Remove every route belonging to the named child.
-async fn unmount_reply(agent_id: &AgentId, child_id: &str) -> Value {
+async fn unmount_reply(agent_id: &AgentId, child_id: &str, kernel: &Kernel) -> Value {
     let child = AgentId::from(child_id);
-    let Some(table) = SERVERS.lock().get(agent_id).map(|h| Arc::clone(&h.table)) else {
+    let Some(table) = servers(kernel).lock().get(agent_id).map(|h| Arc::clone(&h.table)) else {
         return json!({"error": "web.unmount: not running"});
     };
     table.write().await.unmount(&child);

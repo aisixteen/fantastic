@@ -11,12 +11,14 @@ message, which is HELD on the lead's chain; then the kernel's process group is K
 (SIGKILL: no hook, no drain) and a new kernel is booted on the same folder.
 
 Everything is records: the new kernel settles the calls the old process left in flight
-(a `call` row with no `settle`) as dead letters, `cancelled`; every AI agent they
+(a `call` row with no `settle`) as dead letters, `failed` with outcome unknown (each may
+have run; its result was not stored); every AI agent they
 concern is told once, at its boot, in one notice pass:
 
-- the lead: `[reply to <pid> · ex run] no reply will come → dead letter <pid>; resend or
-  drop`, and `[from worker · dead letter <pid>] a message to you was cut …`;
-- the worker (the held sender): `[reply to <pid> · lead send] no reply will come → …`,
+- the lead: `[reply to <pid> · ex run] outcome unknown: it may have run, and its result
+  was not stored → dead letter <pid>; resend or drop`, and `[from worker · dead letter
+  <pid>] a message to you may have been answered, but its outcome was not stored …`;
+- the worker (the held sender): `[reply to <pid> · lead send] outcome unknown: … → …`,
   the same pid.
 
 The lead's chain goes on: it resends the job and reads its reply. The checks are listed

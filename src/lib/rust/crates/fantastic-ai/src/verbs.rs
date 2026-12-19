@@ -1119,9 +1119,10 @@ pub async fn boot(agent_id: &AgentId, kernel: &Arc<Kernel>) -> Value {
         };
         let (k2, me2) = (Arc::clone(&k), me.clone());
         crate::life::restore_unread(&k, &me, settle, move |settle, back| async move {
-            if let Err(e) = back {
-                return boot_refused(&k2, &me2, settle, e);
-            }
+            let unread = match back {
+                Ok(n) => n,
+                Err(e) => return boot_refused(&k2, &me2, settle, e),
+            };
             let (k3, me3) = (Arc::clone(&k2), me2.clone());
             crate::line_summary::restore(&me2, &k2, settle, move |settle, line| async move {
                 if let Err(e) = line {
@@ -1129,7 +1130,7 @@ pub async fn boot(agent_id: &AgentId, kernel: &Arc<Kernel>) -> Value {
                 }
                 // WORK THE RESTART CUT (#726) goes on: what the previous process left
                 // in flight is a dead letter now, and this agent is told, once.
-                crate::route::resume_cut(&k3, &me3, &k3.take_cut(&me3)).await;
+                crate::route::resume_cut(&k3, &me3, &k3.take_cut(&me3), unread).await;
                 crate::life::set_paused(&k3, &me3, paused);
                 crate::life::set_booting(&k3, &me3, false);
                 crate::life::wake(&k3, &me3);
@@ -1360,8 +1361,9 @@ where
             crate::retrieval::context_forget(agent_id, a.include_cleared == Some(true), kernel, settle).await;
             Value::Null
         }
-        // A NEW agent from this one's first rows; a mark to fork from; this agent's marks.
-        Call::Fork(a) => crate::fork::fork(agent_id, a, kernel).await,
+        // A child made as a copy of this agent (its rows too, with `fork`); a mark to fork
+        // at; this agent's marks.
+        Call::Subagent(a) => crate::fork::subagent(agent_id, a, kernel).await,
         Call::Mark(a) => crate::fork::mark(agent_id, &a, kernel).await,
         Call::ForkPoints(a) => {
             crate::fork::fork_points(agent_id, a, kernel, crate::steps::deferred(kernel)).await;

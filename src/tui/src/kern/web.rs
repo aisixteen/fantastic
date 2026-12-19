@@ -24,8 +24,8 @@
 //! THE PAGE'S LEG HOLDS ONE LINE: any verb (`*`) on the `canvas_root` subtree (no canvas
 //! isolation: any page may call any verb of any agent in any canvas, the user's
 //! responsibility). `web`, its parent, holds the same reach (its cap). No code
-//! writes a line: the blueprint seeds them, and a canvas `new_canvas` makes (`fantastic_canvas::tree`) holds its
-//! parent's create line, on itself (`child_canvas_lines`), and nothing else.
+//! writes a line: the blueprint seeds them, and a canvas `new_canvas` makes (`fantastic_canvas::tree`) holds no
+//! line: whoever makes it writes the lines it should hold.
 //!
 //! `port`: the first boot picks a free port, or takes `--port N`, and records it on
 //! `web`; later runs read it from the record, and a different `--port` overwrites it
@@ -211,12 +211,12 @@ mod tests {
 }
 
 /// The canvas tree on a real kernel: `new_canvas` nests a child canvas under the canvas
-/// that calls it, holding its own lines, a taken name is refused anywhere, deleting a
+/// that calls it, holding no line until its maker writes one, a taken name is refused anywhere, deleting a
 /// canvas deletes the canvases it spawned, and the listing reaches nested canvases.
 #[cfg(test)]
 pub(crate) mod canvas_tree_tests {
     use super::*;
-    use fantastic_canvas::tree::{canvases, child_canvas_lines};
+    use fantastic_canvas::tree::canvases;
     use fantastic_host::ClientCfg;
     use fantastic_kernel::{Agent, AgentId as KernelId, Kernel};
     use std::path::{Path, PathBuf};
@@ -323,7 +323,7 @@ pub(crate) mod canvas_tree_tests {
     }
 
     #[tokio::test]
-    async fn a_canvas_makes_its_new_canvas_as_its_child_holding_its_own_lines() {
+    async fn a_canvas_makes_its_new_canvas_as_its_child_holding_no_line() {
         let dir = scratch("nested");
         let h = canvas_world(&dir).await;
         let node = fantastic_host::cps::run(|d| new_canvas(&h, MAIN, "research", d)).await.unwrap();
@@ -331,10 +331,8 @@ pub(crate) mod canvas_tree_tests {
         assert_eq!(parent_of(&h, &node).as_deref(), Some(MAIN), "a CHILD of the calling canvas");
         let rec = h.kernel.resolve_target(node.as_str()).unwrap().record();
         assert_eq!(rec.handler_module.as_deref(), Some(fantastic_canvas::HANDLER_MODULE));
-        // its PARENT's create line, keyed to itself, and nothing else
-        assert_eq!(rec.meta["can"], json!({"canvas_research": {"create": {"who": ["*"], "what": "*"}}}));
-        let deeper_lines = child_canvas_lines(&rec.meta["can"], "canvas_research", "canvas_deeper");
-        assert_eq!(deeper_lines["canvas_deeper"], json!({"create": {"who": ["*"], "what": "*"}}));
+        // no line of its parent is copied: grants are explicit
+        assert!(rec.meta.get("can").is_none_or(|c| c == &json!({})), "{:?}", rec.meta.get("can"));
         // a canvas made by that child nests one level deeper
         let deeper = fantastic_host::cps::run(|d| new_canvas(&h, &node, "deeper", d)).await.unwrap();
         assert_eq!(parent_of(&h, &deeper).as_deref(), Some("canvas_research"));

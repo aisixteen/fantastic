@@ -734,3 +734,28 @@ test("follow only at the last message: scrolled up the view stays and a down con
   assert.equal(down.hidden, true);
   v.unmount();
 });
+
+test("the head shows the running total of the newest priced row, and an assistant bubble its pass cost (#970)", async () => {
+  const pg = page();
+  const st = store();
+  st.add("user", "hello");
+  st.rows.push({ id: 2, role: "assistant", head: "hi there", kind: "msg", attributes: { cost: { usd: 0.0123, running: { usd: 0.0123 } } } });
+  const m = pg.mount(st.answer);
+  await drain();
+  const cost = pg.root.getElementById("cost")!;
+  assert.equal(cost.hidden, false, "a priced chat shows its total");
+  assert.equal(cost.textContent, "$0.012");
+  assert.ok(dialogText(pg.root).includes("$0.012"), "the bubble carries its pass cost");
+  // a later priced row moves the total
+  st.rows.push({ id: 3, role: "assistant", head: "more", kind: "msg", attributes: { cost: { usd: 0.5, running: { usd: 0.5123 } } } });
+  pg.emit({ type: "status", source: "lead", client_id: "web_other", phase: "thinking", detail: { send_id: "s9" } });
+  pg.t.fire();
+  await drain();
+  pg.emit({ type: "status", source: "lead", client_id: "web_other", phase: "done", detail: { send_id: "s9", reason: "ok" } });
+  pg.t.fire();
+  await drain();
+  pg.t.fire();
+  await drain();
+  assert.equal(cost.textContent, "$0.512");
+  m.unmount();
+});

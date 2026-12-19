@@ -12,7 +12,8 @@ import { mountDock } from "./dock_view.js";
 /** The strip at the canvas's top the view switch sits in. */
 const STRIP = 28;
 
-/** The page's dock: `o` is {ws, canvas, store, el, cells(), ask(payload), toast(text), embed(id, el), land(items, x, y), redraw(), tell(marks)}. */
+/** The page's dock: `o` is {ws, canvas, store, el, cells(), ask(payload), toast(text), embed(id, el), land(items, x, y), redraw(), tell(marks), group()}
+ *  (`group()`: the canvas's `group` preset, the record a new view group is made from). */
 export function createDocking(o) {
   const dnd = createDnd();
   let book = new Map();
@@ -69,10 +70,15 @@ export function createDocking(o) {
       }
     }
   };
-  const drop = (id, target, zone) => {
+  const dropNow = async (id, target, zone) => {
     if (cols !== null && members(cols.tree).includes(id) && members(cols.tree).includes(target)) return cols.edit(insert(cols.tree, target, zone, id));
-    return run(dropSteps(docked, o.cells(), id, target, zone));
+    // the group preset is read only for a drop that makes a new group: a dock into a group
+    // that is there needs none
+    const makes = dropSteps(docked, o.cells(), id, target, zone, {}).some((s) => s.kind === "create");
+    return run(dropSteps(docked, o.cells(), id, target, zone, makes ? await o.group() : null));
   };
+  /** A drop, its failure said (a socket down mid-drop), never an unhandled rejection. */
+  const drop = (id, target, zone) => dropNow(id, target, zone).catch((e) => o.toast(`✕ ${e instanceof Error ? e.message : String(e)}`));
 
   // ─── what the canvas feeds it: a frame's box, a cell head's drag, a tree row's drag ───
   const register = (cell, el) => (isGroup(cell) ? () => {} : dnd.register(cell.id, el));

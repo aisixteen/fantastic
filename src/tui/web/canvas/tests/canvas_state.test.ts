@@ -30,6 +30,7 @@ import {
   planOf,
   pressedOf,
   presetsOf,
+  groupPresetOf,
   refitOf,
   remade,
   sideHidden,
@@ -82,6 +83,12 @@ test("the presets reply: records only with both a terminal and a file record; a 
   const terminal = { handler_module: "exec" };
   const file = { handler_module: "file" };
   assert.deepEqual(presetsOf({ records: { terminal, file }, sidebar: "side", programs: "find" }), { records: { terminal, file }, sidebar: "side", programs: "find" });
+  const group = { handler_module: "view_group.tools", display_name: "group" };
+  assert.deepEqual(presetsOf({ records: { terminal, file, group } }), { records: { terminal, file, group } }, "the view group's record rides along");
+  assert.deepEqual(presetsOf({ records: { terminal, file, group: "x" } }), { records: { terminal, file } }, "a group that is no record is left out");
+  assert.deepEqual(groupPresetOf(presetsOf({ records: { terminal, file, group } })), group);
+  assert.equal(groupPresetOf(presetsOf({ records: { terminal, file } })), null);
+  assert.equal(groupPresetOf(null), null);
   assert.deepEqual(presetsOf({ records: { terminal } }), {}, "no file record: no records");
   assert.deepEqual(presetsOf({ records: { terminal, file: [] } }), {}, "an array is no record");
   assert.deepEqual(presetsOf({ sidebar: 3, programs: null }), {});

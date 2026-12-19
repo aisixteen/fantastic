@@ -575,7 +575,9 @@ impl Handler for KernelStateBundle {
                 .and_then(|i| i.writer.clone())
         };
         if let Some(w) = writer {
-            w.flush(kernel).await;
+            // a write that did not land is the hook's error: the caller (the id bound,
+            // the stop) never takes it as written
+            w.flush(kernel).await?;
         }
         Ok(())
     }

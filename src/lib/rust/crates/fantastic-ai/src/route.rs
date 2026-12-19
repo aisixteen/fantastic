@@ -741,8 +741,12 @@ async fn route_typed(self_id: AgentId, kernel: Arc<Kernel>, routed: Routed, peer
     // ONLY THE ANSWER ACTS: calls written inside thinking are
     // read as thinking — dispatch reads the answer ([`calls_of`]).
     // A malformed or foreign call never reaches this point: the pass re-asked its model
-    // inside the attempt loop (#766), so the answer routed is the accepted one.
-    let calls: Vec<crate::tool_parse::ToolCall> = if cut { Vec::new() } else { calls_of(crate::grammar::Grammar::shipped(), &text) };
+    // inside the attempt loop (#766), so the answer routed is the accepted one. Its calls
+    // are read in the set the chat offers (#709): a call the reader refused as no tool of
+    // it (a `line_summary` the record leaves off) stands in a stored answer of our form
+    // beside the calls that ran, and is told once, by the reader (#1252).
+    let offering = crate::grammar::Grammar::offering(crate::line_summary::offered(&crate::helpers::agent_meta(&self_id, &kernel)));
+    let calls: Vec<crate::tool_parse::ToolCall> = if cut { Vec::new() } else { calls_of(offering, &text) };
     // Everything owed to a destination, in the order the model wrote it: each reply is
     // its own message, tagged with its place in the batch (`k of M`).
     let mut units: Vec<Unit> = Vec::new();
@@ -816,8 +820,8 @@ async fn route_typed(self_id: AgentId, kernel: Arc<Kernel>, routed: Routed, peer
         }
     }
 
-    // WHAT THE CHAT DOES NOW (#709): its current line, kept and published; a chat that
-    // does not offer it, or a call without a line, is told so.
+    // WHAT THE CHAT DOES NOW (#709): its current line, kept and published; a call without
+    // a line is told so (a chat that does not offer it never reads the call).
     for call in calls.iter().filter(|c| c.name == crate::line_summary::CALL) {
         if let Some(err) = crate::line_summary::take(&kernel, &self_id, call).await {
             units.push(Unit {
@@ -985,10 +989,6 @@ async fn route_typed(self_id: AgentId, kernel: Arc<Kernel>, routed: Routed, peer
             && (target == self_id.as_str() || requires("client_id"))
         {
             payload.insert("client_id".to_string(), json!(client_id));
-        }
-        // A CHAT OF ITS OWN KIND IS MADE RUNNING AS IT RUNS (#1192)
-        if payload.get("type").and_then(Value::as_str) == Some("create_agent") {
-            crate::carry::into_create(&kernel, &self_id, &mut payload);
         }
         // THE PARSER READ TEXT: each value takes the type the target verb's schema
         // states (a `limit` of `7` is the integer 7, a `path` of `007` stays text).
@@ -1432,15 +1432,18 @@ pub(crate) fn route_deadline(kernel: &Kernel) -> f64 {
 /// settled the calls the previous process left in flight as dead letters
 /// ([`fantastic_kernel::executions::CutCall`]); the ones this agent's own tasks made
 /// and the messages sent to it reach it here, at its boot, as ONE notice message of a
-/// new chain. A reply it was waiting for will not come (resend or drop it); a message
-/// it held or was answering was cut, and its sender is told by its own dead letter.
+/// new chain. A call it made has an unknown outcome (it may have run; resend or drop
+/// it); a message it held or was answering may have been answered, and its sender is
+/// told by its own dead letter.
 /// Never silent. A call made inside a dispatch (a pass's own store or provider call)
 /// is the pass's plumbing, not the agent's work: the cut message that ran the pass
-/// says it. Nothing cut, nothing told.
+/// says it. An agent with messages stored and unread at the stop is told too. Nothing cut
+/// and nothing unread, nothing told.
 pub(crate) async fn resume_cut(
     kernel: &Arc<Kernel>,
     self_id: &AgentId,
     cut: &[fantastic_kernel::executions::CutCall],
+    unread: usize,
 ) {
     let me = self_id.as_str();
     let lines: Vec<String> = cut
@@ -1473,6 +1476,11 @@ pub(crate) async fn resume_cut(
         })
         .collect();
     if lines.is_empty() {
+        // no call was cut, but messages were stored and unread at the stop: told too
+        if unread > 0 {
+            let text = crate::model_format::fill(crate::model_format::texts::RESTART_UNREAD, &[("n", &unread.to_string())]);
+            crate::life::notice(kernel, self_id, &text, self_id.as_str()).await;
+        }
         return;
     }
     let text = format!(
@@ -1503,7 +1511,7 @@ struct Unit {
 }
 
 /// A call that acts: anything but the notes `keep` and `line_summary` (#641, #709).
-fn acting(call: &crate::tool_parse::ToolCall) -> bool {
+pub(crate) fn acting(call: &crate::tool_parse::ToolCall) -> bool {
     call.name != "keep" && call.name != crate::line_summary::CALL
 }
 

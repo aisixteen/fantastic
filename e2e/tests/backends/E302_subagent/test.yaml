@@ -1,0 +1,11 @@
+# WHAT to measure and HOW LONG to allow. NO MODEL: a scripted OpenAI-compatible server
+# (the shared vLLM mock) plays the model for the kernel's own openai_backend provider and
+# its ai_chat.tools chats, driven over web_rest.
+id: subagent
+group: backends
+title: "subagent (#1196): a chat's model starts a child by sending subagent to itself; the child is a copy of its record (provider, model, settings, repeat check, can) with the call's fields set instead, it holds send on its parent and reaches it, and fork: true copies the conversation"
+runner: probe.rs
+runtimes: [rust]
+costs: free
+limits:
+  idle_seconds: 120

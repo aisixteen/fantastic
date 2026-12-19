@@ -167,6 +167,7 @@ pub(crate) fn frame_box<'a>(f: &mut Frame, area: Rect, focused: bool, title: Opt
 /// panel (a terminal: one PTY, one size) and only it sends what layout
 /// produced; the other Views draw such a panel as it is.
 pub fn layout(app: &mut App, area: Rect, authoritative: bool) {
+    app.composer_follows();
     if app.help {
         return;
     }

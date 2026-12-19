@@ -1,19 +1,26 @@
 //! THE END OF AN ANSWER (#947, owner 2026-12-08): an answer ends at the FIRST of
-//! - a finished call block that cannot run (malformed): the answer is re-asked as today;
 //! - the first `done` or `stop` call: nothing after it is read;
 //! - the same call (name and arguments) finished [`REPEATS`] times in a row: nothing of
-//!   the answer runs, it is re-asked once with a note naming the call.
+//!   the answer runs, it is re-asked once with a note naming the call;
+//! - the same call block that cannot run (malformed) finished [`REPEATS`] times in a row:
+//!   nothing after it is read; the read tells the bad blocks.
+//!
+//! A bad block alone ends nothing (#1252, owner 2026-12-18): the stream reads on past it,
+//! and the read runs the good calls on both sides of it and tells the bad one. Only a
+//! parser break (block boundaries unreadable) limits a run to the calls before it, at the
+//! read ([`super::read`]). An answer of bad blocks only ends where its stream does (or at
+//! a limit above, the output bound, the chat's repeat check) and is re-asked whole.
 //!
 //! A block is finished once a later one opens or its own end (our JSON closed, a native
-//! closer) has arrived: a closed block that reads bad ends the answer even when only
-//! loose text follows it.
+//! closer) has arrived.
 //!
 //! The stream is read with [`crate::stream_watch::Watch`]: only the STABLE prefix (up to
 //! the last newline before the last [`HOLD`] bytes) is read, a block at a time, and parsed
 //! only when a new call block opens in it or it grew by an eighth since the last parse;
 //! the stream is dropped at the end.
 //! Nothing is dispatched before the settle: the chat reads the answer whole, and applies
-//! [`settle`] to it, so an answer is cut the same way whether the stream ran on or not.
+//! [`settle`] to it — every end above — so an answer is cut the same way whether the
+//! stream ran on or not, and the same calls run.
 //! The rules hold for every call form, ours and native.
 
 use super::read::read_at;
@@ -32,7 +39,7 @@ const TERMINAL: [&str; 2] = ["done", "stop"];
 pub(crate) enum End {
     /// Its first `done` or `stop`.
     Terminal,
-    /// A finished block that cannot run.
+    /// The same finished block that cannot run, [`REPEATS`] times in a row.
     Malformed,
     /// The named call, [`REPEATS`] times in a row.
     Repeat(String),
@@ -94,53 +101,53 @@ fn after_call(raw: &str, decl: &Decl, i: usize) -> usize {
     hi
 }
 
-/// Where `raw` ends, and why. `whole`: the answer is finished (its last block too);
-/// otherwise its last block may still be forming and is judged only once it reads clean.
-pub(crate) fn end_of(raw: &str, decl: &Decl, whole: bool) -> Option<(usize, End)> {
+/// Where `raw` ends, and why, whether the answer is finished or still streaming: a block
+/// still forming is judged only once its end has arrived, so a finished answer is cut
+/// where its stream would have been. A bad block ends nothing by itself: the calls on both
+/// sides of it are read (owner, 2026-12-18).
+pub(crate) fn end_of(raw: &str, decl: &Decl) -> Option<(usize, End)> {
     let (all, clean) = calls(raw, decl);
-    if clean {
-        return first_end(&all).map(|(i, why)| (after_call(raw, decl, i), why));
-    }
-    // not clean: the first block start before which the text reads bad (a bad block stays
-    // bad), found in halves; the blocks before the bad one are the finished calls
-    let starts = (decl.dialect.starts)(raw);
-    let (mut lo, mut hi) = (1usize, starts.len());
-    while lo < hi {
-        let mid = (lo + hi) / 2;
-        if calls(&raw[..starts[mid]], decl).1 {
-            lo = mid + 1;
-        } else {
-            hi = mid;
+    let by_call = first_end(&all).map(|(i, why)| (after_call(raw, decl, i), why));
+    let by_fault = if clean { None } else { bad_repeat(raw, decl).map(|at| (at, End::Malformed)) };
+    [by_call, by_fault].into_iter().flatten().min_by_key(|(at, _)| *at)
+}
+
+/// Where the same bad block ends its [`REPEATS`]th finished time in a row (the call-repeat
+/// rule, for a block that reads no call): a model looping on one broken block is cut
+/// there, as one looping on one call is. Only blocks whose end has arrived count; a good
+/// block between two bad ones breaks the row.
+fn bad_repeat(raw: &str, decl: &Decl) -> Option<usize> {
+    let (blocks, _) = crate::dialect::top_blocks(decl.dialect, raw);
+    let mut row: Option<(&str, usize)> = None;
+    for (k, &(s, e)) in blocks.iter().enumerate() {
+        // the last block reaches the text's end: finished only once its own end is there
+        if k + 1 == blocks.len() && crate::dialect::block_end(decl.dialect, raw, s).is_none() {
+            break;
         }
+        let block = raw[s..e].trim_end();
+        if calls(block, decl).1 {
+            row = None;
+            continue;
+        }
+        let n = match row {
+            Some((b, n)) if b == block => n + 1,
+            _ => 1,
+        };
+        if n >= REPEATS {
+            return Some(s + block.len());
+        }
+        row = Some((block, n));
     }
-    let bad_at = starts.get(lo).copied();
-    // no bad prefix: the last block is the bad one (whole) or still forming
-    let clean_to = match bad_at {
-        Some(_) => starts[lo - 1],
-        None => starts.last().copied().unwrap_or(0),
-    };
-    let finished = calls(&raw[..clean_to], decl).0;
-    let by_call = first_end(&finished).map(|(i, why)| (after_call(raw, decl, i), why));
-    // a broken block is finished once a later one opens; the settle judges a whole answer
-    let by_fault = bad_at.filter(|_| !whole).map(|at| (at, End::Malformed));
-    // ...or once its own end has arrived: a last block that closed and cannot run (read
-    // by itself: what stands around it is judged by the settle) is finished whatever
-    // follows it — text that opens no block keeps nothing open
-    let by_close = starts
-        .last()
-        .filter(|_| !whole && bad_at.is_none())
-        .and_then(|&s| crate::dialect::block_end(decl.dialect, raw, s).map(|e| (s, e)))
-        .filter(|&(s, e)| !calls(&raw[s..e], decl).1)
-        .map(|(_, e)| (e, End::Malformed));
-    [by_call, by_fault, by_close].into_iter().flatten().min_by_key(|(at, _)| *at)
+    None
 }
 
 /// The settle's cut of a finished answer: the text it keeps (up to its first `done` or
-/// `stop`, trimmed), and the call it repeated when it ends on a repeat.
+/// `stop`, or the same bad block's last time in a row, trimmed), and the call it repeated
+/// when it ends on a repeat.
 pub(crate) fn settle<'a>(raw: &'a str, decl: &Decl) -> (&'a str, Option<String>) {
-    match end_of(raw, decl, true) {
-        Some((at, End::Terminal)) => (raw[..at].trim_end(), None),
+    match end_of(raw, decl) {
+        Some((at, End::Terminal | End::Malformed)) => (raw[..at].trim_end(), None),
         Some((at, End::Repeat(name))) => (raw[..at].trim_end(), Some(name)),
-        _ => (raw, None),
+        None => (raw, None),
     }
 }

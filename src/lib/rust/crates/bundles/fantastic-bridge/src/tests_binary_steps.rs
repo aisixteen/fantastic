@@ -94,7 +94,7 @@ impl Handler for BinEcho {
     }
 }
 
-/// A unique tag per test — `BRIDGES` and the injection seam are process-wide.
+/// A unique tag per test — the injection seam is process-wide.
 fn tag() -> String {
     static N: AtomicU64 = AtomicU64::new(0);
     format!("bp{}", N.fetch_add(1, Ordering::SeqCst))

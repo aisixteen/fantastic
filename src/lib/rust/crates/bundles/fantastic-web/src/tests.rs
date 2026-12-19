@@ -2165,7 +2165,7 @@ async fn mount_unmount_and_unknown_verb_replies_are_exact() {
 async fn a_reboot_replaces_a_legs_routes_and_unmount_removes_them_all() {
     let tmp = TempDir::new().unwrap();
     let (kernel, _) = stage_host(&tmp, "web_rb", "rest_rb", "fb_rb").await;
-    let table = SERVERS
+    let table = servers(&kernel)
         .lock()
         .get(&AgentId::from("web_rb"))
         .map(|h| Arc::clone(&h.table))

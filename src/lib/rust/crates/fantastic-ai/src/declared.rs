@@ -245,32 +245,25 @@ pub struct ContextForget {
     pub include_cleared: Option<bool>,
 }
 
-/// The agent and the row of a fork of ANOTHER agent.
+/// Start a CHILD of this agent, or of `parent_id`: a copy of its record (`can` included), with `fields` set instead of the copy, checked as the asker. `fork` also copies its conversation. Returns {id} (and {copied, at} with `fork`).
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub struct ForkFrom {
-    /// The agent to fork.
-    #[schemars(length(min = 1))]
-    pub agent: String,
-    /// The row to fork it at.
-    pub at: i64,
-}
-
-/// Start a NEW agent from this one's first rows: the same card and a copy of every row up to `at`, in one all-or-nothing append. Returns {id, copied, at}.
-#[derive(Debug, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct Fork {
-    /// The row id to fork at (required unless `from` names another agent).
-    pub at: Option<i64>,
+pub struct Subagent {
+    /// The new agent's id (made up when absent).
+    pub id: Option<String>,
     /// The new agent's name.
     pub name: Option<String>,
-    /// The new agent's id.
-    pub id: Option<String>,
-    /// Fork THAT agent instead: sent to it as a gated call.
-    pub from: Option<ForkFrom>,
+    /// The agent the new one is made under, this agent when absent; its parent puts the copy beside it. The asker needs a `create` line over it, and the new agent's lines are capped by it.
+    pub parent_id: Option<String>,
+    /// Record fields set instead of the copy. A `handler_module` of another bundle makes that bundle's record win over the copy; its `can` is that bundle's lines, this agent's, and `send` on the new agent's parent.
+    pub fields: Option<Map<String, Value>>,
+    /// Also copy this agent's conversation, up to `at` or its last finished pass.
+    pub fork: Option<bool>,
+    /// With `fork`: the row to copy up to, a pass boundary outside any fold (a `mark`, see `fork_points`).
+    pub at: Option<i64>,
 }
 
-/// Mark THIS agent's history at its newest row, a pass boundary outside any fold, so `fork {at}` there is always valid. The last 20 marks are kept. Returns {marked, at, label}.
+/// Mark THIS agent's history at its newest row, a pass boundary outside any fold, so `subagent {fork, at}` there is always valid. The last 20 marks are kept. Returns {marked, at, label}.
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Mark {
@@ -402,7 +395,7 @@ pub mod chat {
         "context_clear" => ContextClear,
         "context_fold" => ContextFold,
         "context_forget" => ContextForget,
-        "fork" => Fork,
+        "subagent" => Subagent,
         "mark" => Mark,
         "fork_points" => ForkPoints,
         "watch" => Watch,

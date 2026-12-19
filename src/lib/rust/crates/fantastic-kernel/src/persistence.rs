@@ -840,6 +840,12 @@ struct Dirty {
     /// forget. An id leaves the set the moment a drain takes its write (before
     /// the write lands), so a `removed` racing that write still forgets the dir.
     unwritten: std::collections::HashSet<AgentId>,
+    /// Ids whose LAST write did not land (queued again): what the flush judges the root's
+    /// bound by, apart from every other record.
+    failed: std::collections::HashSet<AgentId>,
+    /// The `next_id` each record's last LANDED write carried, at least (read before the
+    /// write; it only grows): the id bound the disk holds, apart from the meta in RAM.
+    landed_next_id: std::collections::HashMap<AgentId, i64>,
 }
 
 /// A running record writer: the state-stream subscription plus the keepalive
@@ -865,8 +871,11 @@ impl PersistWriter {
     /// When it returns, every write that was dirty when it was called has
     /// LANDED — also the ones the debounced loop took first, so the caller finds
     /// the record on disk.
-    pub async fn flush(&self, kernel: &Arc<Kernel>) {
-        flush_records(kernel, &self.loader, &self.dirty, &self.drain).await;
+    ///
+    /// `Err` when a record's write did not land: it is queued again (also when the
+    /// flush is dropped part way), so the caller never takes a failed write as done.
+    pub async fn flush(&self, kernel: &Arc<Kernel>) -> Result<(), String> {
+        flush_records(kernel, &self.loader, &self.dirty, &self.drain).await
     }
 
     /// Mark one record dirty with NO state event and wake the writer — the
@@ -875,6 +884,16 @@ impl PersistWriter {
         if mark_persist(kernel, &self.dirty, id, false) {
             self.wake.notify_one();
         }
+    }
+
+    /// Whether `id`'s last write did not land (it is queued again).
+    pub(crate) fn failed(&self, id: &AgentId) -> bool {
+        self.dirty.lock().expect("dirty poisoned").failed.contains(id)
+    }
+
+    /// The `next_id` the last landed write of `id`'s record carried, at least.
+    pub(crate) fn landed_next_id(&self, id: &AgentId) -> Option<i64> {
+        self.dirty.lock().expect("dirty poisoned").landed_next_id.get(id).copied()
     }
 
     /// The ids queued for the next write — a test seam.
@@ -965,6 +984,9 @@ pub fn install_persist_writer(kernel: &Arc<Kernel>, loader_id: &AgentId) -> Pers
             }
             Some("removed") => {
                 let mut d = d_sub.lock().expect("dirty poisoned");
+                // a deleted agent's write outcome is no longer asked for
+                d.failed.remove(&aid);
+                d.landed_next_id.remove(&aid);
                 let Some(path) = d.paths.remove(&aid) else {
                     return;
                 };
@@ -989,7 +1011,9 @@ pub fn install_persist_writer(kernel: &Arc<Kernel>, loader_id: &AgentId) -> Pers
         loop {
             w_run.notified().await;
             tokio::time::sleep(std::time::Duration::from_millis(150)).await;
-            flush_records(&k_run, &l_run, &d_run, &dr_run).await;
+            // a write that did not land is queued again and said by `persist`; the
+            // next wake (or the next flush) writes it
+            let _ = flush_records(&k_run, &l_run, &d_run, &dr_run).await;
         }
     });
     let writer = PersistWriter {
@@ -1011,42 +1035,112 @@ pub fn install_persist_writer(kernel: &Arc<Kernel>, loader_id: &AgentId) -> Pers
     writer
 }
 
+/// What a drain took and has not written yet. CANCEL-SAFE: dropped before every
+/// write landed (a timed-out flush drops the drain mid-loop), it puts the records
+/// it did not write, and the dirs it did not remove, back at the FRONT of the dirty
+/// queues, so the next drain writes them; nothing taken is lost.
+struct Taken<'a> {
+    dirty: &'a std::sync::Mutex<Dirty>,
+    persist: std::collections::VecDeque<AgentId>,
+    forget: std::collections::VecDeque<(AgentId, PathBuf)>,
+}
+
+impl Taken<'_> {
+    /// Queue `aid` again (its write did not land).
+    fn requeue(&self, aid: AgentId) {
+        let mut d = self.dirty.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if !d.persist.contains(&aid) {
+            d.persist.push(aid);
+        }
+    }
+}
+
+impl Drop for Taken<'_> {
+    fn drop(&mut self) {
+        if self.persist.is_empty() && self.forget.is_empty() {
+            return;
+        }
+        let mut d = self.dirty.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        // marked again since the drain took them: queued once, in the taken order
+        d.persist.retain(|i| !self.persist.contains(i));
+        let back: Vec<AgentId> = self.persist.drain(..).chain(d.persist.drain(..)).collect();
+        d.persist = back;
+        // a re-created id's dir is no longer to be removed (`mark_persist` dropped it)
+        let live: Vec<(AgentId, PathBuf)> = self.forget.drain(..).filter(|(i, _)| !d.persist.contains(i)).collect();
+        let newer = std::mem::take(&mut d.forget);
+        d.forget = live.into_iter().chain(newer).collect();
+    }
+}
+
+/// One drain of the dirty queues. `Err` names the records whose write did not land
+/// (a store that refused or failed): they are queued again, and the next drain
+/// writes them. No store wired: the queues stay queued, and that is `Ok` (nothing
+/// is written anywhere, so nothing is claimed).
 async fn flush_records(
     kernel: &Arc<Kernel>,
     loader_id: &AgentId,
     dirty: &Arc<std::sync::Mutex<Dirty>>,
     drain: &tokio::sync::Mutex<()>,
-) {
+) -> Result<(), String> {
     // ONE DRAIN AT A TIME, held across the writes: a drain that took the queues
     // is finished before the next one looks at them.
     let _drain = drain.lock().await;
     // THE LOADER'S OWN STORE. NO PROVIDER ⇒
     // the queues stay queued.
     let Some(loader) = kernel.agents.get(loader_id).map(|e| Arc::clone(&e)) else {
-        return;
+        return Ok(());
     };
     if find_store_for(kernel, &loader).is_none() {
-        return;
+        return Ok(());
     }
-    let (persist_ids, forget) = {
+    let mut taken = {
         let mut d = dirty.lock().expect("dirty poisoned");
-        (
-            std::mem::take(&mut d.persist),
-            std::mem::take(&mut d.forget),
-        )
+        Taken {
+            dirty,
+            persist: std::mem::take(&mut d.persist).into(),
+            forget: std::mem::take(&mut d.forget).into(),
+        }
     };
-    for aid in persist_ids {
+    let mut failed = Vec::new();
+    while let Some(aid) = taken.persist.front().cloned() {
         let Some(agent) = kernel.agents.get(&aid).map(|e| Arc::clone(&e)) else {
+            taken.persist.pop_front();
+            let mut d = dirty.lock().expect("dirty poisoned");
+            d.failed.remove(&aid);
+            d.landed_next_id.remove(&aid);
             continue;
         };
         if agent.ephemeral {
+            taken.persist.pop_front();
             continue;
         }
         dirty.lock().expect("dirty poisoned").unwritten.remove(&aid);
-        let _ = persist(kernel, &loader, &agent).await;
+        // read BEFORE the write: the record it writes carries this bound or a later one
+        let next_id = agent.meta.read().expect("meta poisoned").get("next_id").and_then(Value::as_i64);
+        // still at the front while it is written: a drain cut here puts it back
+        let landed = matches!(persist(kernel, &loader, &agent).await, Ok(true));
+        taken.persist.pop_front();
+        if !landed && !kernel.storage.is_in_memory() {
+            dirty.lock().expect("dirty poisoned").failed.insert(aid.clone());
+            taken.requeue(aid.clone());
+            failed.push(aid.0);
+        } else {
+            let mut d = dirty.lock().expect("dirty poisoned");
+            d.failed.remove(&aid);
+            if let (true, Some(n)) = (landed, next_id) {
+                let at = d.landed_next_id.entry(aid.clone()).or_insert(n);
+                *at = (*at).max(n);
+            }
+        }
     }
-    for (_, path) in forget {
+    while let Some((_, path)) = taken.forget.front().cloned() {
         forget_path(kernel, &loader, &path).await;
+        taken.forget.pop_front();
+    }
+    if failed.is_empty() {
+        Ok(())
+    } else {
+        Err(crate::refusal::text("persistence.records_not_written", &[("ids", &failed.join(", "))]))
     }
 }
 

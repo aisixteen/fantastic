@@ -21,7 +21,11 @@ use crate::open;
 
 /// The longest the kernel's orderly stop may take at a quit or a switch; past it, the
 /// process exit releases the lock.
-pub const STOP_GRACE: Duration = Duration::from_secs(10);
+pub const STOP_GRACE: Duration = fantastic_tui::fantastic_kernel::kernel::STOP_BUDGET;
+
+/// How long a quit or a folder switch waits for running calls before the stop hurries: a
+/// person is waiting (#1153). The rows are still flushed.
+pub const QUIT_QUIET: Duration = fantastic_tui::fantastic_kernel::kernel::INTERACTIVE_QUIET;
 
 /// A folder whose canvas this process serves.
 pub struct Served {
@@ -59,7 +63,7 @@ pub async fn serve(folder: &Path) -> Result<Served, String> {
     let url = match rx.await.map_err(|_| "the web never said it served".to_string()).and_then(|()| canvas_of(&kernel)) {
         Ok(u) => u,
         Err(e) => {
-            fantastic_tui::stop_kernel(&kernel).await;
+            fantastic_tui::stop_kernel(&kernel, QUIT_QUIET).await;
             return Err(named(e));
         }
     };
@@ -106,10 +110,10 @@ fn write_run_file(state: &Path, port: u16, url: &str) -> Result<(), String> {
     write().map_err(|e| format!("the run file {}: {e}", file.display()))
 }
 
-/// Stop `served`'s kernel in the kernel's order (bounded by [`STOP_GRACE`]), then
-/// remove its run file.
+/// Stop `served`'s kernel in the kernel's order (bounded by [`STOP_GRACE`]), running calls
+/// given [`QUIT_QUIET`], then remove its run file.
 pub async fn stop(served: Served) {
-    if tokio::time::timeout(STOP_GRACE, fantastic_tui::stop_kernel(&served.kernel))
+    if tokio::time::timeout(STOP_GRACE, fantastic_tui::stop_kernel(&served.kernel, QUIT_QUIET))
         .await
         .is_err()
     {

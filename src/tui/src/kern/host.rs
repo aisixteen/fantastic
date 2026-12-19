@@ -29,12 +29,10 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-/// The whole budget of a signal stop: the kernel's quiet window
-/// (`QUIET_TIMEOUT`, 10 s) plus 5 s for what runs after it (cancel, the last
-/// rows flushed, the teardown walk). A clean stop finishes inside it; only a
-/// real hang is cut at it (#562). No page writes records, so nothing stops
-/// before the drain.
-pub(crate) const STOP_GRACE: Duration = Duration::from_secs(15);
+/// The whole budget of a signal stop: the kernel's own ([`fantastic_kernel::kernel::STOP_BUDGET`]),
+/// sized to a 120 s preemption notice. A clean stop finishes inside it; only a real hang is
+/// cut at it (#562). No page writes records, so nothing stops before the drain.
+pub(crate) const STOP_GRACE: Duration = fantastic_kernel::kernel::STOP_BUDGET;
 
 use fantastic_kernel::{
     bootstrap::{self, BootstrapOptions},
@@ -469,11 +467,14 @@ async fn start_the_rest(
 /// remains, the last execution rows flushed into the memory store, the
 /// records written, the teardown walk), and only then the lock release.
 /// Releasing the lock first used to lose the last execution. The one stop: every mode,
-/// every refused boot and an embedder end in it.
-pub async fn stop(kernel: &Arc<Kernel>) {
+/// every refused boot and an embedder end in it. `quiet`: how long running calls get to
+/// finish before the stop hurries — [`fantastic_kernel::kernel::QUIET_TIMEOUT`] for a
+/// headless or server stop, [`fantastic_kernel::kernel::INTERACTIVE_QUIET`] for a person
+/// waiting at a quit (#1153).
+pub async fn stop(kernel: &Arc<Kernel>, quiet: Duration) {
     // The kernel lands every record and every message itself
     // (`flush_pending`) before its teardown walk; the lock goes last.
-    kernel.shutdown().await;
+    kernel.shutdown_within(quiet).await;
     // Every row has landed: the SQLite stores fold their WAL into the file
     // and close, so a stopped kernel leaves only `memory.db`.
     for e in fantastic_sqlite_store::close_all(kernel) {
@@ -530,7 +531,7 @@ pub async fn boot_all(
             Err(e) => return started(Err(format!("{e}"))).await,
         };
         if asked && !canvas && web_id(&host.kernel).is_none() {
-            stop(&host.kernel).await;
+            stop(&host.kernel, fantastic_kernel::kernel::QUIET_TIMEOUT).await;
             return started(Err("--port/--host: the folder has no `web` record to set them on".into())).await;
         }
         started(Ok(host)).await;
@@ -539,26 +540,43 @@ pub async fn boot_all(
 }
 
 /// How a bounded stop ended. Clean: the kernel's clean stop finished. Cut: it
-/// hung past the grace, or a second stop signal came.
+/// hung past the grace.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Stopped {
     Clean,
     Cut,
 }
 
-/// Run the clean stop, but never past `grace` and never past a second signal.
-/// A cut releases the lock and removes the run file, so the caller only exits.
+/// Run the clean stop, but never past `grace`. A SECOND STOP SIGNAL HURRIES IT
+/// ([`Kernel::hurry_shutdown`], as the CLI does): running calls are no longer waited for,
+/// what remains is cancelled and settled, and the rows are still flushed. Only a real hang
+/// is cut at the grace; a cut releases the lock and removes the run file, so the caller
+/// only exits.
 pub(crate) async fn stop_bounded(
+    kernel: &Kernel,
     clean: impl std::future::Future<Output = ()>,
     second: impl std::future::Future<Output = ()>,
     grace: Duration,
     state: &std::path::Path,
 ) -> Stopped {
-    tokio::select! {
-        biased;
-        _ = clean => return Stopped::Clean,
-        _ = second => tracing::warn!("stop: a second signal — exiting now"),
-        _ = tokio::time::sleep(grace) => tracing::warn!("stop: the clean stop did not finish within {grace:?} — cut"),
+    let mut clean = std::pin::pin!(clean);
+    let mut second = std::pin::pin!(second);
+    let mut cut = std::pin::pin!(tokio::time::sleep(grace));
+    let mut hurried = false;
+    loop {
+        tokio::select! {
+            biased;
+            _ = &mut clean => return Stopped::Clean,
+            _ = &mut second, if !hurried => {
+                tracing::warn!("stop: a second signal — not waiting for running calls; the rows are still flushed");
+                kernel.hurry_shutdown();
+                hurried = true;
+            }
+            _ = &mut cut => {
+                tracing::warn!("stop: the clean stop did not finish within {grace:?} — cut");
+                break;
+            }
+        }
     }
     if let Err(e) = bootstrap::shutdown(state) {
         tracing::warn!("stop: {e}")
@@ -1136,12 +1154,14 @@ mod tests {
     }
 
     #[test]
-    fn stop_grace_is_the_quiet_window_plus_the_teardown() {
-        assert_eq!(STOP_GRACE, Duration::from_secs(15));
+    fn stop_grace_is_the_kernels_whole_stop_budget() {
+        assert_eq!(STOP_GRACE, Duration::from_secs(120));
     }
 
+    /// #1153: a second signal HURRIES the stop (it does not cut it): the call in flight is
+    /// cancelled and settled, and its dead letter is still flushed.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn a_stop_with_a_call_in_flight_finishes_clean_inside_the_grace() {
+    async fn a_second_signal_hurries_a_stop_with_a_call_in_flight_and_it_ends_clean() {
         let tmp = std::env::temp_dir().join(format!("fc-stop-clean-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&tmp);
         std::fs::create_dir_all(&tmp).expect("dir");
@@ -1169,10 +1189,13 @@ mod tests {
             ENTERED.load(std::sync::atomic::Ordering::SeqCst),
             "the call is in flight"
         );
+        // the stop waits for the call (the full quiesce limit); a second signal, here 1.5 s
+        // in, ends the wait, and what remains is cancelled and settled
         let t0 = std::time::Instant::now();
         let out = stop_bounded(
+            &k,
             k.shutdown(),
-            std::future::pending(),
+            tokio::time::sleep(Duration::from_millis(1500)),
             STOP_GRACE,
             &tmp.join(".fantastic"),
         )
@@ -1180,8 +1203,8 @@ mod tests {
         let dt = t0.elapsed();
         assert_eq!(out, Stopped::Clean);
         assert!(
-            dt >= Duration::from_secs(9),
-            "the quiet window was waited: {dt:?}"
+            dt >= Duration::from_millis(1400),
+            "the call was waited for, not cancelled at once: {dt:?}"
         );
         assert!(dt < STOP_GRACE, "inside the grace: {dt:?}");
         let led = send(&k, "kernel", json!({"type": "ledger"})).await;
@@ -1205,6 +1228,7 @@ mod tests {
         let tmp = locked_dir("cut");
         let t0 = std::time::Instant::now();
         let out = stop_bounded(
+            &Kernel::new(),
             std::future::pending(),
             std::future::pending(),
             Duration::from_millis(300),
@@ -1221,19 +1245,23 @@ mod tests {
         let _ = std::fs::remove_dir_all(&tmp);
     }
 
+    /// #1153: a second signal hurries, it never cuts: a stop it cannot hurry (a real hang)
+    /// is cut at the grace, not at the signal.
     #[tokio::test]
-    async fn a_second_signal_cuts_at_once() {
+    async fn a_second_signal_does_not_cut_the_stop() {
         let tmp = locked_dir("second");
+        let k = Kernel::new();
         let t0 = std::time::Instant::now();
         let out = stop_bounded(
+            &k,
             std::future::pending(),
-            tokio::time::sleep(Duration::from_millis(100)),
-            STOP_GRACE,
+            std::future::ready(()),
+            Duration::from_millis(300),
             &tmp.join(".fantastic"),
         )
         .await;
         assert_eq!(out, Stopped::Cut);
-        assert!(t0.elapsed() < Duration::from_secs(2));
+        assert!(t0.elapsed() >= Duration::from_millis(300), "cut at the grace, not at the signal");
         assert_released(&tmp);
         let _ = std::fs::remove_dir_all(&tmp);
     }

@@ -98,11 +98,16 @@ export function presetsOf(raw: unknown): Presets | null {
   if (r === null || typeof r !== "object" || typeof r["error"] === "string") return null;
   const rec = r["records"] as Record<string, unknown> | undefined;
   return {
-    ...(obj(rec) && obj(rec["terminal"]) && obj(rec["file"]) ? { records: { terminal: rec["terminal"], file: rec["file"] } } : {}),
+    ...(obj(rec) && obj(rec["terminal"]) && obj(rec["file"])
+      ? { records: { terminal: rec["terminal"], file: rec["file"], ...(obj(rec["group"]) ? { group: rec["group"] } : {}) } }
+      : {}),
     ...(typeof r["sidebar"] === "string" ? { sidebar: r["sidebar"] } : {}),
     ...(typeof r["programs"] === "string" ? { programs: r["programs"] } : {}),
   };
 }
+
+/** The record a new view group is made from: the presets' `group` (null: none). */
+export const groupPresetOf = (p: Presets | null): Record<string, unknown> | null => p?.records?.group ?? null;
 
 /** The background a canvas state draws: its `bg.source`, the stock one when none is set, nothing for "". */
 export const bgSourceOf = (bg: { source: string | null }): string => (bg.source === null ? DEFAULT_BG_SOURCE : bg.source);

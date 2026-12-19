@@ -608,7 +608,7 @@ fn a_context_never_mixes_call_forms() {
     assert_eq!(super::pass::mixed_forms(qwen, &quoted, &[]), None, "a call in code is a mention");
     let ours = super::of(DEFAULT);
     assert_eq!(super::pass::mixed_forms(ours, &[json!({"role": "assistant", "content": format!("ok\n{done}")})], &[]), None);
-    let foreign = [json!({"role": "assistant", "content": "<tool_call>\n{\"name\": \"done\", \"arguments\": {}}\n</tool_call>"})];
+    let foreign = [json!({"role": "assistant", "content": crate::dialect::written::done(crate::dialect::written::NATIVE_ID)})];
     assert!(super::pass::mixed_forms(ours, &foreign, &[]).is_some(), "a native block in an unmapped context");
 }
 

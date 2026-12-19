@@ -165,15 +165,10 @@ async fn set(agent_id: &AgentId, kernel: &Arc<Kernel>, text: String, ts: f64) {
         .await;
 }
 
-/// The model's `line_summary` call, from its answer: kept and published. `Some` is
-/// what the model is told instead: the record does not offer the call, or the call
-/// holds no line.
+/// The model's `line_summary` call, from its answer (read only where the record offers
+/// it): kept and published. `Some` is what the model is told instead: the call holds no
+/// line.
 pub async fn take(kernel: &Arc<Kernel>, agent_id: &AgentId, call: &ToolCall) -> Option<String> {
-    if !offered(&crate::helpers::agent_meta(agent_id, kernel)) {
-        return Some(format!(
-            "line_summary: this chat does not offer it — its record leaves `{FIELD}` off"
-        ));
-    }
     let Some(text) = line_of(call) else {
         return Some(
             "line_summary: it takes `text`, one short line saying what you are doing now"

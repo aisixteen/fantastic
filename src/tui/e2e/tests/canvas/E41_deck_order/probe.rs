@@ -2,7 +2,7 @@
 //!
 //! Why whole product: a real model reads a deck of fourteen slide views and orders them, and the host's call log is the evidence.
 
-use fantastic_e2e::browser::rig::{ask, Rig};
+use fantastic_e2e::browser::rig::{ask_seeded, Rig};
 use fantastic_e2e::oslayer::read_lossy;
 use fantastic_e2e::probe::{Ctx, Probe};
 use fantastic_e2e::value::{py_bool, has_num};
@@ -57,7 +57,7 @@ async fn drive(rig: &mut Rig) -> Result<(bool, String)> {
     rp.keep_ws_received();
     let total = rig.limits["total_seconds"].as_f64().unwrap_or(0.0);
     let quiet = rig.limits["quiet_seconds"].as_f64().unwrap_or(0.0);
-    let (done, said) = ask(rig, &rp, 250, 300, "What is this deck? In what order do the slides go, and is anything missing?", total, quiet).await?;
+    let (done, said) = ask_seeded(&rp, "What is this deck? In what order do the slides go, and is anything missing?", total, quiet).await?;
     rig.close_page(rp).await?;
     Ok((done, said))
 }
@@ -88,7 +88,7 @@ async fn main(ctx: Ctx) -> Result<Outcome> {
         cells.push(slide(&id, &format!("EN:{n}. {t}"), x, y));
     }
     let ids: Vec<String> = cells.iter().filter_map(|c| c["id"].as_str().map(str::to_string)).collect();
-    rig.init(&cells, &[], false).await?;
+    rig.init_with_chat((250, 300), &json!({}), &cells, &[]).await?;
     // the work folder's bridge is deny-all: the views read the deck only
     rig.stop().await;
     rig.patch_host_agent("files", &json!({"allow": [DECK]}))?;

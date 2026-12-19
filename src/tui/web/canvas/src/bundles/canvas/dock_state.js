@@ -74,8 +74,9 @@ export function pickTarget(cands, p, skip) {
 
 /** The steps of a drop of agent `id` onto agent `target` at `zone`, in order:
  *  `{kind: "say", text}`, `{kind: "undock", group, id}`, `{kind: "dock", group, id, target, zone}`,
- *  `{kind: "create", payload, layout}` (a new group at the target's place). */
-export function dropSteps(docked, cells, id, target, zone) {
+ *  `{kind: "create", payload, layout}` (a new group at the target's place, made from `record`:
+ *  the canvas's `group` preset; none, and no group is made). */
+export function dropSteps(docked, cells, id, target, zone, record) {
   if (id === target) return [];
   const a = cells.get(id);
   const b = cells.get(target);
@@ -87,7 +88,8 @@ export function dropSteps(docked, cells, id, target, zone) {
   if (into !== null) return [...out, { kind: "dock", group: into, id, target, zone }];
   const layout = insert(leaf(target), target, zone, id);
   const meta = { x: b.place.x, y: b.place.y, w: b.place.w, h: b.place.h };
-  return [...out, { kind: "create", payload: { type: "create", record: { handler_module: GROUP, display_name: "group", layout }, meta }, layout }];
+  if (record === undefined || record === null) return [...out, { kind: "say", text: "✕ the canvas names no view group preset" }];
+  return [...out, { kind: "create", payload: { type: "create", record: { ...record, layout }, meta }, layout }];
 }
 
 /** The steps of dragging member `id` out onto empty canvas at the screen point `at`: it leaves its

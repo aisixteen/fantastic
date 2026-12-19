@@ -107,6 +107,34 @@ pub(crate) async fn store<R, F, Fut>(
     .await;
 }
 
+/// [`store`], or — `by` an asker — the same call sent FOR that asker ([`call_for`]): sent
+/// and checked as it, its reply checked as every store reply is.
+pub(crate) async fn store_as<R, F, Fut>(
+    self_id: &AgentId,
+    kernel: &Arc<Kernel>,
+    by: Option<&fantastic_kernel::Asker>,
+    payload: Value,
+    rec: R,
+    next: F,
+) where
+    R: Send + 'static,
+    F: FnOnce(R, MemResult<crate::memory::StoreReply>) -> Fut + Send + 'static,
+    Fut: Future<Output = ()> + Send + 'static,
+{
+    let Some(asker) = by else {
+        return store(self_id, kernel, payload, None, rec, next).await;
+    };
+    let (item, sid, verb) = match crate::memory::store_request(self_id, kernel, payload, None) {
+        Ok(r) => r,
+        Err(e) => return next(rec, Err(e)).await,
+    };
+    let me = self_id.clone();
+    call_for(kernel, asker, item, rec, move |rec, out| async move {
+        next(rec, crate::memory::checked(&me, &sid, &verb, out)).await;
+    })
+    .await;
+}
+
 /// APPEND `rows` to the agent's memory store as a step, then to its head cache
 /// (write-through, [`crate::memory::save_history`]'s rules): the next step gets the ids.
 pub(crate) async fn append<R, F, Fut>(self_id: &AgentId, kernel: &Arc<Kernel>, rows: &[Value], rec: R, next: F)

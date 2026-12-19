@@ -481,7 +481,7 @@ async fn send_shelf(host: Arc<Host>, tx: mpsc::Sender<Ev>, keys: bool) {
 /// agent announces them itself (a view's `subscribe`, `spawn_row_watch`).
 pub fn spawn_row_tail(host: Arc<Host>, tx: mpsc::Sender<Ev>, after: i64) {
     tokio::spawn(async move {
-        let mut tail = host.kernel.rows.subscribe(after);
+        let mut tail = host.kernel.tail_rows(after);
         // THIS shell's own reads write rows too (a call row, then its settle):
         // they never move anything a view shows, and following them would loop
         let mut own: std::collections::VecDeque<i64> = std::collections::VecDeque::new();

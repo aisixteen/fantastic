@@ -3,7 +3,7 @@
 //! Why whole product: a real model builds the reflective surface in the canvas and E56's reactive check runs it in a real browser.
 
 use fantastic_e2e::browser::dev_surface::{build_argv, exec_record, run_argv, shlex_join, write_project};
-use fantastic_e2e::browser::rig::{ask, Rig, FOLDER};
+use fantastic_e2e::browser::rig::{ask_seeded, exec_line, Rig, FOLDER};
 use fantastic_e2e::host::free_port;
 use fantastic_e2e::probe::{Ctx, Probe};
 use fantastic_e2e::ui::Ui;
@@ -35,7 +35,7 @@ async fn drive(rig: &mut Rig, ask_text: &str, port: u16) -> Result<(String, Vec<
     // the AI's time: its limit, less what the reactive checks need (≈130 s)
     let total = rig.limits["total_seconds"].as_f64().unwrap_or(0.0);
     let quiet = rig.limits["quiet_seconds"].as_f64().unwrap_or(0.0);
-    let (_done, said) = ask(rig, &rp, 250, 300, ask_text, total, quiet).await?;
+    let (_done, said) = ask_seeded(&rp, ask_text, total, quiet).await?;
     // the made cells are in the canvas's state once it has applied them: read again at the page's changes
     rp.until_fn(10.0, || async { Ok(!made_cells(&rig.canvas_state("canvas_root").await?).is_empty()) }).await?;
     let made = made_cells(&rig.canvas_state("canvas_root").await?);
@@ -55,7 +55,7 @@ async fn main(ctx: Ctx) -> Result<Outcome> {
 
     let port = free_port()?;
     write_project(&rig.proj, "Hello v1")?;
-    rig.init(&[], &[(FOLDER.to_string(), exec_record(port))], false).await?;
+    rig.init_with_chat((250, 300), &json!({SEEDED: exec_line()}), &[], &[(FOLDER.to_string(), exec_record(port))]).await?;
     // the same surface in fewer panels (owner 2026-10-06: less filler, same
     // complexity): buttons drive `dev`, its events update the page by themselves
     let ask_text = format!(

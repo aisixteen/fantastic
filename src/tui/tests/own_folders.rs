@@ -66,7 +66,7 @@ async fn the_prompt_file_is_a_view_of_the_store() {
     assert_eq!(meta(&k, "prompt_file", "view"), Some(Value::from("file")));
     assert_eq!(meta(&k, "prompt_file", "bridge"), Some(Value::from("store")));
     assert_eq!(meta(&k, "prompt_file", "path"), Some(Value::from("prompt.md")));
-    stop_kernel(&k).await;
+    stop_kernel(&k, fantastic_kernel::kernel::QUIET_TIMEOUT).await;
     std::env::set_current_dir(std::env::temp_dir()).unwrap();
     let _ = std::fs::remove_dir_all(&d);
 }
@@ -95,7 +95,7 @@ async fn mcp_json_lives_in_the_mcp_config_bridges_folder() {
         Some(Value::from(".mcp.json"))
     );
     assert_eq!(meta(&k, "mcp_config", "root"), Some(Value::from("@self")));
-    stop_kernel(&k).await;
+    stop_kernel(&k, fantastic_kernel::kernel::QUIET_TIMEOUT).await;
     std::env::set_current_dir(std::env::temp_dir()).unwrap();
     let _ = std::fs::remove_dir_all(&d);
 }
@@ -126,7 +126,7 @@ async fn the_readme_names_the_live_paths_and_is_rewritten_each_boot() {
     ] {
         assert!(text.contains(&want), "the readme lacks `{want}`:\n{text}");
     }
-    stop_kernel(&k).await;
+    stop_kernel(&k, fantastic_kernel::kernel::QUIET_TIMEOUT).await;
     std::fs::write(&readme, "x").unwrap();
     let k = booted(&d.join(".fantastic"), &d, &[], None, None, fantastic_tui::done(|()| async {})).await.expect("boots again");
     for _ in 0..3000 {
@@ -140,7 +140,7 @@ async fn the_readme_names_the_live_paths_and_is_rewritten_each_boot() {
         text,
         "restored from the live values"
     );
-    stop_kernel(&k).await;
+    stop_kernel(&k, fantastic_kernel::kernel::QUIET_TIMEOUT).await;
     std::env::set_current_dir(std::env::temp_dir()).unwrap();
     let _ = std::fs::remove_dir_all(&d);
 }
@@ -170,7 +170,7 @@ async fn the_first_boot_records_the_workdir_and_the_kernel_reports_it() {
     assert_eq!(k.state_dir().unwrap(), state);
     let root = k.root().unwrap().id.0.clone();
     assert_eq!(meta(&k, &root, "workdir"), Some(Value::from(work.display().to_string())));
-    stop_kernel(&k).await;
+    stop_kernel(&k, fantastic_kernel::kernel::QUIET_TIMEOUT).await;
     let recorded = std::fs::read_to_string(state.join("agent.yaml")).unwrap();
     assert!(recorded.contains("workdir:"), "{recorded}");
     let _ = std::fs::remove_dir_all(&t);
@@ -198,7 +198,7 @@ async fn exec_and_files_resolve_against_a_workdir_far_from_the_state() {
         let ran_there = r["lines"].as_array().is_some_and(|l| l.iter().any(|row| row["line"].as_str() == Some(&want)));
         assert!(ran_there, "exec cwd `.` runs in the work folder: {r}");
     }
-    stop_kernel(&k).await;
+    stop_kernel(&k, fantastic_kernel::kernel::QUIET_TIMEOUT).await;
     let _ = std::fs::remove_dir_all(&t);
 }
 

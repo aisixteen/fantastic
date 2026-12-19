@@ -135,8 +135,8 @@ async fn verb(kernel: &Arc<Kernel>, web_id: &str, payload: Value) -> Value {
         .result
 }
 
-fn table_of(web_id: &str) -> Arc<AsyncRwLock<crate::routes::RouteTable>> {
-    SERVERS
+fn table_of(kernel: &Kernel, web_id: &str) -> Arc<AsyncRwLock<crate::routes::RouteTable>> {
+    servers(kernel)
         .lock()
         .get(&AgentId::from(web_id))
         .map(|h| Arc::clone(&h.table))
@@ -144,13 +144,14 @@ fn table_of(web_id: &str) -> Arc<AsyncRwLock<crate::routes::RouteTable>> {
 }
 
 /// The refusal ran BEFORE any bind. The held port makes an early `start_serving`
-/// fail its bind, which REMOVES the host's `SERVERS` entry and leaves no task, so
+/// fail its bind, which REMOVES the host's server entry and leaves no task, so
 /// "no task" alone cannot see it. A refused boot keeps its entry (inserted by the
 /// boot, untouched by the refusal) with no task: an entry gone means
 /// `start_serving` ran, a task present means it bound.
-fn assert_never_served(web_id: &str) {
+fn assert_never_served(kernel: &Kernel, web_id: &str) {
     let (present, has_task) = {
-        let servers = SERVERS.lock();
+        let servers = servers(kernel);
+        let servers = servers.lock();
         let handle = servers.get(&AgentId::from(web_id));
         (handle.is_some(), handle.is_some_and(|h| h.task.is_some()))
     };
@@ -185,7 +186,7 @@ async fn two_children_declaring_the_same_literal_route_path_are_refused_at_boot(
     for needle in ["RuntimeError", "/shared/ws", "a_dup", "b_dup"] {
         assert!(text.contains(needle), "{needle} missing: {r}");
     }
-    assert_never_served(web_id);
+    assert_never_served(&kernel, web_id);
     stop(&kernel, web_id).await;
 }
 
@@ -218,7 +219,7 @@ async fn a_duplicate_literal_route_is_refused_on_mount_too() {
     for needle in ["/shared/ws", "a_dup", "b_dup"] {
         assert!(err.contains(needle), "{needle} missing: {r}");
     }
-    let table = table_of(web_id);
+    let table = table_of(&kernel, web_id);
     let t = table.read().await;
     assert!(t.paths_for(&AgentId::from("b_dup")).is_empty());
     match resolve(&t, "/shared/ws", &axum::http::Method::GET, true) {
@@ -261,7 +262,7 @@ async fn a_second_catch_all_ws_leg_is_refused_at_boot_naming_both() {
     ] {
         assert!(text.contains(needle), "{needle} missing: {r}");
     }
-    assert_never_served(web_id);
+    assert_never_served(&kernel, web_id);
     stop(&kernel, web_id).await;
 }
 
@@ -294,7 +295,7 @@ async fn a_second_catch_all_ws_leg_is_refused_on_mount_too() {
     for needle in ["/{host_id}/ws", "a_dup", "b_dup"] {
         assert!(err.contains(needle), "{needle} missing: {r}");
     }
-    let table = table_of(web_id);
+    let table = table_of(&kernel, web_id);
     let t = table.read().await;
     assert!(t.paths_for(&AgentId::from("b_dup")).is_empty());
     match resolve(&t, "/anything/ws", &axum::http::Method::GET, true) {
@@ -327,7 +328,7 @@ async fn the_same_literal_path_with_different_kinds_or_methods_is_allowed() {
     make(&kernel, leg_rec(web_id, "c_dup", "dup_c.tools")).await;
     let r = verb(&kernel, web_id, json!({"type": "boot"})).await;
     assert_eq!(r["running"], true, "boot: {r}");
-    let table = table_of(web_id);
+    let table = table_of(&kernel, web_id);
     for c in ["a_dup", "b_dup", "c_dup"] {
         assert_eq!(
             table.read().await.paths_for(&AgentId::from(c)),

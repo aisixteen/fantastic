@@ -2,7 +2,7 @@
 //!
 //! Why whole product: a real model types a task into an xterm in a real browser and the answer is read from the terminal.
 
-use fantastic_e2e::browser::rig::{ask, Rig, DEFAULT_SIZE};
+use fantastic_e2e::browser::rig::{ask_seeded, Rig, DEFAULT_SIZE};
 use fantastic_e2e::probe::{Ctx, Probe};
 use fantastic_e2e::ui::Ui;
 use fantastic_e2e::value::{py_bool};
@@ -47,11 +47,8 @@ async fn drive(rig: &mut Rig) -> Result<String> {
     .await?;
     let total = rig.limits["total_seconds"].as_f64().unwrap_or(0.0);
     let quiet = rig.limits["quiet_seconds"].as_f64().unwrap_or(0.0);
-    let (_done, said) = ask(
-        rig,
+    let (_done, said) = ask_seeded(
         &rp,
-        250,
-        300,
         "Use the terminal next to you: how many commits does this repo have, and what is the last commit message?",
         total,
         quiet,
@@ -70,7 +67,7 @@ async fn main(ctx: Ctx) -> Result<Outcome> {
     let record = rig.plug_record();
     rig.make_home(Some(&record), "plug")?;
 
-    rig.init(&[], &[], false).await?;
+    rig.init_with_chat((250, 300), &json!({}), &[], &[]).await?;
     git(&rig.proj, &["init", "-q"]).await?;
     git(&rig.proj, &["config", "user.email", "t@t"]).await?;
     git(&rig.proj, &["config", "user.name", "t"]).await?;

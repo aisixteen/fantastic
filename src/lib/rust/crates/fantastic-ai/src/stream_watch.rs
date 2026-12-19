@@ -151,7 +151,7 @@ impl Watch {
         }
         self.end_read = lines;
         // read in its own fault scope: what the settle reads again is judged there
-        let at = crate::model_format::map::capture(|| end_of(&self.text[..lines], self.decl, false)).0?.0;
+        let at = crate::model_format::map::capture(|| end_of(&self.text[..lines], self.decl)).0?.0;
         let keep = self.text[..at].trim_end().len();
         self.text.truncate(keep);
         Some(Why::End)

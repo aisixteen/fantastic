@@ -108,7 +108,11 @@ async fn run(rig: &mut Rig, info: &mut Map<String, Value>, width: u32) -> Result
     // measured over 10 s
     // the idle rate is counted over a window of the page's own frames (about 10 s), divided by the time it took
     let w0 = Instant::now();
-    pg.frames(600).await?;
+    // in chunks of thirty frames: one CDP call that waits for all 600 outlives the call's 30 s reply bound
+    // on a loaded host (a page drawing under 20 frames/s), though nothing is wrong with the page
+    for _ in 0..20 {
+        pg.frames(30).await?;
+    }
     info.insert("idle_host_lines_per_s".into(), json!(((lines_of(rig) - l0) as f64 / w0.elapsed().as_secs_f64()).round_ties_even() as i64));
     info.insert("fps_idle_after".into(), pg.js(&terms::fps_over_expr(3000)).await?);
     info.insert("console".into(), json!(pg.logs().into_iter().take(10).collect::<Vec<_>>()));

@@ -207,8 +207,10 @@ pub(crate) async fn resume(
                 return settle.with(Err::<Value, _>(e));
             }
             crate::life::set_paused(&k2, &me2, false);
+            // the count is of messages; a notice alone (a restart notice, #1153) is read
+            // by a pass too, so anything unread wakes one
             let released = crate::life::unread_count(&k2, &me2);
-            if released == 0 {
+            if !crate::life::has_unread(&k2, &me2) {
                 announce(&me2, &k2, "idle").await;
             } else {
                 crate::life::wake(&k2, &me2);

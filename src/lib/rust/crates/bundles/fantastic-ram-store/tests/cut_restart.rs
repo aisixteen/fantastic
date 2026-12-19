@@ -1,6 +1,6 @@
 //! #726: a call the previous process left in flight survives a restart as a DEAD
 //! LETTER. Its `call` row reached the kernel's memory store and no `settle` row did,
-//! so `kernel_start` on the next kernel settles it `cancelled` (the ledger says so,
+//! so `kernel_start` on the next kernel settles it `failed`, outcome unknown (the ledger says so,
 //! `on_deadletter` is announced to its caller) and hands it once to its caller and
 //! once to its target (`take_cut`).
 
@@ -169,7 +169,7 @@ async fn a_call_cut_by_a_restart_is_a_dead_letter_told_once_to_its_caller_and_ta
         .iter()
         .find(|e| e["id"] == json!(hung))
         .unwrap_or_else(|| panic!("the cut call is in the ledger: {entries:?}"));
-    assert_eq!(cut["status"], json!("cancelled"), "{cut}");
+    assert_eq!(cut["status"], json!("failed"), "{cut}");
     assert_eq!(cut["outcome"]["error"], json!(cut_by_restart()), "{cut}");
     // (the one in flight is this `ledger` read itself, on the root)
     assert!(
@@ -196,7 +196,7 @@ async fn a_call_cut_by_a_restart_is_a_dead_letter_told_once_to_its_caller_and_ta
     assert!(
         told.iter().any(|e| e["type"] == json!("on_deadletter")
             && e["id"] == json!(hung)
-            && e["status"] == json!("cancelled")),
+            && e["status"] == json!("failed")),
         "{told:?}"
     );
 

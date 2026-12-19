@@ -25,8 +25,9 @@ export interface Presets {
   /** the coding agents' finder: the exec agent that runs [`PROGRAMS_ARGV`] */
   programs?: string;
   /** the records a pick makes, as the canvas's presets give them: `terminal` (an exec
-   *  agent), `file` (a file view, its line on the project's files bridge included) */
-  records?: { terminal: Record<string, unknown>; file: Record<string, unknown> };
+   *  agent), `file` (a file view, its line on the project's files bridge included), `group`
+   *  (a view group, made when a cell is dropped on another) */
+  records?: { terminal: Record<string, unknown>; file: Record<string, unknown>; group?: Record<string, unknown> };
   /** the agent whose renderer is the left column (kernels | agents), beside the canvas */
   sidebar?: string;
 }

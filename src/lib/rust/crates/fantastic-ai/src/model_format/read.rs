@@ -16,6 +16,11 @@
 //!   dispatched, in their written order, and only the bad blocks are told back. An answer
 //!   of our form holding a native call block or a wrapper tag is the exception: its stored
 //!   text would hold the foreign block and refuse every later pass (#971), so it is `bad`.
+//!   Only acting calls count as calls that ran: an answer whose only clean calls are notes
+//!   (`keep`, `line_summary`) is `bad`, so its bad blocks are never lost to the no-call
+//!   reminder.
+//! - `unran`, beside `slips`: the same bad blocks as a whole re-ask tells them (nothing of
+//!   the answer ran), for a later check that re-asks the answer after all.
 //! - `open`, the answer of our own form ended inside a call: the cut path, never re-asked;
 //!   nothing of the pass is dispatched.
 //! - `cut`, a native answer the provider stopped at its output bound with a tool marker of
@@ -42,6 +47,10 @@ pub(crate) struct Read {
     /// run, the answer is not re-asked, and the report reaches the model as a message
     /// beside their replies. It names only the bad blocks and how many calls ran.
     pub(crate) slips: Option<String>,
+    /// The bad blocks of `slips` told as a whole re-ask tells them: nothing of the answer
+    /// ran. A later check that re-asks the answer whole (the thinking cut, a loop, the slip
+    /// limit) tells these beside its own note.
+    pub(crate) unran: Option<String>,
     /// The answer of our own form ended inside a call.
     pub(crate) open: bool,
     /// A native answer cut at the output bound inside a call: its whole calls go out.
@@ -120,37 +129,43 @@ fn ours(raw: &str, d: &Dialect) -> Read {
         blocks.push(hint::report(d, Fault::OtherForm, "", Some(position(d, raw, start, end)), &raw[start..end], rewritten.as_deref()));
     }
     // THE GOOD ONES RUN: the calls that read cleanly are dispatched, the re-ask names the bad
-    let ran = if native.is_some() { 0 } else { crate::tool_parse::calls_of(g, raw).len() };
-    let (bad, slips) = verdict(blocks, ran);
-    Read { text: raw.to_string(), bad, slips, ..Read::default() }
+    let ran = if native.is_some() { 0 } else { crate::tool_parse::calls_of(g, raw).iter().filter(|c| crate::route::acting(c)).count() };
+    let (bad, slips, unran) = verdict(blocks, ran);
+    Read { text: raw.to_string(), bad, slips, unran, ..Read::default() }
 }
 
 /// The reports of an answer's bad blocks as its verdict: the whole answer is re-asked
-/// (`bad`), or, when `ran` of its calls read cleanly and are dispatched, only the bad
-/// blocks are told (`slips`).
-fn verdict(blocks: Vec<String>, ran: usize) -> (Option<String>, Option<String>) {
+/// (`bad`), or, when `ran` acting calls of it read cleanly and are dispatched, only the bad
+/// blocks are told (`slips`), with the same reports as a whole re-ask would tell them
+/// (`unran`).
+fn verdict(blocks: Vec<String>, ran: usize) -> (Option<String>, Option<String>, Option<String>) {
     if blocks.is_empty() {
-        return (None, None);
+        return (None, None, None);
     }
+    let whole = blocks.join("\n\n");
     if ran == 0 {
-        return (Some(blocks.join("\n\n")), None);
+        return (Some(whole), None, None);
     }
-    (None, Some(crate::call_check::ran_reports(blocks, ran).join("\n\n")))
+    (None, Some(crate::call_check::ran_reports(blocks, ran).join("\n\n")), Some(whole))
 }
 
-/// A whole answer the dialect's parser refused, read block by block: each call block from
-/// one start to the next is parsed alone. The prose, the calls that read, and the blocks
-/// that did not (their start, end and fault). When every block reads alone and the parser
-/// still broke over the answer, the break is the last block's (the calls before it run).
-/// `None` when no block reads (the answer is then reported whole, from its first block
-/// start).
+/// A whole answer the dialect's parser refused, read block by block (owner, 2026-12-18:
+/// a good call, a bad one and a good one run both good ones, and the bad one is told).
+/// Each top-level block ([`dialect::top_blocks`]: a call quoted inside a value opens none)
+/// is parsed alone, from its start to the next one's. Only a PARSER BREAK limits what runs
+/// to the calls before it: a block whose end never arrives (its boundaries cannot be read),
+/// or, when every block reads alone and the whole answer still does not, the last block
+/// start before which the answer reads whole — the block told as the break never runs.
+/// The prose, the calls that read, and the blocks that did not (their start, end and
+/// fault). `None` when no call reads (the answer is then reported whole, from its first
+/// block start).
 fn by_block(d: &Dialect, answer: &str, whole: &str) -> Option<(String, Vec<dialect::Call>, Vec<(usize, usize, String)>)> {
-    let starts = (d.starts)(answer);
-    let first = *starts.first()?;
+    let (blocks, broken) = dialect::top_blocks(d, answer);
+    let first = blocks.first().map(|b| b.0).or(broken)?;
     let mut prose = answer[..first].to_string();
     let (mut calls, mut faults) = (Vec::new(), Vec::new());
-    for (i, &at) in starts.iter().enumerate() {
-        let end = starts.get(i + 1).copied().unwrap_or(answer.len());
+    for (i, &(at, _)) in blocks.iter().enumerate() {
+        let end = blocks.get(i + 1).map(|b| b.0).or(broken).unwrap_or(answer.len());
         match (d.parse)(&answer[at..end]) {
             Ok((p, cs)) => {
                 prose.push_str(&p);
@@ -159,8 +174,14 @@ fn by_block(d: &Dialect, answer: &str, whole: &str) -> Option<(String, Vec<diale
             Err(fault) => faults.push((at, end, fault)),
         }
     }
-    if faults.is_empty() {
-        faults.push((*starts.last()?, answer.len(), whole.to_string()));
+    if let Some(at) = broken {
+        let fault = (d.parse)(&answer[at..]).err().unwrap_or_else(|| whole.to_string());
+        faults.push((at, answer.len(), fault));
+    } else if faults.is_empty() {
+        // every block reads alone: the break is where the answer stops reading whole
+        let (at, (p, cs)) = blocks.iter().rev().find_map(|&(s, _)| (d.parse)(&answer[..s]).ok().map(|r| (s, r)))?;
+        let fault = (d.parse)(&answer[at..]).err().unwrap_or_else(|| whole.to_string());
+        (prose, calls, faults) = (p, cs, vec![(at, answer.len(), fault)]);
     }
     (!calls.is_empty()).then_some((prose, calls, faults))
 }
@@ -229,6 +250,7 @@ fn theirs(raw: &str, d: &Dialect, bound: bool) -> Read {
     r.text = unguarded(&r.text, pair);
     r.bad = r.bad.map(|b| unguarded(&b, pair));
     r.slips = r.slips.map(|b| unguarded(&b, pair));
+    r.unran = r.unran.map(|b| unguarded(&b, pair));
     r
 }
 
@@ -268,10 +290,14 @@ fn theirs_guarded(raw: &str, d: &Dialect, bound: bool) -> Read {
     let (prose, own) = crate::call_check::other_form(d, &prose);
     blocks.extend(own);
     let mut good: Vec<dialect::Call> = Vec::new();
+    let mut ran = 0usize;
     for c in calls {
         match tool_call(g, &c) {
             Err(reason) => blocks.push(refused(d, &c, &reason, None)),
-            Ok(_) => good.push(c),
+            Ok(t) => {
+                ran += usize::from(crate::route::acting(&t));
+                good.push(c);
+            }
         }
     }
     blocks.extend(crate::call_check::check(&prose, 0, d));
@@ -283,9 +309,9 @@ fn theirs_guarded(raw: &str, d: &Dialect, bound: bool) -> Read {
         text.push_str(&crate::stream_parts::unsent_line(tail));
     }
     // every report reaches the model in its own form (owner, 2026-12-03: one form per context)
-    let (bad, slips) = verdict(blocks, good.len());
+    let (bad, slips, unran) = verdict(blocks, ran);
     let told = |r: String| crate::model_format::map::in_dialect(d, &r);
-    Read { text, bad: bad.map(told), slips: slips.map(told), open: false, cut: tail.is_some() }
+    Read { text, bad: bad.map(told), slips: slips.map(told), unran: unran.map(told), open: false, cut: tail.is_some() }
 }
 
 /// A cut answer of a native dialect: (the prose before the cut call, the whole calls

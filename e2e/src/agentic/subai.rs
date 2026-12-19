@@ -365,7 +365,12 @@ pub fn key_lines_ok(records: &Map<String, Value>, made: &[String], prov_bundle: 
 /// can straddle the hour boundary).
 #[must_use]
 pub fn hour_values() -> Vec<i64> {
-    let h = i64::from(chrono::Local::now().hour());
+    hour_values_at(i64::from(chrono::Local::now().hour()))
+}
+
+/// [`hour_values`] at local hour `h` (0-23): the right value this hour and the last.
+#[must_use]
+pub fn hour_values_at(h: i64) -> Vec<i64> {
     let mut v = vec![h * MULTIPLIER, ((h - 1).rem_euclid(24)) * MULTIPLIER];
     v.sort_unstable();
     v.dedup();

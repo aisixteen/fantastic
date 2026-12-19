@@ -107,7 +107,12 @@ fn a_tool_that_is_not_one_is_refused_by_name() {
 
 #[test]
 fn a_wrapped_call_is_refused() {
-    let raw = format!("<tool_call>\n{}\n</tool_call>", send("a", json!({"type": "status"})));
+    let raw = format!(
+        "{}\n{}\n{}",
+        crate::dialect::written::opener(crate::dialect::written::NATIVE_ID),
+        send("a", json!({"type": "status"})),
+        crate::dialect::written::closer(crate::dialect::written::NATIVE_ID)
+    );
     let r = read(&raw, of(DEFAULT));
     assert!(r.bad.is_some(), "a call inside a wrapper is not dispatched");
 }
@@ -133,7 +138,8 @@ fn a_native_answer_is_stored_in_our_form() {
 #[test]
 fn a_native_answer_that_does_not_parse_is_reported_whole() {
     let d = of("qwen3");
-    let r = read("<tool_call>\n<function=send>\n<parameter=routing", d);
+    let cut = format!("{}\n{{\"name\": \"send\", \"arguments\": {{\"routing\"", crate::dialect::written::opener(crate::dialect::written::NATIVE_ID));
+    let r = read(&cut, d);
     assert!(r.bad.is_some() || r.open, "{r:?}");
 }
 

@@ -489,6 +489,8 @@ impl HookLog {
 struct Hooked {
     log: Arc<HookLog>,
     raises: bool,
+    /// `on_shutdown` never finishes (a teardown that hangs).
+    hangs: bool,
 }
 
 crate::stand_in_verbs!(hooked_verbs { InnerV "inner" {  }, NopeV "nope" {  }, OuterV "outer" {  }, PingV "ping" {  }, TestV "test" {  }, TickV "tick" {  } });
@@ -529,6 +531,9 @@ impl crate::Handler for Hooked {
         _k: &Arc<Kernel>,
     ) -> Result<(), crate::bundle::BundleError> {
         self.log.push(&format!("shutdown:{}", agent_id.0));
+        if self.hangs {
+            std::future::pending::<()>().await;
+        }
         if self.raises {
             return Err("hook blew up".into());
         }
@@ -545,12 +550,17 @@ impl crate::Handler for Hooked {
 }
 
 async fn hooked_tree(log: &Arc<HookLog>, raises: bool) -> Arc<Kernel> {
+    hooked_tree_of(log, raises, false).await
+}
+
+async fn hooked_tree_of(log: &Arc<HookLog>, raises: bool, hangs: bool) -> Arc<Kernel> {
     let mut kernel = Kernel::new();
     kernel.bundles.register(
         "hooked.tools",
         Hooked {
             log: Arc::clone(log),
             raises,
+            hangs,
         },
     );
     let kernel = Arc::new(kernel);
@@ -644,6 +654,24 @@ async fn shutdown_never_falls_back_to_on_delete() {
         .await;
     kernel.shutdown().await;
     assert!(log.read().is_empty(), "{:?}", log.read());
+}
+
+/// #1153: the `on_shutdown` hooks share ONE limit, so hung hooks cannot push a stop past
+/// its budget; every hook is still reached, children before their parent.
+#[tokio::test(start_paused = true)]
+async fn hung_shutdown_hooks_share_one_limit() {
+    let log = Arc::new(HookLog::default());
+    let kernel = hooked_tree_of(&log, false, true).await;
+    let t0 = tokio::time::Instant::now();
+    kernel.shutdown().await;
+    let took = t0.elapsed();
+    let walk = std::time::Duration::from_secs_f64(crate::kernel::SHUTDOWN_VERB_TIMEOUT);
+    // the root's flush_pending, then a walk of three hung hooks: one limit for the walk
+    assert!(took <= walk * 2, "{took:?}");
+    let order = log.read();
+    for id in ["leaf", "mid", "kernel_state"] {
+        assert!(order.contains(&format!("shutdown:{id}")), "{order:?}");
+    }
 }
 
 #[tokio::test]
@@ -942,4 +970,15 @@ async fn pruning_without_a_store_removes_nothing() {
 #[test]
 fn the_kernel_declares_its_verbs() {
     assert!(!crate::declared::kernel_verbs().is_empty());
+}
+
+/// #1153: the stop's limits, each at its worst, sum to the 120 s budget: the quiet, the
+/// settle, three flush steps of 30 s, the walk and the host's checkpoint.
+#[test]
+fn the_stop_limits_sum_to_the_budget() {
+    use crate::kernel::{FLUSH_STEP_TIMEOUT, QUIET_TIMEOUT, SETTLE_TIMEOUT, SHUTDOWN_VERB_TIMEOUT, STOP_BUDGET};
+    assert_eq!(FLUSH_STEP_TIMEOUT, 30.0, "a flush step gets 30 s");
+    let steps = std::time::Duration::from_secs_f64(FLUSH_STEP_TIMEOUT * 3.0 + SHUTDOWN_VERB_TIMEOUT * 2.0);
+    assert_eq!(QUIET_TIMEOUT + SETTLE_TIMEOUT + steps, STOP_BUDGET);
+    assert!(crate::kernel::INTERACTIVE_QUIET < QUIET_TIMEOUT);
 }

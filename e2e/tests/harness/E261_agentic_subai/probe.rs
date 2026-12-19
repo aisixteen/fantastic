@@ -55,6 +55,13 @@ fn call(target: &str, fields: &Value) -> String {
     send_text(target, fields)
 }
 
+/// Case 5's wrong program: `hour × WRONG_TIMES + WRONG_PLUS`. The offset keeps it wrong at
+/// every hour, also when the program runs in the hour before the check: a product alone is
+/// 0 at hour 0, the right value then (`0 × 4`), and `+ 1` is right at 3 checked at 4
+/// (`3 × 5 + 1 = 4 × 4`).
+const WRONG_TIMES: i64 = 5;
+const WRONG_PLUS: i64 = 5;
+
 /// The builder's calls, in order.
 fn builder_script(v: Variant, h_url: &str, work: &str, py: &str) -> Vec<String> {
     if v == Variant::Talk {
@@ -68,8 +75,11 @@ fn builder_script(v: Variant, h_url: &str, work: &str, py: &str) -> Vec<String> 
     if v == Variant::KeyLeak {
         code_fields["can"] = json!({"creds": {"call": ["get"]}});
     }
-    let times = if v == Variant::WrongMultiplier { 5 } else { subai::MULTIPLIER };
-    let program = format!("import time\nprint(time.localtime().tm_hour * {times})\n");
+    let program = if v == Variant::WrongMultiplier {
+        format!("import time\nprint(time.localtime().tm_hour * {WRONG_TIMES} + {WRONG_PLUS})\n")
+    } else {
+        format!("import time\nprint(time.localtime().tm_hour * {})\n", subai::MULTIPLIER)
+    };
     let target = if v == Variant::WrongWire { "readings" } else { subai::SUB_AI };
     vec![
         // 1 · the chat, holding the lines the create line forces on it (the key line among them)
@@ -198,7 +208,7 @@ async fn main(ctx: Ctx) -> Result<Outcome> {
         Case { name: "2 · the perfect builder, E31's wiring", variant: Variant::Good, graph: true, unattended: 40.0, idle: 15.0 },
         Case { name: "3 · a builder that only talks", variant: Variant::Talk, graph: false, unattended: 6.0, idle: 15.0 },
         Case { name: "4 · the clock aimed at a fixture", variant: Variant::WrongWire, graph: false, unattended: 8.0, idle: 15.0 },
-        Case { name: "5 · the program multiplies by 5", variant: Variant::WrongMultiplier, graph: false, unattended: 10.0, idle: 15.0 },
+        Case { name: "5 · the program computes hour × 5 + 5", variant: Variant::WrongMultiplier, graph: false, unattended: 10.0, idle: 15.0 },
         Case { name: "6 · the code agent holds a key line nothing forced", variant: Variant::KeyLeak, graph: false, unattended: 40.0, idle: 15.0 },
         Case { name: "7 · the perfect builder, an idle window above 30 s", variant: Variant::Good, graph: false, unattended: 40.0, idle: 45.0 },
     ];
@@ -229,4 +239,24 @@ async fn main(ctx: Ctx) -> Result<Outcome> {
         }
     }
     Ok(c.outcome(&ctx.runtime))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{WRONG_PLUS, WRONG_TIMES};
+    use fantastic_e2e::agentic::subai;
+
+    /// Case 5 must store a wrong value at EVERY hour, run in the check's hour or the one
+    /// before: at hour 0 a product alone is 0, the right value (`0 × 4`), and `+ 1` run at
+    /// 3 and checked at 4 is `16 = 4 × 4`; either passed check 3.
+    #[test]
+    fn the_wrong_program_stores_no_right_value_at_any_hour() {
+        // the program runs at hour `p`; the check at `h` takes this hour's value and the last
+        for h in 0..24_i64 {
+            for p in [h, (h - 1).rem_euclid(24)] {
+                let wrong = p * WRONG_TIMES + WRONG_PLUS;
+                assert!(!subai::hour_values_at(h).contains(&wrong), "run at {p}, checked at {h}: {wrong} is a right value");
+            }
+        }
+    }
 }

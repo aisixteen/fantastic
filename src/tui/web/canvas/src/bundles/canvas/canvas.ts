@@ -30,6 +30,7 @@ import {
   moveToOf,
   planOf,
   presetsOf,
+  groupPresetOf,
   pressedOf,
   refitOf,
   remade,
@@ -872,6 +873,7 @@ export async function mountCanvas(o: CanvasOptions): Promise<void> {
     land,
     redraw: draw,
     tell: (marks: unknown) => bus.post(SIDEBAR_TOPIC, { type: "groups", marks }),
+    group: async () => groupPresetOf(await presets()),
   });
 
   // THE DROP (#134, #135): tree rows dragged onto the canvas land where they are

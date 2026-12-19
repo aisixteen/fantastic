@@ -544,6 +544,91 @@ fn a_new_row_first_sent_in_anchor_form_counts_as_a_fold() {
     );
 }
 
+/// A synthetic run through every part form and every move the counters know: bodies
+/// folded, recalled and refolded again, a thought recalled and refolded, a recall reply
+/// refolded, a prompt that changes once, a row dropped by a compaction. Each request's
+/// full list is walked back from the deltas and must equal the list built, with the
+/// digest, the bytes and the counts the script says.
+#[test]
+fn a_synthetic_run_through_every_form_replays_from_its_deltas_to_the_scripted_counts() {
+    use crate::row_attrs::{apply, build, digest};
+    let row = |id: i64, form: &str, text: &str| entry("row", Some(id), Some(form), text);
+    let sys = |prompt: &str| {
+        vec![
+            entry("system_text", None, None, "sys"),
+            entry("prompt_file", None, None, prompt),
+            entry("verb_docs", None, None, "docs"),
+        ]
+    };
+    // (rows, prompt file text, new input), and the counts expected AFTER the request
+    #[allow(clippy::type_complexity)]
+    let script: Vec<(Vec<Value>, &str, [u64; 3])> = vec![
+        // 1: two bodies whole
+        (vec![row(1, "whole", "big one"), row(2, "whole", "big two")], "P1", [0, 0, 0]),
+        // 2: body 1 folded to an anchor, a thought row appears under its marker
+        (vec![row(1, "anchor", "a1"), row(2, "whole", "big two"), row(3, "thought", "t3 whole")], "P1", [1, 0, 0]),
+        // 3: body 1 recalled whole (a recall reply row 4 arrives whole)
+        (vec![row(1, "whole", "big one"), row(2, "whole", "big two"), row(3, "thought", "t3 whole"), row(4, "whole", "recall reply")], "P1", [1, 1, 0]),
+        // 4: body 1 refolded, recall reply 4 refolded (whole -> anchor)
+        (vec![row(1, "anchor", "a1"), row(2, "whole", "big two"), row(3, "thought", "t3 whole"), row(4, "anchor", "a4")], "P1", [3, 1, 0]),
+        // 5: body 1 recalled a second time, the thought reduced to its anchor (a refold)
+        (vec![row(1, "whole", "big one"), row(2, "whole", "big two"), row(3, "anchor", "t3 anchor"), row(4, "anchor", "a4")], "P1", [3, 2, 1]),
+        // 6: the thought anchor is cut (anchor -> cut: a refold); the prompt file changes once
+        (vec![row(1, "whole", "big one"), row(2, "whole", "big two"), row(3, "cut", "t3 cut"), row(4, "anchor", "a4")], "P2", [3, 2, 2]),
+        // 7: a compaction drops rows 1 and 2
+        (vec![row(3, "cut", "t3 cut"), row(4, "anchor", "a4")], "P2", [3, 2, 2]),
+        // 8: a large reply arrives already folded
+        (vec![row(3, "cut", "t3 cut"), row(4, "anchor", "a4"), row(5, "anchor", "a5")], "P2", [4, 2, 2]),
+    ];
+    let mut prev: Option<crate::row_attrs::PrevRequest> = None;
+    let mut walked: Vec<Value> = Vec::new();
+    let mut bytes: std::collections::BTreeMap<String, u64> = Default::default();
+    let mut last_prompt = "";
+    for (i, (rows, prompt, counts)) in script.iter().enumerate() {
+        let mut full = sys(prompt);
+        full.extend(rows.iter().cloned());
+        full.push(entry("new_input", None, None, &format!("input {i}")));
+        let id = 100 + i as i64;
+        let (parts, totals, next) = build(prev.as_ref(), None, id, full.clone());
+        // THE WALK: the list rebuilt from the previous one and the delta
+        walked = apply(&walked, &parts);
+        assert_eq!(walked, full, "request {i}: {parts}");
+        assert_eq!(parts["digest"], json!(digest(&full)), "request {i}");
+        // BYTES per part, summed by the walk
+        for p in &full {
+            *bytes.entry(p["part"].as_str().unwrap().to_string()).or_default() += p["bytes"].as_u64().unwrap();
+        }
+        assert_eq!(totals["bytes"], json!(bytes), "request {i}");
+        assert_eq!(totals["requests"], json!(i + 1));
+        assert_eq!(
+            [totals["folds"].as_u64().unwrap(), totals["recalls"].as_u64().unwrap(), totals["refolds"].as_u64().unwrap()],
+            *counts,
+            "request {i}: {totals}"
+        );
+        if i > 0 {
+            // CHURN: only the prompt file's own part changes in the delta, and only once
+            let changed: Vec<&Value> = parts["change"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|c| c["part"] != "row" && c["part"] != "new_input")
+                .collect();
+            if *prompt != last_prompt {
+                assert_eq!(changed.len(), 1, "{parts}");
+                assert_eq!(changed[0]["part"], "prompt_file", "{parts}");
+            } else {
+                assert!(changed.is_empty(), "{parts}");
+            }
+        }
+        if i == 6 {
+            let dropped: Vec<&Value> = parts["drop"].as_array().unwrap().iter().collect();
+            assert_eq!(dropped.len(), 2, "{parts}");
+        }
+        last_prompt = prompt;
+        prev = Some(next);
+    }
+}
+
 #[test]
 fn a_pass_is_priced_from_the_serving_providers_prices_and_never_as_zero() {
     use crate::row_attrs::{cost, cost_value, PassCost, Running};
@@ -794,6 +879,18 @@ async fn the_totals_of_a_scripted_run_validate_against_the_request_and_the_provi
             .count();
         assert_eq!(parts as usize + 2 * (system - 1), sent, "request {i}");
         assert_eq!(list.last().unwrap()["part"], "new_input");
+    }
+    // A SWITCH DROPS NOTHING: the first request after a change of provider or model
+    // carries the same parts (by hash), in order, as the one before it, plus the new ones
+    for pair in lists.windows(2) {
+        let keep = |l: &[Value]| -> Vec<Value> {
+            l.iter()
+                .filter(|p| p["part"] != "new_input")
+                .map(|p| json!([p["part"], p["ref"], p["hash"]]))
+                .collect()
+        };
+        let (before, after) = (keep(&pair[0].1), keep(&pair[1].1));
+        assert_eq!(after[..before.len()], before[..], "a part changed across a switch");
     }
     assert_eq!(answers[0]["attributes"]["parts"]["full"], json!(true));
     assert!(answers[1..]

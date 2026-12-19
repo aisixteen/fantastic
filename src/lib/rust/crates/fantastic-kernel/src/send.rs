@@ -891,11 +891,14 @@ impl Kernel {
                     secret: (!marks.is_empty()).then(|| marks.as_ref().clone()),
                     outcome: None,
                 };
+                // INTENT FIRST (#1153), AND NO WAIT: the call row is in the row table
+                // (RAM, in this same synchronous step) before the call acts; the call then
+                // acts at once. The flusher persists the row in the background; a store
+                // that is down or full holds no call, its rows stay in RAM until it takes them.
                 let _ = self.rows_put_exec(
                     &target.id,
                     Some(execution_id),
                     crate::rows::ExecRow::Call(Box::new(call)),
-                    None,
                 );
             }
         }
@@ -1247,26 +1250,10 @@ impl Kernel {
         // verb). A settle owed to nobody is its row alone.
         let reply_verb = !has_then && recipient.as_ref().is_some_and(|r| self.declares_reply(r));
         let owes = has_then || reply_verb;
-        let (dead, settle_row, wait) = self.stamp_call_rows(execution_id, pid, &out, &target.id);
-        // RELEASED once its rows are in the store: the flusher hands the joiners
-        // the outcome then; a settle that waits for nothing was released already
-        // CUT BY THE STOP: the kernel stopped before the row was stored — the
-        // caller is answered an error, never the sealed success
-        let cut = match wait {
-            Some(stored) => stored.await.is_err(),
-            None => false,
-        };
-        if cut {
-            let out = self.abandon_settle(execution_id);
-            let owed = deliver::Owed {
-                pid: execution_id,
-                target: target.id.clone(),
-                verb,
-                recipient: reply_verb.then_some(recipient).flatten(),
-                settle_row: None,
-            };
-            return (out, Some(owed));
-        }
+        // RELEASED AT ONCE (#1153: no call waits for the store): the joiners are handed
+        // the outcome now; the call and settle rows are in RAM, and the flusher stores
+        // them in the background
+        let (dead, settle_row) = self.stamp_call_rows(execution_id, pid, &out, &target.id);
         // A dead ending is ANNOUNCED — `on_deadletter` — because nothing retries
         // it on its own: someone has to look.
         if let Some(dead) = dead {
@@ -1305,7 +1292,7 @@ impl Kernel {
             caller: caller.as_ref().map(|o| o.0.clone()),
             payload: Arc::clone(&payload),
         };
-        let _ = self.rows_put_exec(&target.id, Some(pid), row, None);
+        let _ = self.rows_put_exec(&target.id, Some(pid), row);
         let (reply, status, _no_body) = self
             .run_dispatch(
                 target,
@@ -1438,31 +1425,24 @@ impl Kernel {
     /// POINTS, both optional keys by truthiness). ON THE ROOT: a settle is
     /// KERNEL bookkeeping; `settled` names the target.
     ///
-    /// Answers `(dead, settle row, wait)`: the dead letter still to be announced
+    /// Answers `(dead, settle row)`: the dead letter still to be announced
     /// when the outcome is one (failed / timed_out / cancelled), read off the
     /// ledger before the settle row exists (a flush that lands it may forget
-    /// the execution); the settle
-    /// row's id — once its delivery ran, a `delivered` row naming it is appended
-    /// ([`Self::finish`]), the settle row is never touched; and, on a STARTED
-    /// kernel (outside its own flush), what tells the settle the store accepted
-    /// the batch holding the settle row and so the call row (put before it):
-    /// the flusher releases the execution then ([`Self::release_settle`]).
-    /// `None` = nothing to wait for: it is RELEASED here, BEFORE its settle row
-    /// is put, so a flush that takes that row finds it released and forgets it.
+    /// the execution); and the settle row's id — once its delivery ran, a
+    /// `delivered` row naming it is appended ([`Self::finish`]), the settle row is
+    /// never touched. The execution is RELEASED here ([`Self::release_settle`]),
+    /// BEFORE its settle row is put: NO CALL WAITS FOR THE STORE (#1153); the rows
+    /// are in RAM and the flusher stores them in the background.
     fn stamp_call_rows(
         &self,
         exec: i64,
         pid: Option<TaskId>,
         out: &Outcome,
         target: &AgentId,
-    ) -> (
-        Option<crate::executions::Deadletter>,
-        Option<i64>,
-        Option<tokio::sync::oneshot::Receiver<()>>,
-    ) {
+    ) -> (Option<crate::executions::Deadletter>, Option<i64>) {
         let Some(pid) = pid else {
             self.release_settle(exec);
-            return (None, None, None);
+            return (None, None);
         };
         let mut stamp = Map::new();
         stamp.insert("status".to_string(), Value::from(out.status.as_str()));
@@ -1493,39 +1473,19 @@ impl Kernel {
         // that lands it may forget the execution
         let dead = crate::ledger::is_dead(out.status)
             .then(|| self.deadletter(pid.get(), out, out.attempts));
-        let (mut row, mut wait) = (None, None);
+        // RELEASED NOW, BEFORE ITS SETTLE ROW IS PUT (#1153: nothing waits for the
+        // store), so a flush that takes that row finds it released and forgets it
+        self.release_settle(exec);
         let Some(root) = self.root() else {
-            self.release_settle(exec);
-            return (dead, None, None);
+            return (dead, None);
         };
-        {
-            let settle = crate::rows::SettleRow {
-                parent: pid.get(),
-                settled: settled.0,
-                outcome: crate::ledger::stored_outcome(out, named, crate::jsonsafe::BodyAs::Len),
-                attempts: out.attempts,
-            };
-            // nothing is durable while no flusher runs (before the start, after
-            // the stop); a call the flush's own store write awaits cannot wait
-            // for that flush
-            let (release, stored) = if self.flushing() && !flush_write() {
-                let (done, stored) = tokio::sync::oneshot::channel();
-                (Some(crate::rows::Release { exec: pid.get(), done }), Some(stored))
-            } else {
-                self.release_settle(exec);
-                (None, None)
-            };
-            match self.rows_put_exec(&root.id, None, crate::rows::ExecRow::Settle(settle), release) {
-                Ok(id) => {
-                    row = Some(id);
-                    wait = stored;
-                }
-                // no row, nothing to wait for: released now
-                Err(_) if stored.is_some() => self.release_settle(exec),
-                Err(_) => {}
-            }
-        }
-        (dead, row, wait)
+        let settle = crate::rows::SettleRow {
+            parent: pid.get(),
+            settled: settled.0,
+            outcome: crate::ledger::stored_outcome(out, named, crate::jsonsafe::BodyAs::Len),
+            attempts: out.attempts,
+        };
+        (dead, self.rows_put_exec(&root.id, None, crate::rows::ExecRow::Settle(settle)).ok())
     }
 
     /// Run ONE dispatch as a registered, killable task and await it — the unit
@@ -2342,9 +2302,8 @@ impl Drop for SettleOnDrop {
             .recipient
             .take()
             .filter(|r| self.kernel.declares_reply(r));
-        // released once its rows are in the store, as any settle (one that
-        // waits for nothing was released already)
-        let (dead, row, wait) = self.kernel.stamp_call_rows(self.execution_id, pid, &out, &self.target);
+        // released now, as any settle: nothing waits for the store
+        let (dead, row) = self.kernel.stamp_call_rows(self.execution_id, pid, &out, &self.target);
         if let Ok(rt) = tokio::runtime::Handle::try_current() {
             let kernel = Arc::clone(&self.kernel);
             let owed = deliver::Owed {
@@ -2355,14 +2314,6 @@ impl Drop for SettleOnDrop {
                 recipient,
             };
             rt.spawn(async move {
-                if let Some(stored) = wait {
-                    if stored.await.is_err() {
-                        let out = kernel.abandon_settle(owed.pid);
-                        let owed = deliver::Owed { settle_row: None, ..owed };
-                        kernel.finish(Some(owed), out, None, None).await;
-                        return;
-                    }
-                }
                 if let Some(dead) = dead {
                     kernel.announce_deadletter(dead).await;
                 }

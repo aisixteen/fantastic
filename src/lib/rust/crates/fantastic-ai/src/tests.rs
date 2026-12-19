@@ -258,9 +258,17 @@ pub(crate) fn script(
 }
 
 /// The `done` call, as a Qwen 3 model writes it.
-pub(crate) const H_DONE: &str = "<tool_call>\n{\"name\": \"done\", \"arguments\": {}}\n</tool_call>";
+pub(crate) fn h_done() -> String {
+    crate::dialect::written::done(crate::dialect::written::NATIVE_ID)
+}
 /// A call of that form no tool takes: an extra argument beside `routing` and `payload`.
-pub(crate) const H_BAD: &str = "<tool_call>\n{\"name\": \"send\", \"arguments\": {\"routing\": {\"target_id\": \"notes\"}, \"payload\": {\"type\": \"read\"}, \"extra\": 1}}\n</tool_call>";
+pub(crate) fn h_bad() -> String {
+    crate::dialect::written::call(
+        crate::dialect::written::NATIVE_ID,
+        "send",
+        json!({"routing": {"target_id": "notes"}, "payload": {"type": "read"}, "extra": 1}),
+    )
+}
 
 /// A call in our form from the old flat arguments: for a `send`, the routing names beside
 /// `payload` are its `routing`.
@@ -5320,7 +5328,7 @@ fn the_chat_declares_its_verbs_each_with_what_it_does() {
             "context_clear",
             "context_fold",
             "context_forget",
-            "fork",
+            "subagent",
             "mark",
             "fork_points",
             "watch",
@@ -6906,9 +6914,9 @@ mod stall;
 /// A `send` with `force` (#1103).
 #[path = "tests_force.rs"]
 mod force;
-/// What a chat passes on to a chat it creates (#1192).
-#[path = "tests_carry.rs"]
-mod carry;
+/// `subagent`: a child made as a copy of its parent (#1196).
+#[path = "tests_subagent.rs"]
+mod subagent;
 /// The repeat check (#1192).
 #[path = "tests_repeat.rs"]
 mod repeat;
@@ -7074,6 +7082,8 @@ async fn an_unclosed_thought_with_a_call_does_not_dispatch() {
 
 // ─── the call checker through the agent ───────
 
+use crate::dialect::written::NATIVE_ID as NATIVE;
+
 /// The last message pass `n` was sent, as text.
 fn last_content(s: &MockScript, n: usize) -> String {
     s.request_messages(n)
@@ -7083,8 +7093,13 @@ fn last_content(s: &MockScript, n: usize) -> String {
         .to_string()
 }
 
-const E59_ANSWER: &str =
-    "I'll look at the files agent.\n<tool_call>\n<function=send>\n<parameter=routing>{\"target_id\": \"files\"}</parameter>\n</function>";
+/// A call of the `qwen3coder` dialect cut before the end of its block.
+fn e59_answer() -> String {
+    use crate::dialect::written::{call, closer};
+    let whole = call("qwen3coder", "send", json!({"routing": {"target_id": "files"}}));
+    let cut = whole.trim_end().strip_suffix(closer("qwen3coder").as_str()).unwrap_or(&whole).trim_end().to_string();
+    format!("I'll look at the files agent.\n{cut}")
+}
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_broken_call_is_reported_instead_of_the_no_call_reminder() {
@@ -7092,7 +7107,7 @@ async fn a_broken_call_is_reported_instead_of_the_no_call_reminder() {
     let (kernel, backend) = mk_kernel(&tmp, "cc_a").await;
     let s = script(
         &backend,
-        vec![pass(E59_ANSWER), pass("{\"name\":\"done\",\"arguments\":{}}")],
+        vec![pass(e59_answer()), pass("{\"name\":\"done\",\"arguments\":{}}")],
         Duration::ZERO,
     );
     let _ = crate::tests::settled(&kernel, fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
@@ -7113,8 +7128,10 @@ async fn a_broken_call_is_reported_instead_of_the_no_call_reminder() {
     assert!(nxt.contains("{\"name\":\"send\",\"arguments\":{\"routing\":{\"target_id\":\"agent id\"}"), "{nxt}");
 }
 
-/// A broken call beside a good one (#1252): the good one runs, and the batch carries the
-/// report of the broken one alone.
+/// A broken call beside a good one (#1252): the good one runs, and the model is told of the
+/// broken one alone. The report is this layer's own message, stored before the good call
+/// goes out, so it wakes the next pass; the good call's reply is a message of its own that
+/// lands when it lands, in that pass or a later one.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_broken_call_beside_a_good_one_fails_the_attempt() {
     let tmp = TempDir::new().unwrap();
@@ -7126,6 +7143,7 @@ async fn a_broken_call_beside_a_good_one_fails_the_attempt() {
             pass(format!(
                 "{good}\n{{\"name\":\"send\",\"arguments\":{{oops}}}}"
             )),
+            pass("{\"name\":\"done\",\"arguments\":{}}"),
             pass("{\"name\":\"done\",\"arguments\":{}}"),
         ],
         Duration::ZERO,
@@ -7139,14 +7157,17 @@ async fn a_broken_call_beside_a_good_one_fails_the_attempt() {
         .result;
     assert!(until_passes(&s, 2).await, "the re-ask did not come");
     let batch = s.request(1);
-    assert!(batch.contains("kernel reflect"), "{batch}");
     assert!(batch.contains("[malformed call — the other calls ran]"), "{batch}");
     assert!(batch.contains("The other call of this answer ran"), "{batch}");
+    // the good call ran: its reply reaches the model, on whichever pass it woke
+    let replied = until_request(&s, |m| Value::Array(m.to_vec()).to_string().contains("kernel reflect")).await;
+    assert!(replied, "the good call's reply never reached the model: {}", s.request(s.passes_served() - 1));
 }
 
 /// A bad block beside a good call, pass after pass (#1252): each slip counts toward
-/// `CALL_RETRIES`; the one past it stops the pass, so the provider is asked `1 + CALL_RETRIES`
-/// times and never again.
+/// `CALL_RETRIES`, and the one past it (`1 + CALL_RETRIES` slips in a row) stops the pass:
+/// nothing of that answer runs. Which message wakes each pass is the chain's: a slip's
+/// report is a message that may land after a reply that wakes the next pass.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_slip_in_every_pass_counts_toward_the_retries() {
     let tmp = TempDir::new().unwrap();
@@ -7163,16 +7184,95 @@ async fn a_slip_in_every_pass_counts_toward_the_retries() {
         .remove(0)
         .result;
     assert!(until_passes(&s, n).await, "the passes did not come");
-    // the passes of the slips ran their good calls and told only the bad block, each time
-    assert_eq!(s.request(n - 1).matches("[malformed call — the other calls ran]").count(), n - 1);
-    // the pass past the retries is the harness stop: a later wake-up (a reply landing) finds
-    // its reason in the history
-    if s.passes_served() > n {
-        assert!(s.request(n).contains("attempts in a row wrote malformed calls"), "{}", s.request(n));
-    }
+    let rows = fantastic_kernel::test_support::as_agent(
+        backend.clone(),
+        crate::memory::store_call(&backend, &kernel, json!({"type": "read"})),
+    )
+    .await
+    .expect("store read")["rows"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    // the answers in order: `CALL_RETRIES` slips in a row, each kept with its good call run,
+    // then the harness stop in place of the next one
+    let answers: Vec<&str> = rows
+        .iter()
+        .filter(|r| r["role"] == json!("assistant") && r.get("kind").is_none_or(Value::is_null))
+        .filter_map(|r| r["content"].as_str())
+        .collect();
+    let reason = crate::model_format::fill(crate::model_format::texts::STOP_REASON, &[("n", &n.to_string())]);
+    assert!(answers.len() >= n, "{answers:?}");
+    assert!(answers[..n - 1].iter().all(|a| *a == slip), "{answers:?}");
+    assert!(answers[n - 1].contains(&reason), "the slip past the retries stops the pass: {answers:?}");
+    // the stop tells its bad block as unran: nothing of that answer ran
+    let stop = rows
+        .iter()
+        .find(|r| r["kind"] == json!("trace") && r["event"] == json!("stop"))
+        .unwrap_or_else(|| panic!("no stop event: {rows:?}"));
+    assert_eq!(stop["reason"].as_str(), Some(reason.as_str()), "{stop}");
+    let errors = stop["errors"].to_string();
+    assert!(errors.contains("[malformed call — nothing ran]") && !errors.contains("the other calls ran"), "{errors}");
+    // each slip before it told the model its bad block: a message of its own, stored
+    let told = rows.iter().filter(|r| r["content"].as_str().is_some_and(|c| c.contains("[malformed call — the other calls ran]"))).count();
+    assert!(told >= n - 1, "{rows:?}");
 }
 
-/// #188 end to end: a valid call wrapped in `<tool_call>` is NOT dispatched, the
+/// A `keep` beside a broken call (#1252): a note is no call that ran, so the re-ask names
+/// the broken call — never the bare no-call reminder in its place.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_broken_call_beside_only_a_keep_is_reported() {
+    let tmp = TempDir::new().unwrap();
+    let (kernel, backend) = mk_kernel(&tmp, "cc_k").await;
+    let keep = crate::tests::call_text("keep", json!({"of": [1], "summary": "the point"}).as_object().expect("an object"));
+    let s = script(
+        &backend,
+        vec![pass(format!("{keep}\n{{\"name\":\"send\",\"arguments\":{{oops}}}}")), pass("{\"name\":\"done\",\"arguments\":{}}")],
+        Duration::ZERO,
+    );
+    let _ = crate::tests::settled(&kernel, fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+            backend.clone(),
+            json!({"type": "send", "client_id": "cli", "text": "go"}),
+        )]))
+        .await
+        .remove(0)
+        .result;
+    assert!(until_passes(&s, 2).await, "the re-ask did not come");
+    let nxt = last_content(&s, 1);
+    assert!(nxt.starts_with("[malformed call — nothing ran] line 2, col 1:"), "{nxt}");
+}
+
+/// A chat whose record leaves `line_summary` off writes one beside a good call (#1252): the
+/// good call runs, and the unoffered call is told once — by the reader's report, which the
+/// router does not repeat.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_unoffered_line_summary_beside_a_call_is_told_once() {
+    let tmp = TempDir::new().unwrap();
+    let (kernel, backend) = mk_kernel(&tmp, "cc_l").await;
+    let good = call_envelope("kernel", json!({"type": "reflect", "tree": "none"}), None);
+    let line = crate::tests::call_text("line_summary", json!({"text": "reading"}).as_object().expect("an object"));
+    let answer = format!("{good}\n{line}");
+    let report = crate::model_format::read::read(&answer, crate::model_format::offering(crate::model_format::DEFAULT, false)).slips.expect("the reader tells it");
+    let s = script(&backend, vec![pass(answer), pass("{\"name\":\"done\",\"arguments\":{}}")], Duration::ZERO);
+    let _ = crate::tests::settled(&kernel, fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+            backend.clone(),
+            json!({"type": "send", "client_id": "cli", "text": "go"}),
+        )]))
+        .await
+        .remove(0)
+        .result;
+    assert!(until_passes(&s, 2).await, "the replies did not come");
+    // the notice of this layer's own text: the reader's report, and nothing more about it
+    let notice = s
+        .request_messages(1)
+        .iter()
+        .filter_map(|m| m["content"].as_str().map(str::to_string))
+        .find(|c| c.contains("[malformed call"))
+        .expect("the report is told");
+    let named = |t: &str| t.matches(crate::line_summary::CALL).count();
+    assert_eq!(named(&notice), named(&report), "{notice}");
+}
+
+/// #188 end to end: a valid call wrapped in a native block is NOT dispatched, the
 /// top-level call beside it runs, and the batch carries the wrapper's report.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_wrapped_call_is_not_dispatched_and_the_top_level_one_runs() {
@@ -7182,7 +7282,7 @@ async fn a_wrapped_call_is_not_dispatched_and_the_top_level_one_runs() {
     let s = script(
         &backend,
         vec![
-            pass(format!("<tool_call>{good}</tool_call>\n{good}")),
+            pass(format!("{}{good}{}\n{good}", crate::dialect::written::opener(NATIVE), crate::dialect::written::closer(NATIVE))),
             pass("{\"name\":\"done\",\"arguments\":{}}"),
         ],
         Duration::ZERO,
@@ -7217,7 +7317,7 @@ async fn an_empty_wrapper_is_reported_by_name_not_only_reminded() {
     let s = script(
         &backend,
         vec![
-            pass("<tool_call>\n<function_calls>\n<function_calls>\n</function_calls>"),
+            pass(format!("{o}\n{o}\n{o}\n", o = crate::dialect::written::opener(NATIVE))),
             pass("{\"name\":\"done\",\"arguments\":{}}"),
         ],
         Duration::ZERO,
@@ -7232,7 +7332,7 @@ async fn an_empty_wrapper_is_reported_by_name_not_only_reminded() {
     assert!(until_passes(&s, 2).await, "the report did not come back");
     let nxt = last_content(&s, 1);
     assert!(!nxt.contains("[no call was dispatched]"), "{nxt}");
-    assert!(nxt.contains("`<tool_call>` holds no call"), "{nxt}");
+    assert!(nxt.contains(&format!("`{}` holds no call", crate::dialect::written::opener(NATIVE))), "{nxt}");
     assert!(
         nxt.contains("If it is finished, end the chain explicitly: {\"name\":\"done\",\"arguments\":{}}"),
         "{nxt}"
@@ -7403,7 +7503,8 @@ async fn a_peer_cannot_mark_its_message_a_notice() {
 
 /// ONE CALL FORM (#528): a send written without `<routing>` (`title`, `type` and the
 /// verb's arguments directly in the call) is refused by the parser, with the routing
-/// form; nothing reaches the target. The send beside it, in the routing form, runs.
+/// form; nothing reaches the target. The send after it, in the routing form, runs (a bad
+/// block ends nothing, #1252).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_inline_send_is_refused_and_nothing_reaches_the_target() {
     struct Store(Arc<std::sync::Mutex<Vec<String>>>);

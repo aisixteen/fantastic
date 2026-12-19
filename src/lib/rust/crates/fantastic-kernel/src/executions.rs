@@ -57,19 +57,29 @@ struct Inner {
     /// `start` (`settle_cut`): each still to be told to its caller and
     /// its target (the flags), which take them with `Kernel::take_cut`.
     cut: Vec<(CutCall, bool, bool)>,
+    /// THE REPLACEMENT SETTLE ROWS not stored yet (#1153): put for a settle row the
+    /// store refused on its own. One that is refused too is not replaced again.
+    replaced: HashSet<i64>,
+    /// THE ID BOUND KNOWN WRITTEN (#1153): the root's records were flushed while the
+    /// reserved bound was this. A row of an id at or past it is not stored before the
+    /// flusher writes the bound again ([`Kernel::secure_bound`]).
+    durable_bound: i64,
 }
 
-/// What a dead letter cut by a restart says: the process that ran the call stopped
-/// before it settled, so no reply will come.
+/// What a dead letter cut by a restart says: OUTCOME UNKNOWN. The process that ran
+/// the call was killed before its settle was stored; the call may have run (its
+/// reply may even have been delivered), and its result is not stored.
 #[must_use]
 pub fn cut_by_restart() -> String {
     crate::refusal::text("cut_by_restart", &[])
 }
 
 /// A CALL CUT BY A RESTART: its `call` row is in the store and no `settle` row is,
-/// so it was in flight when the previous process stopped and died with it. `start`
-/// settles it `cancelled` (a dead letter, announced like any); the agents it
-/// concerns read it once with [`Kernel::take_cut`].
+/// so the previous process stopped before its result was stored. `start` settles it
+/// `failed` with [`cut_by_restart`] — outcome unknown, never `cancelled`: the store
+/// cannot tell a call whose reply was delivered from one cut mid-run, and either may
+/// have run (#1153). A dead letter, announced like any; the agents it concerns read
+/// it once with [`Kernel::take_cut`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CutCall {
     /// The execution id: the pid its reply tag and the dead letter carry.
@@ -165,7 +175,68 @@ impl Kernel {
             if crate::send::state_quiet() {
                 self.mark_record_dirty(&root.id);
             }
+            // the flusher writes the new bound now, not at the record writer's debounce
+            // (#1153): a row of the new block is not stored before it is written
+            self.exec.wake.notify_one();
         }
+    }
+
+    /// THE RESERVED ID BOUND IS WRITTEN BEFORE A ROW PAST THE LAST WRITTEN ONE IS STORED
+    /// (#1153). Run by the flush, ahead of its batches: when a new block was reserved
+    /// since the bound was last written, the root's pending records are flushed now (not
+    /// at the record writer's debounce), so a kill never lets an id the store holds be
+    /// handed out again. The bound is marked saved only when the root's write LANDED:
+    /// a write the store refused, or one cut by the limit, is an error here, and the
+    /// record writer queues the root again (it is cancel-safe), so the next try writes
+    /// it. The bound the flush covers, or why it was not written (the flush then
+    /// stores nothing, and the flusher retries).
+    ///
+    /// ONLY THE ROOT'S WRITE GATES THE BOUND: another record that did not land (a folder
+    /// its store refuses) is said in the log and queued again by the record writer, and
+    /// the rows are stored all the same.
+    ///
+    /// THE BOUND MARKED IS THE ROOT'S OWN `next_id`: a mint reserves a block under the rows
+    /// lock and puts it on the root just after, so a flush running between the two would
+    /// find the root clean and mark a bound the root does not hold. The root's value (never
+    /// above the reserved one) is what its write carries.
+    ///
+    /// THE BOUND MARKED IS THE ONE THE ROOT'S LANDED WRITE CARRIED: `update` changes the meta
+    /// before it queues the root's write, so a flush between the two finds the new value
+    /// and nothing queued. The record writer keeps the `next_id` each landed write carried
+    /// (read before the write), and that is what is marked; a later value is written by the
+    /// next flush.
+    async fn secure_bound(self: &Arc<Self>) -> Result<i64, Value> {
+        let reserved = self.rows.id_reserved();
+        let Some(root) = self.root() else {
+            return Ok(reserved);
+        };
+        let on_root = root.meta.read().expect("meta poisoned").get("next_id").and_then(Value::as_i64);
+        let bound = on_root.map_or(reserved, |b| b.min(reserved));
+        if bound <= self.exec.lock().durable_bound {
+            return Ok(bound);
+        }
+        if let Some(bundle) = root.handler_module.as_deref().and_then(|hm| self.bundles.get(hm)) {
+            let write = crate::send::with_shutdown(bundle.flush_pending(&root.id, self));
+            match Self::bounded(crate::send::FLUSH_WRITE.scope(true, write)).await {
+                Some(Ok(())) => {}
+                Some(Err(e)) if self.record_write_failed(&root.id) => {
+                    crate::elog!("  [kernel] the reserved id bound was not written: {e}");
+                    return Err(Value::from(e.to_string()));
+                }
+                Some(Err(e)) => {
+                    crate::elog!("  [kernel] the reserved id bound was written; {e}");
+                }
+                None => {
+                    crate::elog!("  [kernel] the reserved id bound was not written in {} s", crate::kernel::FLUSH_STEP_TIMEOUT);
+                    return Err(Value::from(crate::refusal::TIMEOUT));
+                }
+            }
+        }
+        let landed = if self.storage.is_in_memory() { None } else { self.record_landed_next_id(&root.id) };
+        let bound = landed.map_or(bound, |l| l.min(bound));
+        let mut st = self.exec.lock();
+        st.durable_bound = st.durable_bound.max(bound);
+        Ok(bound)
     }
 
     /// Append one EXECUTION row (`agent` = the agent it is about); mint its id
@@ -173,22 +244,24 @@ impl Kernel {
     /// kernel is the only allocator. Bookkeeping from above, never gated. Wakes
     /// the flusher. Returns the id.
     pub fn rows_put(&self, agent: &AgentId, row: Row) -> Result<i64, String> {
-        self.rows_put_exec(agent, None, ExecRow::Open(row), None)
+        self.rows_put_exec(agent, None, ExecRow::Open(row))
     }
 
-    /// [`Self::rows_put`] of a typed row (`id`: its pre-minted id). Never waits:
-    /// the queue is unbounded. `release`: the settle waiting for
-    /// this row to reach the store (its commit window starts now).
-    pub(crate) fn rows_put_exec(
-        &self,
-        agent: &AgentId,
-        id: Option<i64>,
-        row: ExecRow,
-        release: Option<crate::rows::Release>,
-    ) -> Result<i64, String> {
+    /// THE ROW TAIL ([`crate::rows::RowStore::subscribe`]): every execution row still in
+    /// RAM with `id > after`, then every row as it is put. A reader that falls behind
+    /// catches up from RAM or this kernel's store ([`crate::rows::RowTail::recv_row`]).
+    #[must_use]
+    pub fn tail_rows(self: &Arc<Self>, after: i64) -> crate::rows::RowTail {
+        self.rows.subscribe(after, Arc::downgrade(self))
+    }
+
+    /// [`Self::rows_put`] of a typed row (`id`: its pre-minted id). Never waits: the
+    /// row is in RAM when this returns, and the flusher (woken here) stores it in the
+    /// background. Nothing waits for the store (#1153).
+    pub(crate) fn rows_put_exec(&self, agent: &AgentId, id: Option<i64>, row: ExecRow) -> Result<i64, String> {
         // the row event is built only when a tap would read it
         let digest = self.state_wanted().then(|| row.digest());
-        let (rid, bound) = self.rows.put_exec(agent, id, row, release)?;
+        let (rid, bound) = self.rows.put_exec(agent, id, row)?;
         self.persist_bound(bound);
         self.exec.wake.notify_one();
         if let Some(mut digest) = digest {
@@ -210,26 +283,6 @@ impl Kernel {
                 j(Outcome::clone(&out));
             }
         }
-    }
-
-    /// A settle the stop cut before its rows were stored is never released as
-    /// the success it sealed: its caller, and every joiner, is ANSWERED with an
-    /// error saying so. Hands that error back for the caller to deliver.
-    pub(crate) fn abandon_settle(&self, exec: i64) -> Arc<Outcome> {
-        let out = Outcome::refused(crate::refusal::refusal(
-            crate::refusal::DRAINING,
-            crate::refusal::text("executions.abandoned", &[]),
-        ));
-        for j in self.ledger.take_joiners(exec) {
-            j(out.clone());
-        }
-        Arc::new(out)
-    }
-
-    /// Does the flusher run — started, and not yet stopped? Only then can a
-    /// row reach the store, and only then does a settle wait for it.
-    pub(crate) fn flushing(&self) -> bool {
-        self.exec.lock().flusher_task.is_some()
     }
 
     /// Has `kernel_start` run?
@@ -384,16 +437,27 @@ impl Kernel {
             patch.insert("next_id".to_string(), Value::from(self.rows.id_reserved()));
             self.update(&root.id, patch);
         }
+        // THE BLOCK IS ON DISK BEFORE ANY ROW OF IT IS STORED (#1153): the flusher starts
+        // below, so a kill right after the start finds the bound written, and the next
+        // boot never hands out an id the store holds.
+        // a bound not written is said in the log; the start goes on
+        let _ = self.secure_bound().await;
         {
             let mut st = self.exec.lock();
             st.store_id = Some(store.id.clone());
             st.started = true;
         }
+        // a block reserved since the bound went to the root (a reservation before the start
+        // puts nothing on the root) goes to it now, so its rows are not held for good
+        let reserved = self.rows.id_reserved();
+        let on_root = root.meta.read().expect("meta poisoned").get("next_id").and_then(Value::as_i64);
+        if on_root.is_none_or(|b| b < reserved) {
+            self.persist_bound(Some(reserved));
+        }
         let k = Arc::clone(self);
         let tid = self.spawn_keepalive_task(&root.id, "flush_executions", async move {
             k.flusher().await;
         });
-        self.rows.accept_waiting();
         self.exec.lock().flusher_task = Some(tid);
         self.exec.wake.notify_one();
         // WHAT THE PREVIOUS PROCESS LEFT IN FLIGHT becomes a dead letter now, before
@@ -433,11 +497,10 @@ impl Kernel {
     /// is on the way of a write that succeeds, and no producer ever waits: the
     /// queue is unbounded. A refused write is retried after
     /// [`RETRY_AFTER_REFUSAL`] while rows are held: they never leave RAM unwritten,
-    /// and the settles waiting for them keep waiting.
+    /// and no call waits for them (#1153).
     ///
     /// A REFUSAL STALLS, said once per episode: the first refused write is
-    /// logged as a stall (the settles waiting for its rows wait; no producer
-    /// does), the retries are silent, and the write that lands again says how
+    /// logged as a stall (its rows stay in RAM; no call waits), the retries are silent, and the write that lands again says how
     /// long the stall lasted.
     async fn flusher(self: Arc<Self>) {
         let mut stalled: Option<(tokio::time::Instant, u64)> = None;
@@ -451,7 +514,7 @@ impl Kernel {
                 match (out.get("error"), stalled.as_mut()) {
                     (Some(e), None) => {
                         crate::elog!(
-                            "  [kernel] STALL: the store {} refuses the execution rows ({e}); the settles waiting for them wait, retried every {} ms",
+                            "  [kernel] STALL: the store {} refuses the execution rows ({e}); they stay in RAM, retried every {} ms",
                             self.store_id().map_or_else(String::new, |s| quote_str(&s.0)),
                             RETRY_AFTER_REFUSAL.as_millis(),
                         );
@@ -510,6 +573,13 @@ impl Kernel {
         // what is held NOW, in ONE batch: rows put while this runs go to the next
         // flush, so a flush ends however busy the kernel is
         let upto = self.rows.next_id();
+        let bound = match self.secure_bound().await {
+            Ok(b) => b,
+            Err(e) => return json!({"flushed": 0, "error": e}),
+        };
+        // ONLY ROWS UNDER THE WRITTEN BOUND ARE STORED (#1153): a row of a block the root
+        // does not hold on disk yet stays held until a later flush writes the block
+        let upto = if self.started() && !self.storage.is_in_memory() { upto.min(bound) } else { upto };
         let (mut flushed, mut pruned) = (0, 0);
         loop {
             match self.flush_batch(&store, upto).await {
@@ -532,9 +602,14 @@ impl Kernel {
     /// A ROW THE STORE ALREADY HOLDS IS WRITTEN (#860 8.4). A write that landed
     /// though its answer did not (cut, timed out) leaves rows in RAM that the store
     /// holds, and every later `append` of them is refused for good (an id twice):
-    /// the flusher would retry forever and every settle behind them would wait,
-    /// stalling the kernel. So a refused batch asks the store which of its rows it
-    /// holds; those leave RAM as written, and the rest go in the next batch.
+    /// the flusher would retry forever and every row behind them would stay in RAM. So a refused batch asks the store which of its rows it
+    /// holds; those leave RAM as written, and the rest go in the next batch. A batch the
+    /// store refuses and holds none of is retried once, then written row by row. A row
+    /// refused while a LATER row is taken was refused on its own: it is DEAD-LETTERED (logged,
+    /// and it leaves RAM; nothing waits for it, its call acted and settled already). The rows refused after the last
+    /// one taken stay held, as do all when the store takes none (a store down or full part
+    /// way through): the flusher retries them, and a row that lands after them shows which
+    /// was refused on its own.
     async fn flush_batch(
         self: &Arc<Self>,
         store: &Arc<crate::agent::Agent>,
@@ -547,61 +622,154 @@ impl Kernel {
             return Ok(None);
         }
         // each row's id, whether it is a call, and what its settle closes
-        let mut rows: Vec<(i64, bool, Option<i64>)> = Vec::with_capacity(held.len());
-        let mut batch: Vec<Value> = Vec::with_capacity(held.len());
-        for (id, h) in held {
-            rows.push((id, h.row().is_call(), h.row().settles()));
-            batch.push(Value::Object(h.render_stored(id)));
-        }
-        let mut payload = Map::new();
-        payload.insert("type".to_string(), Value::from("append"));
-        payload.insert("rows".to_string(), Value::Array(batch));
-        // nothing of this write is published on the state stream
-        // and no call it makes waits for a flush (this one is it)
-        let write = self.bookkeeping(store, Value::Object(payload), None);
-        let write = crate::send::FLUSH_WRITE.scope(true, write);
-        let out = crate::send::STATE_QUIET.scope(true, write).await;
-        let refused = crate::refusal::is_refused(&out.result);
-        if out.status != Status::Completed || refused {
+        let mut rows: Vec<(i64, bool, Option<i64>)> = held
+            .iter()
+            .map(|(id, h)| (*id, h.row().is_call(), h.row().settles()))
+            .collect();
+        // THE RENDERED BATCH GOES TO THE STORE, NOTHING KEEPS A COPY (#1153): each
+        // write renders it and hands it over, so once the store took it no rendered
+        // row is left with the flush, and a retry renders again from the held rows
+        let render = |held: &[(i64, Arc<crate::rows::Held>)]| -> Vec<Value> {
+            held.iter().map(|(id, h)| Value::Object(h.render_stored(*id))).collect()
+        };
+        let mut dead: HashSet<i64> = HashSet::new();
+        // a refused settle row's id: (its execution, the agent it settled, its attempts)
+        let mut refused_settles: HashMap<i64, (i64, Option<String>, u32)> = HashMap::new();
+        if let Err(first) = self.append_rows(store, render(&held)).await {
             let all: Vec<i64> = rows.iter().map(|r| r.0).collect();
             let there = self.held_by_store(&all).await;
-            if there.is_empty() {
-                return Err(out.result);
+            if !there.is_empty() {
+                crate::elog!(
+                    "  [kernel] the store {} already holds {} of the {} execution rows it refused: written",
+                    quote_str(&store.id.0),
+                    there.len(),
+                    all.len(),
+                );
+                rows.retain(|r| there.contains(&r.0));
+            } else if self.append_rows(store, render(&held)).await.is_err() {
+                // RETRIED, STILL REFUSED (#860): the rows go one by one. A store that takes
+                // none is down, and the rows stay held (a stall); a row it refuses while it
+                // takes a LATER one was refused ON ITS OWN, and only it is dead-lettered with
+                // a line in the log: the kernel goes on. What it refuses after the last row it
+                // takes (a store that fills up part way) stays held for the next flush.
+                if rows.len() < 2 {
+                    return Err(first);
+                }
+                let mut refused: Vec<(i64, Value)> = Vec::new();
+                let mut kept = Vec::with_capacity(rows.len());
+                for (row, (id, h)) in rows.iter().zip(&held) {
+                    let one = h.render_stored(*id);
+                    match self.append_rows(store, vec![Value::Object(one.clone())]).await {
+                        Ok(()) => kept.push(*row),
+                        Err(e) => {
+                            // what a refused settle row's replacement needs of it
+                            if let Some(exec) = row.2 {
+                                let settled = one.get("settled").and_then(Value::as_str).map(str::to_string);
+                                let attempts = one.get("attempts").and_then(Value::as_u64).map_or(1, |a| u32::try_from(a).unwrap_or(u32::MAX));
+                                refused_settles.insert(row.0, (exec, settled, attempts));
+                            }
+                            refused.push((row.0, e));
+                        }
+                    }
+                }
+                let Some(last) = kept.last().map(|k| k.0) else {
+                    return Err(first);
+                };
+                refused.retain(|(id, _)| *id < last);
+                for (id, e) in &refused {
+                    crate::elog!(
+                        "  [kernel] the store {} refuses execution row {id} on its own ({e}): dead-lettered, the kernel goes on",
+                        quote_str(&store.id.0),
+                    );
+                    dead.insert(*id);
+                }
+                // the dead-lettered rows leave RAM with the written ones
+                rows.retain(|r| dead.contains(&r.0) || kept.iter().any(|k| k.0 == r.0));
             }
-            crate::elog!(
-                "  [kernel] the store {} already holds {} of the {} execution rows it refused: written",
-                quote_str(&store.id.0),
-                there.len(),
-                all.len(),
-            );
-            rows.retain(|r| there.contains(&r.0));
         }
+        // the flush lets go of the held rows BEFORE they leave RAM: when the table no
+        // longer holds a row, neither does the flush
+        drop(held);
         let (mut calls, mut ids, mut settled) = (0, Vec::with_capacity(rows.len()), Vec::new());
         for (id, call, settles) in rows {
-            calls += usize::from(call);
+            let stored = !dead.contains(&id);
+            calls += usize::from(call && stored);
             ids.push(id);
-            settled.extend(settles);
+            if stored {
+                settled.extend(settles);
+            }
         }
-        // the rows leave RAM; the settles that waited for them are RELEASED (in
-        // settle-row order); and a settled execution whose settle row landed
-        // leaves the ledger
-        let released = self.rows.remove_many(&ids);
-        for r in released {
-            self.release_settle(r.exec);
-            let _ = r.done.send(());
+        // A SETTLE ROW REFUSED ON ITS OWN IS ONE DEAD LETTER (#1153): a small settle row
+        // takes its place (`failed`, the store refused the record), so the store, `ledger`,
+        // `ack_deadletter`, a restart and a recall by name all read the same dead letter, and
+        // the execution is announced once (`on_deadletter`, with its attempts). A replacement
+        // refused too is not replaced again: its execution leaves the ledger, and a restart or
+        // a recall by name settles the call with no settle row as outcome unknown. A refused
+        // CALL row is said in the log only: its settle lands, and its outcome is the real one.
+        let refused = Outcome::new(None, Status::Failed, json!({"reason": crate::refusal::STORE_REFUSED}));
+        let mut announce: Vec<Deadletter> = Vec::new();
+        let mut lost: Vec<i64> = Vec::new();
+        let mut told: HashSet<i64> = HashSet::new();
+        for (row, (exec, settled_by, attempts)) in refused_settles.into_iter().filter(|(id, _)| dead.contains(id)) {
+            let again = self.exec.lock().replaced.remove(&row);
+            if again {
+                crate::elog!("  [kernel] the replacement settle row {row} of execution {exec} was refused too: the call has no settle row");
+                lost.push(exec);
+                continue;
+            }
+            if !told.insert(exec) {
+                continue;
+            }
+            match self.replace_settle(exec, settled_by, attempts) {
+                Some(rid) => {
+                    self.exec.lock().replaced.insert(rid);
+                }
+                None => lost.push(exec),
+            }
+            announce.push(self.deadletter(exec, &refused, attempts));
         }
-        self.ledger.forget_done(settled);
+        // the rows leave RAM (nothing waited for them: each call acted and settled
+        // already), and a settled execution whose settle row landed, or whose
+        // replacement was refused too, leaves the ledger
+        self.rows.remove_many(&ids);
+        self.ledger.forget_done(settled.into_iter().chain(lost));
         let over = {
             let mut st = self.exec.lock();
+            if !st.replaced.is_empty() {
+                for id in &ids {
+                    if !dead.contains(id) {
+                        st.replaced.remove(id);
+                    }
+                }
+            }
             st.stored_calls += calls;
             self.ledger.cap().is_some_and(|cap| st.stored_calls > cap)
         };
         drop(guard);
+        for dead in announce {
+            self.announce_deadletter(dead).await;
+        }
         let mut pruned = 0;
         if over {
             pruned = self.prune_executions().await;
         }
         Ok(Some((ids.len(), pruned)))
+    }
+
+    /// ONE `append` of rendered `rows` to the store: kernel bookkeeping, silent on the state
+    /// stream, no call of it waits for a flush (this is one). The store's refusal or failure
+    /// as `Err`.
+    async fn append_rows(self: &Arc<Self>, store: &Arc<crate::agent::Agent>, rows: Vec<Value>) -> Result<(), Value> {
+        let mut payload = Map::new();
+        payload.insert("type".to_string(), Value::from("append"));
+        payload.insert("rows".to_string(), Value::Array(rows));
+        let write = self.bookkeeping(store, Value::Object(payload), None);
+        let write = crate::send::FLUSH_WRITE.scope(true, write);
+        let out = crate::send::STATE_QUIET.scope(true, write).await;
+        if out.status != Status::Completed || crate::refusal::is_refused(&out.result) {
+            return Err(out.result);
+        }
+        Ok(())
     }
 
     /// Of `ids`, the rows the store ALREADY holds under the kernel's key, read
@@ -954,8 +1122,8 @@ impl Kernel {
     /// Bring a flushed execution back into RAM before `send` launches an item that
     /// names it — a caller NAME not held in RAM, or an int id not in the ledger. A
     /// settled one comes back as a DONE entry holding its recorded outcome (dedup
-    /// survives the flush and a restart). A call the previous process left with no
-    /// settle row was settled as a dead letter at `start` (`settle_cut`).
+    /// survives the flush and a restart). A call with no settle row (held or stored)
+    /// and no ledger entry is outcome unknown, as `settle_cut` settles it at `start`.
     pub(crate) async fn recall_executions(self: &Arc<Self>, items: &[Item]) -> Result<(), String> {
         enum Want {
             Name(String),
@@ -995,11 +1163,48 @@ impl Kernel {
             let Some(cid) = call.get("id").and_then(Value::as_i64) else {
                 continue;
             };
-            let mut q = Map::new();
-            q.insert("kinds".to_string(), json!(["settle"]));
-            q.insert("match".to_string(), json!({"parent": cid}));
-            let settles = self.store_read(q).await?;
-            let Some(st) = settles.last() else { continue };
+            // A SETTLE STILL HELD IN RAM is looked for first: a flush stores a row before it
+            // leaves RAM, so one gone from RAM is in the store by the read after
+            let held = self
+                .rows
+                .batch()
+                .into_iter()
+                .rev()
+                .find(|(_, h)| h.row().settles() == Some(cid))
+                .map(|(id, h)| h.render_stored(id));
+            let st = match held {
+                Some(st) => st,
+                None => {
+                    let mut q = Map::new();
+                    q.insert("kinds".to_string(), json!(["settle"]));
+                    q.insert("match".to_string(), json!({"parent": cid}));
+                    match self.store_read(q).await?.pop() {
+                        Some(st) => st,
+                        None => {
+                            // A STORED CALL WITH NO SETTLE ROW AND NO LEDGER ENTRY is outcome
+                            // unknown (#1153), as a restart's cut settles it: a start that could
+                            // not read the store, a call older than the window it reads, a
+                            // settle the store refused. Never a new run under its name.
+                            let (Some(root), Some(target), Some(attempts)) = (
+                                self.root(),
+                                call.get("agent").and_then(Value::as_str),
+                                call.get("attempts").and_then(Value::as_u64),
+                            ) else {
+                                continue;
+                            };
+                            if call.get("internal").and_then(Value::as_bool) == Some(true) {
+                                continue;
+                            }
+                            let attempts = u32::try_from(attempts).unwrap_or(u32::MAX);
+                            if let Some(dead) = self.settle_unknown(&root.id, cid, call, target, attempts) {
+                                self.announce_deadletter(dead).await;
+                            }
+                            continue;
+                        }
+                    }
+                }
+            };
+            let st = &st;
             let oc = st
                 .get("outcome")
                 .and_then(Value::as_object)
@@ -1021,9 +1226,10 @@ impl Kernel {
     }
 
     /// SETTLE WHAT A RESTART CUT: every stored `call` row with no `settle` row (and
-    /// unknown to this process's ledger) was in flight when the previous process
-    /// stopped. Nothing can answer it any more, so it settles `cancelled` with
-    /// [`cut_by_restart`] — a dead letter like any: listed by `ledger`, announced
+    /// unknown to this process's ledger) had no result stored when the previous
+    /// process stopped. It may have run, so it settles `failed` with
+    /// [`cut_by_restart`] (outcome unknown, not `cancelled`); a resend under its name
+    /// joins this settle and never runs it again — a dead letter like any: listed by `ledger`, announced
     /// (`on_deadletter`), retired by `ack_deadletter`, prunable once acked — and is
     /// kept for its caller and its target to read once ([`Kernel::take_cut`]). A
     /// store that refuses the read is named in the log; the start goes on.
@@ -1097,27 +1303,10 @@ impl Kernel {
                 continue;
             }
             let attempts = u32::try_from(attempts).unwrap_or(u32::MAX);
-            let named = call.get("named").and_then(Value::as_bool) == Some(true);
-            let out = Outcome::new(
-                Some(TaskId(id)),
-                Status::Cancelled,
-                json!({"error": cut_by_restart()}),
-            );
-            let kept = crate::ledger::stored_outcome(&out, named, crate::jsonsafe::BodyAs::Len);
-            let mut settle = Map::new();
-            settle.insert("kind".to_string(), Value::from("settle"));
-            settle.insert("parent".to_string(), Value::from(id));
-            settle.insert("settled".to_string(), Value::from(target));
-            settle.insert("outcome".to_string(), kept.clone());
-            settle.insert("attempts".to_string(), Value::from(attempts));
-            if let Err(e) = self.rows_put(&root.id, settle) {
-                crate::elog!("  [kernel] the cut call {id} could not be settled: {e}");
+            let Some(dead) = self.settle_unknown(&root.id, id, call, target, attempts) else {
                 continue;
-            }
-            if let Value::Object(kept) = &kept {
-                self.ledger.put_settled(id, call, kept, attempts);
-            }
-            self.announce_deadletter(self.deadletter(id, &out, attempts)).await;
+            };
+            self.announce_deadletter(dead).await;
             let caller = call
                 .get("caller")
                 .and_then(Value::as_str)
@@ -1138,6 +1327,55 @@ impl Kernel {
                 to_caller,
                 true,
             ));
+        }
+    }
+
+    /// OUTCOME UNKNOWN (#1153): settle the stored call `id` that has no settle row and no
+    /// ledger entry `failed` with [`cut_by_restart`] — in the ledger (so a name resolves
+    /// to it and a resend joins it, never runs it again) and as a settle row put for the
+    /// store. Its dead letter, or `None` when the ledger already holds it (another recall
+    /// settled it) or it is not a call row.
+    fn settle_unknown(&self, root: &AgentId, id: i64, call: &Row, target: &str, attempts: u32) -> Option<Deadletter> {
+        let named = call.get("named").and_then(Value::as_bool) == Some(true);
+        let out = Outcome::new(Some(TaskId(id)), Status::Failed, json!({"error": cut_by_restart()}));
+        let kept = crate::ledger::stored_outcome(&out, named, crate::jsonsafe::BodyAs::Len);
+        let Value::Object(kept_map) = &kept else { return None };
+        if !self.ledger.put_settled(id, call, kept_map, attempts) {
+            return None;
+        }
+        let mut settle = Map::new();
+        settle.insert("kind".to_string(), Value::from("settle"));
+        settle.insert("parent".to_string(), Value::from(id));
+        settle.insert("settled".to_string(), Value::from(target));
+        settle.insert("outcome".to_string(), kept);
+        settle.insert("attempts".to_string(), Value::from(attempts));
+        if let Err(e) = self.rows_put(root, settle) {
+            crate::elog!("  [kernel] the cut call {id} could not be settled: {e}");
+        }
+        Some(self.deadletter(id, &out, attempts))
+    }
+
+    /// THE REPLACEMENT of a settle row the store refused on its own (#1153): a small
+    /// settle row of execution `exec`, `failed` with the store's refusal, put for the
+    /// store. Its id, or `None` when no row could be put.
+    fn replace_settle(&self, exec: i64, settled: Option<String>, attempts: u32) -> Option<i64> {
+        let root = self.root()?;
+        let info = self.ledger.info(exec);
+        let named = info.as_ref().is_some_and(|(_, _, n)| n.is_some());
+        let settled = settled.or_else(|| info.map(|(t, _, _)| t.0))?;
+        let out = Outcome::new(Some(TaskId(exec)), Status::Failed, json!({"reason": crate::refusal::STORE_REFUSED}));
+        let mut settle = Map::new();
+        settle.insert("kind".to_string(), Value::from("settle"));
+        settle.insert("parent".to_string(), Value::from(exec));
+        settle.insert("settled".to_string(), Value::from(settled));
+        settle.insert("outcome".to_string(), crate::ledger::stored_outcome(&out, named, crate::jsonsafe::BodyAs::Len));
+        settle.insert("attempts".to_string(), Value::from(attempts));
+        match self.rows_put(&root.id, settle) {
+            Ok(rid) => Some(rid),
+            Err(e) => {
+                crate::elog!("  [kernel] the refused settle row of execution {exec} could not be replaced: {e}");
+                None
+            }
         }
     }
 
@@ -1170,9 +1408,8 @@ impl Kernel {
     /// it, a UI included), or on the root for an operator send. Nothing retries
     /// it; the event is how a person learns there is something to decide.
     ///
-    /// The event is READ NOW ([`Self::deadletter`]) and announced later: a
-    /// settle waiting for the store reads it before the wait, since the flush
-    /// that releases an execution also takes it off the ledger.
+    /// The event is READ NOW ([`Self::deadletter`]) and announced later: the flush
+    /// that stores an execution's settle row also takes it off the ledger.
     pub(crate) async fn announce_deadletter(self: &Arc<Self>, dead: Deadletter) {
         let Deadletter { entry, caller } = dead;
         // STRAIGHT TO THE FANOUT, ungated. Through `emit` it was gated as the current sender, so
@@ -1224,13 +1461,9 @@ impl Kernel {
     /// its final flush).
     ///
     /// Taken BETWEEN BATCHES (under the flush lock), so no batch is half
-    /// written. From then on no settle begins to wait (`flushing()` is false).
-    /// Rows put since the final flush — a settle that began to wait just before
-    /// the stop among them — get ONE more write, and what still waits after it (a
-    /// refused write) is ABANDONED, never released without its rows: the settle
-    /// answers an error (the kernel stopped before the row was stored), and a
-    /// restart cuts it (D2). Nothing is left waiting on a
-    /// flusher that is gone.
+    /// written. Rows put since the final flush get ONE more write; what the store
+    /// still does not take is said in the log (a restart cuts a call whose settle
+    /// row is missing, D2). Nothing ever waited on the flusher.
     pub(crate) async fn stop_flusher(self: &Arc<Self>) {
         let tid = {
             let _batch = self.exec.lock.lock().await;
@@ -1245,11 +1478,9 @@ impl Kernel {
                 crate::elog!("  [kernel] the last execution rows at the stop were refused: {e}");
             }
         }
-        let gone = self.rows.abandon_waiting();
-        if gone > 0 {
-            crate::elog!(
-                "  [kernel] {gone} settle(s) never reached the store before the stop: abandoned (a restart cuts them)"
-            );
+        let left = self.rows.len();
+        if left > 0 {
+            crate::elog!("  [kernel] {left} execution row(s) the store did not take before the stop are lost with this process");
         }
     }
 }
@@ -1306,6 +1537,7 @@ mod a_row_the_store_holds_tests {
     use crate::{AgentId, BundleError, BundleRegistry, Handler, Item, Kernel, Reply};
     use serde_json::{json, Value};
     use std::collections::BTreeMap;
+    use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::{Arc, Mutex};
 
     crate::stand_in_verbs!(strict_store_verbs {
@@ -1326,6 +1558,11 @@ mod a_row_the_store_holds_tests {
         held: Arc<Mutex<BTreeMap<i64, Value>>>,
         /// Refuse every `append` (a store down for good).
         refuse_all: bool,
+        /// Refuse an `append` that holds a row of this kind (a row the store cannot take).
+        poison: Option<&'static str>,
+        /// Refuse an `append` that would hold more rows than this (a disk that fills up);
+        /// `usize::MAX`: no limit.
+        room: Arc<AtomicUsize>,
     }
 
     #[async_trait::async_trait]
@@ -1348,17 +1585,32 @@ mod a_row_the_store_holds_tests {
             let mut held = self.held.lock().unwrap();
             Ok(Some(match call {
                 Call::Read(a) => {
-                    let rows: Vec<Value> = held
+                    // ids ascending, after the `after` id, a page of `limit` with its cursor
+                    let after = a.after.as_ref().and_then(Value::as_i64);
+                    let limit = a.limit.and_then(|l| usize::try_from(l).ok()).unwrap_or(usize::MAX);
+                    let mut rows: Vec<Value> = held
                         .iter()
                         .filter(|(id, _)| a.ids.as_ref().is_none_or(|ids| ids.contains(id)))
+                        .filter(|(id, _)| after.is_none_or(|f| **id > f))
+                        .take(limit.saturating_add(1))
                         .map(|(_, r)| r.clone())
                         .collect();
-                    json!({"rows": rows, "next": null})
+                    let next = (rows.len() > limit).then(|| {
+                        rows.truncate(limit);
+                        rows.last().map_or(Value::Null, |r| r["id"].clone())
+                    });
+                    json!({"rows": rows, "next": next})
                 }
                 Call::Append(a) => {
                     let id = |r: &Value| r["id"].as_i64().unwrap_or(0);
                     if self.refuse_all {
                         return Ok(Some(json!({"error": "append: the disk is full"})));
+                    }
+                    if held.len() + a.rows.len() > self.room.load(Ordering::SeqCst) {
+                        return Ok(Some(json!({"error": "append: the disk is full"})));
+                    }
+                    if let Some(kind) = self.poison.filter(|k| a.rows.iter().any(|r| r["kind"] == *k)) {
+                        return Ok(Some(json!({"error": format!("append: a `{kind}` row cannot be stored")})));
                     }
                     if let Some(twice) = a.rows.iter().map(id).find(|i| held.contains_key(i)) {
                         return Ok(Some(json!({"error": format!("append: row {twice} already exists for this owner")})));
@@ -1381,7 +1633,7 @@ mod a_row_the_store_holds_tests {
     async fn a_refused_batch_whose_rows_the_store_holds_is_written_not_stalled() {
         let held = Arc::new(Mutex::new(BTreeMap::new()));
         let mut reg = BundleRegistry::new();
-        reg.register("strict.store", Strict { held: Arc::clone(&held), refuse_all: false });
+        reg.register("strict.store", Strict { held: Arc::clone(&held), refuse_all: false, poison: None, room: Arc::new(AtomicUsize::new(usize::MAX)) });
         crate::test_support::register_root_loader(&mut reg);
         let k = Arc::clone(&bootstrap(reg, BootstrapOptions::in_memory()).expect("boot").kernel);
         let made = crate::test_support::send_settled(
@@ -1418,7 +1670,7 @@ mod a_row_the_store_holds_tests {
     async fn a_refused_batch_the_store_does_not_hold_stays_in_ram() {
         let held = Arc::new(Mutex::new(BTreeMap::new()));
         let mut reg = BundleRegistry::new();
-        reg.register("strict.store", Strict { held: Arc::clone(&held), refuse_all: true });
+        reg.register("strict.store", Strict { held: Arc::clone(&held), refuse_all: true, poison: None, room: Arc::new(AtomicUsize::new(usize::MAX)) });
         crate::test_support::register_root_loader(&mut reg);
         let k = Arc::clone(&bootstrap(reg, BootstrapOptions::in_memory()).expect("boot").kernel);
         crate::test_support::send_settled(
@@ -1432,9 +1684,321 @@ mod a_row_the_store_holds_tests {
         assert!(!in_ram.is_empty());
         let out = k.flush_executions().await;
         assert!(out.get("error").is_some(), "{out}");
+        // the call answered before its delivery's row was put (nothing waits for the store),
+        // so a row may join RAM meanwhile: every row that was there is still there
         let still: Vec<i64> = k.rows.batch().into_iter().map(|(id, _)| id).collect();
-        assert_eq!(still, in_ram, "nothing left RAM unwritten");
+        assert!(in_ram.iter().all(|id| still.contains(id)), "nothing left RAM unwritten: {in_ram:?} -> {still:?}");
         assert!(held.lock().unwrap().is_empty());
+    }
+
+    /// #860: a batch the store refuses and holds none of is retried, then written row by
+    /// row; the row it refuses on its own is dead-lettered (it leaves RAM, with a line in
+    /// the log) and the rows it takes land: the kernel is not stalled.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_row_the_store_refuses_on_its_own_is_dead_lettered_and_the_rest_land() {
+        let held = Arc::new(Mutex::new(BTreeMap::new()));
+        let mut reg = BundleRegistry::new();
+        reg.register("strict.store", Strict { held: Arc::clone(&held), refuse_all: false, poison: Some("call"), room: Arc::new(AtomicUsize::new(usize::MAX)) });
+        crate::test_support::register_root_loader(&mut reg);
+        let k = Arc::clone(&bootstrap(reg, BootstrapOptions::in_memory()).expect("boot").kernel);
+        crate::test_support::send_settled(
+            &k,
+            vec![Item::new("kernel", json!({"type": "create_agent", "parent_id": "kernel", "handler_module": "strict.store", "id": "memory"}))],
+        )
+        .await;
+        crate::test_support::use_memory_store(&k, &AgentId::from("memory"));
+        for _ in 0..2 {
+            crate::test_support::send_settled(&k, vec![Item::new("memory", json!({"type": "reflect"}))]).await;
+        }
+        let in_ram: Vec<i64> = k.rows.batch().into_iter().map(|(id, _)| id).collect();
+        assert!(in_ram.len() >= 4, "{in_ram:?}");
+        let out = k.flush_executions().await;
+        assert!(out.get("error").is_none(), "the flush is not stalled: {out}");
+        let left: Vec<i64> = k.rows.batch().into_iter().map(|(id, _)| id).collect();
+        assert!(in_ram.iter().all(|id| !left.contains(id)), "every row left RAM: {left:?}");
+        let stored = held.lock().unwrap();
+        assert!(stored.values().all(|r| r["kind"] != "call"), "the refused rows are not in the store");
+        assert!(stored.values().any(|r| r["kind"] == "settle"), "the rows it takes landed: {stored:?}");
+    }
+
+    /// The `on_deadletter` ids `rx` was told, drained.
+    fn told(rx: &mut crate::inbox::InboxReceiver) -> Vec<i64> {
+        let mut out = Vec::new();
+        while let Some(item) = rx.try_recv() {
+            if item.payload["type"] == "on_deadletter" {
+                out.extend(item.payload["id"].as_i64());
+            }
+        }
+        out
+    }
+
+    /// #1153: a settle row the store refuses on its own makes its execution ONE dead
+    /// letter: announced once, with a replacement settle row put in its place. A
+    /// replacement refused too is not replaced again: the execution leaves the ledger
+    /// (it does not stay in RAM for good) and is not announced a second time. Nothing
+    /// waited for the rows: the calls had acted and settled.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_settle_row_refused_on_its_own_is_one_dead_letter_and_a_refused_replacement_is_not_replaced() {
+        let held = Arc::new(Mutex::new(BTreeMap::new()));
+        let k = strict_kernel(Strict { held: Arc::clone(&held), refuse_all: false, poison: Some("settle"), room: Arc::new(AtomicUsize::new(usize::MAX)) }).await;
+        let root = k.root().expect("root").id.clone();
+        let tap = AgentId::from("tap_dead_row");
+        let mut rx = k.ensure_inbox(&tap);
+        assert!(crate::send::as_operator(k.watch(&root, tap.clone())).await.is_none());
+        // (what the set-up left held is not this test's)
+        let before = k.rows.ids();
+        for _ in 0..2 {
+            crate::test_support::send_settled(&k, vec![Item::new("memory", json!({"type": "reflect"}))]).await;
+        }
+        // the first settle is refused while the second call lands after it: on its own
+        let execs: Vec<i64> = k
+            .rows
+            .all()
+            .iter()
+            .filter(|r| r["kind"] == "settle" && r["id"].as_i64().is_some_and(|id| !before.contains(&id)))
+            .filter_map(|r| r["parent"].as_i64())
+            .collect();
+        let first = *execs.first().expect("a settle row is held");
+        let _ = k.flush_executions().await;
+        assert!(!held.lock().unwrap().values().any(|r| r["kind"] == "settle"), "no settle row was stored");
+        let swap: Vec<Value> = k.rows.all().into_iter().filter(|r| r["kind"] == "settle" && r["parent"] == first).map(Value::Object).collect();
+        assert_eq!(swap.len(), 1, "one replacement settle row is held: {swap:?}");
+        assert_eq!(swap[0]["outcome"]["status"], "failed", "{swap:?}");
+        assert!(k.ledger.info(first).is_some(), "the execution stays in the ledger until its replacement is stored");
+        // a later call lands after the replacement, which the store refuses too
+        crate::test_support::send_settled(&k, vec![Item::new("memory", json!({"type": "reflect"}))]).await;
+        let _ = k.flush_executions().await;
+        assert!(
+            !k.rows.all().iter().any(|r| r["kind"] == "settle" && r["parent"] == first),
+            "the refused replacement is not replaced again"
+        );
+        assert!(k.ledger.info(first).is_none(), "the dead-lettered execution left the ledger");
+        let ids = told(&mut rx);
+        assert_eq!(ids.iter().filter(|i| **i == first).count(), 1, "announced once: {ids:?}");
+    }
+
+    /// #1153: a CALL row the store refuses on its own is said in the log only: its settle
+    /// lands and its outcome is the real one, so no `on_deadletter` is announced for it.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_call_row_refused_on_its_own_is_not_announced_as_a_dead_letter() {
+        let held = Arc::new(Mutex::new(BTreeMap::new()));
+        let k = strict_kernel(Strict { held: Arc::clone(&held), refuse_all: false, poison: Some("call"), room: Arc::new(AtomicUsize::new(usize::MAX)) }).await;
+        let root = k.root().expect("root").id.clone();
+        let tap = AgentId::from("tap_dead_call");
+        let mut rx = k.ensure_inbox(&tap);
+        assert!(crate::send::as_operator(k.watch(&root, tap.clone())).await.is_none());
+        for _ in 0..2 {
+            let out = crate::test_support::send_settled(&k, vec![Item::new("memory", json!({"type": "reflect"}))]).await.remove(0);
+            assert_eq!(out.status, crate::Status::Completed, "{}", out.result);
+        }
+        let _ = k.flush_executions().await;
+        assert!(held.lock().unwrap().values().any(|r| r["kind"] == "settle"), "the settle rows landed");
+        assert!(!held.lock().unwrap().values().any(|r| r["kind"] == "call"), "no call row was stored");
+        assert_eq!(told(&mut rx), Vec::<i64>::new(), "a call whose settle landed is no dead letter");
+    }
+
+    /// A kernel on a `Strict` store, with nothing held in RAM yet.
+    async fn strict_kernel(store: Strict) -> Arc<Kernel> {
+        let mut reg = BundleRegistry::new();
+        reg.register("strict.store", store);
+        crate::test_support::register_root_loader(&mut reg);
+        let k = Arc::clone(&bootstrap(reg, BootstrapOptions::in_memory()).expect("boot").kernel);
+        crate::test_support::send_settled(
+            &k,
+            vec![Item::new("kernel", json!({"type": "create_agent", "parent_id": "kernel", "handler_module": "strict.store", "id": "memory"}))],
+        )
+        .await;
+        crate::test_support::use_memory_store(&k, &AgentId::from("memory"));
+        k.flush_executions().await;
+        k
+    }
+
+    /// #860: a store that takes rows and then refuses every one after them (a disk that
+    /// fills up part way) dead-letters nothing: the rows after the last one it took stay
+    /// held in RAM (the flusher stalls on them and retries).
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn rows_refused_after_the_last_one_taken_stay_held() {
+        let held = Arc::new(Mutex::new(BTreeMap::new()));
+        let room = Arc::new(AtomicUsize::new(usize::MAX));
+        let k = strict_kernel(Strict { held: Arc::clone(&held), refuse_all: false, poison: None, room: Arc::clone(&room) }).await;
+        // two rows of room left
+        room.store(held.lock().unwrap().len() + 2, Ordering::SeqCst);
+        let put: Vec<i64> = (0..4).map(|_| probe_put(&k, None)).collect();
+        let out = k.flush_executions().await;
+        assert_eq!(out["flushed"], json!(2), "two rows landed: {out}");
+        assert!(out.get("error").is_some(), "the rest is a stall, not a dead letter: {out}");
+        let left: Vec<i64> = k.rows.batch().into_iter().map(|(id, _)| id).collect();
+        assert_eq!(left, vec![put[2], put[3]], "the rows after the last one taken stay held");
+    }
+
+    /// #860: a reader that lags while the flusher writes the rows it missed to the store
+    /// and takes them out of RAM re-reads them from the store, page by page, then the
+    /// ones RAM still holds: every row, in id order, once.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_lagging_reader_reads_the_flushed_rows_back_from_the_store() {
+        use crate::rows::TAIL_BOUND;
+        let held = Arc::new(Mutex::new(BTreeMap::new()));
+        let k = strict_kernel(Strict { held: Arc::clone(&held), refuse_all: false, poison: None, room: Arc::new(AtomicUsize::new(usize::MAX)) }).await;
+        let mut tail = k.tail_rows(k.rows.next_id() - 1);
+        let probe = |k: &Kernel| {
+            let mut row = serde_json::Map::new();
+            row.insert("kind".to_string(), Value::from("probe"));
+            k.rows_put(&AgentId::from("probe"), row).unwrap()
+        };
+        let mut put: Vec<i64> = (0..3 * TAIL_BOUND + 5).map(|_| probe(&k)).collect();
+        let out = k.flush_executions().await;
+        assert!(out.get("error").is_none(), "{out}");
+        assert!(put.iter().all(|id| !k.rows.contains(*id)), "the flusher took them out of RAM");
+        assert!(put.iter().all(|id| held.lock().unwrap().contains_key(id)), "the store holds them");
+        // and some more while it lags, still in RAM
+        put.extend((0..3).map(|_| probe(&k)));
+        let mut got = Vec::new();
+        while got.len() < put.len() {
+            let next = tokio::time::timeout(std::time::Duration::from_secs(20), tail.recv_row()).await;
+            let (id, row) = next.expect("the tail goes on").expect("the kernel is there");
+            if row.get("kind").and_then(Value::as_str) == Some("probe") {
+                got.push(id);
+            }
+        }
+        assert_eq!(got, put, "every row, in id order, once");
+    }
+
+    /// A `probe` row put by `probe`, under its pre-minted `id` if given.
+    fn probe_put(k: &Kernel, id: Option<i64>) -> i64 {
+        let mut row = serde_json::Map::new();
+        row.insert("kind".to_string(), Value::from("probe"));
+        k.rows_put_exec(&AgentId::from("probe"), id, crate::rows::ExecRow::Open(row)).unwrap()
+    }
+
+    /// The id of the next `probe` row the tail yields.
+    async fn next_probe(tail: &mut crate::rows::RowTail) -> i64 {
+        loop {
+            let next = tokio::time::timeout(std::time::Duration::from_secs(20), tail.recv_row()).await;
+            let (id, row) = next.expect("the tail goes on").expect("the kernel is there");
+            if row.get("kind").and_then(Value::as_str) == Some("probe") {
+                return id;
+            }
+        }
+    }
+
+    /// #860: a catch-up whose store read fails skips nothing: it stays where it was, and
+    /// each row put is the wake-up that reads again; once the store answers, every row
+    /// missed comes, in id order, then the rows put meanwhile.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_failed_store_read_skips_nothing_and_the_next_put_reads_again() {
+        use crate::rows::TAIL_BOUND;
+        use futures_util::FutureExt;
+        let held = Arc::new(Mutex::new(BTreeMap::new()));
+        let k = strict_kernel(Strict { held: Arc::clone(&held), refuse_all: false, poison: None, room: Arc::new(AtomicUsize::new(usize::MAX)) }).await;
+        let mut tail = k.tail_rows(k.rows.next_id() - 1);
+        let mut put: Vec<i64> = (0..2 * TAIL_BOUND + 5).map(|_| probe_put(&k, None)).collect();
+        let out = k.flush_executions().await;
+        assert!(out.get("error").is_none(), "{out}");
+        let mut got = Vec::new();
+        for _ in 0..TAIL_BOUND {
+            got.push(next_probe(&mut tail).await);
+        }
+        // the store is not there: the rows it missed cannot be read back
+        k.use_store(&AgentId::from("gone"));
+        assert!(tail.recv_row().now_or_never().is_none(), "the read failed: nothing skipped, it waits");
+        put.push(probe_put(&k, None));
+        assert!(tail.recv_row().now_or_never().is_none(), "a put reads again; still failing, nothing skipped");
+        k.use_store(&AgentId::from("memory"));
+        put.push(probe_put(&k, None));
+        while got.len() < put.len() {
+            got.push(next_probe(&mut tail).await);
+        }
+        assert_eq!(got, put, "every row, in id order, once");
+    }
+
+    /// #860: a tail that lags AGAIN during a catch-up, and whose store read then fails, does
+    /// not stall for good: it reads every row its channel holds into the catch-up, is sent
+    /// rows again, and the next row put once the store is back wakes it to read again.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_tail_that_lags_again_while_its_store_read_fails_resumes_at_the_next_put() {
+        use crate::rows::TAIL_BOUND;
+        use futures_util::FutureExt;
+        let held = Arc::new(Mutex::new(BTreeMap::new()));
+        let k = strict_kernel(Strict { held: Arc::clone(&held), refuse_all: false, poison: None, room: Arc::new(AtomicUsize::new(usize::MAX)) }).await;
+        let mut tail = k.tail_rows(k.rows.next_id() - 1);
+        let mut put: Vec<i64> = (0..2 * TAIL_BOUND + 5).map(|_| probe_put(&k, None)).collect();
+        let out = k.flush_executions().await;
+        assert!(out.get("error").is_none(), "{out}");
+        // the channel, then the first row of the catch-up: its first page was read
+        let mut got = Vec::new();
+        for _ in 0..=TAIL_BOUND {
+            got.push(next_probe(&mut tail).await);
+        }
+        // the catch-up is under way, and the tail lags again: its channel fills
+        put.extend((0..TAIL_BOUND + 3).map(|_| probe_put(&k, None)));
+        assert_eq!(k.rows.tail_backlog(), vec![(TAIL_BOUND, true)], "the channel is full and the tail lags again");
+        // the store is not there: the rest of the catch-up cannot be read
+        k.use_store(&AgentId::from("gone"));
+        // every failed read takes one row of the channel: read on until the reader waits
+        // (no co-op budget: it would stop this part way)
+        while let Some(Some((id, row))) = tokio::task::unconstrained(tail.recv_row()).now_or_never() {
+            if row.get("kind").and_then(Value::as_str) == Some("probe") {
+                got.push(id);
+            }
+        }
+        assert_eq!(k.rows.tail_backlog(), vec![(0, false)], "the channel was read into the catch-up, and the tail is sent rows again");
+        k.use_store(&AgentId::from("memory"));
+        put.push(probe_put(&k, None));
+        while got.len() < put.len() {
+            got.push(next_probe(&mut tail).await);
+        }
+        assert_eq!(got, put, "every row, in id order, once");
+    }
+
+    /// #860: a row whose pre-minted id lies inside a catch-up, put after the catch-up began
+    /// and flushed before its page was read, is yielded once: from the page, not again from
+    /// the channel, however many rows the catch-up yields in between.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_row_put_late_inside_a_catch_up_is_yielded_once() {
+        use crate::rows::TAIL_BOUND;
+        use futures_util::FutureExt;
+        let held = Arc::new(Mutex::new(BTreeMap::new()));
+        let k = strict_kernel(Strict { held: Arc::clone(&held), refuse_all: false, poison: None, room: Arc::new(AtomicUsize::new(usize::MAX)) }).await;
+        let mut tail = k.tail_rows(k.rows.next_id() - 1);
+        let mut put: Vec<i64> = (0..2 * TAIL_BOUND + 10).map(|_| probe_put(&k, None)).collect();
+        // minted while the tail lags, past the first page of the catch-up; put later
+        let late = k.mint_id();
+        put.push(late);
+        put.extend((0..3 * TAIL_BOUND).map(|_| probe_put(&k, None)));
+        let out = k.flush_executions().await;
+        assert!(out.get("error").is_none(), "{out}");
+        // what the channel holds, then the first row of the catch-up: it began
+        let mut got = Vec::new();
+        for _ in 0..=TAIL_BOUND {
+            got.push(next_probe(&mut tail).await);
+        }
+        // put now (the tail no longer lags: it goes in the channel too), and stored
+        assert_eq!(probe_put(&k, Some(late)), late);
+        let out = k.flush_executions().await;
+        assert!(out.get("error").is_none(), "{out}");
+        while got.len() < put.len() {
+            got.push(next_probe(&mut tail).await);
+        }
+        assert_eq!(got, put, "every row, in id order");
+        assert!(tail.recv_row().now_or_never().is_none(), "the late row is not yielded twice");
+    }
+
+    /// #1153: a block reserved since the bound was last written is written by the flush
+    /// before any of its rows is stored.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn the_flush_writes_a_newly_reserved_bound_before_its_rows() {
+        let held = Arc::new(Mutex::new(BTreeMap::new()));
+        let k = strict_kernel(Strict { held, refuse_all: false, poison: None, room: Arc::new(AtomicUsize::new(usize::MAX)) }).await;
+        assert_eq!(k.exec.lock().durable_bound, k.rows.id_reserved());
+        let before = k.rows.id_reserved();
+        while k.rows.id_reserved() == before {
+            k.mint_id();
+        }
+        assert!(k.exec.lock().durable_bound < k.rows.id_reserved(), "a new block, not written yet");
+        probe_put(&k, None);
+        let out = k.flush_executions().await;
+        assert!(out.get("error").is_none(), "{out}");
+        assert_eq!(k.exec.lock().durable_bound, k.rows.id_reserved(), "the bound was written by the flush");
     }
 }
 
@@ -1660,10 +2224,11 @@ mod a_stop_over_a_stuck_store_tests {
         k
     }
 
-    /// The bound a stop holds with a stuck store: each of its steps (the flush, the flusher's stop)
-    /// gets the shutdown timeout, in virtual time here.
+    /// The bound a stop holds with a stuck store: each of its flush steps (the root's records,
+    /// the last flush, the flusher's stop) gets the flush step limit and the walk its own, in
+    /// virtual time here.
     fn bound() -> std::time::Duration {
-        std::time::Duration::from_secs_f64(crate::kernel::SHUTDOWN_VERB_TIMEOUT * 3.0 + 20.0)
+        std::time::Duration::from_secs_f64(crate::kernel::FLUSH_STEP_TIMEOUT * 3.0 + crate::kernel::SHUTDOWN_VERB_TIMEOUT + 20.0)
     }
 
     #[tokio::test(start_paused = true)]
@@ -1679,5 +2244,368 @@ mod a_stop_over_a_stuck_store_tests {
         let k = kernel_with_rows_to_flush().await;
         k.hurry_shutdown();
         tokio::time::timeout(bound(), k.shutdown()).await.expect("the hurried stop ends within its bound");
+    }
+}
+
+#[cfg(test)]
+mod a_bound_not_written_tests {
+    use crate::test_support::declared_fixtures::store_verbs::Call;
+    use crate::test_support::{boot_root, register_root_loader, wire_fake_store, FakeStore};
+    use crate::{Agent, AgentId, BundleError, BundleRegistry, Handler, Kernel, Reply, StorageMode};
+    use serde_json::{json, Map, Value};
+    use std::path::{Path, PathBuf};
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Arc;
+    use tokio::sync::{Notify, Semaphore};
+
+    /// The fake file store, with the ROOT record's write failing (a full disk) or held until
+    /// `gate` is closed (a slow disk), as the test says.
+    struct RootStore {
+        inner: FakeStore,
+        fail: Arc<AtomicBool>,
+        /// Every CHILD record's write refused (a folder the store does not allow).
+        fail_child: Arc<AtomicBool>,
+        hold: Arc<AtomicBool>,
+        gate: Arc<Semaphore>,
+        entered: Arc<Notify>,
+    }
+
+    #[async_trait::async_trait]
+    impl Handler for RootStore {
+        type Call = Call;
+        fn man(&self) -> &'static str {
+            "A test stand-in."
+        }
+        fn name(&self) -> &str {
+            "file_bridge"
+        }
+        fn verbs(&self) -> &'static [crate::Verb] {
+            crate::test_support::declared_fixtures::store_verbs::VERBS
+        }
+        fn record(&self) -> &'static crate::RecordDecl {
+            crate::fixture_record!()
+        }
+        async fn handle(&self, id: &AgentId, call: Call, k: &Arc<Kernel>) -> Result<Reply, BundleError> {
+            self.inner.handle(id, call, k).await
+        }
+        async fn handle_binary(
+            &self,
+            id: &AgentId,
+            call: Call,
+            body: Option<crate::Blob>,
+            k: &Arc<Kernel>,
+        ) -> Result<(Reply, Option<crate::Blob>), BundleError> {
+            let header = call.payload();
+            let root_write = header.get("type").and_then(Value::as_str) == Some("write_stream")
+                && header.get("path").and_then(Value::as_str).is_some_and(|p| p.starts_with("agent.yaml"));
+            let child_write = header.get("type").and_then(Value::as_str) == Some("write_stream")
+                && header.get("path").and_then(Value::as_str).is_some_and(|p| p.contains("/agent.yaml") && !p.starts_with("agent.yaml"));
+            if child_write && self.fail_child.load(Ordering::SeqCst) {
+                return Ok((Some(json!({"error": "this folder is not allowed"})), None));
+            }
+            if root_write && self.fail.load(Ordering::SeqCst) {
+                return Ok((Some(json!({"error": "no space left on device"})), None));
+            }
+            if root_write && self.hold.load(Ordering::SeqCst) {
+                self.entered.notify_one();
+                // closed ⇒ `Err` at once: the gate is open
+                let _ = self.gate.acquire().await;
+            }
+            self.inner.handle_binary(id, call, body, k).await
+        }
+    }
+
+    struct Disk {
+        k: Arc<Kernel>,
+        dir: PathBuf,
+        fail: Arc<AtomicBool>,
+        fail_child: Arc<AtomicBool>,
+        hold: Arc<AtomicBool>,
+        gate: Arc<Semaphore>,
+        entered: Arc<Notify>,
+    }
+
+    /// A started kernel whose root record is written through [`RootStore`] under `dir`, its
+    /// bound written once.
+    async fn disk_kernel(dir: &Path) -> Disk {
+        let (fail, hold) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(false)));
+        let fail_child = Arc::new(AtomicBool::new(false));
+        let (gate, entered) = (Arc::new(Semaphore::new(0)), Arc::new(Notify::new()));
+        let mut kernel = Kernel::with_storage(StorageMode::Disk { state_dir: dir.join(".fantastic"), work_dir: dir.to_path_buf() });
+        let mut reg = BundleRegistry::new();
+        register_root_loader(&mut reg);
+        reg.register("keep.store", Keep::default());
+        reg.register(
+            "file_bridge.tools",
+            RootStore {
+                inner: FakeStore { root: dir.to_path_buf() },
+                fail: Arc::clone(&fail),
+                fail_child: Arc::clone(&fail_child),
+                hold: Arc::clone(&hold),
+                gate: Arc::clone(&gate),
+                entered: Arc::clone(&entered),
+            },
+        );
+        kernel.bundles = reg;
+        let k = Arc::new(kernel);
+        let root = Agent::new(AgentId::from("kernel_state"), Some("kernel_state.tools".to_string()), None, Map::new(), dir.to_path_buf(), false);
+        crate::test_support::register(&k, Arc::clone(&root));
+        k.set_root(root);
+        boot_root(&k).await;
+        wire_fake_store(&k, dir).await;
+        // the bound goes to the root record, as `kernel_start` puts it there
+        let mut patch = Map::new();
+        patch.insert("next_id".to_string(), Value::from(k.rows.id_reserved()));
+        k.update(&AgentId::from("kernel_state"), patch);
+        k.flush_records().await;
+        k.exec.lock().started = true;
+        let first = k.secure_bound().await.expect("the first bound is written");
+        assert_eq!(next_id_on_disk(dir), first);
+        Disk { k, dir: dir.to_path_buf(), fail, fail_child, hold, gate, entered }
+    }
+
+    crate::stand_in_verbs!(keep_store_verbs {
+        Read "read" {
+            limit: Option<i64>,
+            after: Option<serde_json::Value>,
+            kinds: Option<serde_json::Value>,
+            ids: Option<serde_json::Value>,
+            r#match: Option<serde_json::Value>,
+        },
+        Append "append" { rows: Vec<serde_json::Value> },
+        Prune "prune" { ids: Vec<serde_json::Value> },
+    });
+
+    /// A memory store that keeps the ids of the rows it is given, and reads nothing back.
+    #[derive(Default)]
+    struct Keep {
+        ids: Arc<std::sync::Mutex<Vec<i64>>>,
+    }
+
+    #[async_trait::async_trait]
+    impl Handler for Keep {
+        type Call = keep_store_verbs::Call;
+        fn man(&self) -> &'static str {
+            "A test stand-in."
+        }
+        fn name(&self) -> &str {
+            "store"
+        }
+        fn verbs(&self) -> &'static [crate::Verb] {
+            keep_store_verbs::VERBS
+        }
+        fn record(&self) -> &'static crate::RecordDecl {
+            crate::fixture_record!()
+        }
+        async fn handle(&self, _id: &AgentId, call: Self::Call, _k: &Arc<Kernel>) -> Result<Reply, BundleError> {
+            use keep_store_verbs::Call;
+            Ok(Some(match call {
+                Call::Append(a) => {
+                    self.ids.lock().unwrap().extend(a.rows.iter().filter_map(|r| r["id"].as_i64()));
+                    json!({"appended": a.rows.len()})
+                }
+                Call::Read(_) => json!({"rows": [], "next": null}),
+                Call::Prune(a) => json!({"pruned": a.ids.len()}),
+                Call::Reflect(_) => json!({"sentence": "store"}),
+            }))
+        }
+    }
+
+    /// The `next_id` the root record on disk holds.
+    fn next_id_on_disk(dir: &Path) -> i64 {
+        let text = std::fs::read_to_string(dir.join("agent.yaml")).expect("the root record");
+        text.lines()
+            .find_map(|l| l.strip_prefix("next_id:"))
+            .and_then(|v| v.trim().parse().ok())
+            .expect("next_id in the root record")
+    }
+
+    /// Mint until a new block is reserved; its bound.
+    fn new_block(k: &Kernel) -> i64 {
+        let before = k.rows.id_reserved();
+        while k.rows.id_reserved() == before {
+            k.mint_id();
+        }
+        k.rows.id_reserved()
+    }
+
+    /// #1153: a root record write the store refuses (a full disk) is not taken as saved:
+    /// the bound stays unmarked, and the next try writes the root again.
+    #[tokio::test]
+    async fn a_failed_root_write_leaves_the_bound_unsaved_and_the_next_try_writes_it() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let d = disk_kernel(tmp.path()).await;
+        d.fail.store(true, Ordering::SeqCst);
+        let bound = new_block(&d.k);
+        assert!(d.k.secure_bound().await.is_err(), "a refused root write is an error");
+        assert!(d.k.exec.lock().durable_bound < bound, "the bound is not marked saved");
+        assert!(next_id_on_disk(&d.dir) < bound);
+        d.fail.store(false, Ordering::SeqCst);
+        assert_eq!(d.k.secure_bound().await, Ok(bound), "the next try writes the root");
+        assert_eq!(d.k.exec.lock().durable_bound, bound);
+        assert_eq!(next_id_on_disk(&d.dir), bound);
+        d.k.shutdown().await;
+    }
+
+    /// #1153: a root write cut part way (a slow disk; the flush given up on) is not taken as
+    /// saved, and the record it took goes back on the queue: the next try writes it.
+    #[tokio::test]
+    async fn a_cut_root_write_leaves_the_bound_unsaved_and_the_next_try_writes_it() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let d = disk_kernel(tmp.path()).await;
+        d.hold.store(true, Ordering::SeqCst);
+        let bound = new_block(&d.k);
+        let cut = tokio::select! {
+            r = d.k.secure_bound() => Some(r),
+            () = d.entered.notified() => None,
+        };
+        assert!(cut.is_none(), "the root write is held: the try is cut mid-write");
+        assert!(d.k.exec.lock().durable_bound < bound, "the bound is not marked saved");
+        d.hold.store(false, Ordering::SeqCst);
+        d.gate.close();
+        assert_eq!(d.k.secure_bound().await, Ok(bound), "the next try writes the root again");
+        assert_eq!(d.k.exec.lock().durable_bound, bound);
+        assert_eq!(next_id_on_disk(&d.dir), bound);
+        d.k.shutdown().await;
+    }
+
+    /// #1153: a child record the store will not write (a folder its `allow` list does not
+    /// cover) does not stop the rows: only the root's write gates the id bound, the child
+    /// stays queued for the record writer, and the flush stores the rows.
+    #[tokio::test]
+    async fn an_unwritable_child_record_does_not_stop_the_rows() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let d = disk_kernel(tmp.path()).await;
+        crate::test_support::send_settled(
+            &d.k,
+            vec![
+                crate::Item::new("kernel", json!({"type": "create_agent", "parent_id": "kernel", "handler_module": "keep.store", "id": "memory"})),
+            ],
+        )
+        .await;
+        d.k.flush_records().await;
+        crate::test_support::use_memory_store(&d.k, &AgentId::from("memory"));
+        d.fail_child.store(true, Ordering::SeqCst);
+        // a child record to write, and a new block for the root
+        crate::test_support::send_settled(
+            &d.k,
+            vec![crate::Item::new("kernel", json!({"type": "create_agent", "parent_id": "kernel", "handler_module": "keep.store", "id": "unwritable"}))],
+        )
+        .await;
+        let bound = new_block(&d.k);
+        let out = d.k.flush_executions().await;
+        assert!(out.get("error").is_none(), "one child record that cannot be written stops no row: {out}");
+        assert!(d.k.rows.is_empty(), "the rows landed: {} held", d.k.rows.len());
+        assert_eq!(next_id_on_disk(&d.dir), bound, "the root's bound was written");
+        assert!(d.k.exec.lock().durable_bound >= bound);
+        assert!(d.k.record_write_failed(&AgentId::from("unwritable")), "the child is queued again");
+        d.fail_child.store(false, Ordering::SeqCst);
+        d.k.shutdown().await;
+    }
+
+    /// #1153: `update` changes the root's meta before it queues the root's write. A flush in
+    /// that gap finds the new bound on the meta and nothing queued: it marks only the bound
+    /// the root's landed write carried, which is the one on disk.
+    #[tokio::test]
+    async fn a_bound_on_the_meta_but_not_queued_yet_is_not_marked_saved() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let d = disk_kernel(tmp.path()).await;
+        let before = d.k.rows.id_reserved();
+        while d.k.rows.id_reserved() == before {
+            let _ = d.k.rows.mint();
+        }
+        // the meta holds the new block; its write is not queued yet
+        let mut patch = Map::new();
+        patch.insert("next_id".to_string(), Value::from(d.k.rows.id_reserved()));
+        d.k.root().expect("root").update_meta(patch);
+        let marked = d.k.secure_bound().await.expect("the flush goes on");
+        let on_disk = next_id_on_disk(&d.dir);
+        assert!(marked <= on_disk, "the bound marked ({marked}) is on the root record ({on_disk})");
+        assert!(
+            d.k.exec.lock().durable_bound <= on_disk,
+            "a bound the root record does not hold ({}) is marked saved ({on_disk} on disk)",
+            d.k.exec.lock().durable_bound
+        );
+        d.k.shutdown().await;
+    }
+
+    /// #1153: a row whose id is past the bound the root holds on disk is not stored: it stays
+    /// held until a flush has written its block to the root, and is stored then.
+    #[tokio::test]
+    async fn a_row_past_the_written_bound_stays_held_until_the_root_holds_its_block() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let d = disk_kernel(tmp.path()).await;
+        crate::test_support::send_settled(
+            &d.k,
+            vec![crate::Item::new("kernel", json!({"type": "create_agent", "parent_id": "kernel", "handler_module": "keep.store", "id": "memory"}))],
+        )
+        .await;
+        d.k.flush_records().await;
+        crate::test_support::use_memory_store(&d.k, &AgentId::from("memory"));
+        let _ = d.k.flush_executions().await;
+        let on_disk = next_id_on_disk(&d.dir);
+        // a block reserved, not on the root yet, and a row of it
+        while d.k.rows.next_id() <= on_disk {
+            let _ = d.k.rows.mint();
+        }
+        let mut row = Map::new();
+        row.insert("kind".to_string(), Value::from("probe"));
+        let rid = d.k.rows_put(&AgentId::from("kernel_state"), row).expect("put");
+        assert!(rid >= on_disk, "the row ({rid}) is past the bound on disk ({on_disk})");
+        let _ = d.k.flush_executions().await;
+        assert!(d.k.rows.contains(rid), "a row past the bound on disk is not stored");
+        // the block goes to the root: the next flush writes it, then stores the row
+        d.k.persist_bound(Some(d.k.rows.id_reserved()));
+        let _ = d.k.flush_executions().await;
+        assert!(next_id_on_disk(&d.dir) > rid);
+        assert!(!d.k.rows.contains(rid), "the row is stored once its block is on the root");
+        d.k.shutdown().await;
+    }
+
+    /// #1153: a deleted agent whose last record write did not land leaves the list of
+    /// failed writes: nothing asks for it any more, and the list does not keep it.
+    #[tokio::test]
+    async fn a_deleted_agent_leaves_the_failed_writes() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let d = disk_kernel(tmp.path()).await;
+        d.fail_child.store(true, Ordering::SeqCst);
+        crate::test_support::send_settled(
+            &d.k,
+            vec![crate::Item::new("kernel", json!({"type": "create_agent", "parent_id": "kernel", "handler_module": "keep.store", "id": "unwritable"}))],
+        )
+        .await;
+        d.k.flush_records().await;
+        assert!(d.k.record_write_failed(&AgentId::from("unwritable")), "its write did not land");
+        let gone = crate::test_support::send_settled(&d.k, vec![crate::Item::new("kernel", json!({"type": "delete_agent", "id": "unwritable"}))])
+            .await
+            .remove(0);
+        assert!(gone.result.get("error").is_none(), "{}", gone.result);
+        d.fail_child.store(false, Ordering::SeqCst);
+        d.k.flush_records().await;
+        assert!(!d.k.record_write_failed(&AgentId::from("unwritable")), "a deleted agent is not kept as a failed write");
+        d.k.shutdown().await;
+    }
+
+    /// #1153: a block reserved under the rows lock but not on the root yet (a mint between
+    /// its reservation and its root update) is not marked saved by a flush running in that
+    /// gap: the bound marked is the one the root holds, and the root record carries it.
+    #[tokio::test]
+    async fn a_block_reserved_but_not_on_the_root_yet_is_not_marked_saved() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let d = disk_kernel(tmp.path()).await;
+        let before = d.k.rows.id_reserved();
+        // the reservation alone, as a mint makes it before its root update
+        while d.k.rows.id_reserved() == before {
+            let _ = d.k.rows.mint();
+        }
+        let marked = d.k.secure_bound().await.expect("the flush goes on");
+        let on_disk = next_id_on_disk(&d.dir);
+        assert!(marked <= on_disk, "the bound marked ({marked}) is on the root record ({on_disk})");
+        assert!(
+            d.k.exec.lock().durable_bound <= on_disk,
+            "a bound the root record does not hold ({}) is marked saved ({on_disk} on disk)",
+            d.k.exec.lock().durable_bound
+        );
+        d.k.shutdown().await;
     }
 }
