@@ -1328,6 +1328,54 @@ async fn a_host_asked_for_port_zero_reports_the_port_it_bound() {
     stop(&kernel, web_id).await;
 }
 
+/// A port already taken: the boot settles with the bind's refusal, says no "listening" and no
+/// `running: true`, and `reflect` says it is not running.
+#[tokio::test]
+async fn a_boot_on_a_taken_port_settles_with_the_binds_refusal() {
+    let taken = std::net::TcpListener::bind(("127.0.0.1", 0)).expect("a port");
+    let port = taken.local_addr().expect("its address").port();
+    let tmp = TempDir::new().unwrap();
+    let kernel = mk_kernel(&tmp, false, false);
+    let web_id = "web_taken_port";
+    fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
+            AgentId::from("kernel_state"),
+            json!({"type": "create_agent", "parent_id": "kernel",
+                   "handler_module": HANDLER_MODULE, "id": web_id, "port": port}),
+        )],
+    )
+    .await;
+    let booted = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(AgentId::from(web_id), json!({"type": "boot"}))],
+    )
+    .await
+    .remove(0);
+    assert_eq!(
+        booted.status,
+        fantastic_kernel::Status::Failed,
+        "{}",
+        booted.result
+    );
+    let error = booted.result["error"].as_str().unwrap_or_default();
+    assert!(
+        error.contains(&format!("cannot listen on 127.0.0.1:{port}")),
+        "{}",
+        booted.result
+    );
+    assert_ne!(booted.result["running"], json!(true));
+    let r = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(AgentId::from(web_id), json!({"type": "reflect"}))],
+    )
+    .await
+    .remove(0)
+    .result;
+    assert_eq!(r["running"], json!(false), "{r}");
+    drop(taken);
+}
+
 /// A REST leg with its lines dispatches, reflect routes included.
 #[tokio::test]
 async fn open_rest_leg_dispatches_including_the_reflect_routes() {

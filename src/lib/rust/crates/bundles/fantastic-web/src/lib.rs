@@ -492,7 +492,16 @@ impl Booting {
 fn mount_all(mut b: Booting) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>> {
     Box::pin(async move {
         let Some(child) = b.todo.pop_front() else {
-            let bound = start_serving(&b.agent_id, &b.state, &b.table, &b.host, b.port).await;
+            // A BIND THAT FAILS settles the boot with its refusal: no "listening" is said and
+            // no `running: true` answered, and `reflect` says it is not running
+            let bound = match start_serving(&b.agent_id, &b.state, &b.table, &b.host, b.port).await
+            {
+                Ok(bound) => bound,
+                Err(reason) => {
+                    b.end(Err(reason));
+                    return;
+                }
+            };
             let port = bound.unwrap_or(b.port);
             if bound.is_some() && read_port(&b.agent_id, &b.kernel) != Some(port) {
                 let mut patch = Map::new();
@@ -549,32 +558,41 @@ async fn announce_and_end(b: Booting, port: u16) {
 }
 
 /// Schedule the serve loop for an already-built,
-/// already-route-mounted handle. Idempotent. A bind failure is LOGGED, never
-/// raised: an exit out of the serve task would otherwise take
-/// the whole kernel down with one bad webapp. Returns the port the listener bound (the OS
-/// picks it when `port` is `0`), and holds it on the handle for `reflect`.
+/// already-route-mounted handle. Idempotent: `Ok(None)` when it serves already. A bind
+/// failure is LOGGED and answered as the boot's refusal (`Err`), never raised: an exit out
+/// of the serve task would otherwise take the whole kernel down with one bad webapp; the
+/// handle goes, so `reflect` says it is not running. `Ok(Some(port))`: the port the
+/// listener bound (the OS picks it when `port` is `0`), held on the handle for `reflect`.
 async fn start_serving(
     agent_id: &AgentId,
     state: &AppState,
     table: &Arc<AsyncRwLock<RouteTable>>,
     host: &str,
     port: u16,
-) -> Option<u16> {
+) -> Result<Option<u16>, String> {
     let kernel = &state.kernel;
     if servers(kernel)
         .lock()
         .get(agent_id)
         .is_some_and(|h| h.task.is_some())
     {
-        return None;
+        return Ok(None);
     }
     let listener = match tokio::net::TcpListener::bind((host, port)).await {
         Ok(l) => l,
         Err(e) => {
-            // A bind failure goes to bare stderr.
+            // A bind failure goes to bare stderr, and is the boot's refusal.
             fantastic_kernel::elog!("webapp {agent_id} :{port} serve failed: {e}");
             servers(kernel).lock().remove(agent_id);
-            return None;
+            return Err(REFUSALS.render(
+                "bind_failed",
+                &[
+                    ("agent_id", &agent_id.to_string()),
+                    ("host", host),
+                    ("port", &port.to_string()),
+                    ("error", &e.to_string()),
+                ],
+            ));
         }
     };
     let port = listener.local_addr().map_or(port, |a| a.port());
@@ -594,7 +612,7 @@ async fn start_serving(
         h.task = Some(task);
         h.port = port;
     }
-    Some(port)
+    Ok(Some(port))
 }
 
 /// Stop the server — `{stopped:bool}`. Answers only once the serve task has ended: an

@@ -16,6 +16,9 @@ web_rest: body must be a JSON object
 @@ port_required
 RuntimeError: webapp {agent_id}: rec.port is required (no default). Set port on create_agent or via update_agent.
 
+@@ bind_failed
+webapp {agent_id} cannot listen on {host}:{port}: {error}
+
 @@ listening
 listening on http://{host}:{port}/ · rest/ws are children (reflect kernel for ids)
 
