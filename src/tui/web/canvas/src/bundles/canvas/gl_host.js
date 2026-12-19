@@ -84,12 +84,16 @@ export async function createGlHost(opts) {
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(60, 1, 0.1, 2000);
 
-  // A size that did not change is not set again: setting it clears the buffer, and the
-  // frame after it waits for the next tick.
+  // THE BUFFER IS THE BACKGROUND ELEMENT'S OWN BOX (#224), as the page lays it out (its CSS
+  // box, the one the DOM world is laid out in): sized from the window instead, the buffer and
+  // the camera's aspect are the window's, and wherever the element's box differs from it the
+  // browser scales the buffer to the element: the background stretched (seen in Safari with an
+  // agent viewed full). A size that did not change is not set again: setting it clears the
+  // buffer, and the frame after it waits for the next tick.
   let shown = { w: 0, h: 0 };
   function fitBuffer() {
-    const w = window.innerWidth;
-    const h = window.innerHeight;
+    const w = bg.clientWidth;
+    const h = bg.clientHeight;
     if (w === shown.w && h === shown.h) return false;
     shown = { w, h };
     camera.aspect = w / h;
@@ -243,6 +247,9 @@ export async function createGlHost(opts) {
   }
   wake(); // one loop only: applyCamera() above may have started it
 
+  // the element's box changing (whatever changed it) is the resize
+  const boxSeen = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(() => api.resize());
+
   const api = {
     hasView: (agentId) => views.has(agentId),
     installPart(key, part, t) {
@@ -269,6 +276,7 @@ export async function createGlHost(opts) {
       renderer.render(scene, camera);
     },
     dispose() {
+      boxSeen?.disconnect();
       stopClear();
       cancelAnimationFrame(raf);
       for (const id of [...views.keys()]) teardown(id);
@@ -279,5 +287,6 @@ export async function createGlHost(opts) {
       }
     },
   };
+  boxSeen?.observe(bg);
   return api;
 }
