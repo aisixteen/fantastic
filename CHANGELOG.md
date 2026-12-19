@@ -5,6 +5,7 @@ the wire protocol and on-disk `.fantastic/` format may change between releases.
 
 ## [Unreleased]
 
+- Removed (#1271): the relay bridge's `owner_guid` (record field, `set_identity` argument and directory attribute): kernels are flat peers, and a manager keeps its own list of the kernels it uses.
 - Removed (#1271): the dead `admins: [kernel]` key of the blueprint's two sqlite stores (nothing read it).
 - Removed (#1271): the root's `credential_store_id`; the shell's own flows (the set-up wizard, the root's AI) use the credential store the coding CLI's leg names, that leg found by its bundle (`web_mcp.tools`).
 - Canvas (#1271): a canvas's record names the web host that serves it, `web_id` (consumer → resource): the blueprint seeds it on `canvas_root` and `canvas_garage`, and `new_canvas` gives a nested canvas its parent's. A canvas reports its own URL in its `reflect` (`url`): that host's address and port, the canvas page it holds and `?canvas=<id>` (`fantastic_canvas::link`). The TUI's `the canvas:` line and the desktop app's window open that URL; neither finds a web host by bundle for it. Breaking lib API: `fantastic_tui::canvas_agents` is gone (`fantastic_tui::served_by`, `fantastic_tui::url_of`), and `canvas_authority` and `is_wildcard` are re-exported from `fantastic_canvas::link`.

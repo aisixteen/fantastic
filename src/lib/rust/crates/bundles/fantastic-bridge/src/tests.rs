@@ -232,13 +232,12 @@ async fn mk_kernel_guid(tmp: &TempDir, guid: &str) -> Arc<Kernel> {
 #[tokio::test]
 async fn identity_from_meta_builds_directory_attrs_blob() {
     // The kernelgroup typing we advertise: well-known keys present → blob; defaults
-    // (role=kernel / no owner / empty exposes) OMITTED so a plain peer advertises {}.
+    // (role=kernel / empty exposes) OMITTED so a plain peer advertises {}.
     let tmp = TempDir::new().unwrap();
     let kernel = mk_kernel(&tmp).await;
 
     let mut meta = Map::new();
     meta.insert("role".into(), json!("manager"));
-    meta.insert("owner_guid".into(), json!("mgrA"));
     meta.insert("exposes".into(), json!(["stop", "restart"]));
     let typed = Agent::new(
         AgentId::from("leg"),
@@ -251,10 +250,9 @@ async fn identity_from_meta_builds_directory_attrs_blob() {
     fantastic_kernel::test_support::register(&kernel, Arc::clone(&typed));
     let attrs = identity_from_meta(&AgentId::from("leg"), &kernel);
     assert_eq!(attrs["role"], json!("manager"));
-    assert_eq!(attrs["owner_guid"], json!("mgrA"));
     assert_eq!(attrs["exposes"], json!(["stop", "restart"]));
 
-    // A plain kernel (role defaults to kernel, no owner/exposes) advertises nothing.
+    // A plain kernel (role defaults to kernel, no exposes) advertises nothing.
     let plain = Agent::new(
         AgentId::from("plain"),
         Some("kernel_state".to_string()),
@@ -1254,7 +1252,7 @@ async fn reflect_key_order_per_family() {
         .unwrap()
         .keys()
         .map(String::as_str)
-        .take(12)
+        .take(11)
         .collect();
     assert_eq!(
         keys,
@@ -1269,7 +1267,6 @@ async fn reflect_key_order_per_family() {
             "partner_guid",
             "reconnect",
             "role",
-            "owner_guid",
             "exposes",
         ]
     );
@@ -2318,10 +2315,6 @@ async fn every_bridge_verb_is_checked_by_its_declaration() {
             "set_identity: argument 'exposes' must be",
         ),
         (
-            json!({"type": "set_identity", "owner_guid": 5}),
-            "set_identity: argument 'owner_guid' must be",
-        ),
-        (
             json!({"type": "set_identity", "role": "kernel", "nope": 1}),
             "set_identity: unknown argument 'nope'",
         ),
@@ -2345,7 +2338,7 @@ async fn set_identity_merges_what_is_sent_and_null_retracts() {
         &kernel,
         RELAY_HANDLER_MODULE,
         &relay,
-        json!({"transport": "memory", "heartbeat": 0, "reconnect": 0, "owner_guid": "M1", "exposes": ["a"]}),
+        json!({"transport": "memory", "heartbeat": 0, "reconnect": 0, "exposes": ["a"]}),
     )
     .await;
     let _peer = inject_one(&AgentId::from(relay.as_str()));
@@ -2359,20 +2352,18 @@ async fn set_identity_merges_what_is_sent_and_null_retracts() {
     let r = ask(&kernel, &relay, json!({"type": "reflect"})).await;
     assert_eq!(r["role"], json!("manager"), "{r}");
     assert_eq!(
-        r["owner_guid"],
-        json!("M1"),
+        r["exposes"],
+        json!(["a"]),
         "a field left out is untouched: {r}"
     );
-    assert_eq!(r["exposes"], json!(["a"]), "{r}");
     let _ = ask(
         &kernel,
         &relay,
-        json!({"type": "set_identity", "owner_guid": null, "role": null, "exposes": ["b", "c"]}),
+        json!({"type": "set_identity", "role": null, "exposes": ["b", "c"]}),
     )
     .await;
     let r = ask(&kernel, &relay, json!({"type": "reflect"})).await;
     assert_eq!(r["role"], Value::Null, "null retracts the role: {r}");
-    assert_eq!(r["owner_guid"], Value::Null, "{r}");
     assert_eq!(r["exposes"], json!(["b", "c"]), "{r}");
 }
 
