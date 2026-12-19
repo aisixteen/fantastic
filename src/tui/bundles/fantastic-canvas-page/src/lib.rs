@@ -1,10 +1,10 @@
 //! THE CANVAS PAGE, as an ordinary bundle built outside the kernel tree.
 //!
 //! A `canvas_page` agent is a child of a `web` host.
-//! It serves the canvas app from the binary itself: `canvas.zip` (packed by
-//! `build.rs`, embedded byte-for-byte), whose `bundle.min.js[.map]` is the canvas
-//! page and whose `client.min.js[.map]` is the base thin client (one ESM a product
-//! page imports), plus a one-tag `index.html` that loads `bundle.min.js`. The
+//! It serves the canvas app from the binary itself: the page's plain-JS module files
+//! (embedded byte-for-byte by `build.rs`; `client/index.js` is the base thin client a
+//! product page imports, `vendor/` holds three and xterm), plus an `index.html` whose
+//! import map names the vendored libraries and whose one module script is `client/boot.js`. The
 //! host's generic `GET /<id>/file/<path>` route pipes them, because this agent
 //! answers the SOURCE verb `read_stream` and declares it on its record (`verbs`).
 //! Read-only: there is nothing to write.
@@ -13,7 +13,6 @@
 //! in [`record`].
 
 use std::collections::BTreeMap;
-use std::io::Read;
 use std::sync::{Arc, OnceLock};
 
 use async_trait::async_trait;
@@ -42,36 +41,33 @@ pub fn read_stream_declared() -> Value {
 /// The `handler_module` this bundle registers under.
 pub const HANDLER_MODULE: &str = "canvas_page.tools";
 
-/// The canvas app's pack, embedded at build time.
-pub static CANVAS_ZIP: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/canvas.zip"));
+/// The canvas page's files, embedded at build time: (path under the page, bytes).
+static PAGE_FILES: &[(&str, &[u8])] = include!(concat!(env!("OUT_DIR"), "/page_files.rs"));
 
-/// The mount page: the bundle inlines three, xterm and its stylesheet, so one
-/// script tag is the whole page. Relative, so it loads under whatever id the
-/// agent was given.
-pub const INDEX_HTML: &str = "<!doctype html><html><head><meta charset=\"utf-8\"><title>Aisixteen Fantastic · canvas</title><link rel=\"icon\" type=\"image/png\" href=\"/_assets/favicon.png\"></head>\n<body><script type=\"module\" src=\"bundle.min.js\"></script></body></html>\n";
+/// The mount page: an import map naming the vendored libraries (the page's modules import them
+/// by these bare names), xterm's stylesheet (the terminals copy it into their shadow roots), and
+/// the page's one entry module. Relative, so it loads under whatever id the agent was given.
+pub const INDEX_HTML: &str = concat!(
+    "<!doctype html><html><head><meta charset=\"utf-8\"><title>Aisixteen Fantastic · canvas</title>",
+    "<link rel=\"icon\" type=\"image/png\" href=\"/_assets/favicon.png\">\n",
+    "<script type=\"importmap\">{\"imports\":{",
+    "\"three\":\"./vendor/three.module.js\",",
+    "\"@xterm/xterm\":\"./vendor/xterm.js\",",
+    "\"@xterm/addon-fit\":\"./vendor/addon-fit.js\",",
+    "\"@xterm/addon-webgl\":\"./vendor/addon-webgl.js\"",
+    "}}</script>\n",
+    "<link rel=\"stylesheet\" href=\"vendor/xterm.css\" data-fantastic-vendor=\"xterm\"></head>\n",
+    "<body><script type=\"module\" src=\"client/boot.js\"></script></body></html>\n"
+);
 
-/// Every served file, inflated once: the zip's entries plus `index.html`.
+/// Every served file: the page's files plus `index.html`.
 fn files() -> &'static BTreeMap<String, Vec<u8>> {
     static FILES: OnceLock<BTreeMap<String, Vec<u8>>> = OnceLock::new();
     FILES.get_or_init(|| {
-        let mut zip = zip::ZipArchive::new(std::io::Cursor::new(CANVAS_ZIP))
-            .expect("the embedded canvas.zip is a zip");
-        let mut out = BTreeMap::new();
-        for i in 0..zip.len() {
-            let mut entry = zip.by_index(i).expect("an entry of the embedded zip");
-            if entry.is_dir() {
-                continue;
-            }
-            let mut bytes = Vec::with_capacity(entry.size() as usize);
-            entry
-                .read_to_end(&mut bytes)
-                .expect("inflate an entry of the embedded zip");
-            let name = entry
-                .name()
-                .expect("an entry name of the embedded zip")
-                .to_string();
-            out.insert(name, bytes);
-        }
+        let mut out: BTreeMap<String, Vec<u8>> = PAGE_FILES
+            .iter()
+            .map(|(name, bytes)| ((*name).to_string(), bytes.to_vec()))
+            .collect();
         out.insert("index.html".into(), INDEX_HTML.as_bytes().to_vec());
         out
     })
@@ -189,24 +185,61 @@ mod tests {
     }
 
     #[test]
-    fn the_embedded_page_is_the_pack_and_its_index() {
+    fn the_embedded_page_is_its_module_files_and_its_index() {
         let f = files();
-        let names: Vec<&str> = f.keys().map(String::as_str).collect();
-        assert_eq!(
-            names,
-            [
-                "bundle.min.js",
-                "bundle.min.js.map",
-                "client.min.js",
-                "client.min.js.map",
-                "index.html"
-            ],
-            "the page, the base thin client, their maps and the mount page; nothing else"
+        for name in [
+            "index.html",
+            "client/boot.js",
+            "client/index.js",
+            "debug.js",
+            "vendor/three.module.js",
+            "vendor/xterm.js",
+            "vendor/xterm.css",
+            "vendor/addon-fit.js",
+            "vendor/addon-webgl.js",
+        ] {
+            assert!(f.contains_key(name), "{name} is served: {:?}", f.keys());
+        }
+        assert!(
+            f.keys().all(|k| !k.ends_with(".ts")),
+            "no TypeScript is served"
         );
-        assert!(f["bundle.min.js"].len() > 500_000, "vendors are inlined");
-        let (head, body) = read_stream(&rs("client.min.js", None, None));
+        let (head, body) = read_stream(&rs("client/index.js", None, None));
         assert_eq!(head["eof"], json!(true), "{head}");
-        assert_eq!(body.unwrap(), f["client.min.js"]);
+        assert_eq!(body.unwrap(), f["client/index.js"]);
+    }
+
+    /// Every bare name the page's modules import is in the mount page's import map, and every
+    /// mapped file is served.
+    #[test]
+    fn the_import_map_names_every_vendored_library_and_each_is_served() {
+        for (name, file) in [
+            ("three", "vendor/three.module.js"),
+            ("@xterm/xterm", "vendor/xterm.js"),
+            ("@xterm/addon-fit", "vendor/addon-fit.js"),
+            ("@xterm/addon-webgl", "vendor/addon-webgl.js"),
+        ] {
+            assert!(
+                INDEX_HTML.contains(&format!("\"{name}\":\"./{file}\"")),
+                "{name} -> {file} in {INDEX_HTML}"
+            );
+            assert!(files().contains_key(file), "{file} is served");
+        }
+        assert!(
+            INDEX_HTML.contains("<script type=\"module\" src=\"client/boot.js\">"),
+            "{INDEX_HTML}"
+        );
+    }
+
+    /// The debug flag module follows the build's profile (#922).
+    #[test]
+    fn the_debug_flag_follows_the_profile() {
+        let flag = String::from_utf8(files()["debug.js"].clone()).unwrap();
+        assert_eq!(
+            flag.contains("FANTASTIC_DEBUG = true"),
+            cfg!(debug_assertions),
+            "{flag}"
+        );
     }
 
     /// A kernel holding the agent `id` (its bundle is the one under test).
@@ -409,7 +442,7 @@ mod tests {
     fn the_debug_page_carries_the_debug_hook_and_the_guard_names_it() {
         assert_eq!(
             naming_the_debug_hook(files()),
-            ["bundle.min.js", "bundle.min.js.map"]
+            ["bundles/canvas/page_hook.js"]
         );
     }
 

@@ -1,5 +1,5 @@
 // THE ONE BASE THIN CLIENT: the canvas page and every product
-// page (team's) use it, packed alone as `client.min.js`. It holds no agents, no
+// page (team's) use it, served as `client/index.js`. It holds no agents, no
 // handlers, no records, no grants and no routing of its own: one socket to the
 // page's canvas (`ws.js`), the page bus (`bus.js`) and the renderer mount
 // (`renderers.js`). Everything an agent does happens in the kernel, through the

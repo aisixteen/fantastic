@@ -39,7 +39,7 @@ this file's git history).
 - @xterm/addon-webgl@0.19.0 — NOT the tarball's bundle: rebuilt from xterm.js tag 6.0.0
   (`f447274f`, whose `addons/addon-webgl/src` is the 0.19.0 tarball's `src/`) with
   `../../vendor-src/addon-webgl/fantastic.patch`, by `vendor-src/addon-webgl/build.sh`
-  (the library's vendored esbuild). The patch (owner 2026-10-09, the E65 load test):
+  (an esbuild named by `ESBUILD`). The patch (owner 2026-10-09, the E65 load test):
   ONE shared WebGL2 context for every terminal, each copying its frame into its own 2D
   canvas (a page keeps only ~16 WebGL contexts); the atlas page-layout VERSION every
   sharing renderer compares (xterm.js master #6055 — a cleared/merged shared atlas left

@@ -7,8 +7,8 @@
 //! `state`. The page calls the agents' own verbs, as its leg.
 //! The runner:
 //!
-//! 1. builds the product (`fantastic`, whose build packs the canvas app and embeds
-//!    `canvas.zip` — the `canvas_page` agent serves it);
+//! 1. builds the product (`fantastic`, whose build embeds the canvas app's module files —
+//!    the `canvas_page` agent serves them);
 //! 2. runs `fantastic canvas --port N` over a fresh directory (it inits from the
 //!    blueprint);
 //! 3. drives the page in headless Chrome (dblclick, typing, drag, close) and restarts

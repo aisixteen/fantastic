@@ -70,8 +70,13 @@ export const TERM_CSS = `
   .term-stopped button[hidden] { display: none; }
 `;
 
-/** The page's xterm css (bundle.js puts it in <head>), for a shadow root. */
-const xtermCss = () => (typeof document === "undefined" ? "" : (document.querySelector('style[data-fantastic-vendor="xterm"]')?.textContent ?? ""));
+/** The page's xterm css (`index.html` links it in <head>; the page's scripts run after it has
+ *  loaded), as text for a shadow root. */
+const xtermCss = () => {
+  if (typeof document === "undefined") return "";
+  const sheet = document.querySelector('link[data-fantastic-vendor="xterm"]')?.sheet;
+  return sheet ? [...sheet.cssRules].map((r) => r.cssText).join("\n") : "";
+};
 
 /** Mount the page's terminal for exec agent `ctx.id` into `ctx.body`; the unmount. */
 export function mountTerminal(ctx, env) {

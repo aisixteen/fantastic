@@ -1,8 +1,7 @@
 // THE DEBUG PAGE HOOK (#922): `window.__fantastic`, the page's state for tests, and the switches
 // tests set in place (no relaunch). DEBUG BUILDS ONLY: `canvas.js` imports and installs it inside
-// `if (FANTASTIC_DEBUG)`, which `scripts/pack.sh` defines from PACK_PROFILE (debug: true,
-// release: false); esbuild drops the false branch, so a release pack never bundles this module,
-// and `pack.sh` fails a release pack that names the hook.
+// `if (FANTASTIC_DEBUG)` (`debug.js`, true on a debug build's page); a release build's page does
+// not serve this module, and the page crate's units fail a release page that names the hook.
 //
 //   state()                              the semantic page state (`PageState`)
 //   set({skin, view_mode, viewport})     switch in place; resolves with `state()` once the page

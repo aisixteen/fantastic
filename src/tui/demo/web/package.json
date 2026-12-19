@@ -2,10 +2,9 @@
   "name": "fantastic-demo-web",
   "private": true,
   "type": "module",
-  "description": "The demo: animated diagrams of how Aisixteen Fantastic works, for a phone and a desktop. No dependencies: node --test runs the tests with no build step, ../../web/canvas/scripts/tsgo.sh typechecks with the pinned typescript-go, and scripts/pack.sh builds dist/index.html (one self-contained file) with the canvas's pinned esbuild.",
+  "description": "The demo: animated diagrams of how Aisixteen Fantastic works, for a phone and a desktop. Plain JS, no dependencies, no npm: node --test runs the tests with no build step, and scripts/pack.sh builds dist/index.html (one self-contained file) by inlining the modules and the stylesheet.",
   "scripts": {
     "test": "node --test \"tests/**/*.test.js\"",
-    "typecheck": "sh ../../web/canvas/scripts/tsgo.sh -p tsconfig.json",
     "pack": "sh scripts/pack.sh"
   }
 }

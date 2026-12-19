@@ -1,3 +1,4 @@
+import { FANTASTIC_DEBUG } from "../../debug.js";
 import { crumbs, kindOf, metaOf, noViewHandler } from "./header_model.js";
 import { WatchHub, agentBridge, agentChanges } from "../files/file_bridge.js";
 import { ensureRoster, filesDeps, getRoster, onRender, onSelection, selection, showing } from "../files/files_deps.js";

@@ -1,3 +1,4 @@
+import { FANTASTIC_DEBUG } from "../../debug.js";
 import { CANVAS_CSS } from "./styles.js";
 import { PROGRAMS_ARGV, codingOf, openActionPopup, withCoding } from "./action_popup.js";
 import { onMac } from "./viewer.js";
@@ -897,8 +898,8 @@ export async function mountCanvas(o) {
   applyView();
   draw();
 
-  // THE DEBUG PAGE HOOK (#922): debug builds only. The import is inside the branch, so a release
-  // pack, which drops the branch, never bundles `page_hook.js`.
+  // THE DEBUG PAGE HOOK (#922): debug builds only. The import is inside the branch: a release
+  // page does not serve `page_hook.js`, and never asks for it.
   if (FANTASTIC_DEBUG) {
     const { installPageHook } = await import("./page_hook.js");
     installPageHook(window, {

@@ -3,25 +3,48 @@
 # stylesheet and its script inlined. It opens from file://, deploys as a static
 # site anywhere, and is what an html agent can hold.
 #
-# The script is bundled by the canvas's packer
-# (src/tui/web/canvas/scripts/esbuild_pack.sh: the vendored, sha256-pinned
-# esbuild — NO npm, NO node); this script then inlines it and the css into the
-# page template.
+# No bundler: the demo's modules are joined into one module script in the order
+# below (each after what it imports), with their relative `import … from "./…"`
+# lines dropped and their `export` keywords taken off. A module that imports from
+# anywhere else, or a name two modules both declare, fails here or in the browser.
 #
-#   sh scripts/pack.sh            # → dist/index.html  (PACK_PROFILE=debug: unminified)
+#   sh scripts/pack.sh            # → dist/index.html
 set -eu
 
 SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 APP=$(CDPATH= cd -- "$SCRIPT_DIR/.." && pwd)
 cd "$APP"
 
-sh ../../web/canvas/scripts/esbuild_pack.sh dist/demo.zip src/main.js=bundle.min.js >/dev/null
-BUNDLE="dist/pack/bundle.min.js"
-[ -s "$BUNDLE" ] || { echo "pack.sh: no bundle at $BUNDLE" >&2; exit 1; }
+# every module, each after the ones it imports
+MODULES="src/model.js src/geometry.js src/diagram.js src/player.js src/app.js
+src/sections/ai_context.js src/sections/canvas.js src/sections/cli.js src/sections/kernel.js
+src/sections/index.js src/main.js"
 
-# a literal </script> inside the bundle would end the inline script early
+# every module of src/ is in the list (a new one must be placed)
+for f in $(find src -name '*.js' | sort); do
+  case " $(echo $MODULES) " in *" $f "*) ;; *) echo "pack.sh: $f is not in MODULES" >&2; exit 1 ;; esac
+done
+
+mkdir -p dist
+BUNDLE="dist/demo.js"
+: > "$BUNDLE"
+for f in $MODULES; do
+  if grep -E '^[[:space:]]*import[[:space:](]' "$f" | grep -vqE '^import \{[^}]*\} from "\./[^"]+";$'; then
+    echo "pack.sh: $f has an import pack.sh cannot inline (one line, named, relative)" >&2
+    exit 1
+  fi
+  printf '// %s\n' "$f" >> "$BUNDLE"
+  grep -vE '^import \{[^}]*\} from "\./[^"]+";$' "$f" | sed -E 's/^export (async function|function|const|let|class) /\1 /' >> "$BUNDLE"
+done
+if grep -qE '^export ' "$BUNDLE"; then
+  echo "pack.sh: an export pack.sh cannot inline:" >&2
+  grep -nE '^export ' "$BUNDLE" >&2
+  exit 1
+fi
+
+# a literal </script> inside the script would end the inline script early
 if grep -q '</script' "$BUNDLE"; then
-  echo "pack.sh: the bundle contains '</script' — it cannot be inlined." >&2
+  echo "pack.sh: the script contains '</script' — it cannot be inlined." >&2
   exit 1
 fi
 
@@ -32,6 +55,5 @@ awk -v css="src/style.css" -v js="$BUNDLE" '
   index($0, "/*SCRIPT*/") { sub(/\/\*SCRIPT\*\//, ""); printf "%s", substr($0, 1, index($0, "</script>") - 1); printf "%s", slurp(js); print substr($0, index($0, "</script>")); next }
   { print }
 ' src/page.html > "$OUT"
-rm -f dist/demo.zip
-rm -rf dist/pack
+rm -f "$BUNDLE"
 echo "pack.sh: demo → $APP/$OUT ($(wc -c < "$OUT" | tr -d ' ') bytes)"

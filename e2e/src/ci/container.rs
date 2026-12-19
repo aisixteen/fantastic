@@ -34,8 +34,8 @@ use std::time::Instant;
 
 /// The canvas page's routes, as the image serves them (the page's own kernel).
 pub const CANVAS_PAGE: &str = "/canvas_page/file/index.html";
-/// The canvas page's bundle.
-pub const CANVAS_BUNDLE: &str = "/canvas_page/file/bundle.min.js";
+/// The canvas page's entry module.
+pub const CANVAS_BOOT: &str = "/canvas_page/file/client/boot.js";
 /// The canvas page's title.
 pub const CANVAS_TITLE: &str = "Aisixteen Fantastic · canvas";
 /// The root agent's id (the fantastic CLI's kernel_state root): the kernel's own verbs go to it.
@@ -454,8 +454,8 @@ async fn step_canvas(run: &Run, step_s: f64) -> Res<()> {
     at("3");
     until(
         None,
-        &format!("GET {CANVAS_BUNDLE} through the port map (200)"),
-        || async { Ok(run.page(CANVAS_BUNDLE, "").await.then_some(())) },
+        &format!("GET {CANVAS_BOOT} through the port map (200)"),
+        || async { Ok(run.page(CANVAS_BOOT, "").await.then_some(())) },
         step_s,
         1.0,
     )

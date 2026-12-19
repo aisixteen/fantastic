@@ -3,10 +3,8 @@
   "license": "AGPL-3.0-or-later",
   "private": true,
   "type": "module",
-  "description": "The canvas page: one canvas, its frames and the renderers of its agents, over the base thin client (src/client, one socket to the page's leg, the page bus). No dependencies and no npm: node --test runs the tests with no build step, scripts/tsgo.sh typechecks with the pinned typescript-go, and scripts/pack.sh bundles the page and the client with the pinned esbuild.",
+  "description": "The canvas page: one canvas, its frames and the renderers of its agents, over the base thin client (src/client, one socket to the page's leg, the page bus). Plain JS served as native ES modules, as written: no dependencies, no npm, no build step. node --test runs the tests.",
   "scripts": {
-    "test": "node --test \"tests/**/*.test.js\"",
-    "typecheck": "sh scripts/tsgo.sh -p tsconfig.json",
-    "pack": "sh scripts/pack.sh"
+    "test": "node --test \"tests/**/*.test.js\""
   }
 }
