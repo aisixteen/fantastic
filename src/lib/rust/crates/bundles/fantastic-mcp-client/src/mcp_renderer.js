@@ -86,7 +86,12 @@ export class McpVM extends ViewModel {
   }
 
   #took(r) {
-    if (!this.disposed) this.reply.value = r ?? null;
+    if (this.disposed) return;
+    const next = r ?? null;
+    // the same reply again draws nothing anew: a read on a reconnect or an event that answers
+    // what is shown keeps the view, ⟳ under the pointer included
+    if (JSON.stringify(next) === JSON.stringify(this.reply.peek())) return;
+    this.reply.value = next;
   }
 }
 

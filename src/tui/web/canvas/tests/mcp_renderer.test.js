@@ -89,3 +89,21 @@ test("reads overlap: only the newest lands, an older reply that comes after it c
   assert.equal(vm.reply.value.url, "new");
   vm.dispose();
 });
+
+test("a read that answers what is shown draws nothing anew: the view, ⟳ under the pointer included, stays", async () => {
+  let reply = REFLECT;
+  const kernel = fakeKernel({ replies: { reflect: () => structuredClone(reply) } });
+  const page = fakePage();
+  const vm = new McpVM({ agent: fakeAgent(kernel, "m1"), id: "m1", page });
+  await flush();
+  const shown = vm.shown.value;
+  page.reconnect();
+  await flush();
+  assert.equal(kernel.sent("m1", "reflect").length, 2);
+  assert.equal(vm.shown.value, shown, "the same reply: the same view");
+  reply = { ...REFLECT, last_error: "gone" };
+  page.reconnect();
+  await flush();
+  assert.equal(vm.shown.value.last_error, "gone", "a changed reply is drawn");
+  vm.dispose();
+});
