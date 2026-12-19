@@ -68,6 +68,8 @@ fantastic-view-group = { path = "bundles/fantastic-view-group" }
 fantastic-skin = { path = "bundles/fantastic-skin" }
 fantastic-background = { path = "bundles/fantastic-background" }
 fantastic-sidebar = { path = "bundles/fantastic-sidebar" }
+# THE TUI'S CHANNEL (#1260): the person's acts, handed in and sent onward as it.
+fantastic-tui-channel = { path = "bundles/fantastic-tui-channel" }
 # `canvas.tools` (#932, #845): the canvas node's agent, moved out of `kern/backend`.
 fantastic-canvas = { path = "bundles/fantastic-canvas" }
 fantastic-sqlite-store = { path = "../lib/rust/crates/bundles/fantastic-sqlite-store" }

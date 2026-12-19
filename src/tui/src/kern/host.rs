@@ -148,6 +148,11 @@ fn registry_with(state: &std::path::Path, extras: &[crate::Extra]) -> BundleRegi
         fantastic_background::HANDLER_MODULE,
         fantastic_background::BackgroundBundle,
     );
+    // THE TUI'S CHANNEL (#1260): the person's acts in this shell, each sent onward as it.
+    reg.register(
+        fantastic_tui_channel::HANDLER_MODULE,
+        fantastic_tui_channel::TuiChannelBundle,
+    );
     // THE CANVAS, host side: its node `canvas_root` — creates and deletes its
     // the cells' backends and spawns AI cells from the user's
     // saved set-ups (`kern/backend`).
@@ -918,6 +923,7 @@ mod tests {
             "kernels.tools",
             "agents.tools",
             "sqlite_store.tools",
+            "tui_channel.tools",
             "user_store.tools",
             "web.tools",
             "web_mcp.tools",

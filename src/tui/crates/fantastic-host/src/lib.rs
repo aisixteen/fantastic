@@ -140,7 +140,8 @@ pub mod find {
 ///
 /// No host, no port and no leg id: this shell does not dial anything, and the
 /// wire between it and the kernel is not its decision to make. The person it acts for
-/// is outside the kernel (#1270): this terminal speaks as the operator.
+/// is outside the kernel (#1270): this terminal speaks as the operator, and hands the
+/// person's own acts to its channel agent, which sends them as itself (#1260).
 #[derive(Debug, Clone)]
 pub struct ClientCfg {
     /// `tui-<hex6>`: this terminal's own client, named by every message it sends

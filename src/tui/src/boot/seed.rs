@@ -509,6 +509,7 @@ mod tests {
                 "sidebar",
                 "skin",
                 "store",
+                "tui",
                 "web"
             ]
         );

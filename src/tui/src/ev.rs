@@ -198,9 +198,10 @@ pub enum Cmd {
         agent: AgentId,
         call: fantastic_ratatui::Call,
     },
-    /// THE ONE ACT PATH. Everything the human does to the kernel goes out as one
-    /// `send{target,payload}` from this terminal, the operator (#1270: the person is
-    /// outside the kernel).
+    /// THE ONE ACT PATH. One call `payload` to `target`. A message (`send`) is the
+    /// person's: it goes through the TUI's channel agent, which sends it as itself
+    /// (#1260); any other verb (the raw verb console, a view's read) goes out from this
+    /// terminal, the operator (#1270: the person is outside the kernel).
     ///
     /// An ANSWER to a question is not a distinct command: it is this, with `re`
     /// set in the payload to the id of the row that asked.
@@ -208,8 +209,8 @@ pub enum Cmd {
         target: AgentId,
         payload: Value,
     },
-    /// Keystrokes typed into a terminal job: a `write` act, kept in order per agent by
-    /// the runner.
+    /// Keystrokes typed into a terminal job: a `write` act, the person's, through the
+    /// TUI's channel (#1260), kept in order per agent by the runner.
     Typed {
         target: AgentId,
         job_id: i64,

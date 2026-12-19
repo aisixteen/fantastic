@@ -1981,6 +1981,7 @@ dependencies = [
  "fantastic-skin",
  "fantastic-sqlite-store",
  "fantastic-stdio-backend",
+ "fantastic-tui-channel",
  "fantastic-user-home-store",
  "fantastic-view-group",
  "fantastic-vllm-backend",
@@ -2004,6 +2005,17 @@ dependencies = [
  "unicode-width 0.2.3",
  "vt100",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "fantastic-tui-channel"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "fantastic-kernel",
+ "schemars 0.8.22",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

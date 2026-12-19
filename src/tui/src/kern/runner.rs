@@ -7,8 +7,15 @@
 //!
 //! Reads never act: tasks and the tree are field accesses; an agent's rows are a
 //! `read` on the memory store made as the OPERATOR, its admin (`Host::rows`).
-//! There is no cursor to get wrong. Acts go out as the operator: the person is outside
-//! the kernel (#1270).
+//! There is no cursor to get wrong.
+//!
+//! THE PERSON'S ACTS GO THROUGH THE TUI'S CHANNEL (#1260): a message (`send`, an answer
+//! with `re` included) and the keys typed into a terminal (`write`) are handed in to the
+//! channel agent (`tui_channel.tools`, found by its bundle), which sends each onward as
+//! itself, gated by its own lines: a chat reads the message under `[from <channel> · re N]`.
+//! The shell's own work stays the operator's (the person is outside the kernel, #1270): its
+//! reads and views, the raw verb console, a terminal's attach and its stream housekeeping,
+//! the set-up flows.
 
 use std::sync::Arc;
 
@@ -107,13 +114,12 @@ impl Runner {
             target.clone(),
         );
         let next = Arc::clone(&r);
-        r.host
-            .operator_then(target, payload, move |out| async move {
-                let key = to.to_string();
-                settled(host, tx, what, to, out).await;
-                Runner::typed(&next, &key);
-            })
-            .await;
+        by_channel(&r.host, target, payload, move |out| async move {
+            let key = to.to_string();
+            settled(host, tx, what, to, out).await;
+            Runner::typed(&next, &key);
+        })
+        .await;
     }
 
     /// A typed write to `target` settled: its next one goes out, or the agent is idle.
@@ -453,9 +459,11 @@ impl Runner {
         self.host.kernel.remove_inbox(&w);
     }
 
-    /// One act (#795): the call goes out from the shell, the operator, and is ACKED at
-    /// once; its settle comes later as a message to the shell ([`settled`]), and the
-    /// agent's log is re-read then. A refusal at launch is the answer now.
+    /// One act (#795), ACKED at once; its settle comes later as a message to the shell
+    /// ([`settled`]), and the agent's log is re-read then. A refusal at launch is the
+    /// answer now. A message (`send`) is the person's: it goes through the channel
+    /// ([`by_channel`]); any other verb (the raw verb console, a view's read) is the
+    /// shell's, the operator's.
     async fn act_send(&self, cmd: &Cmd, target: &fantastic_host::model::AgentId, payload: Value) {
         let (host, tx, what, to) = (
             Arc::clone(&self.host),
@@ -463,11 +471,40 @@ impl Runner {
             cmd.what(),
             target.clone(),
         );
-        self.host
-            .operator_then(target, payload, move |out| async move {
-                settled(host, tx, what, to, out).await;
-            })
+        let then = move |out| async move {
+            settled(host, tx, what, to, out).await;
+        };
+        if payload.get("type").and_then(Value::as_str) == Some(SAY) {
+            by_channel(&self.host, target, payload, then).await;
+        } else {
+            self.host.operator_then(target, payload, then).await;
+        }
+    }
+}
+
+/// The verb of the person's message: what goes through the channel from the act path.
+const SAY: &str = "send";
+
+/// THE PERSON'S ACT (#1260): `payload` for `target`, handed in to the TUI's channel (the one
+/// agent of bundle `tui_channel.tools`), which sends it onward as itself. The hand-in is the
+/// shell's call TO the channel; nothing sends as it. `then` runs exactly once: with the
+/// onward settle, or at once with the refusal (no channel in the tree, or the channel's
+/// lines do not reach the target).
+async fn by_channel<F, Fut>(host: &Host, target: &str, payload: Value, then: F)
+where
+    F: FnOnce(fantastic_kernel::Outcome) -> Fut + Send + 'static,
+    Fut: std::future::Future<Output = ()> + Send + 'static,
+{
+    match fantastic_host::find::one(&host.kernel, fantastic_tui_channel::HANDLER_MODULE) {
+        Ok(channel) => {
+            host.operator_then(
+                &channel,
+                fantastic_tui_channel::hand_in(target, payload),
+                then,
+            )
             .await;
+        }
+        Err(why) => then(fantastic_kernel::Outcome::refused(json!({ "error": why }))).await,
     }
 }
 
@@ -778,5 +815,193 @@ mod spill_tests {
             spill.push(i);
         }
         assert!(spill.q.lock().expect("spill").is_empty());
+    }
+}
+
+/// THE TUI'S CHANNEL (#1260), through the act path: a message the shell sends reaches the chat
+/// from the channel agent, and an answer with `re` closes the chat's open question.
+#[cfg(test)]
+mod channel_tests {
+    use super::*;
+    use fantastic_kernel::{Agent, AgentId, Item, Kernel};
+
+    const CHAT: &str = "ai";
+    const CHANNEL: &str = "tui";
+
+    /// A host on a kernel: the root, the memory store, a chat on it (no provider), and the
+    /// channel holding its `send` line on the root's tree, as the blueprint's does.
+    async fn world(name: &str) -> (Arc<Host>, std::path::PathBuf) {
+        let dir = std::env::temp_dir().join(format!("fc-channel-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut kernel = Kernel::with_storage(fantastic_kernel::StorageMode::Disk {
+            state_dir: dir.join(".fantastic"),
+            work_dir: dir.clone(),
+        });
+        kernel.bundles.register(
+            fantastic_ram_store::HANDLER_MODULE,
+            fantastic_ram_store::RamStoreBundle::default(),
+        );
+        kernel.bundles.register(
+            fantastic_ai_core::chat_bundle::HANDLER_MODULE,
+            fantastic_ai_core::chat_bundle::AiChatBundle,
+        );
+        kernel.bundles.register(
+            fantastic_tui_channel::HANDLER_MODULE,
+            fantastic_tui_channel::TuiChannelBundle,
+        );
+        let kernel = Arc::new(kernel);
+        // the guid a booted root mints: the store keys every row by it
+        let root = Agent::new(
+            AgentId::from("kernel"),
+            None,
+            None,
+            serde_json::Map::from_iter([("guid".to_string(), json!("test-guid"))]),
+            dir.join(".fantastic"),
+            false,
+        );
+        fantastic_kernel::test_support::register(&kernel, Arc::clone(&root));
+        kernel.set_root(root);
+        let host = Arc::new(Host {
+            kernel,
+            cfg: fantastic_host::ClientCfg::here(),
+            root: "kernel".to_string(),
+        });
+        for spec in [
+            json!({"id": "memory", "handler_module": fantastic_ram_store::HANDLER_MODULE}),
+            json!({"id": CHAT, "handler_module": fantastic_ai_core::chat_bundle::HANDLER_MODULE,
+                   "memory_store_id": "memory", "can": {"memory": {"call": ["*"]}}}),
+            json!({"id": CHANNEL, "handler_module": fantastic_tui_channel::HANDLER_MODULE,
+                   "can": {"kernel": {"call": [SAY]}}}),
+        ] {
+            let mut payload = spec.as_object().unwrap().clone();
+            payload.insert("type".into(), json!("create_agent"));
+            payload.insert("parent_id".into(), json!("kernel"));
+            let out = fantastic_host::cps::op(&host, "kernel", Value::Object(payload)).await;
+            assert!(out.result.get("error").is_none(), "{:?}", out.result);
+        }
+        // the chat's boot reads its history first: a question asked before it ends is cleared
+        assert!(
+            fantastic_ai::state::until_quiet(
+                &host.kernel,
+                &AgentId::from(CHAT),
+                std::time::Duration::from_secs(10)
+            )
+            .await,
+            "the chat booted"
+        );
+        (host, dir)
+    }
+
+    /// The chat asks the person: its own `inquiry`. The question's `re`.
+    async fn ask(host: &Host) -> i64 {
+        let r = fantastic_kernel::test_support::as_agent(
+            CHAT,
+            fantastic_kernel::test_support::settled(
+                &host.kernel,
+                vec![Item::new(
+                    AgentId::from(CHAT),
+                    json!({"type": "inquiry", "text": "which colour?", "reply_client_id": "tui-t"}),
+                )],
+            ),
+        )
+        .await
+        .remove(0)
+        .result;
+        assert_eq!(r["accepted"], json!(true), "{r}");
+        r["re"].as_i64().expect("the question's re")
+    }
+
+    /// The shell sends `payload` to the chat on the act path; the reply its settle brings.
+    async fn act(host: &Arc<Host>, payload: Value) -> Value {
+        let (tx, mut rx) = mpsc::channel(64);
+        let cmds = spawn(Arc::clone(host), tx);
+        cmds.send(Cmd::Send {
+            target: CHAT.into(),
+            payload,
+        })
+        .await
+        .unwrap();
+        let got = async {
+            loop {
+                match rx.recv().await.expect("the shell's channel stays open") {
+                    Ev::Got(Got::Sent { reply, .. }) => return reply,
+                    Ev::Got(Got::Refused { err, .. }) => panic!("refused: {err:?}"),
+                    _ => {}
+                }
+            }
+        };
+        let reply = tokio::time::timeout(std::time::Duration::from_secs(10), got)
+            .await
+            .expect("the act settled (hang guard)");
+        let _ = cmds.send(Cmd::Quit).await;
+        reply
+    }
+
+    /// The `[from …]` line of each row of the chat's that carries one: its store's rows, read
+    /// as the chat (they are keyed by their owner).
+    async fn heads(host: &Host) -> Vec<fantastic_ai::route::header::Vouched> {
+        let r = fantastic_kernel::test_support::as_agent(
+            CHAT,
+            fantastic_kernel::test_support::settled(
+                &host.kernel,
+                vec![Item::new(AgentId::from("memory"), json!({"type": "read"}))],
+            ),
+        )
+        .await
+        .remove(0)
+        .result;
+        r["rows"]
+            .as_array()
+            .unwrap_or_else(|| panic!("rows: {r}"))
+            .iter()
+            .filter_map(|row| {
+                fantastic_ai::route::header::vouched(
+                    fantastic_ai::grammar::Grammar::shipped(),
+                    fantastic_ai::folds::row_content(row),
+                )
+            })
+            .collect()
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_tui_message_reaches_the_chat_from_the_channel() {
+        let (host, dir) = world("say").await;
+        let reply = act(
+            &host,
+            json!({"type": SAY, "text": "hello", "client_id": "tui-t", "to": [CHAT]}),
+        )
+        .await;
+        assert_eq!(reply["accepted"], json!(true), "{reply}");
+        let heads = heads(&host).await;
+        assert_eq!(heads.len(), 1, "one message, under its sender's line");
+        assert_eq!(heads[0].from, CHANNEL);
+        assert_eq!(heads[0].re, None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_tui_answer_with_re_closes_the_chats_open_question() {
+        let (host, dir) = world("answer").await;
+        let re = ask(&host).await;
+        let chat = AgentId::from(CHAT);
+        assert_eq!(fantastic_ai::asked::held(&host.kernel, &chat).len(), 1);
+        let reply = act(
+            &host,
+            json!({"type": SAY, "text": "blue", "client_id": "tui-t", "to": [CHAT], "re": re}),
+        )
+        .await;
+        assert_eq!(reply["accepted"], json!(true), "{reply}");
+        assert_eq!(
+            fantastic_ai::asked::held(&host.kernel, &chat),
+            Vec::<Value>::new(),
+            "the answer closed the question"
+        );
+        let heads = heads(&host).await;
+        assert!(
+            heads.iter().any(|h| h.from == CHANNEL && h.re == Some(re)),
+            "the answer's line names the channel and the question"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -39,12 +39,14 @@
 #   │   ├── static_files           folder view of `files`, read-only: the files every view's cells load
 #   │   └── mcp                    the coding CLI's leg
 #   │       └── mcp_config         file_bridge for .mcp.json
+#   ├── tui                        the TUI's channel: the person's acts in the terminal UI
 #   └── canvas_root                ===== THE USER SPACE: the main canvas =====
 #       ├── term                   a terminal: an exec agent running the person's shell
 #       └── canvas_garage          an open sub-canvas: the garage
 #
-# The person is outside the kernel (#1270): they reach it through the TUI (the operator),
-# the page (its leg, `canvas_ws`) or a coding CLI (`mcp`). No record stands for them.
+# The person is outside the kernel (#1270): they reach it through the TUI (its channel,
+# `tui`; the shell's own work is the operator's), the page (its leg, `canvas_ws`) or a coding
+# CLI (`mcp`). No record stands for them.
 #
 # A canvas's children are its cells. Its state (places, hide/min/max, order,
 # background) is its own row in `memory` (`put_bytes`/`get_bytes`, ref `canvas`).
@@ -336,6 +338,21 @@ agents:
             root: "@self"
             readonly: false
             allow: [.mcp.json]
+
+  # THE TUI'S CHANNEL (#1260): the terminal UI's counterpart of the page's leg `canvas_ws`,
+  # and nothing of the web. The TUI hands the person's acts in to it (`inbound_call`) and it
+  # sends each onward as itself, so a chat reads a message under `[from tui · re N]` and an
+  # answer with `re` closes its open question. The TUI finds it by its bundle. Its lines are
+  # the person's verbs the TUI carries; the shell's own work (reads, views, the raw verb
+  # console, a terminal's attach, the set-up flows) stays the operator's.
+  - id: tui
+    handler_module: tui_channel.tools
+    can:
+      # a message (an answer included) to a chat or a canvas wherever it sits: a chat the
+      # root holds (`fantastic ai`), a canvas's cell
+      "@root": {call: [send]}
+      # the keys typed into a terminal: an exec cell of the main canvas
+      canvas_root: {call: [write]}
 
   # ===== THE USER SPACE: canvas_root's subtree =====
   - id: canvas_root
