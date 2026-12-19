@@ -146,12 +146,6 @@ fn render(
     (out, n, saved)
 }
 
-/// The back half — strip's second stage, what happens when every body is
-/// already a stub and the prose alone still overflows.
-fn halve(body: &[Value]) -> Vec<Value> {
-    body[body.len() / 2..].to_vec()
-}
-
 /// SEEDED FROM THE VIEW ARRAY on first use — stubs survive a restart, and the
 /// prefix bytes are the same before and after it. The view is the head cache's: the
 /// projection reads the head (a step) before a strip runs ([`crate::projection`]).
@@ -222,6 +216,13 @@ pub fn strip(body: &[Value], ctx: &ProjectionCtx<'_>) -> Projection {
             .chars()
             .count() as i64
     };
+    // a question to the person still open (#1260) keeps its body, and a cut keeps it
+    let held = crate::asked::held_rows(body, ctx.self_id.as_str());
+    let is_held = |m: &Value| {
+        m.get("id")
+            .and_then(Value::as_i64)
+            .is_some_and(|id| held.contains(&id))
+    };
     let (mut rendered, mut n, mut saved) = render(body, ctx.self_id.as_str(), &done, &stub_chars);
     if total(&rendered) > budget {
         // OVER THE HIGH WATERMARK: strip oldest-first, in ONE batch, down to LOW.
@@ -230,7 +231,7 @@ pub fn strip(body: &[Value], ctx: &ProjectionCtx<'_>) -> Projection {
             if total(&rendered) <= target {
                 break;
             }
-            if !is_reply(m, ctx.self_id.as_str()) {
+            if !is_reply(m, ctx.self_id.as_str()) || is_held(m) {
                 continue;
             }
             let content = m.get("content").and_then(Value::as_str).unwrap_or("");
@@ -252,12 +253,24 @@ pub fn strip(body: &[Value], ctx: &ProjectionCtx<'_>) -> Projection {
     let mut cut = false;
     if total(&rendered) > budget {
         // Everything strippable is stripped and the prose alone still overflows.
-        // Stage two: the cut. The goal message is pinned.
+        // Stage two: the cut. The goal message is pinned, and so is every open question.
         let first = rendered[0].clone();
-        let head_cost = size(&first);
-        let tail = fit_tail(&halve(&rendered[1..]), (budget - head_cost).max(0), &size);
+        let rest = &rendered[1..];
+        let pinned: Vec<usize> = (0..rest.len()).filter(|&i| is_held(&rest[i])).collect();
+        let head_cost = size(&first) + pinned.iter().map(|&i| size(&rest[i])).sum::<i64>();
+        // the back half — what happens when every body is already a stub and the prose
+        // alone still overflows
+        let from = rest.len() / 2;
+        let free: Vec<usize> = (from..rest.len()).filter(|i| !pinned.contains(i)).collect();
+        let shown: Vec<Value> = free.iter().map(|&i| rest[i].clone()).collect();
+        let kept = fit_tail(&shown, (budget - head_cost).max(0), &size).len();
+        let tail = &free[free.len() - kept..];
         let mut out = vec![first];
-        out.extend(tail);
+        out.extend(
+            (0..rest.len())
+                .filter(|i| pinned.contains(i) || tail.contains(i))
+                .map(|i| rest[i].clone()),
+        );
         rendered = out;
         cut = true;
     }

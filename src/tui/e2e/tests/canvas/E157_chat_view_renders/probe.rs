@@ -6,9 +6,10 @@
 //! a) the person says hello: a person bubble; the model answers in words with a `code`
 //!    span and a run of two calls: an agent bubble with a code chip, and ONE row
 //!    `2 tool calls` that opens to its calls;
-//! b) the person asks a question: the model sends the person an inquiry (`user inquiry`,
-//!    kind single): a card with the options, the header's state `asks you`;
-//! c) a click on an option answers it: `answered`, the state pill gone;
+//! b) the person asks a question: the model asks the person with its own inquiry (sent to
+//!    itself, kind single): a card with the options, the header's state `asks you`;
+//! c) a click on an option answers it in the chat (a message with the question's `re`):
+//!    `answered`, the state pill gone;
 //! d) a page reload: the cell draws the same history again;
 //! e) a message to the chat from outside the page (its own `send`, another client) while
 //!    the stub holds the answer: the view shows it before any answer, then once, above it (#963);
@@ -31,8 +32,9 @@ use serde_json::{json, Map, Value};
 
 pub const PROBE: Probe = Probe { id: "chat_view_renders", endpoints: &[], roster: &[], run: |ctx| Box::pin(main(ctx)) };
 
-const LIST: &str = r#"{"name":"send","arguments":{"routing":{"target_id":"user"},"payload":{"type":"inquiries","asker":"nobody"}}}"#;
-const ASK: &str = r#"{"name":"send","arguments":{"routing":{"target_id":"user"},"payload":{"type":"inquiry","text":"Which colour?","kind":"single","options":["red","blue"]}}}"#;
+const LIST: &str = r#"{"name":"send","arguments":{"routing":{"target_id":"chat_e157"},"payload":{"type":"inquiries"}}}"#;
+/// The question to the person: the chat's own `inquiry`, sent to itself (#1260).
+const ASK: &str = r#"{"name":"send","arguments":{"routing":{"target_id":"chat_e157"},"payload":{"type":"inquiry","text":"Which colour?","kind":"single","options":["red","blue"]}}}"#;
 /// The message sent to the chat from outside the page, and how long the stub holds its answer.
 const OUTSIDE: &str = "a note from outside the page";
 const HOLD: f64 = 6.0;
@@ -99,8 +101,8 @@ async fn until(pg: &Page, pred: impl Fn(&Value) -> bool, secs: f64) -> Result<Va
 }
 
 /// The chat is made as the canvas makes every AI (the canvas's `create`, called as the page calls it
-/// as the page sends it: a provider and its chat; the canvas hands the chat the `user` lines
-/// it asks with), placed by the create's `meta`; its frame draws the chat bundle's renderer.
+/// as the page sends it: a provider and its chat), placed by the create's `meta`; its frame draws
+/// the chat bundle's renderer.
 async fn open_chat(rig: &Rig, stub: &Mock, pg: &Page, info: &mut Map<String, Value>) -> Result<()> {
     let made = make_chat(rig, json!({"id": "chat_e157", "handler_module": "vllm_backend.tools", "endpoint": stub.url(), "model": "stub",
         "context_window": 32768, "max_tokens": 4096, "kv_slots": 4, "kv_overflow": "evict"}), 300).await?;

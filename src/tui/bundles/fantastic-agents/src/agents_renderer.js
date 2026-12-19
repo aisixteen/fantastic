@@ -4,7 +4,8 @@ import { ViewModel, batch, computed, signal, untracked, view } from "@fantastic/
 // the person, and the project's files. ONE served file (`export function mount(ctx)`): its DOM lives
 // in the frame's shadow root (`ctx.root`), inside `ctx.body`. MVVM (#1100): `AgentsVM` holds what is
 // shown, fed by the agent list's plain `reflect` and by the agent list's own verbs, sent on as
-// itself: `tree` and `chats` (the kernel's reflect), `inquiries` (the person's open questions),
+// itself: `tree` and `chats` (the kernel's reflect), `inquiries` (the questions the chats asked
+// the person and hold open, #1260),
 // `list`, `watch_path` and `unwatch_path` (the project's files). It hears its own agent's events
 // and talks to its host on the page bus, topic `sidebar`: `select {id}`, `select_file {path}`,
 // `open_file`/`open_dir {path}`, `ready`, `state {state}` out; `restore {state, to?}` and
@@ -412,8 +413,8 @@ export function changedDirs(ev, lists) {
 // publishes what the tree shows changed. What an event of it asks the view to do: "tree"
 // (agents came, went or changed, or a kernel connected or left: read the tree again),
 // "status" (a chat's call moved: the event carries its phase), "line" (a chat wrote a new line:
-// the event carries it), "inquiries" (a question to the
-// person opened or closed: read them again), "files" (an entry came or went: read its
+// the event carries it), "inquiries" (a question a chat asked the
+// person opened or closed, the chat's own event: read them again), "files" (an entry came or went: read its
 // folder again), or "" (nothing). A watcher also receives a COPY OF EVERY CALL made to the
 // agent — this view's own `reflect` of it, another client's — and a copy is never one of these
 export function heardOf(ev) {

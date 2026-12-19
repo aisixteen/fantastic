@@ -22,7 +22,8 @@ use serde_json::{json, Map, Value};
 
 pub const PROBE: Probe = Probe { id: "chat_long_text_badge_gone", endpoints: &[], roster: &[], run: |ctx| Box::pin(main(ctx)) };
 
-const ASK: &str = r#"{"name":"send","arguments":{"routing":{"target_id":"user"},"payload":{"type":"inquiry","text":"Which colour?","kind":"single","options":["red","blue"]}}}"#;
+/// The question to the person: the chat's own `inquiry`, sent to itself (#1260).
+const ASK: &str = r#"{"name":"send","arguments":{"routing":{"target_id":"chat_e281"},"payload":{"type":"inquiry","text":"Which colour?","kind":"single","options":["red","blue"]}}}"#;
 const LEN: usize = 400;
 /// The tool call the stub makes: the reply is the error naming this unknown verb, so the reply text holds a long unbroken token and a run of ═.
 const TOOL: &str = r#"{"name":"send","arguments":{"routing":{"target_id":"chat_e281"},"payload":{"type":"══════════════════════════════════════zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz"}}}"#;
@@ -39,7 +40,7 @@ fn responder(req: &Value) -> (String, Plan) {
         return (format!("tool done {DONE}"), Plan::default());
     }
     if last.contains("ask me") {
-        return (ASK.to_string(), Plan::default());
+        return (ASK.replace("chat_e281", &CHAT.lock().expect("lock")), Plan::default());
     }
     if last.contains("long") {
         return (format!("{} {DONE}", "y".repeat(LEN)), Plan::default());

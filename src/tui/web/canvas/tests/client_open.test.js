@@ -34,7 +34,6 @@ function rig(modules, open) {
     call: async (_t, p) => ({ id: p["id"], source: String(p["id"]) }),
     reflect: async (t) => ({ id: t }),
     watch: () => () => {},
-    answer: async () => ({}),
     status: async () => ({}),
     schedules: async () => ({}),
   };

@@ -2,7 +2,7 @@
 // constructor, faked, so a unit drives a view-model with no DOM, no socket and no clock. Every
 // test builds a fresh view-model with fresh fakes: nothing here is shared between tests.
 //
-//   fakeKernel({ replies })   the page's calls (`call`, `reflect`, `watch`, `answer`, `status`,
+//   fakeKernel({ replies })   the page's calls (`call`, `reflect`, `watch`, `status`,
 //                             `schedules`), recorded; replies come from `replies[type]` (a value,
 //                             or fn(target, payload)), or are held until `resolve`/`reject`
 //   fakeAgent(kernel, id)     ctx.agent for agent `id` over that kernel (call, reflect, on)
@@ -48,9 +48,6 @@ export function fakeKernel({ replies = {} } = {}) {
       const payload = { type: "reflect", ...args };
       calls.push({ target, payload });
       return answer(target, payload);
-    },
-    answer(person, re, a) {
-      return kernel.call(person, { type: "answer_inquiry", re, answer: a });
     },
     status(target) {
       return kernel.call(target, { type: "status" });

@@ -246,7 +246,6 @@ const { ChatVM } = renderer;
 const chatPage = (kernel) => {
   const page = { kept: null, back: new Set() };
   page.keep = (make) => (page.kept ??= make());
-  page.answer = (person, re, a) => kernel.answer(person, re, a);
   page.mount = () => () => {};
   page.onReconnect = (fn) => {
     page.back.add(fn);
@@ -322,9 +321,9 @@ test("a live thought streams into its entry and is summed up with its time at it
   assert.equal(vm.entries.value[1].notSent.value, "stopped", "an aborted text is marked not sent");
 });
 
-test("a question opens a card; the answer is the page's call on the person, and the card shows it", async () => {
+test("a question opens a card; the answer is a message in the chat with the question's re (#1260)", async () => {
   let open = [{ re: 4, text: "which one?", kind: "single", options: ["a", { value: "b", label: "Bee" }], ts: 280 }];
-  const { kernel, vm } = makeChat({ history: { rows: [] }, inquiries: () => ({ inquiries: open }), answer_inquiry: { ok: true } });
+  const { kernel, page, vm } = makeChat({ history: { rows: [] }, inquiries: () => ({ inquiries: open }), send: { accepted: true, re: 9 } });
   await flush();
   const [card] = vm.entries.value;
   assert.deepEqual(card.q, { re: 4, kind: "single", text: "which one?", options: [{ value: "a", label: "a" }, { value: "b", label: "Bee" }] });
@@ -336,19 +335,19 @@ test("a question opens a card; the answer is the page's call on the person, and 
   vm.answer(card, "a", "a");
   await flush();
   await flush();
-  assert.deepEqual(kernel.sent("__PERSON__"), [{ type: "answer_inquiry", re: 4, answer: "b" }], "one answer, on the person's agent");
+  assert.deepEqual(kernel.sent("lead", "send"), [{ type: "send", text: "b", client_id: page.kept.me, re: 4 }], "one answer, in the chat");
   assert.deepEqual([card.state.value, card.status.value], ["answered", "✓ you answered: Bee"]);
   assert.deepEqual(vm.entries.value, [card], "the answered card stays");
   assert.equal(vm.head.value.state, "idle");
 });
 
 test("a refused answer opens the card again with the reason", async () => {
-  const { vm } = makeChat({ history: { rows: [] }, inquiries: { inquiries: [{ re: 2, text: "ok?", kind: "confirm" }] }, answer_inquiry: { error: "closed" } });
+  const { vm } = makeChat({ history: { rows: [] }, inquiries: { inquiries: [{ re: 2, text: "ok?", kind: "confirm" }] }, send: { error: "closed" } });
   await flush();
   const [card] = vm.entries.value;
   vm.answerTyped(card, "   ");
   assert.equal(card.state.value, "open", "an empty typed answer sends nothing");
-  vm.answer(card, true, "yes");
+  vm.answer(card, "yes");
   await flush();
   assert.deepEqual([card.state.value, card.status.value], ["open", "✕ closed"]);
 });

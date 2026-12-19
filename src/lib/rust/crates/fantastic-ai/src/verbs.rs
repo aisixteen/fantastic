@@ -1023,6 +1023,12 @@ pub async fn send(
     // itself (or the operator did), so no peer can hide a message from a person's view.
     let notice = args.notice == Some(true)
         && fantastic_kernel::current_origin().is_none_or(|s| s == *agent_id);
+    // THE PERSON'S ANSWER (#1260): a message from another sender whose `re` names a question
+    // this chat holds open closes it once its row is stored
+    let answers = args.re.filter(|re| {
+        fantastic_kernel::current_origin().is_some_and(|s| s != *agent_id)
+            && crate::asked::is_open(kernel, agent_id, *re)
+    });
     let a = Accepting {
         kernel: Arc::clone(kernel),
         me: agent_id.clone(),
@@ -1032,6 +1038,7 @@ pub async fn send(
         origin: origin_id,
         notice,
         force: args.force == Some(true),
+        answers,
     };
     let state = state_for(kernel, agent_id);
     let images = args.images.clone();
@@ -1057,6 +1064,8 @@ struct Accepting {
     origin: String,
     notice: bool,
     force: bool,
+    /// The question it answers ([`crate::asked`]).
+    answers: Option<i64>,
 }
 
 impl Accepting {
@@ -1078,11 +1087,12 @@ impl Accepting {
             notice: self.notice,
             attached,
         };
-        let (k, me, d, cid) = (
+        let (k, me, d, cid, answers) = (
             Arc::clone(&self.kernel),
             self.me.clone(),
             self.d,
             self.client_id,
+            self.answers,
         );
         let wake = if self.force {
             crate::life::Wake::Force
@@ -1096,6 +1106,9 @@ impl Accepting {
             wake,
             (),
             move |(), r| async move {
+                if let (Ok(_), Some(re)) = (&r, answers) {
+                    crate::asked::answered(&me, re, &k).await;
+                }
                 let reply = r.map(|row| {
                     // PAUSED (#219): stored, read by the pass the resume starts
                     if state_for(&k, &me)
@@ -1261,7 +1274,7 @@ pub async fn boot(agent_id: &AgentId, kernel: &Arc<Kernel>) -> Value {
         .expect("recall_due poisoned") = true;
     // THE BOOT'S STORE READS ARE STEPS (#795): the pause row, the messages stored and
     // not read (the process stopped first: nothing acked is lost), the chat's current
-    // line (#709). Until they ran the agent is BOOTING: what arrives meanwhile is
+    // line (#709), the questions it holds open (#1260). Until they ran the agent is BOOTING: what arrives meanwhile is
     // stored and starts no pass; the last step sets the pause the store says, goes on
     // with the restart's cut work and wakes the agent. A boot sent as a call settles
     // then; the kernel's own boot run returns now.
@@ -1284,13 +1297,21 @@ pub async fn boot(agent_id: &AgentId, kernel: &Arc<Kernel>) -> Value {
                 if let Err(e) = line {
                     return boot_refused(&k3, &me3, settle, e);
                 }
-                // WORK THE RESTART CUT (#726) goes on: what the previous process left
-                // in flight is a dead letter now, and this agent is told, once.
-                crate::route::resume_cut(&k3, &me3, &k3.take_cut(&me3), unread).await;
-                crate::life::set_paused(&k3, &me3, paused);
-                crate::life::set_booting(&k3, &me3, false);
-                crate::life::wake(&k3, &me3);
-                settle.reply(Value::Null);
+                // the questions it asked the person and holds open (#1260)
+                let (k4, me4) = (Arc::clone(&k3), me3.clone());
+                crate::asked::restore(&me3, &k3, settle, move |settle, asked| async move {
+                    if let Err(e) = asked {
+                        return boot_refused(&k4, &me4, settle, e);
+                    }
+                    // WORK THE RESTART CUT (#726) goes on: what the previous process left
+                    // in flight is a dead letter now, and this agent is told, once.
+                    crate::route::resume_cut(&k4, &me4, &k4.take_cut(&me4), unread).await;
+                    crate::life::set_paused(&k4, &me4, paused);
+                    crate::life::set_booting(&k4, &me4, false);
+                    crate::life::wake(&k4, &me4);
+                    settle.reply(Value::Null);
+                })
+                .await;
             })
             .await;
         })
@@ -1396,8 +1417,8 @@ where
         cfg,
     });
     let reply = match call {
-        // this chat's own questions, asked of the person as the chat ([`crate::web`])
-        Call::Inquiries(_) => crate::web::inquiries(agent_id, kernel).await,
+        // this chat's own questions to the person, read from its history ([`crate::asked`])
+        Call::Inquiries(_) => crate::asked::inquiries(kernel, agent_id),
         Call::Reflect(_) => crate::line_summary::with_line(agent_id, kernel, reflect()),
         Call::Boot(_) => boot(agent_id, kernel).await,
         Call::Send(a) => send(agent_id, &a, kernel, cfg).await?,
@@ -1425,6 +1446,10 @@ where
         // ONE ASK VERB, WHOEVER IS ASKED: a person answers `inquiry` from a
         // record, this agent answers it by THINKING, and the asker writes the
         // same call either way.
+        // the chat's own `inquiry` asks the person: the question stays in its history
+        Call::Inquiry(a) if crate::asked::is_own(agent_id) => {
+            crate::asked::ask(agent_id, &a, kernel).await
+        }
         Call::Inquiry(a) => {
             let text = inquiry_text(&a);
             inquiry_accept(agent_id, &a, &text, kernel).await?

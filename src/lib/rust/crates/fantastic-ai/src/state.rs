@@ -123,6 +123,10 @@ pub struct BackendState {
     /// The chat's current one-line summary `(text, ts)`: its latest `line_summary` call
     /// ([`crate::line_summary`]), restored from its history at boot.
     pub line_summary: Mutex<Option<(String, f64)>>,
+    /// The questions the chat asked the person and the person has not answered, by their
+    /// `re` (#1260, [`crate::asked`]): read from its history at boot, then kept by its own
+    /// asks and the answers it receives. The history is what holds them; this is its reading.
+    pub asked: Mutex<std::collections::BTreeMap<i64, Value>>,
     /// The model the chat's provider last named (#766): the `model` of a pass's reply and
     /// of a `capabilities` answer. RAM only; the second source of the model id a pass's
     /// call format is chosen by, cleared when the record's `(provider_id, model)` changes.
@@ -246,6 +250,7 @@ impl BackendState {
             arrivals: Arc::new(tokio::sync::Mutex::new(())),
             system_block: Mutex::new(None),
             line_summary: Mutex::new(None),
+            asked: Mutex::new(std::collections::BTreeMap::new()),
             model_seen: Mutex::new(None),
             model_key: Mutex::new(None),
             render_cache: Arc::new(crate::model_format::cache::RenderCache::new()),
