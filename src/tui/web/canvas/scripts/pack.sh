@@ -30,8 +30,8 @@ esac
 # SOURCE_DATE_EPOCH passes through to the packer: the zip is byte-reproducible.
 ZIP="${1:-dist/canvas.zip}"
 sh "$SCRIPT_DIR/esbuild_pack.sh" "$ZIP" \
-  src/bundle.ts=bundle.min.js \
-  src/client/index.ts=client.min.js \
+  src/bundle.js=bundle.min.js \
+  src/client/index.js=client.min.js \
   -- \
   --alias:three=./src/vendor/three.module.js \
   --alias:@xterm/xterm=./src/vendor/xterm.js \

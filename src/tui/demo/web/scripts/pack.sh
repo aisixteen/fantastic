@@ -15,7 +15,7 @@ SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 APP=$(CDPATH= cd -- "$SCRIPT_DIR/.." && pwd)
 cd "$APP"
 
-sh ../../web/canvas/scripts/esbuild_pack.sh dist/demo.zip src/main.ts=bundle.min.js >/dev/null
+sh ../../web/canvas/scripts/esbuild_pack.sh dist/demo.zip src/main.js=bundle.min.js >/dev/null
 BUNDLE="dist/pack/bundle.min.js"
 [ -s "$BUNDLE" ] || { echo "pack.sh: no bundle at $BUNDLE" >&2; exit 1; }
 

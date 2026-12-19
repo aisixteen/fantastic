@@ -1,0 +1,189 @@
+import { isRefusal, said } from "./file_bridge.js";
+import { ancestors, inRoot, norm, parentOf, under, wire } from "./paths.js";
+import { TreeModel } from "./tree_model.js";
+
+// THE TREE'S CONTROLLER — everything the file-tree cell does that is not
+// drawing: the model, the bridge calls its effects ask for, the watch holds, the
+// selection. No DOM; the tree panel draws from it.
+
+export class FilesController {
+  model;
+  /** the folder the tree starts at: nothing above it is shown */
+  root;
+  /** refusals of listings, by folder (the row's title; a verb passes it through) */
+  errors = new Map();
+  listener = null;
+  disposed = false;
+  /** true while `start` is restoring: the record is not saved until it is done */
+  restoring = false;
+
+  o;
+
+  constructor(o) {
+    this.o = o;
+    this.root = o.root ?? "";
+    this.model = new TreeModel(this.root);
+  }
+
+  /** The cell draws from here whenever the tree changed. */
+  onChange(fn) {
+    this.listener = fn;
+  }
+
+  changed() {
+    this.listener?.();
+  }
+
+  /** Open the root, then bring back what the record remembered. */
+  async start(saved) {
+    this.restoring = true;
+    await this.expand(this.root);
+    const open = (saved.expanded ?? []).filter((p) => typeof p === "string" && inRoot(p) && under(p, this.root) && p !== this.root);
+    for (const p of open.sort((a, b) => a.split("/").length - b.split("/").length)) {
+      if (this.disposed) return;
+      const parent = parentOf(p);
+      if (!this.model.isOpen(parent) || !this.model.nodes.has(p)) continue; // a folder that went away
+      await this.expand(p);
+    }
+    if (typeof saved.selected === "string" && inRoot(saved.selected) && under(saved.selected, this.root) && this.model.nodes.has(saved.selected)) {
+      this.model.selected = saved.selected;
+      this.model.cursor = saved.selected;
+      this.o.publish({ path: saved.selected, agent: null });
+    }
+    this.restoring = false;
+    this.persist();
+    this.changed();
+  }
+
+  // ─── effects ──────────────────────────────────────────────────────────
+
+  async run(fx) {
+    // A folder's watch is armed BEFORE its listing is read: the bridge judges a change against
+    // the disk as it stood at the arm, so a file made between a listing and a later arm is in
+    // neither the listing nor an event (a slow arm, as on macOS, makes that window wide).
+    const refused = new Set();
+    await Promise.all(fx.filter((e) => e.kind === "watch").map((e) => this.exec(e).then((ok) => { if (!ok) refused.add(e.path); })));
+    await Promise.all(fx.filter((e) => e.kind !== "watch" && !(e.kind === "list" && refused.has(e.path))).map((e) => this.exec(e)));
+  }
+
+  async exec(e) {
+    if (this.disposed) return true;
+    switch (e.kind) {
+      case "unwatch":
+        this.o.hub.drop(e.path, this.o.selfId);
+        return true;
+      case "watch":
+        try {
+          await this.o.hub.hold(e.path, this.o.selfId, (c) => this.onEvent(c));
+        } catch (err) {
+          // not live is not a tree: close the folder and say why on its row
+          const why = err.message;
+          await this.run(this.model.collapse(e.path));
+          this.persist();
+          const n = this.model.nodes.get(e.path);
+          if (n !== undefined) {
+            n.status = "error";
+            n.error = why;
+          }
+          this.errors.set(e.path, { error: why, reason: "watch_refused" });
+          this.changed();
+          return false;
+        }
+        return true;
+      case "list": {
+        const r = (await this.o.bridge.call({ type: "list", path: wire(e.path) }));
+        if (this.disposed) return true;
+        if (isRefusal(r)) {
+          this.errors.set(e.path, r);
+          this.model.listFailed(e.path, said(r));
+        } else {
+          this.errors.delete(e.path);
+          const files = Array.isArray(r["files"]) ? (r["files"]) : [];
+          const entries = files.map((f) => ({
+            name: String(f["name"]),
+            path: norm(String(f["path"])),
+            type: f["type"] === "dir" ? "dir" : "file",
+            ...(typeof f["size"] === "number" ? { size: f["size"] } : {}),
+          }));
+          await this.run(this.model.listed(e.path, entries));
+        }
+        // a listing that no longer has a folder closed it: save that too
+        this.persist();
+        this.changed();
+        return true;
+      }
+    }
+  }
+
+  onEvent(c) {
+    if (this.disposed) return;
+    void this.run(this.model.changed(c)).then(() => {
+      this.persist(); // a change can close a folder on its own
+      this.changed();
+    });
+  }
+
+  // ─── what the cell and the verbs do ───────────────────────────────────
+
+  persist() {
+    if (this.restoring) return; // `start` saves once, when the restore is done
+    this.o.persist({ expanded: [...this.model.expanded].filter((p) => p !== this.root).sort(), selected: this.model.selected });
+  }
+
+  async expand(p) {
+    await this.run(this.model.expand(p));
+    this.persist();
+    this.changed();
+  }
+
+  async collapse(p) {
+    await this.run(this.model.collapse(p));
+    this.persist();
+    this.changed();
+  }
+
+  async toggle(p) {
+    if (this.model.isOpen(p)) await this.collapse(p);
+    else await this.expand(p);
+  }
+
+  /** Open every folder above `p`, waiting for each listing. False when a folder on the way is not there. */
+  async reveal(p) {
+    for (const a of ancestors(p)) {
+      if (!under(a, this.root)) continue; // above the root: not in this tree
+      if (!this.model.nodes.has(a)) return false;
+      await this.expand(a);
+      if (this.model.nodes.get(a).status === "error") return false;
+    }
+    return this.model.nodes.has(p);
+  }
+
+  select(p) {
+    this.model.selected = p;
+    this.model.cursor = p;
+    this.persist();
+    this.o.publish({ path: p, agent: null });
+    this.changed();
+  }
+
+  /** An agent is selected by id alone (it has no folder the tree shows). */
+  selectAgent(id) {
+    this.model.selected = null;
+    this.o.publish({ path: null, agent: id });
+    this.persist();
+    this.changed();
+  }
+
+  setCursor(p) {
+    this.model.cursor = p;
+    this.changed();
+  }
+
+  /** The cell goes away: every watch ends. */
+  dispose() {
+    this.disposed = true;
+    this.o.hub.dropAll(this.o.selfId);
+    this.model.unmount();
+    this.listener = null;
+  }
+}
