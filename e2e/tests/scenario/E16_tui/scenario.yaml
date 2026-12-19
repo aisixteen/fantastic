@@ -103,6 +103,10 @@ runs:
       key down
       wait 200
       key down
+      wait 200
+      key down
+      wait 200
+      key down
       key down
       wait 300
       key enter
@@ -113,7 +117,7 @@ runs:
       key ctrl-c
       exit 8000
     frames:
-      # every agent sits under the kernel's row, sorted by id (#1270: no `user` row); mcp is the last row of `web`'s tree above `mcp_config`: twenty-one down (pinned against the frame as twenty-one on 2026-12-07, one less once the `user` row was gone, one more with the TUI's channel `tui` above `web`, #1260)
+      # every agent sits under the kernel's row, sorted by id (#1270: no `user` row); mcp sits above `mcp_config` in `web`'s tree: twenty-three down (pinned against the frame on 2026-12-19: the TUI's channel `tui` above `web`, #1260, and the terminal the blueprint declares in the garage, `term`, #920)
       live: {contains: [exec, files, canvas_root], contains_block_title: false}
       # mcp has no specific view: who it is, the lines it holds, its verbs
       default_view:
@@ -217,15 +221,15 @@ runs:
       lock_released: true
 
   # ── 6 · the mouse: a click on a sidebar row selects and opens it ──────────
-  #       (the tree box's border is row 0: mcp, twenty-two rows below the kernel's
-  #       with the TUI's channel `tui` above `web` (#1260), is screen row 23; the agent
-  #       list starts after the 9-column kernel list, #871 — pinned against the frame,
-  #       2026-12-05)
+  #       (the tree box's border is row 0: mcp, twenty-three rows below the kernel's
+  #       with the TUI's channel `tui` above `web` (#1260) and the declared terminal
+  #       `term` in the garage (#920), is screen row 24; the agent list starts after
+  #       the 9-column kernel list, #871 — pinned against the frame, 2026-12-19)
   - name: mouse
     script: |
       until 30000 ● mcp
       until 30000 mcp_config
-      click 17 23
+      click 17 24
       until 30000   mcp
       shot clicked
       key ctrl-c
