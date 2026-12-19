@@ -1011,9 +1011,10 @@ export class ChatVM extends ViewModel {
     if (this.disposed) return;
     if (fresh.length === 0) fresh = rowsOf(await read({})).filter((r) => typeof r.id === "number" && r.id > m.lastRow);
     if (this.disposed) return;
+    // the running cost the head shows until the rows are drawn (a redraw below reads it again)
+    const cost = { cost: m.cost, costRow: m.costRow };
     // the rows read settle the queued sends they hold; the person's messages are drawn from the history
     if (this.st.cmSeen(m, fresh, (r) => this.#rowPerson(r)).length > 0) m.stale = true;
-    this.#bump();
     fresh.forEach((r) => {
       if (r.kind === "embed" || r.kind === "unembed") {
         const have = this.entries.peek().find((e) => e.kind === "card" && e.agent === str(r, "head"));
@@ -1028,10 +1029,13 @@ export class ChatVM extends ViewModel {
       this.#settling = false;
       m.stale = true;
     }
-    // tool calls and their replies are rows, not events: a run that ended is drawn from the stored rows
+    // tool calls and their replies are rows, not events: a run that ended is drawn from the stored rows;
+    // the head (the running cost the rows carry) is drawn with them, so a pass's cost shows on its
+    // row and in the total at once (#970)
     if (m.stale || fresh.some((r) => r.kind !== "notice" && toolOf(String(r.role || ""), typeof r.head === "string" ? r.head : "", writerOf(r, this.id) === this.id) !== null)) {
+      Object.assign(m, cost);
       await this.#drawHistory(this.#keepRows);
-    }
+    } else this.#bump();
   }
   #soon() {
     if (this.#timer) return;
