@@ -11,8 +11,6 @@ fantastic-kernel = { path = "../../../lib/rust/crates/fantastic-kernel" }
 fantastic-host = { path = "../../crates/fantastic-host" }
 fantastic-py-agent = { path = "../../../lib/rust/crates/bundles/fantastic-py-agent" }
 fantastic-mcp-client = { path = "../../../lib/rust/crates/bundles/fantastic-mcp-client" }
-# the address a web host listens on (`listen_host`): a canvas's URL is on its web host (`link`)
-fantastic-web = { path = "../../../lib/rust/crates/bundles/fantastic-web" }
 async-trait = "0.1"
 getrandom = "0.2"
 serde = { version = "1", features = ["derive"] }
@@ -31,6 +29,8 @@ test-support = ["dep:fantastic-core", "fantastic-host/test-support", "fantastic-
 
 [dev-dependencies]
 fantastic-core = { path = "../../../lib/rust/crates/bundles/fantastic-core" }
+# a web host answering a canvas's `reflect` of it (`link`'s tests)
+fantastic-web = { path = "../../../lib/rust/crates/bundles/fantastic-web" }
 fantastic-sqlite-store = { path = "../../../lib/rust/crates/bundles/fantastic-sqlite-store" }
 fantastic-host = { path = "../../crates/fantastic-host", features = ["test-support"] }
 fantastic-kernel = { path = "../../../lib/rust/crates/fantastic-kernel", features = ["test-support"] }

@@ -34,11 +34,9 @@
 //! `web` is the core listener: it listens in every mode (`kern::host::boot`); `fantastic
 //! canvas` only checks the canvas's agents are here and names its URL.
 
-use serde_json::{Map, Value};
+use serde_json::{json, Map, Value};
 
-#[cfg(test)]
 use fantastic_host::cps::Done;
-#[cfg(test)]
 use fantastic_host::Host;
 
 #[cfg(test)]
@@ -76,16 +74,47 @@ pub struct Urls {
 
 /// The canvas's URL, from the canvas itself (#1271): the canvas ([`fantastic_host::find::canvas`])
 /// names the web host that serves it (`web_id`); check the `--port`/`--host` asked for are what
-/// that host holds (`kern::host::boot` set them before the listener booted), and return the URL
-/// the canvas reports on it ([`fantastic_canvas::link::url_of`]). Creates no agent and writes no
-/// line: they are the blueprint's records. Read once the web boot SETTLED
-/// (`kern::host::boot_all`'s `served`, #920): by then the record holds the port the listener
-/// bound; nothing waits here.
-pub fn ensure(
+/// that host holds (`kern::host::boot` set them before the listener booted) and that it holds a
+/// canvas page, then ask the canvas: its `reflect` carries the URL it got from that host
+/// (`fantastic_canvas::link::url`). Creates no agent and writes no line: they are the
+/// blueprint's records. Run once the web boot SETTLED (`kern::host::boot_all`'s `served`,
+/// #920): by then the record holds the port the listener bound. Nothing waits: `done` runs
+/// once, from the canvas's settle, or at once with why there is no URL.
+pub async fn ensure(
+    h: &Host,
+    port: Option<u16>,
+    bind: Option<&str>,
+    done: Done<Result<Urls, String>>,
+) {
+    match checked(&h.kernel, port, bind) {
+        Ok(canvas) => {
+            let asked = canvas.clone();
+            h.operator_then(&asked, json!({"type": "reflect"}), move |out| async move {
+                done(match Host::read(out) {
+                    Ok(r) => r
+                        .get("url")
+                        .and_then(Value::as_str)
+                        .map(|u| Urls {
+                            canvas: u.to_string(),
+                        })
+                        .ok_or_else(|| format!("the canvas `{canvas}` reports no URL")),
+                    Err(e) => Err(format!("the canvas `{canvas}`: {e}")),
+                })
+                .await;
+            })
+            .await;
+        }
+        Err(e) => done(Err(e)).await,
+    }
+}
+
+/// [`ensure`]'s checks: the canvas, the web host it names holding the `--port`/`--host` asked
+/// for, and a canvas page under that host. The canvas's id, or why it has no URL.
+fn checked(
     k: &fantastic_kernel::Kernel,
     port: Option<u16>,
     bind: Option<&str>,
-) -> Result<Urls, String> {
+) -> Result<String, String> {
     let canvas = fantastic_host::find::canvas(k)?;
     let web_id = fantastic_canvas::link::web_of(k, &canvas)?;
     let web = record_of(k, &web_id);
@@ -115,9 +144,8 @@ pub fn ensure(
         (Some(_), None) => {}
         (None, None) => return Err("the `web` record has no port".into()),
     }
-    Ok(Urls {
-        canvas: fantastic_canvas::link::url_of(k, &canvas)?,
-    })
+    fantastic_canvas::link::served_by(k, &canvas)?;
+    Ok(canvas)
 }
 
 /// The canvas tree on a real kernel: `new_canvas` nests a child canvas under the canvas
@@ -180,6 +208,10 @@ pub(crate) mod canvas_tree_tests {
             fantastic_canvas_page::HANDLER_MODULE,
             fantastic_canvas_page::CanvasPageBundle,
         );
+        // the web host a canvas asks for its URL (`ensure`)
+        kernel
+            .bundles
+            .register(fantastic_web::HANDLER_MODULE, fantastic_web::WebBundle);
         let kernel = Arc::new(kernel);
         let root = Agent::new(
             KernelId::from("kernel"),
@@ -335,13 +367,18 @@ pub(crate) mod canvas_tree_tests {
         );
     }
 
+    /// [`ensure`] run as a flow, its answer handed to the test.
+    async fn ensured(h: &Host, port: Option<u16>, bind: Option<&str>) -> Result<Urls, String> {
+        fantastic_host::cps::run(|d| ensure(h, port, bind, d)).await
+    }
+
     #[tokio::test]
     async fn a_recorded_web_refuses_a_bind_it_does_not_hold() {
         let dir = scratch("bind-refused");
         let h = harness(&dir);
         recorded_web(&h, json!({"bind": "0.0.0.0"})).await;
         // another bind than the record's: refused before anything is created or booted
-        let Err(err) = ensure(&h.kernel, None, Some("127.0.0.1")) else {
+        let Err(err) = ensured(&h, None, Some("127.0.0.1")).await else {
             panic!("a bind the record does not hold is refused")
         };
         assert!(
@@ -352,7 +389,7 @@ pub(crate) mod canvas_tree_tests {
         let plain = scratch("bind-refused-default");
         let h2 = harness(&plain);
         recorded_web(&h2, json!({})).await;
-        let Err(err) = ensure(&h2.kernel, None, Some("0.0.0.0")) else {
+        let Err(err) = ensured(&h2, None, Some("0.0.0.0")).await else {
             panic!("refused")
         };
         assert!(
@@ -363,7 +400,7 @@ pub(crate) mod canvas_tree_tests {
         let legacy = scratch("bind-refused-legacy");
         let h3 = harness(&legacy);
         recorded_web(&h3, json!({"host": "0.0.0.0"})).await;
-        let Err(err) = ensure(&h3.kernel, None, Some("127.0.0.1")) else {
+        let Err(err) = ensured(&h3, None, Some("127.0.0.1")).await else {
             panic!("refused")
         };
         assert!(err.contains("still binds 0.0.0.0"), "{err}");
@@ -381,14 +418,14 @@ pub(crate) mod canvas_tree_tests {
         let dir = scratch("port-zero");
         let h = harness(&dir);
         recorded_web(&h, json!({"port": 0})).await;
-        let Err(err) = ensure(&h.kernel, None, None) else {
+        let Err(err) = ensured(&h, None, None).await else {
             panic!("no port yet")
         };
         assert!(err.contains("has no port"), "{err}");
         let mut m = Map::new();
         m.insert("port".into(), json!(8123));
         fantastic_kernel::test_support::update(&h.kernel, &KernelId::from(WEB), m);
-        let Err(err) = ensure(&h.kernel, None, None) else {
+        let Err(err) = ensured(&h, None, None).await else {
             panic!("the harness seeds no canvas page")
         };
         assert!(!err.contains("port"), "the recorded port passes: {err}");
@@ -397,7 +434,7 @@ pub(crate) mod canvas_tree_tests {
 
     /// #1271: `ensure` names the URL the canvas reports: the canvas (a `main` one first) names
     /// the web host that serves it (`web_id`), whatever other web hosts the tree holds, and the
-    /// URL is on that host's page.
+    /// URL is on that host's page; #920: the canvas asks that host for it, on its own line.
     #[tokio::test]
     async fn ensure_names_the_canvas_url_on_the_web_host_its_record_names() {
         let dir = scratch("by-web-id");
@@ -424,7 +461,7 @@ pub(crate) mod canvas_tree_tests {
             "kernel",
             json!({"port": 8123}),
         );
-        let Err(err) = ensure(&h.kernel, None, None) else {
+        let Err(err) = ensured(&h, None, None).await else {
             panic!("no canvas yet")
         };
         assert!(err.contains("no canvas"), "{err}");
@@ -440,9 +477,9 @@ pub(crate) mod canvas_tree_tests {
             "canvas_two",
             fantastic_canvas::HANDLER_MODULE,
             "kernel",
-            json!({"main": true, "web_id": "front"}),
+            json!({"main": true, "web_id": "front", "can": {"front": {"call": ["reflect"]}}}),
         );
-        let Err(err) = ensure(&h.kernel, None, None) else {
+        let Err(err) = ensured(&h, None, None).await else {
             panic!("no page yet")
         };
         assert!(err.contains("holds no canvas page"), "{err}");
@@ -453,7 +490,7 @@ pub(crate) mod canvas_tree_tests {
             "front",
             json!({}),
         );
-        let urls = ensure(&h.kernel, None, None).unwrap();
+        let urls = ensured(&h, None, None).await.unwrap();
         assert_eq!(
             urls.canvas,
             "http://127.0.0.1:8123/page2/file/index.html?canvas=canvas_two"

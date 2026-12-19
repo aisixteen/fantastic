@@ -621,9 +621,10 @@ pub async fn stop(kernel: &Arc<Kernel>, quiet: Duration) {
 /// NOTHING WAITS (#920, everything async): `started` runs once, with the host once the
 /// kernel is up and its agents booted, or why it is not. `served` runs once, from the `web`
 /// boot's settle (at once when no `web` boots). With `canvas`, it gets the canvas's URLs,
-/// checked and read from the records then ([`crate::kern::web::ensure`]: the record holds
-/// the bound port by that settle), or why there are none; a refused web boot is an `Err`
-/// too. With no canvas it gets `Ok(None)`, and a refused web boot is a warning.
+/// checked against the records then and asked of the canvas ([`crate::kern::web::ensure`]:
+/// the record holds the bound port by that settle), or why there are none; a refused web
+/// boot is an `Err` too. With no canvas it gets `Ok(None)`, and a refused web boot is a
+/// warning.
 pub async fn boot_all(
     paths: &Paths,
     extras: &[crate::Extra],
@@ -636,16 +637,28 @@ pub async fn boot_all(
     let asked = web_port.is_some() || web_bind.is_some();
     let bind = web_bind.clone();
     let on_settle = fantastic_host::cps::done(move |r: Result<Arc<Kernel>, String>| async move {
-        let out = match (r, canvas) {
-            (Err(e), true) => Err(e),
+        let k = match (r, canvas) {
+            (Err(e), true) => return served(Err(e)).await,
             (Err(e), false) => {
                 tracing::warn!("{e}");
-                Ok(None)
+                return served(Ok(None)).await;
             }
-            (Ok(_), false) => Ok(None),
-            (Ok(k), true) => crate::kern::web::ensure(&k, web_port, bind.as_deref()).map(Some),
+            (Ok(_), false) => return served(Ok(None)).await,
+            (Ok(k), true) => k,
         };
-        served(out).await;
+        let Some(root) = k.root().map(|r| r.id.0.clone()) else {
+            return served(Err("the kernel booted with no root".into())).await;
+        };
+        let host = Host {
+            kernel: k,
+            cfg: ClientCfg::here(),
+            root,
+        };
+        let then =
+            fantastic_host::cps::done(move |urls: Result<crate::kern::web::Urls, String>| {
+                served(urls.map(Some))
+            });
+        crate::kern::web::ensure(&host, web_port, bind.as_deref(), then).await;
     });
     let on_started = fantastic_host::cps::done(move |r: Result<Host, KernelErr>| async move {
         let host = match r {

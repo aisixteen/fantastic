@@ -698,7 +698,8 @@ impl Handler for CanvasBundle {
     ) -> Result<Reply, BundleError> {
         // REFLECT: what it is, the skin and background its record names for the page that
         // opens it (#920: the page reads them here, it names no agent of its own), and its own
-        // URL on the web host its record names (`link`, #1271)
+        // URL on the web host its record names (`link`, #1271): asked of that host, the
+        // canvas's own call, so the settle follows its reply (#920)
         if let verbs::Call::Reflect(_) = call {
             let rec = kernel
                 .resolve_target(agent_id.as_str())
@@ -713,10 +714,22 @@ impl Handler for CanvasBundle {
                     out[k] = v.clone();
                 }
             }
-            if let Ok(url) = link::url_of(kernel, agent_id.as_str()) {
-                out["url"] = json!(url);
-            }
-            return Ok(Some(out));
+            let Some(host) = Self::host(kernel) else {
+                return Ok(Some(out));
+            };
+            let (by, me) = (By::here(), agent_id.clone());
+            let reply = cps::reply_later(kernel, |done| async move {
+                let then = cps::done(move |url: Result<String, String>| async move {
+                    let mut out = out;
+                    if let Ok(url) = url {
+                        out["url"] = json!(url);
+                    }
+                    done(out).await;
+                });
+                link::url(&host, &by, me.as_str(), then).await;
+            })
+            .await;
+            return Ok(Some(reply));
         }
         let Some(host) = Self::host(kernel) else {
             return Ok(Some(fantastic_kernel::refusal(
