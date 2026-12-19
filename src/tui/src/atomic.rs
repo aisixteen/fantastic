@@ -42,7 +42,7 @@ pub fn write_yaml(path: &Path, v: &serde_json::Value) -> Result<(), String> {
 }
 
 /// Read one YAML document the way the kernel does (the seed writer reads a record back to add a
-/// parent entry's lines to it; the tests read records back).
+/// bundle entry's lines to it; the tests read records back).
 pub fn read_yaml(path: &Path) -> Result<serde_json::Value, String> {
     let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
     fantastic_kernel::yaml_io::load(&text).map_err(|e| format!("{}: {e}", path.display()))
