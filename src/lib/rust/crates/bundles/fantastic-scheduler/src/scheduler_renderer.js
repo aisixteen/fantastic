@@ -1,12 +1,10 @@
 // scheduler's renderer (`export function mount(ctx)`): the jobs, their next run, target,
-// verb and last result. Read-only. It reads by its own verbs (`list`,
-// `history`) and reads again on a run and on every change to the schedules.
-// THE READ-ONLY VIEW BODY (one copy per renderer: a renderer is one module, no
-// imports): a header with ⟳, rows drawn as TEXT (never markup), and the agent's
-// PUBLISHED events as the live path — an event the view names reads it again.
-// `spec`: name (the body's class), load(call) (the reads, its own verbs),
-// shape(data) → rows, events (the change events that read again), controls?(box,
-// {call, redraw}).
+// verb and last result. Read-only. It reads by its own verbs (`list`, `history`) and reads
+// again on a run and on every change to the schedules.
+// MVVM (#1100): `SchedulerVM` holds the last `list` and `history` replies and the clock's
+// reading at the time they landed; its rows are drawn as TEXT; ⟳ is the `read` command.
+import { ViewModel, batch, computed, signal, view } from "@fantastic/client/vm.js";
+
 const RO_CSS = `
 .ro-view { padding: 10px 14px; height: 100%; overflow: auto; box-sizing: border-box;
   font: 12px/1.5 var(--fc-font-family-mono); color: var(--fc-color-text-cool); }
@@ -51,60 +49,8 @@ function brief(v, n) {
   return s.length > n ? `${s.slice(0, n)}…` : s;
 }
 
-function mountReadView(ctx, spec) {
-  const el = (tag, cls, t = "") => {
-    const e = document.createElement(tag);
-    if (cls) e.className = cls;
-    if (t) e.textContent = t;
-    return e;
-  };
-  const style = el("style");
-  style.textContent = RO_CSS;
-  ctx.root.appendChild(style);
-  const root = el("div", `ro-view ${spec.name}`);
-  ctx.body.appendChild(root);
-  const call = (p) => ctx.agent.call(p).catch((e) => ({ error: String(e && e.message ? e.message : e) }));
-  const bar = el("div", "bar");
-  const again = el("button", "refresh", "⟳ refresh");
-  again.title = "read it again";
-  bar.appendChild(again);
-  const ctl = el("div", "ctl");
-  const body = el("div", "body");
-  root.append(bar, ctl, body);
-  let data;
-  let gone = false;
-  const redraw = () => {
-    if (data === undefined || gone) return;
-    body.replaceChildren();
-    for (const r of spec.shape(data)) body.appendChild(el("div", r.kind, `${"  ".repeat(r.depth ?? 0)}${r.text}`));
-  };
-  // reads may overlap (an event, a click): only the newest draws
-  let latest = 0;
-  const refresh = async () => {
-    const mine = ++latest;
-    const got = await spec.load(call);
-    if (mine !== latest || gone) return;
-    data = got;
-    redraw();
-  };
-  again.addEventListener("click", () => void refresh());
-  if (spec.controls) spec.controls(ctl, { call, redraw });
-  // LIVE: an event the agent published, of a kind the view names, reads it again
-  const named = new Set(spec.events);
-  const off = ctx.agent.on((ev) => {
-    if (named.has(String(asDict(ev)?.type))) void refresh();
-  });
-  void refresh();
-  return () => {
-    gone = true;
-    off();
-    root.remove();
-    style.remove();
-  };
-}
-
 // THE MODEL: one row per job, and its last result from the newest history event
-function schedulerState(list, history) {
+export function schedulerState(list, history) {
   const jobs = asList(asDict(list)?.schedules).map((s) => ({
     id: str(s, "id"),
     target: str(s, "target"),
@@ -127,19 +73,19 @@ function schedulerState(list, history) {
 }
 
 /** "in 42s", or "due". */
-function nextText(next, now) {
+export function nextText(next, now) {
   if (next === null) return "-";
   return next > now ? `in ${Math.ceil(next - now)}s` : "due";
 }
 
 /** The newest fire of a schedule: the latest `ts`, the later entry on a tie. */
-function lastFire(history, id) {
+export function lastFire(history, id) {
   let best = null;
   for (const f of history) if (f.scheduleId === id && (best === null || f.ts >= best.ts)) best = f;
   return best;
 }
 
-function schedulerRows(s, now) {
+export function schedulerRows(s, now) {
   const out = [];
   if (s.refusal !== null) out.push(err(`refused: ${s.refusal}`));
   out.push(head(`JOBS · ${s.jobs.length}`));
@@ -152,15 +98,81 @@ function schedulerRows(s, now) {
   return out;
 }
 
+/** A run (`schedule_fired`, with its result) and every change to the schedules. */
+const EVENTS = new Set(["schedule_fired", "scheduled", "unscheduled", "paused", "resumed"]);
+
+//   inputs     data ({list, history}: the last replies), now (seconds, read when they landed)
+//   outputs    rows (`schedulerRows` of `schedulerState`)
+//   commands   read()
+//   services   agent (ctx.agent: call, on), clock (now() in ms)
+export class SchedulerVM extends ViewModel {
+  data = signal(undefined);
+  now = signal(0);
+  rows = computed(() => (this.data.value === undefined ? [] : schedulerRows(schedulerState(this.data.value.list, this.data.value.history), this.now.value)));
+  #latest = 0;
+
+  constructor({ agent, clock = Date }) {
+    super();
+    this.agent = agent;
+    this.clock = clock;
+    this.own(
+      agent.on((ev) => {
+        if (EVENTS.has(String(asDict(ev)?.type))) void this.read();
+      }),
+    );
+    void this.read();
+  }
+
+  /** `list` and `history` again. Reads may overlap (an event, a click): only the newest lands. */
+  read() {
+    const mine = ++this.#latest;
+    const call = (p) => this.agent.call(p).catch((e) => ({ error: String(e && e.message ? e.message : e) }));
+    return Promise.all([call({ type: "list" }), call({ type: "history", limit: 20 })]).then(([list, history]) => {
+      if (mine !== this.#latest || this.disposed) return;
+      batch(() => {
+        this.now.value = this.clock.now() / 1000;
+        this.data.value = { list, history };
+      });
+    });
+  }
+}
+
+/** The view: each row as a text div of its kind, indented by its depth. */
+export function render(body, vm) {
+  body.replaceChildren();
+  for (const r of vm.rows.value) {
+    const e = document.createElement("div");
+    e.className = r.kind;
+    e.textContent = `${"  ".repeat(r.depth ?? 0)}${r.text}`;
+    body.appendChild(e);
+  }
+}
+
 export function mount(ctx) {
-  return mountReadView(ctx, {
-    name: "scheduler",
-    // a run (`schedule_fired`, with its result) and every change to the schedules
-    events: ["schedule_fired", "scheduled", "unscheduled", "paused", "resumed"],
-    async load(call) {
-      const [list, history] = await Promise.all([call({ type: "list" }), call({ type: "history", limit: 20 })]);
-      return { list, history };
-    },
-    shape: (d) => schedulerRows(schedulerState(d.list, d.history), Date.now() / 1000),
-  });
+  const el = (tag, cls, t = "") => {
+    const e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (t) e.textContent = t;
+    return e;
+  };
+  const style = el("style");
+  style.textContent = RO_CSS;
+  ctx.root.appendChild(style);
+  const root = el("div", "ro-view scheduler");
+  ctx.body.appendChild(root);
+  const bar = el("div", "bar");
+  const again = el("button", "refresh", "⟳ refresh");
+  again.title = "read it again";
+  bar.appendChild(again);
+  const body = el("div", "body");
+  root.append(bar, el("div", "ctl"), body);
+  const vm = new SchedulerVM({ agent: ctx.agent });
+  again.addEventListener("click", () => void vm.read());
+  const off = view(body, vm, render);
+  return () => {
+    off();
+    vm.dispose();
+    root.remove();
+    style.remove();
+  };
 }
