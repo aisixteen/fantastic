@@ -8,8 +8,9 @@ Free: no model. Scripted OpenAI-compatible servers (`e2e/src/mocks/vllm.rs`) ans
    chat's own line on it (`can: {shared_prov: {call: [complete, watch, capabilities]}}`); the
    provider's record is unchanged by either create; a writer `w` holding `update: [can]` on
    `chat_b` but no line on the provider cannot hand `chat_b` a line on it.
-2. **own knobs** — each chat's request carries its own `temperature` (0.3 and 0.9), `max_tokens`
-   (8192 and 4096) and, for one, `top_k`; a knob a chat leaves out is the backend's default.
+2. **the provider's knobs** — the request knobs live on the provider (#632): each chat's request
+   carries the provider's `temperature` (0.3) and `max_tokens` (8192); a knob the provider leaves
+   out (`top_k`) is not sent; a chat whose create names a knob is refused, naming it.
 3. **KV accounting** — the provider's `reflect` shows both conversations live on its endpoint.
 4. **lifecycle** — the provider's `endpoint` changed to a second server: the next request of a
    chat on it goes there; both chats deleted, the provider stays.

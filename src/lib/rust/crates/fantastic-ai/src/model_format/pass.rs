@@ -560,8 +560,6 @@ pub(crate) async fn answer<R, F, Fut>(
         owner,
         sent,
         max_tokens,
-        // A HELPER THINKS LITTLE (#965): a summary, a fold or a recall's compose
-        Some(crate::record::Effort::Low),
         (std::time::Duration::from_secs_f64(secs), secs),
         Arc::new(tokio::sync::Notify::new()),
         Arc::new(Unseen),
@@ -639,7 +637,6 @@ pub(crate) async fn settled<T>(
                 &AgentId::from(pass.own.as_str()),
                 asked.sent.clone(),
                 asked.max_tokens,
-                Some(crate::record::Effort::Low),
                 (std::time::Duration::from_secs_f64(secs), secs),
                 Arc::new(tokio::sync::Notify::new()),
                 Arc::new(Unseen),

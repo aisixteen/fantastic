@@ -17,10 +17,10 @@
 //! [`crate::images`]); the provider keeps no list of callers.
 //!
 //! ONE PROVIDER, MANY CHATS (#632): the provider's record is its IDENTITY (endpoint,
-//! key, model, window, KV policy, timeouts); the REQUEST KNOBS are each chat's own
-//! ([`crate::record::RequestKnobs`]) and ride every `complete` it sends (`knobs`),
-//! laid over the provider's record for that pass only. Every request reads both
-//! records as they are then, so a change to either applies from the next request.
+//! key, model, window, KV policy, timeouts) and its REQUEST KNOBS
+//! ([`crate::record::RequestKnobs`], loaded from its own settings): every chat on it
+//! sends with them. Two chats that need different knobs use two providers. Every request
+//! reads the provider's record as it is then, so a change applies from the next request.
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -384,22 +384,25 @@ pub type Prepare = Box<
         + Send,
 >;
 
-/// What a [`Prepare`] read: the `complete` to run, and the record fields to write back
-/// first (empty: nothing to write).
+/// What a [`Prepare`] read: the `complete` to run, the record fields to write back
+/// first (empty: nothing to write), and the fields laid over the record for this pass
+/// only (empty: none).
 pub struct Prepared {
     /// The `complete` to run.
     pub args: Complete,
     /// The backend's own record fields the read found.
     pub write: Map<String, Value>,
+    /// Fields this pass alone takes over the record (e.g. the output budget the API gave).
+    pub pass: Map<String, Value>,
 }
 
 /// `complete`: one pass on the call's `model`, else the record's `default_model`, with the
-/// call's `knobs` — as STEPS (#795): the default read, the key read, then the pass, its
+/// record's own knobs — as STEPS (#795): the default read, the key read, then the pass, its
 /// own I/O, in a task under this execution (its `cancel` and deadline end the stream);
 /// a model the server named becomes the default (a step), then `settle` settles it.
 /// `prepare`: what the backend reads from its API first. `build` makes the backend's
-/// provider from a record (the agent's, with the pass's `model` and the calling chat's
-/// knobs laid over it) and the key read.
+/// provider from a record (the agent's, with the pass's `model` laid over it) and the key
+/// read.
 pub async fn complete_verb<B>(
     agent_id: &AgentId,
     args: Complete,
@@ -500,13 +503,14 @@ where
         let owner = me.clone();
         let again = forker.clone();
         forker.run(&owner, "complete", async move {
-            let (args, write) = match prepare {
+            let (args, write, pass) = match prepare {
                 Some(p) => match p(Arc::clone(&key), args, chosen.clone()).await {
-                    Ok(p) => (p.args, p.write),
+                    Ok(p) => (p.args, p.write, p.pass),
                     Err(refused) => return settle.reply(refused),
                 },
-                None => (args, Map::new()),
+                None => (args, Map::new(), Map::new()),
             };
+            let args = (args, pass);
             if write.is_empty() {
                 return Self::stream(me, kernel, (build, images), settle, args, chosen, key).await;
             }
@@ -537,7 +541,7 @@ where
         kernel: Arc<Kernel>,
         (build, images): (B, crate::image_bytes::RequestImages),
         settle: crate::steps::Settle,
-        mut args: Complete,
+        (mut args, pass): (Complete, Map<String, Value>),
         chosen: Option<String>,
         key: Arc<dyn crate::credentials::KeySource>,
     ) {
@@ -557,17 +561,8 @@ where
             if let Some(m) = &chosen {
                 over.insert("model".into(), json!(m));
             }
-            // the request knobs are the calling chat's alone: never the provider's record
-            for kn in crate::record::KNOBS {
-                over.remove(kn);
-            }
-            if let Some(Value::Object(knobs)) = args
-                .knobs
-                .as_ref()
-                .and_then(|kn| serde_json::to_value(kn).ok())
-            {
-                over.extend(knobs);
-            }
+            // what this pass alone takes over the record (the API's output budget)
+            over.extend(pass);
             // the call form is the calling chat's alone (#1149), as a prompt-rendering provider writes it
             over.remove(crate::dialect::CALL_FORM);
             if let Some(f) = args.call_form {
@@ -748,7 +743,7 @@ pub async fn complete(
     let watch = crate::stream_watch::Watch::new(
         &model,
         args.call_form.map(crate::record::CallForm::id),
-        harness_meter(args, provider.as_ref()),
+        harness_meter(agent_id, args, kernel, provider.as_ref()),
         repeat,
     );
     // THE WHOLE ANSWER rides the reply (#795): the chat parses it, never the tokens,
@@ -791,20 +786,21 @@ pub(crate) fn call_form_of(meta: &Map<String, Value>) -> Option<String> {
 }
 
 /// THE HARNESS THINKING CAP (#782): a meter for a chat's PASS (no `max_tokens` of its
-/// own: a side call is bounded by that) at its knobs' cap ([`crate::record::thinking_cap`])
+/// own: a side call is bounded by that) at the provider's knobs' cap ([`crate::record::thinking_cap`])
 /// when the provider's server cannot enforce one; a span open with no text is bounded by
 /// its time ([`ThinkMeter::hidden_left`], #973). Past the cap, [`complete`] closes the
 /// thinking span, drops the request and reports `stop_reason` [`THINKING_CUT`]; the chat
 /// re-asks once for the answer (`agent_loop::attempts`).
-fn harness_meter(args: &Complete, provider: &dyn Provider) -> Option<ThinkMeter> {
+fn harness_meter(
+    agent_id: &AgentId,
+    args: &Complete,
+    kernel: &Kernel,
+    provider: &dyn Provider,
+) -> Option<ThinkMeter> {
     if args.max_tokens.is_some() || provider.enforces_thinking_budget() {
         return None;
     }
-    let knobs = match args.knobs.as_ref().map(serde_json::to_value) {
-        Some(Ok(Value::Object(m))) => m,
-        _ => Map::new(),
-    };
-    crate::record::thinking_cap(&knobs)
+    crate::record::thinking_cap(&crate::helpers::agent_meta(agent_id, kernel))
         .map(|budget| ThinkMeter::new(crate::grammar::Grammar::shipped(), budget))
 }
 
@@ -845,8 +841,6 @@ pub struct RemoteProvider {
     model: Arc<Mutex<String>>,
     /// the chat's own `model` (absent: the provider's default)
     chat_model: Option<String>,
-    /// the chat's request knobs, sent with every pass
-    knobs: Map<String, Value>,
     /// the chat's call form (#1149), sent with every pass
     call_form: Option<String>,
     /// The chat's `repeat_check` map (#1192), carried by each `complete`.
@@ -858,7 +852,6 @@ impl RemoteProvider {
     #[must_use]
     pub fn new(kernel: &Arc<Kernel>, chat: &AgentId, provider: &str) -> Self {
         let meta = crate::helpers::agent_meta(chat, kernel);
-        let knobs = crate::record::knobs_of(&meta);
         let chat_model = meta
             .get("model")
             .and_then(Value::as_str)
@@ -872,7 +865,6 @@ impl RemoteProvider {
             .cloned();
         Self {
             chat_model,
-            knobs,
             call_form,
             repeat_check,
             kernel: Arc::clone(kernel),
@@ -1083,9 +1075,6 @@ impl RemoteProvider {
         if let Some(m) = &self.repeat_check {
             payload.insert(crate::repeat_check::FIELD.into(), Value::Object(m.clone()));
         }
-        if !self.knobs.is_empty() {
-            payload.insert("knobs".into(), Value::Object(self.knobs.clone()));
-        }
         payload
     }
 
@@ -1190,14 +1179,11 @@ impl RemoteProvider {
     /// stream that holds no lock and wakes nothing; the settle runs `done` with the WHOLE
     /// answer the reply carries (`text`), so a token the live view dropped never changes
     /// what is read. A call refused at launch, or an image not taken, runs `done` with
-    /// why, and `launched` never runs. `effort`, when given, is THIS request's (a helper
-    /// pass's own, #965) in place of the chat's.
-    #[allow(clippy::too_many_arguments)]
+    /// why, and `launched` never runs.
     pub(crate) async fn begin(
         &self,
         messages: Vec<Value>,
         max_tokens: Option<i64>,
-        effort: Option<crate::record::Effort>,
         deadline: (std::time::Duration, f64),
         live: Arc<dyn crate::provider::Live>,
         done: crate::provider::Done,
@@ -1206,10 +1192,7 @@ impl RemoteProvider {
         let n = NEXT.fetch_add(1, Ordering::Relaxed);
         let rid = format!("{}~{n}", self.chat.as_str());
         let refs = image_refs(&messages);
-        let mut me = self.clone_handle();
-        if let Some(e) = effort {
-            me.knobs.insert("effort".into(), json!(e.name()));
-        }
+        let me = self.clone_handle();
         send_images(
             Arc::clone(&self.kernel),
             self.chat.clone(),
@@ -1241,7 +1224,6 @@ impl RemoteProvider {
             report: Arc::clone(&self.report),
             model: Arc::clone(&self.model),
             chat_model: self.chat_model.clone(),
-            knobs: self.knobs.clone(),
             call_form: self.call_form.clone(),
             repeat_check: self.repeat_check.clone(),
         }

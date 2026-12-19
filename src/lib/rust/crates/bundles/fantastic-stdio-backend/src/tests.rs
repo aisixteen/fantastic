@@ -228,7 +228,7 @@ async fn a_pass_sends_the_templated_prompt_ids_and_streams_the_raw_reply() {
 }
 
 #[tokio::test]
-async fn the_chats_knobs_are_sent_as_pairs_and_the_bound_as_max_new() {
+async fn the_providers_knobs_are_sent_as_pairs_and_the_bound_as_max_new() {
     let tmp = TempDir::new().unwrap();
     let f = fake(tmp.path(), &["abcdef"], &[]);
     let slot = Arc::default();

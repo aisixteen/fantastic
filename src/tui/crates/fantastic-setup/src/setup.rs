@@ -136,9 +136,9 @@ pub fn check_backend(host: &Host, handler: &str) -> Result<(), Value> {
 }
 
 /// The fields a set-up writes for an AI on a backend whose record schema is `backend`: the
-/// provider's own, then each field of the CHAT's record it does not declare (#632: the
-/// conversation's settings and the request knobs are the chat's; `make_ai` puts every field
-/// on its own record). `provider_id` is the write's, never the page's.
+/// provider's own (the request knobs among them, #632), then each field of the CHAT's record
+/// it does not declare (the conversation's settings; `make_ai` puts every field on its own
+/// record). `provider_id` is the write's, never the page's.
 fn set_up_schema(backend: &Value) -> Value {
     let mut s = backend.clone();
     let chat = fantastic_ai::chat::RECORD.schema();

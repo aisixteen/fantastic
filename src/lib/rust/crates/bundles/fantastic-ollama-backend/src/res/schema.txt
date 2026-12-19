@@ -60,3 +60,54 @@ Per million 5-minute cache-write input tokens.
 
 @@ record.OllamaRecord.context_window
 The model's window (tokens).
+
+@@ record.OllamaRecord.temperature
+Sampling temperature.
+
+@@ record.OllamaRecord.top_p
+Nucleus sampling.
+
+@@ record.OllamaRecord.top_k
+Top-k sampling.
+
+@@ record.OllamaRecord.min_p
+Min-p sampling.
+
+@@ record.OllamaRecord.effort
+How much the model thinks: low | medium | high | max; each backend maps it to its own control, absent sends none.
+
+@@ record.OllamaRecord.effort.anyOf0
+THE EFFORT (#965): how much a model thinks, in our own four levels. A provider sets it on its record (#632) and every request it sends carries it; each backend maps it to its own server's control in its mapper, and one with no such control ignores it and says so in its `reflect`.
+
+@@ record.OllamaRecord.effort.anyOf0.oneOf0
+Low.
+
+@@ record.OllamaRecord.effort.anyOf0.oneOf1
+Medium.
+
+@@ record.OllamaRecord.effort.anyOf0.oneOf2
+High.
+
+@@ record.OllamaRecord.effort.anyOf0.oneOf3
+Maximum: a backend whose top level is lower sends its top.
+
+@@ record.OllamaRecord.presence_penalty
+Presence penalty.
+
+@@ record.OllamaRecord.frequency_penalty
+Frequency penalty.
+
+@@ record.OllamaRecord.repetition_penalty
+Repetition penalty.
+
+@@ record.OllamaRecord.no_repeat_ngram_size
+No n-gram of this size repeats.
+
+@@ record.OllamaRecord.seed
+Sampling seed.
+
+@@ record.OllamaRecord.stop
+Stop sequences.
+
+@@ record.OllamaRecord.max_tokens
+A pass's output budget (tokens); unset, the backend's default for its server.

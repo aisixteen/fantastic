@@ -172,13 +172,13 @@ async fn steps(hk: &HostKernel, b: &Mock, h: &Mock, key: &str, c: &mut Checks) -
     c.need(r["updated"] == true, format!("creds: the twin's ref, bound to H: {}", sh(&r)));
     let rec = hk
         .create(json!({"parent_id": HOME, "handler_module": PROV_MODULE, "id": AI_PROV, "endpoint": b.url(), "model": MODEL,
-                       "context_window": 262_144, "kv_slots": 4, "kv_overflow": "evict", "memory_store_id": "memory",
+                       "max_tokens": 8192, "context_window": 262_144, "kv_slots": 4, "kv_overflow": "evict", "memory_store_id": "memory",
                        "can": {"memory": lines::all()}}))
         .await?;
     c.need(rec["id"] == AI_PROV, format!("create {AI_PROV}: {}", sh(&rec)));
     let rec = hk
         .create(json!({"parent_id": HOME, "handler_module": CHAT_MODULE, "id": AI, "provider_id": AI_PROV, "model": MODEL,
-                       "max_tokens": 8192, "context_window": 262_144, "memory_store_id": "memory", "can": can.clone()}))
+                       "context_window": 262_144, "memory_store_id": "memory", "can": can.clone()}))
         .await?;
     c.need(rec["id"] == AI, format!("create {AI}: {}", sh(&rec)));
     // the operator's lines on the builder, once it exists (E31 `_wire_builder`)
@@ -199,6 +199,7 @@ async fn steps(hk: &HostKernel, b: &Mock, h: &Mock, key: &str, c: &mut Checks) -
                 ("id", json!(SUB_PROV)),
                 ("endpoint", json!(h.url())),
                 ("model", json!(MODEL)),
+                ("max_tokens", json!(8192)),
                 ("context_window", json!(262_144)),
                 ("kv_slots", json!(4)),
                 ("kv_overflow", json!("evict")),
@@ -224,7 +225,6 @@ async fn steps(hk: &HostKernel, b: &Mock, h: &Mock, key: &str, c: &mut Checks) -
                     ("id", json!(SUB_AI)),
                     ("provider_id", json!(SUB_PROV)),
                     ("model", json!(MODEL)),
-                    ("max_tokens", json!(8192)),
                     ("context_window", json!(262_144)),
                     ("memory_store_id", json!("memory")),
                     ("can", Value::Object(chat_can.clone())),

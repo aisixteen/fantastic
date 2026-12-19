@@ -340,10 +340,8 @@ pub struct Complete {
     pub model: Option<String>,
     /// The calling chat's call form (#1149): the form this pass's answer is read in, and a prompt-rendering provider writes the how-to in; absent, json.
     pub call_form: Option<crate::record::CallForm>,
-    /// A side call's own output bound (a fold summary); absent, the pass is the chat's pass, bounded by its knobs' max_tokens.
+    /// A side call's own output bound (a fold summary); absent, the pass is the chat's pass, bounded by this provider's max_tokens.
     pub max_tokens: Option<i64>,
-    /// The calling chat's request knobs (temperature, top_p, …, max_tokens): this pass's request carries them; absent ones are the backend's defaults.
-    pub knobs: Option<crate::record::RequestKnobs>,
     /// The calling chat's repeat check (#1192), its record's `repeat_check` map as it stands: read with this pass's model; absent, none.
     pub repeat_check: Option<Map<String, Value>>,
     /// Tags every token event.

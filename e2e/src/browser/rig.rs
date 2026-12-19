@@ -205,22 +205,6 @@ fn key_of(rec: &Map<String, Value>) -> Option<(String, String, String)> {
 const STORE: &str = "memory";
 const PROMPT_BRIDGE: &str = "prompt_file";
 const KEY_STORE: &str = "page_credentials";
-/// The request knobs: they sit on the chat's record, never the provider's.
-const KNOBS: [&str; 12] = [
-    "temperature",
-    "top_p",
-    "top_k",
-    "min_p",
-    "effort",
-    "presence_penalty",
-    "frequency_penalty",
-    "repetition_penalty",
-    "no_repeat_ngram_size",
-    "seed",
-    "stop",
-    "max_tokens",
-];
-
 /// The canvas verbs a probe's AI calls: reading the canvas, placing its cells,
 /// making and deleting them.
 const CANVAS_VERBS: [&str; 10] = [
@@ -258,12 +242,9 @@ pub fn chat_pair(
     let provider_id = format!("{id}_provider");
     let mut chat = Map::new();
     let mut provider = Map::new();
+    // the request knobs are the provider's too (#632)
     for (k, v) in plug {
-        if KNOBS.contains(&k.as_str()) {
-            chat.insert(k.clone(), v.clone());
-        } else {
-            provider.insert(k.clone(), v.clone());
-        }
+        provider.insert(k.clone(), v.clone());
     }
     for k in ["model", "context_window"] {
         if let Some(v) = plug.get(k) {
@@ -1924,7 +1905,7 @@ mod tests {
     }
 
     /// The seeded AI (E41-E59): a chat and its provider as records, the lines in the chat
-    /// itself, the knobs on the chat and the provider's fields on the provider.
+    /// itself, the knobs and the provider's fields on the provider.
     #[test]
     fn a_seeded_ai_holds_its_lines_in_its_records() {
         let mut lines = canvas_hand();
@@ -1936,13 +1917,12 @@ mod tests {
             (chat["model"].as_str(), chat["context_window"].as_i64()),
             (Some("m"), Some(32768))
         );
-        assert_eq!(
-            (chat["max_tokens"].as_i64(), chat["effort"].as_str()),
-            (Some(900), Some("low"))
-        );
         assert!(
-            chat.get("endpoint").is_none() && chat.get("kv_slots").is_none(),
-            "the provider's fields stay on the provider"
+            chat.get("endpoint").is_none()
+                && chat.get("kv_slots").is_none()
+                && chat.get("max_tokens").is_none()
+                && chat.get("effort").is_none(),
+            "the provider's fields and knobs stay on the provider"
         );
         assert_eq!(
             chat["can"]["ai_x_provider"],
@@ -1968,9 +1948,10 @@ mod tests {
             ),
             (Some("vllm_backend.tools"), Some("http://h:1/v1"), Some(4))
         );
-        assert!(
-            prov.get("max_tokens").is_none() && prov.get("effort").is_none(),
-            "the knobs are the chat's"
+        assert_eq!(
+            (prov["max_tokens"].as_i64(), prov["effort"].as_str()),
+            (Some(900), Some("low")),
+            "the knobs are the provider's"
         );
         assert_eq!(
             prov["credentials"],

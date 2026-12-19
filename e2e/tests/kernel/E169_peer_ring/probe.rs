@@ -176,14 +176,14 @@ async fn steps(spec: &KernelSpec, work: &Path, mocks: &[Mock], hold: &Arc<Hold>,
     for (i, p) in PEERS.iter().enumerate() {
         let prov = format!("{p}_prov");
         let rec = hk
-            .create(json!({"parent_id": "rest", "handler_module": "vllm_backend.tools", "id": prov, "endpoint": mocks[i].url(),
+            .create(json!({"parent_id": "rest", "handler_module": "vllm_backend.tools", "max_tokens": 8192, "id": prov, "endpoint": mocks[i].url(),
                            "model": mocks[i].model(), "kv_slots": 4, "kv_overflow": "evict", "context_window": 262144,
                            "memory_store_id": "memory", "can": {"memory": all()}}))
             .await?;
         c.need(rec["id"] == prov.as_str(), format!("create {prov}: {}", cut(&rec.to_string(), 200)));
         let rec = hk
             .create(json!({"parent_id": "rest", "handler_module": "ai_chat.tools", "id": p, "provider_id": prov,
-                           "model": mocks[i].model(), "max_tokens": 8192, "context_window": 262144,
+                           "model": mocks[i].model(), "context_window": 262144,
                            "memory_store_id": "memory", "can": {"memory": all(), prov.as_str(): provider()}}))
             .await?;
         c.need(rec["id"] == *p, format!("create {p}: {}", cut(&rec.to_string(), 200)));

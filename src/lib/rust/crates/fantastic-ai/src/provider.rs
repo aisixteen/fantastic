@@ -534,9 +534,7 @@ pub type Launched = Box<dyn FnOnce(fantastic_kernel::TaskId) + Send>;
 /// is left of its pass's ceiling, `ceiling` seconds whole): past it, `done` gets the
 /// timeout. `launched` gets the execution the request runs as, once it exists, for
 /// `stop` and `cancel` (never, when it was refused before one existed: `done` has its
-/// error). `effort` is this request's own (#965: a helper pass sends
-/// [`crate::record::Effort::Low`]); `None`, the chat's. An in-process provider reads its
-/// own record and takes none.
+/// error). The request's knobs are the provider's own (#632).
 #[allow(clippy::too_many_arguments)]
 pub async fn begin(
     provider: Arc<dyn Provider>,
@@ -544,7 +542,6 @@ pub async fn begin(
     owner: &fantastic_kernel::AgentId,
     messages: Vec<Value>,
     max_tokens: Option<i64>,
-    effort: Option<crate::record::Effort>,
     deadline: (Duration, f64),
     abort: Arc<tokio::sync::Notify>,
     live: Arc<dyn Live>,
@@ -553,7 +550,7 @@ pub async fn begin(
 ) {
     if let Some(remote) = provider.remote() {
         return remote
-            .begin(messages, max_tokens, effort, deadline, live, done, launched)
+            .begin(messages, max_tokens, deadline, live, done, launched)
             .await;
     }
     let done = DoneOnce(Some(done), fantastic_kernel::Inherited::capture());

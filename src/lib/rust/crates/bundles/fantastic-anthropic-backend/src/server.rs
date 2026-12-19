@@ -1,7 +1,7 @@
 //! What the record leaves out is READ FROM THE API.
 //!
-//! `context_window` may be left off the provider's record, and `max_tokens` off the
-//! calling chat's knobs (#632: a pass's output budget is the chat's). Before
+//! `context_window` and `max_tokens` may be left off the provider's record (#632: the
+//! request knobs, the output budget among them, are the provider's). Before
 //! `complete`, the verb that runs a pass, each one still absent is read from the
 //! API's model entry — `GET {models}/{model}`, `{models}` being the endpoint with its
 //! `/messages` replaced by `/models`: `context_window` from its `max_input_tokens`,
@@ -263,13 +263,13 @@ async fn read_with(
 
 /// Read what a pass leaves to the API: the record's absent `context_window`, to be
 /// written back (the caller's step), and the pass's output budget: the model entry's own
-/// maximum when the chat names no `max_tokens` (`chat_max`); when it names one, that ask
+/// maximum when the record names no `max_tokens` (`chat_max`); when it names one, that ask
 /// capped by the entry's maximum (#940), the entry's `max_tokens` being optional then.
 /// `Ok` carries that budget (`None`: no chat max, and nothing to read it from) and the
 /// fields to write (empty: none); `Err` is the verb's refusal. A read that fails leaves
 /// the chat's max standing when nothing else is left to read.
 ///
-/// A chat's `max_tokens` is a positive int: its write refuses less than 1, so `capped`
+/// The record's `max_tokens` is a positive int: its write refuses less than 1, so `capped`
 /// never sees a non-positive ask.
 ///
 /// `key`: the key read for the record's endpoint (a step before, #795).
@@ -288,7 +288,7 @@ pub async fn resolve(
     if let Some(m) = model {
         rec.insert("model".into(), json!(m));
     }
-    // a pass's output budget is the chat's alone: never the provider's record
+    // the record's own `max_tokens` is the ask (`chat_max`, #632), read apart
     rec.remove("max_tokens");
     let kept_key = kept_key(agent_id, &rec);
     let kept = crate::shared(kernel)

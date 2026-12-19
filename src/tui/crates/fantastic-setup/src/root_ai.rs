@@ -7,9 +7,10 @@
 //!   is RE-POINTED (its endpoint, its own fields) and
 //!   what the server decides is CLEARED, so the backend reads it from the server
 //!   before its first pass (and writes it back);
-//! - on a DIFFERENT backend it is remade: deleted and created again under the
-//!   same id on the same store (the dialog's rows are keyed by the id, so the
-//!   conversation carries over; its own grants are written again);
+//! - on a DIFFERENT backend the old provider is never deleted (#632): it stays as it is, for
+//!   any other chat on it. The chat is pointed at a provider of the new backend, one of its
+//!   own it had before (re-pointed) or a new one (`<id>_<backend>_provider`, under the chat);
+//!   the chat itself stays, so its conversation and lines stay;
 //! - none yet: made.
 //!
 //! Nothing here is guessed: the port and model are the caller's; the host is `127.0.0.1`, the Responses endpoint OpenAI's and the
@@ -121,20 +122,10 @@ fn handler_of(h: &Host, id: &str) -> Option<String> {
     h.kernel.resolve_target(id)?.record().handler_module
 }
 
-/// The agent `id`'s record, as a `create_agent` to put it back.
-fn record_of(h: &Host, id: &str) -> Option<Map<String, Value>> {
-    let rec = h
-        .kernel
-        .resolve_target(id)
-        .and_then(|a| serde_json::to_value(a.record()).ok())?;
-    let mut rec = rec.as_object().cloned()?;
-    rec.insert("type".into(), json!("create_agent"));
-    Some(rec)
-}
-
-/// Make, re-point or remake the root AI on `b`; `done` gets what it did. The root AI is a chat (`ai`)
-/// and its provider (the chat's `provider_id`, a backend): a re-point changes the provider's
-/// record, a remake deletes and makes both. Every call is sent when the one before settled (#795).
+/// Make, re-point or switch the root AI on `b`; `done` gets what it did. The root AI is a chat
+/// (`ai`) and its provider (the chat's `provider_id`, a backend): a re-point changes the
+/// provider's record, a switch points the chat at another provider and deletes nothing.
+/// Every call is sent when the one before settled (#795).
 pub async fn run(h: &Host, b: &Backend, done: Done<Result<String, String>>) {
     // a build without the backend would skip the record at the next boot
     if h.kernel.bundles.get(b.handler()).is_none() {
@@ -196,52 +187,118 @@ pub async fn run(h: &Host, b: &Backend, done: Done<Result<String, String>>) {
         .await;
         return;
     }
-    // the OLD records (chat and provider), to put back if the new ones are refused (a missing
-    // key, a field the new backend requires): a failed switch never loses the AI
-    let old_provider = provider.as_deref().and_then(|p| record_of(h, p));
-    let old_chat = record_of(h, &root_ai);
-    // the deletes of the old pair, the chat first, then the provider
-    let mut deletes: Vec<(Value, String)> = Vec::new();
-    if had_chat.is_some() {
-        deletes.push((
-            json!({"type": "delete_agent", "id": root_ai}),
-            format!("removing the old `{root_ai}`"),
-        ));
+    if had_chat.is_none() {
+        return make(h, b, &ids, Box::new(move || said("made")), done).await;
     }
-    // a provider that is the chat's child goes with the chat
-    let under_chat = |p: &str| {
-        h.kernel
-            .resolve_target(p)
-            .and_then(|a| a.record().parent_id)
-            .is_some_and(|q| q == root_ai)
-    };
-    if let (Some(p), Some(_), false) = (
-        &provider,
-        &old_provider,
-        provider.as_deref().is_some_and(under_chat),
-    ) {
-        deletes.push((
-            json!({"type": "delete_agent", "id": p}),
-            format!("removing the old `{p}`"),
-        ));
-    }
-    let remake = Remake {
-        h: h.clone(),
-        b: b.clone(),
-        ids,
-        old_provider,
-        old_chat,
-        had,
-        had_chat: had_chat.clone(),
-    };
-    let made = if had_chat.is_some() { "remade" } else { "made" };
-    remake
-        .delete_then_make(
-            deletes.into_iter().collect(),
-            Box::new(move || said(made)),
-            done,
-        )
+    // ANOTHER BACKEND (#632): the old provider is never deleted; it stays as it is, for any
+    // other chat on it. The chat is pointed at a provider of the new backend: one of its
+    // own it had before (re-pointed), else a new one, made under the chat.
+    let fresh = backend_provider_id(&root_ai, b);
+    let reused = [crate::ai::provider_id(&root_ai), fresh.clone()]
+        .into_iter()
+        .find(|p| handler_of(h, p).as_deref() == Some(b.handler()));
+    if let Some(p) = reused {
+        let mut up = b.fields();
+        for f in b.server_fields() {
+            up.entry(f.to_string()).or_insert(Value::Null);
+        }
+        let chat_up = crate::ai::chat_part(&up);
+        up.insert("type".into(), json!("update_agent"));
+        up.insert("id".into(), json!(p));
+        let host = h.clone();
+        h.operator_then("kernel", Value::Object(up), move |out| async move {
+            if let Some(e) = err_of(&out.result) {
+                return done(Err(format!("re-pointing `{p}`: {e}"))).await;
+            }
+            point_chat(&host, &root_ai, &p, chat_up, said("switched"), done).await;
+        })
         .await;
+        return;
+    }
+    if h.kernel.exists(&fresh) {
+        return done(Err(format!(
+            "`{fresh}` is here on another backend: the root AI cannot make its {} provider",
+            b.handler()
+        )))
+        .await;
+    }
+    let provider = match new_provider(h, b, &ids, &fresh) {
+        Ok(p) => p,
+        Err(e) => return done(Err(e)).await,
+    };
+    let chat_up = crate::ai::chat_part(&b.fields());
+    let host = h.clone();
+    h.operator_then("kernel", Value::Object(provider), move |out| async move {
+        if let Some(e) = err_of(&out.result) {
+            return done(Err(format!("making `{fresh}`: {e}"))).await;
+        }
+        point_chat(&host, &root_ai, &fresh, chat_up, said("switched"), done).await;
+    })
+    .await;
+}
+
+/// The id of the provider the root AI `ai` gets for backend `b` when it switches to it
+/// (#632): `<ai>_<backend>_provider`, apart from the first one's [`crate::ai::provider_id`].
+fn backend_provider_id(ai: &str, b: &Backend) -> String {
+    format!("{ai}_{}_provider", b.feature())
+}
+
+/// The `create_agent` of a new provider `id` on backend `b` for the root AI, under its chat:
+/// the provider's share of the spec, its key and its lines, as [`crate::ai::make_ai`] makes
+/// them.
+fn new_provider(h: &Host, b: &Backend, ids: &Ids, id: &str) -> Result<Map<String, Value>, String> {
+    let root = fantastic_kernel::AgentId::from(h.root.as_str());
+    let fields = crate::ai::ChatFields::of(h, &ids.canvas)?;
+    let keys = crate::ai::key_store(h, &crate::ai::By::Operator, &root)?;
+    let mut spec = b.fields();
+    spec.insert("handler_module".into(), json!(b.handler()));
+    crate::keys::attach(h, &keys, b.handler(), &mut spec)?;
+    let (provider, _, _) = crate::ai::pair_specs(&root, &ids.ai, &fields, spec, Map::new());
+    let mut provider = provider.ok_or_else(|| format!("{} is not a backend", b.handler()))?;
+    provider.insert("id".into(), json!(id));
+    provider.insert("parent_id".into(), json!(ids.ai));
+    Ok(provider)
+}
+
+/// The chat `ai` names provider `p` (its `provider_id`, its line on `p`'s verbs added to its
+/// own) and takes `chat_up`, its share of the backend's fields.
+async fn point_chat(
+    h: &Host,
+    ai: &str,
+    p: &str,
+    chat_up: Map<String, Value>,
+    said: String,
+    done: Done<Result<String, String>>,
+) {
+    let mut can = h
+        .kernel
+        .resolve_target(ai)
+        .and_then(|a| {
+            a.record()
+                .meta
+                .get("can")
+                .and_then(Value::as_object)
+                .cloned()
+        })
+        .unwrap_or_default();
+    can.insert(p.to_string(), json!({"call": crate::ai::PROVIDER_VERBS}));
+    let mut up = chat_up;
+    up.insert("type".into(), json!("update_agent"));
+    up.insert("id".into(), json!(ai));
+    up.insert(
+        fantastic_ai::remote_provider::PROVIDER_FIELD.into(),
+        json!(p),
+    );
+    up.insert("can".into(), Value::Object(can));
+    let (ai, p) = (ai.to_string(), p.to_string());
+    h.operator_then("kernel", Value::Object(up), move |out| async move {
+        done(match err_of(&out.result) {
+            Some(e) => Err(format!("pointing `{ai}` at `{p}`: {e}")),
+            None => Ok(said),
+        })
+        .await;
+    })
+    .await;
 }
 
 /// The ids the root names for the root AI's make: the chat and its canvas.
@@ -250,133 +307,31 @@ struct Ids {
     canvas: String,
 }
 
-/// A switch of the root AI to another backend, in flight.
-struct Remake {
-    h: Host,
-    b: Backend,
-    ids: Ids,
-    old_provider: Option<Map<String, Value>>,
-    old_chat: Option<Map<String, Value>>,
-    had: Option<String>,
-    had_chat: Option<String>,
-}
-
-impl Remake {
-    /// The old pair's deletes, each when the one before settled; then the new pair.
-    fn delete_then_make(
-        self,
-        mut deletes: std::collections::VecDeque<(Value, String)>,
-        said: Box<dyn FnOnce() -> String + Send>,
-        done: Done<Result<String, String>>,
-    ) -> futures_util::future::BoxFuture<'static, ()> {
-        Box::pin(async move {
-            let Some((call, what)) = deletes.pop_front() else {
-                return self.make(said, done).await;
-            };
-            let h = self.h.clone();
-            h.operator_then("kernel", call, move |out| async move {
-                if let Some(e) = err_of(&out.result) {
-                    return done(Err(format!("{what}: {e}"))).await;
-                }
-                self.delete_then_make(deletes, said, done).await;
-            })
-            .await;
-        })
-    }
-
-    /// The new pair; a refusal removes what the failed make left and puts the old pair back.
-    async fn make(
-        self,
-        said: Box<dyn FnOnce() -> String + Send>,
-        done: Done<Result<String, String>>,
-    ) {
-        let mut spec = self.b.fields();
-        spec.insert("handler_module".into(), json!(self.b.handler()));
-        let root = fantastic_kernel::AgentId::from(self.h.root.as_str());
-        let canvas = fantastic_kernel::AgentId::from(self.ids.canvas.as_str());
-        let root_ai = self.ids.ai.clone();
-        let h = self.h.clone();
-        crate::ai::make_ai(
-            &h,
-            &crate::ai::By::Operator,
-            &root,
-            &canvas,
-            &root_ai,
-            spec,
-            Map::new(),
-            fantastic_host::cps::done(move |r: Result<(), String>| async move {
-                match r {
-                    Ok(()) => done(Ok(said())).await,
-                    Err(e) => self.restore(e, done).await,
-                }
-            }),
-        )
-        .await;
-    }
-
-    /// Whatever the failed make left is removed, then the old pair is put back (provider first).
-    async fn restore(self, e: String, done: Done<Result<String, String>>) {
-        let mut calls: Vec<Value> = Vec::new();
-        let root_ai = self.ids.ai.clone();
-        // the chat first: a provider under it goes with it
-        for id in [root_ai.clone(), crate::ai::provider_id(&root_ai)] {
-            if self.h.kernel.exists(&id)
-                && !(id != root_ai
-                    && self
-                        .h
-                        .kernel
-                        .resolve_target(&id)
-                        .and_then(|a| a.record().parent_id)
-                        .is_some_and(|q| q == root_ai))
-            {
-                calls.push(json!({"type": "delete_agent", "id": id}));
-            }
-        }
-        let cleaned = calls.len();
-        let Some(chat) = self.old_chat else {
-            // no old AI to put back: the cleanup, then the refusal
-            return fantastic_host::cps::chain(
-                &self.h,
-                calls,
-                fantastic_host::cps::done(move |_| async move { done(Err(e)).await }),
-            )
-            .await;
-        };
-        // a provider that was the chat's child is put back in the chat's create (its line
-        // on it names an agent that call makes); any other first, as before
-        let (mut chat, mut first) = (chat, Vec::new());
-        match self.old_provider {
-            Some(mut p) if p.get("parent_id").and_then(Value::as_str) == Some(root_ai.as_str()) => {
-                p.remove("type");
-                p.remove("parent_id");
-                chat.insert("agents".into(), json!([p]));
-            }
-            Some(p) => first.push(p),
-            None => {}
-        }
-        for rec in first.into_iter().chain([chat]) {
-            calls.push(Value::Object(rec));
-        }
-        let left = self
-            .had
-            .unwrap_or_else(|| self.had_chat.unwrap_or_default());
-        fantastic_host::cps::chain(
-            &self.h,
-            calls,
-            fantastic_host::cps::done(move |replies: Vec<Value>| async move {
-                // the cleanup's own answers are let go; the put-back's first failure is said
-                let failed = replies.iter().skip(cleaned).find_map(err_of);
-                done(Err(match failed {
-                    None => format!("{e} — `{root_ai}` is left on {left}"),
-                    Some(b2) => {
-                        format!("{e} — and the old `{root_ai}` could not be restored: {b2}")
-                    }
-                }))
-                .await;
-            }),
-        )
-        .await;
-    }
+/// The root AI made, none being here: the chat and its provider in one create.
+async fn make(
+    h: &Host,
+    b: &Backend,
+    ids: &Ids,
+    said: Box<dyn FnOnce() -> String + Send>,
+    done: Done<Result<String, String>>,
+) {
+    let mut spec = b.fields();
+    spec.insert("handler_module".into(), json!(b.handler()));
+    let root = fantastic_kernel::AgentId::from(h.root.as_str());
+    let canvas = fantastic_kernel::AgentId::from(ids.canvas.as_str());
+    crate::ai::make_ai(
+        h,
+        &crate::ai::By::Operator,
+        &root,
+        &canvas,
+        &ids.ai,
+        spec,
+        Map::new(),
+        fantastic_host::cps::done(move |r: Result<(), String>| async move {
+            done(r.map(|()| said())).await;
+        }),
+    )
+    .await;
 }
 
 #[cfg(test)]
@@ -393,7 +348,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_repoint_updates_the_provider_and_a_failed_remake_puts_both_records_back() {
+    async fn a_repoint_updates_the_provider_and_a_refused_switch_changes_nothing() {
         let (h, dir) = host("root-ai").await;
         assert_eq!(
             {
@@ -413,7 +368,7 @@ mod tests {
             chat.get("endpoint").is_none(),
             "the endpoint is the provider's alone"
         );
-        // another backend whose record is refused: the old chat AND provider are put back
+        // another backend whose record is refused: nothing is made, the chat keeps its provider
         let ollama = Backend::Ollama {
             host: "box.example".into(),
             port: 11434,
@@ -421,23 +376,59 @@ mod tests {
         let err = fantastic_host::cps::run(|d| run(&h, &ollama, d))
             .await
             .unwrap_err();
-        assert!(err.contains("is left on vllm_backend.tools"), "{err}");
+        assert!(err.contains("making `ai_ollama_provider`"), "{err}");
+        assert!(!h.kernel.exists("ai_ollama_provider"));
         assert_eq!(
             record_of(&h, "ai_provider")["endpoint"],
             json!("http://box.example:8001/v1"),
-            "the provider is back"
+            "the provider is as it was"
         );
-        assert_eq!(
-            record_of(&h, ROOT_AI)["provider_id"],
-            json!("ai_provider"),
-            "and the chat"
-        );
+        assert_eq!(record_of(&h, ROOT_AI)["provider_id"], json!("ai_provider"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// #632: switching the backend never deletes the old provider. The chat is pointed at a
+    /// new provider for the new backend, and back at the old one, re-pointed, on a switch back.
+    #[tokio::test]
+    async fn a_switch_keeps_the_old_provider_and_a_switch_back_reuses_it() {
+        let (h, dir) = host("root-ai-switch").await;
+        let b = vllm(8000);
+        fantastic_host::cps::run(|d| run(&h, &b, d)).await.unwrap();
+        let openai = Backend::OpenAi {
+            endpoint: "http://box.example:9000/v1".into(),
+            model: "m1".into(),
+        };
+        let out = fantastic_host::cps::run(|d| run(&h, &openai, d))
+            .await
+            .unwrap();
+        assert!(out.contains("switched"), "{out}");
         let handler = |id: &str| h.kernel.resolve_target(id).unwrap().record().handler_module;
+        let chat = record_of(&h, ROOT_AI);
+        assert_eq!(chat["provider_id"], json!("ai_openai_provider"));
+        assert!(chat["can"].get("ai_openai_provider").is_some(), "{chat:?}");
+        assert_eq!(
+            handler("ai_openai_provider").as_deref(),
+            Some("openai_backend.tools")
+        );
         assert_eq!(
             handler("ai_provider").as_deref(),
-            Some("vllm_backend.tools")
+            Some("vllm_backend.tools"),
+            "the old provider stays"
         );
-        assert_eq!(handler(ROOT_AI).as_deref(), Some("ai_chat.tools"));
+        let back = vllm(8002);
+        let out = fantastic_host::cps::run(|d| run(&h, &back, d))
+            .await
+            .unwrap();
+        assert!(out.contains("switched"), "{out}");
+        assert_eq!(record_of(&h, ROOT_AI)["provider_id"], json!("ai_provider"));
+        assert_eq!(
+            record_of(&h, "ai_provider")["endpoint"],
+            json!("http://box.example:8002/v1")
+        );
+        assert!(
+            h.kernel.exists("ai_openai_provider"),
+            "and so does the other"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -111,7 +111,7 @@ async fn steps(hk: &HostKernel, m: &Mock, work: &std::path::Path, root: &str, to
     c.need(rec["id"] == FILES, format!("create {FILES}: {}", short(&rec, 200)));
     let can = json!({"memory": all(), ROOT: call(&["reflect"]), FILES: all()});
     let rec = hk
-        .create(json!({"parent_id": "rest", "handler_module": "vllm_backend.tools", "id": PROV, "endpoint": m.url(),
+        .create(json!({"parent_id": "rest", "handler_module": "vllm_backend.tools", "max_tokens": 8192, "id": PROV, "endpoint": m.url(),
                        "model": MODEL, "context_window": 262144, "kv_slots": 4, "kv_overflow": "evict",
                        "memory_store_id": "memory", "can": {"memory": all()}}))
         .await?;
@@ -120,7 +120,7 @@ async fn steps(hk: &HostKernel, m: &Mock, work: &std::path::Path, root: &str, to
     can_ai.insert(PROV.into(), provider());
     let rec = hk
         .create(json!({"parent_id": "rest", "handler_module": "ai_chat.tools", "id": AI, "provider_id": PROV,
-                       "model": MODEL, "max_tokens": 8192, "context_window": 262144, "memory_store_id": "memory",
+                       "model": MODEL, "context_window": 262144, "memory_store_id": "memory",
                        "can": Value::Object(can_ai)}))
         .await?;
     c.need(rec["id"] == AI, format!("create {AI}: {}", short(&rec, 200)));

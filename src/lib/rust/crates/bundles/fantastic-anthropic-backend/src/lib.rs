@@ -1660,6 +1660,9 @@ pub struct AnthropicRecord {
     pub models: Option<Vec<String>>,
     /// How the conversation is kept in the model's view.
     pub caching: Option<fantastic_ai::record::CachingMode>,
+    /// The request knobs this provider sends with every pass, loaded from its own settings (#632).
+    #[serde(flatten)]
+    pub knobs: fantastic_ai::record::RequestKnobs,
 }
 
 fantastic_kernel::record!(texts: crate::SCHEMA_TEXTS; AnthropicRecord);
@@ -1841,21 +1844,25 @@ async fn run_verb(
             // the key read for it, a step); an API that does not answer refuses the verb,
             // naming the field. The model of the pass, as `complete` resolves it: the
             // call's, else the default.
-            let chat_max = a.knobs.as_ref().and_then(|kn| kn.max_tokens);
+            // the provider's own `max_tokens` knob (#632), capped by the model's maximum
+            let own_max = helpers::agent_meta(agent_id, kernel)
+                .get("max_tokens")
+                .and_then(Value::as_i64);
             let (pid, pk) = (agent_id.clone(), Arc::clone(kernel));
             let prepare: fantastic_ai::remote_provider::Prepare =
                 Box::new(move |key, args, model| {
                     Box::pin(async move {
-                        let mut args = args;
                         let (budget, write) =
-                            server::resolve(&pid, &pk, model, chat_max, key.as_ref()).await?;
-                        // the API's budget for a chat that names none: this pass's
+                            server::resolve(&pid, &pk, model, own_max, key.as_ref()).await?;
+                        // the budget the API gave (or the capped own one): this pass's alone
+                        let mut pass = serde_json::Map::new();
                         if let Some(n) = budget {
-                            args.knobs.get_or_insert_with(Default::default).max_tokens = Some(n);
+                            pass.insert("max_tokens".into(), json!(n));
                         }
                         Ok::<_, serde_json::Value>(fantastic_ai::remote_provider::Prepared {
                             args,
                             write,
+                            pass,
                         })
                     })
                 });

@@ -394,10 +394,11 @@ mod tests {
         }
     }
 
-    /// E17: the wizard's page-2 texts with request knobs set (#632: the chat's) are saved as
-    /// TWO records, each judged by its own bundle: the provider's share under the name, the
+    /// E17: the wizard's page-2 texts with request knobs set (#632: the provider's) are saved
+    /// as TWO records, each judged by its own bundle: the provider's share under the name, the
     /// chat's under `<name>__chat`. The shelf shows them as one set-up, every knob on the
-    /// chat's record and none on the provider's; forgetting it forgets both.
+    /// provider's record and none on the chat's (a chat setting, `line_summaries`, on the
+    /// chat's); forgetting it forgets both.
     #[tokio::test]
     async fn the_wizard_saves_a_set_up_with_knobs_as_two_records() {
         let dir = std::env::temp_dir().join(format!("fc-wizard-{}", std::process::id()));
@@ -411,6 +412,7 @@ mod tests {
             "effort": "medium",
             "min_p": "0.05",
             "max_tokens": "4096",
+            "line_summaries": "true",
         })
         .as_object()
         .unwrap()
@@ -434,12 +436,16 @@ mod tests {
             "the chat's record: {chat}"
         );
         for k in ["effort", "min_p", "max_tokens"] {
-            assert!(chat.contains(k), "{k} on the chat's record: {chat}");
             assert!(
-                !provider.contains(k),
-                "{k} leaked to the provider: {provider}"
+                provider.contains(k),
+                "{k} on the provider's record: {provider}"
             );
+            assert!(!chat.contains(k), "{k} leaked to the chat: {chat}");
         }
+        assert!(
+            chat.contains("line_summaries") && !provider.contains("line_summaries"),
+            "the chat's own setting is the chat's: {chat}"
+        );
         let shelf = fantastic_host::cps::run(|d| crate::saved::shelf(&h, d))
             .await
             .unwrap();

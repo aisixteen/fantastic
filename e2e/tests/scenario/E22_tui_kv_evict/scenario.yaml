@@ -73,6 +73,10 @@ runs:
       context_window: 262144
       kv_slots: 2
       kv_overflow: evict
+      max_tokens: 262144
+      effort: max
+      no_repeat_ngram_size: 3
+      repetition_penalty: 1.05
       memory_store_id: memory
       credentials:
         store: creds
@@ -92,10 +96,6 @@ runs:
       provider_id: ai_a_provider
       model: '{vllm_model}'
       context_window: 262144
-      max_tokens: 262144
-      effort: max
-      no_repeat_ngram_size: 3
-      repetition_penalty: 1.05
       memory_store_id: memory
       can:
         memory:
@@ -120,6 +120,10 @@ runs:
       context_window: 262144
       kv_slots: 2
       kv_overflow: evict
+      max_tokens: 262144
+      effort: max
+      no_repeat_ngram_size: 3
+      repetition_penalty: 1.05
       memory_store_id: memory
       credentials:
         store: creds
@@ -139,10 +143,6 @@ runs:
       provider_id: ai_b_provider
       model: '{vllm_model}'
       context_window: 262144
-      max_tokens: 262144
-      effort: max
-      no_repeat_ngram_size: 3
-      repetition_penalty: 1.05
       memory_store_id: memory
       can:
         memory:
@@ -167,6 +167,10 @@ runs:
       context_window: 262144
       kv_slots: 2
       kv_overflow: evict
+      max_tokens: 262144
+      effort: max
+      no_repeat_ngram_size: 3
+      repetition_penalty: 1.05
       memory_store_id: memory
       credentials:
         store: creds
@@ -186,10 +190,6 @@ runs:
       provider_id: ai_c_provider
       model: '{vllm_model}'
       context_window: 262144
-      max_tokens: 262144
-      effort: max
-      no_repeat_ngram_size: 3
-      repetition_penalty: 1.05
       memory_store_id: memory
       can:
         memory:

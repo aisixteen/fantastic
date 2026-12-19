@@ -222,7 +222,7 @@ async fn steps(hk: &HostKernel, m: &Mock, c: &mut Checks, nums: &mut Map<String,
     // 4 · one batch of 500 from an AI pass
     let batch: Vec<String> = (0..N_BATCH).map(pool_id).collect();
     let rec = hk
-        .create(json!({"parent_id": "rest", "handler_module": "vllm_backend.tools", "id": PROV, "endpoint": m.url(),
+        .create(json!({"parent_id": "rest", "handler_module": "vllm_backend.tools", "max_tokens": 8192, "id": PROV, "endpoint": m.url(),
                        "model": MODEL, "context_window": 262144, "kv_slots": 4, "kv_overflow": "evict",
                        "memory_store_id": "memory", "can": {"memory": all()}}))
         .await?;
@@ -235,7 +235,7 @@ async fn steps(hk: &HostKernel, m: &Mock, c: &mut Checks, nums: &mut Map<String,
     }
     let rec = hk
         .create(json!({"parent_id": "rest", "handler_module": "ai_chat.tools", "id": AI, "provider_id": PROV, "model": MODEL,
-                       "max_tokens": 8192, "context_window": 262144, "memory_store_id": "memory", "can": Value::Object(can)}))
+                       "context_window": 262144, "memory_store_id": "memory", "can": Value::Object(can)}))
         .await?;
     c.need(rec["id"] == AI, format!("create {AI}: {}", short(&rec, 160)));
     let calls: Vec<String> = batch

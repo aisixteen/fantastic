@@ -141,15 +141,6 @@ impl crate::provider::Live for Shown {
 /// ONE REQUEST OF `chat` AS A MESSAGE ([`RemoteProvider::begin`]), as `chat`: what its
 /// live view was shown, and the whole answer its settle carried (or why it failed).
 async fn request(rp: &RemoteProvider, chat: &str) -> (String, Result<String, ProviderError>) {
-    request_with(rp, chat, None).await
-}
-
-/// [`request`] with this request's own `effort` (a helper's, #965).
-async fn request_with(
-    rp: &RemoteProvider,
-    chat: &str,
-    effort: Option<crate::record::Effort>,
-) -> (String, Result<String, ProviderError>) {
     let live = Arc::new(Shown(std::sync::Mutex::new(String::new())));
     let (tx, rx) = tokio::sync::oneshot::channel::<Result<String, ProviderError>>();
     let done: crate::provider::Done = Box::new(move |r| {
@@ -161,7 +152,6 @@ async fn request_with(
         rp.begin(
             vec![json!({"role": "user", "content": "hi"})],
             None,
-            effort,
             (Duration::from_secs(30), 30.0),
             Arc::clone(&live) as Arc<dyn crate::provider::Live>,
             done,
@@ -285,75 +275,43 @@ impl Handler for Knobbed {
     }
 }
 
-/// ONE PROVIDER, MANY CHATS (#632): each chat's request carries its own knobs, laid over the
-/// provider's record for that pass only; a chat that names none sends none, and the
-/// provider's record never stands in for one.
+/// ONE PROVIDER, MANY CHATS (#632): the request knobs are the provider's own, loaded from
+/// its settings: every chat on it sends with them, and a provider that names none sends none.
 #[tokio::test]
-async fn two_chats_on_one_provider_each_send_their_own_knobs() {
+async fn every_chat_on_a_provider_sends_with_the_providers_own_knobs() {
     let tmp = tempfile::TempDir::new().unwrap();
-    let mut k = Kernel::with_storage(fantastic_kernel::StorageMode::Disk {
-        state_dir: tmp.path().join(".fantastic"),
-        work_dir: tmp.path().to_path_buf(),
-    });
-    k.bundles.register("knobbed.tools", Knobbed);
-    let k = Arc::new(k);
-    let root = fantastic_kernel::Agent::new(
-        AgentId::from("kernel_state"),
-        None,
-        None,
-        Map::new(),
-        tmp.path().join(".fantastic"),
-        false,
-    );
-    fantastic_kernel::test_support::register(&k, Arc::clone(&root));
-    k.set_root(Arc::clone(&root));
-    let made = |id: &str, handler: &str, meta: Value| {
-        fantastic_kernel::test_support::register(
-            &k,
-            fantastic_kernel::Agent::new(
-                AgentId::from(id),
-                Some(handler.into()),
-                Some(root.id.clone()),
-                meta.as_object().cloned().unwrap_or_default(),
-                tmp.path().join(id),
-                false,
+    let k = knobbed_kernel(
+        &tmp,
+        &[
+            (
+                "p",
+                json!({"temperature": 0.1, "max_tokens": 64, "stop": ["END"]}),
             ),
-        );
-    };
-    made("p", "knobbed.tools", json!({"temperature": 9.9}));
-    let line = json!({"p": {"call": ["complete", "watch"]}});
-    made(
-        "a",
-        "echo.tools",
-        json!({"can": line, "temperature": 0.1, "max_tokens": 64}),
+            ("q", json!({})),
+        ],
+        &[("a", json!({})), ("b", json!({}))],
     );
-    made(
-        "b",
-        "echo.tools",
-        json!({"can": line, "temperature": 0.7, "stop": ["END"]}),
-    );
-    made("c", "echo.tools", json!({"can": line}));
     let mut seen = Vec::new();
-    for chat in ["a", "b", "c"] {
-        let rp = RemoteProvider::new(&k, &AgentId::from(chat), "p");
+    for (chat, provider) in [("a", "p"), ("b", "p"), ("a", "q")] {
+        let rp = RemoteProvider::new(&k, &AgentId::from(chat), provider);
         request(&rp, chat).await.1.unwrap();
         seen.push(rp.model());
     }
     assert_eq!(
         seen,
         [
-            "t=0.1 m=64 stop=- e=-",
-            "t=0.7 m=- stop=[\"END\"] e=-",
+            "t=0.1 m=64 stop=[\"END\"] e=-",
+            "t=0.1 m=64 stop=[\"END\"] e=-",
             "t=- m=- stop=- e=-"
         ]
     );
 }
 
-/// A kernel with the knob-reporting provider agents `providers` and the echo agents
+/// A kernel with the knob-reporting provider agents `providers` (id, record) and the echo agents
 /// `chats` (id, record), each chat holding `complete` and `watch` on every provider.
 fn knobbed_kernel(
     tmp: &tempfile::TempDir,
-    providers: &[&str],
+    providers: &[(&str, Value)],
     chats: &[(&str, Value)],
 ) -> Arc<Kernel> {
     let mut k = Kernel::with_storage(fantastic_kernel::StorageMode::Disk {
@@ -373,14 +331,14 @@ fn knobbed_kernel(
     fantastic_kernel::test_support::register(&k, Arc::clone(&root));
     k.set_root(Arc::clone(&root));
     let mut line = Map::new();
-    for p in providers {
+    for (p, meta) in providers {
         fantastic_kernel::test_support::register(
             &k,
             fantastic_kernel::Agent::new(
                 AgentId::from(*p),
                 Some("knobbed.tools".into()),
                 Some(root.id.clone()),
-                Map::new(),
+                meta.as_object().cloned().unwrap_or_default(),
                 tmp.path().join(p),
                 false,
             ),
@@ -395,15 +353,15 @@ fn knobbed_kernel(
     k
 }
 
-/// THE EFFORT RIDES THE CHAT (#965): a chat's effort is its own knob, so the request it
-/// sends after its provider changed carries the same effort; a chat that sets none sends none.
+/// THE EFFORT IS THE PROVIDER'S (#965, #632): a chat switched to another provider sends
+/// that provider's effort; a provider that sets none sends none.
 #[tokio::test]
-async fn a_chats_effort_survives_a_provider_switch() {
+async fn a_chats_request_carries_the_effort_of_the_provider_it_is_on() {
     let tmp = tempfile::TempDir::new().unwrap();
     let k = knobbed_kernel(
         &tmp,
-        &["p1", "p2"],
-        &[("a", json!({"effort": "high"})), ("n", json!({}))],
+        &[("p1", json!({"effort": "high"})), ("p2", json!({}))],
+        &[("a", json!({}))],
     );
     let mut seen = Vec::new();
     for provider in ["p1", "p2"] {
@@ -411,25 +369,19 @@ async fn a_chats_effort_survives_a_provider_switch() {
         request(&rp, "a").await.1.unwrap();
         seen.push(rp.model());
     }
-    assert_eq!(
-        seen,
-        ["t=- m=- stop=- e=\"high\"", "t=- m=- stop=- e=\"high\""]
-    );
-    let rp = RemoteProvider::new(&k, &AgentId::from("n"), "p1");
-    request(&rp, "n").await.1.unwrap();
-    assert_eq!(rp.model(), "t=- m=- stop=- e=-", "no effort, none sent");
+    assert_eq!(seen, ["t=- m=- stop=- e=\"high\"", "t=- m=- stop=- e=-"]);
 }
 
-/// A HELPER THINKS LITTLE (#965): in a chat whose effort is high, the chat's own request
-/// carries high, and a summary helper's request, sent through the helper step
-/// ([`crate::model_format::pass::drive`]), carries low.
+/// A HELPER'S REQUEST (#632): a summary helper, sent through the helper step
+/// ([`crate::model_format::pass::drive`]), goes to the same provider and carries its knobs,
+/// like the chat's own pass.
 #[tokio::test]
-async fn a_summary_helper_carries_low_while_the_chats_pass_carries_its_own() {
+async fn a_summary_helper_carries_the_providers_knobs() {
     let tmp = tempfile::TempDir::new().unwrap();
     let k = knobbed_kernel(
         &tmp,
-        &["p"],
-        &[("a", json!({"effort": "high", "max_tokens": 64}))],
+        &[("p", json!({"effort": "high", "max_tokens": 64}))],
+        &[("a", json!({}))],
     );
     let chat = AgentId::from("a");
     let rp = Arc::new(RemoteProvider::new(&k, &chat, "p"));
@@ -471,30 +423,15 @@ async fn a_summary_helper_carries_low_while_the_chats_pass_carries_its_own() {
     assert_eq!(text, "ok", "the helper's answer");
     assert_eq!(
         rp.model(),
-        "t=- m=64 stop=- e=\"low\"",
-        "the helper's request"
-    );
-    request(&rp, "a").await.1.unwrap();
-    assert_eq!(
-        rp.model(),
         "t=- m=64 stop=- e=\"high\"",
-        "the chat's next pass, its own again"
-    );
-    request_with(&rp, "a", Some(crate::record::Effort::Low))
-        .await
-        .1
-        .unwrap();
-    assert_eq!(
-        rp.model(),
-        "t=- m=64 stop=- e=\"low\"",
-        "a request's own effort"
+        "the helper's request"
     );
 }
 
-/// THE OLD THINKING FIELDS ARE GONE (#965): a chat record write carrying one is refused,
-/// naming it; `effort` takes our four levels and nothing else.
+/// THE OLD THINKING FIELDS ARE GONE (#965), AND THE KNOBS LIVE ON THE PROVIDER (#632): a
+/// chat record write carrying one is refused, naming it.
 #[test]
-fn a_chat_record_with_an_old_thinking_field_is_refused_naming_it() {
+fn a_chat_record_with_a_knob_or_an_old_thinking_field_is_refused_naming_it() {
     let check = |fields: Value| {
         fantastic_kernel::verbs::check_record(
             "update_agent",
@@ -507,6 +444,9 @@ fn a_chat_record_with_an_old_thinking_field_is_refused_naming_it() {
     for (field, v) in [
         ("reasoning_effort", json!("high")),
         ("thinking_token_budget", json!(8000)),
+        ("effort", json!("high")),
+        ("temperature", json!(0.5)),
+        ("max_tokens", json!(64)),
     ] {
         let r = check(json!({field: v}));
         assert!(
@@ -514,10 +454,6 @@ fn a_chat_record_with_an_old_thinking_field_is_refused_naming_it() {
             "{field}: {r:?}"
         );
     }
-    for e in ["low", "medium", "high", "max"] {
-        assert!(check(json!({"effort": e})).is_ok(), "{e}");
-    }
-    assert!(check(json!({"effort": "xhigh"})).is_err_and(|e| e.to_string().contains("effort")));
 }
 
 #[tokio::test]
@@ -878,7 +814,6 @@ async fn the_route_reads_the_settled_text_not_the_stream() {
         rp.begin(
             vec![json!({"role": "user", "content": "hi"})],
             None,
-            None,
             (Duration::from_secs(30), 30.0),
             Arc::clone(&live) as Arc<dyn crate::provider::Live>,
             done,
@@ -952,7 +887,6 @@ async fn the_chat_keeps_one_watch_on_its_provider_across_requests() {
         fantastic_kernel::test_support::as_agent(chat.clone(), async {
             rp.begin(
                 vec![json!({"role": "user", "content": "hi"})],
-                None,
                 None,
                 (Duration::from_secs(30), 30.0),
                 Arc::clone(&live) as Arc<dyn crate::provider::Live>,

@@ -66,7 +66,7 @@ async fn steps(hk: &HostKernel, m: &Mock, c: &mut Checks) -> Result<()> {
     let rec = hk.create(json!({"parent_id": "rest", "handler_module": "file_bridge.tools", "id": FILES, "root": "files", "allow": ["."]})).await?;
     c.need(rec["id"] == FILES, format!("create {FILES}: {}", short(&rec, 200)));
     let rec = hk
-        .create(json!({"parent_id": "rest", "handler_module": "vllm_backend.tools", "id": PROV, "endpoint": m.url(),
+        .create(json!({"parent_id": "rest", "handler_module": "vllm_backend.tools", "max_tokens": 8192, "id": PROV, "endpoint": m.url(),
                        "model": MODEL, "context_window": 262144, "kv_slots": 4, "kv_overflow": "evict",
                        "memory_store_id": "memory", "can": {"memory": all()}}))
         .await?;
@@ -74,7 +74,7 @@ async fn steps(hk: &HostKernel, m: &Mock, c: &mut Checks) -> Result<()> {
     let can = json!({"memory": all(), FILES: all(), PROV: provider()});
     let rec = hk
         .create(json!({"parent_id": "rest", "handler_module": "ai_chat.tools", "id": AI, "provider_id": PROV,
-                       "model": MODEL, "max_tokens": 8192, "context_window": 1_000_000, "memory_store_id": "memory",
+                       "model": MODEL, "context_window": 1_000_000, "memory_store_id": "memory",
                        "can": can}))
         .await?;
     c.need(rec["id"] == AI, format!("create {AI}: {}", short(&rec, 200)));

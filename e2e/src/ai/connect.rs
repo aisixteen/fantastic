@@ -22,10 +22,10 @@
 //! measuring what it claims to measure.
 //!
 //! THE CHAT/PROVIDER SPLIT (#615, #632). An AI is TWO agents: the PROVIDER (`<id>_prov`,
-//! the backend record: endpoint, model, key, KV slots — its identity) completes passes
-//! and holds no conversation; the CHAT (`ai_chat.tools`) holds the conversation, every
-//! line and the request knobs it sends with each request (sampling, max_tokens), and
-//! completes through the provider its `provider_id` names, by its own line on it.
+//! the backend record: endpoint, model, key, KV slots, and the request knobs it sends with
+//! every request: sampling, max_tokens) completes passes and holds no conversation; the
+//! CHAT (`ai_chat.tools`) holds the conversation and every line, and completes through the
+//! provider its `provider_id` names, by its own line on it.
 //! [`make_chat`] is the ONE place the suite builds an AI.
 
 use super::backends::Backend;
@@ -46,7 +46,8 @@ use std::sync::{Arc, Mutex};
 pub const CHAT_MODULE: &str = "ai_chat.tools";
 /// Record fields the CHAT takes too (it sizes its own context).
 pub const CHAT_SHARED: [&str; 3] = ["model", "context_window", "caching"];
-/// The request knobs: the CHAT's alone, wherever a backend record or a probe puts them.
+/// The request knobs: the PROVIDER's alone (#632), wherever a backend record or a probe
+/// puts them.
 pub const KNOBS: [&str; 12] = [
     "temperature",
     "top_p",
@@ -89,7 +90,7 @@ pub const PROVIDER_ONLY: [&str; 7] = [
 ];
 
 fn chat_only(k: &str) -> bool {
-    KNOBS.contains(&k) || CHAT_ONLY_EXTRA.contains(&k) || k == "image_max_pixels"
+    CHAT_ONLY_EXTRA.contains(&k) || k == "image_max_pixels"
 }
 
 /// `(provider fields, chat fields)` from a backend record and a probe's extra fields.
@@ -120,7 +121,7 @@ pub fn split_record(
         {
             continue; // the window ollama LOADS the model with; no other provider has the field
         }
-        if PROVIDER_ONLY.contains(&k.as_str()) {
+        if PROVIDER_ONLY.contains(&k.as_str()) || KNOBS.contains(&k.as_str()) {
             prov.insert(k.clone(), v.clone());
         } else {
             chat.insert(k.clone(), v.clone());
@@ -134,8 +135,8 @@ pub fn split_record(
 
 /// The two create_agent payloads `(provider, chat)` for one AI. `chat` is the payload a
 /// probe would write for ONE agent (id, parent_id, can, memory, and any record
-/// fields); the chat's `can` gets its line on the provider; backend fields in it go to
-/// the provider, the request knobs to the chat. Pure.
+/// fields); the chat's `can` gets its line on the provider; backend fields and the request
+/// knobs in it go to the provider. Pure.
 ///
 /// # Errors
 /// A chat with no `id`.
@@ -672,8 +673,10 @@ mod tests {
             (prov["endpoint"].as_str(), prov["kv_slots"].as_i64()),
             (Some("http://h:1/v1"), Some(4))
         );
-        // `num_ctx` is the OLLAMA window only: a vllm provider does not take it
-        assert!(prov.get("num_ctx").is_none() && prov.get("max_tokens").is_none());
+        // `num_ctx` is the OLLAMA window only: a vllm provider does not take it; the knobs
+        // are the provider's (#632)
+        assert!(prov.get("num_ctx").is_none());
+        assert_eq!(prov["max_tokens"], json!(99));
         assert_eq!(
             prov["credentials"],
             json!({"store": "creds", "ref": "vllm"})
@@ -683,7 +686,7 @@ mod tests {
             json!({"memory": {"call": ["*"]}, "creds": {"call": ["get"]}})
         );
         assert_eq!(prov["model"], "m");
-        // the chat: its own lines plus ONE on the provider, no creds, the knobs, the pair link
+        // the chat: its own lines plus ONE on the provider, no creds, no knobs, the pair link
         assert_eq!(c["handler_module"], CHAT_MODULE);
         assert_eq!(c["provider_id"], "ai_prov");
         assert_eq!(
@@ -691,15 +694,12 @@ mod tests {
             json!({"notes": {"call": ["*"]}, "ai_prov": {"call": ["complete", "watch", "capabilities"]}})
         );
         assert_eq!(
-            (
-                c["max_tokens"].as_i64(),
-                c["context_strategy"].as_str(),
-                c["context_window"].as_i64()
-            ),
-            (Some(99), Some("fold"), Some(32000))
+            (c["context_strategy"].as_str(), c["context_window"].as_i64()),
+            (Some("fold"), Some(32000))
         );
         assert!(
-            c.get("credentials").is_none()
+            c.get("max_tokens").is_none()
+                && c.get("credentials").is_none()
                 && c.get("endpoint").is_none()
                 && c.get("kv_slots").is_none()
         );

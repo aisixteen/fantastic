@@ -11,7 +11,8 @@
 //!
 //! An AI set-up is born as TWO records (a provider and its chat, `make_ai`), so it is
 //! SAVED as two: `<name>` holds the provider's share (judged by the backend) and
-//! `<name>__chat` the chat's share (its settings and request knobs, judged by the chat),
+//! `<name>__chat` the chat's share (its settings, judged by the chat; the request knobs are
+//! the provider's, #632),
 //! split as the pair is (`fantastic_setup::ai::split`). Each record is checked by its own
 //! bundle, as every saved record is. [`shelf`] shows them as one set-up again.
 

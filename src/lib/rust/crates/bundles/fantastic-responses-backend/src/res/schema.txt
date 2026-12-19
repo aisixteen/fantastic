@@ -60,3 +60,54 @@ Per million 5-minute cache-write input tokens.
 
 @@ record.ResponsesRecord.context_window
 The model's window (tokens).
+
+@@ record.ResponsesRecord.temperature
+Sampling temperature.
+
+@@ record.ResponsesRecord.top_p
+Nucleus sampling.
+
+@@ record.ResponsesRecord.top_k
+Top-k sampling.
+
+@@ record.ResponsesRecord.min_p
+Min-p sampling.
+
+@@ record.ResponsesRecord.effort
+How much the model thinks: low | medium | high | max; each backend maps it to its own control, absent sends none.
+
+@@ record.ResponsesRecord.effort.anyOf0
+THE EFFORT (#965): how much a model thinks, in our own four levels. A provider sets it on its record (#632) and every request it sends carries it; each backend maps it to its own server's control in its mapper, and one with no such control ignores it and says so in its `reflect`.
+
+@@ record.ResponsesRecord.effort.anyOf0.oneOf0
+Low.
+
+@@ record.ResponsesRecord.effort.anyOf0.oneOf1
+Medium.
+
+@@ record.ResponsesRecord.effort.anyOf0.oneOf2
+High.
+
+@@ record.ResponsesRecord.effort.anyOf0.oneOf3
+Maximum: a backend whose top level is lower sends its top.
+
+@@ record.ResponsesRecord.presence_penalty
+Presence penalty.
+
+@@ record.ResponsesRecord.frequency_penalty
+Frequency penalty.
+
+@@ record.ResponsesRecord.repetition_penalty
+Repetition penalty.
+
+@@ record.ResponsesRecord.no_repeat_ngram_size
+No n-gram of this size repeats.
+
+@@ record.ResponsesRecord.seed
+Sampling seed.
+
+@@ record.ResponsesRecord.stop
+Stop sequences.
+
+@@ record.ResponsesRecord.max_tokens
+A pass's output budget (tokens); unset, the backend's default for its server.

@@ -223,7 +223,7 @@ fn int(env: Env<'_>, k: &str) -> Result<Option<i64>> {
 
 /// The sampling knobs beside this file: `sampling.default.json` (committed defaults)
 /// overlaid by `sampling.json` (gitignored local override). They are request knobs,
-/// so the chat's record carries them. No model-specific values in code.
+/// so the provider's record carries them (#632). No model-specific values in code.
 fn runner_params(dir: &std::path::Path) -> Map<String, Value> {
     let mut out = Map::new();
     for f in ["sampling.default.json", "sampling.json"] {

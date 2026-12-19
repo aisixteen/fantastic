@@ -416,11 +416,11 @@ async fn make_chats(rig: &mut Rig, stub_url: &str, info: &mut Map<String, Value>
     rig.stop().await;
     for (id, peer) in [(B, A), (A, B)] {
         let provider = format!("{id}_provider");
-        let chat = json!({"id": id, "handler_module": "ai_chat.tools", "model": "stub", "context_window": 32768, "max_tokens": 4096,
+        let chat = json!({"id": id, "handler_module": "ai_chat.tools", "model": "stub", "context_window": 32768,
             "transport_retries": 1, "memory_store_id": "memory", "file_bridge_id": "prompt_file", "system_prompt_file": "prompt.md",
             "provider_id": provider,
             "can": {"memory": mem, "prompt_file": {"call": ["read", "watch"]}, provider.as_str(): {"call": ["complete", "watch", "capabilities"]}, peer: {"call": ["send"]}, EXEC: {"call": ["start"]}}});
-        let backend = json!({"id": provider, "handler_module": "vllm_backend.tools", "endpoint": stub_url, "model": "stub", "context_window": 32768,
+        let backend = json!({"id": provider, "handler_module": "vllm_backend.tools", "endpoint": stub_url, "model": "stub", "context_window": 32768, "max_tokens": 4096,
             "kv_slots": 4, "kv_overflow": "evict", "memory_store_id": "memory", "can": {"memory": mem}});
         rig.seed_host_agent(FOLDER, &chat)?;
         rig.seed_host_agent(&format!("{FOLDER}/agents/{id}"), &backend)?;

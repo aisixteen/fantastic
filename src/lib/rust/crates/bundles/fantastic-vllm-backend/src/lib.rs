@@ -77,9 +77,9 @@ const CFG: BackendConfig = BackendConfig {
 
 // ─── sampling ───────────────────────────────────────────────────────────────
 
-/// THE SAMPLING KNOBS A REQUEST MAY CARRY: the calling chat's (#632: the request knobs are
-/// the chat's, sent with each `complete`), in a fixed key order. A knob the chat leaves out
-/// is NOT sent: the server's own defaults (the model card) apply. How much the model
+/// THE SAMPLING KNOBS A REQUEST MAY CARRY: the provider's own (#632: the request knobs are
+/// the provider's, sent with each `complete`), in a fixed key order. A knob its record leaves
+/// out is NOT sent: the server's own defaults (the model card) apply. How much the model
 /// thinks is the pass's effort (#965), mapped in [`VllmProvider::body`].
 const SAMPLING_KEYS: [&str; 3] = ["temperature", "top_p", "top_k"];
 
@@ -394,8 +394,8 @@ struct VllmProvider {
     /// how this server names the thinking budget (#207): vllm, strata or llamacpp
     dialect: String,
     kv_ttl: f64,
-    /// The effective sampling: the chat's knobs over the defaults, plus any
-    /// PASSTHROUGH knob the chat set.
+    /// The effective sampling: the provider's knobs, plus any PASSTHROUGH knob its
+    /// record sets.
     sampling: Map<String, Value>,
     /// The pass's thinking cap ([`fantastic_ai::record::thinking_cap`]); `None`, no cap.
     budget: Option<i64>,
@@ -992,8 +992,8 @@ fn required_int(meta: &Map<String, Value>, key: &str) -> Result<i64, ProviderErr
     }
 }
 
-/// The effective sampling — only the knobs the pass sets (the calling chat's, laid over
-/// the provider's record by `complete`), then any PASSTHROUGH knob the chat set. Nothing is
+/// The effective sampling — only the knobs the provider's record sets (#632), then any
+/// PASSTHROUGH knob it sets. Nothing is
 /// defaulted here: an unset knob is left to the server.
 fn sampling(meta: &Map<String, Value>) -> Map<String, Value> {
     let mut eff = Map::new();
@@ -1233,6 +1233,9 @@ pub struct VllmRecord {
     pub prices: Option<std::collections::BTreeMap<String, fantastic_ai::record::ModelPrice>>,
     /// How the conversation is kept in the model's view.
     pub caching: Option<fantastic_ai::record::CachingMode>,
+    /// The request knobs this provider sends with every pass, loaded from its own settings (#632).
+    #[serde(flatten)]
+    pub knobs: fantastic_ai::record::RequestKnobs,
 }
 
 fn default_kv_ttl() -> Option<f64> {
@@ -1341,7 +1344,11 @@ impl Handler for VllmBundle {
                     Box::new(move |key, args, _chosen| {
                         Box::pin(async move {
                             server::resolve(&id, &k, key.as_ref()).await.map(|write| {
-                                fantastic_ai::remote_provider::Prepared { args, write }
+                                fantastic_ai::remote_provider::Prepared {
+                                    args,
+                                    write,
+                                    pass: Map::new(),
+                                }
                             })
                         })
                     });

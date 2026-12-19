@@ -456,6 +456,9 @@ pub struct OllamaRecord {
     /// The fields every provider takes.
     #[serde(flatten)]
     pub provider: ProviderRecord,
+    /// The request knobs this provider sends with every pass, loaded from its own settings (#632).
+    #[serde(flatten)]
+    pub knobs: fantastic_ai::record::RequestKnobs,
 }
 
 fantastic_kernel::record!(texts: crate::SCHEMA_TEXTS; OllamaRecord);
@@ -513,9 +516,13 @@ impl Handler for OllamaBackendBundle {
         let prepare: fantastic_ai::remote_provider::Prepare =
             Box::new(move |key, args, _chosen| {
                 Box::pin(async move {
-                    server::resolve(&id, &k, key.as_ref())
-                        .await
-                        .map(|write| fantastic_ai::remote_provider::Prepared { args, write })
+                    server::resolve(&id, &k, key.as_ref()).await.map(|write| {
+                        fantastic_ai::remote_provider::Prepared {
+                            args,
+                            write,
+                            pass: Map::new(),
+                        }
+                    })
                 })
             });
         // THE PROVIDER VERBS (`complete`, `models`, `set_default_model`): an AI chat completes here
@@ -633,7 +640,7 @@ fn reflect_reply(agent_id: &AgentId, kernel: &Kernel) -> Value {
     Value::Object(out)
 }
 
-/// The sampling temperature: the pass's (the calling chat's knob), else none (the server's default).
+/// The sampling temperature: the provider's knob (#632), else none (the server's default).
 fn temperature_of(meta: &Map<String, Value>) -> Option<f64> {
     meta.get("temperature").and_then(Value::as_f64)
 }

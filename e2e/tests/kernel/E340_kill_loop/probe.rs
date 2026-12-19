@@ -177,14 +177,14 @@ async fn setup(spec: &KernelSpec, work: &Path, hk: &mut HostKernel, m: &Mock, py
         .await?;
     c.need(rec["id"] == EX, format!("create {EX}: {}", cut(&rec.to_string(), 200)));
     let rec = hk
-        .create(json!({"parent_id": "rest", "handler_module": "vllm_backend.tools", "id": PROV, "endpoint": m.url(),
+        .create(json!({"parent_id": "rest", "handler_module": "vllm_backend.tools", "max_tokens": 8192, "id": PROV, "endpoint": m.url(),
                        "model": MODEL, "kv_slots": 4, "kv_overflow": "evict", "context_window": 262144,
                        "memory_store_id": "memory", "can": {"memory": all()}}))
         .await?;
     c.need(rec["id"] == PROV, format!("create {PROV}: {}", cut(&rec.to_string(), 200)));
     let rec = hk
         .create(json!({"parent_id": "rest", "handler_module": "ai_chat.tools", "id": BOT, "provider_id": PROV,
-                       "model": MODEL, "max_tokens": 8192, "context_window": 262144, "memory_store_id": "memory",
+                       "model": MODEL, "context_window": 262144, "memory_store_id": "memory",
                        "can": {"memory": all(), EX: all(), PROV: provider()}}))
         .await?;
     c.need(rec["id"] == BOT, format!("create {BOT}: {}", cut(&rec.to_string(), 200)));

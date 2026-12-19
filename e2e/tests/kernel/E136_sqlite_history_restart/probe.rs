@@ -96,14 +96,14 @@ async fn steps(hk: &mut HostKernel, spec: &fantastic_e2e::host::KernelSpec, m: &
     let rec = hk.create(json!({"parent_id": "rest", "handler_module": "sqlite_store.tools", "id": STORE, "path": DB})).await?;
     c.need(rec["id"] == STORE && !truthy(&rec["error"]), format!("create the sqlite store from its record's path: {}", short(&rec, 200)));
     let rec = hk
-        .create(json!({"parent_id": "rest", "handler_module": "vllm_backend.tools", "id": PROV, "endpoint": m.url(), "model": MODEL,
+        .create(json!({"parent_id": "rest", "handler_module": "vllm_backend.tools", "max_tokens": 8192, "id": PROV, "endpoint": m.url(), "model": MODEL,
                        "context_window": 262144, "kv_slots": 4, "kv_overflow": "evict", "memory_store_id": STORE,
                        "can": {STORE: all()}}))
         .await?;
     c.need(rec["id"] == PROV, format!("create {PROV}: {}", short(&rec, 200)));
     let rec = hk
         .create(json!({"parent_id": "rest", "handler_module": "ai_chat.tools", "id": AI, "provider_id": PROV, "model": MODEL,
-                       "max_tokens": 8192, "context_window": 262144, "memory_store_id": STORE,
+                       "context_window": 262144, "memory_store_id": STORE,
                        "can": {STORE: all(), PROV: provider()}}))
         .await?;
     c.need(rec["id"] == AI, format!("create the agent on that store: {}", short(&rec, 200)));

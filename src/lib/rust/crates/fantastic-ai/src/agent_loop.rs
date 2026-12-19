@@ -998,8 +998,6 @@ fn ask(rec: Box<PassRec>) -> futures_util::future::BoxFuture<'static, ()> {
             &self_id,
             request,
             None,
-            // the chat's own effort, from its knobs
-            None,
             deadline,
             abort,
             live as Arc<dyn crate::provider::Live>,
@@ -1094,6 +1092,7 @@ async fn settled(mut rec: Box<PassRec>, r: Result<String, ProviderError>) {
             thinking_note(
                 crate::model_format::hint::Fault::ThinkingCut.text(),
                 &rec.meta,
+                &rec.run.kernel,
             ),
         );
     }
@@ -1267,6 +1266,7 @@ async fn settled(mut rec: Box<PassRec>, r: Result<String, ProviderError>) {
         rec.reason = Some(thinking_note(
             crate::model_format::STOP_REASON_THINKING,
             &rec.meta,
+            &rec.run.kernel,
         ));
     }
     rec.cut_before |= thought_cut;
@@ -2103,9 +2103,15 @@ fn first_line(report: &str) -> &str {
 
 /// `template` (the re-ask after a thinking cut, [`crate::think::THINKING_CUT`], or the
 /// stop after a second one) naming the cap of the chat's pass
-/// ([`crate::record::thinking_cap`]).
-fn thinking_note(template: &str, meta: &Map<String, Value>) -> String {
-    let budget = crate::record::thinking_cap(&crate::record::knobs_of(meta)).unwrap_or_default();
+/// ([`crate::record::thinking_cap`]): its provider's `max_tokens` (#632), read from the
+/// provider's record (`meta` is the chat's).
+fn thinking_note(template: &str, meta: &Map<String, Value>, kernel: &Kernel) -> String {
+    let provider = meta
+        .get(crate::remote_provider::PROVIDER_FIELD)
+        .and_then(Value::as_str)
+        .map(|p| crate::helpers::agent_meta(&AgentId::from(p), kernel))
+        .unwrap_or_default();
+    let budget = crate::record::thinking_cap(&provider).unwrap_or_default();
     crate::model_format::fill(template, &[("budget", &budget.to_string())])
 }
 

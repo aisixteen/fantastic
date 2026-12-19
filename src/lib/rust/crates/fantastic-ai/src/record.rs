@@ -1,7 +1,6 @@
 //! THE RECORD an ai_core chat takes, declared once as a struct (issue #642): the
-//! fields EVERY chat carries ([`AiRecord`]), the request knobs it sends with each
-//! request ([`RequestKnobs`], #632), and the shared pieces a provider backend's own
-//! record is built from. The one engine ([`fantastic_kernel::verbs::check_record`])
+//! fields EVERY chat carries ([`AiRecord`]), and the shared pieces a provider backend's
+//! own record is built from: the request knobs among them ([`RequestKnobs`], #632). The one engine ([`fantastic_kernel::verbs::check_record`])
 //! judges the fields' names, types, ranges and patterns at `create_agent` /
 //! `update_agent`.
 
@@ -228,10 +227,10 @@ pub struct ProviderRecord {
     pub context_window: Option<i64>,
 }
 
-/// THE EFFORT (#965): how much a model thinks, in our own four levels. A chat sets it on
-/// its record and every request carries one (a helper pass its own, [`Effort::Low`]); each
-/// backend maps it to its own server's control in its mapper, and one with no such control
-/// ignores it and says so in its `reflect`.
+/// THE EFFORT (#965): how much a model thinks, in our own four levels. A provider sets it
+/// on its record (#632) and every request it sends carries it; each backend maps it to its
+/// own server's control in its mapper, and one with no such control ignores it and says so
+/// in its `reflect`.
 #[derive(
     Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
 )]
@@ -274,10 +273,10 @@ pub fn effort_of(meta: &Map<String, Value>) -> Option<Effort> {
         .and_then(|v| serde_json::from_value(v.clone()).ok())
 }
 
-/// THE REQUEST KNOBS (#632): what a CHAT sends with each request. They change the
-/// request body, never the provider: chats with different knobs share one provider.
-/// A knob the chat leaves out is the backend's own default; a backend whose server
-/// takes no such knob does not send it.
+/// THE REQUEST KNOBS (#632): what a PROVIDER sends with each request, loaded from its own
+/// settings and flattened into each backend's record. Two chats that need different knobs
+/// use two providers. A knob the provider leaves out is the backend's own default; a
+/// backend whose server takes no such knob does not send it.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
 pub struct RequestKnobs {
     /// Sampling temperature.
@@ -335,7 +334,7 @@ pub const KNOBS: [&str; 12] = [
     "max_tokens",
 ];
 
-/// The knobs a chat's record sets (a null is unset), as a `complete` carries them.
+/// The knobs a provider's record sets (a null is unset).
 #[must_use]
 pub fn knobs_of(meta: &Map<String, Value>) -> Map<String, Value> {
     KNOBS

@@ -758,6 +758,9 @@ pub struct ResponsesRecord {
     /// The fields every provider takes.
     #[serde(flatten)]
     pub provider: ProviderRecord,
+    /// The request knobs this provider sends with every pass, loaded from its own settings (#632).
+    #[serde(flatten)]
+    pub knobs: fantastic_ai::record::RequestKnobs,
 }
 
 fantastic_kernel::record!(texts: crate::SCHEMA_TEXTS; ResponsesRecord);
@@ -895,7 +898,7 @@ fn build_provider_with(
         (Ok(e), Ok(m)) => (e, m),
         (Err(e), _) | (_, Err(e)) => return Arc::new(Unconfigured(e)),
     };
-    // the calling chat's knob, else the default
+    // the provider's knob (#632), else the default
     let max_tokens = meta
         .get("max_tokens")
         .and_then(Value::as_i64)

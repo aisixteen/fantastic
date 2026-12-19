@@ -17,9 +17,9 @@
 //! 4. Each id is decoded with special tokens kept and streamed as a token; the chat's
 //!    `stop` strings end the text before the first one.
 //!
-//! `max_new` is the pass's `max_tokens`, else the chat's, else
-//! [`DEFAULT_PASS_TOKENS`]. The `k=v` pairs are the chat's sampling knobs among
-//! [`SAMPLING`], each only when the chat sets it. The effort (#965) has no control here:
+//! `max_new` is the pass's `max_tokens`, else the provider's, else
+//! [`DEFAULT_PASS_TOKENS`]. The `k=v` pairs are the provider's sampling knobs among
+//! [`SAMPLING`] (#632), each only when its record sets it. The effort (#965) has no control here:
 //! it is ignored, and `reflect` says so.
 
 #![deny(missing_docs)]
@@ -53,7 +53,7 @@ pub const HANDLER_MODULE: &str = "stdio_backend.tools";
 /// The name every refusal and error carries.
 pub(crate) const BACKEND: &str = "stdio_backend";
 
-/// The chat's knobs sent to the engine as `k=v` pairs, in this order, each only when set.
+/// The provider's knobs sent to the engine as `k=v` pairs, in this order, each only when set.
 pub const SAMPLING: [&str; 5] = ["temperature", "top_p", "top_k", "min_p", "seed"];
 
 /// What `reflect` says of a pass's effort (#965): this backend sends none.
@@ -116,7 +116,7 @@ struct StdioProvider {
     /// The pass's `call_form` (the calling chat's, sent with its `complete`, #1149): which of our own forms a model with no native dialect is
     /// written in (such a model has no bundled template, and its pass is refused).
     call_form: Option<String>,
-    /// The `k=v` pairs of every request: the chat's knobs among [`SAMPLING`].
+    /// The `k=v` pairs of every request: the provider's knobs among [`SAMPLING`].
     params: Vec<(String, String)>,
     /// The chat's stop strings.
     stop: Vec<String>,
@@ -445,6 +445,9 @@ pub struct StdioRecord {
     /// The fields every provider takes.
     #[serde(flatten)]
     pub provider: ProviderRecord,
+    /// The request knobs this provider sends with every pass, loaded from its own settings (#632).
+    #[serde(flatten)]
+    pub knobs: fantastic_ai::record::RequestKnobs,
 }
 
 fantastic_kernel::record!(texts: crate::SCHEMA_TEXTS; StdioRecord);

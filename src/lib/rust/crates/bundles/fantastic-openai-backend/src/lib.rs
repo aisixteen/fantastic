@@ -8,7 +8,7 @@
 //!
 //! `POST {endpoint}/chat/completions` with `{model, messages, stream:true,
 //! stream_options:{include_usage:true}, max_tokens, temperature?, top_p?, stop?,
-//! reasoning_effort?}` (`stop`: the chat's knob; `reasoning_effort`: the pass's effort,
+//! reasoning_effort?}` (`stop`: the provider's knob, #632; `reasoning_effort`: the pass's effort,
 //! #965, `low|medium|high`, our `max` its `high`) → SSE; each
 //! `data:` line carries `{choices:[{delta:{content?, reasoning_content?}}]}`
 //! and the last one the `usage`. BOTH text channels are read (a reasoning model
@@ -386,11 +386,6 @@ pub struct OpenAiRecord {
     pub endpoint: String,
     /// The model name the server serves.
     pub model: Option<String>,
-    /// Sampling temperature; left out, none is sent and the server's own setting applies.
-    pub temperature: Option<f64>,
-    /// A pass's output budget (tokens).
-    #[schemars(range(min = 1), default = "default_max_tokens")]
-    pub max_tokens: Option<i64>,
     /// The read clock of the answer stream.
     #[serde(flatten)]
     pub clock: fantastic_ai::record::StreamClock,
@@ -403,10 +398,9 @@ pub struct OpenAiRecord {
     /// The fields every provider takes.
     #[serde(flatten)]
     pub provider: ProviderRecord,
-}
-
-fn default_max_tokens() -> Option<i64> {
-    Some(DEFAULT_PASS_TOKENS)
+    /// The request knobs this provider sends with every pass, loaded from its own settings (#632).
+    #[serde(flatten)]
+    pub knobs: fantastic_ai::record::RequestKnobs,
 }
 
 fantastic_kernel::record!(texts: crate::SCHEMA_TEXTS; OpenAiRecord);
@@ -538,10 +532,7 @@ fn build_provider_with(
         model,
         temperature: meta.get("temperature").and_then(Value::as_f64),
         top_p: meta.get("top_p").and_then(Value::as_f64),
-        max_tokens: RECORD
-            .get(&meta, "max_tokens")
-            .and_then(|v| v.as_u64())
-            .expect("max_tokens declares its default"),
+        max_tokens: pass_tokens(&meta),
         stop: stop_of(&meta),
         effort: effort_of(&meta),
         key,
@@ -551,7 +542,7 @@ fn build_provider_with(
     })
 }
 
-/// The chat's `stop` knob, laid over the record by `complete`: a string or a list of
+/// The provider's `stop` knob: a string or a list of
 /// strings; anything else (or an empty list) sends none.
 fn stop_of(meta: &Map<String, Value>) -> Option<Value> {
     match meta.get("stop")? {
@@ -566,13 +557,19 @@ fn stop_of(meta: &Map<String, Value>) -> Option<Value> {
 fn reflect_reply(agent_id: &AgentId, kernel: &Kernel) -> Value {
     let mut out = verbs::reflect_base(agent_id, kernel, MAN, CFG.model_window);
     let meta = helpers::agent_meta(agent_id, kernel);
-    for key in ["temperature", "max_tokens"] {
-        out.insert(
-            key.to_string(),
-            RECORD.get(&meta, key).unwrap_or(Value::Null),
-        );
-    }
+    out.insert(
+        "temperature".into(),
+        meta.get("temperature").cloned().unwrap_or(Value::Null),
+    );
+    out.insert("max_tokens".into(), json!(pass_tokens(&meta)));
     Value::Object(out)
+}
+
+/// A pass's output budget: the record's `max_tokens`, else [`DEFAULT_PASS_TOKENS`].
+fn pass_tokens(meta: &Map<String, Value>) -> u64 {
+    meta.get("max_tokens")
+        .and_then(Value::as_u64)
+        .unwrap_or(DEFAULT_PASS_TOKENS as u64)
 }
 
 #[cfg(test)]

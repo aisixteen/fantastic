@@ -2214,13 +2214,13 @@ pub(crate) mod create_tests {
         assert_eq!(prov["endpoint"], json!("http://h/v1"));
         assert_eq!(prov["model"], json!("m1"));
         assert!(prov.get("caching").is_none() && prov.get("provider_id").is_none());
-        // the request knobs are the chat's (#632)
+        // the request knobs are the provider's (#632)
         assert!(
-            prov.get("temperature").is_none() && prov.get("max_tokens").is_none(),
-            "{prov:?}"
+            chat.get("temperature").is_none() && chat.get("max_tokens").is_none(),
+            "{chat:?}"
         );
         assert_eq!(
-            (chat["temperature"].clone(), chat["max_tokens"].clone()),
+            (prov["temperature"].clone(), prov["max_tokens"].clone()),
             (json!(0.5), json!(4096))
         );
         // the key's `get` is the provider's line; the caller's tool lines are the chat's
@@ -2365,9 +2365,9 @@ pub(crate) mod create_tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// Every request knob (#632) a spec carries lands on the chat and never on its provider.
+    /// Every request knob (#632) a spec carries lands on the provider and never on its chat.
     #[test]
-    fn pair_specs_routes_every_knob_to_the_chat() {
+    fn pair_specs_routes_every_knob_to_the_provider() {
         let me = AgentId::from("canvas_root");
         let mut spec = Map::new();
         spec.insert("handler_module".into(), json!("vllm_backend.tools"));
@@ -2378,14 +2378,11 @@ pub(crate) mod create_tests {
         let prov = prov.expect("a provider");
         for k in fantastic_ai::record::KNOBS {
             assert_eq!(
-                chat.get(k),
+                prov.get(k),
                 Some(&json!(format!("v_{k}"))),
-                "{k} on the chat"
+                "{k} on the provider"
             );
-            assert!(
-                prov.get(k).is_none(),
-                "{k} leaked to the provider: {prov:?}"
-            );
+            assert!(chat.get(k).is_none(), "{k} leaked to the chat: {chat:?}");
         }
     }
 

@@ -2,7 +2,7 @@
 //! whole `max_tokens`.
 //!
 //! OPTIONAL, PER MODEL, OFF BY DEFAULT. The CHAT's record holds it (the loop is the
-//! chat's behaviour, as its sampling knobs are; its provider only carries the request):
+//! chat's behaviour; its provider only carries the request, with its own knobs, #632):
 //! `repeat_check` maps a model id (matched as `prices` is) to the check's parameters, and
 //! its `all_models` entry holds them for whatever model the chat runs; a model's own keys
 //! override those of `all_models`. A chat whose model has neither is never checked;

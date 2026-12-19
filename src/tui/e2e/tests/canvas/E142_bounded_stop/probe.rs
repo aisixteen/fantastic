@@ -34,10 +34,10 @@ const CHAT: &str = "c562";
 fn seed_chat(rig: &Rig, stub_url: &str) -> Result<()> {
     let provider = format!("{CHAT}_provider");
     let mem = json!({"call": ["append", "read", "copy", "search"]});
-    let chat = json!({"id": CHAT, "handler_module": "ai_chat.tools", "model": "stub", "context_window": 32768, "max_tokens": 4096,
+    let chat = json!({"id": CHAT, "handler_module": "ai_chat.tools", "model": "stub", "context_window": 32768,
         "memory_store_id": "memory", "file_bridge_id": "prompt_file", "system_prompt_file": "prompt.md", "provider_id": provider,
         "can": {"memory": mem, "prompt_file": {"call": ["read", "watch"]}, provider.as_str(): {"call": ["complete", "watch", "capabilities"]}}});
-    let backend = json!({"id": provider, "handler_module": "vllm_backend.tools", "endpoint": stub_url, "model": "stub", "context_window": 32768,
+    let backend = json!({"id": provider, "handler_module": "vllm_backend.tools", "endpoint": stub_url, "model": "stub", "context_window": 32768, "max_tokens": 4096,
         "kv_slots": 4, "kv_overflow": "evict", "memory_store_id": "memory", "can": {"memory": mem}});
     rig.seed_host_agent(FOLDER, &chat)?;
     rig.seed_host_agent(&format!("{FOLDER}/agents/{CHAT}"), &backend)

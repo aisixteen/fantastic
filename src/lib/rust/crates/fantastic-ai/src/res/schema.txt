@@ -214,57 +214,6 @@ The bytes of one image.
 @@ record.ChatRecord.provider_capabilities.capabilities.max_pixels
 The pixels of one image.
 
-@@ record.ChatRecord.temperature
-Sampling temperature.
-
-@@ record.ChatRecord.top_p
-Nucleus sampling.
-
-@@ record.ChatRecord.top_k
-Top-k sampling.
-
-@@ record.ChatRecord.min_p
-Min-p sampling.
-
-@@ record.ChatRecord.effort
-How much the model thinks: low | medium | high | max; each backend maps it to its own control, absent sends none.
-
-@@ record.ChatRecord.effort.anyOf0
-THE EFFORT (#965): how much a model thinks, in our own four levels. A chat sets it on its record and every request carries one (a helper pass its own, [`Effort::Low`]); each backend maps it to its own server's control in its mapper, and one with no such control ignores it and says so in its `reflect`.
-
-@@ record.ChatRecord.effort.anyOf0.oneOf0
-Low.
-
-@@ record.ChatRecord.effort.anyOf0.oneOf1
-Medium.
-
-@@ record.ChatRecord.effort.anyOf0.oneOf2
-High.
-
-@@ record.ChatRecord.effort.anyOf0.oneOf3
-Maximum: a backend whose top level is lower sends its top.
-
-@@ record.ChatRecord.presence_penalty
-Presence penalty.
-
-@@ record.ChatRecord.frequency_penalty
-Frequency penalty.
-
-@@ record.ChatRecord.repetition_penalty
-Repetition penalty.
-
-@@ record.ChatRecord.no_repeat_ngram_size
-No n-gram of this size repeats.
-
-@@ record.ChatRecord.seed
-Sampling seed.
-
-@@ record.ChatRecord.stop
-Stop sequences.
-
-@@ record.ChatRecord.max_tokens
-A pass's output budget (tokens); unset, the backend's default for its server.
-
 @@ verb.boot
 Start a new incarnation: lazy — it never loads the conversation, it checks the record names a memory store and marks the view for rebuilding (the first call reads the head from the store). It reads only whether the agent is paused, and a paused agent says `paused` in its `status`.
 
@@ -299,61 +248,7 @@ Which of our own call forms a model with no native dialect is written in (#944).
 `<invoke name="…"><parameter name="…">…</parameter></invoke>`, the same calls.
 
 @@ verb.complete.max_tokens
-A side call's own output bound (a fold summary); absent, the pass is the chat's pass, bounded by its knobs' max_tokens.
-
-@@ verb.complete.knobs
-The calling chat's request knobs (temperature, top_p, …, max_tokens): this pass's request carries them; absent ones are the backend's defaults.
-
-@@ verb.complete.knobs.temperature
-Sampling temperature.
-
-@@ verb.complete.knobs.top_p
-Nucleus sampling.
-
-@@ verb.complete.knobs.top_k
-Top-k sampling.
-
-@@ verb.complete.knobs.min_p
-Min-p sampling.
-
-@@ verb.complete.knobs.effort
-How much the model thinks: low | medium | high | max; each backend maps it to its own control, absent sends none.
-
-@@ verb.complete.knobs.effort.anyOf0
-THE EFFORT (#965): how much a model thinks, in our own four levels. A chat sets it on its record and every request carries one (a helper pass its own, [`Effort::Low`]); each backend maps it to its own server's control in its mapper, and one with no such control ignores it and says so in its `reflect`.
-
-@@ verb.complete.knobs.effort.anyOf0.oneOf0
-Low.
-
-@@ verb.complete.knobs.effort.anyOf0.oneOf1
-Medium.
-
-@@ verb.complete.knobs.effort.anyOf0.oneOf2
-High.
-
-@@ verb.complete.knobs.effort.anyOf0.oneOf3
-Maximum: a backend whose top level is lower sends its top.
-
-@@ verb.complete.knobs.presence_penalty
-Presence penalty.
-
-@@ verb.complete.knobs.frequency_penalty
-Frequency penalty.
-
-@@ verb.complete.knobs.repetition_penalty
-Repetition penalty.
-
-@@ verb.complete.knobs.no_repeat_ngram_size
-No n-gram of this size repeats.
-
-@@ verb.complete.knobs.seed
-Sampling seed.
-
-@@ verb.complete.knobs.stop
-Stop sequences.
-
-@@ verb.complete.knobs.max_tokens
-A pass's output budget (tokens); unset, the backend's default for its server.
+A side call's own output bound (a fold summary); absent, the pass is the chat's pass, bounded by this provider's max_tokens.
 
 @@ verb.complete.rid
 Tags every token event.

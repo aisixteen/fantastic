@@ -70,14 +70,14 @@ async fn steps(hk: &HostKernel, m: &Mock, form: &str, c: &mut Checks) -> Result<
     let (own, other) = (opening(form), opening(if form == "xml" { "json" } else { "xml" }));
     let script = [format!("Trying.\n{fault}"), format!("Done now. {done}")];
     let rec = hk
-        .create(json!({"parent_id": "rest", "handler_module": "vllm_backend.tools", "id": prov, "endpoint": m.url(),
+        .create(json!({"parent_id": "rest", "handler_module": "vllm_backend.tools", "max_tokens": 8192, "id": prov, "endpoint": m.url(),
                        "model": MODEL, "context_window": 262144, "kv_slots": 4, "kv_overflow": "evict",
                        "memory_store_id": "memory", "can": {"memory": all()}}))
         .await?;
     c.need(rec["id"] == prov.as_str(), format!("create {prov}: {}", short(&rec, 200)));
     let rec = hk
         .create(json!({"parent_id": "rest", "handler_module": "ai_chat.tools", "id": ai, "provider_id": prov, "model": MODEL,
-                       "call_form": form, "max_tokens": 8192, "context_window": 262144, "memory_store_id": "memory",
+                       "call_form": form, "context_window": 262144, "memory_store_id": "memory",
                        "can": {"memory": all(), prov.as_str(): provider()}}))
         .await?;
     c.need(rec["id"] == ai.as_str(), format!("create {ai}: {}", short(&rec, 200)));

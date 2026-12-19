@@ -88,6 +88,57 @@ Every stored row, in order, autofolded, with the provider's cache marks where th
 @@ record.AnthropicRecord.stream_idle_seconds
 The read clock on the answer stream: seconds with no byte from the server (headers included) before the pass is judged stalled and ends with an error row. A bound BETWEEN bytes, never a widened send ceiling.
 
+@@ record.AnthropicRecord.temperature
+Sampling temperature.
+
+@@ record.AnthropicRecord.top_p
+Nucleus sampling.
+
+@@ record.AnthropicRecord.top_k
+Top-k sampling.
+
+@@ record.AnthropicRecord.min_p
+Min-p sampling.
+
+@@ record.AnthropicRecord.effort
+How much the model thinks: low | medium | high | max; each backend maps it to its own control, absent sends none.
+
+@@ record.AnthropicRecord.effort.anyOf0
+THE EFFORT (#965): how much a model thinks, in our own four levels. A provider sets it on its record (#632) and every request it sends carries it; each backend maps it to its own server's control in its mapper, and one with no such control ignores it and says so in its `reflect`.
+
+@@ record.AnthropicRecord.effort.anyOf0.oneOf0
+Low.
+
+@@ record.AnthropicRecord.effort.anyOf0.oneOf1
+Medium.
+
+@@ record.AnthropicRecord.effort.anyOf0.oneOf2
+High.
+
+@@ record.AnthropicRecord.effort.anyOf0.oneOf3
+Maximum: a backend whose top level is lower sends its top.
+
+@@ record.AnthropicRecord.presence_penalty
+Presence penalty.
+
+@@ record.AnthropicRecord.frequency_penalty
+Frequency penalty.
+
+@@ record.AnthropicRecord.repetition_penalty
+Repetition penalty.
+
+@@ record.AnthropicRecord.no_repeat_ngram_size
+No n-gram of this size repeats.
+
+@@ record.AnthropicRecord.seed
+Sampling seed.
+
+@@ record.AnthropicRecord.stop
+Stop sequences.
+
+@@ record.AnthropicRecord.max_tokens
+A pass's output budget (tokens); unset, the backend's default for its server.
+
 @@ verb.boot
 Start a new incarnation: lazy — it never loads the conversation, it checks the record names a memory store and marks the view for rebuilding (the first call reads the head from the store). It reads only whether the agent is paused, and a paused agent says `paused` in its `status`.
 
@@ -110,61 +161,7 @@ Its media type.
 The model of this pass; absent, this provider's default model.
 
 @@ verb.complete.max_tokens
-A side call's own output bound (a fold summary); absent, the pass is the chat's pass, bounded by its knobs' max_tokens.
-
-@@ verb.complete.knobs
-The calling chat's request knobs (temperature, top_p, …, max_tokens): this pass's request carries them; absent ones are the backend's defaults.
-
-@@ verb.complete.knobs.temperature
-Sampling temperature.
-
-@@ verb.complete.knobs.top_p
-Nucleus sampling.
-
-@@ verb.complete.knobs.top_k
-Top-k sampling.
-
-@@ verb.complete.knobs.min_p
-Min-p sampling.
-
-@@ verb.complete.knobs.effort
-How much the model thinks: low | medium | high | max; each backend maps it to its own control, absent sends none.
-
-@@ verb.complete.knobs.effort.anyOf0
-THE EFFORT (#965): how much a model thinks, in our own four levels. A chat sets it on its record and every request carries one (a helper pass its own, [`Effort::Low`]); each backend maps it to its own server's control in its mapper, and one with no such control ignores it and says so in its `reflect`.
-
-@@ verb.complete.knobs.effort.anyOf0.oneOf0
-Low.
-
-@@ verb.complete.knobs.effort.anyOf0.oneOf1
-Medium.
-
-@@ verb.complete.knobs.effort.anyOf0.oneOf2
-High.
-
-@@ verb.complete.knobs.effort.anyOf0.oneOf3
-Maximum: a backend whose top level is lower sends its top.
-
-@@ verb.complete.knobs.presence_penalty
-Presence penalty.
-
-@@ verb.complete.knobs.frequency_penalty
-Frequency penalty.
-
-@@ verb.complete.knobs.repetition_penalty
-Repetition penalty.
-
-@@ verb.complete.knobs.no_repeat_ngram_size
-No n-gram of this size repeats.
-
-@@ verb.complete.knobs.seed
-Sampling seed.
-
-@@ verb.complete.knobs.stop
-Stop sequences.
-
-@@ verb.complete.knobs.max_tokens
-A pass's output budget (tokens); unset, the backend's default for its server.
+A side call's own output bound (a fold summary); absent, the pass is the chat's pass, bounded by this provider's max_tokens.
 
 @@ verb.complete.rid
 Tags every token event.

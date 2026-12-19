@@ -149,7 +149,7 @@ async fn steps(hk: &HostKernel, m: &Mock, mb: &Mock, c: &mut Checks) -> Result<(
         // a provider (the vllm_backend) and the chat (ai_chat.tools) naming it:
         // a `send` to a provider is refused (#521)
         let rec = hk
-            .create(json!({"parent_id": "rest", "handler_module": "vllm_backend.tools", "id": pv,
+            .create(json!({"parent_id": "rest", "handler_module": "vllm_backend.tools", "max_tokens": 8192, "id": pv,
                            "kv_slots": 4, "kv_overflow": "evict", "can": {"memory": all()},
                            "endpoint": mock.url(), "model": MODEL, "context_window": 262144,
                            "memory_store_id": "memory"}))
@@ -159,7 +159,7 @@ async fn steps(hk: &HostKernel, m: &Mock, mb: &Mock, c: &mut Checks) -> Result<(
         lines.insert(pv.into(), provider());
         let rec = hk
             .create(json!({"parent_id": "rest", "handler_module": "ai_chat.tools", "id": aid,
-                           "provider_id": pv, "model": MODEL, "max_tokens": 8192,
+                           "provider_id": pv, "model": MODEL, 
                            "context_window": 262144, "memory_store_id": "memory", "can": lines}))
             .await?;
         c.need(rec["id"] == aid, format!("create {aid}: {}", short(&rec, 200)));

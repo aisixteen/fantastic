@@ -351,7 +351,8 @@ pub fn provider_id(ai: &str) -> String {
 }
 
 /// A spec field the provider's record does not carry: one the CHAT's record declares (its
-/// conversation's settings, its prompt, its request knobs, #632) but [`BOTH`].
+/// conversation's settings, its prompt) but [`BOTH`]. The request knobs are the provider's
+/// (#632).
 fn chat_only(k: &str) -> bool {
     !BOTH.contains(&k)
         && fantastic_ai::chat::RECORD.schema()["properties"]
@@ -359,8 +360,7 @@ fn chat_only(k: &str) -> bool {
             .is_some()
 }
 
-/// The share of `spec` that sits on the CHAT's record: its own fields, its knobs and the
-/// shared ones.
+/// The share of `spec` that sits on the CHAT's record: its own fields and the shared ones.
 pub fn chat_part(spec: &Map<String, Value>) -> Map<String, Value> {
     spec.iter()
         .filter(|(k, _)| chat_only(k) || BOTH.contains(&k.as_str()))

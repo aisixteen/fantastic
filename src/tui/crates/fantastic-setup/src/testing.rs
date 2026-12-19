@@ -198,6 +198,9 @@ pub async fn host_on(
     kernel.bundles.register("ollama_backend.tools", RefusingAi);
     kernel
         .bundles
+        .register("openai_backend.tools", FakeAi("openai_backend.tools"));
+    kernel
+        .bundles
         .register("fake_store.tools", FakeStore::default());
     kernel
         .bundles

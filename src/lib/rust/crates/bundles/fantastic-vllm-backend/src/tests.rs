@@ -859,11 +859,11 @@ fn validate_refuses_a_bad_dialect_and_the_harness_caps_a_llamacpp_pass() {
 }
 
 /// THE PASS'S KNOBS (#632): `configure` reads the sampling and the output budget from the
-/// map `complete` builds — the provider's record with the calling chat's knobs over it — and
-/// a chat that names no max_tokens gets the server's default (260000, never above the
+/// map `complete` builds — the provider's record with its own knobs — and a provider that
+/// names no max_tokens gets the server's default (260000, never above the
 /// window) and no thinking cap (#860).
 #[test]
-fn a_pass_takes_the_chats_knobs_and_leaves_the_rest_to_the_server() {
+fn a_pass_takes_the_providers_knobs_and_leaves_the_rest_to_the_server() {
     let base = json!({"endpoint": "http://x/v1", "model": "m", "context_window": 32768, "kv_slots": 2, "kv_overflow": "evict"});
     let mut pass = obj(base.clone());
     pass.extend(obj(
@@ -1393,12 +1393,12 @@ async fn the_last_budget_is_per_agent_and_freed_on_delete() {
         }
     };
     let chat = pair_chat(&kernel, &AgentId::from(id.as_str())).await;
-    // the chat names max_tokens, so its pass carries a cap: half of it (#860)
+    // the provider names max_tokens (#632), so its pass carries a cap: half of it (#860)
     let set = fantastic_kernel::test_support::send_settled(
         &kernel,
         vec![Item::new(
             AgentId::from("kernel_state"),
-            json!({"type": "update_agent", "id": chat.as_str(), "max_tokens": 16384}),
+            json!({"type": "update_agent", "id": id.as_str(), "max_tokens": 16384}),
         )],
     )
     .await
