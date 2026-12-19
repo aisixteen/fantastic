@@ -7,6 +7,8 @@ import { ViewModel, computed, signal, view } from "@fantastic/client/vm.js";
 // show/hide control: hidden, it is a narrow strip with the control alone (its renderer stays
 // mounted, only not drawn), and the column is as wide as what is shown, so the page's canvas takes
 // the width it frees. MVVM (#1100): `SidebarVM` holds which parts show; `render` draws it.
+// THE STATE (#1251): which parts the person hid is the page's model for the sidebar
+// (`ctx.page.keep`, `{hidden}`), so a remount (the page drawn again) shows the parts as they were.
 
 var STYLE = `
 *{box-sizing:border-box}
@@ -30,7 +32,7 @@ var STYLE = `
 // `data-agent` alone, as `reflect` names it.
 var PARTS = ["show-hide", "slot"];
 
-//   inputs     parts (the children `reflect` names), hidden (the parts the person hid)
+//   inputs     parts (the children `reflect` names), kept (the page's model: `hidden`, the parts the person hid)
 //   outputs    shown ([{id, open}], in the parts' order)
 //   commands   toggle(id)
 //   services   none: the children's renderers are mounted by the view (`ctx.page.mount`)
@@ -42,17 +44,23 @@ export class SidebarVM extends ViewModel {
     return this.parts.value.map(function (id) { return { id: id, open: !hidden[id] }; });
   });
 
-  constructor({ parts = [] } = {}) {
+  #kept;
+
+  constructor({ parts = [], kept = { hidden: {} } } = {}) {
     super();
     this.parts.value = (Array.isArray(parts) ? parts : []).map(String);
+    this.#kept = kept;
+    this.hidden.value = Object.assign({}, kept.hidden);
   }
 
-  /** Show the part `id` if hidden, hide it if shown; the others stay as they are. */
+  /** Show the part `id` if hidden, hide it if shown; the others stay as they are. The page's model
+   *  keeps it for the next mount. */
   toggle(id) {
     var next = Object.assign({}, this.hidden.peek());
     if (next[id]) delete next[id];
     else next[id] = true;
     this.hidden.value = next;
+    this.#kept.hidden = next;
   }
 }
 
@@ -105,7 +113,8 @@ export function mount(ctx) {
   var row = document.createElement("div");
   row.className = "row";
   ctx.body.appendChild(row);
-  var vm = new SidebarVM({ parts: ctx.reflect && Array.isArray(ctx.reflect.parts) ? ctx.reflect.parts : [] });
+  var kept = ctx.page.keep(function () { return { hidden: {} }; });
+  var vm = new SidebarVM({ parts: ctx.reflect && Array.isArray(ctx.reflect.parts) ? ctx.reflect.parts : [], kept: kept });
   // the parts are built once (each child's renderer stays mounted in its slot); the view draws which show
   var offs = vm.parts.value.map(function (id) {
     var part = partOf(id, vm);

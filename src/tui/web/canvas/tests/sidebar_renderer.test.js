@@ -35,7 +35,7 @@ test("the parts are mounted in the order the sidebar names them, and unmounted w
     root,
     body,
     reflect: { parts: ["kernels", "agents"] },
-    page: { skin: "", mount: (id, el) => (mounted.push({ id, el }), () => off.push(id)) },
+    page: { skin: "", keep: (make) => make(), mount: (id, el) => (mounted.push({ id, el }), () => off.push(id)) },
   });
   assert.deepEqual(mounted.map((m) => m.id), ["kernels", "agents"]);
   assert.deepEqual(mounted.map((m) => m.el.attrs["data-agent"]), ["kernels", "agents"]);
@@ -48,13 +48,13 @@ test("the parts are mounted in the order the sidebar names them, and unmounted w
 
 test("a reflect with no parts draws an empty column", () => {
   const body = new El();
-  mount({ root: new El(), body, reflect: {}, page: { mount: () => assert.fail("nothing to mount") } })();
+  mount({ root: new El(), body, reflect: {}, page: { keep: (make) => make(), mount: () => assert.fail("nothing to mount") } })();
   assert.equal(body.children[0].children.length, 0);
 });
 
 test("each part has its own show/hide control; one part's control leaves the other as it was", () => {
   const body = new El();
-  mount({ root: new El(), body, reflect: { parts: ["kernels", "agents"] }, page: { mount: () => () => {} } });
+  mount({ root: new El(), body, reflect: { parts: ["kernels", "agents"] }, page: { keep: (make) => make(), mount: () => () => {} } });
   const [kernels, agents] = body.children[0].children;
   assert.deepEqual([kernels.attrs["data-open"], agents.attrs["data-open"]], ["true", "true"]);
   assert.equal(named(kernels, "tog").attrs["aria-label"], "Hide kernels");
@@ -74,4 +74,19 @@ test("the view-model: every part shows at first; a toggle hides one part and sho
   vm.toggle("agents");
   assert.deepEqual(vm.hidden.value, {});
   assert.deepEqual(new SidebarVM({}).shown.value, [], "no parts named: none");
+});
+
+// THE STATE (#1251): the parts the person hid are the page's model, kept across a remount.
+test("a part hidden before a remount is still hidden after it", () => {
+  let kept;
+  const page = { keep: (make) => (kept ??= make()), mount: () => () => {} };
+  const first = new El();
+  const off = mount({ root: new El(), body: first, reflect: { parts: ["kernels", "agents"] }, page });
+  named(first.children[0].children[0], "tog").handlers["click"]();
+  off();
+  const again = new El();
+  mount({ root: new El(), body: again, reflect: { parts: ["kernels", "agents"] }, page });
+  const [kernels, agents] = again.children[0].children;
+  assert.deepEqual([kernels.attrs["data-open"], agents.attrs["data-open"]], ["false", "true"]);
+  assert.deepEqual(kept, { hidden: { kernels: true } });
 });
