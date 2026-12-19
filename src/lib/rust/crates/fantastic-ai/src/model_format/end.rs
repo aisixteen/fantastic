@@ -151,6 +151,22 @@ fn bad_repeat(raw: &str, decl: &Decl) -> Option<usize> {
     None
 }
 
+/// The calls an answer wrote after the `done` or `stop` it ends at (#1159): that call's
+/// name and how many followed it. `None` when the answer ends otherwise, or nothing
+/// followed. The cut stays (#947); the chat tells the model what it left out.
+pub(crate) fn after_terminal(raw: &str, decl: &Decl) -> Option<(String, usize)> {
+    if !matches!(end_of(raw, decl), Some((_, End::Terminal))) {
+        return None;
+    }
+    let (all, _) = calls(raw, decl);
+    match first_end(&all) {
+        Some((i, End::Terminal)) if all.len() > i + 1 => {
+            Some((all[i].name.clone(), all.len() - i - 1))
+        }
+        _ => None,
+    }
+}
+
 /// The settle's cut of a finished answer: the text it keeps (up to its first `done` or
 /// `stop`, or the same bad block's last time in a row, trimmed), and the call it repeated
 /// when it ends on a repeat.

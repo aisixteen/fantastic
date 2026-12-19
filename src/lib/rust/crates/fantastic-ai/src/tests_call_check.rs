@@ -6,7 +6,7 @@
 //!
 //! The tests of our own form run under both call grammars (#760): each answer and each
 //! call in an expected text is written in the shipped set and read through [`t`]; the
-//! report texts (`REPORT_*`, `FORM`) are resource texts and stay as they are. The tests of
+//! report texts (`REPORT_*`) are resource texts and stay as they are. The tests of
 //! a native dialect run under the shipped set only.
 
 use super::{check, risky, MAX_REPORTS};
@@ -14,7 +14,7 @@ use crate::dialect::by_id;
 use crate::dialect::written::{closer, opener, NATIVE_ID};
 use crate::grammar::sets::{call_in, in_set, json_of, sets};
 use crate::grammar::Grammar;
-use crate::model_format::texts::{FORM, REPORT_JSON, REPORT_WRAPPED};
+use crate::model_format::texts::{REPORT_JSON, REPORT_WRAPPED};
 use crate::think::without_thinking;
 use crate::tool_parse::calls_of;
 use serde_json::json;
@@ -38,11 +38,6 @@ fn wrap(inner: &str) -> String {
     format!("{}{inner}{}", open(), shut())
 }
 
-/// The caret line under a tag of `tag`'s width.
-fn carets(tag: &str) -> String {
-    format!("^{}", "~".repeat(tag.len() - 1))
-}
-
 /// `text`, written in the shipped set, as `g` writes it.
 fn t(g: &Grammar, text: &str) -> String {
     in_set(g, text)
@@ -63,22 +58,24 @@ fn a_call_inside_a_wrapper_is_refused_with_the_bare_rewrite() {
         );
         let r = check_ours(g, &answer, 0);
         assert_eq!(r.len(), 1, "{r:?}");
-        let want_caret = format!("  {} {REPORT_WRAPPED}", carets(&open()));
         assert!(
             r[0].starts_with(&format!(
-                "[malformed call — nothing ran] line 2, col 1:\n  {}",
-                open()
+                "[malformed call — nothing ran] line 2, col 1: {REPORT_WRAPPED}."
             )),
             "{}",
             r[0]
         );
-        assert!(r[0].contains(&want_caret), "{}", r[0]);
         assert!(
             r[0].contains(&t(g, &format!("write it as:\n{SEND}"))),
             "{}",
             r[0]
         );
-        assert!(r[0].ends_with(FORM), "{}", r[0]);
+        // the model's block from the wrapper on, shown whole
+        assert!(
+            r[0].contains(&format!("\n\nyour block:\n{}", open())),
+            "{}",
+            r[0]
+        );
         // the quote in the report cannot arm the reader
         assert!(
             calls_of(g, &r[0]).is_empty()
@@ -267,7 +264,7 @@ fn reports_are_capped() {
 }
 
 #[test]
-fn a_long_line_is_windowed_and_the_caret_follows() {
+fn a_long_line_gives_the_column_where_the_call_starts() {
     for g in sets() {
         let answer = t(
             g,
@@ -277,28 +274,22 @@ fn a_long_line_is_windowed_and_the_caret_follows() {
             ),
         );
         let r = &check_ours(g, &answer, 0)[0];
-        let lines: Vec<&str> = r.split('\n').collect();
-        let (quoted, caret) = (lines[1], lines[2]);
-        assert!(quoted.starts_with("  …") && caret.trim_start().starts_with('^'));
-        let q = quoted
-            .chars()
-            .position(|c| c == '{')
-            .expect("the object's {");
-        let k = caret.chars().position(|c| c == '^').expect("^");
-        assert_eq!(q, k, "{quoted}\n{caret}");
+        assert!(
+            r.starts_with("[malformed call — nothing ran] line 1, col 101: "),
+            "{r}"
+        );
     }
 }
 
 #[test]
-fn a_multibyte_line_keeps_the_caret_under_the_token() {
+fn a_multibyte_line_counts_its_column_in_chars() {
     for g in sets() {
         // byte offsets differ from char columns here; the report counts chars
         let r = &check_ours(g, "é→ {\"tool\":\"done\",\"parameters\":{}}", 0)[0];
         assert!(
-            r.starts_with("[malformed call — nothing ran] line 1, col 4:\n  é→ "),
+            r.starts_with("[malformed call — nothing ran] line 1, col 4: "),
             "{r}"
         );
-        assert!(r.contains("\n     ^~~~~"), "{r}");
     }
 }
 
@@ -312,15 +303,13 @@ fn an_empty_wrapper_gets_the_wrapper_report() {
         assert_eq!(r.len(), 1, "{r:?}");
         assert!(
             r[0].starts_with(&format!(
-                "[malformed call — nothing ran] line 1, col 1:\n  {o}\n  {} ",
-                carets(&o)
+                "[malformed call — nothing ran] line 1, col 1: `{o}` holds no call"
             )),
             "{}",
             r[0]
         );
-        assert!(r[0].contains(&format!("`{o}` holds no call")), "{}", r[0]);
         assert!(
-            r[0].contains(&t(g, "write it as:\n{\"name\":\"send\"")),
+            r[0].contains(&t(g, "The shape: {\"name\":\"send\"")),
             "{}",
             r[0]
         );
@@ -341,7 +330,7 @@ fn an_open_wrapper_after_prose_is_named() {
         let r = &check_ours(g, &format!("I'll look at the files.\n{}", open()), 0)[0];
         assert!(
             r.starts_with(&format!(
-                "[malformed call — nothing ran] line 2, col 1:\n  {}",
+                "[malformed call — nothing ran] line 2, col 1: `{}` holds no call",
                 open()
             )),
             "{r}"
@@ -416,8 +405,7 @@ fn a_backtick_inside_a_call_argument_does_not_hide_a_wrapper_after_it() {
         assert_eq!(r.len(), 1, "{r:?}");
         assert!(
             r[0].starts_with(&format!(
-                "[malformed call — the other calls ran] line 2, col 1:\n  {}",
-                open()
+                "[malformed call — the other calls ran] line 2, col 1: {REPORT_WRAPPED}."
             )),
             "{}",
             r[0]

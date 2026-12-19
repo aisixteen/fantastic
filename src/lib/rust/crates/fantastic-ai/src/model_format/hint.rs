@@ -3,6 +3,9 @@
 //! a hint a FILLER the chat's dialect writes: the form's name, the shape to write, `done`,
 //! the model's own call rewritten whole. The texts hold no literal JSON or XML, so a hint is
 //! rendered once and a JSON chat and an XML chat are told the same things.
+//!
+//! Four faults are the answer's, not one call's: no call, a repeated call, the thinking
+//! cut and calls written after the answer's end. Their notes hold no block and no position, and go out through [`note`].
 
 use super::fill;
 use crate::dialect::{Call, Dialect, DEFAULT_ID};
@@ -24,19 +27,49 @@ pub(crate) enum Fault {
     NotATool,
     /// The call names a tool and its arguments are refused.
     Arguments,
+    /// A call's arguments written with no call around them.
+    BareArguments,
+    /// A call written inside a wrapper marker of the form.
+    Wrapped,
+    /// A wrapper marker left open around no call.
+    WrapperOnly,
+    /// The answer holds no call.
+    NoCall,
+    /// The answer wrote the same call several times in a row.
+    Repeat,
+    /// The answer's thinking passed its budget and was cut.
+    ThinkingCut,
+    /// The answer wrote calls after the `done` or `stop` it ends at.
+    AfterDone,
 }
 
 impl Fault {
     /// Every fault, in declaration order.
     #[cfg(test)]
-    pub(crate) const ALL: [Fault; 6] = [
+    pub(crate) const ALL: [Fault; 13] = [
         Fault::BrokenBody,
         Fault::Unclosed,
         Fault::NoArguments,
         Fault::OtherForm,
         Fault::NotATool,
         Fault::Arguments,
+        Fault::BareArguments,
+        Fault::Wrapped,
+        Fault::WrapperOnly,
+        Fault::NoCall,
+        Fault::Repeat,
+        Fault::ThinkingCut,
+        Fault::AfterDone,
     ];
+
+    /// Whether the fault is the answer's, not one call's: its note holds no block.
+    #[cfg(test)]
+    pub(crate) fn is_note(self) -> bool {
+        matches!(
+            self,
+            Self::NoCall | Self::Repeat | Self::ThinkingCut | Self::AfterDone
+        )
+    }
 
     /// The fault's id.
     #[cfg(test)]
@@ -48,6 +81,13 @@ impl Fault {
             Self::OtherForm => "other_form",
             Self::NotATool => "not_a_tool",
             Self::Arguments => "arguments",
+            Self::BareArguments => "bare_arguments",
+            Self::Wrapped => "wrapped",
+            Self::WrapperOnly => "wrapper_only",
+            Self::NoCall => "no_call",
+            Self::Repeat => "repeat",
+            Self::ThinkingCut => "thinking_cut",
+            Self::AfterDone => "after_done",
         }
     }
 
@@ -60,6 +100,13 @@ impl Fault {
             Self::OtherForm => include_str!("res/texts/hint_other_form.txt"),
             Self::NotATool => include_str!("res/texts/hint_not_a_tool.txt"),
             Self::Arguments => include_str!("res/texts/hint_arguments.txt"),
+            Self::BareArguments => include_str!("res/texts/hint_bare_arguments.txt"),
+            Self::Wrapped => include_str!("res/texts/hint_wrapped.txt"),
+            Self::WrapperOnly => include_str!("res/texts/hint_wrapper_only.txt"),
+            Self::NoCall => super::texts::texts(super::Section::NoCall),
+            Self::Repeat => super::NOTICE_REPEAT,
+            Self::ThinkingCut => super::NOTICE_THINKING_CUT,
+            Self::AfterDone => include_str!("res/texts/hint_after_done.txt"),
         }
     }
 
@@ -168,6 +215,12 @@ pub(crate) fn fill_reason(d: &Dialect, reason: &str) -> String {
     fill(reason, &[("form", form_name(d)), ("done", &done)])
 }
 
+/// The note of a fault of the whole answer ([`Fault::is_note`]), its `fillers` filled and
+/// written once in `d`'s form.
+pub(crate) fn note(d: &Dialect, fault: Fault, fillers: &[(&str, &str)]) -> String {
+    super::map::in_dialect(d, &fill(fault.text(), fillers))
+}
+
 /// The report of a call fault, written once in `d`'s form.
 ///
 /// `reason` is what the reader said (its own text, with `{form}` and `{done}` still to
@@ -221,6 +274,7 @@ pub(crate) fn report(
             ("shape", &shape),
             ("write", &write),
             ("form", &note),
+            ("done", &done),
             ("block", &block),
         ],
     )

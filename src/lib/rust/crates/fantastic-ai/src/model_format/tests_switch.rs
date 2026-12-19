@@ -74,12 +74,15 @@ fn stored() -> Vec<(i64, &'static str, String)> {
     );
     let correction = format!(
         "[reply to - · - -]\n[malformed call — nothing ran] line 1, col 1: not a call tag\n\
-         write it as:\n{}\n{}",
+         write it as:\n{}\nThe shape: {}",
         call(
             "send",
             json!({"target_id": "notes", "payload": {"type": "reflect"}})
         ),
-        default::FORM
+        call(
+            "send",
+            json!({"routing": {"target_id": "agent id"}, "payload": {"type": "verb"}})
+        )
     );
     vec![
         (1, "user", "Привіт! Склади план.".to_string()),

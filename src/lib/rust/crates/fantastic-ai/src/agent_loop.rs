@@ -1053,14 +1053,24 @@ async fn settled(mut rec: Box<PassRec>, r: Result<String, ProviderError>) {
     let bound = crate::model_format::read::at_bound(report.stop_reason.as_deref());
     // THE END OF THE ANSWER (#947): it ends at its first `done` or `stop`, or on a repeat
     let decl = rec.cur().decl;
-    let ((mut read, repeated, kept_len), refused) = crate::model_format::map::capture(|| {
-        let (kept, repeated) = crate::model_format::end::settle(&raw, decl);
-        (
-            crate::model_format::read::read_at(kept, decl, bound),
-            repeated,
-            kept.len(),
-        )
-    });
+    let ((mut read, repeated, kept_len, after), refused) =
+        crate::model_format::map::capture(|| {
+            let (kept, repeated) = crate::model_format::end::settle(&raw, decl);
+            // calls written after the answer's `done` or `stop` are cut and told (#1159)
+            let after = crate::model_format::end::after_terminal(&raw, decl).map(|(name, n)| {
+                crate::model_format::hint::note(
+                    decl.dialect,
+                    crate::model_format::hint::Fault::AfterDone,
+                    &[("name", &name), ("n", &n.to_string())],
+                )
+            });
+            (
+                crate::model_format::read::read_at(kept, decl, bound),
+                repeated,
+                kept.len(),
+                after,
+            )
+        });
     if let Some(fault) = refused {
         let e = ProviderError::permanent(
             crate::model_format::texts::FAULT_RENDER_REFUSED.replace("{detail}", &fault),
@@ -1081,7 +1091,10 @@ async fn settled(mut rec: Box<PassRec>, r: Result<String, ProviderError>) {
     if thought_cut {
         reask_whole(
             &mut read,
-            thinking_note(crate::model_format::NOTICE_THINKING_CUT, &rec.meta),
+            thinking_note(
+                crate::model_format::hint::Fault::ThinkingCut.text(),
+                &rec.meta,
+            ),
         );
     }
     // A REPEAT (#947): nothing of the answer runs, it is re-asked with a note naming the call
@@ -1090,7 +1103,7 @@ async fn settled(mut rec: Box<PassRec>, r: Result<String, ProviderError>) {
         reask_whole(
             &mut read,
             crate::model_format::fill(
-                crate::model_format::NOTICE_REPEAT,
+                crate::model_format::hint::Fault::Repeat.text(),
                 &[("name", name), ("count", &n)],
             ),
         );
@@ -1139,9 +1152,10 @@ async fn settled(mut rec: Box<PassRec>, r: Result<String, ProviderError>) {
     if read.bad.is_none() && !read.open && !read.cut && !crate::route::acts(&read.text) {
         // the no-call reminder in the model's own form; a refusal fails the pass
         let (text, refused) = crate::model_format::map::capture(|| {
-            crate::model_format::map::in_dialect(
+            crate::model_format::hint::note(
                 rec.cur().decl.dialect,
-                crate::model_format::texts::texts(crate::model_format::Section::NoCall),
+                crate::model_format::hint::Fault::NoCall,
+                &[],
             )
         });
         if let Some(fault) = refused {
@@ -1179,6 +1193,14 @@ async fn settled(mut rec: Box<PassRec>, r: Result<String, ProviderError>) {
             read.slips = None;
             read.bad = read.unran.take();
         }
+    }
+    // CALLS AFTER THE END (#1159): the accepted answer carries the note beside its replies;
+    // it is no slip, so it counts toward nothing
+    if let (None, Some(note)) = (&read.bad, after) {
+        read.slips = Some(match read.slips.take() {
+            Some(s) => format!("{s}\n\n{note}"),
+            None => note,
+        });
     }
     let Some(why) = read.bad.take() else {
         // THE ACCEPTED ATTEMPT: its view's chain is kept, its pins go
