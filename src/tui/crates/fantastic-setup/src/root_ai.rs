@@ -1,6 +1,7 @@
-//! THE ROOT AI: `fantastic [canvas] ai BACKEND …` (`recipe.rs`). ONE chat agent, the one
-//! the root names (`ai_id`, default `ai`), under the kernel's root,
-//! made from the main canvas (`canvas_id`), on the project's memory store: the terminal UI
+//! `fantastic [canvas] ai BACKEND …` (`recipe.rs`): points a chat at a backend. Nothing is
+//! "root" about the chat (#920): it is the chat it is given, else the one it finds by its
+//! bundle (`ai_chat.tools`) under the kernel's root, else one it makes there ([`NEW_CHAT`]),
+//! from the canvas found by its bundle, on the project's memory store: the terminal UI
 //! opens it; on a canvas, a chat cell shows it wherever one is placed (no main chat).
 //!
 //! - it is a chat on a PROVIDER (`<id>_provider`, the backend). On the SAME backend the provider
@@ -122,11 +123,28 @@ fn handler_of(h: &Host, id: &str) -> Option<String> {
     h.kernel.resolve_target(id)?.record().handler_module
 }
 
-/// Make, re-point or switch the root AI on `b`; `done` gets what it did. The root AI is a chat
-/// (`ai`) and its provider (the chat's `provider_id`, a backend): a re-point changes the
+/// The id of the chat `ai BACKEND` makes when it is given none and finds none.
+pub const NEW_CHAT: &str = "ai";
+
+/// The chat `ai BACKEND` works on (#920): `given`, else the first chat (`ai_chat.tools`) the
+/// kernel's root holds, else [`NEW_CHAT`] (made by [`run`]).
+#[must_use]
+pub fn chat_of(h: &Host, given: Option<&str>) -> String {
+    given
+        .map(str::to_string)
+        .or_else(|| {
+            fantastic_host::find::under(&h.kernel, &h.root, fantastic_host::find::CHAT)
+                .into_iter()
+                .next()
+        })
+        .unwrap_or_else(|| NEW_CHAT.to_string())
+}
+
+/// Make, re-point or switch a chat on `b` ([`chat_of`] `chat`); `done` gets what it did. The
+/// chat and its provider (the chat's `provider_id`, a backend): a re-point changes the
 /// provider's record, a switch points the chat at another provider and deletes nothing.
 /// Every call is sent when the one before settled (#795).
-pub async fn run(h: &Host, b: &Backend, done: Done<Result<String, String>>) {
+pub async fn run(h: &Host, b: &Backend, chat: Option<&str>, done: Done<Result<String, String>>) {
     // a build without the backend would skip the record at the next boot
     if h.kernel.bundles.get(b.handler()).is_none() {
         return done(Err(format!(
@@ -136,14 +154,13 @@ pub async fn run(h: &Host, b: &Backend, done: Done<Result<String, String>>) {
         )))
         .await;
     }
-    // the root AI and the canvas it is made from: the ids the root names; it is made under
-    // the root
-    let ids = match (
-        h.root_id(fantastic_host::ids::AI),
-        h.root_id(fantastic_host::ids::CANVAS),
-    ) {
-        (Ok(ai), Ok(canvas)) => Ids { ai, canvas },
-        (Err(e), _) | (_, Err(e)) => return done(Err(e)).await,
+    // the chat and the canvas it is made from (found by its bundle); it is made under the root
+    let ids = match fantastic_host::find::canvas(&h.kernel) {
+        Ok(canvas) => Ids {
+            ai: chat_of(h, chat),
+            canvas,
+        },
+        Err(e) => return done(Err(e)).await,
     };
     let root_ai = ids.ai.clone();
     let had_chat = handler_of(h, &root_ai);
@@ -152,7 +169,7 @@ pub async fn run(h: &Host, b: &Backend, done: Done<Result<String, String>>) {
     let (handler, endpoint) = (b.handler(), b.endpoint());
     let said = {
         let root_ai = root_ai.clone();
-        move |did: &str| format!("the root AI `{root_ai}` ({did}, {handler}) speaks to {endpoint}")
+        move |did: &str| format!("the chat `{root_ai}` ({did}, {handler}) speaks to {endpoint}")
     };
     if let (Some(p), true) = (&provider, had.as_deref() == Some(b.handler())) {
         let mut up = b.fields();
@@ -217,7 +234,7 @@ pub async fn run(h: &Host, b: &Backend, done: Done<Result<String, String>>) {
     }
     if h.kernel.exists(&fresh) {
         return done(Err(format!(
-            "`{fresh}` is here on another backend: the root AI cannot make its {} provider",
+            "`{fresh}` is here on another backend: the chat cannot make its {} provider",
             b.handler()
         )))
         .await;
@@ -301,7 +318,7 @@ async fn point_chat(
     .await;
 }
 
-/// The ids the root names for the root AI's make: the chat and its canvas.
+/// The chat `ai BACKEND` works on and the canvas it is made from.
 struct Ids {
     ai: String,
     canvas: String,
@@ -353,13 +370,17 @@ mod tests {
         assert_eq!(
             {
                 let b = vllm(8000);
-                fantastic_host::cps::run(|d| run(&h, &b, d)).await.unwrap()
+                fantastic_host::cps::run(|d| run(&h, &b, None, d))
+                    .await
+                    .unwrap()
             },
-            "the root AI `ai` (made, vllm_backend.tools) speaks to http://box.example:8000/v1"
+            "the chat `ai` (made, vllm_backend.tools) speaks to http://box.example:8000/v1"
         );
         // the same backend: the provider found through the chat is re-pointed, the chat keeps its provider
         let b = vllm(8001);
-        let out = fantastic_host::cps::run(|d| run(&h, &b, d)).await.unwrap();
+        let out = fantastic_host::cps::run(|d| run(&h, &b, None, d))
+            .await
+            .unwrap();
         assert!(out.contains("re-pointed"), "{out}");
         let (chat, prov) = (record_of(&h, ROOT_AI), record_of(&h, "ai_provider"));
         assert_eq!(prov["endpoint"], json!("http://box.example:8001/v1"));
@@ -373,7 +394,7 @@ mod tests {
             host: "box.example".into(),
             port: 11434,
         };
-        let err = fantastic_host::cps::run(|d| run(&h, &ollama, d))
+        let err = fantastic_host::cps::run(|d| run(&h, &ollama, None, d))
             .await
             .unwrap_err();
         assert!(err.contains("making `ai_ollama_provider`"), "{err}");
@@ -393,12 +414,14 @@ mod tests {
     async fn a_switch_keeps_the_old_provider_and_a_switch_back_reuses_it() {
         let (h, dir) = host("root-ai-switch").await;
         let b = vllm(8000);
-        fantastic_host::cps::run(|d| run(&h, &b, d)).await.unwrap();
+        fantastic_host::cps::run(|d| run(&h, &b, None, d))
+            .await
+            .unwrap();
         let openai = Backend::OpenAi {
             endpoint: "http://box.example:9000/v1".into(),
             model: "m1".into(),
         };
-        let out = fantastic_host::cps::run(|d| run(&h, &openai, d))
+        let out = fantastic_host::cps::run(|d| run(&h, &openai, None, d))
             .await
             .unwrap();
         assert!(out.contains("switched"), "{out}");
@@ -416,7 +439,7 @@ mod tests {
             "the old provider stays"
         );
         let back = vllm(8002);
-        let out = fantastic_host::cps::run(|d| run(&h, &back, d))
+        let out = fantastic_host::cps::run(|d| run(&h, &back, None, d))
             .await
             .unwrap();
         assert!(out.contains("switched"), "{out}");
@@ -432,20 +455,16 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// #1125: the root AI is the one the root names (`ai_id`), made under the root (#1270).
+    /// #920: the chat is the one given, else the chat the root holds, found by its bundle;
+    /// a given one is made under the root (#1270) when it is not here.
     #[tokio::test]
-    async fn the_root_ai_is_the_one_the_root_names() {
+    async fn the_chat_is_the_one_given_else_the_one_found_under_the_root() {
         let (h, dir) = host("root-ai-named").await;
-        let mut m = Map::new();
-        m.insert(fantastic_host::ids::AI.into(), json!("helper"));
-        fantastic_kernel::test_support::update(
-            &h.kernel,
-            &fantastic_kernel::AgentId::from("kernel"),
-            m,
-        );
         let b = vllm(8000);
-        let out = fantastic_host::cps::run(|d| run(&h, &b, d)).await.unwrap();
-        assert!(out.starts_with("the root AI `helper` (made"), "{out}");
+        let out = fantastic_host::cps::run(|d| run(&h, &b, Some("helper"), d))
+            .await
+            .unwrap();
+        assert!(out.starts_with("the chat `helper` (made"), "{out}");
         assert!(!h.kernel.exists(ROOT_AI), "the default id is not made");
         let parent = h
             .kernel
@@ -458,6 +477,14 @@ mod tests {
             record_of(&h, "helper")["provider_id"],
             json!("helper_provider")
         );
+        // given none, the chat the root holds is found and re-pointed
+        assert_eq!(chat_of(&h, None), "helper");
+        let again = vllm(8001);
+        let out = fantastic_host::cps::run(|d| run(&h, &again, None, d))
+            .await
+            .unwrap();
+        assert!(out.starts_with("the chat `helper` (re-pointed"), "{out}");
+        assert!(!h.kernel.exists(ROOT_AI));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

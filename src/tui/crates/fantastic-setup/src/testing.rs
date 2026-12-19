@@ -12,25 +12,12 @@ use serde_json::{json, Map, Value};
 
 use crate::ai::STORE_VERBS;
 
-/// The main canvas the test root names (`canvas_id`).
+/// The test host's canvas (a `canvas.tools` agent: host code finds it by its bundle, #920).
 pub const CANVAS: &str = "canvas_root";
-/// The user-home store the test root names (`home_id`).
+/// The user-home store's id in a test (found by its bundle, `user_store.tools`).
 pub const HOME: &str = "home";
-/// The root AI the test root names (`ai_id`).
+/// The id a chat gets when `ai BACKEND` finds none to work on (`root_ai`).
 pub const AI: &str = "ai";
-/// The terminal the test root names (`term_id`).
-pub const TERM: &str = "term";
-
-/// The root's id fields (#1125) a test host's root carries, the blueprint's defaults.
-pub fn root_ids() -> Map<String, Value> {
-    use fantastic_host::ids;
-    Map::from_iter([
-        (ids::CANVAS.to_string(), json!(CANVAS)),
-        (ids::HOME.to_string(), json!(HOME)),
-        (ids::AI.to_string(), json!(AI)),
-        (ids::TERM.to_string(), json!(TERM)),
-    ])
-}
 
 /// A registered AI handler, registered under the name it carries.
 pub struct FakeAi(pub &'static str);
@@ -214,8 +201,7 @@ pub async fn host_on(
     );
     let kernel = Arc::new(kernel);
     // the root names the shell's key store too, as the blueprint's does
-    let mut root_meta = root_ids();
-    root_meta.insert(crate::keys::STORE_FIELD.into(), json!("creds"));
+    let root_meta = Map::from_iter([(crate::keys::STORE_FIELD.to_string(), json!("creds"))]);
     let root = Agent::new(
         AgentId::from("kernel"),
         Some(fantastic_core::HANDLER_MODULE.to_string()),
@@ -257,7 +243,14 @@ pub fn record_of(h: &Host, id: &str) -> Map<String, Value> {
         .unwrap_or_default()
 }
 
-/// `host_on` with a plain agent (the core's own bundle) as the canvas node.
+/// `host_on` with a stand-in under the canvas's bundle name as the canvas node: host code
+/// finds the canvas by its bundle (#920).
 pub async fn host(name: &str) -> (Host, PathBuf) {
-    host_on(name, fantastic_core::HANDLER_MODULE, |_| {}).await
+    host_on(name, fantastic_host::find::CANVAS, |k| {
+        k.bundles.register(
+            fantastic_host::find::CANVAS,
+            FakeAi(fantastic_host::find::CANVAS),
+        );
+    })
+    .await
 }

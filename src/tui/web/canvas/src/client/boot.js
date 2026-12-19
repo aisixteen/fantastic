@@ -10,9 +10,10 @@ import { glOwner } from "../bundles/canvas/gl_host.js";
 import { mountTerminal } from "../bundles/terminal_view/terminal_view.js";
 
 // THE CANVAS PAGE'S BOOT: `…/canvas_page/file/index.html?canvas=<id>` opens ONE
-// canvas. The URL names it: the shell serves the main canvas's URL (the root's `canvas_id`,
-// #1125) and the page has no default of its own. One socket to it, its `state`, its DOM;
-// then its own events keep the page. No picker, no list, no Home.
+// canvas, the one the URL names. A bare URL (no `?canvas`) finds one by its bundle (#920):
+// the canvas agents in the kernel's tree, the one marked `main: true` on its own record
+// first, else the first; the page then reopens at that canvas's URL. Nothing on the root
+// names it. One socket to it, its `state`, its DOM; then its own events keep the page.
 //
 // The id may name ANY agent whose bundle declares a `renderer`: a canvas (its `reflect`
 // says `canvas.tools`) is drawn as the canvas; any other is drawn by its own renderer,
@@ -25,6 +26,25 @@ const CANVAS_BUNDLE = "canvas.tools";
 export function canvasFromQuery(search) {
   const id = new URLSearchParams(search).get("canvas")?.trim();
   return id !== undefined && id !== "" ? id : null;
+}
+
+/** The ids of every canvas agent (`canvas.tools`) in a reflected tree, in tree order. */
+export function canvasesIn(node, out = []) {
+  if (node === null || typeof node !== "object") return out;
+  if (node["handler_module"] === CANVAS_BUNDLE && typeof node["id"] === "string") out.push(node["id"]);
+  for (const c of Array.isArray(node["children"]) ? node["children"] : []) canvasesIn(c, out);
+  return out;
+}
+
+/** A bare URL's canvas, found by its bundle (#920): the canvases in the kernel's tree (its
+ *  `reflect`), then the list one of them gives (`canvases`, each marked `main` from its own
+ *  record): the `main` one, else the first. `null` when the tree holds no canvas. */
+export async function findCanvas(calls) {
+  const ids = canvasesIn(await calls.reflect("kernel", { tree: "all" }));
+  if (ids.length === 0) return null;
+  const listed = (await calls.call(ids[0], { type: "canvases" }))?.["canvases"];
+  const list = Array.isArray(listed) ? listed : [];
+  return (list.find((c) => c?.["main"] === true) ?? list[0])?.["id"] ?? ids[0];
 }
 
 /** The canvas refused or could not be read: said in place of the canvas. */
@@ -62,7 +82,24 @@ export async function boot() {
   }
   const canvas = canvasFromQuery(location.search);
   if (canvas === null) {
-    refused("the page URL names no canvas (`?canvas=<id>`)");
+    // a bare URL: a socket under this page's own agent (the path's first segment) finds the
+    // canvas by its bundle, and the page reopens at that canvas's URL
+    const page = location.pathname.split("/")[1] ?? "";
+    const { ws: finder } = connect(page);
+    let found = null;
+    try {
+      found = await findCanvas(finder);
+    } catch (e) {
+      refused(e.message);
+      return;
+    }
+    if (found === null) {
+      refused("the kernel holds no canvas (`canvas.tools`) to open");
+      return;
+    }
+    const url = new URL(location.href);
+    url.searchParams.set("canvas", found);
+    location.replace(url.toString());
     return;
   }
   const { ws, bus } = connect(canvas);

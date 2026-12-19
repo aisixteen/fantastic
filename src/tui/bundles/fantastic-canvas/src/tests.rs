@@ -148,9 +148,7 @@ async fn world(name: &str) -> (Host, PathBuf) {
     kernel.bundles.register("view_group.tools", Plain);
     kernel.bundles.register("keyer.tools", Keyer);
     let kernel = Arc::new(kernel);
-    // the ids the canvas reads off the root (#1125), as the blueprint seeds them
-    let mut meta = fantastic_setup::testing::root_ids();
-    meta.insert("guid".into(), json!("g0"));
+    let meta = Map::from_iter([("guid".to_string(), json!("g0"))]);
     let root = Agent::new(
         AgentId::from("kernel"),
         Some(fantastic_core::HANDLER_MODULE.to_string()),

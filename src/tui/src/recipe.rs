@@ -15,7 +15,7 @@
 //! | recipe | adds (if missing) | shows |
 //! |--------|-------------------|-------|
 //! | `canvas` | `web` (the HTTP host), the canvas (`canvas_page`, `canvas_ws` + its helpers) | `web`, and serves the canvas |
-//! | `ai` | with a BACKEND: the ROOT AI `ai` on it (`fantastic-setup/root_ai`) — made, re-pointed, or remade on a new backend | the root AI, composer focused; with none, the set-up page |
+//! | `ai` | with a BACKEND: the chat the root holds (found by its bundle, else `ai`, made) on it (`fantastic-setup/root_ai`) — made, re-pointed, or switched to a new backend | that chat, composer focused; with none, the set-up page |
 //! | `run COMMAND [ARGS…]` | a terminal running exactly that command, from `$PATH`, as is (`kern/terminal`) — the user's own program at their discretion | the terminal (with `canvas`: a terminal cell) |
 //!
 //! `ai` BACKENDS (the word names the server it talks to):
@@ -59,7 +59,7 @@ pub struct Opts {
     /// `--host ADDR`: the address the canvas's `web` binds (recorded like `port`).
     pub bind: Option<String>,
     pub headless: bool,
-    /// `ai BACKEND …`: the root AI's backend.
+    /// `ai BACKEND …`: the backend a chat is pointed at.
     pub ai: Option<Backend>,
     /// `run COMMAND [ARGS…]`: the argv, as typed.
     pub run: Option<Vec<String>>,

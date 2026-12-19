@@ -1,35 +1,22 @@
-//! THE IN-APP TERMINAL, as an agent. `t` in the tree opens it and `t` again
-//! closes it.
+//! THE IN-APP TERMINAL: a terminal is an exec agent a canvas holds (#920), found by its
+//! bundle (`exec_bridge.tools`) and its place, never by an id the shell knows. The blueprint
+//! declares one (`term`, under the canvas, `shell: true`: it runs the human's `$SHELL`); the
+//! canvas page shows it as a terminal cell, and `t` in the tree shows it in a pane here.
 //!
-//! It is an `exec_bridge` agent under the root, which no blueprint seeds: the root
-//! names its id (`term_id`, default `term`, #1125),
-//! running ONE PTY job: the human's `$SHELL`. It sits in the tree like everything
-//! else, and a coder run inside it reaches the kernel the same way any other
-//! client does.
+//! The shell drives it as the operator. Attaching is CLIENT-SIDE, because `boot` starts
+//! nothing: `status` finds a live PTY job and re-attaches to it (its `output` ring is the
+//! replay), or `start`s its program: the one line its record allows, else its shell. Closing
+//! the pane detaches it; the job goes on in its cell.
 //!
-//! Opening sets its `allowed` to exactly the line it runs (it runs in the project
-//! dir and inherits this process's environment): `t` makes `term` with
-//! `create_agent`. The shell drives it as the operator. Attaching is
-//! CLIENT-SIDE, because `boot` starts nothing: `status` finds a live PTY job and
-//! re-attaches to it (its `output` ring is the replay), or `start`s the shell.
-//! Closing is a `delete_agent`; the job dies with it.
-//!
-//! `fantastic run COMMAND [ARGS…]` (`recipe.rs`): `term` runs exactly that argv
-//! instead of the shell — the user's own program from `$PATH`, as is, at their
-//! discretion. The argv is `term`'s one allowed line (read back by `recorded`), so a re-attach starts
-//! the same program; a different `run` remakes `term`. With the canvas the same
-//! program runs in an exec agent on the canvas instead, a terminal cell there
-//! ([`canvas_cell`]).
+//! `fantastic run COMMAND [ARGS…]` (`recipe.rs`): an exec agent `run_<hex>` on the canvas
+//! that may run exactly that argv (the user's own program from `$PATH`, as is, at their
+//! discretion): a terminal cell there. Without the canvas the pane attaches to it
+//! ([`run_cell`]); with it, the cell is started at once ([`canvas_cell`]).
 
 use serde_json::{json, Value};
 
 use fantastic_host::cps::Done;
 use fantastic_host::Host;
-
-/// The terminal's agent id: the one the root names (`term_id`).
-pub fn term_id(host: &Host) -> Result<String, String> {
-    host.root_id(fantastic_host::ids::TERM)
-}
 
 /// The PTY job a pane draws, and what it printed before the pane attached.
 #[derive(Debug, Clone, PartialEq)]
@@ -37,18 +24,6 @@ pub struct Attach {
     /// The job's kernel task id — an INTEGER, as `start`/`status`/`ps` report it.
     pub job_id: i64,
     pub replay: String,
-}
-
-/// The shell the terminal runs. `$SHELL` (`%COMSPEC%` on Windows, `sys`), and
-/// nothing is guessed when it is unset.
-fn shell() -> Result<String, String> {
-    let var = crate::sys::SHELL_VAR;
-    match std::env::var(var) {
-        Ok(s) if !s.trim().is_empty() => Ok(s),
-        _ => Err(format!(
-            "{var} is not set — the terminal runs ${var} and guesses no other"
-        )),
-    }
 }
 
 /// The `allowed` pattern that admits exactly `line` (the joined argv) and no
@@ -145,34 +120,6 @@ fn argv_of(allowed: &Value) -> Option<Vec<String>> {
     shlex_split(&unescape(pat.as_str()?))
 }
 
-/// `run COMMAND…` in the terminal UI: `term` will run exactly `argv`. A `term`
-/// running anything else is removed first (its job dies with it); the pane
-/// attaches as for `t` ([`open`] starts the recorded argv). `done` is told when the
-/// last call settled.
-pub async fn prepare_run(host: &Host, argv: &[String], done: Done<Result<(), String>>) {
-    let id = match term_id(host) {
-        Ok(id) => id,
-        Err(e) => return done(Err(e)).await,
-    };
-    if host.kernel.exists(&id) {
-        if recorded(host, &id).as_deref() == Some(argv) {
-            return done(Ok(())).await;
-        }
-        let (h, argv) = (host.clone(), argv.to_vec());
-        return close(
-            host,
-            fantastic_host::cps::done(move |r: Result<(), String>| async move {
-                match r {
-                    Ok(()) => create(&h, &argv, done).await,
-                    Err(e) => done(Err(e)).await,
-                }
-            }),
-        )
-        .await;
-    }
-    create(host, argv, done).await
-}
-
 /// The `create_agent` of an exec agent under `parent` running exactly `argv`.
 fn exec_spec(parent: &str, id: &str, argv: &[String]) -> Value {
     let mut create = json!({
@@ -187,39 +134,19 @@ fn exec_spec(parent: &str, id: &str, argv: &[String]) -> Value {
     create
 }
 
-/// Create the terminal under the root (the id the root names), running exactly `argv`.
-/// It holds no lines.
-async fn create(host: &Host, argv: &[String], done: Done<Result<(), String>>) {
-    let id = match term_id(host) {
-        Ok(id) => id,
-        Err(e) => return done(Err(e)).await,
-    };
-    let create = exec_spec(&host.root, &id, argv);
-    host.operator_then("kernel", create, move |out| async move {
-        done(match out.result.get("error").and_then(Value::as_str) {
-            Some(e) => Err(format!("could not create `{id}`: {e}")),
-            None => Ok(()),
-        })
-        .await;
-    })
-    .await;
-}
-
 /// The size of a terminal cell `run` places, and the PTY it starts at (the page
 /// resizes it to the frame when it attaches).
 const CELL_META: (u32, u32, u32, u32) = (0, 0, 720, 420);
 const CELL_PTY: (u16, u16) = (80, 24);
 
-/// `run COMMAND…` with the canvas: an exec agent `run_<hex>` under the main canvas (the
-/// root's `canvas_id`) that may
-/// run exactly `argv`, made with a `meta` that places its cell, then started (a PTY job
-/// of `argv`) as the operator; the canvas shows it as a terminal. `done` gets the exec
-/// agent's id. Each step is sent when the one before settled.
-pub async fn canvas_cell(host: &Host, argv: &[String], done: Done<Result<String, String>>) {
-    let Some((cmd, args)) = argv.split_first() else {
+/// `run COMMAND…`: an exec agent `run_<hex>` under the canvas (found by its bundle, #920)
+/// that may run exactly `argv`, made with a `meta` that places its cell; the canvas shows it
+/// as a terminal. `done` gets its id. Nothing is started: the pane attaches to it ([`open`]).
+pub async fn run_cell(host: &Host, argv: &[String], done: Done<Result<String, String>>) {
+    if argv.is_empty() {
         return done(Err("run: no command".to_string())).await;
-    };
-    let canvas = match host.root_id(fantastic_host::ids::CANVAS) {
+    }
+    let canvas = match fantastic_host::find::canvas(&host.kernel) {
         Ok(c) => c,
         Err(e) => return done(Err(e)).await,
     };
@@ -228,66 +155,58 @@ pub async fn canvas_cell(host: &Host, argv: &[String], done: Done<Result<String,
     let (x, y, w, h) = CELL_META;
     create["meta"] = json!({"x": x, "y": y, "w": w, "h": h});
     create["display_name"] = json!(argv.join(" "));
-    let start = json!({"type": "start", "command": cmd, "args": args, "pty": {"cols": CELL_PTY.0, "rows": CELL_PTY.1}});
-    let h2 = host.clone();
     host.operator_then("kernel", create, move |out| async move {
-        if let Some(e) = out.result.get("error").and_then(Value::as_str) {
-            return done(Err(format!("could not create `{exec}`: {e}"))).await;
-        }
-        // the start is acked with the job id; the program's end comes as its own message
-        let id = exec.clone();
-        h2.operator_then(&exec, start, move |r| async move {
-            done(match r.result.get("error").and_then(Value::as_str) {
-                Some(e) => Err(format!("`{id}` did not start: {e}")),
-                None => Ok(id),
-            })
-            .await;
+        done(match out.result.get("error").and_then(Value::as_str) {
+            Some(e) => Err(format!("could not create `{exec}`: {e}")),
+            None => Ok(exec),
         })
         .await;
     })
     .await;
 }
 
-/// Make `term` (created running the human's shell when it is missing), then
-/// attach to its live PTY job or start one at `cols`×`rows`; `done` gets what the pane
-/// draws. The chain: `create` when missing, `status`, then `output` (a live job is
-/// re-attached) or `start`.
-pub async fn open(host: &Host, cols: u16, rows: u16, done: Done<Result<Attach, String>>) {
-    let id = match term_id(host) {
-        Ok(id) => id,
-        Err(e) => return done(Err(e)).await,
+/// `run COMMAND…` with the canvas: the cell [`run_cell`] makes, then started (a PTY job of
+/// `argv`) as the operator. `done` gets the exec agent's id. Each step is sent when the one
+/// before settled.
+pub async fn canvas_cell(host: &Host, argv: &[String], done: Done<Result<String, String>>) {
+    let Some((cmd, args)) = argv.split_first() else {
+        return done(Err("run: no command".to_string())).await;
     };
-    if host.kernel.exists(&id) {
-        return opened(host.clone(), cols, rows, done).await;
-    }
-    let argv = match shell() {
-        Ok(sh) => vec![sh],
-        Err(e) => return done(Err(e)).await,
-    };
-    let h = host.clone();
-    create(
+    let start = json!({"type": "start", "command": cmd, "args": args, "pty": {"cols": CELL_PTY.0, "rows": CELL_PTY.1}});
+    let h2 = host.clone();
+    run_cell(
         host,
-        &argv,
-        fantastic_host::cps::done(move |r: Result<(), String>| async move {
-            match r {
-                Ok(()) => opened(h, cols, rows, done).await,
-                Err(e) => done(Err(e)).await,
-            }
+        argv,
+        fantastic_host::cps::done(move |r: Result<String, String>| async move {
+            let exec = match r {
+                Ok(e) => e,
+                Err(e) => return done(Err(e)).await,
+            };
+            // the start is acked with the job id; the program's end comes as its own message
+            let id = exec.clone();
+            h2.operator_then(&exec, start, move |r| async move {
+                done(match r.result.get("error").and_then(Value::as_str) {
+                    Some(e) => Err(format!("`{id}` did not start: {e}")),
+                    None => Ok(id),
+                })
+                .await;
+            })
+            .await;
         }),
     )
     .await;
 }
 
-/// The terminal exists: read its state, and attach or start.
-async fn opened(host: Host, cols: u16, rows: u16, done: Done<Result<Attach, String>>) {
-    let id = match term_id(&host) {
-        Ok(id) => id,
-        Err(e) => return done(Err(e)).await,
-    };
-    // the program: the argv its one line names (the shell, or what `run` gave)
-    let Some(argv) = recorded(&host, &id).filter(|a| !a.is_empty()) else {
-        return done(Err(format!("`{id}` names no one allowed line to run"))).await;
-    };
+/// Attach to terminal `id`'s live PTY job, or start its program at `cols`×`rows`; `done`
+/// gets what the pane draws. The chain: `status`, then `output` (a live job is re-attached) or
+/// `start`: the one line its record allows, else (no `allowed` line) its shell (`shell`).
+pub async fn open(host: &Host, id: &str, cols: u16, rows: u16, done: Done<Result<Attach, String>>) {
+    let id = id.to_string();
+    if !host.kernel.exists(&id) {
+        return done(Err(format!("no terminal `{id}` in the tree"))).await;
+    }
+    // the program: the argv its one line names (what `run` gave), else its shell
+    let argv = recorded(host, &id).filter(|a| !a.is_empty());
     // A live PTY job is re-attached, never doubled.
     let h = host.clone();
     let term = id.clone();
@@ -297,26 +216,39 @@ async fn opened(host: Host, cols: u16, rows: u16, done: Done<Result<Attach, Stri
         }
         if let Some(job_id) = live_pty(&st.result) {
             return h
-                .operator_then(&id.clone(), json!({"type": "output", "job_id": job_id}), move |r| async move {
-                    if let Some(e) = r.result.get("error").and_then(Value::as_str) {
-                        return done(Err(format!("`{id}` output: {e}"))).await;
-                    }
-                    let replay = r.result.get("output").and_then(Value::as_str).unwrap_or_default().to_string();
-                    done(Ok(Attach { job_id, replay })).await;
-                })
+                .operator_then(
+                    &id.clone(),
+                    json!({"type": "output", "job_id": job_id}),
+                    move |r| async move {
+                        if let Some(e) = r.result.get("error").and_then(Value::as_str) {
+                            return done(Err(format!("`{id}` output: {e}"))).await;
+                        }
+                        let replay = r
+                            .result
+                            .get("output")
+                            .and_then(Value::as_str)
+                            .unwrap_or_default()
+                            .to_string();
+                        done(Ok(Attach { job_id, replay })).await;
+                    },
+                )
                 .await;
         }
-        let start = json!({"type": "start", "command": argv[0], "args": &argv[1..], "pty": {"cols": cols, "rows": rows}});
-        // the start is acked with the job id; the shell's end comes to the pane as `job_done`
+        let start = start_of(argv.as_deref(), cols, rows);
+        let shown = argv.map_or_else(|| "its shell".to_string(), |a| a.join(" "));
+        // the start is acked with the job id; the program's end comes to the pane as `job_done`
         h.operator_then(&id.clone(), start, move |r| async move {
             done(match r.result.get("job_id").and_then(Value::as_i64) {
-                Some(job_id) => Ok(Attach { job_id, replay: String::new() }),
+                Some(job_id) => Ok(Attach {
+                    job_id,
+                    replay: String::new(),
+                }),
                 None => {
                     let r = r.result;
                     let e = r.get("error").and_then(Value::as_str);
                     let why = r.get("reason").and_then(Value::as_str).or(e);
                     match why {
-                        Some(why) => Err(format!("`{id}` did not start {}: {why}", argv.join(" "))),
+                        Some(why) => Err(format!("`{id}` did not start {shown}: {why}")),
                         None => Err(format!("`{id}` start named no job: {r}")),
                     }
                 }
@@ -326,6 +258,17 @@ async fn opened(host: Host, cols: u16, rows: u16, done: Done<Result<Attach, Stri
         .await;
     })
     .await;
+}
+
+/// The PTY `start` of a terminal's program: `argv`, or with none the record's shell (a PTY
+/// start that names no command runs it).
+fn start_of(argv: Option<&[String]>, cols: u16, rows: u16) -> Value {
+    let mut start = json!({"type": "start", "pty": {"cols": cols, "rows": rows}});
+    if let Some((cmd, args)) = argv.and_then(|a| a.split_first()) {
+        start["command"] = json!(cmd);
+        start["args"] = json!(args);
+    }
+    start
 }
 
 /// The first running PTY job in a `status` reply.
@@ -338,36 +281,31 @@ fn live_pty(status: &Value) -> Option<i64> {
     })
 }
 
-/// Delete the terminal; its PTY job dies with it. The next `t` makes it again.
-pub async fn close(host: &Host, done: Done<Result<(), String>>) {
-    let id = match term_id(host) {
-        Ok(id) => id,
-        Err(e) => return done(Err(e)).await,
-    };
-    host.operator_then(
-        "kernel",
-        json!({"type": "delete_agent", "id": id}),
-        move |out| async move {
-            done(match out.result.get("error").and_then(Value::as_str) {
-                Some(e) => Err(format!("could not close `{id}`: {e}")),
-                None => Ok(()),
-            })
-            .await;
-        },
-    )
-    .await;
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// `close` is a call: its refusal (no such agent) is the answer it gives, from the settle.
+    /// #920: a terminal is an exec agent a canvas holds; the blueprint declares one, `term`,
+    /// that runs its shell: its start names no command.
+    #[test]
+    fn a_terminal_with_no_allowed_line_starts_its_shell() {
+        assert_eq!(
+            start_of(None, 80, 24),
+            json!({"type": "start", "pty": {"cols": 80, "rows": 24}})
+        );
+        let argv = ["echo".to_string(), "hi".to_string()];
+        assert_eq!(
+            start_of(Some(&argv), 80, 24),
+            json!({"type": "start", "pty": {"cols": 80, "rows": 24}, "command": "echo", "args": ["hi"]})
+        );
+    }
+
+    /// No such terminal: `open` says so from its call, and starts nothing.
     #[tokio::test]
-    async fn close_answers_from_its_call() {
-        let (h, dir) = fantastic_canvas::testing::host("term-close").await;
-        let r = fantastic_host::cps::run(|d| close(&h, d)).await;
-        assert!(r.is_err(), "no `term` here to close: {r:?}");
+    async fn opening_a_terminal_that_is_not_here_is_said() {
+        let (h, dir) = fantastic_canvas::testing::host("term-open").await;
+        let r = fantastic_host::cps::run(|d| open(&h, "nobody", 80, 24, d)).await;
+        assert!(r.unwrap_err().contains("no terminal `nobody`"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

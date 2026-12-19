@@ -21,9 +21,9 @@ use serde_json::{json, Map, Value};
 use fantastic_host::cps::Done;
 use fantastic_host::Host;
 
-/// The home store's agent id: the one the root names (`home_id`).
+/// The home store's agent id: the user-home store found by its bundle (#920).
 pub fn home_id(host: &Host) -> Result<String, String> {
-    host.root_id(fantastic_host::ids::HOME)
+    fantastic_host::find::one(&host.kernel, fantastic_host::find::HOME)
 }
 
 /// The suffix of the record that holds an AI set-up's chat share.

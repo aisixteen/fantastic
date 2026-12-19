@@ -250,8 +250,8 @@ pub async fn write(host: &Host, rec: &Record, done: Done<Result<String, String>>
     }
     // the pair: the provider (the backend, its fields and key) and the chat `id` naming it, on the
     // kernel's memory store; the targets the page names are the chat's to call: one line each.
-    // Both are made under the root by `make_ai`, from the main canvas (the id the root names)
-    let canvas = match host.root_id(fantastic_host::ids::CANVAS) {
+    // Both are made under the root by `make_ai`, from the canvas found by its bundle (#920)
+    let canvas = match fantastic_host::find::canvas(&host.kernel) {
         Ok(c) => c,
         Err(e) => return done(Err(e)).await,
     };

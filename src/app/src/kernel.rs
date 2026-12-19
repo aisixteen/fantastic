@@ -78,18 +78,10 @@ pub async fn serve(folder: &Path) -> Result<Served, String> {
     })
 }
 
-/// The canvas's page on the booted kernel, its run file written: the web host, the canvas
-/// page and the main canvas the root names (#1125).
+/// The canvas's page on the booted kernel, its run file written: the web host, its canvas
+/// page and the canvas, found by what they are (#920).
 fn canvas_of(kernel: &Kernel) -> Result<String, String> {
-    use fantastic_tui::ids;
-    let web_id = fantastic_tui::root_id(kernel, ids::WEB)?;
-    let page = fantastic_tui::root_id(kernel, ids::CANVAS_PAGE)?;
-    let canvas = fantastic_tui::root_id(kernel, ids::CANVAS)?;
-    for id in [&page, &canvas] {
-        if !kernel.exists(id) {
-            return Err(format!("the canvas's `{id}` is not in the tree"));
-        }
-    }
+    let (web_id, page, canvas) = fantastic_tui::canvas_agents(kernel)?;
     let web = kernel
         .resolve_target(&web_id)
         .map(|a| a.record().meta)

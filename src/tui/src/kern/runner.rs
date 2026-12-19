@@ -162,10 +162,11 @@ impl Runner {
                     .await;
             }
 
-            Cmd::OpenTerminal { cols, rows } => {
-                let (host, tx) = (Arc::clone(&self.host), self.tx.clone());
+            Cmd::OpenTerminal { agent, cols, rows } => {
+                let (host, tx, term) = (Arc::clone(&self.host), self.tx.clone(), agent.clone());
                 crate::kern::terminal::open(
                     &self.host.clone(),
+                    agent,
                     *cols,
                     *rows,
                     done(
@@ -178,6 +179,7 @@ impl Runner {
                                     }
                                     let _ = tx
                                         .send(Ev::Got(Got::TermAttached {
+                                            agent: term,
                                             job_id: a.job_id,
                                             replay: a.replay,
                                         }))
@@ -270,28 +272,7 @@ impl Runner {
                 )
                 .await;
             }
-            Cmd::CloseTerminal => {
-                if let Ok(term) = crate::kern::terminal::term_id(&self.host) {
-                    self.unwatch(&term).await;
-                }
-                let (host, tx) = (Arc::clone(&self.host), self.tx.clone());
-                crate::kern::terminal::close(
-                    &self.host.clone(),
-                    done(move |r: Result<(), String>| async move {
-                        match r {
-                            Ok(()) => {
-                                if let Some(t) = host.tree() {
-                                    let _ = tx.send(Ev::Got(Got::Tree(t))).await;
-                                }
-                            }
-                            Err(why) => {
-                                let _ = tx.send(Ev::Note(why)).await;
-                            }
-                        }
-                    }),
-                )
-                .await;
-            }
+            Cmd::CloseTerminal { agent } => self.unwatch(agent).await,
 
             // ── reads: no verb, no gate, no cursor ────────────────────────
             Cmd::RootReflect => {

@@ -1,4 +1,4 @@
-//! THE CANVAS: `canvas_root`, the main canvas the root names — THE USER SPACE — and every canvas nested
+//! THE CANVAS: `canvas_root`, the main canvas (`main: true`) — THE USER SPACE — and every canvas nested
 //! under it. Each of its direct children is a CELL on its page (the tree, owner
 //! 2026-10-04; v9 2026-11-23; the thin client, canvas phase).
 //!

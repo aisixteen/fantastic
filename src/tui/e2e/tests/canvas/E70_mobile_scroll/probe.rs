@@ -26,7 +26,7 @@ const CANVAS: &str = "canvas_root";
 const STILL_PY: &str = "import fantastic_agent as fa\n\nfa.serve({})\n";
 /// The terminal: an exec agent placed on the canvas, its login shell started once placed.
 fn term() -> Value {
-    json!({"id": "term", "handler_module": "exec_bridge.tools", "cwd": ".", "inherit_env": ["*"], "shell": "login", "x": 100, "y": 100, "w": 480, "h": 320})
+    json!({"id": "phone_term", "handler_module": "exec_bridge.tools", "cwd": ".", "inherit_env": ["*"], "shell": "login", "x": 100, "y": 100, "w": 480, "h": 320})
 }
 
 /// The two panels beside it: `(id, bundle, display name, rect, renderer)`.
@@ -47,7 +47,7 @@ async fn run(rig: &mut Rig, info: &mut Map<String, Value>, width: u32) -> Result
     let pg = rig.page(width, 800, &[]).await?;
     let ui = Ui::new(&pg);
     // a phone-wide tab draws the column view: the terminal is a column of its dock, not a frame
-    let term = if width < 768 { ui.column_terminal("term") } else { ui.terminal("term") };
+    let term = if width < 768 { ui.column_terminal("phone_term") } else { ui.terminal("phone_term") };
     // a phone-wide tab draws the column view: the cells are the dock's columns, not frames
     ui.expect("three cells", 30.0, || async { Ok(if width < 768 { ui.leaves().await?.len() } else { ui.canvas().cells().await?.len() } == 3) }).await?;
     ui.expect("the shell's screen", 30.0, || async { Ok(term.text(None).await?.is_some_and(|t| !t.is_empty())) }).await?;
@@ -63,7 +63,7 @@ async fn run(rig: &mut Rig, info: &mut Map<String, Value>, width: u32) -> Result
     pg.settled().await?; // the background is drawn
     if width >= 768 {
         // desktop: the chrome (and its blur) shows on the cell pointed at
-        if let Some(body) = ui.cell("term").body().rect().await? {
+        if let Some(body) = ui.cell("phone_term").body().rect().await? {
             pg.cdp("Input.dispatchMouseEvent", json!({"type": "mouseMoved", "x": body.x + 20.0, "y": body.y + 20.0})).await?;
         }
     }
@@ -123,7 +123,7 @@ async fn main(ctx: Ctx) -> Result<Outcome> {
     let res: Result<()> = async {
         rig.init(&[term()], &[], false).await?;
         // its login shell on a PTY (no command: the record's shell line); the page attaches
-        let st = rig.cell_call("term", json!({"type": "start", "pty": {"cols": 80, "rows": 24}})).await?;
+        let st = rig.cell_call("phone_term", json!({"type": "start", "pty": {"cols": 80, "rows": 24}})).await?;
         if let Some(e) = st.get("error") {
             return Err(format!("term: no shell: {e}").into());
         }
@@ -175,7 +175,7 @@ mod tests {
 
     #[test]
     fn the_phone_seeds_are_a_terminal_and_two_cells() {
-        assert_eq!((term()["id"].as_str(), term()["shell"].as_str(), term()["w"].as_i64()), (Some("term"), Some("login"), Some(480)));
+        assert_eq!((term()["id"].as_str(), term()["shell"].as_str(), term()["w"].as_i64()), (Some("phone_term"), Some("login"), Some(480)));
         let p = panels();
         assert_eq!(p.len(), 2);
         assert!(p[0].4.contains("<p>A</p>") && p[1].4.contains("<p>B</p>"));

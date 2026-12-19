@@ -284,16 +284,20 @@ async fn set_web_fields(
     .await;
 }
 
-/// The web host the root names (`web_id`), when it is in the tree.
-pub(crate) fn web_id(kernel: &Kernel) -> Option<String> {
-    let id = kernel
-        .root()?
-        .record()
-        .meta
-        .get("web_id")?
-        .as_str()?
-        .to_string();
-    kernel.exists(&id).then_some(id)
+/// THE WEB HOST this run serves through, found by what it is (#920, no id the shell knows):
+/// the web host (`web.tools`) that holds a canvas page, else the only web host. `--port` and
+/// `--host` are set on it, and the boot follows its settle. Any other web host boots like
+/// every agent.
+pub(crate) fn web_host(kernel: &Kernel) -> Option<String> {
+    use fantastic_host::find;
+    let webs = find::by_bundle(kernel, find::WEB);
+    webs.iter()
+        .find(|w| !find::under(kernel, w, find::PAGE).is_empty())
+        .cloned()
+        .or_else(|| match webs.as_slice() {
+            [one] => Some(one.clone()),
+            _ => None,
+        })
 }
 
 /// The agents a sidebar draws (`parts`, on every record that names them): booted first.
@@ -346,8 +350,8 @@ async fn boot_the_rest(
 ) -> Vec<String> {
     let mut served = Some(served);
     let mut notes = Vec::new();
-    // the web host the root names (`web_id`)
-    let web = web_id(kernel);
+    // the web host this run serves through (found by its bundle, #920)
+    let web = web_host(kernel);
     for id in boot_order(kernel) {
         if done.contains(&id.0) {
             continue;
@@ -660,7 +664,7 @@ pub async fn boot_all(
             Ok(h) => Arc::new(h),
             Err(e) => return started(Err(format!("{e}"))).await,
         };
-        if asked && !canvas && web_id(&host.kernel).is_none() {
+        if asked && !canvas && web_host(&host.kernel).is_none() {
             stop(&host.kernel, fantastic_kernel::kernel::QUIET_TIMEOUT).await;
             return started(Err(
                 "--port/--host: the folder has no `web` record to set them on".into(),
@@ -776,44 +780,44 @@ mod tests {
         );
     }
 
-    /// The web host is the one the root names, and only while it is in the tree.
+    /// #920: the web host is found by what it is: the one holding a canvas page, else the
+    /// only one; several with no page among them is none.
     #[test]
-    fn the_web_host_is_the_one_the_root_names() {
+    fn the_web_host_is_the_one_holding_a_page_else_the_only_one() {
         let kernel = Kernel::new();
-        let root_with = |meta: serde_json::Map<String, Value>| {
-            fantastic_kernel::Agent::new(
-                AgentId::from("kernel_state"),
-                Some("kernel_state.tools".into()),
-                None,
-                meta,
-                std::path::PathBuf::new(),
-                false,
-            )
-        };
-        let root = root_with(serde_json::Map::from_iter([(
-            "web_id".to_string(),
-            json!("front"),
-        )]));
+        let root = fantastic_kernel::Agent::new(
+            AgentId::from("kernel_state"),
+            Some("kernel_state.tools".into()),
+            None,
+            Default::default(),
+            std::path::PathBuf::new(),
+            false,
+        );
         fantastic_kernel::test_support::register(&kernel, std::sync::Arc::clone(&root));
         kernel.set_root(root);
-        assert_eq!(web_id(&kernel), None, "named but not in the tree");
-        for (id, hm) in [("front", "web.tools"), ("web", "web.tools")] {
+        let add = |id: &str, hm: &str, parent: &str| {
             fantastic_kernel::test_support::register(
                 &kernel,
                 fantastic_kernel::Agent::new(
                     AgentId::from(id),
                     Some(hm.to_string()),
-                    Some(AgentId::from("kernel_state")),
+                    Some(AgentId::from(parent)),
                     Default::default(),
                     std::path::PathBuf::new(),
                     false,
                 ),
             );
-        }
+        };
+        assert_eq!(web_host(&kernel), None, "no web host in the tree");
+        add("web", "web.tools", "kernel_state");
+        assert_eq!(web_host(&kernel).as_deref(), Some("web"), "the only one");
+        add("api", "web.tools", "kernel_state");
+        assert_eq!(web_host(&kernel), None, "two, and no page names either");
+        add("page", "canvas_page.tools", "api");
         assert_eq!(
-            web_id(&kernel).as_deref(),
-            Some("front"),
-            "the named one, not any web host"
+            web_host(&kernel).as_deref(),
+            Some("api"),
+            "the one holding the page"
         );
     }
 
@@ -1107,14 +1111,6 @@ mod tests {
         )
         .await;
         assert_eq!(made["id"], id, "{made}");
-        // the root names it: the shell's one web host
-        let named = send(
-            k,
-            "kernel",
-            json!({"type": "update_agent", "id": root, "web_id": id}),
-        )
-        .await;
-        assert!(named.get("error").is_none(), "{named}");
         // create_agent boots it; stop it, so a boot is what brings it back (as after a rehydrate)
         send(k, id, json!({"type": "stop"})).await;
     }

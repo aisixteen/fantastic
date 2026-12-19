@@ -20,10 +20,6 @@ pub struct Record {
     /// loader's folder); absent, its records stay in RAM.
     #[schemars(length(min = 1))]
     pub store_id: Option<String>,
-    /// The web host that serves the tree's pages (an agent id): the one HTTP/WS listener a
-    /// shell sets `--port`/`--host` on before it boots.
-    #[schemars(length(min = 1))]
-    pub web_id: Option<String>,
     /// On the root: `false` makes every create go by a create line naming the bundle, even an agent's create under itself (position creates nothing then); absent or `true`, an agent creates anything under itself. A product sets it in its blueprint's `root:`.
     pub position_creates: Option<bool>,
 }

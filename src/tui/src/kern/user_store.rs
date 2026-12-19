@@ -1,4 +1,4 @@
-//! THE USER'S HOME (the root's `home_id`, the blueprint's `home`; owner 2026-10-12): the keys,
+//! THE USER'S HOME (the `user_store.tools` agent, the blueprint's `home`; owner 2026-10-12): the keys,
 //! set-ups and stored fantastic locations kept in the user's home
 //! (`fantastic_user_home_store::user_store`). Its html view is its `reflect`'s.
 
@@ -7,7 +7,7 @@ use serde_json::{json, Value};
 use fantastic_host::cps::Done;
 use fantastic_host::Host;
 
-/// The canvas this run serves, told to the home store the root names (`home_id`) —
+/// The canvas this run serves, told to the home store (found by its bundle, #920) —
 /// written into this fantastic's home folder while it is registered, for a manager to open.
 pub async fn set_canvas(host: &Host, url: &str, done: Done<Result<(), String>>) {
     let id = match fantastic_setup::saved::home_id(host) {

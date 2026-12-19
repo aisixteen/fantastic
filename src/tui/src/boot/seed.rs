@@ -552,11 +552,10 @@ mod tests {
         assert_eq!(mem["admins"], json!(["kernel"]));
     }
 
-    /// #1125: each id field the root seeds names a record the blueprint writes, except the
-    /// two the shell makes itself (the root AI and the terminal).
+    /// #920: the root names what the kernel itself uses (its stores), and each field names a
+    /// record the blueprint writes; host code finds every other agent by what it is.
     #[test]
-    fn the_roots_id_fields_name_the_blueprints_agents() {
-        use fantastic_host::ids;
+    fn the_roots_fields_name_the_blueprints_stores() {
         let f = root_fields().unwrap();
         fn all(list: &[Value], out: &mut Vec<String>) {
             for e in list {
@@ -570,30 +569,12 @@ mod tests {
         }
         let mut written = Vec::new();
         all(&entries(BLUEPRINT).unwrap(), &mut written);
-        for field in [
-            ids::CANVAS,
-            ids::HOME,
-            ids::MCP,
-            ids::WEB,
-            ids::CANVAS_PAGE,
-            ids::CANVAS_WS,
-            ids::STATIC_FILES,
-        ] {
-            let id = f[field]
-                .as_str()
-                .unwrap_or_else(|| panic!("the root seeds `{field}`"));
+        assert!(f.contains_key("memory_store_id") && f.contains_key("store_id"));
+        for (field, id) in &f {
+            let id = id.as_str().unwrap_or_default();
             assert!(
                 written.iter().any(|w| w == id),
                 "`{field}: {id}` is a blueprint record"
-            );
-        }
-        for field in [ids::AI, ids::TERM] {
-            let id = f[field]
-                .as_str()
-                .unwrap_or_else(|| panic!("the root seeds `{field}`"));
-            assert!(
-                !written.iter().any(|w| w == id),
-                "`{field}: {id}` is the shell's to make"
             );
         }
     }
@@ -978,7 +959,7 @@ mod tests {
         assert!(p.store.join("agents/memory/agent.yaml").is_file());
         assert!(p
             .store
-            .join("agents/files/agents/static_files/agent.yaml")
+            .join("agents/web/agents/static_files/agent.yaml")
             .is_file());
         let _ = std::fs::remove_dir_all(&p.work);
     }

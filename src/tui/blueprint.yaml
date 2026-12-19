@@ -29,7 +29,6 @@
 #   ├── page_credentials           credential_store — the page's keys, outside the user space
 #   ├── cli_credentials            credential_store — the shell's and the coding CLI's keys
 #   ├── files                      file_bridge over the work folder
-#   │   └── static_files           folder view, read-only
 #   ├── exec                       exec_bridge — operator power
 #   ├── home                       the user's home store (~/.fantastic)
 #   ├── skin                       the page's skin: the stock skins, one picked by name
@@ -37,9 +36,11 @@
 #   ├── web                        web host; holds every line its legs hold (the cap)
 #   │   ├── canvas_ws              the page's leg: its calls and cells on canvas_root, the sidebar
 #   │   ├── canvas_page            the canvas page
+#   │   ├── static_files           folder view of `files`, read-only: the files every view's cells load
 #   │   └── mcp                    the coding CLI's leg
 #   │       └── mcp_config         file_bridge for .mcp.json
 #   └── canvas_root                ===== THE USER SPACE: the main canvas =====
+#       ├── term                   a terminal: an exec agent running the person's shell
 #       └── canvas_garage          an open sub-canvas: the garage
 #
 # The person is outside the kernel (#1270): they reach it through the TUI (the operator),
@@ -48,8 +49,11 @@
 # A canvas's children are its cells. Its state (places, hide/min/max, order,
 # background) is its own row in `memory` (`put_bytes`/`get_bytes`, ref `canvas`).
 #
-# `term`, the in-app PTY, is not seeded: the shell creates it under the root when
-# `t` opens it and deletes it when `t` closes it (`kern/terminal`).
+# NO AGENT IS KNOWN BY ID (#920): the kernel's agents are flat peers, and host code finds
+# what it needs by what an agent is (its bundle) and where it sits: the web host and the
+# page, connections and static view it holds; the canvases; a terminal (an exec agent a
+# canvas holds: `term` below, shown by the page as a cell and by the TUI's `t`); a chat; the
+# user's home store.
 #
 # A `create` line's `what` names bundles as `handler_module` shows them.
 
@@ -75,21 +79,8 @@
 root:
   memory_store_id: kernel_memory
   store_id: store
-  # the one web host: `--port`/`--host` are set on it before it listens
-  web_id: web
-  # THE SHELL'S AGENTS BY FIELD (#1125): the shell's own code reaches each through the
-  # field (`fantastic_host::ids`), never by its id. `ai` (the root AI, `ai BACKEND`) and
-  # `term` (the terminal, `t` / `run`) are made by the shell, not seeded here.
-  canvas_id: canvas_root
   # the key store of the shell's own flows (the terminal's set-up wizard, `fantastic-setup/keys`)
   credential_store_id: cli_credentials
-  ai_id: ai
-  home_id: home
-  term_id: term
-  mcp_id: mcp
-  canvas_page_id: canvas_page
-  canvas_ws_id: canvas_ws
-  static_files_id: static_files
 
 agents:
   # THE KERNEL'S STORE — a sqlite file, `synchronous` normal (WAL). The kernel writes as the operator; the shell
@@ -173,16 +164,6 @@ agents:
     handler_module: file_bridge.tools
     root: "."
     allow: ["."]
-    agents:
-      # THE STATIC FILES every view's cells load: a read-only folder view.
-      - id: static_files
-        handler_module: file_bridge.tools
-        view: folder
-        bridge: files
-        path: "."
-        display_name: static_files
-        can:
-          $parent: {call: [list, read_stream, watch_path, unwatch_path]}
 
   - id: exec
     handler_module: exec_bridge.tools
@@ -217,9 +198,10 @@ agents:
   - id: background
     handler_module: background.tools
 
-  # THE WEB HOST: the one HTTP/WS listener. No port here: the first boot
-  # picks a free one and records it (`kern/host`). It holds every line its
-  # legs hold: it is their cap.
+  # THE WEB HOST: the one HTTP/WS listener, serving from its own boot on the port its
+  # record holds. No port here: the first boot binds a free one and records it. It holds
+  # its connections, its page and its static view (nothing outside points at them), and
+  # every line they hold: it is their cap.
   - id: web
     handler_module: web.tools
     # the key store of the page: its `request` reads a host's key there, and the page
@@ -252,12 +234,12 @@ agents:
             mcp_client.tools: {url: "*", credentials: "*", display_name: "*", delete_lock: "*"}
             canvas.tools: {main: false, display_name: "*", delete_lock: "*"}
             view_group.tools: {layout: "*", display_name: "*", delete_lock: "*"}
-      # the cap of the line a file view's create forces
-      files: {call: [list, read, watch_path, unwatch_path, watch]}
-      # the static files it serves (`GET /static_files/file/<path>`, as itself)
-      static_files: {call: [read_stream]}
+      # the cap of the line a file view's create forces, and of its static view's line
+      files: {call: [list, read, watch_path, unwatch_path, watch, read_stream]}
       # the cap of canvas_ws's line on the sidebar (outside `web`'s tree, #904)
       sidebar: {call: ["*"]}
+      # the cap of canvas_ws's read of the kernel tree (a bare page URL finds its canvas, #920)
+      "@root": {call: [reflect]}
       # the cap of canvas_ws's one line on the coding agents' finder
       programs: {call: [run, status, watch]}
       # the job counts and the exec head read these exec agents' `status` and follow their events (#1002)
@@ -306,6 +288,8 @@ agents:
           page_credentials: {call: [set]}
           # the sidebar beside the canvas: its lists draw by their own renderers (#904)
           sidebar: {call: ["*"]}
+          # the kernel tree, read only: a bare page URL finds its canvas by bundle (#920)
+          "@root": {call: [reflect]}
           # the '+' popup's coding agents: the one line the `programs` agent runs
           programs: {call: [run, status, watch]}
           exec: {call: [status, watch]}
@@ -317,6 +301,17 @@ agents:
       - id: canvas_page
         handler_module: canvas_page.tools
         verbs: {read_stream: {}}
+
+      # THE STATIC FILES every view's cells load (`GET /static_files/file/<path>`): a
+      # read-only folder view of the work folder.
+      - id: static_files
+        handler_module: file_bridge.tools
+        view: folder
+        bridge: files
+        path: "."
+        display_name: static_files
+        can:
+          files: {call: [list, read_stream, watch_path, unwatch_path]}
 
       # THE CODING CLI'S LEG (`fantastic mcp`).
       - id: mcp
@@ -407,6 +402,16 @@ agents:
       skin: {update: [skin]}
       background: {update: [background]}
     agents:
+      # THE TERMINAL: an exec agent on the canvas (a terminal cell), running the person's
+      # `$SHELL` (`shell: true`) in the project folder with their environment. The TUI's
+      # `t` shows it in a pane; the page shows it as a cell.
+      - id: term
+        handler_module: exec_bridge.tools
+        shell: true
+        cwd: "."
+        inherit_env: ["*"]
+        display_name: terminal
+
       # THE GARAGE: a sub-canvas made open.
       - id: canvas_garage
         handler_module: canvas.tools

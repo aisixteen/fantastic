@@ -7,7 +7,7 @@
 //! agent writes that file, through its own bridge (`fantastic-web-mcp`: on its
 //! boot, read → set its entry → write if changed, every other server kept).
 //!
-//! Both records are the blueprint's: the leg the root names (`mcp_id`), which names its
+//! Both records are the blueprint's: the coding CLI's leg (found by its bundle), which names its
 //! bridge in `file_bridge_id` + `mcp_config_file` and reaches it by position, and that
 //! bridge, a WRITABLE file_bridge rooted at `@self` exposing only [`FILE`] ([`leg_and_bridge`]). The leg's boot writes the
 //! file; [`check`] reports its `mcp_config_error`, if any.
@@ -49,10 +49,11 @@ pub async fn check(h: &Host, done: Done<Result<(), String>>) {
     .await;
 }
 
-/// The leg the root names (`mcp_id`) and the bridge its record names
-/// (`file_bridge_id`, [`fantastic_web_mcp::CONFIG_BRIDGE_FIELD`]), or why there is none.
+/// The coding CLI's leg (found by its bundle, `web_mcp.tools`, #920) and the bridge its
+/// record names (`file_bridge_id`, [`fantastic_web_mcp::CONFIG_BRIDGE_FIELD`]), or why there
+/// is none.
 pub fn leg_and_bridge(h: &Host) -> Result<(String, String), String> {
-    let leg = h.root_id(fantastic_host::ids::MCP)?;
+    let leg = fantastic_host::find::one(&h.kernel, fantastic_host::find::MCP_LEG)?;
     let field = fantastic_web_mcp::CONFIG_BRIDGE_FIELD;
     let bridge = h
         .kernel
@@ -73,22 +74,28 @@ mod tests {
     use fantastic_kernel::AgentId;
     use serde_json::Map;
 
-    /// #1125: the bridge is the one the leg the root names names in `file_bridge_id`; a leg
-    /// naming none is said by the field.
+    /// #920: the leg is the coding CLI's leg found by its bundle, and the bridge is the one
+    /// it names in `file_bridge_id`; a leg naming none is said by the field.
     #[tokio::test]
-    async fn the_bridge_is_the_one_the_named_leg_names() {
+    async fn the_bridge_is_the_one_the_leg_found_by_bundle_names() {
         let dir = std::env::temp_dir().join(format!("fc-mcp-config-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let h = crate::kern::web::canvas_tree_tests::harness(&dir);
-        fantastic_kernel::test_support::update(
+        assert!(leg_and_bridge(&h)
+            .unwrap_err()
+            .contains("no `web_mcp.tools` agent"));
+        fantastic_kernel::test_support::register(
             &h.kernel,
-            &AgentId::from("kernel"),
-            Map::from_iter([(fantastic_host::ids::MCP.to_string(), json!("leg2"))]),
+            fantastic_kernel::Agent::new(
+                AgentId::from("leg2"),
+                Some(fantastic_web_mcp::HANDLER_MODULE.to_string()),
+                Some(AgentId::from("kernel")),
+                Map::new(),
+                dir.join(".fantastic"),
+                false,
+            ),
         );
-        assert_eq!(leg_and_bridge(&h).unwrap_err(), "`leg2` is not in the tree");
-        let made = fantastic_host::cps::op(&h, "kernel", json!({"type": "create_agent", "parent_id": "kernel", "id": "leg2", "handler_module": fantastic_core::HANDLER_MODULE})).await;
-        assert!(made.result.get("error").is_none(), "{:?}", made.result);
         assert_eq!(
             leg_and_bridge(&h).unwrap_err(),
             "`leg2` names no `file_bridge_id`"

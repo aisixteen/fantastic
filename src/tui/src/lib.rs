@@ -63,9 +63,8 @@ use std::sync::OnceLock;
 
 use anyhow::Result;
 
-/// The stock blueprint's `root:` fields (the shell's agents by field, `fantastic_host::ids`),
-/// as the kernel's root takes them at boot: for a launcher that needs one before the boot (a
-/// product printing the page of the main canvas, `canvas_id`, on a folder never booted).
+/// The stock blueprint's `root:` fields (the kernel's stores), as the kernel's root takes them
+/// at boot: for a launcher that needs one before the boot.
 pub use boot::seed::root_fields;
 /// Seed a directory like the `fantastic` CLI's first run: writes the blueprint
 /// tree (the root's children and theirs) when `.fantastic` is absent and
@@ -78,12 +77,15 @@ pub use boot::seed::root_fields;
 pub use boot::seed::{seed_dir, seed_dir_with};
 /// A flow's answer, run once when it ends ([`boot_kernel`]'s `started` and `served`).
 pub use fantastic_host::cps::{done, Done};
-/// The root's id fields (#1125) and their reader: an embedder finds the shell's agents by them.
-pub use fantastic_host::{ids, root_id};
+/// Agents found by what they are (#920): an embedder finds a canvas, the web host or a chat by
+/// its bundle and place, never by an id.
+pub use fantastic_host::find;
 /// The kernel this shell is built on, re-exported so an embedder writes its
 /// bundles against the SAME crate (`fantastic_tui::fantastic_kernel::bundle::Bundle`).
 pub use fantastic_kernel;
 pub use fantastic_kernel::BundleRegistry;
+/// The canvas's agents on a booted kernel, found by bundle: the web host, its page, the canvas.
+pub use kern::web::canvas_agents;
 /// The web host's address helpers, for a host that serves the canvas page itself: a free
 /// loopback port for a first run that names none, whether a bind address is a wildcard, and the
 /// authority a browser dials for it.

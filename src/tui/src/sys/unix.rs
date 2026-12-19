@@ -9,8 +9,6 @@ use std::os::fd::{AsRawFd, FromRawFd};
 pub(crate) const TTY: &str = "/dev/tty";
 /// The sink that discards everything written to it.
 pub(crate) const NULL_DEVICE: &str = "/dev/null";
-/// The variable naming the user's shell — what the terminal runs.
-pub(crate) const SHELL_VAR: &str = "SHELL";
 
 /// The controlling terminal, opened read-write to draw the TUI on.
 pub(crate) fn open_tty() -> io::Result<File> {

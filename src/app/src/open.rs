@@ -54,7 +54,7 @@ pub fn run_text(pid: u32, port: u16, url: &str) -> String {
 }
 
 /// The URL of the main canvas `canvas`, on the canvas page `page` the `web` record `web`
-/// serves (the ids the root names, `kernel.rs`), and its port: the page on
+/// serves (found by bundle, `kernel.rs`), and its port: the page on
 /// the address it listens on (`fantastic_web::listen_host`; an IPv6 literal bracketed).
 /// A record with no port, or one listening off this machine's loopback, is refused; a
 /// wildcard (`0.0.0.0`, `::`) listens on every interface, so it is refused too.

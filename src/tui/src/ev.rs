@@ -96,9 +96,13 @@ pub enum Got {
     /// The in-app terminal's pane has a PTY job to draw: a fresh one, or a live
     /// one re-attached with what it printed so far (`kern/terminal`).
     TermAttached {
+        agent: AgentId,
         job_id: i64,
         replay: String,
     },
+    /// The terminal cell `run COMMAND…` made without the canvas (`kern/terminal::run_cell`):
+    /// the pane shows it.
+    RunCell(AgentId),
     Agents {
         records: Vec<Record>,
     },
@@ -220,12 +224,17 @@ pub enum Cmd {
         agent: AgentId,
         payload: Value,
     },
-    /// Create (or boot) the in-app terminal at this size. See `kern/terminal`.
+    /// Attach the pane to terminal `agent` at this size (its live job, or its program
+    /// started). See `kern/terminal`.
     OpenTerminal {
+        agent: AgentId,
         cols: u16,
         rows: u16,
     },
-    CloseTerminal,
+    /// The pane on terminal `agent` closed: its watch goes; the agent and its job stay.
+    CloseTerminal {
+        agent: AgentId,
+    },
     /// The backends this build links, for the set-up page.
     Backends,
     /// Where provider keys are kept (`fantastic-setup/keys`).
@@ -274,7 +283,7 @@ impl Cmd {
             Cmd::Send { .. } | Cmd::Typed { .. } => What::Send,
             Cmd::Watch(_) | Cmd::Subscribe { .. } | Cmd::Quit => What::Ps,
             Cmd::Stream { .. } => What::Send,
-            Cmd::OpenTerminal { .. } | Cmd::CloseTerminal => What::Act,
+            Cmd::OpenTerminal { .. } | Cmd::CloseTerminal { .. } => What::Act,
             Cmd::Backends | Cmd::Keys | Cmd::KeyMode | Cmd::Saved | Cmd::Prefer { .. } => What::Act,
             Cmd::WizardCreate { .. } | Cmd::WizardFromSaved { .. } | Cmd::WizardSaveEdit { .. } => {
                 What::Act

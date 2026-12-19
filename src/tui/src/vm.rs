@@ -31,7 +31,7 @@ use tokio::sync::{mpsc, watch};
 
 use crate::app::{App, Link};
 use crate::env::Paths;
-use crate::ev::{BootStep, Cmd, Ev};
+use crate::ev::{BootStep, Cmd, Ev, Got};
 use fantastic_host::Host;
 
 /// 60 Hz: the most often a CHANGE is drawn (requests between ticks coalesce).
@@ -94,7 +94,7 @@ pub struct Boot {
     pub port: Option<u16>,
     /// `--host`: the address `web` binds, stored on its record like `port`.
     pub bind: Option<String>,
-    /// `ai BACKEND …`: the root AI's backend (`fantastic-setup/root_ai`).
+    /// `ai BACKEND …`: the backend a chat is pointed at (`fantastic-setup/root_ai`).
     pub ai: Option<fantastic_setup::root_ai::Backend>,
     /// `run COMMAND…`: the program the terminal (or a canvas cell) runs.
     pub run: Option<Vec<String>>,
@@ -317,7 +317,6 @@ async fn run(
             match r {
                 Ok(h) => {
                     app.cfg = h.cfg.clone();
-                    app.named = crate::app::Named::of(&h);
                     app.link = Link::Up;
                     crate::kern::runner::spawn_row_tail(
                         Arc::clone(&h),
@@ -335,6 +334,7 @@ async fn run(
                         fantastic_setup::root_ai::run(
                             &h,
                             b,
+                            None,
                             fantastic_host::cps::done(
                                 move |result: Result<String, String>| async move {
                                     let _ = tx2
@@ -371,13 +371,21 @@ async fn run(
                             )
                             .await;
                         } else {
-                            crate::kern::terminal::prepare_run(
+                            let host = Arc::clone(&h);
+                            crate::kern::terminal::run_cell(
                                 &h,
                                 argv,
                                 fantastic_host::cps::done(
-                                    move |r: Result<(), String>| async move {
-                                        let result =
-                                            r.map(|()| format!("`{line}` runs in the terminal"));
+                                    move |r: Result<String, String>| async move {
+                                        // the tree first: it gives the cell its pane
+                                        if let (Ok(cell), Some(t)) = (&r, host.tree()) {
+                                            let _ = tx2.send(Ev::Got(Got::Tree(t))).await;
+                                            let _ =
+                                                tx2.send(Ev::Got(Got::RunCell(cell.clone()))).await;
+                                        }
+                                        let result = r.map(|cell| {
+                                            format!("`{line}` runs in the terminal cell `{cell}`")
+                                        });
                                         let _ = tx2
                                             .send(Ev::Boot {
                                                 step: BootStep::Run,

@@ -364,15 +364,13 @@ mod tests {
         let root = agent("kernel_state", None, None);
         fantastic_kernel::test_support::register(&k, Arc::clone(&root));
         k.set_root(root);
-        // the ids the shell's flows read off the root (#1125)
-        // and the shell's key store (#918, #1270: the root names it)
-        let mut ids = crate::testing::root_ids();
-        ids.insert(crate::keys::STORE_FIELD.into(), json!("creds"));
+        // the shell's key store (#918, #1270: the root names it)
+        let ids = Map::from_iter([(crate::keys::STORE_FIELD.to_string(), json!("creds"))]);
         fantastic_kernel::test_support::update(&k, &AgentId::from("kernel_state"), ids);
         fantastic_kernel::test_support::register(&k, agent("creds", None, Some("kernel_state")));
         let canvas = Agent::new(
             AgentId::from(crate::testing::CANVAS),
-            None,
+            Some(fantastic_host::find::CANVAS.to_string()),
             Some(AgentId::from("kernel_state")),
             Map::from_iter([("memory_store_id".to_string(), json!("memory"))]),
             dir.to_path_buf(),

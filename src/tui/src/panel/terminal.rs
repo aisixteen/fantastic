@@ -218,7 +218,11 @@ impl Panel for TerminalPanel {
             K::Enter if self.closed => {
                 // A new shell, at the size the pane was drawn.
                 let (rows, cols) = self.screen.screen().size();
-                out.push(Cmd::OpenTerminal { cols, rows });
+                out.push(Cmd::OpenTerminal {
+                    agent: self.agent.clone(),
+                    cols,
+                    rows,
+                });
                 self.takeover = true;
                 Handled::Yes
             }
@@ -569,7 +573,14 @@ mod tests {
             &mut out,
         );
         assert!(
-            matches!(out.last(), Some(Cmd::OpenTerminal { cols: 40, rows: 10 })),
+            matches!(
+                out.last(),
+                Some(Cmd::OpenTerminal {
+                    cols: 40,
+                    rows: 10,
+                    ..
+                })
+            ),
             "{out:?}"
         );
     }

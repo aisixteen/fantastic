@@ -1,4 +1,4 @@
-//! THE CANVAS TREE: every canvas (the main one the root names, each nested one under a canvas)
+//! THE CANVAS TREE: every canvas (found by its bundle: the outermost ones, each nested one under a canvas)
 //! and `new_canvas`, which nests a child canvas under the canvas that asks (moved here from
 //! the host, #932).
 
@@ -16,17 +16,12 @@ fn meta(h: &Host, id: &str) -> Map<String, Value> {
         .unwrap_or_default()
 }
 
-/// Every canvas: the main one the root names (`canvas_id`), and each canvas nested under a
-/// canvas (`new_canvas` on it), at any depth. Sorted; none when the root names no canvas or
-/// the one it names is not a canvas.
+/// Every canvas, by its bundle and its nesting (#920): the outermost canvases (no canvas holds
+/// them), and each canvas nested under a canvas (`new_canvas` on it), at any depth. Sorted.
 pub fn canvases(h: &Host) -> Vec<String> {
-    let main = h.root_id(fantastic_host::ids::CANVAS).ok().filter(|c| {
-        h.kernel
-            .resolve_target(c)
-            .is_some_and(|a| a.record().handler_module.as_deref() == Some(HANDLER_MODULE))
-    });
-    let mut out: Vec<String> = main.iter().cloned().collect();
-    let mut parents: Vec<String> = main.into_iter().collect();
+    let top = fantastic_host::find::top_canvases(&h.kernel);
+    let mut out: Vec<String> = top.clone();
+    let mut parents: Vec<String> = top;
     while let Some(parent) = parents.pop() {
         for a in h
             .kernel

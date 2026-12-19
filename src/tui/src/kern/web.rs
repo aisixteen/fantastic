@@ -120,29 +120,50 @@ pub fn remove_run_file(state: &std::path::Path) {
     let _ = std::fs::remove_file(state.join(RUN_FILE));
 }
 
-/// Check the canvas's agents are in the tree and the `--port`/`--host` asked for are
-/// what `web` holds (`kern::host::boot` set them before the listener booted), and return the
-/// page's URL: the main canvas. Creates no agent and writes no line: they are the
-/// blueprint's records. Read once the `web` boot SETTLED (`kern::host::boot_all`'s
-/// `served`, #920): by then the record holds the port the listener bound; nothing waits here.
+/// THE CANVAS'S AGENTS, found by what they are (#920): the web host this run serves through
+/// (`kern::host::web_host`), the canvas page it holds, and the canvas
+/// ([`fantastic_host::find::canvas`]): `(web, page, canvas)`, or why one is missing.
+pub fn canvas_agents(k: &fantastic_kernel::Kernel) -> Result<(String, String, String), String> {
+    use fantastic_host::find;
+    let web = crate::kern::host::web_host(k).ok_or_else(|| {
+        format!(
+            "the tree holds no web host (`{}`) holding a canvas page",
+            find::WEB
+        )
+    })?;
+    let page = find::under(k, &web, find::PAGE)
+        .into_iter()
+        .next()
+        .ok_or_else(|| {
+            format!(
+                "the web host `{web}` holds no canvas page (`{}`)",
+                find::PAGE
+            )
+        })?;
+    let canvas = find::canvas(k)?;
+    Ok((web, page, canvas))
+}
+
+/// Find the canvas's agents by what they are (#920): the web host (`kern::host::web_host`),
+/// the canvas page it holds, and the canvas ([`fantastic_host::find::canvas`]); check the
+/// `--port`/`--host` asked for are what the web host holds (`kern::host::boot` set them before
+/// the listener booted), and return the page's URL on that canvas. Creates no agent and writes
+/// no line: they are the blueprint's records. Read once the web boot SETTLED
+/// (`kern::host::boot_all`'s `served`, #920): by then the record holds the port the listener
+/// bound; nothing waits here.
 pub fn ensure(
     k: &fantastic_kernel::Kernel,
     port: Option<u16>,
     bind: Option<&str>,
 ) -> Result<Urls, String> {
-    use fantastic_host::{ids, root_id};
-    // the canvas's agents, each the one the root names (#1125)
-    let mut named = Vec::new();
-    for field in [
-        ids::WEB,
-        ids::CANVAS_PAGE,
-        ids::CANVAS_WS,
-        ids::CANVAS,
-        ids::STATIC_FILES,
-    ] {
-        named.push(root_id(k, field)?);
-    }
-    let web = record_of(k, &named[0]);
+    use fantastic_host::find;
+    let web_id = crate::kern::host::web_host(k).ok_or_else(|| {
+        format!(
+            "the tree holds no web host (`{}`) holding a canvas page",
+            find::WEB
+        )
+    })?;
+    let web = record_of(k, &web_id);
     let recorded = web
         .get("port")
         .and_then(Value::as_u64)
@@ -169,15 +190,9 @@ pub fn ensure(
         (Some(r), None) => r,
         (None, None) => return Err("the `web` record has no port".into()),
     };
-    for id in &named {
-        if !k.exists(id) {
-            return Err(format!(
-                "the canvas's `{id}` is not in the tree (the blueprint seeds it)"
-            ));
-        }
-    }
+    let (_, page, canvas) = canvas_agents(k)?;
     Ok(Urls {
-        canvas: page_url(&canvas_authority(&bound, port), &named[1], &named[3]),
+        canvas: page_url(&canvas_authority(&bound, port), &page, &canvas),
         port,
     })
 }
@@ -244,21 +259,24 @@ pub(crate) mod canvas_tree_tests {
     use std::path::{Path, PathBuf};
     use std::sync::Arc;
 
-    // the ids the harness root names (#1125), as the blueprint seeds them
+    // the blueprint's ids (host code finds each by its bundle, #920)
     const MAIN: &str = "canvas_root";
     const WEB: &str = "web";
     const PAGE: &str = "canvas_page";
 
-    /// The root's id fields the canvas tree reads, as the blueprint seeds them.
-    fn root_ids() -> Map<String, Value> {
-        use fantastic_host::ids;
-        Map::from_iter([
-            (ids::CANVAS.to_string(), json!(MAIN)),
-            (ids::WEB.to_string(), json!(WEB)),
-            (ids::CANVAS_PAGE.to_string(), json!(PAGE)),
-            (ids::CANVAS_WS.to_string(), json!("canvas_ws")),
-            (ids::STATIC_FILES.to_string(), json!("static_files")),
-        ])
+    /// Put a record of bundle `hm` in the tree under `parent`, unbooted (no listener runs).
+    fn put(h: &Host, id: &str, hm: &str, parent: &str, meta: Value) {
+        fantastic_kernel::test_support::register(
+            &h.kernel,
+            Agent::new(
+                KernelId::from(id),
+                Some(hm.to_string()),
+                Some(KernelId::from(parent)),
+                meta.as_object().cloned().unwrap_or_default(),
+                std::path::PathBuf::new(),
+                false,
+            ),
+        );
     }
 
     /// A scratch project dir for one test.
@@ -293,7 +311,7 @@ pub(crate) mod canvas_tree_tests {
             KernelId::from("kernel"),
             Some(fantastic_core::HANDLER_MODULE.to_string()),
             None,
-            root_ids(),
+            Map::new(),
             dir.join(".fantastic"),
             false,
         );
@@ -432,15 +450,13 @@ pub(crate) mod canvas_tree_tests {
     }
 
     /// A `web` record as a recorded run left it: its port, and its `bind` (or `host`) when `--host` named one.
-    /// Kernel-state handled, so the tree boots no listener here.
+    /// Put in the tree unbooted, so no listener runs here.
     async fn recorded_web(h: &Host, extra: Value) {
-        let mut spec = json!({"parent_id": "kernel", "id": WEB, "handler_module": fantastic_core::HANDLER_MODULE, "port": 8088});
+        let mut spec = json!({"port": 8088});
         for (k, v) in extra.as_object().cloned().unwrap_or_default() {
             spec[k] = v;
         }
-        fantastic_host::cps::run(|d| create(h, spec, d))
-            .await
-            .unwrap();
+        put(h, WEB, fantastic_web::HANDLER_MODULE, "kernel", spec);
     }
 
     #[tokio::test]
@@ -503,35 +519,49 @@ pub(crate) mod canvas_tree_tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// #1125: `ensure` reads the canvas's agents from the root's id fields: a root naming
-    /// other ids is followed (the URL names its page and its canvas), and an agent it names
-    /// that is not in the tree is refused by its id.
+    /// #920: `ensure` finds the canvas's agents by what they are, whatever their ids: the web
+    /// host holding a canvas page, that page, and the canvas (a `main` one first). The URL
+    /// names the page and the canvas found.
     #[tokio::test]
-    async fn ensure_follows_the_ids_the_root_names() {
-        use fantastic_host::ids;
-        let dir = scratch("root-ids");
+    async fn ensure_finds_the_web_host_its_page_and_the_canvas_by_bundle() {
+        let dir = scratch("by-bundle");
         let h = harness(&dir);
-        let named = [
-            (ids::WEB, "front"),
-            (ids::CANVAS_PAGE, "page2"),
-            (ids::CANVAS_WS, "ws2"),
-            (ids::CANVAS, "canvas_two"),
-            (ids::STATIC_FILES, "statics2"),
-        ];
-        fantastic_kernel::test_support::update(
-            &h.kernel,
-            &KernelId::from("kernel"),
-            Map::from_iter(named.iter().map(|(f, id)| (f.to_string(), json!(id)))),
+        put(
+            &h,
+            "front",
+            fantastic_web::HANDLER_MODULE,
+            "kernel",
+            json!({"port": 8123}),
         );
-        fantastic_host::cps::run(|d| create(&h, json!({"parent_id": "kernel", "id": "front", "handler_module": fantastic_core::HANDLER_MODULE, "port": 8123}), d)).await.unwrap();
-        for id in ["page2", "ws2", "canvas_two"] {
-            fantastic_host::cps::run(|d| create(&h, json!({"parent_id": "kernel", "id": id, "handler_module": fantastic_core::HANDLER_MODULE}), d)).await.unwrap();
-        }
         let Err(err) = ensure(&h.kernel, None, None) else {
-            panic!("`statics2` is not in the tree")
+            panic!("no page yet")
         };
-        assert!(err.contains("`statics2`"), "{err}");
-        fantastic_host::cps::run(|d| create(&h, json!({"parent_id": "kernel", "id": "statics2", "handler_module": fantastic_core::HANDLER_MODULE}), d)).await.unwrap();
+        assert!(err.contains("holds no canvas page"), "{err}");
+        put(
+            &h,
+            "page2",
+            fantastic_canvas_page::HANDLER_MODULE,
+            "front",
+            json!({}),
+        );
+        let Err(err) = ensure(&h.kernel, None, None) else {
+            panic!("no canvas yet")
+        };
+        assert!(err.contains("no canvas"), "{err}");
+        put(
+            &h,
+            "a_board",
+            fantastic_canvas::HANDLER_MODULE,
+            "kernel",
+            json!({}),
+        );
+        put(
+            &h,
+            "canvas_two",
+            fantastic_canvas::HANDLER_MODULE,
+            "kernel",
+            json!({"main": true}),
+        );
         let urls = ensure(&h.kernel, None, None).unwrap();
         assert_eq!(
             urls.canvas,
@@ -597,12 +627,17 @@ pub(crate) mod canvas_tree_tests {
     }
 
     #[tokio::test]
-    async fn a_canvas_that_is_neither_the_main_one_nor_under_a_canvas_is_not_listed() {
+    async fn a_canvas_no_canvas_holds_is_listed_as_a_top_one_after_the_main_one() {
         let dir = scratch("unlisted");
         let h = canvas_world(&dir).await;
-        // a canvas.tools node under the root: not the one the root names, under no canvas
+        // #920: a canvas.tools node under the root is found by its bundle: a top canvas
         fantastic_host::cps::run(|d| create(&h, json!({"parent_id": "kernel", "id": "stray", "handler_module": fantastic_canvas::HANDLER_MODULE}), d)).await.unwrap();
-        assert!(!canvases(&h).iter().any(|n| n == "stray"));
+        assert!(canvases(&h).iter().any(|n| n == "stray"));
+        assert_eq!(
+            fantastic_host::find::top_canvases(&h.kernel),
+            vec![MAIN.to_string(), "stray".to_string()],
+            "the main canvas first"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
