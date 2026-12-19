@@ -405,6 +405,11 @@ impl Kernel {
     /// has no `delivered` row — its process stopped before delivering it, or this
     /// start's `settle_cut` just wrote it — is delivered once, and its `delivered`
     /// row appended. Nothing already written is touched.
+    ///
+    /// DONE IS BY EXECUTION (#1153): an execution whose outcome was delivered once (a
+    /// `delivered` row names it as `parent`) is not delivered again, whichever settle row
+    /// it was: a replacement settle the store took for a refused one, or the outcome-unknown
+    /// settle a recall wrote for a call that had delivered, is a record, not a second reply.
     pub(crate) async fn redeliver(self: &Arc<Self>) {
         let mut rows: Vec<Row> = Vec::new();
         if self.store_id().is_some() {
@@ -425,16 +430,16 @@ impl Kernel {
         let done: std::collections::HashSet<i64> = rows
             .iter()
             .filter(|r| kind(r).as_deref() == Some("delivered"))
-            .filter_map(|r| r.get("settle").and_then(Value::as_i64))
+            .filter_map(|r| r.get("parent").and_then(Value::as_i64))
             .collect();
         let mut seen = std::collections::HashSet::new();
         let pending: Vec<Row> = rows
             .into_iter()
             .filter(|r| kind(r).as_deref() == Some("settle"))
             .filter(|r| {
-                r.get("id")
+                r.get("parent")
                     .and_then(Value::as_i64)
-                    .is_some_and(|id| !done.contains(&id) && seen.insert(id))
+                    .is_some_and(|exec| !done.contains(&exec) && seen.insert(exec))
             })
             .collect();
         if pending.is_empty() {

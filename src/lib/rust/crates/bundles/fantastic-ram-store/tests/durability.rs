@@ -537,9 +537,19 @@ async fn a_settle_refused_on_its_own_is_one_dead_letter_and_a_named_resend_never
     // a restart does not report it again, and the name still joins it
     let w2 = restart(&w, tmp.path()).await;
     assert!(w2.k.take_cut(&AgentId::from("a")).is_empty(), "not cut again at the restart");
+    // the outcome reached `a` in the first process: the start delivers no second reply
+    // (the replacement settle is a record, not a reply)
+    assert!(
+        !w2.k.rows.all().iter().any(|r| r["kind"] == "delivered" && r["parent"] == json!(pid)),
+        "the start delivered the execution again"
+    );
+    assert!(replies(&w2).is_empty(), "a reply before the resend: {:?}", replies(&w2));
     let again = send_as_a(&w2.k, vec![Item::new("b", json!({"type": "ping"})).with_id("pay-42")]).await;
     assert_eq!(again, vec![pid]);
     until(&w2.agents.ev, "the recorded answer", || !replies(&w2).is_empty()).await;
+    let got = replies(&w2);
+    assert_eq!(got.len(), 1, "exactly one reply, the resend's: {got:?}");
+    assert_eq!(got[0].0, pid);
     assert_eq!(w2.agents.pings.load(Ordering::SeqCst), 0, "the call ran again after the restart");
 }
 
