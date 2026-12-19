@@ -29,7 +29,7 @@ runs:
                     .fantastic/agents/canvas_root/agent.yaml,
                     .fantastic/agents/web/agents/canvas_page/agent.yaml,
                     .fantastic/agents/web/agents/canvas_ws/agent.yaml,
-                    .fantastic/agents/files/agents/static_files/agent.yaml]
+                    .fantastic/agents/web/agents/static_files/agent.yaml]
       # no page store and no page loader any more (the thin client keeps nothing)
       files_absent: [.fantastic/web,
                      .fantastic/agents/canvas_root/agents/web_loader,
