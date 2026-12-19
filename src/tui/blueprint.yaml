@@ -41,8 +41,8 @@
 #   │       └── mcp_config         file_bridge for .mcp.json
 #   ├── tui                        the TUI's channel: the person's acts in the terminal UI
 #   └── canvas_root                ===== THE USER SPACE: the main canvas =====
-#       ├── term                   a terminal: an exec agent running the person's shell
 #       └── canvas_garage          an open sub-canvas: the garage
+#           └── term               a terminal: an exec agent running the person's shell
 #
 # The person is outside the kernel (#1270): they reach it through the TUI (its channel,
 # `tui`; the shell's own work is the operator's), the page (its leg, `canvas_ws`) or a coding
@@ -54,7 +54,7 @@
 # NO AGENT IS KNOWN BY ID (#920): the kernel's agents are flat peers, and host code finds
 # what it needs by what an agent is (its bundle) and where it sits: the web host and the
 # page, connections and static view it holds; the canvases; a terminal (an exec agent a
-# canvas holds: `term` below, shown by the page as a cell and by the TUI's `t`); a chat; the
+# canvas holds: `term` in the garage, shown by its page as a cell and by the TUI's `t`); a chat; the
 # user's home store.
 #
 # A `create` line's `what` names bundles as `handler_module` shows them.
@@ -425,16 +425,6 @@ agents:
       skin: {update: [skin]}
       background: {update: [background]}
     agents:
-      # THE TERMINAL: an exec agent on the canvas (a terminal cell), running the person's
-      # `$SHELL` (`shell: true`) in the project folder with their environment. The TUI's
-      # `t` shows it in a pane; the page shows it as a cell.
-      - id: term
-        handler_module: exec_bridge.tools
-        shell: true
-        cwd: "."
-        inherit_env: ["*"]
-        display_name: terminal
-
       # THE GARAGE: a sub-canvas made open.
       - id: canvas_garage
         handler_module: canvas.tools
@@ -456,3 +446,14 @@ agents:
                 exec_bridge.tools: {allowed: "*"}
                 file_bridge.tools: {root: "*"}
                 anthropic_backend.tools: {can: {page_credentials: {call: [get]}}, endpoint: "*", model: "*"}
+        agents:
+          # THE TERMINAL: an exec agent on the garage (a terminal cell of its page), running
+          # the person's `$SHELL` (`shell: true`) in the project folder with their environment.
+          # The TUI's `t` shows it in a pane. It sits in the garage, so the main canvas starts
+          # bare.
+          - id: term
+            handler_module: exec_bridge.tools
+            shell: true
+            cwd: "."
+            inherit_env: ["*"]
+            display_name: terminal
