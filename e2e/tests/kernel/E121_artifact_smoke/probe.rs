@@ -100,7 +100,7 @@ const EXPECTED: &[(&str, &[&str], &[&str])] = &[
     ("vllm_backend", &["boot", "capabilities", "complete", "models", "reflect", "set_default_model", "usage"],
      &["caching", "connect_timeout", "context_window", "credentials", "effort", "endpoint", "frequency_penalty", "kv_overflow", "kv_slots", "kv_ttl", "max_tokens", "memory_store_id", "metrics_url", "min_p", "model", "models", "no_repeat_ngram_size", "presence_penalty", "prices", "read_timeout", "repetition_penalty", "seed", "server_dialect", "stop", "stream_idle_seconds", "temperature", "top_k", "top_p"]),
     ("web", &["boot", "fetch_file", "mount", "reflect", "request", "shutdown", "stop", "unmount"],
-     &["allowed_origins", "bind", "credential_store_id", "host", "port", "request_allow", "sink"]),
+     &["allowed_origins", "bind", "credential_store_id", "host", "port", "request_allow"]),
     ("web_rest", &["get_routes", "inbound_call", "reflect"],
      &[]),
     ("web_ws", &["get_routes", "inbound_call", "inbound_emit", "inbound_state_subscribe", "inbound_watch", "reflect"],
