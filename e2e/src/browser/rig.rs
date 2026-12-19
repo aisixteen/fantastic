@@ -223,11 +223,10 @@ const KNOBS: [&str; 12] = [
     "max_tokens",
 ];
 
-/// The canvas verbs a probe's AI calls: reading the canvas, placing and styling its cells,
+/// The canvas verbs a probe's AI calls: reading the canvas, placing its cells,
 /// making and deleting them.
-const CANVAS_VERBS: [&str; 12] = [
-    "reflect", "state", "move", "lock", "hide", "show", "min", "max", "bg", "skin", "create",
-    "delete",
+const CANVAS_VERBS: [&str; 10] = [
+    "reflect", "state", "move", "lock", "hide", "show", "min", "max", "create", "delete",
 ];
 
 /// The lines a canvas probe's AI holds on the canvas and its work folder: the canvas verbs above
@@ -1261,7 +1260,7 @@ impl Rig {
     // ── the canvas's own verbs (what the page calls) ─────────────────────
     /// The canvas's state: `{canvas, display_name, cells: [{id, display_name,
     /// handler_module, has_renderer, delete_lock, place: {x, y, w, h, hidden, min, max,
-    /// }}], order, bg, skin, terminal_renderer}`.
+    /// }}], order, terminal_renderer}`.
     ///
     /// # Errors
     /// As [`Rig::page_call`].

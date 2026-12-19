@@ -81,7 +81,8 @@ fn lum(c: &str) -> f64 {
 }
 
 async fn skin_ok(ui: &Ui<'_>, rig: &Rig, name: &str, light: bool) -> Result<bool> {
-    let set = rig.page_call(CANVAS, CANVAS, json!({"type": "skin", "name": name})).await?;
+    // the skin picked by name on the skin agent (#845), as a person or an AI does
+    let set = rig.page_call(CANVAS, "kernel", json!({"type": "update_agent", "id": "skin", "skin": name})).await?;
     if set.get("error").is_some() {
         return Ok(false);
     }

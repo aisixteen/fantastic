@@ -1,4 +1,4 @@
-//! E87 skins — the one skin per backdrop and the read-only skin agent (phase 4, #49): see README.
+//! E87 skins — the one skin per backdrop and the skin agent (phase 4, #49; the agent #845): see README.
 //!
 //! Why whole product: the skins are read as computed styles and WebGL pixels in a real browser, with a real terminal under the canvas.
 
@@ -20,15 +20,12 @@ const IDLE: &str = "import fantastic_agent as fa\n\nfa.serve({})\n";
 
 const CELL: &str = "exec_bridge_skin0000";
 const CANVAS: &str = "canvas_root";
-// the canvas's background scene (its `bg`): a full-screen fragment shader
-const BG: &str = "
-const m = new THREE.ShaderMaterial({uniforms:{u:{value:0}}, depthTest:false, depthWrite:false,
-  vertexShader:'void main(){gl_Position=vec4(position.xy,0.,1.);}',
-  fragmentShader:'uniform float u; void main(){vec2 p=gl_FragCoord.xy/900.; gl_FragColor=vec4(0.5+0.5*sin(u+p.x*9.),0.3,0.5+0.5*cos(u+p.y*7.),1.);}'});
-const q = new THREE.Mesh(new THREE.PlaneGeometry(2,2), m); q.frustumCulled=false; q.renderOrder=-1; scene.add(q);
-onFrame(t => { m.uniforms.u.value = t; });
-cleanup.push(() => { q.geometry.dispose(); m.dispose(); });
-";
+/// The skin agent and the background agent (#845): the blueprint seeds them with these ids.
+const SKIN: &str = "skin";
+const BACKGROUND: &str = "background";
+/// The background the probe picks on the background agent: a full-screen shader of the page's
+/// list, by name.
+const BG: &str = "plasma-waves";
 const PANEL: &str = "export function mount(ctx) {\n  ctx.body.innerHTML = '<p>A</p>';\n  return () => {};\n}\n";
 
 /// The skin the page installed, from its semantic state (#922: the debug page hook, so the rig
@@ -71,7 +68,7 @@ async fn run(rig: &mut Rig, info: &mut Map<String, Value>, fit: bool) -> Result<
     let pg = rig.page(1400, 900, &[]).await?;
     let res: Result<()> = async {
         let ui = Ui::new(&pg);
-        // the skin is the canvas's state now: its own `skin`, as the page sends it
+        // the canvas's own verbs, as the page sends them
         let call = |payload: Value| rig.page_call(CANVAS, CANVAS, payload);
         // fit draws the first agent alone (the panel): the terminal's own colours are read on the free canvas only
         framed(&pg, if fit { 1 } else { 2 }, false).await?;
@@ -87,10 +84,10 @@ async fn run(rig: &mut Rig, info: &mut Map<String, Value>, fit: bool) -> Result<
         ui.until(10.0, || async { Ok(ui.bg_drawn().await? == "drawn") }).await?;
         info.insert("2_drawn".into(), ui.bg_drawn().await?);
         info.insert("2_term_fg".into(), ui.terminal_foreground(CELL).await?);
-        // 3: the canvas state answers its skin; list, use, add, delete are not verbs of the canvas
-        info.insert("3_get".into(), rig.canvas_state(CANVAS).await?);
+        // 3: the skin agent answers its stock skins; skin, list, use, add, delete are not verbs of the canvas
+        info.insert("3_get".into(), rig.page_call(CANVAS, SKIN, json!({"type": "reflect"})).await?);
         let mut refused = Map::new();
-        for v in ["list", "use", "add", "delete"] {
+        for v in ["skin", "list", "use", "add", "delete"] {
             let reply = call(json!({"type": v, "name": "glass"})).await?;
             refused.insert(v.to_string(), reply.get("reason").cloned().unwrap_or(Value::Null));
         }
@@ -98,8 +95,8 @@ async fn run(rig: &mut Rig, info: &mut Map<String, Value>, fit: bool) -> Result<
         pg.settled().await?; // an absence check: the refused calls had their frames and transitions to change the skin
         let bezel_kept = json!(ui.bezel("a").await? == "rgba(15, 15, 25, 0.88)");
         info.insert("3_unchanged".into(), json!(skin(&pg).await? == "dark" && bezel_kept == json!(true)));
-        // 4: the canvas state holds no skin choice (a plain tab writes none)
-        info.insert("4_record".into(), rig.canvas_state(CANVAS).await?);
+        // 4: the skin agent's record picks none (a plain tab writes none)
+        info.insert("4_record".into(), rig.page_call(CANVAS, SKIN, json!({"type": "reflect"})).await?);
         info.insert("console_plain".into(), json!(pg.logs().into_iter().filter(|x| !x.contains("WebGL")).take(6).collect::<Vec<_>>()));
 
         // ── 6: the same canvas, hosted by an (emulated) native shell ──
@@ -116,13 +113,8 @@ async fn run(rig: &mut Rig, info: &mut Map<String, Value>, fit: bool) -> Result<
         info.insert("6_body".into(), ui.body_color().await?);
         info.insert("6_bezel".into(), ui.bezel("a").await?);
         info.insert("6_drawn".into(), ui.bg_drawn().await?);
-        let src = rig.canvas_state(CANVAS).await?["bg"]["source"].clone();
-        let src_len = match &src {
-            Value::String(s) => s.chars().count(),
-            v if truthy(v) => v.to_string().chars().count(),
-            _ => 0,
-        };
-        info.insert("6_bg_record".into(), json!(src_len));
+        let picked = rig.page_call(CANVAS, BACKGROUND, json!({"type": "reflect"})).await?[BACKGROUND].clone();
+        info.insert("6_bg_record".into(), picked);
         info.insert("6_term_fg".into(), ui.terminal_foreground(CELL).await?);
         info.insert("console_native".into(), json!(pg.logs().into_iter().filter(|x| !x.contains("WebGL")).take(6).collect::<Vec<_>>()));
         Ok(())
@@ -145,15 +137,16 @@ fn score(info: &Map<String, Value>, r: &mut Checks, fit: bool) {
             && term("2_term_fg", "#e5e5e5"),
     );
     let refused = g(info, "3_refused").as_object().cloned().unwrap_or_default();
+    let stock: Vec<&str> = g(info, "3_get")["stock"].as_array().map(|a| a.iter().filter_map(|s| s["name"].as_str()).collect()).unwrap_or_default();
     r.set(
-        "3 the canvas state answers its skin; list, use and add are unknown verbs, delete is the canvas's system verb (bad_arg); nothing changes",
-        g(info, "3_get").get("skin").is_some()
-            && refused.len() == 4
+        "3 the skin agent answers its stock skins; skin, list, use and add are unknown verbs of the canvas, delete is its system verb (bad_arg); nothing changes",
+        stock == ["day", "dark", "glass"]
+            && refused.len() == 5
             && refused.iter().all(|(k, v)| if k == "delete" { v == "bad_arg" } else { v == "unhandled" })
             && g(info, "3_unchanged") == &json!(true),
     );
     let rec = g(info, "4_record");
-    r.set("4 the skin record holds no skin choice", rec.get("skin").is_some_and(Value::is_null));
+    r.set("4 the skin agent's record picks no skin", rec.get("skin").is_some_and(Value::is_null));
     r.set(
         "6 native: glass, a transparent page, translucent bezels, no background drawn, its record kept, the terminal's glass fg",
         g(info, "6_skin") == "glass"
@@ -161,7 +154,7 @@ fn score(info: &Map<String, Value>, r: &mut Checks, fit: bool) {
             && g(info, "6_body") == "rgba(0, 0, 0, 0)"
             && alpha(g(info, "6_bezel")) < 0.6
             && g(info, "6_drawn") == "none"
-            && g(info, "6_bg_record").as_i64().unwrap_or(0) > 0
+            && g(info, "6_bg_record") == BG
             && term("6_term_fg", "#ececec"),
     );
 }
@@ -186,8 +179,8 @@ async fn pass(ctx: &Ctx, fit: bool) -> Result<Outcome> {
         rig.place(CANVAS, &terminal(), 520, 120, 360, 220).await?;
         let start = rig.cell_call(CELL, json!({"type": "start", "pty": {"cols": 80, "rows": 24}})).await?;
         info.insert("start".into(), start);
-        // the background's source is the canvas's state: check 6 reads it back
-        info.insert("bg_set".into(), rig.page_call(CANVAS, CANVAS, json!({"type": "bg", "source": BG})).await?);
+        // the background is picked by name on the background agent: check 6 reads its record back
+        info.insert("bg_set".into(), rig.page_call(CANVAS, "kernel", json!({"type": "update_agent", "id": BACKGROUND, "background": BG})).await?);
         run(&mut rig, &mut info, fit).await
     }
     .await;
@@ -210,7 +203,7 @@ mod tests {
             ("6_body", json!("rgba(0, 0, 0, 0)")),
             ("6_bezel", json!("rgba(15, 15, 25, 0.4)")),
             ("6_drawn", json!("none")),
-            ("6_bg_record", json!(10)),
+            ("6_bg_record", json!(BG)),
             ("6_term_fg", json!("#ececec")),
         ] {
             m.insert(k.into(), v);

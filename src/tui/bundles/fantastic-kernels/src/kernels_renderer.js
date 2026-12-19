@@ -1,9 +1,11 @@
+import { ViewModel, computed, signal, view } from "@fantastic/client/vm.js";
+
 // THE KERNEL LIST'S RENDERER (`kernels.tools`, #871): the left rail of the sidebar — this kernel
-// first (highlighted), then each connected kernel. A plain ES module the page mounts
-// (`export function mount(ctx)`, no imports, no build): its DOM lives in the frame's shadow root.
-// ONE MODEL: the list is its agent's (`ctx.reflect`, read again with `ctx.agent.reflect()`), read
-// again when the agent says a kernel came or went (`tree_changed`, `ctx.agent.on`). It says to its
-// host, on the page bus, topic `sidebar`: `select_kernel {guid}` (`from` is this agent).
+// first (highlighted), then each connected kernel. ONE served file (`export function mount(ctx)`):
+// its DOM lives in the frame's shadow root. MVVM (#1100): `KernelsVM` holds the list, its agent's
+// (`ctx.reflect`, read again with the agent's `reflect`), read again when the agent says a kernel
+// came or went (`tree_changed`); `render` draws it. It says to its host, on the page bus, topic
+// `sidebar`: `select_kernel {guid}` (`from` is this agent).
 
 var TOPIC = "sidebar";
 
@@ -28,16 +30,15 @@ button:focus-visible{outline:2px solid var(--fc-color-accent-base);outline-offse
 }
 `;
 
-// pure
-function shortGuid(g) { return String(g == null ? "" : g).slice(0, 6); }
-function markOf(name) {
+export function shortGuid(g) { return String(g == null ? "" : g).slice(0, 6); }
+export function markOf(name) {
   var words = String(name == null ? "" : name).split(/[^A-Za-z0-9]+/).filter(function (w) { return w !== ""; });
   if (words.length > 1) return words[0].charAt(0) + words[1].charAt(0);
   return (words[0] || "").slice(0, 2) || "?";
 }
 // the list as its agent holds it (its reflect's `kernels`): this kernel first {guid, name, here},
 // then each connected kernel {guid, via}; a row with no guid is no kernel
-function kernelRows(list) {
+export function kernelRows(list) {
   var rows = [];
   (Array.isArray(list) ? list : []).forEach(function (k) {
     if (!k || typeof k !== "object") return;
@@ -48,39 +49,69 @@ function kernelRows(list) {
   });
   return rows;
 }
-// end pure
 
 // THE PARTS this renderer draws (`data-part`, #921): the list, and a row per kernel keyed by
 // its guid (`here` for this kernel).
 var PARTS = ["kernels-list", "kernel:"];
+
+//   inputs     kernels (its agent's `kernels`)
+//   outputs    rows (`kernelRows`)
+//   commands   read(), selectKernel(guid)
+//   services   agent (ctx.agent: reflect, on), bus (ctx.bus: post), id
+export class KernelsVM extends ViewModel {
+  kernels = signal([]);
+  rows = computed(() => kernelRows(this.kernels.value));
+
+  constructor({ agent, bus, id, kernels = [] }) {
+    super();
+    this.agent = agent;
+    this.bus = bus;
+    this.id = id;
+    this.kernels.value = Array.isArray(kernels) ? kernels : [];
+    var off = agent.on((ev) => {
+      if (ev && ev.type === "tree_changed") this.read();
+    });
+    if (typeof off === "function") this.own(off);
+    this.read();
+  }
+
+  /** The agent's list again; a read with no list keeps the one it has. */
+  read() {
+    return Promise.resolve(this.agent.reflect()).then(
+      (r) => {
+        if (!this.disposed && r && typeof r === "object" && Array.isArray(r.kernels)) this.kernels.value = r.kernels;
+      },
+      function () {},
+    );
+  }
+
+  /** Say to the host to switch to the connected kernel `guid`. */
+  selectKernel(guid) {
+    try {
+      this.bus.post(TOPIC, { from: this.id, type: "select_kernel", guid: guid });
+    } catch (e) {}
+  }
+}
+
+/** The view: the rail `strip` drawn from `vm.rows`; a connected kernel's click is `selectKernel`. */
+export function render(strip, vm) {
+  function el(tag, cls, text) { var e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
+  strip.textContent = "";
+  vm.rows.value.forEach(function (k) {
+    var b = el("button", "k hov" + (k.here ? " here" : ""));
+    b.type = "button"; b.dataset.part = "kernel:" + k.key; b.setAttribute("aria-label", k.here ? k.name : "Kernel " + k.name + (k.via ? " via " + k.via : ""));
+    b.appendChild(el("span", "mark", k.mark)); b.appendChild(el("span", "nm", k.name));
+    if (!k.here) b.addEventListener("click", function () { vm.selectKernel(k.guid); });
+    strip.appendChild(b);
+  });
+}
 
 export function mount(ctx) {
   var style = document.createElement("style");
   style.textContent = (typeof ctx.page.skin === "string" ? ctx.page.skin + "\n" : "") + STYLE;
   ctx.root.appendChild(style);
   ctx.body.innerHTML = '<nav class="rail" id="strip" data-part="kernels-list" aria-label="Kernels"></nav>';
-  var ME = ctx.id;
-  var list = ctx.reflect && Array.isArray(ctx.reflect.kernels) ? ctx.reflect.kernels : [];
-  function el(tag, cls, text) { var e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
-  function post(msg) { try { ctx.bus.post(TOPIC, Object.assign({ from: ME }, msg)); } catch (e) {} }
-  function paint() {
-    var host = ctx.root.getElementById("strip"); host.textContent = "";
-    kernelRows(list).forEach(function (k) {
-      var b = el("button", "k hov" + (k.here ? " here" : ""));
-      b.type = "button"; b.dataset.part = "kernel:" + k.key; b.setAttribute("aria-label", k.here ? k.name : "Kernel " + k.name + (k.via ? " via " + k.via : ""));
-      b.appendChild(el("span", "mark", k.mark)); b.appendChild(el("span", "nm", k.name));
-      if (!k.here) b.addEventListener("click", function () { post({ type: "select_kernel", guid: k.guid }); });
-      host.appendChild(b);
-    });
-  }
-  function read() {
-    return Promise.resolve(ctx.agent.reflect()).then(function (r) {
-      if (r && typeof r === "object" && Array.isArray(r.kernels)) list = r.kernels;
-      paint();
-    }, paint);
-  }
-  var off = ctx.agent.on(function (ev) { if (ev && ev.type === "tree_changed") read(); });
-  paint();
-  read();
-  return function () { if (typeof off === "function") off(); };
+  var vm = new KernelsVM({ agent: ctx.agent, bus: ctx.bus, id: ctx.id, kernels: ctx.reflect && ctx.reflect.kernels });
+  var off = view(ctx.root.getElementById("strip"), vm, render);
+  return function () { off(); vm.dispose(); };
 }

@@ -1379,10 +1379,7 @@ mod tests {
         let s = UserStore::new(Ok(h.clone()), h.parent().unwrap().join("p"));
         let src = Handler::renderer(&s, &Map::new()).expect("a renderer");
         assert!(src.contains("export function mount(ctx)"), "{src}");
-        assert!(
-            src.contains("ctx.agent.call("),
-            "it calls its own verbs: {src}"
-        );
+        assert!(src.contains("agent.call("), "it calls its own verbs: {src}");
     }
 
     #[tokio::test]

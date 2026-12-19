@@ -144,6 +144,13 @@ fn registry_with(state: &std::path::Path, extras: &[crate::Extra]) -> BundleRegi
         fantastic_view_group::HANDLER_MODULE,
         fantastic_view_group::ViewGroupBundle,
     );
+    // THE PAGE'S SKIN AND BACKGROUND (#845): one agent each, the stock list theirs, the
+    // one shown picked by name in the record (the blueprint's `skin` and `background`).
+    reg.register(fantastic_skin::HANDLER_MODULE, fantastic_skin::SkinBundle);
+    reg.register(
+        fantastic_background::HANDLER_MODULE,
+        fantastic_background::BackgroundBundle,
+    );
     // THE CANVAS, host side: its node `canvas_root` — creates and deletes its
     // the cells' backends and spawns AI cells from the user's
     // saved set-ups (`kern/backend`).
@@ -829,6 +836,8 @@ mod tests {
             "ram_store.tools",
             "user_store.tools",
             "canvas.tools",
+            "skin.tools",
+            "background.tools",
             "exec_bridge.tools",
             "user.tools",
             "web_mcp.tools",

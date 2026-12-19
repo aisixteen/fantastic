@@ -379,29 +379,11 @@ fn sources(name: &str) -> Vec<String> {
 fn the_build_is_offline() {
     let text = manifest_text();
     let code = uncommented(&text);
-    // only the esbuild module (Go fetches the pinned toolchain and module) has the network
+    // no module has the network: no --share=network in build-args
     assert_eq!(
-        code.matches("build-args").count(),
-        1,
-        "one module has build-args"
-    );
-    let (esb, rest) = code.split_once("- name: fantastic").unwrap();
-    assert!(
-        esb.contains("build-args"),
-        "the esbuild module, before fantastic, is the networked one"
-    );
-    assert_eq!(
-        named(rest, &["build-args"]),
+        named(&code, &["build-args"]),
         Vec::<&str>::new(),
-        "no network for the fantastic build: no --share=network in build-args"
-    );
-    assert!(esb.contains("go install github.com/evanw/esbuild/cmd/esbuild@v0.25.0"));
-    assert!(esb.contains("GOTOOLCHAIN=go1.23.4"));
-    // the Go module cache is read-only by default; flatpak-builder could not remove the build dir (CI run 41213633505)
-    assert!(esb.contains("-modcacherw"));
-    assert!(
-        rest.contains("tools/esbuild/linux-x64/esbuild"),
-        "fantastic gets the staged esbuild"
+        "no module has build-args"
     );
     let cargo_build = re(r"\bcargo\b.*\bbuild\b");
     let cargo_lines: Vec<&str> = code.lines().filter(|l| cargo_build.is_match(l)).collect();
@@ -433,60 +415,6 @@ fn the_build_is_offline() {
     );
     assert!(app.iter().any(|d| d.contains("tauri-2.12.1")));
     assert!(!cli.iter().any(|d| d.contains("tauri-2.12.1")));
-}
-
-fn go_env(text: &str) -> Vec<(String, String)> {
-    re(r"(?m)^\s*(GOPATH|GOMODCACHE|GOCACHE):\s*(\S+)\s*$")
-        .captures_iter(&uncommented(text))
-        .map(|m| (m[1].to_string(), m[2].to_string()))
-        .collect()
-}
-
-#[test]
-fn the_esbuild_go_cache_is_outside_the_build_dir() {
-    // Go extracts the GOTOOLCHAIN download read-only into GOMODCACHE ($GOPATH/pkg/mod); under
-    // /run/build/<module> that is flatpak-builder's build dir and it cannot remove it
-    // (unlinkat(VERSION): Permission denied, CI run 41214841446). -modcacherw does not cover it.
-    let code = uncommented(&manifest_text());
-    let (esb, _) = code.split_once("- name: fantastic").unwrap();
-    let env: HashMap<String, String> = go_env(esb).into_iter().collect();
-    for key in ["GOPATH", "GOCACHE"] {
-        let v = env
-            .get(key)
-            .unwrap_or_else(|| panic!("{key} is set for the esbuild module"));
-        assert!(
-            !v.starts_with("/run/build/"),
-            "{key}={v} is inside the build dir"
-        );
-        assert!(
-            v.starts_with("/tmp/"),
-            "{key}={v} lives in the sandbox /tmp"
-        );
-    }
-}
-
-#[test]
-fn the_esbuild_go_cache_is_in_no_module_build_dir() {
-    let found = go_env(&manifest_text());
-    assert!(!found.is_empty(), "the Go cache locations are set");
-    for (key, value) in found {
-        assert!(!value.contains("/run/build/"), "{key}");
-        assert!(!value.contains(".flatpak-builder"), "{key}");
-    }
-}
-
-#[test]
-fn the_esbuild_module_is_not_stripped() {
-    // flatpak-builder strips the staged binary, its sha256 then no longer matches SHA256SUMS
-    let text = manifest_text();
-    let esb =
-        &text[text.find("  - name: esbuild").unwrap()..text.find("  - name: fantastic").unwrap()];
-    let body = uncommented(esb);
-    // `strip` is a build-options key; at module level flatpak-builder ignores it (run 41217757747)
-    assert!(re(r"(?m)^      strip: false$").is_match(&body));
-    assert!(re(r"(?m)^      no-debuginfo: true$").is_match(&body));
-    assert!(re(r"(?m)^      no-debuginfo-compression: true$").is_match(&body));
-    assert!(!re(r"(?m)^    strip:").is_match(&body));
 }
 
 #[test]

@@ -1,0 +1,281 @@
+import { FANTASTIC_DEBUG } from "../../debug.js";
+import { view } from "../../client/vm.js";
+import { WatchHub, agentBridge, agentChanges } from "../files/file_bridge.js";
+import { filesVM } from "../files/files_deps.js";
+import { langOf, tokens } from "./highlight.js";
+import { renderMarkdown } from "./markdown.js";
+import { PreviewVM } from "./preview_vm.js";
+import { ensurePreviewStyle } from "./styles.js";
+
+// THE PREVIEWER as a page service (`ctx.page.preview(ctx, o)`, waves §7): a file
+// agent's renderer (`file_bridge.tools`, `view: file`) gets a file or the live agent
+// drawn in its shadow root. It follows the file tree's selection or is pinned to
+// one path, shows text highlighted (and live from disk) and Markdown rendered. It is
+// READ ONLY: images and PDFs are shown as their card, a large file a page of lines
+// at a time. Every read and watch is a verb of the renderer's own agent. `preview_vm.js` holds the
+// state (the ONE shared preview: the file renderer and the tree's selection reach it through
+// `ctx.page.preview`); this draws it and calls its commands.
+//
+//   o.pinned    the path it shows (absent: it follows the file tree's selection)
+//   o.state     a {follow, pinned, mode, path} to bring back
+//   o.persist   called with that state whenever it changes (the renderer keeps it)
+
+const KIND = { kw: "kw", str: "str", com: "com", num: "num", type: "type", punct: "punct" };
+
+/** Highlighted source as nodes: spans of the token classes, the text exactly as given. */
+function highlighted(src, name, into) {
+  const toks = tokens(src, langOf(name));
+  const frag = document.createDocumentFragment();
+  for (const t of toks) {
+    const k = KIND[t.k];
+    if (k === undefined) {
+      frag.appendChild(document.createTextNode(t.t));
+    } else {
+      const s = document.createElement("span");
+      s.className = `tk-${k}`;
+      s.textContent = t.t;
+      frag.appendChild(s);
+    }
+  }
+  // a final newline keeps the last (empty) line's height
+  frag.appendChild(document.createTextNode("\n"));
+  into.replaceChildren(frag);
+}
+
+const gutterOf = (text) => Array.from({ length: text.split("\n").length }, (_, i) => String(i + 1)).join("\n");
+
+/** The parts the preview draws (`data-part`, #921): the text of the file it shows. */
+export const PARTS = ["preview-code"];
+
+/** Draw `vm`'s bar, note and body into `h` (again on every change of a signal they read). */
+function render(h, vm) {
+  const bar = vm.header.value;
+  h.title.textContent = bar.title;
+  h.title.title = bar.hint;
+  h.kind.hidden = bar.hidden;
+  h.kind.textContent = bar.kind;
+  h.head.hidden = bar.hidden;
+  h.glyph.textContent = bar.glyph;
+  h.nameEl.textContent = bar.name;
+  h.metaEl.textContent = bar.meta;
+  if (bar.live) {
+    const s = document.createElement("span");
+    s.className = "pv-live";
+    s.textContent = " · live";
+    h.title.appendChild(s);
+  }
+  for (const c of [...h.bar.querySelectorAll(".pv-chip")]) c.remove();
+  if (bar.modeChip !== null) chip(h.bar, bar.modeChip.text, bar.modeChip.title, () => void vm.toggleMode());
+  chip(h.bar, "Pin", bar.pinned ? "pinned: click to follow the tree again" : "pin this preview to what it shows", () => void vm.togglePin(), bar.pinned ? "active" : "");
+  if (bar.sourceChip !== null) chip(h.bar, "Source", "show the Markdown source", () => vm.setSource(!bar.sourceChip.active), bar.sourceChip.active ? "active" : "");
+  const n = vm.note.value;
+  h.note.hidden = n === null || n === "";
+  h.note.textContent = n ?? "";
+  const b = vm.body.value;
+  // a body already drawn for the same shown thing stays (the body model is made again only when it changes)
+  if (h.drawn !== b) {
+    h.drawn = b;
+    h.free();
+    drawBody(h, vm, b);
+  }
+}
+
+function chip(parent, text, title, onClick, cls = "") {
+  const b = document.createElement("button");
+  b.type = "button";
+  b.className = `pv-chip ${cls}`.trim();
+  b.textContent = text;
+  b.title = title;
+  b.addEventListener("click", (e) => {
+    e.stopPropagation();
+    onClick();
+  });
+  parent.appendChild(b);
+  return b;
+}
+
+function message(body, cls, text) {
+  const p = document.createElement("div");
+  p.className = cls;
+  p.textContent = text;
+  body.replaceChildren(p);
+}
+
+function card(body, lines) {
+  const c = document.createElement("div");
+  c.className = "pv-card";
+  lines.forEach((l, i) => {
+    const p = document.createElement("div");
+    if (i === 0) p.className = "big";
+    p.textContent = l;
+    c.appendChild(p);
+  });
+  body.replaceChildren(c);
+}
+
+function textBody(body, b) {
+  const scroll = document.createElement("div");
+  scroll.className = "pv-scroll";
+  const gutter = document.createElement("pre");
+  gutter.className = "pv-gutter";
+  const stack = document.createElement("div");
+  stack.className = "pv-stack";
+  const code = document.createElement("pre");
+  code.className = "pv-code";
+  code.dataset["part"] = "preview-code";
+  stack.appendChild(code);
+  scroll.append(gutter, stack);
+  gutter.textContent = gutterOf(b.text);
+  if (b.big) code.textContent = `${b.text}\n`;
+  else highlighted(b.text, b.name, code);
+  body.replaceChildren(scroll);
+}
+
+function largeBody(body, vm, b) {
+  const pager = document.createElement("div");
+  pager.className = "pv-pager";
+  const prev = chip(pager, "‹ prev", b.prev.title, () => void vm.page(b.prev.to), b.prev.off ? "off" : "");
+  const lbl = document.createElement("span");
+  lbl.textContent = b.label;
+  const next = chip(pager, "next ›", b.next.title, () => void vm.page(b.next.to), b.next.off ? "off" : "");
+  pager.replaceChildren(prev, lbl, next);
+  const scroll = document.createElement("div");
+  scroll.className = "pv-scroll";
+  scroll.style.gridTemplateColumns = "1fr";
+  const pre = document.createElement("pre");
+  pre.className = "pv-code";
+  pre.dataset["part"] = "preview-code";
+  pre.textContent = b.text;
+  scroll.appendChild(pre);
+  body.replaceChildren(pager, scroll);
+}
+
+function dirBody(body, b) {
+  const wrap = document.createElement("div");
+  wrap.className = "pv-dir";
+  for (const r of b.rows) {
+    const row = document.createElement("div");
+    row.className = "e";
+    const n = document.createElement("span");
+    n.className = "n";
+    n.textContent = r.name;
+    const s = document.createElement("span");
+    s.className = "s";
+    s.textContent = r.size;
+    row.append(n, s);
+    wrap.appendChild(row);
+  }
+  body.replaceChildren(wrap);
+}
+
+/** The live agent in the body: mounted by the page; one with no view of its own shows its name card. */
+function agentBody(h, vm, b, mountAgentView, id) {
+  const host = document.createElement("div");
+  host.className = "pv-agent";
+  h.body.replaceChildren(host);
+  // the preview moved on while it mounted
+  const moved = () => !vm.showsAgent(b.agent) || !host.isConnected;
+  void mountAgentView(b.agent, host, `${id}:${b.agent}`).then(
+    (m) => (moved() ? m.unmount() : h.keep(m)),
+    (err) => {
+      if (moved()) return;
+      const r = vm.noView(b.agent, err.message);
+      if ("error" in r) return message(h.body, "pv-error", r.error);
+      const c = document.createElement("div");
+      c.className = "pv-card";
+      const line = document.createElement("div");
+      line.className = "big";
+      const tag = document.createElement("span");
+      tag.className = "pv-chip";
+      tag.textContent = r.card.tag;
+      line.textContent = r.card.name;
+      line.append(" ", tag);
+      const sub = document.createElement("div");
+      sub.textContent = "This agent has no view of its own.";
+      c.append(line, sub);
+      host.replaceChildren(c);
+    },
+  );
+}
+
+function drawBody(h, vm, b) {
+  switch (b.k) {
+    case "message":
+      return message(h.body, b.cls, b.text);
+    case "card":
+      return card(h.body, b.lines);
+    case "dir":
+      return dirBody(h.body, b);
+    case "text":
+      return textBody(h.body, b);
+    case "large":
+      return largeBody(h.body, vm, b);
+    case "agent":
+      return agentBody(h, vm, b, h.mountAgentView, h.id);
+    case "markdown":
+      // the canvas reads text only: an image is not fetched, its alt says so
+      return h.body.replaceChildren(
+        renderMarkdown(b.ast, document, {
+          dir: b.dir,
+          open: (p) => void vm.pin(p),
+          image: (img) => {
+            img.alt = `${img.alt} (not shown: the canvas reads files as text)`;
+          },
+        }),
+      );
+  }
+}
+
+export function mountPreview(ctx, o = {}) {
+  const files = filesVM("preview_view");
+  ensurePreviewStyle(ctx.body);
+  files.ensureRoster();
+  const bridge = agentBridge(ctx.agent);
+  const saved = o["state"] ?? {};
+  const pinnedPath = typeof o["pinned"] === "string" ? o["pinned"] : saved.pinned;
+  const vm = new PreviewVM({
+    bridge,
+    hub: new WatchHub(bridge, agentChanges(ctx.agent)),
+    selfId: ctx.id,
+    persist: typeof o["persist"] === "function" ? o["persist"] : () => {},
+    files,
+    state: { ...saved, ...(typeof pinnedPath === "string" ? { pinned: pinnedPath } : {}) },
+  });
+
+  const el = document.createElement("div");
+  el.className = "preview-view";
+  el.innerHTML = `<div class="pv-bar"><span class="pv-title"></span><span class="pv-kind"></span></div><div class="pv-head"><span class="pv-glyph" aria-hidden="true"></span><h1 class="pv-name"></h1><span class="pv-meta"></span></div><div class="pv-note" role="status" hidden></div><div class="pv-body"></div>`;
+  ctx.body.appendChild(el);
+  let agentHandle = null;
+  const h = {
+    bar: el.querySelector(".pv-bar"),
+    title: el.querySelector(".pv-title"),
+    kind: el.querySelector(".pv-kind"),
+    head: el.querySelector(".pv-head"),
+    glyph: el.querySelector(".pv-glyph"),
+    nameEl: el.querySelector(".pv-name"),
+    metaEl: el.querySelector(".pv-meta"),
+    note: el.querySelector(".pv-note"),
+    body: el.querySelector(".pv-body"),
+    drawn: null,
+    id: ctx.id,
+    mountAgentView: files.need("preview_view").mountAgentView,
+    keep: (m) => {
+      agentHandle = m;
+    },
+    free: () => {
+      agentHandle?.unmount();
+      agentHandle = null;
+    },
+  };
+  const offView = view(h, vm, render);
+  // the debug page hook's `open_files` (#922): debug builds only
+  const offShown = FANTASTIC_DEBUG ? files.showing(ctx.id, () => ({ cell: ctx.id, path: vm.path, follow: "follow" in vm.binding.value })) : () => {};
+  return () => {
+    offShown();
+    offView();
+    vm.dispose();
+    h.free();
+    el.remove();
+  };
+}

@@ -219,8 +219,8 @@ From crates.io:
 cargo install fantastic --locked
 ```
 
-This needs Rust ≥ 1.88 and a C compiler. The package carries the canvas page
-prebuilt, so no Go is needed. Its default features are `vllm`, `ollama`,
+This needs Rust ≥ 1.88 and a C compiler. The package carries the canvas page,
+plain JS embedded as it is written. Its default features are `vllm`, `ollama`,
 `responses` and `anthropic`; pick a subset with
 `--no-default-features --features <list>` (with none, the binary has no AI backend).
 
@@ -231,10 +231,8 @@ cargo install --locked --git https://github.com/aisixteen/fantastic fantastic-tu
   --features vllm,ollama,responses,anthropic
 ```
 
-This builds the source tree, which packs the canvas page at build time, so it also
-needs **Go ≥ 1.21**: the page is packed with a pinned esbuild, which the build
-compiles once from pinned source and verifies by sha256
-([`src/tui/web/canvas/tools/esbuild/`](src/tui/web/canvas/tools/esbuild/README.md)).
+This builds the source tree; the canvas page is plain JS, embedded in the binary
+as it is written, with no bundler and no other toolchain.
 Drop `--features` you don't need; with none, the binary has no AI backend.
 
 ### Run from source

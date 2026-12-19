@@ -1,0 +1,153 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { MailVM, badgeOf, mount, rereadOf } from "../../../../lib/rust/crates/bundles/fantastic-mail/src/mail_renderer.js";
+import { fakeAgent, fakeKernel, flush } from "./testkit.js";
+
+// THE MAIL VIEW-MODEL (#1100): the account's plain reflect, each mailbox's unseen count by its own
+// `list`, the waiting sends by `inquiries`, and a re-read of only what a published event names.
+// No DOM for the view-model.
+
+const REFLECT = {
+  account: "me@example.org",
+  login: "password",
+  mailboxes: ["INBOX", "Archive"],
+  recent_sends: [
+    { subject: "first", ts: 1, to: ["a@example.org"], approved_by: "person" },
+    { subject: "", ts: "x", to: [] },
+  ],
+};
+
+const make = (over = {}) => {
+  const state = { reflect: REFLECT, unseen: { INBOX: 3, Archive: 0 }, inquiries: [] };
+  Object.assign(state, over);
+  const kernel = fakeKernel({
+    replies: {
+      reflect: () => state.reflect,
+      list: (_t, p) => ({ messages: new Array(state.unseen[p.mailbox]).fill({}) }),
+      inquiries: () => ({ inquiries: state.inquiries }),
+    },
+  });
+  const vm = new MailVM({ agent: fakeAgent(kernel, "mail"), id: "mail" });
+  return { kernel, vm, state };
+};
+
+test("the account, its mailboxes with their unseen counts, the sends (newest first)", async () => {
+  const { kernel, vm } = make();
+  await flush();
+  const s = vm.shown.value;
+  assert.equal(s.name, "me@example.org");
+  assert.equal(s.login, "sign-in: password");
+  assert.deepEqual(s.boxes, [
+    { name: "INBOX", text: "3 unseen", cls: "badge new" },
+    { name: "Archive", text: "0 unseen", cls: "badge" },
+  ]);
+  assert.deepEqual(s.sends.map((x) => x.subject), ["(no subject)", "first"]);
+  assert.equal(s.sends[1].to, "to a@example.org · approved by person");
+  assert.equal(s.sends[0].when, "");
+  assert.deepEqual(s.pending, []);
+  assert.deepEqual(kernel.sent("mail", "list"), [
+    { type: "list", mailbox: "INBOX", unseen: true, limit: 100 },
+    { type: "list", mailbox: "Archive", unseen: true, limit: 100 },
+  ]);
+  assert.deepEqual(kernel.sent("mail", "reflect"), [{ type: "reflect" }]);
+});
+
+test("the badge: a hundred is '100+', an unreadable box is unavailable", () => {
+  assert.deepEqual(badgeOf(undefined), { text: "…", cls: "badge" });
+  assert.deepEqual(badgeOf(100), { text: "100+ unseen", cls: "badge new" });
+  assert.deepEqual(badgeOf(null), { text: "unavailable", cls: "badge err" });
+  assert.deepEqual(badgeOf("down"), { text: "unavailable", cls: "badge" });
+});
+
+test("an event names what is read again: sent, marked, inquiry of this agent; nothing else", () => {
+  assert.equal(rereadOf({ type: "sent", message_id: "m" }, "mail"), "sends");
+  assert.equal(rereadOf({ type: "sent" }, "mail"), "");
+  assert.equal(rereadOf({ type: "marked", mailbox: "INBOX" }, "mail"), "box");
+  assert.equal(rereadOf({ type: "inquiry_opened", holder: "mail" }, "mail"), "pending");
+  assert.equal(rereadOf({ type: "inquiry_closed", holder: "other" }, "mail"), "");
+  assert.equal(rereadOf({ type: "sent", message_id: "m", error: "x" }, "mail"), "");
+  assert.equal(rereadOf(null, "mail"), "");
+});
+
+test("a marked message reads that box's count only; a send reads the reflect only; an inquiry reads inquiries only", async () => {
+  const { kernel, vm, state } = make();
+  await flush();
+  const mark = kernel.calls.length;
+  state.unseen.INBOX = 1;
+  kernel.emit("mail", { type: "marked", mailbox: "INBOX" });
+  await flush();
+  assert.deepEqual(kernel.calls.slice(mark).map((c) => c.payload.type), ["list"]);
+  assert.equal(vm.shown.value.boxes[0].text, "1 unseen");
+  kernel.emit("mail", { type: "marked", mailbox: "Elsewhere" });
+  await flush();
+  assert.equal(kernel.calls.length, mark + 1, "a box the view does not list is not counted");
+
+  state.reflect = { ...REFLECT, recent_sends: [{ subject: "second", ts: 2, to: ["b"], approved_by: "p" }] };
+  kernel.emit("mail", { type: "sent", message_id: "m2" });
+  await flush();
+  assert.deepEqual(vm.shown.value.sends.map((x) => x.subject), ["second"]);
+  assert.equal(vm.shown.value.boxes[0].text, "1 unseen", "the counts stay");
+
+  state.inquiries = [{ re: "r1", text: "send it?" }];
+  const before = kernel.calls.length;
+  kernel.emit("mail", { type: "inquiry_opened", holder: "mail" });
+  await flush();
+  assert.deepEqual(kernel.calls.slice(before).map((c) => c.payload.type), ["inquiries"]);
+  assert.deepEqual(vm.shown.value.pending, [{ re: "re r1", text: "send it?" }]);
+});
+
+test("a failed reflect shows the agent's id only; a late reply after dispose changes nothing", async () => {
+  const kernel = fakeKernel({ replies: { reflect: () => Promise.reject(new Error("x")) } });
+  const vm = new MailVM({ agent: fakeAgent(kernel, "mail"), id: "mail" });
+  await flush();
+  assert.deepEqual(vm.shown.value, { failed: true, name: "mail" });
+  const k2 = fakeKernel();
+  const v2 = new MailVM({ agent: fakeAgent(k2, "mail"), id: "mail" });
+  v2.dispose();
+  assert.equal(k2.watching("mail"), 0);
+  k2.resolve("reflect", REFLECT);
+  await flush();
+  assert.equal(v2.shown.value, null);
+});
+
+class El {
+  children = [];
+  className = "";
+  textContent = "";
+  id = "";
+  appendChild(c) {
+    this.children.push(c);
+    return c;
+  }
+  append(...cs) {
+    this.children.push(...cs);
+  }
+  replaceChildren() {
+    this.children = [];
+  }
+  remove() {}
+}
+const ids = (el, out = {}) => {
+  if (typeof el === "string") return out;
+  if (el.id) out[el.id] = el;
+  for (const c of el.children) ids(c, out);
+  return out;
+};
+
+test("mount draws the parts by their ids and unmounting ends the watch", async () => {
+  const k = fakeKernel({ replies: { reflect: REFLECT, list: { messages: [{}] }, inquiries: { inquiries: [] } } });
+  const body = new El();
+  globalThis.document = { createElement: () => new El() };
+  try {
+    const unmount = mount({ root: new El(), body, id: "mail", agent: fakeAgent(k, "mail") });
+    await flush();
+    const parts = ids(body);
+    assert.equal(parts.name.children[0], "me@example.org");
+    assert.equal(parts.boxes.children.length, 2);
+    assert.equal(parts.sends.children.length, 2);
+    unmount();
+    assert.equal(k.watching("mail"), 0);
+  } finally {
+    delete globalThis.document;
+  }
+});

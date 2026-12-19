@@ -102,32 +102,32 @@ fn the_parts_the_driver_addresses_are_declared_by_their_renderers() {
             );
         }
     }
-    let canvas = std::fs::read_to_string(repo().join(PAGE_PARTS[0].0)).expect("canvas.ts");
+    let canvas = std::fs::read_to_string(repo().join(PAGE_PARTS[0].0)).expect("canvas.js");
     let have = declared(&canvas);
     for c in FRAME_CONTROLS {
         assert!(
             have.iter().any(|d| d == c),
-            "canvas.ts does not declare the control {c:?}"
+            "canvas.js does not declare the control {c:?}"
         );
     }
 }
 
 #[test]
 fn the_frame_controls_the_driver_reads_pressed_are_set_pressed_by_the_page() {
-    // Cell::pressed reads `aria-pressed` on min and max; canvas.ts sets it from the plan's `pressedOf`
-    let canvas = std::fs::read_to_string(repo().join(PAGE_PARTS[0].0)).expect("canvas.ts");
+    // Cell::pressed reads `aria-pressed` on min and max; canvas.js sets it from the plan's `pressedOf`
+    let canvas = std::fs::read_to_string(repo().join(PAGE_PARTS[0].0)).expect("canvas.js");
     assert!(
         canvas.contains("for (const [part, on] of pressedOf(v))")
             && canvas.contains(r#"setAttribute("aria-pressed", String(on))"#),
-        "canvas.ts binds pressedOf to aria-pressed"
+        "canvas.js binds pressedOf to aria-pressed"
     );
     let state = std::fs::read_to_string(
-        repo().join("src/tui/web/canvas/src/bundles/canvas/canvas_state.ts"),
+        repo().join("src/tui/web/canvas/src/bundles/canvas/canvas_state.js"),
     )
-    .expect("canvas_state.ts");
+    .expect("canvas_state.js");
     let at = state
         .find("export const pressedOf")
-        .expect("canvas_state.ts declares pressedOf");
+        .expect("canvas_state.js declares pressedOf");
     let decl = &state[at..at + state[at..].find("];").expect("pressedOf closes")];
     for c in ["min", "max"] {
         assert!(FRAME_CONTROLS.contains(&c), "{c} is a frame control");

@@ -1,5 +1,5 @@
 //! THE DEBUG PAGE HOOK from a probe (#922): `window.__fantastic` on the canvas page of a DEBUG
-//! build (`src/tui/web/canvas/src/bundles/canvas/page_hook.ts`). [`state`] reads the page's
+//! build (`src/tui/web/canvas/src/bundles/canvas/page_hook.js`). [`state`] reads the page's
 //! semantic state (selected agent, view mode, cells and their agents, frames, open files, skin,
 //! viewport class); [`set`] switches skin, view mode or viewport in place and answers the state
 //! once the page has drawn two frames. A release build's page has no hook: [`release_guard`].
@@ -52,7 +52,7 @@ pub async fn state(pg: &Page) -> crate::Result<Value> {
     Ok(v)
 }
 
-/// A cell of the canvas as the hook reports it (`page_hook.ts` `HookCell`).
+/// A cell of the canvas as the hook reports it (`page_hook.js`, `pageState`'s cells).
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct HookCell {
@@ -74,7 +74,7 @@ pub struct ViewMode {
     pub shown: String,
 }
 
-/// A previewer's file (`files_deps.ts` `Shown`).
+/// A previewer's file (`preview_view.js`, what it reports through `showing`).
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct OpenFile {
@@ -92,7 +92,7 @@ pub struct Viewport {
     pub forced: bool,
 }
 
-/// THE PAGE'S SEMANTIC STATE (`page_hook.ts` `PageState`), read whole: a key the page adds or
+/// THE PAGE'S SEMANTIC STATE (`page_hook.js` `pageState`), read whole: a key the page adds or
 /// drops fails the read, so the two cannot drift apart silently.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -262,21 +262,61 @@ mod tests {
             .contains("color"));
     }
 
-    /// The keys of interface `name` in `src` (its own lines only, one key per line).
-    fn ts_keys(src: &str, name: &str) -> Vec<String> {
-        let at = src
-            .find(&format!("export interface {name} {{"))
-            .unwrap_or_else(|| panic!("no interface {name}"));
-        let body = &src[at..at + src[at..].find("\n}").expect("the interface closes")];
-        body.lines()
-            .skip(1)
-            .map(str::trim)
-            .filter(|l| !l.starts_with("/*") && !l.starts_with('*') && !l.starts_with("//"))
-            .filter_map(|l| {
-                l.split_once(':')
-                    .map(|(k, _)| k.trim_end_matches('?').to_string())
-            })
-            .collect()
+    /// The keys of the object literal the page builds: found by `anchors` in turn in `src`, the
+    /// last ending at the literal's `{`; its own keys only (a nested literal's are not), each a
+    /// `key: value` or a shorthand `key`.
+    fn literal_keys(src: &str, anchors: &[&str]) -> Vec<String> {
+        let mut at = 0;
+        for a in anchors {
+            at += src[at..]
+                .find(a)
+                .unwrap_or_else(|| panic!("no {a:?} in the page source"))
+                + a.len();
+        }
+        assert!(
+            src[..at].ends_with('{'),
+            "the last anchor ends at the literal's brace"
+        );
+        let mut keys = Vec::new();
+        let mut depth = 1;
+        let mut entry = true;
+        let mut quote: Option<char> = None;
+        let mut chars = src[at..].chars().peekable();
+        while let Some(c) = chars.next() {
+            if let Some(q) = quote {
+                if c == '\\' {
+                    chars.next();
+                } else if c == q {
+                    quote = None;
+                }
+                continue;
+            }
+            match c {
+                '"' | '\'' | '`' => quote = Some(c),
+                '{' | '(' | '[' => depth += 1,
+                '}' | ')' | ']' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        break;
+                    }
+                }
+                ',' if depth == 1 => entry = true,
+                c if depth == 1 && entry && (c.is_ascii_alphabetic() || c == '_') => {
+                    let mut key = c.to_string();
+                    while let Some(&n) = chars.peek() {
+                        if !(n.is_ascii_alphanumeric() || n == '_') {
+                            break;
+                        }
+                        key.push(n);
+                        chars.next();
+                    }
+                    keys.push(key);
+                    entry = false;
+                }
+                _ => {}
+            }
+        }
+        keys
     }
 
     #[test]
@@ -285,13 +325,13 @@ mod tests {
             .parent()
             .expect("e2e/ sits in the repo");
         let hook = std::fs::read_to_string(
-            repo.join("src/tui/web/canvas/src/bundles/canvas/page_hook.ts"),
+            repo.join("src/tui/web/canvas/src/bundles/canvas/page_hook.js"),
         )
-        .expect("page_hook.ts");
-        let files = std::fs::read_to_string(
-            repo.join("src/tui/web/canvas/src/bundles/files/files_deps.ts"),
+        .expect("page_hook.js");
+        let preview = std::fs::read_to_string(
+            repo.join("src/tui/web/canvas/src/bundles/preview/preview_view.js"),
         )
-        .expect("files_deps.ts");
+        .expect("preview_view.js");
         let state = sample();
         let keys = |v: &Value| {
             v.as_object()
@@ -300,17 +340,12 @@ mod tests {
                 .cloned()
                 .collect::<Vec<_>>()
         };
-        assert_eq!(ts_keys(&hook, "PageState"), keys(&state), "PageState");
-        assert_eq!(
-            ts_keys(&hook, "HookCell"),
-            keys(&state["cells"][0]),
-            "HookCell"
-        );
-        assert_eq!(
-            ts_keys(&files, "Shown"),
-            keys(&state["open_files"][0]),
-            "Shown"
-        );
+        let page = literal_keys(&hook, &["export function pageState(", "return {"]);
+        assert_eq!(page, keys(&state), "the page state");
+        let cell = literal_keys(&hook, &["cells: ids.map((id) => {", "return {"]);
+        assert_eq!(cell, keys(&state["cells"][0]), "a cell of the page state");
+        let shown = literal_keys(&preview, &["showing(ctx.id, () => ({"]);
+        assert_eq!(shown, keys(&state["open_files"][0]), "a previewer's file");
         // the sample is what the parser takes whole: its keys are the Rust structs' keys
         PageState::parse(&state).expect("the sample parses");
     }

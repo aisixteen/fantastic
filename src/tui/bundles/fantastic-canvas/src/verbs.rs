@@ -220,7 +220,7 @@ pub struct ConfigureMcp {
     pub key: Option<String>,
 }
 
-/// The canvas as the page draws it. Returns {canvas, display_name, cells, order, bg, skin, terminal_renderer}.
+/// The canvas as the page draws it. Returns {canvas, display_name, cells, order, terminal_renderer}.
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct State {}
@@ -289,22 +289,6 @@ pub struct Max {
     pub id: String,
 }
 
-/// Set the canvas's background. Returns {bg}.
-#[derive(Debug, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct Bg {
-    /// The background's source; absent, none.
-    pub source: Option<String>,
-}
-
-/// Set the canvas's skin. Returns {skin}.
-#[derive(Debug, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct Skin {
-    /// The skin's name; absent, the default.
-    pub name: Option<String>,
-}
-
 /// How the canvas's terminals draw. Returns {terminal_renderer}.
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -323,8 +307,6 @@ fantastic_kernel::verbs! {
     "show" => Show,
     "min" => Min,
     "max" => Max,
-    "bg" => Bg,
-    "skin" => Skin,
     "terminal_renderer" => TerminalRenderer,
     "create" => Create,
     "delete" => Delete,

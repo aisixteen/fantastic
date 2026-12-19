@@ -24,7 +24,7 @@ use std::path::PathBuf;
 pub const PROBE: Probe = Probe { id: "release_hook", endpoints: &[], roster: &[], run: |ctx| Box::pin(main(ctx)) };
 
 const CANVAS: &str = "canvas_root";
-/// The keys of the hook's `state()` (page_hook.ts `PageState`).
+/// The keys of the hook's `state()` (page_hook.js `pageState`).
 const KEYS: [&str; 8] = ["canvas", "selected", "view_mode", "cells", "frames", "open_files", "skin", "viewport"];
 
 /// Build `fantastic-tui` in `profile` (`debug` | `release`) into the e2e target, and copy it into the test's dir.

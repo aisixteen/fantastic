@@ -9,7 +9,7 @@
 //!
 //! Not covered here (#515 stays open): a live update reaching card and cell alike, the watch torn
 //! down on unembed and on cell removal, reconnect after a socket drop, and a missing grant refused
-//! with one reason. The embed-loop depth cap is a TS unit (`client_renderers.test.ts`).
+//! with one reason. The embed-loop depth cap is a JS unit (`client_renderers.test.js`).
 
 use fantastic_e2e::browser::ordered_checks::{page_errors, Checks};
 use fantastic_e2e::browser::rig::Rig;

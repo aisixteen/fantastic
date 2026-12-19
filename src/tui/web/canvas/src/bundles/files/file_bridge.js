@@ -1,0 +1,178 @@
+import { norm, parentOf, wire } from "./paths.js";
+import { WatchLedger } from "./watch_ledger.js";
+
+// THE FILE TREE'S AND THE PREVIEWER'S CLIENT of a file agent (`file_bridge.tools`):
+// list, read and the live `watch_path`, in the bridge's
+// own protocol. On the canvas page it is the renderer's own agent: every call is
+// its own verb (`ctx.agent.call`), every `changed` its event (`ctx.agent.on`).
+
+/** The bridge a renderer's file agent is: its own verbs. */
+export const agentBridge = (agent) => ({ call: (p) => agent.call(p), gone: () => agent.gone?.() === true });
+
+/** A renderer's file agent's change events (a folder view's too), as a hub's subscription. */
+export const agentChanges = (agent) => (fn) =>
+  agent.on((ev) => {
+    if (ev["type"] === "changed" || ev["type"] === "added" || ev["type"] === "removed") fn(changeOf(ev));
+  });
+
+/** A view's event as a bridge `changed`: a folder's `added|changed|removed` is the
+ *  bridge's `added|modified|deleted`, so one hub judges both the same way. */
+export function changeOf(ev) {
+  if (typeof ev["kind"] === "string") return ev;
+  const kind = ev["type"] === "added" ? "added" : ev["type"] === "removed" ? "deleted" : "modified";
+  return { ...ev, kind };
+}
+
+export const isRefusal = (r) =>
+  r !== null && typeof r === "object" && typeof r["error"] === "string";
+
+/** A refusal's one line for the screen. */
+export const said = (r) => `${r.error}${typeof r["hint"] === "string" ? ` — ${r["hint"]}` : ""}`;
+
+const PAGE_LINES = 2000;
+const TRIES = 3;
+
+/** The whole text file, paged. The `version` must be one on every page: a file that
+ *  changes mid-read is read again, up to `TRIES` times, then said so. */
+export async function readAll(b, path) {
+  for (let attempt = 0; attempt < TRIES; attempt++) {
+    const lines = [];
+    let version = null;
+    let changed = false;
+    let newline = false;
+    for (let offset = 0; ; ) {
+      const r = (await b.call({ type: "read", path: wire(path), offset, limit: PAGE_LINES }));
+      if (isRefusal(r)) return { ok: false, refusal: r };
+      const v = String(r["version"] ?? "");
+      if (version !== null && v !== version) {
+        changed = true;
+        break;
+      }
+      version = v;
+      newline = r["newline"] === true;
+      const page = Array.isArray(r["lines"]) ? (r["lines"]) : [];
+      for (const l of page) lines.push(String(l.text ?? ""));
+      if (r["eof"] === true || page.length === 0) break;
+      offset += page.length;
+    }
+    if (changed) continue;
+    return { ok: true, text: lines.join("\n") + (newline && lines.length > 0 ? "\n" : ""), version: version ?? "" };
+  }
+  return { ok: false, refusal: { error: `${path} kept changing while it was read`, reason: "changing", hint: "read it again once the writer is done" } };
+}
+
+// ─── WATCHES, ref-counted for the whole page ────────────────────────────────
+
+export class WatchHub {
+  ledger = new WatchLedger();
+  subs = new Map();
+  arming = new Map();
+  pending = new Map();
+  off = null;
+
+  bridge;
+  subscribe;
+
+  constructor(bridge, subscribe) {
+    this.bridge = bridge;
+    this.subscribe = subscribe;
+  }
+
+  /** Every path held on the bridge by this page. */
+  held() {
+    return this.ledger.held();
+  }
+
+  /** `owner` follows `path`: a folder reports its entries, a file reports itself. A refusal
+   *  (the bridge's, or no such path) is thrown, with the hold already let go. */
+  async hold(path, owner, fn) {
+    const p = norm(path);
+    let mine = this.subs.get(owner);
+    if (mine === undefined) this.subs.set(owner, (mine = new Map()));
+    mine.set(p, fn);
+    this.off ??= this.subscribe((ev) => this.onEvent(ev));
+    const act = this.ledger.acquire(p, owner);
+    try {
+      if (act === "watch") {
+        const arm = this.arm(p);
+        this.arming.set(p, arm);
+        await arm;
+      } else {
+        await this.arming.get(p); // another cell is arming it: share its outcome
+      }
+    } catch (e) {
+      this.unhold(p, owner, false); // nothing was armed: nothing to tell the bridge
+      throw e;
+    } finally {
+      if (act === "watch") this.arming.delete(p);
+    }
+  }
+
+  async arm(p) {
+    const r = await this.bridge.call({ type: "watch_path", path: wire(p) });
+    if (isRefusal(r)) throw new Error(`watch ${p || "."}: ${said(r)}`);
+  }
+
+  /** Remove `owner`'s hold on `p` from the books; the bridge is told when it was the last. */
+  unhold(p, owner, tell) {
+    this.subs.get(owner)?.delete(p);
+    if (this.subs.get(owner)?.size === 0) this.subs.delete(owner);
+    if (this.ledger.release(p, owner) === "unwatch" && tell) void this.disarm(p);
+    this.settle();
+  }
+
+  async disarm(p) {
+    if (this.bridge.gone?.() === true) return; // the agent went with its watches
+    // a watch still in flight lands first: the unwatch is sent after it, never before
+    await this.arming.get(p)?.catch(() => {});
+    if (this.bridge.gone?.() === true) return;
+    if (this.ledger.held().includes(p)) return; // held again meanwhile: its watch stays
+    const r = await this.bridge.call({ type: "unwatch_path", path: wire(p) });
+    if (isRefusal(r)) console.error(`[files] unwatch ${p || "."}: ${said(r)}`);
+  }
+
+  /** The events source ends with the last hold. */
+  settle() {
+    if (this.ledger.held().length === 0 && this.off !== null) {
+      this.off();
+      this.off = null;
+    }
+  }
+
+  drop(path, owner) {
+    this.unhold(norm(path), owner, true);
+  }
+
+  dropAll(owner) {
+    for (const p of this.ledger.releaseAll(owner)) void this.disarm(p);
+    this.subs.delete(owner);
+    this.settle();
+  }
+
+  onEvent(ev) {
+    if (typeof ev["path"] !== "string") return;
+    const path = norm(ev["path"]);
+    // events for one path within a tick are one: the last kind stands
+    const first = this.pending.size === 0;
+    this.pending.set(path, { path, kind: String(ev["kind"] ?? "modified") });
+    if (first) queueMicrotask(() => this.flush());
+  }
+
+  flush() {
+    const batch = [...this.pending.values()];
+    this.pending.clear();
+    for (const c of batch) {
+      const parent = parentOf(c.path);
+      for (const mine of [...this.subs.values()]) {
+        for (const [held, fn] of mine) {
+          if (held !== c.path && held !== parent) continue;
+          try {
+            fn(c);
+          } catch (e) {
+            console.error("[files] a change handler threw:", e);
+          }
+        }
+      }
+    }
+  }
+}

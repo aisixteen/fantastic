@@ -1,0 +1,46 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import * as api from "../../../bundles/fantastic-agents/src/agents_renderer.js";
+
+// THE AGENT LIST (#999): a repaint keeps the row the reader is looking at at the same offset.
+
+const H = 20;
+const VIEW = 100;
+
+// A scrolling box of fixed-height rows: `ids` is the list now, `build` swaps it, as the real list does.
+function fake(ids) {
+  const box = {
+    ids,
+    st: 0,
+    get scrollTop() { return this.st; },
+    set scrollTop(v) { this.st = Math.max(0, Math.min(v, this.ids.length * H - VIEW)); },
+    getBoundingClientRect() { return { top: 0 }; },
+    querySelectorAll() { return this.ids.map((id, i) => ({ dataset: { id }, getBoundingClientRect: () => ({ top: i * H - box.st }) })); },
+  };
+  return box;
+}
+const off = (box, id) => box.ids.indexOf(id) * H - box.scrollTop;
+const ids = (n) => Array.from({ length: n }, (_, i) => "r" + String(i).padStart(2, "0"));
+
+test("rows added above and below the reader's row: it stays at the same offset", () => {
+  const box = fake(ids(30));
+  box.scrollTop = 7 * H + 5; // r08 is the first row wholly in view
+  const before = off(box, "r08");
+  api.rebuilt(box, () => { box.ids = ["r00a", ...ids(30), "r99"]; });
+  assert.equal(off(box, "r08"), before);
+  api.rebuilt(box, () => { box.ids = box.ids.slice(); }); // a status change: the same rows
+  assert.equal(off(box, "r08"), before);
+});
+
+test("the anchor row removed: the nearest row above it is kept", () => {
+  const box = fake(ids(30));
+  box.scrollTop = 7 * H + 5;
+  api.rebuilt(box, () => { box.ids = ids(30).filter((i) => i !== "r08"); });
+  assert.equal(off(box, "r07"), 0);
+});
+
+test("a list at the top stays at the top when rows are added", () => {
+  const box = fake(ids(30));
+  api.rebuilt(box, () => { box.ids = ["a", "b", ...ids(30)]; });
+  assert.equal(box.scrollTop, 0);
+});

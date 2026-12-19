@@ -737,11 +737,6 @@ async fn its_boot_lists_the_servers_tools_again() {
         calls(&r.seen, "tools/list").len() > before,
         "the server was asked again"
     );
-    let renderer = crate::RENDERER;
-    assert!(
-        renderer.contains("ctx.agent.call({ type: \"boot\" })"),
-        "its ⟳ calls its own agent: {renderer}"
-    );
 }
 
 #[tokio::test]

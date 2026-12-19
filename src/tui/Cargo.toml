@@ -66,6 +66,8 @@ fantastic-user = { path = "bundles/fantastic-user" }
 fantastic-agents = { path = "bundles/fantastic-agents" }
 fantastic-kernels = { path = "bundles/fantastic-kernels" }
 fantastic-view-group = { path = "bundles/fantastic-view-group" }
+fantastic-skin = { path = "bundles/fantastic-skin" }
+fantastic-background = { path = "bundles/fantastic-background" }
 fantastic-sidebar = { path = "bundles/fantastic-sidebar" }
 # `canvas.tools` (#932, #845): the canvas node's agent, moved out of `kern/backend`.
 fantastic-canvas = { path = "bundles/fantastic-canvas" }

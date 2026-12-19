@@ -1,5 +1,5 @@
 # E48 `set_scene`
 
-Inferred from GL backgrounds and visual effects. Asked for a slow blue gradient background.
+Inferred from GL backgrounds and visual effects. Asked for the Moire scene in its Lagoon colours: the AI picks it by name on the background agent (#845), holding the one line `background: {update: [background]}`.
 
-**PASS**: the canvas's state holds a background (`bg.source`, read with `state`), the page logged no Syntax/Reference error, and the canvas agent is still `delete_lock: true`.
+**PASS**: the background agent's record picks `moire-lagoon` (read with its `reflect`), the page logged no Syntax/Reference error, and the canvas agent is still `delete_lock: true`.

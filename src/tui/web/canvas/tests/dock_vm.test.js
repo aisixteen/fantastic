@@ -1,0 +1,165 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { DockVM, GroupVM } from "../src/bundles/canvas/dock_vm.js";
+import { fakeAgent, fakeKernel, flush, memoryStorage } from "./testkit.js";
+
+// THE DOCK'S VIEW-MODEL (#1100, MVVM): the groups' layouts as the kernel says them, what a drop
+// sends, the column view's tree. The rules are `dock.test.js` and `dock_state.test.js`; here is
+// the wiring, with the services faked.
+
+const cell = (id, handler = "") => ({ id, display_name: `N${id}`, handler_module: handler, has_renderer: true, place: { x: 1, y: 2, w: 30, h: 20 } });
+const cellsOf = (...ids) => new Map(ids.map((id) => [id, cell(id, id.startsWith("g") ? "view_group.tools" : "")]));
+const tabs = (ids) => ({ kind: "tabs", active: 0, items: ids.map((id) => ({ kind: "leaf", id })) });
+
+const make = (o = {}) => {
+  const kernel = o.kernel ?? fakeKernel({ replies: { reflect: { layout: tabs(["a", "b"]) }, layout: {}, dock: {}, undock: {} } });
+  const said = [];
+  const told = [];
+  const landed = [];
+  const asked = [];
+  let cells = cellsOf("g1", "a", "b", "c");
+  const hits = o.hits ?? [];
+  const dnd = { over: (x, y) => ({ id: "t", zone: "left" }), end: () => {}, hit: () => hits.shift() ?? null };
+  const store = o.store ?? memoryStorage();
+  const vm = new DockVM({
+    ws: kernel,
+    canvas: "c0",
+    store,
+    cells: () => cells,
+    ask: async (p) => (asked.push(p), { id: "g9" }),
+    toast: (t) => said.push(t),
+    land: (items, x, y) => landed.push({ items, x, y }),
+    group: async () => ({ handler_module: "view_group.tools" }),
+    redraw: () => vm.track(cells),
+    tell: (m) => told.push(m),
+    dnd,
+  });
+  return { vm, kernel, said, told, landed, asked, store, setCells: (c) => (cells = c) };
+};
+
+test("a group's reflect is its layout; docked and marks follow, and the sidebar is told", async () => {
+  const { vm, kernel, told } = make();
+  assert.deepEqual([...vm.track(cellsOf("g1", "a", "b", "c"))], [], "no layout yet: nothing docked");
+  await flush();
+  assert.deepEqual([...vm.docked.value], [["a", "g1"], ["b", "g1"]]);
+  assert.deepEqual(vm.marks.value, { a: "g1", b: "g1" });
+  assert.deepEqual(told.at(-1), { a: "g1", b: "g1" });
+  kernel.emit("g1", { type: "layout", layout: tabs(["a", "b", "c"]) });
+  assert.deepEqual(vm.marks.value, { a: "g1", b: "g1", c: "g1" });
+  vm.dispose();
+  assert.equal(kernel.watching("g1"), 0, "dispose ends the group's watch");
+});
+
+test("a group gone from the cells is no longer watched; a member gone is swept once", async () => {
+  const { vm, kernel } = make();
+  vm.track(cellsOf("g1", "a", "b"));
+  await flush();
+  vm.track(cellsOf("g1", "a"));
+  vm.track(cellsOf("g1", "a"));
+  assert.deepEqual(kernel.sent("g1", "layout"), [{ type: "layout", layout: { kind: "leaf", id: "a" } }], "the sweep is written once");
+  vm.track(cellsOf("a"));
+  assert.equal(kernel.watching("g1"), 0);
+  assert.deepEqual([...vm.docked.value], []);
+});
+
+test("a drop on a cell of a group docks it there; a refusal is said", async () => {
+  const kernel = fakeKernel({ replies: { reflect: { layout: tabs(["a", "b"]) }, dock: { error: "no" } } });
+  const { vm, said } = make({ kernel });
+  vm.track(cellsOf("g1", "a", "b", "c"));
+  await flush();
+  await vm.drop("c", "a", "center");
+  assert.deepEqual(kernel.sent("g1", "dock"), [{ type: "dock", id: "c", target: "a", zone: "center" }]);
+  assert.deepEqual(said, ["✕ no"]);
+});
+
+test("a drop on a cell outside any group makes a group from the preset, and its layout is kept", async () => {
+  const { vm, asked, kernel } = make({ kernel: fakeKernel({ replies: { reflect: {} } }) });
+  vm.track(cellsOf("a", "c"));
+  await vm.drop("c", "a", "left");
+  assert.equal(asked.length, 1);
+  assert.equal(asked[0].type, "create");
+  assert.equal(asked[0].record.handler_module, "view_group.tools");
+  assert.deepEqual(asked[0].meta, { x: 1, y: 2, w: 30, h: 20 });
+  assert.deepEqual(vm.book.value.get("g9").items.map((x) => x.id), ["c", "a"]);
+  assert.equal(kernel.sent("g9", "reflect").length, 0, "the group is not followed before its cell exists");
+});
+
+test("a drop that fails is said, not thrown", async () => {
+  const { vm, said } = make({ kernel: fakeKernel({ replies: { reflect: {} } }) });
+  vm.track(cellsOf("a", "c"));
+  vm.group = async () => {
+    throw new Error("socket down");
+  };
+  await vm.drop("c", "a", "left");
+  assert.deepEqual(said, ["✕ socket down"]);
+});
+
+test("tree rows dropped on empty canvas leave their groups, then land; on a cell they dock", async () => {
+  const hit = { id: "c", zone: "right", rect: {} };
+  const { vm, kernel, landed } = make({ hits: [null, hit] });
+  vm.track(cellsOf("g1", "a", "b", "c"));
+  await flush();
+  await vm.dropped([{ kind: "agent", id: "a" }], 5, 6);
+  assert.deepEqual(kernel.sent("g1", "undock"), [{ type: "undock", id: "a" }]);
+  assert.deepEqual(landed, [{ items: [{ kind: "agent", id: "a" }], x: 5, y: 6 }]);
+  await vm.dropped([{ kind: "agent", id: "b" }], 1, 1);
+  assert.equal(kernel.sent("g1", "dock").length, 0, "b is in g1 and c is a lone cell: a new group, not a dock");
+});
+
+test("a member dragged out of a group's box leaves it and lands where it was dropped", async () => {
+  const { vm, kernel, landed } = make();
+  vm.track(cellsOf("g1", "a", "b"));
+  await flush();
+  await vm.out({ id: "a", x: 7, y: 8 });
+  assert.deepEqual(kernel.sent("g1", "undock"), [{ type: "undock", id: "a" }]);
+  assert.deepEqual(landed, [{ items: [{ kind: "agent", id: "a" }], x: 7, y: 8 }]);
+});
+
+test("the hovered zone is what the dnd shows; end clears it", () => {
+  const { vm } = make();
+  vm.over(3, 4);
+  assert.deepEqual(vm.hover.value, { id: "t", zone: "left" });
+  vm.end();
+  assert.equal(vm.hover.value, null);
+});
+
+test("the column view: a tree of the shown cells, kept in storage on an edit, null when not col", () => {
+  const { vm, store } = make();
+  assert.equal(vm.colsOn.value, false);
+  vm.columns(["a", "b"]);
+  assert.equal(vm.colsOn.value, true);
+  assert.deepEqual(vm.colTree.value.items.map((x) => x.id), ["a", "b"]);
+  const first = vm.colTree.value;
+  vm.columns(["a", "b"]);
+  assert.equal(vm.colTree.value, first, "the same cells: the same tree");
+  vm.editColumns({ kind: "tabs", active: 1, items: first.items });
+  assert.equal(JSON.parse(store.getItem("fantastic:canvas:c0:columns")).active, 1);
+  vm.columns(["a", "b", "c"]);
+  assert.deepEqual(vm.colTree.value.items.map((x) => x.id ?? "tabs"), ["tabs", "c"]);
+  vm.columns(null);
+  assert.equal(vm.colsOn.value, false);
+  vm.columns(["a", "b"]);
+  assert.equal(vm.colTree.value.items.length, 2, "a new start reads what was kept: tabs of a, b");
+});
+
+test("a drop inside the column tree edits it and sends nothing", async () => {
+  const { vm, kernel } = make();
+  vm.columns(["a", "b", "c"]);
+  await vm.drop("c", "a", "center");
+  assert.equal(vm.colTree.value.items.length, 2);
+  assert.equal(kernel.calls.length, 0);
+});
+
+test("a group's own view: its reflect, then each layout event; an edit is its `layout` verb", async () => {
+  const kernel = fakeKernel({ replies: { layout: {} } });
+  const g = new GroupVM({ agent: fakeAgent(kernel, "g1"), reflect: { layout: tabs(["a", "b"]) } });
+  assert.deepEqual(g.tree.value.items.map((x) => x.id), ["a", "b"]);
+  kernel.emit("g1", { type: "layout", layout: tabs(["b", "c"]) });
+  assert.deepEqual(g.tree.value.items.map((x) => x.id), ["b", "c"]);
+  kernel.emit("g1", { type: "other" });
+  assert.deepEqual(g.tree.value.items.map((x) => x.id), ["b", "c"]);
+  g.edit(tabs(["c", "b"]));
+  assert.deepEqual(kernel.sent("g1", "layout"), [{ type: "layout", layout: tabs(["c", "b"]) }]);
+  g.dispose();
+  assert.equal(kernel.watching("g1"), 0);
+});

@@ -23,7 +23,7 @@ The person its chats ask their questions of (an agent id): their line on it.
 The kernel starts the canvas: it checks its state against its children (entries with no child dropped, children with no entry placed) and from here on follows its children's create, update and delete on its own inbox. Idempotent. Answers {following: true}.
 
 @@ verb.state
-The canvas as the page draws it. Returns {canvas, display_name, cells, order, bg, skin, terminal_renderer}.
+The canvas as the page draws it. Returns {canvas, display_name, cells, order, terminal_renderer}.
 
 @@ verb.move
 Place and size a cell. Returns the update's reply.
@@ -75,18 +75,6 @@ Maximize a cell, or restore it (a toggle; it clears `min`). Returns {id, place}.
 
 @@ verb.max.id
 A cell of this canvas.
-
-@@ verb.bg
-Set the canvas's background. Returns {bg}.
-
-@@ verb.bg.source
-The background's source; absent, none.
-
-@@ verb.skin
-Set the canvas's skin. Returns {skin}.
-
-@@ verb.skin.name
-The skin's name; absent, the default.
 
 @@ verb.terminal_renderer
 How the canvas's terminals draw. Returns {terminal_renderer}.

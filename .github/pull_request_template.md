@@ -24,7 +24,7 @@ maintainer's consent (project convention) — open from a branch/fork for review
 
 - [ ] builds
 - [ ] tests pass (`cargo test` / `node --test`)
-- [ ] lint + format clean (`cargo fmt` + `clippy` + `deny` / `tsgo`)
+- [ ] lint + format clean (`cargo fmt` + `clippy` + `deny`)
 
 ## Legal
 

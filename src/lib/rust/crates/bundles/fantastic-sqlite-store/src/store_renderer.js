@@ -1,7 +1,11 @@
 // sqlite_store's renderer (`export function mount(ctx)`): the SQLite files its
 // `query` may read, as (file, size) rows. It reads the store's `reflect`
-// (`ctx.agent.reflect`, the kernel's own read) and reads again on the store's
+// (`agent.reflect`, the kernel's own read) and reads again on the store's
 // published writes.
+// MVVM (#1100): `SqliteStoreVM` holds the last reflect reply and the files shown from it;
+// `render` draws them as TEXT; a published write reads it again (one read at a time).
+import { ViewModel, computed, signal, view } from "@fantastic/client/vm.js";
+
 const CSS = `
 .view{padding:16px 24px;color:var(--fc-color-text-primary);font:14px/1.5 var(--fc-font-family-sans);box-sizing:border-box;height:100%;overflow:auto}
 .view *{box-sizing:border-box}
@@ -16,77 +20,117 @@ td.size{text-align:right;color:var(--fc-color-text-subtle);white-space:nowrap}
 .err{color:var(--fc-color-status-error)}
 `;
 
-// THE STORE'S PUBLISHED WRITES: a closed list (the file grew, shrank or was replaced)
+/** The store's published writes: a closed list (the file grew, shrank or was replaced). */
 const WRITES = { appended: 1, pruned: 1, injected: 1, bytes_put: 1 };
 
-export function mount(ctx) {
+/** A byte count as text. */
+export const size = (n) => (typeof n !== "number" ? "missing" : n < 1024 ? n + " B" : n < 1048576 ? (n / 1024).toFixed(1) + " KB" : (n / 1048576).toFixed(1) + " MB");
+
+/** What the view shows of a reflect reply `r` of store `id`: {error}, or its allowed files. */
+export function filesShape(r, id) {
+  if (!r || typeof r !== "object" || typeof r.error === "string") return { error: true };
+  const rows = Array.isArray(r.query_allow) ? r.query_allow : [];
+  return {
+    sub: id + " · " + rows.length + " file" + (rows.length === 1 ? "" : "s"),
+    files: rows.map((x) => ({ file: String(x.file), size: size(x.size) })),
+  };
+}
+
+//   inputs     reply (the last reflect, or null when the read failed; undefined before the first)
+//   outputs    shown (`filesShape`)
+//   commands   read()
+//   services   agent (ctx.agent: reflect, on), id
+export class SqliteStoreVM extends ViewModel {
+  reply = signal(undefined);
+  shown = computed(() => (this.reply.value === undefined ? null : filesShape(this.reply.value, this.id)));
+  #reading = false;
+  #again = false;
+
+  constructor({ agent, id }) {
+    super();
+    this.agent = agent;
+    this.id = id;
+    this.own(
+      agent.on((ev) => {
+        if (ev && typeof ev === "object" && typeof ev.error !== "string" && WRITES[ev.type] === 1) void this.read();
+      }),
+    );
+    void this.read();
+  }
+
+  /** The store's reflect again. One read at a time: events heard while one runs ask for one more after it. */
+  read() {
+    if (this.#reading) {
+      this.#again = true;
+      return Promise.resolve();
+    }
+    this.#reading = true;
+    const done = () => {
+      this.#reading = false;
+      if (this.#again && !this.disposed) {
+        this.#again = false;
+        return this.read();
+      }
+    };
+    return this.agent.reflect().then(
+      (r) => this.#took(r),
+      () => this.#took(null),
+    ).then(done);
+  }
+
+  #took(r) {
+    if (!this.disposed) this.reply.value = r;
+  }
+}
+
+/** The view: the title, the count line, then the table (or why there is none). */
+export function render(root, vm) {
   const el = (tag, cls, txt) => {
     const e = document.createElement(tag);
     if (cls) e.className = cls;
     if (txt !== undefined) e.textContent = txt;
     return e;
   };
-  const style = el("style");
-  style.textContent = CSS;
-  ctx.root.appendChild(style);
-  const h1 = el("h1", "", "SQLite files this store may query");
   const sub = el("p", "sub");
   sub.id = "sub";
   const out = el("div");
   out.id = "out";
-  ctx.body.append(h1, sub, out);
-  const size = (n) => (typeof n !== "number" ? "missing" : n < 1024 ? n + " B" : n < 1048576 ? (n / 1024).toFixed(1) + " KB" : (n / 1048576).toFixed(1) + " MB");
-  let gone = false;
-  function draw(r) {
-    if (gone) return;
-    out.textContent = "";
-    if (!r || typeof r !== "object" || typeof r.error === "string") {
-      out.appendChild(el("p", "err", "Could not read the store."));
-      return;
-    }
-    const rows = Array.isArray(r.query_allow) ? r.query_allow : [];
-    sub.textContent = ctx.id + " · " + rows.length + " file" + (rows.length === 1 ? "" : "s");
-    if (!rows.length) {
-      out.appendChild(el("p", "empty", "No file is allowed: query_allow is empty."));
-      return;
-    }
-    const t = el("table");
-    const h = el("tr");
-    h.append(el("th", "", "File"), el("th", "", "Size"));
-    t.appendChild(h);
-    for (const x of rows) {
-      const tr = el("tr");
-      tr.append(el("td", "file", String(x.file)), el("td", "size", size(x.size)));
-      t.appendChild(tr);
-    }
-    out.appendChild(t);
+  root.replaceChildren(el("h1", "", "SQLite files this store may query"), sub, out);
+  const s = vm.shown.value;
+  if (s === null) return;
+  if (s.error) {
+    out.appendChild(el("p", "err", "Could not read the store."));
+    return;
   }
-  // one read at a time: events heard while one runs ask for one more read after it
-  let reading = false;
-  let again = false;
-  function load() {
-    if (reading) {
-      again = true;
-      return;
-    }
-    reading = true;
-    ctx.agent.reflect()
-      .then(draw, () => draw(null))
-      .then(() => {
-        reading = false;
-        if (again && !gone) {
-          again = false;
-          load();
-        }
-      });
+  sub.textContent = s.sub;
+  if (!s.files.length) {
+    out.appendChild(el("p", "empty", "No file is allowed: query_allow is empty."));
+    return;
   }
-  const off = ctx.agent.on((ev) => {
-    if (ev && typeof ev === "object" && typeof ev.error !== "string" && WRITES[ev.type] === 1) load();
-  });
-  load();
+  const t = el("table");
+  const h = el("tr");
+  h.append(el("th", "", "File"), el("th", "", "Size"));
+  t.appendChild(h);
+  for (const x of s.files) {
+    const tr = el("tr");
+    tr.append(el("td", "file", x.file), el("td", "size", x.size));
+    t.appendChild(tr);
+  }
+  out.appendChild(t);
+}
+
+export function mount(ctx) {
+  const style = document.createElement("style");
+  style.textContent = CSS;
+  ctx.root.appendChild(style);
+  const root = document.createElement("div");
+  ctx.body.appendChild(root);
+  const vm = new SqliteStoreVM({ agent: ctx.agent, id: ctx.id });
+  const off = view(root, vm, render);
   return () => {
-    gone = true;
     off();
+    vm.dispose();
+    root.remove();
     style.remove();
   };
 }

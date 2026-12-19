@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2021"
 license = "AGPL-3.0-or-later"
 publish = false
-description = "The canvas page (`canvas_page.tools`): the canvas app's `canvas.zip`, embedded in the binary at build time, served read-only through the `web` host's `/file/` route."
+description = "The canvas page (`canvas_page.tools`): the canvas app's plain-JS module files, embedded in the binary at build time, served read-only through the `web` host's `/file/` route."
 build = "build.rs"
 
 [dependencies]
@@ -13,8 +13,6 @@ async-trait = "0.1"
 serde_json = "1"
 serde = { version = "1", features = ["derive"] }
 schemars = { version = "0.8", features = ["preserve_order"] }
-# The zip is DEFLATED (the canvas pack); only the inflater is linked.
-zip = { version = "9", default-features = false, features = ["deflate"] }
 
 [dev-dependencies]
 fantastic-kernel = { path = "../../../lib/rust/crates/fantastic-kernel", features = ["test-support"] }

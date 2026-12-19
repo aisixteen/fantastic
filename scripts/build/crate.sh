@@ -12,8 +12,8 @@
 #                       file an include_str!/include_bytes! reaches outside it
 #
 # Inside the copies, `crate::` becomes `crate::<module>::` and `<crate>::` becomes
-# `crate::<crate>::`. The canvas page is packed here (`pack.sh`) and embedded from
-# the package, not from the build script, so the package builds without Go.
+# `crate::<crate>::`. The canvas page files are copied in and embedded from
+# the package, not from the build script (which reads the tree outside the crate).
 #
 #   sh scripts/build/crate.sh             # generate + `cargo package` (builds it)
 #   sh scripts/build/crate.sh --publish   # … then `cargo publish` (CARGO_REGISTRY_TOKEN)
@@ -65,14 +65,25 @@ done
   done
 done
 
-# ── the canvas page, packed now and embedded from the package ───────────────
-say "packing the canvas page"
-sh "$SRC/tui/web/canvas/scripts/pack.sh" >/dev/null
+# ── the canvas page, embedded from the package ─────────────────────────────
+# The page is plain JS served as written: its files are copied under the page crate and listed
+# for include_bytes!, as build.rs lists them for a release build (no debug page hook, the
+# release debug flag).
+say "embedding the canvas page"
 PAGE="$PKG/src/tui/bundles/fantastic-canvas-page/src"
-cp "$SRC/tui/web/canvas/dist/canvas.zip" "$PAGE/canvas.zip"
-sed 's|include_bytes!(concat!(env!("OUT_DIR"), "/canvas.zip"))|include_bytes!("canvas.zip")|' "$PAGE/lib.rs" > "$PAGE/lib.rs.new"
+mkdir -p "$PAGE/page"
+cp -R "$SRC/tui/web/canvas/src/." "$PAGE/page/"
+rm -f "$PAGE/page/bundles/canvas/page_hook.js"
+{
+  echo '&['
+  ( cd "$PAGE/page" && find . -type f | sed 's|^\./||' | LC_ALL=C sort ) | while read -r f; do
+    printf '    ("%s", include_bytes!("page/%s")),\n' "$f" "$f"
+  done
+  echo ']'
+} > "$PAGE/page_files.rs"
+sed 's|include!(concat!(env!("OUT_DIR"), "/page_files.rs"))|include!("page_files.rs")|' "$PAGE/lib.rs" > "$PAGE/lib.rs.new"
 mv "$PAGE/lib.rs.new" "$PAGE/lib.rs"
-grep -q 'include_bytes!("canvas.zip")' "$PAGE/lib.rs" || { echo "build/crate: canvas-page embed not rewritten" >&2; exit 1; }
+grep -q 'include!("page_files.rs")' "$PAGE/lib.rs" || { echo "build/crate: canvas-page embed not rewritten" >&2; exit 1; }
 
 # ── paths: each crate is now a module of one crate ──────────────────────────
 MODS=$(printf '%s\n' "$CRATES" | awk '{ m = $1; gsub("-", "_", m); if ($1 == "fantastic-tui") m = "tui"; print m, $2 }')

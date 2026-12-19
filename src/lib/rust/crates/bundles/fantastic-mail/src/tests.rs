@@ -508,12 +508,9 @@ fn renderer_is_declared() {
     use fantastic_kernel::bundle::Handler;
     let src = Handler::renderer(&MailBundle::default(), &Map::new()).expect("a renderer");
     assert!(src.contains("export function mount(ctx)"), "{src}");
+    assert!(src.contains("agent.call("), "it calls its own verbs: {src}");
     assert!(
-        src.contains("ctx.agent.call(p)"),
-        "it calls its own verbs: {src}"
-    );
-    assert!(
-        src.contains("ctx.agent.reflect()"),
+        src.contains("agent.reflect()"),
         "its reflect is the plain one: {src}"
     );
     assert!(!src.contains("type: \"reflect\""), "{src}");

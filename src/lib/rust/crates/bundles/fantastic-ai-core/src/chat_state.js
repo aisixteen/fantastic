@@ -2,7 +2,8 @@
 // The page keeps the model (`ctx.page.keep`) when the view goes (an agent switch, a remount), so what
 // the person had in flight is still there when the view mounts again; the view only renders it.
 // No DOM, no calls, no clock in here: inputs (an ack, rows read, an event, a scroll) in, state out.
-// This text is put in front of the renderer's own (`chat_bundle.rs`): its names are the renderer's too.
+// This text is put in front of the renderer's own (`chat_bundle.rs`): its names are the renderer's too, and
+// the renderer's `mount` hands them to the view-model (`ChatVM`'s `state`); a unit imports this file.
 
 // state
 var FOLLOW_PX = 48; // the reader is "at the last message" within this many px of the end
@@ -10,7 +11,7 @@ var RUNNING = { thinking: 1, streaming: 1, tool_calling: 1 };
 var OVER = { done: 1, failed: 1, stalled: 1, paused: 1, idle: 1 };
 
 // a fresh model; `me` is this page's client id for the agent (its pass events carry it back)
-function cmNew(me) {
+export function cmNew(me) {
   return {
     me: me,
     n: 0,
@@ -34,19 +35,19 @@ function cmNew(me) {
 }
 
 // MY QUEUED SENDS
-function cmQueue(m, text) {
+export function cmQueue(m, text) {
   var q = { n: ++m.n, text: text, re: null, since: m.lastRow };
   m.queued.push(q);
   return q;
 }
-function cmUnqueue(m, q) {
+export function cmUnqueue(m, q) {
   var i = m.queued.indexOf(q);
   if (i >= 0) m.queued.splice(i, 1);
   return i >= 0;
 }
 // the send's ack named the stored row: `re`. A row already read (its read came first) settles it now.
 // True when the send settled.
-function cmAcked(m, q, re) {
+export function cmAcked(m, q, re) {
   if (typeof re !== "number") return false;
   q.re = re;
   if (re <= m.lastRow) return cmUnqueue(m, q);
@@ -55,7 +56,7 @@ function cmAcked(m, q, re) {
 // rows read from the store (their ids, roles and person texts, in order): the cursors move, and every
 // queued send whose stored row is among them settles, a send not acked yet by its text. Returns the
 // sends that settled. `textOf(row)`: the person's text of a user row, or null.
-function cmSeen(m, rows, textOf) {
+export function cmSeen(m, rows, textOf) {
   var settled = [];
   rows.forEach(function (r) {
     if (typeof r.id !== "number") return;
@@ -77,33 +78,33 @@ function cmSeen(m, rows, textOf) {
   return settled;
 }
 // the transcript was drawn from the stored rows `first`..`last`
-function cmDrawn(m, first, last) {
+export function cmDrawn(m, first, last) {
   if (typeof last === "number" && last > 0) m.lastRow = last;
   if (typeof first === "number") m.firstRow = first;
 }
 
 // COST (#970): USD as the person reads it, from the row event's `attributes.cost`; an unpriced
 // pass (or a row with no cost) shows nothing, never $0
-function usdText(usd) {
+export function usdText(usd) {
   if (typeof usd !== "number" || !isFinite(usd) || usd < 0) return "";
   return "$" + usd.toFixed(usd >= 1 ? 2 : usd >= 0.01 ? 3 : 4);
 }
 // the small cost on an assistant row: its pass's `usd`; "" when unpriced
-function passCost(row) {
+export function passCost(row) {
   var c = row && row.attributes && row.attributes.cost;
   return c && c.unpriced !== true && typeof c.usd === "number" ? usdText(c.usd) : "";
 }
 // the chat's total in the head; "" while no pass was priced
-function runningCost(m) { return m.cost === null ? "" : usdText(m.cost); }
+export function runningCost(m) { return m.cost === null ? "" : usdText(m.cost); }
 
 // THE AGENT'S STATE
-function cmPhase(m, phase, reason) {
+export function cmPhase(m, phase, reason) {
   m.phase = phase;
   if (reason !== undefined) m.reason = reason;
   if (OVER[phase] === 1) m.call = null;
 }
 // the agent's call starts or ends a tool call: {target, verb, reply}
-function cmTool(m, t) {
+export function cmTool(m, t) {
   var done = typeof t.reply === "string";
   m.call = done ? null : { target: t.target || "", verb: t.verb || "" };
   if (done) {
@@ -114,9 +115,9 @@ function cmTool(m, t) {
   }
 }
 // rows may be missing: the next read draws the stored rows again
-function cmStale(m) { m.stale = true; }
+export function cmStale(m) { m.stale = true; }
 // a reconnect or dropped events: whatever the view held of a running call is not known any more
-function cmLost(m) {
+export function cmLost(m) {
   m.stale = true;
   m.inflight = null;
   m.running = false;
@@ -124,7 +125,7 @@ function cmLost(m) {
 }
 
 // THE LIVE STATUS ROW (#1250): never stored, drawn at the bottom of the conversation from the model
-function cmStatus(m) {
+export function cmStatus(m) {
   if (m.asks > 0) return "asks you";
   if (RUNNING[m.phase] === 1) {
     if (m.phase === "tool_calling" && m.call) return "calling " + (m.call.target ? m.call.target + " " : "") + m.call.verb + "…";
@@ -136,13 +137,13 @@ function cmStatus(m) {
 }
 
 // FOLLOWING (#1242): at the last message the view follows new rows; scrolled up it does not
-function cmScrolled(m, top, height, client) {
+export function cmScrolled(m, top, height, client) {
   m.scroll = top;
   m.following = height - top - client < FOLLOW_PX;
 }
-function cmFollow(m) { m.following = true; }
+export function cmFollow(m) { m.following = true; }
 // the "down" control is offered while the reader is not at the last message
-function cmDownShown(m) { return !m.following; }
+export function cmDownShown(m) { return !m.following; }
 // the composer: Enter or the button sends the text; with none, the button stops a running call
-function cmSendAction(typed, inflight) { return typed.trim() !== "" ? "send" : inflight ? "stop" : "send"; }
+export function cmSendAction(typed, inflight) { return typed.trim() !== "" ? "send" : inflight ? "stop" : "send"; }
 // end state
