@@ -11,7 +11,7 @@
 //!
 //! ```text
 //!   args      argv → {fullscreen, target}
-//!   open      a folder's paths and canvas URL, a URL target, the run file's text
+//!   open      a folder's paths and canvas URL, a URL target
 //!   kernel    the folder's kernel in this process: serve, stop
 //!   intents   what the user opens → the window's canvas; the folder dialog
 //!   shell     the shell's state and its warnings

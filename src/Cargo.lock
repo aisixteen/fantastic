@@ -1555,7 +1555,6 @@ dependencies = [
  "fantastic-credential-store",
  "fantastic-exec-bridge",
  "fantastic-file",
- "fantastic-home",
  "fantastic-host",
  "fantastic-kernel",
  "fantastic-kernels",

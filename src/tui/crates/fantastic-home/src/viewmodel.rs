@@ -1480,13 +1480,13 @@ mod tests {
         let mut h = home(Mode::Lock);
         read(&mut h, 0, vec![entry("g1", "/w/a", Some(7), Some(8100), 0)]);
         probed(&mut h, 0, vec![("g1", running(7, 8100))]);
-        // its run file could not be read: no canvas is known, so it shows at once
+        // its root record could not be read: no canvas is known, so it shows at once
         let unread = Probe {
             holder: Some(7),
             owns_entry: true,
             errors: vec![ProbeError {
-                what: "run_file",
-                error: "/w/a/.fantastic/run.yaml: Access is denied".into(),
+                what: "workdir",
+                error: "/w/a/.fantastic/agent.yaml: Access is denied".into(),
             }],
             ..stopped()
         };
@@ -1601,7 +1601,6 @@ mod tests {
             Ask::IsFantastic { .. } => Answer::IsFantastic(true),
             Ask::Workdir { .. } => Answer::Workdir(Some("/w/a".into())),
             Ask::LockHolder { .. } => Answer::LockHolder(Some(7)),
-            Ask::RunFile { .. } => Answer::RunFile(None),
             Ask::CanvasUp { .. } => Answer::CanvasUp(true),
             Ask::Guid { .. } => panic!("a verified run was asked its guid again"),
         });

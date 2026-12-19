@@ -4,8 +4,7 @@
 //!
 //! ```text
 //!   serve(folder) ──seed_dir_with · boot_kernel──▶ the `web` record's port ──▶ the canvas URL
-//!                 ──▶ the run file `<folder>/.fantastic/cli/canvas.yaml` {pid, port, url}
-//!   stop(served)  ──stop_kernel (bounded) ──▶ the run file removed
+//!   stop(served)  ──stop_kernel (bounded)
 //! ```
 //!
 //! One kernel per process (kernels are flat peers, never several in one process): the
@@ -38,8 +37,8 @@ pub struct Served {
 
 /// Seed `folder` when it is fresh (the stock tree), boot its kernel in this process
 /// (the `web` listener on the port its record holds, or a free one picked and
-/// recorded), and, once the web's boot settled, write its run file. A folder another kernel holds is refused with
-/// the lock error; every refusal names the folder.
+/// recorded), and, once the web's boot settled, read its canvas's URL. A folder another kernel holds is
+/// refused with the lock error; every refusal names the folder.
 pub async fn serve(folder: &Path) -> Result<Served, String> {
     let named = |e: String| format!("{}: {e}", folder.display());
     let state = open::state_dir(folder);
@@ -78,36 +77,19 @@ pub async fn serve(folder: &Path) -> Result<Served, String> {
     })
 }
 
-/// The canvas's page on the booted kernel, its run file written: the web host, its canvas
-/// page and the canvas, found by what they are (#920).
+/// The canvas's page on the booted kernel: the web host, its canvas page and the canvas,
+/// found by what they are (#920).
 fn canvas_of(kernel: &Kernel) -> Result<String, String> {
     let (web_id, page, canvas) = fantastic_tui::canvas_agents(kernel)?;
     let web = kernel
         .resolve_target(&web_id)
         .map(|a| a.record().meta)
         .ok_or_else(|| format!("the `{web_id}` record is not in the tree"))?;
-    let (url, port) = open::canvas_url(&web, &page, &canvas)?;
-    let state = kernel.state_dir()?;
-    write_run_file(&state, port, &url)?;
-    Ok(url)
-}
-
-/// The run file, written whole (a temporary file renamed over it).
-fn write_run_file(state: &Path, port: u16, url: &str) -> Result<(), String> {
-    let file = state.join(fantastic_home::RUN_FILE);
-    let tmp = file.with_extension("yaml.tmp");
-    let write = || -> std::io::Result<()> {
-        if let Some(dir) = file.parent() {
-            std::fs::create_dir_all(dir)?;
-        }
-        std::fs::write(&tmp, open::run_text(std::process::id(), port, url))?;
-        std::fs::rename(&tmp, &file)
-    };
-    write().map_err(|e| format!("the run file {}: {e}", file.display()))
+    open::canvas_url(&web, &page, &canvas)
 }
 
 /// Stop `served`'s kernel in the kernel's order (bounded by [`STOP_GRACE`]), running calls
-/// given [`QUIT_QUIET`], then remove its run file.
+/// given [`QUIT_QUIET`].
 pub async fn stop(served: Served) {
     if tokio::time::timeout(
         STOP_GRACE,
@@ -122,5 +104,4 @@ pub async fn stop(served: Served) {
             STOP_GRACE.as_secs()
         );
     }
-    let _ = std::fs::remove_file(open::run_file(&served.folder));
 }

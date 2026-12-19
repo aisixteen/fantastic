@@ -685,8 +685,7 @@ pub(crate) enum Stopped {
 /// Run the clean stop, but never past `grace`. A SECOND STOP SIGNAL HURRIES IT
 /// ([`Kernel::hurry_shutdown`], as the CLI does): running calls are no longer waited for,
 /// what remains is cancelled and settled, and the rows are still flushed. Only a real hang
-/// is cut at the grace; a cut releases the lock and removes the run file, so the caller
-/// only exits.
+/// is cut at the grace; a cut releases the lock, so the caller only exits.
 pub(crate) async fn stop_bounded(
     kernel: &Kernel,
     clean: impl std::future::Future<Output = ()>,
@@ -716,7 +715,6 @@ pub(crate) async fn stop_bounded(
     if let Err(e) = bootstrap::shutdown(state) {
         tracing::warn!("stop: {e}")
     }
-    crate::kern::web::remove_run_file(state);
     Stopped::Cut
 }
 
@@ -1376,17 +1374,12 @@ mod tests {
         reg.register(HANG, StopHang);
     }
 
-    /// A temp project with the lock held and a run file written.
+    /// A temp project with the lock held.
     fn locked_dir(name: &str) -> std::path::PathBuf {
         let tmp = std::env::temp_dir().join(format!("fc-stop-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&tmp);
-        std::fs::create_dir_all(tmp.join(".fantastic/cli")).expect("dirs");
+        std::fs::create_dir_all(tmp.join(".fantastic")).expect("dirs");
         fantastic_kernel::lock::acquire(&tmp.join(".fantastic")).expect("lock");
-        std::fs::write(
-            tmp.join(".fantastic").join(crate::kern::web::RUN_FILE),
-            "pid: 1\n",
-        )
-        .expect("run file");
         tmp
     }
 
@@ -1400,12 +1393,6 @@ mod tests {
                 .unwrap()
                 .is_none(),
             "the lock is released"
-        );
-        assert!(
-            !tmp.join(".fantastic")
-                .join(crate::kern::web::RUN_FILE)
-                .exists(),
-            "the run file is gone"
         );
     }
 
@@ -1483,7 +1470,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_hang_past_the_grace_is_cut_with_the_lock_and_run_file_gone() {
+    async fn a_hang_past_the_grace_is_cut_with_the_lock_released() {
         let tmp = locked_dir("cut");
         let t0 = std::time::Instant::now();
         let out = stop_bounded(
@@ -1660,7 +1647,7 @@ mod web_fields_tests {
         assert_eq!(write(&h, "web", None, Some("192.168.1.5")).await, None);
         assert_eq!(field_of(&h, "web", "host"), Some(json!("192.168.1.5")));
         // `--host 0.0.0.0` then moves the listener only: the identity must not stay on the LAN
-        // address (the guard would refuse the `localhost:<port>` the run file names)
+        // address (the guard would refuse the `localhost:<port>` the canvas URL names)
         assert_eq!(write(&h, "web", None, Some("0.0.0.0")).await, None);
         assert_eq!(field_of(&h, "web", "bind"), Some(json!("0.0.0.0")));
         assert_eq!(field_of(&h, "web", "host"), Some(json!("127.0.0.1")));

@@ -2,8 +2,8 @@
 //!
 //!     fantastic-e2e app-e2e --app <fantastic-app[.exe]>
 //!
-//! The app runs alpha's canvas kernel in its own process (no CLI, no subprocess): its run
-//! file names the app's pid. Prints `E2E-VERDICT: PASS|FAIL`; the run's files are in
+//! The app runs alpha's canvas kernel in its own process (no CLI, no subprocess): alpha's
+//! lock names the app's pid. Prints `E2E-VERDICT: PASS|FAIL`; the run's files are in
 //! `e2e/runs/app-e2e/<stamp>/`.
 //!
 //! Linux drives the window with WebDriver (`tauri-driver` over WebKitWebDriver).
@@ -389,7 +389,7 @@ async fn plain(run: &Run) -> Result<()> {
         need(
             got["canvas"] == p["url"],
             format!(
-                "announced {}, the run file says {}",
+                "announced {}, its web record says {}",
                 got["canvas"], p["url"]
             ),
         )?;

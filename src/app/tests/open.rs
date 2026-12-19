@@ -1,6 +1,6 @@
 //! WHAT THE WINDOW OPENS (`src/open.rs`, included as it is): a folder's paths and
-//! the canvas URL its `web` record names, the run file the app writes while it
-//! serves, a URL as it is, and a target that is not a folder refused by name.
+//! the canvas URL its `web` record names, a URL as it is, and a target that is not a
+//! folder refused by name.
 
 #[path = "../src/open.rs"]
 #[allow(dead_code)]
@@ -9,8 +9,7 @@ mod open;
 use std::fs;
 use std::path::PathBuf;
 
-use fantastic_home::CanvasRun;
-use open::{canvas_url, folder_of, run_file, run_text, url_target};
+use open::{canvas_url, folder_of, url_target};
 use serde_json::{json, Map, Value};
 
 /// A fresh, empty folder of this test's own.
@@ -27,7 +26,7 @@ fn web(v: Value) -> Map<String, Value> {
 }
 
 /// The URL of the blueprint's main canvas on its page (the ids its root names).
-fn canvas_url_of(web: &Map<String, Value>) -> Result<(String, u16), String> {
+fn canvas_url_of(web: &Map<String, Value>) -> Result<String, String> {
     canvas_url(web, "canvas_page", "canvas_root")
 }
 
@@ -36,21 +35,18 @@ fn the_web_record_names_the_main_canvas_url() {
     let page = "/canvas_page/file/index.html?canvas=canvas_root";
     assert_eq!(
         canvas_url_of(&web(json!({"port": 8123}))),
-        Ok((format!("http://127.0.0.1:8123{page}"), 8123)),
+        Ok(format!("http://127.0.0.1:8123{page}")),
         "no host: loopback"
     );
     assert_eq!(
         canvas_url_of(&web(json!({"port": 8088, "bind": "::1"}))),
-        Ok((format!("http://[::1]:8088{page}"), 8088)),
+        Ok(format!("http://[::1]:8088{page}")),
         "an IPv6 literal is bracketed"
     );
     // the page and the canvas are the ones named (the root's ids), not fixed
     assert_eq!(
         canvas_url(&web(json!({"port": 8123})), "page2", "canvas_two"),
-        Ok((
-            "http://127.0.0.1:8123/page2/file/index.html?canvas=canvas_two".to_string(),
-            8123
-        ))
+        Ok("http://127.0.0.1:8123/page2/file/index.html?canvas=canvas_two".to_string())
     );
 }
 
@@ -75,24 +71,6 @@ fn a_web_record_with_no_port_or_off_loopback_is_refused() {
         canvas_url_of(&web(json!({"port": 8088, "bind": "192.168.1.5"}))),
         Err("the folder's `web` listens on 192.168.1.5, not on this machine's loopback".into())
     );
-}
-
-#[test]
-fn the_run_file_is_in_the_state_folder_and_reads_back() {
-    let dir = folder("run");
-    let file = run_file(&dir);
-    assert!(
-        file.ends_with(".fantastic/cli/canvas.yaml"),
-        "{}",
-        file.display()
-    );
-    let url = "http://127.0.0.1:8123/canvas_page/file/index.html?canvas=canvas_root";
-    let run = CanvasRun::parse(&run_text(4242, 8123, url)).expect("a run file");
-    assert_eq!(
-        (run.pid, run.port, run.canvas.url.as_str()),
-        (4242, 8123, url)
-    );
-    let _ = fs::remove_dir_all(&dir);
 }
 
 #[test]

@@ -1,15 +1,15 @@
 //! WHAT THE WINDOW OPENS: a folder, whose canvas kernel the app runs in its own
 //! process (`kernel`), or a canvas URL, opened as it is. Pure: the folder's
-//! paths, the canvas URL its `web` record names, and its run file's text.
+//! paths and the canvas URL its `web` record names.
 //!
 //! `tests/open.rs` includes this file as it is, so it names no `crate::` path.
 
 use std::path::{Path, PathBuf};
 
-use fantastic_home::{Canvas, RUN_FILE};
+use fantastic_home::Canvas;
 use serde_json::{Map, Value};
 
-/// A folder's state folder: its records, its lock and its run file.
+/// A folder's state folder: its records and its lock.
 pub const STATE_DIR: &str = ".fantastic";
 
 /// What the app was asked to open.
@@ -43,26 +43,12 @@ pub fn state_dir(folder: &Path) -> PathBuf {
     folder.join(STATE_DIR)
 }
 
-/// `folder`'s run file, `{pid, port, url}` while the app serves its canvas.
-pub fn run_file(folder: &Path) -> PathBuf {
-    state_dir(folder).join(RUN_FILE)
-}
-
-/// The run file's text for this process serving `url` on `port`.
-pub fn run_text(pid: u32, port: u16, url: &str) -> String {
-    format!("pid: {pid}\nport: {port}\nurl: {url}\n")
-}
-
 /// The URL of the main canvas `canvas`, on the canvas page `page` the `web` record `web`
-/// serves (found by bundle, `kernel.rs`), and its port: the page on
+/// serves (found by bundle, `kernel.rs`): the page on
 /// the address it listens on (`fantastic_web::listen_host`; an IPv6 literal bracketed).
 /// A record with no port, or one listening off this machine's loopback, is refused; a
 /// wildcard (`0.0.0.0`, `::`) listens on every interface, so it is refused too.
-pub fn canvas_url(
-    web: &Map<String, Value>,
-    page: &str,
-    canvas: &str,
-) -> Result<(String, u16), String> {
+pub fn canvas_url(web: &Map<String, Value>, page: &str, canvas: &str) -> Result<String, String> {
     let port = web
         .get("port")
         .and_then(Value::as_u64)
@@ -81,7 +67,7 @@ pub fn canvas_url(
     };
     let url = format!("http://{authority}/{page}/file/index.html?canvas={canvas}");
     match Canvas::local(&url) {
-        Some(_) => Ok((url, port)),
+        Some(_) => Ok(url),
         None => Err(format!(
             "the folder's `web` listens on {host}, not on this machine's loopback"
         )),

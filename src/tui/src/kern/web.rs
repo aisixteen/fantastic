@@ -34,7 +34,7 @@
 //! `web` is the core listener: it listens in every mode (`kern::host::boot`); `fantastic
 //! canvas` only checks the canvas's agents are here and names its URL.
 
-use serde_json::{json, Map, Value};
+use serde_json::{Map, Value};
 
 #[cfg(test)]
 use fantastic_host::cps::Done;
@@ -75,11 +75,10 @@ pub fn page_url(authority: &str, page: &str, canvas: &str) -> String {
     format!("http://{authority}/{page}/file/index.html?canvas={canvas}")
 }
 
-/// What `ensure` serves: the canvas's page, on its port.
+/// What `ensure` serves: the canvas's page.
 #[derive(Debug, Clone)]
 pub struct Urls {
     pub canvas: String,
-    pub port: u16,
 }
 
 /// A wildcard listener address (`0.0.0.0`, `::`): it listens on every address, and a
@@ -98,26 +97,6 @@ pub fn canvas_authority(host: &str, port: u16) -> String {
         h if h.contains(':') => format!("[{h}]:{port}"),
         h => format!("{h}:{port}"),
     }
-}
-
-/// THE RUN FILE (owner 2026-10-16, for a local manager of fantastics): while this
-/// process serves the canvas, `{pid, port, url}` — written once it serves,
-/// removed at a clean exit. In the state folder (`<state>/cli/canvas.yaml`). A killed process leaves it
-/// behind: the lock (`<state>/lock.yaml`, flocked while the kernel runs) says
-/// whether it is live.
-pub const RUN_FILE: &str = fantastic_home::RUN_FILE;
-
-/// Write `state`'s [`RUN_FILE`] for this process.
-pub fn write_run_file(state: &std::path::Path, urls: &Urls) -> Result<(), String> {
-    crate::atomic::write_yaml(
-        &state.join(RUN_FILE),
-        &json!({"pid": std::process::id(), "port": urls.port, "url": urls.canvas}),
-    )
-}
-
-/// Remove `state`'s [`RUN_FILE`] at a clean exit (none written: nothing to remove).
-pub fn remove_run_file(state: &std::path::Path) {
-    let _ = std::fs::remove_file(state.join(RUN_FILE));
 }
 
 /// THE CANVAS'S AGENTS, found by what they are (#920): the web host this run serves through
@@ -193,7 +172,6 @@ pub fn ensure(
     let (_, page, canvas) = canvas_agents(k)?;
     Ok(Urls {
         canvas: page_url(&canvas_authority(&bound, port), &page, &canvas),
-        port,
     })
 }
 
@@ -225,26 +203,6 @@ mod tests {
         assert_eq!(canvas_authority("192.168.1.5", 8088), "192.168.1.5:8088");
         assert_eq!(canvas_authority("::1", 8088), "[::1]:8088");
     }
-
-    #[test]
-    fn the_run_file_names_this_process_its_port_and_url_until_a_clean_exit() {
-        let d = std::env::temp_dir().join(format!("fc-runfile-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&d);
-        let urls = Urls {
-            canvas: page_url("127.0.0.1:8123", "canvas_page", "canvas_root"),
-            port: 8123,
-        };
-        write_run_file(&d, &urls).unwrap();
-        let v = crate::atomic::read_yaml(&d.join(RUN_FILE)).unwrap();
-        assert_eq!(
-            v,
-            json!({"pid": std::process::id(), "port": 8123, "url": urls.canvas})
-        );
-        remove_run_file(&d);
-        assert!(!d.join(RUN_FILE).exists());
-        remove_run_file(&d); // nothing left: still fine
-        let _ = std::fs::remove_dir_all(&d);
-    }
 }
 
 /// The canvas tree on a real kernel: `new_canvas` nests a child canvas under the canvas
@@ -256,6 +214,7 @@ pub(crate) mod canvas_tree_tests {
     use fantastic_canvas::tree::canvases;
     use fantastic_host::ClientCfg;
     use fantastic_kernel::{Agent, AgentId as KernelId, Kernel};
+    use serde_json::json;
     use std::path::{Path, PathBuf};
     use std::sync::Arc;
 

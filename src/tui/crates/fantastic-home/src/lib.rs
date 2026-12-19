@@ -2,7 +2,7 @@
 //! knows about the fantastics on this machine, as plain data.
 //!
 //! ```text
-//!   model      the registry entries and a folder's run file, parsed from text
+//!   model      the registry entries, parsed from text
 //!   probe      what one fantastic looks like, asked one question at a time
 //!   viewmodel  the home: events in, effects out, rows to draw
 //!   intent     the user's intents, typed: the home's verbs on the wire
@@ -26,7 +26,7 @@ pub mod probe;
 pub mod viewmodel;
 
 pub use intent::Intent;
-pub use model::{registered, Canvas, CanvasRun, Opened, Registered, RUN_FILE};
+pub use model::{registered, Canvas, Opened, Registered};
 pub use probe::{is_active, Answer, Ask, Mode, Probe, ProbeError, Prober, Status, Target};
 pub use viewmodel::{Config, Demotion, Effect, Event, Home, Job, Row};
 

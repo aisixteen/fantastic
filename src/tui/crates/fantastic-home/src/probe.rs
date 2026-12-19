@@ -8,7 +8,6 @@
 //!   IsFantastic { path }   is path a directory (the state folder)
 //!   Workdir     { path }   the work folder the state folder's root record names
 //!   LockHolder  { path }   the pid holding the folder's lock, if any
-//!   RunFile     { path }   the folder's run file, parsed (CanvasRun::parse)
 //!   CanvasUp    { canvas } does the page answer HTTP 2xx/3xx
 //!   Guid        { port }   the kernel's guid via `reflect` over the kernel's web socket on 127.0.0.1:<port>
 //! ```
@@ -26,7 +25,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::model::{Canvas, CanvasRun, Registered};
+use crate::model::{Canvas, Registered};
 
 /// What is known of one fantastic.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -70,7 +69,6 @@ pub enum Ask {
     IsFantastic { path: String },
     Workdir { path: String },
     LockHolder { path: String },
-    RunFile { path: String },
     CanvasUp { canvas: Canvas },
     Guid { port: u16 },
 }
@@ -82,7 +80,6 @@ impl Ask {
             Ask::IsFantastic { .. } => "is_fantastic",
             Ask::Workdir { .. } => "workdir",
             Ask::LockHolder { .. } => "lock_holder",
-            Ask::RunFile { .. } => "run_file",
             Ask::CanvasUp { .. } => "canvas_up",
             Ask::Guid { .. } => "guid",
         }
@@ -95,7 +92,6 @@ pub enum Answer {
     IsFantastic(bool),
     Workdir(Option<String>),
     LockHolder(Option<u32>),
-    RunFile(Option<CanvasRun>),
     CanvasUp(bool),
     Guid(Option<String>),
 }
@@ -126,7 +122,6 @@ enum Step {
     IsFantastic,
     Workdir,
     LockHolder,
-    RunFile,
     CanvasUp,
     Guid,
     Done,
@@ -139,7 +134,6 @@ pub struct Prober {
     mode: Mode,
     probe: Probe,
     step: Step,
-    run: Option<CanvasRun>,
 }
 
 impl Prober {
@@ -160,14 +154,13 @@ impl Prober {
                 };
                 (start(true, true, reg.canvas.clone(), false), step)
             }
-            (Target::Adding { .. }, Mode::Canvas) => (start(true, true, None, true), Step::RunFile),
+            (Target::Adding { .. }, Mode::Canvas) => (start(true, true, None, true), Step::Done),
         };
         Prober {
             target,
             mode,
             probe,
             step,
-            run: None,
         }
     }
 
@@ -181,9 +174,6 @@ impl Prober {
                 path: self.path().to_string(),
             }),
             Step::LockHolder => Some(Ask::LockHolder {
-                path: self.path().to_string(),
-            }),
-            Step::RunFile => Some(Ask::RunFile {
                 path: self.path().to_string(),
             }),
             Step::CanvasUp => Some(Ask::CanvasUp {
@@ -216,7 +206,6 @@ impl Prober {
                 self.step = Step::LockHolder;
             }
             (Step::LockHolder, Answer::LockHolder(holder)) => self.on_holder(holder),
-            (Step::RunFile, Answer::RunFile(run)) => self.on_run(run),
             (Step::CanvasUp, Answer::CanvasUp(up)) => self.on_canvas_up(up),
             (Step::Guid, Answer::Guid(guid)) => {
                 let matches = match &self.target {
@@ -276,22 +265,8 @@ impl Prober {
                     _ => Step::Done,
                 }
             }
-            Target::Adding { .. } => Step::RunFile,
+            Target::Adding { .. } => Step::Done,
         };
-    }
-
-    fn on_run(&mut self, run: Option<CanvasRun>) {
-        let Some(run) = run else {
-            self.step = Step::Done;
-            return;
-        };
-        if self.mode == Mode::Lock && self.probe.holder != Some(run.pid) {
-            self.step = Step::Done;
-            return;
-        }
-        self.probe.canvas = Some(run.canvas.clone());
-        self.run = Some(run);
-        self.step = Step::CanvasUp;
     }
 
     fn on_canvas_up(&mut self, up: bool) {
@@ -312,9 +287,7 @@ impl Prober {
                 }
             }
             Target::Adding { .. } => {
-                if up && self.mode == Mode::Canvas {
-                    self.probe.holder = self.run.as_ref().map(|r| r.pid);
-                }
+                unreachable!("an added folder is never asked its canvas")
             }
         }
     }
@@ -436,14 +409,6 @@ mod tests {
         }
     }
 
-    fn run_file(pid: u32, port: u16) -> CanvasRun {
-        CanvasRun {
-            pid,
-            port,
-            canvas: canvas(port),
-        }
-    }
-
     /// Drive `target` in `mode` with `answers` in order; every answer must be
     /// used. Returns the questions asked and the final probe.
     fn drive(target: Target, mode: Mode, answers: Vec<Answer>) -> (Vec<Ask>, Probe) {
@@ -490,9 +455,6 @@ mod tests {
                     path: "/w/notes".into(),
                 },
                 "lock" => Ask::LockHolder {
-                    path: "/w/notes".into(),
-                },
-                "run" => Ask::RunFile {
                     path: "/w/notes".into(),
                 },
                 other => panic!("no such ask {other}"),
@@ -720,46 +682,11 @@ mod tests {
     }
 
     #[test]
-    fn lock_adding_no_run_file() {
-        let answers = vec![
-            Answer::IsFantastic(true),
-            Answer::LockHolder(Some(9)),
-            Answer::RunFile(None),
-        ];
+    fn lock_adding_held_ends_at_the_lock() {
+        let answers = vec![Answer::IsFantastic(true), Answer::LockHolder(Some(9))];
         let (asked, probe) = drive(adding(), Mode::Lock, answers);
-        assert_eq!(asked, path_asks(&["is", "lock", "run"]));
+        assert_eq!(asked, path_asks(&["is", "lock"]));
         assert_eq!(probe, p(true, Some(9), true, None, false, true));
-    }
-
-    #[test]
-    fn lock_adding_run_of_another_pid() {
-        let answers = vec![
-            Answer::IsFantastic(true),
-            Answer::LockHolder(Some(9)),
-            Answer::RunFile(Some(run_file(10, 8001))),
-        ];
-        let (asked, probe) = drive(adding(), Mode::Lock, answers);
-        assert_eq!(asked, path_asks(&["is", "lock", "run"]));
-        assert_eq!(probe, p(true, Some(9), true, None, false, true));
-    }
-
-    #[test]
-    fn lock_adding_running_canvas() {
-        for up in [true, false] {
-            let answers = vec![
-                Answer::IsFantastic(true),
-                Answer::LockHolder(Some(9)),
-                Answer::RunFile(Some(run_file(9, 8001))),
-                Answer::CanvasUp(up),
-            ];
-            let (asked, probe) = drive(adding(), Mode::Lock, answers);
-            let mut want = path_asks(&["is", "lock", "run"]);
-            want.push(Ask::CanvasUp {
-                canvas: canvas(8001),
-            });
-            assert_eq!(asked, want);
-            assert_eq!(probe, p(true, Some(9), true, Some(canvas(8001)), up, true));
-        }
     }
 
     // ── Canvas / Registered ─────────────────────────────────────────────────
@@ -851,35 +778,10 @@ mod tests {
     // ── Canvas / Adding ─────────────────────────────────────────────────────
 
     #[test]
-    fn canvas_adding_no_run_file() {
-        let (asked, probe) = drive(adding(), Mode::Canvas, vec![Answer::RunFile(None)]);
-        assert_eq!(asked, path_asks(&["run"]));
+    fn canvas_adding_asks_nothing() {
+        let (asked, probe) = drive(adding(), Mode::Canvas, vec![]);
+        assert!(asked.is_empty());
         assert_eq!(probe, p(true, None, true, None, false, true));
-    }
-
-    #[test]
-    fn canvas_adding_up_and_down() {
-        let answers = vec![
-            Answer::RunFile(Some(run_file(9, 8001))),
-            Answer::CanvasUp(true),
-        ];
-        let (asked, probe) = drive(adding(), Mode::Canvas, answers);
-        let mut want = path_asks(&["run"]);
-        want.push(Ask::CanvasUp {
-            canvas: canvas(8001),
-        });
-        assert_eq!(asked, want);
-        assert_eq!(
-            probe,
-            p(true, Some(9), true, Some(canvas(8001)), true, true)
-        );
-
-        let answers = vec![
-            Answer::RunFile(Some(run_file(9, 8001))),
-            Answer::CanvasUp(false),
-        ];
-        let (_, probe) = drive(adding(), Mode::Canvas, answers);
-        assert_eq!(probe, p(true, None, true, Some(canvas(8001)), false, true));
     }
 
     #[test]
