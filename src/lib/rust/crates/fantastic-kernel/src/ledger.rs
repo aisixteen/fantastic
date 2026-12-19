@@ -74,6 +74,11 @@ struct Row {
     /// settle rows ([`Ledger::release`]). Until then the execution is SEALED: it
     /// has its outcome, and a re-send or a joiner still joins it in flight.
     released: bool,
+    /// THE RECORD IS LOST (#1267): the store refused this execution's row twice, so a
+    /// recall could not find it. Its dead letter is the answer from now on, once the
+    /// outcome is released, and the row stays on the ring for this process: its name
+    /// still resolves, and a resend never runs it again.
+    lost: Option<Arc<Outcome>>,
     /// The JOINERS of this execution in flight, by token: each is delivered the
     /// settle once it comes. Nothing waits for it.
     joiners: Vec<(u64, Joined)>,
@@ -189,9 +194,10 @@ impl Ledger {
             return match &row.outcome {
                 // The joiner is authorized against THIS row's verb by the
                 // caller — hand it out with the decision.
-                Some(o) if row.released => {
-                    Opened::Settled(Box::new(Outcome::clone(o)), Arc::clone(&row.payload))
-                }
+                Some(o) if row.released => Opened::Settled(
+                    Box::new(Outcome::clone(row.lost.as_ref().unwrap_or(o))),
+                    Arc::clone(&row.payload),
+                ),
                 // in flight, or sealed and not yet released: join it
                 _ => Opened::Join(Arc::clone(&row.payload)),
             };
@@ -216,6 +222,7 @@ impl Ledger {
                 acked: false,
                 outcome: None,
                 released: false,
+                lost: None,
                 joiners: Vec::new(),
                 seq,
             },
@@ -362,7 +369,10 @@ impl Ledger {
         let token = g.joiner_seq;
         match g.rows.get_mut(&execution_id) {
             Some(row) => match &row.outcome {
-                Some(o) if row.released => Err((deliver, Some(Box::new(Outcome::clone(o))))),
+                Some(o) if row.released => Err((
+                    deliver,
+                    Some(Box::new(Outcome::clone(row.lost.as_ref().unwrap_or(o)))),
+                )),
                 // in flight, or sealed: delivered at the release
                 _ => {
                     row.joiners.push((token, deliver));
@@ -440,6 +450,20 @@ impl Ledger {
         }
     }
 
+    /// THE RECORD OF `execution_id` IS LOST (#1267): the store refused its row twice.
+    /// `dead` (its dead letter) is the answer a resend gets once the outcome is
+    /// released, and the row stays on the ring for this process. False
+    /// when no row is held under the id.
+    pub(crate) fn lose(&self, execution_id: i64, mut dead: Outcome) -> bool {
+        let mut g = self.inner.lock().expect("ledger poisoned");
+        let Some(row) = g.rows.get_mut(&execution_id) else {
+            return false;
+        };
+        dead.attempts = row.attempts.max(1);
+        row.lost = Some(Arc::new(dead));
+        true
+    }
+
     /// FORGET one execution — its rows landed in the store, which is its record
     /// now. The name binding goes with it, but only if it still points HERE.
     pub fn forget(&self, execution_id: i64) {
@@ -455,7 +479,7 @@ impl Ledger {
         for id in ids {
             if g.rows
                 .get(&id)
-                .is_some_and(|r| r.outcome.is_some() && r.released)
+                .is_some_and(|r| r.outcome.is_some() && r.released && r.lost.is_none())
             {
                 g.drop_row(id);
             }
@@ -491,7 +515,12 @@ impl Ledger {
                 if let Some(name) = &r.name {
                     e.insert("name".to_string(), json!(name));
                 }
-                match r.outcome.as_ref().filter(|_| r.released) {
+                match r
+                    .outcome
+                    .as_ref()
+                    .filter(|_| r.released)
+                    .map(|o| r.lost.as_ref().unwrap_or(o))
+                {
                     Some(out) => {
                         e.insert("status".to_string(), json!(out.status.as_str()));
                         // THE SAME SHAPE flushed or not: what the settle row keeps,
@@ -606,6 +635,7 @@ impl Ledger {
                 acked: false,
                 outcome: Some(Arc::new(out)),
                 released: true,
+                lost: None,
                 joiners: Vec::new(),
                 seq,
             },
@@ -630,7 +660,10 @@ impl Ledger {
                 .copied()
                 .filter(|id| {
                     g.rows.get(id).is_some_and(|r| {
-                        r.outcome.is_some() && r.released && r.name.is_some() == named_pass
+                        r.outcome.is_some()
+                            && r.released
+                            && r.lost.is_none()
+                            && r.name.is_some() == named_pass
                     })
                 })
                 .take(over)
