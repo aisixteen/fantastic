@@ -16,7 +16,6 @@ use crate::driver::{self, Driver, Machine, Port, Step};
 use crate::sys::{self, DisplaysOs};
 
 pub const HANDLER_MODULE: &str = "displays.tools";
-pub const ID: &str = "displays";
 /// The agent's renderer (an ES module, `export function mount(ctx)`).
 pub const RENDERER: &str = include_str!("renderers/displays.js");
 

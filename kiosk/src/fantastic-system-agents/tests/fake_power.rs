@@ -263,7 +263,8 @@ async fn a_verb_the_agent_does_not_declare_is_refused() {
 
 #[test]
 fn the_renderer_is_an_es_module_calling_its_own_agent() {
-    let js = fantastic_system_agents::renderer("power").expect("a renderer");
+    let js = fantastic_system_agents::renderer(fantastic_system_agents::power::HANDLER_MODULE)
+        .expect("a renderer");
     assert!(
         js.contains("export function mount(ctx)")
             && js.contains("ctx.agent.call(")

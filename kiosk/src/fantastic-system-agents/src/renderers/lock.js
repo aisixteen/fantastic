@@ -29,7 +29,6 @@ export function mount(ctx) {
   <div id="err" class="err"></div>
   <div class="note">A kiosk UI lock, not a security boundary: a program already running as the user is not stopped by it.</div>
   `;
-  const ID = "lock";
   const $ = (id) => ctx.root.getElementById(id);
   const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
   const send = async (msg) => { const r = await ctx.agent.call(msg); $("err").textContent = r && r.error ? r.error : ""; };

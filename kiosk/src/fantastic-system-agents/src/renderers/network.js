@@ -32,7 +32,6 @@ export function mount(ctx) {
   <div id="known"></div>
   <div id="err" class="err"></div>
   `;
-  const ID = "network";
   const $ = (id) => ctx.root.getElementById(id);
   const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
   const say = (r) => { $("err").textContent = r && r.error ? r.error : ""; };

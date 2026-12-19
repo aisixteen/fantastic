@@ -16,7 +16,6 @@ use crate::driver::{self, Driver, Machine, Port, Step};
 use crate::sys::{self, AudioOs};
 
 pub const HANDLER_MODULE: &str = "audio.tools";
-pub const ID: &str = "audio";
 /// The agent's renderer (an ES module, `export function mount(ctx)`).
 pub const RENDERER: &str = include_str!("renderers/audio.js");
 

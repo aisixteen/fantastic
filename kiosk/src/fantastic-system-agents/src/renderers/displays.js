@@ -27,7 +27,6 @@ export function mount(ctx) {
   <div id="light"></div>
   <div id="err" class="err"></div>
   `;
-  const ID = "displays";
   const $ = (id) => ctx.root.getElementById(id);
   const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
   const TRANSFORMS = ["normal", "90", "180", "270", "flipped", "flipped-90", "flipped-180", "flipped-270"];

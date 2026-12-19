@@ -6,13 +6,14 @@
 //!   `notifications.tools`, `lock.tools`) to the registry, after the stock set.
 //! - [`BLUEPRINT`] seeds the six agents under `user` on a fresh folder. `user` calls them by
 //!   position (they are its children), so their records carry no lines. An agent's view
-//!   is its bundle's renderer ([`fantastic_system_agents::renderer`]): nothing in the record.
+//!   is its bundle's renderer ([`fantastic_system_agents::renderer`], by `handler_module`):
+//!   nothing in the record.
 //!
 //! The OS connections are the bundles': made once per process on first use, and an
 //! agent whose service is missing says so (`available: false`), it does not fail
 //! the boot.
 
-pub use fantastic_system_agents::{HANDLER_MODULES, IDS};
+pub use fantastic_system_agents::HANDLER_MODULES;
 
 /// The kiosk's blueprint: the six agents under `user`, for `fantastic_tui::seed_dir_with`.
 pub const BLUEPRINT: &str = include_str!("blueprint.yaml");
@@ -27,8 +28,9 @@ pub fn register(reg: &mut fantastic_kernel::BundleRegistry) {
 mod tests {
     use super::*;
 
+    /// The first run seeds one agent of each bundle under `user`; a second writes nothing.
     #[test]
-    fn the_first_run_seeds_all_six_agents_under_user_with_their_plain_ids() {
+    fn the_first_run_seeds_one_agent_of_each_bundle_under_user() {
         let dir = std::env::temp_dir().join(format!("kiosk-seed-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         assert!(
@@ -36,12 +38,20 @@ mod tests {
             "a fresh folder is seeded"
         );
         let found: Vec<String> = walk(&dir);
-        for id in IDS {
-            assert!(
-                found
+        let records: Vec<String> = found
+            .iter()
+            .filter(|p| p.contains("/user/agents/") && p.ends_with("/agent.yaml"))
+            .filter_map(|p| std::fs::read_to_string(p).ok())
+            .collect();
+        for module in HANDLER_MODULES {
+            let line = format!("handler_module: {module}");
+            assert_eq!(
+                records
                     .iter()
-                    .any(|p| p.ends_with(&format!("/user/agents/{id}/agent.yaml"))),
-                "{id} is a child of user, id as written: {found:?}"
+                    .filter(|t| t.lines().any(|l| l.trim() == line))
+                    .count(),
+                1,
+                "one {module} under user: {found:?}"
             );
         }
         assert!(
@@ -67,7 +77,7 @@ mod tests {
     /// Each renderer draws state and sends intents to its own agent only (`ctx.agent`).
     #[test]
     fn each_renderer_calls_only_its_own_agent() {
-        for id in IDS {
+        for id in HANDLER_MODULES {
             let js = fantastic_system_agents::renderer(id).unwrap();
             assert!(
                 js.contains("export function mount(ctx)"),

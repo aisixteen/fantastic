@@ -29,7 +29,6 @@ export function mount(ctx) {
   <div id="sources"></div>
   <div id="err" class="err"></div>
   `;
-  const ID = "audio";
   const $ = (id) => ctx.root.getElementById(id);
   const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
   async function send(msg) {
