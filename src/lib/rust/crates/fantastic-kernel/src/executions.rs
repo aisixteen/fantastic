@@ -184,14 +184,21 @@ impl Kernel {
     /// record writer queues the root again (it is cancel-safe), so the next try writes
     /// it. The bound the flush covers, or why it was not written (the flush then
     /// stores nothing, and the flusher retries).
+    ///
+    /// THE BOUND MARKED IS THE ROOT'S OWN `next_id`: a mint reserves a block under the rows
+    /// lock and puts it on the root just after, so a flush running between the two would
+    /// find the root clean and mark a bound the root does not hold. The root's value (never
+    /// above the reserved one) is what its write carries.
     async fn secure_bound(self: &Arc<Self>) -> Result<i64, Value> {
-        let bound = self.rows.id_reserved();
+        let reserved = self.rows.id_reserved();
+        let Some(root) = self.root() else {
+            return Ok(reserved);
+        };
+        let on_root = root.meta.read().expect("meta poisoned").get("next_id").and_then(Value::as_i64);
+        let bound = on_root.map_or(reserved, |b| b.min(reserved));
         if bound <= self.exec.lock().durable_bound {
             return Ok(bound);
         }
-        let Some(root) = self.root() else {
-            return Ok(bound);
-        };
         if let Some(bundle) = root.handler_module.as_deref().and_then(|hm| self.bundles.get(hm)) {
             let write = crate::send::with_shutdown(bundle.flush_pending(&root.id, self));
             match Self::bounded(crate::send::FLUSH_WRITE.scope(true, write)).await {
@@ -2172,6 +2179,29 @@ mod a_bound_not_written_tests {
         assert_eq!(d.k.secure_bound().await, Ok(bound), "the next try writes the root again");
         assert_eq!(d.k.exec.lock().durable_bound, bound);
         assert_eq!(next_id_on_disk(&d.dir), bound);
+        d.k.shutdown().await;
+    }
+
+    /// #1153: a block reserved under the rows lock but not on the root yet (a mint between
+    /// its reservation and its root update) is not marked saved by a flush running in that
+    /// gap: the bound marked is the one the root holds, and the root record carries it.
+    #[tokio::test]
+    async fn a_block_reserved_but_not_on_the_root_yet_is_not_marked_saved() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let d = disk_kernel(tmp.path()).await;
+        let before = d.k.rows.id_reserved();
+        // the reservation alone, as a mint makes it before its root update
+        while d.k.rows.id_reserved() == before {
+            let _ = d.k.rows.mint();
+        }
+        let marked = d.k.secure_bound().await.expect("the flush goes on");
+        let on_disk = next_id_on_disk(&d.dir);
+        assert!(marked <= on_disk, "the bound marked ({marked}) is on the root record ({on_disk})");
+        assert!(
+            d.k.exec.lock().durable_bound <= on_disk,
+            "a bound the root record does not hold ({}) is marked saved ({on_disk} on disk)",
+            d.k.exec.lock().durable_bound
+        );
         d.k.shutdown().await;
     }
 }
