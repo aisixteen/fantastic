@@ -1,22 +1,12 @@
-import { resolveRenderer, setRenderer } from "./renderer.js";
+import { setRenderer } from "./renderer.js";
 import { readShell } from "../shell.js";
-import { attach as attachTo, launched, pressed, runLine, shortCmd, stoppedText } from "./last_cmd.js";
-import { coveredBy, earlyPlan, runEarly } from "./early.js";
-import { cutOff, turns } from "./turns.js";
+import { effect } from "../../client/vm.js";
+import { TerminalVM, termLook } from "./terminal_vm.js";
 import { tint, tok } from "../skin/css.js";
-import { xtermColor } from "../skin/tokens.js";
 
-/** A skin's xterm theme and font: `color.terminal.*` (#rrggbb, or #rrggbbaa
- *  below alpha 1 — the background stays `#00000000`) and `font.family.terminal`. */
-export function termLook(skin) {
-  const c = (p) => xtermColor(skin.values.get(p));
-  return {
-    theme: { background: c("color.terminal.bg"), foreground: c("color.terminal.fg"), cursor: c("color.terminal.cursor") },
-    fontFamily: skin.css.get("font.family.terminal"),
-  };
-}
-
-// THE PAGE'S TERMINAL SERVICE (`ctx.page.terminal(ctx)`, waves §7): an exec agent's
+// THE PAGE'S TERMINAL SERVICE, THE VIEW (`ctx.page.terminal(ctx)`, waves §7; #1100): the state and
+// the rules are `TerminalVM` (`terminal_vm.js`); this file draws it with xterm and calls its
+// commands. An exec agent's
 // renderer (`export const mount = ctx => ctx.page.terminal(ctx)`) gets the page's
 // xterm in its shadow root, drawn with the page's ONE shared WebGL context and
 // glyph atlas (`vendor-src/addon-webgl`) or xterm's own DOM renderer, as the
@@ -31,14 +21,6 @@ export function termLook(skin) {
 
 /** The parts the terminal draws (`data-part`, #921). */
 export const PARTS = ["terminal", "terminal-input", "terminal-stopped", "terminal-start"];
-
-const ACK_SIZE = 5000; // CHAR_COUNT_ACK_SIZE — VSCode's AckDataBufferer
-/** What an off-screen terminal holds before backpressure takes over chars. */
-const HOLD_MAX = 2_000_000;
-// how long a re-attach waits for the program to answer the one-row shrink
-const REPAINT_WAIT_MS = 300;
-// and at least this long, answered or not (a ConPTY redraws at once on any resize)
-const REPAINT_MIN_MS = 150;
 
 /** The terminal's own CSS, inside the frame's shadow root (the page's CSS stops at it). */
 export const TERM_CSS = `
@@ -105,7 +87,6 @@ async function startTerminal(ctx, env) {
   const mount = document.createElement("div");
   mount.className = "term-host";
   ctx.body.appendChild(mount);
-  const call = (p) => ctx.agent.call(p);
 
   // the vendored UMD bundles set globalThis.Terminal / globalThis.FitAddon.FitAddon
   await import("@xterm/xterm");
@@ -116,7 +97,7 @@ async function startTerminal(ctx, env) {
   if (typeof TerminalCtor !== "function") throw new Error("the vendored xterm set no globalThis.Terminal");
   if (typeof FitAddonCtor !== "function") throw new Error("the vendored addon-fit set no globalThis.FitAddon.FitAddon");
   const placed = await env.placed(ctx.id);
-  const argv = placed.argv;
+  const where = { shell: readShell(), ua: navigator.userAgent };
   const look = termLook(env.skin.skin.value);
   const term = new TerminalCtor({
     cursorBlink: true,
@@ -137,26 +118,39 @@ async function startTerminal(ctx, env) {
     xtEl.style.boxSizing = "border-box";
     xtEl.style.height = "100%";
   }
-  // the renderer the canvas chose (auto: DOM in WebKitGTK, else the shared WebGL);
-  // a value that is not auto, webgl or dom is said loud, and no addon loads
-  const useRenderer = async () => {
-    let mode;
-    try {
-      mode = resolveRenderer(env.choice() ?? "auto", { shell: readShell(), ua: navigator.userAgent }).in_use;
-    } catch (err) {
-      console.error(`[terminal] ${err.message}`);
-      term.write(`\r\n[${err.message}]\r\n`);
-      return;
-    }
-    await setRenderer(term, frameBody, mode);
-  };
-  await useRenderer();
   // the frame's terminal, for a probe that reads what it shows (E65/E66)
   frameBody.xterm = term;
   // the parts a test addresses (#921): the terminal and the textarea xterm reads keys from
   mount.dataset["part"] = "terminal";
   term.textarea?.setAttribute("data-part", "terminal-input");
 
+  // autoscroll: explicit, once per frame
+  let scrollQueued = false;
+  let vm;
+  const scrollSoon = () => {
+    if (!vm.autoscroll.peek() || scrollQueued) return;
+    scrollQueued = true;
+    requestAnimationFrame(() => {
+      scrollQueued = false;
+      if (vm.autoscroll.peek()) term.scrollToBottom();
+    });
+  };
+  vm = new TerminalVM({
+    agent: ctx.agent,
+    id: ctx.id,
+    env,
+    where,
+    placed,
+    size: { cols: term.cols, rows: term.rows },
+    screen: {
+      write: (d, done) =>
+        term.write(d, () => {
+          done?.();
+          scrollSoon();
+        }),
+      reset: () => term.reset(),
+    },
+  });
   const fonts = document.fonts;
   if (fonts?.ready) {
     try {
@@ -166,81 +160,18 @@ async function startTerminal(ctx, env) {
     }
   }
 
-  let autoscroll = false;
-  let scrollQueued = false;
-  const scrollSoon = () => {
-    if (!autoscroll || scrollQueued) return;
-    scrollQueued = true;
-    requestAnimationFrame(() => {
-      scrollQueued = false;
-      if (autoscroll) term.scrollToBottom();
-    });
-  };
-
-  // THE JOB this frame draws (an integer); frames of any other job are not its own,
-  // and frames before the job is known are held, then drawn
-  let jobId;
-  const early = [];
-  let unsentAck = 0;
-  const ackChars = (n) => {
-    if (jobId === undefined) return;
-    unsentAck += n;
-    while (unsentAck >= ACK_SIZE) {
-      unsentAck -= ACK_SIZE;
-      void call({ type: "ack", job_id: jobId, chars: ACK_SIZE });
-    }
-  };
-  // OFF SCREEN, OUTPUT IS HELD (xterm.js #6208), acked up to HOLD_MAX, written in one go on screen
-  let onScreen = true;
-  let held = [];
-  let heldChars = 0;
-  const writeNow = (d) => {
-    term.write(d, () => {
-      ackChars(d.length);
-      scrollSoon();
-    });
-  };
-  const draw = (e) => {
-    if (e["job_id"] !== jobId) return;
-    const d = typeof e["data"] === "string" ? (e["data"]) : "";
-    if (onScreen) return writeNow(d);
-    held.push(d);
-    heldChars += d.length;
-    if (heldChars <= HOLD_MAX) ackChars(d.length);
-  };
-  const release = () => {
-    if (held.length === 0) return;
-    const all = held.join("");
-    const acked = Math.min(heldChars, HOLD_MAX);
-    held = [];
-    heldChars = 0;
-    term.write(all, () => {
-      ackChars(all.length - acked);
-      scrollSoon();
-    });
-  };
-  const io = new IntersectionObserver((es) => {
-    const vis = es.some((x) => x.isIntersecting);
-    if (vis === onScreen) return;
-    onScreen = vis;
-    if (vis) release();
-  });
-  io.observe(frameBody);
-
   // THE LAST LAUNCHED COMMAND and the STOPPED overlay
-  let last = { cmd: null, stopped: false };
   const bar = document.createElement("div");
   bar.className = "term-last";
   bar.innerHTML = `<span class="cmd"></span>`;
   ctx.body.appendChild(bar);
-  const words = stoppedText(argv);
   const over = document.createElement("div");
   over.className = "term-stopped";
   over.dataset["part"] = "terminal-stopped";
   over.innerHTML = `<div class="box"><div class="title"></div><div class="note"></div><div class="row"><button class="start">▶ start</button><button class="again"></button></div></div>`;
-  (over.querySelector(".title")).textContent = words.title;
-  (over.querySelector(".note")).textContent = words.note;
-  (over.querySelector(".start")).dataset["part"] = "terminal-start";
+  over.querySelector(".title").textContent = vm.words.title;
+  over.querySelector(".note").textContent = vm.words.note;
+  over.querySelector(".start").dataset["part"] = "terminal-start";
   ctx.body.appendChild(over);
   // autoscroll, a chip on the terminal itself (the frame's head stays the canvas's)
   const auto = document.createElement("span");
@@ -249,54 +180,68 @@ async function startTerminal(ctx, env) {
   auto.title = "autoscroll to bottom on output";
   auto.addEventListener("click", (e) => {
     e.stopPropagation();
-    autoscroll = !autoscroll;
-    auto.classList.toggle("active", autoscroll);
-    scrollSoon();
+    vm.toggleAuto();
   });
   ctx.body.appendChild(auto);
-  const drawLast = () => {
-    bar.hidden = last.cmd === null;
-    const c = bar.querySelector(".cmd");
-    c.textContent = last.cmd === null ? "" : shortCmd(last.cmd);
-    c.title = last.cmd ?? "";
-    over.hidden = !last.stopped;
-    const again = over.querySelector(".again");
-    again.hidden = argv.length > 0 || last.cmd === null;
-    again.textContent = last.cmd === null ? "" : `▶ run ${shortCmd(last.cmd, 40)}`;
-    again.title = last.cmd ?? "";
-  };
-  drawLast();
 
-  // a job's end: the program stopped and the cell closes (its exec agent lives on; shown
-  // again, it is STOPPED — ▶ starts it)
-  let done = false;
-  const ended = (e) => {
-    if (e["job_id"] !== jobId || done) return;
-    done = true;
-    jobId = undefined;
-    last = { cmd: last.cmd, stopped: true };
-    drawLast();
-    env.ended?.(ctx.id);
-  };
-
-  let attaching = false;
-  let answered;
-  const offEvents = ctx.agent.on((e) => {
-    const t = e["type"];
-    if (t === "output") {
-      // the PTY's bytes only: a call's own `output` event (a replay) carries no `data`
-      if (typeof e["data"] !== "string") return;
-      if (jobId !== undefined && !attaching) return draw(e);
-      early.push(e);
-      if (e["job_id"] === jobId) answered?.();
-    } else if (t === "job_done") {
-      if (jobId === undefined || attaching) early.push(e);
-      else ended(e);
-    } else if (t === "last_cmd" && typeof e["cmd"] === "string") {
-      last = launched(last, e["cmd"]);
-      drawLast();
+  const tightFit = () => {
+    try {
+      fit.fit();
+      term.refresh(0, term.rows - 1);
+      if (vm.autoscroll.peek()) term.scrollToBottom();
+    } catch {
+      /* layout still settling */
     }
+  };
+  // the terminal's skin and the renderer the canvas chose; both again when either changes
+  // (the first draw of the renderer needs no refit: the layout is not settled yet)
+  let drawn = false;
+  let first = Promise.resolve();
+  let said = null;
+  const offLook = effect(() => {
+    const now = vm.look.value;
+    if (JSON.stringify(term.options.theme) !== JSON.stringify(now.theme)) term.options.theme = now.theme;
+    if (term.options.fontFamily !== now.fontFamily) term.options.fontFamily = now.fontFamily;
   });
+  const offRenderer = effect(() => {
+    const r = vm.renderer.value;
+    if (r.error !== undefined) {
+      if (said === r.error) return;
+      said = r.error;
+      console.error(`[terminal] ${r.error}`);
+      term.write(`\r\n[${r.error}]\r\n`);
+      return;
+    }
+    said = null;
+    const refit = drawn;
+    drawn = true;
+    const set = setRenderer(term, frameBody, r.mode);
+    if (!refit) first = set;
+    void set.then(() => {
+      if (!refit) return;
+      term.refresh(0, term.rows - 1);
+      tightFit();
+    });
+  });
+  const offStatus = effect(() => {
+    const s = vm.shape.value;
+    bar.hidden = s.bar.hidden;
+    const c = bar.querySelector(".cmd");
+    c.textContent = s.bar.text;
+    c.title = s.bar.title;
+    over.hidden = s.overlay.hidden;
+    const again = over.querySelector(".again");
+    again.hidden = s.overlay.againHidden;
+    again.textContent = s.overlay.againText;
+    again.title = s.overlay.againTitle;
+  });
+  const offAuto = effect(() => {
+    auto.classList.toggle("active", vm.autoscroll.value);
+    scrollSoon();
+  });
+
+  const io = new IntersectionObserver((es) => vm.visible(es.some((x) => x.isIntersecting)));
+  io.observe(frameBody);
 
   // THE INPUT BOX holds nothing typed (a text service could hand the line back)
   const box = term.textarea;
@@ -307,29 +252,11 @@ async function startTerminal(ctx, env) {
     box.addEventListener("compositionstart", () => (composing = true));
     box.addEventListener("compositionend", () => (composing = false));
   }
-  // KEYS IN ORDER: one write at a time; what is typed meanwhile goes next, whole
-  let unsent = "";
-  let writing = false;
-  const sendKeys = async () => {
-    writing = true;
-    while (unsent !== "" && jobId !== undefined) {
-      const data = unsent;
-      unsent = "";
-      await call({ type: "write", job_id: jobId, data });
-    }
-    unsent = "";
-    writing = false;
-  };
   term.onData((data) => {
-    if (jobId !== undefined) {
-      unsent += data;
-      if (!writing) void sendKeys();
-    }
+    vm.input(data);
     if (box) setTimeout(() => !composing && (box.value = ""), 0);
   });
-  term.onResize(({ cols, rows }) => {
-    if (jobId !== undefined) void call({ type: "resize", job_id: jobId, cols, rows });
-  });
+  term.onResize(({ cols, rows }) => vm.resize(cols, rows));
 
   // an image paste → its bytes to the exec agent (a binary frame); text paste is xterm's
   const onPaste = async (ev) => {
@@ -337,24 +264,14 @@ async function startTerminal(ctx, env) {
       if (it.kind !== "file" || !it.type.startsWith("image/")) continue;
       ev.preventDefault();
       const file = it.getAsFile();
-      if (!file || jobId === undefined) return;
-      const r = (await call({ type: "paste_image", job_id: jobId, data: new Uint8Array(await file.arrayBuffer()), mime: it.type }));
-      if (typeof r?.["error"] === "string") term.write(`\r\n[image paste failed: ${r["error"]}]\r\n`);
+      if (!file) return;
+      await vm.pasteImage(it.type, new Uint8Array(await file.arrayBuffer()));
       return;
     }
   };
   const pasteEar = (ev) => void onPaste(ev);
   mount.addEventListener("paste", pasteEar);
 
-  const tightFit = () => {
-    try {
-      fit.fit();
-      term.refresh(0, term.rows - 1);
-      if (autoscroll) term.scrollToBottom();
-    } catch {
-      /* layout still settling */
-    }
-  };
   let roTimer;
   // a COALESCING debounce: the first callback after a quiet period arms a fixed timer
   const ro = new ResizeObserver(() => {
@@ -365,107 +282,27 @@ async function startTerminal(ctx, env) {
     }, 80);
   });
   ro.observe(mount);
-  // THE CANVAS'S RENDERER CHOICE CHANGES: switched live
-  const offChoice = env.onChoice(() => {
-    void useRenderer().then(() => {
-      term.refresh(0, term.rows - 1);
-      tightFit();
-    });
-  });
   tightFit();
 
-  // START the program: the exec agent's `start` (acked with the job id, #839)
-  const startJob = async () => {
-    const r = (await call({
-      type: "start",
-      ...(argv.length ? { command: argv[0], args: argv.slice(1) } : {}),
-      pty: { cols: term.cols, rows: term.rows },
-    }));
-    const ran = r?.job_id;
-    if (typeof ran !== "number") {
-      term.write(`\r\n[${argv.length ? argv.join(" ") : "the login shell"} did not start: ${r?.error ?? JSON.stringify(r)}]\r\n`);
-      return cutOff(r) ? "cut" : "refused";
-    }
-    jobId = ran;
-    done = false;
-    return "started";
-  };
-  const drainEarly = (covered) => {
-    runEarly(earlyPlan(early.splice(0), covered, jobId), draw, ended);
-  };
-  // ATTACH: the agent's live PTY job, resized and its ring replayed; none → its program
-  // started when this page placed it just now, else STOPPED
-  let firstStart = placed.start;
-  const attach = async (again) => {
-    if (again) {
-      jobId = undefined;
-      held = [];
-      heldChars = 0;
-      term.reset();
-    }
-    attaching = true;
-    let covered = 0;
-    const st = (await call({ type: "status" }));
-    const live = (st?.jobs ?? []).find((j) => j.pty === true && j.status === "running");
-    const next = attachTo(last, typeof live?.job_id === "number", !firstStart);
-    firstStart = false;
-    last = next.state;
-    if (typeof live?.job_id === "number") {
-      jobId = live.job_id;
-      done = false;
-      await call({ type: "resize", job_id: jobId, cols: term.cols, rows: term.rows });
-      const replay = (await call({ type: "output", job_id: jobId }));
-      if (replay && typeof replay.output === "string") {
-        covered = coveredBy(early, replay.output, jobId);
-        term.write(replay.output);
-      }
-      // THE PROGRAM REDRAWS: one row off and back, the size restored after its answer
-      await call({ type: "resize", job_id: jobId, cols: term.cols, rows: Math.max(1, term.rows - 1) });
-      await Promise.all([
-        new Promise((res) => {
-          answered = res;
-          setTimeout(res, REPAINT_WAIT_MS);
-        }),
-        new Promise((res) => setTimeout(res, REPAINT_MIN_MS)),
-      ]);
-      answered = undefined;
-      await call({ type: "resize", job_id: jobId, cols: term.cols, rows: term.rows });
-    } else if (next.start) {
-      await startJob();
-    }
-    attaching = false;
-    drainEarly(covered);
-    drawLast();
-  };
-  const start = async (run) => {
-    term.reset();
-    const r = await startJob();
-    drainEarly(0);
-    if (r !== "started") return r;
-    if (run && last.cmd !== null && jobId !== undefined) void call({ type: "write", job_id: jobId, data: runLine(last.cmd) });
-    last = pressed(last);
-    drawLast();
-    return r;
-  };
   // ▶ and the re-attach take turns; a ▶ the dropping socket cut off goes again (`turns.js`, #1108)
-  const turn = turns({ attach, start, running: () => jobId !== undefined });
-  (over.querySelector(".start")).addEventListener("click", (e) => {
+  over.querySelector(".start").addEventListener("click", (e) => {
     e.stopPropagation();
-    void turn.press(false);
+    void vm.start(false);
   });
-  (over.querySelector(".again")).addEventListener("click", (e) => {
+  over.querySelector(".again").addEventListener("click", (e) => {
     e.stopPropagation();
-    void turn.press(true);
+    void vm.start(true);
   });
-  await turn.attach(false);
-  // the socket came back (the host restarted, perhaps): attach again
-  const offBack = env.onReconnect(() => void turn.attach(true));
+  await first;
+  await vm.open();
 
   return () => {
-    offChoice();
-    offBack();
+    offLook();
+    offRenderer();
+    offStatus();
+    offAuto();
+    vm.dispose();
     io.disconnect();
-    offEvents();
     clearTimeout(roTimer);
     ro.disconnect();
     mount.removeEventListener("paste", pasteEar);
