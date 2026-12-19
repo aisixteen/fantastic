@@ -1,6 +1,6 @@
 //! THE SHELL'S FLAG: the initialization script that sets
 //! `globalThis.__FANTASTIC_SHELL__` before any page script runs (read by the
-//! page's `shell.ts`, `readShell()`). Pure.
+//! page's `shell.js`, `readShell()`). Pure.
 //!
 //! It runs in EVERY frame (`initialization_script_for_all_frames`): a renderer
 //! may frame a page of its own, and Tauri's main-frame-only script reached

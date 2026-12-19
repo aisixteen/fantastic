@@ -83,7 +83,7 @@ async fn run(rig: &mut Rig, info: &mut Map<String, Value>, width: u32) -> Result
     }
     info.insert("shipped_fps".into(), pg.js(&terms::fps_over_expr(3000)).await?);
     info.insert("shipped_gpu_cpu".into(), json!((cpu.iter().sum::<f64>() / cpu.len() as f64).round_ties_even() as i64));
-    // the chrome carries no backdrop blur (styles.ts:35-37, 67): every rendered element is read from computed style, not a timing control
+    // the chrome carries no backdrop blur (styles.js): every rendered element is read from computed style, not a timing control
     info.insert("blur_walk".into(), pg.js(&terms::blur_walk_expr()).await?);
     // two 3 s windows, averaged: one window is too noisy to gate on
     let base = [f(&pg.js(&terms::fps_over_expr(3000)).await?), f(&pg.js(&terms::fps_over_expr(3000)).await?)];

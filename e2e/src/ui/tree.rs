@@ -1,5 +1,5 @@
-//! THE FILE TREE in the driver (#921): the tree view a folder agent draws (`tree_panel.ts`) and the
-//! previewer a file agent draws (`preview_view.ts`), addressed by their parts: the view
+//! THE FILE TREE in the driver (#921): the tree view a folder agent draws (`tree_panel.js`) and the
+//! previewer a file agent draws (`preview_view.js`), addressed by their parts: the view
 //! (`tree-view`), its filter and list, a row per path (`tree-row:<path>`; an agent's row carries
 //! `data-agent`), a row's twisty and glyph, and the previewed text (`preview-code`). A row's flags
 //! (`cur`, `marked`, `hidden`, ...) are its `data-flags`.

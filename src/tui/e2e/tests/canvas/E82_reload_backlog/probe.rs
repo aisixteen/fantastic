@@ -39,10 +39,10 @@ const CELL: &str = "cell_tick";
 const RELOADS: usize = 30;
 const TICK_CHARS: i64 = 4012; // one ticker line: "TICK n " + 4000 x + CRLF, n of 3-4 digits
 const HIGH_WATERMARK: i64 = 100_000; // the host's pause threshold (pty.rs HIGH_WATERMARK)
-// REPAINT_WAIT_MS (terminal_view.ts): the longest a re-attach holds live frames waiting for the program
+// REPAINT_WAIT_MS (terminal_view.js): the longest a re-attach holds live frames waiting for the program
 const REPAINT_WAIT_MS: i64 = 300;
 // The peak is the first count read after a reload: a re-attach holds live frames unacked until it
-// finishes (terminal_view.ts attach/drainEarly), so right after the reload the count carries the old
+// finishes (terminal_view.js attach/drainEarly), so right after the reload the count carries the old
 // page's unacked output plus what the ticker wrote during the attach. CI failures of the earlier
 // 40 000 bound (issue #89) showed peaks of 40k-72k with the job never paused, so that bound measured
 // the mechanism's normal range, not a leak; a loaded runner stretches the attach round trips and

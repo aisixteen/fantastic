@@ -37,7 +37,7 @@ pub const ACT_S: f64 = 10.0;
 /// path relative to the repo. A keyed part is listed as its name and a colon.
 pub const PAGE_PARTS: &[(&str, &[&str])] = &[
     (
-        "src/tui/web/canvas/src/bundles/canvas/canvas.ts",
+        "src/tui/web/canvas/src/bundles/canvas/canvas.js",
         &[
             "canvas",
             "world",
@@ -55,11 +55,11 @@ pub const PAGE_PARTS: &[(&str, &[&str])] = &[
         ],
     ),
     (
-        "src/tui/web/canvas/src/bundles/canvas/action_popup.ts",
+        "src/tui/web/canvas/src/bundles/canvas/action_popup.js",
         &["action-popup", "action-input", "tile:", "tile-label"],
     ),
     (
-        "src/tui/web/canvas/src/bundles/terminal_view/terminal_view.ts",
+        "src/tui/web/canvas/src/bundles/terminal_view/terminal_view.js",
         &[
             "terminal",
             "terminal-input",
@@ -108,7 +108,7 @@ pub const PAGE_PARTS: &[(&str, &[&str])] = &[
         &["show-hide", "slot"],
     ),
     (
-        "src/tui/web/canvas/src/bundles/files/tree_panel.ts",
+        "src/tui/web/canvas/src/bundles/files/tree_panel.js",
         &[
             "tree-view",
             "tree-filter",
@@ -119,7 +119,7 @@ pub const PAGE_PARTS: &[(&str, &[&str])] = &[
         ],
     ),
     (
-        "src/tui/web/canvas/src/bundles/preview/preview_view.ts",
+        "src/tui/web/canvas/src/bundles/preview/preview_view.js",
         &["preview-code"],
     ),
     (
@@ -152,7 +152,7 @@ pub const PAGE_PARTS: &[(&str, &[&str])] = &[
 /// A read of an element: whether it holds the page's focus.
 const IS_FOCUSED: &str = "(e) => e === focused()";
 
-/// The frame controls a cell's head carries (parts of `canvas.ts`).
+/// The frame controls a cell's head carries (parts of `canvas.js`).
 pub const FRAME_CONTROLS: &[&str] = &["lock", "reload", "min", "max", "close"];
 
 /// ONE STEP OF A QUERY: an agent, a part, or both on one element. Its selector holds the two
@@ -771,7 +771,7 @@ impl<'p> Part<'p> {
     }
 }
 
-/// THE CANVAS (`canvas.ts`).
+/// THE CANVAS (`canvas.js`).
 #[derive(Clone, Copy)]
 pub struct Canvas<'p> {
     ui: Ui<'p>,
@@ -1137,7 +1137,7 @@ impl<'p> Cell<'p> {
     }
 }
 
-/// THE ACTION POPUP (`action_popup.ts`).
+/// THE ACTION POPUP (`action_popup.js`).
 #[derive(Clone, Copy)]
 pub struct Popup<'p> {
     ui: Ui<'p>,
@@ -1659,7 +1659,7 @@ impl<'p> Sidebar<'p> {
     }
 }
 
-/// THE TERMINAL in an agent's frame (`terminal_view.ts`): its xterm sits on the frame body.
+/// THE TERMINAL in an agent's frame (`terminal_view.js`): its xterm sits on the frame body.
 #[derive(Clone)]
 pub struct Terminal<'p> {
     ui: Ui<'p>,

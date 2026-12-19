@@ -35,7 +35,7 @@ fn renderer_is_declared() {
 }
 
 /// #983: an exec job's end message is drawn muted (not the person's bubble) with its JSON pretty-printed;
-/// the behaviour is run in src/tui/web/canvas/tests/chat_renderer.test.ts, this keeps the renderer's parts.
+/// the behaviour is run in src/tui/web/canvas/tests/chat_renderer.test.js, this keeps the renderer's parts.
 #[test]
 fn exec_end_message_is_muted_and_formatted() {
     let source = AiChatBundle
@@ -54,7 +54,7 @@ fn exec_end_message_is_muted_and_formatted() {
 }
 
 /// #994: a gone view does nothing more, and a redraw during this view's own call keeps what
-/// that call drew live; the behaviour is run in src/tui/web/canvas/tests/chat_view_live.test.ts,
+/// that call drew live; the behaviour is run in src/tui/web/canvas/tests/chat_view_live.test.js,
 /// this keeps the renderer's parts.
 #[test]
 fn gone_view_stops_and_redraw_keeps_live_parts() {
@@ -72,7 +72,7 @@ fn gone_view_stops_and_redraw_keeps_live_parts() {
 
 /// #1251: the chat view's state is its own module, served in front of the renderer; the view takes its
 /// model from the page, registers for the page's reconnect, and draws the status row and the down control
-/// from it. The behaviour is run in src/tui/web/canvas/tests/chat_state.test.ts and chat_view_live.test.ts.
+/// from it. The behaviour is run in src/tui/web/canvas/tests/chat_state.test.js and chat_view_live.test.js.
 #[test]
 fn chat_state_module_is_served_with_the_renderer() {
     let source = AiChatBundle
