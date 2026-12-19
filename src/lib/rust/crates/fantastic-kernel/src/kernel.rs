@@ -508,6 +508,14 @@ impl Kernel {
         w.is_none_or(|w| w.failed(id))
     }
 
+    /// The `next_id` the last LANDED write of `id`'s record carried, at least (#1153):
+    /// what the disk holds, not the meta in RAM. `None` when none landed, or no record
+    /// writer runs.
+    pub(crate) fn record_landed_next_id(&self, id: &AgentId) -> Option<i64> {
+        let w = self.record_writer.lock().expect("writer poisoned").clone();
+        w.and_then(|w| w.landed_next_id(id))
+    }
+
     /// Drain the record writer's dirty set NOW. A no-op
     /// when no loader has booted (nothing is queued and nothing would land). A
     /// write that did not land is said in the log and stays queued for the next drain.

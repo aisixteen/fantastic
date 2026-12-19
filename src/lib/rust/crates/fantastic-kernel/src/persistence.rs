@@ -843,6 +843,9 @@ struct Dirty {
     /// Ids whose LAST write did not land (queued again): what the flush judges the root's
     /// bound by, apart from every other record.
     failed: std::collections::HashSet<AgentId>,
+    /// The `next_id` each record's last LANDED write carried, at least (read before the
+    /// write; it only grows): the id bound the disk holds, apart from the meta in RAM.
+    landed_next_id: std::collections::HashMap<AgentId, i64>,
 }
 
 /// A running record writer: the state-stream subscription plus the keepalive
@@ -886,6 +889,11 @@ impl PersistWriter {
     /// Whether `id`'s last write did not land (it is queued again).
     pub(crate) fn failed(&self, id: &AgentId) -> bool {
         self.dirty.lock().expect("dirty poisoned").failed.contains(id)
+    }
+
+    /// The `next_id` the last landed write of `id`'s record carried, at least.
+    pub(crate) fn landed_next_id(&self, id: &AgentId) -> Option<i64> {
+        self.dirty.lock().expect("dirty poisoned").landed_next_id.get(id).copied()
     }
 
     /// The ids queued for the next write — a test seam.
@@ -976,6 +984,9 @@ pub fn install_persist_writer(kernel: &Arc<Kernel>, loader_id: &AgentId) -> Pers
             }
             Some("removed") => {
                 let mut d = d_sub.lock().expect("dirty poisoned");
+                // a deleted agent's write outcome is no longer asked for
+                d.failed.remove(&aid);
+                d.landed_next_id.remove(&aid);
                 let Some(path) = d.paths.remove(&aid) else {
                     return;
                 };
@@ -1094,6 +1105,9 @@ async fn flush_records(
     while let Some(aid) = taken.persist.front().cloned() {
         let Some(agent) = kernel.agents.get(&aid).map(|e| Arc::clone(&e)) else {
             taken.persist.pop_front();
+            let mut d = dirty.lock().expect("dirty poisoned");
+            d.failed.remove(&aid);
+            d.landed_next_id.remove(&aid);
             continue;
         };
         if agent.ephemeral {
@@ -1101,6 +1115,8 @@ async fn flush_records(
             continue;
         }
         dirty.lock().expect("dirty poisoned").unwritten.remove(&aid);
+        // read BEFORE the write: the record it writes carries this bound or a later one
+        let next_id = agent.meta.read().expect("meta poisoned").get("next_id").and_then(Value::as_i64);
         // still at the front while it is written: a drain cut here puts it back
         let landed = matches!(persist(kernel, &loader, &agent).await, Ok(true));
         taken.persist.pop_front();
@@ -1109,7 +1125,12 @@ async fn flush_records(
             taken.requeue(aid.clone());
             failed.push(aid.0);
         } else {
-            dirty.lock().expect("dirty poisoned").failed.remove(&aid);
+            let mut d = dirty.lock().expect("dirty poisoned");
+            d.failed.remove(&aid);
+            if let (true, Some(n)) = (landed, next_id) {
+                let at = d.landed_next_id.entry(aid.clone()).or_insert(n);
+                *at = (*at).max(n);
+            }
         }
     }
     while let Some((_, path)) = taken.forget.front().cloned() {

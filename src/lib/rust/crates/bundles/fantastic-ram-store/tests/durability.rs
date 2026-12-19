@@ -35,6 +35,12 @@ type Seen = (i64, String, Option<i64>);
 struct Gate {
     /// Refuse every `append`.
     refuse: AtomicBool,
+    /// Refuse every newest-first `read` (the window a start reads to settle the calls
+    /// a kill cut).
+    refuse_read: AtomicBool,
+    /// Refuse an `append` holding a settle row of this execution: its first settle only
+    /// (`false`), or every one, a replacement too (`true`).
+    refuse_settle: Mutex<Option<(i64, bool)>>,
     /// Park every `append` until lifted.
     hold: AtomicBool,
     /// The hold was lifted.
@@ -97,6 +103,9 @@ impl Handler for GatedStore {
         call: Self::Call,
         kernel: &Arc<Kernel>,
     ) -> Result<Reply, BundleError> {
+        if matches!(&call, verbs::Call::Read(r) if r.order.is_some()) && self.gate.refuse_read.load(Ordering::SeqCst) {
+            return Ok(Some(json!({"error": "gate: the store refuses this read", "reason": "unavailable"})));
+        }
         let verbs::Call::Append(a) = &call else {
             return Handler::handle(&*self.inner, agent_id, call, kernel).await;
         };
@@ -124,6 +133,17 @@ impl Handler for GatedStore {
                 break;
             }
             lifted.await;
+        }
+        let refuse_settle = *self.gate.refuse_settle.lock().unwrap();
+        if let Some((pid, every)) = refuse_settle {
+            let hit = a.rows.iter().any(|r| {
+                r.rest.get("kind").and_then(Value::as_str) == Some("settle")
+                    && r.rest.get("parent").and_then(Value::as_i64) == Some(pid)
+                    && (every || r.rest.get("outcome").and_then(|o| o.get("status")) != Some(&json!("failed")))
+            });
+            if hit {
+                return Ok(Some(json!({"error": format!("gate: the settle row of {pid} cannot be stored")})));
+            }
         }
         let out = Handler::handle(&*self.inner, agent_id, call, kernel).await?;
         if out.as_ref().is_some_and(|o| o.get("error").is_none()) {
@@ -304,6 +324,11 @@ async fn world(dir: &std::path::Path, start: bool) -> World {
 /// becomes the store of a second kernel on the same dir, which then starts. The
 /// first kernel is dead from here on: nothing it does later reaches that store.
 async fn restart(w: &World, dir: &std::path::Path) -> World {
+    restart_with(w, dir, Arc::<Gate>::default()).await
+}
+
+/// [`restart`] with the second kernel's store behind `gate`.
+async fn restart_with(w: &World, dir: &std::path::Path, gate: Arc<Gate>) -> World {
     let dump = <verbs::Call as Parse>::parse("memory", &json!({"type": "dump"}), &[]).expect("dump");
     let tables = Handler::handle(&*w.store, &AgentId::from("memory"), dump, &w.k)
         .await
@@ -314,7 +339,7 @@ async fn restart(w: &World, dir: &std::path::Path) -> World {
         let a = w.k.resolve_target(id.as_str()).unwrap();
         fantastic_kernel::persistence::write_record_at(&a.agent_file(), &a.record()).unwrap();
     }
-    let (gate, store, agents) = (Arc::<Gate>::default(), Arc::<RamStoreBundle>::default(), Arc::<Agents>::default());
+    let (store, agents) = (Arc::<RamStoreBundle>::default(), Arc::<Agents>::default());
     let k = bootstrap(registry(&gate, &store, &agents), BootstrapOptions::one_shot(dir.join(".fantastic"), dir))
         .expect("reboot")
         .kernel;
@@ -452,6 +477,137 @@ async fn a_settle_the_store_took_survives_a_crash_and_a_named_resend_does_not_re
         .and_then(|a| a.iter().find(|e| e["id"] == json!(pid)).cloned())
         .unwrap_or_else(|| panic!("the call is in the ledger: {ledger}"));
     assert_eq!(entry["status"], json!("completed"), "not cut: {entry}");
+}
+
+/// Is a settle row of execution `pid` held in RAM?
+fn settle_held(k: &Arc<Kernel>, pid: i64) -> bool {
+    k.rows.all().iter().any(|r| r["kind"] == "settle" && r["parent"] == json!(pid))
+}
+
+/// The ledger entry of execution `pid`.
+async fn entry(k: &Arc<Kernel>, pid: i64) -> Value {
+    let ledger = op(k, "kernel", json!({"type": "ledger", "limit": 1000})).await.result;
+    ledger["executions"]
+        .as_array()
+        .and_then(|a| a.iter().find(|e| e["id"] == json!(pid)).cloned())
+        .unwrap_or_else(|| panic!("execution {pid} is in the ledger: {ledger}"))
+}
+
+/// #1153: a settle row the store refuses ON ITS OWN is ONE dead letter. A small settle
+/// row (`failed`, the store refused the record) is stored in its place, so it is
+/// announced once, the ledger lists it failed, `ack_deadletter` retires it, a named
+/// resend joins it and never runs the call again, and a restart does not cut it a
+/// second time.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_settle_refused_on_its_own_is_one_dead_letter_and_a_named_resend_never_reruns() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let w = world(tmp.path(), true).await;
+    let mut inbox = w.k.ensure_inbox(&AgentId::from("a"));
+    w.gate.hold.store(true, Ordering::SeqCst);
+    let pid = send_as_a(&w.k, vec![Item::new("b", json!({"type": "ping"})).with_id("pay-42")]).await[0];
+    *w.gate.refuse_settle.lock().unwrap() = Some((pid, false));
+    until(&w.agents.ev, "the reply", || !replies(&w).is_empty()).await;
+    w.gate.lift();
+    // the refused settle is replaced, and the replacement lands
+    for _ in 0..4 {
+        if w.gate.stored(pid) {
+            break;
+        }
+        w.k.flush_executions().await;
+    }
+    assert!(w.gate.stored(pid), "the replacement settle row is stored");
+    let mut told = Vec::new();
+    while let Some(ev) = inbox.try_recv() {
+        if ev.payload["type"] == json!("on_deadletter") && ev.payload["id"] == json!(pid) {
+            told.push(ev.payload);
+        }
+    }
+    assert_eq!(told.len(), 1, "announced once: {told:?}");
+    assert_eq!(told[0]["status"], json!("failed"), "{told:?}");
+    assert_eq!(entry(&w.k, pid).await["status"], json!("failed"));
+
+    // a resend by name joins the dead letter: the call does not run again
+    let again = send_as_a(&w.k, vec![Item::new("b", json!({"type": "ping"})).with_id("pay-42")]).await;
+    assert_eq!(again, vec![pid], "the name resolves to the dead letter");
+    until(&w.agents.ev, "the recorded answer", || replies(&w).len() == 2).await;
+    assert_eq!(w.agents.pings.load(Ordering::SeqCst), 1, "the call ran again");
+    let r = op(&w.k, "kernel", json!({"type": "ack_deadletter", "id": pid})).await.result;
+    assert_eq!(r["acked"], json!(true), "{r}");
+
+    // a restart does not report it again, and the name still joins it
+    let w2 = restart(&w, tmp.path()).await;
+    assert!(w2.k.take_cut(&AgentId::from("a")).is_empty(), "not cut again at the restart");
+    let again = send_as_a(&w2.k, vec![Item::new("b", json!({"type": "ping"})).with_id("pay-42")]).await;
+    assert_eq!(again, vec![pid]);
+    until(&w2.agents.ev, "the recorded answer", || !replies(&w2).is_empty()).await;
+    assert_eq!(w2.agents.pings.load(Ordering::SeqCst), 0, "the call ran again after the restart");
+}
+
+/// #1153: a settle row refused on its own whose REPLACEMENT is refused too leaves a call
+/// with no settle row. It is not replaced a second time; a named resend finds the call
+/// with no settle and no ledger entry and settles it outcome unknown, as a restart's cut
+/// does: the call never runs again, and `ack_deadletter` retires it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_call_whose_settle_and_replacement_are_refused_is_outcome_unknown_on_a_named_resend() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let w = world(tmp.path(), true).await;
+    w.gate.hold.store(true, Ordering::SeqCst);
+    let pid = send_as_a(&w.k, vec![Item::new("b", json!({"type": "ping"})).with_id("pay-42")]).await[0];
+    *w.gate.refuse_settle.lock().unwrap() = Some((pid, true));
+    until(&w.agents.ev, "the reply", || !replies(&w).is_empty()).await;
+    w.gate.lift();
+    w.k.flush_executions().await;
+    // a later call lands after the replacement, which is refused on its own too
+    send_as_a(&w.k, vec![Item::new("b", json!({"type": "ping"}))]).await;
+    until(&w.agents.ev, "the later reply", || replies(&w).len() == 2).await;
+    for _ in 0..4 {
+        if !settle_held(&w.k, pid) {
+            break;
+        }
+        w.k.flush_executions().await;
+    }
+    assert!(!settle_held(&w.k, pid), "the refused replacement is not replaced again");
+    assert_eq!(w.agents.pings.load(Ordering::SeqCst), 2);
+
+    let again = send_as_a(&w.k, vec![Item::new("b", json!({"type": "ping"})).with_id("pay-42")]).await;
+    assert_eq!(again, vec![pid], "the name resolves to the call it named");
+    until(&w.agents.ev, "the answer", || replies(&w).len() == 3).await;
+    assert_eq!(w.agents.pings.load(Ordering::SeqCst), 2, "the call ran again");
+    let e = entry(&w.k, pid).await;
+    assert_eq!(e["status"], json!("failed"), "{e}");
+    assert_eq!(e["outcome"]["result"]["error"], json!(cut_by_restart()), "{e}");
+    let r = op(&w.k, "kernel", json!({"type": "ack_deadletter", "id": pid})).await.result;
+    assert_eq!(r["acked"], json!(true), "{r}");
+}
+
+/// #1153: a start that cannot read the calls it would cut cuts nothing. A named resend of the call the
+/// kill left with no settle row then finds it with no settle and no ledger entry: outcome
+/// unknown, and the call never runs again.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_cut_the_start_could_not_read_is_outcome_unknown_on_a_named_resend() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let w = world(tmp.path(), true).await;
+    let pid = send_as_a(&w.k, vec![Item::new("b", json!({"type": "wait"})).with_id("pay-43")]).await[0];
+    w.k.flush_executions().await;
+    assert!(w.gate.accepted().iter().flatten().any(|(id, kind, _)| *id == pid && kind == "call"));
+    w.gate.hold.store(true, Ordering::SeqCst);
+    w.agents.go.add_permits(1);
+    until(&w.gate.ev, "the settle row offered to the store", || offered_settle(&w.gate, pid)).await;
+    until(&w.agents.ev, "the reply", || !replies(&w).is_empty()).await;
+    assert_eq!(w.agents.waits.load(Ordering::SeqCst), 1);
+
+    let gate = Arc::<Gate>::default();
+    gate.refuse_read.store(true, Ordering::SeqCst);
+    let w2 = restart_with(&w, tmp.path(), Arc::clone(&gate)).await;
+    assert!(w2.k.take_cut(&AgentId::from("a")).is_empty(), "the start read nothing to cut");
+    gate.refuse_read.store(false, Ordering::SeqCst);
+    let again = send_as_a(&w2.k, vec![Item::new("b", json!({"type": "wait"})).with_id("pay-43")]).await;
+    assert_eq!(again, vec![pid], "the name resolves to the call it named");
+    until(&w2.agents.ev, "the answer", || !replies(&w2).is_empty()).await;
+    assert_eq!(w2.agents.waits.load(Ordering::SeqCst), 0, "the call ran again");
+    let e = entry(&w2.k, pid).await;
+    assert_eq!(e["status"], json!("failed"), "{e}");
+    assert_eq!(e["outcome"]["result"]["error"], json!(cut_by_restart()), "{e}");
 }
 
 /// U10 (#1153): a re-send by name of an execution that settled while its rows are not
