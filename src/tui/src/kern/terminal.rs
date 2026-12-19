@@ -1,12 +1,9 @@
-//! THE IN-APP TERMINAL: a terminal is an exec agent a canvas holds (#920), found by its
-//! bundle (`exec_bridge.tools`) and its place, never by an id the shell knows. The blueprint
-//! declares one (`term`, under the canvas, `shell: true`: it runs the human's `$SHELL`); the
-//! canvas page shows it as a terminal cell, and `t` in the tree shows it in a pane here.
+//! THE IN-APP TERMINAL: the pane on an exec agent's PTY job, never on an id the shell knows
+//! ahead.
 //!
 //! The shell drives it as the operator. Attaching is CLIENT-SIDE, because `boot` starts
 //! nothing: `status` finds a live PTY job and re-attaches to it (its `output` ring is the
-//! replay), or `start`s its program: the one line its record allows, else its shell. Closing
-//! the pane detaches it; the job goes on in its cell.
+//! replay), or `start`s its program: the one line its record allows.
 //!
 //! `fantastic run COMMAND [ARGS…]` (`recipe.rs`): an exec agent `run_<hex>` on the canvas
 //! that may run exactly that argv (the user's own program from `$PATH`, as is, at their
@@ -199,14 +196,16 @@ pub async fn canvas_cell(host: &Host, argv: &[String], done: Done<Result<String,
 
 /// Attach to terminal `id`'s live PTY job, or start its program at `cols`×`rows`; `done`
 /// gets what the pane draws. The chain: `status`, then `output` (a live job is re-attached) or
-/// `start`: the one line its record allows, else (no `allowed` line) its shell (`shell`).
+/// `start`: the one line its record allows.
 pub async fn open(host: &Host, id: &str, cols: u16, rows: u16, done: Done<Result<Attach, String>>) {
     let id = id.to_string();
     if !host.kernel.exists(&id) {
         return done(Err(format!("no terminal `{id}` in the tree"))).await;
     }
-    // the program: the argv its one line names (what `run` gave), else its shell
-    let argv = recorded(host, &id).filter(|a| !a.is_empty());
+    // the program: the argv its one line names (what `run` gave)
+    let Some(argv) = recorded(host, &id).filter(|a| !a.is_empty()) else {
+        return done(Err(format!("`{id}` allows no line to run"))).await;
+    };
     // A live PTY job is re-attached, never doubled.
     let h = host.clone();
     let term = id.clone();
@@ -234,8 +233,8 @@ pub async fn open(host: &Host, id: &str, cols: u16, rows: u16, done: Done<Result
                 )
                 .await;
         }
-        let start = start_of(argv.as_deref(), cols, rows);
-        let shown = argv.map_or_else(|| "its shell".to_string(), |a| a.join(" "));
+        let start = start_of(&argv, cols, rows);
+        let shown = argv.join(" ");
         // the start is acked with the job id; the program's end comes to the pane as `job_done`
         h.operator_then(&id.clone(), start, move |r| async move {
             done(match r.result.get("job_id").and_then(Value::as_i64) {
@@ -260,11 +259,10 @@ pub async fn open(host: &Host, id: &str, cols: u16, rows: u16, done: Done<Result
     .await;
 }
 
-/// The PTY `start` of a terminal's program: `argv`, or with none the record's shell (a PTY
-/// start that names no command runs it).
-fn start_of(argv: Option<&[String]>, cols: u16, rows: u16) -> Value {
+/// The PTY `start` of a terminal's program, `argv`.
+fn start_of(argv: &[String], cols: u16, rows: u16) -> Value {
     let mut start = json!({"type": "start", "pty": {"cols": cols, "rows": rows}});
-    if let Some((cmd, args)) = argv.and_then(|a| a.split_first()) {
+    if let Some((cmd, args)) = argv.split_first() {
         start["command"] = json!(cmd);
         start["args"] = json!(args);
     }
@@ -285,17 +283,12 @@ fn live_pty(status: &Value) -> Option<i64> {
 mod tests {
     use super::*;
 
-    /// #920: a terminal is an exec agent a canvas holds; the blueprint declares one, `term`,
-    /// that runs its shell: its start names no command.
+    /// A terminal's start names the program its one line allows.
     #[test]
-    fn a_terminal_with_no_allowed_line_starts_its_shell() {
-        assert_eq!(
-            start_of(None, 80, 24),
-            json!({"type": "start", "pty": {"cols": 80, "rows": 24}})
-        );
+    fn a_terminal_starts_the_line_its_record_allows() {
         let argv = ["echo".to_string(), "hi".to_string()];
         assert_eq!(
-            start_of(Some(&argv), 80, 24),
+            start_of(&argv, 80, 24),
             json!({"type": "start", "pty": {"cols": 80, "rows": 24}, "command": "echo", "args": ["hi"]})
         );
     }

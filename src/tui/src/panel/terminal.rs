@@ -216,7 +216,7 @@ impl Panel for TerminalPanel {
         }
         match k.code {
             K::Enter if self.closed => {
-                // A new shell, at the size the pane was drawn.
+                // The program again, at the size the pane was drawn.
                 let (rows, cols) = self.screen.screen().size();
                 out.push(Cmd::OpenTerminal {
                     agent: self.agent.clone(),

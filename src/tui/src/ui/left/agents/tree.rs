@@ -44,7 +44,7 @@ pub struct Src<'a> {
     pub done: &'a std::collections::HashSet<AgentId>,
     /// Agents that ship a ratatui view.
     pub ratatui: &'a std::collections::HashSet<AgentId>,
-    /// The terminal the pane shows (#920: picked by bundle and place).
+    /// The terminal the pane shows (the cell `fantastic run` made).
     pub term: Option<&'a str>,
 }
 

@@ -92,11 +92,6 @@ pub const TABLE: &[Binding] = &[
     },
     Binding {
         scope: "tree",
-        keys: "t",
-        does: "open / close a terminal below the page",
-    },
-    Binding {
-        scope: "tree",
         keys: "T",
         does: "type into the open terminal (Esc hands it back)",
     },

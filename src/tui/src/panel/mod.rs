@@ -33,8 +33,8 @@ pub enum PanelKind {
 }
 
 impl PanelKind {
-    /// The panel of agent `id`: the terminal the pane shows (`term`, picked by bundle and place
-    /// when the pane opened, #920) by its id alone (the PTY it drew, which only this shell knows), else the ratatui panel when
+    /// The panel of agent `id`: the terminal the pane shows (`term`, the cell `fantastic run`
+    /// made) by its id alone (the PTY it drew, which only this shell knows), else the ratatui panel when
     /// the agent ships a view (`ratatui`), else the generic panel.
     pub fn for_agent(id: &str, term: Option<&str>, ratatui: bool) -> Self {
         if term == Some(id) {

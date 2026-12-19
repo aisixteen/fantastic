@@ -43,8 +43,7 @@ pub enum Link {
     Up,
 }
 
-/// The agent the terminal pane shows: a terminal (an exec agent a canvas holds, #920) picked
-/// from the tree by its bundle when `t` opens the pane, or the cell `run` made; none while the
+/// The agent the terminal pane shows: the cell `fantastic run COMMAND` made; none while the
 /// pane is closed. No id is known ahead.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Named {
@@ -90,7 +89,7 @@ pub struct App {
     /// The recipe the screen opens on (the last one named), taken on the
     /// first tree.
     pub want: Option<crate::recipe::Recipe>,
-    /// `t` was pressed: hand the terminal the keyboard once it exists.
+    /// A pane was opened on `run`'s cell: hand its terminal the keyboard once it exists.
     pub term_opening: bool,
 
     // ── the tree pane ────────────────────────────────────────────────────
@@ -347,21 +346,6 @@ impl App {
             .collect()
     }
 
-    /// The terminals in the tree: exec agents a canvas holds (#920), in id order.
-    pub(crate) fn terminals(&self) -> Vec<AgentId> {
-        use fantastic_host::find;
-        let (modules, parents) = (self.modules(), self.parents());
-        self.of_bundle(find::EXEC)
-            .into_iter()
-            .filter(|id| {
-                parents
-                    .get(id)
-                    .and_then(|p| modules.get(p))
-                    .is_some_and(|m| m == find::CANVAS)
-            })
-            .collect()
-    }
-
     /// Every agent's handler module, from the tree.
     pub(crate) fn modules(&self) -> HashMap<AgentId, String> {
         let mut flat = Vec::new();
@@ -379,30 +363,6 @@ impl App {
             .term
             .as_ref()
             .is_some_and(|t| self.panels.contains_key(t))
-    }
-
-    /// `t`: open a terminal (and give it the keyboard), or close its pane. The terminal is the
-    /// selected agent when it is one, else the first in the tree (#920: found by its bundle
-    /// and place). Closing detaches the pane; the job goes on in its cell.
-    pub fn toggle_term(&mut self) {
-        if self.term_open() {
-            if let Some(term) = self.named.term.take() {
-                self.drop_term_pane(&term);
-                self.push(Cmd::CloseTerminal { agent: term });
-            }
-            return;
-        }
-        let terms = self.terminals();
-        let picked = self
-            .selected()
-            .filter(|s| terms.contains(s))
-            .cloned()
-            .or_else(|| terms.first().cloned());
-        let Some(term) = picked else {
-            self.note("no terminal: no canvas holds an exec agent");
-            return;
-        };
-        self.open_term(term);
     }
 
     /// Show terminal `term` in the pane: any other pane it had goes, and the pane attaches.
@@ -1322,61 +1282,6 @@ mod tests {
             ..leaf("root")
         }));
         assert!(app.drafts.is_empty(), "a's line went with a");
-    }
-
-    /// #920: a terminal is found by what it is: an exec agent a canvas holds. `t` opens the
-    /// pane on it (an exec agent outside a canvas, or an agent merely called `term`, is none),
-    /// and `t` again detaches the pane; the agent stays.
-    #[test]
-    fn the_terminal_is_an_exec_agent_a_canvas_holds() {
-        let node = |id: &str, hm: &str, parent: &str, children: Vec<TreeNode>| TreeNode {
-            id: id.into(),
-            parent_id: Some(parent.into()),
-            handler_module: Some(hm.into()),
-            display_name: None,
-            description: None,
-            children,
-        };
-        let mut app = App::new();
-        app.screen = ratatui::layout::Rect::new(0, 0, 120, 40);
-        let tree = node(
-            "root",
-            "kernel_state.tools",
-            "",
-            vec![
-                node("term", "x.tools", "root", vec![]),
-                node("exec", "exec_bridge.tools", "root", vec![]),
-                node(
-                    "board",
-                    "canvas.tools",
-                    "root",
-                    vec![node("shell2", "exec_bridge.tools", "board", vec![])],
-                ),
-            ],
-        );
-        app.on_got(Got::Tree(tree.clone()));
-        assert!(!app.term_open(), "nothing opened yet");
-        assert_eq!(app.terminals(), vec![AgentId::from("shell2")]);
-        app.toggle_term();
-        assert!(app
-            .out
-            .iter()
-            .any(|c| matches!(c, Cmd::OpenTerminal { agent, .. } if agent.as_str() == "shell2")));
-        app.on_got(Got::Tree(tree));
-        assert!(app.term_open());
-        let is_term = |app: &mut App, id: &str| {
-            app.panels
-                .get_mut(id)
-                .is_some_and(|p| p.as_any_mut().is::<crate::panel::terminal::TerminalPanel>())
-        };
-        assert!(is_term(&mut app, "shell2"));
-        assert!(!is_term(&mut app, "term"));
-        app.toggle_term();
-        assert!(!app.term_open());
-        assert!(app
-            .out
-            .iter()
-            .any(|c| matches!(c, Cmd::CloseTerminal { agent } if agent.as_str() == "shell2")));
     }
 
     #[test]

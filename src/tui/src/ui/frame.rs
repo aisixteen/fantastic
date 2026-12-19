@@ -311,7 +311,7 @@ fn term_heading(f: &mut Frame, area: Rect, app: &App) {
             if typing {
                 " typing · Esc hands the keyboard back "
             } else {
-                " T type into it · t close it "
+                " T type into it "
             },
             Style::default().fg(if typing { theme::WORKING } else { theme::DIM }),
         ),

@@ -278,7 +278,6 @@ impl Runner {
                 )
                 .await;
             }
-            Cmd::CloseTerminal { agent } => self.unwatch(agent).await,
 
             // ── reads: no verb, no gate, no cursor ────────────────────────
             Cmd::RootReflect => {
@@ -444,19 +443,6 @@ impl Runner {
             .lock()
             .expect("watches")
             .insert(agent.clone(), task);
-    }
-
-    async fn unwatch(&self, agent: &fantastic_host::model::AgentId) {
-        let Some(task) = self.watches.lock().expect("watches").remove(agent) else {
-            return;
-        };
-        task.abort();
-        let w = self.watcher_of(agent);
-        self.host
-            .kernel
-            .unwatch(&fantastic_kernel::AgentId::from(agent.as_str()), &w)
-            .await;
-        self.host.kernel.remove_inbox(&w);
     }
 
     /// One act (#795), ACKED at once; its settle comes later as a message to the shell

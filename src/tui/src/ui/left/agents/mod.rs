@@ -2,7 +2,7 @@
 //! three looks (`side.rs`): the tree (`tree.rs`, the default), flat, or the rail. Its rows
 //! are the app's (`App::trows`, built by [`rows`]), and selecting one opens that agent's UI
 //! on the right. Its keys: ↑↓/jk/gG move, ←→/hl fold, Enter opens, `/` filters, `v` tree ↔
-//! flat, `<` rail, `>` back, `t`/`T` the in-app terminal.
+//! flat, `<` rail, `>` back, `T` the in-app terminal (`fantastic run`'s pane).
 
 pub mod side;
 pub mod tree;
@@ -190,7 +190,6 @@ pub fn key(app: &mut App, k: KeyEvent) {
                 app.reflow();
             }
         }
-        KeyCode::Char('t') => app.toggle_term(),
         KeyCode::Char('v') => toggle_side(app),
         KeyCode::Char('<') => rail(app, true),
         KeyCode::Char('>') => rail(app, false),

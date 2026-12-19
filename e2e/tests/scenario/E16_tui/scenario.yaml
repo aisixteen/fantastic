@@ -105,8 +105,6 @@ runs:
       key down
       wait 200
       key down
-      wait 200
-      key down
       key down
       wait 300
       key enter
@@ -117,7 +115,7 @@ runs:
       key ctrl-c
       exit 8000
     frames:
-      # every agent sits under the kernel's row, sorted by id (#1270: no `user` row); mcp sits above `mcp_config` in `web`'s tree: twenty-three down (pinned against the frame on 2026-12-19: the TUI's channel `tui` above `web`, #1260, and the terminal the blueprint declares in the garage, `term`, #920)
+      # every agent sits under the kernel's row, sorted by id (#1270: no `user` row); mcp sits above `mcp_config` in `web`'s tree: twenty-two down (pinned against the frame on 2026-12-19: the TUI's channel `tui` above `web`, #1260)
       live: {contains: [exec, files, canvas_root], contains_block_title: false}
       # mcp has no specific view: who it is, the lines it holds, its verbs
       default_view:
@@ -126,38 +124,6 @@ runs:
       exit_code: 0
       lock_released: true
       no_kernel_rows: true
-
-  # ── 3 · the in-app terminal: `t` opens $SHELL below the page as an agent,
-  #       typed keys reach it, Esc hands the keyboard back, `t` closes it ─────
-  - name: terminal
-    # a line whose OUTPUT is the answer, not its echo — per shell (`oslayer.for_os`)
-    vars:
-      hi_42: {posix: "echo hi-$((6*7))", nt: "set /a x=6*7>nul & call echo hi-%x%"}
-    script: |
-      until 20000 ● mcp
-      key t
-      until 20000 Esc hands the keyboard back
-      type {hi_42}
-      key enter
-      until 20000 hi-42
-      shot open
-      key esc
-      until 20000 t close it
-      key t
-      wait 1200
-      shot closed
-      key ctrl-c
-      wait 150
-      key ctrl-c
-      exit 8000
-    frames:
-      # the arithmetic is the shell's, so `hi-42` on screen proves a live PTY
-      open: {contains: [" term ", "hi-42"]}
-      closed: {lacks: ["hi-42", "● term"]}
-    after_exit:
-      exit_code: 0
-      lock_released: true
-      files_absent: [.fantastic/agents/term/agent.yaml]
 
   # ── 4 · the sidebar's three views: v flat, < rail, > back ─────────────────
   - name: sidebar
@@ -221,15 +187,15 @@ runs:
       lock_released: true
 
   # ── 6 · the mouse: a click on a sidebar row selects and opens it ──────────
-  #       (the tree box's border is row 0: mcp, twenty-three rows below the kernel's
-  #       with the TUI's channel `tui` above `web` (#1260) and the declared terminal
-  #       `term` in the garage (#920), is screen row 24; the agent list starts after
-  #       the 9-column kernel list, #871 — pinned against the frame, 2026-12-19)
+  #       (the tree box's border is row 0: mcp, twenty-two rows below the kernel's
+  #       with the TUI's channel `tui` above `web` (#1260), is screen row 23; the agent
+  #       list starts after the 9-column kernel list, #871 — pinned against the frame,
+  #       2026-12-05)
   - name: mouse
     script: |
       until 30000 ● mcp
       until 30000 mcp_config
-      click 17 24
+      click 17 23
       until 30000   mcp
       shot clicked
       key ctrl-c

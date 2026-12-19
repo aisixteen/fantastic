@@ -108,20 +108,6 @@ pub mod find {
             .ok_or_else(|| format!("the tree holds no canvas (`{CANVAS}`)"))
     }
 
-    /// The terminals: exec agents a canvas holds (its terminal cells), in id order.
-    #[must_use]
-    pub fn terminals(kernel: &Kernel) -> Vec<String> {
-        by_bundle(kernel, EXEC)
-            .into_iter()
-            .filter(|id| {
-                parent_of(kernel, id)
-                    .and_then(|p| bundle_of(kernel, &p))
-                    .as_deref()
-                    == Some(CANVAS)
-            })
-            .collect()
-    }
-
     /// The one agent of bundle `bundle`, or why there is none (or several).
     pub fn one(kernel: &Kernel, bundle: &str) -> Result<String, String> {
         match by_bundle(kernel, bundle).as_slice() {
@@ -582,7 +568,6 @@ pub(crate) mod tests {
         );
         assert_eq!(find::top_canvases(k), ["z_main", "a_board"]);
         assert_eq!(find::canvas(k).as_deref(), Ok("z_main"));
-        assert_eq!(find::terminals(k), ["shell"]);
         assert_eq!(find::under(k, "web", find::PAGE), ["page"]);
         assert_eq!(find::one(k, find::WEB).as_deref(), Ok("web"));
         assert!(find::one(k, find::HOME)
