@@ -26,7 +26,8 @@
 //! - NOTHING STORED IS LOST: every row the store held just before the kill (its dump at
 //!   the kill point) is back with the same content;
 //! - NOTHING IS STORED TWICE: no `(owner, id)` twice; each job's message in at most one
-//!   of the chat's user rows; no execution with two settles;
+//!   of the chat's message rows (a recall row, which names the live task with its text, is
+//!   no message); no execution with two settles;
 //! - every call of the earlier life is settled (a call the kill cut is outcome unknown).
 
 use fantastic_e2e::ai::toolparse::send_text;
@@ -285,12 +286,13 @@ async fn steps(spec: &KernelSpec, work: &Path, hk: &mut HostKernel, m: &Mock, c:
         let twice: Vec<i64> =
             now.iter().filter_map(|(o, r)| r["id"].as_i64().filter(|id| !seen.insert((o.as_str(), *id)))).collect();
         c.need(twice.is_empty(), format!("life {life}: no (owner, id) is stored twice: {twice:?}"));
+        // message rows only: a recall row names the live task with its text, by design
         let suffix = format!("|{BOT}");
         let msgs_twice: Vec<usize> = (0..=life)
             .filter(|n| {
                 let j = job_text(&tk, *n);
                 now.iter()
-                    .filter(|(o, r)| o.ends_with(&suffix) && r["role"] == "user" && r["content"].to_string().contains(&j))
+                    .filter(|(o, r)| o.ends_with(&suffix) && r["role"] == "user" && r["kind"] != "recall" && r["content"].to_string().contains(&j))
                     .count()
                     > 1
             })

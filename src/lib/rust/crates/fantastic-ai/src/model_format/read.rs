@@ -168,15 +168,7 @@ fn ours(raw: &str, d: &Dialect) -> Read {
     // stored text would hold the foreign block, and every later pass would be refused)
     let native = markup::native_block(g, raw);
     if let (true, Some((_, start, end))) = (blocks.is_empty(), native) {
-        let rewritten = crate::call_check::rewrite_foreign(d, &raw[start..end]);
-        blocks.push(hint::report(
-            d,
-            Fault::OtherForm,
-            super::texts::REPORT_OTHER_FORM,
-            Some(position(raw, start)),
-            &raw[start..end],
-            rewritten.as_deref(),
-        ));
+        blocks.push(crate::call_check::foreign_report(d, raw, (start, end)));
     }
     // THE GOOD ONES RUN: the calls that read cleanly are dispatched, the re-ask names the bad
     let ran = if native.is_some() {

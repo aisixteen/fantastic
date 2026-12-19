@@ -198,22 +198,24 @@ fn written(d: &Dialect, call: &Call) -> Option<String> {
     }
 }
 
+/// The payload of `c`: a `send`'s payload, or any other call's arguments.
+fn payload_of(g: &Grammar, c: &Call) -> Args {
+    let obj = match &c.arguments {
+        Value::Object(a) if c.name == g.tool("send") => {
+            a.get(g.key("payload")).and_then(Value::as_object).cloned()
+        }
+        Value::Object(a) => Some(a.clone()),
+        _ => None,
+    };
+    obj.map(|o| o.into_iter().collect()).unwrap_or_default()
+}
+
 /// The lines for one call's rewrite: the form to write, or, for a destructive exec
 /// call, a `careful:` line with its command left out (#255).
 pub(crate) fn rewrite(d: &Dialect, call: &Call) -> Vec<String> {
     let g = d.grammar;
     let (send, payload) = (g.tool("send"), g.key("payload"));
-    let payload_of = |c: &Call| -> Args {
-        let obj = match &c.arguments {
-            Value::Object(a) if c.name == send => {
-                a.get(payload).and_then(Value::as_object).cloned()
-            }
-            Value::Object(a) => Some(a.clone()),
-            _ => None,
-        };
-        obj.map(|o| o.into_iter().collect()).unwrap_or_default()
-    };
-    match left_out(&payload_of(call)) {
+    match left_out(&payload_of(g, call)) {
         None => written(d, call)
             .map(|w| vec![WRITE_IT.to_string(), w])
             .unwrap_or_default(),
@@ -262,23 +264,56 @@ fn rewritten(d: &Dialect, calls: &[Call]) -> Option<String> {
     (!lines.is_empty()).then(|| lines.join("\n"))
 }
 
+/// The model's own `block` as its report shows it. When one of `calls` runs a destructive
+/// command (#255), the block leaves it out as the form does: the value of every `command`
+/// and `args` key is [`LEFT_OUT`], and a block with no such key to blank is left out whole.
+fn shown_block(g: &Grammar, block: &str, calls: &[Call]) -> String {
+    if !calls.iter().any(|c| risky(&payload_of(g, c)).is_some()) {
+        return block.to_string();
+    }
+    static R: OnceLock<Regex> = OnceLock::new();
+    let re = R.get_or_init(|| Regex::new(r#""(?:command|args)"\s*:\s*"#).expect("keys"));
+    let hole = Value::String(LEFT_OUT.to_string()).to_string();
+    let (mut out, mut at) = (String::new(), 0usize);
+    for m in re.find_iter(block) {
+        if m.start() < at {
+            continue;
+        }
+        let rest = &block[m.end()..];
+        let mut de = serde_json::Deserializer::from_str(rest).into_iter::<Value>();
+        let len = match de.next() {
+            Some(Ok(_)) => de.byte_offset(),
+            _ => rest.len(),
+        };
+        out.push_str(&block[at..m.end()]);
+        out.push_str(&hole);
+        at = m.end() + len;
+    }
+    if at == 0 {
+        return LEFT_OUT.to_string();
+    }
+    out.push_str(&block[at..]);
+    out
+}
+
 /// The report of a call fault that starts at byte `start` of `text`, its block
-/// `text[start..end]`, through the one hinter.
+/// `text[start..end]`, through the one hinter; `calls` are the block's calls as read, the
+/// form to write ([`rewritten`]).
 fn reported(
     d: &Dialect,
     fault: Fault,
     reason: &str,
     text: &str,
     (start, end): (usize, usize),
-    write: Option<&str>,
+    calls: &[Call],
 ) -> String {
     hint::report(
         d,
         fault,
         reason,
         Some(place(text, start)),
-        &text[start..end],
-        write,
+        &shown_block(d.grammar, &text[start..end], calls),
+        rewritten(d, calls).as_deref(),
     )
 }
 
@@ -298,7 +333,7 @@ fn wrapped_report(
         REPORT_WRAPPED,
         text,
         (wrapper.start, end),
-        rewritten(d, calls).as_deref(),
+        calls,
     )
 }
 
@@ -322,7 +357,7 @@ fn wrapper_only(d: &Dialect, answer: &str) -> Option<(OpenTag, String)> {
         &why,
         answer,
         (outer.start, answer.len()),
-        None,
+        &[],
     );
     Some((outer, r))
 }
@@ -380,17 +415,26 @@ pub(crate) fn wrapped_native(
     (kept, reports, spans)
 }
 
-/// The call of our XML twin a JSON chat's answer holds in `block`, written in `d`'s form
-/// (through [`rewrite`], so a destructive command is still left out); `None` when the block
-/// is not the twin's, or cannot be read.
-pub(crate) fn rewrite_foreign(d: &Dialect, block: &str) -> Option<String> {
+/// The report of the native call block `raw[start..end]` a JSON chat's answer holds: its
+/// calls, when the block is our XML twin's and reads, written in `d`'s form (through
+/// [`rewrite`], so a destructive command is still left out, from the block too).
+pub(crate) fn foreign_report(d: &Dialect, raw: &str, (start, end): (usize, usize)) -> String {
     let g = d.grammar;
-    if !block.starts_with(g.call_open()) {
-        return None;
-    }
-    let (_, calls) = (dialect::xml_dialect(g).parse)(block).ok()?;
-    let lines: Vec<String> = calls.iter().flat_map(|c| rewrite(d, c)).collect();
-    (!lines.is_empty()).then(|| lines.join("\n"))
+    let block = &raw[start..end];
+    let calls = block
+        .starts_with(g.call_open())
+        .then(|| (dialect::xml_dialect(g).parse)(block).ok())
+        .flatten()
+        .map(|(_, calls)| calls)
+        .unwrap_or_default();
+    reported(
+        d,
+        Fault::OtherForm,
+        REPORT_OTHER_FORM,
+        raw,
+        (start, end),
+        &calls,
+    )
 }
 
 /// The JSON objects that name a tool, outside every call of the answer: `(start, end, report)`.
@@ -446,10 +490,9 @@ fn foreign(d: &Dialect, answer: &str, covered: &[(usize, usize)]) -> Vec<(usize,
         } else {
             (Fault::OtherForm, REPORT_JSON)
         };
-        let write = rewritten(d, std::slice::from_ref(&call));
         out.push((
             m.start(),
-            reported(d, fault, why, answer, (m.start(), end), write.as_deref()),
+            reported(d, fault, why, answer, (m.start(), end), &[call]),
         ));
     }
     out
@@ -463,9 +506,9 @@ pub(crate) fn other_form(d: &Dialect, prose: &str) -> (String, Vec<String>) {
         kept.push_str(&prose[at..f.start]);
         at = f.end;
         // a whole call is rewritten in the model's form; a broken or cut one is shown only
-        let write = match &f.body {
-            Body::Call(call) => rewritten(d, std::slice::from_ref(call)),
-            _ => None,
+        let calls = match &f.body {
+            Body::Call(call) => std::slice::from_ref(call),
+            _ => &[],
         };
         reports.push(reported(
             d,
@@ -473,7 +516,7 @@ pub(crate) fn other_form(d: &Dialect, prose: &str) -> (String, Vec<String>) {
             REPORT_OTHER_FORM,
             prose,
             (f.start, f.end),
-            write.as_deref(),
+            calls,
         ));
     }
     kept.push_str(&prose[at..]);
@@ -510,14 +553,7 @@ fn found_all(d: &Dialect, answer: &str) -> Vec<(usize, String)> {
                 );
                 found.push((
                     s.found.start,
-                    reported(
-                        d,
-                        Fault::Wrapped,
-                        &why,
-                        answer,
-                        (w.start, s.found.end),
-                        None,
-                    ),
+                    reported(d, Fault::Wrapped, &why, answer, (w.start, s.found.end), &[]),
                 ));
             }
             _ => {}
@@ -675,7 +711,7 @@ fn token_marked(d: &Dialect, answer: &str, covered: &[(usize, usize)]) -> Vec<(u
                 _ => None,
             }
         };
-        let write = call.and_then(|c| rewritten(d, &[c]));
+        let calls: Vec<Call> = call.into_iter().collect();
         out.push((
             i,
             reported(
@@ -684,7 +720,7 @@ fn token_marked(d: &Dialect, answer: &str, covered: &[(usize, usize)]) -> Vec<(u
                 REPORT_OTHER_FORM,
                 answer,
                 (i, end),
-                write.as_deref(),
+                &calls,
             ),
         ));
     }
@@ -737,27 +773,17 @@ fn headless(d: &Dialect, answer: &str, covered: &[(usize, usize)]) -> Vec<(usize
         }
         at = end.max(i + open.len());
         // the XML form's bare arguments: `send`'s two are shown as the whole call
-        let write = (args.contains_key(g.key("routing")) && args.contains_key(g.key("payload")))
-            .then(|| {
-                rewritten(
-                    d,
-                    &[Call {
-                        name: g.tool("send").into(),
-                        arguments: Value::Object(args),
-                    }],
-                )
-            })
-            .flatten();
+        let calls: Vec<Call> = (args.contains_key(g.key("routing"))
+            && args.contains_key(g.key("payload")))
+        .then(|| Call {
+            name: g.tool("send").into(),
+            arguments: Value::Object(args),
+        })
+        .into_iter()
+        .collect();
         out.push((
             i,
-            reported(
-                d,
-                Fault::BareArguments,
-                "",
-                answer,
-                (i, end),
-                write.as_deref(),
-            ),
+            reported(d, Fault::BareArguments, "", answer, (i, end), &calls),
         ));
     }
     out
