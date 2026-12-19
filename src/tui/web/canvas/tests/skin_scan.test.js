@@ -4,7 +4,7 @@ import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { SKIN_SCHEMA } from "../src/bundles/skin/schema.js";
-import { STOCK_SKINS } from "../src/bundles/skin/stock.js";
+import { STOCK_SKINS } from "./skin_stock.js";
 import { compileSkin } from "../src/bundles/skin/tokens.js";
 
 // THE SKIN SCAN (phase 4, #49): every colour, radius, font family, shadow and
@@ -13,8 +13,6 @@ import { compileSkin } from "../src/bundles/skin/tokens.js";
 
 const APP = fileURLToPath(new URL("..", import.meta.url));
 const SRC = join(APP, "src");
-/** Content, not style: they keep their colours. */
-const CONTENT = new Set(["bundles/backgrounds/stock.js"]);
 /** The skin's compiler: it writes the colour functions the tokens become. */
 const COMPILER = "bundles/skin/tokens.js";
 /** The fewest sources the scans read (47 on 2026-12-11): a wrong root or a
@@ -29,7 +27,7 @@ function sources() {
       const rel = relative(SRC, p).split("\\").join("/");
       if (statSync(p).isDirectory()) {
         if (rel !== "vendor") walk(p);
-      } else if (n.endsWith(".js") && !CONTENT.has(rel)) {
+      } else if (n.endsWith(".js")) {
         out.push({ rel, text: readFileSync(p, "utf8") });
       }
     }

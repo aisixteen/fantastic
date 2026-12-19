@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { glPart, clearFollowsSkin, glOwner } from "../src/bundles/canvas/gl_host.js";
-import { SkinVM } from "../src/bundles/skin/skin_vm.js";
+import { skinShown } from "./skin_stock.js";
 
 // A GL PART (the background, a GL cell's renderer): a function, or a gl source that
 // compiles to one taking (THREE, scene, t, onFrame, cleanup).
@@ -38,7 +38,7 @@ test("an_empty_or_broken_source_is_no_part", () => {
 // THE CLEAR COLOUR follows the skin; THE GL HOST is one, made on first ask (owned by the entrypoint).
 
 test("the_clear_colour_is_set_now_and_again_when_the_skin_changes", () => {
-  const skin = new SkinVM({ backdrop: "web" });
+  const skin = skinShown({ backdrop: "web" });
   const set = [];
   const stop = clearFollowsSkin({ setClearColor: (hex, alpha) => set.push([hex, alpha]) }, skin);
   assert.equal(set.length, 1, "set at once");
@@ -51,7 +51,7 @@ test("the_clear_colour_is_set_now_and_again_when_the_skin_changes", () => {
 });
 
 test("the_gl_owner_makes_one_host_on_the_first_ask_and_hands_it_the_skin", async () => {
-  const skin = new SkinVM();
+  const skin = skinShown();
   const made = [];
   const owner = glOwner(skin, async (o) => {
     made.push(o);

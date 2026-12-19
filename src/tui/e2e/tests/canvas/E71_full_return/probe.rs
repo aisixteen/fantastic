@@ -16,14 +16,8 @@ use serde_json::{json, Map, Value};
 
 pub const PROBE: Probe = Probe { id: "full_return", endpoints: &[], roster: &[], run: |ctx| Box::pin(main(ctx)) };
 
-const BG: &str = "
-const m = new THREE.ShaderMaterial({uniforms:{u:{value:0}}, depthTest:false, depthWrite:false,
-  vertexShader:'void main(){gl_Position=vec4(position.xy,0.,1.);}',
-  fragmentShader:'uniform float u; void main(){gl_FragColor=vec4(0.6,0.1,0.5+0.3*sin(u),1.);}'});
-const q = new THREE.Mesh(new THREE.PlaneGeometry(2,2), m); q.frustumCulled=false; scene.add(q);
-onFrame(t => { m.uniforms.u.value = t; });
-cleanup.push(() => { q.geometry.dispose(); m.dispose(); });
-";
+/// The background the probe picks on the background agent (#845): a stock one, by name.
+const BG: &str = "moire-cloud";
 /// The canvas the cells are on.
 const CANVAS: &str = "canvas_root";
 /// A program with no verbs and no web handlers: the panel only draws.
@@ -57,9 +51,9 @@ async fn run(rig: &mut Rig, info: &mut Map<String, Value>, throttle: f64) -> Res
     ui.expect("two cells", 20.0, || async { Ok(ui.canvas().cells().await?.len() == 2) }).await?;
     // the page opens in fit (#905); the full view and the cells' background are read on the free canvas
     ui.canvas().set_view_mode("spatial").await?;
-    // the canvas's own background (its state), set through its `bg`, as the page does
-    let bg = rig.page_call(CANVAS, CANVAS, json!({"type": "bg", "source": BG})).await?;
-    info.insert("bg_set".into(), json!(bg.get("bg").is_some() && bg.get("error").is_none()));
+    // the page's background, picked by name on the background agent, as a person or an AI does
+    let bg = rig.page_call(CANVAS, "kernel", json!({"type": "update_agent", "id": "background", "background": BG})).await?;
+    info.insert("bg_set".into(), json!(bg.get("updated") == Some(&json!(true))));
     // the old document is marked, so the new one (its mark gone) is told from it
     pg.js("window.__stale = true; location.reload()").await?;
     ui.expect("the reloaded page", 20.0, || async { Ok(pg.js("!window.__stale && window.__draws > 0").await? == json!(true) && ui.canvas().cells().await?.len() == 2) }).await?;

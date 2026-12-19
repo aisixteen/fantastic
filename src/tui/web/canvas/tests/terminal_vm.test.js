@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { signal } from "../src/client/vm.js";
-import { SkinVM } from "../src/bundles/skin/skin_vm.js";
+import { skinShown } from "./skin_stock.js";
 import { TerminalVM, lastShape, rendererOf, termLook } from "../src/bundles/terminal_view/terminal_vm.js";
 import { fakeAgent, fakeClock, fakeKernel, flush } from "./testkit.js";
 
@@ -15,7 +15,7 @@ const GTK = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/605.1.15 (KHTML, like G
 function make({ replies = {}, placed = { start: false, argv: [] }, ua = CHROME, choice = "auto" } = {}) {
   const kernel = fakeKernel({ replies });
   const clock = fakeClock();
-  const skin = new SkinVM();
+  const skin = skinShown();
   const chosen = signal(choice);
   const changed = new Set();
   const gone = [];

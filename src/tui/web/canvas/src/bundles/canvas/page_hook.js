@@ -13,7 +13,6 @@
 
 import { fitTarget, isMode, VIEW_MODES } from "./view_mode.js";
 import { layoutFor, ordered } from "./layout.js";
-import { STOCK_SKINS } from "../skin/stock.js";
 
 /** The global the hook is installed under. */
 export const HOOK = "__fantastic";
@@ -54,16 +53,15 @@ export function pageState(h, width, forced) {
 
 const SET_KEYS = ["skin", "view_mode", "viewport"];
 
-/** `req` as a `SetRequest`, or the first thing wrong with it. Nothing is switched by a refused request. */
-export function checkSet(req) {
+/** `req` as a `SetRequest` (`skins`: the stock skins' names), or the first thing wrong with it. Nothing is switched by a refused request. */
+export function checkSet(req, skins) {
   if (req === null || typeof req !== "object" || Array.isArray(req)) return { ok: false, error: "set takes an object {skin, view_mode, viewport}" };
   const r = req;
   const unknown = Object.keys(r).find((k) => !SET_KEYS.includes(k));
   if (unknown !== undefined) return { ok: false, error: `set: unknown key ${JSON.stringify(unknown)} (keys: ${SET_KEYS.join(", ")})` };
   const out = {};
   if ("skin" in r) {
-    const names = STOCK_SKINS.map((s) => s.name);
-    if (typeof r["skin"] !== "string" || !names.includes(r["skin"])) return { ok: false, error: `set: skin ${JSON.stringify(r["skin"])} is no stock skin (${names.join(", ")})` };
+    if (typeof r["skin"] !== "string" || !skins.includes(r["skin"])) return { ok: false, error: `set: skin ${JSON.stringify(r["skin"])} is no stock skin (${skins.join(", ")})` };
     out.skin = r["skin"];
   }
   if ("view_mode" in r) {
@@ -92,7 +90,7 @@ export function installPageHook(win, h) {
   const hook = {
     state: () => pageState(h, win.innerWidth, forced !== null),
     async set(req) {
-      const c = checkSet(req);
+      const c = checkSet(req, h.skins());
       if (!c.ok) throw new Error(c.error);
       const { skin, view_mode, viewport } = c.req;
       if (viewport !== undefined && viewport !== forced) {

@@ -30,7 +30,7 @@ import { zoomAbout } from "../files/drag.js";
 //              members the view groups draw), mode (the view switch's choice, kept in storage),
 //              width and pane (the tab's width, the canvas pane's box), camera and zoomTarget,
 //              title, toasts
-//   outputs    shownMode, plan (what is drawn: `planOf`), switchState, terminal, skin, bg,
+//   outputs    shownMode, plan (what is drawn: `planOf`), switchState, terminal,
 //              viewed (the agent the page shows)
 //   commands   took(state), heard(event), select(id), remove(id), setMode(mode), resized(...),
 //              wheel(deltaY), zoomTick(centre), panTo(ox, oy), reveal(r), moveTo(id),
@@ -60,8 +60,6 @@ export class CanvasVM extends ViewModel {
   plan = computed(() => planOf({ ...this.model.value, docked: this.docked.value }, this.shownMode.value, this.pane.value));
   switchState = computed(() => switchOf(this.mode.value, this.width.value));
   terminal = computed(() => this.model.value.terminal);
-  skin = computed(() => this.model.value.skin);
-  bg = computed(() => this.model.value.bg.source);
   viewed = computed(() => viewedOf(this.model.value, this.plan.value.fitId, this.canvas));
 
   #layoutShown = null;
@@ -162,11 +160,6 @@ export class CanvasVM extends ViewModel {
     if (!isMode(next) || next === this.mode.value) return;
     writeMode(this.storage, this.canvas, next);
     this.mode.value = next;
-  }
-
-  /** The skin the canvas shows, in place (the debug page hook's `set`): the next draw installs it. */
-  showSkin(name) {
-    this.model.value = { ...this.model.value, skin: name };
   }
 
   /** The tab's width and the canvas pane's box, as the page measured them. */

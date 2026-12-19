@@ -1,0 +1,8 @@
+@@ day
+black and white glass over a light page; colour only for state
+
+@@ dark
+the canvas's own look: deep blue-black, a lilac accent (the web default)
+
+@@ glass
+translucent, over the window's native material (the app, macOS and Windows)

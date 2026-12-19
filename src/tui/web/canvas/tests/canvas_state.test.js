@@ -61,12 +61,10 @@ const model = (cells, o = {}) => ({ ...EMPTY, cells: new Map(cells.map((c) => [c
 // ─── the wire ─────────────────────────────────────────────────────
 
 test("a state reply becomes the model; fit's pick is carried over, not read from the reply", () => {
-  const s = stateOf({ canvas: "c", display_name: "C", cells: [{ id: "a" }, { id: "b" }], order: ["b"], bg: { source: "x" }, skin: "dark", terminal_renderer: "dom" }, "c");
+  const s = stateOf({ canvas: "c", display_name: "C", cells: [{ id: "a" }, { id: "b" }], order: ["b"], terminal_renderer: "dom" }, "c");
   const m = modelOf(s, "guest");
   assert.deepEqual([...m.cells.keys()], ["a", "b"]);
   assert.deepEqual(m.order, ["b"]);
-  assert.deepEqual(m.bg, { source: "x" });
-  assert.equal(m.skin, "dark");
   assert.equal(m.terminal, "dom");
   assert.equal(m.picked, "guest");
   assert.equal(modelOf(s, null).picked, null);
@@ -142,21 +140,11 @@ test("drop: the cell leaves the cells and the order; fit's pick goes only when i
 });
 
 test("canvas: each field changes only when the event carries it; it is always drawn", () => {
-  const m = model([cell("a"), cell("b")], { skin: "dark", terminal: "dom", bg: { source: "x" } });
+  const m = model([cell("a"), cell("b")], { terminal: "dom" });
   const order = heard(m, { type: "canvas", order: ["b", "a", 3] });
   assert.deepEqual(order.model.order, ["b", "a"]);
-  assert.equal(order.model.skin, "dark");
   assert.equal(order.model.terminal, "dom");
-  assert.deepEqual(order.model.bg, { source: "x" });
   assert.equal(order.draw, true);
-  assert.deepEqual(heard(m, { type: "canvas", bg: { source: "y" } }).model.bg, { source: "y" });
-  assert.deepEqual(heard(m, { type: "canvas", bg: {} }).model.bg, { source: null }, "a bg with no source: the stock one");
-  assert.deepEqual(heard(m, { type: "canvas", bg: null }).model.bg, { source: "x" }, "no bg object: kept");
-  assert.deepEqual(heard(m, { type: "canvas", bg: [] }).model.bg, { source: "x" });
-  assert.equal(heard(m, { type: "canvas", skin: "light" }).model.skin, "light");
-  assert.equal(heard(m, { type: "canvas", skin: null }).model.skin, null, "null clears the skin");
-  assert.equal(heard(m, { type: "canvas" }).model.skin, "dark", "no skin field: kept");
-  assert.equal(heard(m, { type: "canvas", skin: 3 }).model.skin, "dark");
   assert.equal(heard(m, { type: "canvas", terminal_renderer: "webgl" }).model.terminal, "webgl");
   assert.equal(heard(m, { type: "canvas", terminal_renderer: null }).model.terminal, "dom");
   assert.deepEqual(heard(m, { type: "canvas", order: "nope" }).model.order, ["a", "b"]);

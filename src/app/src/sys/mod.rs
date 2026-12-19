@@ -144,7 +144,7 @@ mod tests {
         }
         // the colour IS the stock dark skin's page colour
         let f = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../tui/web/canvas/src/bundles/skin/stock/dark.tokens.json");
+            .join("../tui/bundles/fantastic-skin/src/res/stock/dark.tokens.json");
         let tokens: serde_json::Value =
             serde_json::from_str(&std::fs::read_to_string(&f).expect("the dark skin"))
                 .expect("json");

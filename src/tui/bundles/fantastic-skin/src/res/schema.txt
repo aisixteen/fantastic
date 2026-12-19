@@ -1,0 +1,8 @@
+@@ record.Record
+The skin agent's own record field.
+
+@@ record.Record.skin
+The stock skin shown, by name; absent, the stock skin of the page's backdrop.
+
+@@ verb.boot
+The kernel starts the skin agent: from here on it publishes agent_updated on its own inbox each time its record's `skin` changes. Idempotent. Answers {following: true}.

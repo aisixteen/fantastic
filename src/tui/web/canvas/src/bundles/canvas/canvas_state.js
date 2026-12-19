@@ -42,14 +42,11 @@ export function stateOf(raw, canvas) {
   const r = raw;
   if (r === null || typeof r !== "object") throw new Error(`the canvas ${canvas} answered no state`);
   if (typeof r["error"] === "string") throw new Error(`the canvas ${canvas} refused its state: ${r["error"]}`);
-  const bg = (r["bg"] ?? {});
   return {
     canvas: text(r["canvas"], canvas),
     display_name: text(r["display_name"], canvas),
     cells: (Array.isArray(r["cells"]) ? r["cells"] : []).map(cellOf).filter((c) => c !== null),
     order: (Array.isArray(r["order"]) ? r["order"] : []).filter((x) => typeof x === "string"),
-    bg: { source: typeof bg["source"] === "string" ? bg["source"] : null },
-    skin: typeof r["skin"] === "string" ? r["skin"] : null,
     terminal_renderer: text(r["terminal_renderer"], "auto"),
   };
 }
@@ -73,15 +70,13 @@ export const groupPresetOf = (p) => p?.records?.group ?? null;
 
 // ─── the model: the canvas as its state and events say, and fit's pick ───
 
-/** The model before any state: no cell, no skin, the `auto` terminal. */
-export const EMPTY = { cells: new Map(), order: [], bg: { source: null }, skin: null, terminal: "auto", picked: null, docked: new Map() };
+/** The model before any state: no cell, the `auto` terminal. */
+export const EMPTY = { cells: new Map(), order: [], terminal: "auto", picked: null, docked: new Map() };
 
 /** The model a `state` reply gives; fit's pick is `picked` (a state reply does not change it). */
 export const modelOf = (s, picked, docked = EMPTY.docked) => ({
   cells: new Map(s.cells.map((c) => [c.id, c])),
   order: s.order,
-  bg: s.bg,
-  skin: s.skin,
   terminal: s.terminal_renderer,
   picked,
   docked,
@@ -116,13 +111,6 @@ export function heard(m, p) {
     case "canvas": {
       const next = { ...m };
       if (Array.isArray(p["order"])) next.order = p["order"].filter((x) => typeof x === "string");
-      const bg = p["bg"];
-      if (obj(bg)) {
-        const s = bg["source"];
-        next.bg = { source: typeof s === "string" ? s : null };
-      }
-      const skin = p["skin"];
-      if (typeof skin === "string" || skin === null) next.skin = skin;
       if (typeof p["terminal_renderer"] === "string") next.terminal = p["terminal_renderer"];
       return { model: next, draw: true, remount: null };
     }

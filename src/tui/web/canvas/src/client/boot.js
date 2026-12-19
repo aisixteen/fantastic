@@ -42,28 +42,30 @@ function nope(name) {
 }
 
 export async function boot() {
-  // THE SKIN FIRST: the shell's backdrop and its stock skin, before anything awaits;
-  // a malformed shell flag is said in place of the canvas
+  // THE SHELL FIRST: its backdrop picks the stock skin the page shows when the skin agent's
+  // record names none; a malformed shell flag is said in place of the canvas
   try {
     readShell();
   } catch (e) {
     document.body.textContent = e.message;
     throw e;
   }
-  // the page's skin and background: one view-model each, owned here and handed to the views
-  const skin = new SkinVM({ backdrop: backdropNow() });
-  mountSkin(document, skin);
-  const background = new BackgroundVM();
-  // the page's ONE GL host and ONE terminal atlas (the terminal's WebGL addon draws through the
-  // shared context): owned here, handed to whichever page draws them
-  const gl = glOwner(skin);
-  const terminal = (ctx, env) => mountTerminal(ctx, { skin, ...env });
   const canvas = canvasFromQuery(location.search);
   if (canvas === null) {
     refused("the page URL names no canvas (`?canvas=<id>`)");
     return;
   }
   const { ws, bus } = connect(canvas);
+  // the page's skin and background: one view-model each over its agent (the blueprint's `skin`
+  // and `background`, #845), owned here and handed to the views
+  const skin = new SkinVM({ kernel: ws, backdrop: backdropNow() });
+  mountSkin(document, skin);
+  const background = new BackgroundVM({ kernel: ws });
+  void background.read();
+  // the page's ONE GL host and ONE terminal atlas (the terminal's WebGL addon draws through the
+  // shared context): owned here, handed to whichever page draws them
+  const gl = glOwner(skin);
+  const terminal = (ctx, env) => mountTerminal(ctx, { skin, ...env });
   // THE PAGE HOST'S OWN OPEN: an agent is opened at its URL (a path has no meaning here)
   const open = (target) => {
     if (typeof target !== "string") throw new Error(`this page opens agents by id; no mounter took {path: ${JSON.stringify(target.path)}}`);
@@ -71,7 +73,12 @@ export async function boot() {
   };
   let state;
   try {
-    const here = (await ws.reflect(canvas));
+    // the skin is drawn before any view: its agent's reply first (a skin it cannot give is said in place of the canvas)
+    const [here, noSkin] = await Promise.all([ws.reflect(canvas), skin.read()]);
+    if (noSkin !== null) {
+      refused(noSkin);
+      return;
+    }
     if (here !== null && typeof here === "object" && here["handler_module"] !== CANVAS_BUNDLE && typeof here["error"] !== "string") {
       const services = {
         terminal: () => nope("terminal"),

@@ -1,0 +1,185 @@
+use super::*;
+use fantastic_kernel::Item;
+
+/// A test call as the operator: the settle's reply.
+async fn op(kernel: &Arc<Kernel>, target: &str, payload: Value) -> Value {
+    fantastic_kernel::send::as_operator(fantastic_kernel::test_support::settled(
+        kernel,
+        vec![Item::new(AgentId::from(target), payload)],
+    ))
+    .await
+    .remove(0)
+    .result
+}
+
+/// A call straight to the bundle's handler (no inbox), as the kernel's boot sends it.
+async fn ask(kernel: &Arc<Kernel>, payload: Value) -> Value {
+    fantastic_kernel::Bundle::handle_binary(
+        &BackgroundBundle,
+        &AgentId::from("background"),
+        Arc::new(payload),
+        None,
+        kernel,
+    )
+    .await
+    .unwrap()
+    .0
+    .unwrap()
+}
+
+/// A kernel with its root and the agent `background` under it, its record `meta`.
+fn world(meta: Value) -> Arc<Kernel> {
+    let mut kernel = Kernel::new();
+    kernel.bundles.register(HANDLER_MODULE, BackgroundBundle);
+    let kernel = Arc::new(kernel);
+    let root = fantastic_kernel::Agent::new(
+        AgentId::from("root"),
+        None,
+        None,
+        Map::new(),
+        std::path::PathBuf::new(),
+        false,
+    );
+    fantastic_kernel::test_support::register(&kernel, Arc::clone(&root));
+    kernel.set_root(root);
+    fantastic_kernel::test_support::register(
+        &kernel,
+        fantastic_kernel::Agent::new(
+            AgentId::from("background"),
+            Some(HANDLER_MODULE.to_string()),
+            Some(AgentId::from("root")),
+            meta.as_object().cloned().unwrap_or_default(),
+            std::path::PathBuf::new(),
+            false,
+        ),
+    );
+    kernel
+}
+
+#[tokio::test]
+async fn reflect_carries_the_stock_backgrounds_by_name_and_the_source_drawn() {
+    let kernel = world(json!({}));
+    let r = op(&kernel, "background", json!({"type": "reflect"})).await;
+    let names: Vec<&str> = r["stock"]
+        .as_array()
+        .expect("a stock list")
+        .iter()
+        .filter_map(|s| s["name"].as_str())
+        .collect();
+    assert_eq!(
+        names.len(),
+        16,
+        "four scenes in four colour sets each: {names:?}"
+    );
+    assert_eq!(
+        &names[..5],
+        [
+            "isoline-ember",
+            "isoline-lagoon",
+            "isoline-damson",
+            "isoline-cloud",
+            "glyph-ember"
+        ]
+    );
+    assert_eq!(
+        r["stock"][0]["note"],
+        "topographic hairlines · one burning contour"
+    );
+    assert_eq!(r["background"], Value::Null, "none picked");
+    // none picked: the default is drawn, its colour set first, then the shared prelude
+    let source = r["source"].as_str().expect("a source");
+    assert!(
+        source.starts_with(
+            "const SET = [\"#050506\",\"#8a8884\",\"#6b1d08\",\"#ff6a1f\"]; // ── shared prelude"
+        ),
+        "{}",
+        &source[..80]
+    );
+    assert_eq!(
+        source.chars().count(),
+        8324,
+        "the source the page drew before (#845 moved it)"
+    );
+    assert_eq!(r["sentence"], MAN);
+    let kernel = world(json!({"background": "moire-cloud"}));
+    let r = op(&kernel, "background", json!({"type": "reflect"})).await;
+    assert_eq!(r["background"], "moire-cloud");
+    assert_eq!(
+        r["source"].as_str(),
+        Some(stock_named("moire-cloud").unwrap().source.as_str())
+    );
+    assert!(r["source"].as_str().unwrap().contains("// Moire"));
+}
+
+#[test]
+fn a_name_the_stock_list_lacks_is_refused_and_a_stock_name_or_none_is_not() {
+    let rec = Map::new();
+    let meta = |v: Value| v.as_object().cloned().unwrap();
+    for ok in [
+        json!({}),
+        json!({"background": null}),
+        json!({"background": "copper-lagoon"}),
+        json!({"display_name": "x"}),
+    ] {
+        assert_eq!(
+            Handler::validate_meta(&BackgroundBundle, &meta(ok.clone()), &rec),
+            None,
+            "{ok}"
+        );
+    }
+    assert_eq!(
+        Handler::validate_meta(
+            &BackgroundBundle,
+            &meta(json!({"background": "isoline"})),
+            &rec
+        ),
+        Some("background: \"isoline\" is no stock background (its reflect lists them)".into())
+    );
+}
+
+#[tokio::test]
+async fn from_its_boot_it_publishes_each_change_of_its_background_and_nothing_else() {
+    let kernel = world(json!({}));
+    let me = AgentId::from("background");
+    let mut rx = kernel.ensure_inbox(&me);
+    let boot = json!({"type": "boot"});
+    assert_eq!(ask(&kernel, boot.clone()).await, json!({"following": true}));
+    assert_eq!(
+        ask(&kernel, boot).await,
+        json!({"following": true}),
+        "a second boot: still one tap"
+    );
+    // another field of its own, and another agent's background: not its change
+    kernel.publish_state(
+        json!({"agent_id": "background", "kind": "updated", "changed": ["display_name"]}),
+    );
+    kernel
+        .publish_state(json!({"agent_id": "other", "kind": "updated", "changed": ["background"]}));
+    kernel.publish_state(
+        json!({"agent_id": "background", "kind": "updated", "changed": ["background"]}),
+    );
+    // the event is waited for; the timeout only ends a test that would hang
+    let got = tokio::time::timeout(std::time::Duration::from_secs(60), rx.recv())
+        .await
+        .expect("published")
+        .expect("open");
+    assert_eq!(
+        *got.payload,
+        json!({"type": "agent_updated", "id": "background"})
+    );
+    assert!(rx.try_recv().is_none(), "nothing else was published");
+    // deleted: it publishes no more
+    fantastic_kernel::Bundle::on_delete(&BackgroundBundle, &me, &kernel)
+        .await
+        .unwrap();
+    kernel.publish_state(
+        json!({"agent_id": "background", "kind": "updated", "changed": ["background"]}),
+    );
+    for _ in 0..32 {
+        tokio::task::yield_now().await;
+    }
+    assert!(
+        rx.try_recv().is_none(),
+        "a deleted background agent publishes nothing"
+    );
+}

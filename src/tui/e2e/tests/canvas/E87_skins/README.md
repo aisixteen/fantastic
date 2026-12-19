@@ -2,10 +2,10 @@
 
 Phase 4 (#49): every colour, radius, font family, shadow and motion value of
 the canvas comes from the SKIN (W3C design tokens, compiled in the page), fixed
-by the backdrop: `dark` on the web, `glass` in the app's window. The page agent
-`skin` is now the canvas's state (`skin`, read with `state`). Seeded:
-one py_agent panel and one terminal (an exec agent, as E65 seeds one), and a background
-scene set through the canvas's `bg`.
+by the backdrop: `dark` on the web, `glass` in the app's window, unless the skin
+agent's record picks one (#845: the blueprint's `skin`, its stock skins its own).
+Seeded: one py_agent panel and one terminal (an exec agent, as E65 seeds one), and a
+stock background (`moire-cloud`) picked on the background agent (`update_agent`).
 
 PLAIN TAB (backdrop web):
 
@@ -13,9 +13,10 @@ PLAIN TAB (backdrop web):
 2. dark's computed styles are the dark tokens': the body `rgb(6, 6, 12)`, a cell's
    bezel (`::before`) `rgba(15, 15, 25, 0.88)`, `--fc-color-accent-base` is
    `rgb(183 140 255)`, `#bg[data-background]` is `drawn`, the terminal's fg `#e5e5e5`;
-3. the canvas state answers its `skin`; `list`, `use`, `add` and `delete` are no
-   verbs of the canvas (refused); the page still shows dark;
-4. the canvas state holds no skin choice (`skin: null`);
+3. the skin agent's reflect lists its stock skins (`day`, `dark`, `glass`); `skin`,
+   `list`, `use`, `add` and `delete` are no verbs of the canvas (refused); the page
+   still shows dark;
+4. the skin agent's record picks no skin (`skin: null`);
 5. the backgrounds panel has the one heading, "Backgrounds": no Skins section,
    no skin rows.
 
@@ -25,5 +26,5 @@ webview: "wkwebview", backdrop: "native"})`, then the page opens again.
 
 6. `data-skin` glass, `data-backdrop` native; the body is `rgba(0, 0, 0, 0)`;
    the bezel's alpha is below 0.6; `#bg[data-background]` is `none` while the
-   canvas state still holds its `bg.source`; the terminal's
+   background agent's record still names `moire-cloud`; the terminal's
    xterm theme foreground is `#ececec`.

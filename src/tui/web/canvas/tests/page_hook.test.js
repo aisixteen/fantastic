@@ -17,6 +17,9 @@ const cell = (id, place = {}, handler_module = "chat.tools") => ({
   place: { x: 0, y: 0, w: 480, h: 320, hidden: false, min: false, max: false, ...place },
 });
 
+/** The skin agent's stock skins, by name. */
+const SKINS = ["day", "dark", "glass"];
+
 const handle = (cells, order, frames) => {
   const h = {
     asked: [],
@@ -32,6 +35,7 @@ const handle = (cells, order, frames) => {
     chosenMode: () => h.mode,
     shownMode: (width) => effectiveMode(h.mode, width),
     skin: () => h.skinName,
+    skins: () => SKINS,
     openFiles: () => h.files,
     setSkin: (name) => {
       h.asked.push(`skin ${name}`);
@@ -158,11 +162,11 @@ test("the files shown: a previewer reports live, and its stop removes only its o
 });
 
 test("set: every key and value checked; a refusal names what is wrong", () => {
-  assert.deepEqual(checkSet({}), { ok: true, req: {} });
-  assert.deepEqual(checkSet({ skin: "day", view_mode: "col", viewport: "column" }), { ok: true, req: { skin: "day", view_mode: "col", viewport: "column" } });
-  assert.deepEqual(checkSet({ viewport: null }), { ok: true, req: { viewport: null } });
+  assert.deepEqual(checkSet({}, SKINS), { ok: true, req: {} });
+  assert.deepEqual(checkSet({ skin: "day", view_mode: "col", viewport: "column" }, SKINS), { ok: true, req: { skin: "day", view_mode: "col", viewport: "column" } });
+  assert.deepEqual(checkSet({ viewport: null }, SKINS), { ok: true, req: { viewport: null } });
   const refused = (req, says) => {
-    const c = checkSet(req);
+    const c = checkSet(req, SKINS);
     assert.equal(c.ok, false, JSON.stringify(req));
     if (!c.ok) assert.match(c.error, says);
   };

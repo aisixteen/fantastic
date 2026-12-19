@@ -1,23 +1,37 @@
-import { ViewModel, batch, computed, signal } from "../../client/vm.js";
-import { DEFAULT_SKINS, STOCK_SKINS } from "./stock.js";
+import { ViewModel, batch, computed, signal, untracked } from "../../client/vm.js";
 import { compileSkin } from "./tokens.js";
 
-// THE PAGE'S SKIN (#1100, MVVM): one view-model the entrypoint owns, read by every view that
-// needs a resolved value (the terminals' theme and font, the GL clear colour) and drawn by
-// `skin_view.js` as ONE <style id="fantastic-skin"> holding `:root { --fc-…: …; }`, which every
-// view's CSS reads.
+// THE PAGE'S SKIN (#1100, MVVM; its agent #845): one view-model the entrypoint owns, read by
+// every view that needs a resolved value (the terminals' theme and font, the GL clear colour) and
+// drawn by `skin_view.js` as ONE <style id="fantastic-skin"> holding `:root { --fc-…: …; }`, which
+// every view's CSS reads. THE SKIN AGENT (`skin.tools`, the blueprint's `skin`) holds the stock
+// skins and the name picked; this view-model shows what it says.
 //
-//   inputs     name, skin (the compiled skin shown); set only by `pick`
+//   inputs     stock (the agent's stock skins: {name, note, tokens}), name, skin (the compiled
+//              skin shown); set by the agent's reflect (`took`) and by `pick`
 //   outputs    text (the token block), backdrop (web | native), colorScheme, values
-//   commands   pick(name): the skin named, from the stock list, compiled; a name the list
-//              does not hold, or a skin that does not compile, is refused (said, and the skin
-//              shown stays)
-//   services   stock (the skins by name), backdrop (this tab's: web or native)
+//   commands   read() (the agent's reflect again: on its `agent_updated`), pick(name): the skin
+//              named, from the stock list, compiled; a name the list does not hold, or a skin
+//              that does not compile, is refused (said, and the skin shown stays)
+//   services   kernel (reflect, watch), id (the skin agent's), backdrop (this tab's: web or native)
+
+/** The skin agent's id: the blueprint seeds it, the page addresses it by it. */
+export const SKIN_AGENT = "skin";
+
+/** The stock skin each backdrop shows when the agent's record picks none. */
+export const DEFAULT_SKINS = { web: "dark", native: "glass" };
 
 /** The browser's own widgets (scrollbars, form controls) follow the skin: only `day` is light. */
 export const colorSchemeOf = (name) => (name === "day" ? "light" : "dark");
 
+/** The stock list of a skin agent's reflect (entries without a name or tokens left out); null when the reply is none. */
+export function stockOf(reply) {
+  if (reply === null || typeof reply !== "object" || typeof reply["error"] === "string" || !Array.isArray(reply["stock"])) return null;
+  return reply["stock"].filter((s) => s !== null && typeof s === "object" && typeof s.name === "string" && s.tokens !== null && typeof s.tokens === "object");
+}
+
 export class SkinVM extends ViewModel {
+  stock = signal([]);
   name = signal("");
   skin = signal(null);
   text = computed(() => this.skin.value?.text ?? "");
@@ -25,17 +39,39 @@ export class SkinVM extends ViewModel {
   values = computed(() => this.skin.value?.values ?? new Map());
   colorScheme = computed(() => colorSchemeOf(this.name.value));
 
-  constructor({ stock = STOCK_SKINS, backdrop = "web" } = {}) {
+  constructor({ kernel, id = SKIN_AGENT, backdrop = "web" }) {
     super();
-    this.stock = stock;
-    // the stock skin this tab's backdrop starts with: one the list must hold
-    const first = this.pick(DEFAULT_SKINS[backdrop]);
-    if (first !== null) throw new Error(`[skin] ${first}`);
+    this.kernel = kernel;
+    this.id = id;
+    this.tab = backdrop;
+    this.own(kernel.watch(id, (ev) => this.heard(ev)));
+  }
+
+  /** The agent's reflect, asked; resolves with null once shown, else why not (said in the console too). */
+  read() {
+    return this.kernel.reflect(this.id).then((r) => {
+      const why = this.took(r);
+      if (why !== null) console.error(`[skin] ${why}`);
+      return why;
+    });
+  }
+
+  /** The agent's reflect: its stock list, and the skin its record picks (none: this tab's backdrop's). */
+  took(reply) {
+    const stock = stockOf(reply);
+    if (stock === null) return `the skin agent ${this.id} answered no stock list: ${JSON.stringify(reply?.error ?? reply)}`;
+    this.stock.value = stock;
+    return this.pick(typeof reply["skin"] === "string" ? reply["skin"] : DEFAULT_SKINS[this.tab]);
+  }
+
+  /** The agent's own event: its record changed, so it is read again. */
+  heard(ev) {
+    if (ev?.type === "agent_updated") void this.read();
   }
 
   /** Show the stock skin `name`. Null when shown; else why not (the skin shown stays). */
   pick(name) {
-    const s = this.stock.find((x) => x.name === name);
+    const s = untracked(() => this.stock.value).find((x) => x.name === name);
     if (s === undefined) return `no stock skin ${name}`;
     const c = compileSkin(s.tokens);
     if (!c.ok) return `the skin ${name} does not compile: ${c.error}`;

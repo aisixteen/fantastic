@@ -11,7 +11,7 @@
 //! THE PAGE IS ITS WEB SIDE: the page calls this canvas's own verbs (its frame
 //! controls and reads, [`page`]); the canvas does the kernel calls a frame control asks for, as itself,
 //! under its own lines, and keeps what is its own (places, hide/min/max, order,
-//! background) in the memory store ([`state`]). It follows its children's create,
+//! terminal renderer) in the memory store ([`state`]). It follows its children's create,
 //! update and delete on its own inbox from its `boot` on ([`follow`]) and tells the
 //! page `frame`, `redraw`, `drop` and `canvas` there. What an AI reads of all this is
 //! its man text (`docs.md`).
@@ -1089,8 +1089,6 @@ impl CanvasBundle {
             verbs::Call::Show(a) => page::flag(host, by, me, "show", a.id, done).await,
             verbs::Call::Min(a) => page::flag(host, by, me, "min", a.id, done).await,
             verbs::Call::Max(a) => page::flag(host, by, me, "max", a.id, done).await,
-            verbs::Call::Bg(a) => page::bg(host, by, me, a, done).await,
-            verbs::Call::Skin(a) => page::skin(host, by, me, a, done).await,
             verbs::Call::TerminalRenderer(a) => {
                 page::terminal_renderer(host, by, me, a, done).await
             }

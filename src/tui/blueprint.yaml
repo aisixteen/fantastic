@@ -34,6 +34,8 @@
 #       │   └── static_files       folder view, read-only
 #       ├── exec                   exec_bridge — operator power
 #       ├── home                   the user's home store (~/.fantastic)
+#       ├── skin                   the page's skin: the stock skins, one picked by name
+#       ├── background             the page's background: the stock scenes, one picked by name
 #       ├── web                    web host; holds every line its legs hold (the cap)
 #       │   ├── canvas_ws          the page's leg: its calls and cells on canvas_root, the sidebar, the person's answers
 #       │   ├── canvas_page        the canvas page
@@ -221,6 +223,14 @@ agents:
         handler_module: user_store.tools
         display_name: home
 
+      # THE PAGE'S SKIN AND BACKGROUND (#845): one agent each, the page addresses them by these
+      # ids. Each holds its stock list; its record names the one shown (`update_agent skin
+      # skin=day`, `update_agent background background=moire-cloud`; absent: the stock default).
+      - id: skin
+        handler_module: skin.tools
+      - id: background
+        handler_module: background.tools
+
       # THE WEB HOST: the one HTTP/WS listener. No port here: the first boot
       # picks a free one and records it (`kern/host`). It holds every line its
       # legs hold: it is their cap.
@@ -269,6 +279,9 @@ agents:
           programs: {call: [run, status, watch]}
           # the job counts and the exec head read these exec agents' `status` and follow their events (#1002)
           exec: {call: [status, watch]}
+          # the cap of canvas_ws's lines on the page's skin and background
+          skin: {update: [skin]}
+          background: {update: [background]}
         agents:
           # THE PAGE'S LEG. Every page socket runs as this leg (a canvas page, or any
           # agent whose bundle declares a renderer, opened at its URL). No canvas
@@ -316,6 +329,9 @@ agents:
               # the '+' popup's coding agents: the one line the `programs` agent runs
               programs: {call: [run, status, watch]}
               exec: {call: [status, watch]}
+              # the page's skin and background: read, followed, and picked by name (#845)
+              skin: {update: [skin]}
+              background: {update: [background]}
 
           # THE CANVAS PAGE, embedded in the binary.
           - id: canvas_page
@@ -411,6 +427,10 @@ agents:
           # canvas (non-elevating: it grants only what it holds). The file lines above are the
           # read-only set a team gets too.
           "@root": {call: [reflect]}
+          # the page's skin and background, picked by name: the cap for the line an AI of this
+          # canvas is given to pick one (#845)
+          skin: {update: [skin]}
+          background: {update: [background]}
         agents:
           # THE GARAGE: a sub-canvas made open.
           - id: canvas_garage

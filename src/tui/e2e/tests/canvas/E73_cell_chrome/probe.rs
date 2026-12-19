@@ -20,14 +20,8 @@ use std::time::Instant;
 
 pub const PROBE: Probe = Probe { id: "cell_chrome", endpoints: &[], roster: &[], run: |ctx| Box::pin(main(ctx)) };
 
-const BG: &str = "
-const m = new THREE.ShaderMaterial({uniforms:{u:{value:0}}, depthTest:false, depthWrite:false,
-  vertexShader:'void main(){gl_Position=vec4(position.xy,0.,1.);}',
-  fragmentShader:'uniform float u; void main(){vec2 p=gl_FragCoord.xy/900.; gl_FragColor=vec4(0.5+0.5*sin(u+p.x*9.),0.3,0.5+0.5*cos(u+p.y*7.),1.);}'});
-const q = new THREE.Mesh(new THREE.PlaneGeometry(2,2), m); q.frustumCulled=false; q.renderOrder=-1; scene.add(q);
-onFrame(t => { m.uniforms.u.value = t; });
-cleanup.push(() => { q.geometry.dispose(); m.dispose(); });
-";
+/// The background behind the cells: a stock one, picked by name on the background agent (#845).
+const BG: &str = "isoline-lagoon";
 /// The canvas the cells are on.
 const CANVAS: &str = "canvas_root";
 
@@ -126,7 +120,7 @@ async fn run(rig: &mut Rig, info: &mut Map<String, Value>) -> Result<()> {
     // fills it) and moves the canvas over once drawn: measure after it is drawn
     let list = ui.agents_list();
     ui.until(20.0, || list.shown()).await?;
-    rig.page_call(CANVAS, CANVAS, json!({"type": "bg", "source": BG})).await?;
+    rig.page_call(CANVAS, "kernel", json!({"type": "update_agent", "id": "background", "background": BG})).await?;
     pg.settled().await?;
     let c0 = ui.cell("c0").body();
     ui.until(10.0, || c0.present()).await?;

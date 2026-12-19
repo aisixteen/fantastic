@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { compileSkin, parseTokens } from "../src/bundles/skin/tokens.js";
 import { SKIN_SCHEMA } from "../src/bundles/skin/schema.js";
-import { STOCK_SKINS, stockSkin } from "../src/bundles/skin/stock.js";
+import { STOCK_SKINS, stockSkin } from "./skin_stock.js";
 
 // THE TOKEN READER AND COMPILER (phase 4, #49): a strict subset of the W3C
 // Design Tokens Format 2025.10 — what it does not support is refused by name.

@@ -92,16 +92,8 @@ export async function mountCanvas(o) {
   const ask = (payload) => vm.ask(payload);
   const toast = (t) => vm.toast(t);
 
-  // the skin the canvas names is the page's (a name the stock list lacks is said, the skin stays);
-  // the background follows the canvas and the skin's backdrop
+  // the background is drawn only under the page's own backdrop (the skin's)
   effect(() => {
-    const name = vm.skin.value;
-    if (name === null) return;
-    const why = untracked(() => skin.pick(name));
-    if (why !== null) console.error(`[canvas] ${why}`);
-  });
-  effect(() => {
-    background.show(vm.bg.value);
     background.backdrop(skin.backdrop.value === "web");
   });
 
@@ -789,8 +781,12 @@ export async function mountCanvas(o) {
       chosenMode: () => vm.mode.value,
       shownMode: (width) => effectiveMode(vm.mode.value, width),
       skin: () => skin.name.value,
+      skins: () => skin.stock.value.map((s) => s.name),
       openFiles: filesShown,
-      setSkin: (name) => vm.showSkin(name),
+      setSkin: (name) => {
+        const why = skin.pick(name);
+        if (why !== null) console.error(`[canvas] ${why}`);
+      },
       setMode: (mode) => vm.setMode(mode),
     });
   }

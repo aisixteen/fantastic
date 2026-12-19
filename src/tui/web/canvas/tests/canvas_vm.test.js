@@ -16,8 +16,6 @@ const STATE = {
     { id: "b", display_name: "B", handler_module: "h", has_renderer: true, place: { x: 400, y: 20, w: 300, h: 200 } },
   ],
   order: ["a", "b"],
-  bg: { source: "src" },
-  skin: "day",
   terminal_renderer: "dom",
 };
 
@@ -37,7 +35,7 @@ test("a state reply is the model and the title; the outputs follow it", () => {
   vm.took(STATE);
   assert.equal(vm.title.value, "Main");
   assert.deepEqual([...vm.model.value.cells.keys()], ["a", "b"]);
-  assert.deepEqual([vm.skin.value, vm.bg.value, vm.terminal.value], ["day", "src", "dom"]);
+  assert.equal(vm.terminal.value, "dom");
   assert.equal(vm.shownMode.value, "fit");
   assert.equal(vm.plan.value.fitId, "a", "fit shows the first cell");
   assert.equal(vm.viewed.value, "a");
@@ -52,8 +50,8 @@ test("the canvas's events feed the model; a redraw of a drawn renderer asks for 
   kernel.emit("c", { type: "redraw", id: "b" });
   kernel.emit("c", { type: "redraw", id: "b" });
   assert.deepEqual(vm.remount.value, { id: "b", n: 2 });
-  kernel.emit("c", { type: "canvas", skin: "dark" });
-  assert.equal(vm.skin.value, "dark");
+  kernel.emit("c", { type: "canvas", terminal_renderer: "webgl" });
+  assert.equal(vm.terminal.value, "webgl");
   vm.dispose();
   assert.equal(kernel.watching("c"), 0, "dispose closes the watch");
 });
