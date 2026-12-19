@@ -340,8 +340,8 @@ agents:
   - id: tui
     handler_module: tui_channel.tools
     can:
-      # a message (an answer included) to a chat or a canvas wherever it sits: a chat the
-      # root holds (`fantastic ai`), a canvas's cell
+      # a message (an answer included) to a chat or a canvas wherever it sits: a canvas's
+      # cell, or a chat anywhere in the tree
       "@root": {call: [send]}
       # the keys typed into a terminal: an exec cell of the main canvas
       canvas_root: {call: [write]}
