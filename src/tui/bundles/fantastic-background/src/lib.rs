@@ -1,6 +1,6 @@
 //! THE BACKGROUND AGENT (`background.tools`, #845): ONE per kernel, seeded by `blueprint.yaml`
 //! with the id `background`, which the page addresses. ITS LIST IS THE PAGE'S ONE EMBEDDED LIST
-//! of backgrounds (`web/canvas/src/bundles/backgrounds/stock.json`, read here at build time):
+//! of backgrounds (`web/canvas/src/bundles/backgrounds/list.js`, read here at build time):
 //! each stock scene in each of its colour sets, named `<scene>-<colour set>` (`isoline-ember`),
 //! then each plain shader by its own name. Its record's one field, `background`, names the one
 //! drawn (absent: the first). A person or an AI picks one with
@@ -75,10 +75,14 @@ pub struct Background {
 pub fn list() -> &'static [Background] {
     static LIST: OnceLock<Vec<Background>> = OnceLock::new();
     LIST.get_or_init(|| {
-        let file: ListFile = serde_json::from_str(include_str!(
-            "../../../web/canvas/src/bundles/backgrounds/stock.json"
-        ))
-        .expect("the page's backgrounds");
+        // the page's module: `export default <the list as JSON>;`
+        let module = include_str!("../../../web/canvas/src/bundles/backgrounds/list.js");
+        let json = module
+            .trim_end()
+            .strip_prefix("export default ")
+            .and_then(|s| s.strip_suffix(';'))
+            .expect("the page's backgrounds module: `export default {…};`");
+        let file: ListFile = serde_json::from_str(json).expect("the page's backgrounds");
         let scenes = file.stock.iter().flat_map(|scene| {
             scene.sets.iter().map(move |set| Background {
                 name: format!("{}-{}", scene.name, set.name),

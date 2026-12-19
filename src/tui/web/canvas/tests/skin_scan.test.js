@@ -15,6 +15,8 @@ const APP = fileURLToPath(new URL("..", import.meta.url));
 const SRC = join(APP, "src");
 /** The skin's compiler: it writes the colour functions the tokens become. */
 const COMPILER = "bundles/skin/tokens.js";
+/** The backgrounds' shader list: GLSL programs and their colour sets, drawn in the GL scene, not CSS. */
+const SHADERS = "bundles/backgrounds/list.js";
 /** The fewest sources the scans read (47 on 2026-12-11): a wrong root or a
  *  symlink that reads none fails here (#928). */
 const MIN_SOURCES = 40;
@@ -65,7 +67,8 @@ const VALUE = String.raw`((?:\$\{[^}]*\}|[^;"'\`}])*)`;
 const NAMED = "white|black|red|green|blue|gray|grey|yellow|orange|purple|pink|silver";
 
 /** Every colour literal in `files`, as `rel:line literal`. */
-function colourLiterals(files) {
+function colourLiterals(all) {
+  const files = all.filter((f) => f.rel !== SHADERS);
   return [
     ...hits(files, /#(?:[0-9a-fA-F]{8}|[0-9a-fA-F]{6}|[0-9a-fA-F]{3,4})(?!\w)/g),
     ...hits(files, /\b(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)\(/g).filter((h) => !h.startsWith(`${COMPILER}:`)),

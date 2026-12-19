@@ -1,11 +1,13 @@
-import STOCK from "./stock.json" with { type: "json" };
+import STOCK from "./list.js";
 
 // THE BACKGROUNDS, by name (#845): the ONE list of every background's source, embedded in the page.
-// `stock.json` holds one shared prelude, the stock scenes (a program body and its colour sets:
+// `list.js` holds one shared prelude, the stock scenes (a program body and its colour sets:
 // 4 hex, field, line, mid, accent) and the plain shaders (a whole program each). A scene in a
 // set is named `<scene>-<set>` (`isoline-ember`) and its source is `const SET = <colours>; ` +
 // prelude + body; a shader is named by itself. The background agent (`background.tools`) reads its
 // names from the same file and its record picks one; the page draws the source named here.
+// `list.js` is a module (`export default {…};`, the object written as JSON), not a JSON import:
+// `import … with { type: "json" }` needs Safari 17.2, and the app runs from macOS 14.0.
 
 /** Every background, in order: {name, note, source}; the first is drawn when the agent's record picks none. */
 export const BACKGROUNDS = [
