@@ -138,6 +138,16 @@ impl<'p> Chat<'p> {
         Ok(if v.is_null() { json!({}) } else { v })
     }
 
+    /// The cost the chat shows (#970): the head's running total (`""` while hidden) and the
+    /// small cost under each assistant bubble, in order. `{}` before it has drawn.
+    ///
+    /// # Errors
+    /// The page's.
+    pub async fn cost(&self) -> crate::Result<Value> {
+        let v = self.read("cost", "({head: P('cost').filter(c => !c.hidden).map(T)[0] || '', passes: P('pass-cost').map(T)})").await?;
+        Ok(if v.is_null() { json!({}) } else { v })
+    }
+
     /// The header state's phase and reason (`""` when it has none).
     ///
     /// # Errors
