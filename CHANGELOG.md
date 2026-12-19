@@ -5,6 +5,7 @@ the wire protocol and on-disk `.fantastic/` format may change between releases.
 
 ## [Unreleased]
 
+- Changed (#1271): a canvas page URL with no `?canvas` is refused ("the page URL names no canvas"); the page's leg `canvas_ws` holds no `reflect` on the kernel's root, nor `web` the cap of it, and an agent page takes its skin and background from the nearest canvas above its agent.
 - Removed (#1271): the relay bridge's `owner_guid` (record field, `set_identity` argument and directory attribute): kernels are flat peers, and a manager keeps its own list of the kernels it uses.
 - Removed (#1271): the dead `admins: [kernel]` key of the blueprint's two sqlite stores (nothing read it).
 - Removed (#1271): the root's `credential_store_id`; the shell's own flows (the set-up wizard, the root's AI) use the credential store the coding CLI's leg names, that leg found by its bundle (`web_mcp.tools`).

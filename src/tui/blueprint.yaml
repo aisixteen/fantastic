@@ -232,8 +232,6 @@ agents:
       files: {call: [list, read, watch_path, unwatch_path, watch, read_stream]}
       # the cap of canvas_ws's line on the sidebar (outside `web`'s tree, #904)
       sidebar: {call: ["*"]}
-      # the cap of canvas_ws's read of the kernel tree (a bare page URL finds its canvas, #920)
-      "@root": {call: [reflect]}
       # the cap of canvas_ws's one line on the coding agents' finder
       programs: {call: [run, status, watch]}
       # the job counts and the exec head read these exec agents' `status` and follow their events (#1002)
@@ -282,8 +280,6 @@ agents:
           page_credentials: {call: [set]}
           # the sidebar beside the canvas: its lists draw by their own renderers (#904)
           sidebar: {call: ["*"]}
-          # the kernel tree, read only: a bare page URL finds its canvas by bundle (#920)
-          "@root": {call: [reflect]}
           # the '+' popup's coding agents: the one line the `programs` agent runs
           programs: {call: [run, status, watch]}
           exec: {call: [status, watch]}
