@@ -23,9 +23,10 @@
 //!
 //! THE PAGE'S LEG HOLDS ONE LINE: any verb (`*`) on the `canvas_root` subtree (no canvas
 //! isolation: any page may call any verb of any agent in any canvas, the user's
-//! responsibility). `web`, its parent, holds the same reach (its cap). No code
-//! writes a line: the blueprint seeds them, and a canvas `new_canvas` makes (`fantastic_canvas::tree`) holds no
-//! line: whoever makes it writes the lines it should hold.
+//! responsibility). `web`, its parent, holds the same reach (its cap). The blueprint
+//! seeds the lines. A canvas `new_canvas` makes (`fantastic_canvas::tree`) holds one: the
+//! line follows `web_id`, `reflect` on the web host it names (its URL); whoever makes it
+//! writes the rest.
 //!
 //! `port`: the first boot picks a free port, or takes `--port N`, and records it on
 //! `web`; later runs read it from the record, and a different `--port` overwrites it
@@ -149,7 +150,7 @@ fn checked(
 }
 
 /// The canvas tree on a real kernel: `new_canvas` nests a child canvas under the canvas
-/// that calls it, holding no line until its maker writes one, a taken name is refused anywhere, deleting a
+/// that calls it, holding no line but `reflect` on the web host it names until its maker writes one, a taken name is refused anywhere, deleting a
 /// canvas deletes the canvases it spawned, and the listing reaches nested canvases.
 #[cfg(test)]
 pub(crate) mod canvas_tree_tests {
@@ -494,6 +495,98 @@ pub(crate) mod canvas_tree_tests {
         assert_eq!(
             urls.canvas,
             "http://127.0.0.1:8123/page2/file/index.html?canvas=canvas_two"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The blueprint's record `id`: its bundle and its fields (`can` included), as seeded.
+    fn seeded(id: &str) -> (String, Value) {
+        fn find(list: &Value, id: &str) -> Option<Value> {
+            list.as_array().into_iter().flatten().find_map(|e| {
+                (e["id"] == id)
+                    .then(|| e.clone())
+                    .or_else(|| find(&e["agents"], id))
+            })
+        }
+        let doc: Value = serde_yaml::from_str(crate::boot::seed::BLUEPRINT).unwrap();
+        let mut rec = find(&doc["agents"], id).unwrap_or_else(|| panic!("no `{id}` seeded"));
+        let m = rec.as_object_mut().unwrap();
+        let hm = m.remove("handler_module").unwrap();
+        for k in ["id", "agents"] {
+            m.remove(k);
+        }
+        (hm.as_str().unwrap().to_string(), rec)
+    }
+
+    /// The web host and its canvas page, unbooted: port 8123.
+    fn web_and_page(h: &Host) {
+        put(
+            h,
+            WEB,
+            fantastic_web::HANDLER_MODULE,
+            "kernel",
+            json!({"port": 8123}),
+        );
+        put(
+            h,
+            PAGE,
+            fantastic_canvas_page::HANDLER_MODULE,
+            WEB,
+            json!({}),
+        );
+    }
+
+    /// `id`'s `reflect`, asked by the operator.
+    async fn reflected(h: &Host, id: &str) -> Value {
+        fantastic_host::cps::op(h, id, json!({"type": "reflect"}))
+            .await
+            .result
+    }
+
+    /// "The line follows `web_id`": the garage, as the blueprint seeds it, holds `reflect` on
+    /// the web host it names, so its own call on that host gets the reply and its `reflect`
+    /// reports its URL.
+    #[tokio::test]
+    async fn the_seeded_garage_reports_its_url() {
+        let dir = scratch("garage-url");
+        let h = harness(&dir);
+        web_and_page(&h);
+        let (hm, rec) = seeded("canvas_garage");
+        assert_eq!(rec["web_id"], WEB, "{rec}");
+        put(&h, "canvas_garage", &hm, "kernel", rec);
+        let r = reflected(&h, "canvas_garage").await;
+        assert_eq!(
+            r["url"], "http://127.0.0.1:8123/canvas_page/file/index.html?canvas=canvas_garage",
+            "{r}"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// "The line follows `web_id`": `new_canvas`, sent to a canvas that names a web host, makes
+    /// the child as that canvas (its cap judges the line) holding `reflect` on the same host,
+    /// so the child reports its URL.
+    #[tokio::test]
+    async fn a_new_canvas_holds_reflect_on_its_web_host_and_reports_its_url() {
+        let dir = scratch("child-url");
+        let h = harness(&dir);
+        web_and_page(&h);
+        let main = json!({"parent_id": "kernel", "id": MAIN,
+            "handler_module": fantastic_canvas::HANDLER_MODULE, "main": true, "web_id": WEB,
+            "can": {MAIN: {"create": {"who": ["*"], "what": "*"}}, WEB: {"call": ["reflect"]}}});
+        fantastic_host::cps::run(|d| create(&h, main, d))
+            .await
+            .unwrap();
+        let out = fantastic_host::cps::op(&h, MAIN, json!({"type": "new_canvas", "name": "notes"}))
+            .await
+            .result;
+        assert_eq!(out["id"], "canvas_notes", "{out}");
+        let m = meta(&h, "canvas_notes");
+        assert_eq!(m.get("web_id"), Some(&json!(WEB)));
+        assert_eq!(m.get("can"), Some(&json!({WEB: {"call": ["reflect"]}})));
+        let r = reflected(&h, "canvas_notes").await;
+        assert_eq!(
+            r["url"], "http://127.0.0.1:8123/canvas_page/file/index.html?canvas=canvas_notes",
+            "{r}"
         );
         let _ = std::fs::remove_dir_all(&dir);
     }

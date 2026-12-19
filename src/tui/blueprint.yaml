@@ -422,6 +422,8 @@ agents:
         background_id: background
         web_id: web
         can:
+          # the line follows `web_id`: its own `reflect` of the web host that serves it, its URL
+          web: {call: [reflect]}
           page_credentials: {call: [get]}
           memory: {call: [append, read, copy, search]}
           canvas_garage:

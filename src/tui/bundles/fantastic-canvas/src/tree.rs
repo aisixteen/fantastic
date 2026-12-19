@@ -44,8 +44,9 @@ pub fn canvases(h: &Host) -> Vec<String> {
 }
 
 /// `new_canvas {name}` (`canvas.tools`, sent to the canvas `parent`): a CHILD
-/// canvas `canvas_<name>` of `parent`, holding NO line: grants are explicit, so whoever
-/// makes the canvas writes the lines it should hold. The PARENT
+/// canvas `canvas_<name>` of `parent`, holding ONE line: the line follows `web_id`, so a
+/// child naming its parent's web host holds `reflect` on it (its own URL, `link`). Every
+/// other line is explicit: whoever makes the canvas writes the lines it should hold. The PARENT
 /// sends the create AS ITSELF (`by`'s own call): its create line and its cap judge the
 /// child and every line it hands out, so a canvas whose create line does not name
 /// `canvas.tools` makes none. Returns its node id. A name taken anywhere is refused.
@@ -102,6 +103,14 @@ pub async fn new_canvas(
         if let Some(v) = pm.get(k) {
             spec[k] = v.clone();
         }
+    }
+    // the line follows `web_id`: `reflect` on that host, judged by the parent's cap with the create
+    if let Some(web) = pm
+        .get(crate::link::WEB_FIELD)
+        .and_then(Value::as_str)
+        .filter(|w| !w.is_empty())
+    {
+        spec["can"] = json!({web: {"call": ["reflect"]}});
     }
     by.own(h, "kernel", spec, move |out| async move {
         match fantastic_kernel::refusal::error_text(&out.result) {
