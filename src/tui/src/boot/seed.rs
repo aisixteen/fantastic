@@ -13,9 +13,9 @@
 //!
 //! THE TREE AND ITS LINES ARE THESE RECORDS (grant model v9): every `can` line the
 //! initial tree holds is written here, and no code writes one later. An embedder's
-//! blueprint may add lines to an agent an earlier blueprint wrote (a parent entry's
-//! `can`), each checked as the kernel checks a line handed out: the agent's ancestors
-//! hold it (see [`add_lines`]).
+//! blueprint may add lines to the agents an earlier blueprint wrote, selected by bundle
+//! (a `bundle:` entry's `can`, see [`write_blueprint`]), each checked as the kernel checks
+//! a line handed out: the agent's ancestors hold it (see [`add_lines`]).
 
 use serde_json::{Map, Value};
 
@@ -106,11 +106,29 @@ fn product_root(text: &str, who: &str) -> Result<Map<String, Value>, String> {
 }
 
 /// Every id written so far, with where it sits on disk and which blueprint wrote
-/// it. Ids are one namespace across the whole tree, so a second writer of an id
-/// (other than as a parent entry, see [`write_blueprint`]) is a clash.
+/// it. Ids are one namespace across the whole tree, so a second writer of an id is a
+/// clash.
 #[derive(Default)]
 struct Written {
     ids: std::collections::HashMap<String, (std::path::PathBuf, String)>,
+    /// Each written agent's `handler_module`, by id: what a later blueprint's `bundle:`
+    /// entry selects ([`write_blueprint`]).
+    bundles: std::collections::BTreeMap<String, String>,
+}
+
+/// A string value as written (a non-string as its JSON), for an error text.
+fn plain(v: &Value) -> String {
+    v.as_str().map_or_else(|| v.to_string(), str::to_string)
+}
+
+/// The refusal of an entry naming both `id` and `bundle`: it writes one agent by its id, or
+/// patches every agent of a bundle, never both.
+fn id_and_bundle(id: &Value, bundle: &Value, who: &str) -> String {
+    format!(
+        "blueprint: an entry in {who} names both `id: {}` and `bundle: {}`; it writes one agent by its id or patches every agent of a bundle, not both",
+        plain(id),
+        plain(bundle)
+    )
 }
 
 impl Written {
@@ -140,6 +158,16 @@ fn write_level(
         let obj = entry
             .as_object()
             .ok_or_else(|| format!("blueprint: an entry under {} is not a map", dir.display()))?;
+        if let Some(bundle) = obj.get("bundle") {
+            return Err(match obj.get("id") {
+                Some(id) => id_and_bundle(id, bundle, who),
+                None => format!(
+                    "blueprint: `bundle: {}` in {who} sits under {}; a `bundle:` entry is a top entry",
+                    plain(bundle),
+                    dir.display()
+                ),
+            });
+        }
         let id = obj
             .get("id")
             .and_then(Value::as_str)
@@ -152,6 +180,9 @@ fn write_level(
         }
         let here = dir.join(id);
         seen.claim(id, &here, who)?;
+        if let Some(module) = obj.get("handler_module").and_then(Value::as_str) {
+            seen.bundles.insert(id.to_string(), module.to_string());
+        }
         std::fs::create_dir_all(&here)
             .map_err(|e| format!("could not write {}: {e}", here.display()))?;
 
@@ -169,14 +200,18 @@ fn write_level(
     Ok(())
 }
 
-/// Write one blueprint's top level. A top entry is a PARENT entry when it names
+/// Write one blueprint's top level. A top entry is one of
 ///
-/// - an agent an EARLIER blueprint wrote, or
-/// - the ROOT (`@root`, or the kernel's own root id).
+/// - an AGENT: written with its own `agents:` beneath it ([`write_level`]);
+/// - the ROOT (`id: '@root'`, or the kernel's own root id): its `agents:` written at the top.
+///   The root's record is the kernel's, so it carries only `id` and `agents`;
+/// - a BUNDLE entry, `bundle: <handler_module>`: a selector of this grammar, never written
+///   into a record. It patches EVERY agent an earlier blueprint wrote whose `handler_module`
+///   is that bundle: `agents:` written beneath each, and `can:` lines added to each record
+///   once the whole blueprint is written ([`add_lines`]). It carries only `bundle`, `agents`
+///   and `can`. One that also names an `id`, or that matches no agent, is refused.
 ///
-/// It carries `id`, `agents:` (written beneath that agent) and, on an agent (not the
-/// root, whose record is the kernel's), `can:`: lines added to that agent's record once
-/// the whole blueprint is written ([`add_lines`]). Nothing else.
+/// An agent an earlier blueprint wrote is never named by its id: such a top entry is refused.
 fn write_blueprint(
     _cli: &std::path::Path,
     agents_dir: &std::path::Path,
@@ -184,49 +219,91 @@ fn write_blueprint(
     seen: &mut Written,
     who: &str,
 ) -> Result<(), String> {
-    let earlier: std::collections::HashSet<String> = seen.ids.keys().cloned().collect();
+    let earlier = seen.bundles.clone();
     let root_id = fantastic_kernel::bootstrap::DEFAULT_ROOT_ID;
     let mut lines: Vec<(String, Map<String, Value>)> = Vec::new();
     for entry in list {
-        let id = entry
-            .as_object()
-            .and_then(|o| o.get("id"))
-            .and_then(Value::as_str)
-            .filter(|id| earlier.contains(*id) || *id == ROOT_PLACEHOLDER || *id == root_id);
-        let Some(id) = id else {
+        let Some(obj) = entry.as_object() else {
             write_level(agents_dir, std::slice::from_ref(entry), seen, who)?;
             continue;
         };
-        let obj = entry.as_object().expect("an entry with an id is a map");
-        let is_root = id == ROOT_PLACEHOLDER || id == root_id;
-        let first = seen
-            .ids
-            .get(id)
-            .map_or_else(|| "the kernel".to_string(), |(_, f)| f.clone());
-        if let Some(extra) = obj.keys().find(|k| {
-            !matches!(k.as_str(), "id" | "agents" | "can") || (is_root && k.as_str() == "can")
-        }) {
+        if let Some(bundle) = obj.get("bundle") {
+            if let Some(id) = obj.get("id") {
+                return Err(id_and_bundle(id, bundle, who));
+            }
+            let b = bundle.as_str().filter(|b| !b.is_empty()).ok_or_else(|| {
+                format!("blueprint: a `bundle:` entry in {who} must name a bundle")
+            })?;
+            if let Some(extra) = obj
+                .keys()
+                .find(|k| !matches!(k.as_str(), "bundle" | "agents" | "can"))
+            {
+                return Err(format!(
+                    "blueprint: `bundle: {b}` in {who} may carry only `bundle`, `agents` and `can`, not `{extra}`"
+                ));
+            }
+            let can = match obj.get("can") {
+                None => None,
+                Some(Value::Object(can)) => Some(can),
+                Some(_) => {
+                    return Err(format!(
+                        "blueprint: `bundle: {b}` in {who}: `can` must be a map"
+                    ))
+                }
+            };
+            let kids = match obj.get("agents") {
+                None => None,
+                Some(Value::Array(k)) => Some(k),
+                Some(_) => {
+                    return Err(format!(
+                        "blueprint: `bundle: {b}` in {who}: `agents` must be a list"
+                    ))
+                }
+            };
+            let ids: Vec<&String> = earlier
+                .iter()
+                .filter(|(_, m)| m.as_str() == b)
+                .map(|(id, _)| id)
+                .collect();
+            if ids.is_empty() {
+                return Err(format!(
+                    "blueprint: `bundle: {b}` in {who} matches no agent an earlier blueprint wrote"
+                ));
+            }
+            for id in ids {
+                if let Some(can) = can {
+                    lines.push((id.clone(), can.clone()));
+                }
+                if let Some(k) = kids {
+                    let under = seen.ids[id].0.join("agents");
+                    write_level(&under, k, seen, who)?;
+                }
+            }
+            continue;
+        }
+        let id = obj.get("id").and_then(Value::as_str);
+        if let Some(id) = id.filter(|id| *id == ROOT_PLACEHOLDER || *id == root_id) {
+            if let Some(extra) = obj.keys().find(|k| !matches!(k.as_str(), "id" | "agents")) {
+                return Err(format!(
+                    "blueprint: `{id}` in {who} is the kernel's root, whose record is the kernel's; as a parent it may carry only `id` and `agents`, not `{extra}`"
+                ));
+            }
+            match obj.get("agents") {
+                None => {}
+                Some(Value::Array(k)) => write_level(agents_dir, k, seen, who)?,
+                Some(_) => return Err(format!("blueprint: `{id}.agents` must be a list")),
+            }
+            continue;
+        }
+        if let Some((id, (_, first))) = id
+            .and_then(|id| seen.ids.get(id).map(|w| (id, w)))
+            .filter(|(_, (_, first))| first != who)
+        {
             return Err(format!(
-                "blueprint: `{id}` in {who} is already written by {first}; as a parent it may carry only `id`, `agents` and (not on the root) `can`, not `{extra}`"
+                "blueprint: `{id}` in {who} is already written by {first}; a later blueprint patches an earlier agent by its bundle (`bundle:`), never by its id"
             ));
         }
-        match obj.get("can") {
-            None => {}
-            Some(Value::Object(can)) => lines.push((id.to_string(), can.clone())),
-            Some(_) => return Err(format!("blueprint: `{id}.can` must be a map")),
-        }
-        let under = if is_root {
-            agents_dir.to_path_buf()
-        } else if let Some((at, _)) = seen.ids.get(id) {
-            at.join("agents")
-        } else {
-            continue;
-        };
-        match obj.get("agents") {
-            None => {}
-            Some(Value::Array(k)) => write_level(&under, k, seen, who)?,
-            Some(_) => return Err(format!("blueprint: `{id}.agents` must be a list")),
-        }
+        write_level(agents_dir, std::slice::from_ref(entry), seen, who)?;
     }
     add_lines(agents_dir, &lines, seen, who)
 }
@@ -267,8 +344,8 @@ fn covers(held: &Value, key: &str, want: &Value) -> bool {
     held.get(key) == Some(want)
 }
 
-/// Add each parent entry's `can` to that agent's record, after the whole blueprint is
-/// written (a line may name an agent the same blueprint writes further down).
+/// Add each bundle entry's `can` to the record of every agent it selects, after the whole
+/// blueprint is written (a line may name an agent the same blueprint writes further down).
 ///
 /// A line on a target the record holds no line on is written as given; on a target it
 /// holds one on, the levels are merged: `call` verbs join, another level is added when
@@ -396,12 +473,14 @@ pub fn seed_dir(state: &std::path::Path) -> Result<bool, String> {
 /// in order, by the same writer and under the same rules (no `parent_id`,
 /// `@root` resolved, disk position is the parent). Ids land as written.
 ///
-/// A top entry whose id an earlier blueprint wrote (or the root, `@root`) is a
-/// parent entry: `id` and `agents:` (written beneath that agent). Lines live in
-/// each agent's own record, so a parent entry adds none. Any other field on a
-/// parent entry is refused, and so is any other reuse of an earlier id, naming
-/// both writers. On a refusal the tree
-/// written so far stays on disk.
+/// An embedder reaches the agents an earlier blueprint wrote BY BUNDLE, never by their ids:
+/// a top entry `bundle: <handler_module>` (a selector, not a record field) patches every
+/// such agent of that bundle with its `agents:` (written beneath each) and its `can:` (lines
+/// merged into each record, each held by the agent's ancestors). A top entry `id: '@root'`
+/// writes its `agents:` at the top. Refused, naming what is wrong: a top entry naming an
+/// earlier agent's id, an entry naming both `id` and `bundle`, a `bundle:` matching no
+/// agent, any other key on either, and any other reuse of an id, naming both writers
+/// ([`write_blueprint`]). On a refusal the tree written so far stays on disk.
 ///
 /// An embedder's blueprint may carry `root:`, fields of the kernel's root (never one the
 /// stock blueprint sets): they are kept in [`PRODUCT_ROOT_FIELDS`] and the first boot sets
@@ -971,14 +1050,17 @@ mod tests {
         write_all(&plain).unwrap();
         let (p, r) = seed_with(
             "emb_parent",
-            "agents:\n  - id: files\n    agents:\n      - id: probe2\n        handler_module: ram_store.tools\n        can:\n          '@root': {call: ['*']}\n",
+            "agents:\n  - bundle: sidebar.tools\n    agents:\n      - id: probe2\n        handler_module: ram_store.tools\n        can:\n          '@root': {call: ['*']}\n",
         );
         assert_eq!(r, Ok(true));
-        let kid = rec(&p, "files/agents/probe2/agent.yaml");
+        let kid = rec(&p, "sidebar/agents/probe2/agent.yaml");
         assert_eq!(kid["id"], "probe2");
         assert!(kid["can"].get(ROOT_PLACEHOLDER).is_none());
         assert_eq!(kid["can"][ROOT_ID], json!({"call": ["*"]}));
-        assert_eq!(rec(&p, "files/agent.yaml"), rec(&plain, "files/agent.yaml"));
+        assert_eq!(
+            rec(&p, "sidebar/agent.yaml"),
+            rec(&plain, "sidebar/agent.yaml")
+        );
         let _ = std::fs::remove_dir_all(&p.work);
         let _ = std::fs::remove_dir_all(&plain.work);
     }
@@ -1006,21 +1088,21 @@ mod tests {
         // a line on an agent no blueprint writes
         let (p, r) = seed_with(
             "emb_line",
-            "agents:\n  - id: files\n    can:\n      probe: {call: [ping]}\n",
+            "agents:\n  - bundle: sidebar.tools\n    can:\n      probe: {call: [ping]}\n",
         );
         assert!(r.unwrap_err().contains("probe"));
         let _ = std::fs::remove_dir_all(&p.work);
     }
 
-    /// The page leg of an embedder: its blueprint writes an agent under `canvas_root` and
-    /// gives the stock `canvas_ws` a line on it (the stock `web` above it holds the line,
-    /// on `canvas_root`).
+    /// The page leg of an embedder: its blueprint writes an agent under the stock sidebar
+    /// (`sidebar.tools`) and gives the page's leg (`web_ws.tools`, the stock `canvas_ws`) a
+    /// line on it (the stock `web` above it holds the line, on `sidebar`).
     #[test]
     fn a_parent_entry_adds_the_lines_its_ancestors_hold_to_a_stock_record() {
         let plain = sandbox("emb_can_plain");
         write_all(&plain).unwrap();
-        let bp = "agents:\n  - id: canvas_root\n    agents:\n      - id: probe\n        handler_module: ram_store.tools\n  - id: canvas_ws\n    can:\n      probe: {call: [reflect, watch]}\n      programs: {call: [run, list]}\n      '@root': {call: [reflect]}\n";
-        let (p, r) = seed_with("emb_can", "agents:\n  - id: canvas_root\n    agents:\n      - id: probe\n        handler_module: ram_store.tools\n  - id: canvas_ws\n    can:\n      probe: {call: [reflect, watch]}\n");
+        let bp = "agents:\n  - bundle: sidebar.tools\n    agents:\n      - id: probe\n        handler_module: ram_store.tools\n  - bundle: web_ws.tools\n    can:\n      probe: {call: [reflect, watch]}\n      programs: {call: [run, list]}\n      '@root': {call: [reflect]}\n";
+        let (p, r) = seed_with("emb_can", "agents:\n  - bundle: sidebar.tools\n    agents:\n      - id: probe\n        handler_module: ram_store.tools\n  - bundle: web_ws.tools\n    can:\n      probe: {call: [reflect, watch]}\n");
         assert_eq!(r, Ok(true));
         let ws = "web/agents/canvas_ws/agent.yaml";
         let mut want = rec(&plain, ws);
@@ -1054,34 +1136,94 @@ mod tests {
         // `watch` is held already, `status` too: nothing new, and nothing doubled
         let (p, r) = seed_with(
             "emb_merge",
-            "agents:\n  - id: canvas_ws\n    can:\n      exec: {call: [watch, status]}\n",
+            "agents:\n  - bundle: web_ws.tools\n    can:\n      exec: {call: [watch, status]}\n",
         );
         assert_eq!(r, Ok(true));
         assert_eq!(rec(&p, ws)["can"]["exec"]["call"], Value::Array(held));
         let _ = std::fs::remove_dir_all(&p.work);
         // a call line beside a held one: another level is added beside it
         let p = sandbox("emb_merge_create");
-        let first = "agents:\n  - id: files\n    agents:\n      - id: probe\n        handler_module: ram_store.tools\n        can:\n          probe: {call: [send]}\n";
-        let second =
-            "agents:\n  - id: probe\n    can:\n      probe: {create: {who: ['*'], what: '*'}}\n";
+        let first = "agents:\n  - bundle: sidebar.tools\n    agents:\n      - id: probe\n        handler_module: ram_store.tools\n        can:\n          probe: {call: [send]}\n";
+        let second = "agents:\n  - bundle: ram_store.tools\n    can:\n      probe: {create: {who: ['*'], what: '*'}}\n";
         assert_eq!(seed_dir_with(&p.store, &[first, second]), Ok(true));
         assert_eq!(
-            rec(&p, "files/agents/probe/agent.yaml")["can"]["probe"],
+            rec(&p, "sidebar/agents/probe/agent.yaml")["can"]["probe"],
             json!({"call": ["send"], "create": {"who": ["*"], "what": "*"}})
         );
         let _ = std::fs::remove_dir_all(&p.work);
         let _ = std::fs::remove_dir_all(&plain.work);
     }
 
+    /// #1271 U5: a `bundle:` entry patches every agent of that bundle: both sqlite stores get
+    /// the line, every other field and record stays.
+    #[test]
+    fn a_bundle_entry_adds_its_line_to_every_agent_of_that_bundle() {
+        let plain = sandbox("emb_bundle_plain");
+        write_all(&plain).unwrap();
+        let (p, r) = seed_with(
+            "emb_bundle",
+            "agents:\n  - bundle: sqlite_store.tools\n    can:\n      files: {call: [list]}\n",
+        );
+        assert_eq!(r, Ok(true));
+        for s in ["kernel_memory", "memory"] {
+            let at = format!("{s}/agent.yaml");
+            let mut want = rec(&plain, &at);
+            want["can"]["files"] = json!({"call": ["list"]});
+            assert_eq!(rec(&p, &at), want, "{s}");
+        }
+        assert_eq!(rec(&p, "files/agent.yaml"), rec(&plain, "files/agent.yaml"));
+        let _ = std::fs::remove_dir_all(&p.work);
+        let _ = std::fs::remove_dir_all(&plain.work);
+    }
+
+    #[test]
+    fn a_bundle_entry_matching_no_agent_is_refused_by_name() {
+        let (p, r) = seed_with(
+            "emb_bundle_none",
+            "agents:\n  - bundle: nothing.tools\n    can:\n      files: {call: [list]}\n",
+        );
+        let err = r.unwrap_err();
+        assert!(
+            err.contains("nothing.tools") && err.contains("matches no agent"),
+            "{err}"
+        );
+        let _ = std::fs::remove_dir_all(&p.work);
+    }
+
+    #[test]
+    fn an_entry_naming_both_id_and_bundle_is_refused_by_name() {
+        let (p, r) = seed_with(
+            "emb_id_bundle",
+            "agents:\n  - id: probe\n    bundle: sqlite_store.tools\n    can:\n      files: {call: [list]}\n",
+        );
+        let err = r.unwrap_err();
+        assert!(
+            err.contains("`id: probe`") && err.contains("`bundle: sqlite_store.tools`"),
+            "{err}"
+        );
+        let _ = std::fs::remove_dir_all(&p.work);
+        // nested too: `bundle` is never a record field
+        let (p, r) = seed_with(
+            "emb_id_bundle_kid",
+            "agents:\n  - id: probe\n    handler_module: ram_store.tools\n    agents:\n      - id: kid\n        bundle: ram_store.tools\n",
+        );
+        let err = r.unwrap_err();
+        assert!(
+            err.contains("`id: kid`") && err.contains("`bundle: ram_store.tools`"),
+            "{err}"
+        );
+        let _ = std::fs::remove_dir_all(&p.work);
+    }
+
     #[test]
     fn a_parent_entry_with_another_field_is_refused() {
         let (p, r) = seed_with(
             "emb_field",
-            "agents:\n  - id: files\n    handler_module: x\n",
+            "agents:\n  - bundle: sidebar.tools\n    handler_module: x\n",
         );
         let err = r.unwrap_err();
         assert!(
-            err.contains("files") && err.contains("handler_module"),
+            err.contains("sidebar.tools") && err.contains("handler_module"),
             "{err}"
         );
         let _ = std::fs::remove_dir_all(&p.work);
@@ -1102,9 +1244,12 @@ mod tests {
             "emb_clash_top",
             "agents:\n  - id: exec\n    handler_module: x\n",
         );
-        // `exec` is stock but nested, so a top entry naming it is a parent entry
-        // carrying another field: refused too.
-        assert!(r2.is_err());
+        // a top entry naming a stock agent's id: a later blueprint patches by bundle only
+        let err = r2.unwrap_err();
+        assert!(
+            err.contains("exec") && err.contains("stock") && err.contains("bundle"),
+            "{err}"
+        );
         let _ = std::fs::remove_dir_all(&p.work);
         let _ = std::fs::remove_dir_all(&p2.work);
     }

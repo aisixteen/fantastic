@@ -21,9 +21,10 @@
 //! kernel never seed. A folder that is not fresh is left alone (no-op), and the
 //! fantastic home folder is refused inside [`seed_dir_with`]. The blueprints are
 //! written after the stock one, ids as written, and every later run rehydrates
-//! from disk. A blueprint entry naming a stock agent (or the root, `@root`) is a
-//! parent entry: it places children under that agent and adds no line to its
-//! record (every line lives in its holder's own record).
+//! from disk. A blueprint reaches the agents an earlier one wrote by bundle, never by
+//! their ids: a top entry `bundle: <handler_module>` (a selector, not a record field)
+//! places its `agents:` under every such agent of that bundle and adds its `can:` lines
+//! to each one's record; `id: '@root'` places its `agents:` at the top.
 //!
 //! A HOST THAT BOOTS ITS OWN KERNEL (a window shell, its unit tests) seeds with
 //! [`seed_dir_with`], then calls [`boot_kernel`] and, at the end, [`stop_kernel`]: the one
