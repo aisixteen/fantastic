@@ -911,6 +911,7 @@ mod tests {
         #[allow(unused_mut)]
         let mut want: Vec<&str> = vec![
             "ai_chat.tools",
+            "background.tools",
             "canvas.tools",
             "canvas_page.tools",
             "credential_store.tools",
@@ -922,6 +923,7 @@ mod tests {
             "ram_store.tools",
             "relay_connector.tools",
             "scheduler.tools",
+            "skin.tools",
             "sidebar.tools",
             "view_group.tools",
             "kernels.tools",
