@@ -72,7 +72,7 @@ fn malformed(
         d,
         Fault::of_reason(reason),
         reason,
-        Some(position(d, raw, start, end)),
+        Some(position(raw, start)),
         &raw[start..end],
         rewritten,
     )
@@ -154,7 +154,7 @@ fn ours(raw: &str, d: &Dialect) -> Read {
                         &reason,
                         Some((
                             &raw[s.found.start..s.found.end],
-                            position(d, raw, s.found.start, s.found.end),
+                            position(raw, s.found.start),
                         )),
                     ));
                 }
@@ -172,8 +172,8 @@ fn ours(raw: &str, d: &Dialect) -> Read {
         blocks.push(hint::report(
             d,
             Fault::OtherForm,
-            "",
-            Some(position(d, raw, start, end)),
+            super::texts::REPORT_OTHER_FORM,
+            Some(position(raw, start)),
             &raw[start..end],
             rewritten.as_deref(),
         ));
@@ -269,9 +269,8 @@ fn by_block(
 }
 
 /// The 1-based line and column of `start` in `raw`.
-fn position(d: &Dialect, raw: &str, start: usize, end: usize) -> (usize, usize) {
-    let (line, col, _, _) = crate::call_check::place(d.grammar, raw, start, end);
-    (line, col)
+fn position(raw: &str, start: usize) -> (usize, usize) {
+    crate::call_check::place(raw, start)
 }
 
 /// Two stand-ins for `<` and `[` inside code (fences, backtick spans) and thinking, so a
@@ -367,6 +366,7 @@ fn theirs_guarded(raw: &str, d: &Dialect, bound: bool) -> Read {
     };
     // A refused parse of an answer of several blocks: each block is read alone; the ones that
     // read are kept, the others are reported, each from where it starts
+    let whole = parsed.is_ok() && cut.is_none();
     let parsed = match parsed {
         Err(fault) if cut.is_none() => match by_block(d, &answer, &fault) {
             Some((prose, calls, faults)) => {
@@ -395,6 +395,14 @@ fn theirs_guarded(raw: &str, d: &Dialect, bound: bool) -> Read {
             };
         }
     };
+    // A CALL INSIDE A WRAPPER (#1159): held back and told, as in a JSON chat; its wrapper's
+    // opener is no wrapper of no call for the check of the prose
+    let (calls, wrapped, wrappers) = if whole {
+        crate::call_check::wrapped_native(d, &answer, calls)
+    } else {
+        (calls, Vec::new(), Vec::new())
+    };
+    blocks.extend(wrapped);
     let (prose, own) = crate::call_check::other_form(d, &prose);
     blocks.extend(own);
     let mut good: Vec<dialect::Call> = Vec::new();
@@ -408,7 +416,11 @@ fn theirs_guarded(raw: &str, d: &Dialect, bound: bool) -> Read {
             }
         }
     }
-    blocks.extend(crate::call_check::check(&prose, 0, d));
+    blocks.extend(crate::call_check::check(
+        &unwrapped(&prose, &answer, &wrappers),
+        0,
+        d,
+    ));
     let mut text = stored(g, head, &prose, &good);
     if let Some(tail) = &tail {
         if !text.is_empty() && !text.ends_with('\n') {
@@ -416,17 +428,32 @@ fn theirs_guarded(raw: &str, d: &Dialect, bound: bool) -> Read {
         }
         text.push_str(&crate::stream_parts::unsent_line(tail));
     }
-    // every report reaches the model in its own form (owner, 2026-12-03: one form per context)
+    // every report is already written in the chat's own form, once (#1159)
     let (bad, slips, unran) = verdict(blocks, ran);
-    let told = |r: String| crate::model_format::map::in_dialect(d, &r);
     Read {
         text,
-        bad: bad.map(told),
-        slips: slips.map(told),
-        unran: unran.map(told),
+        bad,
+        slips,
+        unran,
         open: false,
         cut: tail.is_some(),
     }
+}
+
+/// `prose` with the opener of each wrapper told already (`wrappers`, spans in `answer`)
+/// blanked, in order, so the check of the prose does not tell it again as a wrapper of no
+/// call.
+fn unwrapped(prose: &str, answer: &str, wrappers: &[(usize, usize)]) -> String {
+    let mut out = prose.to_string();
+    let mut from = 0usize;
+    for &(s, e) in wrappers {
+        let opener = &answer[s..e];
+        if let Some(at) = out[from..].find(opener).map(|i| i + from) {
+            out.replace_range(at..at + opener.len(), &" ".repeat(opener.len()));
+            from = at + opener.len();
+        }
+    }
+    out
 }
 
 /// A cut answer of a native dialect: (the prose before the cut call, the whole calls

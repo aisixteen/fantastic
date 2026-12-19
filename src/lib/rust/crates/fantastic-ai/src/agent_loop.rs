@@ -1081,7 +1081,10 @@ async fn settled(mut rec: Box<PassRec>, r: Result<String, ProviderError>) {
     if thought_cut {
         reask_whole(
             &mut read,
-            thinking_note(crate::model_format::NOTICE_THINKING_CUT, &rec.meta),
+            thinking_note(
+                crate::model_format::hint::Fault::ThinkingCut.text(),
+                &rec.meta,
+            ),
         );
     }
     // A REPEAT (#947): nothing of the answer runs, it is re-asked with a note naming the call
@@ -1090,7 +1093,7 @@ async fn settled(mut rec: Box<PassRec>, r: Result<String, ProviderError>) {
         reask_whole(
             &mut read,
             crate::model_format::fill(
-                crate::model_format::NOTICE_REPEAT,
+                crate::model_format::hint::Fault::Repeat.text(),
                 &[("name", name), ("count", &n)],
             ),
         );
@@ -1139,9 +1142,10 @@ async fn settled(mut rec: Box<PassRec>, r: Result<String, ProviderError>) {
     if read.bad.is_none() && !read.open && !read.cut && !crate::route::acts(&read.text) {
         // the no-call reminder in the model's own form; a refusal fails the pass
         let (text, refused) = crate::model_format::map::capture(|| {
-            crate::model_format::map::in_dialect(
+            crate::model_format::hint::note(
                 rec.cur().decl.dialect,
-                crate::model_format::texts::texts(crate::model_format::Section::NoCall),
+                crate::model_format::hint::Fault::NoCall,
+                &[],
             )
         });
         if let Some(fault) = refused {

@@ -253,6 +253,15 @@ pub(crate) fn native_block<'g>(g: &'g Grammar, text: &str) -> Option<(&'g str, u
     Some((opener, start, end))
 }
 
+/// The OUTERMOST wrapper marker still open at the end of `before` (its calls already
+/// blanked): a tag of the form's markers, or a native call marker.
+pub(crate) fn open_wrapper(g: &Grammar, before: &str) -> Option<OpenTag> {
+    let masked = code_masked(g, before);
+    let mut open = Vec::new();
+    track(g, &masked, 0, masked.len(), &mut open);
+    open.into_iter().next().or_else(|| native_open(g, &masked))
+}
+
 /// The earliest native call marker opened in `before` and not closed after it.
 fn native_open(g: &Grammar, before: &str) -> Option<OpenTag> {
     dialect::native_blocks(g)

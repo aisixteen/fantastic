@@ -1,0 +1,6 @@
+{head} {reason}. {shape}
+If it is finished, end the chain explicitly: {done}
+{form}
+
+your block:
+{block}

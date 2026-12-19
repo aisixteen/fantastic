@@ -1,1 +1,0 @@
-A call is {"name":"send","arguments":{"routing":{"target_id":"AGENT"},"payload":{"type":"VERB"}}}: the tool's `name` and its `arguments`, written exactly so.
