@@ -161,7 +161,7 @@ delete_agent: {id} blocked by delete_lock on {blocker}; clear it via update_agen
 clear the lock with update_agent, then delete again
 
 @@ cut_by_restart
-the kernel stopped before this call settled; it was cut by the restart, so no reply will come
+outcome unknown: the kernel stopped before this call's result was stored; it may have run, and its result is not stored. A resend under the same name gets this same answer and does not run it again
 
 @@ raised
 {class}: {message}

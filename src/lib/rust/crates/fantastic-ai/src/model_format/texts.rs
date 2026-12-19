@@ -209,10 +209,12 @@ pub(crate) const FAULT_CORRUPT_ROW: &str = include_str!("res/texts/fault_corrupt
 pub(crate) const GRAMMAR_NOT_ONE_CHAR: &str = include_str!("res/texts/grammar_not_one_char.txt");
 /// The extra a restart notice's `[from …]` head carries for a cut message: `{id}`.
 pub(crate) const RESTART_DEAD_LETTER: &str = include_str!("res/texts/restart_dead_letter.txt");
-/// A restart notice's line for a call this agent made whose reply will not come:
+/// A restart notice's line for a call this agent made whose outcome is unknown (it
+/// may have run; its result was not stored):
 /// `{head}` (its `[reply to …]` head), `{id}`.
 pub(crate) const RESTART_NO_REPLY: &str = include_str!("res/texts/restart_no_reply.txt");
-/// A restart notice's line for a message to this agent that was cut: `{head}` (its
+/// A restart notice's line for a message to this agent whose outcome was not stored
+/// (it may have been answered): `{head}` (its
 /// `[from …]` head).
 pub(crate) const RESTART_CUT_TO_YOU: &str = include_str!("res/texts/restart_cut_to_you.txt");
 /// A restart notice for an agent that had no call cut but messages it had not read at the

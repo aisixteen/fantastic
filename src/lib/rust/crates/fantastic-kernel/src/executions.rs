@@ -63,17 +63,20 @@ struct Inner {
     durable_bound: i64,
 }
 
-/// What a dead letter cut by a restart says: the process that ran the call stopped
-/// before it settled, so no reply will come.
+/// What a dead letter cut by a restart says: OUTCOME UNKNOWN. The process that ran
+/// the call was killed before its settle was stored; the call may have run (its
+/// reply may even have been delivered), and its result is not stored.
 #[must_use]
 pub fn cut_by_restart() -> String {
     crate::refusal::text("cut_by_restart", &[])
 }
 
 /// A CALL CUT BY A RESTART: its `call` row is in the store and no `settle` row is,
-/// so it was in flight when the previous process stopped and died with it. `start`
-/// settles it `cancelled` (a dead letter, announced like any); the agents it
-/// concerns read it once with [`Kernel::take_cut`].
+/// so the previous process stopped before its result was stored. `start` settles it
+/// `failed` with [`cut_by_restart`] — outcome unknown, never `cancelled`: the store
+/// cannot tell a call whose reply was delivered from one cut mid-run, and either may
+/// have run (#1153). A dead letter, announced like any; the agents it concerns read
+/// it once with [`Kernel::take_cut`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CutCall {
     /// The execution id: the pid its reply tag and the dead letter carry.
@@ -1127,9 +1130,10 @@ impl Kernel {
     }
 
     /// SETTLE WHAT A RESTART CUT: every stored `call` row with no `settle` row (and
-    /// unknown to this process's ledger) was in flight when the previous process
-    /// stopped. Nothing can answer it any more, so it settles `cancelled` with
-    /// [`cut_by_restart`] — a dead letter like any: listed by `ledger`, announced
+    /// unknown to this process's ledger) had no result stored when the previous
+    /// process stopped. It may have run, so it settles `failed` with
+    /// [`cut_by_restart`] (outcome unknown, not `cancelled`); a resend under its name
+    /// joins this settle and never runs it again — a dead letter like any: listed by `ledger`, announced
     /// (`on_deadletter`), retired by `ack_deadletter`, prunable once acked — and is
     /// kept for its caller and its target to read once ([`Kernel::take_cut`]). A
     /// store that refuses the read is named in the log; the start goes on.
@@ -1206,7 +1210,7 @@ impl Kernel {
             let named = call.get("named").and_then(Value::as_bool) == Some(true);
             let out = Outcome::new(
                 Some(TaskId(id)),
-                Status::Cancelled,
+                Status::Failed,
                 json!({"error": cut_by_restart()}),
             );
             let kept = crate::ledger::stored_outcome(&out, named, crate::jsonsafe::BodyAs::Len);
