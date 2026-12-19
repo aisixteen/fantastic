@@ -101,10 +101,7 @@ pub(crate) async fn save_late<R, F, Fut>(
         "role": "user",
         "parent": Value::Null,
         "kind": "late",
-        "content": format!(
-            "[late reply — answered a call of a chain that has ended; \
-             recorded, not acted on]\n{raw}"
-        ),
+        "content": crate::REFUSALS.render("verbs.late_reply", &[("raw", &raw.to_string())]),
     });
     crate::steps::append(agent_id, kernel, &[row], rec, move |rec, r| {
         next(rec, r.map(|_| ()))
@@ -549,7 +546,8 @@ fn history_page(
             let Some(f) = f else {
                 let mut r = refusal(
                     NOT_FOUND,
-                    format!("history: {fold_id} is not a fold in your conversation"),
+                    crate::REFUSALS
+                        .render("verbs.not_a_fold", &[("fold_id", &fold_id.to_string())]),
                 );
                 with(&mut r, "arg", json!("fold"));
                 return r;
@@ -724,7 +722,7 @@ fn recall_page(
         else {
             let mut r = refusal(
                 NOT_FOUND,
-                format!("recall: {id} is not a row in your conversation"),
+                crate::REFUSALS.render("verbs.not_a_row", &[("id", &id.to_string())]),
             );
             with(&mut r, "arg", json!("id"));
             return r;
@@ -796,10 +794,7 @@ fn recall_page(
     let serialized = |pg: &[&(usize, &Value)]| -> i64 {
         let probe = json!({
             "messages": render_page(pg), "total": total, "truncated": true,
-            "note": format!(
-                "page trimmed by 999 older message(s) to fit your window (cap {cap} tok); \
-                 pass before=999999 to page further back."
-            ),
+            "note": crate::REFUSALS.render("verbs.trimmed_probe", &[("cap", &cap.to_string())]),
         });
         crate::context::estimate_one(&json!({
             "role": "user",
@@ -816,10 +811,13 @@ fn recall_page(
         "truncated": truncated || trimmed > 0,
     });
     if trimmed > 0 {
-        reply["note"] = json!(format!(
-            "page trimmed by {trimmed} older message(s) to fit your window (cap {cap} tok); \
-             pass before={} to page further back.",
-            page[0].0
+        reply["note"] = json!(crate::REFUSALS.render(
+            "verbs.trimmed",
+            &[
+                ("trimmed", &trimmed.to_string()),
+                ("cap", &cap.to_string()),
+                ("before", &page[0].0.to_string()),
+            ],
         ));
     }
     if page.is_empty() {
@@ -833,18 +831,14 @@ fn recall_page(
             .and_then(|p| p.get("fired").and_then(Value::as_bool))
             .unwrap_or(false);
         let note = if let (Some(q), false) = (&q, full.is_empty()) {
-            format!(
-                "query {} matched none of the {} stored messages.",
-                quote_str(q),
-                full.len()
+            crate::REFUSALS.render(
+                "verbs.no_match",
+                &[("query", &quote_str(q)), ("count", &full.len().to_string())],
             )
         } else if !fired {
-            "nothing has been compacted away — recall pages back messages that \
-             compaction DROPPED, and none have been. If you can see this reply, \
-             your live context already holds the whole conversation."
-                .to_string()
+            crate::REFUSALS.text("verbs.nothing_compacted").to_string()
         } else {
-            "no stored messages in this page.".to_string()
+            crate::REFUSALS.text("verbs.empty_page").to_string()
         };
         reply["note"] = json!(note);
     }
@@ -982,14 +976,14 @@ pub async fn send(
         Ok(_) => {}
         Err(CallStackRefusal::Cycle(cycle)) => {
             return Ok(json!({
-                "error": format!("{}: cycle detected", cfg.name),
+                "error": crate::REFUSALS.render("verbs.cycle", &[("name", &cfg.name.to_string())]),
                 "cycle": cycle,
                 "client_id": client_id,
             }));
         }
         Err(CallStackRefusal::TooDeep) => {
             return Ok(json!({
-                "error": format!("{}: max call depth {MAX_CALL_DEPTH} reached", cfg.name),
+                "error": crate::REFUSALS.render("verbs.too_deep", &[("name", &cfg.name.to_string()), ("max", &MAX_CALL_DEPTH.to_string())]),
                 "client_id": client_id,
             }));
         }
@@ -1148,7 +1142,12 @@ pub fn inquiry_text(args: &Inquiry) -> String {
     let pid = fantastic_kernel::current_task().map_or_else(|| "-".to_string(), |t| t.0.to_string());
     let mut text = format!(
         "{}\n{}",
-        inquiry_head(asker.as_ref().map_or("the operator", |a| a.as_str()), &pid),
+        inquiry_head(
+            asker
+                .as_ref()
+                .map_or(crate::REFUSALS.text("verbs.the_operator"), |a| a.as_str()),
+            &pid
+        ),
         args.text
     );
     if let Some(opts) = args.options.as_ref().filter(|o| !o.is_empty()) {
@@ -1157,7 +1156,7 @@ pub fn inquiry_text(args: &Inquiry) -> String {
     }
     if let Some(act) = &args.action {
         // `json.dumps(act)` — `, `/`: ` separators and ensure_ascii.
-        text.push_str("\n\nProposed action: ");
+        text.push_str(crate::REFUSALS.text("verbs.proposed_action"));
         text.push_str(&py_json_dumps(&Value::Object(act.clone()), true, None));
     }
     text
@@ -1327,10 +1326,7 @@ pub async fn watch(agent_id: &AgentId, args: &Watch, kernel: &Arc<Kernel>) -> Me
         None => match args.watcher.as_deref() {
             Some(w) if !w.is_empty() => w.to_string(),
             _ => {
-                let mut r = refusal(
-                    MISSING_ARG,
-                    "watch: the operator must name a `watcher` inbox",
-                );
+                let mut r = refusal(MISSING_ARG, crate::REFUSALS.text("verbs.watcher_required"));
                 with(&mut r, "arg", json!("watcher"));
                 return Ok(r);
             }
@@ -1339,7 +1335,7 @@ pub async fn watch(agent_id: &AgentId, args: &Watch, kernel: &Arc<Kernel>) -> Me
             if args.watcher.as_deref().is_some_and(|w| w != c.as_str()) {
                 return Ok(refusal(
                     UNAUTHORIZED,
-                    "watch: an agent watches for ITSELF — `watcher` is the operator's",
+                    crate::REFUSALS.text("verbs.watcher_self"),
                 ));
             }
             c.0.clone()
@@ -1351,14 +1347,8 @@ pub async fn watch(agent_id: &AgentId, args: &Watch, kernel: &Arc<Kernel>) -> Me
     {
         return Ok(refusal_hint(
             NO_CONSUMER,
-            format!(
-                "watch: {} has no registered inbox, so nothing would read the row events",
-                quote_str(&watcher)
-            ),
-            format!(
-                "register the reader first — ctx.ensure_inbox({}) — then watch",
-                quote_str(&watcher)
-            ),
+            crate::REFUSALS.render("verbs.no_inbox", &[("watcher", &quote_str(&watcher))]),
+            crate::REFUSALS.render("verbs.no_inbox_hint", &[("watcher", &quote_str(&watcher))]),
         ));
     }
     let body = args.body == Some(true);

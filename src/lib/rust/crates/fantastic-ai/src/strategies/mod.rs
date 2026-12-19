@@ -22,7 +22,9 @@ use std::sync::Arc;
 /// The stub used when a summarizer is unavailable / fails — a degraded
 /// artifact (the full transcript is whole in the durable store), NOT a
 /// fallback chain.
-pub const STUB_SUMMARY: &str = "[Earlier conversation omitted — summary unavailable]";
+pub fn stub_summary() -> &'static str {
+    crate::REFUSALS.text("strategies.stub_summary")
+}
 
 /// What a strategy returns: the projected body + the artifact the seam needs
 /// to compose the canonical context-notice. NEVER a fabricated user message.
@@ -141,8 +143,7 @@ pub(crate) fn summarize(
         .join("\n");
     let prompt = vec![
         json!({"role": "system", "content":
-            "Summarize the conversation excerpt below concisely, PRESERVING names, \
-             decisions, facts, preferences, and unresolved tasks. Output ONLY the summary."}),
+            crate::REFUSALS.text("strategies.summarize")}),
         json!({"role": "user", "content": rendered}),
     ];
     let Some(done) = pass.task(&prompt, max_tokens)? else {
@@ -159,7 +160,7 @@ pub(crate) fn safe_summary(pass: &Pass, overflow: &[Value]) -> Result<String, Pe
     let (s, _cut) = summarize(pass, overflow, None)?;
     let s = py_strip(&s);
     Ok(if s.is_empty() {
-        STUB_SUMMARY.to_string()
+        stub_summary().to_string()
     } else {
         s.to_string()
     })
@@ -303,7 +304,7 @@ fn neutral_calls(text: &str) -> String {
                     _ => format!("[call {}]", c.name),
                 }
             }
-            _ => "[a call written wrong]".to_string(),
+            _ => crate::REFUSALS.text("strategies.call_wrong").to_string(),
         };
         out.push_str(&line);
         at = f.end;

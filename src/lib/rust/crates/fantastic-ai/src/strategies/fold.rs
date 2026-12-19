@@ -75,65 +75,50 @@ macro_rules! fold_sections {
 
 /// The fold ask, `{budget}` filled in.
 pub const FOLD_PROMPT: &str = concat!(
-    "FOLD this finished piece of work in AT MOST ~{budget} tokens. First line: a \
-one-sentence title (what it was and how it ended). Then a blank line. Then these ",
+    include_str!("../res/fold_head_titled.txt"),
     fold_sections!()
 );
 
 /// The fold ask for a stretch whose title is its latest `line_summary` (#709): the
 /// summariser writes only the body.
-pub const FOLD_BODY_PROMPT: &str = concat!(
-    "FOLD this finished piece of work in AT MOST ~{budget} tokens. Its title is \
-written already: write only these ",
-    fold_sections!()
-);
+pub const FOLD_BODY_PROMPT: &str =
+    concat!(include_str!("../res/fold_head_body.txt"), fold_sections!());
 
 /// The one re-summarise for an OVERSIZED summary.
-pub const RESUMMARIZE: &str =
-    "Your summary below is ~{got} tokens; the budget is {budget}. Rewrite it to fit — \
-keep the title line, the reasons, the binding rules and every quoted error; drop \
-narration. Output only the summary.\n\n";
+pub const RESUMMARIZE: &str = include_str!("../res/fold_resummarize.txt");
 
 /// The one re-summarise for a summary that leaves out ids or paths its members name
 /// (`{missing}`, `{budget}`).
 pub const RESUMMARIZE_STATE: &str = include_str!("../res/fold_state_missing.txt");
 
 /// The one re-summarise for a CUT summary.
-pub const RESUMMARIZE_CUT: &str =
-    "Your summary below was CUT OFF at the budget ({budget} tokens) before it ended. \
-Write it again, shorter, so it ENDS within the budget — keep the title line, the \
-reasons, the binding rules and every quoted error; drop narration. Output only \
-the summary.\n\n";
+pub const RESUMMARIZE_CUT: &str = include_str!("../res/fold_resummarize_cut.txt");
 
 /// [`RESUMMARIZE`] for a body without a title line.
-pub const RESUMMARIZE_BODY: &str =
-    "Your summary below is ~{got} tokens; the budget is {budget}. Rewrite it to fit — \
-keep the reasons, the binding rules and every quoted error; drop narration. Output \
-only the summary.\n\n";
+pub const RESUMMARIZE_BODY: &str = include_str!("../res/fold_resummarize_body.txt");
 
 /// [`RESUMMARIZE_CUT`] for a body without a title line.
-pub const RESUMMARIZE_BODY_CUT: &str =
-    "Your summary below was CUT OFF at the budget ({budget} tokens) before it ended. \
-Write it again, shorter, so it ENDS within the budget — keep the reasons, the \
-binding rules and every quoted error; drop narration. Output only the summary.\n\n";
+pub const RESUMMARIZE_BODY_CUT: &str = include_str!("../res/fold_resummarize_body_cut.txt");
 
 /// The runtime's own lines besides the reply and fold headers (the grammar's) — never
 /// "what the user said".
-const RUNTIME: [&str; 6] = [
-    "[no call",
-    "[context-notice",
-    "[recall",
-    "[late reply",
-    "[cleared ",
-    "[fork of ",
-];
+fn runtime_prefixes() -> [&'static str; 6] {
+    [
+        crate::REFUSALS.text("fold.runtime_no_call"),
+        "[context-notice",
+        "[recall",
+        crate::REFUSALS.text("fold.runtime_late_reply"),
+        "[cleared ",
+        crate::REFUSALS.text("fold.runtime_fork"),
+    ]
+}
 
-/// Whether `c` opens with a line the runtime wrote: a reply or fold header, or one of [`RUNTIME`].
+/// Whether `c` opens with a line the runtime wrote: a reply or fold header, or one of [`runtime_prefixes`].
 fn is_runtime_line(c: &str) -> bool {
     let g = crate::grammar::Grammar::shipped();
     c.starts_with(g.header("reply"))
         || c.starts_with(g.header("fold"))
-        || RUNTIME.iter().any(|p| c.starts_with(p))
+        || runtime_prefixes().iter().any(|p| c.starts_with(p))
 }
 
 fn path_re() -> &'static regex::Regex {
@@ -236,7 +221,10 @@ pub fn mechanical_index(rows: &[Value], chain: &[usize]) -> String {
     if !idents.is_empty() {
         lines.push(format!("identifiers: {}", idents.join(", ")));
     }
-    lines.extend(said.into_iter().map(|u| format!("user said: {u}")));
+    lines.extend(
+        said.into_iter()
+            .map(|u| crate::REFUSALS.render("fold.user_said", &[("u", &u)])),
+    );
     if lines.is_empty() {
         String::new()
     } else {
@@ -404,16 +392,22 @@ pub(crate) fn summarize(
         }
         if retries == SUMMARY_RETRIES {
             let ids: Vec<i64> = chain.iter().filter_map(|&i| row_id(&rows[i])).collect();
-            return Err(FoldFail::Summary(FoldSummaryError(format!(
-                "fold: the summary of rows {}…{} was {} its {budget}-token budget after \
-                 {SUMMARY_RETRIES} re-summarises — nothing folded",
-                ids.first().copied().unwrap_or(0),
-                ids.last().copied().unwrap_or(0),
-                if cut {
-                    "cut off at".to_string()
-                } else {
-                    format!("~{got} tokens, over")
-                }
+            return Err(FoldFail::Summary(FoldSummaryError(crate::REFUSALS.render(
+                "fold.failed",
+                &[
+                    ("from", &ids.first().copied().unwrap_or(0).to_string()),
+                    ("to", &ids.last().copied().unwrap_or(0).to_string()),
+                    (
+                        "how",
+                        &if cut {
+                            crate::REFUSALS.text("fold.cut_off_at").to_string()
+                        } else {
+                            format!("~{got} tokens, over")
+                        },
+                    ),
+                    ("budget", &budget.to_string()),
+                    ("retries", &SUMMARY_RETRIES.to_string()),
+                ],
             ))));
         }
         retries += 1;

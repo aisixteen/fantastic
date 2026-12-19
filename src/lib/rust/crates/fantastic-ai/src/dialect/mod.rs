@@ -619,16 +619,19 @@ pub fn split<'a>(g: &Grammar, text: &'a str) -> Vec<Seg<'a>> {
 fn xml_one(g: &Grammar, c: &Call) -> Result<String, String> {
     let bad = |s: &str| s.contains(['"', '<', '>']) || s.contains(g.name_close());
     if bad(&c.name) {
-        return Err(format!("xml: the call name `{}` holds markup", c.name));
+        return Err(
+            crate::REFUSALS.render("dialect.xml_name_markup", &[("name", &c.name.to_string())])
+        );
     }
-    let args = c
-        .arguments
-        .as_object()
-        .ok_or_else(|| "xml: a call's arguments are not an object".to_string())?;
+    let args = c.arguments.as_object().ok_or_else(|| {
+        crate::REFUSALS
+            .text("dialect.xml_args_not_object")
+            .to_string()
+    })?;
     let mut out = format!("{}{}{}\n", g.call_open(), c.name, g.name_close());
     for (k, v) in args {
         if bad(k) {
-            return Err(format!("xml: the argument name `{k}` holds markup"));
+            return Err(crate::REFUSALS.render("dialect.xml_arg_markup", &[("k", &k.to_string())]));
         }
         out.push_str(&format!(
             "{}{k}{}{}{}\n",
@@ -788,7 +791,7 @@ fn encode(g: &Grammar, args: &Value) -> Result<Value, String> {
     let mut m = args
         .as_object()
         .cloned()
-        .ok_or_else(|| "a call's arguments are not an object".to_string())?;
+        .ok_or_else(|| crate::REFUSALS.text("dialect.args_not_object").to_string())?;
     for (k, v) in m.iter_mut() {
         if as_string(g).contains(&k.as_str()) || v.is_string() {
             *v = Value::String(g.escape(&v.to_string()));
@@ -1030,25 +1033,38 @@ fn crate_dialect(
     };
     const MARK: &str = "\u{2063}MARK\u{2063}";
     let fixed: Result<(String, String, String, Option<String>), String> = (|| {
-        let lead = go(&env, json!([user.clone()]), false)
-            .map_err(|e| format!("{id}: the user turn: {e}"))?;
+        let lead = go(&env, json!([user.clone()]), false).map_err(|e| {
+            crate::REFUSALS.render(
+                "dialect.user_turn",
+                &[("id", &id.to_string()), ("e", &e.to_string())],
+            )
+        })?;
         // what the generation prompt adds after the user turn: the part of a turn the model
         // does not write itself (`<|message_model|>`), when the prompt extends the user turn
-        let gen = go(&env, json!([user.clone()]), true)
-            .map_err(|e| format!("{id}: the generation prompt: {e}"))?;
+        let gen = go(&env, json!([user.clone()]), true).map_err(|e| {
+            crate::REFUSALS.render(
+                "dialect.gen_prompt",
+                &[("id", &id.to_string()), ("e", &e.to_string())],
+            )
+        })?;
         let gen_head = gen.strip_prefix(lead.as_str()).map(str::to_string); // empty: the model writes the whole turn itself (Inkling)
         let plain = go(
             &env,
             json!([user.clone(), {"role": "assistant", "content": MARK}]),
             false,
         )
-        .map_err(|e| format!("{id}: a plain answer: {e}"))?;
-        let turn = plain
-            .strip_prefix(lead.as_str())
-            .ok_or_else(|| format!("{id}: the user turn is not a prefix of the conversation"))?;
-        let (head, end) = turn
-            .split_once(MARK)
-            .ok_or_else(|| format!("{id}: a plain answer loses its text"))?;
+        .map_err(|e| {
+            crate::REFUSALS.render(
+                "dialect.plain_answer",
+                &[("id", &id.to_string()), ("e", &e.to_string())],
+            )
+        })?;
+        let turn = plain.strip_prefix(lead.as_str()).ok_or_else(|| {
+            crate::REFUSALS.render("dialect.not_prefix_conv", &[("id", &id.to_string())])
+        })?;
+        let (head, end) = turn.split_once(MARK).ok_or_else(|| {
+            crate::REFUSALS.render("dialect.plain_loses", &[("id", &id.to_string())])
+        })?;
         Ok((lead, head.to_string(), end.to_string(), gen_head))
     })();
     // the shapes of an assistant turn, tried in this fixed order (templates differ): the
@@ -1082,7 +1098,7 @@ fn crate_dialect(
                     c.arguments
                         .as_object()
                         .map(|_| Value::String(args_marker(i)))
-                        .ok_or_else(|| "a call's arguments are not an object".to_string())
+                        .ok_or_else(|| crate::REFUSALS.text("dialect.args_not_object").to_string())
                 } else {
                     encode(g, &c.arguments)
                 }
@@ -1106,24 +1122,24 @@ fn crate_dialect(
                 break;
             }
         }
-        let full = full.map_err(|_| format!("{id}: the template refuses these calls"))?;
+        let full = full.map_err(|_| {
+            crate::REFUSALS.render("dialect.template_refuses", &[("id", &id.to_string())])
+        })?;
         // the calls' text: the turn past the user turn and the assistant header, before its end
-        let turn = full
-            .strip_prefix(lead.as_str())
-            .ok_or_else(|| format!("{id}: the user turn is not a prefix of the call turn"))?;
+        let turn = full.strip_prefix(lead.as_str()).ok_or_else(|| {
+            crate::REFUSALS.render("dialect.not_prefix_call", &[("id", &id.to_string())])
+        })?;
         // two exact rules: the plain turn's header, or (a template that writes the role token
         // on every part, Inkling) the part the generation prompt writes for the model
         let body = turn
             .strip_prefix(head.as_str())
             .or_else(|| gen_head.as_deref().and_then(|g| turn.strip_prefix(g)))
             .ok_or_else(|| {
-                format!(
-                    "{id}: a call turn opens unlike a plain turn and unlike the generation prompt"
-                )
+                crate::REFUSALS.render("dialect.call_opens", &[("id", &id.to_string())])
             })?;
-        let body = body
-            .strip_suffix(end.as_str())
-            .ok_or_else(|| format!("{id}: a call turn ends unlike a plain turn"))?;
+        let body = body.strip_suffix(end.as_str()).ok_or_else(|| {
+            crate::REFUSALS.render("dialect.call_ends", &[("id", &id.to_string())])
+        })?;
         // an empty thought the template writes before the calls (`<think></think>`) is no part of them
         let mut out = body.trim();
         for (open, close) in thought_tags() {
@@ -1177,17 +1193,16 @@ fn crate_dialect(
                 at = o;
             }
         }
-        let p = factory
-            .registry()
-            .create_parser(parser)
-            .ok_or_else(|| format!("no crate parser {parser}"))?;
+        let p = factory.registry().create_parser(parser).ok_or_else(|| {
+            crate::REFUSALS.render("dialect.no_parser", &[("parser", &parser.to_string())])
+        })?;
         // tool-parser is pinned `=1.11.0`; its `parse_complete_with_tools` awaits nothing (every
         // dialect round trip in `tests.rs` finishes at once). A bump re-checks that: a parser that
         // awaits would read as "did not finish" here, and the round trips fail.
         let out = p
             .parse_complete_with_tools(text, &tools(g))
             .now_or_never()
-            .ok_or("the parser did not finish")?;
+            .ok_or(crate::REFUSALS.text("dialect.parser_unfinished"))?;
         let (prose, items) = out.map_err(|e| e.to_string())?;
         let calls = items
             .into_iter()

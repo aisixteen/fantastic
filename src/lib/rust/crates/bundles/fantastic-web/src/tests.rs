@@ -1571,7 +1571,7 @@ fn server_pings_and_closes_1011_without_pong() {
     assert_eq!(crate::ws::PING_TIMEOUT, std::time::Duration::from_secs(20));
     assert_eq!(crate::ws::CLOSE_INTERNAL_ERROR, 1011);
     assert_eq!(
-        crate::ws::KEEPALIVE_TIMEOUT_REASON,
+        crate::ws::keepalive_timeout_reason(),
         "keepalive ping timeout"
     );
 }

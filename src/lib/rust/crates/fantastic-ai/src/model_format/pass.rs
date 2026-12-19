@@ -694,9 +694,14 @@ pub(crate) fn mixed_forms(
             if let Some(s) = ours {
                 let role = m.get("role").and_then(Value::as_str).unwrap_or("?");
                 let shown: String = text[s.found.start..s.found.end].chars().take(80).collect();
-                return Some(format!(
-                    "{}: our call form in message {i} ({role}): {shown}",
-                    decl.dialect.id
+                return Some(crate::REFUSALS.render(
+                    "pass.our_form",
+                    &[
+                        ("id", &decl.dialect.id.to_string()),
+                        ("i", &i.to_string()),
+                        ("role", role),
+                        ("shown", &shown),
+                    ],
                 ));
             }
         } else if matches!(
@@ -706,7 +711,10 @@ pub(crate) fn mixed_forms(
             if let Some((o, _, _)) =
                 crate::tool_parse::markup::native_block(decl.dialect.grammar, text)
             {
-                return Some(format!("a native call block ({o}) in message {i}"));
+                return Some(crate::REFUSALS.render(
+                    "pass.native_block",
+                    &[("o", &o.to_string()), ("i", &i.to_string())],
+                ));
             }
         }
     }

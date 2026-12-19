@@ -120,3 +120,474 @@ send: timeout after {secs}s
 
 @@ provider.cancelled
 the request was cancelled
+
+@@ remote.no_store
+the provider names no memory_store_id to keep its settings in
+
+@@ remote.store_silent
+the store did not answer: {status}
+
+@@ remote.store_refused
+the store refused
+
+@@ remote.image_missing
+complete: image ref {ref} of this request did not arrive on the binary path
+
+@@ remote.no_model
+complete: no model — the chat names none, this provider has no {default_field}, and its server names none ({why})
+
+@@ remote.not_a_model
+set_default_model: `{m}` is not one of this provider's models {names}
+
+@@ remote.messages_required
+complete: messages required
+
+@@ remote.no_provider
+ai_chat: the record names no {field} (the provider agent this chat completes through)
+
+@@ remote.no_bytes
+{chat}: memory store returned no bytes for image `{image_ref}`
+
+@@ remote.image_refused
+ai_chat: provider `{provider}` took no image `{image_ref}`: {why}
+
+@@ remote.it_refused
+it refused
+
+@@ remote.cannot_watch
+ai_chat: cannot watch provider `{provider}`: {why}
+
+@@ remote.refused
+ai_chat: complete on `{provider}` was refused: {why}
+
+@@ remote.cancelled
+ai_chat: complete on `{provider}` was cancelled
+
+@@ remote.ended
+ai_chat: complete on `{provider}` ended {status}: {result}
+
+@@ remote.is_agent
+ai_chat: provider `{provider}` is an agent: its requests are `complete` calls
+
+@@ recall.prompt
+You are rebuilding your own working context. Below is the HEAD of your
+conversation as one line per row: id · kind · title · size · ↑parent. Fold rows stand for
+finished stretches (their members are one descent away). Everything is currently at
+DIGEST resolution; your budget for the body is {budget} tokens and the digests use
+{used}. Replies ALREADY IN THIS HISTORY (their calls need not be repeated; the task itself may be unfinished):
+{done}
+Choose which rows you want IN FULL next pass (expansions cost their size) and say in one
+sentence why. Reply JSON only:
+{"expand": [<id>, ...], "why": "<one sentence>"}
+
+{lines}
+
+@@ recall.new_fold
+new fold
+
+@@ recall.cleared
+[cleared {rid} · {count} rows]{why} — a new thread; the rows before it are this clear's members, reachable by id (grep, recall, history fold={rid}).
+
+@@ recall.running
+{verb}: a pass is running for {agent_id}
+
+@@ recall.running_hint
+fold once the running pass has answered
+
+@@ recall.caching_hint
+set caching to none or provider_cache
+
+@@ recall.non_empty
+a non-empty string
+
+@@ recall.range_empty
+{verb}: the range is empty — {why}
+
+@@ recall.range_empty_hint
+name a range of rows that are in the view, from first to last
+
+@@ recall.no_rows
+the view holds no rows
+
+@@ recall.row_id
+a row id in this agent's view
+
+@@ recall.to_before_from
+to comes before from
+
+@@ recall.primer_pinned
+{verb}: the primer is pinned — row {row} ends the cached prefix, so a range may not start at or before it
+
+@@ recall.primer_pinned_hint
+fold rows after the primer; the primer and the rows before it stay as they are
+
+@@ recall.crosses_fold
+{verb}: the range crosses a fold or clear row
+
+@@ recall.crosses_fold_hint
+fold the rows on each side of it separately; a fold row is never folded again by a range
+
+@@ recall.forget_running
+context_forget: a pass is running for {agent_id}
+
+@@ recall.forget_running_hint
+compact once the running pass has answered
+
+@@ recall.empty_store
+empty store
+
+@@ recall.no_addressable
+no addressable rows
+
+@@ recall.mechanical_fit
+mechanical fit
+
+@@ recall.nothing_yet
+(nothing yet)
+
+@@ recall.live_task
+ · live task: {row} "{text}"
+
+@@ recall.header
+[recall {rid} · kept {kept} rows, {expanded} in full] {why}{live_txt}
+
+@@ route.no_target
+no target_id, so nothing was dispatched — a send must name the AGENT it goes to: "routing": {"target_id": "agent"}, "payload": {"type": "verb"}. Send `kernel` the verb `reflect` for the list of agent ids.
+
+@@ route.no_payload
+send to {target} carried no payload, so nothing was dispatched. A call names its verb in `type`, e.g. "type": "reflect".
+
+@@ route.resend
+{target} {verb} {shown} — re-send it; the output may differ
+
+@@ route.answer_lost
+[your inquiry answer did not reach {asker}: {why}]
+
+@@ route.nothing_asked
+inquiry_answer: nothing asked you in this run — an answer goes to an inquiry you received (`[inquiry from …]`)
+
+@@ route.placeholder
+that is the PLACEHOLDER, not an answer — `answer` came back as {answer}. Say what you actually concluded.
+
+@@ route.keep_takes
+keep: it takes `of` the id of the reply and `summary` what to keep of it
+
+@@ route.exec_job_open
+[exec job 
+
+@@ route.reply_to_unknown
+reply_to={reply_to} names no agent, so nothing was dispatched to {target}. `reply_to` is where this call's reply goes (left out: back to you) and never reaches the target — an argument of the target's verb needs the name its docs give.
+
+@@ route.text_or_int
+text or an integer
+
+@@ route.deadline
+your message to {target} hit its {deadline}s deadline → dead letter {pid}; resend or drop
+
+@@ route.own_dead_letter
+[your own pass · dead letter {id}] a reply or reminder on its way to you was cut before you read it
+
+@@ route.restart
+[restart] The kernel stopped while this work was in flight, and a new kernel started on the same records. What was in flight cannot finish; each is a dead letter now:
+{lines}
+Go on from here.
+
+@@ grammar.shape
+call grammar: {why}
+
+@@ grammar.missing
+call grammar: `{e}` is missing
+
+@@ grammar.unknown
+call grammar: `{e}` is not an entry of the grammar
+
+@@ grammar.not_text
+call grammar: `{e}` is not a string
+
+@@ grammar.empty
+call grammar: `{e}` is empty
+
+@@ grammar.duplicate
+call grammar: `{a}` and `{b}` are the same text
+
+@@ grammar.prefix
+call grammar: `{a}` is a prefix of `{b}`
+
+@@ grammar.collide
+call grammar: the opener `{a}` and the closer `{b}` hold each other
+
+@@ grammar.escaping
+call grammar: `{e}` holds {c}, which breaks escaping
+
+@@ grammar.same_name
+call grammar: the names `{a}` and `{b}` are the same text
+
+@@ grammar.clash
+call grammar: the name `{e}` clashes with the {what}
+
+@@ grammar.not_object
+`{g}` is not an object
+
+@@ grammar.file_not_object
+the file is not an object
+
+@@ fold.runtime_no_call
+[no call
+
+@@ fold.runtime_late_reply
+[late reply
+
+@@ fold.runtime_fork
+[fork of 
+
+@@ fold.user_said
+user said: {u}
+
+@@ fold.failed
+fold: the summary of rows {from}…{to} was {how} its {budget}-token budget after {retries} re-summarises — nothing folded
+
+@@ fold.cut_off_at
+cut off at
+
+@@ strategies.stub_summary
+[Earlier conversation omitted — summary unavailable]
+
+@@ strategies.summarize
+Summarize the conversation excerpt below concisely, PRESERVING names, decisions, facts, preferences, and unresolved tasks. Output ONLY the summary.
+
+@@ strategies.call_wrong
+[a call written wrong]
+
+@@ images.reencode
+cannot be re-encoded: {e}
+
+@@ images.not_image
+is not an image this chat can read (png, jpeg, gif or webp)
+
+@@ images.bad_format
+is a {format} image: this chat reads png, jpeg, gif and webp
+
+@@ images.decode
+cannot be decoded: {e}
+
+@@ images.too_big
+is {w}×{h} and {len} bytes: still over {pixels} pixels / {bytes} bytes after scaling it down
+
+@@ images.too_many
+send: {count} images, and this model takes {max} per request
+
+@@ images.no_bridge
+{at}: a `path` is read through the chat's file_bridge_id, and the record names none
+
+@@ images.no_bytes
+{agent}: memory store returned no bytes for image `{r}`
+
+@@ images.one_of
+{at}: name exactly one of `path` and `ref`
+
+@@ embed.make_hint
+create_agent an agent whose bundle has a renderer, then embed it by id
+
+@@ embed.self
+embed: a chat cannot embed itself
+
+@@ embed.self_hint
+embed another agent's id
+
+@@ embed.no_agent
+embed: no agent {id}
+
+@@ embed.no_agent_hint
+reflect the kernel for the agents there
+
+@@ embed.no_renderer
+embed: {id} has no renderer — its bundle draws nothing, the card would show only its name
+
+@@ embed.card_hint
+the card is {max_height} px tall at most and fills the chat column's width. If the chat page finds it overflowing or taller than that it tells you — then redo its renderer. unembed {{id}} takes the card out; the agent stays.
+
+@@ folds.degraded_note
+  (summary unavailable — refs and titles only)
+
+@@ folds.no_anchor
+fold: member fold {id} has no anchor
+
+@@ folds.no_int_id
+fold: member row {id} has no int id
+
+@@ folds.no_member
+fold: a fold needs at least one member
+
+@@ folds.elided
+{head} …[{count} chars elided]… {tail}
+
+@@ helper_unanswered
+a helper's task request was left unanswered
+
+@@ loop.retry
+[retry {attempt}/{retries}] the link dropped ({message}) — retrying the pass
+
+@@ loop.pass_failed
+[pass failed] {reason}. No answer was stored, and nothing this pass meant to send was dispatched.
+
+@@ loop.arrived
+[{n} message(s) arrived while you were working — they are above.]
+
+@@ assembly.stale_array
+store (stale array)
+
+@@ assembly.you_are
+You are `{id}`. {reflect}
+
+@@ projection.too_small
+the system prompt ({sys_tokens} tok) leaves no room in the {window}-token window for even one message; reduce agents/menu or raise context_window
+
+@@ projection.unknown_strategy
+{name}: unknown context_strategy {value} (valid: {valid})
+
+@@ projection.too_many_images
+{name}: too many images: {image_count} in the request, and this model takes {max} per request — remove images, clear, or choose another context_strategy
+
+@@ projection.context_full
+{name}: context full: {used}k of {budget}k tokens — clear, fold by hand, or raise context_window
+
+@@ row_attrs.over_cap
+save_history: the attributes of row {row} in the store of {store} are {size} bytes, over the cap of {cap} (parts excluded)
+
+@@ call_check.git_stash
+git stash
+
+@@ call_check.git_reset
+git reset --hard
+
+@@ call_check.git_clean
+git clean -f
+
+@@ call_check.git_push
+git push --force
+
+@@ stream.while_thinking
+{why} while thinking
+
+@@ stream.stopped_by
+[your pass was stopped by {who}
+
+@@ stream.thinking_suffix
+ while thinking
+
+@@ stream.before_answer_suffix
+ before you answered
+
+@@ history.verbs_hint
+the verbs {target} answers: send {target} {{type: reflect, tier: oneliners}}
+
+@@ history.call_hint
+how to call it: send {target} {{type: reflect, verb: '{verb}', tier: detailed}}
+
+@@ pass.our_form
+{id}: our call form in message {i} ({role}): {shown}
+
+@@ pass.native_block
+a native call block ({o}) in message {i}
+
+@@ dialect.xml_name_markup
+xml: the call name `{name}` holds markup
+
+@@ dialect.xml_args_not_object
+xml: a call's arguments are not an object
+
+@@ dialect.xml_arg_markup
+xml: the argument name `{k}` holds markup
+
+@@ dialect.args_not_object
+a call's arguments are not an object
+
+@@ dialect.user_turn
+{id}: the user turn: {e}
+
+@@ dialect.gen_prompt
+{id}: the generation prompt: {e}
+
+@@ dialect.plain_answer
+{id}: a plain answer: {e}
+
+@@ dialect.not_prefix_conv
+{id}: the user turn is not a prefix of the conversation
+
+@@ dialect.plain_loses
+{id}: a plain answer loses its text
+
+@@ dialect.template_refuses
+{id}: the template refuses these calls
+
+@@ dialect.not_prefix_call
+{id}: the user turn is not a prefix of the call turn
+
+@@ dialect.call_opens
+{id}: a call turn opens unlike a plain turn and unlike the generation prompt
+
+@@ dialect.call_ends
+{id}: a call turn ends unlike a plain turn
+
+@@ dialect.no_parser
+no crate parser {parser}
+
+@@ dialect.parser_unfinished
+the parser did not finish
+
+@@ prompt.no_template
+no chat template is bundled for model `{model}`: its calls are one of our own forms
+
+@@ prompt.refuses
+the chat template of `{model}` refuses the conversation: {e}
+
+@@ verbs.late_reply
+[late reply — answered a call of a chain that has ended; recorded, not acted on]
+{raw}
+
+@@ verbs.not_a_fold
+history: {fold_id} is not a fold in your conversation
+
+@@ verbs.not_a_row
+recall: {id} is not a row in your conversation
+
+@@ verbs.trimmed_probe
+page trimmed by 999 older message(s) to fit your window (cap {cap} tok); pass before=999999 to page further back.
+
+@@ verbs.trimmed
+page trimmed by {trimmed} older message(s) to fit your window (cap {cap} tok); pass before={before} to page further back.
+
+@@ verbs.no_match
+query {query} matched none of the {count} stored messages.
+
+@@ verbs.nothing_compacted
+nothing has been compacted away — recall pages back messages that compaction DROPPED, and none have been. If you can see this reply, your live context already holds the whole conversation.
+
+@@ verbs.empty_page
+no stored messages in this page.
+
+@@ verbs.cycle
+{name}: cycle detected
+
+@@ verbs.too_deep
+{name}: max call depth {max} reached
+
+@@ verbs.the_operator
+the operator
+
+@@ verbs.proposed_action
+
+
+Proposed action: 
+
+@@ verbs.watcher_required
+watch: the operator must name a `watcher` inbox
+
+@@ verbs.watcher_self
+watch: an agent watches for ITSELF — `watcher` is the operator's
+
+@@ verbs.no_inbox
+watch: {watcher} has no registered inbox, so nothing would read the row events
+
+@@ verbs.no_inbox_hint
+register the reader first — ctx.ensure_inbox({watcher}) — then watch

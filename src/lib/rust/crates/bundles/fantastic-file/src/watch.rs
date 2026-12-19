@@ -348,11 +348,11 @@ impl Watches {
                 let _ = rewatch(agent_id, held, root, kernel);
                 return rf::refusal_hint(
                     rf::TRANSPORT_ERROR,
-                    format!(
-                        "watch_path {}: the disk watch cannot be armed: {e}",
-                        quote_str(&norm)
+                    crate::REFUSALS.render(
+                        "watch_unarmed",
+                        &[("path", &quote_str(&norm)), ("e", &e.to_string())],
                     ),
-                    "check that the path and its folder are readable",
+                    crate::REFUSALS.text("watch_unarmed_hint"),
                 );
             }
         };
@@ -435,7 +435,7 @@ fn rewatch(
             let _ = tx.send(ev);
         }
     })
-    .map_err(|e| format!("the disk watcher did not start: {e}"))?;
+    .map_err(|e| crate::REFUSALS.render("watcher_no_start", &[("e", &e.to_string())]))?;
     let watcher = Arc::new(Mutex::new(watcher));
     let weak = Arc::downgrade(&watcher);
     let mut armed = BTreeSet::new();

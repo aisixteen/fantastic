@@ -57,3 +57,141 @@ one or more blocks: `<<<<<<< SEARCH` / <old lines> / `=======` / <new lines> / `
 
 @@ compose
 every content-carrying verb (`write`, `edit`, `append`) takes its document in `bytes`, one JSON string in the payload: the document exactly as it should land, with each newline written `\n`, each quote `\"` and each backslash `\\` — the JSON escapes are undone before it is written, so nothing else is escaped and no fence is needed. An edit names its files as an array in the payload: `"edits": [{"path": "a.py", "hunks": 2}]`.
+
+@@ bytes_missing
+bytes ({what} — str is utf-8-encoded)
+
+@@ version_mismatch
+version mismatch — the document changed since you read it
+
+@@ binary_file
+a text file (this one is binary)
+
+@@ not_utf8_file
+valid utf-8 (this file is not)
+
+@@ read_origin
+{bridge} {path} lines {from}-{to} version {ver} — read {{path: {path}, offset: {off}, limit: {limit}}}; a different version means the file changed since
+
+@@ doc_whole
+the whole document
+
+@@ doc_chunk
+one chunk
+
+@@ no_divider
+a SEARCH block has no `{divider}` divider
+
+@@ second_divider
+a block has a second `{divider}` line; the text contains conflict markers: use the 8-character fence
+
+@@ no_close
+a block has no closing `{close}`
+
+@@ doc_patch
+the patch — all hunks, in edits order
+
+@@ patch_not_utf8
+valid utf-8 (the patch is text)
+
+@@ patch_malformed
+a well-formed patch — {e}
+
+@@ name_every_block
+name the file on every block or on none
+
+@@ block_not_in_edits
+a block names {file}, which is not in edits
+
+@@ path_once
+each path at most once — put all of a file's hunks in one edit
+
+@@ no_block_names
+edit {i} ({path}): no block names it
+
+@@ hunks_mismatch
+edit {i} ({path}): hunks says {stated}, the blob has {have} block(s) naming it — leave hunks out
+
+@@ one_file_hint
+ — with one file, leave hunks out and every block applies
+
+@@ hunk_sum
+hunk counts that sum to the blob's blocks — edits claim {cursor}, the patch holds {have}{hint}
+
+@@ not_utf8_text
+{path}: a utf-8 text file
+
+@@ search_not_found
+search text not found
+
+@@ search_ambiguous
+search text matches {hits} places
+
+@@ hunk_failed
+a hunk did not apply — nothing written
+
+@@ nothing_to_undo
+undo: nothing to undo for {path}
+
+@@ nothing_to_undo_hint
+the slot holds what the LAST write/edit/append on this path replaced; it lives in RAM, one per path, and is gone after a restart
+
+@@ agent_outside
+{verb}: {path} is outside this agent's path {own}
+
+@@ view_reach_hint
+a view reaches only its own path; open a view of that path (open_view)
+
+@@ no_reply
+{bridge} {verb}: the send did not settle with a reply
+
+@@ already_agent
+open_view: {chosen} is already an agent, not a {kind} view of {path}
+
+@@ already_view
+open_view: {path} already has the {kind} view {existing}
+
+@@ open_by_id
+open it by that id, or omit `id`
+
+@@ reflect_no_field
+absent: kernel_reflect takes no field
+
+@@ unknown_type
+{kind} agent: unknown type {type}
+
+@@ view_outside
+{ty}: {path} is outside this view's path {own}
+
+@@ no_bridge
+this view names no bridge
+
+@@ file_sentence
+A file on a file_bridge — one live object per path: its text, its writes and its changes.
+
+@@ folder_sentence
+A folder on a file_bridge — one live object per folder: its entries and their changes.
+
+@@ reveal_missing
+reveal: {path} is not in this folder
+
+@@ root_relative
+a root-relative path inside the root
+
+@@ file_path
+a file path (the root is a folder)
+
+@@ no_agent_id
+no agent {agent_id}
+
+@@ view_kind
+view must be `file` or `folder` — a view of one path on this bridge; open one with open_view
+
+@@ watch_unarmed
+watch_path {path}: the disk watch cannot be armed: {e}
+
+@@ watch_unarmed_hint
+check that the path and its folder are readable
+
+@@ watcher_no_start
+the disk watcher did not start: {e}

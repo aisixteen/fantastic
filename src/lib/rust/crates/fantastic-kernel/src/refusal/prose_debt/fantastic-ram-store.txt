@@ -2,6 +2,7 @@
 # The test no_new_prose_stays_in_any_crate (refusal/check_tests.rs) holds the crate to this list:
 # a literal not here fails it, and so does a line here whose literal has left the code. Move a
 # text to a resource file and drop its line; never add one.
+# Held back: another group is changing the store crates.
 lib.rs: ram_store: this kernel has no guid yet — the store keys every row by it
 lib.rs: boot the kernel root first (it mints the guid)
 lib.rs: ram_store: a call with no origin is refused — work that lost its identity is never the operator

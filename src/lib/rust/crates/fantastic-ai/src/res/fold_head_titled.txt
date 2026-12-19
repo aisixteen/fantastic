@@ -1,0 +1,1 @@
+FOLD this finished piece of work in AT MOST ~{budget} tokens. First line: a one-sentence title (what it was and how it ended). Then a blank line. Then these 

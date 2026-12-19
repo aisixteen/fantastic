@@ -65,7 +65,7 @@ fn stored() -> Vec<(i64, &'static str, String)> {
         "[reply to 11 · notes write · ↑2 · 1 of 2 in batch 2]\n{{\"ok\": true}}\n\n\
          [reply to 12 · kernel grep · ↑2 · 2 of 2 in batch 2]\n\
          call NOT dispatched: `kernel` does not answer `grep`. {}",
-        crate::route::NO_TARGET_ERROR
+        crate::route::no_target_error()
     );
     let keep = format!(
         "{}\n{}",

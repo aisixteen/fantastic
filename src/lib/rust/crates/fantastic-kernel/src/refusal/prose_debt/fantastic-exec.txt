@@ -2,6 +2,7 @@
 # The test no_new_prose_stays_in_any_crate (refusal/check_tests.rs) holds the crate to this list:
 # a literal not here fails it, and so does a line here whose literal has left the code. Move a
 # text to a resource file and drop its line; never add one.
+# Left on purpose: test-fixture shell scripts and the windows-only sys/windows.rs strings (not built or testable off Windows).
 sys/unix.rs: #!/bin/sh\necho \"SHELL_UP $*\"\nread line\necho \"GOT $line\"\n
 sys/unix.rs: sleep 303 & nohup sleep 304 >/dev/null 2>&1 & sleep 305
 sys/unix.rs: sleep 300 &\nnohup sleep 301 >/dev/null 2>&1 &\nsleep 302\n

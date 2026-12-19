@@ -234,19 +234,19 @@ fn scope(verb: &str, kind: &str, own: &str, rel: Option<&str>) -> Result<String,
     bridge_path(kind, own, rel).ok_or_else(|| {
         let mut v = rf::refusal(
             rf::UNAUTHORIZED,
-            format!(
-                "{verb}: {} is outside this agent's path {}",
-                quote_str(rel),
-                quote_str(own)
+            crate::REFUSALS.render(
+                "agent_outside",
+                &[
+                    ("verb", verb),
+                    ("path", &quote_str(rel)),
+                    ("own", &quote_str(own)),
+                ],
             ),
         );
         rf::with(
             &mut v,
             "hint",
-            Value::String(
-                "a view reaches only its own path; open a view of that path (open_view)"
-                    .to_string(),
-            ),
+            Value::String(crate::REFUSALS.text("view_reach_hint").to_string()),
         );
         rf::with(&mut v, "path", Value::String(rel.to_string()));
         v
@@ -261,7 +261,7 @@ fn bridge_reply(out: fantastic_kernel::Outcome, bridge: &str, verb: &str) -> Val
     }
     let mut v = rf::refusal(
         rf::TRANSPORT_ERROR,
-        format!("{bridge} {verb}: the send did not settle with a reply"),
+        crate::REFUSALS.render("no_reply", &[("bridge", bridge), ("verb", verb)]),
     );
     rf::with(&mut v, "bridge", Value::String(bridge.to_string()));
     v
@@ -397,8 +397,13 @@ pub(crate) async fn open_view(
             if !is_view_of(&held, &bid, kind, path) {
                 let mut r = rf::refusal(
                     rf::EXISTS,
-                    format!(
-                        "open_view: {chosen:?} is already an agent, not a {kind} view of {path:?}"
+                    crate::REFUSALS.render(
+                        "already_agent",
+                        &[
+                            ("chosen", &format!("{chosen:?}")),
+                            ("kind", kind),
+                            ("path", &format!("{path:?}")),
+                        ],
                     ),
                 );
                 rf::with(&mut r, "id", json!(chosen));
@@ -409,9 +414,16 @@ pub(crate) async fn open_view(
         if let Some(existing) = &existing {
             let mut r = rf::refusal(
                 rf::EXISTS,
-                format!("open_view: {path:?} already has the {kind} view {existing:?}"),
+                crate::REFUSALS.render(
+                    "already_view",
+                    &[
+                        ("path", &format!("{path:?}")),
+                        ("kind", kind),
+                        ("existing", &format!("{existing:?}")),
+                    ],
+                ),
             );
-            rf::with(&mut r, "hint", json!("open it by that id, or omit `id`"));
+            rf::with(&mut r, "hint", json!(crate::REFUSALS.text("open_by_id")));
             rf::with(&mut r, "id", json!(existing));
             return r;
         }
@@ -776,7 +788,11 @@ pub(crate) async fn dispatch(
         // the kernel's reflect, SENT ON AS THE VIEW (#795): the reflect's settle answers this call
         (FILE | FOLDER, Call::Dynamic(c)) if c.name == "kernel_reflect" => {
             if let Some(k) = c.args.as_object().and_then(|a| a.keys().next()) {
-                return rf::bad("kernel_reflect", k, "absent: kernel_reflect takes no field");
+                return rf::bad(
+                    "kernel_reflect",
+                    k,
+                    crate::REFUSALS.text("reflect_no_field"),
+                );
             }
             send_bridge(
                 kernel,
@@ -852,7 +868,10 @@ pub(crate) async fn dispatch(
             let verb = super::verb_name(&other);
             let mut v = rf::refusal(
                 rf::UNHANDLED,
-                format!("{kind} agent: unknown type {}", quote_str(verb)),
+                crate::REFUSALS.render(
+                    "unknown_type",
+                    &[("kind", kind), ("type", &quote_str(verb))],
+                ),
             );
             rf::with(&mut v, "verb", json!(verb));
             v
@@ -864,10 +883,13 @@ pub(crate) async fn dispatch(
 fn outside(ty: &str, path: String, own: &str) -> Value {
     let mut v = rf::refusal(
         rf::UNAUTHORIZED,
-        format!(
-            "{ty}: {} is outside this view's path {}",
-            quote_str(&path),
-            quote_str(own)
+        crate::REFUSALS.render(
+            "view_outside",
+            &[
+                ("ty", ty),
+                ("path", &quote_str(&path)),
+                ("own", &quote_str(own)),
+            ],
         ),
     );
     rf::with(&mut v, "path", Value::String(path));
@@ -905,7 +927,7 @@ async fn pass_on(
         return outside(ty, path, own);
     }
     if bridge.is_empty() {
-        return rf::bad(ty, "bridge", "this view names no bridge");
+        return rf::bad(ty, "bridge", crate::REFUSALS.text("no_bridge"));
     }
     let mut payload = Map::new();
     payload.insert("type".to_string(), Value::String(ty.to_string()));
@@ -921,9 +943,9 @@ async fn pass_on(
 /// change relay is on (`watching`: the relay is held).
 fn reflect(kind: &str, id: &AgentId, meta: &Map<String, Value>, watching: bool) -> Value {
     let sentence = if kind == FILE {
-        "A file on a file_bridge — one live object per path: its text, its writes and its changes."
+        crate::REFUSALS.text("file_sentence")
     } else {
-        "A folder on a file_bridge — one live object per folder: its entries and their changes."
+        crate::REFUSALS.text("folder_sentence")
     };
     json!({
         "id": id.0,
@@ -969,7 +991,7 @@ async fn reveal(kernel: &Arc<Kernel>, own: &str, bridge: &str, a: &verbs::Reveal
             if !present {
                 let mut v = rf::refusal(
                     rf::NOT_FOUND,
-                    format!("reveal: {} is not in this folder", quote_str(rel)),
+                    crate::REFUSALS.render("reveal_missing", &[("path", &quote_str(rel))]),
                 );
                 rf::with(&mut v, "path", json!(rel));
                 return v;
@@ -1013,14 +1035,14 @@ pub(crate) async fn open_view_verb(
     };
     let path = a.path.as_str();
     let Some(norm_path) = norm(path) else {
-        return rf::bad("open_view", "path", "a root-relative path inside the root");
+        return rf::bad("open_view", "path", crate::REFUSALS.text("root_relative"));
     };
     if kind == FILE && norm_path == "." {
-        return rf::bad("open_view", "path", "a file path (the root is a folder)");
+        return rf::bad("open_view", "path", crate::REFUSALS.text("file_path"));
     }
     let allow = super::allow_list(meta);
     let Some(bridge) = kernel.resolve_target(agent_id.as_str()) else {
-        return json!({"error": format!("no agent {agent_id}")});
+        return json!({"error": crate::REFUSALS.render("no_agent_id", &[("agent_id", &agent_id.to_string())])});
     };
     let root = clamp_root(meta, kernel, &bridge.root_path);
     if let Some(err) = gate_path("open_view", &root, &allow, &norm_path) {
@@ -1035,10 +1057,6 @@ pub(crate) fn view_refusal(meta: &Map<String, Value>) -> Option<String> {
     match meta.get("view") {
         None | Some(Value::Null) => None,
         Some(Value::String(s)) if s == FILE || s == FOLDER => None,
-        Some(_) => Some(
-            "view must be `file` or `folder` — a view of one path on this bridge; open one \
-             with open_view"
-                .to_string(),
-        ),
+        Some(_) => Some(crate::REFUSALS.text("view_kind").to_string()),
     }
 }

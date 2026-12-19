@@ -147,3 +147,30 @@ web: route {kind} {path} declared by {child} is already declared by {other}
 
 @@ detail_method_not_allowed
 {"detail":"Method Not Allowed"}
+
+@@ keepalive_timeout
+keepalive ping timeout
+
+@@ bad_envelope
+a well-formed call/emit/watch envelope
+
+@@ list_of_paths
+a list of paths
+
+@@ watch_no_agent
+watch: no agent {agent} (an id, or `kernel`)
+
+@@ peer_down
+bridge_down: the kernel {guid} (leg {leg}) disconnected before answering
+
+@@ hello_guid
+the dialing kernel's guid, a non-empty id without `|`
+
+@@ hello_leg
+the dialing kernel leg's id, a non-empty string
+
+@@ pinned
+{pinned} (pinned by this connection's first hello)
+
+@@ replaced
+replaced by a newer hello for {guid}

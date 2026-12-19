@@ -1,0 +1,2 @@
+Your summary below is ~{got} tokens; the budget is {budget}. Rewrite it to fit — keep the reasons, the binding rules and every quoted error; drop narration. Output only the summary.
+

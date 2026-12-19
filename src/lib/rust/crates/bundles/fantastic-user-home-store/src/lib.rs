@@ -105,9 +105,12 @@ pub fn home_dir_from_env() -> Result<PathBuf, String> {
     }
     match std::env::var_os(sys::USER_HOME).filter(|v| !v.is_empty()) {
         Some(h) => Ok(PathBuf::from(h).join(".fantastic")),
-        None => Err(format!(
-            "neither {HOME_VAR} nor {} is set — no home dir for saved set-ups",
-            sys::USER_HOME
+        None => Err(crate::REFUSALS.render(
+            "no_home",
+            &[
+                ("home_var", HOME_VAR),
+                ("user_home", &sys::USER_HOME.to_string()),
+            ],
         )),
     }
 }
@@ -158,9 +161,12 @@ pub(crate) fn private(p: &Path, dir: bool) -> Result<(), Value> {
     if mode & 0o077 != 0 {
         return Err(refusal_hint(
             UNAUTHORIZED,
-            format!(
-                "user_home_store: {} is readable by others (mode {mode:o})",
-                p.display()
+            crate::REFUSALS.render(
+                "readable_by_others",
+                &[
+                    ("path", &p.display().to_string()),
+                    ("mode", &format!("{mode:o}")),
+                ],
             ),
             sys::private_fix(p, dir),
         ));
@@ -206,11 +212,16 @@ pub(crate) fn read_private(path: &Path) -> Result<Option<Vec<u8>>, Value> {
 fn stale(verb: &str, name: &str, want: &str, have: Option<&str>) -> Value {
     let mut r = refusal_hint(
         BAD_ARG,
-        format!(
-            "{verb}: {name} changed since you read it (you had {want}, it is {})",
-            have.unwrap_or("gone")
+        crate::REFUSALS.render(
+            "changed_since",
+            &[
+                ("verb", verb),
+                ("name", name),
+                ("want", want),
+                ("have", have.unwrap_or("gone")),
+            ],
         ),
-        "load_tree again, then retry",
+        crate::REFUSALS.text("changed_since_hint"),
     );
     with(&mut r, "arg", json!("if_match"));
     r
@@ -227,7 +238,7 @@ impl UserHomeStore {
         let Some(bundle) = kernel.bundles.get(hm) else {
             return Err(refusal(
                 INVALID_META,
-                format!("persist_record: no bundle {hm:?} is linked into this build"),
+                crate::REFUSALS.render("no_bundle", &[("hm", &format!("{hm:?}"))]),
             ));
         };
         // A saved set-up is checked against the bundle's DECLARED RECORD (the same
@@ -263,14 +274,14 @@ impl UserHomeStore {
         let Some(dir) = self.saved_if_any()? else {
             return Err(refusal(
                 NOT_FOUND,
-                format!("forget_record: no saved set-up {name}"),
+                crate::REFUSALS.render("forget_missing", &[("name", &name.to_string())]),
             ));
         };
         let path = dir.join(format!("{name}.yaml"));
         let Some(bytes) = read_private(&path)? else {
             return Err(refusal(
                 NOT_FOUND,
-                format!("forget_record: no saved set-up {name}"),
+                crate::REFUSALS.render("forget_missing", &[("name", &name.to_string())]),
             ));
         };
         if let Some(want) = a.if_match.as_deref() {
@@ -335,7 +346,10 @@ impl UserHomeStore {
         let Some(dir) = self.saved_if_any()? else {
             return match a.name {
                 None => Ok(json!({"preferred": null})),
-                Some(n) => Err(refusal(NOT_FOUND, format!("prefer: no saved set-up {n}"))),
+                Some(n) => Err(refusal(
+                    NOT_FOUND,
+                    crate::REFUSALS.render("prefer_missing", &[("name", &n.to_string())]),
+                )),
             };
         };
         let p = dir.join(PREFERRED);
@@ -352,7 +366,7 @@ impl UserHomeStore {
                 if !dir.join(format!("{name}.yaml")).exists() {
                     return Err(refusal(
                         NOT_FOUND,
-                        format!("prefer: no saved set-up {name}"),
+                        crate::REFUSALS.render("prefer_missing", &[("name", &name.to_string())]),
                     ));
                 }
                 write_private(&p, name.as_bytes())?;
@@ -372,3 +386,7 @@ mod tests;
 /// The descriptions of this crate's verb and record schemas, by key (#760).
 pub(crate) static SCHEMA_TEXTS: fantastic_kernel::texts::Texts =
     fantastic_kernel::texts::Texts::new(include_str!("res/schema.txt"));
+
+/// This crate's refusal and error texts, by key (#760).
+pub(crate) static REFUSALS: fantastic_kernel::texts::Texts =
+    fantastic_kernel::texts::Texts::new(include_str!("res/refusals.txt"));

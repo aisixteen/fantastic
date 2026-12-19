@@ -74,7 +74,9 @@ fn refused(code: &str, msg: String, hint: &str) -> Value {
     r
 }
 
-const MAKE_HINT: &str = "create_agent an agent whose bundle has a renderer, then embed it by id";
+fn make_hint() -> &'static str {
+    crate::REFUSALS.text("embed.make_hint")
+}
 
 /// The cards on show, from the head's card rows (since the last clear), read by a
 /// step (#795).
@@ -103,22 +105,22 @@ pub(crate) async fn embed(
     if id == agent_id.0 {
         return settle.with(Ok::<_, BundleError>(refused(
             BAD_ARG,
-            "embed: a chat cannot embed itself".to_string(),
-            "embed another agent's id",
+            crate::REFUSALS.text("embed.self").to_string(),
+            crate::REFUSALS.text("embed.self_hint"),
         )));
     }
     let Some(rec) = kernel.resolve_target(id.as_str()).map(|a| a.record()) else {
         return settle.with(Ok::<_, BundleError>(refused(
             NOT_FOUND,
-            format!("embed: no agent {id:?}"),
-            "reflect the kernel for the agents there",
+            crate::REFUSALS.render("embed.no_agent", &[("id", &format!("{id:?}"))]),
+            crate::REFUSALS.text("embed.no_agent_hint"),
         )));
     };
     if !has_renderer(kernel, &rec) {
         return settle.with(Ok::<_, BundleError>(refused(
             BAD_ARG,
-            format!("embed: {id} has no renderer — its bundle draws nothing, the card would show only its name"),
-            MAKE_HINT,
+            crate::REFUSALS.render("embed.no_renderer", &[("id", &id)]),
+            make_hint(),
         )));
     }
     let (me, k) = (agent_id.clone(), Arc::clone(kernel));
@@ -139,10 +141,9 @@ pub(crate) async fn embed(
                     "embedded": id,
                     "row": ids.first(),
                     "card": card_box(),
-                    "hint": format!(
-                        "the card is {CHAT_CARD_MAX_HEIGHT} px tall at most and fills the chat column's width. \
-                         If the chat page finds it overflowing or taller than that it tells you — then redo \
-                         its renderer. unembed {{id}} takes the card out; the agent stays."
+                    "hint": crate::REFUSALS.render(
+                        "embed.card_hint",
+                        &[("max_height", &CHAT_CARD_MAX_HEIGHT.to_string())],
                     ),
                 })
             }));
