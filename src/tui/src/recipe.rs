@@ -1,5 +1,5 @@
 //! THE COMMAND LINE:
-//! `fantastic [canvas [--port N] [--host ADDR] | --headless [--port N] [--host ADDR]] [--statedir DIR] [--workdir DIR] [ai] [run COMMAND [ARGS…]]`.
+//! `fantastic [canvas [--port N] [--host ADDR] | --headless [--port N] [--host ADDR]] [--statedir DIR] [--workdir DIR] [run COMMAND [ARGS…]]`.
 //!
 //! TWO FOLDERS: `--statedir DIR` is the kernel's state folder (default
 //! `<workdir>/.fantastic`); `--workdir DIR` is where it works (default the current
@@ -8,15 +8,13 @@
 //! A RECIPE is a word that names agents. It ADDS them to the kernel only if they
 //! are missing — a recipe already applied adds nothing — and RUNS them. The
 //! terminal UI is the default unless `canvas` or `--headless` is named; the
-//! screen opens on the LAST recipe named (`fantastic ai run htop` runs the
-//! terminal and shows it). Every recipe works without `canvas` (the terminal UI
-//! is then the only View). AI agents and their keys come from records (yaml) and
-//! plain verbs; no recipe makes one.
+//! screen opens on the LAST recipe named. Every recipe works without `canvas` (the
+//! terminal UI is then the only View). AI agents and their keys come from records
+//! (yaml) and plain verbs; no recipe makes one.
 //!
 //! | recipe | adds (if missing) | shows |
 //! |--------|-------------------|-------|
 //! | `canvas` | `web` (the HTTP host), the canvas (`canvas_page`, `canvas_ws` + its helpers) | `web`, and serves the canvas |
-//! | `ai` | nothing | the chat the root holds (found by its bundle), else any chat, composer focused |
 //! | `run COMMAND [ARGS…]` | a terminal running exactly that command, from `$PATH`, as is (`kern/terminal`) — the user's own program at their discretion | the terminal (with `canvas`: a terminal cell) |
 //!
 //! `run` takes EVERY word after it (the command's own flags included).
@@ -39,7 +37,6 @@ use std::path::PathBuf;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Recipe {
     Canvas,
-    Ai,
     Run,
 }
 
@@ -69,7 +66,7 @@ impl Opts {
     }
 }
 
-const USAGE: &str = "run `fantastic [canvas [--port N] [--host ADDR] | --headless [--port N] [--host ADDR]] [--statedir DIR] [--workdir DIR] [ai] [run COMMAND …]`, `fantastic mcp [--statedir DIR] [--workdir DIR]` or `fantastic send [--statedir DIR] <item>`";
+const USAGE: &str = "run `fantastic [canvas [--port N] [--host ADDR] | --headless [--port N] [--host ADDR]] [--statedir DIR] [--workdir DIR] [run COMMAND …]`, `fantastic mcp [--statedir DIR] [--workdir DIR]` or `fantastic send [--statedir DIR] <item>`";
 
 /// `--port` (or `flag`): a port number 1..65535; the error names `flag` and the value.
 pub fn port_of(v: &str, flag: &str) -> Result<u16, String> {
@@ -118,7 +115,6 @@ pub fn parse(args: &[String]) -> Result<Opts, String> {
                 o.workdir = Some(PathBuf::from(next(&mut i, "--workdir needs a folder")?))
             }
             "canvas" => push(&mut o.recipes, Recipe::Canvas),
-            "ai" => push(&mut o.recipes, Recipe::Ai),
             "run" => {
                 push(&mut o.recipes, Recipe::Run);
                 let argv: Vec<String> = args[i + 1..].to_vec();
@@ -174,15 +170,15 @@ mod tests {
 
     #[test]
     fn recipes_run_in_order_and_the_last_one_shows() {
-        let o = p("canvas ai").unwrap();
-        assert_eq!(o.recipes, vec![Recipe::Canvas, Recipe::Ai]);
-        assert_eq!(o.shows(), Some(Recipe::Ai));
+        let o = p("canvas run htop").unwrap();
+        assert_eq!(o.recipes, vec![Recipe::Canvas, Recipe::Run]);
+        assert_eq!(o.shows(), Some(Recipe::Run));
         assert!(o.canvas() && o.headless, "the canvas runs headless");
-        assert_eq!(p("ai canvas").unwrap().shows(), Some(Recipe::Canvas));
+        assert_eq!(p("canvas").unwrap().shows(), Some(Recipe::Canvas));
         assert_eq!(
-            p("canvas ai canvas").unwrap().recipes,
-            vec![Recipe::Ai, Recipe::Canvas],
-            "named twice runs once, last"
+            p("canvas canvas").unwrap().recipes,
+            vec![Recipe::Canvas],
+            "named twice runs once"
         );
     }
 
@@ -226,7 +222,6 @@ mod tests {
             p("--host 127.0.0.1").is_err(),
             "neither canvas nor --headless"
         );
-        assert!(p("ai --host 0.0.0.0").is_err());
     }
 
     #[test]
@@ -238,7 +233,7 @@ mod tests {
         assert!(c.canvas());
         assert_eq!(c.statedir.as_deref(), Some(std::path::Path::new("/s")));
         assert_eq!(c.workdir.as_deref(), Some(std::path::Path::new("/w")));
-        let n = p("ai").unwrap();
+        let n = p("").unwrap();
         assert!(n.statedir.is_none() && n.workdir.is_none());
     }
 
@@ -275,10 +270,6 @@ mod tests {
         assert!(
             p("canvas").unwrap().bind.is_none(),
             "no host: the web host's own default (loopback)"
-        );
-        assert!(
-            p("ai --host 0.0.0.0").is_err(),
-            "--host belongs to the canvas"
         );
         assert!(p("--host 0.0.0.0").is_err(), "--host belongs to the canvas");
         assert!(p("canvas --host").is_err(), "--host needs an address");

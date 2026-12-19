@@ -271,22 +271,15 @@ impl App {
         true
     }
 
-    /// Open the screen on a recipe. `web`: the web host (found by its bundle, #920). `ai`:
-    /// the chat the root holds, else any chat, with the composer focused — type and it works.
+    /// Open the screen on a recipe. `canvas`: the web host (found by its bundle, #920). `run`:
+    /// the cell it made.
     fn open_recipe(&mut self, r: crate::recipe::Recipe) {
         use crate::recipe::Recipe;
         use fantastic_host::find;
         let at =
             |id: Option<&AgentId>| id.and_then(|id| self.trows.iter().position(|t| &t.id == id));
-        let chats = self.of_bundle(find::CHAT);
-        let parents = self.parents();
-        let chat = chats
-            .iter()
-            .find(|c| parents.get(*c) == Some(&self.root_id))
-            .or(chats.first());
         let (target, focus) = match r {
             Recipe::Canvas => (at(self.of_bundle(find::WEB).first()), Focus::Panel),
-            Recipe::Ai => (at(chat), Focus::Composer),
             // the cell `run` made: its pane opens once it is made (`Got::RunCell`)
             Recipe::Run => {
                 if self.named.term.is_none() {
@@ -316,17 +309,6 @@ impl App {
             .collect();
         out.sort();
         out
-    }
-
-    /// Every agent's parent, from the tree.
-    fn parents(&self) -> HashMap<AgentId, AgentId> {
-        let mut flat = Vec::new();
-        if let Some(t) = &self.tree {
-            t.walk(0, &mut flat);
-        }
-        flat.into_iter()
-            .filter_map(|(n, _)| n.parent_id.clone().map(|p| (n.id.clone(), p)))
-            .collect()
     }
 
     /// Every agent's handler module, from the tree.
