@@ -1,19 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
-import vm from "node:vm";
+import * as api from "../../../bundles/fantastic-kernels/src/kernels_renderer.js";
+import { fakeAgent, fakeKernel, flush } from "./testkit.js";
 
 // THE KERNEL LIST RENDERER (#871): its pure shaping (the agent's `kernels` -> rows).
 
-const JS = fileURLToPath(new URL("../../../bundles/fantastic-kernels/src/kernels_renderer.js", import.meta.url));
-const src = readFileSync(JS, "utf8");
-const from = src.indexOf("// pure\n");
-const to = src.indexOf("// end pure");
-assert.ok(from >= 0 && to > from, "the renderer marks its pure block");
-const ctx = vm.createContext({});
-vm.runInContext(`${src.slice(from, to)}\nthis.api = { kernelRows };`, ctx);
-const api = ctx.api;
 const plain = (v) => JSON.parse(JSON.stringify(v));
 
 test("the rows: this kernel first and marked, then each connected kernel by short guid", () => {
@@ -59,6 +50,9 @@ class El {
   }
 }
 
+// the mounted module draws with this page's document
+globalThis.document = { createElement: (t) => new El(t) };
+
 function mounted(first, later) {
   const strip = new El("nav");
   const body = new El("div");
@@ -73,10 +67,7 @@ function mounted(first, later) {
   let ear = null;
   let off = 0;
   const reads = [...later];
-  const ctx = vm.createContext({ document: { createElement: (t) => new El(t) } });
-  vm.runInContext(`${src.replace(/^export function mount/m, "function mount")}\nthis.mount = mount;`, ctx);
-  const mount = ctx.mount;
-  const unmount = mount({
+  const unmount = api.mount({
     id: "kernels",
     root,
     body,
@@ -84,7 +75,7 @@ function mounted(first, later) {
     reflect: { kernels: first },
     // each read answers the next list, or the last one again
     agent: { reflect: () => ({ kernels: reads.length > 1 ? reads.shift() : reads[0] }), on: (fn) => ((ear = fn), () => off++) },
-    // the module's objects are of its own realm: each post kept as plain data
+    // each post kept as plain data
     bus: { post: (topic, msg) => posts.push([topic, JSON.parse(JSON.stringify(msg))]) },
   });
   const tiles = () => strip.children.map((b) => ({ part: b.dataset["part"], here: b.className.includes("here"), text: b.textContent, label: b.attrs["aria-label"] }));
@@ -127,4 +118,42 @@ test("the declared view: a read with no list keeps the rail it has", async () =>
   v.fire({ type: "tree_changed" });
   await settle();
   assert.equal(v.tiles().length, 2);
+});
+
+// THE VIEW-MODEL (#1100): `KernelsVM` with no DOM: the list it starts with, read again on
+// `tree_changed`, and `select_kernel` said on the bus.
+const make = (replies, kernels = [HERE]) => {
+  const kernel = fakeKernel({ replies });
+  const posts = [];
+  const vm = new api.KernelsVM({ agent: fakeAgent(kernel, "kernels"), bus: { post: (t, m) => void posts.push([t, m]) }, id: "kernels", kernels });
+  return { kernel, posts, vm };
+};
+
+test("the view-model: the list it starts with, then its agent's after the read", async () => {
+  const { kernel, vm } = make({ reflect: { kernels: [HERE, PEER] } });
+  assert.deepEqual(vm.rows.value.map((r) => r.key), ["here"]);
+  await flush();
+  assert.deepEqual(kernel.sent("kernels"), [{ type: "reflect" }]);
+  assert.deepEqual(vm.rows.value.map((r) => r.key), ["here", "99aabbccdd"]);
+});
+
+test("the view-model reads again on tree_changed only; selectKernel says select_kernel", async () => {
+  const { kernel, posts, vm } = make({ reflect: { kernels: [HERE] } });
+  await flush();
+  kernel.emit("kernels", { type: "status" });
+  kernel.emit("kernels", { type: "tree_changed" });
+  await flush();
+  assert.equal(kernel.sent("kernels", "reflect").length, 2);
+  vm.selectKernel("99aabbccdd");
+  assert.deepEqual(posts, [["sidebar", { from: "kernels", type: "select_kernel", guid: "99aabbccdd" }]]);
+});
+
+test("a read that lands after the view went changes nothing; dispose ends the watch", async () => {
+  const { kernel, vm } = make({});
+  assert.equal(kernel.watching("kernels"), 1);
+  vm.dispose();
+  assert.equal(kernel.watching("kernels"), 0);
+  kernel.resolve("reflect", { kernels: [HERE, PEER] });
+  await flush();
+  assert.deepEqual(vm.rows.value.map((r) => r.key), ["here"]);
 });
