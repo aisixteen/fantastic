@@ -1,16 +1,15 @@
 //! THE BACKGROUND AGENT (`background.tools`, #845): ONE per kernel, seeded by `blueprint.yaml`
-//! with the id `background`, which the page addresses. The STOCK BACKGROUNDS are its resource
-//! (`res/stock.json`: one shared prelude, then each scene with its program body and its colour
-//! sets), picked by name: `<scene>-<colour set>`, as `isoline-ember`. Its record's one field,
-//! `background`, names the one drawn (absent: [`DEFAULT`]). A person or an AI picks one with
-//! `update_agent background background=<name>`; a name the stock list lacks is refused at the
-//! write.
+//! with the id `background`, which the page addresses. ITS LIST IS THE PAGE'S ONE EMBEDDED LIST
+//! of backgrounds (`web/canvas/src/bundles/backgrounds/stock.json`, read here at build time):
+//! each stock scene in each of its colour sets, named `<scene>-<colour set>` (`isoline-ember`),
+//! then each plain shader by its own name. Its record's one field, `background`, names the one
+//! drawn (absent: the first). A person or an AI picks one with
+//! `update_agent background background=<name>`; a name the list lacks is refused at the write.
 //!
-//! THE AGENT IS THE MODEL: its `reflect` carries the stock list (`{name, note}`), the name picked
-//! and the SOURCE of the one drawn (`const SET = <colours>; ` + prelude + body); from its `boot`
-//! it publishes `agent_updated {id}` on its own inbox when its `background` changes, and the page
-//! reads it again on it. The page draws the source with its one shared background module
-//! (`web/canvas/src/bundles/backgrounds`), a part of its one GL scene.
+//! THE AGENT IS THE MODEL OF THE PICK: its `reflect` carries the list (`{name, note}`) and the name
+//! picked; from its `boot` it publishes `agent_updated {id}` on its own inbox when its
+//! `background` changes, and the page reads it again on it. The page draws the source of that
+//! name from the same list (`stock.js`), a part of its one GL scene.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
@@ -27,9 +26,6 @@ pub const HANDLER_MODULE: &str = "background.tools";
 /// The record field that names the background drawn.
 pub const FIELD: &str = "background";
 
-/// The background drawn when the record names none: the first stock scene in its first set.
-pub const DEFAULT: &str = "isoline-ember";
-
 /// The event it publishes on its own inbox when its `background` changes: the kernel's own
 /// word for a changed record.
 pub const UPDATED: &str = "agent_updated";
@@ -40,71 +36,67 @@ pub mod verbs;
 /// What the bundle is for: its one short man text.
 const MAN: &str = include_str!("res/man.txt");
 
-/// The stock file: the shared prelude and the scenes.
+/// The page's list: the stock scenes and the plain shaders (their sources are the page's).
 #[derive(Deserialize)]
-struct StockFile {
-    prelude: String,
+struct ListFile {
     stock: Vec<Scene>,
+    shaders: Vec<Entry>,
 }
 
-/// One stock scene: its program body and its colour sets.
+/// One stock scene: its colour sets.
 #[derive(Deserialize)]
 struct Scene {
     name: String,
     note: String,
-    sets: Vec<Set>,
-    body: String,
+    sets: Vec<Entry>,
 }
 
-/// One colour set: 4 hex colours (field, line, mid, accent).
+/// A named entry: a colour set of a scene, or a plain shader.
 #[derive(Deserialize)]
-struct Set {
+struct Entry {
     name: String,
-    colors: Vec<String>,
+    #[serde(default)]
+    note: String,
 }
 
-/// One stock background: its name, its note and its source.
-pub struct Stock {
-    /// `<scene>-<colour set>`.
+/// One background of the list: its name and its note.
+pub struct Background {
+    /// `<scene>-<colour set>`, or a plain shader's own name.
     pub name: String,
-    /// The scene's note.
+    /// What it shows.
     pub note: String,
-    /// The program the page draws: `const SET = <colours>; ` + the prelude + the scene's body.
-    pub source: String,
 }
 
-/// THE STOCK BACKGROUNDS, in their order: each scene in each of its colour sets.
+/// THE BACKGROUNDS, in the page's order: each scene in each of its colour sets, then each shader.
 ///
 /// # Panics
-/// A stock file that does not parse (a build that ships a broken resource).
+/// A list file that does not parse (a build that ships a broken page).
 #[must_use]
-pub fn stock() -> &'static [Stock] {
-    static LIST: OnceLock<Vec<Stock>> = OnceLock::new();
+pub fn list() -> &'static [Background] {
+    static LIST: OnceLock<Vec<Background>> = OnceLock::new();
     LIST.get_or_init(|| {
-        let file: StockFile =
-            serde_json::from_str(include_str!("res/stock.json")).expect("the stock backgrounds");
-        file.stock
-            .iter()
-            .flat_map(|scene| {
-                let prelude = &file.prelude;
-                scene.sets.iter().map(move |set| Stock {
-                    name: format!("{}-{}", scene.name, set.name),
-                    note: scene.note.clone(),
-                    source: format!(
-                        "const SET = {}; {prelude}{}",
-                        serde_json::to_string(&set.colors).expect("colours"),
-                        scene.body
-                    ),
-                })
+        let file: ListFile = serde_json::from_str(include_str!(
+            "../../../web/canvas/src/bundles/backgrounds/stock.json"
+        ))
+        .expect("the page's backgrounds");
+        let scenes = file.stock.iter().flat_map(|scene| {
+            scene.sets.iter().map(move |set| Background {
+                name: format!("{}-{}", scene.name, set.name),
+                note: scene.note.clone(),
             })
-            .collect()
+        });
+        let shaders = file.shaders.iter().map(|s| Background {
+            name: s.name.clone(),
+            note: s.note.clone(),
+        });
+        scenes.chain(shaders).collect()
     })
 }
 
-/// The stock background `name`.
+/// Whether `name` is in the list.
 #[must_use]
-pub fn stock_named(name: &str) -> Option<&'static Stock> {
-    stock().iter().find(|s| s.name == name)
+pub fn is_listed(name: &str) -> bool {
+    list().iter().any(|b| b.name == name)
 }
 
 /// The name agent `id`'s record picks (`None`: none).
@@ -190,7 +182,7 @@ impl Handler for BackgroundBundle {
         &record::RECORD
     }
 
-    /// A `background` the stock list lacks is refused, at create and at update.
+    /// A `background` the list lacks is refused, at create and at update.
     fn validate_meta(
         &self,
         meta: &Map<String, Value>,
@@ -198,9 +190,9 @@ impl Handler for BackgroundBundle {
     ) -> Option<String> {
         match meta.get(FIELD) {
             None | Some(Value::Null) => None,
-            Some(Value::String(name)) if stock_named(name).is_some() => None,
+            Some(Value::String(name)) if is_listed(name) => None,
             Some(v) => Some(format!(
-                "background: {v} is no stock background (its reflect lists them)"
+                "background: {v} is no background of the list (its reflect lists them)"
             )),
         }
     }
@@ -217,23 +209,16 @@ impl Handler for BackgroundBundle {
                 Ok(Some(json!({"following": true})))
             }
             verbs::Call::Reflect(_) => {
-                let name = picked(kernel, agent_id);
-                let drawn = name
-                    .as_deref()
-                    .and_then(stock_named)
-                    .or_else(|| stock_named(DEFAULT))
-                    .expect("the default is a stock background");
-                let list: Vec<Value> = stock()
+                let names: Vec<Value> = list()
                     .iter()
-                    .map(|s| json!({"name": s.name, "note": s.note}))
+                    .map(|b| json!({"name": b.name, "note": b.note}))
                     .collect();
                 Ok(Some(json!({
                     "id": agent_id.as_str(),
                     "handler_module": HANDLER_MODULE,
                     "sentence": MAN,
-                    FIELD: name,
-                    "source": drawn.source,
-                    "stock": list,
+                    FIELD: picked(kernel, agent_id),
+                    "list": names,
                 })))
             }
         }

@@ -2,7 +2,7 @@
 The background agent's own record field.
 
 @@ record.Record.background
-The stock background drawn, by name (`<scene>-<colour set>`); absent, isoline-ember.
+The background drawn, by name (a stock scene in a colour set, `<scene>-<colour set>`, or a plain shader); absent, the first of the list.
 
 @@ verb.boot
 The kernel starts the background agent: from here on it publishes agent_updated on its own inbox each time its record's `background` changes. Idempotent. Answers {following: true}.

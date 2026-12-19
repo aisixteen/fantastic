@@ -225,7 +225,7 @@ agents:
 
       # THE PAGE'S SKIN AND BACKGROUND (#845): one agent each, the page addresses them by these
       # ids. Each holds its stock list; its record names the one shown (`update_agent skin
-      # skin=day`, `update_agent background background=moire-cloud`; absent: the stock default).
+      # skin=day`, `update_agent background background=plasma-waves`; absent: the stock default).
       - id: skin
         handler_module: skin.tools
       - id: background

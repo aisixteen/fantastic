@@ -23,8 +23,9 @@ const CANVAS: &str = "canvas_root";
 /// The skin agent and the background agent (#845): the blueprint seeds them with these ids.
 const SKIN: &str = "skin";
 const BACKGROUND: &str = "background";
-/// The background the probe picks on the background agent: a stock one, by name.
-const BG: &str = "moire-cloud";
+/// The background the probe picks on the background agent: a full-screen shader of the page's
+/// list, by name.
+const BG: &str = "plasma-waves";
 const PANEL: &str = "export function mount(ctx) {\n  ctx.body.innerHTML = '<p>A</p>';\n  return () => {};\n}\n";
 
 /// The skin the page installed, from its semantic state (#922: the debug page hook, so the rig

@@ -57,19 +57,19 @@ fn world(meta: Value) -> Arc<Kernel> {
 }
 
 #[tokio::test]
-async fn reflect_carries_the_stock_backgrounds_by_name_and_the_source_drawn() {
+async fn reflect_lists_the_stock_scenes_then_the_plain_shaders_and_the_one_picked() {
     let kernel = world(json!({}));
     let r = op(&kernel, "background", json!({"type": "reflect"})).await;
-    let names: Vec<&str> = r["stock"]
+    let names: Vec<&str> = r["list"]
         .as_array()
-        .expect("a stock list")
+        .expect("a list")
         .iter()
         .filter_map(|s| s["name"].as_str())
         .collect();
     assert_eq!(
         names.len(),
-        16,
-        "four scenes in four colour sets each: {names:?}"
+        19,
+        "four scenes in four colour sets, then three shaders: {names:?}"
     );
     assert_eq!(
         &names[..5],
@@ -82,43 +82,48 @@ async fn reflect_carries_the_stock_backgrounds_by_name_and_the_source_drawn() {
         ]
     );
     assert_eq!(
-        r["stock"][0]["note"],
+        &names[16..],
+        ["raymarch-rings", "plasma-waves", "violet-pulse"]
+    );
+    assert_eq!(
+        r["list"][0]["note"],
         "topographic hairlines · one burning contour"
     );
-    assert_eq!(r["background"], Value::Null, "none picked");
-    // none picked: the default is drawn, its colour set first, then the shared prelude
-    let source = r["source"].as_str().expect("a source");
-    assert!(
-        source.starts_with(
-            "const SET = [\"#050506\",\"#8a8884\",\"#6b1d08\",\"#ff6a1f\"]; // ── shared prelude"
-        ),
-        "{}",
-        &source[..80]
-    );
+    assert!(r.get("source").is_none(), "the sources are the page's: {r}");
     assert_eq!(
-        source.chars().count(),
-        8324,
-        "the source the page drew before (#845 moved it)"
+        r["background"],
+        Value::Null,
+        "none picked: the page draws the first"
     );
     assert_eq!(r["sentence"], MAN);
-    let kernel = world(json!({"background": "moire-cloud"}));
-    let r = op(&kernel, "background", json!({"type": "reflect"})).await;
-    assert_eq!(r["background"], "moire-cloud");
-    assert_eq!(
-        r["source"].as_str(),
-        Some(stock_named("moire-cloud").unwrap().source.as_str())
-    );
-    assert!(r["source"].as_str().unwrap().contains("// Moire"));
+}
+
+#[tokio::test]
+async fn a_plain_shader_is_picked_by_name_like_a_stock_scene() {
+    for name in ["raymarch-rings", "moire-cloud"] {
+        let kernel = world(json!({"background": name}));
+        let r = op(&kernel, "background", json!({"type": "reflect"})).await;
+        assert_eq!(r["background"], name, "{r}");
+        assert_eq!(
+            Handler::validate_meta(
+                &BackgroundBundle,
+                json!({"background": name}).as_object().unwrap(),
+                &Map::new()
+            ),
+            None
+        );
+    }
 }
 
 #[test]
-fn a_name_the_stock_list_lacks_is_refused_and_a_stock_name_or_none_is_not() {
+fn a_name_in_neither_the_stock_nor_the_shaders_is_refused_and_a_listed_name_or_none_is_not() {
     let rec = Map::new();
     let meta = |v: Value| v.as_object().cloned().unwrap();
     for ok in [
         json!({}),
         json!({"background": null}),
         json!({"background": "copper-lagoon"}),
+        json!({"background": "violet-pulse"}),
         json!({"display_name": "x"}),
     ] {
         assert_eq!(
@@ -127,14 +132,18 @@ fn a_name_the_stock_list_lacks_is_refused_and_a_stock_name_or_none_is_not() {
             "{ok}"
         );
     }
-    assert_eq!(
-        Handler::validate_meta(
-            &BackgroundBundle,
-            &meta(json!({"background": "isoline"})),
-            &rec
-        ),
-        Some("background: \"isoline\" is no stock background (its reflect lists them)".into())
-    );
+    for (bad, says) in [
+        (json!("isoline"), "\"isoline\""),
+        (json!("blue-gradient"), "\"blue-gradient\""),
+        (json!(7), "7"),
+    ] {
+        assert_eq!(
+            Handler::validate_meta(&BackgroundBundle, &meta(json!({"background": bad})), &rec),
+            Some(format!(
+                "background: {says} is no background of the list (its reflect lists them)"
+            ))
+        );
+    }
 }
 
 #[tokio::test]

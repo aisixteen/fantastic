@@ -7,7 +7,7 @@ use serde::Deserialize;
 #[derive(Debug, Deserialize, JsonSchema)]
 #[allow(dead_code)]
 pub struct Record {
-    /// The stock background drawn, by name (`<scene>-<colour set>`); absent, isoline-ember.
+    /// The background drawn, by name (a stock scene in a colour set, `<scene>-<colour set>`, or a plain shader); absent, the first of the list.
     pub background: Option<String>,
 }
 

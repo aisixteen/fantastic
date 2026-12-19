@@ -20,8 +20,9 @@ use std::time::Instant;
 
 pub const PROBE: Probe = Probe { id: "cell_chrome", endpoints: &[], roster: &[], run: |ctx| Box::pin(main(ctx)) };
 
-/// The background behind the cells: a stock one, picked by name on the background agent (#845).
-const BG: &str = "isoline-lagoon";
+/// The animated background behind the cells: a plain shader of the page's list, picked by name
+/// on the background agent (#845).
+const BG: &str = "plasma-waves";
 /// The canvas the cells are on.
 const CANVAS: &str = "canvas_root";
 

@@ -32,8 +32,9 @@ pub const PROBE: Probe = Probe { id: "load", endpoints: &[], roster: &[], run: |
 const CANVAS: &str = "canvas_root";
 /// At most this many operator calls at once: N connections at once overran the host's listen backlog.
 const AT_ONCE: usize = 16;
-/// The background the load runs over: a stock one, picked by name on the background agent (#845).
-const BG: &str = "copper-ember";
+/// The heavy background the load runs over (a full-screen raymarch-ish shader plus 200 moving
+/// meshes): a plain shader of the page's list, picked by name on the background agent (#845).
+const BG: &str = "raymarch-rings";
 
 const TICKER: &str = "import sys, threading, time\n\
 threading.Thread(target=lambda: [None for _ in sys.stdin], daemon=True).start()\n\

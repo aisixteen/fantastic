@@ -5,7 +5,7 @@ the canvas comes from the SKIN (W3C design tokens, compiled in the page), fixed
 by the backdrop: `dark` on the web, `glass` in the app's window, unless the skin
 agent's record picks one (#845: the blueprint's `skin`, its stock skins its own).
 Seeded: one py_agent panel and one terminal (an exec agent, as E65 seeds one), and a
-stock background (`moire-cloud`) picked on the background agent (`update_agent`).
+full-screen shader background (`plasma-waves`) picked on the background agent (`update_agent`).
 
 PLAIN TAB (backdrop web):
 
@@ -26,5 +26,5 @@ webview: "wkwebview", backdrop: "native"})`, then the page opens again.
 
 6. `data-skin` glass, `data-backdrop` native; the body is `rgba(0, 0, 0, 0)`;
    the bezel's alpha is below 0.6; `#bg[data-background]` is `none` while the
-   background agent's record still names `moire-cloud`; the terminal's
+   background agent's record still names `plasma-waves`; the terminal's
    xterm theme foreground is `#ececec`.

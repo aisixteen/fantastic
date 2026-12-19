@@ -16,8 +16,9 @@ use serde_json::{json, Map, Value};
 
 pub const PROBE: Probe = Probe { id: "full_return", endpoints: &[], roster: &[], run: |ctx| Box::pin(main(ctx)) };
 
-/// The background the probe picks on the background agent (#845): a stock one, by name.
-const BG: &str = "moire-cloud";
+/// The background the probe picks on the background agent (#845): a plain full-screen shader of
+/// the page's list, by name.
+const BG: &str = "violet-pulse";
 /// The canvas the cells are on.
 const CANVAS: &str = "canvas_root";
 /// A program with no verbs and no web handlers: the panel only draws.
