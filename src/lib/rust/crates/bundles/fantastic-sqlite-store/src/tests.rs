@@ -642,13 +642,10 @@ fn renderer_is_declared() {
     let src = Handler::renderer(&SqliteStoreBundle, &Map::new()).expect("a renderer");
     assert!(src.contains("export function mount(ctx)"), "{src}");
     assert!(
-        src.contains("ctx.agent.reflect()"),
+        src.contains("agent.reflect()"),
         "it reads the store's reflect: {src}"
     );
-    assert!(
-        !src.contains("ctx.agent.call("),
-        "it asks no web method: {src}"
-    );
+    assert!(!src.contains("agent.call("), "it asks no web method: {src}");
 }
 
 #[cfg(unix)]
