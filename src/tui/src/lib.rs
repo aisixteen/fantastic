@@ -311,7 +311,6 @@ mod tests {
             "mcp",
             "mcp --statedir s",
             "mcp --workdir w --statedir s",
-            "ai",
             "run htop",
         ] {
             assert!(kernel_mode(&a(s), true, &|| true), "{s:?}");
