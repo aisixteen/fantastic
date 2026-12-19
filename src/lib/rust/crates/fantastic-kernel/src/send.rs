@@ -1503,6 +1503,10 @@ impl Kernel {
         // that lands it may forget the execution
         let dead = crate::ledger::is_dead(out.status)
             .then(|| self.deadletter(pid.get(), out, out.attempts));
+        // a named call row the store refused twice while this ran (#1267): its record is
+        // lost now, the ledger keeping this real outcome; one dead letter is announced
+        let lost = self.lost_at_settle(pid.get(), out);
+        let dead = dead.or(lost);
         // RELEASED NOW, BEFORE ITS SETTLE ROW IS PUT (#1153: nothing waits for the
         // store), so a flush that takes that row finds it released and forgets it
         self.release_settle(exec);

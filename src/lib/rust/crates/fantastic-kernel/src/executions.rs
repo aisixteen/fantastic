@@ -64,6 +64,10 @@ struct Inner {
     /// replacement were both refused, after the dead letter was announced. A recall that
     /// settles one as outcome unknown later does not announce it again.
     lost_told: HashSet<i64>,
+    /// THE NAMED CALL ROWS REFUSED TWICE WHILE THEIR EXECUTION RAN (#1267): execution →
+    /// its attempts. Not lost nor told yet: its settle does that, with its real outcome
+    /// ([`Kernel::lost_at_settle`]).
+    lost_pending: HashMap<i64, u32>,
     /// THE ID BOUND KNOWN WRITTEN (#1153): the root's records were flushed while the
     /// reserved bound was this. A row of an id at or past it is not stored before the
     /// flusher writes the bound again ([`Kernel::secure_bound`]).
@@ -828,13 +832,27 @@ impl Kernel {
         // A NAMED CALL ROW REFUSED TWICE (#1267): no recall can find the execution by its
         // name, so it is a dead letter (`failed`, the store refused the record), announced
         // once, and the ledger keeps it with its name for this process: a resend gets that
-        // dead letter and never runs the call again.
+        // dead letter and never runs the call again. AN EXECUTION STILL RUNNING is neither
+        // lost nor told here: its settle does both, and the ledger keeps its real outcome
+        // ([`Self::lost_at_settle`]). With no ledger row held, nothing guards a resend: said
+        // in the log, and no dead letter is announced as if it did.
         for (exec, attempts) in refused_calls
             .into_iter()
             .filter(|(id, _)| dead.contains(id))
         {
+            {
+                // checked and held under one lock: a settle sealed after the check takes it
+                let mut st = self.exec.lock();
+                if self.ledger.info(exec).is_some() && !self.ledger.is_done(exec) {
+                    st.lost_pending.insert(exec, attempts);
+                    continue;
+                }
+            }
             let out = store_refused(exec);
-            self.ledger.lose(exec, out.clone());
+            if !self.ledger.lose(exec, out.clone()) {
+                crate::elog!("  [kernel] the call row of execution {exec} was refused twice and the ledger holds it no more: a resend by its name is not guarded");
+                continue;
+            }
             if told.insert(exec) {
                 announce.push(self.deadletter(exec, &out, attempts));
             }
@@ -1599,6 +1617,21 @@ impl Kernel {
         st.cut
             .retain(|(_, to_caller, to_target)| *to_caller || *to_target);
         out
+    }
+
+    /// THE SETTLE OF AN EXECUTION WHOSE NAMED CALL ROW THE STORE REFUSED TWICE WHILE IT RAN
+    /// (#1267): its record is lost now. The ledger keeps it with its REAL outcome for this
+    /// process (a resend gets that and never runs the call again), and its dead letter
+    /// (`failed`, the store refused the record) is answered to be announced. `None` when
+    /// the execution was not refused so, or the ledger holds it no more (nothing guards a
+    /// resend then: said in the log, and nothing is announced as if it did).
+    pub(crate) fn lost_at_settle(&self, exec: i64, out: &Outcome) -> Option<Deadletter> {
+        let attempts = self.exec.lock().lost_pending.remove(&exec)?;
+        if !self.ledger.lose(exec, out.clone()) {
+            crate::elog!("  [kernel] the call row of execution {exec} was refused twice and the ledger holds it no more at its settle: a resend by its name is not guarded");
+            return None;
+        }
+        Some(self.deadletter(exec, &store_refused(exec), attempts))
     }
 
     /// `on_deadletter` — an execution settled failed / timed_out / cancelled.
@@ -3451,6 +3484,124 @@ mod a_lost_record_tests {
             again.result
         );
         assert_eq!(again.pid.map(|p| p.get()), Some(exec), "its pid");
+        let _ = k.flush_executions().await;
+        assert!(!told(&mut rx).contains(&exec), "told once");
+    }
+
+    /// (a) A NAMED CALL whose call row the store refuses twice WHILE IT RUNS is neither lost
+    /// nor told then: at its settle the record is lost with its REAL outcome, one dead letter
+    /// is announced, and a resend gets that outcome without running the call again.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_named_call_row_refused_twice_mid_run_is_lost_at_its_settle_with_its_real_outcome() {
+        crate::stand_in_verbs!(gate_verbs { Hold "hold" {} });
+        /// A target whose `hold` says it started, then runs until it is let go.
+        #[derive(Clone, Default)]
+        struct Gate {
+            started: Arc<tokio::sync::Notify>,
+            go: Arc<tokio::sync::Notify>,
+            runs: Arc<Mutex<u32>>,
+        }
+        #[async_trait::async_trait]
+        impl Handler for Gate {
+            type Call = gate_verbs::Call;
+            fn name(&self) -> &str {
+                "gate"
+            }
+            fn man(&self) -> &'static str {
+                "A test target that runs until it is let go."
+            }
+            fn verbs(&self) -> &'static [crate::Verb] {
+                gate_verbs::VERBS
+            }
+            fn record(&self) -> &'static crate::RecordDecl {
+                crate::fixture_record!()
+            }
+            async fn handle(
+                &self,
+                _id: &AgentId,
+                call: Self::Call,
+                _k: &Arc<Kernel>,
+            ) -> Result<Reply, BundleError> {
+                if let gate_verbs::Call::Hold(_) = call {
+                    *self.runs.lock().unwrap() += 1;
+                    self.started.notify_one();
+                    self.go.notified().await;
+                    return Ok(Some(json!({"held": "done"})));
+                }
+                Ok(Some(json!({"sentence": "gate"})))
+            }
+        }
+        let store = Filtered {
+            poison: Some("call"),
+            ..Filtered::default()
+        };
+        let gate = Gate::default();
+        let mut reg = BundleRegistry::new();
+        reg.register("filtered.store", store);
+        reg.register("gate.tools", gate.clone());
+        crate::test_support::register_root_loader(&mut reg);
+        let k = Arc::clone(
+            &bootstrap(reg, BootstrapOptions::in_memory())
+                .expect("boot")
+                .kernel,
+        );
+        crate::test_support::send_settled(
+            &k,
+            vec![
+                Item::new("kernel", json!({"type": "create_agent", "parent_id": "kernel", "handler_module": "filtered.store", "id": "memory"})),
+                Item::new("kernel", json!({"type": "create_agent", "parent_id": "kernel", "handler_module": "gate.tools", "id": "gate"})),
+            ],
+        )
+        .await;
+        crate::test_support::use_memory_store(&k, &AgentId::from("memory"));
+        k.flush_executions().await;
+        let root = k.root().expect("root").id.clone();
+        let tap = AgentId::from("tap_lost_mid_run");
+        let mut rx = k.ensure_inbox(&tap);
+        assert!(crate::send::as_operator(k.watch(&root, tap.clone()))
+            .await
+            .is_none());
+        let hold = |k: &Arc<Kernel>| {
+            let k = Arc::clone(k);
+            tokio::spawn(async move {
+                crate::test_support::send_settled(
+                    &k,
+                    vec![Item::new("gate", json!({"type": "hold"})).with_id("hold-9")],
+                )
+                .await
+                .remove(0)
+            })
+        };
+        let running = hold(&k);
+        gate.started.notified().await;
+        let exec = k
+            .ledger
+            .resolve_name("hold-9")
+            .expect("the call is on the ledger");
+        // a later call lands after it: the running call's row is refused whole and as its digest
+        reflect(&k).await;
+        let _ = k.flush_executions().await;
+        assert!(!k.ledger.is_done(exec), "still running");
+        assert!(!told(&mut rx).contains(&exec), "not told while it runs");
+        // it settles: the record is lost now, with its real outcome
+        gate.go.notify_one();
+        let first = running.await.expect("the call");
+        assert_eq!(first.status, Status::Completed, "{}", first.result);
+        assert_eq!(next_told(&mut rx).await, exec, "told at its settle");
+        let _ = k.flush_executions().await;
+        let entry = k
+            .ledger
+            .entries()
+            .into_iter()
+            .find(|(id, _, _)| *id == exec)
+            .expect("the ledger keeps the lost record")
+            .1;
+        assert_eq!(entry["status"], json!("completed"), "{entry:?}");
+        // a resend gets the real outcome, and the call never runs again
+        let again = hold(&k).await.expect("the resend");
+        assert_eq!(again.status, Status::Completed, "{}", again.result);
+        assert_eq!(again.pid.map(|p| p.get()), Some(exec), "its pid");
+        assert_eq!(*gate.runs.lock().unwrap(), 1, "run once");
         let _ = k.flush_executions().await;
         assert!(!told(&mut rx).contains(&exec), "told once");
     }
