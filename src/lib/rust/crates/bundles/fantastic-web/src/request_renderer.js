@@ -1,16 +1,39 @@
 // The web host's renderer: the outbound allowlist, the credential ref per host and
-// the recent requests. A plain ES module (no imports, no build step), mounted by the
-// page into the frame body's shadow root.
+// the recent requests. A plain ES module, mounted by the page into the frame body's shadow root.
+// MVVM (#1100): `RequestVM` holds the host's last plain `reflect`; its `shown` is the
+// allowlist, the credential per host and the recent requests; `render` draws them as text nodes
+// only; the agent's `request_served` reads it again, never a timer.
+import { ViewModel, computed, signal, view } from "@fantastic/client/vm.js";
 
 // pure
 const WRITES = { GET: 1, HEAD: 1 };
-function isWrite(method) { return !WRITES[String(method).toUpperCase()]; }
-function statusClass(status) { return typeof status !== "number" ? "err" : status < 400 ? "ok" : "err"; }
-function clock(secs) {
+export function isWrite(method) { return !WRITES[String(method).toUpperCase()]; }
+export function statusClass(status) { return typeof status !== "number" ? "err" : status < 400 ? "ok" : "err"; }
+export function clock(secs) {
   const d = new Date(secs * 1000), p = (n) => (n < 10 ? "0" : "") + n;
   return p(d.getHours()) + ":" + p(d.getMinutes()) + ":" + p(d.getSeconds());
 }
-function credLabel(ref) { return typeof ref === "string" && ref !== "" ? ref : "none"; }
+export function credLabel(ref) { return typeof ref === "string" && ref !== "" ? ref : "none"; }
+
+/** What the view shows of a reflect reply `r`: null when it is no reading (an error, a non-object). */
+export function requestShape(r) {
+  if (!r || typeof r !== "object" || r.error) return null;
+  const allow = Array.isArray(r.request_allow) ? r.request_allow : [];
+  const creds = r.request_credentials && typeof r.request_credentials === "object" ? r.request_credentials : {};
+  const recent = Array.isArray(r.recent_requests) ? r.recent_requests : [];
+  return {
+    allow,
+    creds: allow.map((host) => ({ host, label: credLabel(creds[host]) })),
+    recent: recent.map((x) => ({
+      method: String(x.method),
+      write: isWrite(x.method),
+      host: String(x.host),
+      status: typeof x.status === "number" ? String(x.status) : "failed",
+      statusClass: statusClass(x.status),
+      at: clock(x.at),
+    })),
+  };
+}
 
 const CSS = `
 *{box-sizing:border-box}
@@ -34,62 +57,97 @@ button{font:inherit;color:inherit;cursor:pointer;border:0;border-radius:var(--fc
 button:focus-visible{outline:2px solid var(--fc-color-accent-base);outline-offset:2px}
 `;
 
-export function mount(ctx) {
-  const style = document.createElement("style");
-  style.textContent = CSS;
-  ctx.root.appendChild(style);
+//   inputs     shown (the last good reading; a bad reply leaves the last one)
+//   commands   read()
+//   services   agent (ctx.agent: reflect, on)
+export class RequestVM extends ViewModel {
+  reading = signal(null);
+  shown = computed(() => this.reading.value);
+  #latest = 0;
+
+  constructor({ agent }) {
+    super();
+    this.agent = agent;
+    // the agent publishes each request it serves: read again on that event
+    this.own(
+      agent.on((ev) => {
+        if (ev && ev.type === "request_served") void this.read();
+      }),
+    );
+    void this.read();
+  }
+
+  /** The host's reflect again. Reads may overlap (an event, a click): only the newest lands. */
+  read() {
+    const mine = ++this.#latest;
+    return this.agent.reflect().then(
+      (r) => {
+        const s = requestShape(r);
+        if (mine === this.#latest && !this.disposed && s !== null) this.reading.value = s;
+      },
+      () => {},
+    );
+  }
+}
+
+/** The view: the three sections and the refresh button, drawn as text nodes. */
+export function render(root, vm) {
   const el = (tag, cls, txt) => {
     const e = document.createElement(tag);
     if (cls) e.className = cls;
     if (txt !== undefined) e.textContent = txt;
     return e;
   };
-  const box = (id, cls) => { const e = el("div", cls); e.id = id; return e; };
+  const box = (id, cls, kids) => {
+    const e = el("div", cls);
+    e.id = id;
+    e.append(...kids);
+    return e;
+  };
+  const row = (kids) => {
+    const e = el("div", "row");
+    e.append(...kids);
+    return e;
+  };
+  // nothing is said until the first reading lands
+  const loaded = vm.shown.value !== null;
+  const empty = (txt) => (loaded ? [el("div", "empty", txt)] : []);
   const refresh = el("button", "", "Refresh");
   refresh.id = "refresh";
   refresh.type = "button";
-  ctx.body.append(
-    el("h2", "", "Outbound hosts"), box("allow", "pills"),
-    el("h2", "", "Credential per host"), box("creds", "card"),
-    el("h2", "", "Recent requests"), box("recent", "card"),
+  refresh.addEventListener("click", () => void vm.read());
+  const s = vm.shown.value ?? { allow: [], creds: [], recent: [] };
+  root.replaceChildren(
+    el("h2", "", "Outbound hosts"),
+    box("allow", "pills", s.allow.length === 0 ? (loaded ? [el("span", "empty", "no outbound host: request is off")] : []) : s.allow.map((h) => el("span", "pill", h))),
+    el("h2", "", "Credential per host"),
+    box("creds", "card", s.creds.length === 0 ? empty("none") : s.creds.map((c) => row([el("span", "k", c.host), el("span", "v", c.label)]))),
+    el("h2", "", "Recent requests"),
+    box(
+      "recent",
+      "card",
+      s.recent.length === 0
+        ? empty("none yet")
+        : s.recent.map((x) =>
+            row([el("span", "m" + (x.write ? " write" : ""), x.method), el("span", "k", x.host), el("span", "st " + x.statusClass, x.status), el("span", "v", x.at)]),
+          ),
+    ),
     refresh,
   );
-  const $ = (id) => ctx.root.getElementById(id);
-  function empty(box, txt) { box.textContent = ""; box.appendChild(el("div", "empty", txt)); }
-  function draw(r) {
-    if (!r || typeof r !== "object" || r.error) return;
-    const allow = Array.isArray(r.request_allow) ? r.request_allow : [];
-    const creds = r.request_credentials && typeof r.request_credentials === "object" ? r.request_credentials : {};
-    const recent = Array.isArray(r.recent_requests) ? r.recent_requests : [];
-    const a = $("allow"); a.textContent = "";
-    if (allow.length === 0) a.appendChild(el("span", "empty", "no outbound host: request is off"));
-    allow.forEach((h) => a.appendChild(el("span", "pill", h)));
-    const c = $("creds"); c.textContent = "";
-    if (allow.length === 0) empty(c, "none");
-    allow.forEach((h) => {
-      const row = el("div", "row");
-      row.appendChild(el("span", "k", h));
-      row.appendChild(el("span", "v", credLabel(creds[h])));
-      c.appendChild(row);
-    });
-    const q = $("recent"); q.textContent = "";
-    if (recent.length === 0) empty(q, "none yet");
-    recent.forEach((x) => {
-      const row = el("div", "row");
-      row.appendChild(el("span", "m" + (isWrite(x.method) ? " write" : ""), String(x.method)));
-      row.appendChild(el("span", "k", String(x.host)));
-      row.appendChild(el("span", "st " + statusClass(x.status), typeof x.status === "number" ? String(x.status) : "failed"));
-      row.appendChild(el("span", "v", clock(x.at)));
-      q.appendChild(row);
-    });
-  }
-  let live = true;
-  function load() {
-    ctx.agent.reflect().then((r) => { if (live) draw(r); }).catch(() => {});
-  }
-  $("refresh").addEventListener("click", load);
-  // the agent publishes each request it serves: re-read on that event, never on a timer
-  const off = ctx.agent.on((ev) => { if (ev && ev.type === "request_served") load(); });
-  load();
-  return () => { live = false; off(); };
+}
+
+export function mount(ctx) {
+  const style = document.createElement("style");
+  style.textContent = CSS;
+  ctx.root.appendChild(style);
+  const root = document.createElement("div");
+  ctx.body.appendChild(root);
+  const vm = new RequestVM({ agent: ctx.agent });
+  const off = view(root, vm, render);
+  return () => {
+    off();
+    vm.dispose();
+    root.remove();
+    style.remove();
+  };
 }

@@ -452,8 +452,8 @@ fn the_renderer_is_declared_and_reads_the_plain_reflect() {
         fantastic_kernel::bundle::Handler::renderer(&crate::WebBundle, &serde_json::Map::new())
             .expect("a renderer");
     assert!(src.contains("export function mount(ctx)"));
-    assert!(src.contains("ctx.agent.reflect()"), "{src}");
-    assert!(!src.contains("ctx.agent.call("), "{src}");
+    assert!(src.contains("agent.reflect()"), "{src}");
+    assert!(!src.contains("agent.call("), "{src}");
 }
 
 /// THE AGENT PUBLISHES EACH REQUEST IT SERVES (`request_served` on its own inbox), the
@@ -500,36 +500,14 @@ async fn each_request_served_is_published_on_the_agents_inbox() {
     );
 }
 
-/// The renderer's pure parts, run in node when it is installed (they are plain JS).
+/// The renderer's pure parts are exported and held by the JS units (`request_renderer.test.js`);
+/// here it only keeps to text nodes.
 #[test]
 fn the_views_pure_parts() {
     let js = include_str!("request_renderer.js");
-    let script = js.split("// pure").nth(1).expect("pure section");
-    let pure = script.split("const CSS").next().expect("pure end");
-    assert!(pure.contains("function isWrite") && pure.contains("function statusClass"));
+    assert!(js.contains("export function isWrite") && js.contains("export function statusClass"));
     assert!(
         !js.contains("innerHTML"),
         "the renderer writes text nodes only"
     );
-    let node = std::process::Command::new("node").arg("--version").output();
-    if node.map(|o| o.status.success()).unwrap_or(false) {
-        let prog = format!(
-            "{pure}\nconst a=require('assert');\
-             a.strictEqual(isWrite('get'),false);a.strictEqual(isWrite('HEAD'),false);\
-             a.strictEqual(isWrite('POST'),true);a.strictEqual(isWrite('delete'),true);\
-             a.strictEqual(statusClass(200),'ok');a.strictEqual(statusClass(404),'err');a.strictEqual(statusClass(null),'err');\
-             a.strictEqual(credLabel('creds/x'),'creds/x');a.strictEqual(credLabel(null),'none');\
-             a.strictEqual(clock(0).length,8);"
-        );
-        let out = std::process::Command::new("node")
-            .arg("-e")
-            .arg(&prog)
-            .output()
-            .expect("node");
-        assert!(
-            out.status.success(),
-            "{}",
-            String::from_utf8_lossy(&out.stderr)
-        );
-    }
 }
