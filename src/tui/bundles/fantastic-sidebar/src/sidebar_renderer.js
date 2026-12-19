@@ -2,7 +2,7 @@ import { ViewModel, computed, signal, view } from "@fantastic/client/vm.js";
 
 // THE SIDEBAR'S RENDERER (`sidebar.tools`, #871, #904): the left column as a row of its children. ONE
 // served file (`export function mount(ctx)`). The sidebar's `reflect` (`ctx.reflect`) names its
-// children, left to right, as `parts` (their ids, the kernel list first, then the agent list); each
+// children, left to right, as `parts` (their ids, in the tree's child order, #920); each
 // child's own renderer is mounted in a part of its own (`ctx.page.mount`). Each part has its own
 // show/hide control: hidden, it is a narrow strip with the control alone (its renderer stays
 // mounted, only not drawn), and the column is as wide as what is shown, so the page's canvas takes

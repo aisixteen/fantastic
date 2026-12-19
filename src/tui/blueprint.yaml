@@ -96,8 +96,6 @@ agents:
   # kernel from its boot and publishes each change on its own inbox.
   - id: sidebar
     handler_module: sidebar.tools
-    # its children, left to right
-    parts: [kernels, agents]
     # the cap for the agent list's lines below: the files agent is outside this tree, and
     # the agent list reads the kernel tree (the root, its parent)
     can:

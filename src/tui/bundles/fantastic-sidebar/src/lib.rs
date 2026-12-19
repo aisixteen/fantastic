@@ -1,8 +1,8 @@
 //! THE SIDEBAR's agent (`sidebar`, #871): the left column as a CONTAINER of its children — the
 //! kernel list (`kernels`) beside the agent list (`agents`), each an agent of its own type with
-//! its own renderer. Its children sit under it in the tree (`blueprint.yaml` seeds them); its
-//! record's `parts` names them left to right, since the kernel's child order is not the layout
-//! (a restart rebuilds it from the disk walk, alphabetical). A child it does not name is not drawn.
+//! its own renderer. Its children sit under it in the tree (`blueprint.yaml` seeds them), and
+//! they are its parts by position (#920): it names none of them; the order is the kernel's
+//! child order (a restart rebuilds it from the disk walk, alphabetical).
 //!
 //! On the web its renderer (`sidebar_renderer.js`, compiled in) mounts each child's own renderer
 //! side by side, in the order its `reflect` gives as `parts`. In the TUI the left pane draws it in
@@ -27,25 +27,12 @@ const MAN: &str = include_str!("res/man.txt");
 /// THE RENDERER: the ES module the page mounts in the sidebar's frame.
 const RENDERER: &str = include_str!("sidebar_renderer.js");
 
-/// The ids of the sidebar's children, left to right: its record's `parts`, each one that is
-/// its child.
+/// The ids of the sidebar's children, left to right: its children in the kernel's child order.
 fn parts(agent_id: &AgentId, kernel: &Kernel) -> Vec<String> {
-    let Some(me) = kernel.resolve_target(agent_id.as_str()) else {
-        return Vec::new();
-    };
-    let named = me
-        .record()
-        .meta
-        .get("parts")
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default();
-    named
-        .iter()
-        .filter_map(Value::as_str)
-        .filter(|id| me.has_child(&AgentId::from(*id)))
-        .map(str::to_string)
-        .collect()
+    kernel
+        .resolve_target(agent_id.as_str())
+        .map(|me| me.child_ids().into_iter().map(|c| c.0).collect())
+        .unwrap_or_default()
 }
 
 /// The bundle.
@@ -121,14 +108,8 @@ mod tests {
         .result
     }
 
-    /// A root, `sidebar` under it with `parts` on its record, and its children `agents` then
-    /// `kernels` (the disk walk's alphabetical order).
-    fn world(parts: Value) -> Arc<Kernel> {
-        world_with(parts, &["agents", "kernels"])
-    }
-
-    /// [`world`] with only the children in `present` under the sidebar.
-    fn world_with(parts: Value, present: &[&str]) -> Arc<Kernel> {
+    /// A root, `sidebar` under it, and its children `present` in that order.
+    fn world_with(present: &[&str]) -> Arc<Kernel> {
         let mut kernel = Kernel::new();
         kernel.bundles.register(HANDLER_MODULE, SidebarBundle);
         kernel.bundles.register(
@@ -150,25 +131,20 @@ mod tests {
         );
         fantastic_kernel::test_support::register(&kernel, Arc::clone(&root));
         kernel.set_root(root);
-        for (id, hm, parent) in [
-            ("sidebar", HANDLER_MODULE, "root"),
-            ("agents", fantastic_agents::HANDLER_MODULE, "sidebar"),
-            ("kernels", fantastic_kernels::HANDLER_MODULE, "sidebar"),
-        ]
-        .into_iter()
-        .filter(|(id, _, _)| *id == "sidebar" || present.contains(id))
-        {
-            let mut meta = Map::new();
-            if id == "sidebar" && !parts.is_null() {
-                meta.insert("parts".to_string(), parts.clone());
-            }
+        let hm = |id: &str| match id {
+            "agents" => fantastic_agents::HANDLER_MODULE,
+            _ => fantastic_kernels::HANDLER_MODULE,
+        };
+        let mut all = vec![("sidebar", HANDLER_MODULE, "root")];
+        all.extend(present.iter().map(|id| (*id, hm(id), "sidebar")));
+        for (id, hm, parent) in all {
             fantastic_kernel::test_support::adopt(
                 &kernel,
                 fantastic_kernel::Agent::new(
                     AgentId::from(id),
                     Some(hm.to_string()),
                     Some(AgentId::from(parent)),
-                    meta,
+                    Map::new(),
                     std::path::PathBuf::new(),
                     false,
                 ),
@@ -177,21 +153,19 @@ mod tests {
         kernel
     }
 
+    /// #920: the parts are the sidebar's children by position, in the kernel's child order;
+    /// it names none of them.
     #[tokio::test]
-    async fn reflect_names_its_children_in_its_records_order_and_carries_no_view() {
-        let kernel = world(json!(["kernels", "agents"]));
+    async fn reflect_names_its_children_in_their_order_and_carries_no_view() {
+        let kernel = world_with(&["kernels", "agents"]);
         let r = op(&kernel, "sidebar", json!({"type": "reflect"})).await;
         assert_eq!(r["sentence"], MAN, "{r}");
-        assert_eq!(
-            r["parts"],
-            json!(["kernels", "agents"]),
-            "the record's order: {r}"
-        );
+        assert_eq!(r["parts"], json!(["kernels", "agents"]), "{r}");
         assert!(
             r.get("view").is_none(),
             "the sidebar is drawn by its renderer: {r}"
         );
-        let kernel = world(json!(["agents", "kernels"]));
+        let kernel = world_with(&["agents", "kernels"]);
         let r = op(&kernel, "sidebar", json!({"type": "reflect"})).await;
         assert_eq!(
             r["parts"],
@@ -201,25 +175,14 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_child_it_does_not_name_and_an_id_that_is_not_its_child_are_not_parts() {
-        let kernel = world(json!(["agents", "root"]));
-        let r = op(&kernel, "sidebar", json!({"type": "reflect"})).await;
-        assert_eq!(r["parts"], json!(["agents"]), "{r}");
-        let kernel = world(Value::Null);
-        let r = op(&kernel, "sidebar", json!({"type": "reflect"})).await;
-        assert_eq!(r["parts"], json!([]), "no parts named, none drawn: {r}");
-    }
-
-    #[tokio::test]
-    async fn each_named_child_is_a_part_while_present_and_not_once_absent() {
-        let named = json!(["kernels", "agents"]);
+    async fn each_child_is_a_part_while_present_and_not_once_absent() {
         for (present, want) in [
-            (&["agents", "kernels"][..], json!(["kernels", "agents"])),
+            (&["kernels", "agents"][..], json!(["kernels", "agents"])),
             (&["agents"][..], json!(["agents"])),
             (&["kernels"][..], json!(["kernels"])),
             (&[][..], json!([])),
         ] {
-            let kernel = world_with(named.clone(), present);
+            let kernel = world_with(present);
             let r = op(&kernel, "sidebar", json!({"type": "reflect"})).await;
             assert_eq!(r["parts"], want, "children {present:?}: {r}");
         }

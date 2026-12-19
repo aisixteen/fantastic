@@ -300,21 +300,14 @@ pub(crate) fn web_host(kernel: &Kernel) -> Option<String> {
         })
 }
 
-/// The agents a sidebar draws (`parts`, on every record that names them): booted first.
+/// The agents a sidebar draws: the children of every sidebar (`sidebar.tools`), found by its
+/// bundle and their place (#920, no list of ids). Booted first.
 fn parts_of(kernel: &Kernel) -> Vec<String> {
-    kernel
-        .agent_ids()
+    fantastic_host::find::by_bundle(kernel, fantastic_sidebar::HANDLER_MODULE)
         .into_iter()
-        .filter_map(|id| kernel.resolve_target(id.as_str()))
-        .flat_map(|a| {
-            a.record()
-                .meta
-                .get("parts")
-                .and_then(Value::as_array)
-                .cloned()
-                .unwrap_or_default()
-        })
-        .filter_map(|v| v.as_str().map(str::to_string))
+        .filter_map(|s| kernel.resolve_target(&s))
+        .flat_map(|s| s.child_ids())
+        .map(|c| c.0)
         .collect()
 }
 
@@ -747,13 +740,9 @@ mod tests {
             ("agents", fantastic_agents::HANDLER_MODULE, Some("sidebar")),
             ("exec", "exec_bridge.tools", Some("kernel_state")),
         ] {
-            // the sidebar names its parts; nothing is picked by its handler
-            let meta = if id == "sidebar" {
-                serde_json::Map::from_iter([("parts".to_string(), json!(["kernels", "agents"]))])
-            } else {
-                Default::default()
-            };
-            fantastic_kernel::test_support::register(
+            // the sidebar's children are its parts, by position (#920)
+            let meta = serde_json::Map::new();
+            fantastic_kernel::test_support::adopt(
                 &kernel,
                 fantastic_kernel::Agent::new(
                     AgentId::from(id),

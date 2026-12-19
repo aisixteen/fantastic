@@ -547,7 +547,6 @@ pub(crate) mod tests {
     pub(crate) fn app() -> App {
         let mut app = App::new();
         app.tree = Some(seeded());
-        app.records = crate::ui::left::sidebar::records_with("sidebar", &["kernels", "agents"]);
         app
     }
 
