@@ -1054,14 +1054,17 @@ async fn settled(mut rec: Box<PassRec>, r: Result<String, ProviderError>) {
     let ((mut read, repeated, kept_len, after), refused) =
         crate::model_format::map::capture(|| {
             let (kept, repeated) = crate::model_format::end::settle(&raw, decl);
-            // calls written after the answer's `done` or `stop` are cut and told (#1159)
-            let after = crate::model_format::end::after_terminal(&raw, decl).map(|(name, n)| {
-                crate::model_format::hint::note(
-                    decl.dialect,
-                    crate::model_format::hint::Fault::AfterDone,
-                    &[("name", &name), ("n", &n.to_string())],
-                )
-            });
+            // calls written after the answer's `done` are cut and told (#1159); a `stop`
+            // ends the chain (#947), so what follows it is cut and no note asks a pass
+            let after = crate::model_format::end::after_terminal(&raw, decl)
+                .filter(|(name, _)| name != "stop")
+                .map(|(name, n)| {
+                    crate::model_format::hint::note(
+                        decl.dialect,
+                        crate::model_format::hint::Fault::AfterDone,
+                        &[("name", &name), ("n", &n.to_string())],
+                    )
+                });
             (
                 crate::model_format::read::read_at(kept, decl, bound),
                 repeated,
