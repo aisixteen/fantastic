@@ -3,17 +3,14 @@ import { DEFAULT_BACKGROUND, sourceNamed } from "./stock.js";
 
 // THE PAGE'S BACKGROUND (#1100, MVVM; its agent #845): one view-model the entrypoint owns, drawn
 // by `background_view.js` as a part of the ONE shared GL scene (`canvas:bg`). THE BACKGROUND AGENT
-// (`background.tools`, the blueprint's `background`) holds the name picked; the source of each
+// (`background.tools`, the one the opened canvas's record names as `background_id`, #920) holds the name picked; the source of each
 // name is the page's one embedded list (`stock.js`).
 //
 //   inputs     name (the agent's pick: "" until it answers), web (the skin's backdrop is the
 //              page's own: a native one shows the window's material, and no background is drawn)
 //   outputs    shown: {background: drawn | none, source}
 //   commands   read() (the agent's reflect again: on its `agent_updated`), backdrop(web)
-//   services   kernel (reflect, watch), id (the background agent's)
-
-/** The background agent's id: the blueprint seeds it, the page addresses it by it. */
-export const BACKGROUND_AGENT = "background";
+//   services   kernel (reflect, watch), id (the background agent's; null: none, nothing drawn)
 
 /** What the background canvas draws: `drawn` (and its source) under a web backdrop once there is a source, else `none` (no source). */
 export const bgOf = (web, source) => (web && source !== "" ? { background: "drawn", source } : { background: "none", source: "" });
@@ -30,15 +27,17 @@ export class BackgroundVM extends ViewModel {
   source = computed(() => (this.name.value === "" ? "" : (sourceNamed(this.name.value) ?? "")));
   shown = computed(() => bgOf(this.web.value, this.source.value));
 
-  constructor({ kernel, id = BACKGROUND_AGENT }) {
+  constructor({ kernel, id }) {
     super();
     this.kernel = kernel;
-    this.id = id;
-    this.own(kernel.watch(id, (ev) => this.heard(ev)));
+    this.id = id ?? null;
+    if (this.id !== null) this.own(kernel.watch(this.id, (ev) => this.heard(ev)));
   }
 
-  /** The agent's reflect, asked; resolves with null once taken, else why not (said in the console too). */
+  /** The agent's reflect, asked; resolves with null once taken, else why not (said in the console too).
+   *  With no agent (the canvas names no `background_id`) nothing is drawn and none is asked. */
   read() {
+    if (this.id === null) return Promise.resolve("the canvas names no background (`background_id`)");
     return this.kernel.reflect(this.id).then((r) => {
       const why = this.took(r);
       if (why !== null) console.error(`[background] ${why}`);

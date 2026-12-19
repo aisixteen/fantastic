@@ -25,6 +25,12 @@ The agent that finds the coding agents on the person's login PATH (an agent id):
 @@ record.Record.files_id
 The project's file bridge a dropped file's view sits on (an agent id).
 
+@@ record.Record.skin_id
+The skin agent the page that opens it shows (an agent id, `skin.tools`).
+
+@@ record.Record.background_id
+The background agent the page that opens it draws (an agent id, `background.tools`).
+
 @@ verb.boot
 The kernel starts the canvas: it checks its state against its children (entries with no child dropped, children with no entry placed) and from here on follows its children's create, update and delete on its own inbox. Idempotent. Answers {following: true}.
 

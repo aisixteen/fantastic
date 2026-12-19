@@ -34,6 +34,12 @@ pub struct Record {
     /// The project's file bridge a dropped file's view sits on (an agent id).
     #[schemars(length(min = 1))]
     pub files_id: Option<String>,
+    /// The skin agent the page that opens it shows (an agent id, `skin.tools`).
+    #[schemars(length(min = 1))]
+    pub skin_id: Option<String>,
+    /// The background agent the page that opens it draws (an agent id, `background.tools`).
+    #[schemars(length(min = 1))]
+    pub background_id: Option<String>,
 }
 
 fantastic_kernel::record!(texts: crate::SCHEMA_TEXTS; Record);

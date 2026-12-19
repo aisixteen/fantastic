@@ -90,6 +90,9 @@ const CANVAS_RENDERER: &str = include_str!("canvas_renderer.js");
 /// names what it consumes ([`consumed`]). Parsed when asked; a broken file is the verb's refusal.
 const PRESETS: &str = include_str!("presets.yaml");
 
+/// The record fields naming the look of the page that opens a canvas: its reflect carries them.
+pub const LOOK: [&str; 2] = ["skin_id", "background_id"];
+
 /// [`PRESETS`], parsed.
 fn stock_presets() -> Result<Map<String, Value>, String> {
     serde_yaml::from_str(PRESETS).map_err(|e| format!("presets.yaml: {e}"))
@@ -1044,11 +1047,23 @@ impl Handler for CanvasBundle {
         call: Self::Call,
         kernel: &Arc<Kernel>,
     ) -> Result<Reply, BundleError> {
+        // REFLECT: what it is, and the skin and background its record names for the page that
+        // opens it (#920: the page reads them here, it names no agent of its own)
         if let verbs::Call::Reflect(_) = call {
-            return Ok(Some(json!({
+            let rec = kernel
+                .resolve_target(agent_id.as_str())
+                .map(|a| a.record().meta.clone())
+                .unwrap_or_default();
+            let mut out = json!({
                 "handler_module": HANDLER_MODULE,
                 "sentence": MAN.lines().next().unwrap_or(MAN),
-            })));
+            });
+            for k in LOOK {
+                if let Some(v) = rec.get(k).filter(|v| v.is_string()) {
+                    out[k] = v.clone();
+                }
+            }
+            return Ok(Some(out));
         }
         let Some(host) = Self::host(kernel) else {
             return Ok(Some(fantastic_kernel::refusal(
@@ -2393,6 +2408,32 @@ pub(crate) mod create_tests {
                 r["records"]["file"]["handler_module"].clone()
             ),
             (json!("left"), json!("file_bridge.tools"))
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// #920: the page reads the skin and the background off the canvas it opens: the canvas's
+    /// reflect carries what its record names, and a canvas naming none carries none.
+    #[tokio::test]
+    async fn the_canvas_reflect_names_the_skin_and_background_its_record_names() {
+        let (h, dir) = host("look").await;
+        let reflect = || async {
+            cps::op(&h, "canvas_root", json!({"type": "reflect"}))
+                .await
+                .result
+        };
+        let r = reflect().await;
+        assert!(
+            r.get("skin_id").is_none() && r.get("background_id").is_none(),
+            "{r}"
+        );
+        let named = cps::op(&h, "kernel", json!({"type": "update_agent", "id": "canvas_root", "skin_id": "look", "background_id": "backdrop"})).await;
+        assert!(named.result.get("error").is_none(), "{:?}", named.result);
+        let r = reflect().await;
+        assert_eq!(
+            (r["skin_id"].clone(), r["background_id"].clone()),
+            (json!("look"), json!("backdrop")),
+            "{r}"
         );
         let _ = std::fs::remove_dir_all(&dir);
     }

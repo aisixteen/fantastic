@@ -1,9 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { canvasFromQuery, canvasesIn, findCanvas } from "../src/client/boot.js";
+import { canvasFromQuery, canvasesIn, findCanvas, lookOf, pageLook } from "../src/client/boot.js";
 
-// One canvas per tab, opened by URL: `?canvas=<id>`. No picker, no list, and no default:
-// the shell serves the URL of the canvas the root names (`canvas_id`, #1125).
+// One canvas per tab, opened by URL: `?canvas=<id>`. No picker; a bare URL opens the canvas
+// found by bundle (#920).
 
 test("the_canvas_comes_from_the_query_and_none_named_is_none", () => {
   assert.equal(canvasFromQuery("?canvas=canvas_second"), "canvas_second");
@@ -38,4 +38,24 @@ test("a bare URL opens the main canvas found by bundle, else the first", async (
   assert.equal(await findCanvas(calls([{ id: "board", main: false }, { id: "inner", main: false }])), "board");
   const empty = { reflect: async () => ({ id: "k", children: [] }), call: async () => assert.fail("no canvas to ask") };
   assert.equal(await findCanvas(empty), null);
+});
+
+// #920: the page's skin and background are the agents the opened canvas's record names (its
+// reflect's `skin_id`, `background_id`); an agent page shows the look of the canvas a bare URL
+// opens; a reply that is not a canvas's names none
+test("the page's look is the one the opened canvas names", async () => {
+  const board = { handler_module: "canvas.tools", skin_id: "look", background_id: "backdrop" };
+  assert.deepEqual(lookOf(board), { skin: "look", background: "backdrop" });
+  assert.deepEqual(lookOf({ handler_module: "canvas.tools" }), { skin: null, background: null });
+  assert.deepEqual(lookOf({ handler_module: "exec_bridge.tools", skin_id: "x" }), { skin: null, background: null });
+  assert.deepEqual(lookOf({ error: "no such agent" }), { skin: null, background: null });
+  assert.deepEqual(lookOf(null), { skin: null, background: null });
+  const never = { reflect: async () => assert.fail("a canvas's own look is read off its reply"), call: async () => assert.fail("no list") };
+  assert.deepEqual(await pageLook(never, board), { skin: "look", background: "backdrop" });
+  const tree = { id: "k", children: [{ id: "board", handler_module: "canvas.tools", children: [] }] };
+  const calls = {
+    reflect: async (id) => (id === "kernel" ? tree : id === "board" ? board : assert.fail(`asked ${id}`)),
+    call: async () => ({ canvases: [{ id: "board", main: true }] }),
+  };
+  assert.deepEqual(await pageLook(calls, { handler_module: "exec_bridge.tools" }), { skin: "look", background: "backdrop" });
 });

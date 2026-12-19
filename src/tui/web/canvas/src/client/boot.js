@@ -47,6 +47,26 @@ export async function findCanvas(calls) {
   return (list.find((c) => c?.["main"] === true) ?? list[0])?.["id"] ?? ids[0];
 }
 
+/** The skin and background agents a canvas's reflect names (`skin_id`, `background_id`, its
+ *  record's, #920); each null when it names none or the reply is not a canvas's. */
+export function lookOf(reply) {
+  const ok = reply !== null && typeof reply === "object" && reply["handler_module"] === CANVAS_BUNDLE;
+  const id = (k) => (ok && typeof reply[k] === "string" && reply[k] !== "" ? reply[k] : null);
+  return { skin: id("skin_id"), background: id("background_id") };
+}
+
+/** True when `here` (an opened id's reflect) is an agent other than a canvas: the page draws it alone. */
+export const isAgentPage = (here) =>
+  here !== null && typeof here === "object" && here["handler_module"] !== CANVAS_BUNDLE && typeof here["error"] !== "string";
+
+/** The look the page shows (#920): the opened canvas's (`here`, its reflect); an agent page
+ *  shows the look of the canvas a bare URL opens ([`findCanvas`]). */
+export async function pageLook(calls, here) {
+  if (!isAgentPage(here)) return lookOf(here);
+  const found = await findCanvas(calls);
+  return found === null ? lookOf(null) : lookOf(await calls.reflect(found));
+}
+
 /** The canvas refused or could not be read: said in place of the canvas. */
 function refused(why) {
   const box = document.createElement("p");
@@ -103,11 +123,26 @@ export async function boot() {
     return;
   }
   const { ws, bus } = connect(canvas);
-  // the page's skin and background: one view-model each over its agent (the blueprint's `skin`
-  // and `background`, #845), owned here and handed to the views
-  const skin = new SkinVM({ kernel: ws, backdrop: backdropNow() });
+  // the page's skin and background (#845): one view-model each over the agent the opened
+  // canvas's record names (#920, its reflect), owned here and handed to the views
+  let here;
+  let look;
+  try {
+    here = await ws.reflect(canvas);
+    look = await pageLook(ws, here);
+  } catch (e) {
+    refused(e.message);
+    return;
+  }
+  if (look.skin === null) {
+    refused(here !== null && typeof here === "object" && typeof here["error"] === "string"
+      ? `the canvas ${canvas} could not be read: ${here["error"]}`
+      : `the canvas ${canvas} names no skin (\`skin_id\`)`);
+    return;
+  }
+  const skin = new SkinVM({ kernel: ws, id: look.skin, backdrop: backdropNow() });
   mountSkin(document, skin);
-  const background = new BackgroundVM({ kernel: ws });
+  const background = new BackgroundVM({ kernel: ws, id: look.background });
   readOnOpen(ws, skin, background);
   // the page's ONE GL host and ONE terminal atlas (the terminal's WebGL addon draws through the
   // shared context): owned here, handed to whichever page draws them
@@ -121,12 +156,12 @@ export async function boot() {
   let state;
   try {
     // the skin is drawn before any view: its agent's reply first (a skin it cannot give is said in place of the canvas)
-    const [here, noSkin] = await Promise.all([ws.reflect(canvas), skin.read()]);
+    const noSkin = await skin.read();
     if (noSkin !== null) {
       refused(noSkin);
       return;
     }
-    if (here !== null && typeof here === "object" && here["handler_module"] !== CANVAS_BUNDLE && typeof here["error"] !== "string") {
+    if (isAgentPage(here)) {
       const services = {
         terminal: () => nope("terminal"),
         gl: () => nope("gl"),

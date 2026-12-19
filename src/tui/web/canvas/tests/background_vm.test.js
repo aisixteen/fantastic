@@ -31,7 +31,7 @@ test("the background: drawn once there is a source, none before it and none unde
 
 test("the view-model draws the picked name's source once the agent answers, none under a native backdrop", async () => {
   const kernel = fakeKernel({ replies: { reflect: { background: "violet-pulse" } } });
-  const vm = new BackgroundVM({ kernel });
+  const vm = new BackgroundVM({ kernel, id: "background" });
   assert.deepEqual(vm.shown.value, { background: "none", source: "" }, "nothing before the agent answers");
   assert.equal(await vm.read(), null);
   assert.deepEqual(kernel.sent("background", "reflect"), [{ type: "reflect" }]);
@@ -45,7 +45,7 @@ test("the view-model draws the picked name's source once the agent answers, none
 test("the agent's record changed: read again; a name the list lacks, or no reply, is said and the one drawn stays", async () => {
   let reply = { background: null };
   const kernel = fakeKernel({ replies: { reflect: () => reply } });
-  const vm = new BackgroundVM({ kernel });
+  const vm = new BackgroundVM({ kernel, id: "background" });
   await vm.read();
   assert.equal(vm.name.value, "isoline-ember");
   reply = { background: "moire-cloud" };
@@ -64,7 +64,7 @@ test("the page's socket came back: the background agent is read again, and what 
   const kernel = fakeKernel({ replies: { reflect: () => reply } });
   const opened = new Set();
   const ws = Object.assign(kernel, { onOpen: (fn) => (opened.add(fn), () => opened.delete(fn)) });
-  const vm = new BackgroundVM({ kernel: ws });
+  const vm = new BackgroundVM({ kernel: ws, id: "background" });
   const skin = { read: () => Promise.resolve(null) };
   readOnOpen(ws, skin, vm);
   for (const fn of opened) fn();

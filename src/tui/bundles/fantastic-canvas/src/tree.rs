@@ -101,6 +101,8 @@ pub async fn new_canvas(
         "sidebar_id",
         "programs_id",
         "files_id",
+        "skin_id",
+        "background_id",
     ] {
         if let Some(v) = pm.get(k) {
             spec[k] = v.clone();

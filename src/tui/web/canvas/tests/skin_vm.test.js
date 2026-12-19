@@ -40,7 +40,7 @@ test("an unknown name or a skin that does not compile is refused, and the skin s
 });
 
 test("a reply with no stock list, or a stock list without the skin to show, is said and nothing is shown", () => {
-  const vm = new SkinVM({ kernel: fakeKernel() });
+  const vm = new SkinVM({ kernel: fakeKernel(), id: "skin" });
   assert.equal(vm.took({ error: "no such agent skin", reason: "not_found" }), 'the skin agent skin answered no stock list: "no such agent skin"');
   assert.equal(vm.took({ skin: null, stock: [] }), "no stock skin dark");
   assert.deepEqual([vm.name.value, vm.text.value], ["", ""]);
@@ -51,7 +51,7 @@ test("a reply with no stock list, or a stock list without the skin to show, is s
 test("it reads the skin agent, and reads it again when the agent says its record changed", async () => {
   let reply = { skin: null, stock: STOCK_SKINS };
   const kernel = fakeKernel({ replies: { reflect: () => reply } });
-  const vm = new SkinVM({ kernel, backdrop: "web" });
+  const vm = new SkinVM({ kernel, id: "skin", backdrop: "web" });
   assert.equal(kernel.watching("skin"), 1);
   assert.equal(await vm.read(), null);
   assert.equal(vm.name.value, "dark");
@@ -76,7 +76,7 @@ test("the page's socket came back: the skin agent is read again, and what it pic
   const kernel = fakeKernel({ replies: { reflect: () => reply } });
   const opened = new Set();
   const ws = Object.assign(kernel, { onOpen: (fn) => (opened.add(fn), () => opened.delete(fn)) });
-  const vm = new SkinVM({ kernel: ws });
+  const vm = new SkinVM({ kernel: ws, id: "skin" });
   const background = { read: () => Promise.resolve(null) };
   readOnOpen(ws, vm, background);
   for (const fn of opened) fn();
@@ -93,7 +93,7 @@ test("the page's socket came back: the skin agent is read again, and what it pic
 test("a first read the socket cut off draws the backdrop's stock skin, not a refusal; the re-read corrects it", async () => {
   let reply = { error: "the page's socket closed before the answer came", reason: "transport_error" };
   const kernel = fakeKernel({ replies: { reflect: () => reply } });
-  const vm = new SkinVM({ kernel, backdrop: "web" });
+  const vm = new SkinVM({ kernel, id: "skin", backdrop: "web" });
   assert.equal(await vm.read(), null, "the page draws: no 'could not open' box");
   assert.equal(vm.name.value, "dark", "the web backdrop's stock skin, from the page's own copy");
   assert.match(vm.text.value, /--fc-color-page-bg:/);

@@ -5,8 +5,8 @@ import { compileSkin } from "./tokens.js";
 // THE PAGE'S SKIN (#1100, MVVM; its agent #845): one view-model the entrypoint owns, read by
 // every view that needs a resolved value (the terminals' theme and font, the GL clear colour) and
 // drawn by `skin_view.js` as ONE <style id="fantastic-skin"> holding `:root { --fc-…: …; }`, which
-// every view's CSS reads. THE SKIN AGENT (`skin.tools`, the blueprint's `skin`) holds the stock
-// skins and the name picked; this view-model shows what it says.
+// every view's CSS reads. THE SKIN AGENT (`skin.tools`, the one the opened canvas's record names
+// as `skin_id`, #920) holds the stock skins and the name picked; this view-model shows what it says.
 //
 //   inputs     stock (the agent's stock skins: {name, note, tokens}), name, skin (the compiled
 //              skin shown); set by the agent's reflect (`took`) and by `pick`
@@ -17,9 +17,6 @@ import { compileSkin } from "./tokens.js";
 //              named, from the stock list, compiled; a name the list does not hold, or a skin
 //              that does not compile, is refused (said, and the skin shown stays)
 //   services   kernel (reflect, watch), id (the skin agent's), backdrop (this tab's: web or native)
-
-/** The skin agent's id: the blueprint seeds it, the page addresses it by it. */
-export const SKIN_AGENT = "skin";
 
 /** The stock skin each backdrop shows when the agent's record picks none. */
 export const DEFAULT_SKINS = { web: "dark", native: "glass" };
@@ -42,7 +39,7 @@ export class SkinVM extends ViewModel {
   values = computed(() => this.skin.value?.values ?? new Map());
   colorScheme = computed(() => colorSchemeOf(this.name.value));
 
-  constructor({ kernel, id = SKIN_AGENT, backdrop = "web" }) {
+  constructor({ kernel, id, backdrop = "web" }) {
     super();
     this.kernel = kernel;
     this.id = id;
