@@ -1,23 +1,8 @@
 @@ no_home
-neither {home_var} nor {user_home} is set — no home dir for saved set-ups
+neither {home_var} nor {user_home} is set — no home dir
 
 @@ readable_by_others
 user_home_store: {path} is readable by others (mode {mode})
-
-@@ changed_since
-{verb}: {name} changed since you read it (you had {want}, it is {have})
-
-@@ changed_since_hint
-load_tree again, then retry
-
-@@ no_bundle
-persist_record: no bundle {hm} is linked into this build
-
-@@ forget_missing
-forget_record: no saved set-up {name}
-
-@@ prefer_missing
-prefer: no saved set-up {name}
 
 @@ not_chosen
 not chosen — pick plain or secure before storing a key

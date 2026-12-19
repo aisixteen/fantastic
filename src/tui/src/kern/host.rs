@@ -100,8 +100,8 @@ fn registry_with(state: &std::path::Path, extras: &[crate::Extra]) -> BundleRegi
         fantastic_web_mcp::HANDLER_MODULE,
         fantastic_web_mcp::WebMcpBundle,
     );
-    // THE USER'S HOME (`home`): the saved records, keys and stored fantastic
-    // locations in the user's home. Its directory and "here" (this fantastic's
+    // THE USER'S HOME (`home`): the key refs and stored fantastic locations in
+    // the user's home. Its directory and "here" (this fantastic's
     // state folder) are fixed here, by the binary — never by a record.
     reg.register(
         fantastic_user_home_store::user_store::HANDLER_MODULE,

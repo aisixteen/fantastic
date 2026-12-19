@@ -37,13 +37,13 @@ podman run … --userns=keep-id -v "$PWD/state:/home/fantastic/.fantastic" -v "$
   serve another canvas, run another container with its own volumes and port.
 - **No login.** The port's reach is the access: the Host guard checks the address,
   not a password. Keep the port on loopback, or behind an SSH tunnel.
-- **Volumes.** `/home/fantastic/.fantastic` is the state (the saved set-ups and the
+- **Volumes.** `/home/fantastic/.fantastic` is the state (the key refs and the
   shared stores); `/work` is the canvas folder. A new container on the same
   volumes keeps everything: `docker stop` then `docker start`, or a new `run`.
 - **Your uid.** Without `--user` or `--userns=keep-id` the container runs as uid 1000,
   which owns `/home/fantastic` and its `.fantastic`. With them it runs as your uid, so
   the state must be a host folder you own as well: with the named state volume the
-  container reports healthy, but the saved set-ups and the shared stores fail later
+  container reports healthy, but the key refs and the shared stores fail later
   with Permission denied. The preflight checks `/work` only.
 - **Stop.** `docker stop` / `podman stop` send SIGTERM. The kernel drains and exits
   0, so the stop is orderly; tini forwards the signal and reaps the children.

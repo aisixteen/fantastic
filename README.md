@@ -340,7 +340,7 @@ content (`html`, `gl`).
   `<provider>/<host>` that is bound to that host. Where it keeps them is the
   store's own record (`backend`): a 0600 file, the keychain, or the
   environment. Your home is `FANTASTIC_HOME`, or
-  `~/.fantastic`, and holds saved set-ups, key refs and the list of your
+  `~/.fantastic`, and holds key refs and the list of your
   fantastics (see [Where fantastic keeps your files](#where-fantastic-keeps-your-files)).
 - **Coding CLIs** connect through `<state>/agents/web/agents/mcp/agents/mcp_config/.mcp.json`, which every start
   writes (`claude --mcp-config <state>/agents/web/agents/mcp/agents/mcp_config/.mcp.json`). The client is the `mcp`
@@ -357,7 +357,6 @@ Each project keeps its own state in its own `.fantastic/`.
 ~/.fantastic/                    <home>: FANTASTIC_HOME, else ~/.fantastic
 ├─ fantastics/<guid>/fantastic.yaml   the registry of your fantastics
 ├─ user/
-│   ├─ setups/ai_agent/…         saved AI set-ups
 │   ├─ keys/…                    key mode + refs
 │   └─ credentials/<id>.yaml     a credential_store's `file` backend default
 └─ logs/<folder>-<hash8>.log     canvas launch logs, every OS

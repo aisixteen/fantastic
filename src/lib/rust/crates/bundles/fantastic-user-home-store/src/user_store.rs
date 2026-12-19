@@ -1,11 +1,9 @@
 //! user_store — THE USER'S HOME (`user_store.tools`, the `home` agent; owner
-//! 2026-10-12, merged with the saved set-ups 2026-11-23): what the user keeps
-//! across every fantastic they run, in the home dir:
+//! 2026-10-12): what the user keeps across every fantastic they run, in the home dir:
 //!
 //! ```text
 //!   <home>/
 //!   ├── user/keys/                 the stored keys (refs + hosts shown, never values)
-//!   ├── user/setups/ai_agent/      the saved set-ups (names shown)
 //!   └── fantastics/                0700   one FOLDER per registered fantastic
 //!       └── <guid | name>/         0700   the kernel's guid, or the name given it
 //!           └── fantastic.yaml     0600   {guid, name, path, pid, canvas, stored_at, last_seen}
@@ -27,8 +25,7 @@
 //! existing folder's `pid` and `canvas` are set to `null`: a stopped fantastic
 //! reads as stopped from the file alone (a killed one still names its last pid).
 //!
-//! The saved set-ups are its [`crate::UserHomeStore`] part. Its verbs are declared in
-//! [`verbs`] (`reflect` renders them), its record in [`record`]; it is drawn by its
+//! Its verbs are declared in [`verbs`] (`reflect` renders them), its record in [`record`]; it is drawn by its
 //! renderer (`home_renderer.js`, compiled in, no record field), which calls its verbs
 //! directly.
 
@@ -42,10 +39,7 @@ use fantastic_kernel::refusal::{refusal, refusal_hint, with, BAD_ARG, NOT_FOUND}
 use fantastic_kernel::{AgentId, Kernel};
 use serde_json::{json, Value};
 
-use crate::{
-    private, private_dirs, read_private, saved_dir, secrets::Secrets, valid_name, write_private,
-    UserHomeStore,
-};
+use crate::{private, private_dirs, read_private, secrets::Secrets, write_private};
 
 /// The `handler_module` this bundle answers to.
 pub const HANDLER_MODULE: &str = "user_store.tools";
@@ -58,7 +52,7 @@ pub mod verbs;
 const MAN: &str = include_str!("res/man.txt");
 
 /// Its renderer (an ES module, `export function mount(ctx)`): the switch and name, the
-/// stored locations, the keys and the saved set-ups.
+/// stored locations and the keys.
 const RENDERER: &str = include_str!("home_renderer.js");
 
 /// The record field holding the switch; absent or anything but `true` = off.
@@ -137,7 +131,6 @@ impl Me {
 #[derive(Clone)]
 pub struct UserStore {
     place: Arc<Place>,
-    setups: Arc<UserHomeStore>,
 }
 
 /// Where this fantastic's folder lives, and the run's canvas: what a step after the
@@ -151,14 +144,12 @@ struct Place {
 impl UserStore {
     /// `home`: the resolved home dir (or why there is none); `here`: this fantastic's state folder.
     pub fn new(home: Result<PathBuf, String>, here: PathBuf) -> Self {
-        let setups = Arc::new(UserHomeStore::new(home.clone()));
         Self {
             place: Arc::new(Place {
                 home,
                 here,
                 canvas: Mutex::new(None),
             }),
-            setups,
         }
     }
 }
@@ -233,21 +224,6 @@ impl Place {
             .into_iter()
             .map(|(s, r, h)| json!({"store": s, "ref": r, "host": h}))
             .collect();
-        let tdir = saved_dir(home);
-        let mut saved: Vec<String> = fs::read_dir(&tdir)
-            .map(|rd| {
-                rd.flatten()
-                    .filter_map(|e| {
-                        e.file_name()
-                            .to_str()
-                            .and_then(|n| n.strip_suffix(".yaml"))
-                            .map(str::to_string)
-                    })
-                    .filter(|n| valid_name(n))
-                    .collect()
-            })
-            .unwrap_or_default();
-        saved.sort();
         let locations = self.locations(me)?;
         let folder = locations
             .iter()
@@ -258,7 +234,6 @@ impl Place {
             "here": {"path": self.here.display().to_string(), "guid": me.guid, "name": me.name,
                      "folder": folder, "stored": folder.is_some(), SWITCH: me.on},
             "keys": keys,
-            "saved": saved,
             "locations": locations,
         }))
     }
@@ -451,7 +426,6 @@ impl Place {
         json!({
             "handler_module": HANDLER_MODULE,
             "sentence": MAN,
-            "dir": self.home.as_ref().map(|h| saved_dir(h).display().to_string()).ok(),
             "home": self.home.as_ref().map(|h| h.display().to_string()).ok(),
             "here": self.here.display().to_string(),
             SWITCH: me.on,
@@ -666,10 +640,6 @@ impl Handler for UserStore {
             verbs::Call::Unstore(a) => self.place.unstore(&me, &a.guid),
             verbs::Call::UnstoreOthers(_) => self.place.unstore_others(&me),
             verbs::Call::Shutdown(_) => self.place.shutdown(&me),
-            verbs::Call::PersistRecord(a) => self.setups.persist(a, kernel),
-            verbs::Call::ForgetRecord(a) => self.setups.forget(a),
-            verbs::Call::LoadTree(_) => self.setups.load_tree(),
-            verbs::Call::Prefer(a) => self.setups.prefer(a),
         };
         Ok(Some(out.unwrap_or_else(|r| r)))
     }
@@ -1351,7 +1321,7 @@ mod tests {
     }
 
     #[test]
-    fn keys_and_saved_setups_are_listed_from_the_user_dir() {
+    fn keys_are_listed_from_the_user_dir() {
         let h = home();
         let s = Secrets::new(Ok(h.clone()));
         s.set_mode(crate::secrets::Mode::Plain).unwrap();

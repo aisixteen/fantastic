@@ -13,7 +13,6 @@ const LIST = {
     { folder: "f2", path: "/h/b", here: false, exists: false, last_seen: 0 },
   ],
   keys: [{ ref: "svc/k", host: "h:1", store: "page" }],
-  saved: ["setup-a"],
   home: "/home/x",
 };
 
@@ -23,7 +22,7 @@ const make = (replies = { list: LIST }) => {
   return { kernel, vm };
 };
 
-test("the home read once through its own list; locations, keys and set-ups shaped and escaped", async () => {
+test("the home read once through its own list; locations and keys shaped and escaped", async () => {
   const { kernel, vm } = make();
   assert.equal(vm.shown.value, null);
   await flush();
@@ -38,15 +37,13 @@ test("the home read once through its own list; locations, keys and set-ups shape
       '<div class="row"><span class="grow"><b>f2</b> <br><code class="dim">/h/b</code> <span class="err">· gone</span></span><span class="dim"></span></div>',
   );
   assert.equal(s.keys, '<div class="row"><code class="grow">svc/k</code><span class="dim">h:1 · page</span></div>');
-  assert.equal(s.tpls, '<div class="row"><code class="grow">setup-a</code></div>');
   assert.equal(s.home, "kept in /home/x");
 });
 
 test("empty lists say none; an unregistered fantastic says so", () => {
-  const s = homeShape({ here: { path: "p", stored: false }, locations: [], keys: [], saved: [], home: "h" }, 0);
+  const s = homeShape({ here: { path: "p", stored: false }, locations: [], keys: [], home: "h" }, 0);
   assert.equal(s.locs, '<div class="empty">none stored</div>');
   assert.equal(s.keys, '<div class="empty">none stored</div>');
-  assert.equal(s.tpls, '<div class="empty">none saved</div>');
   assert.equal(s.folder, "not registered");
   assert.equal(s.name, "");
 });
@@ -82,7 +79,7 @@ test("a reply after dispose changes nothing", async () => {
 
 test("mount draws the parts, stops keys, and unmounting removes the key listener", async () => {
   const kernel = fakeKernel({ replies: { list: LIST } });
-  const parts = Object.fromEntries(["here", "name", "folder", "locs", "keys", "tpls", "home", "err"].map((id) => [id, { innerHTML: "", textContent: "" }]));
+  const parts = Object.fromEntries(["here", "name", "folder", "locs", "keys", "home", "err"].map((id) => [id, { innerHTML: "", textContent: "" }]));
   const listeners = {};
   const body = {
     querySelector: (sel) => parts[sel.slice(1)],
