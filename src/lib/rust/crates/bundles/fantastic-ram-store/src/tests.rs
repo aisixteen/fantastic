@@ -1057,3 +1057,51 @@ fn store_ratatui_view_draws_owners_and_never_a_row_body() {
         .count();
     assert_eq!(reads, 1, "one dump read per refresh");
 }
+
+/// #1266: a write a deleted agent's pass sent before the delete reaches the store
+/// after it (past the gate, as the deleted owner): refused, and no row lands. An
+/// agent created again under the id writes again.
+#[tokio::test]
+async fn a_deleted_owner_writes_nothing_until_its_id_is_made_again() {
+    let k = store();
+    append(&k, "carol", json!([{"id": 1, "content": "before"}])).await;
+    let gone = fantastic_kernel::test_support::send_settled(
+        &k,
+        vec![Item::new(
+            AgentId::from("kernel_state"),
+            json!({"type": "delete_agent", "id": "carol"}),
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
+    assert_eq!(gone["deleted"], json!(true), "{gone}");
+    let late = k
+        .bookkeeping_for(
+            &AgentId::from("mem"),
+            &AgentId::from("carol"),
+            json!({"type": "append", "rows": [{"id": 2, "content": "late"}]}),
+        )
+        .await
+        .expect("the store is up");
+    assert_eq!(late.result, fantastic_kernel::unknown_agent("carol"));
+    let dump = call(&k, json!({"type": "dump"}), None).await;
+    let late_rows: Vec<&Value> = dump["tables"]["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|r| r["owner"] == json!("g1|carol") && r["row"]["id"] == json!(2))
+        .collect();
+    assert!(late_rows.is_empty(), "the late row landed: {dump}");
+    fantastic_kernel::test_support::register(
+        &k,
+        agent(
+            "carol",
+            None,
+            Some("kernel_state"),
+            json!({"can": {"mem": {"call": ["*"]}}}),
+        ),
+    );
+    let again = append(&k, "carol", json!([{"id": 3, "content": "new"}])).await;
+    assert_eq!(again["ids"], json!([3]), "{again}");
+}

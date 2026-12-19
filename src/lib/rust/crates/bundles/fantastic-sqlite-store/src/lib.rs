@@ -55,7 +55,7 @@ use fantastic_kernel::refusal::{
     missing, refusal, refusal_hint, with, BAD_ARG, EXISTS, NOT_ALLOWED, NOT_FOUND, UNHANDLED,
 };
 use fantastic_kernel::{AgentId, Kernel};
-use fantastic_memory_rows::{as_id, may_copy, row_refs, stage_rows, stage_tables};
+use fantastic_memory_rows::{as_id, may_copy, may_write, row_refs, stage_rows, stage_tables};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::{json, Map, Value};
 
@@ -1102,12 +1102,13 @@ impl SqliteStoreBundle {
     }
 
     async fn append(&self, id: &AgentId, a: verbs::Append, kernel: &Arc<Kernel>) -> Value {
-        let (owner, _) = match caller(kernel) {
+        let (owner, who) = match caller(kernel) {
             Ok(o) => o,
             Err(r) => return r,
         };
         let k = Arc::clone(kernel);
         self.tx(id, kernel, move |db| {
+            may_write(&k, &who)?;
             let staged = stage_rows(&a.rows, || k.mint_id())?;
             let batch: HashSet<i64> = staged
                 .iter()
@@ -1388,7 +1389,9 @@ impl SqliteStoreBundle {
         }
         let g = guid(kernel).unwrap_or_default();
         let (from, to) = (format!("{g}|{}", a.from), format!("{g}|{}", a.to));
+        let k = Arc::clone(kernel);
         self.tx(id, kernel, move |db| {
+            may_write(&k, &a.to)?;
             let mut ids = db.ids(&from).map_err(db_err)?;
             if let Some(want) = &a.ids {
                 let wanted: HashSet<i64> = want.iter().copied().collect();
@@ -1474,7 +1477,7 @@ impl SqliteStoreBundle {
         body: Option<&Blob>,
         kernel: &Arc<Kernel>,
     ) -> Value {
-        let (owner, _) = match caller(kernel) {
+        let (owner, who) = match caller(kernel) {
             Ok(o) => o,
             Err(r) => return r,
         };
@@ -1483,7 +1486,9 @@ impl SqliteStoreBundle {
         let Some(bytes) = body_at(body, "data").map(<[u8]>::to_vec) else {
             return missing("put_bytes", "data (the raw bytes, as the request body)");
         };
+        let k = Arc::clone(kernel);
         self.tx(id, kernel, move |db| {
+            may_write(&k, &who)?;
             db.0.execute(
                 "INSERT OR REPLACE INTO blobs (owner, ref, media_type, data) VALUES (?1, ?2, ?3, ?4)",
                 rusqlite::params![owner, key, media, bytes],
