@@ -2,14 +2,16 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import vm from "node:vm";
+import { view } from "@fantastic/client/vm.js";
+import * as api from "../../../bundles/fantastic-agents/src/agents_renderer.js";
+import { fakeClock } from "./testkit.js";
 
 // #989: a repaint of the agent list must not restart a running animation. A status_changed that
 // repeats the agent's phase draws nothing; a row rebuilt for another reason takes its spin and
 // ray position from one shared clock (a negative animation-delay), so it carries on where it was.
 
 const JS = fileURLToPath(new URL("../../../bundles/fantastic-agents/src/agents_renderer.js", import.meta.url));
-const src = readFileSync(JS, "utf8").replace(/^export function mount/m, "function mount");
+const src = readFileSync(JS, "utf8");
 
 // a fake element that keeps its children, clears them on `textContent = ""` and records every
 // style.setProperty
@@ -34,25 +36,20 @@ class El {
   getBoundingClientRect() { return { left: 0, top: 0, right: 0, bottom: 0 }; }
 }
 
-// the shared clock the renderer reads (`Date.now()`), moved by the tests
-let clock = 0;
-const ctx = vm.createContext({ document: { createElement: () => new El() }, Date: { now: () => clock }, setInterval: () => 0, clearInterval: () => {} });
-vm.runInContext(`${src}\nthis.api = { sameStatus, animDelay, mount };`, ctx);
-const api = ctx.api;
+globalThis.document = { createElement: () => new El() };
 
 const node = (id) => ({ id, children: [] });
 const TREE = { id: "root", children: [{ id: "chat_a", children: [node("notes")] }, node("chat_b")] };
 
-// mounts the view on a tree of two chats (chat_a thinking, chat_b at rest) and a tool; resolves
-// once its first rows are drawn
-async function mounted() {
+// draws the view-model of a tree of two chats (chat_a thinking, chat_b at rest) and a tool, its
+// clock (the one the animations read) at `now`; resolves once its first rows are drawn
+async function mounted(now = 0) {
   const els = {};
   const get = (id) => (els[id] ??= Object.assign(new El(), { id, parentNode: new El() }));
   let hear = () => assert.fail("the view heard nothing");
   const replies = { tree: { tree: TREE }, chats: { tree: ["chat_a", "chat_b"] }, inquiries: { inquiries: [] } };
-  const unmount = api.mount({
-    root: { appendChild() {}, getElementById: get },
-    body: new El(),
+  const clock = fakeClock(now);
+  const vm = new api.AgentsVM({
     id: "agents_1",
     page: { skin: "" },
     agent: {
@@ -61,11 +58,14 @@ async function mounted() {
       on: (f) => { hear = f; return () => {}; },
     },
     bus: { post() {}, on: () => () => {} },
+    clock,
   });
+  const off = view({ getElementById: get }, vm, api.render);
+  const unmount = () => { off(); vm.dispose(); };
   const tree = get("tree");
   for (let i = 0; i < 1000 && tree.children.length < 3; i++) await new Promise((r) => setImmediate(r));
   assert.equal(tree.children.length, 3, "the first rows are drawn");
-  return { tree, hear: (ev) => hear(ev), unmount };
+  return { tree, hear: (ev) => hear(ev), unmount, clock };
 }
 
 // the tile (`.gl`) of an agent's row
@@ -113,14 +113,13 @@ test("animDelay: a negative delay from the shared clock, the same for every row 
 });
 
 test("a rebuilt row keeps its animation: --sd and --rd from the shared clock, on a working chat's tile only", async () => {
-  clock = 123456;
-  const { tree, hear, unmount } = await mounted();
+  const { tree, hear, unmount, clock } = await mounted(123456);
   const want = (now) => [["--sd", api.animDelay(now, 1100)], ["--rd", api.animDelay(now, 1600)]];
   assert.deepEqual(glyphOf(tree, "chat_a").props, want(123456), "the working chat's tile");
   assert.deepEqual(glyphOf(tree, "chat_b").props, [], "a chat at rest has no delay");
   assert.deepEqual(glyphOf(tree, "notes").props, [], "a tool has no delay");
   // the clock moved and another event repaints the list: the rebuilt tile is further on, by the clock
-  clock = 123456 + 5000;
+  clock.tick(5000);
   const n = tree.clears;
   hear({ type: "line_summary_changed", agent: "chat_b", text: "hello", ts: 1 });
   assert.equal(tree.clears, n + 1, "the line repainted the list");

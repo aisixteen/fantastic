@@ -1,20 +1,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
-import vm from "node:vm";
+import * as api from "../../../bundles/fantastic-agents/src/agents_renderer.js";
 
 // THE HOLDERS' COUNTS ON THE AGENT LIST (#1002): an exec agent's row shows its live jobs ("2 jobs"), a
 // scheduler's row its schedules and the next one's time. The page's leg reads them from the holder
 // (`ctx.page.jobs` = its `status`, `ctx.page.schedules` = its `list`) and reads again on the holder's
 // own events (`ctx.page.watch`); an ended job leaves.
 
-const JS = fileURLToPath(new URL("../../../bundles/fantastic-agents/src/agents_renderer.js", import.meta.url));
-const src = readFileSync(JS, "utf8").replace(/^export function mount/m, "function mount");
 
-const pure = vm.createContext({});
-vm.runInContext(`${src}\nthis.api = { holdersOf, liveJobs, scheduleSum, countText, holderHeard, untilText, treeRows };`, pure);
-const api = pure.api;
 
 const node = (id, handler_module, children = []) => (handler_module === undefined ? { id, children } : { id, handler_module, children });
 const flush = async () => {
@@ -100,6 +93,9 @@ class El {
   }
 }
 
+// the mounted module draws with this page's document
+globalThis.document = { createElement: () => new El() };
+
 function start(first, chats, holders, withPage = true) {
   let tree = first;
   let heard = () => {};
@@ -126,9 +122,7 @@ function start(first, chats, holders, withPage = true) {
         },
       }
     : { skin: "" };
-  const vctx = vm.createContext({ document: { createElement: () => new El() }, CSS: {}, setInterval, clearInterval });
-  vm.runInContext(`${src}\nthis.mount = mount;`, vctx);
-  const mount = vctx.mount;
+  const mount = api.mount;
   const unmount = mount({
     id: "agents",
     root: { appendChild() {}, getElementById: byId },

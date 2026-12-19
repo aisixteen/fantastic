@@ -1,17 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
-import vm from "node:vm";
+import * as api from "../../../bundles/fantastic-agents/src/agents_renderer.js";
 
 // THE AGENT LIST BY GROUP (#915): each top-level agent (a child of the kernel's root) is a group head at
 // depth 0 and its whole subtree sits inside it at its depth: chats and every other agent alike.
-
-const JS = fileURLToPath(new URL("../../../bundles/fantastic-agents/src/agents_renderer.js", import.meta.url));
-const src = readFileSync(JS, "utf8").replace(/^export function mount/m, "function mount");
-const ctx = vm.createContext({});
-vm.runInContext(`${src}\nthis.api = { treeRows };`, ctx);
-const api = ctx.api;
 
 const n = (id, children = []) => ({ id, children });
 const shown = (rows) => Array.from(rows, (r) => r.id + ":" + r.depth);

@@ -451,23 +451,10 @@ mod tests {
             source.contains("export function mount(ctx)"),
             "an ES module with mount"
         );
-        for kept in [
-            "id=\"tree\"",
-            "id=\"wait\"",
-            "id=\"pins\"",
-            "id=\"filter\"",
-            "ctx.agent.call",
-            "ctx.agent.reflect()",
-            "ctx.agent.on",
-            "ctx.bus.post",
-        ] {
+        for kept in ["id=\"tree\"", "id=\"wait\"", "id=\"pins\"", "id=\"filter\""] {
             assert!(source.contains(kept), "the renderer keeps {kept}");
         }
         assert!(!source.contains("fantastic."), "no page global: only ctx");
-        assert!(
-            source.contains("// pure\n") && source.contains("// end pure"),
-            "the pure block the logic tests read"
-        );
         // every read the agent list declares is one the renderer asks
         for v in verbs::VERBS.iter().filter(|v| v.name != "boot") {
             assert!(

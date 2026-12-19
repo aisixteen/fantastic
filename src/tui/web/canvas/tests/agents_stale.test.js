@@ -1,15 +1,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
-import vm from "node:vm";
+import * as api from "../../../bundles/fantastic-agents/src/agents_renderer.js";
 
 // THE AGENT LIST (#915): the agent it has selected (the one the canvas shows in fit) is deleted, from the
 // CLI or another tab. The list reads its tree again on `tree_changed`; with the selected agent gone from the
 // new tree it selects its first chat agent row, the same `select` a click sends, so the canvas follows.
 
-const JS = fileURLToPath(new URL("../../../bundles/fantastic-agents/src/agents_renderer.js", import.meta.url));
-const src = readFileSync(JS, "utf8").replace(/^export function mount/m, "function mount");
 
 const node = (id, children = []) => ({ id, children });
 const flush = async () => {
@@ -28,14 +24,15 @@ function fakeEl() {
   });
 }
 
+// the mounted module draws with this page's document
+globalThis.document = { createElement: () => fakeEl() };
+
 function start(first, chats) {
   let tree = first;
   const posts = [];
   const topics = {};
   let heard = () => {};
-  const vctx = vm.createContext({ document: { createElement: () => fakeEl() }, CSS: {}, setInterval, clearInterval });
-  vm.runInContext(`${src}\nthis.mount = mount;`, vctx);
-  const mount = vctx.mount;
+  const mount = api.mount;
   const unmount = mount({
     id: "agents",
     root: fakeEl(),

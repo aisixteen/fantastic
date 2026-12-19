@@ -2,16 +2,12 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import vm from "node:vm";
+import * as api from "../../../bundles/fantastic-agents/src/agents_renderer.js";
 
 // A PAUSED CHAT (#219) in the agent list: its published phase `paused` draws the II badge on the
 // muted colours, a greyed face and a plain ring; a resume with nothing held leaves it at rest.
 
-const JS = fileURLToPath(new URL("../../../bundles/fantastic-agents/src/agents_renderer.js", import.meta.url));
-const src = readFileSync(JS, "utf8");
-const ctx = vm.createContext({});
-vm.runInContext(`${src.replace(/^export function mount/m, "function mount")}\nthis.api = { stateOf, outlineOf };`, ctx);
-const api = ctx.api;
+const src = readFileSync(fileURLToPath(new URL("../../../bundles/fantastic-agents/src/agents_renderer.js", import.meta.url)), "utf8");
 
 test("paused: the II badge, the word paused, a plain ring", () => {
   const s = api.stateOf("paused", false);

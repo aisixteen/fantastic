@@ -1,16 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
-import vm from "node:vm";
+import * as api from "../../../bundles/fantastic-agents/src/agents_renderer.js";
 
 // THE AGENT LIST (#999): a repaint keeps the row the reader is looking at at the same offset.
-
-const JS = fileURLToPath(new URL("../../../bundles/fantastic-agents/src/agents_renderer.js", import.meta.url));
-const src = readFileSync(JS, "utf8").replace(/^export function mount/m, "function mount");
-const ctx = vm.createContext({});
-vm.runInContext(`${src}\nthis.api = { rebuilt };`, ctx);
-const api = ctx.api;
 
 const H = 20;
 const VIEW = 100;
