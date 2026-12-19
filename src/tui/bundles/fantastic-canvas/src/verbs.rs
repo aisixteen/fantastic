@@ -11,7 +11,7 @@ use serde_json::{Map, Value};
 #[serde(deny_unknown_fields)]
 pub struct Boot {}
 
-/// One direct child of this agent; asking for an existing child of the same handler again answers it. An AI (its handler names a memory store) is made as every AI is: on the project's memory store, granted that store and the human's chat verbs. Returns {id, …}.
+/// One direct child of this agent, made as asked; asking for an existing child of the same handler again answers it. Returns {id, …}.
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Create {
@@ -106,28 +106,22 @@ pub struct Delete {
     pub id: String,
 }
 
-/// The default AI set-up, the coding agents found on PATH, and the canvas's presets: the records the page makes and the ids it names. Returns {preferred, executables, records: {terminal, file}, sidebar}.
+/// The canvas's presets: the records the page makes and the ids it names. Returns {records: {terminal, file}, sidebar, programs}.
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Presets {}
 
-/// Make one AI cell's backend from a saved set-up (else the default; none and no name is refused, naming how to set one), or place a starter: `bundle` makes a NEW python agent (a `py_agent.tools` agent with its program folder) from that starter. Returns {id, root, saved, handler_module, model}.
+/// Place a starter: a NEW python agent (a `py_agent.tools` agent with its program folder) made from that starter. Returns {id, root, folder, kind}.
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Spawn {
-    /// The saved set-up to make the AI from; absent, the owner's default.
-    #[schemars(length(min = 1))]
-    pub saved: Option<String>,
     /// A starter to make a NEW python agent from.
     #[schemars(length(min = 1))]
-    pub bundle: Option<String>,
-    /// The caller's own fields for the backend root, copied unread; the agent's own structure (parent, id, handler) is set after it.
+    pub bundle: String,
+    /// The caller's own fields for the agent, copied unread; the agent's own structure (parent, id, handler) is set after it.
     #[serde(default)]
     #[schemars(schema_with = "stamp")]
     pub stamp: Map<String, Value>,
-    /// Any grant key: more egress for the AI.
-    #[serde(default)]
-    pub peer_grants: Map<String, Value>,
     /// Where the new cell sits on the canvas (`x`, `y`, `w`, `h`).
     pub meta: Option<Map<String, Value>>,
 }
@@ -156,27 +150,18 @@ pub struct Rename {
     pub name: String,
 }
 
-/// The kept dialogs. Returns {dialogs:[{id, name, saved, live}]}.
+/// The kept dialogs. Returns {dialogs:[{id, name, live}]}.
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Dialogs {}
 
-/// Bind a new cell to a kept dialog: the live AI when another cell has it, else the same AI re-made here, its history intact. Returns {id, root, saved, name, shared}.
+/// Bind a new cell to a kept dialog's live AI; an AI no longer in the tree is refused. Returns {id, root, name, shared}.
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Reopen {
     /// The kept dialog's AI.
     #[schemars(length(min = 1))]
     pub id: String,
-    /// As `spawn`'s.
-    #[serde(default)]
-    #[schemars(schema_with = "stamp")]
-    pub stamp: Map<String, Value>,
-    /// As `spawn`'s.
-    #[serde(default)]
-    pub peer_grants: Map<String, Value>,
-    /// As `spawn`'s.
-    pub meta: Option<Map<String, Value>>,
 }
 
 /// A CHILD canvas `canvas_<name>` of this one, shown here as a cell: deleting this canvas deletes it. Its own cells and its own state. Open it at the page URL with `?canvas=<id>`. Returns {id}.
@@ -193,19 +178,16 @@ pub struct NewCanvas {
 #[serde(deny_unknown_fields)]
 pub struct Canvases {}
 
-/// One remote MCP server as an agent under this canvas: its tools are its verbs. The key is stored in the credential store (choose where keys are kept first). Returns {id}.
+/// One remote MCP server as an agent under this canvas: its tools are its verbs. A key it needs is its record's. Returns {id}.
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct AddMcp {
     /// The server's MCP endpoint.
     #[schemars(length(min = 1), regex(pattern = "\\S"))]
     pub url: String,
-    /// A static API key, sent as Bearer to that host only.
-    #[schemars(length(min = 1), regex(pattern = "\\S"))]
-    pub key: Option<String>,
 }
 
-/// An MCP agent's settings changed (a new key stored for the url's host and named), then it connects and lists its tools again (`boot`). Neither given: a reset, it reconnects as it is. Returns {id, url}.
+/// An MCP agent's endpoint changed, then it connects and lists its tools again (`boot`). No url: a reset, it reconnects as it is. Returns {id, url}.
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ConfigureMcp {
@@ -215,9 +197,6 @@ pub struct ConfigureMcp {
     /// A new endpoint.
     #[schemars(length(min = 1), regex(pattern = "\\S"))]
     pub url: Option<String>,
-    /// A new key.
-    #[schemars(length(min = 1), regex(pattern = "\\S"))]
-    pub key: Option<String>,
 }
 
 /// The canvas as the page draws it. Returns {canvas, display_name, cells, order, terminal_renderer}.

@@ -331,7 +331,7 @@ pub async fn load(
     me: &AgentId,
     done: fantastic_host::cps::Done<Result<Doc, String>>,
 ) {
-    let Ok(store) = fantastic_setup::ai::chat_store(host, me) else {
+    let Ok(store) = super::by::store_of(host, me) else {
         return done(Ok(Doc::default())).await;
     };
     let item = Item::new(
@@ -368,7 +368,7 @@ pub async fn save(
     me: &AgentId,
     done: fantastic_host::cps::Done<Result<(), String>>,
 ) {
-    if cached(&host.kernel, me).is_none() || fantastic_setup::ai::chat_store(host, me).is_err() {
+    if cached(&host.kernel, me).is_none() || super::by::store_of(host, me).is_err() {
         return done(Ok(())).await;
     }
     {
@@ -402,10 +402,8 @@ fn saves(kernel: &Kernel) -> Arc<Saves> {
 fn write(host: Host, by: By, me: AgentId, dones: Vec<Saved>) -> BoxFuture<'static, ()> {
     use futures_util::FutureExt;
     async move {
-        let (Some(doc), Ok(store)) = (
-            cached(&host.kernel, &me),
-            fantastic_setup::ai::chat_store(&host, &me),
-        ) else {
+        let (Some(doc), Ok(store)) = (cached(&host.kernel, &me), super::by::store_of(&host, &me))
+        else {
             let _ = saves(&host.kernel)
                 .0
                 .lock()

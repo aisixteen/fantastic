@@ -100,7 +100,7 @@ fn registry_with(state: &std::path::Path, extras: &[crate::Extra]) -> BundleRegi
         fantastic_web_mcp::HANDLER_MODULE,
         fantastic_web_mcp::WebMcpBundle,
     );
-    // THE USER'S HOME (`home`): the saved set-ups, keys and stored fantastic
+    // THE USER'S HOME (`home`): the saved records, keys and stored fantastic
     // locations in the user's home. Its directory and "here" (this fantastic's
     // state folder) are fixed here, by the binary — never by a record.
     reg.register(
@@ -154,13 +154,13 @@ fn registry_with(state: &std::path::Path, extras: &[crate::Extra]) -> BundleRegi
         fantastic_tui_channel::TuiChannelBundle,
     );
     // THE CANVAS, host side: its node `canvas_root` — creates and deletes its
-    // the cells' backends and spawns AI cells from the user's
-    // saved set-ups (`kern/backend`).
+    // cells' agents and places them.
     reg.register(
         fantastic_canvas::HANDLER_MODULE,
         fantastic_canvas::CanvasBundle,
     );
-    // KEYS: the credential store (`fantastic-setup/keys`) — every provider key, by ref.
+    // KEYS: the credential store — every provider key, by ref; its backend and refs are
+    // its own record's.
     reg.register(
         fantastic_credential_store::HANDLER_MODULE,
         fantastic_credential_store::CredentialStoreBundle::default(),
@@ -581,16 +581,6 @@ async fn start_the_rest(
     for n in notes {
         tracing::warn!("{n}");
     }
-    // Every credential store's backend, as the user's key mode says (none until chosen).
-    fantastic_setup::keys::ensure_stores(
-        &host,
-        fantastic_host::cps::done(|r: Result<(), String>| async move {
-            if let Err(e) = r {
-                tracing::warn!("{e}");
-            }
-        }),
-    )
-    .await;
     started(Ok(host)).await;
 }
 

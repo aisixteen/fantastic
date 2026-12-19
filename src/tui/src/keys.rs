@@ -1035,6 +1035,51 @@ mod tests {
         assert_eq!(app.sel, before);
     }
 
+    /// A panel whose text field is open: it keeps every character it is given.
+    #[derive(Default)]
+    struct Field(String);
+
+    impl crate::panel::Panel for Field {
+        fn kind(&self) -> crate::panel::PanelKind {
+            crate::panel::PanelKind::Generic
+        }
+        fn needs(&self) -> crate::panel::Needs {
+            crate::panel::Needs::default()
+        }
+        fn on_key(
+            &mut self,
+            k: KeyEvent,
+            _cx: &crate::panel::Cx<'_>,
+            _out: &mut Vec<crate::ev::Cmd>,
+        ) -> crate::panel::Handled {
+            if let KeyCode::Char(c) = k.code {
+                self.0.push(c);
+            }
+            crate::panel::Handled::Yes
+        }
+        fn on_event(
+            &mut self,
+            _payload: &serde_json::Value,
+            _out: &mut Vec<crate::ev::Cmd>,
+        ) -> bool {
+            false
+        }
+        fn on_select(&mut self, _cx: &crate::panel::Cx<'_>, _out: &mut Vec<crate::ev::Cmd>) {}
+        fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+            self
+        }
+        fn text_input(&self) -> bool {
+            true
+        }
+        fn render(
+            &self,
+            _f: &mut ratatui::Frame<'_>,
+            _area: ratatui::layout::Rect,
+            _cx: &crate::panel::Cx<'_>,
+        ) {
+        }
+    }
+
     #[test]
     fn an_open_text_field_takes_every_character_no_shortcut_swallows_one() {
         use crossterm::event::{KeyEvent, KeyEventKind, KeyEventState};
@@ -1059,9 +1104,7 @@ mod tests {
             .iter()
             .position(|r| r.id.as_str() == "s")
             .expect("the row");
-        let mut p = crate::panel::setup::SetupPanel::new();
-        p.open_key_prompt();
-        app.panels.insert("s".into(), Box::new(p));
+        app.panels.insert("s".into(), Box::new(Field::default()));
         app.focus = Focus::Panel;
         let typed = "aRSq?Rz";
         for c in typed.chars() {
@@ -1077,15 +1120,8 @@ mod tests {
             .panels
             .get_mut(&fantastic_host::model::AgentId::from("s"))
             .unwrap();
-        let p = p
-            .as_any_mut()
-            .downcast_mut::<crate::panel::setup::SetupPanel>()
-            .unwrap();
-        assert_eq!(
-            p.key_typed(),
-            Some(typed),
-            "every character reaches the field"
-        );
+        let p = p.as_any_mut().downcast_mut::<Field>().unwrap();
+        assert_eq!(p.0, typed, "every character reaches the field");
         assert!(!app.help && !app.stale, "no shortcut fired");
     }
 

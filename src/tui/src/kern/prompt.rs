@@ -6,11 +6,9 @@
 //!   written in its placeholders (`{self}\n\n{howto}`, ai_core's
 //!   default), then the CLI's building rules — until the human edits it. A
 //!   human, or a coding CLI reading the folder, sees and changes it.
-//! - Every backend agent READS it, as itself, through the file view the canvas's record
-//!   names (`file_bridge_id`, a view of the `store` bridge, and `system_prompt_file`): both
-//!   are stamped on every chat the canvas makes that names neither, AT ITS CREATION and
-//!   never again: a chat's own setting is never undone at a restart. A chat reads it by
-//!   its own line on that view (`read`, `watch`). The lib watches the view: a save is the
+//! - A chat READS it, as itself, through the file view its own record names
+//!   (`file_bridge_id`, the `prompt_file` view of the `store` bridge, and
+//!   `system_prompt_file`), by its own line on that view (`read`, `watch`). The lib watches the view: a save is the
 //!   block from the next pass on, no restart — the KV cache rebuilds once, on
 //!   the human's own act. An AI's own `system_prompt` beats the file; nothing is
 //!   appended. A missing or EMPTY file FAILS the pass loud (the lib: no fallback

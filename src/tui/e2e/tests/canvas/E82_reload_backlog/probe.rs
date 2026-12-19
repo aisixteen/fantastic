@@ -158,7 +158,7 @@ async fn drive(rig: &mut Rig, r: &mut Vec<(&'static str, bool)>, info: &mut Map<
 async fn main(ctx: Ctx) -> Result<Outcome> {
     let mut rig = Rig::new(&ctx.dir, false)?;
     rig.build(&[], None).await?;
-    rig.make_home(None, "plug")?;
+    rig.make_home()?;
     std::fs::create_dir_all(&rig.proj)?;
     std::fs::write(rig.proj.join("ticker.py"), TICKER)?;
     let mut r: Vec<(&'static str, bool)> = Vec::new();

@@ -96,18 +96,6 @@ pub fn host_of(endpoint: &str) -> String {
     first.rsplit('@').next().unwrap_or("").to_lowercase()
 }
 
-/// The home's AI saved set-ups: `user/setups/ai_agent`.
-#[must_use]
-pub fn saved_dir(home: &Path) -> PathBuf {
-    home.join("user").join("setups").join("ai_agent")
-}
-
-/// The home's keys (mode, refs, the plain file): `user/keys`.
-#[must_use]
-pub fn keys_dir(home: &Path) -> PathBuf {
-    home.join("user").join("keys")
-}
-
 /// A file written owner-only (0600), its dirs 0700.
 ///
 /// # Errors
@@ -123,33 +111,8 @@ fn env(k: &str) -> Option<String> {
     std::env::var(k).ok().filter(|v| !v.is_empty())
 }
 
-/// The PRODUCT's key path, seeded the way a user's set-up leaves it: the plain key mode,
-/// the ref remembered, its value in the 0600 credentials file. Returns the saved set-up
-/// without the plug's own `credentials`: the product names its own ref at spawn.
-///
-/// # Errors
-/// A file cannot be written.
-pub fn seed_key(home: &Path, record: &Value) -> crate::Result<Value> {
-    let rec = tuned(record);
-    let Some((r, host, key)) = key_of(&rec) else {
-        return Ok(Value::Object(rec));
-    };
-    private_write(&keys_dir(home).join("mode"), "plain")?;
-    private_write(
-        &keys_dir(home).join("refs.json"),
-        &json!({"page_credentials": { r.clone(): host.clone() }}).to_string(),
-    )?;
-    // at rest the value carries its HOST (`{host, fields}`): a stored value with no host is refused at read
-    let creds = json!({"refs": { r: {"host": host, "fields": {"api_key": key}} }});
-    private_write(
-        &keys_dir(home).join("page_credentials.yaml"),
-        &serde_yaml::to_string(&creds)?,
-    )?;
-    Ok(Value::Object(rec))
-}
-
-/// The plug's record as a saved set-up or a seeded provider holds it: without the plug's own
-/// `credentials`, the run's window and effort laid over it.
+/// The plug's record as a seeded provider holds it: without the plug's own `credentials`, the
+/// run's window and effort laid over it.
 fn tuned(record: &Value) -> Map<String, Value> {
     let mut rec: Map<String, Value> = record
         .as_object()
@@ -171,8 +134,8 @@ fn tuned(record: &Value) -> Map<String, Value> {
     rec
 }
 
-/// `(ref, host, key)` of the key the run holds for `rec`'s provider at its endpoint; none when
-/// the run holds no key or the record names no endpoint.
+/// `(ref, host, variable)` of the key the run holds for `rec`'s provider at its endpoint (the
+/// variable its value is in); none when the run holds no key or the record names no endpoint.
 fn key_of(rec: &Map<String, Value>) -> Option<(String, String, String)> {
     let provider = rec
         .get("handler_module")
@@ -180,24 +143,38 @@ fn key_of(rec: &Map<String, Value>) -> Option<(String, String, String)> {
         .unwrap_or("")
         .trim_end_matches("_backend.tools")
         .to_string();
-    let key = KEY_VARS
+    let var = KEY_VARS
         .iter()
         .find(|(p, _)| *p == provider)
-        .and_then(|(_, v)| env(v))
-        .unwrap_or_default();
+        .filter(|(_, v)| env(v).is_some())
+        .map(|(_, v)| (*v).to_string())?;
     let endpoint = rec
         .get("endpoint")
         .and_then(Value::as_str)
         .unwrap_or("")
         .to_string();
-    if key.is_empty() || endpoint.is_empty() {
+    if endpoint.is_empty() {
         return None;
     }
     Some((
         format!("{provider}/{}", host_of(&endpoint)),
         host_of(&endpoint),
-        key,
+        var,
     ))
+}
+
+/// THE PAGE'S KEY STORE as its own record says, for the key the run holds for `rec`'s provider:
+/// env-backed, the ref declared for the endpoint's host and read from the run's variable (the
+/// key is never written to disk). None when the run holds no key for it.
+#[must_use]
+pub fn key_store(rec: &Map<String, Value>) -> Option<Value> {
+    let (r, host, var) = key_of(rec)?;
+    Some(json!({
+        "id": KEY_STORE,
+        "handler_module": "credential_store.tools",
+        "backend": "env",
+        "refs": {r: {"host": host, "env": {"api_key": var}}},
+    }))
 }
 
 /// The memory store, the system block's bridge and the page's key store the canvas hands
@@ -277,6 +254,32 @@ pub fn chat_pair(
     }
     provider.insert("can".into(), Value::Object(pcan));
     (Value::Object(chat), Value::Object(provider))
+}
+
+/// A provider that is never asked (nothing listens at its endpoint), every count named so
+/// nothing is read from it: the plug of a chat a probe needs only as a cell.
+#[must_use]
+pub fn idle_plug() -> Value {
+    json!({"handler_module": "vllm_backend.tools", "endpoint": "http://127.0.0.1:9", "model": "none",
+        "context_window": 32768, "max_tokens": 4096, "kv_slots": 4, "kv_overflow": "evict"})
+}
+
+/// Chats as records, for [`Rig::init`]: per `(id, [x, y, w, h])` the chat's cell ([`chat_pair`]
+/// on `plug`, no line of the probe's own, no key) placed there, and its provider beneath it as
+/// a host agent.
+#[must_use]
+pub fn chat_cells(plug: &Value, chats: &[(&str, [i64; 4])]) -> (Vec<Value>, Vec<(String, Value)>) {
+    let plug = plug.as_object().cloned().unwrap_or_default();
+    let (mut cells, mut agents) = (Vec::new(), Vec::new());
+    for (id, at) in chats {
+        let (mut chat, provider) = chat_pair(&plug, id, &Map::new(), None);
+        for (k, v) in GEOMETRY.iter().zip(at) {
+            chat[*k] = json!(v);
+        }
+        cells.push(chat);
+        agents.push((format!("{FOLDER}/agents/{id}"), provider));
+    }
+    (cells, agents)
 }
 
 /// `(argv, its exact allowed line)` for a job that runs the interpreter on `args`.
@@ -619,21 +622,13 @@ impl Rig {
         Ok(())
     }
 
-    /// A throwaway FANTASTIC_HOME — with `record` saved as the default, or none.
+    /// A throwaway FANTASTIC_HOME, owner-only.
     ///
     /// # Errors
-    /// A file cannot be written.
-    pub fn make_home(&self, record: Option<&Value>, name: &str) -> crate::Result<()> {
-        private_dirs(&saved_dir(&self.home))?;
+    /// A folder cannot be made.
+    pub fn make_home(&self) -> crate::Result<()> {
+        private_dirs(&self.home)?;
         make_private(&self.home)?;
-        if let Some(record) = record {
-            let record = seed_key(&self.home, record)?;
-            private_write(
-                &saved_dir(&self.home).join(format!("{name}.yaml")),
-                &serde_yaml::to_string(&record)?,
-            )?;
-            private_write(&saved_dir(&self.home).join(".preferred"), name)?;
-        }
         Ok(())
     }
 
@@ -867,8 +862,9 @@ impl Rig {
     /// [`Rig::init`] with the canvas's AI SEEDED (the E158 pattern): its chat [`AI`] and the
     /// provider beneath it are record files with every line in the record ([`chat_pair`]:
     /// the canvas's hand ([`canvas_hand`]) and `lines`, the probe's own, on top), the chat's
-    /// cell at (x, y), 440 x 520. A page-made chat holds no line on a sibling agent seeded
-    /// beside it, so the AI a probe hands an exec is seeded with the line on it.
+    /// cell at (x, y), 440 x 520; the AI a probe hands an exec is seeded with the line on it.
+    /// When the run holds a key for the plug, the page's key store is seeded too
+    /// ([`key_store`]).
     ///
     /// # Errors
     /// As [`Rig::init`].
@@ -886,6 +882,9 @@ impl Rig {
         let (chat, provider) = self.seeded_chat(at, lines);
         cells.push(chat);
         agents.push((format!("{FOLDER}/agents/{AI}"), provider));
+        if let Some(store) = key_store(&tuned(&self.plug_record())) {
+            agents.push((String::new(), store));
+        }
         self.init(&cells, &agents, false).await
     }
 
@@ -1773,32 +1772,6 @@ pub async fn http_get(url: &str, timeout: f64) -> (u16, String) {
     }
 }
 
-/// Make the canvas's AI and show it: the canvas spawns it from the saved set-up (the
-/// canvas's own `spawn`, called as the page calls it) with `meta` placing
-/// its frame at (x, y), 440 x 520; the frame draws the chat renderer. Returns the AI's id
-/// once the chat is up.
-///
-/// # Errors
-/// The AI was not made, or the chat never drew.
-pub async fn open_chat(rig: &Rig, pg: &Page, x: i64, y: i64) -> crate::Result<String> {
-    let made = rig
-        .page_call(
-            CANVAS,
-            CANVAS,
-            json!({"type": "spawn", "meta": {"x": x, "y": y, "w": 440, "h": 520}}),
-        )
-        .await?;
-    if made.get("id").is_none() {
-        return Err(format!("open_chat: the AI was not made: {made}").into());
-    }
-    if !crate::ui::Ui::new(pg).chat(0).wait_drawn(30.0).await? {
-        return Err("open_chat: the chat view never drew".into());
-    }
-    Ok(made["id"]
-        .as_str()
-        .map_or_else(|| made["id"].to_string(), str::to_string))
-}
-
 /// Wait for the seeded AI's chat ([`Rig::init_with_chat`]) to draw on `pg`.
 ///
 /// # Errors
@@ -1831,26 +1804,6 @@ pub async fn ask_seeded(
 #[must_use]
 pub fn exec_line() -> Value {
     json!({"call": ["start", "run", "status", "stop", "output", "tail", "grep"]})
-}
-
-/// Open the canvas's AI at (x, y) ([`open_chat`]) and send it `text`. Returns `(done, its last words)`.
-///
-/// # Errors
-/// As [`open_chat`].
-pub async fn ask(
-    rig: &Rig,
-    pg: &Page,
-    x: i64,
-    y: i64,
-    text: &str,
-    total: f64,
-    quiet: f64,
-) -> crate::Result<(bool, String)> {
-    open_chat(rig, pg, x, y).await?;
-    let chat = crate::ui::Ui::new(pg).chat(0);
-    chat.say(text).await?;
-    let done = chat.wait_quiet(total, quiet).await?;
-    Ok((done, chat.answer().await?))
 }
 
 #[cfg(test)]
@@ -1971,6 +1924,19 @@ mod tests {
         let (chat, prov) = chat_pair(&plug(), "a", &lines, None);
         assert!(prov.get("credentials").is_none() && prov["can"].get("page_credentials").is_none());
         assert_eq!(chat["can"]["memory"], json!({"call": ["read"]}));
+    }
+
+    #[test]
+    fn chat_cells_place_each_chat_and_put_its_provider_under_it() {
+        let (cells, agents) = chat_cells(&idle_plug(), &[("a", [1, 2, 3, 4]), ("b", [5, 6, 7, 8])]);
+        let ids: Vec<&str> = cells.iter().filter_map(|c| c["id"].as_str()).collect();
+        assert_eq!(ids, ["a", "b"]);
+        let (fields, meta) = split_place(&cells[1]);
+        assert_eq!(meta, Some(json!({"x": 5, "y": 6, "w": 7, "h": 8})));
+        assert_eq!(fields["handler_module"], "ai_chat.tools");
+        assert_eq!(agents[1].0, format!("{FOLDER}/agents/b"));
+        assert_eq!(agents[1].1["id"], "b_provider");
+        assert!(agents[1].1.get("credentials").is_none(), "no key");
     }
 
     #[test]
@@ -2109,20 +2075,13 @@ mod tests {
     }
 
     #[test]
-    fn a_home_with_a_saved_setup_is_private() {
+    fn a_home_is_private_and_a_key_the_run_holds_is_read_from_its_variable() {
         let d = scratch("home");
         let rig = Rig::new(&d, false).unwrap();
-        rig.make_home(Some(&json!({"handler_module": "vllm_backend.tools", "model": "m", "credentials": {"x": 1}})), "plug").unwrap();
-        let saved: Value = serde_yaml::from_str(
-            &std::fs::read_to_string(saved_dir(&rig.home).join("plug.yaml")).unwrap(),
-        )
-        .unwrap();
-        assert_eq!(saved["model"], "m");
-        assert!(saved.get("credentials").is_none());
-        assert_eq!(
-            std::fs::read_to_string(saved_dir(&rig.home).join(".preferred")).unwrap(),
-            "plug"
-        );
+        rig.make_home().unwrap();
+        assert!(rig.home.is_dir());
+        let keyless = json!({"handler_module": "stdio_backend.tools", "command": "x"});
+        assert!(key_store(keyless.as_object().unwrap()).is_none());
         let _ = std::fs::remove_dir_all(rig.art.clone());
         let _ = std::fs::remove_dir_all(d);
     }

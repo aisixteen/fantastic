@@ -646,9 +646,7 @@ export async function mountCanvas(o) {
     const r = makeOf(p, w, records);
     if ("refuse" in r) return toast(r.refuse);
     if ("payload" in r) return make(r.payload, r.argv);
-    const url = prompt("The MCP server's endpoint");
-    if (mcpMake(url, null) === null) return;
-    const mcp = mcpMake(url, prompt("A static API key (empty: none)"));
+    const mcp = mcpMake(prompt("The MCP server's endpoint"));
     if (mcp !== null) make(mcp, null);
   };
   // THE ACTION POPUP: a double click on empty canvas, or ⌘K / Ctrl-K at the pointer

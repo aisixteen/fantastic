@@ -48,7 +48,7 @@ podman run … --userns=keep-id -v "$PWD/state:/home/fantastic/.fantastic" -v "$
 - **Stop.** `docker stop` / `podman stop` send SIGTERM. The kernel drains and exits
   0, so the stop is orderly; tini forwards the signal and reaps the children.
 - **Recipes.** Arguments after the image are recipes, as on the command line:
-  `… ghcr.io/aisixteen/fantastic:latest ai ollama -p 11434`.
+  `… ghcr.io/aisixteen/fantastic:latest run git status`.
 - **Health.** The image's `HEALTHCHECK` asks the canvas page for a 200, on the
   `localhost` Host a browser sends. The build uses Docker's image format, so Podman
   keeps it too: `docker inspect` shows its status, and `podman healthcheck run

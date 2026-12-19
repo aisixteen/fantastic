@@ -20,9 +20,9 @@
 # THE SEEDED LINES ARE HERE: each line below is ONE line in the holder's own `can`,
 # and every agent reaches its own tree by position, which is never written into a
 # record. Code writes lines only on the agents it makes or configures, each line held
-# by the writer and capped like any other: the canvas's AI pair (`fantastic_setup::ai::pair_specs`: the
-# chat's lines on its store, the prompt view and its provider, the provider's key line), `add_mcp` / `configure_mcp` (an MCP agent's key line), and a file view's
-# forced line on its bridge (`fantastic-file` views).
+# by the writer and capped like any other: a file view's forced line on its bridge
+# (`fantastic-file` views). An AI agent and its key are records like any other: their
+# lines are in their own records (yaml), or in the `create` that makes them.
 #
 #   <root>                       (the kernel's own)
 #   ├── kernel_memory              sqlite_store — the KERNEL'S store, no fsync per write
@@ -146,10 +146,10 @@ agents:
 
   # THE CREDENTIAL STORES, one per trust area (#918), beside the agents that use
   # them, never under them: the page's (its leg, the main canvas and its cells) and
-  # the shell's and the coding CLI's. A flow uses the store its asker or its canvas
-  # names in `credential_store_id`. Each one's backend is the user's key mode, set at
-  # boot from the user's home (`fantastic-setup/keys`); a value is kept per store. They hold no
-  # lines, their readers hold theirs.
+  # the shell's and the coding CLI's. An agent that reads a key names the store and its
+  # ref in its own record (`credentials`) and holds its own `get` line there. Each
+  # store's backend and declared refs are its own record's (`update_agent`, or its yaml).
+  # They hold no lines, their readers hold theirs.
   - id: page_credentials
     handler_module: credential_store.tools
   - id: cli_credentials
@@ -181,8 +181,8 @@ agents:
     shell: false
     allowed: ["sh -c 'exec \"\\$SHELL\" -l -c \"command -v fantastic claude codex aider opencode\"'"]
 
-  # THE USER'S HOME: saved set-ups, keys and stored fantastic locations
-  # (`user_store.tools`, its folder fixed by the binary).
+  # THE USER'S HOME: what the user keeps in the home dir, and stored fantastic
+  # locations (`user_store.tools`, its folder fixed by the binary).
   - id: home
     handler_module: user_store.tools
     display_name: home
@@ -201,12 +201,11 @@ agents:
   # every line they hold: it is their cap.
   - id: web
     handler_module: web.tools
-    # the key store of the page: its `request` reads a host's key there, and the page
-    # leg's flows store keys there (`fantastic-setup/keys`)
+    # the key store of the page: its `request` reads a host's key there
     credential_store_id: page_credentials
     can:
-      # the cap of its legs' lines on the key stores: the `set` of a key a leg's flow
-      # was given (`add_mcp`, `configure_mcp`), each on its own leg's store (#917)
+      # the cap of its legs' lines on the key stores: a key's `set` (a plain verb), each
+      # on its own leg's store (#917)
       page_credentials: {call: [set]}
       cli_credentials: {call: [set]}
       # the cap of its legs' lines on the main canvas: canvas_ws's call and create, and
@@ -280,6 +279,7 @@ agents:
                 mcp_client.tools: {url: "*", credentials: "*", display_name: "*", delete_lock: "*"}
                 canvas.tools: {main: false, display_name: "*", delete_lock: "*"}
                 view_group.tools: {layout: "*", display_name: "*", delete_lock: "*"}
+          # a key's `set` on the page's store (a plain verb)
           page_credentials: {call: [set]}
           # the sidebar beside the canvas: its lists draw by their own renderers (#904)
           sidebar: {call: ["*"]}
@@ -311,13 +311,11 @@ agents:
         handler_module: web_mcp.tools
         file_bridge_id: mcp_config
         mcp_config_file: .mcp.json
-        # the key store of the coding CLI's flows, and of the shell's own (the terminal's
-        # set-up wizard finds this leg by its bundle, `fantastic-setup/keys`)
-        credential_store_id: cli_credentials
         can:
+          # a key's `set` on the coding CLI's store (a plain verb)
+          cli_credentials: {call: [set]}
           # what a coding CLI makes on the main canvas: file bridges and MCP servers;
           # never a terminal (#917)
-          cli_credentials: {call: [set]}
           canvas_root:
             create:
               who: ["*"]
@@ -338,7 +336,7 @@ agents:
   # sends each onward as itself, so a chat reads a message under `[from tui · re N]` and an
   # answer with `re` closes its open question. The TUI finds it by its bundle. Its lines are
   # the person's verbs the TUI carries; the shell's own work (reads, views, the raw verb
-  # console, a terminal's attach, the set-up flows) stays the operator's.
+  # console, a terminal's attach) stays the operator's.
   - id: tui
     handler_module: tui_channel.tools
     can:
@@ -352,13 +350,8 @@ agents:
   - id: canvas_root
     handler_module: canvas.tools
     main: true
-    # the key store of the page's flows its operator runs here, and of its cells
-    credential_store_id: page_credentials
-    # what each chat it makes is given: its store, the system block (the `prompt_file`
-    # view of the store, and the file in it)
+    # the store its kept dialogs and its document live in
     memory_store_id: memory
-    file_bridge_id: prompt_file
-    system_prompt_file: prompt.md
     # what the page beside it consumes (#920): the left column's agent, the coding agents'
     # finder the '+' popup runs, and the project's file bridge a dropped file's view sits on
     sidebar_id: sidebar
@@ -374,7 +367,7 @@ agents:
       # the main canvas: its cells, made as the canvas once the asker's own lines
       # allowed them (the page's, the coding CLI's), and placed by it. The bundles its
       # legs create (the cap above names them), each with the fields the legs set, and
-      # `can` where the canvas writes the new cell's lines itself (a chat's, a provider's,
+      # `can` where a new cell's record carries its own lines (a chat's, a provider's,
       # an MCP agent's). A `call` line it gives a new cell inside the create, on an agent
       # these bundles name, is judged by these create lines, so none over every bundle is needed.
       canvas_root:
@@ -392,24 +385,19 @@ agents:
             responses_backend.tools: {endpoint: "*", model: "*", temperature: "*", top_p: "*", top_k: "*", min_p: "*", effort: "*", presence_penalty: "*", frequency_penalty: "*", repetition_penalty: "*", no_repeat_ngram_size: "*", seed: "*", stop: "*", max_tokens: "*", caching: "*", sampling: "*", credentials: "*", memory_store_id: "*", stream_idle_seconds: "*", models: "*", prices: "*", context_window: "*", display_name: "*", delete_lock: "*", can: "*"}
             py_agent.tools: {command: "*", args: "*", verbs: "*", renderer: "*", folder: "*", inherit_env: "*", env: "*", starter: "*", display_name: "*", delete_lock: "*"}
             mcp_client.tools: {url: "*", credentials: "*", display_name: "*", delete_lock: "*", can: "*"}
-            canvas.tools: {main: false, display_name: "*", delete_lock: "*", memory_store_id: "*", file_bridge_id: "*", system_prompt_file: "*", sidebar_id: "*", programs_id: "*", files_id: "*", skin_id: "*", background_id: "*", web_id: "*", can: "*"}
+            canvas.tools: {main: false, display_name: "*", delete_lock: "*", memory_store_id: "*", sidebar_id: "*", programs_id: "*", files_id: "*", skin_id: "*", background_id: "*", web_id: "*", can: "*"}
             view_group.tools: {layout: "*", display_name: "*", delete_lock: "*", can: "*"}
       # a chat's store line (its rows, `copy` of them to a fork it makes) and the
       # canvas's own state
       memory: {call: [append, read, copy, search, put_bytes, get_bytes]}
       prompt_file: {call: [read, watch]}
-      # the key line it hands to an MCP agent or an AI provider it makes: on the page's
-      # store, and on the coding CLI's for the cells that leg asks for; the cap chain for
-      # the garage's key users. On the page's store it also writes the record's key
-      # backend and its refs: the page's add_mcp/configure_mcp set the store's mode and
-      # declare a new key's ref there (keys.rs ensure_store, declare). `update` includes
-      # calling every verb, so this line holds `get` too.
-      page_credentials: {update: [backend, file, keychain_namespace, refs]}
+      # the key line a cell's record carries (an MCP agent's, an AI provider's): on the
+      # page's store, and on the coding CLI's for the cells that leg asks for; the cap
+      # chain for the garage's key users
+      page_credentials: {call: [get]}
       cli_credentials: {call: [get]}
       # the one line that finds the coding agents on the person's login PATH
       programs: {call: [run]}
-      # the canvas `spawn` loads a set-up's tree
-      home: {call: [load_tree]}
       # the project's files: the line its file views (a file tree, a previewer) get from
       # it: read, list and watch
       files: {call: [list, read, watch_path, unwatch_path, watch]}

@@ -170,7 +170,7 @@ async fn pass(ctx: &Ctx, fit: bool) -> Result<Outcome> {
     let mut rig = if fit { Rig::new_fit(&ctx.dir, false)? } else { Rig::new(&ctx.dir, false)? };
     rig.page_hook = true;
     rig.build(&[], None).await?;
-    rig.make_home(None, "plug")?;
+    rig.make_home()?;
     let mut info: Map<String, Value> = Map::new();
     let res: Result<()> = async {
         rig.init(&[], &[], false).await?;

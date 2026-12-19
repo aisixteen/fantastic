@@ -352,12 +352,11 @@ export function makeOf(p, w, records) {
   return { payload: { type: "create", record: { ...fileRecord(records.file, "dir", ""), display_name: "file tree" }, meta: placeAt(w, { w: 360, h: 560 }) }, argv: null };
 }
 
-/** The MCP connector the answers make (null: no endpoint, nothing made); an empty key is none. */
-export function mcpMake(url, key) {
+/** The MCP connector the answer makes (null: no endpoint, nothing made); trimmed. */
+export function mcpMake(url) {
   const u = url?.trim();
   if (u === undefined || u === "") return null;
-  const k = key?.trim();
-  return { type: "add_mcp", url: u, ...(k ? { key: k } : {}) };
+  return { type: "add_mcp", url: u };
 }
 
 /** The steps of a landing (a drop, the list's open button), asking the canvas for its presets

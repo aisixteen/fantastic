@@ -42,7 +42,7 @@ async fn run(rig: &mut Rig, r: &mut Checks, info: &mut Map<String, Value>) -> Re
 async fn main(ctx: Ctx) -> Result<Outcome> {
     let mut rig = Rig::new(&ctx.dir, false)?;
     rig.build(&[], None).await?;
-    rig.make_home(None, "plug")?;
+    rig.make_home()?;
     // the scheduler: a seeded child of the canvas, placed by its x/y/w/h
     let sch = json!({"id": SCHED, "handler_module": "scheduler.tools", "x": 40, "y": 40, "w": 640, "h": 360});
     rig.init(&[sch], &[], false).await?;

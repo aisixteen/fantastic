@@ -14,8 +14,7 @@
 //! channel agent (`tui_channel.tools`, found by its bundle), which sends each onward as
 //! itself, gated by its own lines: a chat reads the message under `[from <channel> · re N]`.
 //! The shell's own work stays the operator's (the person is outside the kernel, #1270): its
-//! reads and views, the raw verb console, a terminal's attach and its stream housekeeping,
-//! the set-up flows.
+//! reads and views, the raw verb console, a terminal's attach and its stream housekeeping.
 
 use std::sync::Arc;
 
@@ -197,84 +196,6 @@ impl Runner {
                             }
                         },
                     ),
-                )
-                .await;
-            }
-            Cmd::Backends => {
-                self.got(Got::Backends(fantastic_setup::setup::backends(&self.host)))
-                    .await
-            }
-            Cmd::KeyMode => {
-                let r = fantastic_setup::keys::mode()
-                    .map(|(m, w)| (m.map(|m| m.name().to_string()), w));
-                self.got(Got::KeyMode(r)).await
-            }
-            Cmd::Keys => {
-                self.got(Got::Keys(fantastic_setup::keys::shell_stored(&self.host)))
-                    .await
-            }
-            Cmd::Saved => send_shelf(Arc::clone(&self.host), self.tx.clone(), false).await,
-            Cmd::Prefer { name } => {
-                let (host, tx) = (Arc::clone(&self.host), self.tx.clone());
-                fantastic_setup::saved::prefer(
-                    &self.host.clone(),
-                    name.as_deref(),
-                    done(move |r: Result<Option<String>, String>| async move {
-                        let r = r.map(|p| match p {
-                            Some(n) => format!("`{n}` is your default for new AI agents"),
-                            None => "no default AI set-up — new AI agents start from nothing"
-                                .to_string(),
-                        });
-                        let _ = tx.send(Ev::Got(Got::Setup(r))).await;
-                        send_shelf(host, tx, false).await;
-                    }),
-                )
-                .await;
-            }
-            Cmd::WizardCreate {
-                name,
-                module,
-                texts,
-                key,
-            } => {
-                let (host, tx) = (Arc::clone(&self.host), self.tx.clone());
-                fantastic_setup::wizard::create(
-                    &self.host.clone(),
-                    name,
-                    module,
-                    texts,
-                    key.as_ref(),
-                    done(move |r: Result<String, String>| async move { made_shelf(host, tx, r).await }),
-                )
-                .await;
-            }
-            Cmd::WizardFromSaved { name } => {
-                let (host, tx) = (Arc::clone(&self.host), self.tx.clone());
-                fantastic_setup::wizard::from_saved(
-                    &self.host.clone(),
-                    name,
-                    done(move |r: Result<String, String>| async move { made_shelf(host, tx, r).await }),
-                )
-                .await;
-            }
-            Cmd::WizardSaveEdit {
-                name,
-                module,
-                texts,
-                key,
-            } => {
-                let (host, tx, name2) = (Arc::clone(&self.host), self.tx.clone(), name.clone());
-                fantastic_setup::wizard::save_edit(
-                    &self.host.clone(),
-                    name,
-                    module,
-                    texts,
-                    key.as_ref(),
-                    done(move |r: Result<(), String>| async move {
-                        let r = r.map(|()| format!("saved `{name2}` — agents made from it from now on use these values"));
-                        let _ = tx.send(Ev::Got(Got::Setup(r))).await;
-                        send_shelf(host, tx, true).await;
-                    }),
                 )
                 .await;
             }
@@ -541,52 +462,6 @@ async fn settled(
             let _ = tx.send(Ev::Got(Got::Refused { what, err })).await;
         }
     }
-}
-
-/// The tree, then the shelf and the keys, then `Created`: what the app needs to select the new agent.
-async fn made_shelf(host: Arc<Host>, tx: mpsc::Sender<Ev>, r: Result<String, String>) {
-    if r.is_ok() {
-        if let Some(t) = host.tree() {
-            let _ = tx.send(Ev::Got(Got::Tree(t))).await;
-        }
-    }
-    let h = Arc::clone(&host);
-    fantastic_setup::saved::shelf(
-        &h,
-        done(
-            move |s: Result<fantastic_setup::saved::Shelf, String>| async move {
-                let _ = tx.send(Ev::Got(Got::Saved(s))).await;
-                let _ = tx
-                    .send(Ev::Got(Got::Keys(fantastic_setup::keys::shell_stored(
-                        &host,
-                    ))))
-                    .await;
-                let _ = tx.send(Ev::Got(Got::Created(r))).await;
-            },
-        ),
-    )
-    .await;
-}
-
-/// The shelf, read (a call), then told to the shell; the keys with it when `keys`.
-async fn send_shelf(host: Arc<Host>, tx: mpsc::Sender<Ev>, keys: bool) {
-    let h = Arc::clone(&host);
-    fantastic_setup::saved::shelf(
-        &h,
-        done(
-            move |s: Result<fantastic_setup::saved::Shelf, String>| async move {
-                let _ = tx.send(Ev::Got(Got::Saved(s))).await;
-                if keys {
-                    let _ = tx
-                        .send(Ev::Got(Got::Keys(fantastic_setup::keys::shell_stored(
-                            &host,
-                        ))))
-                        .await;
-                }
-            },
-        ),
-    )
-    .await;
 }
 
 /// PUSH, not poll. The kernel's own row tail says exactly when an agent's

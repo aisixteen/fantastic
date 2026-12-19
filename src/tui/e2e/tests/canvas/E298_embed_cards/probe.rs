@@ -19,7 +19,7 @@
 //! place as a cell yet not render, which the page's leg never has.
 
 use fantastic_e2e::browser::ordered_checks::{page_errors, Checks};
-use fantastic_e2e::browser::rig::Rig;
+use fantastic_e2e::browser::rig::{chat_cells, Rig};
 use fantastic_e2e::cdp::Page;
 use fantastic_e2e::fixtures::line_fold::DONE;
 use fantastic_e2e::mocks::Mock;
@@ -42,9 +42,11 @@ fn call(name: &str, args: &Value) -> String {
     json!({"name": "send", "arguments": {"routing": {"target_id": CHAT}, "payload": payload}}).to_string()
 }
 
-fn chat_record(id: &str, endpoint: &str, x: i64) -> Value {
-    json!({"id": id, "handler_module": "vllm_backend.tools", "endpoint": endpoint, "model": "stub", "context_window": 32768, "max_tokens": 4096,
-           "kv_slots": 4, "kv_overflow": "evict", "x": x, "y": 40, "w": 440, "h": 520})
+/// The two chats as records, each with its provider at the stub, at their cells.
+fn chats(endpoint: &str) -> (Vec<Value>, Vec<(String, Value)>) {
+    let plug = json!({"handler_module": "vllm_backend.tools", "endpoint": endpoint, "model": "stub", "context_window": 32768, "max_tokens": 4096,
+                      "kv_slots": 4, "kv_overflow": "evict"});
+    chat_cells(&plug, &[(CHAT, [40, 40, 440, 520]), (OTHER, [520, 40, 440, 520])])
 }
 
 /// Record every frame the page sends on its socket (`window.__sent`), and the socket itself
@@ -111,7 +113,7 @@ async fn drive(rig: &Rig, stub: &Mock, pg: &Page, r: &mut Checks, info: &mut Map
     Ok(())
 }
 
-/// Make a cell live on the canvas while the page is open (as E281 makes its chat): the record's place becomes the cell's meta.
+/// Make a cell live on the canvas while the page is open: the record's place becomes the cell's meta.
 async fn place(rig: &Rig, mut rec: Value) -> Result<()> {
     let obj = rec.as_object_mut().ok_or("a record is an object")?;
     let mut meta = Map::new();
@@ -125,11 +127,10 @@ async fn place(rig: &Rig, mut rec: Value) -> Result<()> {
 }
 
 async fn run(rig: &mut Rig, stub: &Mock, r: &mut Checks, info: &mut Map<String, Value>) -> Result<()> {
-    rig.init(&[], &[], false).await?;
+    // the chats seeded as records; the terminal made live by the page
+    let (cells, agents) = chats(&stub.url());
+    rig.init(&cells, &agents, false).await?;
     let rp = rig.page(1900, 1000, &[]).await?;
-    for rec in [chat_record(CHAT, &stub.url(), 40), chat_record(OTHER, &stub.url(), 520)] {
-        place(rig, rec).await?;
-    }
     place(rig, json!({"id": TERM, "handler_module": "exec_bridge.tools", "cwd": ".", "inherit_env": ["*"], "shell": "login", "x": 1000, "y": 40, "w": 480, "h": 320})).await?;
     let st = rig.cell_call(TERM, json!({"type": "start", "pty": {"cols": 80, "rows": 24}})).await?;
     if let Some(e) = st.get("error") {
@@ -147,7 +148,7 @@ async fn main(ctx: Ctx) -> Result<Outcome> {
     let mut rig = Rig::new(&ctx.dir, false)?;
     rig.build(&["vllm"], None).await?;
     let stub = Mock::vllm("stub").await?;
-    rig.make_home(Some(&json!({"handler_module": "vllm_backend.tools", "endpoint": stub.url(), "model": "stub", "context_window": 32768, "max_tokens": 4096, "kv_slots": 4, "kv_overflow": "evict"})), "plug")?;
+    rig.make_home()?;
     let (mut r, mut info) = (Checks::default(), Map::new());
     let res = run(&mut rig, &stub, &mut r, &mut info).await;
     rig.stop().await;

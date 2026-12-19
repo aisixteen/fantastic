@@ -372,7 +372,7 @@ async fn main(ctx: Ctx) -> Result<Outcome> {
     let p95: f64 = knob("LATENCY_P95_MS").and_then(|v| v.parse().ok()).unwrap_or(250.0);
     let mut rig = Rig::new(&ctx.dir, false)?;
     rig.build(&[], None).await?;
-    rig.make_home(None, "plug")?;
+    rig.make_home()?;
     let terms = seeds(N);
     let cids: Vec<String> = terms.iter().map(|(c, _)| c["id"].as_str().unwrap_or("").to_string()).collect();
     std::fs::create_dir_all(&rig.proj)?;

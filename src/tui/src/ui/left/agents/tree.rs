@@ -204,9 +204,7 @@ pub fn render(
             (true, false) => theme::OPENED,
             _ => ' ',
         };
-        let node = if r.kind == PanelKind::Setup {
-            '+'
-        } else if view == SideView::Flat && r.depth > 0 {
+        let node = if view == SideView::Flat && r.depth > 0 {
             '#'
         } else if r.live {
             theme::NODE_LIVE

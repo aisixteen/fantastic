@@ -729,11 +729,9 @@ mod tests {
     }
 
     /// ONE KEY STORE PER TRUST AREA (#918): the page's and the shell's, both beside the
-    /// agents that use them. Each flow's store is named (`credential_store_id`); the main
-    /// canvas holds `get` on both (the cap of the key lines it hands out); on the page's
-    /// it holds `update` of the backend and refs (which includes `get`: its
-    /// add_mcp/configure_mcp write them, #842), the
-    /// garage `get` on the page's only, and no line names any other store.
+    /// agents that use them. The web host names the page's (its `request` reads a host's key
+    /// there); the main canvas holds `get` on both (the cap of the key lines its cells'
+    /// records carry), the garage `get` on the page's only, and no line names any other store.
     #[test]
     fn each_trust_area_names_its_own_key_store() {
         let p = sandbox("stores");
@@ -750,22 +748,15 @@ mod tests {
                 json!("credential_store.tools")
             );
         }
-        // the shell's own flows use the store the coding CLI's leg names (#1271)
-        for (rel, store) in [
-            ("web/agent.yaml", "page_credentials"),
-            ("web/agents/mcp/agent.yaml", "cli_credentials"),
-            ("canvas_root/agent.yaml", "page_credentials"),
-        ] {
-            assert_eq!(rec(&p, rel)["credential_store_id"], json!(store), "{rel}");
-        }
+        assert_eq!(
+            rec(&p, "web/agent.yaml")["credential_store_id"],
+            json!("page_credentials")
+        );
         let get = json!({"call": ["get"]});
         let root = &t["canvas_root"].1;
         assert_eq!(
             (&root["page_credentials"], &root["cli_credentials"]),
-            (
-                &json!({"update": ["backend", "file", "keychain_namespace", "refs"]}),
-                &get
-            )
+            (&get, &get)
         );
         let garage = &t["canvas_garage"].1;
         assert_eq!(garage["page_credentials"], get);

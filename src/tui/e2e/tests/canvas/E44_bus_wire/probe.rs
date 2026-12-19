@@ -93,8 +93,7 @@ async fn main(ctx: Ctx) -> Result<Outcome> {
         return Ok(rig.finish(false, &why));
     }
     rig.build(&[], None).await?;
-    let record = rig.plug_record();
-    rig.make_home(Some(&record), "plug")?;
+    rig.make_home()?;
 
     // the AI's lines on the panels it wires: the sources and the mixer
     let panels: Vec<&str> = vec!["kick", "snare", "hat", "noise", "mixer"];

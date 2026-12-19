@@ -16,7 +16,6 @@ use serde_json::{json, Value};
 
 use crate::ev::{Cmd, Ev, Got, LinkEv, What};
 use crate::panel::ratatui_panel::RatatuiPanel;
-use crate::panel::setup::{SetupPanel, SETUP_ID};
 use crate::panel::{self, Cx, Panel, PanelKind};
 use crate::store::Store;
 use crate::ui::composer::{Composer, Draft, Mode};
@@ -247,14 +246,6 @@ impl App {
         std::mem::take(&mut self.out)
     }
 
-    /// Select agent `agent` (a filter that hides it is dropped, a collapsed
-    /// ancestor opened) with its composer focused — a just-made AI agent.
-    fn goto(&mut self, agent: AgentId) {
-        if self.reveal(&agent) {
-            self.focus = Focus::Composer;
-        }
-    }
-
     /// Select agent `agent` in the tree: a filter that hides it is dropped, a collapsed
     /// ancestor opened. False (and said) when it is not in the tree.
     pub(crate) fn reveal(&mut self, agent: &AgentId) -> bool {
@@ -281,9 +272,7 @@ impl App {
     }
 
     /// Open the screen on a recipe. `web`: the web host (found by its bundle, #920). `ai`:
-    /// the chat the root holds (the one `ai BACKEND` works on, `fantastic-setup/root_ai`),
-    /// else any chat, with the composer focused — type and it works; with none, the set-up
-    /// page (the recipe has no model to add one with yet).
+    /// the chat the root holds, else any chat, with the composer focused — type and it works.
     fn open_recipe(&mut self, r: crate::recipe::Recipe) {
         use crate::recipe::Recipe;
         use fantastic_host::find;
@@ -297,13 +286,7 @@ impl App {
             .or(chats.first());
         let (target, focus) = match r {
             Recipe::Canvas => (at(self.of_bundle(find::WEB).first()), Focus::Panel),
-            Recipe::Ai => match at(chat) {
-                Some(i) => (Some(i), Focus::Composer),
-                None => (
-                    self.trows.iter().position(|t| t.id == SETUP_ID),
-                    Focus::Panel,
-                ),
-            },
+            Recipe::Ai => (at(chat), Focus::Composer),
             // the cell `run` made: its pane opens once it is made (`Got::RunCell`)
             Recipe::Run => {
                 if self.named.term.is_none() {
@@ -898,58 +881,6 @@ impl App {
             }
             Got::Sent { target, reply } => {
                 self.on_reply(&target, &reply);
-            }
-            Got::Backends(b) => {
-                if let Some(p) = self.panels.get_mut(SETUP_ID) {
-                    if let Some(s) = p.as_any_mut().downcast_mut::<SetupPanel>() {
-                        s.set_backends(b);
-                    }
-                }
-                self.dirty = true;
-            }
-            Got::KeyMode(m) => {
-                if let Some(p) = self.panels.get_mut(SETUP_ID) {
-                    if let Some(s) = p.as_any_mut().downcast_mut::<SetupPanel>() {
-                        s.set_key_mode(m);
-                    }
-                }
-                self.dirty = true;
-            }
-            Got::Saved(t) => {
-                if let Some(p) = self.panels.get_mut(SETUP_ID) {
-                    if let Some(s) = p.as_any_mut().downcast_mut::<SetupPanel>() {
-                        s.set_shelf(t);
-                    }
-                }
-                self.dirty = true;
-            }
-            Got::Keys(k) => {
-                if let Some(p) = self.panels.get_mut(SETUP_ID) {
-                    if let Some(s) = p.as_any_mut().downcast_mut::<SetupPanel>() {
-                        s.set_keys(k);
-                    }
-                }
-                self.dirty = true;
-            }
-            Got::Created(r) => {
-                if let Some(p) = self.panels.get_mut(SETUP_ID) {
-                    if let Some(s) = p.as_any_mut().downcast_mut::<SetupPanel>() {
-                        s.set_created(&r);
-                    }
-                }
-                // the new agent selected, its chat open, the composer ready
-                if let Ok(id) = r {
-                    self.goto(id.as_str().into());
-                }
-                self.dirty = true;
-            }
-            Got::Setup(r) => {
-                if let Some(p) = self.panels.get_mut(SETUP_ID) {
-                    if let Some(s) = p.as_any_mut().downcast_mut::<SetupPanel>() {
-                        s.set_result(r);
-                    }
-                }
-                self.dirty = true;
             }
             Got::Refused { what, err } => self.on_refusal(what, err),
         }

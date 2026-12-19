@@ -16,7 +16,6 @@ use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
 
-use crate::panel::PanelKind;
 use crate::presence::Presence;
 use crate::theme;
 use crate::ui::left::agents::tree::TreeRow;
@@ -106,9 +105,7 @@ pub fn render_rail(buf: &mut Buffer, area: Rect, rows: &[TreeRow], sel: usize) {
     for (slot, (i, r)) in rows.iter().enumerate().skip(top).take(fit).enumerate() {
         let y = area.y + rail_y(slot);
         let root = i == 0 && r.depth == 0;
-        let (colour, ink, letter) = if r.kind == PanelKind::Setup {
-            (theme::BAND, theme::MUTED, '+')
-        } else if root {
+        let (colour, ink, letter) = if root {
             (theme::ACCENT, theme::FG, 'F')
         } else {
             (
@@ -169,6 +166,7 @@ fn put(buf: &mut Buffer, x: u16, y: u16, s: &str, st: Style) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::panel::PanelKind;
 
     fn row(id: &str, depth: u8) -> TreeRow {
         TreeRow {

@@ -10,7 +10,7 @@
 //! e) a new reply finishes.
 
 use fantastic_e2e::browser::ordered_checks::{page_errors, Checks};
-use fantastic_e2e::browser::rig::Rig;
+use fantastic_e2e::browser::rig::{chat_cells, Rig};
 use fantastic_e2e::cdp::Page;
 use fantastic_e2e::mocks::{newest_message, Mock, Plan, DONE};
 use fantastic_e2e::probe::{Ctx, Probe};
@@ -21,7 +21,6 @@ use serde_json::{json, Map, Value};
 
 pub const PROBE: Probe = Probe { id: "force_send", endpoints: &[], roster: &[], run: |ctx| Box::pin(main(ctx)) };
 
-const CANVAS: &str = "canvas_root";
 const CHAT: &str = "chat_e299";
 /// How long the stub holds the first reply open after its first line.
 const HOLD: f64 = 60.0;
@@ -77,10 +76,11 @@ async fn drive(stub: &Mock, pg: &Page, r: &mut Checks, info: &mut Map<String, Va
 }
 
 async fn run(rig: &mut Rig, stub: &Mock, r: &mut Checks, info: &mut Map<String, Value>) -> Result<()> {
-    rig.init(&[], &[], false).await?;
+    // the chat and its provider (the stub) seeded as records
+    let plug = json!({"handler_module": "vllm_backend.tools", "endpoint": stub.url(), "model": "stub", "context_window": 32768, "max_tokens": 4096, "kv_slots": 4, "kv_overflow": "evict"});
+    let (cells, agents) = chat_cells(&plug, &[(CHAT, [40, 40, 480, 600])]);
+    rig.init(&cells, &agents, false).await?;
     let rp = rig.page(1400, 900, &[]).await?;
-    // made while the page is open, as E297 and E298 do
-    rig.page_call(CANVAS, CANVAS, json!({"type": "create", "record": {"id": CHAT, "handler_module": "vllm_backend.tools", "endpoint": stub.url(), "model": "stub", "context_window": 32768, "max_tokens": 4096, "kv_slots": 4, "kv_overflow": "evict"}, "meta": {"x": 40, "y": 40, "w": 480, "h": 600}})).await?;
     let res = drive(stub, &rp, r, info).await;
     let errs = page_errors(&rp.logs());
     rig.close_page(rp).await?;
@@ -94,7 +94,7 @@ async fn main(ctx: Ctx) -> Result<Outcome> {
     rig.build(&["vllm"], None).await?;
     let stub = Mock::vllm("stub").await?;
     stub.set_script(responder);
-    rig.make_home(Some(&json!({"handler_module": "vllm_backend.tools", "endpoint": stub.url(), "model": "stub", "context_window": 32768, "max_tokens": 4096, "kv_slots": 4, "kv_overflow": "evict"})), "plug")?;
+    rig.make_home()?;
     let (mut r, mut info) = (Checks::default(), Map::new());
     let res = run(&mut rig, &stub, &mut r, &mut info).await;
     rig.stop().await;

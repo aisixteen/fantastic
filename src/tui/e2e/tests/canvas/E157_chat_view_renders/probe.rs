@@ -20,7 +20,7 @@
 //! The model is the parity chat stub: each request's newest message picks the pass.
 
 use fantastic_e2e::browser::ordered_checks::{page_errors, Checks};
-use fantastic_e2e::browser::rig::Rig;
+use fantastic_e2e::browser::rig::{chat_cells, Rig};
 use fantastic_e2e::cdp::Page;
 use fantastic_e2e::mocks::{newest_message, Mock, Plan, DONE};
 use fantastic_e2e::probe::{Ctx, Probe};
@@ -90,7 +90,7 @@ fn len_of(v: &Value) -> usize {
 async fn until(pg: &Page, pred: impl Fn(&Value) -> bool, secs: f64) -> Result<Value> {
     let got = std::sync::Mutex::new(json!({}));
     pg.until_fn(secs, || async {
-        let now = Ui::new(pg).chat(0).rows().await?;
+        let now = Ui::new(pg).chat_of(MAIN).rows().await?;
         let hit = truthy(&now) && pred(&now);
         *got.lock().expect("lock") = now;
         Ok(hit)
@@ -100,34 +100,38 @@ async fn until(pg: &Page, pred: impl Fn(&Value) -> bool, secs: f64) -> Result<Va
     Ok(got)
 }
 
-/// The chat is made as the canvas makes every AI (the canvas's `create`, called as the page calls it
-/// as the page sends it: a provider and its chat), placed by the create's `meta`; its frame draws
-/// the chat bundle's renderer.
-async fn open_chat(rig: &Rig, stub: &Mock, pg: &Page, info: &mut Map<String, Value>) -> Result<()> {
-    let made = make_chat(rig, json!({"id": "chat_e157", "handler_module": "vllm_backend.tools", "endpoint": stub.url(), "model": "stub",
-        "context_window": 32768, "max_tokens": 4096, "kv_slots": 4, "kv_overflow": "evict"}), 300).await?;
-    info.insert("made".into(), made.clone());
-    if !Ui::new(pg).chat(0).wait_drawn(30.0).await? {
-        return Err(format!("the chat view never drew: {made}").into());
-    }
-    Ok(())
+/// The chat of a) to e).
+const MAIN: &str = "chat_e157";
+/// The chat of f): its calls in the `xml` form.
+const XML: &str = "chat_e157x";
+
+/// The two chats as records, each with its provider (the stub) beneath it, placed at their
+/// cells; each frame draws the chat bundle's renderer.
+fn chats(stub: &Mock) -> (Vec<Value>, Vec<(String, Value)>) {
+    let plug = json!({"handler_module": "vllm_backend.tools", "endpoint": stub.url(), "model": "stub",
+        "context_window": 32768, "max_tokens": 4096, "kv_slots": 4, "kv_overflow": "evict"});
+    let (mut cells, agents) = chat_cells(&plug, &[(MAIN, [300, 200, 440, 520]), (XML, [800, 200, 440, 520])]);
+    cells[1]["call_form"] = json!("xml");
+    (cells, agents)
 }
 
-/// The canvas's `create` of an AI from `record`, its cell placed at `x`.
-async fn make_chat(rig: &Rig, record: Value, x: i64) -> Result<Value> {
-    rig.page_call("canvas_root", "canvas_root", json!({"type": "create", "record": record, "meta": {"x": x, "y": 200, "w": 440, "h": 520}})).await
+async fn open_chat(pg: &Page) -> Result<()> {
+    if !Ui::new(pg).chat_of(MAIN).wait_drawn(30.0).await? {
+        return Err("the chat view never drew".into());
+    }
+    Ok(())
 }
 
 /// e) a message from outside the page: drawn when stored, before the held answer; then
 /// once, above the answer.
 async fn outside(rig: &Rig, stub: &Mock, pg: &Page, r: &mut Checks, info: &mut Map<String, Value>) -> Result<()> {
     let before = stub.posts();
-    let sent = rig.cell_call("chat_e157", json!({"type": "send", "text": OUTSIDE, "client_id": "outside"})).await?;
+    let sent = rig.cell_call(MAIN, json!({"type": "send", "text": OUTSIDE, "client_id": "outside"})).await?;
     info.insert("outside_sent".into(), sent);
     until(pg, |g| strings(&g["user"]).iter().any(|m| m.contains(OUTSIDE)), HOLD - 2.0).await?;
     // the stub holds the pass's answer from its arrival: the view is read once it has arrived
     let held = stub.until(|m| m.posts() > before, std::time::Duration::from_secs(3)).await;
-    let got = Ui::new(pg).chat(0).rows().await?;
+    let got = Ui::new(pg).chat_of(MAIN).rows().await?;
     info.insert("outside_early".into(), json!({"held": held, "user": got["user"], "agent": got["agent"]}));
     r.set(
         "8 a message from outside shows before its answer",
@@ -135,7 +139,7 @@ async fn outside(rig: &Rig, stub: &Mock, pg: &Page, r: &mut Checks, info: &mut M
     );
     until(pg, |g| strings(&g["agent"]).iter().any(|m| m.contains("Outside answered")), 20.0).await?;
     // the bubbles in the order the dialog draws them: the person's note once, above the answer
-    let seq = Ui::new(pg).chat(0).sequence().await?;
+    let seq = Ui::new(pg).chat_of(MAIN).sequence().await?;
     let mine: Vec<usize> = seq.iter().enumerate().filter(|(_, (role, text))| role == "user" && text.contains(OUTSIDE)).map(|(i, _)| i).collect();
     let answer_at = seq.iter().position(|(role, text)| role == "assistant" && text.contains("Outside answered"));
     let order = json!({"n": mine.len(), "at": mine.first().map_or(-1, |i| *i as i64), "answer": answer_at.map_or(-1, |i| i as i64)});
@@ -165,21 +169,18 @@ async fn streamed_and_ended(pg: &Page, id: &str, raw: &str, secs: f64) -> Result
 /// answer's words, the raw call gone, with no reload. Two passes: the first of a fresh
 /// view is drawn again anyway (its view still owes a redraw from its boot); the second
 /// is the case.
-async fn settled_xml(rig: &Rig, stub: &Mock, pg: &Page, r: &mut Checks, info: &mut Map<String, Value>) -> Result<()> {
-    let made = make_chat(rig, json!({"id": "chat_e157x", "handler_module": "vllm_backend.tools", "endpoint": stub.url(), "model": "stub",
-        "call_form": "xml", "context_window": 32768, "max_tokens": 4096, "kv_slots": 4, "kv_overflow": "evict"}), 800).await?;
-    info.insert("made_xml".into(), made.clone());
-    let xml = Ui::new(pg).chat_of("chat_e157x");
+async fn settled_xml(rig: &Rig, pg: &Page, r: &mut Checks, info: &mut Map<String, Value>) -> Result<()> {
+    let xml = Ui::new(pg).chat_of(XML);
     let drawn = xml.wait_drawn(30.0).await?;
     if !drawn {
-        return Err(format!("the xml chat view never drew: {made}").into());
+        return Err("the xml chat view never drew".into());
     }
     // what the bubbles show live, kept as they change: the raw call is seen streaming
     xml.record_agent_text(fantastic_e2e::ai::grammar::xml_close()).await?;
     xml.say("first settle xml").await?;
-    let first = streamed_and_ended(pg, "chat_e157x", &xml_first(), 25.0).await?;
+    let first = streamed_and_ended(pg, XML, &xml_first(), 25.0).await?;
     xml.say("please settle xml").await?;
-    let ended = streamed_and_ended(pg, "chat_e157x", &xml_answer(), 25.0).await?;
+    let ended = streamed_and_ended(pg, XML, &xml_answer(), 25.0).await?;
     let words = |g: &Value| {
         let agent = strings(&g["agent"]);
         agent.iter().any(|m| m.trim() == "Warmed up.") && agent.iter().any(|m| m.trim() == "All set.") && !agent.iter().any(|m| m.contains(fantastic_e2e::ai::grammar::xml_close()))
@@ -194,7 +195,7 @@ async fn settled_xml(rig: &Rig, stub: &Mock, pg: &Page, r: &mut Checks, info: &m
     .await?;
     let got = got.into_inner().expect("lock");
     let live = json!(xml.recorded().await?);
-    let hist = rig.cell_call("chat_e157x", json!({"type": "history"})).await?;
+    let hist = rig.cell_call(XML, json!({"type": "history"})).await?;
     let rows: Vec<Value> = hist["rows"].as_array().cloned().unwrap_or_default().iter().map(|x| json!([x["id"], x["role"], x["kind"], x["head"]])).collect();
     info.insert("history_xml".into(), json!(rows));
     info.insert("xml_settled".into(), json!({"first": first, "ended": ended, "view": got, "live_raw": live}));
@@ -206,11 +207,11 @@ async fn settled_xml(rig: &Rig, stub: &Mock, pg: &Page, r: &mut Checks, info: &m
 }
 
 async fn drive(rig: &Rig, stub: &Mock, pg: &Page, r: &mut Checks, info: &mut Map<String, Value>) -> Result<()> {
-    open_chat(rig, stub, pg, info).await?;
+    open_chat(pg).await?;
     let got = until(pg, |g| truthy(&g["name"]), 25.0).await?;
     info.insert("head".into(), json!({"name": got["name"]}));
     r.set("1 the view draws, header names the chat", truthy(&got["name"]));
-    let chat = Ui::new(pg).chat(0);
+    let chat = Ui::new(pg).chat_of(MAIN);
     chat.say("hello there").await?;
     let got = until(pg, |g| strings(&g["agent"]).iter().any(|m| m.contains("Both calls are back")) && truthy(&g["tools"]), 25.0).await?;
     info.insert("pass1".into(), got.clone());
@@ -251,11 +252,11 @@ async fn drive(rig: &Rig, stub: &Mock, pg: &Page, r: &mut Checks, info: &mut Map
             && !strings(&got["user"]).iter().any(|m| m.contains("[reply to"))
             && strings(&got["agent"]).iter().any(|m| m.contains("Both calls are back")),
     );
-    let hist = rig.cell_call("chat_e157", json!({"type": "history"})).await?;
+    let hist = rig.cell_call(MAIN, json!({"type": "history"})).await?;
     let rows: Vec<Value> = hist["rows"].as_array().cloned().unwrap_or_default().iter().map(|x| json!([x["role"], x["kind"], x["head"]])).collect();
     info.insert("history".into(), json!(rows));
     outside(rig, stub, pg, r, info).await?;
-    settled_xml(rig, stub, pg, r, info).await?;
+    settled_xml(rig, pg, r, info).await?;
     let errs = page_errors(&pg.logs());
     r.set("11 no page error", errs.is_empty());
     info.insert("page_errors".into(), json!(errs));
@@ -263,7 +264,8 @@ async fn drive(rig: &Rig, stub: &Mock, pg: &Page, r: &mut Checks, info: &mut Map
 }
 
 async fn run(rig: &mut Rig, stub: &Mock, r: &mut Checks, info: &mut Map<String, Value>) -> Result<()> {
-    rig.init(&[], &[], false).await?;
+    let (cells, agents) = chats(stub);
+    rig.init(&cells, &agents, false).await?;
     let rp = rig.page(1600, 1000, &[]).await?;
     let res = drive(rig, stub, &rp, r, info).await;
     rig.close_page(rp).await?;
@@ -275,10 +277,7 @@ async fn main(ctx: Ctx) -> Result<Outcome> {
     rig.build(&["vllm"], None).await?;
     let stub = Mock::vllm("stub").await?;
     stub.set_script(responder);
-    rig.make_home(
-        Some(&json!({"handler_module": "vllm_backend.tools", "endpoint": stub.url(), "model": "stub", "context_window": 32768, "max_tokens": 4096, "kv_slots": 4, "kv_overflow": "evict"})),
-        "plug",
-    )?;
+    rig.make_home()?;
     let (mut r, mut info) = (Checks::default(), Map::new());
     let res = run(&mut rig, &stub, &mut r, &mut info).await;
     rig.stop().await;

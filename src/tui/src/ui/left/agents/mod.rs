@@ -14,9 +14,6 @@ use ratatui::layout::Rect;
 use ratatui::Frame;
 
 use crate::app::{App, Focus};
-use crate::panel::setup::SETUP_ID;
-use crate::panel::PanelKind;
-use crate::presence::Presence;
 use crate::ui::layout::TREE_W;
 use side::SideView;
 use tree::TreeRow;
@@ -32,7 +29,7 @@ pub fn width(app: &App) -> u16 {
 }
 
 /// The list's rows in its current look, and how many plumbing agents FLAT folds into
-/// `+ N system`. The set-up row ("add an ai agent") comes last while no filter is on.
+/// `+ N system`.
 #[must_use]
 pub fn rows(app: &App) -> (Vec<TreeRow>, usize) {
     let mut out = tree::flatten(&tree::Src {
@@ -66,19 +63,6 @@ pub fn rows(app: &App) -> (Vec<TreeRow>, usize) {
         });
         out = rows;
         folded = n;
-    }
-    // THE SET-UP ROW, last: how a new ai agent gets written.
-    if app.filter.is_none() && !out.is_empty() {
-        out.push(TreeRow {
-            id: SETUP_ID.into(),
-            depth: 1,
-            label: "add an ai agent".into(),
-            kind: PanelKind::Setup,
-            live: false,
-            has_children: false,
-            collapsed: false,
-            presence: Presence::Idle,
-        });
     }
     (out, folded)
 }
@@ -280,10 +264,9 @@ mod tests {
     }
 
     #[test]
-    fn the_set_up_row_comes_last_and_a_filter_drops_it() {
+    fn the_list_shows_its_own_agent_and_a_filter_narrows_it() {
         let mut app = crate::ui::frame::tests::app();
         let (all, _) = rows(&app);
-        assert_eq!(all.last().map(|r| r.id.as_str()), Some(SETUP_ID));
         assert!(
             all.iter().any(|r| r.id == "agents"),
             "the list shows its own agent too"
@@ -296,10 +279,7 @@ mod tests {
         );
         app.tree = None;
         app.filter = None;
-        assert!(
-            rows(&app).0.is_empty(),
-            "no tree read yet: no rows, no set-up row"
-        );
+        assert!(rows(&app).0.is_empty(), "no tree read yet: no rows");
     }
 
     #[test]

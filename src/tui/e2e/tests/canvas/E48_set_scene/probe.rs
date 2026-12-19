@@ -36,8 +36,7 @@ async fn main(ctx: Ctx) -> Result<Outcome> {
         return Ok(rig.finish(false, &why));
     }
     rig.build(&[], None).await?;
-    let record = rig.plug_record();
-    rig.make_home(Some(&record), "plug")?;
+    rig.make_home()?;
     // the AI's line to pick the background (the canvas holds its cap)
     rig.init_with_chat((250, 300), &json!({BACKGROUND: {"update": [BACKGROUND]}}), &[], &[]).await?;
 

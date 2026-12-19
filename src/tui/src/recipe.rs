@@ -1,5 +1,5 @@
 //! THE COMMAND LINE:
-//! `fantastic [canvas [--port N] [--host ADDR] | --headless [--port N] [--host ADDR]] [--statedir DIR] [--workdir DIR] [ai [BACKEND FLAGS…]] [run COMMAND [ARGS…]]`.
+//! `fantastic [canvas [--port N] [--host ADDR] | --headless [--port N] [--host ADDR]] [--statedir DIR] [--workdir DIR] [ai] [run COMMAND [ARGS…]]`.
 //!
 //! TWO FOLDERS: `--statedir DIR` is the kernel's state folder (default
 //! `<workdir>/.fantastic`); `--workdir DIR` is where it works (default the current
@@ -8,25 +8,18 @@
 //! A RECIPE is a word that names agents. It ADDS them to the kernel only if they
 //! are missing — a recipe already applied adds nothing — and RUNS them. The
 //! terminal UI is the default unless `canvas` or `--headless` is named; the
-//! screen opens on the LAST recipe named (`fantastic ai vllm -p 1 run htop`
-//! runs both and shows the terminal). Every recipe works without `canvas` (the
-//! terminal UI is then the only View).
+//! screen opens on the LAST recipe named (`fantastic ai run htop` runs the
+//! terminal and shows it). Every recipe works without `canvas` (the terminal UI
+//! is then the only View). AI agents and their keys come from records (yaml) and
+//! plain verbs; no recipe makes one.
 //!
 //! | recipe | adds (if missing) | shows |
 //! |--------|-------------------|-------|
 //! | `canvas` | `web` (the HTTP host), the canvas (`canvas_page`, `canvas_ws` + its helpers) | `web`, and serves the canvas |
-//! | `ai` | with a BACKEND: the chat the root holds (found by its bundle, else `ai`, made) on it (`fantastic-setup/root_ai`) — made, re-pointed, or switched to a new backend | that chat, composer focused; with none, the set-up page |
+//! | `ai` | nothing | the chat the root holds (found by its bundle), else any chat, composer focused |
 //! | `run COMMAND [ARGS…]` | a terminal running exactly that command, from `$PATH`, as is (`kern/terminal`) — the user's own program at their discretion | the terminal (with `canvas`: a terminal cell) |
 //!
-//! `ai` BACKENDS (the word names the server it talks to):
-//! - `vllm -p PORT [--host H] [--kv-overflow evict|reject]` — the rest is read from the server
-//! - `ollama -p PORT [--host H]` — the rest is read from the server
-//! - `openai --model M --endpoint URL` — any OpenAI-compatible `/chat/completions` server (`openai_backend`, raw text); both named
-//! - `responses --model M [--endpoint URL]` — the endpoint is OpenAI's Responses API unless named; the key is the one stored for it
-//! - `anthropic --model M [--endpoint URL]` — the endpoint is Anthropic's Messages API unless named; a stored key is used when there is one
-//!
-//! `--host` is `127.0.0.1` and `--kv-overflow` `evict` unless named. `run` takes
-//! EVERY word after it (the command's own flags included).
+//! `run` takes EVERY word after it (the command's own flags included).
 //!
 //! `canvas` IS HEADLESS (owner, 2026-10-15): no terminal UI — the browser is
 //! its View — and the kernel's message stream goes to stdout. `--headless`: the
@@ -43,8 +36,6 @@
 
 use std::path::PathBuf;
 
-use fantastic_setup::root_ai::Backend;
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Recipe {
     Canvas,
@@ -59,8 +50,6 @@ pub struct Opts {
     /// `--host ADDR`: the address the canvas's `web` binds (recorded like `port`).
     pub bind: Option<String>,
     pub headless: bool,
-    /// `ai BACKEND …`: the backend a chat is pointed at.
-    pub ai: Option<Backend>,
     /// `run COMMAND [ARGS…]`: the argv, as typed.
     pub run: Option<Vec<String>>,
     /// `--statedir DIR`: the state folder (default `<workdir>/.fantastic`).
@@ -80,7 +69,7 @@ impl Opts {
     }
 }
 
-const USAGE: &str = "run `fantastic [canvas [--port N] [--host ADDR] | --headless [--port N] [--host ADDR]] [--statedir DIR] [--workdir DIR] [ai [vllm|ollama|openai|responses|anthropic …]] [run COMMAND …]`, `fantastic mcp [--statedir DIR] [--workdir DIR]` or `fantastic send [--statedir DIR] <item>`";
+const USAGE: &str = "run `fantastic [canvas [--port N] [--host ADDR] | --headless [--port N] [--host ADDR]] [--statedir DIR] [--workdir DIR] [ai] [run COMMAND …]`, `fantastic mcp [--statedir DIR] [--workdir DIR]` or `fantastic send [--statedir DIR] <item>`";
 
 /// `--port` (or `flag`): a port number 1..65535; the error names `flag` and the value.
 pub fn port_of(v: &str, flag: &str) -> Result<u16, String> {
@@ -99,93 +88,12 @@ pub fn bind_of(v: &str) -> Result<String, String> {
         .map_err(|_| format!("--host must be an IP address, got `{v}`"))
 }
 
-/// The flags after `ai BACKEND`, up to the next recipe word.
-#[derive(Default)]
-struct AiFlags {
-    port: Option<u16>,
-    host: Option<String>,
-    overflow: Option<String>,
-    model: Option<String>,
-    endpoint: Option<String>,
-}
-
-fn backend(word: &str, f: AiFlags) -> Result<Backend, String> {
-    let host = f.host.clone().unwrap_or_else(|| "127.0.0.1".into());
-    let only = |allowed: &[&str]| -> Result<(), String> {
-        let given = [
-            ("-p", f.port.is_some()),
-            ("--host", f.host.is_some()),
-            ("--kv-overflow", f.overflow.is_some()),
-            ("--model", f.model.is_some()),
-            ("--endpoint", f.endpoint.is_some()),
-        ];
-        match given.iter().find(|(n, set)| *set && !allowed.contains(n)) {
-            Some((n, _)) => Err(format!("`ai {word}` does not take {n}")),
-            None => Ok(()),
-        }
-    };
-    match word {
-        "vllm" => {
-            only(&["-p", "--host", "--kv-overflow"])?;
-            let port = f.port.ok_or("`ai vllm` needs -p <the server's port>")?;
-            Ok(Backend::Vllm {
-                host,
-                port,
-                kv_overflow: f.overflow.unwrap_or_else(|| "evict".into()),
-            })
-        }
-        "ollama" => {
-            only(&["-p", "--host"])?;
-            let port = f.port.ok_or("`ai ollama` needs -p <the server's port>")?;
-            Ok(Backend::Ollama { host, port })
-        }
-        "responses" => {
-            only(&["--model", "--endpoint"])?;
-            let model = f
-                .model
-                .ok_or("`ai responses` needs --model <the model name>")?;
-            Ok(Backend::Responses {
-                endpoint: f
-                    .endpoint
-                    .unwrap_or_else(|| fantastic_setup::root_ai::RESPONSES_ENDPOINT.into()),
-                model,
-            })
-        }
-        "openai" => {
-            only(&["--model", "--endpoint"])?;
-            let model = f
-                .model
-                .ok_or("`ai openai` needs --model <the model name>")?;
-            let endpoint = f
-                .endpoint
-                .ok_or("`ai openai` needs --endpoint <the server's /v1 URL>")?;
-            Ok(Backend::OpenAi { endpoint, model })
-        }
-        "anthropic" => {
-            only(&["--model", "--endpoint"])?;
-            let model = f
-                .model
-                .ok_or("`ai anthropic` needs --model <the model name>")?;
-            Ok(Backend::Anthropic {
-                endpoint: f
-                    .endpoint
-                    .unwrap_or_else(|| fantastic_setup::root_ai::ANTHROPIC_ENDPOINT.into()),
-                model,
-            })
-        }
-        other => Err(format!(
-            "`ai` takes vllm, ollama, openai, responses or anthropic, got `{other}`"
-        )),
-    }
-}
-
 pub fn parse(args: &[String]) -> Result<Opts, String> {
     let mut o = Opts {
         recipes: Vec::new(),
         port: None,
         bind: None,
         headless: false,
-        ai: None,
         run: None,
         statedir: None,
         workdir: None,
@@ -210,59 +118,7 @@ pub fn parse(args: &[String]) -> Result<Opts, String> {
                 o.workdir = Some(PathBuf::from(next(&mut i, "--workdir needs a folder")?))
             }
             "canvas" => push(&mut o.recipes, Recipe::Canvas),
-            "ai" => {
-                push(&mut o.recipes, Recipe::Ai);
-                let word = match args.get(i + 1).map(String::as_str) {
-                    Some(w @ ("vllm" | "ollama" | "openai" | "responses" | "anthropic")) => {
-                        w.to_string()
-                    }
-                    Some(w) if !w.starts_with('-') && !matches!(w, "canvas" | "run" | "ai") => {
-                        return Err(format!(
-                            "`ai` takes vllm, ollama, openai, responses or anthropic, got `{w}`"
-                        ))
-                    }
-                    _ => {
-                        i += 1;
-                        continue;
-                    }
-                };
-                i += 1;
-                let mut f = AiFlags::default();
-                while let Some(flag) = args.get(i + 1).map(String::as_str) {
-                    match flag {
-                        "-p" => {
-                            i += 1;
-                            f.port =
-                                Some(port_of(&next(&mut i, "-p needs the server's port")?, "-p")?);
-                        }
-                        "--host" => {
-                            i += 1;
-                            f.host = Some(next(&mut i, "--host needs the server's host")?);
-                        }
-                        "--kv-overflow" => {
-                            i += 1;
-                            match next(&mut i, "--kv-overflow is evict or reject")?.as_str() {
-                                k @ ("evict" | "reject") => f.overflow = Some(k.to_string()),
-                                other => {
-                                    return Err(format!(
-                                        "--kv-overflow is evict or reject, got `{other}`"
-                                    ))
-                                }
-                            }
-                        }
-                        "--model" => {
-                            i += 1;
-                            f.model = Some(next(&mut i, "--model needs the model name")?);
-                        }
-                        "--endpoint" => {
-                            i += 1;
-                            f.endpoint = Some(next(&mut i, "--endpoint needs a URL")?);
-                        }
-                        _ => break,
-                    }
-                }
-                o.ai = Some(backend(&word, f)?);
-            }
+            "ai" => push(&mut o.recipes, Recipe::Ai),
             "run" => {
                 push(&mut o.recipes, Recipe::Run);
                 let argv: Vec<String> = args[i + 1..].to_vec();
@@ -321,10 +177,7 @@ mod tests {
         let o = p("canvas ai").unwrap();
         assert_eq!(o.recipes, vec![Recipe::Canvas, Recipe::Ai]);
         assert_eq!(o.shows(), Some(Recipe::Ai));
-        assert!(
-            o.canvas() && o.headless && o.ai.is_none(),
-            "the canvas runs headless"
-        );
+        assert!(o.canvas() && o.headless, "the canvas runs headless");
         assert_eq!(p("ai canvas").unwrap().shows(), Some(Recipe::Canvas));
         assert_eq!(
             p("canvas ai canvas").unwrap().recipes,
@@ -434,84 +287,6 @@ mod tests {
             "a name is not an address"
         );
         assert!(p("canvas --host 0.0.0.0.1").is_err());
-    }
-
-    #[test]
-    fn ai_backends_with_or_without_canvas() {
-        let v = p("ai vllm -p 10000").unwrap();
-        assert!(!v.canvas());
-        assert_eq!(
-            v.ai,
-            Some(Backend::Vllm {
-                host: "127.0.0.1".into(),
-                port: 10000,
-                kv_overflow: "evict".into()
-            })
-        );
-        assert_eq!(
-            p("canvas ai vllm -p 1 --host h --kv-overflow reject")
-                .unwrap()
-                .ai,
-            Some(Backend::Vllm {
-                host: "h".into(),
-                port: 1,
-                kv_overflow: "reject".into()
-            })
-        );
-        assert_eq!(
-            p("ai ollama -p 11434").unwrap().ai,
-            Some(Backend::Ollama {
-                host: "127.0.0.1".into(),
-                port: 11434
-            })
-        );
-        assert_eq!(
-            p("ai openai --model m --endpoint http://h:8090/v1")
-                .unwrap()
-                .ai,
-            Some(Backend::OpenAi {
-                endpoint: "http://h:8090/v1".into(),
-                model: "m".into()
-            })
-        );
-        assert!(p("ai openai --model m").unwrap_err().contains("--endpoint"));
-        assert_eq!(
-            p("ai responses --model m").unwrap().ai,
-            Some(Backend::Responses {
-                endpoint: fantastic_setup::root_ai::RESPONSES_ENDPOINT.into(),
-                model: "m".into()
-            })
-        );
-        assert_eq!(
-            p("ai responses --model m --endpoint https://x/v1/responses")
-                .unwrap()
-                .ai,
-            Some(Backend::Responses {
-                endpoint: "https://x/v1/responses".into(),
-                model: "m".into()
-            })
-        );
-        assert!(p("ai vllm").is_err(), "no port is refused, never guessed");
-        assert!(p("ai responses").is_err(), "no model is refused");
-        assert_eq!(
-            p("ai anthropic --model m").unwrap().ai,
-            Some(Backend::Anthropic {
-                endpoint: fantastic_setup::root_ai::ANTHROPIC_ENDPOINT.into(),
-                model: "m".into()
-            })
-        );
-        assert!(p("ai anthropic").is_err(), "no model is refused");
-        assert!(p("ai openai").is_err());
-        assert!(
-            p("ai vllm -p 1 --model m").is_err(),
-            "a flag the backend does not take is refused"
-        );
-        assert!(p("ai vllm -p 1 --kv-overflow drop").is_err());
-        assert_eq!(
-            p("ai vllm -p 1 canvas").unwrap().recipes,
-            vec![Recipe::Ai, Recipe::Canvas],
-            "flags end at the next recipe"
-        );
     }
 
     #[test]

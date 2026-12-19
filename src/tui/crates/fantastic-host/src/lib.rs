@@ -6,7 +6,7 @@
 //! handler runs here, [`Host::asker_then`] for whoever asked for the running verb. The
 //! ack comes at once and the rest of the work runs in the continuation with the settle.
 //!
-//! A library, so a bundle crate (the canvas backend, the set-up flows) calls the kernel
+//! A library, so a bundle crate (the canvas backend) calls the kernel
 //! the same way the shell does without living in the shell. Booting the kernel (the
 //! bundle registry, the blueprint's root fields, the web host) stays the shell's:
 //! `fantastic_tui::kern::host::boot` builds a [`Host`] from these parts.

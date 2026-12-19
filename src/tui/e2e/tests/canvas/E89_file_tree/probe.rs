@@ -213,7 +213,7 @@ async fn main(ctx: Ctx) -> Result<Outcome> {
     let mut rig = Rig::new(&ctx.dir, false)?;
     rig.page_hook = true;
     rig.build(&[], None).await?;
-    rig.make_home(None, "plug")?;
+    rig.make_home()?;
     let (src, docs) = (rig.proj.join("src"), rig.proj.join("docs"));
     std::fs::create_dir_all(&src)?;
     std::fs::create_dir_all(&docs)?;

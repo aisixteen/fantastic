@@ -11,9 +11,7 @@
 
 pub mod generic;
 pub mod ratatui_panel;
-pub mod setup;
 pub mod terminal;
-pub mod wizard;
 
 use serde_json::Value;
 
@@ -26,8 +24,6 @@ pub enum PanelKind {
     Terminal,
     /// Anything else: reflect plus verb entry.
     Generic,
-    /// Not an agent: the page that writes a new ai agent's record.
-    Setup,
     /// Any agent that ships a ratatui view: blocks drawn from data.
     Ratatui,
 }
@@ -51,7 +47,6 @@ impl PanelKind {
         match self {
             PanelKind::Terminal => "terminal",
             PanelKind::Generic => "agent",
-            PanelKind::Setup => "setup",
             PanelKind::Ratatui => "ratatui",
         }
     }
@@ -161,7 +156,6 @@ pub fn make(kind: PanelKind, agent: &AgentId, client: &str) -> Box<dyn Panel> {
     match kind {
         PanelKind::Terminal => Box::new(terminal::TerminalPanel::new(agent.clone())),
         PanelKind::Generic => Box::new(generic::GenericPanel::new(agent.clone())),
-        PanelKind::Setup => Box::new(setup::SetupPanel::new()),
         PanelKind::Ratatui => Box::new(ratatui_panel::RatatuiPanel::new(agent.clone(), client)),
     }
 }
@@ -204,12 +198,7 @@ mod tests {
     fn make_builds_a_panel_of_the_requested_kind() {
         let a: AgentId = "x".into();
         let mut labels = std::collections::HashSet::new();
-        for k in [
-            PanelKind::Terminal,
-            PanelKind::Generic,
-            PanelKind::Setup,
-            PanelKind::Ratatui,
-        ] {
+        for k in [PanelKind::Terminal, PanelKind::Generic, PanelKind::Ratatui] {
             assert_eq!(make(k, &a, "me_tab").kind(), k);
             assert!(labels.insert(k.label()), "{}", k.label());
         }

@@ -13,7 +13,7 @@
 //! mode and the list rows, not the frames.
 
 use fantastic_e2e::browser::ordered_checks::{page_errors, Checks};
-use fantastic_e2e::browser::rig::Rig;
+use fantastic_e2e::browser::rig::{chat_cells, idle_plug, Rig};
 use fantastic_e2e::cdp::Page;
 use fantastic_e2e::probe::{Ctx, Probe};
 use fantastic_e2e::ui::Ui;
@@ -66,29 +66,10 @@ async fn body(rig: &mut Rig, pg: &Page, r: &mut Checks, info: &mut Map<String, V
 }
 
 async fn run(rig: &mut Rig, r: &mut Checks, info: &mut Map<String, Value>, test: &str) -> Result<()> {
-    let made = rig
-        .page_call(
-            "canvas_root",
-            "canvas_root",
-            json!({"type": "create", "record": {"id": "a", "handler_module": "vllm_backend.tools", "endpoint": "http://127.0.0.1:9", "model": "none",
-                "context_window": 32768, "max_tokens": 4096, "kv_slots": 4, "kv_overflow": "evict"}, "meta": {"x": 40, "y": 40, "w": 520, "h": 360}}),
-        )
-        .await?;
-    if made.get("error").is_some() {
-        return Err(format!("could not make a: {made}").into());
-    }
-    // a second chat: the click of check 4 needs another chat row (a non-chat row is no cell the canvas can load)
-    let made_b = rig
-        .page_call(
-            "canvas_root",
-            "canvas_root",
-            json!({"type": "create", "record": {"id": "b", "handler_module": "vllm_backend.tools", "endpoint": "http://127.0.0.1:9", "model": "none",
-                "context_window": 32768, "max_tokens": 4096, "kv_slots": 4, "kv_overflow": "evict"}, "meta": {"x": 600, "y": 40, "w": 520, "h": 360}}),
-        )
-        .await?;
-    if made_b.get("error").is_some() {
-        return Err(format!("could not make b: {made_b}").into());
-    }
+    // chat `a`, seeded as records (a provider that is never asked), and a second chat `b`: the
+    // click of check 4 needs another chat row (a non-chat row is no cell the canvas can load)
+    let (cells, agents) = chat_cells(&idle_plug(), &[("a", [40, 40, 520, 360]), ("b", [600, 40, 520, 360])]);
+    rig.init(&cells, &agents, false).await?;
     let peer = rig.page_call("canvas_root", "canvas_root", json!({"type": "new_canvas", "name": "second"})).await?;
     if peer["id"].as_str() != Some(PEER) {
         return Err(format!("no peer canvas: {peer}").into());
@@ -117,8 +98,7 @@ async fn main(ctx: Ctx) -> Result<Outcome> {
     rig.view = None;
     rig.page_hook = true;
     rig.build(&[], None).await?;
-    rig.make_home(None, "plug")?;
-    rig.init(&[], &[], false).await?;
+    rig.make_home()?;
     let (mut r, mut info) = (Checks::default(), Map::new());
     let test = ctx.dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let res = run(&mut rig, &mut r, &mut info, &test).await;

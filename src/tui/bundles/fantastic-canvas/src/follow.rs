@@ -19,10 +19,10 @@ use fantastic_kernel::{AgentId, Kernel};
 use futures_util::FutureExt;
 use serde_json::{json, Map, Value};
 
+use super::by::to_kernel;
 use super::state::{self, Doc, Place};
 use super::By;
 use fantastic_host::Host;
-use fantastic_setup::ai::to_kernel;
 
 /// The events a canvas emits on its own inbox (bundle data, read by the page).
 pub const FRAME: &str = "frame";

@@ -8,7 +8,7 @@
 //! c) after each, the person's message is drawn once and the answer is drawn.
 
 use fantastic_e2e::browser::ordered_checks::{page_errors, Checks};
-use fantastic_e2e::browser::rig::Rig;
+use fantastic_e2e::browser::rig::{chat_cells, Rig};
 use fantastic_e2e::cdp::Page;
 use fantastic_e2e::mocks::{Mock, Plan, DONE};
 use fantastic_e2e::probe::{Ctx, Probe};
@@ -69,8 +69,6 @@ async fn variant(rig: &Rig, pg: &Page, r: &mut Checks, info: &mut Map<String, Va
     PASS.store(0, Ordering::SeqCst);
     let id = format!("chat_{name}");
     *CHAT.lock().expect("lock") = id.clone();
-    let endpoint = ENDPOINT.lock().expect("lock").clone();
-    rig.page_call(CANVAS, CANVAS, json!({"type": "create", "record": {"id": id, "handler_module": "vllm_backend.tools", "endpoint": endpoint, "model": "stub", "context_window": 32768, "max_tokens": 4096, "kv_slots": 4, "kv_overflow": "evict"}, "meta": {"x": 300, "y": 200, "w": 440, "h": 520}})).await?;
     let ui = Ui::new(pg);
     let chat = ui.chat_of(&id);
     ui.expect("the chat drew", 30.0, || async { chat.drawn().await }).await?;
@@ -113,7 +111,11 @@ async fn variant(rig: &Rig, pg: &Page, r: &mut Checks, info: &mut Map<String, Va
 }
 
 async fn run(rig: &mut Rig, r: &mut Checks, info: &mut Map<String, Value>) -> Result<()> {
-    rig.init(&[], &[], false).await?;
+    // a chat per variant, seeded as records with its provider at the stub
+    let endpoint = ENDPOINT.lock().expect("lock").clone();
+    let plug = json!({"handler_module": "vllm_backend.tools", "endpoint": endpoint, "model": "stub", "context_window": 32768, "max_tokens": 4096, "kv_slots": 4, "kv_overflow": "evict"});
+    let (cells, agents) = chat_cells(&plug, &[("chat_cut", [300, 200, 440, 520]), ("chat_dropped", [300, 200, 440, 520])]);
+    rig.init(&cells, &agents, false).await?;
     let rp = rig.page(1600, 1000, &[]).await?;
     let mut res: Result<()> = Ok(());
     for (name, cut) in [("cut", true), ("dropped", false)] {
@@ -134,7 +136,7 @@ async fn main(ctx: Ctx) -> Result<Outcome> {
     rig.build(&["vllm"], None).await?;
     let stub = Mock::vllm("stub").await?;
     stub.set_script(responder);
-    rig.make_home(Some(&json!({"handler_module": "vllm_backend.tools", "endpoint": stub.url(), "model": "stub", "context_window": 32768, "max_tokens": 4096, "kv_slots": 4, "kv_overflow": "evict"})), "plug")?;
+    rig.make_home()?;
     *ENDPOINT.lock().expect("lock") = stub.url();
     let (mut r, mut info) = (Checks::default(), Map::new());
     let res = run(&mut rig, &mut r, &mut info).await;

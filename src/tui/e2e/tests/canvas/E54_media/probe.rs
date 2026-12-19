@@ -51,7 +51,7 @@ async fn drive(rig: &mut Rig) -> Result<Vec<Value>> {
 async fn main(ctx: Ctx) -> Result<Outcome> {
     let mut rig = Rig::new(&ctx.dir, false)?;
     rig.build(&[], None).await?;
-    rig.make_home(None, "plug")?;
+    rig.make_home()?;
     std::fs::create_dir(rig.proj.join("media"))?;
     let clip = rig.proj.join("media").join("clip.webm");
     let ff = tokio::process::Command::new("ffmpeg")

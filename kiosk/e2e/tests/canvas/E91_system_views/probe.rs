@@ -277,7 +277,7 @@ async fn main(ctx: Ctx) -> Result<Outcome> {
     }
     let mut rig = Rig::new(&ctx.dir, false)?;
     rig.build(&[], None).await?;
-    rig.make_home(None, "plug")?;
+    rig.make_home()?;
     let cells: Vec<Value> = IDS
         .iter()
         .enumerate()

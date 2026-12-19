@@ -74,9 +74,7 @@ kernel session) · a cell's `bytes` body arrives as raw bytes over the bridge
 (decoded now) · `to` is ai_core's routing tag (`wire` takes sender/receiver) ·
 the AI needs the canvas verbs on page cells (operand gating) · the background's
 contract stated + compiled before it is stored · the AI cell's button stayed
-on "stop" after an answer (so Send interrupted) · the set-up form forgot its
-fields after a write (so no saved set-up could be saved) · saved set-ups were checked
-as full agent records (demanding `memory_store_id`).
+on "stop" after an answer (so Send interrupted).
 Harness lessons: evidence from the host stream and the records, not the cell's
 tool lines; a "thinking" bubble or a busy phase pill is never "done"; untrusted
 panels render SANDBOXED — out-of-process frames, reached as CDP targets.

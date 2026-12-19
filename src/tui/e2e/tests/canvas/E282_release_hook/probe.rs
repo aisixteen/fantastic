@@ -106,7 +106,7 @@ async fn debug(pg: &Page, r: &mut Checks, info: &mut Map<String, Value>) -> Resu
 async fn run(rig: &mut Rig, r: &mut Checks, info: &mut Map<String, Value>) -> Result<()> {
     let release_bin = binary(rig, "release").await?;
     let debug_bin = binary(rig, "debug").await?;
-    rig.make_home(None, "plug")?;
+    rig.make_home()?;
     rig.binary = release_bin;
     rig.init(&[], &[], false).await?;
     let rp = rig.page(1400, 900, &[]).await?;

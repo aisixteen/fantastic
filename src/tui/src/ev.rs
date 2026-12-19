@@ -28,10 +28,9 @@ pub enum Ev {
     /// runner could not attribute. It lands in the note list like any other
     /// failure.
     Note(String),
-    /// A boot step the command line asked for (`ai BACKEND …`, `run COMMAND…`) came to its
-    /// end: said by the ViewModel, which stops the run when it failed.
+    /// The boot step the command line asked for (`run COMMAND…`) came to its end: said by
+    /// the ViewModel, which stops the run when it failed.
     Boot {
-        step: BootStep,
         result: Result<String, String>,
     },
     /// The `web` boot settled (#920: the boot does not wait for it): the canvas's URLs when
@@ -50,15 +49,6 @@ impl std::fmt::Debug for Started {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "Started({})", self.0.root)
     }
-}
-
-/// Which boot step a [`Ev::Boot`] is.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum BootStep {
-    /// `ai BACKEND …`: the root AI.
-    Ai,
-    /// `run COMMAND…`: the command in the terminal or a canvas cell.
-    Run,
 }
 
 /// What the kernel pushes at this shell while it runs. Both of these are FACTS
@@ -129,20 +119,6 @@ pub enum Got {
         target: AgentId,
         reply: Value,
     },
-    /// The backends this build links.
-    Backends(Vec<fantastic_setup::setup::Backend>),
-    /// Where provider keys are kept: the mode (`None` until chosen) and where
-    /// that is, in words — or why it cannot be read.
-    KeyMode(Result<(Option<String>, String), String>),
-    /// The user's saved set-ups, or why they cannot be read.
-    Saved(Result<fantastic_setup::saved::Shelf, String>),
-    /// What the set-up page's last act came to (a saved edit, a default).
-    Setup(Result<String, String>),
-    /// The stored keys' refs and hosts (never values), for the set-up page.
-    Keys(Result<Vec<(String, String)>, String>),
-    /// The set-up page made an AI agent: its id (selected, its chat opened) —
-    /// or why not.
-    Created(Result<String, String>),
     /// A REFUSAL IS DATA. The kernel's `{"error":…,"reason":…}` is not an
     /// exception to swallow — it is the answer, and it renders where the request
     /// was made so the human sees which grant is missing.
@@ -163,7 +139,7 @@ pub enum What {
     Rows,
     Reflect,
     Send,
-    /// The shell's own housekeeping (terminals, keys, set-ups).
+    /// The shell's own housekeeping (terminals).
     Act,
 }
 
@@ -232,38 +208,6 @@ pub enum Cmd {
         cols: u16,
         rows: u16,
     },
-    /// The backends this build links, for the set-up page.
-    Backends,
-    /// Where provider keys are kept (`fantastic-setup/keys`).
-    KeyMode,
-    /// The stored keys' refs (`fantastic-setup/keys`), for the set-up page's key choice.
-    Keys,
-    /// The user's saved set-ups (`fantastic-setup/saved`).
-    Saved,
-    /// Make saved set-up `name` the default for new AI agents; `None` clears it.
-    Prefer {
-        name: Option<String>,
-    },
-    /// THE WIZARD (`fantastic-setup/wizard`): a NEW provider's details → its key, saved
-    /// set-up `name`, and an AI agent from it.
-    WizardCreate {
-        name: String,
-        module: String,
-        /// field texts by name (`endpoint`, `model`, the backend's own)
-        texts: serde_json::Map<String, Value>,
-        key: Option<fantastic_setup::wizard::KeyIn>,
-    },
-    /// An AI agent from saved set-up `name`.
-    WizardFromSaved {
-        name: String,
-    },
-    /// Saved set-up `name`'s fields rewritten (and a key, when pasted).
-    WizardSaveEdit {
-        name: String,
-        module: String,
-        texts: serde_json::Map<String, Value>,
-        key: Option<fantastic_setup::wizard::KeyIn>,
-    },
     Quit,
 }
 
@@ -281,10 +225,6 @@ impl Cmd {
             Cmd::Watch(_) | Cmd::Subscribe { .. } | Cmd::Quit => What::Ps,
             Cmd::Stream { .. } => What::Send,
             Cmd::OpenTerminal { .. } => What::Act,
-            Cmd::Backends | Cmd::Keys | Cmd::KeyMode | Cmd::Saved | Cmd::Prefer { .. } => What::Act,
-            Cmd::WizardCreate { .. } | Cmd::WizardFromSaved { .. } | Cmd::WizardSaveEdit { .. } => {
-                What::Act
-            }
         }
     }
 

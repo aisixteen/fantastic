@@ -51,7 +51,7 @@ pub fn canvases(h: &Host) -> Vec<String> {
 /// `canvas.tools` makes none. Returns its node id. A name taken anywhere is refused.
 pub async fn new_canvas(
     h: &Host,
-    by: &fantastic_setup::ai::By,
+    by: &super::By,
     parent: &str,
     name: &str,
     done: Done<Result<String, String>>,
@@ -76,13 +76,8 @@ pub async fn new_canvas(
     ]
     .into_iter()
     .collect();
-    if let Err(refused) = fantastic_setup::ai::asker_may_create(
-        h,
-        by,
-        &fantastic_kernel::AgentId::from(parent),
-        &asked,
-    )
-    .await
+    if let Err(refused) =
+        super::by::asker_may_create(h, by, &fantastic_kernel::AgentId::from(parent), &asked).await
     {
         return done(Err(
             fantastic_kernel::refusal::error_text(&refused).unwrap_or_else(|| "refused".into())
@@ -91,14 +86,12 @@ pub async fn new_canvas(
     }
     let mut spec = json!({"type": "create_agent", "parent_id": parent, "id": node,
         "handler_module": HANDLER_MODULE, "main": false});
-    // what its chats are given, as its parent names it: their store and system block; what
-    // the page beside it consumes (#920): the sidebar, the finder, the files; and the web host
+    // as its parent names them: the store its kept dialogs and document live in; what the
+    // page beside it consumes (#920): the sidebar, the finder, the files; and the web host
     // that serves it (#1271)
     let pm = meta(h, parent);
     for k in [
         "memory_store_id",
-        "file_bridge_id",
-        "system_prompt_file",
         "sidebar_id",
         "programs_id",
         "files_id",

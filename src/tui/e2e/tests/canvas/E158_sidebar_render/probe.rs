@@ -452,7 +452,7 @@ async fn main(ctx: Ctx) -> Result<Outcome> {
     let stub = Mock::vllm("stub").await?;
     stub.set_script(responder);
     let stub_url = stub.url();
-    rig.make_home(None, "plug")?;
+    rig.make_home()?;
     let (mut r, mut info) = (Checks::default(), Map::new());
     let res = run(&mut rig, &stub_url, &mut r, &mut info).await;
     rig.stop().await;

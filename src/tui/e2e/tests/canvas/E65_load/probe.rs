@@ -516,7 +516,7 @@ async fn main(ctx: Ctx) -> Result<Outcome> {
     let c = cfg();
     let mut rig = Rig::new(&ctx.dir, false)?;
     rig.build(&[], None).await?;
-    rig.make_home(None, "plug")?;
+    rig.make_home()?;
     let cells = seeds(c.n);
     let ids: Vec<String> = cells.iter().map(|c| c["id"].as_str().unwrap_or("").to_string()).collect();
     // the stream each terminal runs: a timestamp every 200 ms (~5 lines/s), in any shell —

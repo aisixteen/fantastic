@@ -1,6 +1,6 @@
 # E277 · canvas_view — the view switch `fit | col | spatial` (#905)
 
-Free (`costs: free`, no model). Two chat agents (`a`, `b`, on a provider that is never asked) are cells of the canvas; the
+Free (`costs: free`, no model). Two chat agents (`a`, `b`, on a provider that is never asked, seeded as records) are cells of the canvas; the
 page starts with no remembered choice (the page's own default).
 
 **PASS** when every check holds:

@@ -34,7 +34,7 @@ async fn drive(rig: &mut Rig) -> Result<(bool, f64, serde_json::Value)> {
 async fn main(ctx: Ctx) -> Result<Outcome> {
     let mut rig = Rig::new(&ctx.dir, false)?;
     rig.build(&[], None).await?;
-    rig.make_home(None, "plug")?;
+    rig.make_home()?;
     // 300 children on disk in one batch before the boot: the canvas auto-places them
     std::fs::create_dir_all(rig.proj.join("cells"))?;
     let mut seeds = Vec::new();

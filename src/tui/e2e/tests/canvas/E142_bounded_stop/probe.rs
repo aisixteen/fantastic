@@ -44,6 +44,19 @@ fn seed_chat(rig: &Rig, stub_url: &str) -> Result<()> {
     rig.seed_host_agent(&format!("{FOLDER}/agents/{CHAT}"), &backend)
 }
 
+/// The root's AI as record files: a chat `ai` the root holds and its provider `ai_provider`
+/// beneath it (the model's endpoint, #615), every line declared in the records themselves.
+fn seed_root_ai(rig: &Rig, stub_url: &str) -> Result<()> {
+    let mem = json!({"call": ["append", "read", "copy", "search"]});
+    let chat = json!({"id": "ai", "handler_module": "ai_chat.tools", "model": "stub", "context_window": 32768,
+        "memory_store_id": "memory", "provider_id": "ai_provider",
+        "can": {"memory": mem, "ai_provider": {"call": ["complete", "watch", "capabilities"]}}});
+    let backend = json!({"id": "ai_provider", "handler_module": "vllm_backend.tools", "endpoint": stub_url, "model": "stub", "context_window": 32768,
+        "kv_slots": 4, "kv_overflow": "evict", "memory_store_id": "memory", "can": {"memory": mem}});
+    rig.seed_host_agent("", &chat)?;
+    rig.seed_host_agent("agents/ai", &backend)
+}
+
 /// A message to the chat through the page's route, then wait (60 s) until the stub has seen a POST past `n`.
 /// What the send answered and, when no POST came within the guard, the chat's own state then
 /// (so a send that never reached the model says where it stopped).
@@ -98,11 +111,12 @@ async fn run(rig: &mut Rig, stub: &Mock, r: &mut Checks, info: &mut Map<String, 
     let lock = rig.proj.join(".fantastic").join("lock.yaml");
     let web = rig.proj.join(".fantastic").join("agents").join("web").join("agent.yaml");
     let port = u64::from(rig.port);
-    // first boot creates the root AI: a chat `ai` and its provider `ai_provider` (the model's endpoint, #615)
-    let args: Vec<String> = ["canvas", "--port", &rig.port.to_string(), "ai", "vllm", "-p", &stub.port().to_string()].iter().map(|s| (*s).to_string()).collect();
+    // first boot: the store from the blueprint
+    let args: Vec<String> = ["canvas", "--port", &rig.port.to_string()].iter().map(|s| (*s).to_string()).collect();
     let mut first = rig.launch(&args).await?;
     first.stop().await;
-    rig.patch_host_agent("ai_provider", &json!({"model": "stub", "context_window": 32768, "kv_slots": 4, "kv_overflow": "evict"}))?;
+    // the root's AI as its records: a chat `ai` and its provider `ai_provider`
+    seed_root_ai(rig, &stub.url())?;
     // the chat that puts the call in flight is seeded whole, with its own lines
     seed_chat(rig, &stub.url())?;
 
@@ -166,7 +180,7 @@ async fn run(rig: &mut Rig, stub: &Mock, r: &mut Checks, info: &mut Map<String, 
 async fn main(ctx: Ctx) -> Result<Outcome> {
     let mut rig = Rig::new(&ctx.dir, false)?;
     rig.build(&["vllm"], None).await?;
-    rig.make_home(None, "plug")?;
+    rig.make_home()?;
     // the stub holds its answers: a call is in flight at the stop
     let stub = Mock::vllm("stub").await?;
     // the first call is a 10 s pass; the ones after it never answer

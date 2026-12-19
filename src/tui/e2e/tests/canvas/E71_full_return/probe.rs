@@ -87,7 +87,7 @@ async fn main(ctx: Ctx) -> Result<Outcome> {
     let throttle = fantastic_e2e::probe::knob("E71_THROTTLE").and_then(|v| v.parse().ok()).unwrap_or(8.0);
     let mut rig = Rig::new(&ctx.dir, false)?;
     rig.build(&[], None).await?;
-    rig.make_home(None, "plug")?;
+    rig.make_home()?;
     let mut info: Map<String, Value> = Map::new();
     let res: Result<()> = async {
         rig.init(&[], &[], false).await?;

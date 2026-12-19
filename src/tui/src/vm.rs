@@ -31,7 +31,7 @@ use tokio::sync::{mpsc, watch};
 
 use crate::app::{App, Link};
 use crate::env::Paths;
-use crate::ev::{BootStep, Cmd, Ev, Got};
+use crate::ev::{Cmd, Ev, Got};
 use fantastic_host::Host;
 
 /// 60 Hz: the most often a CHANGE is drawn (requests between ticks coalesce).
@@ -94,8 +94,6 @@ pub struct Boot {
     pub port: Option<u16>,
     /// `--host`: the address `web` binds, stored on its record like `port`.
     pub bind: Option<String>,
-    /// `ai BACKEND …`: the backend a chat is pointed at (`fantastic-setup/root_ai`).
-    pub ai: Option<fantastic_setup::root_ai::Backend>,
     /// `run COMMAND…`: the program the terminal (or a canvas cell) runs.
     pub run: Option<Vec<String>>,
     /// A terminal View is attached (it sizes the ViewModel).
@@ -114,16 +112,13 @@ fn failed() {
     FAILED.store(true, std::sync::atomic::Ordering::SeqCst);
 }
 
-/// A boot step the command line asked for (`ai BACKEND …`, `run COMMAND…`) ended: said on
-/// the announce line and in the notes; one that cannot be done is a loud stop, like no page.
+/// The boot step the command line asked for (`run COMMAND…`) ended: said on the announce
+/// line and in the notes; one that cannot be done is a loud stop, like no page.
 fn booted(app: &mut App, boot: &Boot, ev: &Ev) {
-    let Ev::Boot { step, result } = ev else {
+    let Ev::Boot { result } = ev else {
         return;
     };
-    let what = match step {
-        BootStep::Ai => "ai",
-        BootStep::Run => "run",
-    };
+    let what = "run";
     match result {
         Ok(said) => {
             boot.say(&format!("fantastic: {said}"));
@@ -322,28 +317,9 @@ async fn run(
                     crate::kern::runner::spawn_row_watch(Arc::clone(&h), tx.clone()).await;
                     crate::kern::runner::subscribe_state(&h, tx.clone());
                     cmds = Some(crate::kern::runner::spawn(Arc::clone(&h), tx.clone()));
-                    // `ai BACKEND …` and `run COMMAND…`: with or without the canvas. One
-                    // that cannot be done is a loud stop, like no page.
-                    // each says how it ended when its calls settled (an `Ev::Boot`, said below)
-                    if let Some(b) = &boot.ai {
-                        let tx2 = tx.clone();
-                        fantastic_setup::root_ai::run(
-                            &h,
-                            b,
-                            None,
-                            fantastic_host::cps::done(
-                                move |result: Result<String, String>| async move {
-                                    let _ = tx2
-                                        .send(Ev::Boot {
-                                            step: BootStep::Ai,
-                                            result,
-                                        })
-                                        .await;
-                                },
-                            ),
-                        )
-                        .await;
-                    }
+                    // `run COMMAND…`: with or without the canvas. One that cannot be done is a
+                    // loud stop, like no page. It says how it ended when its calls settled (an
+                    // `Ev::Boot`, said below)
                     if let Some(argv) = &boot.run {
                         let tx2 = tx.clone();
                         let line = argv.join(" ");
@@ -356,12 +332,7 @@ async fn run(
                                         let result = r.map(|cell| {
                                             format!("`{line}` runs in the canvas cell `{cell}`")
                                         });
-                                        let _ = tx2
-                                            .send(Ev::Boot {
-                                                step: BootStep::Run,
-                                                result,
-                                            })
-                                            .await;
+                                        let _ = tx2.send(Ev::Boot { result }).await;
                                     },
                                 ),
                             )
@@ -382,12 +353,7 @@ async fn run(
                                         let result = r.map(|cell| {
                                             format!("`{line}` runs in the terminal cell `{cell}`")
                                         });
-                                        let _ = tx2
-                                            .send(Ev::Boot {
-                                                step: BootStep::Run,
-                                                result,
-                                            })
-                                            .await;
+                                        let _ = tx2.send(Ev::Boot { result }).await;
                                     },
                                 ),
                             )
@@ -752,7 +718,6 @@ mod tests {
             canvas: false,
             port: None,
             bind: None,
-            ai: None,
             run: None,
             tui: false,
             announce: Some(Arc::new(file)),

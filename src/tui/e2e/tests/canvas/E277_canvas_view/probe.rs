@@ -10,7 +10,7 @@
 //! the switch's pressed button, the boxes and the colours stay screen checks.
 
 use fantastic_e2e::browser::ordered_checks::{page_errors, Checks};
-use fantastic_e2e::browser::rig::Rig;
+use fantastic_e2e::browser::rig::{chat_cells, idle_plug, Rig};
 use fantastic_e2e::cdp::Page;
 use fantastic_e2e::probe::{Ctx, Probe};
 use fantastic_e2e::ui::Ui;
@@ -161,20 +161,9 @@ async fn skin_ok_in_fit(ui: &Ui<'_>, rig: &Rig, name: &str, light: bool) -> Resu
 }
 
 async fn run(rig: &mut Rig, r: &mut Checks, info: &mut Map<String, Value>) -> Result<()> {
-    // two chats (rows of the agents list), made as the canvas makes every AI: a provider that is never asked
-    for (id, x) in [("a", 40), ("b", 640)] {
-        let made = rig
-            .page_call(
-                CANVAS,
-                CANVAS,
-                json!({"type": "create", "record": {"id": id, "handler_module": "vllm_backend.tools", "endpoint": "http://127.0.0.1:9", "model": "none",
-                    "context_window": 32768, "max_tokens": 4096, "kv_slots": 4, "kv_overflow": "evict"}, "meta": {"x": x, "y": 40, "w": 520, "h": 360}}),
-            )
-            .await?;
-        if made.get("error").is_some() {
-            return Err(format!("could not make {id}: {made}").into());
-        }
-    }
+    // two chats (rows of the agents list), seeded as records: a provider that is never asked
+    let (cells, agents) = chat_cells(&idle_plug(), &[("a", [40, 40, 520, 360]), ("b", [640, 40, 520, 360])]);
+    rig.init(&cells, &agents, false).await?;
     let rp = rig.page(WIDTH, 900, &[]).await?;
     let res = body(rig, &rp, r, info).await;
     let errs = page_errors(&rp.logs());
@@ -191,8 +180,7 @@ async fn main(ctx: Ctx) -> Result<Outcome> {
     rig.view = None;
     rig.page_hook = true;
     rig.build(&[], None).await?;
-    rig.make_home(None, "plug")?;
-    rig.init(&[], &[], false).await?;
+    rig.make_home()?;
     let (mut r, mut info) = (Checks::default(), Map::new());
     let res = run(&mut rig, &mut r, &mut info).await;
     rig.stop().await;

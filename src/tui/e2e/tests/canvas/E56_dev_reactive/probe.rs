@@ -175,7 +175,7 @@ async fn drive(rig: &mut Rig, port: u16) -> Result<Map<String, Value>> {
 async fn main(ctx: Ctx) -> Result<Outcome> {
     let mut rig = Rig::new(&ctx.dir, false)?;
     rig.build(&[], None).await?;
-    rig.make_home(None, "plug")?;
+    rig.make_home()?;
     let port = free_port()?;
     write_project(&rig.proj, "Hello v1")?;
     rig.init(&[], &[(FOLDER.to_string(), exec_record(port))], false).await?;

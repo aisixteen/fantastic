@@ -118,7 +118,7 @@ async fn main(ctx: Ctx) -> Result<Outcome> {
     let width: u32 = fantastic_e2e::probe::knob("E70_WIDTH").and_then(|v| v.parse().ok()).unwrap_or(390);
     let mut rig = Rig::new(&ctx.dir, false)?;
     rig.build(&[], None).await?;
-    rig.make_home(None, "plug")?;
+    rig.make_home()?;
     let mut info: Map<String, Value> = Map::new();
     let res: Result<()> = async {
         rig.init(&[term()], &[], false).await?;

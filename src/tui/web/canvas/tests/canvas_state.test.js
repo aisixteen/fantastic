@@ -492,13 +492,11 @@ test("a pick that needs the presets' records is refused without them", () => {
   for (const p of [{ kind: "terminal" }, { kind: "files" }, { kind: "coding", name: "c", path: "/c" }]) assert.deepEqual(makeOf(p, AT, undefined), { refuse: NO_PRESETS });
 });
 
-test("an MCP connector: no endpoint makes nothing; an empty key is none; both trimmed", () => {
-  assert.equal(mcpMake(null, null), null);
-  assert.equal(mcpMake(undefined, "k"), null);
-  assert.equal(mcpMake("  ", "k"), null);
-  assert.deepEqual(mcpMake(" http://x ", null), { type: "add_mcp", url: "http://x" });
-  assert.deepEqual(mcpMake("http://x", "  "), { type: "add_mcp", url: "http://x" });
-  assert.deepEqual(mcpMake("http://x", " k "), { type: "add_mcp", url: "http://x", key: "k" });
+test("an MCP connector: no endpoint makes nothing; the endpoint trimmed", () => {
+  assert.equal(mcpMake(null), null);
+  assert.equal(mcpMake(undefined), null);
+  assert.equal(mcpMake("  "), null);
+  assert.deepEqual(mcpMake(" http://x "), { type: "add_mcp", url: "http://x" });
 });
 
 test("a dropped file or folder: the presets' file record, its view, its path and its name", () => {

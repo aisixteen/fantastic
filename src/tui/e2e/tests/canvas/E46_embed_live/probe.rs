@@ -49,8 +49,7 @@ async fn main(ctx: Ctx) -> Result<Outcome> {
     }
     rig.page_hook = true;
     rig.build(&[], None).await?;
-    let record = rig.plug_record();
-    rig.make_home(Some(&record), "plug")?;
+    rig.make_home()?;
 
     std::fs::create_dir(rig.art.join("srv"))?;
     std::fs::write(rig.art.join("srv").join("index.html"), "<h1>E46 service</h1>")?;

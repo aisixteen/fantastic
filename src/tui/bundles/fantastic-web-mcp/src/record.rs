@@ -12,9 +12,6 @@ pub struct Record {
     /// The config's path on that bridge (e.g. `.mcp.json`); required when `file_bridge_id` is set.
     #[schemars(length(min = 1))]
     pub mcp_config_file: Option<String>,
-    /// The credential store this agent's key flows use (an agent id, `kern/keys`).
-    #[schemars(length(min = 1))]
-    pub credential_store_id: Option<String>,
 }
 
 fantastic_kernel::record!(texts: crate::SCHEMA_TEXTS; Record);

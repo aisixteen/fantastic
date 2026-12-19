@@ -14,7 +14,7 @@
 //! d) a chat on a provider with no `prices` answers and shows no cost at all.
 
 use fantastic_e2e::browser::ordered_checks::Checks;
-use fantastic_e2e::browser::rig::Rig;
+use fantastic_e2e::browser::rig::{chat_cells, Rig};
 use fantastic_e2e::cdp::Page;
 use fantastic_e2e::mocks::{Mock, Plan, DONE};
 use fantastic_e2e::probe::{Ctx, Probe};
@@ -25,7 +25,6 @@ use serde_json::{json, Map, Value};
 
 pub const PROBE: Probe = Probe { id: "chat_cost", endpoints: &[], roster: &[], run: |ctx| Box::pin(main(ctx)) };
 
-const CANVAS: &str = "canvas_root";
 const PRICED: &str = "chat_e304";
 const UNPRICED: &str = "chat_e304u";
 const PROMPT: u64 = 2000;
@@ -70,23 +69,29 @@ fn passes(v: &Value) -> Vec<Option<f64>> {
     v["passes"].as_array().map_or(Vec::new(), |a| a.iter().map(|p| usd(p.as_str().unwrap_or(""))).collect())
 }
 
-async fn make(rig: &Rig, pg: &Page, stub: &Mock, id: &str, x: i64, prices: Option<Value>) -> Result<()> {
-    let mut record = json!({"id": id, "handler_module": "anthropic_backend.tools", "endpoint": stub.url(), "model": "stub", "context_window": 32768});
-    if let Some(p) = prices {
-        record["prices"] = p;
-    }
-    let made = rig.page_call(CANVAS, CANVAS, json!({"type": "create", "record": record, "meta": {"x": x, "y": 200, "w": 440, "h": 520}})).await?;
-    let ui = Ui::new(pg);
-    let chat = ui.chat_of(id);
-    if !chat.wait_drawn(30.0).await? {
-        return Err(format!("the chat view {id} never drew: {made}").into());
+/// The chats as records: each with its provider at the stub, the priced one's provider naming
+/// `prices`, at its cell.
+fn chats(stub: &Mock) -> (Vec<Value>, Vec<(String, Value)>) {
+    let plug = json!({"handler_module": "anthropic_backend.tools", "endpoint": stub.url(), "model": "stub", "context_window": 32768});
+    let mut priced = plug.clone();
+    priced["prices"] = json!({"stub": {"input": PRICE, "output": PRICE}});
+    let (mut cells, mut agents) = chat_cells(&priced, &[(PRICED, [300, 200, 440, 520])]);
+    let (c, a) = chat_cells(&plug, &[(UNPRICED, [800, 200, 440, 520])]);
+    cells.extend(c);
+    agents.extend(a);
+    (cells, agents)
+}
+
+async fn drawn(pg: &Page, id: &str) -> Result<()> {
+    if !Ui::new(pg).chat_of(id).wait_drawn(30.0).await? {
+        return Err(format!("the chat view {id} never drew").into());
     }
     Ok(())
 }
 
-async fn drive(rig: &Rig, stub: &Mock, pg: &Page, r: &mut Checks, info: &mut Map<String, Value>) -> Result<()> {
-    make(rig, pg, stub, PRICED, 300, Some(json!({"stub": {"input": PRICE, "output": PRICE}}))).await?;
-    make(rig, pg, stub, UNPRICED, 800, None).await?;
+async fn drive(stub: &Mock, pg: &Page, r: &mut Checks, info: &mut Map<String, Value>) -> Result<()> {
+    drawn(pg, PRICED).await?;
+    drawn(pg, UNPRICED).await?;
     let ui = Ui::new(pg);
     let priced = ui.chat_of(PRICED);
 
@@ -119,9 +124,10 @@ async fn drive(rig: &Rig, stub: &Mock, pg: &Page, r: &mut Checks, info: &mut Map
 }
 
 async fn run(rig: &mut Rig, stub: &Mock, r: &mut Checks, info: &mut Map<String, Value>) -> Result<()> {
-    rig.init(&[], &[], false).await?;
+    let (cells, agents) = chats(stub);
+    rig.init(&cells, &agents, false).await?;
     let rp = rig.page(1600, 1000, &[]).await?;
-    let res = drive(rig, stub, &rp, r, info).await;
+    let res = drive(stub, &rp, r, info).await;
     rig.close_page(rp).await?;
     res
 }
@@ -132,7 +138,7 @@ async fn main(ctx: Ctx) -> Result<Outcome> {
     let stub = Mock::anthropic("stub").await?;
     stub.set_script(|_| (format!("{ANSWER} {DONE}"), Plan::default()));
     stub.set_prompt_tokens(PROMPT).set_completion_tokens(Some(COMPLETION));
-    rig.make_home(Some(&json!({"handler_module": "anthropic_backend.tools", "endpoint": stub.url(), "model": "stub", "context_window": 32768})), "plug")?;
+    rig.make_home()?;
     let (mut r, mut info) = (Checks::default(), Map::new());
     let res = run(&mut rig, &stub, &mut r, &mut info).await;
     rig.stop().await;

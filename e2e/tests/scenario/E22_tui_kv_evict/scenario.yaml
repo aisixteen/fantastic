@@ -52,8 +52,8 @@ runs:
       id: memory
       handler_module: sqlite_store.tools
       path: .fantastic/memory.db
-  # the scenario's OWN key store, env-backed: the blueprint's `cli_credentials` takes its
-  # backend from the user's key mode at boot (`kern/keys`)
+  # the scenario's OWN key store, env-backed: a store's backend and refs are its own
+  # record's
   - path: .fantastic/agents/creds/agent.yaml
     record:
       id: creds

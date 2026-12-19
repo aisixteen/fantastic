@@ -303,14 +303,16 @@ agent (a terminal, an AI chat, a python agent, an MCP server), or page-side
 content (`html`, `gl`).
 
 - **Double-click** opens the selector, which lists everything that can be placed
-  there: `AI agent`, a terminal, coding agents found on your `PATH` (`claude`,
+  there: a terminal, coding agents found on your `PATH` (`claude`,
   `codex`, `aider`, `opencode`, `fantastic`), `python agent`, `mcp connector`,
   `file tree`, `preview`, `backgrounds`, `user store`, `tips`, and your bundles. Nothing
   floats on the canvas; every surface is a cell.
-- **AI agents** are set up in a two-page wizard: the provider (responses,
-  anthropic, ollama or vllm), then its name, URL, model and key. Saved set-ups
-  live in your home folder, and the ★ one is the default. Nothing is guessed:
-  there are no default endpoints, and keys are never read from the environment.
+- **AI agents** are records you write: a chat (`ai_chat.tools`, naming its
+  `provider_id`) and its provider (`responses`, `anthropic`, `ollama`, `vllm`…:
+  its URL and model), each in `.fantastic/agents/<id>/agent.yaml` with its own
+  lines (`can`). A key is the provider's `credentials` (a store and a ref) and
+  its `get` line on that store. There is no set-up page: nothing is guessed and
+  there are no default endpoints.
 - **Terminals** are `exec_bridge` PTY jobs running your login `$SHELL`, drawn by
   WebGL through one shared GPU context, so hundreds of them stay smooth. Nothing
   starts on its own: after a restart a terminal shows as stopped until you press
@@ -335,9 +337,10 @@ content (`html`, `gl`).
   `renderer` (the ES module the canvas mounts in the cell) and the program's
   `folder`. A renderer edit redraws every cell in place. An AI makes agents with
   `create_agent` from the bundles `reflect` lists.
-- **Keys** live in the `credentials` agent, under a ref `<provider>/<host>` that
-  is bound to that host. Storage is the human's choice: plain (one 0600 file) or
-  secure (the keychain). Your home is `FANTASTIC_HOME`, or
+- **Keys** live in a credential store (`credential_store.tools`), under a ref
+  `<provider>/<host>` that is bound to that host. Where it keeps them is the
+  store's own record (`backend`): a 0600 file, the keychain, or the
+  environment. Your home is `FANTASTIC_HOME`, or
   `~/.fantastic`, and holds saved set-ups, key refs and the list of your
   fantastics (see [Where fantastic keeps your files](#where-fantastic-keeps-your-files)).
 - **Coding CLIs** connect through `<state>/agents/web/agents/mcp/agents/mcp_config/.mcp.json`, which every start

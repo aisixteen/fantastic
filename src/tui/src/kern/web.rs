@@ -223,14 +223,8 @@ pub(crate) mod canvas_tree_tests {
     }
 
     async fn new_canvas(h: &Host, parent: &str, name: &str, done: Done<Result<String, String>>) {
-        fantastic_canvas::tree::new_canvas(
-            h,
-            &fantastic_setup::ai::By::Operator,
-            parent,
-            name,
-            done,
-        )
-        .await;
+        fantastic_canvas::tree::new_canvas(h, &fantastic_canvas::By::Operator, parent, name, done)
+            .await;
     }
 
     fn parent_of(h: &Host, id: &str) -> Option<String> {
@@ -271,13 +265,13 @@ pub(crate) mod canvas_tree_tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// A new canvas names what its parent names for its chats: store and system block; and the
-    /// web host that serves its parent serves it (`web_id`, #1271).
+    /// A new canvas names the memory store its parent names (its kept dialogs and document);
+    /// and the web host that serves its parent serves it (`web_id`, #1271).
     #[tokio::test]
-    async fn a_new_canvas_names_its_parents_chat_store_and_block() {
+    async fn a_new_canvas_names_its_parents_memory_store_and_web_host() {
         let dir = scratch("fields");
         let h = canvas_world(&dir).await;
-        let fields = json!({"memory_store_id": "memory", "file_bridge_id": "prompt_file", "system_prompt_file": "prompt.md", "web_id": WEB});
+        let fields = json!({"memory_store_id": "memory", "web_id": WEB});
         let mut p = fields.as_object().unwrap().clone();
         p.insert("type".into(), json!("update_agent"));
         p.insert("id".into(), json!(MAIN));
@@ -810,13 +804,6 @@ mod blueprint_grant_tests {
                 }
             }
         }
-    }
-
-    #[test]
-    fn the_main_canvas_loads_a_tree_from_home() {
-        let k = blueprint_kernel();
-        assert!(may(&k, "canvas_root", "load_tree", "home"));
-        assert!(!may(&k, "canvas_root", "list", "home"), "only load_tree");
     }
 
     #[test]

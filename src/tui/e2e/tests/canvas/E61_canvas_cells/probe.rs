@@ -216,7 +216,7 @@ async fn main(ctx: Ctx) -> Result<Outcome> {
     let mut rig = Rig::new(&ctx.dir, false)?;
     rig.page_hook = true;
     rig.build(&[], None).await?;
-    rig.make_home(None, "plug")?;
+    rig.make_home()?;
     // the fake coding agent, FIRST on the host's PATH
     let fake_dir = rig.proj.parent().expect("art dir").join("fakebin");
     std::fs::create_dir_all(&fake_dir)?;

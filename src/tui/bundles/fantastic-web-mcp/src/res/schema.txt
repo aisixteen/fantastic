@@ -7,9 +7,6 @@ The file bridge the leg reads and writes the client's MCP config through; absent
 @@ record.Record.mcp_config_file
 The config's path on that bridge (e.g. `.mcp.json`); required when `file_bridge_id` is set.
 
-@@ record.Record.credential_store_id
-The credential store this agent's key flows use (an agent id, `kern/keys`).
-
 @@ verb.boot
 Make the project's MCP config right (when the record names `file_bridge_id`): `mcpServers.fantastic` is this process's binary with `mcp`, written only when it changed. Answers nothing, or {error, reason: "invalid_meta"} when the config could not be made right.
 
