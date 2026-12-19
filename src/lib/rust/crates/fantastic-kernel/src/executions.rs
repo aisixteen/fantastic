@@ -185,6 +185,10 @@ impl Kernel {
     /// it. The bound the flush covers, or why it was not written (the flush then
     /// stores nothing, and the flusher retries).
     ///
+    /// ONLY THE ROOT'S WRITE GATES THE BOUND: another record that did not land (a folder
+    /// its store refuses) is said in the log and queued again by the record writer, and
+    /// the rows are stored all the same.
+    ///
     /// THE BOUND MARKED IS THE ROOT'S OWN `next_id`: a mint reserves a block under the rows
     /// lock and puts it on the root just after, so a flush running between the two would
     /// find the root clean and mark a bound the root does not hold. The root's value (never
@@ -203,9 +207,12 @@ impl Kernel {
             let write = crate::send::with_shutdown(bundle.flush_pending(&root.id, self));
             match Self::bounded(crate::send::FLUSH_WRITE.scope(true, write)).await {
                 Some(Ok(())) => {}
-                Some(Err(e)) => {
+                Some(Err(e)) if self.record_write_failed(&root.id) => {
                     crate::elog!("  [kernel] the reserved id bound was not written: {e}");
                     return Err(Value::from(e.to_string()));
+                }
+                Some(Err(e)) => {
+                    crate::elog!("  [kernel] the reserved id bound was written; {e}");
                 }
                 None => {
                     crate::elog!("  [kernel] the reserved id bound was not written in {} s", crate::kernel::FLUSH_STEP_TIMEOUT);
@@ -2034,6 +2041,8 @@ mod a_bound_not_written_tests {
     struct RootStore {
         inner: FakeStore,
         fail: Arc<AtomicBool>,
+        /// Every CHILD record's write refused (a folder the store does not allow).
+        fail_child: Arc<AtomicBool>,
         hold: Arc<AtomicBool>,
         gate: Arc<Semaphore>,
         entered: Arc<Notify>,
@@ -2067,6 +2076,11 @@ mod a_bound_not_written_tests {
             let header = call.payload();
             let root_write = header.get("type").and_then(Value::as_str) == Some("write_stream")
                 && header.get("path").and_then(Value::as_str).is_some_and(|p| p.starts_with("agent.yaml"));
+            let child_write = header.get("type").and_then(Value::as_str) == Some("write_stream")
+                && header.get("path").and_then(Value::as_str).is_some_and(|p| p.contains("/agent.yaml") && !p.starts_with("agent.yaml"));
+            if child_write && self.fail_child.load(Ordering::SeqCst) {
+                return Ok((Some(json!({"error": "this folder is not allowed"})), None));
+            }
             if root_write && self.fail.load(Ordering::SeqCst) {
                 return Ok((Some(json!({"error": "no space left on device"})), None));
             }
@@ -2083,6 +2097,7 @@ mod a_bound_not_written_tests {
         k: Arc<Kernel>,
         dir: PathBuf,
         fail: Arc<AtomicBool>,
+        fail_child: Arc<AtomicBool>,
         hold: Arc<AtomicBool>,
         gate: Arc<Semaphore>,
         entered: Arc<Notify>,
@@ -2092,15 +2107,18 @@ mod a_bound_not_written_tests {
     /// bound written once.
     async fn disk_kernel(dir: &Path) -> Disk {
         let (fail, hold) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(false)));
+        let fail_child = Arc::new(AtomicBool::new(false));
         let (gate, entered) = (Arc::new(Semaphore::new(0)), Arc::new(Notify::new()));
         let mut kernel = Kernel::with_storage(StorageMode::Disk { state_dir: dir.join(".fantastic"), work_dir: dir.to_path_buf() });
         let mut reg = BundleRegistry::new();
         register_root_loader(&mut reg);
+        reg.register("keep.store", Keep::default());
         reg.register(
             "file_bridge.tools",
             RootStore {
                 inner: FakeStore { root: dir.to_path_buf() },
                 fail: Arc::clone(&fail),
+                fail_child: Arc::clone(&fail_child),
                 hold: Arc::clone(&hold),
                 gate: Arc::clone(&gate),
                 entered: Arc::clone(&entered),
@@ -2121,7 +2139,54 @@ mod a_bound_not_written_tests {
         k.exec.lock().started = true;
         let first = k.secure_bound().await.expect("the first bound is written");
         assert_eq!(next_id_on_disk(dir), first);
-        Disk { k, dir: dir.to_path_buf(), fail, hold, gate, entered }
+        Disk { k, dir: dir.to_path_buf(), fail, fail_child, hold, gate, entered }
+    }
+
+    crate::stand_in_verbs!(keep_store_verbs {
+        Read "read" {
+            limit: Option<i64>,
+            after: Option<serde_json::Value>,
+            kinds: Option<serde_json::Value>,
+            ids: Option<serde_json::Value>,
+            r#match: Option<serde_json::Value>,
+        },
+        Append "append" { rows: Vec<serde_json::Value> },
+        Prune "prune" { ids: Vec<serde_json::Value> },
+    });
+
+    /// A memory store that keeps the ids of the rows it is given, and reads nothing back.
+    #[derive(Default)]
+    struct Keep {
+        ids: Arc<std::sync::Mutex<Vec<i64>>>,
+    }
+
+    #[async_trait::async_trait]
+    impl Handler for Keep {
+        type Call = keep_store_verbs::Call;
+        fn man(&self) -> &'static str {
+            "A test stand-in."
+        }
+        fn name(&self) -> &str {
+            "store"
+        }
+        fn verbs(&self) -> &'static [crate::Verb] {
+            keep_store_verbs::VERBS
+        }
+        fn record(&self) -> &'static crate::RecordDecl {
+            crate::fixture_record!()
+        }
+        async fn handle(&self, _id: &AgentId, call: Self::Call, _k: &Arc<Kernel>) -> Result<Reply, BundleError> {
+            use keep_store_verbs::Call;
+            Ok(Some(match call {
+                Call::Append(a) => {
+                    self.ids.lock().unwrap().extend(a.rows.iter().filter_map(|r| r["id"].as_i64()));
+                    json!({"appended": a.rows.len()})
+                }
+                Call::Read(_) => json!({"rows": [], "next": null}),
+                Call::Prune(a) => json!({"pruned": a.ids.len()}),
+                Call::Reflect(_) => json!({"sentence": "store"}),
+            }))
+        }
     }
 
     /// The `next_id` the root record on disk holds.
@@ -2179,6 +2244,40 @@ mod a_bound_not_written_tests {
         assert_eq!(d.k.secure_bound().await, Ok(bound), "the next try writes the root again");
         assert_eq!(d.k.exec.lock().durable_bound, bound);
         assert_eq!(next_id_on_disk(&d.dir), bound);
+        d.k.shutdown().await;
+    }
+
+    /// #1153: a child record the store will not write (a folder its `allow` list does not
+    /// cover) does not stop the rows: only the root's write gates the id bound, the child
+    /// stays queued for the record writer, and the flush stores the rows.
+    #[tokio::test]
+    async fn an_unwritable_child_record_does_not_stop_the_rows() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let d = disk_kernel(tmp.path()).await;
+        crate::test_support::send_settled(
+            &d.k,
+            vec![
+                crate::Item::new("kernel", json!({"type": "create_agent", "parent_id": "kernel", "handler_module": "keep.store", "id": "memory"})),
+            ],
+        )
+        .await;
+        d.k.flush_records().await;
+        crate::test_support::use_memory_store(&d.k, &AgentId::from("memory"));
+        d.fail_child.store(true, Ordering::SeqCst);
+        // a child record to write, and a new block for the root
+        crate::test_support::send_settled(
+            &d.k,
+            vec![crate::Item::new("kernel", json!({"type": "create_agent", "parent_id": "kernel", "handler_module": "keep.store", "id": "unwritable"}))],
+        )
+        .await;
+        let bound = new_block(&d.k);
+        let out = d.k.flush_executions().await;
+        assert!(out.get("error").is_none(), "one child record that cannot be written stops no row: {out}");
+        assert!(d.k.rows.is_empty(), "the rows landed: {} held", d.k.rows.len());
+        assert_eq!(next_id_on_disk(&d.dir), bound, "the root's bound was written");
+        assert!(d.k.exec.lock().durable_bound >= bound);
+        assert!(d.k.record_write_failed(&AgentId::from("unwritable")), "the child is queued again");
+        d.fail_child.store(false, Ordering::SeqCst);
         d.k.shutdown().await;
     }
 
