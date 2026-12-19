@@ -215,7 +215,9 @@ fn describe(node: &mut Value, key: String, texts: &Texts, used: &mut Vec<String>
                     describe(child, format!("{key}.{mark}{name}"), texts, used);
                 }
             }
-            ("items", child @ Value::Object(_)) => describe(child, format!("{key}.[]"), texts, used),
+            ("items", child @ Value::Object(_)) => {
+                describe(child, format!("{key}.[]"), texts, used)
+            }
             ("additionalProperties", child @ Value::Object(_)) => {
                 describe(child, format!("{key}.{{}}"), texts, used);
             }
@@ -256,7 +258,12 @@ pub fn unused_texts<'a>(
     }
     let mut unused = Vec::new();
     for (texts, used) in &by_file {
-        unused.extend(texts.keys().filter(|k| !used.iter().any(|u| u == k)).map(str::to_string));
+        unused.extend(
+            texts
+                .keys()
+                .filter(|k| !used.iter().any(|u| u == k))
+                .map(str::to_string),
+        );
     }
     unused
 }
@@ -276,7 +283,11 @@ impl DynVerb {
     /// Declare a dynamic verb from a name, what it does and the JSON schema of its
     /// arguments (an MCP tool's `name`, `description`, `inputSchema`).
     #[must_use]
-    pub fn new(name: impl Into<String>, description: &str, input_schema: &Map<String, Value>) -> DynVerb {
+    pub fn new(
+        name: impl Into<String>,
+        description: &str,
+        input_schema: &Map<String, Value>,
+    ) -> DynVerb {
         let mut schema = input_schema.clone();
         schema.insert("type".to_string(), json!("object"));
         schema.insert("description".to_string(), json!(description));
@@ -334,12 +345,14 @@ impl DynRegistry {
                 crate::refusal::text("declare.bad.hint", &[]),
             )
         };
-        let items: Vec<Declaration> = serde_json::from_value(declaration.clone())
-            .map_err(|e| bad(e.to_string()))?;
+        let items: Vec<Declaration> =
+            serde_json::from_value(declaration.clone()).map_err(|e| bad(e.to_string()))?;
         let mut out: Vec<DynVerb> = Vec::new();
         for item in items {
             if item.name.is_empty()
-                || reserved.iter().any(|l| l.iter().any(|v| v.name == item.name))
+                || reserved
+                    .iter()
+                    .any(|l| l.iter().any(|v| v.name == item.name))
                 || out.iter().any(|d| d.name == item.name)
             {
                 return Err(bad(crate::refusal::text(
@@ -347,7 +360,11 @@ impl DynRegistry {
                     &[("name", &fantastic_bundle::quote_str(&item.name))],
                 )));
             }
-            out.push(DynVerb::new(item.name, &item.description, &item.input_schema));
+            out.push(DynVerb::new(
+                item.name,
+                &item.description,
+                &item.input_schema,
+            ));
         }
         self.lock().insert(agent.to_string(), out);
         Ok(())
@@ -679,7 +696,10 @@ pub fn call(verb: &str, args: Value) -> Value {
     let Value::Object(args) = args else {
         panic!("call {verb}: the arguments are an object");
     };
-    assert!(!args.contains_key("type"), "call {verb}: an argument named `type` would override the verb");
+    assert!(
+        !args.contains_key("type"),
+        "call {verb}: an argument named `type` would override the verb"
+    );
     let mut out = Map::new();
     out.insert("type".to_string(), Value::String(verb.to_string()));
     out.extend(args);
@@ -1048,7 +1068,10 @@ pub fn detail(row: &Row) -> String {
             out.push_str(&arg_text(x));
         } else {
             let doc = x.doc.replace('\n', " ");
-            out.push_str(&say("detail.arg_doc", &[("arg", &arg_text(x)), ("doc", &doc)]));
+            out.push_str(&say(
+                "detail.arg_doc",
+                &[("arg", &arg_text(x)), ("doc", &doc)],
+            ));
         }
     }
     if let Some(r) = alternatives_text(row.schema) {
@@ -1160,14 +1183,26 @@ fn pattern_matches(pattern: &str, text: &str) -> bool {
 fn refuse_arg(verb: &str, code: &str, arg: &str, why: String, schema: &Value) -> Value {
     // the hint: the verb's real argument list, and what the named argument is
     let list = arg_list(schema);
-    let hint = match args(schema).into_iter().find(|a| a.name == arg && !a.doc.is_empty()) {
+    let hint = match args(schema)
+        .into_iter()
+        .find(|a| a.name == arg && !a.doc.is_empty())
+    {
         Some(a) => say(
             "refuse.hint_with_doc",
-            &[("verb", verb), ("args", &list), ("arg", arg), ("doc", &a.doc.replace('\n', " "))],
+            &[
+                ("verb", verb),
+                ("args", &list),
+                ("arg", arg),
+                ("doc", &a.doc.replace('\n', " ")),
+            ],
         ),
         None => say("refuse.hint", &[("verb", verb), ("args", &list)]),
     };
-    let mut r = refusal_hint(code, say("refuse.reason", &[("verb", verb), ("why", &why)]), hint);
+    let mut r = refusal_hint(
+        code,
+        say("refuse.reason", &[("verb", verb), ("why", &why)]),
+        hint,
+    );
     with(&mut r, "arg", json!(arg));
     with(&mut r, "verb", json!(verb));
     r
@@ -1226,8 +1261,13 @@ impl Args<'_> {
     pub fn decode<T: serde::de::DeserializeOwned>(self, verb: &str) -> Result<T, Value> {
         match self {
             Self::Owned(m) => serde_json::from_value::<T>(Value::Object(m)),
-            Self::Borrowed(m) => T::deserialize(serde::de::value::MapDeserializer::<_, serde_json::Error>::new(
-                m.iter().filter(|(k, _)| k.as_str() != "type").map(|(k, v)| (k.as_str(), v)),
+            Self::Borrowed(m) => T::deserialize(serde::de::value::MapDeserializer::<
+                _,
+                serde_json::Error,
+            >::new(
+                m.iter()
+                    .filter(|(k, _)| k.as_str() != "type")
+                    .map(|(k, v)| (k.as_str(), v)),
             )),
         }
         .map_err(|e| unparsed(verb, &e.to_string()))
@@ -1408,7 +1448,11 @@ fn check_alternatives(
                 let gives = alt
                     .get("required")
                     .and_then(Value::as_array)
-                    .is_some_and(|r| r.iter().filter_map(Value::as_str).all(|f| inner.contains_key(f)));
+                    .is_some_and(|r| {
+                        r.iter()
+                            .filter_map(Value::as_str)
+                            .all(|f| inner.contains_key(f))
+                    });
                 if gives && meant.is_none() {
                     meant = Some(e);
                 } else if first.is_none() {
@@ -1429,7 +1473,10 @@ fn check_alternatives(
                 "check.one_shape",
                 &[
                     ("arg", &fantastic_bundle::quote_str(path)),
-                    ("got", fantastic_bundle::py_type_name(&Value::Object(inner.clone()))),
+                    (
+                        "got",
+                        fantastic_bundle::py_type_name(&Value::Object(inner.clone())),
+                    ),
                 ],
             ),
             top,
@@ -1474,7 +1521,13 @@ fn array_schema(schema: &Value) -> Option<&Value> {
 }
 
 /// The items of an array value, each checked at `path[i]`.
-fn check_items(name: &str, path: &str, schema: &Value, v: &Value, top: &Value) -> Result<(), Value> {
+fn check_items(
+    name: &str,
+    path: &str,
+    schema: &Value,
+    v: &Value,
+    top: &Value,
+) -> Result<(), Value> {
     if let (Some(items), Value::Array(list)) =
         (array_schema(schema).and_then(|a| a.get("items")), v)
     {
@@ -1554,7 +1607,10 @@ fn check_object(
                 name,
                 BAD_ARG,
                 &dotted(k),
-                say("check.unknown", &[("arg", &fantastic_bundle::quote_str(&dotted(k)))]),
+                say(
+                    "check.unknown",
+                    &[("arg", &fantastic_bundle::quote_str(&dotted(k)))],
+                ),
                 top,
             ));
         }
@@ -1566,7 +1622,10 @@ fn check_object(
                     name,
                     MISSING_ARG,
                     &dotted(r),
-                    say("check.missing", &[("arg", &fantastic_bundle::quote_str(&dotted(r)))]),
+                    say(
+                        "check.missing",
+                        &[("arg", &fantastic_bundle::quote_str(&dotted(r)))],
+                    ),
                     top,
                 ));
             }
@@ -1647,15 +1706,18 @@ pub fn unknown_verb(agent: &str, verb: &Value, answers: &[&str]) -> Value {
     // the root's verb, on that agent as its operand. The tree verbs themselves
     // never get here — `send` answers them `not_here` before any handler runs.
     let hint = match verb.as_str() {
-        Some("create") => {
-            crate::refusal::text("unknown_verb.hint_create", &[("root", RESERVED_ID), ("agent", agent)])
-        }
-        Some("update") => {
-            crate::refusal::text("unknown_verb.hint_update", &[("root", RESERVED_ID), ("agent", agent)])
-        }
-        Some("delete") => {
-            crate::refusal::text("unknown_verb.hint_delete", &[("root", RESERVED_ID), ("agent", agent)])
-        }
+        Some("create") => crate::refusal::text(
+            "unknown_verb.hint_create",
+            &[("root", RESERVED_ID), ("agent", agent)],
+        ),
+        Some("update") => crate::refusal::text(
+            "unknown_verb.hint_update",
+            &[("root", RESERVED_ID), ("agent", agent)],
+        ),
+        Some("delete") => crate::refusal::text(
+            "unknown_verb.hint_delete",
+            &[("root", RESERVED_ID), ("agent", agent)],
+        ),
         _ => crate::refusal::text("unknown_verb.hint", &[("agent", agent)]),
     };
     let mut r = refusal_hint(
@@ -1743,7 +1805,10 @@ pub fn resolve_builtin_taken(
         (vname, Args::Owned(m)) => (vname, Some(m)),
         (vname, Args::Borrowed(_)) => (vname, None),
     };
-    Ok((vname, filled.map_or_else(|| Args::taken(payload), Args::Owned)))
+    Ok((
+        vname,
+        filled.map_or_else(|| Args::taken(payload), Args::Owned),
+    ))
 }
 
 /// [`resolve`] of a payload nothing else holds — see [`resolve_builtin_taken`].
@@ -1792,7 +1857,11 @@ pub fn check_record(
     reserved.sort_unstable();
     for k in ["handler_module", "parent_id"].into_iter().chain(reserved) {
         if fields.contains_key(k) {
-            return Err(crate::refusal::bad(verb, k, &say("record.reserved.want", &[])));
+            return Err(crate::refusal::bad(
+                verb,
+                k,
+                &say("record.reserved.want", &[]),
+            ));
         }
     }
     let (cs, os) = (common.schema(), own.schema());
@@ -1812,7 +1881,11 @@ pub fn check_record(
                 BAD_ARG,
                 say(
                     "record.unknown",
-                    &[("verb", verb), ("bundle", bundle), ("field", &fantastic_bundle::quote_str(k))],
+                    &[
+                        ("verb", verb),
+                        ("bundle", bundle),
+                        ("field", &fantastic_bundle::quote_str(k)),
+                    ],
                 ),
                 say("record.takes", &[("bundle", bundle), ("fields", &list())]),
             );
@@ -1863,7 +1936,11 @@ pub fn check_record(
                             MISSING_ARG,
                             say(
                                 "record.missing",
-                                &[("verb", verb), ("bundle", bundle), ("field", &fantastic_bundle::quote_str(r))],
+                                &[
+                                    ("verb", verb),
+                                    ("bundle", bundle),
+                                    ("field", &fantastic_bundle::quote_str(r)),
+                                ],
                             ),
                             say("record.takes", &[("bundle", bundle), ("fields", &list())]),
                         );
@@ -1927,7 +2004,10 @@ mod borrowed_args {
             json!({"tree": 5}),
             json!("not an object"),
         ];
-        for list in [crate::declared::kernel::VERBS, crate::declared::common::VERBS] {
+        for list in [
+            crate::declared::kernel::VERBS,
+            crate::declared::common::VERBS,
+        ] {
             for v in list {
                 for p in &payloads {
                     let mut payload = p.clone();
@@ -1941,7 +2021,8 @@ mod borrowed_args {
                     // the same arguments and the same refusal
                     let taken = resolve_builtin_taken("a", payload.clone(), &[list])
                         .map(|(_, a)| a.into_value());
-                    let borrowed = resolve_builtin("a", &payload, &[list]).map(|(_, a)| a.into_value());
+                    let borrowed =
+                        resolve_builtin("a", &payload, &[list]).map(|(_, a)| a.into_value());
                     assert_eq!(taken, borrowed, "{} {payload}", v.name);
                     let taken = match resolve_taken("a", payload.clone(), &[list], &[]) {
                         Ok(Resolved::Builtin(_, a)) => Ok(a.into_value()),
@@ -1957,7 +2038,10 @@ mod borrowed_args {
     /// Decoding in place gives the struct a copy gives.
     #[test]
     fn a_borrowed_decode_equals_the_owned_one() {
-        let v = crate::declared::common::VERBS.iter().find(|v| v.name == "reflect").unwrap();
+        let v = crate::declared::common::VERBS
+            .iter()
+            .find(|v| v.name == "reflect")
+            .unwrap();
         for payload in [
             json!({"type": "reflect"}),
             json!({"type": "reflect", "tree": "ids", "tier": "detailed", "part": "schema", "verb": "send", "limit": 3}),
@@ -1971,7 +2055,10 @@ mod borrowed_args {
         // with nothing to add, the payload is read in place
         let p = json!({"type": "append", "rows": [{"id": 1, "n": 1.5}]});
         let schema = json!({"type": "object", "required": ["rows"], "properties": {"rows": {"type": "array"}}});
-        assert!(matches!(check("append", &schema, &p).unwrap(), Args::Borrowed(_)));
+        assert!(matches!(
+            check("append", &schema, &p).unwrap(),
+            Args::Borrowed(_)
+        ));
     }
 }
 
@@ -1979,20 +2066,30 @@ mod borrowed_args {
 mod validator_texts_tests {
     // The code that says the validator texts: every key it names is in
     // `res/validator.txt`, and every key there is named by it.
-    const SOURCES: [&str; 3] = [include_str!("verbs.rs"), include_str!("docs.rs"), include_str!("typing.rs")];
+    const SOURCES: [&str; 3] = [
+        include_str!("verbs.rs"),
+        include_str!("docs.rs"),
+        include_str!("typing.rs"),
+    ];
 
     #[test]
     fn every_validator_text_is_said_and_every_said_key_exists() {
         let keys: Vec<&str> = super::VALIDATOR_TEXTS.keys().collect();
         for key in &keys {
             let quoted = format!("\"{key}\"");
-            assert!(SOURCES.iter().any(|s| s.contains(&quoted)), "res/validator.txt: no code says {key}");
+            assert!(
+                SOURCES.iter().any(|s| s.contains(&quoted)),
+                "res/validator.txt: no code says {key}"
+            );
         }
         for src in SOURCES {
             for (at, _) in src.match_indices("say(\"") {
                 let rest = &src[at + 5..];
                 let key = &rest[..rest.find('"').expect("a closing quote")];
-                assert!(keys.contains(&key), "say({key:?}) names no key of res/validator.txt");
+                assert!(
+                    keys.contains(&key),
+                    "say({key:?}) names no key of res/validator.txt"
+                );
             }
         }
     }
@@ -2001,6 +2098,9 @@ mod validator_texts_tests {
     fn either_joins_with_or() {
         assert_eq!(super::either(&[]), "");
         assert_eq!(super::either(&["integer"]), "integer");
-        assert_eq!(super::either(&["integer", "null", "string"]), "integer or null or string");
+        assert_eq!(
+            super::either(&["integer", "null", "string"]),
+            "integer or null or string"
+        );
     }
 }

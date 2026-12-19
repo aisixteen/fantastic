@@ -76,13 +76,10 @@ impl PowerOs for Fake {
 }
 
 async fn op(k: &Arc<Kernel>, target: &str, payload: Value) -> Value {
-    fantastic_kernel::test_support::send_settled(
-        k,
-        vec![Item::new(AgentId::from(target), payload)],
-    )
-    .await
-    .remove(0)
-    .result
+    fantastic_kernel::test_support::send_settled(k, vec![Item::new(AgentId::from(target), payload)])
+        .await
+        .remove(0)
+        .result
 }
 
 async fn kernel(fake: &Arc<Fake>) -> Arc<Kernel> {
@@ -246,7 +243,11 @@ async fn the_renderers_suspend_is_the_agents_own_verb() {
     settled(&k, true).await;
     let r = op(&k, "power", json!({"type": "suspend"})).await;
     assert!(r.get("error").is_none(), "{r}");
-    assert_eq!(r["available"], json!(true), "the state, as `suspend` replies it: {r}");
+    assert_eq!(
+        r["available"],
+        json!(true),
+        "the state, as `suspend` replies it: {r}"
+    );
     assert_eq!(*fake.calls.lock().unwrap(), vec![Call::Suspend]);
 }
 
@@ -263,6 +264,10 @@ async fn a_verb_the_agent_does_not_declare_is_refused() {
 #[test]
 fn the_renderer_is_an_es_module_calling_its_own_agent() {
     let js = fantastic_system_agents::renderer("power").expect("a renderer");
-    assert!(js.contains("export function mount(ctx)") && js.contains("ctx.agent.call(") && js.contains("ctx.agent.on("));
+    assert!(
+        js.contains("export function mount(ctx)")
+            && js.contains("ctx.agent.call(")
+            && js.contains("ctx.agent.on(")
+    );
     assert!(!js.contains("fantastic."));
 }

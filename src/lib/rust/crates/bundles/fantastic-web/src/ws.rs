@@ -410,7 +410,10 @@ pub(crate) async fn ws_loop(
     // program on a box a master dials) learns its link is up without asking.
     state
         .kernel
-        .emit(&leg_agent_id, json!({"type": "socket_open", "client_id": client_id.0}))
+        .emit(
+            &leg_agent_id,
+            json!({"type": "socket_open", "client_id": client_id.0}),
+        )
         .await;
 
     // THE CONNECT-TIME AUTO-WATCH of the endpoint the socket named — through the
@@ -418,7 +421,9 @@ pub(crate) async fn ws_loop(
     // step of the connection's order: every frame after it runs once it is live.
     {
         let (c, src) = (Arc::clone(&conn), host_agent_id.0.clone());
-        order.push(Box::new(move |next| Box::pin(c.watch(src, json!(""), next))));
+        order.push(Box::new(move |next| {
+            Box::pin(c.watch(src, json!(""), next))
+        }));
     }
 
     // THE PEER HALF — a dialing kernel's address on the host, once it says hello.
@@ -531,7 +536,9 @@ pub(crate) async fn ws_loop(
                 });
                 let c = Arc::clone(&conn);
                 let hand = json!({"type": "inbound_call", "item": Value::Object(item)});
-                order.push(Box::new(move |next| Box::pin(c.call(fid, hand, body, next))));
+                order.push(Box::new(move |next| {
+                    Box::pin(c.call(fid, hand, body, next))
+                }));
             }
             "hello" => peer.hello(&kernel, &leg, &out, &frame, &fid).await,
             // An answer to one of the host's calls INTO a dialing kernel — never gated:
@@ -550,7 +557,8 @@ pub(crate) async fn ws_loop(
                     .body
                     .map(|b| fantastic_kernel::Blob::new(b.nested_in("payload"), b.bytes));
                 let c = Arc::clone(&conn);
-                let hand = json!({"type": "inbound_emit", "target": target.as_str(), "payload": payload});
+                let hand =
+                    json!({"type": "inbound_emit", "target": target.as_str(), "payload": payload});
                 order.push(Box::new(move |next| Box::pin(c.emit(hand, body, next))));
             }
             "watch" => {
@@ -562,8 +570,13 @@ pub(crate) async fn ws_loop(
                 order.push(Box::new(move |next| Box::pin(c.unwatch(src, next))));
             }
             "state_subscribe" => {
-                let (c, node) = (Arc::clone(&conn), AgentId::from(env.src.as_deref().unwrap_or("")));
-                order.push(Box::new(move |next| Box::pin(c.state_subscribe(node, fid, next))));
+                let (c, node) = (
+                    Arc::clone(&conn),
+                    AgentId::from(env.src.as_deref().unwrap_or("")),
+                );
+                order.push(Box::new(move |next| {
+                    Box::pin(c.state_subscribe(node, fid, next))
+                }));
             }
             "state_unsubscribe" => {
                 let c = Arc::clone(&conn);
@@ -635,9 +648,8 @@ pub(crate) async fn ws_loop(
 
 /// One step of a connection's ORDER: it gets the [`Next`] handle, and the next
 /// step starts when that handle is dropped.
-type Step = Box<
-    dyn FnOnce(Next) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>> + Send,
->;
+type Step =
+    Box<dyn FnOnce(Next) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>> + Send>;
 
 /// THE CONNECTION'S ORDER (#795). The frames of one connection that the leg
 /// handles take effect IN THE ORDER THEY CAME, as when each was handled inline: a
@@ -772,7 +784,8 @@ impl Conn {
     ) {
         let gate = Arc::new(std::sync::Mutex::new(AckGate::default()));
         let then = self.settle_after_ack(&gate, &fid);
-        let ack = fantastic_io_bridge::inbound::hand_in(&self.kernel, &self.leg, hand, body, then).await;
+        let ack =
+            fantastic_io_bridge::inbound::hand_in(&self.kernel, &self.leg, hand, body, then).await;
         self.acked(fid, ack, &gate, next).await;
     }
 
@@ -782,7 +795,9 @@ impl Conn {
         self: &Arc<Self>,
         gate: &Arc<std::sync::Mutex<AckGate>>,
         fid: &Value,
-    ) -> impl FnOnce(fantastic_kernel::Outcome) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>>
+    ) -> impl FnOnce(
+        fantastic_kernel::Outcome,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>>
            + Send
            + 'static {
         let (c, g, f) = (Arc::clone(self), Arc::clone(gate), fid.clone());
@@ -818,7 +833,8 @@ impl Conn {
             track_call(&self.kernel, &self.pending_calls, pid);
         }
         let data = fantastic_io_bridge::inbound::ack_value(&ack);
-        self.send_text(&json!({"type": "reply", "id": fid, "data": data})).await;
+        self.send_text(&json!({"type": "reply", "id": fid, "data": data}))
+            .await;
         // the launch is done: the next frame of this connection may run
         drop(next);
         if !accepted {
@@ -860,16 +876,28 @@ impl Conn {
         let body = out
             .body
             .map(|b| fantastic_kernel::Blob::new(b.nested_in("data"), b.bytes));
-        send_envelope(&tx, json!({"type": "event", "payload": payload}), body, INBOUND_PAYLOAD_KEY).await;
+        send_envelope(
+            &tx,
+            json!({"type": "event", "payload": payload}),
+            body,
+            INBOUND_PAYLOAD_KEY,
+        )
+        .await;
         drop(held);
     }
 
     /// An `emit` frame: handed to the leg (`inbound_emit`), which emits AS ITSELF.
     /// The next frame runs once it is emitted.
     async fn emit(self: Arc<Self>, hand: Value, body: Option<fantastic_kernel::Blob>, next: Next) {
-        let _ = fantastic_io_bridge::inbound::hand_in(&self.kernel, &self.leg, hand, body, move |_| async move {
-            drop(next);
-        })
+        let _ = fantastic_io_bridge::inbound::hand_in(
+            &self.kernel,
+            &self.leg,
+            hand,
+            body,
+            move |_| async move {
+                drop(next);
+            },
+        )
         .await;
     }
 
@@ -887,7 +915,14 @@ impl Conn {
     /// settle (a message to this connection) makes the watch live, or answers its
     /// refusal; the next frame runs after that.
     async fn watch(self: Arc<Self>, src: String, fid: Value, next: Next) {
-        if src.is_empty() || self.watching.lock().expect("watching poisoned").live.contains_key(&src) {
+        if src.is_empty()
+            || self
+                .watching
+                .lock()
+                .expect("watching poisoned")
+                .live
+                .contains_key(&src)
+        {
             return;
         }
         let Some(target) = self.kernel.resolve_target(&src) else {
@@ -906,12 +941,25 @@ impl Conn {
         let reader = AgentId::from(format!("{}>{}", self.client_id, target.id).as_str());
         let rx = Arc::new(tokio::sync::Mutex::new(self.kernel.ensure_inbox(&reader)));
         let ready = self.kernel.ensure_inbox(&reader);
-        let hand = json!({"type": "inbound_watch", "src": target.id.as_str(), "reader": reader.as_str()});
-        let (c, r, s, f, t) = (Arc::clone(&self), reader.clone(), src.clone(), fid.clone(), target.id.clone());
-        let ack = fantastic_io_bridge::inbound::hand_in(&self.kernel, &self.leg, hand, None, move |out| async move {
-            c.watched(s, t, r, rx, ready, &f, &out.result).await;
-            drop(next);
-        })
+        let hand =
+            json!({"type": "inbound_watch", "src": target.id.as_str(), "reader": reader.as_str()});
+        let (c, r, s, f, t) = (
+            Arc::clone(&self),
+            reader.clone(),
+            src.clone(),
+            fid.clone(),
+            target.id.clone(),
+        );
+        let ack = fantastic_io_bridge::inbound::hand_in(
+            &self.kernel,
+            &self.leg,
+            hand,
+            None,
+            move |out| async move {
+                c.watched(s, t, r, rx, ready, &f, &out.result).await;
+                drop(next);
+            },
+        )
         .await;
         if ack.status != fantastic_kernel::Status::Accepted {
             self.kernel.remove_inbox(&reader);
@@ -991,7 +1039,12 @@ impl Conn {
 
     /// An `unwatch` frame: the watch the client registered under `src`, given back.
     async fn unwatch(self: Arc<Self>, src: String, next: Next) {
-        let entry = self.watching.lock().expect("watching poisoned").live.remove(&src);
+        let entry = self
+            .watching
+            .lock()
+            .expect("watching poisoned")
+            .live
+            .remove(&src);
         if let Some(entry) = entry {
             drop_watch(&self.kernel, &src, entry, &self.readers).await;
         }
@@ -1007,10 +1060,16 @@ impl Conn {
     async fn state_subscribe(self: Arc<Self>, node: AgentId, fid: Value, next: Next) {
         let hand = json!({"type": "inbound_state_subscribe", "node": node.as_str()});
         let (c, n, f) = (Arc::clone(&self), node.clone(), fid.clone());
-        let ack = fantastic_io_bridge::inbound::hand_in(&self.kernel, &self.leg, hand, None, move |out| async move {
-            c.subscribed(n, &f, &out.result).await;
-            drop(next);
-        })
+        let ack = fantastic_io_bridge::inbound::hand_in(
+            &self.kernel,
+            &self.leg,
+            hand,
+            None,
+            move |out| async move {
+                c.subscribed(n, &f, &out.result).await;
+                drop(next);
+            },
+        )
         .await;
         if ack.status != fantastic_kernel::Status::Accepted {
             self.send_text(&error_frame(&fid, &ack.result)).await;
@@ -1065,9 +1124,11 @@ impl Conn {
                 // `display_name` or the id: the RAW value, by truthiness.
                 if !frame.contains_key("name") {
                     if let Some(aid) = frame.get("agent_id").and_then(Value::as_str) {
-                        let name = kernel_for_cb.resolve_target(aid)
+                        let name = kernel_for_cb
+                            .resolve_target(aid)
                             .and_then(|a| {
-                                a.record().meta
+                                a.record()
+                                    .meta
                                     .get("display_name")
                                     .and_then(Value::as_str)
                                     .filter(|s| !s.is_empty())
@@ -1106,7 +1167,8 @@ impl Conn {
 
     /// A `state_unsubscribe` frame: every state subscription of this connection goes.
     async fn state_unsubscribe(self: Arc<Self>, next: Next) {
-        let tokens = std::mem::take(&mut self.state_subs.lock().expect("state_subs poisoned").tokens);
+        let tokens =
+            std::mem::take(&mut self.state_subs.lock().expect("state_subs poisoned").tokens);
         for t in tokens {
             self.kernel.remove_state_subscriber(t);
         }

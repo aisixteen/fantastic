@@ -18,9 +18,27 @@ use std::path::{Path, PathBuf};
 
 /// Client-intent tokens a HOST sentence must not contain.
 const DENY: [&str; 21] = [
-    "xterm", "iframe", "ai_chat_webapp", "chat_ui", "settings_ui", "html_agent", "gl_agent", "telemetry_pane",
-    "terminal_webapp", "canvas_webapp", "the ui", "chat ui", "ui state", "ui,", "browser frame", "browser-pastable",
-    "browser-bus", "broadcastchannel", "transport.js", "browser", "javascript",
+    "xterm",
+    "iframe",
+    "ai_chat_webapp",
+    "chat_ui",
+    "settings_ui",
+    "html_agent",
+    "gl_agent",
+    "telemetry_pane",
+    "terminal_webapp",
+    "canvas_webapp",
+    "the ui",
+    "chat ui",
+    "ui state",
+    "ui,",
+    "browser frame",
+    "browser-pastable",
+    "browser-bus",
+    "broadcastchannel",
+    "transport.js",
+    "browser",
+    "javascript",
 ];
 /// Asset names the `web` bundle serves.
 const WEB_ASSET_TOKENS: [&str; 2] = ["transport.js", "xterm"];
@@ -29,7 +47,10 @@ const TEST_MARKERS: [&str; 3] = ["/tests/", "/examples/", "/test_"];
 
 fn leaks(text: &str, web: bool) -> Vec<&'static str> {
     let low = text.to_lowercase();
-    DENY.iter().copied().filter(|w| low.contains(w) && !(web && WEB_ASSET_TOKENS.contains(w))).collect()
+    DENY.iter()
+        .copied()
+        .filter(|w| low.contains(w) && !(web && WEB_ASSET_TOKENS.contains(w)))
+        .collect()
 }
 
 fn is_web(path: &str) -> bool {
@@ -47,7 +68,9 @@ fn walk(dir: &Path) -> Vec<PathBuf> {
     let mut out = Vec::new();
     let mut todo = vec![dir.to_path_buf()];
     while let Some(d) = todo.pop() {
-        let Ok(rd) = std::fs::read_dir(&d) else { continue };
+        let Ok(rd) = std::fs::read_dir(&d) else {
+            continue;
+        };
         for e in rd.flatten() {
             let p = e.path();
             if e.file_type().is_ok_and(|t| t.is_dir()) {
@@ -60,7 +83,9 @@ fn walk(dir: &Path) -> Vec<PathBuf> {
 }
 
 fn read_lossy(path: &Path) -> String {
-    std::fs::read(path).map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default()
+    std::fs::read(path)
+        .map(|b| String::from_utf8_lossy(&b).into_owned())
+        .unwrap_or_default()
 }
 
 /// The fewest non-test bundle sources the scan reads (91 on 2026-12-11) and the fewest `sentence`
@@ -79,13 +104,20 @@ struct File {
 fn read_tree(root: &Path, base: &Path) -> Vec<File> {
     let mut out = Vec::new();
     for f in walk(root) {
-        let rel = f.strip_prefix(base).unwrap_or(&f).to_string_lossy().replace('\\', "/");
+        let rel = f
+            .strip_prefix(base)
+            .unwrap_or(&f)
+            .to_string_lossy()
+            .replace('\\', "/");
         if rel.contains("/target/") {
             continue;
         }
         let name = f.file_name().and_then(|n| n.to_str()).unwrap_or("");
         if name.ends_with(".rs") && !is_test_source(&rel) {
-            out.push(File { text: read_lossy(&f), rel });
+            out.push(File {
+                text: read_lossy(&f),
+                rel,
+            });
         }
     }
     out
@@ -98,7 +130,9 @@ fn scan(files: &[File]) -> (BTreeSet<String>, usize) {
     let mut n_sentences = 0;
     for File { rel, text } in files {
         for (i, line) in text.lines().enumerate() {
-            if line.to_lowercase().contains("sentence") && (line.contains('"') || line.contains('\'')) {
+            if line.to_lowercase().contains("sentence")
+                && (line.contains('"') || line.contains('\''))
+            {
                 n_sentences += 1;
                 for w in leaks(line, is_web(rel)) {
                     sentences.insert(format!("{rel}:{} :: sentence :: {w:?}", i + 1));
@@ -111,7 +145,9 @@ fn scan(files: &[File]) -> (BTreeSet<String>, usize) {
 
 /// The scan's files: everything under `crates/bundles`, paths relative to `crates`.
 fn bundle_files() -> (PathBuf, Vec<File>) {
-    let crates = Path::new(env!("CARGO_MANIFEST_DIR")).parent().expect("the crates dir");
+    let crates = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .expect("the crates dir");
     let root = crates.join("bundles");
     let files = read_tree(&root, crates);
     (root, files)
@@ -121,10 +157,17 @@ fn bundle_files() -> (PathBuf, Vec<File>) {
 fn reflect_sentences_name_no_client_tech() {
     let (root, files) = bundle_files();
     let (sentences, n_sentences) = scan(&files);
-    println!("scanned {} sources and {n_sentences} sentence lines under {}", files.len(), root.display());
+    println!(
+        "scanned {} sources and {n_sentences} sentence lines under {}",
+        files.len(),
+        root.display()
+    );
     assert!(files.len() >= MIN_SOURCES, "the scan read {} bundle sources, fewer than {MIN_SOURCES} (a scan that reads nothing proves nothing)", files.len());
     assert!(n_sentences >= MIN_SENTENCES, "the scan found {n_sentences} `sentence` lines, fewer than {MIN_SENTENCES} (a scan that reads nothing proves nothing)");
-    assert!(sentences.is_empty(), "reflect sentences are client-agnostic: {sentences:?}");
+    assert!(
+        sentences.is_empty(),
+        "reflect sentences are client-agnostic: {sentences:?}"
+    );
 }
 
 /// THE NEGATIVE CONTROL of `reflect_sentences_name_no_client_tech` (#928): the real bundle files
@@ -141,7 +184,10 @@ fn planted_client_words_fail_the_scan_by_name() {
         text: "//! planted\nconst SENTENCE: &str = \"an iframe of the store\";\n".into(),
     });
     let (sentences, _) = scan(&files);
-    assert_eq!(sentences.into_iter().collect::<Vec<_>>(), vec!["bundles/fantastic-planted/src/lib.rs:2 :: sentence :: \"iframe\"".to_string()]);
+    assert_eq!(
+        sentences.into_iter().collect::<Vec<_>>(),
+        vec!["bundles/fantastic-planted/src/lib.rs:2 :: sentence :: \"iframe\"".to_string()]
+    );
 }
 
 #[test]
@@ -154,7 +200,11 @@ fn a_client_word_is_a_leak_and_a_web_asset_name_is_not() {
 
 #[test]
 fn test_sources_are_not_the_contract() {
-    assert!(is_test_source("src/lib/rust/crates/bundles/fantastic-web/src/tests_two_way.rs"));
+    assert!(is_test_source(
+        "src/lib/rust/crates/bundles/fantastic-web/src/tests_two_way.rs"
+    ));
     assert!(is_test_source("src/lib/rust/crates/bundles/x/src/tests.rs"));
-    assert!(!is_test_source("src/lib/rust/crates/bundles/fantastic-web/src/lib.rs"));
+    assert!(!is_test_source(
+        "src/lib/rust/crates/bundles/fantastic-web/src/lib.rs"
+    ));
 }

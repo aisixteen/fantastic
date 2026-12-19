@@ -69,7 +69,10 @@ pub fn current_secret() -> Vec<String> {
 /// # Errors
 /// The refusal.
 pub fn check(marks: &[String]) -> Result<Vec<String>, Value> {
-    if let Some(m) = marks.iter().find(|m| m.is_empty() || m.split('.').any(str::is_empty)) {
+    if let Some(m) = marks
+        .iter()
+        .find(|m| m.is_empty() || m.split('.').any(str::is_empty))
+    {
         return Err(crate::refusal::bad(
             "send",
             "secret",
@@ -119,7 +122,9 @@ pub fn shown_owned(mut out: Value, marks: &[String]) -> Value {
 /// Does `mark` name a value `payload` holds — the slot [`shown`] would replace?
 fn hit(payload: &Value, mark: &str) -> bool {
     let mut steps: Vec<&str> = mark.split('.').collect();
-    let Some(leaf) = steps.pop() else { return false };
+    let Some(leaf) = steps.pop() else {
+        return false;
+    };
     let mut node = Some(payload);
     for key in steps {
         node = node.and_then(|n| n.get(key));
@@ -137,7 +142,11 @@ mod tests {
     fn shown_borrows_unless_a_mark_hits() {
         // U15: no mark names a value the payload holds — the payload itself
         let p = json!({"type": "set", "a": {"b": 1}, "k": "v"});
-        for marks in [vec![], vec!["x".to_string()], vec!["a.c".to_string(), "k.z".to_string()]] {
+        for marks in [
+            vec![],
+            vec!["x".to_string()],
+            vec!["a.c".to_string(), "k.z".to_string()],
+        ] {
             match shown(&p, &marks) {
                 Cow::Borrowed(v) => assert!(std::ptr::eq(v, &p)),
                 Cow::Owned(v) => panic!("{marks:?} cut {v}"),
@@ -151,6 +160,9 @@ mod tests {
         assert_eq!(p["k"], "v");
         // a null value is a value: it is shown too
         let n = json!({"k": null});
-        assert_eq!(shown(&n, &["k".to_string()]).into_owned(), json!({"k": SHOWN}));
+        assert_eq!(
+            shown(&n, &["k".to_string()]).into_owned(),
+            json!({"k": SHOWN})
+        );
     }
 }

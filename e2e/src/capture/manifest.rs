@@ -37,7 +37,10 @@ impl Part {
             None => (sel, None),
         };
         let part_ok = p.is_empty() && self.part.is_none()
-            || self.part.as_deref().is_some_and(|mine| mine == p || (p.ends_with(':') && mine.starts_with(p)));
+            || self
+                .part
+                .as_deref()
+                .is_some_and(|mine| mine == p || (p.ends_with(':') && mine.starts_with(p)));
         let agent_ok = a.is_none_or(|a| self.agent.as_deref() == Some(a));
         part_ok && agent_ok
     }
@@ -76,9 +79,15 @@ impl Manifest {
     /// # Errors
     /// The answer is not `{viewport, parts}`.
     pub fn of(state: &str, v: &Value) -> crate::Result<Self> {
-        let viewport: [f64; 2] = serde_json::from_value(v["viewport"].clone()).map_err(|e| format!("{state}: the manifest's viewport: {e}"))?;
-        let parts: Vec<Part> = serde_json::from_value(v["parts"].clone()).map_err(|e| format!("{state}: the manifest's parts: {e}"))?;
-        Ok(Self { state: state.to_string(), viewport, parts })
+        let viewport: [f64; 2] = serde_json::from_value(v["viewport"].clone())
+            .map_err(|e| format!("{state}: the manifest's viewport: {e}"))?;
+        let parts: Vec<Part> = serde_json::from_value(v["parts"].clone())
+            .map_err(|e| format!("{state}: the manifest's parts: {e}"))?;
+        Ok(Self {
+            state: state.to_string(),
+            viewport,
+            parts,
+        })
     }
 
     /// The parts `sel` names ([`Part::is`]).

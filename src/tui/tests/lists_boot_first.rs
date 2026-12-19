@@ -43,7 +43,10 @@ fn folder(name: &str) -> PathBuf {
 }
 
 async fn call(k: &Arc<Kernel>, to: &str, payload: Value) -> Value {
-    fantastic_kernel::test_support::send_settled(k, vec![Item::new(AgentId::from(to), payload)]).await.remove(0).result
+    fantastic_kernel::test_support::send_settled(k, vec![Item::new(AgentId::from(to), payload)])
+        .await
+        .remove(0)
+        .result
 }
 
 /// The phases the agent list holds once it holds one for `CHAT` (the tap publishes off the call
@@ -65,21 +68,58 @@ async fn a_chat_paused_before_a_restart_is_paused_in_the_agent_list_after_it() {
     let home = folder("home");
     std::env::set_var("FANTASTIC_HOME", &home);
     let dir = folder("dir");
-    assert_eq!(seed_dir_with(&dir.join(".fantastic"), &[BLUEPRINT]), Ok(true));
+    assert_eq!(
+        seed_dir_with(&dir.join(".fantastic"), &[BLUEPRINT]),
+        Ok(true)
+    );
     std::env::set_current_dir(&dir).unwrap();
     let state = dir.join(".fantastic");
 
-    let k = booted(&state, &dir, &[], None, None, fantastic_tui::done(|()| async {})).await.expect("boots");
+    let k = booted(
+        &state,
+        &dir,
+        &[],
+        None,
+        None,
+        fantastic_tui::done(|()| async {}),
+    )
+    .await
+    .expect("boots");
     let order = k.agent_ids();
-    let at = |id: &str| order.iter().position(|a| a.as_str() == id).unwrap_or_else(|| panic!("`{id}` hydrated"));
-    assert!(at(CHAT) < at("agents"), "the chat is registered ahead of the agent list: {order:?}");
+    let at = |id: &str| {
+        order
+            .iter()
+            .position(|a| a.as_str() == id)
+            .unwrap_or_else(|| panic!("`{id}` hydrated"))
+    };
+    assert!(
+        at(CHAT) < at("agents"),
+        "the chat is registered ahead of the agent list: {order:?}"
+    );
     let r = call(&k, CHAT, json!({"type": "pause"})).await;
     assert!(r.get("error").is_none(), "{r}");
-    assert_eq!(phase_of(&k).await, json!({CHAT: "paused"}), "paused while running");
+    assert_eq!(
+        phase_of(&k).await,
+        json!({CHAT: "paused"}),
+        "paused while running"
+    );
     stop_kernel(&k, fantastic_kernel::kernel::QUIET_TIMEOUT).await;
 
-    let k = booted(&state, &dir, &[], None, None, fantastic_tui::done(|()| async {})).await.expect("boots again");
-    assert_eq!(phase_of(&k).await, json!({CHAT: "paused"}), "the agent list heard the chat's boot");
+    let k = booted(
+        &state,
+        &dir,
+        &[],
+        None,
+        None,
+        fantastic_tui::done(|()| async {}),
+    )
+    .await
+    .expect("boots again");
+    assert_eq!(
+        phase_of(&k).await,
+        json!({CHAT: "paused"}),
+        "the agent list heard the chat's boot"
+    );
     stop_kernel(&k, fantastic_kernel::kernel::QUIET_TIMEOUT).await;
 
     std::env::set_current_dir(std::env::temp_dir()).unwrap();
@@ -99,9 +139,14 @@ async fn booted(
     served: fantastic_tui::Done<()>,
 ) -> Result<std::sync::Arc<fantastic_kernel::Kernel>, String> {
     let (tx, rx) = tokio::sync::oneshot::channel();
-    let started = fantastic_tui::done(move |r: Result<std::sync::Arc<fantastic_kernel::Kernel>, String>| async move {
-        let _ = tx.send(r);
-    });
+    let started = fantastic_tui::done(
+        move |r: Result<std::sync::Arc<fantastic_kernel::Kernel>, String>| async move {
+            let _ = tx.send(r);
+        },
+    );
     boot_kernel(state, work, extras, port, bind, started, served).await;
-    tokio::time::timeout(std::time::Duration::from_secs(120), rx).await.expect("started (hang guard)").expect("started once")
+    tokio::time::timeout(std::time::Duration::from_secs(120), rx)
+        .await
+        .expect("started (hang guard)")
+        .expect("started once")
 }

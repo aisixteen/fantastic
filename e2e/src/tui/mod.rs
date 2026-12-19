@@ -42,7 +42,14 @@ pub const E2E_TARGET: &str = "src/target/e2e";
 pub fn variant_name(features: &[String]) -> String {
     let mut f: Vec<&str> = features.iter().map(String::as_str).collect();
     f.sort_unstable();
-    format!("fantastic-tui-{}", if f.is_empty() { "none".to_string() } else { f.join("+") })
+    format!(
+        "fantastic-tui-{}",
+        if f.is_empty() {
+            "none".to_string()
+        } else {
+            f.join("+")
+        }
+    )
 }
 
 /// The e2e target's build lock (`src/target/e2e/.e2e-build.lock`, the file the other
@@ -101,11 +108,17 @@ pub fn prebuild(repo: &Path, sets: &std::collections::BTreeSet<Vec<String>>) -> 
     for features in sets {
         println!("building the shell {}…", variant_name(features));
         cargo_build(repo, &variant_args(features))?;
-        std::fs::copy(oslayer::exe(&target.join("fantastic")), oslayer::exe(&dir.join(variant_name(features))))?;
+        std::fs::copy(
+            oslayer::exe(&target.join("fantastic")),
+            oslayer::exe(&dir.join(variant_name(features))),
+        )?;
     }
     println!("building the PTY rig…");
     cargo_build(repo, &["--example".to_string(), "screenshot".to_string()])?;
-    std::fs::copy(oslayer::exe(&target.join("examples").join("screenshot")), oslayer::exe(&dir.join("screenshot")))?;
+    std::fs::copy(
+        oslayer::exe(&target.join("examples").join("screenshot")),
+        oslayer::exe(&dir.join("screenshot")),
+    )?;
     Ok(())
 }
 
@@ -118,15 +131,24 @@ pub fn prebuild(repo: &Path, sets: &std::collections::BTreeSet<Vec<String>>) -> 
 ///
 /// # Errors
 /// A failed build or a path that is not an executable.
-pub async fn resolve(repo: &Path, features: &[String], into: &Path) -> crate::Result<(PathBuf, PathBuf)> {
+pub async fn resolve(
+    repo: &Path,
+    features: &[String],
+    into: &Path,
+) -> crate::Result<(PathBuf, PathBuf)> {
     let (repo, features, into) = (repo.to_path_buf(), features.to_vec(), into.to_path_buf());
     tokio::task::spawn_blocking(move || -> crate::Result<(PathBuf, PathBuf)> {
-        let mut b: Option<PathBuf> = if let Some(a) = std::env::var_os("E2E_ARTIFACTS").filter(|a| !a.is_empty()) {
-            let a = PathBuf::from(a);
-            Some(oslayer::exe(&a.canonicalize().unwrap_or(a).join(variant_name(&features))))
-        } else {
-            std::env::var_os("FANTASTIC_BIN").filter(|p| !p.is_empty()).map(PathBuf::from)
-        };
+        let mut b: Option<PathBuf> =
+            if let Some(a) = std::env::var_os("E2E_ARTIFACTS").filter(|a| !a.is_empty()) {
+                let a = PathBuf::from(a);
+                Some(oslayer::exe(
+                    &a.canonicalize().unwrap_or(a).join(variant_name(&features)),
+                ))
+            } else {
+                std::env::var_os("FANTASTIC_BIN")
+                    .filter(|p| !p.is_empty())
+                    .map(PathBuf::from)
+            };
         let (target, built) = (repo.join(E2E_TARGET), repo.join(VARIANTS));
         // the build AND the copy under one lock: another test's build (other
         // features) cannot land in between
@@ -137,7 +159,11 @@ pub async fn resolve(repo: &Path, features: &[String], into: &Path) -> crate::Re
         }
         if b.is_none() {
             let what = variant_args(&features);
-            println!("building {} {}…", repo.join("src/tui").display(), what.join(" "));
+            println!(
+                "building {} {}…",
+                repo.join("src/tui").display(),
+                what.join(" ")
+            );
             cargo_build(&repo, &what)?;
             b = Some(oslayer::exe(&target.join("debug").join("fantastic")));
         }
@@ -179,10 +205,24 @@ pub struct RigRun {
 ///
 /// # Errors
 /// A rig that cannot be spawned, or one that outlasts `timeout`.
-pub async fn run_rig(rig: &Path, binary: &Path, script: &Path, frames: &Path, env: &[(String, String)], timeout: Duration) -> crate::Result<RigRun> {
+pub async fn run_rig(
+    rig: &Path,
+    binary: &Path,
+    script: &Path,
+    frames: &Path,
+    env: &[(String, String)],
+    timeout: Duration,
+) -> crate::Result<RigRun> {
     use tokio::io::AsyncReadExt;
     let mut cmd = tokio::process::Command::new(rig);
-    cmd.arg(binary).arg(script).arg(frames).envs(env.iter().map(|(k, v)| (k, v))).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true);
+    cmd.arg(binary)
+        .arg(script)
+        .arg(frames)
+        .envs(env.iter().map(|(k, v)| (k, v)))
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true);
     oslayer::group_tokio(&mut cmd);
     let mut child = cmd.spawn()?;
     let pid = child.id();
@@ -214,20 +254,35 @@ pub async fn run_rig(rig: &Path, binary: &Path, script: &Path, frames: &Path, en
     }
     let mut out = String::from_utf8_lossy(&a.await?).to_string();
     out.push_str(&String::from_utf8_lossy(&b.await?));
-    Ok(RigRun { out, frames: frames.to_path_buf() })
+    Ok(RigRun {
+        out,
+        frames: frames.to_path_buf(),
+    })
 }
 
 /// The frames a run shot, label to text (a label shot twice keeps the last).
 #[must_use]
 pub fn frames_by_label(dir: &Path) -> BTreeMap<String, String> {
     let mut files: Vec<PathBuf> = std::fs::read_dir(dir)
-        .map(|rd| rd.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "txt")).collect())
+        .map(|rd| {
+            rd.flatten()
+                .map(|e| e.path())
+                .filter(|p| p.extension().is_some_and(|x| x == "txt"))
+                .collect()
+        })
         .unwrap_or_default();
     files.sort();
     let mut out = BTreeMap::new();
     for p in files {
-        let stem = p.file_stem().unwrap_or_default().to_string_lossy().to_string();
-        let label = stem.trim_start_matches(|c: char| c.is_ascii_digit()).trim_start_matches('_').to_string();
+        let stem = p
+            .file_stem()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .to_string();
+        let label = stem
+            .trim_start_matches(|c: char| c.is_ascii_digit())
+            .trim_start_matches('_')
+            .to_string();
         out.insert(label, std::fs::read_to_string(&p).unwrap_or_default());
     }
     out
@@ -247,7 +302,15 @@ fn subst_text(word: &str, subst: &[(String, String)]) -> String {
 #[must_use]
 pub fn check_frame(label: &str, text: &str, want: &Value) -> Vec<String> {
     let mut bad = Vec::new();
-    let words = |k: &str| -> Vec<String> { want[k].as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_string).collect() };
+    let words = |k: &str| -> Vec<String> {
+        want[k]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .map(str::to_string)
+            .collect()
+    };
     for w in words("contains") {
         if !text.contains(&w) {
             bad.push(format!("frame {label}: lacks {w:?}"));
@@ -262,7 +325,10 @@ pub fn check_frame(label: &str, text: &str, want: &Value) -> Vec<String> {
         // the FANTASTIC block title is hundreds of cells
         let has = text.matches('█').count() >= 40;
         if has != want_block {
-            bad.push(format!("frame {label}: block title {}", if want_block { "missing" } else { "present" }));
+            bad.push(format!(
+                "frame {label}: block title {}",
+                if want_block { "missing" } else { "present" }
+            ));
         }
     }
     bad
@@ -306,8 +372,17 @@ pub fn live_env(kind: &str, endpoint: &str) -> crate::Result<(Pairs, Pairs)> {
     }
     // the record's sizing is the operator's, from the environment (window, output, the
     // KV table's slots and overflow) — nothing is guessed
-    let sizing = [("{ctx}", "CTX"), ("{max_tokens}", "MAX_TOKENS"), ("{vllm_kv_slots}", "VLLM_KV_SLOTS"), ("{vllm_kv_overflow}", "VLLM_KV_OVERFLOW")];
-    let miss: Vec<&str> = sizing.iter().map(|(_, v)| *v).filter(|v| var(v).is_none()).collect();
+    let sizing = [
+        ("{ctx}", "CTX"),
+        ("{max_tokens}", "MAX_TOKENS"),
+        ("{vllm_kv_slots}", "VLLM_KV_SLOTS"),
+        ("{vllm_kv_overflow}", "VLLM_KV_OVERFLOW"),
+    ];
+    let miss: Vec<&str> = sizing
+        .iter()
+        .map(|(_, v)| *v)
+        .filter(|v| var(v).is_none())
+        .collect();
     if !miss.is_empty() {
         return Err(format!("live vllm scenario: set {}", miss.join(", ")).into());
     }
@@ -326,7 +401,11 @@ pub fn live_env(kind: &str, endpoint: &str) -> crate::Result<(Pairs, Pairs)> {
         ("{vllm_key}".to_string(), key.clone()),
         ("{vllm_kv_overflow_keys}".to_string(), rights),
     ];
-    subst.extend(sizing.iter().map(|(k, v)| ((*k).to_string(), var(v).unwrap_or_default())));
+    subst.extend(
+        sizing
+            .iter()
+            .map(|(k, v)| ((*k).to_string(), var(v).unwrap_or_default())),
+    );
     Ok((subst, vec![("VLLM_API_KEY".to_string(), key)]))
 }
 
@@ -357,7 +436,11 @@ pub fn seed(cwd: &Path, items: &Value, subst: &[(String, String)]) -> crate::Res
 pub fn remove(cwd: &Path, items: &Value) -> crate::Result<()> {
     for rel in list(items) {
         let p = Path::new(&rel);
-        if p.as_os_str().is_empty() || !p.components().all(|c| matches!(c, std::path::Component::Normal(_))) {
+        if p.as_os_str().is_empty()
+            || !p
+                .components()
+                .all(|c| matches!(c, std::path::Component::Normal(_)))
+        {
             return Err(format!("remove: {rel:?} is not a path under the work dir").into());
         }
         let at = cwd.join(p);
@@ -373,12 +456,23 @@ pub fn remove(cwd: &Path, items: &Value) -> crate::Result<()> {
 }
 
 fn list(v: &Value) -> Vec<String> {
-    v.as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_string).collect()
+    v.as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .map(str::to_string)
+        .collect()
 }
 
 /// A run's `after_exit` checks: what is wrong on disk and in the exit.
 #[must_use]
-pub fn after(run: &Value, cwd: &Path, out: &str, state: &mut Map<String, Value>, env: &[(String, String)]) -> Vec<String> {
+pub fn after(
+    run: &Value,
+    cwd: &Path,
+    out: &str,
+    state: &mut Map<String, Value>,
+    env: &[(String, String)],
+) -> Vec<String> {
     let store = cwd.join(".fantastic");
     let code = out
         .lines()
@@ -390,16 +484,25 @@ pub fn after(run: &Value, cwd: &Path, out: &str, state: &mut Map<String, Value>,
         match key.as_str() {
             "exit_code" => {
                 if code != crate::mcp::disk::text_of(want) {
-                    bad.push(format!("exit {code} != {}", crate::mcp::disk::text_of(want)));
+                    bad.push(format!(
+                        "exit {code} != {}",
+                        crate::mcp::disk::text_of(want)
+                    ));
                 }
             }
             "dir_untouched" => {
                 let mut left: Vec<String> = std::fs::read_dir(cwd)
-                    .map(|rd| rd.flatten().map(|e| e.file_name().to_string_lossy().to_string()).collect())
+                    .map(|rd| {
+                        rd.flatten()
+                            .map(|e| e.file_name().to_string_lossy().to_string())
+                            .collect()
+                    })
                     .unwrap_or_default();
                 left.sort();
                 if on && !left.is_empty() {
-                    bad.push(format!("the directory was written before any key: {left:?}"));
+                    bad.push(format!(
+                        "the directory was written before any key: {left:?}"
+                    ));
                 }
             }
             "lock_released" => {
@@ -407,35 +510,76 @@ pub fn after(run: &Value, cwd: &Path, out: &str, state: &mut Map<String, Value>,
                     bad.push("lock.yaml left behind".to_string());
                 }
             }
-            "files_exist" => bad.extend(list(want).into_iter().filter(|p| !cwd.join(p).exists()).map(|p| format!("missing {p}"))),
-            "files_absent" => bad.extend(list(want).into_iter().filter(|p| cwd.join(p).exists()).map(|p| format!("unexpected {p}"))),
+            "files_exist" => bad.extend(
+                list(want)
+                    .into_iter()
+                    .filter(|p| !cwd.join(p).exists())
+                    .map(|p| format!("missing {p}")),
+            ),
+            "files_absent" => bad.extend(
+                list(want)
+                    .into_iter()
+                    .filter(|p| cwd.join(p).exists())
+                    .map(|p| format!("unexpected {p}")),
+            ),
             "file_contains" => {
                 // {path: [text, …]} — each file holds each text (a saved set-up's model)
                 for (p, words) in want.as_object().into_iter().flatten() {
                     let f = cwd.join(p);
-                    let body = if f.is_file() { std::fs::read_to_string(&f).unwrap_or_default() } else { String::new() };
+                    let body = if f.is_file() {
+                        std::fs::read_to_string(&f).unwrap_or_default()
+                    } else {
+                        String::new()
+                    };
                     if body.is_empty() {
                         bad.push(format!("missing {p}"));
                     } else {
-                        bad.extend(list(words).into_iter().filter(|w| !body.contains(w.as_str())).map(|w| format!("{p} lacks {w:?}")));
+                        bad.extend(
+                            list(words)
+                                .into_iter()
+                                .filter(|w| !body.contains(w.as_str()))
+                                .map(|w| format!("{p} lacks {w:?}")),
+                        );
                     }
                 }
             }
             "key_stored_is" => {
                 // every api_key in the run's credential file equals the named variable's
                 // value (length + equality only — a key is never printed)
-                let f = cwd.join("home").join("user").join("keys").join("cli_credentials.yaml");
-                let doc = if f.is_file() { disk::read_yaml(&f).unwrap_or_else(|_| json!({})) } else { json!({}) };
-                let got: Vec<String> = doc["refs"].as_object().into_iter().flatten().map(|(_, e)| e["fields"]["api_key"].as_str().unwrap_or("").to_string()).collect();
+                let f = cwd
+                    .join("home")
+                    .join("user")
+                    .join("keys")
+                    .join("cli_credentials.yaml");
+                let doc = if f.is_file() {
+                    disk::read_yaml(&f).unwrap_or_else(|_| json!({}))
+                } else {
+                    json!({})
+                };
+                let got: Vec<String> = doc["refs"]
+                    .as_object()
+                    .into_iter()
+                    .flatten()
+                    .map(|(_, e)| e["fields"]["api_key"].as_str().unwrap_or("").to_string())
+                    .collect();
                 let name = want.as_str().unwrap_or("");
                 // the run's own value (a key read from a file never sits in this process's env)
-                let want_v = env.iter().find(|(k, _)| k == name).map(|(_, v)| v.clone()).or_else(|| std::env::var(name).ok()).unwrap_or_default();
+                let want_v = env
+                    .iter()
+                    .find(|(k, _)| k == name)
+                    .map(|(_, v)| v.clone())
+                    .or_else(|| std::env::var(name).ok())
+                    .unwrap_or_default();
                 if got.is_empty() {
                     bad.push("no key stored in cli_credentials.yaml".to_string());
                 }
                 for v in got {
                     if v != want_v {
-                        bad.push(format!("the stored key is not ${name}: {} chars vs {} chars", v.chars().count(), want_v.chars().count()));
+                        bad.push(format!(
+                            "the stored key is not ${name}: {} chars vs {} chars",
+                            v.chars().count(),
+                            want_v.chars().count()
+                        ));
                     }
                 }
             }
@@ -447,19 +591,26 @@ pub fn after(run: &Value, cwd: &Path, out: &str, state: &mut Map<String, Value>,
                         continue;
                     }
                 };
-                bad.extend(list(want).into_iter().filter(|w| !text.contains(w.as_str())).map(|w| format!("no memory row holds {w:?}")));
+                bad.extend(
+                    list(want)
+                        .into_iter()
+                        .filter(|w| !text.contains(w.as_str()))
+                        .map(|w| format!("no memory row holds {w:?}")),
+                );
             }
-            "no_kernel_rows" => {
-                match disk::kernel_rows_on_disk(&store) {
-                    Ok(n) if on && n != 0 => bad.push(format!("memory.db holds {n} kernel execution rows (the kernel's store is RAM)")),
-                    Ok(_) => {}
-                    Err(e) => bad.push(format!("memory.db: {e}")),
-                }
-            }
+            "no_kernel_rows" => match disk::kernel_rows_on_disk(&store) {
+                Ok(n) if on && n != 0 => bad.push(format!(
+                    "memory.db holds {n} kernel execution rows (the kernel's store is RAM)"
+                )),
+                Ok(_) => {}
+                Err(e) => bad.push(format!("memory.db: {e}")),
+            },
             "rows_grew" => {
                 let before = state.get("rows").and_then(Value::as_u64).unwrap_or(0);
                 match row_count(&store, None) {
-                    Ok(n) if on && (n as u64) <= before => bad.push(format!("memory.db did not grow ({before} → {n})")),
+                    Ok(n) if on && (n as u64) <= before => {
+                        bad.push(format!("memory.db did not grow ({before} → {n})"))
+                    }
                     Ok(_) => {}
                     Err(e) => bad.push(format!("memory.db: {e}")),
                 }
@@ -485,7 +636,12 @@ pub fn after(run: &Value, cwd: &Path, out: &str, state: &mut Map<String, Value>,
 /// a run that fails is a failure in the verdict, not an error.
 pub async fn run_scenario(ctx: &Ctx) -> crate::Result<Outcome> {
     let sc = disk::load_scenario(&ctx.dir)?;
-    let name = ctx.dir.file_name().unwrap_or_default().to_string_lossy().to_string();
+    let name = ctx
+        .dir
+        .file_name()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .to_string();
     let tmp = oslayer::mkdtemp("e2e-tui-")?;
     let home = match oslayer::throwaway_home() {
         Ok(h) => h,
@@ -508,25 +664,50 @@ pub async fn run_scenario(ctx: &Ctx) -> crate::Result<Outcome> {
     }
     Ok(Outcome::of(
         failures.is_empty(),
-        if failures.is_empty() { "all runs green".to_string() } else { format!("{} failure(s)", failures.len()) },
+        if failures.is_empty() {
+            "all runs green".to_string()
+        } else {
+            format!("{} failure(s)", failures.len())
+        },
     ))
 }
 
-async fn scenario_in(ctx: &Ctx, sc: &Value, name: &str, tmp: &Path, home: &Path) -> crate::Result<Vec<String>> {
+async fn scenario_in(
+    ctx: &Ctx,
+    sc: &Value,
+    name: &str,
+    tmp: &Path,
+    home: &Path,
+) -> crate::Result<Vec<String>> {
     let features = list(&sc["features"]);
     let (binary, rig) = resolve(&ctx.repo, &features, tmp).await?;
-    println!("{name} · {}\n  binary: {}", sc["title"].as_str().unwrap_or(""), binary.display());
+    println!(
+        "{name} · {}\n  binary: {}",
+        sc["title"].as_str().unwrap_or(""),
+        binary.display()
+    );
     let mut subst: Vec<(String, String)> = Vec::new();
-    let mut extra_env: Vec<(String, String)> = sc["env"].as_object().into_iter().flatten().map(|(k, v)| (k.clone(), disk::text_of(v))).collect();
+    let mut extra_env: Vec<(String, String)> = sc["env"]
+        .as_object()
+        .into_iter()
+        .flatten()
+        .map(|(k, v)| (k.clone(), disk::text_of(v)))
+        .collect();
     if let Some(kind) = sc["live"].as_str() {
         let (more, env_add) = live_env(kind, ctx.endpoint("VLLM_ENDPOINT")?)?;
         subst.extend(more);
         extra_env.extend(env_add);
-        println!("  live: {kind} · {}", std::env::var("FANTASTIC_AI_MODEL").unwrap_or_default());
+        println!(
+            "  live: {kind} · {}",
+            std::env::var("FANTASTIC_AI_MODEL").unwrap_or_default()
+        );
     }
     let cwd = tmp.join("work");
     std::fs::create_dir(&cwd)?;
-    let (rows, cols) = (sc["screen"]["rows"].as_u64().unwrap_or(30), sc["screen"]["cols"].as_u64().unwrap_or(110));
+    let (rows, cols) = (
+        sc["screen"]["rows"].as_u64().unwrap_or(30),
+        sc["screen"]["cols"].as_u64().unwrap_or(110),
+    );
     let mut failures: Vec<String> = Vec::new();
     let mut state = Map::new();
     for run in sc["runs"].as_array().into_iter().flatten() {
@@ -545,7 +726,8 @@ async fn scenario_in(ctx: &Ctx, sc: &Value, name: &str, tmp: &Path, home: &Path)
             text = text.replace(&format!("{{{k}}}"), &disk::text_of(&disk::for_os(v)));
         }
         std::fs::write(&script, text)?;
-        let mut env: Vec<(String, String)> = vec![("FANTASTIC_HOME".into(), home.display().to_string())];
+        let mut env: Vec<(String, String)> =
+            vec![("FANTASTIC_HOME".into(), home.display().to_string())];
         env.extend(extra_env.iter().cloned());
         env.push(("FT_CWD".into(), cwd.display().to_string()));
         env.push(("FT_ROWS".into(), rows.to_string()));
@@ -577,7 +759,10 @@ async fn scenario_in(ctx: &Ctx, sc: &Value, name: &str, tmp: &Path, home: &Path)
             wait_for(endpoint, &mut h).await;
             if !endpoint().exists() {
                 let rel = endpoint().display().to_string();
-                failures.push(format!("{rname}/host: no {rel} (host exit {:?})", h.try_wait().ok().flatten().map(client::exit_code)));
+                failures.push(format!(
+                    "{rname}/host: no {rel} (host exit {:?})",
+                    h.try_wait().ok().flatten().map(client::exit_code)
+                ));
             }
             host = Some(h);
         }
@@ -598,7 +783,11 @@ async fn scenario_in(ctx: &Ctx, sc: &Value, name: &str, tmp: &Path, home: &Path)
         };
         // E2E_TUI_FRAMES=<dir>: keep each run's frames there (debugging a script)
         if let Some(keep) = std::env::var_os("E2E_TUI_FRAMES").filter(|k| !k.is_empty()) {
-            let _ = crate::oslayer::copy_tree_skipping(&frames_dir, &PathBuf::from(keep).join(name).join(&rname), &[]);
+            let _ = crate::oslayer::copy_tree_skipping(
+                &frames_dir,
+                &PathBuf::from(keep).join(name).join(&rname),
+                &[],
+            );
         }
         let mut bad: Vec<String> = Vec::new();
         for (label, want) in run["frames"].as_object().into_iter().flatten() {
@@ -609,7 +798,16 @@ async fn scenario_in(ctx: &Ctx, sc: &Value, name: &str, tmp: &Path, home: &Path)
                     .flatten()
                     .map(|(k, v)| {
                         let v = match v {
-                            Value::Array(a) => Value::Array(a.iter().map(|w| w.as_str().map_or_else(|| w.clone(), |s| json!(subst_text(s, &subst)))).collect()),
+                            Value::Array(a) => Value::Array(
+                                a.iter()
+                                    .map(|w| {
+                                        w.as_str().map_or_else(
+                                            || w.clone(),
+                                            |s| json!(subst_text(s, &subst)),
+                                        )
+                                    })
+                                    .collect(),
+                            ),
                             other => other.clone(),
                         };
                         (k.clone(), v)
@@ -618,7 +816,15 @@ async fn scenario_in(ctx: &Ctx, sc: &Value, name: &str, tmp: &Path, home: &Path)
             );
             let suffix = format!("_{label}.txt");
             let mut hits: Vec<PathBuf> = std::fs::read_dir(&frames_dir)
-                .map(|rd| rd.flatten().map(|e| e.path()).filter(|p| p.file_name().is_some_and(|n| n.to_string_lossy().ends_with(&suffix))).collect())
+                .map(|rd| {
+                    rd.flatten()
+                        .map(|e| e.path())
+                        .filter(|p| {
+                            p.file_name()
+                                .is_some_and(|n| n.to_string_lossy().ends_with(&suffix))
+                        })
+                        .collect()
+                })
                 .unwrap_or_default();
             hits.sort();
             let Some(last) = hits.last() else {
@@ -638,7 +844,15 @@ async fn scenario_in(ctx: &Ctx, sc: &Value, name: &str, tmp: &Path, home: &Path)
             bad.extend(got);
         }
         bad.extend(after(run, &cwd, &rr.out, &mut state, &extra_env));
-        println!("  {} {rname}{}", if bad.is_empty() { "✓" } else { "✕" }, if bad.is_empty() { String::new() } else { format!("  — {}", bad.join(" · ")) });
+        println!(
+            "  {} {rname}{}",
+            if bad.is_empty() { "✓" } else { "✕" },
+            if bad.is_empty() {
+                String::new()
+            } else {
+                format!("  — {}", bad.join(" · "))
+            }
+        );
         failures.extend(bad.into_iter().map(|b| format!("{rname}: {b}")));
     }
     // E2E_TUI_KEEP=<dir>: keep the run's work dir there (debugging a run)
@@ -664,34 +878,68 @@ mod tests {
         std::fs::create_dir_all(rec.join("agents/x")).unwrap();
         std::fs::write(rec.join("agent.yaml"), "id: kernels\n").unwrap();
         std::fs::write(cwd.join("note.txt"), "n").unwrap();
-        remove(&cwd, &json!([".fantastic/agents/sidebar/agents/kernels", "note.txt"])).unwrap();
-        assert!(!rec.exists() && !cwd.join("note.txt").exists(), "the folder with all it held, and a file");
-        assert!(cwd.join(".fantastic/agents/sidebar").is_dir(), "its parent stays");
-        let err = remove(&cwd, &json!([".fantastic/agents/sidebar/agents/kernels"])).unwrap_err().to_string();
+        remove(
+            &cwd,
+            &json!([".fantastic/agents/sidebar/agents/kernels", "note.txt"]),
+        )
+        .unwrap();
+        assert!(
+            !rec.exists() && !cwd.join("note.txt").exists(),
+            "the folder with all it held, and a file"
+        );
+        assert!(
+            cwd.join(".fantastic/agents/sidebar").is_dir(),
+            "its parent stays"
+        );
+        let err = remove(&cwd, &json!([".fantastic/agents/sidebar/agents/kernels"]))
+            .unwrap_err()
+            .to_string();
         assert!(err.contains("is not there"), "{err}");
         for bad in ["", ".", "../outside", "/etc", ".fantastic/../../x"] {
             let err = remove(&cwd, &json!([bad])).unwrap_err().to_string();
-            assert!(err.contains("not a path under the work dir"), "{bad}: {err}");
+            assert!(
+                err.contains("not a path under the work dir"),
+                "{bad}: {err}"
+            );
         }
-        assert!(cwd.join(".fantastic").is_dir(), "a refused path deletes nothing");
+        assert!(
+            cwd.join(".fantastic").is_dir(),
+            "a refused path deletes nothing"
+        );
         std::fs::remove_dir_all(&cwd).unwrap();
     }
 
     #[test]
     fn a_variant_is_its_sorted_features() {
         assert_eq!(variant_name(&[]), "fantastic-tui-none");
-        assert_eq!(variant_name(&["vllm".into(), "anthropic".into()]), "fantastic-tui-anthropic+vllm");
+        assert_eq!(
+            variant_name(&["vllm".into(), "anthropic".into()]),
+            "fantastic-tui-anthropic+vllm"
+        );
     }
 
     #[test]
     fn frames_are_checked_by_word_and_by_the_block_title() {
-        let want = json!({"contains": ["exec", "files"], "lacks": ["✕"], "contains_block_title": false});
+        let want =
+            json!({"contains": ["exec", "files"], "lacks": ["✕"], "contains_block_title": false});
         assert!(check_frame("live", "exec files", &want).is_empty());
         let bad = check_frame("live", "exec ✕", &want);
-        assert_eq!(bad, vec!["frame live: lacks \"files\"".to_string(), "frame live: shows \"✕\"".to_string()]);
+        assert_eq!(
+            bad,
+            vec![
+                "frame live: lacks \"files\"".to_string(),
+                "frame live: shows \"✕\"".to_string()
+            ]
+        );
         let title = "█".repeat(50);
-        assert_eq!(check_frame("t", &title, &json!({"contains_block_title": false})), vec!["frame t: block title present".to_string()]);
-        assert_eq!(check_frame("t", "x", &json!({"contains_block_title": true})), vec!["frame t: block title missing".to_string()]);
+        assert_eq!(
+            check_frame("t", &title, &json!({"contains_block_title": false})),
+            vec!["frame t: block title present".to_string()]
+        );
+        assert_eq!(
+            check_frame("t", "x", &json!({"contains_block_title": true})),
+            vec!["frame t: block title missing".to_string()]
+        );
     }
 
     #[test]
@@ -714,8 +962,17 @@ mod tests {
                                          "files_absent": ["a.txt"], "file_contains": {"a.txt": ["hello", "nope"]}}});
         let mut st = Map::new();
         let bad = after(&run, &cwd, "noise\nexit: 0\n", &mut st, &[]);
-        assert_eq!(bad, vec!["missing b.txt", "unexpected a.txt", "a.txt lacks \"nope\""]);
-        let bad = after(&json!({"after_exit": {"exit_code": 0}}), &cwd, "exit: timeout\n", &mut st, &[]);
+        assert_eq!(
+            bad,
+            vec!["missing b.txt", "unexpected a.txt", "a.txt lacks \"nope\""]
+        );
+        let bad = after(
+            &json!({"after_exit": {"exit_code": 0}}),
+            &cwd,
+            "exit: timeout\n",
+            &mut st,
+            &[],
+        );
         assert_eq!(bad, vec!["exit timeout != 0"]);
         std::fs::remove_dir_all(&cwd).unwrap();
     }

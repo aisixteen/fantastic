@@ -54,7 +54,10 @@ where
             .collect(),
         Ok(HandIn::Other) => Vec::new(),
         Err(e) => {
-            return Outcome::refused(fantastic_kernel::verbs::unparsed("inbound_call", &e.to_string()));
+            return Outcome::refused(fantastic_kernel::verbs::unparsed(
+                "inbound_call",
+                &e.to_string(),
+            ));
         }
     };
     let mut item = Item::new(leg.clone(), payload).with_secret(marks);

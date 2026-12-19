@@ -61,16 +61,26 @@ async fn serve(
             })),
             None,
         ),
-        verbs::Call::InboundCall(a) => match fantastic_io_bridge::leg::call(a, body, kernel).await {
-            Some((v, b)) => (Some(v), b),
-            // deferred: the onward settle settles the leg's call
-            None => (Some(Value::Null), None),
-        },
-        verbs::Call::InboundEmit(a) => (Some(fantastic_io_bridge::leg::emit(a, body, kernel).await), None),
-        verbs::Call::InboundWatch(a) => (Some(fantastic_io_bridge::leg::watch(a, kernel).await), None),
-        verbs::Call::InboundStateSubscribe(a) => {
-            (Some(fantastic_io_bridge::leg::state_subscribe(a, agent_id, kernel)), None)
+        verbs::Call::InboundCall(a) => {
+            match fantastic_io_bridge::leg::call(a, body, kernel).await {
+                Some((v, b)) => (Some(v), b),
+                // deferred: the onward settle settles the leg's call
+                None => (Some(Value::Null), None),
+            }
         }
+        verbs::Call::InboundEmit(a) => (
+            Some(fantastic_io_bridge::leg::emit(a, body, kernel).await),
+            None,
+        ),
+        verbs::Call::InboundWatch(a) => {
+            (Some(fantastic_io_bridge::leg::watch(a, kernel).await), None)
+        }
+        verbs::Call::InboundStateSubscribe(a) => (
+            Some(fantastic_io_bridge::leg::state_subscribe(
+                a, agent_id, kernel,
+            )),
+            None,
+        ),
     }
 }
 

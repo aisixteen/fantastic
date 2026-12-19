@@ -265,7 +265,11 @@ mod fits_tests {
         ];
         for p in paths {
             let mut probe = obj.clone();
-            assert_eq!(fits(&obj, &p), place(&mut probe, &p, Value::Null).is_ok(), "{p:?}");
+            assert_eq!(
+                fits(&obj, &p),
+                place(&mut probe, &p, Value::Null).is_ok(),
+                "{p:?}"
+            );
         }
     }
 }

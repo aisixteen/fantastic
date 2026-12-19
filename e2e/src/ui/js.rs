@@ -120,23 +120,44 @@ mod tests {
     fn an_answer_is_its_value_or_the_named_step() {
         assert_eq!(answer("x", json!({"ok": 3})).unwrap(), json!(3));
         assert_eq!(answer("x", json!({"ok": null})).unwrap(), Value::Null);
-        let e = answer("canvas.set_view_mode(col)", json!({"err": "no [data-part=\"view:col\"] on the page"})).unwrap_err().to_string();
-        assert!(e.contains("canvas.set_view_mode(col)") && e.contains("view:col"), "{e}");
-        assert!(answer("y", Value::Null).unwrap_err().to_string().contains("`y`"));
+        let e = answer(
+            "canvas.set_view_mode(col)",
+            json!({"err": "no [data-part=\"view:col\"] on the page"}),
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(
+            e.contains("canvas.set_view_mode(col)") && e.contains("view:col"),
+            "{e}"
+        );
+        assert!(answer("y", Value::Null)
+            .unwrap_err()
+            .to_string()
+            .contains("`y`"));
     }
 
     #[test]
     fn the_prelude_selects_by_nothing_but_the_paths_it_is_given() {
         // `'*'` walks for shadow roots; every other selector comes from a path
-        let sels: Vec<&str> = PRELUDE.match_indices("querySelectorAll(").map(|(i, _)| &PRELUDE[i + 17..PRELUDE[i..].find(')').map_or(i, |j| i + j)]).collect();
+        let sels: Vec<&str> = PRELUDE
+            .match_indices("querySelectorAll(")
+            .map(|(i, _)| &PRELUDE[i + 17..PRELUDE[i..].find(')').map_or(i, |j| i + j)])
+            .collect();
         assert_eq!(sels, ["sel", "'*'"]);
-        assert!(!PRELUDE.contains("querySelector("), "only querySelectorAll, over a path");
+        assert!(
+            !PRELUDE.contains("querySelector("),
+            "only querySelectorAll, over a path"
+        );
     }
 
     #[test]
     fn a_body_is_wrapped_with_the_prelude_and_its_errors_caught() {
         let w = wrap("one([\"[data-part=\\\"frame\\\"]\"])");
-        assert!(w.starts_with("(async () => {") && w.contains("const hit = ") && w.contains("{ok: await (one("));
+        assert!(
+            w.starts_with("(async () => {")
+                && w.contains("const hit = ")
+                && w.contains("{ok: await (one(")
+        );
         assert!(w.contains("catch (e) { return {err:"));
     }
 
@@ -185,7 +206,10 @@ globalThis.document = {querySelectorAll: (s) => root.querySelectorAll(s), elemen
     fn in_node(cases: &[&str]) -> Vec<Value> {
         use std::io::Write as _;
         let body: Vec<String> = cases.iter().map(|c| format!("(() => {{ try {{ return {{ok: ({c})}}; }} catch (e) {{ return {{err: String(e && e.message || e)}}; }} }})()")).collect();
-        let script = format!("{STAND_IN}\n{PRELUDE}\nconsole.log(JSON.stringify([{}]));\n", body.join(",\n"));
+        let script = format!(
+            "{STAND_IN}\n{PRELUDE}\nconsole.log(JSON.stringify([{}]));\n",
+            body.join(",\n")
+        );
         let mut child = std::process::Command::new("node")
             .arg("-")
             .stdin(std::process::Stdio::piped())
@@ -193,14 +217,31 @@ globalThis.document = {querySelectorAll: (s) => root.querySelectorAll(s), elemen
             .stderr(std::process::Stdio::piped())
             .spawn()
             .unwrap_or_else(|e| panic!("the prelude's checks run in node, which did not start ({e}): put node on the PATH"));
-        child.stdin.take().expect("a piped stdin").write_all(script.as_bytes()).expect("the script is written");
+        child
+            .stdin
+            .take()
+            .expect("a piped stdin")
+            .write_all(script.as_bytes())
+            .expect("the script is written");
         let out = child.wait_with_output().expect("node ran");
-        assert!(out.status.success(), "node failed: {}", String::from_utf8_lossy(&out.stderr));
-        serde_json::from_slice(&out.stdout).unwrap_or_else(|e| panic!("node answered no JSON ({e}): {}", String::from_utf8_lossy(&out.stdout)))
+        assert!(
+            out.status.success(),
+            "node failed: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        serde_json::from_slice(&out.stdout).unwrap_or_else(|e| {
+            panic!(
+                "node answered no JSON ({e}): {}",
+                String::from_utf8_lossy(&out.stdout)
+            )
+        })
     }
 
     fn err_of(v: &Value) -> String {
-        v.get("err").and_then(Value::as_str).unwrap_or_else(|| panic!("no error: {v}")).to_string()
+        v.get("err")
+            .and_then(Value::as_str)
+            .unwrap_or_else(|| panic!("no error: {v}"))
+            .to_string()
     }
 
     #[test]
@@ -213,13 +254,30 @@ globalThis.document = {querySelectorAll: (s) => root.querySelectorAll(s), elemen
             "hit(away)",
             "hit(under)",
         ]);
-        assert_eq!(got[0]["ok"], json!({"x": 120, "y": 120}), "the top element at its centre is hit: {:?}", got[0]);
-        assert_eq!(got[1]["ok"], json!({"x": 540, "y": 140}), "an element in a shadow root is the top one through its host: {:?}", got[1]);
+        assert_eq!(
+            got[0]["ok"],
+            json!({"x": 120, "y": 120}),
+            "the top element at its centre is hit: {:?}",
+            got[0]
+        );
+        assert_eq!(
+            got[1]["ok"],
+            json!({"x": 540, "y": 140}),
+            "an element in a shadow root is the top one through its host: {:?}",
+            got[1]
+        );
         assert_eq!(err_of(&got[2]), "it has no box");
         assert_eq!(err_of(&got[3]), "it is not visible");
-        assert!(err_of(&got[4]).contains("outside the 800x600 viewport"), "{:?}", got[4]);
+        assert!(
+            err_of(&got[4]).contains("outside the 800x600 viewport"),
+            "{:?}",
+            got[4]
+        );
         let covered = err_of(&got[5]);
-        assert!(covered.contains("covered by [data-part=cover]"), "the error names what covers it: {covered}");
+        assert!(
+            covered.contains("covered by [data-part=cover]"),
+            "the error names what covers it: {covered}"
+        );
     }
 
     #[test]
@@ -232,10 +290,27 @@ globalThis.document = {querySelectorAll: (s) => root.querySelectorAll(s), elemen
         ]);
         assert_eq!(got[0]["ok"], "button");
         assert_eq!(err_of(&got[1]), r#"no [data-part="nope"] on the page"#);
-        assert_eq!(err_of(&got[2]), r#"no [data-part="nope"] in [data-part="frame"]"#, "the miss names the steps it took");
-        assert_eq!(got[3]["ok"], Value::Null, "a read answers null where an action fails");
+        assert_eq!(
+            err_of(&got[2]),
+            r#"no [data-part="nope"] in [data-part="frame"]"#,
+            "the miss names the steps it took"
+        );
+        assert_eq!(
+            got[3]["ok"],
+            Value::Null,
+            "a read answers null where an action fails"
+        );
         // the driver's step name rides on every failure
-        let e = answer("click [data-part=\"under\"]", json!({"err": err_of(&in_node(&["hit(under)"])[0])})).unwrap_err().to_string();
-        assert!(e.starts_with("ui step `click [data-part=\"under\"]` failed: ") && e.contains("covered"), "{e}");
+        let e = answer(
+            "click [data-part=\"under\"]",
+            json!({"err": err_of(&in_node(&["hit(under)"])[0])}),
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(
+            e.starts_with("ui step `click [data-part=\"under\"]` failed: ")
+                && e.contains("covered"),
+            "{e}"
+        );
     }
 }

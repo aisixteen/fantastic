@@ -13,10 +13,7 @@ fn text_calls_reads_keys_and_names() {
                \"text(\";\n\
                context(\"no\");\n\
                crate::refusal::text(\n    \"b\",\n    &[],\n);";
-    assert_eq!(
-        text_calls(src),
-        [("a", vec!["v", "w"]), ("b", vec![])]
-    );
+    assert_eq!(text_calls(src), [("a", vec!["v", "w"]), ("b", vec![])]);
 }
 
 #[test]
@@ -28,7 +25,9 @@ fn check_sources_names_each_problem() {
         "text(\"a\", &[(\"v\", x)]); text(\"b\", &[]); text(\"c\", &[(\"z\", x)]);",
     )
     .unwrap();
-    let t: &'static Texts = Box::leak(Box::new(Texts::new("@@ a\n{v}\n@@ c\n{w} {{x}}\n@@ d\nnever\n")));
+    let t: &'static Texts = Box::leak(Box::new(Texts::new(
+        "@@ a\n{v}\n@@ c\n{w} {{x}}\n@@ d\nnever\n",
+    )));
     let mut problems = check_sources(t, &dir);
     std::fs::remove_dir_all(&dir).unwrap();
     problems.sort();
@@ -97,9 +96,21 @@ fn prose_literals_reads_only_what_a_model_may_read() {
          fn g() { not_allowed(\"v\", \"after the tests\", \"x\") }\n",
     )
     .unwrap();
-    std::fs::write(dir.join("sub/b.rs"), "fn h() { Err(\"in a skipped file\") }").unwrap();
-    std::fs::write(dir.join("a_tests.rs"), "fn t() { Err(\"in a test file\"); }").unwrap();
-    std::fs::write(dir.join("tests/c.rs"), "fn t() { Err(\"in a test folder\"); }").unwrap();
+    std::fs::write(
+        dir.join("sub/b.rs"),
+        "fn h() { Err(\"in a skipped file\") }",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("a_tests.rs"),
+        "fn t() { Err(\"in a test file\"); }",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("tests/c.rs"),
+        "fn t() { Err(\"in a test folder\"); }",
+    )
+    .unwrap();
     let found = prose_literals(&dir, &["sub/b.rs"]);
     std::fs::remove_dir_all(&dir).unwrap();
     assert_eq!(
@@ -118,7 +129,11 @@ fn prose_literals_reads_only_what_a_model_may_read() {
 fn a_literal_over_lines_is_one_finding() {
     let dir = std::env::temp_dir().join(format!("prose-lines-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
-    std::fs::write(dir.join("a.rs"), "fn f() -> &'static str { r#\"first line\nsecond line\"# }").unwrap();
+    std::fs::write(
+        dir.join("a.rs"),
+        "fn f() -> &'static str { r#\"first line\nsecond line\"# }",
+    )
+    .unwrap();
     let found = prose_literals(&dir, &[]);
     std::fs::remove_dir_all(&dir).unwrap();
     assert_eq!(found, ["a.rs: first line\\nsecond line"]);
@@ -140,7 +155,12 @@ const NO_MODEL_READS: [&str; 3] = ["refusal/check.rs", "test_support.rs", "texts
 #[test]
 fn no_new_prose_stays_in_the_kernel_code() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-    let problems = prose_debt_problems(&root, &NO_MODEL_READS, PROSE_IN_CODE, "refusal/prose_in_code.txt");
+    let problems = prose_debt_problems(
+        &root,
+        &NO_MODEL_READS,
+        PROSE_IN_CODE,
+        "refusal/prose_in_code.txt",
+    );
     assert!(problems.is_empty(), "{problems:#?}");
 }
 
@@ -174,16 +194,24 @@ fn no_new_prose_stays_in_any_crate() {
     let mut problems = Vec::new();
     let mut checked = 0;
     for dir in [crates.clone(), crates.join("bundles")] {
-        let Ok(entries) = std::fs::read_dir(&dir) else { continue };
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
         let mut found: Vec<_> = entries.map(|e| e.expect("dir entry").path()).collect();
         found.sort();
         for krate in found {
-            let name = krate.file_name().expect("a crate dir").to_string_lossy().into_owned();
+            let name = krate
+                .file_name()
+                .expect("a crate dir")
+                .to_string_lossy()
+                .into_owned();
             let src = krate.join("src");
             if name == "fantastic-kernel" || !src.is_dir() {
                 continue;
             }
-            let debt_file = here.join("src/refusal/prose_debt").join(format!("{name}.txt"));
+            let debt_file = here
+                .join("src/refusal/prose_debt")
+                .join(format!("{name}.txt"));
             let debt = std::fs::read_to_string(&debt_file).unwrap_or_default();
             checked += 1;
             problems.extend(
@@ -193,5 +221,8 @@ fn no_new_prose_stays_in_any_crate() {
             );
         }
     }
-    assert!(problems.is_empty(), "{checked} crates checked: {problems:#?}");
+    assert!(
+        problems.is_empty(),
+        "{checked} crates checked: {problems:#?}"
+    );
 }

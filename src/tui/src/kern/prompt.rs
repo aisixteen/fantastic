@@ -42,21 +42,29 @@ pub async fn ensure(h: &Host) -> Result<(), String> {
     };
     let host = h.clone();
     let store2 = store.clone();
-    h.operator_then(&store, json!({"type": "read", "path": FILE}), move |out| async move {
-        let Some(e) = err_of(&out.result) else {
-            return;
-        };
-        if !is_missing(&out.result) {
-            tracing::warn!("{FILE}: {e}");
-            return;
-        }
-        host.operator_then(&store2, json!({"type": "write", "path": FILE, "bytes": DEFAULT}), |out| async move {
-            if let Some(e) = err_of(&out.result) {
+    h.operator_then(
+        &store,
+        json!({"type": "read", "path": FILE}),
+        move |out| async move {
+            let Some(e) = err_of(&out.result) else {
+                return;
+            };
+            if !is_missing(&out.result) {
                 tracing::warn!("{FILE}: {e}");
+                return;
             }
-        })
-        .await;
-    })
+            host.operator_then(
+                &store2,
+                json!({"type": "write", "path": FILE, "bytes": DEFAULT}),
+                |out| async move {
+                    if let Some(e) = err_of(&out.result) {
+                        tracing::warn!("{FILE}: {e}");
+                    }
+                },
+            )
+            .await;
+        },
+    )
     .await;
     Ok(())
 }
@@ -72,8 +80,12 @@ mod tests {
 
     #[test]
     fn only_a_missing_file_is_seeded() {
-        assert!(is_missing(&json!({"error": "file 'prompt.md' not found", "reason": "not_found"})));
-        assert!(!is_missing(&json!({"error": "denied", "reason": "transport_error"})));
+        assert!(is_missing(
+            &json!({"error": "file 'prompt.md' not found", "reason": "not_found"})
+        ));
+        assert!(!is_missing(
+            &json!({"error": "denied", "reason": "transport_error"})
+        ));
         assert!(!is_missing(&json!({"error": "no reason"})));
     }
 }

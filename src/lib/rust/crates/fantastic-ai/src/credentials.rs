@@ -170,8 +170,10 @@ impl KeyReader {
         Fut: std::future::Future<Output = ()> + Send + 'static,
     {
         let at = endpoint.to_string();
-        self.read(endpoint, rec, move |rec, key| next(rec, Arc::new(ReadKey::new(&at, key)) as Arc<dyn KeySource>))
-            .await;
+        self.read(endpoint, rec, move |rec, key| {
+            next(rec, Arc::new(ReadKey::new(&at, key)) as Arc<dyn KeySource>)
+        })
+        .await;
     }
 
     /// The `api_key` of a request to `endpoint`, as a STEP: `next` gets it, or `None`
@@ -224,8 +226,10 @@ impl KeyReader {
         F: FnOnce(R, Result<Option<Vec<String>>, CredentialError>) -> Fut + Send + 'static,
         Fut: std::future::Future<Output = ()> + Send + 'static,
     {
-        self.read_ref(endpoint, names, rec, move |rec, r| next(rec, r.map(|got| got.map(|(_, _, v)| v))))
-            .await;
+        self.read_ref(endpoint, names, rec, move |rec, r| {
+            next(rec, r.map(|got| got.map(|(_, _, v)| v)))
+        })
+        .await;
     }
 
     /// TESTS: [`Self::read`] run to its end, its key handed back here.
@@ -241,7 +245,11 @@ impl KeyReader {
 
     /// TESTS: [`Self::read_fields`] run to its end, its values handed back here.
     #[cfg(test)]
-    pub(crate) async fn read_fields_now(&self, endpoint: &str, names: &[&str]) -> Result<Option<Vec<String>>, CredentialError> {
+    pub(crate) async fn read_fields_now(
+        &self,
+        endpoint: &str,
+        names: &[&str],
+    ) -> Result<Option<Vec<String>>, CredentialError> {
         let (tx, rx) = tokio::sync::oneshot::channel();
         self.read_fields(endpoint, names, tx, |tx, r| async move {
             let _ = tx.send(r);
@@ -255,7 +263,9 @@ impl KeyReader {
     async fn read_ref<R, F, Fut>(&self, endpoint: &str, names: &[&str], rec: R, next: F)
     where
         R: Send + 'static,
-        F: FnOnce(R, Result<Option<(String, String, Vec<String>)>, CredentialError>) -> Fut + Send + 'static,
+        F: FnOnce(R, Result<Option<(String, String, Vec<String>)>, CredentialError>) -> Fut
+            + Send
+            + 'static,
         Fut: std::future::Future<Output = ()> + Send + 'static,
     {
         let backend = self.backend;

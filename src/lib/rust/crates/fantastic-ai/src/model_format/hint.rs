@@ -29,7 +29,14 @@ pub(crate) enum Fault {
 impl Fault {
     /// Every fault, in declaration order.
     #[cfg(test)]
-    pub(crate) const ALL: [Fault; 6] = [Fault::BrokenBody, Fault::Unclosed, Fault::NoArguments, Fault::OtherForm, Fault::NotATool, Fault::Arguments];
+    pub(crate) const ALL: [Fault; 6] = [
+        Fault::BrokenBody,
+        Fault::Unclosed,
+        Fault::NoArguments,
+        Fault::OtherForm,
+        Fault::NotATool,
+        Fault::Arguments,
+    ];
 
     /// The fault's id.
     #[cfg(test)]
@@ -93,7 +100,8 @@ pub(crate) fn form_name(d: &Dialect) -> &'static str {
 /// verb the placeholders of `res/texts/hint_skeleton.json`.
 pub(crate) fn skeleton_call(d: &Dialect) -> Call {
     let g = d.grammar;
-    let holes: Value = serde_json::from_str(include_str!("res/texts/hint_skeleton.json")).expect("the skeleton resource is JSON");
+    let holes: Value = serde_json::from_str(include_str!("res/texts/hint_skeleton.json"))
+        .expect("the skeleton resource is JSON");
     let hole = |k: &str| holes.get(k).cloned().unwrap_or(Value::Null);
     let mut routing = Map::new();
     routing.insert(g.route("target_id").into(), hole("target"));
@@ -102,7 +110,10 @@ pub(crate) fn skeleton_call(d: &Dialect) -> Call {
     let mut args = Map::new();
     args.insert(g.key("routing").into(), Value::Object(routing));
     args.insert(g.key("payload").into(), Value::Object(payload));
-    Call { name: g.tool("send").into(), arguments: Value::Object(args) }
+    Call {
+        name: g.tool("send").into(),
+        arguments: Value::Object(args),
+    }
 }
 
 /// The shape a refused call is told to write instead, when it is not a send: a `stop` is
@@ -112,11 +123,24 @@ pub(crate) fn shape_of(d: &Dialect, call: &Call) -> Option<String> {
     if g.tool_id(&call.name) != Some("stop") {
         return None;
     }
-    let holes: Value = serde_json::from_str(include_str!("res/texts/hint_skeleton.json")).expect("the skeleton resource is JSON");
+    let holes: Value = serde_json::from_str(include_str!("res/texts/hint_skeleton.json"))
+        .expect("the skeleton resource is JSON");
     let mut args = Map::new();
-    args.insert("reason".into(), holes.get("reason").cloned().unwrap_or(Value::Null));
-    let stop = written(d, &Call { name: g.tool("stop").into(), arguments: Value::Object(args) });
-    Some(fill(include_str!("res/texts/hint_shape.txt"), &[("skeleton", &stop)]))
+    args.insert(
+        "reason".into(),
+        holes.get("reason").cloned().unwrap_or(Value::Null),
+    );
+    let stop = written(
+        d,
+        &Call {
+            name: g.tool("stop").into(),
+            arguments: Value::Object(args),
+        },
+    );
+    Some(fill(
+        include_str!("res/texts/hint_shape.txt"),
+        &[("skeleton", &stop)],
+    ))
 }
 
 /// One call, written in `d`'s form; empty when its template refuses it (the refusal is the
@@ -134,7 +158,13 @@ pub(crate) fn written(d: &Dialect, call: &Call) -> String {
 /// A parser's reason with its `form` and `done` fillers written in `d`'s words.
 pub(crate) fn fill_reason(d: &Dialect, reason: &str) -> String {
     let g = d.grammar;
-    let done = written(d, &Call { name: g.tool("done").into(), arguments: Value::Object(Map::new()) });
+    let done = written(
+        d,
+        &Call {
+            name: g.tool("done").into(),
+            arguments: Value::Object(Map::new()),
+        },
+    );
     fill(reason, &[("form", form_name(d)), ("done", &done)])
 }
 
@@ -144,25 +174,54 @@ pub(crate) fn fill_reason(d: &Dialect, reason: &str) -> String {
 /// fill), `at` the 1-based line and column where the call starts, `block` the model's own
 /// text of the call, shown whole and defanged, and `rewritten` its call written as `d`
 /// writes it, when it can be read.
-pub(crate) fn report(d: &Dialect, fault: Fault, reason: &str, at: Option<(usize, usize)>, block: &str, rewritten: Option<&str>) -> String {
+pub(crate) fn report(
+    d: &Dialect,
+    fault: Fault,
+    reason: &str,
+    at: Option<(usize, usize)>,
+    block: &str,
+    rewritten: Option<&str>,
+) -> String {
     let g = d.grammar;
     let form = form_name(d);
     let skeleton = written(d, &skeleton_call(d));
-    let done = written(d, &Call { name: g.tool("done").into(), arguments: Value::Object(Map::new()) });
+    let done = written(
+        d,
+        &Call {
+            name: g.tool("done").into(),
+            arguments: Value::Object(Map::new()),
+        },
+    );
     let head = match at {
-        Some((line, col)) => fill(super::texts::REPORT_HEAD, &[("line", &line.to_string()), ("col", &col.to_string())]),
+        Some((line, col)) => fill(
+            super::texts::REPORT_HEAD,
+            &[("line", &line.to_string()), ("col", &col.to_string())],
+        ),
         None => include_str!("res/texts/hint_prefix.txt").to_string(),
     };
-    let shape = fill(include_str!("res/texts/hint_shape.txt"), &[("skeleton", &skeleton)]);
+    let shape = fill(
+        include_str!("res/texts/hint_shape.txt"),
+        &[("skeleton", &skeleton)],
+    );
     let write = match rewritten {
         Some(w) => w.to_string(),
         None => shape.clone(),
     };
     let reason = fill(reason, &[("form", form), ("done", &done)]);
-    let note = fill(include_str!("res/texts/hint_form.txt"), &[("form", form), ("skeleton", &skeleton)]);
+    let note = fill(
+        include_str!("res/texts/hint_form.txt"),
+        &[("form", form), ("skeleton", &skeleton)],
+    );
     let block = defang(g, fantastic_bundle::py_strip(block));
     fill(
         fault.text(),
-        &[("head", &head), ("reason", &reason), ("shape", &shape), ("write", &write), ("form", &note), ("block", &block)],
+        &[
+            ("head", &head),
+            ("reason", &reason),
+            ("shape", &shape),
+            ("write", &write),
+            ("form", &note),
+            ("block", &block),
+        ],
     )
 }

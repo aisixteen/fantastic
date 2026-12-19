@@ -28,7 +28,9 @@ pub fn as_id(x: &Value) -> Option<i64> {
 
 /// The `refs` list of a staged row, when it has one ([`stage_rows`] checked it).
 pub fn row_refs(row: &Map<String, Value>) -> Option<&Vec<Value>> {
-    row.get("refs").filter(|v| !v.is_null()).and_then(Value::as_array)
+    row.get("refs")
+        .filter(|v| !v.is_null())
+        .and_then(Value::as_array)
 }
 
 /// The rows of an `append` as maps — shared by every store that answers the verb:
@@ -42,9 +44,13 @@ pub fn stage_rows(
     let mut staged: Vec<Map<String, Value>> = Vec::new();
     let mut batch: HashSet<i64> = HashSet::new();
     for r in rows {
-        let rid = r.id.map_or_else(&mut mint, |n| i64::try_from(n.get()).unwrap_or(i64::MAX));
+        let rid =
+            r.id.map_or_else(&mut mint, |n| i64::try_from(n.get()).unwrap_or(i64::MAX));
         if !batch.insert(rid) {
-            let mut e = refusal(EXISTS, format!("append: row {rid} already exists for this owner"));
+            let mut e = refusal(
+                EXISTS,
+                format!("append: row {rid} already exists for this owner"),
+            );
             with(&mut e, "id", json!(rid));
             return Err(e);
         }
@@ -117,9 +123,17 @@ pub fn stage_tables(tables: &verbs::StoreTables) -> Result<Staged, Value> {
     let has = |owner: &str, id: i64| have.contains(&(owner.to_string(), id));
     let mut fold_refs = Vec::new();
     for fr in tables.fold_refs.iter().flatten() {
-        let owner = fr.get("owner").and_then(Value::as_str).unwrap_or("").to_string();
+        let owner = fr
+            .get("owner")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
         let fold = fr.get("fold").and_then(as_id);
-        let members: Vec<Value> = fr.get("members").and_then(Value::as_array).cloned().unwrap_or_default();
+        let members: Vec<Value> = fr
+            .get("members")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
         let Some(fold) = fold.filter(|f| has(&owner, *f)) else {
             return Err(bad_tables(&format!(
                 "inject: fold_refs names no row {}",
@@ -127,11 +141,16 @@ pub fn stage_tables(tables: &verbs::StoreTables) -> Result<Staged, Value> {
             )));
         };
         if !members.iter().all(|m| has(&owner, as_id(m).unwrap_or(-1))) {
-            return Err(bad_tables(&format!("inject: fold {fold} refs a missing row")));
+            return Err(bad_tables(&format!(
+                "inject: fold {fold} refs a missing row"
+            )));
         }
         fold_refs.push((owner, fold, members.iter().filter_map(as_id).collect()));
     }
-    Ok(Staged { rows: by_owner, fold_refs })
+    Ok(Staged {
+        rows: by_owner,
+        fold_refs,
+    })
 }
 
 /// The kernel's word on a `copy`, asked as the caller: `from` is in its own tree

@@ -11,9 +11,9 @@
 
 use serde_json::{json, Map, Value};
 
+use crate::saved::Shelf;
 use fantastic_host::cps::{self, Done};
 use fantastic_host::Host;
-use crate::saved::Shelf;
 
 /// A key pasted on page 2: its value, and where keys are kept when that is not
 /// chosen yet (`plain` | `secure`).
@@ -29,12 +29,20 @@ pub fn free_id(host: &Host, name: &str) -> String {
     if !taken(name) {
         return name.to_string();
     }
-    (2..).map(|n| format!("{name}-{n}")).find(|c| !taken(c)).expect("a free id")
+    (2..)
+        .map(|n| format!("{name}-{n}"))
+        .find(|c| !taken(c))
+        .expect("a free id")
 }
 
 /// The key pasted on page 2: where keys are kept first (when chosen here), then the key.
 async fn key(host: &Host, module: &str, endpoint: &str, k: &KeyIn, done: Done<Result<(), String>>) {
-    let (h, module, endpoint, secret) = (host.clone(), module.to_string(), endpoint.to_string(), k.secret.clone());
+    let (h, module, endpoint, secret) = (
+        host.clone(),
+        module.to_string(),
+        endpoint.to_string(),
+        k.secret.clone(),
+    );
     let Some(m) = &k.mode else {
         return store_key(h, module, endpoint, secret, done).await;
     };
@@ -60,17 +68,38 @@ fn shell_store(h: &Host) -> Result<String, String> {
     crate::keys::shell_holder(h).and_then(|p| crate::keys::store_for(h, &p))
 }
 
-async fn store_key(h: Host, module: String, endpoint: String, secret: String, done: Done<Result<(), String>>) {
+async fn store_key(
+    h: Host,
+    module: String,
+    endpoint: String,
+    secret: String,
+    done: Done<Result<(), String>>,
+) {
     let keys = match shell_store(&h) {
         Ok(k) => k,
         Err(e) => return done(Err(e)).await,
     };
-    crate::keys::store(&h, &crate::ai::By::Operator, &keys, &module, &endpoint, &secret, cps::done(move |r: Result<String, String>| async move { done(r.map(|_| ())).await })).await;
+    crate::keys::store(
+        &h,
+        &crate::ai::By::Operator,
+        &keys,
+        &module,
+        &endpoint,
+        &secret,
+        cps::done(move |r: Result<String, String>| async move { done(r.map(|_| ())).await }),
+    )
+    .await;
 }
 
 /// Save `texts` for `module` under `name`: typed, its stored key NAMED (a ref); `done` gets
 /// the typed fields.
-async fn save(host: &Host, name: &str, module: &str, texts: &Map<String, Value>, done: Done<Result<Map<String, Value>, String>>) {
+async fn save(
+    host: &Host,
+    name: &str,
+    module: &str,
+    texts: &Map<String, Value>,
+    done: Done<Result<Map<String, Value>, String>>,
+) {
     let fields = match crate::setup::typed(host, module, texts) {
         Ok(f) => f,
         Err(e) => return done(Err(e)).await,
@@ -84,18 +113,46 @@ async fn save(host: &Host, name: &str, module: &str, texts: &Map<String, Value>,
         return done(Err(e)).await;
     }
     record.insert("handler_module".into(), json!(module));
-    crate::saved::save(host, name, Value::Object(record), cps::done(move |r: Result<String, String>| async move { done(r.map(|_| fields)).await })).await;
+    crate::saved::save(
+        host,
+        name,
+        Value::Object(record),
+        cps::done(move |r: Result<String, String>| async move { done(r.map(|_| fields)).await }),
+    )
+    .await;
 }
 
-async fn write(host: &Host, name: &str, module: &str, fields: Map<String, Value>, done: Done<Result<String, String>>) {
+async fn write(
+    host: &Host,
+    name: &str,
+    module: &str,
+    fields: Map<String, Value>,
+    done: Done<Result<String, String>>,
+) {
     let id = free_id(host, name);
-    let rec = crate::setup::Record { id: id.clone(), handler: module.to_string(), fields, may_call: Vec::new() };
-    crate::setup::write(host, &rec, cps::done(move |r: Result<String, String>| async move { done(r.map(|_| id)).await })).await;
+    let rec = crate::setup::Record {
+        id: id.clone(),
+        handler: module.to_string(),
+        fields,
+        may_call: Vec::new(),
+    };
+    crate::setup::write(
+        host,
+        &rec,
+        cps::done(move |r: Result<String, String>| async move { done(r.map(|_| id)).await }),
+    )
+    .await;
 }
 
 /// The step after the key (or with none): the set-up saved, made the default when no default
 /// is set yet, the agent written. Each call is sent when the one before settled.
-async fn saved_then_written(host: Host, name: String, module: String, texts: Map<String, Value>, done: Done<Result<String, String>>) {
+async fn saved_then_written(
+    host: Host,
+    name: String,
+    module: String,
+    texts: Map<String, Value>,
+    done: Done<Result<String, String>>,
+) {
     let (h, n, m) = (host.clone(), name.clone(), module.clone());
     save(
         &host,
@@ -140,12 +197,35 @@ async fn saved_then_written(host: Host, name: String, module: String, texts: Map
 
 /// A NEW provider's details → key, saved set-up (the first is the default), agent; `done` gets
 /// the agent's id.
-pub async fn create(host: &Host, name: &str, module: &str, texts: &Map<String, Value>, k: Option<&KeyIn>, done: Done<Result<String, String>>) {
-    let endpoint = texts.get("endpoint").and_then(Value::as_str).unwrap_or("").to_string();
+pub async fn create(
+    host: &Host,
+    name: &str,
+    module: &str,
+    texts: &Map<String, Value>,
+    k: Option<&KeyIn>,
+    done: Done<Result<String, String>>,
+) {
+    let endpoint = texts
+        .get("endpoint")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
     let Some(k) = k else {
-        return saved_then_written(host.clone(), name.to_string(), module.to_string(), texts.clone(), done).await;
+        return saved_then_written(
+            host.clone(),
+            name.to_string(),
+            module.to_string(),
+            texts.clone(),
+            done,
+        )
+        .await;
     };
-    let (h, name2, module2, texts2) = (host.clone(), name.to_string(), module.to_string(), texts.clone());
+    let (h, name2, module2, texts2) = (
+        host.clone(),
+        name.to_string(),
+        module.to_string(),
+        texts.clone(),
+    );
     key(
         host,
         module,
@@ -176,8 +256,12 @@ pub async fn from_saved(host: &Host, name: &str, done: Done<Result<String, Strin
             };
             let module = s.handler();
             // its key is named again by the write, for its endpoint (`fantastic-setup/keys`)
-            let fields: Map<String, Value> =
-                s.record.iter().filter(|(k, _)| !matches!(k.as_str(), "handler_module" | "credentials")).map(|(k, v)| (k.clone(), v.clone())).collect();
+            let fields: Map<String, Value> = s
+                .record
+                .iter()
+                .filter(|(k, _)| !matches!(k.as_str(), "handler_module" | "credentials"))
+                .map(|(k, v)| (k.clone(), v.clone()))
+                .collect();
             write(&h, &name, &module, fields, done).await;
         }),
     )
@@ -185,15 +269,51 @@ pub async fn from_saved(host: &Host, name: &str, done: Done<Result<String, Strin
 }
 
 /// A saved set-up's fields rewritten under its name (and a key, when pasted).
-pub async fn save_edit(host: &Host, name: &str, module: &str, texts: &Map<String, Value>, k: Option<&KeyIn>, done: Done<Result<(), String>>) {
-    let endpoint = texts.get("endpoint").and_then(Value::as_str).unwrap_or("").to_string();
-    let saved = |h: Host, name: String, module: String, texts: Map<String, Value>, done: Done<Result<(), String>>| async move {
-        save(&h, &name, &module, &texts, cps::done(move |r: Result<Map<String, Value>, String>| async move { done(r.map(|_| ())).await })).await;
+pub async fn save_edit(
+    host: &Host,
+    name: &str,
+    module: &str,
+    texts: &Map<String, Value>,
+    k: Option<&KeyIn>,
+    done: Done<Result<(), String>>,
+) {
+    let endpoint = texts
+        .get("endpoint")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    let saved = |h: Host,
+                 name: String,
+                 module: String,
+                 texts: Map<String, Value>,
+                 done: Done<Result<(), String>>| async move {
+        save(
+            &h,
+            &name,
+            &module,
+            &texts,
+            cps::done(move |r: Result<Map<String, Value>, String>| async move {
+                done(r.map(|_| ())).await
+            }),
+        )
+        .await;
     };
     let Some(k) = k else {
-        return saved(host.clone(), name.to_string(), module.to_string(), texts.clone(), done).await;
+        return saved(
+            host.clone(),
+            name.to_string(),
+            module.to_string(),
+            texts.clone(),
+            done,
+        )
+        .await;
     };
-    let (h, name2, module2, texts2) = (host.clone(), name.to_string(), module.to_string(), texts.clone());
+    let (h, name2, module2, texts2) = (
+        host.clone(),
+        name.to_string(),
+        module.to_string(),
+        texts.clone(),
+    );
     key(
         host,
         module,
@@ -250,7 +370,11 @@ mod tests {
         fantastic_kernel::test_support::register(&k, Arc::clone(&root));
         k.set_root(root);
         // the ids the shell's flows read off the root (#1125)
-        fantastic_kernel::test_support::update(&k, &AgentId::from("kernel_state"), crate::testing::root_ids());
+        fantastic_kernel::test_support::update(
+            &k,
+            &AgentId::from("kernel_state"),
+            crate::testing::root_ids(),
+        );
         // the person's agent names its key store (#918)
         fantastic_kernel::test_support::register(&k, agent("creds", None, Some("kernel_state")));
         let mut named = Map::new();
@@ -269,7 +393,10 @@ mod tests {
             AgentId::from(crate::testing::CANVAS),
             None,
             Some(AgentId::from(crate::testing::PERSON)),
-            Map::from_iter([("person_id".to_string(), json!(crate::testing::PERSON)), ("memory_store_id".to_string(), json!("memory"))]),
+            Map::from_iter([
+                ("person_id".to_string(), json!(crate::testing::PERSON)),
+                ("memory_store_id".to_string(), json!("memory")),
+            ]),
             dir.to_path_buf(),
             false,
         );
@@ -314,24 +441,60 @@ mod tests {
             .await
             .expect("the set-up is saved");
         let read = |n: &str| {
-            let p = dir.join("home").join("user").join("setups").join("ai_agent").join(format!("{n}.yaml"));
+            let p = dir
+                .join("home")
+                .join("user")
+                .join("setups")
+                .join("ai_agent")
+                .join(format!("{n}.yaml"));
             std::fs::read_to_string(&p).unwrap_or_default()
         };
         let (provider, chat) = (read("vllm-1"), read("vllm-1__chat"));
         assert!(provider.contains(VLLM), "the provider's record: {provider}");
-        assert!(chat.contains(fantastic_ai_core::chat_bundle::HANDLER_MODULE), "the chat's record: {chat}");
+        assert!(
+            chat.contains(fantastic_ai_core::chat_bundle::HANDLER_MODULE),
+            "the chat's record: {chat}"
+        );
         for k in ["effort", "min_p", "max_tokens"] {
             assert!(chat.contains(k), "{k} on the chat's record: {chat}");
-            assert!(!provider.contains(k), "{k} leaked to the provider: {provider}");
+            assert!(
+                !provider.contains(k),
+                "{k} leaked to the provider: {provider}"
+            );
         }
-        let shelf = fantastic_host::cps::run(|d| crate::saved::shelf(&h, d)).await.unwrap();
-        assert_eq!(shelf.saved.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(), vec!["vllm-1"], "one set-up");
+        let shelf = fantastic_host::cps::run(|d| crate::saved::shelf(&h, d))
+            .await
+            .unwrap();
+        assert_eq!(
+            shelf
+                .saved
+                .iter()
+                .map(|s| s.name.as_str())
+                .collect::<Vec<_>>(),
+            vec!["vllm-1"],
+            "one set-up"
+        );
         let saved = &shelf.saved[0].record;
         assert_eq!(
-            (saved["effort"].clone(), saved["min_p"].clone(), saved["max_tokens"].clone(), saved["handler_module"].clone()),
+            (
+                saved["effort"].clone(),
+                saved["min_p"].clone(),
+                saved["max_tokens"].clone(),
+                saved["handler_module"].clone()
+            ),
             (json!("medium"), json!(0.05), json!(4096), json!(VLLM))
         );
-        assert!(fantastic_host::cps::run(|d| crate::saved::save(&h, "x__chat", json!({"handler_module": VLLM}), d)).await.is_err(), "the suffix is reserved");
+        assert!(
+            fantastic_host::cps::run(|d| crate::saved::save(
+                &h,
+                "x__chat",
+                json!({"handler_module": VLLM}),
+                d
+            ))
+            .await
+            .is_err(),
+            "the suffix is reserved"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

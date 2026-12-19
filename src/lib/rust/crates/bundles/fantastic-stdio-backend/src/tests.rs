@@ -20,15 +20,22 @@ const MODEL: &str = "qwen3-8b";
 /// serves the protocol and exits when its input ends (or when the script crashes it).
 #[test]
 fn fake_engine() {
-    let Some(script) = std::env::args().find_map(|a| a.strip_prefix(ROLE).map(PathBuf::from)) else {
+    let Some(script) = std::env::args().find_map(|a| a.strip_prefix(ROLE).map(PathBuf::from))
+    else {
         return;
     };
-    let s: Value = serde_json::from_slice(&std::fs::read(&script).expect("the script")).expect("script json");
+    let s: Value =
+        serde_json::from_slice(&std::fs::read(&script).expect("the script")).expect("script json");
     let log = PathBuf::from(s["log"].as_str().expect("log"));
     let replies: Vec<Vec<u64>> = serde_json::from_value(s["replies"].clone()).expect("replies");
-    let crash: Vec<usize> = serde_json::from_value(s.get("crash").cloned().unwrap_or(json!([]))).expect("crash");
+    let crash: Vec<usize> =
+        serde_json::from_value(s.get("crash").cloned().unwrap_or(json!([]))).expect("crash");
     let append = |line: &str| {
-        let mut f = std::fs::OpenOptions::new().create(true).append(true).open(&log).expect("log");
+        let mut f = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&log)
+            .expect("log");
         writeln!(f, "{line}").expect("log write");
     };
     append("START");
@@ -40,7 +47,11 @@ fn fake_engine() {
     for (n, line) in stdin.lock().lines().enumerate() {
         let line = line.expect("stdin");
         append(&line);
-        let max_new: usize = line.split(' ').nth(1).and_then(|m| m.parse().ok()).expect("GEN <max_new>");
+        let max_new: usize = line
+            .split(' ')
+            .nth(1)
+            .and_then(|m| m.parse().ok())
+            .expect("GEN <max_new>");
         let reply = &replies[n.min(replies.len() - 1)];
         for (i, id) in reply.iter().take(max_new).enumerate() {
             writeln!(out, "T {id}").expect("stdout");
@@ -58,7 +69,10 @@ fn fake_engine() {
 /// The command that starts a fake engine on `script`.
 fn engine_command(script: &Path) -> Vec<String> {
     vec![
-        std::env::current_exe().expect("the test binary").to_string_lossy().to_string(),
+        std::env::current_exe()
+            .expect("the test binary")
+            .to_string_lossy()
+            .to_string(),
         "tests::fake_engine".to_string(),
         "--exact".to_string(),
         "--nocapture".to_string(),
@@ -75,8 +89,15 @@ fn tokenizer_in(dir: &Path) -> (PathBuf, tokenizers::Tokenizer) {
     use tokenizers::pre_tokenizers::byte_level::ByteLevel;
     let mut alphabet: Vec<char> = ByteLevel::alphabet().into_iter().collect();
     alphabet.sort_unstable();
-    let vocab: Vocab = alphabet.iter().enumerate().map(|(i, c)| (c.to_string(), i as u32)).collect();
-    let bpe = BPE::builder().vocab_and_merges(vocab, Vec::new()).build().expect("bpe");
+    let vocab: Vocab = alphabet
+        .iter()
+        .enumerate()
+        .map(|(i, c)| (c.to_string(), i as u32))
+        .collect();
+    let bpe = BPE::builder()
+        .vocab_and_merges(vocab, Vec::new())
+        .build()
+        .expect("bpe");
     let mut tok = tokenizers::Tokenizer::new(bpe);
     tok.with_pre_tokenizer(Some(ByteLevel::default().add_prefix_space(false)));
     tok.with_decoder(Some(ByteLevel::default()));
@@ -108,18 +129,34 @@ fn fake(dir: &Path, replies: &[&str], crash: &[usize]) -> Fake {
     let log = dir.join("engine.log");
     let script = dir.join("script.json");
     let replies: Vec<Vec<u32>> = replies.iter().map(|r| ids(&tok, r)).collect();
-    std::fs::write(&script, json!({"log": log, "replies": replies, "crash": crash}).to_string()).expect("script");
-    Fake { command: engine_command(&script), log, tokenizer, tok }
+    std::fs::write(
+        &script,
+        json!({"log": log, "replies": replies, "crash": crash}).to_string(),
+    )
+    .expect("script");
+    Fake {
+        command: engine_command(&script),
+        log,
+        tokenizer,
+        tok,
+    }
 }
 
 /// The engine's log lines.
 fn log_of(f: &Fake) -> Vec<String> {
-    std::fs::read_to_string(&f.log).unwrap_or_default().lines().map(str::to_string).collect()
+    std::fs::read_to_string(&f.log)
+        .unwrap_or_default()
+        .lines()
+        .map(str::to_string)
+        .collect()
 }
 
 /// The request lines in the log.
 fn requests(f: &Fake) -> Vec<String> {
-    log_of(f).into_iter().filter(|l| l.starts_with("GEN ")).collect()
+    log_of(f)
+        .into_iter()
+        .filter(|l| l.starts_with("GEN "))
+        .collect()
 }
 
 /// A provider over a fresh slot, with `extra` laid over the record.
@@ -135,7 +172,9 @@ fn provider_for(f: &Fake, slot: &Arc<tokio::sync::Mutex<Slot>>, extra: Value) ->
 
 /// One pass's whole text, or its error.
 async fn pass(p: &Arc<dyn Provider>, user: &str) -> Result<String, ProviderError> {
-    let mut s = p.chat(&[json!({"role": "user", "content": user})], None).await?;
+    let mut s = p
+        .chat(&[json!({"role": "user", "content": user})], None)
+        .await?;
     let mut out = String::new();
     while let Some(ev) = s.next().await {
         let ProviderEvent::Token(t) = ev?;
@@ -151,17 +190,36 @@ async fn a_pass_sends_the_templated_prompt_ids_and_streams_the_raw_reply() {
     let f = fake(tmp.path(), &[reply], &[]);
     let slot = Arc::default();
     let p = provider_for(&f, &slot, json!({}));
-    assert_eq!(pass(&p, "hello there").await.expect("a pass"), reply, "special tokens kept");
+    assert_eq!(
+        pass(&p, "hello there").await.expect("a pass"),
+        reply,
+        "special tokens kept"
+    );
 
     let reqs = requests(&f);
     assert_eq!(reqs.len(), 1, "{reqs:?}");
     let words: Vec<&str> = reqs[0].split(' ').collect();
-    assert_eq!(words[1], DEFAULT_PASS_TOKENS.to_string(), "no knob: the default bound");
-    let sent: Vec<u32> = words[2..].iter().map(|w| w.parse().expect("an id: no k=v without knobs")).collect();
+    assert_eq!(
+        words[1],
+        DEFAULT_PASS_TOKENS.to_string(),
+        "no knob: the default bound"
+    );
+    let sent: Vec<u32> = words[2..]
+        .iter()
+        .map(|w| w.parse().expect("an id: no k=v without knobs"))
+        .collect();
     let prompt = f.tok.decode(&sent, false).unwrap();
-    let want = fantastic_ai::dialect::prompt::render(MODEL, None, &[json!({"role": "user", "content": "hello there"})]).unwrap();
+    let want = fantastic_ai::dialect::prompt::render(
+        MODEL,
+        None,
+        &[json!({"role": "user", "content": "hello there"})],
+    )
+    .unwrap();
     assert_eq!(prompt, want, "the ids are the rendered prompt");
-    assert!(sent.contains(&f.tok.token_to_id("<|im_start|>").unwrap()), "a turn marker is one special id");
+    assert!(
+        sent.contains(&f.tok.token_to_id("<|im_start|>").unwrap()),
+        "a turn marker is one special id"
+    );
 
     let r = p.report();
     assert_eq!(r.prompt_tokens, Some(sent.len() as i64));
@@ -176,14 +234,27 @@ async fn the_chats_knobs_are_sent_as_pairs_and_the_bound_as_max_new() {
     let slot = Arc::default();
     let knobs = json!({"temperature": 0.5, "top_k": 40, "seed": 7, "presence_penalty": 0.1, "max_tokens": 3});
     let p = provider_for(&f, &slot, knobs);
-    assert_eq!(pass(&p, "go").await.unwrap(), "abc", "the engine stops at max_new");
+    assert_eq!(
+        pass(&p, "go").await.unwrap(),
+        "abc",
+        "the engine stops at max_new"
+    );
     assert_eq!(p.report().stop_reason.as_deref(), Some("max_tokens"));
     let req = &requests(&f)[0];
-    assert!(req.starts_with("GEN 3 temperature=0.5 top_k=40 seed=7 "), "{req}");
-    assert!(!req.contains("presence_penalty"), "a knob outside SAMPLING is not sent: {req}");
+    assert!(
+        req.starts_with("GEN 3 temperature=0.5 top_k=40 seed=7 "),
+        "{req}"
+    );
+    assert!(
+        !req.contains("presence_penalty"),
+        "a knob outside SAMPLING is not sent: {req}"
+    );
 
     // a side call's own bound wins over the chat's
-    let mut s = p.chat(&[json!({"role": "user", "content": "go"})], Some(2)).await.unwrap();
+    let mut s = p
+        .chat(&[json!({"role": "user", "content": "go"})], Some(2))
+        .await
+        .unwrap();
     while s.next().await.is_some() {}
     assert!(requests(&f)[1].starts_with("GEN 2 "), "{:?}", requests(&f));
 }
@@ -198,7 +269,11 @@ async fn a_stop_string_ends_the_text_and_the_next_request_reads_the_rest_off() {
     assert_eq!(p.report().stop_reason.as_deref(), Some("stop"));
     // the first reply's tail (" two" and its DONE) is still in the pipe: read off, not streamed
     assert_eq!(pass(&p, "b").await.unwrap(), "three");
-    assert_eq!(log_of(&f).iter().filter(|l| *l == "START").count(), 1, "one engine for both");
+    assert_eq!(
+        log_of(&f).iter().filter(|l| *l == "START").count(),
+        1,
+        "one engine for both"
+    );
 }
 
 #[tokio::test]
@@ -207,7 +282,10 @@ async fn a_dropped_stream_leaves_its_reply_owed_to_the_next_request() {
     let f = fake(tmp.path(), &["first reply", "second"], &[]);
     let slot = Arc::default();
     let p = provider_for(&f, &slot, json!({}));
-    let mut s = p.chat(&[json!({"role": "user", "content": "a"})], None).await.unwrap();
+    let mut s = p
+        .chat(&[json!({"role": "user", "content": "a"})], None)
+        .await
+        .unwrap();
     let ProviderEvent::Token(t) = s.next().await.unwrap().unwrap();
     assert_eq!(t, "f");
     drop(s); // a cancelled pass
@@ -221,8 +299,15 @@ async fn an_engine_that_exits_mid_reply_fails_the_pass_as_the_link() {
     let slot = Arc::default();
     let p = provider_for(&f, &slot, json!({}));
     let err = pass(&p, "a").await.unwrap_err();
-    assert!(err.is_transient() && err.message.contains("exited mid-reply"), "{}", err.message);
-    assert!(slot.lock().await.session.is_none(), "the dead engine is dropped");
+    assert!(
+        err.is_transient() && err.message.contains("exited mid-reply"),
+        "{}",
+        err.message
+    );
+    assert!(
+        slot.lock().await.session.is_none(),
+        "the dead engine is dropped"
+    );
 }
 
 #[tokio::test]
@@ -243,10 +328,20 @@ async fn a_changed_command_replaces_the_engine() {
     let tmp = TempDir::new().unwrap();
     let f = fake(tmp.path(), &["one"], &[]);
     let slot = Arc::default();
-    assert_eq!(pass(&provider_for(&f, &slot, json!({})), "a").await.unwrap(), "one");
+    assert_eq!(
+        pass(&provider_for(&f, &slot, json!({})), "a")
+            .await
+            .unwrap(),
+        "one"
+    );
     let mut other = f.command.clone();
     other.push("an-extra-filter".to_string());
-    assert_eq!(pass(&provider_for(&f, &slot, json!({"command": other})), "b").await.unwrap(), "one");
+    assert_eq!(
+        pass(&provider_for(&f, &slot, json!({"command": other})), "b")
+            .await
+            .unwrap(),
+        "one"
+    );
     assert_eq!(log_of(&f).iter().filter(|l| *l == "START").count(), 2);
 }
 
@@ -255,11 +350,22 @@ async fn a_program_that_does_not_exist_is_refused_naming_it() {
     let tmp = TempDir::new().unwrap();
     let f = fake(tmp.path(), &["x"], &[]);
     let slot = Arc::default();
-    let missing = tmp.path().join("no-such-engine").to_string_lossy().to_string();
+    let missing = tmp
+        .path()
+        .join("no-such-engine")
+        .to_string_lossy()
+        .to_string();
     let p = provider_for(&f, &slot, json!({"command": [missing]}));
     let err = pass(&p, "a").await.unwrap_err();
-    assert!(err.message.contains("did not start") && err.message.contains("no-such-engine"), "{}", err.message);
-    assert_eq!(err.permanent_code(), Some(fantastic_kernel::refusal::NOT_FOUND));
+    assert!(
+        err.message.contains("did not start") && err.message.contains("no-such-engine"),
+        "{}",
+        err.message
+    );
+    assert_eq!(
+        err.permanent_code(),
+        Some(fantastic_kernel::refusal::NOT_FOUND)
+    );
 }
 
 #[tokio::test]
@@ -284,7 +390,11 @@ async fn a_missing_field_is_named() {
         let f = fake(tmp.path(), &["x"], &[]);
         let p = provider_for(&f, &Arc::default(), extra);
         let err = pass(&p, "a").await.unwrap_err();
-        assert!(err.message.contains(&format!("`{field}` is required")), "{field}: {}", err.message);
+        assert!(
+            err.message.contains(&format!("`{field}` is required")),
+            "{field}: {}",
+            err.message
+        );
     }
 }
 
@@ -306,16 +416,27 @@ async fn mk_kernel(tmp: &TempDir, f: &Fake) -> (Arc<Kernel>, AgentId) {
         state_dir: tmp.path().join(".fantastic"),
         work_dir: tmp.path().to_path_buf(),
     });
-    kernel
-        .bundles
-        .register(fantastic_ai_core::chat_bundle::HANDLER_MODULE, fantastic_ai_core::chat_bundle::AiChatBundle);
+    kernel.bundles.register(
+        fantastic_ai_core::chat_bundle::HANDLER_MODULE,
+        fantastic_ai_core::chat_bundle::AiChatBundle,
+    );
     kernel.bundles.register(HANDLER_MODULE, StdioBackendBundle);
-    kernel.bundles.register("file_bridge.tools", fantastic_file::FileBundle::default());
     kernel
         .bundles
-        .register(fantastic_ram_store::HANDLER_MODULE, fantastic_ram_store::RamStoreBundle::default());
+        .register("file_bridge.tools", fantastic_file::FileBundle::default());
+    kernel.bundles.register(
+        fantastic_ram_store::HANDLER_MODULE,
+        fantastic_ram_store::RamStoreBundle::default(),
+    );
     let kernel = Arc::new(kernel);
-    let root = Agent::new(AgentId::from("kernel_state"), None, None, Map::new(), tmp.path().join(".fantastic"), false);
+    let root = Agent::new(
+        AgentId::from("kernel_state"),
+        None,
+        None,
+        Map::new(),
+        tmp.path().join(".fantastic"),
+        false,
+    );
     fantastic_kernel::test_support::register(&kernel, Arc::clone(&root));
     kernel.set_root(Arc::clone(&root));
     let backend_id = "sb_test";
@@ -337,10 +458,13 @@ async fn mk_kernel(tmp: &TempDir, f: &Fake) -> (Arc<Kernel>, AgentId) {
     for (k, v) in memory {
         create[k] = v;
     }
-    let r = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(AgentId::from("kernel_state"), create)])
-        .await
-        .remove(0)
-        .result;
+    let r = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(AgentId::from("kernel_state"), create)],
+    )
+    .await
+    .remove(0)
+    .result;
     assert!(r.get("error").is_none(), "{r}");
     (kernel, AgentId::from(backend_id))
 }
@@ -359,10 +483,13 @@ async fn pair_chat(kernel: &Arc<Kernel>, provider: &AgentId) -> AgentId {
 
 /// The chat's newest assistant row.
 async fn last_answer(kernel: &Arc<Kernel>, chat: &AgentId) -> String {
-    let r = fantastic_kernel::test_support::send_settled(kernel, vec![Item::new(chat.clone(), json!({"type": "rows"}))])
-        .await
-        .remove(0)
-        .result;
+    let r = fantastic_kernel::test_support::send_settled(
+        kernel,
+        vec![Item::new(chat.clone(), json!({"type": "rows"}))],
+    )
+    .await
+    .remove(0)
+    .result;
     r["rows"]
         .as_array()
         .cloned()
@@ -383,15 +510,21 @@ async fn a_chat_completes_through_the_engine_and_reads_its_native_call() {
     let f = fake(tmp.path(), &[answer], &[]);
     let (kernel, backend) = mk_kernel(&tmp, &f).await;
     let chat = pair_chat(&kernel, &backend).await;
-    let ack = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
-        chat.clone(),
-        json!({"type": "send", "text": "hi", "client_id": "c"}),
-    )])
+    let ack = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
+            chat.clone(),
+            json!({"type": "send", "text": "hi", "client_id": "c"}),
+        )],
+    )
     .await
     .remove(0)
     .result;
     assert_eq!(ack["accepted"], json!(true), "{ack}");
-    assert!(fantastic_ai::state::settle(&kernel, Duration::from_secs(20)).await, "the agents never went quiet");
+    assert!(
+        fantastic_ai::state::settle(&kernel, Duration::from_secs(20)).await,
+        "the agents never went quiet"
+    );
     let last = last_answer(&kernel, &chat).await;
     assert!(last.starts_with("Hello"), "{last:?}");
     assert_eq!(requests(&f).len(), 1, "one pass: the done call ends it");
@@ -402,10 +535,13 @@ async fn reflect_names_the_engine_and_that_effort_is_ignored() {
     let tmp = TempDir::new().unwrap();
     let f = fake(tmp.path(), &["x"], &[]);
     let (kernel, backend) = mk_kernel(&tmp, &f).await;
-    let r = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(backend, json!({"type": "reflect"}))])
-        .await
-        .remove(0)
-        .result;
+    let r = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(backend, json!({"type": "reflect"}))],
+    )
+    .await
+    .remove(0)
+    .result;
     assert_eq!(r["sentence"], MAN);
     assert_eq!(r["command"], json!(f.command));
     assert_eq!(r["tokenizer"], json!(f.tokenizer));
@@ -418,10 +554,13 @@ async fn a_record_without_a_command_is_refused_at_the_write() {
     let tmp = TempDir::new().unwrap();
     let f = fake(tmp.path(), &["x"], &[]);
     let (kernel, backend) = mk_kernel(&tmp, &f).await;
-    let r = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
-        AgentId::from("kernel_state"),
-        json!({"type": "update_agent", "id": backend.as_str(), "command": []}),
-    )])
+    let r = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
+            AgentId::from("kernel_state"),
+            json!({"type": "update_agent", "id": backend.as_str(), "command": []}),
+        )],
+    )
     .await
     .remove(0)
     .result;
@@ -438,13 +577,20 @@ async fn deleting_the_agent_drops_its_engine() {
     assert_eq!(pass(&p, "a").await.unwrap(), "x");
     assert!(slot.lock().await.session.is_some(), "the engine is kept");
     drop((p, slot));
-    let _ = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
-        AgentId::from("kernel_state"),
-        json!({"type": "delete_agent", "id": backend.as_str()}),
-    )])
+    let _ = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
+            AgentId::from("kernel_state"),
+            json!({"type": "delete_agent", "id": backend.as_str()}),
+        )],
+    )
     .await;
     assert!(
-        !shared(&kernel).slots.lock().unwrap().contains_key(backend.as_str()),
+        !shared(&kernel)
+            .slots
+            .lock()
+            .unwrap()
+            .contains_key(backend.as_str()),
         "the slot (and with it the engine) is gone"
     );
 }

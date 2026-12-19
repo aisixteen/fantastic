@@ -113,13 +113,14 @@ async fn a_malformed_request_json_is_refused_in_fmcores_words() {
 #[tokio::test]
 async fn an_invalid_message_or_option_is_refused_before_the_model() {
     let e = SystemEngine::new();
-    let req = |messages: Vec<FmMessage>, temperature: Option<f64>, max_tokens: Option<i64>| FmRequest {
-        instructions: String::new(),
-        messages,
-        prompt: "p".to_string(),
-        temperature,
-        max_tokens,
-    };
+    let req =
+        |messages: Vec<FmMessage>, temperature: Option<f64>, max_tokens: Option<i64>| FmRequest {
+            instructions: String::new(),
+            messages,
+            prompt: "p".to_string(),
+            temperature,
+            max_tokens,
+        };
     let cases = [
         (
             req(
@@ -314,7 +315,9 @@ async fn live_kernel(id: &str) -> (std::sync::Arc<fantastic_kernel::Kernel>, tem
     );
     fantastic_kernel::test_support::register(&k, Arc::clone(&root));
     k.set_root(root);
-    let memory = fantastic_ram_store::test_support::memory_meta(&k, id, json!({"cli": {"call": ["*"]}})).await;
+    let memory =
+        fantastic_ram_store::test_support::memory_meta(&k, id, json!({"cli": {"call": ["*"]}}))
+            .await;
     let mut create = json!({
         "type": "create_agent", "parent_id": "kernel_state",
         "handler_module": crate::HANDLER_MODULE, "id": id,
@@ -322,10 +325,13 @@ async fn live_kernel(id: &str) -> (std::sync::Arc<fantastic_kernel::Kernel>, tem
     for (key, v) in memory {
         create[key] = v;
     }
-    let created = fantastic_kernel::test_support::send_settled(&k, vec![Item::new(AgentId::from("kernel_state"), create)])
-        .await
-        .remove(0)
-        .result;
+    let created = fantastic_kernel::test_support::send_settled(
+        &k,
+        vec![Item::new(AgentId::from("kernel_state"), create)],
+    )
+    .await
+    .remove(0)
+    .result;
     assert_eq!(created["id"], json!(id), "{created}");
     (k, tmp)
 }
@@ -344,20 +350,26 @@ async fn live_kernel_pass() -> (
                    "system_prompt": "Be terse. End every pass with {\"name\":\"done\",\"arguments\":{}}."}),
         )])
         .await;
-    let reply = fantastic_kernel::test_support::send_settled(&k, vec![Item::new(
+    let reply = fantastic_kernel::test_support::send_settled(
+        &k,
+        vec![Item::new(
             AgentId::from("fm_live_pass"),
             json!({"type": "send", "client_id": "cli", "text": "Say hello, then end the chain."}),
-        )])
-        .await
-        .remove(0)
-        .result;
-    let status = fantastic_kernel::test_support::send_settled(&k, vec![Item::new(
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
+    let status = fantastic_kernel::test_support::send_settled(
+        &k,
+        vec![Item::new(
             AgentId::from("fm_live_pass"),
             json!({"type": "context_status"}),
-        )])
-        .await
-        .remove(0)
-        .result;
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
     ((k, tmp), reply, status)
 }
 
@@ -368,12 +380,15 @@ async fn live_default_block_pass() -> (
     use fantastic_kernel::{AgentId, Item};
     use serde_json::json;
     let (k, tmp) = live_kernel("fm_live_default").await;
-    let reply = fantastic_kernel::test_support::send_settled(&k, vec![Item::new(
+    let reply = fantastic_kernel::test_support::send_settled(
+        &k,
+        vec![Item::new(
             AgentId::from("fm_live_default"),
             json!({"type": "send", "client_id": "cli", "text": "hi"}),
-        )])
-        .await
-        .remove(0)
-        .result;
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
     ((k, tmp), reply)
 }

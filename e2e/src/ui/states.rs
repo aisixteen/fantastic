@@ -31,7 +31,10 @@ impl<'p> AgentsList<'p> {
     /// # Errors
     /// The page's.
     pub async fn states(&self) -> crate::Result<Vec<String>> {
-        let v = self.ui.run("agents_list.states", &format!("window.{SLOT} || []")).await?;
+        let v = self
+            .ui
+            .run("agents_list.states", &format!("window.{SLOT} || []"))
+            .await?;
         Ok(super::strings(&v))
     }
 
@@ -40,7 +43,11 @@ impl<'p> AgentsList<'p> {
     /// # Errors
     /// The page's.
     pub async fn badge_kind(&self, id: &str) -> crate::Result<Option<String>> {
-        let v = self.row(id).part("row-badge").eval("(b) => b.className.replace('badge', '').trim()").await?;
+        let v = self
+            .row(id)
+            .part("row-badge")
+            .eval("(b) => b.className.replace('badge', '').trim()")
+            .await?;
         Ok(v.as_str().map(str::to_string))
     }
 

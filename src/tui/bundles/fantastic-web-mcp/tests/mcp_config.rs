@@ -16,7 +16,10 @@ use serde_json::{json, Value};
 
 async fn op(k: &Arc<Kernel>, target: &str, payload: Value) -> Value {
     let item = Item::new(AgentId::from(target), payload);
-    fantastic_kernel::test_support::send_settled(&Arc::clone(k), vec![item]).await.remove(0).result
+    fantastic_kernel::test_support::send_settled(&Arc::clone(k), vec![item])
+        .await
+        .remove(0)
+        .result
 }
 
 const VERBS: [&str; 2] = ["read_stream", "write"];
@@ -40,10 +43,19 @@ async fn setup(dir: &std::path::Path, grant: bool, meta: Value) -> (Arc<Kernel>,
             .kernel,
     );
     let root = k.root().expect("root").id.0.clone();
-    let r = op(&k, &root, json!({"type": "create_agent", "parent_id": root, "id": "cfg",
-        "handler_module": fantastic_file::HANDLER_MODULE, "allow": [".mcp.json"]})).await;
+    let r = op(
+        &k,
+        &root,
+        json!({"type": "create_agent", "parent_id": root, "id": "cfg",
+        "handler_module": fantastic_file::HANDLER_MODULE, "allow": [".mcp.json"]}),
+    )
+    .await;
     assert!(r.get("error").is_none(), "create cfg: {r}");
-    let can = if grant { json!({"cfg": {"call": VERBS}}) } else { json!({}) };
+    let can = if grant {
+        json!({"cfg": {"call": VERBS}})
+    } else {
+        json!({})
+    };
     let mut create = json!({"type": "create_agent", "parent_id": root, "id": "mcp",
         "handler_module": HANDLER_MODULE, "can": can});
     for (key, v) in meta.as_object().cloned().unwrap_or_default() {
@@ -64,10 +76,15 @@ async fn a_missing_config_is_created_with_this_binary() {
     let tmp = tempfile::TempDir::new().unwrap();
     let (_k, boot) = setup(tmp.path(), true, wired()).await;
     assert_eq!(boot, Value::Null, "{boot}");
-    let doc: Value = serde_json::from_str(&std::fs::read_to_string(tmp.path().join(".mcp.json")).unwrap()).unwrap();
+    let doc: Value =
+        serde_json::from_str(&std::fs::read_to_string(tmp.path().join(".mcp.json")).unwrap())
+            .unwrap();
     assert_eq!(doc["mcpServers"]["fantastic"], server_entry().unwrap());
     assert_eq!(doc["mcpServers"]["fantastic"]["args"], json!(["mcp"]));
-    assert!(std::path::Path::new(doc["mcpServers"]["fantastic"]["command"].as_str().unwrap()).is_absolute());
+    assert!(
+        std::path::Path::new(doc["mcpServers"]["fantastic"]["command"].as_str().unwrap())
+            .is_absolute()
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -79,16 +96,31 @@ async fn other_servers_and_keys_are_kept_and_a_stale_entry_is_corrected() {
     assert_eq!(boot, Value::Null, "{boot}");
     let after = std::fs::read_to_string(tmp.path().join(".mcp.json")).unwrap();
     let doc: Value = serde_json::from_str(&after).unwrap();
-    assert_eq!(doc["mcpServers"]["other"], json!({"command": "x", "args": ["y"]}));
+    assert_eq!(
+        doc["mcpServers"]["other"],
+        json!({"command": "x", "args": ["y"]})
+    );
     assert_eq!(doc["mcpServers"]["fantastic"], server_entry().unwrap());
     let keys: Vec<&String> = doc.as_object().unwrap().keys().collect();
     assert_eq!(keys, ["zeta", "mcpServers", "alpha"], "key order kept");
     // right already: the next boot writes nothing
-    let mtime = std::fs::metadata(tmp.path().join(".mcp.json")).unwrap().modified().unwrap();
+    let mtime = std::fs::metadata(tmp.path().join(".mcp.json"))
+        .unwrap()
+        .modified()
+        .unwrap();
     std::thread::sleep(std::time::Duration::from_millis(20));
     assert_eq!(op(&k, "mcp", json!({"type": "boot"})).await, Value::Null);
-    assert_eq!(std::fs::metadata(tmp.path().join(".mcp.json")).unwrap().modified().unwrap(), mtime);
-    assert!(op(&k, "mcp", json!({"type": "reflect"})).await.get("mcp_config_error").is_none());
+    assert_eq!(
+        std::fs::metadata(tmp.path().join(".mcp.json"))
+            .unwrap()
+            .modified()
+            .unwrap(),
+        mtime
+    );
+    assert!(op(&k, "mcp", json!({"type": "reflect"}))
+        .await
+        .get("mcp_config_error")
+        .is_none());
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -97,7 +129,10 @@ async fn no_file_bridge_id_does_nothing() {
     let (k, boot) = setup(tmp.path(), true, json!({"mcp_config_file": ".mcp.json"})).await;
     assert_eq!(boot, Value::Null);
     assert!(!tmp.path().join(".mcp.json").exists());
-    assert!(op(&k, "mcp", json!({"type": "reflect"})).await.get("mcp_config_error").is_none());
+    assert!(op(&k, "mcp", json!({"type": "reflect"}))
+        .await
+        .get("mcp_config_error")
+        .is_none());
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -106,23 +141,47 @@ async fn set_and_unusable_is_loud() {
     let tmp = tempfile::TempDir::new().unwrap();
     let (k, boot) = setup(tmp.path(), true, json!({"file_bridge_id": "cfg"})).await;
     assert_eq!(boot["reason"], "invalid_meta", "{boot}");
-    assert!(boot["error"].as_str().unwrap().contains("mcp_config_file"), "{boot}");
+    assert!(
+        boot["error"].as_str().unwrap().contains("mcp_config_file"),
+        "{boot}"
+    );
     let r = op(&k, "mcp", json!({"type": "reflect"})).await;
-    assert!(r["mcp_config_error"].as_str().unwrap().contains("mcp_config_file"), "{r}");
+    assert!(
+        r["mcp_config_error"]
+            .as_str()
+            .unwrap()
+            .contains("mcp_config_file"),
+        "{r}"
+    );
 
     // the bridge does not admit the leg
     let tmp = tempfile::TempDir::new().unwrap();
     let (_k, boot) = setup(tmp.path(), false, wired()).await;
     assert_eq!(boot["reason"], "invalid_meta", "{boot}");
-    assert!(boot["error"].as_str().unwrap_or_default().contains("read_stream"), "{boot}");
+    assert!(
+        boot["error"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("read_stream"),
+        "{boot}"
+    );
     assert!(!tmp.path().join(".mcp.json").exists());
 
     // not a JSON object: never overwritten
     let tmp = tempfile::TempDir::new().unwrap();
     std::fs::write(tmp.path().join(".mcp.json"), "[1, 2]").unwrap();
     let (_k, boot) = setup(tmp.path(), true, wired()).await;
-    assert!(boot["error"].as_str().unwrap().contains("not a JSON object"), "{boot}");
-    assert_eq!(std::fs::read_to_string(tmp.path().join(".mcp.json")).unwrap(), "[1, 2]");
+    assert!(
+        boot["error"]
+            .as_str()
+            .unwrap()
+            .contains("not a JSON object"),
+        "{boot}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(tmp.path().join(".mcp.json")).unwrap(),
+        "[1, 2]"
+    );
 }
 
 #[test]

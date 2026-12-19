@@ -86,11 +86,21 @@ pub const USAGE: &str = "usage: fantastic-e2e [--lanes N] [--group G]… [--id I
 /// # Errors
 /// An unknown flag or a missing value.
 pub fn parse_args(argv: &[String]) -> Result<Args> {
-    let lanes = std::env::var("LANES").ok().and_then(|v| v.parse().ok()).unwrap_or(6);
-    let mut a = Args { lanes, ..Args::default() };
+    let lanes = std::env::var("LANES")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(6);
+    let mut a = Args {
+        lanes,
+        ..Args::default()
+    };
     let mut it = argv.iter();
     while let Some(flag) = it.next() {
-        let mut val = || it.next().cloned().ok_or_else(|| format!("{flag} needs a value"));
+        let mut val = || {
+            it.next()
+                .cloned()
+                .ok_or_else(|| format!("{flag} needs a value"))
+        };
         match flag.as_str() {
             "--lanes" => a.lanes = val()?.parse().map_err(|_| "--lanes takes a number")?,
             "--group" => a.groups.push(val()?),
@@ -135,11 +145,17 @@ pub struct Backend {
 pub fn backend(no_model: bool) -> Result<Backend> {
     let name = std::env::var("BACKEND").ok().filter(|b| !b.is_empty());
     match name {
-        None if no_model => Ok(Backend { name: "none".into(), model: "-".into() }),
+        None if no_model => Ok(Backend {
+            name: "none".into(),
+            model: "-".into(),
+        }),
         None => Err("BACKEND must be named (or run --no-model)".into()),
         Some(name) => Ok(Backend {
             name,
-            model: std::env::var("FANTASTIC_AI_MODEL").ok().filter(|m| !m.is_empty()).unwrap_or_else(|| "-".into()),
+            model: std::env::var("FANTASTIC_AI_MODEL")
+                .ok()
+                .filter(|m| !m.is_empty())
+                .unwrap_or_else(|| "-".into()),
         }),
     }
 }
@@ -156,16 +172,24 @@ pub fn check_registry(all: &[TestCase], reg: &Registry) -> Vec<String> {
         dirs.insert(t.rel.as_str());
         let stem = t.id.split(':').next().unwrap_or("");
         match reg.iter().find(|(rel, _)| *rel == t.rel) {
-            None => out.push(format!("{}: test.yaml declares runner: probe.rs, but no probe.rs is compiled in", t.rel)),
+            None => out.push(format!(
+                "{}: test.yaml declares runner: probe.rs, but no probe.rs is compiled in",
+                t.rel
+            )),
             Some((_, p)) if p.id != stem => {
-                out.push(format!("{}: probe.rs plays id {:?}, test.yaml declares {stem:?}", t.rel, p.id));
+                out.push(format!(
+                    "{}: probe.rs plays id {:?}, test.yaml declares {stem:?}",
+                    t.rel, p.id
+                ));
             }
             Some(_) => {}
         }
     }
     for (rel, _) in reg {
         if !dirs.contains(rel) {
-            out.push(format!("{rel}: probe.rs, but its test.yaml does not declare runner: probe.rs"));
+            out.push(format!(
+                "{rel}: probe.rs, but its test.yaml does not declare runner: probe.rs"
+            ));
         }
     }
     out.sort();
@@ -183,8 +207,12 @@ pub fn check_rosters(picked: &[TestCase], reg: &Registry) -> Vec<String> {
             continue;
         }
         let kf = t.dir.join("kernel.yaml");
-        let Some((_, p)) = reg.iter().find(|(rel, _)| *rel == t.rel) else { continue };
-        let Ok(text) = std::fs::read_to_string(&kf) else { continue };
+        let Some((_, p)) = reg.iter().find(|(rel, _)| *rel == t.rel) else {
+            continue;
+        };
+        let Ok(text) = std::fs::read_to_string(&kf) else {
+            continue;
+        };
         let doc: Value = serde_yaml::from_str(&text).unwrap_or(Value::Null);
         let declared: Vec<(String, String, String)> = doc["roster"]
             .as_array()
@@ -197,8 +225,11 @@ pub fn check_rosters(picked: &[TestCase], reg: &Registry) -> Vec<String> {
                     .collect()
             })
             .unwrap_or_default();
-        let actual: Vec<(String, String, String)> =
-            p.roster.iter().map(|a| (a.id.into(), a.handler_module.into(), a.parent_id.into())).collect();
+        let actual: Vec<(String, String, String)> = p
+            .roster
+            .iter()
+            .map(|a| (a.id.into(), a.handler_module.into(), a.parent_id.into()))
+            .collect();
         if declared != actual {
             out.push(format!(
                 "{}/{}: kernel.yaml declares {} agents, probe.rs declares {}{}",
@@ -206,7 +237,11 @@ pub fn check_rosters(picked: &[TestCase], reg: &Registry) -> Vec<String> {
                 t.id,
                 declared.len(),
                 actual.len(),
-                if declared.len() == actual.len() { " (they differ)" } else { "" }
+                if declared.len() == actual.len() {
+                    " (they differ)"
+                } else {
+                    ""
+                }
             ));
         }
     }
@@ -244,16 +279,25 @@ pub struct Verdict {
 pub fn read_verdict(body: &str, rc: i32) -> Verdict {
     let skip = Regex::new(r"(?m)^E2E-SKIP:\s*(.+)$").expect("skip pattern");
     if let Some(c) = skip.captures(body) {
-        return Verdict { state: "skip", note: crate::value::cut(&c[1], 120) };
+        return Verdict {
+            state: "skip",
+            note: crate::value::cut(&c[1], 120),
+        };
     }
-    let pat = format!(r"(?m)^{}\s*(PASS|FAIL)(?:\s+—\s+(.*))?$", regex::escape(MARKER));
+    let pat = format!(
+        r"(?m)^{}\s*(PASS|FAIL)(?:\s+—\s+(.*))?$",
+        regex::escape(MARKER)
+    );
     let re = Regex::new(&pat).expect("verdict pattern");
     match re.captures_iter(body).last() {
         Some(c) => Verdict {
             state: if &c[1] == "PASS" { "pass" } else { "fail" },
             note: c.get(2).map(|m| m.as_str().to_string()).unwrap_or_default(),
         },
-        None => Verdict { state: "no verdict", note: format!("exit={rc}") },
+        None => Verdict {
+            state: "no verdict",
+            note: format!("exit={rc}"),
+        },
     }
 }
 
@@ -288,36 +332,73 @@ fn mark(state: &str) -> &'static str {
 
 async fn run_one(t: TestCase, run: Arc<Run>) {
     let name = t.name();
-    let _long = if t.long() { Some(run.long.acquire().await.expect("long slots")) } else { None };
-    let _chrome = if t.uses_chrome() && t.muted().is_none() { Some(run.chrome.acquire().await.expect("chrome slots")) } else { None };
+    let _long = if t.long() {
+        Some(run.long.acquire().await.expect("long slots"))
+    } else {
+        None
+    };
+    let _chrome = if t.uses_chrome() && t.muted().is_none() {
+        Some(run.chrome.acquire().await.expect("chrome slots"))
+    } else {
+        None
+    };
     let log = run.logdir.join(suite::log_name(&name));
     if let Some(note) = t.mute_note() {
         let _ = std::fs::write(&log, format!("# {name} · {}\n\n{note}\n", t.title));
         println!("  SKIP  {name:<34} {:6.0}s  {note}", 0.0);
-        run.results.lock().expect("results").insert(name, Done { state: "skip", note, took: 0.0, muted: true });
+        run.results.lock().expect("results").insert(
+            name,
+            Done {
+                state: "skip",
+                note,
+                took: 0.0,
+                muted: true,
+            },
+        );
         return;
     }
     // A FREE TEST TAKES NO LANE: lanes guard the model endpoint only.
-    let _lane = if t.free() { None } else { Some(run.lanes.acquire().await.expect("lanes")) };
+    let _lane = if t.free() {
+        None
+    } else {
+        Some(run.lanes.acquire().await.expect("lanes"))
+    };
     let began = Instant::now();
     let (state, note) = match spawn_and_wait(&t, &name, &log, &run).await {
         Ok(rc) => {
-            let body = String::from_utf8_lossy(&std::fs::read(&log).unwrap_or_default()).to_string();
+            let body =
+                String::from_utf8_lossy(&std::fs::read(&log).unwrap_or_default()).to_string();
             let v = read_verdict(&body, rc);
             (v.state, v.note)
         }
         Err(e) => ("no verdict", format!("launch failed: {e}")),
     };
     let took = began.elapsed().as_secs_f64();
-    let shown = if state == "skip" { crate::value::cut(&note, 80) } else { note.clone() };
+    let shown = if state == "skip" {
+        crate::value::cut(&note, 80)
+    } else {
+        note.clone()
+    };
     println!("  {}  {name:<34} {took:6.0}s  {shown}", mark(state));
     let _ = std::io::stdout().flush();
-    run.results.lock().expect("results").insert(name, Done { state, note, took, muted: false });
+    run.results.lock().expect("results").insert(
+        name,
+        Done {
+            state,
+            note,
+            took,
+            muted: false,
+        },
+    );
 }
 
 async fn spawn_and_wait(t: &TestCase, name: &str, log: &Path, run: &Run) -> Result<i32> {
     let mut fh = std::fs::File::create(log)?;
-    write!(fh, "# {name} · {}\n# backend={} model={}\n\n", t.title, run.bk.name, run.bk.model)?;
+    write!(
+        fh,
+        "# {name} · {}\n# backend={} model={}\n\n",
+        t.title, run.bk.name, run.bk.model
+    )?;
     fh.flush()?;
     let mut cmd = tokio::process::Command::new(&run.exe);
     cmd.arg("probe")
@@ -376,7 +457,9 @@ async fn wait_no_progress(
     let (mut seen, mut since) = (size(), Instant::now());
     // NO EVENT: progress is bytes appearing in a file the probe writes; the poll is
     // the watch (a stalled test is the one case nothing announces)
-    let mut tick = tokio::time::interval((window / 4).clamp(Duration::from_millis(100), Duration::from_secs(1)));
+    let mut tick = tokio::time::interval(
+        (window / 4).clamp(Duration::from_millis(100), Duration::from_secs(1)),
+    );
     loop {
         tokio::select! {
             st = child.wait() => return Ok((st?.code().unwrap_or(-1), None)),
@@ -405,7 +488,12 @@ async fn wait_no_progress(
 /// The last non-empty line of `log`, cut short, for the note of a stopped test.
 fn last_line(log: &Path) -> String {
     let body = String::from_utf8_lossy(&std::fs::read(log).unwrap_or_default()).to_string();
-    let line = body.lines().rev().map(str::trim).find(|l| !l.is_empty()).unwrap_or("(no output)");
+    let line = body
+        .lines()
+        .rev()
+        .map(str::trim)
+        .find(|l| !l.is_empty())
+        .unwrap_or("(no output)");
     crate::value::cut(line, 160)
 }
 
@@ -436,7 +524,10 @@ pub fn entry(argv: &[String], reg: &'static Registry) -> i32 {
         };
         return crate::probe::main(probe, crate::harness().repo.join(rel));
     }
-    let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build().expect("a tokio runtime");
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .expect("a tokio runtime");
     rt.block_on(main(crate::harness(), argv, reg))
 }
 
@@ -459,11 +550,16 @@ async fn launch(h: &crate::Harness, argv: &[String], reg: &'static Registry) -> 
     let repo = h.repo.clone();
     let e2e = h.e2e.clone();
     // the other prebuilt binaries are base's own (its packaged release set)
-    if let Some(dir) = artifacts::prebuilt_dir().filter(|_| h.kernel == artifacts::Kernel::Packaged) {
+    if let Some(dir) = artifacts::prebuilt_dir().filter(|_| h.kernel == artifacts::Kernel::Packaged)
+    {
         for (var, bin) in PREBUILT_BINS {
             let p = oslayer::exe(&dir.join(bin));
             if !p.is_file() {
-                println!("REFUSING TO RUN — E2E_ARTIFACTS has no {} ({})", p.display(), dir.display());
+                println!(
+                    "REFUSING TO RUN — E2E_ARTIFACTS has no {} ({})",
+                    p.display(),
+                    dir.display()
+                );
                 return Ok(1);
             }
             std::env::set_var(var, &p);
@@ -488,7 +584,11 @@ async fn launch(h: &crate::Harness, argv: &[String], reg: &'static Registry) -> 
     if !bad.is_empty() {
         return Ok(refuse("the probe registry and the suite disagree:", &bad));
     }
-    let base: Vec<TestCase> = if a.no_model { all.iter().filter(|t| t.free()).cloned().collect() } else { all.clone() };
+    let base: Vec<TestCase> = if a.no_model {
+        all.iter().filter(|t| t.free()).cloned().collect()
+    } else {
+        all.clone()
+    };
     let sel = Selection {
         groups: a.groups.clone(),
         ids: a.ids.clone(),
@@ -516,26 +616,53 @@ async fn launch(h: &crate::Harness, argv: &[String], reg: &'static Registry) -> 
         let changed = crate::rerun::changed_paths(&repo, &l.head)?;
         why = crate::rerun::pick(&all, &l.states, &changed);
         picked.retain(|t| why.contains_key(&t.name()));
-        println!("═══ rerun-changed since {} ({}): {} to run of {} selected", l.head, l.dir.display(), picked.len(), base.len());
+        println!(
+            "═══ rerun-changed since {} ({}): {} to run of {} selected",
+            l.head,
+            l.dir.display(),
+            picked.len(),
+            base.len()
+        );
         last = Some(l);
     }
-    let order = |v: Vec<TestCase>| if a.short_first { suite::shortest_first(v) } else { suite::longest_first(v) };
+    let order = |v: Vec<TestCase>| {
+        if a.short_first {
+            suite::shortest_first(v)
+        } else {
+            suite::longest_first(v)
+        }
+    };
     let pool: Vec<TestCase> = order(picked.iter().filter(|t| !t.exclusive()).cloned().collect());
     let alone: Vec<TestCase> = order(picked.iter().filter(|t| t.exclusive()).cloned().collect());
     if a.list {
         for t in pool.iter().chain(&alone) {
-            let m = t.mute_note().map(|n| format!("  [{n}]")).unwrap_or_default();
+            let m = t
+                .mute_note()
+                .map(|n| format!("  [{n}]"))
+                .unwrap_or_default();
             println!("{:<18} {:<20} {:<6} {}{m}", t.group, t.id, t.costs, t.title);
         }
         return Ok(0);
     }
     for (head, lines) in [
-        ("a test's kernel.yaml no longer matches its probe:", check_rosters(&picked, reg)),
-        ("a `muted:` is not '#<issue>: <one-line reason>':", suite::check_muted(&picked)),
-        ("these would fail for a reason that is not the substrate:",
-         plug.as_ref().map(crate::ai::backends::Backend::blockers).unwrap_or_default()),
-        ("a probe's declared endpoint is unset (the operator names hosts; nothing is guessed):",
-         check_endpoints(&picked, reg)),
+        (
+            "a test's kernel.yaml no longer matches its probe:",
+            check_rosters(&picked, reg),
+        ),
+        (
+            "a `muted:` is not '#<issue>: <one-line reason>':",
+            suite::check_muted(&picked),
+        ),
+        (
+            "these would fail for a reason that is not the substrate:",
+            plug.as_ref()
+                .map(crate::ai::backends::Backend::blockers)
+                .unwrap_or_default(),
+        ),
+        (
+            "a probe's declared endpoint is unset (the operator names hosts; nothing is guessed):",
+            check_endpoints(&picked, reg),
+        ),
     ] {
         if !lines.is_empty() {
             return Ok(refuse(head, &lines));
@@ -556,7 +683,13 @@ async fn launch(h: &crate::Harness, argv: &[String], reg: &'static Registry) -> 
         return Ok(1);
     }
     if a.dry_run {
-        println!("═══ VIRTUAL RUN · {} tests · {} lanes · {}/{}\n", picked.len(), a.lanes, bk.name, bk.model);
+        println!(
+            "═══ VIRTUAL RUN · {} tests · {} lanes · {}/{}\n",
+            picked.len(),
+            a.lanes,
+            bk.name,
+            bk.model
+        );
         for t in &picked {
             println!("  {}", t.name());
             println!("      fantastic-e2e probe {}", t.rel);
@@ -567,7 +700,10 @@ async fn launch(h: &crate::Harness, argv: &[String], reg: &'static Registry) -> 
             }
             println!("      log: runs/<stamp>/{}", suite::log_name(&t.name()));
         }
-        println!("\n  nothing was run · {} tests would spend model passes", picked.len());
+        println!(
+            "\n  nothing was run · {} tests would spend model passes",
+            picked.len()
+        );
         return Ok(0);
     }
 
@@ -576,7 +712,13 @@ async fn launch(h: &crate::Harness, argv: &[String], reg: &'static Registry) -> 
     if let Ok(h) = crate::rerun::head(&repo) {
         std::fs::write(logdir.join("HEAD"), format!("{h}\n"))?;
     }
-    println!("═══ {} tests · {} lanes · {}/{}", picked.len(), a.lanes, bk.name, bk.model);
+    println!(
+        "═══ {} tests · {} lanes · {}/{}",
+        picked.len(),
+        a.lanes,
+        bk.name,
+        bk.model
+    );
     println!("═══ logs: {}\n", logdir.display());
     // BUILD EACH KERNEL ONCE, HERE — not once per cell, where concurrent builds would
     // serialise on the toolchain's lock and charge that time to the tests.
@@ -585,7 +727,10 @@ async fn launch(h: &crate::Harness, argv: &[String], reg: &'static Registry) -> 
         println!();
     }
     oslayer::become_subreaper()?;
-    let chrome = std::env::var("E2E_CHROME_LANES").ok().and_then(|v| v.parse().ok()).unwrap_or(12usize);
+    let chrome = std::env::var("E2E_CHROME_LANES")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(12usize);
     let run = Arc::new(Run {
         logdir: logdir.clone(),
         e2e,
@@ -616,7 +761,13 @@ async fn launch(h: &crate::Harness, argv: &[String], reg: &'static Registry) -> 
     };
     if interrupted {
         // THE LANES DIE WITH THE RUN: no probe (and no kernel it spawned) outlives it.
-        let pids: Vec<u32> = run.running.lock().expect("running").iter().copied().collect();
+        let pids: Vec<u32> = run
+            .running
+            .lock()
+            .expect("running")
+            .iter()
+            .copied()
+            .collect();
         for p in &pids {
             oslayer::stop_group(*p);
         }
@@ -632,16 +783,27 @@ async fn launch(h: &crate::Harness, argv: &[String], reg: &'static Registry) -> 
         return Ok(130);
     }
     let results = run.results.lock().expect("results").clone();
-    let ran: BTreeMap<String, (String, String)> = results.iter().map(|(n, r)| (n.clone(), (r.state.to_string(), r.note.clone()))).collect();
+    let ran: BTreeMap<String, (String, String)> = results
+        .iter()
+        .map(|(n, r)| (n.clone(), (r.state.to_string(), r.note.clone())))
+        .collect();
     let head = crate::rerun::head(&repo).unwrap_or_default();
-    std::fs::write(logdir.join("COVERAGE.txt"), crate::rerun::coverage(&all, &ran, &why, last.as_ref(), &head))?;
+    std::fs::write(
+        logdir.join("COVERAGE.txt"),
+        crate::rerun::coverage(&all, &ran, &why, last.as_ref(), &head),
+    )?;
     // A rerun's SUMMARY.txt keeps the last run's state of every test it did not run, so the
     // next `--rerun-changed` still finds a line for each (else it reads them all as new).
     let carried: BTreeMap<String, (String, String)> = last
         .as_ref()
         .map(|l| {
-            let names: std::collections::BTreeSet<String> = all.iter().map(TestCase::name).collect();
-            l.states.iter().filter(|(n, _)| names.contains(*n) && !results.contains_key(*n)).map(|(n, v)| (n.clone(), v.clone())).collect()
+            let names: std::collections::BTreeSet<String> =
+                all.iter().map(TestCase::name).collect();
+            l.states
+                .iter()
+                .filter(|(n, _)| names.contains(*n) && !results.contains_key(*n))
+                .map(|(n, v)| (n.clone(), v.clone()))
+                .collect()
         })
         .unwrap_or_default();
     report(&results, &carried, &logdir, began.elapsed().as_secs_f64())
@@ -651,11 +813,23 @@ async fn launch(h: &crate::Harness, argv: &[String], reg: &'static Registry) -> 
 /// picked tests name, or a product's one build when an unmuted picked test spawns a
 /// kernel (a runtime cell) — a muted-only or kernel-less selection builds none.
 /// Returns whether anything was built.
-async fn stage_kernels(kernel: &artifacts::Kernel, repo: &Path, picked: &[TestCase]) -> Result<bool> {
-    let on_kernel = |t: &&TestCase| t.runtime.as_deref().is_some_and(|r| crate::host::RUNTIMES.contains(&r));
+async fn stage_kernels(
+    kernel: &artifacts::Kernel,
+    repo: &Path,
+    picked: &[TestCase],
+) -> Result<bool> {
+    let on_kernel = |t: &&TestCase| {
+        t.runtime
+            .as_deref()
+            .is_some_and(|r| crate::host::RUNTIMES.contains(&r))
+    };
     match kernel {
         artifacts::Kernel::Packaged => {
-            let mut prebuilt: Vec<String> = picked.iter().filter(on_kernel).filter_map(|t| t.runtime.clone()).collect();
+            let mut prebuilt: Vec<String> = picked
+                .iter()
+                .filter(on_kernel)
+                .filter_map(|t| t.runtime.clone())
+                .collect();
             prebuilt.sort();
             prebuilt.dedup();
             for rt in &prebuilt {
@@ -667,11 +841,18 @@ async fn stage_kernels(kernel: &artifacts::Kernel, repo: &Path, picked: &[TestCa
             }
             Ok(!prebuilt.is_empty())
         }
-        artifacts::Kernel::Product { build, bin } if picked.iter().filter(on_kernel).any(|t| t.muted().is_none()) => {
+        artifacts::Kernel::Product { build, bin }
+            if picked.iter().filter(on_kernel).any(|t| t.muted().is_none()) =>
+        {
             let t0 = Instant::now();
             let (r2, b2, bin2) = (repo.to_path_buf(), build.clone(), bin.clone());
-            let p = tokio::task::spawn_blocking(move || artifacts::build_product(&r2, &b2, &bin2)).await??;
-            println!("═══ built {} in {:.1}s", p.display(), t0.elapsed().as_secs_f64());
+            let p = tokio::task::spawn_blocking(move || artifacts::build_product(&r2, &b2, &bin2))
+                .await??;
+            println!(
+                "═══ built {} in {:.1}s",
+                p.display(),
+                t0.elapsed().as_secs_f64()
+            );
             Ok(true)
         }
         artifacts::Kernel::Product { .. } => Ok(false),
@@ -683,18 +864,31 @@ async fn stage_kernels(kernel: &artifacts::Kernel, repo: &Path, picked: &[TestCa
 /// ([`crate::tui::prebuild`]), so no test builds under its own clock. Returns whether
 /// anything was built.
 async fn stage_tui(repo: &Path, picked: &[TestCase]) -> Result<bool> {
-    let on_tui = picked.iter().any(|t| t.runtime.as_deref() == Some("tui") && t.muted().is_none());
+    let on_tui = picked
+        .iter()
+        .any(|t| t.runtime.as_deref() == Some("tui") && t.muted().is_none());
     if !on_tui || artifacts::prebuilt_dir().is_some() {
         return Ok(false);
     }
     let t0 = Instant::now();
     let r2 = repo.to_path_buf();
-    tokio::task::spawn_blocking(move || crate::tui::prebuild(&r2, &crate::build_out::tui_feature_sets(&r2))).await??;
-    println!("═══ built the shell variants in {:.1}s", t0.elapsed().as_secs_f64());
+    tokio::task::spawn_blocking(move || {
+        crate::tui::prebuild(&r2, &crate::build_out::tui_feature_sets(&r2))
+    })
+    .await??;
+    println!(
+        "═══ built the shell variants in {:.1}s",
+        t0.elapsed().as_secs_f64()
+    );
     Ok(true)
 }
 
-fn report(results: &BTreeMap<String, Done>, carried: &BTreeMap<String, (String, String)>, logdir: &Path, wall: f64) -> Result<i32> {
+fn report(
+    results: &BTreeMap<String, Done>,
+    carried: &BTreeMap<String, (String, String)>,
+    logdir: &Path,
+    wall: f64,
+) -> Result<i32> {
     let mut counts: BTreeMap<&str, usize> = BTreeMap::new();
     for r in results.values() {
         *counts.entry(r.state).or_default() += 1;
@@ -715,10 +909,17 @@ fn report(results: &BTreeMap<String, Done>, carried: &BTreeMap<String, (String, 
     }
     let tally: Vec<String> = counts.iter().map(|(k, v)| format!("{k}={v}")).collect();
     println!("  {}  ·  {wall:.0}s wall", tally.join(" · "));
-    let mut summary: String = results.iter().map(|(n, r)| format!("{}\t{n}\t{}\n", r.state, r.note)).collect();
-    summary += &carried.iter().map(|(n, (s, note))| format!("{s}\t{n}\t{note}\n")).collect::<String>();
+    let mut summary: String = results
+        .iter()
+        .map(|(n, r)| format!("{}\t{n}\t{}\n", r.state, r.note))
+        .collect();
+    summary += &carried
+        .iter()
+        .map(|(n, (s, note))| format!("{s}\t{n}\t{note}\n"))
+        .collect::<String>();
     std::fs::write(logdir.join("SUMMARY.txt"), summary)?;
-    let failed = counts.get("fail").copied().unwrap_or(0) + counts.get("no verdict").copied().unwrap_or(0);
+    let failed =
+        counts.get("fail").copied().unwrap_or(0) + counts.get("no verdict").copied().unwrap_or(0);
     Ok(i32::from(failed != 0))
 }
 
@@ -730,10 +931,14 @@ mod tests {
 
     /// Run `script` as a probe would run: a lane, its output into a log.
     async fn spawn_script(script: &str, tag: &str) -> (tokio::process::Child, u32, PathBuf) {
-        let log = std::env::temp_dir().join(format!("e2e-noprogress-{}-{tag}.log", std::process::id()));
+        let log =
+            std::env::temp_dir().join(format!("e2e-noprogress-{}-{tag}.log", std::process::id()));
         let fh = std::fs::File::create(&log).unwrap();
         let mut cmd = tokio::process::Command::new("sh");
-        cmd.args(["-c", script]).stdout(fh.try_clone().unwrap()).stderr(fh).kill_on_drop(true);
+        cmd.args(["-c", script])
+            .stdout(fh.try_clone().unwrap())
+            .stderr(fh)
+            .kill_on_drop(true);
         let child = oslayer::lane_tokio(&mut cmd).spawn().unwrap();
         let pid = child.id().unwrap();
         (child, pid, log)
@@ -742,14 +947,25 @@ mod tests {
     #[cfg(unix)]
     #[tokio::test]
     async fn a_test_that_writes_nothing_new_is_stopped_with_its_last_line() {
-        let (mut child, pid, log) = spawn_script("echo first; echo waiting for the page; sleep 60", "stall").await;
+        let (mut child, pid, log) =
+            spawn_script("echo first; echo waiting for the page; sleep 60", "stall").await;
         let began = Instant::now();
-        let (rc, stalled) = wait_no_progress(&mut child, pid, &log, Duration::from_secs(1), Duration::from_secs(5))
-            .await
-            .unwrap();
+        let (rc, stalled) = wait_no_progress(
+            &mut child,
+            pid,
+            &log,
+            Duration::from_secs(1),
+            Duration::from_secs(5),
+        )
+        .await
+        .unwrap();
         assert_eq!(stalled.as_deref(), Some("waiting for the page"));
         assert_ne!(rc, 0, "stopped, not finished");
-        assert!(began.elapsed() < Duration::from_secs(10), "{:?}", began.elapsed());
+        assert!(
+            began.elapsed() < Duration::from_secs(10),
+            "{:?}",
+            began.elapsed()
+        );
         let _ = std::fs::remove_file(&log);
     }
 
@@ -757,10 +973,17 @@ mod tests {
     #[tokio::test]
     async fn a_test_that_keeps_writing_is_never_cut_by_the_clock() {
         // three lines 0.7 s apart: 2.1 s in all, over the 1 s window
-        let (mut child, pid, log) = spawn_script("for i in 1 2 3; do echo $i; sleep 0.7; done", "live").await;
-        let (rc, stalled) = wait_no_progress(&mut child, pid, &log, Duration::from_secs(1), Duration::from_secs(5))
-            .await
-            .unwrap();
+        let (mut child, pid, log) =
+            spawn_script("for i in 1 2 3; do echo $i; sleep 0.7; done", "live").await;
+        let (rc, stalled) = wait_no_progress(
+            &mut child,
+            pid,
+            &log,
+            Duration::from_secs(1),
+            Duration::from_secs(5),
+        )
+        .await
+        .unwrap();
         assert_eq!((rc, stalled), (0, None));
         let _ = std::fs::remove_file(&log);
     }
@@ -768,14 +991,27 @@ mod tests {
     #[cfg(unix)]
     #[tokio::test]
     async fn a_stopped_test_that_ignores_the_stop_is_killed_after_the_grace() {
-        let (mut child, pid, log) =
-            spawn_script("trap '' TERM; echo stuck; while true; do sleep 1; done", "kill").await;
+        let (mut child, pid, log) = spawn_script(
+            "trap '' TERM; echo stuck; while true; do sleep 1; done",
+            "kill",
+        )
+        .await;
         let began = Instant::now();
-        let (_, stalled) = wait_no_progress(&mut child, pid, &log, Duration::from_secs(1), Duration::from_secs(1))
-            .await
-            .unwrap();
+        let (_, stalled) = wait_no_progress(
+            &mut child,
+            pid,
+            &log,
+            Duration::from_secs(1),
+            Duration::from_secs(1),
+        )
+        .await
+        .unwrap();
         assert_eq!(stalled.as_deref(), Some("stuck"));
-        assert!(began.elapsed() < Duration::from_secs(10), "{:?}", began.elapsed());
+        assert!(
+            began.elapsed() < Duration::from_secs(10),
+            "{:?}",
+            began.elapsed()
+        );
         let _ = std::fs::remove_file(&log);
     }
 
@@ -798,9 +1034,15 @@ mod tests {
             "strays",
         )
         .await;
-        let (_, stalled) = wait_no_progress(&mut child, lane, &log, Duration::from_secs(2), Duration::from_secs(5))
-            .await
-            .unwrap();
+        let (_, stalled) = wait_no_progress(
+            &mut child,
+            lane,
+            &log,
+            Duration::from_secs(2),
+            Duration::from_secs(5),
+        )
+        .await
+        .unwrap();
         assert!(stalled.is_some(), "the watchdog stopped the lane");
         let body = oslayer::read_lossy(&log);
         let pid_of = |tag: &str| -> u32 {
@@ -809,15 +1051,24 @@ mod tests {
                 .unwrap_or_else(|| panic!("no `{tag}` line in the lane's log:\n{body}"))
         };
         let (kid, grandkid) = (pid_of("child "), pid_of("grandchild "));
-        assert!(crate::app::proc_stat(kid).is_some() && crate::app::proc_stat(grandkid).is_some(), "both outlived the stop of the lane's group");
+        assert!(
+            crate::app::proc_stat(kid).is_some() && crate::app::proc_stat(grandkid).is_some(),
+            "both outlived the stop of the lane's group"
+        );
         assert!(oslayer::kill_strays(&HashSet::new()) >= 2);
         // every process is reaped: no /proc entry, not even a zombie; the lane's group is empty
         for (what, pid) in [("lane", lane), ("child", kid), ("grandchild", grandkid)] {
-            assert!(crate::app::proc_stat(pid).is_none(), "the {what} {pid} is still there");
+            assert!(
+                crate::app::proc_stat(pid).is_none(),
+                "the {what} {pid} is still there"
+            );
         }
         // SAFETY: signal 0 to a process group probes existence only.
         let r = unsafe { libc::killpg(libc::pid_t::try_from(lane).unwrap(), 0) };
-        assert!(r == -1 && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH), "the lane's group still has a member");
+        assert!(
+            r == -1 && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH),
+            "the lane's group still has a member"
+        );
         let _ = std::fs::remove_file(&log);
         println!("STALLED-LANE-SCENARIO: OK");
     }
@@ -829,32 +1080,86 @@ mod tests {
     #[test]
     fn a_stalled_lane_leaves_no_process_behind() {
         let out = std::process::Command::new(std::env::current_exe().unwrap())
-            .args(["runner::tests::a_stalled_lane_scenario", "--exact", "--ignored", "--nocapture", "--test-threads=1"])
+            .args([
+                "runner::tests::a_stalled_lane_scenario",
+                "--exact",
+                "--ignored",
+                "--nocapture",
+                "--test-threads=1",
+            ])
             .env("E2E_UNIT_STALLED_LANE", "1")
             .stdin(Stdio::null())
             .output()
             .unwrap();
-        let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
-        assert!(out.status.success() && text.contains("STALLED-LANE-SCENARIO: OK"), "{text}");
+        let text = format!(
+            "{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert!(
+            out.status.success() && text.contains("STALLED-LANE-SCENARIO: OK"),
+            "{text}"
+        );
     }
 
     #[test]
     fn verdicts_are_read_as_the_launcher_reads_them() {
-        assert_eq!(read_verdict("x\nE2E-VERDICT: PASS — rust: 0 failed\n", 0), Verdict { state: "pass", note: "rust: 0 failed".into() });
         assert_eq!(
-            read_verdict("E2E-VERDICT: PASS\n\nE2E-VERDICT: FAIL — NO PROGRESS: waiting for the page\n", -1),
-            Verdict { state: "fail", note: "NO PROGRESS: waiting for the page".into() }
+            read_verdict("x\nE2E-VERDICT: PASS — rust: 0 failed\n", 0),
+            Verdict {
+                state: "pass",
+                note: "rust: 0 failed".into()
+            }
+        );
+        assert_eq!(
+            read_verdict(
+                "E2E-VERDICT: PASS\n\nE2E-VERDICT: FAIL — NO PROGRESS: waiting for the page\n",
+                -1
+            ),
+            Verdict {
+                state: "fail",
+                note: "NO PROGRESS: waiting for the page".into()
+            }
         );
         assert_eq!(read_verdict("E2E-VERDICT: PASS\n", 0).note, "");
-        assert_eq!(read_verdict("E2E-SKIP: needs python\nE2E-VERDICT: PASS\n", 0).state, "skip");
-        assert_eq!(read_verdict("  E2E-VERDICT: PASS\nboom\n", 101), Verdict { state: "no verdict", note: "exit=101".into() });
+        assert_eq!(
+            read_verdict("E2E-SKIP: needs python\nE2E-VERDICT: PASS\n", 0).state,
+            "skip"
+        );
+        assert_eq!(
+            read_verdict("  E2E-VERDICT: PASS\nboom\n", 101),
+            Verdict {
+                state: "no verdict",
+                note: "exit=101".into()
+            }
+        );
     }
 
     #[test]
     fn flags() {
         let s = |v: &[&str]| v.iter().map(|x| (*x).to_string()).collect::<Vec<_>>();
-        let a = parse_args(&s(&["--lanes", "999", "--group", "kernel", "--id", "E112", "--no-model", "--order", "short"])).unwrap();
-        assert_eq!((a.lanes, a.groups.as_slice(), a.ids.as_slice(), a.no_model, a.short_first), (999, &s(&["kernel"])[..], &s(&["E112"])[..], true, true));
+        let a = parse_args(&s(&[
+            "--lanes",
+            "999",
+            "--group",
+            "kernel",
+            "--id",
+            "E112",
+            "--no-model",
+            "--order",
+            "short",
+        ]))
+        .unwrap();
+        assert_eq!(
+            (
+                a.lanes,
+                a.groups.as_slice(),
+                a.ids.as_slice(),
+                a.no_model,
+                a.short_first
+            ),
+            (999, &s(&["kernel"])[..], &s(&["E112"])[..], true, true)
+        );
         assert!(parse_args(&s(&["--rerun-changed"])).unwrap().rerun_changed);
         assert!(!parse_args(&s(&[])).unwrap().rerun_changed);
         assert!(parse_args(&s(&["--bogus"])).is_err());
@@ -865,12 +1170,26 @@ mod tests {
         Box::pin(async { Ok(Outcome::Pass(String::new())) })
     }
 
-    static P_OK: Probe = Probe { id: "call_gate", endpoints: &[], roster: &[], run: nothing };
-    static P_WRONG: Probe = Probe { id: "other", endpoints: &["E2E_UNIT_UNSET_EP"], roster: &[], run: nothing };
+    static P_OK: Probe = Probe {
+        id: "call_gate",
+        endpoints: &[],
+        roster: &[],
+        run: nothing,
+    };
+    static P_WRONG: Probe = Probe {
+        id: "other",
+        endpoints: &["E2E_UNIT_UNSET_EP"],
+        roster: &[],
+        run: nothing,
+    };
     static P_ROSTER: Probe = Probe {
         id: "x",
         endpoints: &[],
-        roster: &[RosterAgent { id: "a", handler_module: "user_probe.tools", parent_id: "rest" }],
+        roster: &[RosterAgent {
+            id: "a",
+            handler_module: "user_probe.tools",
+            parent_id: "rest",
+        }],
         run: nothing,
     };
 
@@ -890,12 +1209,21 @@ mod tests {
 
     #[test]
     fn the_registry_and_the_suite_agree() {
-        static REG: [(&str, &Probe); 2] = [("e2e/tests/kernel/A", &P_OK), ("e2e/tests/kernel/B", &P_WRONG)];
-        let all = vec![case("e2e/tests/kernel/A", "call_gate:rust"), case("e2e/tests/kernel/B", "b"), case("e2e/tests/kernel/C", "c")];
+        static REG: [(&str, &Probe); 2] = [
+            ("e2e/tests/kernel/A", &P_OK),
+            ("e2e/tests/kernel/B", &P_WRONG),
+        ];
+        let all = vec![
+            case("e2e/tests/kernel/A", "call_gate:rust"),
+            case("e2e/tests/kernel/B", "b"),
+            case("e2e/tests/kernel/C", "c"),
+        ];
         let bad = check_registry(&all, &REG);
         assert_eq!(bad.len(), 2, "{bad:?}");
         assert!(bad.iter().any(|b| b.contains("plays id \"other\"")));
-        assert!(bad.iter().any(|b| b.contains("kernel/C") && b.contains("no probe.rs")));
+        assert!(bad
+            .iter()
+            .any(|b| b.contains("kernel/C") && b.contains("no probe.rs")));
         assert_eq!(check_registry(&all[..1], &REG[..1]), Vec::<String>::new());
         let orphan = check_registry(&[], &REG[..1]);
         assert!(orphan[0].contains("does not declare runner: probe.rs"));
@@ -914,10 +1242,21 @@ mod tests {
         static REG: [(&str, &Probe); 1] = [("t", &P_ROSTER)];
         let mut t = case("t", "x");
         t.dir = d.clone();
-        assert!(check_rosters(std::slice::from_ref(&t), &REG).is_empty(), "no kernel.yaml, nothing to check");
-        std::fs::write(d.join("kernel.yaml"), "roster:\n- id: a\n  handler_module: user_probe.tools\n  parent_id: rest\n").unwrap();
+        assert!(
+            check_rosters(std::slice::from_ref(&t), &REG).is_empty(),
+            "no kernel.yaml, nothing to check"
+        );
+        std::fs::write(
+            d.join("kernel.yaml"),
+            "roster:\n- id: a\n  handler_module: user_probe.tools\n  parent_id: rest\n",
+        )
+        .unwrap();
         assert!(check_rosters(std::slice::from_ref(&t), &REG).is_empty());
-        std::fs::write(d.join("kernel.yaml"), "roster:\n- id: a\n  handler_module: file_bridge.tools\n  parent_id: rest\n").unwrap();
+        std::fs::write(
+            d.join("kernel.yaml"),
+            "roster:\n- id: a\n  handler_module: file_bridge.tools\n  parent_id: rest\n",
+        )
+        .unwrap();
         assert_eq!(check_rosters(&[t], &REG).len(), 1);
         std::fs::remove_dir_all(&d).unwrap();
     }
@@ -926,11 +1265,20 @@ mod tests {
     fn a_rerun_summary_keeps_the_carried_states_for_the_next_rerun() {
         let d = oslayer::mkdtemp("e2e-unit-carry-").unwrap();
         let mut r = BTreeMap::new();
-        r.insert("g.b".to_string(), Done { state: "pass", note: String::new(), took: 1.0, muted: false });
+        r.insert(
+            "g.b".to_string(),
+            Done {
+                state: "pass",
+                note: String::new(),
+                took: 1.0,
+                muted: false,
+            },
+        );
         let mut carried = BTreeMap::new();
         carried.insert("g.a".to_string(), ("pass".to_string(), String::new()));
         report(&r, &carried, &d, 1.0).unwrap();
-        let again = crate::rerun::parse_summary(&std::fs::read_to_string(d.join("SUMMARY.txt")).unwrap());
+        let again =
+            crate::rerun::parse_summary(&std::fs::read_to_string(d.join("SUMMARY.txt")).unwrap());
         assert_eq!(again.len(), 2, "the carried test keeps its line");
         assert_eq!(again["g.a"].0, "pass");
         std::fs::remove_dir_all(&d).unwrap();
@@ -940,16 +1288,44 @@ mod tests {
     fn the_summary_is_tab_separated_and_sorted() {
         let d = oslayer::mkdtemp("e2e-unit-summary-").unwrap();
         let mut r = BTreeMap::new();
-        r.insert("kernel.b:rust".to_string(), Done { state: "fail", note: "rust: 1 failed".into(), took: 1.0, muted: false });
-        r.insert("kernel.a:rust".to_string(), Done { state: "pass", note: "rust: 0 failed".into(), took: 2.0, muted: false });
-        r.insert("kernel.m".to_string(), Done { state: "skip", note: "muted #1: x".into(), took: 0.0, muted: true });
+        r.insert(
+            "kernel.b:rust".to_string(),
+            Done {
+                state: "fail",
+                note: "rust: 1 failed".into(),
+                took: 1.0,
+                muted: false,
+            },
+        );
+        r.insert(
+            "kernel.a:rust".to_string(),
+            Done {
+                state: "pass",
+                note: "rust: 0 failed".into(),
+                took: 2.0,
+                muted: false,
+            },
+        );
+        r.insert(
+            "kernel.m".to_string(),
+            Done {
+                state: "skip",
+                note: "muted #1: x".into(),
+                took: 0.0,
+                muted: true,
+            },
+        );
         assert_eq!(report(&r, &BTreeMap::new(), &d, 3.0).unwrap(), 1);
         assert_eq!(
             std::fs::read_to_string(d.join("SUMMARY.txt")).unwrap(),
             "pass\tkernel.a:rust\trust: 0 failed\nfail\tkernel.b:rust\trust: 1 failed\nskip\tkernel.m\tmuted #1: x\n"
         );
         r.remove("kernel.b:rust");
-        assert_eq!(report(&r, &BTreeMap::new(), &d, 3.0).unwrap(), 0, "a skip does not fail the run");
+        assert_eq!(
+            report(&r, &BTreeMap::new(), &d, 3.0).unwrap(),
+            0,
+            "a skip does not fail the run"
+        );
         std::fs::remove_dir_all(&d).unwrap();
     }
 
@@ -959,7 +1335,10 @@ mod tests {
             logdir: d.to_path_buf(),
             e2e: d.to_path_buf(),
             exe: PathBuf::from("/nonexistent/would-fail-loudly"),
-            bk: Backend { name: "none".into(), model: "-".into() },
+            bk: Backend {
+                name: "none".into(),
+                model: "-".into(),
+            },
             lanes: Semaphore::new(1),
             long: Semaphore::new(1),
             chrome: Semaphore::new(1),
@@ -974,19 +1353,40 @@ mod tests {
         let d = oslayer::mkdtemp("e2e-unit-muted-").unwrap();
         let run = run_with_no_launcher(&d);
         run_one(t.clone(), run.clone()).await;
-        let r = run.results.lock().unwrap().get(&t.name()).cloned().expect("a result");
-        assert_eq!((r.state, r.note.as_str(), r.muted), ("skip", want, true), "{}", t.name());
+        let r = run
+            .results
+            .lock()
+            .unwrap()
+            .get(&t.name())
+            .cloned()
+            .expect("a result");
+        assert_eq!(
+            (r.state, r.note.as_str(), r.muted),
+            ("skip", want, true),
+            "{}",
+            t.name()
+        );
         let log = std::fs::read_to_string(d.join(suite::log_name(&t.name()))).unwrap();
-        assert!(log.contains(want) && !log.contains("launch failed") && !log.contains("E2E-VERDICT"), "{log}");
+        assert!(
+            log.contains(want) && !log.contains("launch failed") && !log.contains("E2E-VERDICT"),
+            "{log}"
+        );
         let results = run.results.lock().unwrap().clone();
-        assert_eq!(report(&results, &BTreeMap::new(), &d, 1.0).unwrap(), 0, "a skip does not fail the run");
+        assert_eq!(
+            report(&results, &BTreeMap::new(), &d, 1.0).unwrap(),
+            0,
+            "a skip does not fail the run"
+        );
         std::fs::remove_dir_all(&d).unwrap();
     }
 
     #[tokio::test]
     async fn a_muted_test_is_not_started_and_reports_skip() {
         let mut t = case("e2e/tests/kernel/M", "m:rust");
-        t.doc.insert("muted".into(), serde_json::json!("#616: waits for the redesign"));
+        t.doc.insert(
+            "muted".into(),
+            serde_json::json!("#616: waits for the redesign"),
+        );
         assert_muted_is_skipped(t, "muted #616: waits for the redesign").await;
     }
 
@@ -1004,7 +1404,12 @@ mod tests {
         }
     }
 
-    static P_EXT: Probe = Probe { id: "ext", endpoints: &[], roster: &[], run: nothing };
+    static P_EXT: Probe = Probe {
+        id: "ext",
+        endpoints: &[],
+        roster: &[],
+        run: nothing,
+    };
     static REG_EXT: &Registry = &[("t/grp/X1_ext", &P_EXT)];
     static REG_OK: &Registry = &[("e2e/tests/kernel/A", &P_OK)];
 
@@ -1016,41 +1421,87 @@ mod tests {
         let d = repo.join("t/grp/X1_ext");
         std::fs::create_dir_all(&d).unwrap();
         std::fs::write(d.join("probe.rs"), "").unwrap();
-        std::fs::write(d.join("test.yaml"), "id: ext\ngroup: grp\nrunner: probe.rs\ncosts: free\nmuted: \"#848: unit\"\n").unwrap();
+        std::fs::write(
+            d.join("test.yaml"),
+            "id: ext\ngroup: grp\nrunner: probe.rs\ncosts: free\nmuted: \"#848: unit\"\n",
+        )
+        .unwrap();
         // base's own roots find nothing here; the harness's roots find the one test
-        assert!(suite::load(&repo, &crate::probe_registry::BASE_ROOTS).unwrap().is_empty());
+        assert!(suite::load(&repo, &crate::probe_registry::BASE_ROOTS)
+            .unwrap()
+            .is_empty());
         let roots = vec!["t".to_string()];
         let found = crate::probe_registry::discover(&repo, &roots);
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].0, "t/grp/X1_ext");
-        assert!(crate::probe_registry::source(&found).contains("(\"t/grp/X1_ext\", &probe_0::PROBE),"));
-        let build = ["sh", "-c", "mkdir -p out && printf '#!/bin/sh\\n' > out/k && chmod +x out/k"].map(String::from).to_vec();
+        assert!(
+            crate::probe_registry::source(&found).contains("(\"t/grp/X1_ext\", &probe_0::PROBE),")
+        );
+        let build = [
+            "sh",
+            "-c",
+            "mkdir -p out && printf '#!/bin/sh\\n' > out/k && chmod +x out/k",
+        ]
+        .map(String::from)
+        .to_vec();
         let h = crate::Harness::product(
             repo.clone(),
             repo.join("e2e"),
             roots,
-            artifacts::Kernel::Product { build: build.clone(), bin: PathBuf::from("out/k") },
+            artifacts::Kernel::Product {
+                build: build.clone(),
+                bin: PathBuf::from("out/k"),
+            },
         );
-        assert_eq!(h.backends, crate::crate_root().join("backends"), "base's plug configs: nothing copied");
+        assert_eq!(
+            h.backends,
+            crate::crate_root().join("backends"),
+            "base's plug configs: nothing copied"
+        );
         let all = suite::load(&h.repo, &h.test_roots).unwrap();
         assert_eq!((all.len(), all[0].rel.as_str()), (1, "t/grp/X1_ext"));
         assert!(check_registry(&all, REG_EXT).is_empty());
         let s = |v: &[&str]| v.iter().map(|x| (*x).to_string()).collect::<Vec<_>>();
         assert_eq!(main(&h, &s(&["--no-model", "--list"]), REG_EXT).await, 0);
-        assert_eq!(main(&h, &s(&["--no-model", "--list"]), REG_OK).await, 1, "a registry that is not this tree's is refused");
+        assert_eq!(
+            main(&h, &s(&["--no-model", "--list"]), REG_OK).await,
+            1,
+            "a registry that is not this tree's is refused"
+        );
         // a run: the muted test is skipped, nothing is built, the logs land under the harness's own dir
-        assert_eq!(main(&h, &s(&["--no-model", "--lanes", "999"]), REG_EXT).await, 0);
-        assert!(!repo.join("out/k").exists(), "a muted-only run builds no kernel");
-        let runs: Vec<PathBuf> = std::fs::read_dir(repo.join("e2e/runs")).unwrap().flatten().map(|e| e.path()).collect();
+        assert_eq!(
+            main(&h, &s(&["--no-model", "--lanes", "999"]), REG_EXT).await,
+            0
+        );
+        assert!(
+            !repo.join("out/k").exists(),
+            "a muted-only run builds no kernel"
+        );
+        let runs: Vec<PathBuf> = std::fs::read_dir(repo.join("e2e/runs"))
+            .unwrap()
+            .flatten()
+            .map(|e| e.path())
+            .collect();
         assert_eq!(runs.len(), 1);
-        assert_eq!(std::fs::read_to_string(runs[0].join("SUMMARY.txt")).unwrap(), "skip\tgrp.ext\tmuted #848: unit\n");
+        assert_eq!(
+            std::fs::read_to_string(runs[0].join("SUMMARY.txt")).unwrap(),
+            "skip\tgrp.ext\tmuted #848: unit\n"
+        );
         // the product kernel: none until its one build, then the binary every probe spawns
         assert!(artifacts::product_bin(&repo, Path::new("out/k")).is_err());
         let built = artifacts::build_product(&repo, &build, Path::new("out/k")).unwrap();
         assert_eq!(built, oslayer::exe(&repo.join("out/k")));
-        assert_eq!(artifacts::product_bin(&repo, Path::new("out/k")).unwrap(), built);
+        assert_eq!(
+            artifacts::product_bin(&repo, Path::new("out/k")).unwrap(),
+            built
+        );
         assert!(artifacts::build_product(&repo, &[], Path::new("out/k")).is_err());
-        assert!(artifacts::build_product(&repo, &s(&["sh", "-c", "exit 3"]), Path::new("out/k")).unwrap_err().to_string().contains("failed"));
+        assert!(
+            artifacts::build_product(&repo, &s(&["sh", "-c", "exit 3"]), Path::new("out/k"))
+                .unwrap_err()
+                .to_string()
+                .contains("failed")
+        );
         std::fs::remove_dir_all(&repo).unwrap();
     }
 
@@ -1060,22 +1511,64 @@ mod tests {
     #[tokio::test]
     async fn a_product_kernel_is_built_once_for_its_kernel_cells() {
         let repo = oslayer::mkdtemp("e2e-unit-kern-").unwrap();
-        for (id, extra) in [("muted", "runtimes: [rust]\nmuted: \"#848: unit\"\n"), ("bare", ""), ("k1", "runtimes: [rust]\n"), ("k2", "runtimes: [rust]\n")] {
+        for (id, extra) in [
+            ("muted", "runtimes: [rust]\nmuted: \"#848: unit\"\n"),
+            ("bare", ""),
+            ("k1", "runtimes: [rust]\n"),
+            ("k2", "runtimes: [rust]\n"),
+        ] {
             let d = repo.join("t/grp").join(id);
             std::fs::create_dir_all(&d).unwrap();
-            std::fs::write(d.join("test.yaml"), format!("id: {id}\ngroup: grp\nrunner: probe.rs\ncosts: free\n{extra}")).unwrap();
+            std::fs::write(
+                d.join("test.yaml"),
+                format!("id: {id}\ngroup: grp\nrunner: probe.rs\ncosts: free\n{extra}"),
+            )
+            .unwrap();
         }
         let all = suite::load(&repo, &["t".to_string()]).unwrap();
-        let pick = |ids: &[&str]| all.iter().filter(|t| ids.iter().any(|i| t.id.starts_with(i))).cloned().collect::<Vec<_>>();
+        let pick = |ids: &[&str]| {
+            all.iter()
+                .filter(|t| ids.iter().any(|i| t.id.starts_with(i)))
+                .cloned()
+                .collect::<Vec<_>>()
+        };
         // each build appends a line to `builds`
-        let build = ["sh", "-c", "echo b >> builds && mkdir -p out && printf '#!/bin/sh\\n' > out/k && chmod +x out/k"].map(String::from).to_vec();
-        let kernel = artifacts::Kernel::Product { build, bin: PathBuf::from("out/k") };
-        let builds = || std::fs::read_to_string(repo.join("builds")).unwrap_or_default().lines().count();
-        assert!(artifacts::kernel_bin(&kernel, &repo, "rust").is_err(), "no kernel before its build");
-        assert!(!stage_kernels(&kernel, &repo, &pick(&["muted"])).await.unwrap());
-        assert!(!stage_kernels(&kernel, &repo, &pick(&["muted", "bare"])).await.unwrap(), "a kernel-less test needs no build");
+        let build = [
+            "sh",
+            "-c",
+            "echo b >> builds && mkdir -p out && printf '#!/bin/sh\\n' > out/k && chmod +x out/k",
+        ]
+        .map(String::from)
+        .to_vec();
+        let kernel = artifacts::Kernel::Product {
+            build,
+            bin: PathBuf::from("out/k"),
+        };
+        let builds = || {
+            std::fs::read_to_string(repo.join("builds"))
+                .unwrap_or_default()
+                .lines()
+                .count()
+        };
+        assert!(
+            artifacts::kernel_bin(&kernel, &repo, "rust").is_err(),
+            "no kernel before its build"
+        );
+        assert!(!stage_kernels(&kernel, &repo, &pick(&["muted"]))
+            .await
+            .unwrap());
+        assert!(
+            !stage_kernels(&kernel, &repo, &pick(&["muted", "bare"]))
+                .await
+                .unwrap(),
+            "a kernel-less test needs no build"
+        );
         assert_eq!(builds(), 0);
-        assert!(stage_kernels(&kernel, &repo, &pick(&["muted", "bare", "k1", "k2"])).await.unwrap());
+        assert!(
+            stage_kernels(&kernel, &repo, &pick(&["muted", "bare", "k1", "k2"]))
+                .await
+                .unwrap()
+        );
         assert_eq!(builds(), 1, "two kernel cells, one build");
         let bin = artifacts::kernel_bin(&kernel, &repo, "rust").unwrap();
         assert_eq!(bin, oslayer::exe(&repo.join("out/k")));
@@ -1088,8 +1581,14 @@ mod tests {
     fn the_harness_is_set_once() {
         let h = crate::harness();
         assert_eq!(h.kernel, artifacts::Kernel::Packaged);
-        assert_eq!(h.test_roots, crate::probe_registry::BASE_ROOTS.map(String::from).to_vec());
-        assert_eq!((crate::repo_root(), crate::e2e_root()), (h.repo.clone(), h.e2e.clone()));
+        assert_eq!(
+            h.test_roots,
+            crate::probe_registry::BASE_ROOTS.map(String::from).to_vec()
+        );
+        assert_eq!(
+            (crate::repo_root(), crate::e2e_root()),
+            (h.repo.clone(), h.e2e.clone())
+        );
         assert!(crate::init(crate::Harness::base()).is_err());
     }
 }

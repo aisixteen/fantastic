@@ -150,7 +150,11 @@ pub(crate) async fn refresh<R, F, Fut>(
     else {
         return next(rec).await;
     };
-    let model = meta.get("model").and_then(Value::as_str).unwrap_or("").to_string();
+    let model = meta
+        .get("model")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
     let key = (provider.clone(), model.clone());
     if state
         .caps_checked
@@ -161,7 +165,10 @@ pub(crate) async fn refresh<R, F, Fut>(
     {
         return next(rec).await;
     }
-    let item = Item::new(AgentId::from(provider.as_str()), json!({"type": "capabilities"}));
+    let item = Item::new(
+        AgentId::from(provider.as_str()),
+        json!({"type": "capabilities"}),
+    );
     let (k, me) = (Arc::clone(kernel), agent_id.clone());
     crate::steps::call(kernel, item, rec, move |rec, out| async move {
         *state.caps_checked.lock().expect("caps_checked poisoned") = Some(key);
@@ -218,7 +225,9 @@ async fn took_capabilities(
         kernel
             .write_own(agent_id, patch, move |written| async move {
                 if fantastic_kernel::is_refused(&written) {
-                    fantastic_kernel::elog!("  [ai] {me}: the model's capabilities were not kept: {written}");
+                    fantastic_kernel::elog!(
+                        "  [ai] {me}: the model's capabilities were not kept: {written}"
+                    );
                 }
             })
             .await;
@@ -434,12 +443,23 @@ impl Attaching {
     fn step(self) -> futures_util::future::BoxFuture<'static, ()> {
         Box::pin(async move {
             let Some(spec) = self.list.get(self.i).cloned() else {
-                let r = Ok(Some(Attached { parts: self.parts.clone(), info: self.info.clone() }));
+                let r = Ok(Some(Attached {
+                    parts: self.parts.clone(),
+                    info: self.info.clone(),
+                }));
                 return self.end(r).await;
             };
             let at = self.at();
-            let path = spec.path.as_deref().filter(|s| !s.is_empty()).map(str::to_string);
-            let named = spec.image_ref.as_deref().filter(|s| !s.is_empty()).map(str::to_string);
+            let path = spec
+                .path
+                .as_deref()
+                .filter(|s| !s.is_empty())
+                .map(str::to_string);
+            let named = spec
+                .image_ref
+                .as_deref()
+                .filter(|s| !s.is_empty())
+                .map(str::to_string);
             match (path, named) {
                 (Some(p), None) => {
                     let Some(bridge) = self
@@ -454,37 +474,50 @@ impl Attaching {
                     };
                     let name = p.rsplit('/').next().unwrap_or(&p).to_string();
                     let kernel = Arc::clone(&self.kernel);
-                    crate::prompt_file::read_bytes(&kernel, bridge, p, self, move |a, r| async move {
-                        match r {
-                            Ok(raw) => a.prepared(raw.into(), name, None).await,
-                            Err(e) => {
-                                let why = format!("{}: {e}", a.at());
-                                a.end(Err(why)).await;
+                    crate::prompt_file::read_bytes(
+                        &kernel,
+                        bridge,
+                        p,
+                        self,
+                        move |a, r| async move {
+                            match r {
+                                Ok(raw) => a.prepared(raw.into(), name, None).await,
+                                Err(e) => {
+                                    let why = format!("{}: {e}", a.at());
+                                    a.end(Err(why)).await;
+                                }
                             }
-                        }
-                    })
+                        },
+                    )
                     .await;
                 }
                 (None, Some(r)) => {
                     let (agent, kernel) = (self.agent.clone(), Arc::clone(&self.kernel));
                     let payload = json!({"type": "get_bytes", "ref": r});
-                    crate::steps::store(&agent, &kernel, payload, None, self, move |a, got| async move {
-                        let raw = got.and_then(|(_, body)| {
-                            body.ok_or_else(|| {
-                                crate::memory::MemoryStoreError(format!(
-                                    "{}: memory store returned no bytes for image `{r}`",
-                                    a.agent
-                                ))
-                            })
-                        });
-                        match raw {
-                            Ok(raw) => a.prepared(raw, r.clone(), Some(r)).await,
-                            Err(e) => {
-                                let why = format!("{}: {}", a.at(), e.0);
-                                a.end(Err(why)).await;
+                    crate::steps::store(
+                        &agent,
+                        &kernel,
+                        payload,
+                        None,
+                        self,
+                        move |a, got| async move {
+                            let raw = got.and_then(|(_, body)| {
+                                body.ok_or_else(|| {
+                                    crate::memory::MemoryStoreError(format!(
+                                        "{}: memory store returned no bytes for image `{r}`",
+                                        a.agent
+                                    ))
+                                })
+                            });
+                            match raw {
+                                Ok(raw) => a.prepared(raw, r.clone(), Some(r)).await,
+                                Err(e) => {
+                                    let why = format!("{}: {}", a.at(), e.0);
+                                    a.end(Err(why)).await;
+                                }
                             }
-                        }
-                    })
+                        },
+                    )
                     .await;
                 }
                 _ => {
@@ -513,18 +546,26 @@ impl Attaching {
             Some(r) if prepared.bytes[..] == raw[..] => self.kept(prepared, name, r).await,
             _ => {
                 let r = format!("img-{}", self.kernel.mint_id());
-                let head = json!({"type": "put_bytes", "ref": r, "media_type": prepared.media_type});
+                let head =
+                    json!({"type": "put_bytes", "ref": r, "media_type": prepared.media_type});
                 let (agent, kernel) = (self.agent.clone(), Arc::clone(&self.kernel));
                 let body = prepared.bytes.clone();
-                crate::steps::store(&agent, &kernel, head, Some(body), (self, prepared), move |(a, prepared), put| async move {
-                    match put {
-                        Ok(_) => a.kept(prepared, name, r).await,
-                        Err(e) => {
-                            let why = format!("{}: {}", a.at(), e.0);
-                            a.end(Err(why)).await;
+                crate::steps::store(
+                    &agent,
+                    &kernel,
+                    head,
+                    Some(body),
+                    (self, prepared),
+                    move |(a, prepared), put| async move {
+                        match put {
+                            Ok(_) => a.kept(prepared, name, r).await,
+                            Err(e) => {
+                                let why = format!("{}: {}", a.at(), e.0);
+                                a.end(Err(why)).await;
+                            }
                         }
-                    }
-                })
+                    },
+                )
                 .await;
             }
         }

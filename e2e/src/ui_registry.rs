@@ -97,16 +97,32 @@ impl Config {
     /// # Errors
     /// A run, viewport, driver or tag missing or out of form.
     pub fn parse(doc: &Value) -> crate::Result<Self> {
-        let runs_map = doc.get("runs").and_then(Value::as_object).ok_or("the UI registry has no `runs:` map")?;
-        let tags_map = doc.get("tags").and_then(Value::as_object).ok_or("the UI registry has no `tags:` map")?;
-        if let Some(k) = runs_map.keys().find(|k| !Run::ALL.iter().any(|r| r.name() == k.as_str())) {
+        let runs_map = doc
+            .get("runs")
+            .and_then(Value::as_object)
+            .ok_or("the UI registry has no `runs:` map")?;
+        let tags_map = doc
+            .get("tags")
+            .and_then(Value::as_object)
+            .ok_or("the UI registry has no `tags:` map")?;
+        if let Some(k) = runs_map
+            .keys()
+            .find(|k| !Run::ALL.iter().any(|r| r.name() == k.as_str()))
+        {
             return Err(format!("runs: {k:?} is not a run (wide, narrow, webkit)").into());
         }
         let mut runs = Vec::new();
         for run in Run::ALL {
-            let r = runs_map.get(run.name()).ok_or_else(|| format!("runs: no {} run", run.name()))?;
+            let r = runs_map
+                .get(run.name())
+                .ok_or_else(|| format!("runs: no {} run", run.name()))?;
             let dim = |i: usize| {
-                r.get("viewport").and_then(Value::as_array).filter(|a| a.len() == 2).and_then(|a| a[i].as_u64()).filter(|n| *n > 0).and_then(|n| u32::try_from(n).ok())
+                r.get("viewport")
+                    .and_then(Value::as_array)
+                    .filter(|a| a.len() == 2)
+                    .and_then(|a| a[i].as_u64())
+                    .filter(|n| *n > 0)
+                    .and_then(|n| u32::try_from(n).ok())
             };
             let (Some(w), Some(h)) = (dim(0), dim(1)) else {
                 return Err(format!("runs.{}: viewport is not [width, height]", run.name()).into());
@@ -114,7 +130,13 @@ impl Config {
             let driver = match r.get("driver").and_then(Value::as_str) {
                 Some("chrome") => Driver::Chrome,
                 Some("webkitgtk") => Driver::Webkitgtk,
-                d => return Err(format!("runs.{}: driver {d:?} is neither chrome nor webkitgtk", run.name()).into()),
+                d => {
+                    return Err(format!(
+                        "runs.{}: driver {d:?} is neither chrome nor webkitgtk",
+                        run.name()
+                    )
+                    .into())
+                }
             };
             runs.push((run, (w, h), driver));
         }
@@ -122,27 +144,43 @@ impl Config {
             return Err(format!("tags: {k:?} is neither layout nor independent").into());
         }
         let tag_runs = |tag: Tag| -> crate::Result<Vec<Run>> {
-            let list = tags_map.get(tag.name()).and_then(Value::as_array).ok_or_else(|| format!("tags: no {} list", tag.name()))?;
+            let list = tags_map
+                .get(tag.name())
+                .and_then(Value::as_array)
+                .ok_or_else(|| format!("tags: no {} list", tag.name()))?;
             list.iter()
                 .map(|v| {
                     let n = v.as_str().unwrap_or("");
-                    Run::ALL.into_iter().find(|r| r.name() == n).ok_or_else(|| format!("tags.{}: {n:?} is not a run", tag.name()).into())
+                    Run::ALL
+                        .into_iter()
+                        .find(|r| r.name() == n)
+                        .ok_or_else(|| format!("tags.{}: {n:?} is not a run", tag.name()).into())
                 })
                 .collect()
         };
-        Ok(Self { runs: [runs[0], runs[1], runs[2]], layout: tag_runs(Tag::Layout)?, independent: tag_runs(Tag::Independent)? })
+        Ok(Self {
+            runs: [runs[0], runs[1], runs[2]],
+            layout: tag_runs(Tag::Layout)?,
+            independent: tag_runs(Tag::Independent)?,
+        })
     }
 
     /// The page size `run` sets, width x height.
     #[must_use]
     pub fn viewport(&self, run: Run) -> (u32, u32) {
-        self.runs.iter().find(|r| r.0 == run).map_or((0, 0), |r| r.1)
+        self.runs
+            .iter()
+            .find(|r| r.0 == run)
+            .map_or((0, 0), |r| r.1)
     }
 
     /// What drives `run`'s page.
     #[must_use]
     pub fn driver(&self, run: Run) -> Driver {
-        self.runs.iter().find(|r| r.0 == run).map_or(Driver::Chrome, |r| r.2)
+        self.runs
+            .iter()
+            .find(|r| r.0 == run)
+            .map_or(Driver::Chrome, |r| r.2)
     }
 
     /// The runs a test of `tag` is in.
@@ -180,7 +218,10 @@ pub fn path(repo: &Path) -> PathBuf {
 /// Not YAML, or no `tests:` map.
 pub fn parse(text: &str) -> crate::Result<Map<String, Value>> {
     let doc: Value = serde_yaml::from_str(text)?;
-    doc.get("tests").and_then(Value::as_object).cloned().ok_or_else(|| "the UI registry has no `tests:` map".into())
+    doc.get("tests")
+        .and_then(Value::as_object)
+        .cloned()
+        .ok_or_else(|| "the UI registry has no `tests:` map".into())
 }
 
 /// The registry's [`Config`] from `text`.
@@ -192,8 +233,10 @@ pub fn config(text: &str) -> crate::Result<Config> {
 }
 
 fn guard_ok(g: &str) -> bool {
-    g.strip_prefix('#').is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
-        || g.strip_prefix("none:").is_some_and(|why| !why.trim().is_empty())
+    g.strip_prefix('#')
+        .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+        || g.strip_prefix("none:")
+            .is_some_and(|why| !why.trim().is_empty())
 }
 
 /// The entries of `tests`, every one in form; an entry out of form is a problem.
@@ -201,12 +244,20 @@ fn guard_ok(g: &str) -> bool {
 pub fn entries(tests: &Map<String, Value>) -> (Vec<Entry>, Vec<String>) {
     let (mut out, mut bad) = (Vec::new(), Vec::new());
     for (name, v) in tests {
-        let s = |k: &str| v.get(k).and_then(Value::as_str).unwrap_or("").trim().to_string();
+        let s = |k: &str| {
+            v.get(k)
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .trim()
+                .to_string()
+        };
         let (tag, reason, guards) = (s("tag"), s("reason"), s("guards"));
         let mut ok = true;
         let parsed = Tag::parse(&tag);
         if parsed.is_none() {
-            bad.push(format!("{name}: tag {tag:?} is neither layout nor independent"));
+            bad.push(format!(
+                "{name}: tag {tag:?} is neither layout nor independent"
+            ));
             ok = false;
         }
         if reason.is_empty() {
@@ -214,11 +265,18 @@ pub fn entries(tests: &Map<String, Value>) -> (Vec<Entry>, Vec<String>) {
             ok = false;
         }
         if !guard_ok(&guards) {
-            bad.push(format!("{name}: guards {guards:?} is neither #<issue> nor 'none: <why>'"));
+            bad.push(format!(
+                "{name}: guards {guards:?} is neither #<issue> nor 'none: <why>'"
+            ));
             ok = false;
         }
         if let (true, Some(tag)) = (ok, parsed) {
-            out.push(Entry { name: name.clone(), tag, reason, guards });
+            out.push(Entry {
+                name: name.clone(),
+                tag,
+                reason,
+                guards,
+            });
         }
     }
     (out, bad)
@@ -246,13 +304,20 @@ pub fn check(cfg: &Config, tests: &Map<String, Value>, ui: &BTreeSet<String>) ->
 /// The names of the entries in `run`, in registry order.
 #[must_use]
 pub fn in_run(all: &[Entry], cfg: &Config, run: Run) -> Vec<String> {
-    all.iter().filter(|e| cfg.runs(e.tag).contains(&run)).map(|e| e.name.clone()).collect()
+    all.iter()
+        .filter(|e| cfg.runs(e.tag).contains(&run))
+        .map(|e| e.name.clone())
+        .collect()
 }
 
 /// The UI tests that exist: the dir name of every test of a browser group in `suite`.
 #[must_use]
 pub fn ui_tests(suite: &[crate::suite::TestCase]) -> BTreeSet<String> {
-    suite.iter().filter(|t| crate::suite::CHROME_GROUPS.contains(&t.group.as_str())).filter_map(|t| t.dir.file_name().map(|n| n.to_string_lossy().into_owned())).collect()
+    suite
+        .iter()
+        .filter(|t| crate::suite::CHROME_GROUPS.contains(&t.group.as_str()))
+        .filter_map(|t| t.dir.file_name().map(|n| n.to_string_lossy().into_owned()))
+        .collect()
 }
 
 /// The scenario folders under `repo` (none while `e2e/scenarios/` is not there).
@@ -284,7 +349,10 @@ pub fn step(all: &[Entry], entry: &str, what: &str) -> crate::Result<String> {
 /// # Errors
 /// `name` is not in the registry.
 pub fn runs_of(cfg: &Config, all: &[Entry], name: &str) -> crate::Result<Vec<Run>> {
-    let e = all.iter().find(|e| e.name == name).ok_or_else(|| format!("{name:?} is not in {FILE}"))?;
+    let e = all
+        .iter()
+        .find(|e| e.name == name)
+        .ok_or_else(|| format!("{name:?} is not in {FILE}"))?;
     Ok(cfg.runs(e.tag).to_vec())
 }
 

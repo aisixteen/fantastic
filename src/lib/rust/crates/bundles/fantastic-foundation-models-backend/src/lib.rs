@@ -34,14 +34,14 @@ pub mod system;
 use async_trait::async_trait;
 use engine::{unavailable_message, FmEngine, FmEvent, FmMessage, FmRequest, FmStream};
 use fantastic_ai::constants::default_max_tokens;
+use fantastic_ai::declared::provider;
 use fantastic_ai::provider::{
     Provider, ProviderError, ProviderEvent, ProviderReport, ProviderStream, ReportCell,
 };
-use fantastic_ai::declared::provider;
 use fantastic_ai::{agent_loop::BackendConfig, verbs};
 use fantastic_kernel::bundle::{BundleError, Handler, Reply};
-use schemars::JsonSchema;
 use fantastic_kernel::{AgentId, Kernel, TaskId};
+use schemars::JsonSchema;
 use serde_json::{json, Map, Value};
 use std::sync::Arc;
 
@@ -87,7 +87,10 @@ impl FoundationModelsBackendBundle {
     /// before the context is projected — so the caller reads why, not a window
     /// failure on a model that could never have answered.
     /// The record is passed in (`complete` lays the pass's `model` over the agent's).
-    fn build_provider_with(engine: &Arc<dyn FmEngine>, meta: &Map<String, Value>) -> Arc<dyn Provider> {
+    fn build_provider_with(
+        engine: &Arc<dyn FmEngine>,
+        meta: &Map<String, Value>,
+    ) -> Arc<dyn Provider> {
         let refusal = engine
             .availability()
             .reason()
@@ -273,7 +276,10 @@ impl FoundationModelsProvider {
         max_tokens: Option<i64>,
     ) -> Result<FmRequest, ProviderError> {
         let role = |m: &Value| m.get("role").cloned().unwrap_or(Value::Null);
-        let content = |m: &Value| m.get("content").map_or_else(String::new, fantastic_ai::helpers::shown);
+        let content = |m: &Value| {
+            m.get("content")
+                .map_or_else(String::new, fantastic_ai::helpers::shown)
+        };
         let is_system = |m: &Value| m.get("role").and_then(Value::as_str) == Some("system");
         let instructions: Vec<String> = messages
             .iter()
@@ -285,9 +291,10 @@ impl FoundationModelsProvider {
             .split_last()
             .filter(|(last, _)| last.get("role").and_then(Value::as_str) == Some("user"))
         else {
-            let r = rest
-                .last()
-                .map_or_else(|| "none".to_string(), |m| fantastic_ai::helpers::shown(&role(m)));
+            let r = rest.last().map_or_else(
+                || "none".to_string(),
+                |m| fantastic_ai::helpers::shown(&role(m)),
+            );
             return Err(ProviderError::raised(format!(
                 "{NAME}: the last message is not a user message (role {r}) — the on-device \
                  session answers a prompt"

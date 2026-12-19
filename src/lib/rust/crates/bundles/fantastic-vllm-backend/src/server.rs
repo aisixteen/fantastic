@@ -24,8 +24,8 @@
 //! A server that does not answer refuses the verb, naming the field, the URL and
 //! what came back. The key goes only to the endpoint's host, as on a chat request.
 
-use fantastic_ai::credentials::KeySource;
 use crate::seconds;
+use fantastic_ai::credentials::KeySource;
 use fantastic_ai::helpers;
 use fantastic_kernel::refusal::{refusal, with, BAD_ARG};
 use fantastic_kernel::{AgentId, Kernel};
@@ -362,7 +362,11 @@ pub async fn read(
 ///
 /// # Errors
 /// The refusal, naming the field the server did not answer or that does not fit.
-pub async fn resolve(agent_id: &AgentId, kernel: &Arc<Kernel>, key: &dyn KeySource) -> Result<Map<String, Value>, Value> {
+pub async fn resolve(
+    agent_id: &AgentId,
+    kernel: &Arc<Kernel>,
+    key: &dyn KeySource,
+) -> Result<Map<String, Value>, Value> {
     let rec = helpers::agent_meta(agent_id, kernel);
     if missing(&rec).is_empty() {
         return Ok(Map::new());
@@ -393,5 +397,3 @@ pub async fn resolve(agent_id: &AgentId, kernel: &Arc<Kernel>, key: &dyn KeySour
     }
     Ok(values)
 }
-
-

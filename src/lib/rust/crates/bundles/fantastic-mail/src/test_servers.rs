@@ -49,7 +49,9 @@ pub async fn imap(state: Arc<Mutex<ImapState>>) -> u16 {
     let port = listener.local_addr().unwrap().port();
     tokio::spawn(async move {
         loop {
-            let Ok((sock, _)) = listener.accept().await else { return };
+            let Ok((sock, _)) = listener.accept().await else {
+                return;
+            };
             let state = Arc::clone(&state);
             tokio::spawn(async move {
                 let (r, mut w) = sock.into_split();
@@ -67,12 +69,20 @@ pub async fn imap(state: Arc<Mutex<ImapState>>) -> u16 {
                     match cmd.as_str() {
                         "LOGIN" => {
                             let mut it = args.splitn(2, ' ');
-                            let (u, p) = (quoted(it.next().unwrap_or("")), quoted(it.next().unwrap_or("")));
+                            let (u, p) = (
+                                quoted(it.next().unwrap_or("")),
+                                quoted(it.next().unwrap_or("")),
+                            );
                             if u == USER && p == PASS {
                                 out.extend(format!("{tag} OK LOGIN completed\r\n").bytes());
                             } else {
                                 // the server repeats what it was given: the agent must not
-                                out.extend(format!("{tag} NO [AUTHENTICATIONFAILED] invalid login {u}/{p}\r\n").bytes());
+                                out.extend(
+                                    format!(
+                                        "{tag} NO [AUTHENTICATIONFAILED] invalid login {u}/{p}\r\n"
+                                    )
+                                    .bytes(),
+                                );
                             }
                         }
                         "SELECT" | "EXAMINE" => {
@@ -105,15 +115,25 @@ pub async fn imap(state: Arc<Mutex<ImapState>>) -> u16 {
                                     let unseen = a.to_ascii_uppercase().contains("UNSEEN");
                                     let ids: Vec<String> = msgs
                                         .iter()
-                                        .filter(|m| !unseen || !m.flags.iter().any(|f| f == "\\Seen"))
+                                        .filter(|m| {
+                                            !unseen || !m.flags.iter().any(|f| f == "\\Seen")
+                                        })
                                         .map(|m| m.uid.to_string())
                                         .collect();
-                                    out.extend(format!("* SEARCH {}\r\n{tag} OK done\r\n", ids.join(" ")).bytes());
+                                    out.extend(
+                                        format!("* SEARCH {}\r\n{tag} OK done\r\n", ids.join(" "))
+                                            .bytes(),
+                                    );
                                 }
                                 "FETCH" => {
                                     let (set, items) = a.split_once(' ').unwrap_or((a, ""));
-                                    let want: Vec<u32> = set.split(',').filter_map(|s| s.parse().ok()).collect();
-                                    for (i, m) in msgs.iter().enumerate().filter(|(_, m)| want.contains(&m.uid)) {
+                                    let want: Vec<u32> =
+                                        set.split(',').filter_map(|s| s.parse().ok()).collect();
+                                    for (i, m) in msgs
+                                        .iter()
+                                        .enumerate()
+                                        .filter(|(_, m)| want.contains(&m.uid))
+                                    {
                                         let mut parts = vec![format!("UID {}", m.uid)];
                                         if items.contains("FLAGS") {
                                             parts.push(format!("FLAGS ({})", m.flags.join(" ")));
@@ -123,14 +143,26 @@ pub async fn imap(state: Arc<Mutex<ImapState>>) -> u16 {
                                         }
                                         let mut lit: Option<(String, Vec<u8>)> = None;
                                         if items.contains("BODY.PEEK[HEADER]") {
-                                            let end = m.raw.windows(4).position(|w| w == b"\r\n\r\n").map_or(m.raw.len(), |p| p + 4);
-                                            lit = Some(("BODY[HEADER]".into(), m.raw[..end].to_vec()));
+                                            let end = m
+                                                .raw
+                                                .windows(4)
+                                                .position(|w| w == b"\r\n\r\n")
+                                                .map_or(m.raw.len(), |p| p + 4);
+                                            lit = Some((
+                                                "BODY[HEADER]".into(),
+                                                m.raw[..end].to_vec(),
+                                            ));
                                         } else if items.contains("BODY.PEEK[]") {
                                             lit = Some(("BODY[]".into(), m.raw.clone()));
                                         }
-                                        out.extend(format!("* {} FETCH ({}", i + 1, parts.join(" ")).bytes());
+                                        out.extend(
+                                            format!("* {} FETCH ({}", i + 1, parts.join(" "))
+                                                .bytes(),
+                                        );
                                         if let Some((n, bytes)) = lit {
-                                            out.extend(format!(" {n} {{{}}}\r\n", bytes.len()).bytes());
+                                            out.extend(
+                                                format!(" {n} {{{}}}\r\n", bytes.len()).bytes(),
+                                            );
                                             out.extend(bytes);
                                         }
                                         out.extend(b")\r\n");
@@ -141,7 +173,8 @@ pub async fn imap(state: Arc<Mutex<ImapState>>) -> u16 {
                                     let (set, spec) = a.split_once(' ').unwrap_or((a, ""));
                                     let uid: u32 = set.parse().unwrap_or(0);
                                     let add = spec.starts_with('+');
-                                    let flag = spec.split(['(', ')']).nth(1).unwrap_or("").to_string();
+                                    let flag =
+                                        spec.split(['(', ')']).nth(1).unwrap_or("").to_string();
                                     if let Some(m) = msgs.iter_mut().find(|m| m.uid == uid) {
                                         m.flags.retain(|f| *f != flag);
                                         if add {
@@ -154,7 +187,9 @@ pub async fn imap(state: Arc<Mutex<ImapState>>) -> u16 {
                             }
                         }
                         "LOGOUT" => {
-                            out.extend(format!("* BYE bye\r\n{tag} OK LOGOUT completed\r\n").bytes());
+                            out.extend(
+                                format!("* BYE bye\r\n{tag} OK LOGOUT completed\r\n").bytes(),
+                            );
                             w.write_all(&out).await.unwrap();
                             return;
                         }
@@ -186,13 +221,19 @@ pub async fn smtp(state: Arc<Mutex<SmtpState>>) -> u16 {
     let port = listener.local_addr().unwrap().port();
     tokio::spawn(async move {
         loop {
-            let Ok((sock, _)) = listener.accept().await else { return };
+            let Ok((sock, _)) = listener.accept().await else {
+                return;
+            };
             let state = Arc::clone(&state);
             tokio::spawn(async move {
                 let (r, mut w) = sock.into_split();
                 let mut r = BufReader::new(r);
                 w.write_all(b"220 fake smtp\r\n").await.unwrap();
-                let mut cur = Mail { from: String::new(), rcpt: vec![], data: String::new() };
+                let mut cur = Mail {
+                    from: String::new(),
+                    rcpt: vec![],
+                    data: String::new(),
+                };
                 let b64 = base64::engine::general_purpose::STANDARD;
                 let mut line = String::new();
                 loop {
@@ -208,18 +249,29 @@ pub async fn smtp(state: Arc<Mutex<SmtpState>>) -> u16 {
                         let enc = l.split_whitespace().nth(2).unwrap_or("");
                         let dec = b64.decode(enc).unwrap_or_default();
                         let mut p = dec.split(|b| *b == 0).skip(1);
-                        let (u, pw) = (p.next().unwrap_or_default().to_vec(), p.next().unwrap_or_default().to_vec());
+                        let (u, pw) = (
+                            p.next().unwrap_or_default().to_vec(),
+                            p.next().unwrap_or_default().to_vec(),
+                        );
                         if u == USER.as_bytes() && pw == PASS.as_bytes() {
                             "235 ok\r\n".into()
                         } else {
                             state.lock().unwrap().auth_failures += 1;
-                            format!("535 5.7.8 bad credentials {}\r\n", String::from_utf8_lossy(&pw))
+                            format!(
+                                "535 5.7.8 bad credentials {}\r\n",
+                                String::from_utf8_lossy(&pw)
+                            )
                         }
                     } else if up.starts_with("MAIL FROM:") {
-                        cur = Mail { from: l[10..].trim().trim_matches(['<', '>']).to_string(), rcpt: vec![], data: String::new() };
+                        cur = Mail {
+                            from: l[10..].trim().trim_matches(['<', '>']).to_string(),
+                            rcpt: vec![],
+                            data: String::new(),
+                        };
                         "250 ok\r\n".into()
                     } else if up.starts_with("RCPT TO:") {
-                        cur.rcpt.push(l[8..].trim().trim_matches(['<', '>']).to_string());
+                        cur.rcpt
+                            .push(l[8..].trim().trim_matches(['<', '>']).to_string());
                         "250 ok\r\n".into()
                     } else if up == "DATA" {
                         w.write_all(b"354 go\r\n").await.unwrap();

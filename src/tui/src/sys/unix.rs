@@ -77,7 +77,9 @@ pub(crate) fn ctrl_break_main(_argv: &[String]) -> ! {
 /// abstract namespace (`@…`). Unset: nothing. A failed send is said on stderr,
 /// and systemd's start timeout fails the unit.
 pub(crate) fn notify_ready() {
-    let Some(addr) = std::env::var_os("NOTIFY_SOCKET").filter(|v| !v.is_empty()) else { return };
+    let Some(addr) = std::env::var_os("NOTIFY_SOCKET").filter(|v| !v.is_empty()) else {
+        return;
+    };
     if let Err(e) = notify_to(&addr) {
         eprintln!("fantastic: NOTIFY_SOCKET: {e}");
     }
@@ -92,7 +94,12 @@ fn notify_to(addr: &std::ffi::OsStr) -> io::Result<()> {
     let to = match bytes.first() {
         Some(b'/') => SocketAddr::from_pathname(addr)?,
         Some(b'@') => SocketAddr::from_abstract_name(&bytes[1..])?,
-        _ => return Err(io::Error::new(io::ErrorKind::InvalidInput, "neither a path nor an abstract address")),
+        _ => {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "neither a path nor an abstract address",
+            ))
+        }
     };
     UnixDatagram::unbound()?.send_to_addr(b"READY=1", &to)?;
     Ok(())
@@ -116,9 +123,12 @@ mod notify_tests {
     static ENV: Mutex<()> = Mutex::new(());
 
     fn heard(sock: &UnixDatagram) -> Option<String> {
-        sock.set_read_timeout(Some(Duration::from_millis(300))).unwrap();
+        sock.set_read_timeout(Some(Duration::from_millis(300)))
+            .unwrap();
         let mut buf = [0u8; 64];
-        sock.recv(&mut buf).ok().map(|n| String::from_utf8_lossy(&buf[..n]).into_owned())
+        sock.recv(&mut buf)
+            .ok()
+            .map(|n| String::from_utf8_lossy(&buf[..n]).into_owned())
     }
 
     #[test]
@@ -134,7 +144,9 @@ mod notify_tests {
         assert_eq!(heard(&sock).as_deref(), Some("READY=1"));
         // the abstract namespace
         let name = format!("fantastic-notify-{}", std::process::id());
-        let abs = UnixDatagram::bind_addr(&SocketAddr::from_abstract_name(name.as_bytes()).unwrap()).unwrap();
+        let abs =
+            UnixDatagram::bind_addr(&SocketAddr::from_abstract_name(name.as_bytes()).unwrap())
+                .unwrap();
         std::env::set_var("NOTIFY_SOCKET", format!("@{name}"));
         notify_ready();
         assert_eq!(heard(&abs).as_deref(), Some("READY=1"));

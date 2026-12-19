@@ -31,7 +31,12 @@ impl Handler for Work {
     fn record(&self) -> &'static fantastic_kernel::RecordDecl {
         fantastic_kernel::fixture_record!()
     }
-    async fn handle(&self, _id: &AgentId, call: Self::Call, _k: &Arc<Kernel>) -> Result<Reply, BundleError> {
+    async fn handle(
+        &self,
+        _id: &AgentId,
+        call: Self::Call,
+        _k: &Arc<Kernel>,
+    ) -> Result<Reply, BundleError> {
         use work_verbs::Call;
         Ok(Some(match call {
             Call::Work(_) => {
@@ -74,7 +79,12 @@ impl Handler for Keep {
     fn record(&self) -> &'static fantastic_kernel::RecordDecl {
         fantastic_kernel::fixture_record!()
     }
-    async fn handle(&self, _id: &AgentId, call: Self::Call, _k: &Arc<Kernel>) -> Result<Reply, BundleError> {
+    async fn handle(
+        &self,
+        _id: &AgentId,
+        call: Self::Call,
+        _k: &Arc<Kernel>,
+    ) -> Result<Reply, BundleError> {
         use store_verbs::Call;
         Ok(Some(match call {
             Call::Read(_) => json!({"rows": [], "next": null}),
@@ -90,7 +100,9 @@ impl Handler for Keep {
 }
 
 async fn create(k: &Arc<Kernel>, payload: Value) {
-    let out = fantastic_kernel::test_support::send_settled(k, vec![Item::new("kernel", payload)]).await.remove(0);
+    let out = fantastic_kernel::test_support::send_settled(k, vec![Item::new("kernel", payload)])
+        .await
+        .remove(0);
     assert!(out.result.get("error").is_none(), "{}", out.result);
 }
 
@@ -101,7 +113,11 @@ async fn a_flushed_call_row_keeps_a_digest_unless_named_or_dead() {
     reg.register("work.tools", Work);
     reg.register("keep.store", Keep(Arc::clone(&kept)));
     fantastic_kernel::test_support::register_root_loader(&mut reg);
-    let k = Arc::clone(&bootstrap(reg, BootstrapOptions::in_memory()).expect("boot").kernel);
+    let k = Arc::clone(
+        &bootstrap(reg, BootstrapOptions::in_memory())
+            .expect("boot")
+            .kernel,
+    );
     create(&k, json!({"type": "create_agent", "parent_id": "kernel", "handler_module": "keep.store", "id": "memory"})).await;
     create(&k, json!({"type": "create_agent", "parent_id": "kernel", "handler_module": "work.tools", "id": "w"})).await;
     fantastic_kernel::test_support::use_memory_store(&k, &AgentId::from("memory"));
@@ -111,7 +127,9 @@ async fn a_flushed_call_row_keeps_a_digest_unless_named_or_dead() {
     let plain = sent(Item::new("w", ping.clone())).await.remove(0);
     assert_eq!(plain.result, json!({"ok": true}));
     sent(Item::new("w", ping.clone()).with_id("job-1")).await;
-    let dead = sent(Item::new("w", json!({"type": "work", "text": big})).with_timeout(0.05)).await.remove(0);
+    let dead = sent(Item::new("w", json!({"type": "work", "text": big})).with_timeout(0.05))
+        .await
+        .remove(0);
     assert_eq!(dead.status.as_str(), "timed_out", "{}", dead.result);
 
     let flushed = k.flush_executions().await;
@@ -125,7 +143,12 @@ async fn a_flushed_call_row_keeps_a_digest_unless_named_or_dead() {
                     && r["verb"] == verb
                     && r.get("name").and_then(Value::as_str) == name
             })
-            .unwrap_or_else(|| panic!("no flushed {verb} call row named {name:?} in {}", Value::Array(rows.clone())))
+            .unwrap_or_else(|| {
+                panic!(
+                    "no flushed {verb} call row named {name:?} in {}",
+                    Value::Array(rows.clone())
+                )
+            })
             .clone()
     };
     // the length the settle rows count by: `py_json_dumps` separators (", " and ": ")
@@ -133,10 +156,17 @@ async fn a_flushed_call_row_keeps_a_digest_unless_named_or_dead() {
     assert_eq!(bytes, serde_json::to_string(&ping).unwrap().len() + 3);
     // unnamed, completed: a digest
     let unnamed = call_of("ping", None);
-    assert_eq!(unnamed["payload"], json!({"type": "ping", "bytes": bytes}), "{unnamed}");
+    assert_eq!(
+        unnamed["payload"],
+        json!({"type": "ping", "bytes": bytes}),
+        "{unnamed}"
+    );
     // named: the whole payload (dedup reads it back)
     assert_eq!(call_of("ping", Some("job-1"))["payload"], ping);
     // dead at the flush (this kernel is not started: the flush runs after the settle):
     // the whole payload. A started kernel's flusher can write the row before the settle.
-    assert_eq!(call_of("work", None)["payload"], json!({"type": "work", "text": big}));
+    assert_eq!(
+        call_of("work", None)["payload"],
+        json!({"type": "work", "text": big})
+    );
 }

@@ -25,10 +25,7 @@ fn state() -> Arc<crate::state::BackendState> {
 }
 
 /// A `newest` that counts its calls and answers `answer`.
-fn newest(
-    count: &Arc<AtomicUsize>,
-    answer: Option<&str>,
-) -> impl FnOnce() -> Option<String> {
+fn newest(count: &Arc<AtomicUsize>, answer: Option<&str>) -> impl FnOnce() -> Option<String> {
     let count = Arc::clone(count);
     let answer = answer.map(str::to_string);
     move || {
@@ -94,10 +91,16 @@ async fn model_of_order() {
 fn fault_of(
     st: &Arc<crate::state::BackendState>,
     model: Option<&str>,
-) -> (Option<super::map::PassFault>, Arc<super::tests_trace::Scripted>) {
+) -> (
+    Option<super::map::PassFault>,
+    Arc<super::tests_trace::Scripted>,
+) {
     let provider = super::tests_trace::Scripted::new("", vec![]);
     let pass = super::pass::Pass::typed_for_test(provider.clone(), Arc::clone(st), DEFAULT, model);
-    let view = pass.view(&super::tests_cache::conv(&[(1, "hello")], "go"), &Map::new());
+    let view = pass.view(
+        &super::tests_cache::conv(&[(1, "hello")], "go"),
+        &Map::new(),
+    );
     (view.fault.clone(), provider)
 }
 
@@ -114,7 +117,10 @@ async fn a_pass_with_no_model_is_a_no_model_fault() {
     assert!(provider.asked().is_empty(), "nothing was sent");
     // the text names the provider and the action a user can take
     let text = super::texts::FAULT_NO_MODEL.replace("{provider}", "p");
-    assert!(text.contains("`p`") && text.contains("Set `model`"), "{text}");
+    assert!(
+        text.contains("`p`") && text.contains("Set `model`"),
+        "{text}"
+    );
     assert!(!text.ends_with('.'), "the wrapper adds the stop: {text}");
 }
 
@@ -134,6 +140,9 @@ async fn a_known_model_is_no_fault() {
 #[tokio::test]
 async fn no_provider_is_left_to_its_refusal() {
     let pass = super::pass::Pass::for_test(super::tests_trace::Scripted::new("", vec![]));
-    let view = pass.view(&super::tests_cache::conv(&[(1, "hello")], "go"), &Map::new());
+    let view = pass.view(
+        &super::tests_cache::conv(&[(1, "hello")], "go"),
+        &Map::new(),
+    );
     assert_eq!(view.fault, None);
 }

@@ -52,7 +52,14 @@ pub mod ids {
 pub fn root_id(kernel: &Kernel, field: &str) -> Result<String, String> {
     kernel
         .root()
-        .and_then(|r| r.record().meta.get(field).and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_string))
+        .and_then(|r| {
+            r.record()
+                .meta
+                .get(field)
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+        })
         .ok_or_else(|| format!("the root names no `{field}`"))
 }
 
@@ -131,7 +138,13 @@ impl RowsRead {
                 let exec = out.result;
                 let ram = st.host.kernel.rows.all().into_iter().map(Value::Object);
                 let mut by = std::collections::BTreeMap::new();
-                for r in exec["rows"].as_array().cloned().unwrap_or_default().into_iter().chain(ram) {
+                for r in exec["rows"]
+                    .as_array()
+                    .cloned()
+                    .unwrap_or_default()
+                    .into_iter()
+                    .chain(ram)
+                {
                     if r.get("agent").and_then(Value::as_str) != Some(st.agent.as_str()) {
                         continue;
                     }
@@ -143,7 +156,10 @@ impl RowsRead {
                         by.insert(id, r);
                     }
                 }
-                let rows = by.into_values().filter_map(|v| serde_json::from_value(v).ok()).collect();
+                let rows = by
+                    .into_values()
+                    .filter_map(|v| serde_json::from_value(v).ok())
+                    .collect();
                 done((rows, st.next)).await;
             })
             .await;
@@ -151,14 +167,19 @@ impl RowsRead {
     }
 }
 
-
 impl Host {
     /// The KERNEL'S store — the one the root names in `memory_store_id` (a
     /// sqlite_store): its execution rows live there.
     pub fn kernel_store(&self) -> Result<String, String> {
         self.kernel
             .root()
-            .and_then(|r| r.record().meta.get("memory_store_id")?.as_str().map(str::to_string))
+            .and_then(|r| {
+                r.record()
+                    .meta
+                    .get("memory_store_id")?
+                    .as_str()
+                    .map(str::to_string)
+            })
             .ok_or_else(|| "the root names no `memory_store_id`".to_string())
     }
 
@@ -172,13 +193,21 @@ impl Host {
         Fut: std::future::Future<Output = ()> + Send + 'static,
     {
         let root = self.root.clone();
-        self.operator_then(&root, json!({"type": "renderer", "id": agent}), move |out| async move {
-            let call = Host::read(out)
-                .ok()
-                .and_then(|r| r.get("ratatui").and_then(Value::as_str).and_then(|s| fantastic_ratatui::parse(s).ok()))
-                .and_then(|v| v.subscribe);
-            then(call).await;
-        })
+        self.operator_then(
+            &root,
+            json!({"type": "renderer", "id": agent}),
+            move |out| async move {
+                let call = Host::read(out)
+                    .ok()
+                    .and_then(|r| {
+                        r.get("ratatui")
+                            .and_then(Value::as_str)
+                            .and_then(|s| fantastic_ratatui::parse(s).ok())
+                    })
+                    .and_then(|v| v.subscribe);
+                then(call).await;
+            },
+        )
         .await;
     }
 
@@ -201,12 +230,18 @@ impl Host {
     /// [`Host::operator_then`] with SECRET MARKS (`secret`, paths into `payload`): the
     /// values reach the target's handler and show as `[secret]` in every row,
     /// event and mirror.
-    pub async fn operator_secret_then<F, Fut>(&self, target: &str, payload: Value, secret: &[&str], then: F)
-    where
+    pub async fn operator_secret_then<F, Fut>(
+        &self,
+        target: &str,
+        payload: Value,
+        secret: &[&str],
+        then: F,
+    ) where
         F: FnOnce(Outcome) -> Fut + Send + 'static,
         Fut: std::future::Future<Output = ()> + Send + 'static,
     {
-        let item = Item::new(AgentId::from(target), payload).with_secret(secret.iter().map(|m| (*m).to_string()));
+        let item = Item::new(AgentId::from(target), payload)
+            .with_secret(secret.iter().map(|m| (*m).to_string()));
         fantastic_kernel::send::as_operator(self.kernel.call_then(item, then)).await;
     }
 
@@ -229,8 +264,13 @@ impl Host {
     /// (`asker` is [`fantastic_kernel::Asker::current`], taken when the verb began):
     /// checked as that asker (the operator when the asker is the operator). With no
     /// asker at all the launch is refused: `then` runs at once with the refusal.
-    pub async fn asker_then<F, Fut>(&self, asker: &Option<fantastic_kernel::Asker>, target: &str, payload: Value, then: F)
-    where
+    pub async fn asker_then<F, Fut>(
+        &self,
+        asker: &Option<fantastic_kernel::Asker>,
+        target: &str,
+        payload: Value,
+        then: F,
+    ) where
         F: FnOnce(Outcome) -> Fut + Send + 'static,
         Fut: std::future::Future<Output = ()> + Send + 'static,
     {
@@ -243,12 +283,19 @@ impl Host {
 
     /// [`Self::asker_then`] of a payload whose values at `secret` are secret: recorded as
     /// `[secret]`, handed to the handler as sent.
-    pub async fn asker_secret_then<F, Fut>(&self, asker: &Option<fantastic_kernel::Asker>, target: &str, payload: Value, secret: &[&str], then: F)
-    where
+    pub async fn asker_secret_then<F, Fut>(
+        &self,
+        asker: &Option<fantastic_kernel::Asker>,
+        target: &str,
+        payload: Value,
+        secret: &[&str],
+        then: F,
+    ) where
         F: FnOnce(Outcome) -> Fut + Send + 'static,
         Fut: std::future::Future<Output = ()> + Send + 'static,
     {
-        let item = Item::new(AgentId::from(target), payload).with_secret(secret.iter().map(|m| (*m).to_string()));
+        let item = Item::new(AgentId::from(target), payload)
+            .with_secret(secret.iter().map(|m| (*m).to_string()));
         match asker {
             Some(a) => self.kernel.call_for_then(a, item, then).await,
             None => then(Outcome::refused(fantastic_kernel::unknown_agent(target))).await,
@@ -282,7 +329,13 @@ impl Host {
         let Ok(store) = self.kernel_store() else {
             return done((Vec::new(), after)).await;
         };
-        let st = RowsRead { host: self.clone(), agent: agent.to_string(), after, store, next: after };
+        let st = RowsRead {
+            host: self.clone(),
+            agent: agent.to_string(),
+            after,
+            store,
+            next: after,
+        };
         RowsRead::store(st, done).await;
     }
 
@@ -305,7 +358,13 @@ impl Host {
     /// file_bridge over the state folder), if any.
     #[must_use]
     pub fn store_id(&self) -> Option<String> {
-        self.kernel.root()?.record().meta.get("store_id").and_then(Value::as_str).map(str::to_string)
+        self.kernel
+            .root()?
+            .record()
+            .meta
+            .get("store_id")
+            .and_then(Value::as_str)
+            .map(str::to_string)
     }
 
     /// The whole tree, built from the kernel's own agent index. `handler_module`
@@ -320,7 +379,11 @@ impl Host {
         let mut children: Vec<TreeNode> = agent
             .child_ids()
             .into_iter()
-            .filter_map(|id| self.kernel.resolve_target(id.as_str()).map(|e| self.node(&e)))
+            .filter_map(|id| {
+                self.kernel
+                    .resolve_target(id.as_str())
+                    .map(|e| self.node(&e))
+            })
             .collect();
         // Deterministic order, so the tree pane never reshuffles under the cursor.
         children.sort_by(|a, b| a.id.cmp(&b.id));
@@ -383,7 +446,10 @@ pub(crate) mod tests {
             state_dir: dir.join(".fantastic"),
             work_dir: dir.clone(),
         });
-        kernel.bundles.register(fantastic_core::HANDLER_MODULE, fantastic_core::KernelStateBundle::default());
+        kernel.bundles.register(
+            fantastic_core::HANDLER_MODULE,
+            fantastic_core::KernelStateBundle::default(),
+        );
         let kernel = Arc::new(kernel);
         let root = Agent::new(
             AgentId::from("kernel"),
@@ -395,7 +461,14 @@ pub(crate) mod tests {
         );
         fantastic_kernel::test_support::register(&kernel, Arc::clone(&root));
         kernel.set_root(root);
-        (Host { kernel, cfg: ClientCfg::here(), root: "kernel".to_string() }, dir)
+        (
+            Host {
+                kernel,
+                cfg: ClientCfg::here(),
+                root: "kernel".to_string(),
+            },
+            dir,
+        )
     }
 
     #[test]
@@ -411,7 +484,10 @@ pub(crate) mod tests {
     #[test]
     fn a_root_id_field_names_the_agent_and_a_missing_one_is_said() {
         let (h, dir) = host("root-ids");
-        assert_eq!(h.root_id(ids::PERSON).unwrap_err(), "the root names no `person_id`");
+        assert_eq!(
+            h.root_id(ids::PERSON).unwrap_err(),
+            "the root names no `person_id`"
+        );
         let mut m = Map::new();
         m.insert(ids::PERSON.into(), json!("someone"));
         m.insert(ids::TERM.into(), json!(""));
@@ -452,7 +528,13 @@ pub(crate) mod tests {
         assert!(Host::read(out).is_ok());
         let tree = h.tree().expect("the root");
         assert_eq!(tree.id, "kernel");
-        assert_eq!(tree.children.iter().map(|c| c.id.as_str()).collect::<Vec<_>>(), vec!["child"]);
+        assert_eq!(
+            tree.children
+                .iter()
+                .map(|c| c.id.as_str())
+                .collect::<Vec<_>>(),
+            vec!["child"]
+        );
         assert!(h.records().iter().any(|r| r.id == "child"));
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -469,7 +551,10 @@ pub(crate) mod tests {
     #[test]
     fn the_kernel_store_is_the_one_the_root_names() {
         let (h, dir) = host("kernel-store");
-        assert_eq!(h.kernel_store().unwrap_err(), "the root names no `memory_store_id`");
+        assert_eq!(
+            h.kernel_store().unwrap_err(),
+            "the root names no `memory_store_id`"
+        );
         let mut m = Map::new();
         m.insert("memory_store_id".into(), json!("mem"));
         fantastic_kernel::test_support::update(&h.kernel, &AgentId::from("kernel"), m);
@@ -520,7 +605,9 @@ pub(crate) mod tests {
     #[tokio::test]
     async fn subscribing_to_an_agent_with_no_view_gives_none() {
         let (h, dir) = host("subscribe");
-        let got = cps::run(|d| h.subscribe_then("kernel", move |c| async move { d(c.is_some()).await })).await;
+        let got =
+            cps::run(|d| h.subscribe_then("kernel", move |c| async move { d(c.is_some()).await }))
+                .await;
         assert!(!got);
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -529,7 +616,15 @@ pub(crate) mod tests {
     #[tokio::test]
     async fn the_operators_secret_call_settles_in_its_continuation() {
         let (h, dir) = host("operator-secret");
-        let out = cps::run(|d| h.operator_secret_then("kernel", json!({"type": "reflect"}), &["token"], move |o| async move { d(o).await })).await;
+        let out = cps::run(|d| {
+            h.operator_secret_then(
+                "kernel",
+                json!({"type": "reflect"}),
+                &["token"],
+                move |o| async move { d(o).await },
+            )
+        })
+        .await;
         assert!(Host::read(out.clone()).is_ok(), "{out:?}");
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -547,7 +642,16 @@ pub(crate) mod tests {
     #[tokio::test]
     async fn an_askers_secret_call_with_no_asker_is_refused_at_once() {
         let (h, dir) = host("asker-secret");
-        let out = cps::run(|d| h.asker_secret_then(&None, "kernel", json!({"type": "reflect", "token": "s3cret"}), &["token"], move |o| async move { d(o).await })).await;
+        let out = cps::run(|d| {
+            h.asker_secret_then(
+                &None,
+                "kernel",
+                json!({"type": "reflect", "token": "s3cret"}),
+                &["token"],
+                move |o| async move { d(o).await },
+            )
+        })
+        .await;
         assert!(matches!(Host::read(out), Err(KernelErr::Refused(_))));
         let _ = std::fs::remove_dir_all(&dir);
     }

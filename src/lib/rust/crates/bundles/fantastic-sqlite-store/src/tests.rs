@@ -30,33 +30,47 @@ fn kernel(dir: &Path) -> Arc<Kernel> {
     let root = agent("kernel_state", None, None, json!({"guid": "g1"}));
     fantastic_kernel::test_support::register(&k, Arc::clone(&root));
     k.set_root(root);
-    fantastic_kernel::test_support::register(&k, agent(
-        "alice",
-        None,
-        Some("kernel_state"),
-        json!({"can": {"mem": {"call": ["*"]}}}),
-    ));
+    fantastic_kernel::test_support::register(
+        &k,
+        agent(
+            "alice",
+            None,
+            Some("kernel_state"),
+            json!({"can": {"mem": {"call": ["*"]}}}),
+        ),
+    );
     k
 }
 
 fn add_store(k: &Arc<Kernel>, path: &str) {
-    fantastic_kernel::test_support::register(k, agent(
-        "mem",
-        Some(HANDLER_MODULE),
-        Some("kernel_state"),
-        json!({"path": path}),
-    ));
+    fantastic_kernel::test_support::register(
+        k,
+        agent(
+            "mem",
+            Some(HANDLER_MODULE),
+            Some("kernel_state"),
+            json!({"path": path}),
+        ),
+    );
 }
 
 async fn call(k: &Arc<Kernel>, target: &str, payload: Value, as_: Option<&str>) -> Value {
     let item = Item::new(AgentId::from(target), payload);
     match as_ {
-        None => fantastic_kernel::test_support::send_settled(k, vec![item]).await.remove(0).result,
-        Some(who) => {
-            as_agent(AgentId::from(who), fantastic_kernel::test_support::send_settled(k, vec![item]))
+        None => {
+            fantastic_kernel::test_support::send_settled(k, vec![item])
                 .await
                 .remove(0)
                 .result
+        }
+        Some(who) => {
+            as_agent(
+                AgentId::from(who),
+                fantastic_kernel::test_support::send_settled(k, vec![item]),
+            )
+            .await
+            .remove(0)
+            .result
         }
     }
 }
@@ -88,14 +102,29 @@ async fn path_is_required_relative_and_inside() {
             p["path"] = json!(path);
         }
         let out = call(&k, "kernel_state", p, None).await;
-        let reason = if path.is_none() { "missing_arg" } else { "bad_arg" };
+        let reason = if path.is_none() {
+            "missing_arg"
+        } else {
+            "bad_arg"
+        };
         assert_eq!(out["reason"], json!(reason), "{path:?}: {out}");
         assert_eq!(out["arg"], json!("path"), "{path:?}: {out}");
     }
-    for good in ["stores/mem.db", "mem.db", "./mem.db", "@state/memory.db", "@self/m.db", "a..b/c.db", ".hidden.db"] {
+    for good in [
+        "stores/mem.db",
+        "mem.db",
+        "./mem.db",
+        "@state/memory.db",
+        "@self/m.db",
+        "a..b/c.db",
+        ".hidden.db",
+    ] {
         let p = json!({"type": "create_agent", "parent_id": "kernel_state", "handler_module": HANDLER_MODULE, "path": good});
         let out = call(&k, "kernel_state", p, None).await;
-        assert!(out.get("error").is_none() && out.get("reason").is_none(), "{good}: {out}");
+        assert!(
+            out.get("error").is_none() && out.get("reason").is_none(),
+            "{good}: {out}"
+        );
     }
 }
 
@@ -182,12 +211,15 @@ async fn boot_opens_the_file_with_its_pragmas() {
 }
 
 fn add_store_sync(k: &Arc<Kernel>, path: &str, synchronous: &str) {
-    fantastic_kernel::test_support::register(k, agent(
-        "mem",
-        Some(HANDLER_MODULE),
-        Some("kernel_state"),
-        json!({"path": path, "synchronous": synchronous}),
-    ));
+    fantastic_kernel::test_support::register(
+        k,
+        agent(
+            "mem",
+            Some(HANDLER_MODULE),
+            Some("kernel_state"),
+            json!({"path": path, "synchronous": synchronous}),
+        ),
+    );
 }
 
 /// `synchronous` picks the pragma of the opened file: `full` is 2, `normal` is 1; WAL either way.
@@ -197,11 +229,22 @@ async fn synchronous_option_sets_the_pragma() {
         let tmp = tempfile::TempDir::new().unwrap();
         let k = kernel(tmp.path());
         add_store_sync(&k, "mem.db", opt);
-        assert_eq!(call(&k, "mem", json!({"type": "boot"}), None).await, Value::Null);
-        let c = conns(&k).0.lock().unwrap().get("mem").cloned().expect("the open connection");
+        assert_eq!(
+            call(&k, "mem", json!({"type": "boot"}), None).await,
+            Value::Null
+        );
+        let c = conns(&k)
+            .0
+            .lock()
+            .unwrap()
+            .get("mem")
+            .cloned()
+            .expect("the open connection");
         let c = c.lock().unwrap();
         let sync: i64 = c.query_row("PRAGMA synchronous", [], |r| r.get(0)).unwrap();
-        let wal: String = c.query_row("PRAGMA journal_mode", [], |r| r.get(0)).unwrap();
+        let wal: String = c
+            .query_row("PRAGMA journal_mode", [], |r| r.get(0))
+            .unwrap();
         assert_eq!((sync, wal.as_str()), (want, "wal"), "synchronous {opt}");
     }
 }
@@ -357,10 +400,13 @@ async fn stored_bytes_survive_a_reopen_of_the_file() {
             json!({"type": "put_bytes", "ref": "p1", "media_type": "image/png"}),
         )
         .with_binary_key("data", vec![9, 0, 9]);
-        as_agent(AgentId::from("alice"), fantastic_kernel::test_support::send_settled(&k, vec![item]))
-            .await
-            .remove(0)
-            .result
+        as_agent(
+            AgentId::from("alice"),
+            fantastic_kernel::test_support::send_settled(&k, vec![item]),
+        )
+        .await
+        .remove(0)
+        .result
     };
     let k = kernel(tmp.path());
     add_store(&k, "mem.db");
@@ -370,14 +416,22 @@ async fn stored_bytes_survive_a_reopen_of_the_file() {
     add_store(&k2, "mem.db");
     let out = as_agent(
         AgentId::from("alice"),
-        fantastic_kernel::test_support::settled(&k2, vec![Item::new(
-            AgentId::from("mem"),
-            json!({"type": "get_bytes", "ref": "p1"}),
-        )]),
+        fantastic_kernel::test_support::settled(
+            &k2,
+            vec![Item::new(
+                AgentId::from("mem"),
+                json!({"type": "get_bytes", "ref": "p1"}),
+            )],
+        ),
     )
     .await
     .remove(0);
-    assert_eq!(out.result["media_type"], json!("image/png"), "{}", out.result);
+    assert_eq!(
+        out.result["media_type"],
+        json!("image/png"),
+        "{}",
+        out.result
+    );
     assert_eq!(out.body_bytes(), Some(&[9u8, 0, 9][..]));
 }
 
@@ -389,12 +443,15 @@ fn query_kernel(dir: &Path, allow: Value) -> Arc<Kernel> {
     c.execute_batch("CREATE TABLE t (n INTEGER, s TEXT, b BLOB); WITH RECURSIVE x(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM x WHERE i < 30) INSERT INTO t SELECT i, 'row' || i, zeroblob(4) FROM x;").unwrap();
     drop(c);
     let k = kernel(dir);
-    fantastic_kernel::test_support::register(&k, agent(
-        "mem",
-        Some(HANDLER_MODULE),
-        Some("kernel_state"),
-        json!({"path": "mem.db", "query_allow": allow}),
-    ));
+    fantastic_kernel::test_support::register(
+        &k,
+        agent(
+            "mem",
+            Some(HANDLER_MODULE),
+            Some("kernel_state"),
+            json!({"path": "mem.db", "query_allow": allow}),
+        ),
+    );
     k
 }
 
@@ -408,9 +465,17 @@ async fn query(k: &Arc<Kernel>, p: Value) -> Value {
 async fn query_returns_columns_and_rows_and_blobs_as_sizes() {
     let tmp = tempfile::TempDir::new().unwrap();
     let k = query_kernel(tmp.path(), json!(["data.db"]));
-    let out = query(&k, json!({"db": "data.db", "sql": "SELECT n, s, b FROM t WHERE n <= 2 ORDER BY n;"})).await;
+    let out = query(
+        &k,
+        json!({"db": "data.db", "sql": "SELECT n, s, b FROM t WHERE n <= 2 ORDER BY n;"}),
+    )
+    .await;
     assert_eq!(out["columns"], json!(["n", "s", "b"]), "{out}");
-    assert_eq!(out["rows"], json!([[1, "row1", {"bytes": 4}], [2, "row2", {"bytes": 4}]]), "{out}");
+    assert_eq!(
+        out["rows"],
+        json!([[1, "row1", {"bytes": 4}], [2, "row2", {"bytes": 4}]]),
+        "{out}"
+    );
     assert_eq!(out["truncated"], json!(false), "{out}");
 }
 
@@ -420,14 +485,26 @@ async fn query_binds_params_and_never_splices_them() {
     let k = query_kernel(tmp.path(), json!(["data.db"]));
     let out = query(&k, json!({"db": "data.db", "sql": "SELECT n FROM t WHERE n = ? AND s = ?", "params": [3, "row3"]})).await;
     assert_eq!(out["rows"], json!([[3]]), "{out}");
-    let out = query(&k, json!({"db": "data.db", "sql": "SELECT n FROM t WHERE s = ?", "params": ["x' OR '1'='1"]})).await;
+    let out = query(
+        &k,
+        json!({"db": "data.db", "sql": "SELECT n FROM t WHERE s = ?", "params": ["x' OR '1'='1"]}),
+    )
+    .await;
     assert_eq!(out["rows"], json!([]), "{out}");
     for bad in [json!([[1]]), json!([{"a": 1}]), json!([1, 2])] {
-        let out = query(&k, json!({"db": "data.db", "sql": "SELECT n FROM t WHERE n = ?", "params": bad})).await;
+        let out = query(
+            &k,
+            json!({"db": "data.db", "sql": "SELECT n FROM t WHERE n = ?", "params": bad}),
+        )
+        .await;
         assert_eq!(out["reason"], json!("bad_arg"), "{bad}: {out}");
         assert_eq!(out["arg"], json!("params"), "{bad}: {out}");
     }
-    let out = query(&k, json!({"db": "data.db", "sql": "SELECT n FROM t WHERE n = ?"})).await;
+    let out = query(
+        &k,
+        json!({"db": "data.db", "sql": "SELECT n FROM t WHERE n = ?"}),
+    )
+    .await;
     assert_eq!(out["reason"], json!("bad_arg"), "{out}");
 }
 
@@ -435,10 +512,18 @@ async fn query_binds_params_and_never_splices_them() {
 async fn query_limit_defaults_caps_and_reports_truncated() {
     let tmp = tempfile::TempDir::new().unwrap();
     let k = query_kernel(tmp.path(), json!(["data.db"]));
-    let out = query(&k, json!({"db": "data.db", "sql": "SELECT n FROM t", "limit": 10})).await;
+    let out = query(
+        &k,
+        json!({"db": "data.db", "sql": "SELECT n FROM t", "limit": 10}),
+    )
+    .await;
     assert_eq!(out["rows"].as_array().unwrap().len(), 10, "{out}");
     assert_eq!(out["truncated"], json!(true), "{out}");
-    let out = query(&k, json!({"db": "data.db", "sql": "SELECT n FROM t", "limit": 30})).await;
+    let out = query(
+        &k,
+        json!({"db": "data.db", "sql": "SELECT n FROM t", "limit": 30}),
+    )
+    .await;
     assert_eq!(out["rows"].as_array().unwrap().len(), 30, "{out}");
     assert_eq!(out["truncated"], json!(false), "{out}");
     // default 500 and hard cap 5000, over a generated set larger than both
@@ -476,7 +561,11 @@ async fn query_reaches_the_stores_own_tables_only_when_its_file_is_listed() {
     let k = query_kernel(tmp.path(), json!(["data.db", "mem.db"]));
     let out = call(&k, "mem", json!({"type": "boot"}), None).await;
     assert!(out.get("reason").is_none(), "{out}");
-    let out = query(&k, json!({"db": "mem.db", "sql": "SELECT COUNT(*) FROM rows"})).await;
+    let out = query(
+        &k,
+        json!({"db": "mem.db", "sql": "SELECT COUNT(*) FROM rows"}),
+    )
+    .await;
     assert_eq!(out["rows"], json!([[0]]), "{out}");
 }
 
@@ -502,7 +591,11 @@ async fn query_refuses_two_statements_and_anything_that_writes() {
         assert_eq!(out["reason"], json!("bad_arg"), "{sql}: {out}");
         assert_eq!(out["arg"], json!("sql"), "{sql}: {out}");
     }
-    let out = query(&k, json!({"db": "data.db", "sql": "SELECT COUNT(*) FROM t"})).await;
+    let out = query(
+        &k,
+        json!({"db": "data.db", "sql": "SELECT COUNT(*) FROM t"}),
+    )
+    .await;
     assert_eq!(out["rows"], json!([[30]]), "nothing was written: {out}");
     assert!(!tmp.path().join("copy.db").exists());
 }
@@ -515,7 +608,10 @@ async fn query_allow_refuses_absolute_and_climbing_paths_and_empty_entries() {
         let p = json!({"type": "create_agent", "parent_id": "kernel_state", "handler_module": HANDLER_MODULE, "path": "m.db", "query_allow": [bad]});
         let out = call(&k, "kernel_state", p, None).await;
         assert_eq!(out["reason"], json!("bad_arg"), "{bad}: {out}");
-        assert!(out["arg"].as_str().unwrap().starts_with("query_allow"), "{bad}: {out}");
+        assert!(
+            out["arg"].as_str().unwrap().starts_with("query_allow"),
+            "{bad}: {out}"
+        );
     }
     let p = json!({"type": "create_agent", "parent_id": "kernel_state", "handler_module": HANDLER_MODULE, "path": "m.db", "query_allow": ["a/data.db", "@state/x.db", "@self/y.db"]});
     let out = call(&k, "kernel_state", p, None).await;
@@ -545,8 +641,14 @@ async fn reflect_has_no_view() {
 fn renderer_is_declared() {
     let src = Handler::renderer(&SqliteStoreBundle, &Map::new()).expect("a renderer");
     assert!(src.contains("export function mount(ctx)"), "{src}");
-    assert!(src.contains("ctx.agent.reflect()"), "it reads the store's reflect: {src}");
-    assert!(!src.contains("ctx.agent.call("), "it asks no web method: {src}");
+    assert!(
+        src.contains("ctx.agent.reflect()"),
+        "it reads the store's reflect: {src}"
+    );
+    assert!(
+        !src.contains("ctx.agent.call("),
+        "it asks no web method: {src}"
+    );
 }
 
 #[cfg(unix)]
@@ -564,7 +666,10 @@ async fn a_query_allow_entry_linked_out_of_the_folder_is_refused_without_a_host_
     assert!(out.get("reason").is_some(), "refused: {out}");
     let text = out.to_string();
     assert!(text.contains("query_allow"), "names the field: {out}");
-    assert!(!text.contains(&tmp.path().display().to_string()), "no host path: {out}");
+    assert!(
+        !text.contains(&tmp.path().display().to_string()),
+        "no host path: {out}"
+    );
 }
 
 /// THE STORE'S WRITES ARE PUBLISHED on its own inbox, as `appended` is: a prune that
@@ -577,20 +682,60 @@ async fn prune_inject_and_put_bytes_are_published_on_the_stores_inbox() {
     let k = kernel(tmp.path());
     add_store(&k, "mem.db");
     let mut rx = k.ensure_inbox(&AgentId::from("mem"));
-    let out = call(&k, "mem", json!({"type": "append", "rows": [{"content": "a"}, {"content": "b"}]}), Some("alice")).await;
+    let out = call(
+        &k,
+        "mem",
+        json!({"type": "append", "rows": [{"content": "a"}, {"content": "b"}]}),
+        Some("alice"),
+    )
+    .await;
     let first = out["ids"][0].clone();
-    call(&k, "mem", json!({"type": "prune", "ids": [first]}), Some("alice")).await;
-    call(&k, "mem", json!({"type": "prune", "ids": [424242]}), Some("alice")).await;
+    call(
+        &k,
+        "mem",
+        json!({"type": "prune", "ids": [first]}),
+        Some("alice"),
+    )
+    .await;
+    call(
+        &k,
+        "mem",
+        json!({"type": "prune", "ids": [424242]}),
+        Some("alice"),
+    )
+    .await;
     let dup = json!({"rows": [{"owner": "alice", "row": {"id": 1}}, {"owner": "alice", "row": {"id": 1}}]});
-    call(&k, "mem", json!({"type": "inject", "tables": dup}), Some("alice")).await;
+    call(
+        &k,
+        "mem",
+        json!({"type": "inject", "tables": dup}),
+        Some("alice"),
+    )
+    .await;
     let one = json!({"rows": [{"owner": "alice", "row": {"id": 1}}]});
-    call(&k, "mem", json!({"type": "inject", "tables": one}), Some("alice")).await;
-    let item = Item::new(AgentId::from("mem"), json!({"type": "put_bytes", "ref": "p1", "media_type": "image/png"}))
-        .with_binary_key("data", vec![9, 0, 9]);
-    as_agent(AgentId::from("alice"), fantastic_kernel::test_support::send_settled(&k, vec![item])).await;
+    call(
+        &k,
+        "mem",
+        json!({"type": "inject", "tables": one}),
+        Some("alice"),
+    )
+    .await;
+    let item = Item::new(
+        AgentId::from("mem"),
+        json!({"type": "put_bytes", "ref": "p1", "media_type": "image/png"}),
+    )
+    .with_binary_key("data", vec![9, 0, 9]);
+    as_agent(
+        AgentId::from("alice"),
+        fantastic_kernel::test_support::send_settled(&k, vec![item]),
+    )
+    .await;
     let mut got = Vec::new();
     while let Some(item) = rx.try_recv() {
-        if matches!(item.payload["type"].as_str(), Some("pruned" | "injected" | "bytes_put")) {
+        if matches!(
+            item.payload["type"].as_str(),
+            Some("pruned" | "injected" | "bytes_put")
+        ) {
             got.push(item.into_payload());
         }
     }
@@ -607,17 +752,31 @@ async fn prune_inject_and_put_bytes_are_published_on_the_stores_inbox() {
 /// The store's ratatui view lists rows by owner, id, kind and role and never a body.
 #[test]
 fn store_ratatui_view_draws_owners_and_never_a_row_body() {
-    let source = fantastic_kernel::bundle::Handler::ratatui(&crate::SqliteStoreBundle, &serde_json::Map::new()).expect("a ratatui view");
+    let source = fantastic_kernel::bundle::Handler::ratatui(
+        &crate::SqliteStoreBundle,
+        &serde_json::Map::new(),
+    )
+    .expect("a ratatui view");
     let view = fantastic_ratatui::parse(&source).expect("the view parses");
     let mut replies = fantastic_ratatui::Replies::new();
     replies.insert("rows".into(), serde_json::json!({"tables": {"rows": [{"owner": "owner_one", "row": {"id": 7, "kind": "msg", "role": "user", "content": "BODY TEXT"}}]}}));
     replies.insert("hits".into(), serde_json::json!({"total": 8, "truncated": false, "matches": (1..=8).map(|n| serde_json::json!({"id": 7, "line": n, "text": format!("found text {n}")})).collect::<Vec<_>>()}));
     let text = fantastic_ratatui::render_lines(&view, &replies, 80, 40).join("\n");
-    for want in ["owner_one", "msg", "user", "7 1  found text 1", "7 8  found text 8"] {
+    for want in [
+        "owner_one",
+        "msg",
+        "user",
+        "7 1  found text 1",
+        "7 8  found text 8",
+    ] {
         assert!(text.contains(want), "{want} missing in:\n{text}");
     }
     assert!(!text.contains("BODY TEXT"), "{text}");
-    let reads = view.blocks.iter().filter(|b| b.read.as_ref().is_some_and(|r| r.verb == "dump")).count();
+    let reads = view
+        .blocks
+        .iter()
+        .filter(|b| b.read.as_ref().is_some_and(|r| r.verb == "dump"))
+        .count();
     assert_eq!(reads, 1, "one dump read per refresh");
 }
 
@@ -644,14 +803,37 @@ async fn search_is_case_insensitive_in_cyrillic_and_at_any_length() {
     let hits = |q: &'static str| {
         let k = Arc::clone(&k);
         async move {
-            let r = call(&k, "mem", json!({"type": "search", "query": q}), Some("alice")).await;
-            r["matches"].as_array().unwrap_or_else(|| panic!("{q}: {r}")).iter().map(|m| m["id"].clone()).collect::<Vec<_>>()
+            let r = call(
+                &k,
+                "mem",
+                json!({"type": "search", "query": q}),
+                Some("alice"),
+            )
+            .await;
+            r["matches"]
+                .as_array()
+                .unwrap_or_else(|| panic!("{q}: {r}"))
+                .iter()
+                .map(|m| m["id"].clone())
+                .collect::<Vec<_>>()
         }
     };
-    assert_eq!(hits("КИЇВ").await, vec![ids[0].clone()], "upper-case Cyrillic finds lower-case");
+    assert_eq!(
+        hits("КИЇВ").await,
+        vec![ids[0].clone()],
+        "upper-case Cyrillic finds lower-case"
+    );
     assert_eq!(hits("україн").await, vec![ids[0].clone()]);
-    assert_eq!(hits("ґ").await, vec![ids[2].clone()], "one Cyrillic letter, its capital in the text");
-    assert_eq!(hits("Ї").await, vec![ids[0].clone(), ids[2].clone()], "one letter in two rows");
+    assert_eq!(
+        hits("ґ").await,
+        vec![ids[2].clone()],
+        "one Cyrillic letter, its capital in the text"
+    );
+    assert_eq!(
+        hits("Ї").await,
+        vec![ids[0].clone(), ids[2].clone()],
+        "one letter in two rows"
+    );
     assert_eq!(hits("OK").await, vec![ids[1].clone()], "two letters");
     assert!(hits("львів").await.is_empty());
 }
@@ -684,7 +866,11 @@ fn prune_picks_its_ids_in_sql_and_loads_no_document() {
     let keep = [json!("clear")];
     let before = docs_parsed();
     let doomed = db.doomed("o", Some(100), &wanted, &keep).unwrap();
-    assert_eq!(docs_parsed(), before, "the doomed ids come from the index, no document is read");
+    assert_eq!(
+        docs_parsed(),
+        before,
+        "the doomed ids come from the index, no document is read"
+    );
     // the rule, spelled out over the rows
     let want: HashSet<i64> = (1..=200)
         .filter(|i| (*i as usize) % 3 != 2)
@@ -692,7 +878,10 @@ fn prune_picks_its_ids_in_sql_and_loads_no_document() {
         .collect();
     assert_eq!(doomed, want);
     // another owner's rows are never touched
-    assert!(db.doomed("other", Some(100), &wanted, &keep).unwrap().is_empty());
+    assert!(db
+        .doomed("other", Some(100), &wanted, &keep)
+        .unwrap()
+        .is_empty());
 }
 
 /// Rows asked for by id among a kind are narrowed in SQL: only those documents are parsed.
@@ -702,10 +891,16 @@ fn a_read_of_kind_and_ids_parses_only_the_ids() {
     let db = Db(&c);
     let kinds = ["task".to_string()];
     let before = docs_parsed();
-    let got = db.rows_between("o", None, None, &[], Some(&kinds), Some(&[2, 4, 5, 9999])).unwrap();
+    let got = db
+        .rows_between("o", None, None, &[], Some(&kinds), Some(&[2, 4, 5, 9999]))
+        .unwrap();
     let mut ids: Vec<i64> = got.keys().copied().collect();
     ids.sort_unstable();
-    assert_eq!(ids, vec![5], "only the ids asked for, of the kind (odd ids are tasks here)");
+    assert_eq!(
+        ids,
+        vec![5],
+        "only the ids asked for, of the kind (odd ids are tasks here)"
+    );
     assert!(docs_parsed() - before <= 1, "no other document is parsed");
 }
 
@@ -724,13 +919,21 @@ fn prune_keep_holds_for_null_and_missing_kinds() {
     let db = Db(&c);
     let none = HashSet::new();
     let ids = |keep: &[Value]| {
-        let mut v: Vec<i64> = db.doomed("o", Some(99), &none, keep).unwrap().into_iter().collect();
+        let mut v: Vec<i64> = db
+            .doomed("o", Some(99), &none, keep)
+            .unwrap()
+            .into_iter()
+            .collect();
         v.sort_unstable();
         v
     };
     assert_eq!(ids(&[]), [1, 2, 3, 4, 5]);
     assert_eq!(ids(&[json!("a")]), [2, 3, 4, 5]);
-    assert_eq!(ids(&[Value::Null]), [1, 4, 5], "a missing kind and a null kind are the same");
+    assert_eq!(
+        ids(&[Value::Null]),
+        [1, 4, 5],
+        "a missing kind and a null kind are the same"
+    );
     assert_eq!(ids(&[json!("a"), Value::Null, json!(7)]), [5]);
 }
 
@@ -742,11 +945,25 @@ fn a_marker_is_found_in_the_index_and_a_page_reads_only_its_own_rows() {
     assert_eq!(db.marker("o", "clear").unwrap(), Some(5000));
     assert_eq!(db.marker("o", "none").unwrap(), None);
     assert_eq!(db.marker("other", "clear").unwrap(), None);
-    let (page, total) = db.ids_page("o", (Some(10), None), Some(&["call".to_string()]), false, Some(7)).unwrap();
+    let (page, total) = db
+        .ids_page(
+            "o",
+            (Some(10), None),
+            Some(&["call".to_string()]),
+            false,
+            Some(7),
+        )
+        .unwrap();
     assert_eq!((page.len(), total), (7, 1663));
-    let (page, total) = db.ids_page("o", (None, Some(100)), None, true, Some(3)).unwrap();
+    let (page, total) = db
+        .ids_page("o", (None, Some(100)), None, true, Some(3))
+        .unwrap();
     assert_eq!((page, total), (vec![99, 98, 97], 99));
-    assert_eq!(docs_parsed(), before, "markers and pages are ids from the index, no document");
+    assert_eq!(
+        docs_parsed(),
+        before,
+        "markers and pages are ids from the index, no document"
+    );
 }
 
 #[tokio::test]
@@ -754,8 +971,16 @@ async fn a_pager_over_the_store_returns_every_row_once_with_the_same_totals() {
     let tmp = tempfile::TempDir::new().unwrap();
     let k = kernel(tmp.path());
     add_store(&k, "mem.db");
-    let rows: Vec<Value> = (0..25).map(|i| json!({"kind": if i % 2 == 0 { "call" } else { "settle" }, "content": i})).collect();
-    call(&k, "mem", json!({"type": "append", "rows": rows}), Some("alice")).await;
+    let rows: Vec<Value> = (0..25)
+        .map(|i| json!({"kind": if i % 2 == 0 { "call" } else { "settle" }, "content": i}))
+        .collect();
+    call(
+        &k,
+        "mem",
+        json!({"type": "append", "rows": rows}),
+        Some("alice"),
+    )
+    .await;
     let mut seen: Vec<Value> = Vec::new();
     let mut after = Value::Null;
     loop {
@@ -765,14 +990,29 @@ async fn a_pager_over_the_store_returns_every_row_once_with_the_same_totals() {
         }
         let out = call(&k, "mem", q, Some("alice")).await;
         assert!(out.get("error").is_none(), "{out}");
-        seen.extend(out["rows"].as_array().unwrap().iter().map(|r| r["content"].clone()));
+        seen.extend(
+            out["rows"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|r| r["content"].clone()),
+        );
         after = out["next"].clone();
         if after.is_null() {
             break;
         }
     }
-    assert_eq!(seen, (0..25).step_by(2).map(|i| json!(i)).collect::<Vec<_>>());
-    let newest = call(&k, "mem", json!({"type": "read", "order": "desc", "limit": 2}), Some("alice")).await;
+    assert_eq!(
+        seen,
+        (0..25).step_by(2).map(|i| json!(i)).collect::<Vec<_>>()
+    );
+    let newest = call(
+        &k,
+        "mem",
+        json!({"type": "read", "order": "desc", "limit": 2}),
+        Some("alice"),
+    )
+    .await;
     assert_eq!(newest["total"], json!(25));
     assert_eq!(newest["rows"][0]["content"], json!(24));
     assert!(!newest["next"].is_null());
@@ -784,16 +1024,54 @@ async fn from_last_kind_reads_from_the_newest_marker() {
     let k = kernel(tmp.path());
     add_store(&k, "mem.db");
     let kinds = ["a", "clear", "b", "clear", "c", "d"];
-    let rows: Vec<Value> = kinds.iter().enumerate().map(|(i, kind)| json!({"kind": kind, "content": i})).collect();
-    call(&k, "mem", json!({"type": "append", "rows": rows}), Some("alice")).await;
-    let out = call(&k, "mem", json!({"type": "read", "from_last_kind": "clear"}), Some("alice")).await;
-    let got: Vec<Value> = out["rows"].as_array().unwrap().iter().map(|r| r["content"].clone()).collect();
+    let rows: Vec<Value> = kinds
+        .iter()
+        .enumerate()
+        .map(|(i, kind)| json!({"kind": kind, "content": i}))
+        .collect();
+    call(
+        &k,
+        "mem",
+        json!({"type": "append", "rows": rows}),
+        Some("alice"),
+    )
+    .await;
+    let out = call(
+        &k,
+        "mem",
+        json!({"type": "read", "from_last_kind": "clear"}),
+        Some("alice"),
+    )
+    .await;
+    let got: Vec<Value> = out["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["content"].clone())
+        .collect();
     assert_eq!(got, [json!(3), json!(4), json!(5)]);
     assert_eq!(out["total"], json!(3));
-    let out = call(&k, "mem", json!({"type": "read", "from_last_kind": "clear", "kinds": ["d", "clear"]}), Some("alice")).await;
-    let got: Vec<Value> = out["rows"].as_array().unwrap().iter().map(|r| r["content"].clone()).collect();
+    let out = call(
+        &k,
+        "mem",
+        json!({"type": "read", "from_last_kind": "clear", "kinds": ["d", "clear"]}),
+        Some("alice"),
+    )
+    .await;
+    let got: Vec<Value> = out["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["content"].clone())
+        .collect();
     assert_eq!(got, [json!(3), json!(5)]);
-    let out = call(&k, "mem", json!({"type": "read", "from_last_kind": "absent"}), Some("alice")).await;
+    let out = call(
+        &k,
+        "mem",
+        json!({"type": "read", "from_last_kind": "absent"}),
+        Some("alice"),
+    )
+    .await;
     assert_eq!(out["total"], json!(6), "no marker: every row");
 }
 
@@ -804,8 +1082,17 @@ async fn a_slow_store_call_leaves_the_one_worker_free() {
     let tmp = tempfile::TempDir::new().unwrap();
     let k = kernel(tmp.path());
     add_store(&k, "mem.db");
-    assert!(call(&k, "mem", json!({"type": "boot"}), None).await.get("error").is_none());
-    let held = conns(&k).0.lock().unwrap().get("mem").cloned().expect("the store is open");
+    assert!(call(&k, "mem", json!({"type": "boot"}), None)
+        .await
+        .get("error")
+        .is_none());
+    let held = conns(&k)
+        .0
+        .lock()
+        .unwrap()
+        .get("mem")
+        .cloned()
+        .expect("the store is open");
     let (locked_tx, locked_rx) = std::sync::mpsc::channel::<()>();
     let (free_tx, free_rx) = std::sync::mpsc::channel::<()>();
     let holder = std::thread::spawn(move || {
@@ -820,8 +1107,14 @@ async fn a_slow_store_call_leaves_the_one_worker_free() {
     for _ in 0..10 {
         tokio::time::sleep(std::time::Duration::from_millis(20)).await;
     }
-    assert!(started.elapsed() < std::time::Duration::from_secs(2), "a timer ran on time while the read waited");
-    assert!(!read.is_finished(), "the read is still waiting for the connection");
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(2),
+        "a timer ran on time while the read waited"
+    );
+    assert!(
+        !read.is_finished(),
+        "the read is still waiting for the connection"
+    );
     free_tx.send(()).unwrap();
     holder.join().unwrap();
     let out = read.await.unwrap();
@@ -835,11 +1128,28 @@ async fn close_all_names_a_store_that_stays_busy_and_closes_the_rest() {
     let tmp = tempfile::TempDir::new().unwrap();
     let k = kernel(tmp.path());
     add_store(&k, "busy.db");
-    fantastic_kernel::test_support::register(&k, agent("idle", Some(HANDLER_MODULE), Some("kernel_state"), json!({"path": "idle.db"})));
+    fantastic_kernel::test_support::register(
+        &k,
+        agent(
+            "idle",
+            Some(HANDLER_MODULE),
+            Some("kernel_state"),
+            json!({"path": "idle.db"}),
+        ),
+    );
     for id in ["mem", "idle"] {
-        assert!(call(&k, id, json!({"type": "boot"}), None).await.get("error").is_none());
+        assert!(call(&k, id, json!({"type": "boot"}), None)
+            .await
+            .get("error")
+            .is_none());
     }
-    let held = conns(&k).0.lock().unwrap().get("mem").cloned().expect("the store is open");
+    let held = conns(&k)
+        .0
+        .lock()
+        .unwrap()
+        .get("mem")
+        .cloned()
+        .expect("the store is open");
     let (locked_tx, locked_rx) = std::sync::mpsc::channel::<()>();
     let (free_tx, free_rx) = std::sync::mpsc::channel::<()>();
     let holder = std::thread::spawn(move || {
@@ -850,7 +1160,10 @@ async fn close_all_names_a_store_that_stays_busy_and_closes_the_rest() {
     locked_rx.recv().unwrap();
     let started = std::time::Instant::now();
     let lines = close_all_within(&k, std::time::Duration::from_millis(150));
-    assert!(started.elapsed() < std::time::Duration::from_secs(5), "it did not wait for the holder");
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(5),
+        "it did not wait for the holder"
+    );
     assert_eq!(lines.len(), 1, "{lines:?}");
     assert!(lines[0].starts_with("sqlite_store mem: "), "{lines:?}");
     free_tx.send(()).unwrap();
@@ -859,8 +1172,19 @@ async fn close_all_names_a_store_that_stays_busy_and_closes_the_rest() {
 
 /// The search answers for `q` as the ids of the matching rows.
 async fn search_ids(k: &Arc<Kernel>, q: &str) -> Vec<Value> {
-    let r = call(k, "mem", json!({"type": "search", "query": q}), Some("alice")).await;
-    r["matches"].as_array().unwrap_or_else(|| panic!("{q}: {r}")).iter().map(|m| m["id"].clone()).collect()
+    let r = call(
+        k,
+        "mem",
+        json!({"type": "search", "query": q}),
+        Some("alice"),
+    )
+    .await;
+    r["matches"]
+        .as_array()
+        .unwrap_or_else(|| panic!("{q}: {r}"))
+        .iter()
+        .map(|m| m["id"].clone())
+        .collect()
 }
 
 #[tokio::test]
@@ -882,16 +1206,45 @@ async fn the_text_index_keeps_no_copy_of_the_text() {
     assert_eq!(search_ids(&k, "gamma").await, vec![ids[1].clone()]);
     assert_eq!(search_ids(&k, "\"quoted\"").await, vec![ids[0].clone()]);
     assert_eq!(search_ids(&k, "[bracketed]*").await, vec![ids[0].clone()]);
-    assert_eq!(call(&k, "mem", json!({"type": "prune", "ids": [ids[1].clone()]}), Some("alice")).await.get("reason"), None);
-    assert!(search_ids(&k, "gamma").await.is_empty(), "a deleted row leaves the index");
+    assert_eq!(
+        call(
+            &k,
+            "mem",
+            json!({"type": "prune", "ids": [ids[1].clone()]}),
+            Some("alice")
+        )
+        .await
+        .get("reason"),
+        None
+    );
+    assert!(
+        search_ids(&k, "gamma").await.is_empty(),
+        "a deleted row leaves the index"
+    );
     close_all(&k);
     let c = Connection::open(tmp.path().join("mem.db")).unwrap();
-    let sql: String = c.query_row("SELECT sql FROM sqlite_master WHERE name = 'text_idx'", [], |r| r.get(0)).unwrap();
+    let sql: String = c
+        .query_row(
+            "SELECT sql FROM sqlite_master WHERE name = 'text_idx'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
     assert!(sql.contains("contentless_delete"), "{sql}");
-    let content_tables: i64 =
-        c.query_row("SELECT COUNT(*) FROM sqlite_master WHERE name = 'text_idx_content'", [], |r| r.get(0)).unwrap();
-    assert_eq!(content_tables, 0, "the index has no content table to hold the text");
-    let left: i64 = c.query_row("SELECT COUNT(*) FROM text_ids", [], |r| r.get(0)).unwrap();
+    let content_tables: i64 = c
+        .query_row(
+            "SELECT COUNT(*) FROM sqlite_master WHERE name = 'text_idx_content'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(
+        content_tables, 0,
+        "the index has no content table to hold the text"
+    );
+    let left: i64 = c
+        .query_row("SELECT COUNT(*) FROM text_ids", [], |r| r.get(0))
+        .unwrap();
     assert_eq!(left, 1);
 }
 
@@ -930,9 +1283,17 @@ async fn an_index_that_kept_its_text_is_rebuilt_once_at_open_with_the_same_answe
     assert_eq!(search_ids(&k, "ro").await, vec![json!(2)]);
     close_all(&k);
     let c = Connection::open(&path).unwrap();
-    let sql: String = c.query_row("SELECT sql FROM sqlite_master WHERE name = 'text_idx'", [], |r| r.get(0)).unwrap();
+    let sql: String = c
+        .query_row(
+            "SELECT sql FROM sqlite_master WHERE name = 'text_idx'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
     assert!(sql.contains("contentless_delete"), "{sql}");
-    let n: i64 = c.query_row("SELECT COUNT(*) FROM text_ids", [], |r| r.get(0)).unwrap();
+    let n: i64 = c
+        .query_row("SELECT COUNT(*) FROM text_ids", [], |r| r.get(0))
+        .unwrap();
     assert_eq!(n, 2);
     drop(c);
     // a second open finds the new index and builds nothing again
@@ -941,7 +1302,9 @@ async fn an_index_that_kept_its_text_is_rebuilt_once_at_open_with_the_same_answe
     assert_eq!(search_ids(&k, "ALPHA").await, vec![json!(1)]);
     close_all(&k);
     let c = Connection::open(&path).unwrap();
-    let n: i64 = c.query_row("SELECT COUNT(*) FROM text_ids", [], |r| r.get(0)).unwrap();
+    let n: i64 = c
+        .query_row("SELECT COUNT(*) FROM text_ids", [], |r| r.get(0))
+        .unwrap();
     assert_eq!(n, 2);
 }
 
@@ -965,12 +1328,27 @@ async fn a_failed_index_rebuild_rolls_back_whole_and_the_next_open_retries() {
     }
     let k = kernel(tmp.path());
     add_store(&k, "mem.db");
-    let r = call(&k, "mem", json!({"type": "search", "query": "alpha"}), Some("alice")).await;
+    let r = call(
+        &k,
+        "mem",
+        json!({"type": "search", "query": "alpha"}),
+        Some("alice"),
+    )
+    .await;
     assert!(r.get("reason").is_some(), "{r}");
     close_all(&k);
     let c = Connection::open(&path).unwrap();
-    let sql: String = c.query_row("SELECT sql FROM sqlite_master WHERE name = 'text_idx'", [], |r| r.get(0)).unwrap();
-    assert!(!sql.contains("contentless_delete"), "the failed rebuild left the old index in place: {sql}");
+    let sql: String = c
+        .query_row(
+            "SELECT sql FROM sqlite_master WHERE name = 'text_idx'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert!(
+        !sql.contains("contentless_delete"),
+        "the failed rebuild left the old index in place: {sql}"
+    );
     c.execute_batch("DROP TRIGGER no_ids").unwrap();
     drop(c);
     let k = kernel(tmp.path());

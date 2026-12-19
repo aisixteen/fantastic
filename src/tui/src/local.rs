@@ -42,13 +42,21 @@ impl Stream {
 }
 
 impl AsyncRead for Stream {
-    fn poll_read(mut self: Pin<&mut Self>, cx: &mut Context<'_>, buf: &mut ReadBuf<'_>) -> Poll<io::Result<()>> {
+    fn poll_read(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &mut ReadBuf<'_>,
+    ) -> Poll<io::Result<()>> {
         Pin::new(&mut *self.0).poll_read(cx, buf)
     }
 }
 
 impl AsyncWrite for Stream {
-    fn poll_write(mut self: Pin<&mut Self>, cx: &mut Context<'_>, buf: &[u8]) -> Poll<io::Result<usize>> {
+    fn poll_write(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &[u8],
+    ) -> Poll<io::Result<usize>> {
         Pin::new(&mut *self.0).poll_write(cx, buf)
     }
 
@@ -135,7 +143,10 @@ mod sys {
         if !m.is_dir() || m.uid() != uid || m.mode() & 0o077 != 0 {
             return Err(io::Error::new(
                 io::ErrorKind::PermissionDenied,
-                format!("{} is not this user's own folder (mode 0700)", dir.display()),
+                format!(
+                    "{} is not this user's own folder (mode 0700)",
+                    dir.display()
+                ),
             ));
         }
         Ok(dir)
@@ -170,7 +181,8 @@ mod sys {
             // stale: its listener is gone
             std::fs::remove_file(&path)?;
         }
-        let unix = UnixListener::bind(&path).map_err(|e| io::Error::new(e.kind(), format!("{}: {e}", path.display())))?;
+        let unix = UnixListener::bind(&path)
+            .map_err(|e| io::Error::new(e.kind(), format!("{}: {e}", path.display())))?;
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))?;
         Ok(Listener { unix })
     }
@@ -215,11 +227,19 @@ mod sys {
 
     /// A pipe instance that only its owner may open.
     fn instance(addr: &Path, first: bool) -> io::Result<NamedPipeServer> {
-        let sddl: Vec<u16> = OWNER_ONLY.encode_utf16().chain(std::iter::once(0)).collect();
+        let sddl: Vec<u16> = OWNER_ONLY
+            .encode_utf16()
+            .chain(std::iter::once(0))
+            .collect();
         let mut sd: PSECURITY_DESCRIPTOR = std::ptr::null_mut();
         // SAFETY: a NUL-terminated SDDL string and an out pointer the call fills
         let ok = unsafe {
-            ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl.as_ptr(), SDDL_REVISION_1, &mut sd, std::ptr::null_mut())
+            ConvertStringSecurityDescriptorToSecurityDescriptorW(
+                sddl.as_ptr(),
+                SDDL_REVISION_1,
+                &mut sd,
+                std::ptr::null_mut(),
+            )
         };
         if ok == 0 {
             return Err(io::Error::last_os_error());
@@ -234,7 +254,10 @@ mod sys {
             ServerOptions::new()
                 .first_pipe_instance(first)
                 .reject_remote_clients(true)
-                .create_with_security_attributes_raw(addr, (&mut sa as *mut SECURITY_ATTRIBUTES).cast())
+                .create_with_security_attributes_raw(
+                    addr,
+                    (&mut sa as *mut SECURITY_ATTRIBUTES).cast(),
+                )
         };
         // SAFETY: the descriptor was allocated by the conversion above
         unsafe { LocalFree(sd) };
@@ -261,7 +284,10 @@ mod sys {
     pub(crate) fn bind(cli: &Path, name: &str) -> io::Result<Listener> {
         let addr = address(cli, name);
         let first = instance(&addr, true)?;
-        Ok(Listener { addr, next: tokio::sync::Mutex::new(first) })
+        Ok(Listener {
+            addr,
+            next: tokio::sync::Mutex::new(first),
+        })
     }
 
     pub(crate) async fn connect(cli: &Path, name: &str) -> io::Result<Stream> {
@@ -273,7 +299,10 @@ mod sys {
                     tokio::time::sleep(Duration::from_millis(20)).await;
                 }
                 Err(e) if e.kind() == io::ErrorKind::NotFound => {
-                    return Err(io::Error::new(io::ErrorKind::NotFound, format!("stale: nothing listens on {}", addr.display())));
+                    return Err(io::Error::new(
+                        io::ErrorKind::NotFound,
+                        format!("stale: nothing listens on {}", addr.display()),
+                    ));
                 }
                 Err(e) => return Err(e),
             }
@@ -297,7 +326,10 @@ mod tests {
     }
 
     fn rt() -> tokio::runtime::Runtime {
-        tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap()
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
     }
 
     fn mode(p: &Path) -> u32 {
@@ -342,7 +374,10 @@ mod tests {
     /// A state folder of any length has a channel: its address is short.
     #[test]
     fn a_deep_state_folder_still_binds() {
-        let deep = scratch("deep").join("d".repeat(90)).join("e".repeat(90)).join("state");
+        let deep = scratch("deep")
+            .join("d".repeat(90))
+            .join("e".repeat(90))
+            .join("state");
         std::fs::create_dir_all(&deep).unwrap();
         let cli = deep.join("cli");
         rt().block_on(async {
@@ -359,8 +394,14 @@ mod tests {
         rt().block_on(async {
             let l = bind(&cli, "x.sock").unwrap();
             drop(l);
-            assert!(address(&cli, "x.sock").exists(), "the file outlives its listener");
-            let e = connect(&cli, "x.sock").await.err().expect("nothing listens");
+            assert!(
+                address(&cli, "x.sock").exists(),
+                "the file outlives its listener"
+            );
+            let e = connect(&cli, "x.sock")
+                .await
+                .err()
+                .expect("nothing listens");
             assert!(e.to_string().contains("stale"), "{e}");
             let l = bind(&cli, "x.sock").expect("a stale file is replaced");
             let c = connect(&cli, "x.sock").await;
@@ -374,7 +415,9 @@ mod tests {
         let cli = scratch("live").join("cli");
         rt().block_on(async {
             let _l = bind(&cli, "x.sock").unwrap();
-            let e = bind(&cli, "x.sock").err().expect("another process serves it");
+            let e = bind(&cli, "x.sock")
+                .err()
+                .expect("another process serves it");
             assert_eq!(e.kind(), io::ErrorKind::AddrInUse, "{e}");
         });
         close(&cli, "x.sock");

@@ -10,12 +10,17 @@ use crate::declared::IdOrName;
 
 /// Is `verb` one the kernel answers itself (the declared kernel verbs).
 pub(super) fn is_kernel_verb(verb: &str) -> bool {
-    crate::declared::kernel::VERBS.iter().any(|v| v.name == verb)
+    crate::declared::kernel::VERBS
+        .iter()
+        .any(|v| v.name == verb)
 }
 
 /// `Err` is a RAISE the verb emulates (a store read that failed, an
 /// `int()` that threw) — settled `failed`, out of band; `Ok` is the reply.
-pub(super) async fn handle_kernel_verb(kernel: &Arc<Kernel>, payload: &Value) -> Result<Value, Value> {
+pub(super) async fn handle_kernel_verb(
+    kernel: &Arc<Kernel>,
+    payload: &Value,
+) -> Result<Value, Value> {
     use crate::declared::kernel::Call as K;
     // The kernel is the agent of its own verbs: the shared entry checks the call
     // against the declaration; the typed call is the exhaustive list it answers.
@@ -73,7 +78,10 @@ pub(super) async fn handle_kernel_verb(kernel: &Arc<Kernel>, payload: &Value) ->
             }
             let k = Arc::clone(kernel);
             let name = args.id.clone();
-            let (source, ratatui) = tokio::task::spawn_blocking(move || (k.renderer_of(&name), k.ratatui_of(&name))).await.unwrap_or((None, None));
+            let (source, ratatui) =
+                tokio::task::spawn_blocking(move || (k.renderer_of(&name), k.ratatui_of(&name)))
+                    .await
+                    .unwrap_or((None, None));
             json!({"id": args.id, "source": source, "ratatui": ratatui})
         }
         // The live TASK TABLE: one row per in-flight dispatch, `parent` chaining
@@ -186,7 +194,11 @@ fn visible_tasks(kernel: &Arc<Kernel>, viewer: Option<&AgentId>) -> Vec<Value> {
         .filter_map(|r| r.get("id").and_then(Value::as_i64))
         .collect();
     rows.into_iter()
-        .filter(|r| r.get("id").and_then(Value::as_i64).is_some_and(|n| ids.contains(&n)))
+        .filter(|r| {
+            r.get("id")
+                .and_then(Value::as_i64)
+                .is_some_and(|n| ids.contains(&n))
+        })
         .map(|mut r| {
             let hidden = r
                 .get("parent")
@@ -250,7 +262,11 @@ fn refused_key(
         let by_line = if own {
             !NEVER_OWN.contains(&k.as_str())
         } else {
-            kernel.allowed(caller, &crate::authz::solver::Act::Update(k.clone()), target)
+            kernel.allowed(
+                caller,
+                &crate::authz::solver::Act::Update(k.clone()),
+                target,
+            )
         };
         if !by_line {
             Some((k, Why::Line))
@@ -263,35 +279,37 @@ fn refused_key(
     let key = fantastic_bundle::quote_str(k);
     let t = fantastic_bundle::quote_str(target.id.as_str());
     let seen = || kernel.covers(caller, &target.id);
-    Some(if crate::authz::solver::STRUCTURE.contains(&k.as_str()) && seen() {
-        crate::refusal::not_allowed(
-            k,
-            crate::refusal::text("update_agent.structure", &[("key", &key)]),
-            crate::refusal::text("update_agent.structure.hint", &[]),
-        )
-    } else if matches!(why, Why::Forced) && seen() {
-        crate::refusal::not_allowed(
-            k,
-            crate::refusal::text("update_agent.forced", &[("key", &key), ("t", &t)]),
-            crate::refusal::text("update_agent.forced.hint", &[]),
-        )
-    } else if own && k == "can" {
-        crate::refusal::not_allowed(
-            k,
-            crate::refusal::text("update_agent.own_can", &[]),
-            crate::refusal::text("update_agent.own_can.hint", &[]),
-        )
-    } else if own {
-        crate::refusal::not_allowed(
-            k,
-            crate::refusal::text("update_agent.own", &[("key", &key)]),
-            crate::refusal::text("update_agent.own.hint", &[]),
-        )
-    } else {
-        kernel.lacks(caller, &target.id, target.id.as_str(), k, || {
-            crate::refusal::text("gate.lacks.update_key", &[("key", &key)])
-        })
-    })
+    Some(
+        if crate::authz::solver::STRUCTURE.contains(&k.as_str()) && seen() {
+            crate::refusal::not_allowed(
+                k,
+                crate::refusal::text("update_agent.structure", &[("key", &key)]),
+                crate::refusal::text("update_agent.structure.hint", &[]),
+            )
+        } else if matches!(why, Why::Forced) && seen() {
+            crate::refusal::not_allowed(
+                k,
+                crate::refusal::text("update_agent.forced", &[("key", &key), ("t", &t)]),
+                crate::refusal::text("update_agent.forced.hint", &[]),
+            )
+        } else if own && k == "can" {
+            crate::refusal::not_allowed(
+                k,
+                crate::refusal::text("update_agent.own_can", &[]),
+                crate::refusal::text("update_agent.own_can.hint", &[]),
+            )
+        } else if own {
+            crate::refusal::not_allowed(
+                k,
+                crate::refusal::text("update_agent.own", &[("key", &key)]),
+                crate::refusal::text("update_agent.own.hint", &[]),
+            )
+        } else {
+            kernel.lacks(caller, &target.id, target.id.as_str(), k, || {
+                crate::refusal::text("gate.lacks.update_key", &[("key", &key)])
+            })
+        },
+    )
 }
 
 /// Why a key of an `update_agent` patch is refused.
@@ -424,15 +442,24 @@ async fn update_agent(kernel: &Arc<Kernel>, args: crate::declared::kernel::Updat
     let mut patch = patch;
     if let Some(new) = patch.get("can").cloned() {
         if origin.is_some() {
-            if let Err(why) =
-                crate::authz::glue::check_live(kernel, id.as_str(), target.parent_id.as_ref(), &new, None)
-            {
+            if let Err(why) = crate::authz::glue::check_live(
+                kernel,
+                id.as_str(),
+                target.parent_id.as_ref(),
+                &new,
+                None,
+            ) {
                 let mut r = crate::refusal::refusal(crate::refusal::NOT_ALLOWED, why);
                 crate::refusal::with(&mut r, "arg", json!("can"));
                 return r;
             }
         } else {
-            let live = crate::authz::glue::within_cap(kernel, id.as_str(), target.parent_id.as_ref(), &new);
+            let live = crate::authz::glue::within_cap(
+                kernel,
+                id.as_str(),
+                target.parent_id.as_ref(),
+                &new,
+            );
             patch.insert("can".to_string(), live);
         }
     }

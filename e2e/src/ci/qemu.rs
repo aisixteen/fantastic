@@ -55,7 +55,9 @@ pub fn b64_encode(data: &[u8]) -> String {
     const T: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut out = String::new();
     for ch in data.chunks(3) {
-        let n = (u32::from(ch[0]) << 16) | (u32::from(*ch.get(1).unwrap_or(&0)) << 8) | u32::from(*ch.get(2).unwrap_or(&0));
+        let n = (u32::from(ch[0]) << 16)
+            | (u32::from(*ch.get(1).unwrap_or(&0)) << 8)
+            | u32::from(*ch.get(2).unwrap_or(&0));
         for i in 0..4 {
             if i <= ch.len() {
                 out.push(T[((n >> (18 - 6 * i)) & 63) as usize] as char);
@@ -101,7 +103,10 @@ pub fn parse_ppm(data: &[u8]) -> Result<(usize, usize, Vec<u8>), String> {
     }
     let num = |t: &[u8]| text(t).parse::<i64>();
     let (Ok(width), Ok(height), Ok(top)) = (num(tokens[1]), num(tokens[2]), num(tokens[3])) else {
-        return Err(format!("ppm: bad header {:?}", tokens.iter().map(|t| text(t)).collect::<Vec<_>>()));
+        return Err(format!(
+            "ppm: bad header {:?}",
+            tokens.iter().map(|t| text(t)).collect::<Vec<_>>()
+        ));
     };
     if width <= 0 || height <= 0 {
         return Err(format!("ppm: size {width}x{height}"));
@@ -113,7 +118,11 @@ pub fn parse_ppm(data: &[u8]) -> Result<(usize, usize, Vec<u8>), String> {
     let pixels = data.get(pos..).unwrap_or(&[]);
     let (w, h) = (width as usize, height as usize);
     if pixels.len() != w * h * 3 {
-        return Err(format!("ppm: {} pixel bytes, {w}x{h} needs {}", pixels.len(), w * h * 3));
+        return Err(format!(
+            "ppm: {} pixel bytes, {w}x{h} needs {}",
+            pixels.len(),
+            w * h * 3
+        ));
     }
     Ok((w, h, pixels.to_vec()))
 }
@@ -124,8 +133,20 @@ pub fn parse_ppm(data: &[u8]) -> Result<(usize, usize, Vec<u8>), String> {
 /// An unknown arch.
 pub fn audio_argv(arch: &str) -> Result<Vec<String>, String> {
     let v: &[&str] = match arch {
-        "x86-64" => &["-audiodev", "none,id=snd0", "-device", "intel-hda", "-device", "hda-duplex,audiodev=snd0"],
-        "arm64" => &["-audiodev", "none,id=snd0", "-device", "virtio-sound-pci,audiodev=snd0"],
+        "x86-64" => &[
+            "-audiodev",
+            "none,id=snd0",
+            "-device",
+            "intel-hda",
+            "-device",
+            "hda-duplex,audiodev=snd0",
+        ],
+        "arm64" => &[
+            "-audiodev",
+            "none,id=snd0",
+            "-device",
+            "virtio-sound-pci,audiodev=snd0",
+        ],
         _ => return Err(format!("unknown arch {arch:?}")),
     };
     Ok(v.iter().map(ToString::to_string).collect())
@@ -143,32 +164,74 @@ pub fn qemu_argv(arch: &str, image: &Path, out: &Path, audio: bool) -> Result<Ve
     let (qmp, qga) = (out.join("qmp.sock"), out.join("qga.sock"));
     let mut argv: Vec<String> = match arch {
         "x86-64" => vec![
-            s("qemu-system-x86_64"), s("-machine"), s("q35,accel=kvm:tcg"), s("-cpu"), s("max"),
-            s("-drive"), s("if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd"),
-            s("-drive"), format!("if=pflash,format=raw,file={}", out.join("OVMF_VARS_4M.fd").display()),
-            s("-device"), s("virtio-vga"),
-            s("-device"), s("qemu-xhci"), s("-device"), s("usb-kbd"), s("-device"), s("usb-tablet"),
+            s("qemu-system-x86_64"),
+            s("-machine"),
+            s("q35,accel=kvm:tcg"),
+            s("-cpu"),
+            s("max"),
+            s("-drive"),
+            s("if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd"),
+            s("-drive"),
+            format!(
+                "if=pflash,format=raw,file={}",
+                out.join("OVMF_VARS_4M.fd").display()
+            ),
+            s("-device"),
+            s("virtio-vga"),
+            s("-device"),
+            s("qemu-xhci"),
+            s("-device"),
+            s("usb-kbd"),
+            s("-device"),
+            s("usb-tablet"),
         ],
         "arm64" => vec![
-            s("qemu-system-aarch64"), s("-machine"), s("virt,accel=kvm:tcg"), s("-cpu"), s("max"),
-            s("-drive"), s("if=pflash,format=raw,readonly=on,file=/usr/share/AAVMF/AAVMF_CODE.fd"),
-            s("-drive"), format!("if=pflash,format=raw,file={}", out.join("AAVMF_VARS.fd").display()),
-            s("-device"), s("virtio-gpu-pci"),
-            s("-device"), s("virtio-keyboard-pci"), s("-device"), s("virtio-tablet-pci"),
+            s("qemu-system-aarch64"),
+            s("-machine"),
+            s("virt,accel=kvm:tcg"),
+            s("-cpu"),
+            s("max"),
+            s("-drive"),
+            s("if=pflash,format=raw,readonly=on,file=/usr/share/AAVMF/AAVMF_CODE.fd"),
+            s("-drive"),
+            format!(
+                "if=pflash,format=raw,file={}",
+                out.join("AAVMF_VARS.fd").display()
+            ),
+            s("-device"),
+            s("virtio-gpu-pci"),
+            s("-device"),
+            s("virtio-keyboard-pci"),
+            s("-device"),
+            s("virtio-tablet-pci"),
         ],
         _ => return Err(format!("unknown arch {arch:?}")),
     };
-    let fwd: Vec<String> = [HOME_FORWARD, SYSTEM_FORWARD].iter().map(|p| format!("hostfwd=tcp:127.0.0.1:{p}-:{p}")).collect();
+    let fwd: Vec<String> = [HOME_FORWARD, SYSTEM_FORWARD]
+        .iter()
+        .map(|p| format!("hostfwd=tcp:127.0.0.1:{p}-:{p}"))
+        .collect();
     argv.extend([
-        s("-smp"), s("2"), s("-m"), s("4096"),
-        s("-drive"), format!("if=virtio,format=raw,file={},snapshot=on", image.display()),
-        s("-display"), s("none"),
-        s("-nic"), format!("user,model=virtio-net-pci,{}", fwd.join(",")),
-        s("-qmp"), format!("unix:{},server=on,wait=off", qmp.display()),
-        s("-chardev"), format!("socket,id=qga0,path={},server=on,wait=off", qga.display()),
-        s("-device"), s("virtio-serial-pci"),
-        s("-device"), s("virtserialport,chardev=qga0,name=org.qemu.guest_agent.0"),
-        s("-serial"), format!("file:{}", out.join("serial.log").display()),
+        s("-smp"),
+        s("2"),
+        s("-m"),
+        s("4096"),
+        s("-drive"),
+        format!("if=virtio,format=raw,file={},snapshot=on", image.display()),
+        s("-display"),
+        s("none"),
+        s("-nic"),
+        format!("user,model=virtio-net-pci,{}", fwd.join(",")),
+        s("-qmp"),
+        format!("unix:{},server=on,wait=off", qmp.display()),
+        s("-chardev"),
+        format!("socket,id=qga0,path={},server=on,wait=off", qga.display()),
+        s("-device"),
+        s("virtio-serial-pci"),
+        s("-device"),
+        s("virtserialport,chardev=qga0,name=org.qemu.guest_agent.0"),
+        s("-serial"),
+        format!("file:{}", out.join("serial.log").display()),
     ]);
     if audio {
         argv.extend(audio_argv(arch)?);
@@ -179,7 +242,11 @@ pub fn qemu_argv(arch: &str, image: &Path, out: &Path, audio: bool) -> Result<Ve
 /// The firmware's variable store QEMU writes to (copied into --out).
 #[must_use]
 pub fn vars_firmware(arch: &str) -> PathBuf {
-    PathBuf::from(if arch == "x86-64" { "/usr/share/OVMF/OVMF_VARS_4M.fd" } else { "/usr/share/AAVMF/AAVMF_VARS.fd" })
+    PathBuf::from(if arch == "x86-64" {
+        "/usr/share/OVMF/OVMF_VARS_4M.fd"
+    } else {
+        "/usr/share/AAVMF/AAVMF_VARS.fd"
+    })
 }
 
 // ── the channels ─────────────────────────────────────────────────────────────
@@ -216,7 +283,13 @@ impl Chan {
                         if n > 0 {
                             // SAFETY: a plain setsockopt on a socket this function owns.
                             unsafe {
-                                libc::setsockopt(sock.as_raw_fd(), libc::SOL_SOCKET, libc::SO_SNDBUF, std::ptr::addr_of!(n).cast(), 4);
+                                libc::setsockopt(
+                                    sock.as_raw_fd(),
+                                    libc::SOL_SOCKET,
+                                    libc::SO_SNDBUF,
+                                    std::ptr::addr_of!(n).cast(),
+                                    4,
+                                );
                             }
                         }
                     }
@@ -224,7 +297,9 @@ impl Chan {
                 }
                 Err(e) => {
                     if Instant::now() > end {
-                        let name = path.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+                        let name = path
+                            .file_name()
+                            .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
                         return Err(fail!("{name}: not connectable within {wait} s: {e}"));
                     }
                     // NO EVENT: the guest's socket opens with no notice to the host
@@ -237,11 +312,18 @@ impl Chan {
     /// A channel on a stream already connected.
     #[must_use]
     pub fn from_stream(path: &Path, sock: UnixStream, alive: AliveFn) -> Self {
-        Self { path: path.to_path_buf(), alive, buf: Vec::new(), sock }
+        Self {
+            path: path.to_path_buf(),
+            alive,
+            buf: Vec::new(),
+            sock,
+        }
     }
 
     fn name(&self) -> String {
-        self.path.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned())
+        self.path
+            .file_name()
+            .map_or_else(String::new, |n| n.to_string_lossy().into_owned())
     }
 
     /// Send one object, as one line (its own bound of 30 s).
@@ -264,7 +346,11 @@ impl Chan {
     #[must_use]
     pub fn writable(&self) -> bool {
         use std::os::fd::AsRawFd;
-        let mut p = libc::pollfd { fd: self.sock.as_raw_fd(), events: libc::POLLOUT, revents: 0 };
+        let mut p = libc::pollfd {
+            fd: self.sock.as_raw_fd(),
+            events: libc::POLLOUT,
+            revents: 0,
+        };
         // SAFETY: one valid pollfd, and a zero timeout: poll only reads the fd's state.
         let n = unsafe { libc::poll(&mut p, 1, 0) };
         n > 0 && p.revents & libc::POLLOUT != 0
@@ -320,13 +406,24 @@ pub trait Guest: Watch {
     async fn screendump(&self, name: &str) -> Res<(usize, usize, Vec<u8>)>;
 
     /// A call to `home` the way a page makes one: through `user`, over the home's forward.
-    async fn home_call(&self, port: u16, payload: Value) -> Result<Value, super::kclient::CallError> {
+    async fn home_call(
+        &self,
+        port: u16,
+        payload: Value,
+    ) -> Result<Value, super::kclient::CallError> {
         super::kclient::forward_call(port, "home", payload, 10.0, HOME_FORWARD, None, None).await
     }
 
     /// A call to agent `target` of the system canvas, through its `user`, over the system forward.
-    async fn sys_call(&self, port: u16, target: &str, payload: Value, timeout: f64) -> Result<Value, super::kclient::CallError> {
-        super::kclient::forward_call(port, target, payload, timeout, SYSTEM_FORWARD, None, None).await
+    async fn sys_call(
+        &self,
+        port: u16,
+        target: &str,
+        payload: Value,
+        timeout: f64,
+    ) -> Result<Value, super::kclient::CallError> {
+        super::kclient::forward_call(port, target, payload, timeout, SYSTEM_FORWARD, None, None)
+            .await
     }
 
     /// `path` through the home's forward: 200 with `marker` in the body.
@@ -338,7 +435,11 @@ pub trait Guest: Watch {
     async fn sh(&self, script: &str, timeout: f64) -> Res<String> {
         let (code, out, err) = self.ga_run(&["/bin/sh", "-c", script], timeout).await?;
         if code != 0 {
-            return Err(fail!("guest `{script}` exited {code}: {} {}", out.trim(), err.trim()));
+            return Err(fail!(
+                "guest `{script}` exited {code}: {} {}",
+                out.trim(),
+                err.trim()
+            ));
         }
         Ok(out)
     }
@@ -353,9 +454,20 @@ pub trait Guest: Watch {
         if let Some(pid) = old {
             self.sh(&format!("kill {pid}"), 60.0).await?;
         }
-        let pid = self.ga_spawn(&["/usr/bin/socat", &format!("TCP-LISTEN:{via},fork,reuseaddr"), &format!("TCP:127.0.0.1:{port}")]).await?;
-        self.forwarders().lock().expect("forwarders").insert(via, pid);
-        log(&format!("forwarder: host 127.0.0.1:{via} -> guest 127.0.0.1:{port} (socat pid {pid})"));
+        let pid = self
+            .ga_spawn(&[
+                "/usr/bin/socat",
+                &format!("TCP-LISTEN:{via},fork,reuseaddr"),
+                &format!("TCP:127.0.0.1:{port}"),
+            ])
+            .await?;
+        self.forwarders()
+            .lock()
+            .expect("forwarders")
+            .insert(via, pid);
+        log(&format!(
+            "forwarder: host 127.0.0.1:{via} -> guest 127.0.0.1:{port} (socat pid {pid})"
+        ));
         Ok(())
     }
 }
@@ -391,7 +503,12 @@ fn alive_of(proc: &Arc<Mutex<Option<tokio::process::Child>>>, out: &Path) -> Res
     let mut g = proc.lock().expect("qemu");
     if let Some(c) = g.as_mut() {
         if let Ok(Some(st)) = c.try_wait() {
-            return Err(fail!("qemu exited with {}; serial.log ends:\n{}", st.code().map_or_else(|| "a signal".to_string(), |c| c.to_string()), serial_tail_of(out, 40)));
+            return Err(fail!(
+                "qemu exited with {}; serial.log ends:\n{}",
+                st.code()
+                    .map_or_else(|| "a signal".to_string(), |c| c.to_string()),
+                serial_tail_of(out, 40)
+            ));
         }
     }
     Ok(())
@@ -457,7 +574,14 @@ impl Vm {
 
     /// QMP `quit`, then reap QEMU (killed only if it does not go).
     pub async fn quit(&self) {
-        let running = matches!(self.proc.lock().expect("qemu").as_mut().map(tokio::process::Child::try_wait), Some(Ok(None)));
+        let running = matches!(
+            self.proc
+                .lock()
+                .expect("qemu")
+                .as_mut()
+                .map(tokio::process::Child::try_wait),
+            Some(Ok(None))
+        );
         if !running {
             return;
         }
@@ -466,7 +590,10 @@ impl Vm {
         }
         let child = self.proc.lock().expect("qemu").take();
         if let Some(mut c) = child {
-            if tokio::time::timeout(Duration::from_secs(30), c.wait()).await.is_err() {
+            if tokio::time::timeout(Duration::from_secs(30), c.wait())
+                .await
+                .is_err()
+            {
                 log("qemu did not exit within 30 s of quit: killing it");
                 let _ = c.kill().await;
             }
@@ -481,7 +608,10 @@ impl Vm {
         let mut g = self.qmp.lock().await;
         if g.is_none() {
             let mut ch = Chan::connect(&self.out.join("qmp.sock"), 30.0, self.alive_fn()).await?;
-            if ch.recv(10.0).await?.is_none_or(|m| m.get("QMP").is_none_or(|q| q.is_null() || q == &json!(false))) {
+            if ch.recv(10.0).await?.is_none_or(|m| {
+                m.get("QMP")
+                    .is_none_or(|q| q.is_null() || q == &json!(false))
+            }) {
                 return Err(fail!("qmp: no greeting"));
             }
             ch.send(&json!({"execute": "qmp_capabilities"})).await?;
@@ -501,7 +631,9 @@ impl Vm {
         let end = Instant::now() + Duration::from_secs_f64(self.reply_wait);
         while Instant::now() < end {
             self.alive()?;
-            let Some(m) = ch.recv(1.0).await? else { continue };
+            let Some(m) = ch.recv(1.0).await? else {
+                continue;
+            };
             if m.get("event").is_some() {
                 continue; // asynchronous events are not replies
             }
@@ -510,7 +642,10 @@ impl Vm {
             }
             return Ok(m.get("return").cloned().unwrap_or(Value::Null));
         }
-        Err(fail!("qmp {command}: no reply within {} s", self.reply_wait))
+        Err(fail!(
+            "qmp {command}: no reply within {} s",
+            self.reply_wait
+        ))
     }
 
     /// `guest-sync` every `sync_every` s until the reply carries our id. A sync is sent
@@ -529,18 +664,28 @@ impl Vm {
             self.alive()?;
             if ch.writable() {
                 counter += 1;
-                let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| i64::from(d.subsec_nanos()));
+                let nanos = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map_or(0, |d| i64::from(d.subsec_nanos()));
                 let id = (nanos.wrapping_mul(2_654_435_761).wrapping_add(counter)) & 0x7fff_ffff;
                 // a send that does not go through (a full buffer) is "not yet", not an abort
                 let frame = json!({"execute": "guest-sync", "arguments": {"id": id}});
-                match tokio::time::timeout(Duration::from_secs_f64(self.sync_every.max(0.5)), ch.send(&frame)).await {
+                match tokio::time::timeout(
+                    Duration::from_secs_f64(self.sync_every.max(0.5)),
+                    ch.send(&frame),
+                )
+                .await
+                {
                     Ok(Ok(())) => n = Some(id),
                     _ => log("guest agent: a sync did not go through yet"),
                 }
             }
             let end_try = Instant::now() + Duration::from_secs_f64(self.sync_every);
             while Instant::now() < end_try {
-                let left = end_try.saturating_duration_since(Instant::now()).as_secs_f64().max(0.1);
+                let left = end_try
+                    .saturating_duration_since(Instant::now())
+                    .as_secs_f64()
+                    .max(0.1);
                 if let Some(m) = ch.recv(left).await? {
                     if n.is_some() && m.get("return").and_then(Value::as_i64) == n {
                         *self.qga.lock().await = Some(ch);
@@ -549,7 +694,10 @@ impl Vm {
                 }
             }
         }
-        Err(fail!("the guest agent did not answer within {timeout} s; serial.log ends:\n{}", self.serial_tail(40)))
+        Err(fail!(
+            "the guest agent did not answer within {timeout} s; serial.log ends:\n{}",
+            self.serial_tail(40)
+        ))
     }
 
     async fn ga(&self, command: &str, arguments: Value) -> Res<Value> {
@@ -557,9 +705,13 @@ impl Vm {
         let Some(ch) = g.as_mut() else {
             return Err(fail!("the guest agent is not connected"));
         };
-        ch.send(&json!({"execute": command, "arguments": arguments})).await?;
+        ch.send(&json!({"execute": command, "arguments": arguments}))
+            .await?;
         let Some(m) = ch.recv(self.reply_wait).await? else {
-            return Err(fail!("guest agent {command}: no reply within {} s", self.reply_wait));
+            return Err(fail!(
+                "guest agent {command}: no reply within {} s",
+                self.reply_wait
+            ));
         };
         if let Some(e) = m.get("error") {
             return Err(fail!("guest agent {command}: {e}"));
@@ -577,15 +729,28 @@ impl Watch for Vm {
 
 impl Guest for Vm {
     async fn ga_run(&self, argv: &[&str], timeout: f64) -> Res<(i64, String, String)> {
-        let r = self.ga("guest-exec", json!({"path": argv[0], "arg": &argv[1..], "capture-output": true})).await?;
+        let r = self
+            .ga(
+                "guest-exec",
+                json!({"path": argv[0], "arg": &argv[1..], "capture-output": true}),
+            )
+            .await?;
         let pid = r["pid"].clone();
         let end = Instant::now() + Duration::from_secs_f64(timeout);
         while Instant::now() < end {
             self.alive()?;
             let st = self.ga("guest-exec-status", json!({"pid": pid})).await?;
             if st["exited"].as_bool().unwrap_or(false) {
-                let code = st.get("exitcode").and_then(Value::as_i64).unwrap_or_else(|| -st.get("signal").and_then(Value::as_i64).unwrap_or(1));
-                let dec = |k: &str| String::from_utf8_lossy(&b64_decode(st[k].as_str().unwrap_or("")).unwrap_or_default()).into_owned();
+                let code = st
+                    .get("exitcode")
+                    .and_then(Value::as_i64)
+                    .unwrap_or_else(|| -st.get("signal").and_then(Value::as_i64).unwrap_or(1));
+                let dec = |k: &str| {
+                    String::from_utf8_lossy(
+                        &b64_decode(st[k].as_str().unwrap_or("")).unwrap_or_default(),
+                    )
+                    .into_owned()
+                };
                 return Ok((code, dec("out-data"), dec("err-data")));
             }
             // NO EVENT: the guest agent's exec status is read by asking; it pushes nothing
@@ -595,8 +760,15 @@ impl Guest for Vm {
     }
 
     async fn ga_spawn(&self, argv: &[&str]) -> Res<u64> {
-        let r = self.ga("guest-exec", json!({"path": argv[0], "arg": &argv[1..], "capture-output": false})).await?;
-        r["pid"].as_u64().ok_or_else(|| fail!("guest-exec answered {r}, not a pid"))
+        let r = self
+            .ga(
+                "guest-exec",
+                json!({"path": argv[0], "arg": &argv[1..], "capture-output": false}),
+            )
+            .await?;
+        r["pid"]
+            .as_u64()
+            .ok_or_else(|| fail!("guest-exec answered {r}, not a pid"))
     }
 
     fn forwarders(&self) -> &Mutex<HashMap<u16, u64>> {
@@ -604,13 +776,22 @@ impl Guest for Vm {
     }
 
     async fn send_keys(&self, qcodes: &[&str]) -> Res<()> {
-        let keys: Vec<Value> = qcodes.iter().map(|q| json!({"type": "qcode", "data": q})).collect();
-        self.qmp_call("send-key", Some(json!({"keys": keys}))).await.map(|_| ())
+        let keys: Vec<Value> = qcodes
+            .iter()
+            .map(|q| json!({"type": "qcode", "data": q}))
+            .collect();
+        self.qmp_call("send-key", Some(json!({"keys": keys})))
+            .await
+            .map(|_| ())
     }
 
     async fn screendump(&self, name: &str) -> Res<(usize, usize, Vec<u8>)> {
         let ppm = self.out.join(format!("{name}.ppm"));
-        self.qmp_call("screendump", Some(json!({"filename": ppm.to_string_lossy()}))).await?;
+        self.qmp_call(
+            "screendump",
+            Some(json!({"filename": ppm.to_string_lossy()})),
+        )
+        .await?;
         self.qmp_call("screendump", Some(json!({"filename": self.out.join(format!("{name}.png")).to_string_lossy(), "format": "png"}))).await?;
         let bytes = std::fs::read(&ppm).map_err(|e| fail!("{name}.ppm: {e}"))?;
         parse_ppm(&bytes).map_err(|e| fail!("{name}.ppm: {e}"))
@@ -638,7 +819,11 @@ pub(crate) mod stub {
 
     impl FakeGuest {
         pub fn new() -> Self {
-            Self { events: Mutex::default(), next_pid: Mutex::new(100), forwarders: Mutex::default() }
+            Self {
+                events: Mutex::default(),
+                next_pid: Mutex::new(100),
+                forwarders: Mutex::default(),
+            }
         }
     }
 
@@ -650,14 +835,20 @@ pub(crate) mod stub {
 
     impl Guest for FakeGuest {
         async fn ga_run(&self, argv: &[&str], _timeout: f64) -> Res<(i64, String, String)> {
-            self.events.lock().unwrap().push(Event::Sh(argv.last().unwrap_or(&"").to_string()));
+            self.events
+                .lock()
+                .unwrap()
+                .push(Event::Sh(argv.last().unwrap_or(&"").to_string()));
             Ok((0, String::new(), String::new()))
         }
 
         async fn ga_spawn(&self, argv: &[&str]) -> Res<u64> {
             let mut n = self.next_pid.lock().unwrap();
             *n += 1;
-            self.events.lock().unwrap().push(Event::Spawn(argv.iter().map(ToString::to_string).collect(), *n));
+            self.events.lock().unwrap().push(Event::Spawn(
+                argv.iter().map(ToString::to_string).collect(),
+                *n,
+            ));
             Ok(*n)
         }
 
@@ -694,9 +885,16 @@ mod tests {
         let px: Vec<u8> = (0..12).collect();
         assert_eq!(parse_ppm(&ppm(2, 2, &px, b"P6\n")).unwrap(), (2, 2, px));
         let px = vec![1, 2, 3];
-        assert_eq!(parse_ppm(&ppm(1, 1, &px, b"P6\n# made by qemu\n")).unwrap(), (1, 1, px));
+        assert_eq!(
+            parse_ppm(&ppm(1, 1, &px, b"P6\n# made by qemu\n")).unwrap(),
+            (1, 1, px)
+        );
         let px = b"\n\n\n \x00 ".to_vec();
-        assert_eq!(parse_ppm(&ppm(2, 1, &px, b"P6\n")).unwrap(), (2, 1, px), "pixel bytes that look like whitespace are pixels");
+        assert_eq!(
+            parse_ppm(&ppm(2, 1, &px, b"P6\n")).unwrap(),
+            (2, 1, px),
+            "pixel bytes that look like whitespace are pixels"
+        );
     }
 
     #[test]
@@ -705,7 +903,10 @@ mod tests {
             (b"P5\n1 1\n255\n\x00".to_vec(), "magic"),
             (ppm(1, 1, &[0, 0], b"P6\n"), "short"),
             (ppm(1, 1, &[0; 6], b"P6\n"), "long"),
-            ([b"P6\n1 1\n65535\n".to_vec(), vec![0; 6]].concat(), "maxval"),
+            (
+                [b"P6\n1 1\n65535\n".to_vec(), vec![0; 6]].concat(),
+                "maxval",
+            ),
             (b"P6\n0 1\n255\n".to_vec(), "size"),
             (b"P6\n1".to_vec(), "truncated"),
             (b"P6\nx 1\n255\n\x00\x00\x00".to_vec(), "not a number"),
@@ -716,14 +917,26 @@ mod tests {
     }
 
     fn argv(arch: &str) -> Vec<String> {
-        qemu_argv(arch, Path::new("/img/fantastic-os.raw"), Path::new("/out"), false).unwrap()
+        qemu_argv(
+            arch,
+            Path::new("/img/fantastic-os.raw"),
+            Path::new("/out"),
+            false,
+        )
+        .unwrap()
     }
 
     #[test]
     fn the_x86_command_line() {
         let a = argv("x86-64");
         assert_eq!(a[0], "qemu-system-x86_64");
-        for want in ["q35,accel=kvm:tcg", "if=virtio,format=raw,file=/img/fantastic-os.raw,snapshot=on", "if=pflash,format=raw,file=/out/OVMF_VARS_4M.fd", "virtio-vga", "usb-kbd"] {
+        for want in [
+            "q35,accel=kvm:tcg",
+            "if=virtio,format=raw,file=/img/fantastic-os.raw,snapshot=on",
+            "if=pflash,format=raw,file=/out/OVMF_VARS_4M.fd",
+            "virtio-vga",
+            "usb-kbd",
+        ] {
             assert!(a.contains(&want.to_string()), "{want}");
         }
     }
@@ -732,7 +945,12 @@ mod tests {
     fn the_arm64_command_line() {
         let a = argv("arm64");
         assert_eq!(a[0], "qemu-system-aarch64");
-        for want in ["virt,accel=kvm:tcg", "if=pflash,format=raw,file=/out/AAVMF_VARS.fd", "virtio-gpu-pci", "virtio-keyboard-pci"] {
+        for want in [
+            "virt,accel=kvm:tcg",
+            "if=pflash,format=raw,file=/out/AAVMF_VARS.fd",
+            "virtio-gpu-pci",
+            "virtio-keyboard-pci",
+        ] {
             assert!(a.contains(&want.to_string()), "{want}");
         }
         assert!(!a.contains(&"usb-kbd".to_string()));
@@ -746,10 +964,17 @@ mod tests {
                 let a = qemu_argv(arch, Path::new("/img/x.raw"), Path::new("/out"), audio).unwrap();
                 let nic = &a[a.iter().position(|x| x == "-nic").unwrap() + 1];
                 assert_eq!(nic, "user,model=virtio-net-pci,hostfwd=tcp:127.0.0.1:18765-:18765,hostfwd=tcp:127.0.0.1:18766-:18766", "{arch} {audio}");
-                for want in ["unix:/out/qmp.sock,server=on,wait=off", "socket,id=qga0,path=/out/qga.sock,server=on,wait=off", "file:/out/serial.log"] {
+                for want in [
+                    "unix:/out/qmp.sock,server=on,wait=off",
+                    "socket,id=qga0,path=/out/qga.sock,server=on,wait=off",
+                    "file:/out/serial.log",
+                ] {
                     assert!(a.contains(&want.to_string()), "{want}");
                 }
-                assert_eq!(a[a.iter().position(|x| x == "-display").unwrap() + 1], "none");
+                assert_eq!(
+                    a[a.iter().position(|x| x == "-display").unwrap() + 1],
+                    "none"
+                );
             }
         }
     }
@@ -759,14 +984,35 @@ mod tests {
         for arch in ["x86-64", "arm64"] {
             let a = argv(arch);
             assert!(!a.contains(&"-audiodev".to_string()));
-            assert!(!a.iter().any(|x| x.contains("hda") || x.contains("sound")), "{a:?}");
+            assert!(
+                !a.iter().any(|x| x.contains("hda") || x.contains("sound")),
+                "{a:?}"
+            );
         }
         let a = qemu_argv("x86-64", Path::new("/i"), Path::new("/o"), true).unwrap();
         let i = a.iter().position(|x| x == "-audiodev").unwrap();
-        assert_eq!(a[i..], ["-audiodev", "none,id=snd0", "-device", "intel-hda", "-device", "hda-duplex,audiodev=snd0"]);
+        assert_eq!(
+            a[i..],
+            [
+                "-audiodev",
+                "none,id=snd0",
+                "-device",
+                "intel-hda",
+                "-device",
+                "hda-duplex,audiodev=snd0"
+            ]
+        );
         let a = qemu_argv("arm64", Path::new("/i"), Path::new("/o"), true).unwrap();
         let i = a.iter().position(|x| x == "-audiodev").unwrap();
-        assert_eq!(a[i..], ["-audiodev", "none,id=snd0", "-device", "virtio-sound-pci,audiodev=snd0"]);
+        assert_eq!(
+            a[i..],
+            [
+                "-audiodev",
+                "none,id=snd0",
+                "-device",
+                "virtio-sound-pci,audiodev=snd0"
+            ]
+        );
         assert_eq!(a[0], "qemu-system-aarch64");
         assert!(!a.contains(&"intel-hda".to_string()));
     }
@@ -780,7 +1026,10 @@ mod tests {
 
     #[test]
     fn the_firmware_stores() {
-        assert_eq!(vars_firmware("x86-64").file_name().unwrap(), "OVMF_VARS_4M.fd");
+        assert_eq!(
+            vars_firmware("x86-64").file_name().unwrap(),
+            "OVMF_VARS_4M.fd"
+        );
         assert_eq!(vars_firmware("arm64").file_name().unwrap(), "AAVMF_VARS.fd");
     }
 
@@ -798,10 +1047,33 @@ mod tests {
     async fn a_forward_spawns_one_socat_per_via_with_the_exact_command() {
         let vm = FakeGuest::new();
         vm.forward(4242, SYSTEM_FORWARD).await.unwrap();
-        assert_eq!(*vm.events.lock().unwrap(), [Event::Spawn(vec!["/usr/bin/socat".into(), "TCP-LISTEN:18766,fork,reuseaddr".into(), "TCP:127.0.0.1:4242".into()], 101)]);
-        assert_eq!(*vm.forwarders().lock().unwrap(), HashMap::from([(18766, 101)]));
+        assert_eq!(
+            *vm.events.lock().unwrap(),
+            [Event::Spawn(
+                vec![
+                    "/usr/bin/socat".into(),
+                    "TCP-LISTEN:18766,fork,reuseaddr".into(),
+                    "TCP:127.0.0.1:4242".into()
+                ],
+                101
+            )]
+        );
+        assert_eq!(
+            *vm.forwarders().lock().unwrap(),
+            HashMap::from([(18766, 101)])
+        );
         vm.forward(5000, HOME_FORWARD).await.unwrap();
-        assert_eq!(vm.events.lock().unwrap().last().unwrap(), &Event::Spawn(vec!["/usr/bin/socat".into(), "TCP-LISTEN:18765,fork,reuseaddr".into(), "TCP:127.0.0.1:5000".into()], 102));
+        assert_eq!(
+            vm.events.lock().unwrap().last().unwrap(),
+            &Event::Spawn(
+                vec![
+                    "/usr/bin/socat".into(),
+                    "TCP-LISTEN:18765,fork,reuseaddr".into(),
+                    "TCP:127.0.0.1:5000".into()
+                ],
+                102
+            )
+        );
     }
 
     #[tokio::test]
@@ -810,11 +1082,21 @@ mod tests {
         vm.forward(4242, HOME_FORWARD).await.unwrap();
         vm.forward(4343, HOME_FORWARD).await.unwrap();
         let ev = vm.events.lock().unwrap().clone();
-        assert!(matches!((&ev[0], &ev[1], &ev[2]), (Event::Spawn(..), Event::Sh(_), Event::Spawn(..))), "the old one is killed before the new one listens: {ev:?}");
+        assert!(
+            matches!(
+                (&ev[0], &ev[1], &ev[2]),
+                (Event::Spawn(..), Event::Sh(_), Event::Spawn(..))
+            ),
+            "the old one is killed before the new one listens: {ev:?}"
+        );
         assert_eq!(ev[1], Event::Sh("kill 101".into()));
         let Event::Spawn(a, _) = &ev[2] else { panic!() };
         assert_eq!(a.last().unwrap(), "TCP:127.0.0.1:4343");
-        assert_eq!(*vm.forwarders().lock().unwrap(), HashMap::from([(18765, 102)]), "one socat for the via");
+        assert_eq!(
+            *vm.forwarders().lock().unwrap(),
+            HashMap::from([(18765, 102)]),
+            "one socat for the via"
+        );
     }
 
     #[tokio::test]
@@ -822,11 +1104,21 @@ mod tests {
         let vm = FakeGuest::new();
         vm.forward(4242, HOME_FORWARD).await.unwrap();
         vm.forward(4343, SYSTEM_FORWARD).await.unwrap();
-        assert_eq!(vm.events.lock().unwrap().len(), 2, "neither killed the other");
-        assert_eq!(*vm.forwarders().lock().unwrap(), HashMap::from([(18765, 101), (18766, 102)]));
+        assert_eq!(
+            vm.events.lock().unwrap().len(),
+            2,
+            "neither killed the other"
+        );
+        assert_eq!(
+            *vm.forwarders().lock().unwrap(),
+            HashMap::from([(18765, 101), (18766, 102)])
+        );
         vm.forward(4444, SYSTEM_FORWARD).await.unwrap();
         assert_eq!(vm.events.lock().unwrap()[2], Event::Sh("kill 102".into()));
-        assert_eq!(*vm.forwarders().lock().unwrap(), HashMap::from([(18765, 101), (18766, 103)]));
+        assert_eq!(
+            *vm.forwarders().lock().unwrap(),
+            HashMap::from([(18765, 101), (18766, 103)])
+        );
     }
 
     // ── the channels, against a fake agent on a unix socket ──────────────────
@@ -834,7 +1126,11 @@ mod tests {
     type Seen = Arc<Mutex<Vec<Value>>>;
 
     fn dir(name: &str) -> PathBuf {
-        let d = std::env::temp_dir().join(format!("qemu-{name}-{}-{:?}", std::process::id(), std::thread::current().id()));
+        let d = std::env::temp_dir().join(format!(
+            "qemu-{name}-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         d
@@ -902,7 +1198,9 @@ mod tests {
     }
 
     /// A guest agent: answers guest-sync, and each other command with `replies(m)` (None: silence).
-    fn guest_replies(replies: fn(&Value) -> Option<Value>) -> impl FnOnce(UnixStream, Seen) -> std::pin::Pin<Box<dyn Future<Output = ()> + Send>> {
+    fn guest_replies(
+        replies: fn(&Value) -> Option<Value>,
+    ) -> impl FnOnce(UnixStream, Seen) -> std::pin::Pin<Box<dyn Future<Output = ()> + Send>> {
         move |mut c, seen| {
             Box::pin(async move {
                 let mut buf = Vec::new();
@@ -928,7 +1226,13 @@ mod tests {
                     put(&mut c, json!({"event": "RESET"})).await; // asynchronous events are not replies
                     put(&mut c, json!({"return": {}})).await;
                 }
-                "bad" => put(&mut c, json!({"error": {"class": "GenericError", "desc": "nope"}})).await,
+                "bad" => {
+                    put(
+                        &mut c,
+                        json!({"error": {"class": "GenericError", "desc": "nope"}}),
+                    )
+                    .await
+                }
                 _ => put(&mut c, json!({"return": {}})).await,
             }
         }
@@ -948,10 +1252,26 @@ mod tests {
         vm.wait_agent(10.0).await.unwrap();
         let (code, out, err) = vm.ga_run(&["/bin/echo", "x", "y"], 60.0).await.unwrap();
         assert_eq!((code, out.as_str(), err.as_str()), (3, "out\n", "err\n"));
-        let exec = seen.lock().unwrap().iter().find(|m| m["execute"] == "guest-exec").cloned().unwrap();
-        assert_eq!(exec["arguments"], json!({"path": "/bin/echo", "arg": ["x", "y"], "capture-output": true}));
+        let exec = seen
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|m| m["execute"] == "guest-exec")
+            .cloned()
+            .unwrap();
+        assert_eq!(
+            exec["arguments"],
+            json!({"path": "/bin/echo", "arg": ["x", "y"], "capture-output": true})
+        );
         assert_eq!(vm.ga_spawn(&["/bin/sleep", "9"]).await.unwrap(), 77);
-        let spawn = seen.lock().unwrap().iter().rev().find(|m| m["execute"] == "guest-exec").cloned().unwrap();
+        let spawn = seen
+            .lock()
+            .unwrap()
+            .iter()
+            .rev()
+            .find(|m| m["execute"] == "guest-exec")
+            .cloned()
+            .unwrap();
         assert_eq!(spawn["arguments"]["capture-output"], json!(false));
         let _ = std::fs::remove_dir_all(&d);
     }
@@ -990,24 +1310,56 @@ mod tests {
             use std::os::fd::AsRawFd;
             let n: i32 = 1024;
             // SAFETY: a plain setsockopt on a socket this test owns.
-            unsafe { libc::setsockopt(a.as_raw_fd(), libc::SOL_SOCKET, libc::SO_SNDBUF, std::ptr::addr_of!(n).cast(), 4) };
+            unsafe {
+                libc::setsockopt(
+                    a.as_raw_fd(),
+                    libc::SOL_SOCKET,
+                    libc::SO_SNDBUF,
+                    std::ptr::addr_of!(n).cast(),
+                    4,
+                )
+            };
         }
         let ch = Chan::from_stream(Path::new("qga.sock"), a, Arc::new(|| Ok(())));
         assert!(ch.writable(), "an empty buffer takes a write");
         while ch.sock.try_write(&[b'x'; 512]).is_ok() {}
-        assert!(!ch.writable(), "a full buffer does not (whatever tokio cached)");
+        assert!(
+            !ch.writable(),
+            "a full buffer does not (whatever tokio cached)"
+        );
         let mut sink = vec![0u8; 1 << 20];
-        while tokio::time::timeout(Duration::from_millis(50), b.read(&mut sink)).await.is_ok_and(|r| r.is_ok_and(|n| n > 0)) {}
+        while tokio::time::timeout(Duration::from_millis(50), b.read(&mut sink))
+            .await
+            .is_ok_and(|r| r.is_ok_and(|n| n > 0))
+        {}
         assert!(ch.writable(), "drained, it does again");
     }
 
     #[test]
     fn the_vm_hands_its_command_line_to_the_process() {
-        let vm = Vm::new(Path::new("/img/fantastic-os.raw"), "arm64", Path::new("/out"));
-        assert_eq!(vm.argv(false).unwrap(), qemu_argv("arm64", Path::new("/img/fantastic-os.raw"), Path::new("/out"), false).unwrap());
-        assert!(vm.argv(true).unwrap().contains(&"virtio-sound-pci,audiodev=snd0".to_string()));
+        let vm = Vm::new(
+            Path::new("/img/fantastic-os.raw"),
+            "arm64",
+            Path::new("/out"),
+        );
+        assert_eq!(
+            vm.argv(false).unwrap(),
+            qemu_argv(
+                "arm64",
+                Path::new("/img/fantastic-os.raw"),
+                Path::new("/out"),
+                false
+            )
+            .unwrap()
+        );
+        assert!(vm
+            .argv(true)
+            .unwrap()
+            .contains(&"virtio-sound-pci,audiodev=snd0".to_string()));
         assert!(!vm.argv(false).unwrap().contains(&"-audiodev".to_string()));
-        assert!(Vm::new(Path::new("/i"), "riscv", Path::new("/o")).argv(false).is_err());
+        assert!(Vm::new(Path::new("/i"), "riscv", Path::new("/o"))
+            .argv(false)
+            .is_err());
     }
 
     #[tokio::test]
@@ -1027,9 +1379,17 @@ mod tests {
         let seen = fake(&d.join("qmp.sock"), qmp_server);
         let vm = vm(&d);
         vm.send_keys(&["ctrl", "0"]).await.unwrap();
-        let cmds: Vec<String> = seen.lock().unwrap().iter().map(|m| m["execute"].as_str().unwrap().to_string()).collect();
+        let cmds: Vec<String> = seen
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|m| m["execute"].as_str().unwrap().to_string())
+            .collect();
         assert_eq!(cmds, ["qmp_capabilities", "send-key"]);
-        assert_eq!(seen.lock().unwrap()[1]["arguments"], json!({"keys": [{"type": "qcode", "data": "ctrl"}, {"type": "qcode", "data": "0"}]}));
+        assert_eq!(
+            seen.lock().unwrap()[1]["arguments"],
+            json!({"keys": [{"type": "qcode", "data": "ctrl"}, {"type": "qcode", "data": "0"}]})
+        );
         let e = vm.qmp_call("bad", None).await.unwrap_err();
         assert!(e.0.contains("nope"), "{e}");
         let _ = std::fs::remove_dir_all(&d);
@@ -1047,7 +1407,10 @@ mod tests {
         let d = dir("gaerr");
         let vm = agent_vm(&d, |_| Some(json!({"error": {"desc": "denied"}}))).await;
         let e = vm.ga_run(&["/bin/true"], 60.0).await.unwrap_err();
-        assert!(e.0.starts_with("guest agent guest-exec: ") && e.0.contains("denied"), "{e}");
+        assert!(
+            e.0.starts_with("guest agent guest-exec: ") && e.0.contains("denied"),
+            "{e}"
+        );
         let _ = std::fs::remove_dir_all(&d);
     }
 
@@ -1057,20 +1420,33 @@ mod tests {
         let mut vm = agent_vm(&d, |_| None).await;
         vm.reply_wait = 0.3;
         let e = vm.ga_run(&["/bin/true"], 60.0).await.unwrap_err();
-        assert!(e.0.contains("guest agent guest-exec: no reply within 0.3 s"), "{e}");
+        assert!(
+            e.0.contains("guest agent guest-exec: no reply within 0.3 s"),
+            "{e}"
+        );
         let _ = std::fs::remove_dir_all(&d);
     }
 
     #[tokio::test]
     async fn the_guest_agent_not_connected() {
-        let e = vm(Path::new("/nowhere")).ga_run(&["/bin/true"], 60.0).await.unwrap_err();
+        let e = vm(Path::new("/nowhere"))
+            .ga_run(&["/bin/true"], 60.0)
+            .await
+            .unwrap_err();
         assert!(e.0.contains("the guest agent is not connected"), "{e}");
     }
 
     #[tokio::test]
     async fn a_run_that_never_finishes_fails_at_its_timeout() {
         let d = dir("never");
-        let vm = agent_vm(&d, |m| Some(if m["execute"] == "guest-exec" { json!({"return": {"pid": 5}}) } else { json!({"return": {"exited": false}}) })).await;
+        let vm = agent_vm(&d, |m| {
+            Some(if m["execute"] == "guest-exec" {
+                json!({"return": {"pid": 5}})
+            } else {
+                json!({"return": {"exited": false}})
+            })
+        })
+        .await;
         let e = vm.ga_run(&["/bin/sleep", "9"], 0.3).await.unwrap_err();
         assert!(e.0.contains("not finished within 0.3 s"), "{e}");
         let _ = std::fs::remove_dir_all(&d);
@@ -1079,15 +1455,27 @@ mod tests {
     #[tokio::test]
     async fn a_run_killed_by_a_signal_is_its_negative_number() {
         let d = dir("sig");
-        let vm = agent_vm(&d, |m| Some(if m["execute"] == "guest-exec" { json!({"return": {"pid": 5}}) } else { json!({"return": {"exited": true, "signal": 9}}) })).await;
-        assert_eq!(vm.ga_run(&["/bin/sleep", "9"], 60.0).await.unwrap(), (-9, String::new(), String::new()));
+        let vm = agent_vm(&d, |m| {
+            Some(if m["execute"] == "guest-exec" {
+                json!({"return": {"pid": 5}})
+            } else {
+                json!({"return": {"exited": true, "signal": 9}})
+            })
+        })
+        .await;
+        assert_eq!(
+            vm.ga_run(&["/bin/sleep", "9"], 60.0).await.unwrap(),
+            (-9, String::new(), String::new())
+        );
         let _ = std::fs::remove_dir_all(&d);
     }
 
     #[tokio::test]
     async fn qmp_without_a_greeting_fails() {
         let d = dir("nogreet");
-        fake(&d.join("qmp.sock"), |mut c, _| async move { put(&mut c, json!({"return": {}})).await });
+        fake(&d.join("qmp.sock"), |mut c, _| async move {
+            put(&mut c, json!({"return": {}})).await
+        });
         let e = vm(&d).qmp_call("query-status", None).await.unwrap_err();
         assert!(e.0.contains("qmp: no greeting"), "{e}");
         let _ = std::fs::remove_dir_all(&d);
@@ -1117,8 +1505,14 @@ mod tests {
     #[tokio::test]
     async fn a_channel_not_connectable() {
         let d = dir("missing");
-        let e = Chan::connect(&d.join("missing.sock"), 0.3, Arc::new(|| Ok(()))).await.err().unwrap();
-        assert!(e.0.contains("missing.sock: not connectable within 0.3 s"), "{e}");
+        let e = Chan::connect(&d.join("missing.sock"), 0.3, Arc::new(|| Ok(())))
+            .await
+            .err()
+            .unwrap();
+        assert!(
+            e.0.contains("missing.sock: not connectable within 0.3 s"),
+            "{e}"
+        );
         let _ = std::fs::remove_dir_all(&d);
     }
 
@@ -1134,8 +1528,10 @@ mod tests {
             peer.write_all(b"{\"retu").await.unwrap();
             // NOT A WAIT: the test peer splits its writes in time (the subject: framing across reads)
             tokio::time::sleep(Duration::from_millis(50)).await;
-            peer.write_all(b"rn\": 1}\n\n{\"return\": 2}\n{\"ret").await.unwrap(); // a blank line, two lines, a split one
-            // NOT A WAIT: as above, the split write is the subject
+            peer.write_all(b"rn\": 1}\n\n{\"return\": 2}\n{\"ret")
+                .await
+                .unwrap(); // a blank line, two lines, a split one
+                           // NOT A WAIT: as above, the split write is the subject
             tokio::time::sleep(Duration::from_millis(50)).await;
             peer.write_all(b"urn\": 3}\n").await.unwrap();
             // NOT A WAIT: the test peer holds its end open after the last line
@@ -1174,7 +1570,9 @@ mod tests {
                 Err(fail!("qemu exited with 1"))
             }
         }
-        let e = super::super::until::<(), _, _>(Some(&Gone), "x", || async { Ok(None) }, 5.0, 0.01).await.unwrap_err();
+        let e = super::super::until::<(), _, _>(Some(&Gone), "x", || async { Ok(None) }, 5.0, 0.01)
+            .await
+            .unwrap_err();
         assert!(e.0.contains("qemu exited"), "{e}");
     }
 
@@ -1193,7 +1591,10 @@ mod tests {
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
         let e = vm.alive().unwrap_err();
-        assert!(e.0.contains("qemu exited with 1") && e.0.contains("three"), "{e}");
+        assert!(
+            e.0.contains("qemu exited with 1") && e.0.contains("three"),
+            "{e}"
+        );
         let _ = std::fs::remove_dir_all(&d);
     }
 }

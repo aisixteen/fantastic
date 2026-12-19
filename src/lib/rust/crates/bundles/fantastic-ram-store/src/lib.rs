@@ -78,7 +78,6 @@ pub mod verbs;
 
 const OPERATOR: &str = "kernel";
 
-
 /// The content as text (a non-string JSON-dumped), a title
 /// prefixed on its own line.
 fn text_of(row: &Row) -> String {
@@ -332,7 +331,6 @@ fn caller(kernel: &Arc<Kernel>) -> Result<(String, String), Value> {
     }
 }
 
-
 // ─── folds ─────────────────────────────────────────────────────────
 
 fn fold_closure(t: &Tables, owner: &str, fold: i64) -> HashSet<i64> {
@@ -367,10 +365,7 @@ impl RamStoreBundle {
         });
         let mut out = Map::new();
         out.insert("id".to_string(), Value::from(id.0.clone()));
-        out.insert(
-            "sentence".to_string(),
-            Value::from(MAN),
-        );
+        out.insert("sentence".to_string(), Value::from(MAN));
         out.insert("durable".to_string(), Value::Bool(false));
         out.insert("owners".to_string(), Value::from(owners));
         out.insert("rows".to_string(), Value::from(rows));
@@ -389,7 +384,10 @@ impl RamStoreBundle {
                 Ok(s) => s,
                 Err(e) => return e,
             };
-            let batch: HashSet<i64> = staged.iter().filter_map(|r| r.get("id").and_then(as_id)).collect();
+            let batch: HashSet<i64> = staged
+                .iter()
+                .filter_map(|r| r.get("id").and_then(as_id))
+                .collect();
             for r in &staged {
                 let rid = r.get("id").and_then(Value::as_i64).unwrap_or(0);
                 if t.has(&owner, rid) {
@@ -796,14 +794,22 @@ impl Handler for RamStoreBundle {
             Call::Prune(a) => {
                 let out = self.prune(agent_id, &a, kernel);
                 if let Some(n) = out.get("pruned").and_then(Value::as_u64).filter(|n| *n > 0) {
-                    kernel.emit(agent_id, json!({"type": "pruned", "n": n})).await;
+                    kernel
+                        .emit(agent_id, json!({"type": "pruned", "n": n}))
+                        .await;
                 }
                 out
             }
             Call::Inject(a) => {
                 let out = self.inject(agent_id, &a);
-                if let Some(rows) = out.get("rows").filter(|_| out.get("error").is_none()).cloned() {
-                    kernel.emit(agent_id, json!({"type": "injected", "rows": rows})).await;
+                if let Some(rows) = out
+                    .get("rows")
+                    .filter(|_| out.get("error").is_none())
+                    .cloned()
+                {
+                    kernel
+                        .emit(agent_id, json!({"type": "injected", "rows": rows}))
+                        .await;
                 }
                 out
             }

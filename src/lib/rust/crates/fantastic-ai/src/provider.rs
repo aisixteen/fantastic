@@ -83,8 +83,13 @@ pub fn http_class(status: u16) -> ErrorClass {
 pub fn in_stream_class(kind: &str) -> ErrorClass {
     use fantastic_kernel::refusal::{NOT_FOUND, UNAUTHORIZED};
     match kind {
-        "api_error" | "overloaded_error" | "rate_limit_error" | "timeout_error" | "server_error"
-        | "rate_limit_exceeded" | "service_unavailable_error" => ErrorClass::Transient,
+        "api_error"
+        | "overloaded_error"
+        | "rate_limit_error"
+        | "timeout_error"
+        | "server_error"
+        | "rate_limit_exceeded"
+        | "service_unavailable_error" => ErrorClass::Transient,
         "authentication_error" | "permission_error" | "invalid_api_key" => {
             ErrorClass::Permanent(UNAUTHORIZED)
         }
@@ -189,7 +194,10 @@ impl ProviderError {
     #[must_use]
     pub fn timed_out(secs: f64) -> Self {
         Self {
-            message: format!("send: timeout after {}s", fantastic_bundle::py_float_repr(secs)),
+            message: format!(
+                "send: timeout after {}s",
+                fantastic_bundle::py_float_repr(secs)
+            ),
             kind: TIMED_OUT,
             class: ErrorClass::Pass,
         }
@@ -541,12 +549,15 @@ pub async fn begin(
     launched: Launched,
 ) {
     if let Some(remote) = provider.remote() {
-        return remote.begin(messages, max_tokens, effort, deadline, live, done, launched).await;
+        return remote
+            .begin(messages, max_tokens, effort, deadline, live, done, launched)
+            .await;
     }
     let done = DoneOnce(Some(done), fantastic_kernel::Inherited::capture());
     // THE STREAM WATCH (#1192): read while it streams, dropped where it ends
     let meta = crate::helpers::agent_meta(owner, kernel);
-    let repeat = crate::repeat_check::config_for(&meta, &provider.model()).filter(|_| max_tokens.is_none());
+    let repeat =
+        crate::repeat_check::config_for(&meta, &provider.model()).filter(|_| max_tokens.is_none());
     let watch = crate::stream_watch::Watch::new(
         &provider.model(),
         crate::remote_provider::call_form_of(&meta).as_deref(),
@@ -558,7 +569,9 @@ pub async fn begin(
         let read = async {
             let stream = provider.chat(&messages, max_tokens).await?;
             let live = &live;
-            let (text, _) = crate::stream_watch::read(stream, watch, |t| async move { live.token(&t).await }).await?;
+            let (text, _) =
+                crate::stream_watch::read(stream, watch, |t| async move { live.token(&t).await })
+                    .await?;
             Ok(text)
         };
         let (within, ceiling) = deadline;
@@ -587,10 +600,9 @@ impl Drop for DoneOnce {
     fn drop(&mut self) {
         if let Some(done) = self.0.take() {
             if let Ok(h) = tokio::runtime::Handle::try_current() {
-                let task = self
-                    .1
-                    .clone()
-                    .scope(done(Err(ProviderError::cancelled("the request was cancelled"))));
+                let task = self.1.clone().scope(done(Err(ProviderError::cancelled(
+                    "the request was cancelled",
+                ))));
                 h.spawn(task);
             }
         }

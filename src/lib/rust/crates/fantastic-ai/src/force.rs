@@ -26,7 +26,11 @@ use crate::state::state_for;
 /// so a generic continuation would nest the send's future type into itself.
 pub(crate) type Next = Box<dyn FnOnce() -> Pin<Box<dyn Future<Output = ()> + Send>> + Send>;
 
-pub(crate) fn cut(kernel: &Arc<Kernel>, agent_id: &AgentId, next: Next) -> Pin<Box<dyn Future<Output = ()> + Send>> {
+pub(crate) fn cut(
+    kernel: &Arc<Kernel>,
+    agent_id: &AgentId,
+    next: Next,
+) -> Pin<Box<dyn Future<Output = ()> + Send>> {
     let (kernel, agent_id) = (Arc::clone(kernel), agent_id.clone());
     Box::pin(async move { cut_now(&kernel, &agent_id, next).await })
 }
@@ -42,7 +46,10 @@ async fn cut_now(kernel: &Arc<Kernel>, agent_id: &AgentId, next: Next) {
     if let Some(pid) = entry.task_id.as_deref().and_then(|t| t.parse::<i64>().ok()) {
         let reached = kernel.cancel_task(&TaskId(pid)).await;
         if reached["cancelled"] != json!(true) {
-            println!("  [force] {} kernel cancel did not reach task {pid}: {reached}", agent_id.0);
+            println!(
+                "  [force] {} kernel cancel did not reach task {pid}: {reached}",
+                agent_id.0
+            );
         }
     }
     // HELD TO THE END OF THE CUT: the doomed stream loop must not open a part after these aborts
@@ -71,73 +78,106 @@ async fn cut_now(kernel: &Arc<Kernel>, agent_id: &AgentId, next: Next) {
             "parent": entry.answers,
         });
         if let Some(m) = row.as_object_mut() {
-            m.extend(crate::think::thinking_fields(crate::grammar::Grammar::shipped(), &entry.text_so_far));
+            m.extend(crate::think::thinking_fields(
+                crate::grammar::Grammar::shipped(),
+                &entry.text_so_far,
+            ));
         }
         rows.push(row);
     }
     let (me, k) = (agent_id.clone(), Arc::clone(kernel));
-    crate::steps::append(agent_id, kernel, &rows, parts_guard, move |guard, r| async move {
-        emit_status(&k, &state_for(&k, &me), &me, &client_id, "done", detail).await;
-        drop(guard);
-        if let (Ok(_), Some(pid)) = (r, partial_id) {
-            return fold(&me, &k, pid, next).await;
-        }
-        next().await;
-    })
+    crate::steps::append(
+        agent_id,
+        kernel,
+        &rows,
+        parts_guard,
+        move |guard, r| async move {
+            emit_status(&k, &state_for(&k, &me), &me, &client_id, "done", detail).await;
+            drop(guard);
+            if let (Ok(_), Some(pid)) = (r, partial_id) {
+                return fold(&me, &k, pid, next).await;
+            }
+            next().await;
+        },
+    )
     .await;
 }
 
 /// The cut reply `partial_id` (the newest row of the view) folded: its fold row and the view
 /// that lists it in the reply's place, one append; then `next`.
-fn fold(agent_id: &AgentId, kernel: &Arc<Kernel>, partial_id: i64, next: Next) -> Pin<Box<dyn Future<Output = ()> + Send>> {
+fn fold(
+    agent_id: &AgentId,
+    kernel: &Arc<Kernel>,
+    partial_id: i64,
+    next: Next,
+) -> Pin<Box<dyn Future<Output = ()> + Send>> {
     let (me, k) = (agent_id.clone(), Arc::clone(kernel));
     let (a, kk) = (agent_id.clone(), Arc::clone(kernel));
-    Box::pin(async move { crate::steps::history(&a, &kk, (), move |(), rows| async move {
-        let Ok(rows) = rows else { return next().await };
-        let view_doc = crate::memory::cached_view(&me, &k);
-        let listed = crate::machine::listed_entries(&rows, view_doc.as_ref());
-        let view = crate::machine::render_history(&rows, listed.as_deref());
-        let Some(at) = view.iter().position(|r| row_id(&rows[r.idx]) == Some(partial_id)) else {
-            return next().await;
-        };
-        let span = [view[at].idx];
-        let Ok(anchor) = crate::folds::member_anchor(&rows, &span) else {
-            return next().await;
-        };
-        let body = crate::model_format::fill(
-            crate::model_format::texts::FORCE_FOLD_BODY,
-            &[("self", me.as_str()), ("id", &partial_id.to_string())],
-        );
-        let fold = crate::strategies::fold::fold_row(
-            &rows,
-            &span,
-            anchor,
-            crate::model_format::texts::FORCE_FOLD_TITLE,
-            &body,
-            false,
-        );
-        let fid = row_id(&fold).unwrap_or_default();
-        let mut ids: Vec<Value> = view
-            .iter()
-            .enumerate()
-            .filter(|(p, _)| *p != at)
-            .map(|(_, r)| crate::retrieval::kept_entry(&rows[r.idx], &r.msg, &r.res))
-            .collect();
-        ids.push(json!({"id": fid, "res": "fold"}));
-        let window = state_for(&k, &me)
-            .machine
-            .lock()
-            .expect("machine poisoned")
-            .as_ref()
-            .map_or(crate::constants::DEFAULT_CONTEXT_WINDOW, |m| m.cfg.model_window);
-        let budget = crate::context::budget(&crate::helpers::agent_meta(&me, &k), window);
-        crate::steps::save_view(&me, &k, std::slice::from_ref(&fold), &ids, budget, "force", (), move |(), r| async move {
-            if let Err(e) = r {
-                fantastic_kernel::elog!("  [force] the fold of the cut reply was not stored: {}", e.0);
-            }
-            next().await;
+    Box::pin(async move {
+        crate::steps::history(&a, &kk, (), move |(), rows| async move {
+            let Ok(rows) = rows else { return next().await };
+            let view_doc = crate::memory::cached_view(&me, &k);
+            let listed = crate::machine::listed_entries(&rows, view_doc.as_ref());
+            let view = crate::machine::render_history(&rows, listed.as_deref());
+            let Some(at) = view
+                .iter()
+                .position(|r| row_id(&rows[r.idx]) == Some(partial_id))
+            else {
+                return next().await;
+            };
+            let span = [view[at].idx];
+            let Ok(anchor) = crate::folds::member_anchor(&rows, &span) else {
+                return next().await;
+            };
+            let body = crate::model_format::fill(
+                crate::model_format::texts::FORCE_FOLD_BODY,
+                &[("self", me.as_str()), ("id", &partial_id.to_string())],
+            );
+            let fold = crate::strategies::fold::fold_row(
+                &rows,
+                &span,
+                anchor,
+                crate::model_format::texts::FORCE_FOLD_TITLE,
+                &body,
+                false,
+            );
+            let fid = row_id(&fold).unwrap_or_default();
+            let mut ids: Vec<Value> = view
+                .iter()
+                .enumerate()
+                .filter(|(p, _)| *p != at)
+                .map(|(_, r)| crate::retrieval::kept_entry(&rows[r.idx], &r.msg, &r.res))
+                .collect();
+            ids.push(json!({"id": fid, "res": "fold"}));
+            let window = state_for(&k, &me)
+                .machine
+                .lock()
+                .expect("machine poisoned")
+                .as_ref()
+                .map_or(crate::constants::DEFAULT_CONTEXT_WINDOW, |m| {
+                    m.cfg.model_window
+                });
+            let budget = crate::context::budget(&crate::helpers::agent_meta(&me, &k), window);
+            crate::steps::save_view(
+                &me,
+                &k,
+                std::slice::from_ref(&fold),
+                &ids,
+                budget,
+                "force",
+                (),
+                move |(), r| async move {
+                    if let Err(e) = r {
+                        fantastic_kernel::elog!(
+                            "  [force] the fold of the cut reply was not stored: {}",
+                            e.0
+                        );
+                    }
+                    next().await;
+                },
+            )
+            .await;
         })
-        .await;
+        .await
     })
-    .await })
 }

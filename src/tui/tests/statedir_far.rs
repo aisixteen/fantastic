@@ -52,7 +52,11 @@ fn a_far_state_folder_is_served_found_and_kept_apart_from_the_work_folder() {
     let channel = || fantastic_tui::local::address(&state.join("cli"), fantastic_tui::local::MCP);
     let end = Instant::now() + Duration::from_secs(60);
     while !channel().exists() {
-        assert!(Instant::now() < end, "{} never appeared", channel().display());
+        assert!(
+            Instant::now() < end,
+            "{} never appeared",
+            channel().display()
+        );
         std::thread::sleep(Duration::from_millis(100));
     }
 

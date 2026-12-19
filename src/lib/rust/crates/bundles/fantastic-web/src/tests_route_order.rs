@@ -83,21 +83,24 @@ async fn a_literal_route_beats_a_catch_all_mounted_before_it() {
         for (k, v) in rec.as_object().unwrap() {
             p[k] = v.clone();
         }
-        let r = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(AgentId::from("kernel"), p)])
-            .await
-            .remove(0)
-            .result;
+        let r = fantastic_kernel::test_support::send_settled(
+            &kernel,
+            vec![Item::new(AgentId::from("kernel"), p)],
+        )
+        .await
+        .remove(0)
+        .result;
         assert_eq!(r["id"], rec["id"], "{r}");
     }
     // THE BOOT MOUNT WALK.
     super::host_holds_legs_lines(&kernel, web_id);
-    let r = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
-            AgentId::from(web_id),
-            json!({"type": "boot"}),
-        )])
-        .await
-        .remove(0)
-        .result;
+    let r = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(AgentId::from(web_id), json!({"type": "boot"}))],
+    )
+    .await
+    .remove(0)
+    .result;
     assert_eq!(r["running"], true, "boot: {r}");
     let table = servers(&kernel)
         .lock()
@@ -124,25 +127,31 @@ async fn a_literal_route_beats_a_catch_all_mounted_before_it() {
     // RE-ORDERED ON EVERY MOUNT AND UNMOUNT: the catch-all re-mounted LAST is
     // still behind the literal, and with the literal unmounted the catch-all
     // takes the path.
-    let r = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+    let r = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
             AgentId::from(web_id),
             json!({"type": "mount", "child_id": "a_ws"}),
-        )])
-        .await
-        .remove(0)
-        .result;
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
     assert!(r.get("error").is_none(), "{r}");
     assert_eq!(
         first_ws_match(&*table.read().await, "/z_literal/ws").map(|(p, _)| p),
         Some("/z_literal/ws".to_string())
     );
-    let r = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+    let r = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
             AgentId::from(web_id),
             json!({"type": "unmount", "child_id": "z_literal"}),
-        )])
-        .await
-        .remove(0)
-        .result;
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
     assert!(r.get("error").is_none(), "{r}");
     assert_eq!(
         first_ws_match(&*table.read().await, "/z_literal/ws").map(|(p, _)| p),
@@ -184,20 +193,23 @@ async fn a_web_ws_route_leg_beside_a_catch_all_leg_gets_its_own_url() {
         for (k, v) in rec.as_object().unwrap() {
             p[k] = v.clone();
         }
-        let r = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(AgentId::from("kernel"), p)])
-            .await
-            .remove(0)
-            .result;
-        assert_eq!(r["id"], rec["id"], "{r}");
-    }
-    super::host_holds_legs_lines(&kernel, web_id);
-    let r = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
-            AgentId::from(web_id),
-            json!({"type": "boot"}),
-        )])
+        let r = fantastic_kernel::test_support::send_settled(
+            &kernel,
+            vec![Item::new(AgentId::from("kernel"), p)],
+        )
         .await
         .remove(0)
         .result;
+        assert_eq!(r["id"], rec["id"], "{r}");
+    }
+    super::host_holds_legs_lines(&kernel, web_id);
+    let r = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(AgentId::from(web_id), json!({"type": "boot"}))],
+    )
+    .await
+    .remove(0)
+    .result;
     assert_eq!(r["running"], true, "boot: {r}");
     let port = bound(&kernel, web_id).await;
     let table = servers(&kernel)
@@ -233,18 +245,19 @@ async fn a_web_ws_route_leg_beside_a_catch_all_leg_gets_its_own_url() {
             .expect("ws connect");
     {
         use futures_util::SinkExt;
-        ws.send(TMessage::Text(reflect("z_page_ws", "r1"))).await.expect("send");
+        ws.send(TMessage::Text(reflect("z_page_ws", "r1")))
+            .await
+            .expect("send");
     }
     // its result is the settle after the ack (#795)
     let (reply, _, _) = super::ws_answer(&mut ws, &json!("r1")).await;
     assert_eq!(reply["data"]["id"], "z_page_ws", "{reply}");
     // the host label is the URL's first segment, as the catch-all would capture
-    fantastic_kernel::send::as_operator(kernel
-        .emit(
-            &AgentId::from("z_page_ws"),
-            json!({"type": "output", "data": "hi"}),
-        ))
-        .await;
+    fantastic_kernel::send::as_operator(kernel.emit(
+        &AgentId::from("z_page_ws"),
+        json!({"type": "output", "data": "hi"}),
+    ))
+    .await;
     let (text, _) = drain_frames(&mut ws, 600).await;
     assert!(
         text.iter()
@@ -257,7 +270,9 @@ async fn a_web_ws_route_leg_beside_a_catch_all_leg_gets_its_own_url() {
         .expect("ws connect");
     {
         use futures_util::SinkExt;
-        ws2.send(TMessage::Text(reflect("a_ws", "r2"))).await.expect("send");
+        ws2.send(TMessage::Text(reflect("a_ws", "r2")))
+            .await
+            .expect("send");
     }
     // its result is the settle after the ack (#795)
     let (reply, _, _) = super::ws_answer(&mut ws2, &json!("r2")).await;

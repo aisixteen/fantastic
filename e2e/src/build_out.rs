@@ -48,21 +48,35 @@ pub fn parse(args: &[String]) -> Result<Opts, String> {
     if !matches!(profile.as_str(), "debug" | "release") {
         return Err(format!("--profile is debug or release, not {profile:?}"));
     }
-    Ok(Opts { out: out.ok_or("--out <dir> is required")?, profile, target })
+    Ok(Opts {
+        out: out.ok_or("--out <dir> is required")?,
+        profile,
+        target,
+    })
 }
 
 /// Every cargo feature set a tui scenario names.
 pub(crate) fn tui_feature_sets(repo: &Path) -> BTreeSet<Vec<String>> {
     let mut sets = BTreeSet::new();
-    let Ok(rd) = std::fs::read_dir(repo.join("e2e/tests/scenario")) else { return sets };
+    let Ok(rd) = std::fs::read_dir(repo.join("e2e/tests/scenario")) else {
+        return sets;
+    };
     // an unreadable or unparsable scenario.yaml is skipped, not an error
     for e in rd.flatten() {
-        let Ok(text) = std::fs::read_to_string(e.path().join("scenario.yaml")) else { continue };
-        let Ok(doc) = serde_yaml::from_str::<serde_yaml::Value>(&text) else { continue };
+        let Ok(text) = std::fs::read_to_string(e.path().join("scenario.yaml")) else {
+            continue;
+        };
+        let Ok(doc) = serde_yaml::from_str::<serde_yaml::Value>(&text) else {
+            continue;
+        };
         let names = |k: &str| -> Vec<String> {
             doc.get(k)
                 .and_then(serde_yaml::Value::as_sequence)
-                .map(|s| s.iter().filter_map(|v| v.as_str().map(str::to_string)).collect())
+                .map(|s| {
+                    s.iter()
+                        .filter_map(|v| v.as_str().map(str::to_string))
+                        .collect()
+                })
                 .unwrap_or_default()
         };
         if names("runtimes").iter().any(|r| r == "tui") {
@@ -84,11 +98,16 @@ fn run(cmd: &mut Command, what: &str) -> Result<(), String> {
 }
 
 fn copy(from: &Path, to: &Path) -> Result<(), String> {
-    std::fs::copy(oslayer::exe(from), oslayer::exe(to)).map(|_| ()).map_err(|e| format!("copy {}: {e}", from.display()))
+    std::fs::copy(oslayer::exe(from), oslayer::exe(to))
+        .map(|_| ())
+        .map_err(|e| format!("copy {}: {e}", from.display()))
 }
 
 fn host_target() -> Result<String, String> {
-    let out = Command::new("rustc").arg("-vV").output().map_err(|e| format!("rustc -vV: {e}"))?;
+    let out = Command::new("rustc")
+        .arg("-vV")
+        .output()
+        .map_err(|e| format!("rustc -vV: {e}"))?;
     String::from_utf8_lossy(&out.stdout)
         .lines()
         .find_map(|l| l.strip_prefix("host: ").map(str::to_string))
@@ -97,7 +116,10 @@ fn host_target() -> Result<String, String> {
 
 fn cargo_build(repo: &Path, target: &str, profile: &str, what: &[&str]) -> Result<(), String> {
     let mut c = Command::new("cargo");
-    c.current_dir(repo.join("src")).args(["build", "--locked"]).args(what).args(["--target", target]);
+    c.current_dir(repo.join("src"))
+        .args(["build", "--locked"])
+        .args(what)
+        .args(["--target", target]);
     if profile == "release" {
         c.arg("--release");
     }
@@ -117,18 +139,37 @@ pub fn build(repo: &Path, o: &Opts) -> Result<(), String> {
     };
     let p = o.profile.as_str();
     println!("=== kernel rust ({p})");
-    artifacts::build_kernel(repo, "rust", p, &out.join(format!("fantastic-rust-{p}.tar.gz"))).map_err(|e| e.to_string())?;
+    artifacts::build_kernel(
+        repo,
+        "rust",
+        p,
+        &out.join(format!("fantastic-rust-{p}.tar.gz")),
+    )
+    .map_err(|e| e.to_string())?;
     let built = repo.join("src/target").join(&target).join(p);
 
     run(
-        Command::new("sh").arg(repo.join("scripts/build/cli.sh")).args(["--profile", p, "--target", &target]).current_dir(repo),
+        Command::new("sh")
+            .arg(repo.join("scripts/build/cli.sh"))
+            .args(["--profile", p, "--target", &target])
+            .current_dir(repo),
         &format!("the CLI product ({target}, {p})"),
     )?;
     copy(&built.join("fantastic"), &out.join("fantastic"))?;
 
-    cargo_build(repo, &target, p, &["-p", "fantastic-tui", "--example", "screenshot"])?;
+    cargo_build(
+        repo,
+        &target,
+        p,
+        &["-p", "fantastic-tui", "--example", "screenshot"],
+    )?;
     copy(&built.join("examples/screenshot"), &out.join("screenshot"))?;
-    cargo_build(repo, &target, p, &["-p", "fantastic-tui", "--example", "embedder"])?;
+    cargo_build(
+        repo,
+        &target,
+        p,
+        &["-p", "fantastic-tui", "--example", "embedder"],
+    )?;
     copy(&built.join("examples/embedder"), &out.join("embedder"))?;
 
     for features in tui_feature_sets(repo) {
@@ -143,10 +184,17 @@ pub fn build(repo: &Path, o: &Opts) -> Result<(), String> {
         cargo_build(repo, &target, p, &what)?;
         copy(&built.join("fantastic"), &out.join(&name))?;
     }
-    let mut names: Vec<String> =
-        std::fs::read_dir(&out).map_err(|e| e.to_string())?.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+    let mut names: Vec<String> = std::fs::read_dir(&out)
+        .map_err(|e| e.to_string())?
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .collect();
     names.sort();
-    println!("=== e2e artifacts in {}: {}", out.display(), names.join(" "));
+    println!(
+        "=== e2e artifacts in {}: {}",
+        out.display(),
+        names.join(" ")
+    );
     Ok(())
 }
 
@@ -173,7 +221,14 @@ mod tests {
     #[test]
     fn the_flags_parse() {
         let o = parse(&a(&["--out", "/x", "--profile", "debug", "--target", "t"])).unwrap();
-        assert_eq!(o, Opts { out: "/x".into(), profile: "debug".into(), target: Some("t".into()) });
+        assert_eq!(
+            o,
+            Opts {
+                out: "/x".into(),
+                profile: "debug".into(),
+                target: Some("t".into())
+            }
+        );
         assert_eq!(parse(&a(&["--out", "/x"])).unwrap().profile, "release");
     }
 

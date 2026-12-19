@@ -59,7 +59,12 @@ pub(crate) struct Watch {
 
 impl Watch {
     /// The checks for `model`, the chat's `call_form`, its thinking meter and its repeat check.
-    pub(crate) fn new(model: &str, call_form: Option<&str>, think: Option<ThinkMeter>, repeat: Option<Config>) -> Self {
+    pub(crate) fn new(
+        model: &str,
+        call_form: Option<&str>,
+        think: Option<ThinkMeter>,
+        repeat: Option<Config>,
+    ) -> Self {
         Self {
             text: String::new(),
             stable: 0,
@@ -73,7 +78,10 @@ impl Watch {
     /// THE ONE ENTRY: a token. `Some`: the answer ends here, the text already cut (or its
     /// thinking span closed).
     pub(crate) fn token(&mut self, t: &str) -> Option<Why> {
-        let over = self.think.as_mut().is_some_and(|m| m.feed(t) && m.is_open());
+        let over = self
+            .think
+            .as_mut()
+            .is_some_and(|m| m.feed(t) && m.is_open());
         self.text.push_str(t);
         if over {
             return Some(self.close_thinking());
@@ -100,7 +108,8 @@ impl Watch {
     }
 
     fn close_thinking(&mut self) -> Why {
-        self.text.push_str(crate::grammar::Grammar::shipped().think_close());
+        self.text
+            .push_str(crate::grammar::Grammar::shipped().think_close());
         Why::Thinking
     }
 
@@ -121,7 +130,10 @@ impl Watch {
         if let Some(why) = self.end_check(from, to) {
             return Some(why);
         }
-        let hit = self.repeat.as_mut().and_then(|c| c.feed(&self.text[from..to]));
+        let hit = self
+            .repeat
+            .as_mut()
+            .and_then(|c| c.feed(&self.text[from..to]));
         if hit.is_some() {
             self.text.truncate(to);
             return Some(Why::Repeat);
@@ -151,7 +163,9 @@ impl Watch {
         }
         self.end_read = lines;
         // read in its own fault scope: what the settle reads again is judged there
-        let at = crate::model_format::map::capture(|| end_of(&self.text[..lines], self.decl)).0?.0;
+        let at = crate::model_format::map::capture(|| end_of(&self.text[..lines], self.decl))
+            .0?
+            .0;
         let keep = self.text[..at].trim_end().len();
         self.text.truncate(keep);
         Some(Why::End)

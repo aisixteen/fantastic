@@ -34,10 +34,10 @@ use super::passes::{errored_status, register, Passes};
 use super::proxy::{quote_str, Limits};
 use super::transcript::Transcript;
 use super::wire::{self, HOME};
+use crate::fixtures;
 use crate::host::HostKernel;
 use crate::lines::{self, ROOT};
 use crate::stores::{CREDS, MEMORY};
-use crate::fixtures;
 use crate::Result;
 use serde_json::{json, Map, Value};
 use std::sync::{Arc, Mutex};
@@ -78,7 +78,15 @@ pub const CHAT_ONLY_EXTRA: [&str; 13] = [
     "image_max_bytes",
 ];
 /// Record fields that are the PROVIDER's only, wherever a probe puts them.
-pub const PROVIDER_ONLY: [&str; 7] = ["handler_module", "endpoint", "credentials", "num_ctx", "kv_slots", "kv_overflow", "thinking_display"];
+pub const PROVIDER_ONLY: [&str; 7] = [
+    "handler_module",
+    "endpoint",
+    "credentials",
+    "num_ctx",
+    "kv_slots",
+    "kv_overflow",
+    "thinking_display",
+];
 
 fn chat_only(k: &str) -> bool {
     KNOBS.contains(&k) || CHAT_ONLY_EXTRA.contains(&k) || k == "image_max_pixels"
@@ -86,7 +94,10 @@ fn chat_only(k: &str) -> bool {
 
 /// `(provider fields, chat fields)` from a backend record and a probe's extra fields.
 #[must_use]
-pub fn split_record(backend_record: &Map<String, Value>, extra: &Map<String, Value>) -> (Map<String, Value>, Map<String, Value>) {
+pub fn split_record(
+    backend_record: &Map<String, Value>,
+    extra: &Map<String, Value>,
+) -> (Map<String, Value>, Map<String, Value>) {
     let mut prov = backend_record.clone();
     let mut chat = Map::new();
     for k in CHAT_SHARED {
@@ -101,7 +112,12 @@ pub fn split_record(backend_record: &Map<String, Value>, extra: &Map<String, Val
         }
     }
     for (k, v) in extra {
-        if k == "num_ctx" && !prov.get("handler_module").and_then(Value::as_str).is_some_and(|h| h.starts_with("ollama")) {
+        if k == "num_ctx"
+            && !prov
+                .get("handler_module")
+                .and_then(Value::as_str)
+                .is_some_and(|h| h.starts_with("ollama"))
+        {
             continue; // the window ollama LOADS the model with; no other provider has the field
         }
         if PROVIDER_ONLY.contains(&k.as_str()) {
@@ -132,9 +148,14 @@ pub fn chat_pair(
 ) -> Result<(Map<String, Value>, Map<String, Value>)> {
     let mut chat = chat.clone();
     chat.shift_remove("type");
-    let cid = chat.get("id").and_then(Value::as_str).ok_or("chat_pair: the chat names no id")?.to_string();
+    let cid = chat
+        .get("id")
+        .and_then(Value::as_str)
+        .ok_or("chat_pair: the chat names no id")?
+        .to_string();
     let pid = provider_id.map_or_else(|| format!("{cid}_prov"), str::to_string);
-    let (mut prov_fields, mut chat_fields) = split_record(&backend.record(role, &Map::new()), &chat);
+    let (mut prov_fields, mut chat_fields) =
+        split_record(&backend.record(role, &Map::new()), &chat);
     prov_fields.shift_remove("id");
     for k in ["can", "parent_id", "memory_store_id", "description"] {
         prov_fields.shift_remove(k);
@@ -146,12 +167,22 @@ pub fn chat_pair(
     }
     let mut prov = Map::new();
     prov.insert("type".into(), json!("create_agent"));
-    prov.insert("parent_id".into(), json!(chat.get("parent_id").and_then(Value::as_str).unwrap_or(parent)));
+    prov.insert(
+        "parent_id".into(),
+        json!(chat
+            .get("parent_id")
+            .and_then(Value::as_str)
+            .unwrap_or(parent)),
+    );
     prov.insert("id".into(), json!(pid));
     prov.extend(prov_fields);
     prov.insert("memory_store_id".into(), json!(MEMORY));
     prov.insert("can".into(), Value::Object(prov_can));
-    let mut can = chat_fields.get("can").and_then(Value::as_object).cloned().unwrap_or_default();
+    let mut can = chat_fields
+        .get("can")
+        .and_then(Value::as_object)
+        .cloned()
+        .unwrap_or_default();
     can.insert(pid.clone(), fixtures::provider());
     // the KEY is the provider's: the chat names no credentials and reads no `creds`
     chat_fields.shift_remove("credentials");
@@ -189,13 +220,18 @@ pub async fn make_chat(
             return Err(format!("make_chat: the provider {pid} it names is not there").into());
         }
     } else if !live.contains(&pid) {
-        k.create(Value::Object(prov)).await.map_err(|e| format!("create_agent({pid}) refused: {e}"))?;
+        k.create(Value::Object(prov))
+            .await
+            .map_err(|e| format!("create_agent({pid}) refused: {e}"))?;
     }
     let cid = payload["id"].as_str().unwrap_or_default().to_string();
     if live.contains(&cid) {
         return Ok((cid, pid));
     }
-    let made = k.create(Value::Object(payload)).await.map_err(|e| format!("create_agent({cid}) refused: {e}"))?;
+    let made = k
+        .create(Value::Object(payload))
+        .await
+        .map_err(|e| format!("create_agent({cid}) refused: {e}"))?;
     Ok((made["id"].as_str().unwrap_or(&cid).to_string(), pid))
 }
 
@@ -308,11 +344,19 @@ fn show(v: &Value) -> String {
 
 fn failed(trips: &Mutex<Vec<String>>, msg: &str) {
     println!("\n  ** PASS FAILED: {msg} **\n");
-    trips.lock().expect("trips").push(format!("pass failed: {msg}"));
+    trips
+        .lock()
+        .expect("trips")
+        .push(format!("pass failed: {msg}"));
 }
 
 /// Take one event of the AI's own stream: what a watcher of a connected AI trips on.
-pub fn spy_event(ev: &Value, passes: &Passes, trips: &Mutex<Vec<String>>, compactions: &Mutex<Vec<Value>>) {
+pub fn spy_event(
+    ev: &Value,
+    passes: &Passes,
+    trips: &Mutex<Vec<String>>,
+    compactions: &Mutex<Vec<Value>>,
+) {
     passes.note(ev);
     let det = &ev["detail"];
     if errored_status(ev) {
@@ -351,7 +395,12 @@ pub async fn connect(k: &HostKernel, backend: &Backend, opts: ConnectOpts) -> Re
     // fixture already gives the root. A higher level already includes `call`.
     let have = can.get(ROOT).cloned().unwrap_or(json!({}));
     if have.get("update").is_none() && have.get("create").is_none() {
-        let mut verbs: Vec<String> = have["call"].as_array().into_iter().flatten().filter_map(|v| v.as_str().map(str::to_string)).collect();
+        let mut verbs: Vec<String> = have["call"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|v| v.as_str().map(str::to_string))
+            .collect();
         verbs.push("reflect".into());
         verbs.sort();
         verbs.dedup();
@@ -376,21 +425,46 @@ pub async fn connect(k: &HostKernel, backend: &Backend, opts: ConnectOpts) -> Re
     let mut transcript = Transcript::new(&aid);
     // what the agent already holds (a planted past, a kept store) is not this run's passes
     // BOUNDED; a dump that fails or stalls is an empty baseline
-    match tokio::time::timeout(super::transcript::POLL_BOUND, memstore::rows_of(k, &aid, false)).await {
+    match tokio::time::timeout(
+        super::transcript::POLL_BOUND,
+        memstore::rows_of(k, &aid, false),
+    )
+    .await
+    {
         Ok(Ok(rows)) => transcript.baseline(&rows),
         Ok(Err(e)) => println!("  ** baseline dump failed (empty baseline): {e} **"),
-        Err(_) => println!("  ** baseline dump took over {}s (empty baseline) **", super::transcript::POLL_BOUND.as_secs()),
+        Err(_) => println!(
+            "  ** baseline dump took over {}s (empty baseline) **",
+            super::transcript::POLL_BOUND.as_secs()
+        ),
     }
     let trips = transcript.trips.clone();
     let compactions: Arc<Mutex<Vec<Value>>> = Arc::default();
-    let mut conn = Connected { id: aid.clone(), limits, trips, compactions, pass_watch, transcript, provider_id, spy: None };
+    let mut conn = Connected {
+        id: aid.clone(),
+        limits,
+        trips,
+        compactions,
+        pass_watch,
+        transcript,
+        provider_id,
+        spy: None,
+    };
 
     // SEE A DEAD CHAIN — over the socket. A failed pass announces itself as a `status`
     // carrying `detail.error`; with nobody listening a chain that died mid-flight looks
     // exactly like a model that chose to stop. LIVE BEFORE THE FIRST SEND: the pass
     // that send starts is followed too.
-    let (passes, trips, compactions) = (conn.pass_watch.clone(), conn.trips.clone(), conn.compactions.clone());
-    match fixtures::passes::Watch::start_tapped(k.port, &aid, move |ev| spy_event(ev, &passes, &trips, &compactions)).await {
+    let (passes, trips, compactions) = (
+        conn.pass_watch.clone(),
+        conn.trips.clone(),
+        conn.compactions.clone(),
+    );
+    match fixtures::passes::Watch::start_tapped(k.port, &aid, move |ev| {
+        spy_event(ev, &passes, &trips, &compactions)
+    })
+    .await
+    {
         Ok(w) => conn.spy = Some(w),
         Err(e) => println!("  ** event watch unavailable: {e} **"),
     }
@@ -403,16 +477,29 @@ pub async fn connect(k: &HostKernel, backend: &Backend, opts: ConnectOpts) -> Re
 ///
 /// # Errors
 /// An agent that is not reachable, or an update the kernel refuses.
-pub async fn add_lines(k: &HostKernel, aid: &str, add: &Map<String, Value>) -> Result<Map<String, Value>> {
+pub async fn add_lines(
+    k: &HostKernel,
+    aid: &str,
+    add: &Map<String, Value>,
+) -> Result<Map<String, Value>> {
     let rec = wire::record(k, aid).await?;
     if !crate::value::truthy(&rec) {
         return Err(format!("add_lines: {aid} is not reachable from {HOME}").into());
     }
     let mut can = rec["can"].as_object().cloned().unwrap_or_default();
     can.extend(add.clone());
-    let r = wire::send(k, &k.root_id, json!({"type": "update_agent", "id": aid, "can": can})).await?;
+    let r = wire::send(
+        k,
+        &k.root_id,
+        json!({"type": "update_agent", "id": aid, "can": can}),
+    )
+    .await?;
     if r["updated"] != json!(true) {
-        return Err(format!("add_lines: update_agent {aid}.can={} refused: {r}", Value::Object(can)).into());
+        return Err(format!(
+            "add_lines: update_agent {aid}.can={} refused: {r}",
+            Value::Object(can)
+        )
+        .into());
     }
     Ok(can)
 }
@@ -422,7 +509,11 @@ pub async fn add_lines(k: &HostKernel, aid: &str, add: &Map<String, Value>) -> R
 ///
 /// # Errors
 /// As [`add_lines`].
-pub async fn human_line(k: &HostKernel, aid: &str, human_id: Option<&str>) -> Result<Map<String, Value>> {
+pub async fn human_line(
+    k: &HostKernel,
+    aid: &str,
+    human_id: Option<&str>,
+) -> Result<Map<String, Value>> {
     let mut add = Map::new();
     add.insert(aid.into(), lines::all());
     add_lines(k, human_id.unwrap_or("user"), &add).await
@@ -439,7 +530,12 @@ pub const HAND_MODULE: &str = "user_probe.tools";
 ///
 /// # Errors
 /// A refused create.
-pub async fn probe_agent(k: &HostKernel, aid: &str, can: Option<&Map<String, Value>>, parent: Option<&str>) -> Result<Value> {
+pub async fn probe_agent(
+    k: &HostKernel,
+    aid: &str,
+    can: Option<&Map<String, Value>>,
+    parent: Option<&str>,
+) -> Result<Value> {
     let mut payload = json!({"type": "create_agent", "parent_id": parent.unwrap_or(HOME), "id": aid, "handler_module": HAND_MODULE});
     if let Some(c) = can.filter(|c| !c.is_empty()) {
         payload["can"] = Value::Object(c.clone());
@@ -459,7 +555,12 @@ pub async fn probe_agent(k: &HostKernel, aid: &str, can: Option<&Map<String, Val
 /// # Errors
 /// A transport failure.
 pub async fn relay(k: &HostKernel, via: &str, target: &str, payload: Value) -> Result<Value> {
-    let out = wire::send(k, via, json!({"type": "send", "target": target, "payload": payload})).await?;
+    let out = wire::send(
+        k,
+        via,
+        json!({"type": "send", "target": target, "payload": payload}),
+    )
+    .await?;
     if out["sent"] == target && out.get("result").is_some() {
         return Ok(out["result"].clone());
     }
@@ -485,7 +586,12 @@ pub struct HumanOpts {
 
 impl Default for HumanOpts {
     fn default() -> Self {
-        Self { agent_id: "user".into(), ai: vec!["ai".into()], answer: HUMAN_ANSWER.into(), meta: Map::new() }
+        Self {
+            agent_id: "user".into(),
+            ai: vec!["ai".into()],
+            answer: HUMAN_ANSWER.into(),
+            meta: Map::new(),
+        }
     }
 }
 
@@ -527,8 +633,16 @@ mod tests {
     use crate::ai::backends::backend_in;
 
     fn plug(pairs: &[(&str, &str)]) -> Backend {
-        let m: std::collections::BTreeMap<String, String> = pairs.iter().map(|(k, v)| ((*k).into(), (*v).into())).collect();
-        backend_in("vllm", &|k| m.get(k).cloned(), &crate::crate_root().join("backends")).unwrap()
+        let m: std::collections::BTreeMap<String, String> = pairs
+            .iter()
+            .map(|(k, v)| ((*k).into(), (*v).into()))
+            .collect();
+        backend_in(
+            "vllm",
+            &|k| m.get(k).cloned(),
+            &crate::crate_root().join("backends"),
+        )
+        .unwrap()
     }
 
     fn obj(v: Value) -> Map<String, Value> {
@@ -537,31 +651,65 @@ mod tests {
 
     #[test]
     fn a_record_splits_into_provider_identity_and_chat_knobs() {
-        let b = plug(&[("FANTASTIC_AI_MODEL", "m"), ("VLLM_ENDPOINT", "http://h:1/v1"), ("VLLM_KV_SLOTS", "4"),
-                       ("VLLM_KV_OVERFLOW", "evict"), ("VLLM_API_KEY", "k")]);
+        let b = plug(&[
+            ("FANTASTIC_AI_MODEL", "m"),
+            ("VLLM_ENDPOINT", "http://h:1/v1"),
+            ("VLLM_KV_SLOTS", "4"),
+            ("VLLM_KV_OVERFLOW", "evict"),
+            ("VLLM_API_KEY", "k"),
+        ]);
         let chat = obj(json!({
             "id": "ai", "parent_id": "rest", "memory_store_id": "memory", "context_window": 32000, "num_ctx": 32000,
             "can": {"notes": {"call": ["*"]}, "creds": {"call": ["get"]}}, "max_tokens": 99, "context_strategy": "fold",
         }));
         let (prov, c) = chat_pair(&b, &chat, None, None, "rest").unwrap();
-        assert_eq!((prov["id"].as_str(), prov["parent_id"].as_str()), (Some("ai_prov"), Some("rest")));
+        assert_eq!(
+            (prov["id"].as_str(), prov["parent_id"].as_str()),
+            (Some("ai_prov"), Some("rest"))
+        );
         assert_eq!(prov["handler_module"], "vllm_backend.tools");
-        assert_eq!((prov["endpoint"].as_str(), prov["kv_slots"].as_i64()), (Some("http://h:1/v1"), Some(4)));
+        assert_eq!(
+            (prov["endpoint"].as_str(), prov["kv_slots"].as_i64()),
+            (Some("http://h:1/v1"), Some(4))
+        );
         // `num_ctx` is the OLLAMA window only: a vllm provider does not take it
         assert!(prov.get("num_ctx").is_none() && prov.get("max_tokens").is_none());
-        assert_eq!(prov["credentials"], json!({"store": "creds", "ref": "vllm"}));
-        assert_eq!(prov["can"], json!({"memory": {"call": ["*"]}, "creds": {"call": ["get"]}}));
+        assert_eq!(
+            prov["credentials"],
+            json!({"store": "creds", "ref": "vllm"})
+        );
+        assert_eq!(
+            prov["can"],
+            json!({"memory": {"call": ["*"]}, "creds": {"call": ["get"]}})
+        );
         assert_eq!(prov["model"], "m");
         // the chat: its own lines plus ONE on the provider, no creds, the knobs, the pair link
         assert_eq!(c["handler_module"], CHAT_MODULE);
         assert_eq!(c["provider_id"], "ai_prov");
-        assert_eq!(c["can"], json!({"notes": {"call": ["*"]}, "ai_prov": {"call": ["complete", "watch", "capabilities"]}}));
-        assert_eq!((c["max_tokens"].as_i64(), c["context_strategy"].as_str(), c["context_window"].as_i64()), (Some(99), Some("fold"), Some(32000)));
-        assert!(c.get("credentials").is_none() && c.get("endpoint").is_none() && c.get("kv_slots").is_none());
+        assert_eq!(
+            c["can"],
+            json!({"notes": {"call": ["*"]}, "ai_prov": {"call": ["complete", "watch", "capabilities"]}})
+        );
+        assert_eq!(
+            (
+                c["max_tokens"].as_i64(),
+                c["context_strategy"].as_str(),
+                c["context_window"].as_i64()
+            ),
+            (Some(99), Some("fold"), Some(32000))
+        );
+        assert!(
+            c.get("credentials").is_none()
+                && c.get("endpoint").is_none()
+                && c.get("kv_slots").is_none()
+        );
         assert_eq!(c["model"], "m");
         // a chat on a provider that is already there names it, makes no second
         let (p2, c2) = chat_pair(&b, &chat, None, Some("shared"), "rest").unwrap();
-        assert_eq!((p2["id"].as_str(), c2["provider_id"].as_str()), (Some("shared"), Some("shared")));
+        assert_eq!(
+            (p2["id"].as_str(), c2["provider_id"].as_str()),
+            (Some("shared"), Some("shared"))
+        );
         // a keyless run gives the provider no line on `creds`
         let keyless = plug(&[("FANTASTIC_AI_MODEL", "m")]);
         let (p3, _) = chat_pair(&keyless, &chat, None, None, "rest").unwrap();
@@ -577,9 +725,22 @@ mod tests {
             _ => None,
         };
         let b = backend_in("ollama", &m, &crate::crate_root().join("backends")).unwrap();
-        let (prov, chat) = chat_pair(&b, &obj(json!({"id": "ai", "num_ctx": 4096, "context_window": 4096})), None, None, "rest").unwrap();
+        let (prov, chat) = chat_pair(
+            &b,
+            &obj(json!({"id": "ai", "num_ctx": 4096, "context_window": 4096})),
+            None,
+            None,
+            "rest",
+        )
+        .unwrap();
         assert_eq!(prov["num_ctx"], 4096);
-        assert_eq!((prov["context_window"].as_i64(), chat["context_window"].as_i64()), (Some(4096), Some(4096)));
+        assert_eq!(
+            (
+                prov["context_window"].as_i64(),
+                chat["context_window"].as_i64()
+            ),
+            (Some(4096), Some(4096))
+        );
     }
 
     #[test]
@@ -595,17 +756,60 @@ mod tests {
 
     #[test]
     fn the_event_spy_trips_on_errors_deaths_and_a_small_context() {
-        let (passes, trips, comp) = (Passes::new(), Mutex::new(Vec::new()), Mutex::new(Vec::new()));
-        spy_event(&json!({"type": "status", "phase": "thinking"}), &passes, &trips, &comp);
-        spy_event(&json!({"type": "status", "phase": "done", "detail": {"reason": "ok"}}), &passes, &trips, &comp);
+        let (passes, trips, comp) = (
+            Passes::new(),
+            Mutex::new(Vec::new()),
+            Mutex::new(Vec::new()),
+        );
+        spy_event(
+            &json!({"type": "status", "phase": "thinking"}),
+            &passes,
+            &trips,
+            &comp,
+        );
+        spy_event(
+            &json!({"type": "status", "phase": "done", "detail": {"reason": "ok"}}),
+            &passes,
+            &trips,
+            &comp,
+        );
         assert!(trips.lock().unwrap().is_empty());
-        spy_event(&json!({"type": "status", "phase": "retrying", "detail": {"error": "bad call"}}), &passes, &trips, &comp);
-        assert!(trips.lock().unwrap().is_empty(), "a retry is the call still live");
-        spy_event(&json!({"type": "status", "phase": "failed", "detail": {"error": "boom", "reason": "error"}}), &passes, &trips, &comp);
-        assert_eq!(*trips.lock().unwrap(), ["pass failed: boom", "pass failed: pass ended: error"]);
-        spy_event(&json!({"type": "context", "phase": "too_small", "detail": {"n": 1}}), &passes, &trips, &comp);
-        assert_eq!(trips.lock().unwrap()[2], "pass failed: context too_small: {'n': 1}");
-        spy_event(&json!({"type": "context", "phase": "compacted", "detail": {"dropped_messages": 4}}), &passes, &trips, &comp);
+        spy_event(
+            &json!({"type": "status", "phase": "retrying", "detail": {"error": "bad call"}}),
+            &passes,
+            &trips,
+            &comp,
+        );
+        assert!(
+            trips.lock().unwrap().is_empty(),
+            "a retry is the call still live"
+        );
+        spy_event(
+            &json!({"type": "status", "phase": "failed", "detail": {"error": "boom", "reason": "error"}}),
+            &passes,
+            &trips,
+            &comp,
+        );
+        assert_eq!(
+            *trips.lock().unwrap(),
+            ["pass failed: boom", "pass failed: pass ended: error"]
+        );
+        spy_event(
+            &json!({"type": "context", "phase": "too_small", "detail": {"n": 1}}),
+            &passes,
+            &trips,
+            &comp,
+        );
+        assert_eq!(
+            trips.lock().unwrap()[2],
+            "pass failed: context too_small: {'n': 1}"
+        );
+        spy_event(
+            &json!({"type": "context", "phase": "compacted", "detail": {"dropped_messages": 4}}),
+            &passes,
+            &trips,
+            &comp,
+        );
         assert_eq!(comp.lock().unwrap().len(), 1);
         // thinking, done; a `retrying` after the end starts the next pass, `failed` ends it
         assert_eq!((passes.starts(), passes.ends()), (2, 2));

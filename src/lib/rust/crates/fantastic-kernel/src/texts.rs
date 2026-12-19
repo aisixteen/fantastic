@@ -147,7 +147,10 @@ fn fill(template: &str, params: &[(&str, &str)]) -> Result<String, String> {
         };
         let name = &tail[1..end];
         if name.is_empty() || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
-            return Err(format!("a brace that names no parameter: {:?}", &tail[..=end]));
+            return Err(format!(
+                "a brace that names no parameter: {:?}",
+                &tail[..=end]
+            ));
         }
         let Some((_, value)) = params.iter().find(|(n, _)| *n == name) else {
             return Err(format!("no parameter {name:?}"));

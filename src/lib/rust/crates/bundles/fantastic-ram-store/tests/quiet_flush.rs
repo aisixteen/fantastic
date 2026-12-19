@@ -133,7 +133,10 @@ async fn the_ledger_flush_publishes_nothing_on_the_state_stream() {
     // the flush wrote to the store and published NOTHING about it: no event names
     // the store (the call's own traffic names the kernel)
     assert!(
-        seen.lock().unwrap().iter().all(|e| e["agent_id"] != json!("memory")),
+        seen.lock()
+            .unwrap()
+            .iter()
+            .all(|e| e["agent_id"] != json!("memory")),
         "{:?}",
         seen.lock().unwrap()
     );
@@ -159,7 +162,12 @@ async fn the_ledger_flush_publishes_nothing_on_the_state_stream() {
 fn drained(rx: &mut fantastic_kernel::inbox::InboxReceiver) -> Vec<String> {
     let mut out = Vec::new();
     while let Some(item) = rx.try_recv() {
-        out.push(item.payload["type"].as_str().unwrap_or_default().to_string());
+        out.push(
+            item.payload["type"]
+                .as_str()
+                .unwrap_or_default()
+                .to_string(),
+        );
     }
     out
 }
@@ -173,14 +181,26 @@ async fn a_store_view_s_reflect_does_not_come_back_as_appended() {
     k.flush_executions().await;
     let view = AgentId::from("_ws_store_view");
     let mut rx = k.ensure_inbox(&view);
-    assert!(fantastic_kernel::send::as_operator(k.watch(&AgentId::from("memory"), view.clone())).await.is_none());
+    assert!(
+        fantastic_kernel::send::as_operator(k.watch(&AgentId::from("memory"), view.clone()))
+            .await
+            .is_none()
+    );
     call(&k, "memory", json!({"type": "reflect"})).await;
     k.flush_executions().await;
     assert!(k.rows.is_empty(), "the rows were flushed into the store");
     let got = drained(&mut rx);
-    assert!(!got.is_empty() && got.iter().all(|t| t == "reflect"), "only copies of the view's own read: {got:?}");
+    assert!(
+        !got.is_empty() && got.iter().all(|t| t == "reflect"),
+        "only copies of the view's own read: {got:?}"
+    );
     // a write that is not the kernel's own still publishes its rows
-    call(&k, "memory", json!({"type": "append", "rows": [{"text": "a"}]})).await;
+    call(
+        &k,
+        "memory",
+        json!({"type": "append", "rows": [{"text": "a"}]}),
+    )
+    .await;
     let got = drained(&mut rx);
     assert!(got.contains(&"appended".to_string()), "{got:?}");
 }

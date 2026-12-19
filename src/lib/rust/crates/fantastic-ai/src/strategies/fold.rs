@@ -131,7 +131,9 @@ const RUNTIME: [&str; 6] = [
 /// Whether `c` opens with a line the runtime wrote: a reply or fold header, or one of [`RUNTIME`].
 fn is_runtime_line(c: &str) -> bool {
     let g = crate::grammar::Grammar::shipped();
-    c.starts_with(g.header("reply")) || c.starts_with(g.header("fold")) || RUNTIME.iter().any(|p| c.starts_with(p))
+    c.starts_with(g.header("reply"))
+        || c.starts_with(g.header("fold"))
+        || RUNTIME.iter().any(|p| c.starts_with(p))
 }
 
 fn path_re() -> &'static regex::Regex {
@@ -427,7 +429,10 @@ pub(crate) fn summarize(
                 .replace("{budget}", &budget.to_string())
         };
         let (again, again_cut) = ask(format!("{tell}{text}"))?;
-        if got <= budget && !cut && (again_cut || estimate_one(&json!({"role": "user", "content": again})) > budget) {
+        if got <= budget
+            && !cut
+            && (again_cut || estimate_one(&json!({"role": "user", "content": again})) > budget)
+        {
             // A STATE retry that no longer fits is dropped: the acceptable summary stands.
             break;
         }
@@ -749,11 +754,13 @@ mod tests {
         chain: &[usize],
         line: Option<&str>,
     ) -> Result<(String, String, bool), FoldSummaryError> {
-        crate::model_format::pass::settled(dp, None, |p| match super::summarize(p, rows, chain, line) {
-            Ok(v) => Ok(Ok(v)),
-            Err(FoldFail::Summary(e)) => Ok(Err(e)),
-            Err(FoldFail::Pending) => Err(Pending),
-            Err(other) => panic!("a summary fails only by its budget: {other:?}"),
+        crate::model_format::pass::settled(dp, None, |p| {
+            match super::summarize(p, rows, chain, line) {
+                Ok(v) => Ok(Ok(v)),
+                Err(FoldFail::Summary(e)) => Ok(Err(e)),
+                Err(FoldFail::Pending) => Err(Pending),
+                Err(other) => panic!("a summary fails only by its budget: {other:?}"),
+            }
         })
         .await
     }
@@ -966,21 +973,35 @@ mod tests {
             .unwrap();
         assert!(!degraded);
         assert!(body.contains("STATE: none"), "{body}");
-        assert_eq!(p.asked.lock().unwrap().len(), 2, "the overflow ends the retries");
+        assert_eq!(
+            p.asked.lock().unwrap().len(),
+            2,
+            "the overflow ends the retries"
+        );
     }
 
     #[test]
     fn bare_numbers_and_words_are_not_state_ids() {
-        let rows = vec![json!({"role": "assistant", "id": 1, "content": "at 1700000000 the defaced page, id a1b2c3d4e5f6"})];
-        assert_eq!(dropped_state(&chain_text(&rows, &[0]), ""), vec!["a1b2c3d4e5f6".to_string()]);
+        let rows = vec![
+            json!({"role": "assistant", "id": 1, "content": "at 1700000000 the defaced page, id a1b2c3d4e5f6"}),
+        ];
+        assert_eq!(
+            dropped_state(&chain_text(&rows, &[0]), ""),
+            vec!["a1b2c3d4e5f6".to_string()]
+        );
     }
 
     /// A word with an extension is no path: only a name with a directory in it is
     /// demanded in STATE.
     #[test]
     fn words_with_an_extension_are_not_state_paths() {
-        let rows = vec![json!({"role": "assistant", "id": 1, "content": "built on Node.js and Next.js, wrote out/result.md"})];
-        assert_eq!(dropped_state(&chain_text(&rows, &[0]), ""), vec!["out/result.md".to_string()]);
+        let rows = vec![
+            json!({"role": "assistant", "id": 1, "content": "built on Node.js and Next.js, wrote out/result.md"}),
+        ];
+        assert_eq!(
+            dropped_state(&chain_text(&rows, &[0]), ""),
+            vec!["out/result.md".to_string()]
+        );
     }
 
     /// An id and a path in the middle of a long row, which the summariser's copy cuts
@@ -993,11 +1014,18 @@ mod tests {
             json!({"role": "assistant", "id": 2, "content": format!("{pad} started task 0badcafe1234, wrote out/hidden.md {pad}")}),
         ];
         let seen = chain_text(&rows, &[0, 1]);
-        assert!(!seen.contains("0badcafe1234") && !seen.contains("out/hidden.md"), "the cut keeps the middle out");
+        assert!(
+            !seen.contains("0badcafe1234") && !seen.contains("out/hidden.md"),
+            "the cut keeps the middle out"
+        );
         let p = Scripted::new(&["T\n\nDONE: all\nSTATE: none"], 0);
         let dp = Pass::for_test(p.clone());
         summarize(&dp, &rows, &[0, 1], None).await.unwrap();
-        assert_eq!(p.asked.lock().unwrap().len(), 1, "no re-summarise for what was never shown");
+        assert_eq!(
+            p.asked.lock().unwrap().len(),
+            1,
+            "no re-summarise for what was never shown"
+        );
     }
 
     #[tokio::test]
@@ -1008,7 +1036,10 @@ mod tests {
         let (_, body, _) = summarize(&dp, &working_rows(), &[1, 2, 3], None)
             .await
             .unwrap();
-        assert!(body.contains("a1b2c3d4e5f6") && body.contains("out/result.md"), "{body}");
+        assert!(
+            body.contains("a1b2c3d4e5f6") && body.contains("out/result.md"),
+            "{body}"
+        );
         let asked = p.asked.lock().unwrap();
         assert_eq!(asked.len(), 2, "one re-summarise");
         assert!(
@@ -1023,7 +1054,9 @@ mod tests {
         let full = "T\n\nSTATE: agent a1b2c3d4e5f6 (row 2), task 0badcafe1234 open (row 3), out/result.md (row 4)";
         let p = Scripted::new(&[full], 0);
         let dp = Pass::for_test(p.clone());
-        summarize(&dp, &working_rows(), &[1, 2, 3], None).await.unwrap();
+        summarize(&dp, &working_rows(), &[1, 2, 3], None)
+            .await
+            .unwrap();
         assert_eq!(p.asked.lock().unwrap().len(), 1);
     }
 }

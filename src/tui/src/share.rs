@@ -47,9 +47,19 @@ pub enum Up {
 /// The owner → a thin client.
 #[derive(Debug, Serialize, Deserialize)]
 pub enum Down {
-    Hello { pid: u32 },
-    Full { buf: Buffer, cursor: Option<(u16, u16)>, mouse: bool },
-    Diff { cells: Vec<(u16, u16, Cell)>, cursor: Option<(u16, u16)>, mouse: bool },
+    Hello {
+        pid: u32,
+    },
+    Full {
+        buf: Buffer,
+        cursor: Option<(u16, u16)>,
+        mouse: bool,
+    },
+    Diff {
+        cells: Vec<(u16, u16, Cell)>,
+        cursor: Option<(u16, u16)>,
+        mouse: bool,
+    },
     Bye(String),
 }
 
@@ -60,7 +70,9 @@ async fn write_msg<W: AsyncWrite + Unpin, T: Serialize>(w: &mut W, m: &T) -> std
     w.flush().await
 }
 
-async fn read_msg<R: AsyncRead + Unpin, T: for<'de> Deserialize<'de>>(r: &mut R) -> std::io::Result<Option<T>> {
+async fn read_msg<R: AsyncRead + Unpin, T: for<'de> Deserialize<'de>>(
+    r: &mut R,
+) -> std::io::Result<Option<T>> {
     let mut len = [0u8; 4];
     match r.read_exact(&mut len).await {
         Ok(_) => {}
@@ -69,20 +81,35 @@ async fn read_msg<R: AsyncRead + Unpin, T: for<'de> Deserialize<'de>>(r: &mut R)
     }
     let mut body = vec![0u8; u32::from_be_bytes(len) as usize];
     r.read_exact(&mut body).await?;
-    serde_json::from_slice(&body).map(Some).map_err(std::io::Error::other)
+    serde_json::from_slice(&body)
+        .map(Some)
+        .map_err(std::io::Error::other)
 }
 
 /// What one frame costs on the wire, given what this client already has.
 pub fn delta(prev: Option<&Frame>, next: &Frame) -> Option<Down> {
     match prev {
         Some(p) if p.buf.area == next.buf.area => {
-            let cells: Vec<(u16, u16, Cell)> = p.buf.diff(&next.buf).into_iter().map(|(x, y, c)| (x, y, c.clone())).collect();
+            let cells: Vec<(u16, u16, Cell)> = p
+                .buf
+                .diff(&next.buf)
+                .into_iter()
+                .map(|(x, y, c)| (x, y, c.clone()))
+                .collect();
             if cells.is_empty() && p.cursor == next.cursor && p.mouse == next.mouse {
                 return None;
             }
-            Some(Down::Diff { cells, cursor: next.cursor, mouse: next.mouse })
+            Some(Down::Diff {
+                cells,
+                cursor: next.cursor,
+                mouse: next.mouse,
+            })
         }
-        _ => Some(Down::Full { buf: next.buf.clone(), cursor: next.cursor, mouse: next.mouse }),
+        _ => Some(Down::Full {
+            buf: next.buf.clone(),
+            cursor: next.cursor,
+            mouse: next.mouse,
+        }),
     }
 }
 
@@ -123,8 +150,12 @@ pub fn listen(
     has_view: bool,
     cli: &std::path::Path,
 ) -> Result<Arc<Share>, String> {
-    let l = crate::local::bind(cli, crate::local::TUI)
-        .map_err(|e| format!("could not open the TUI channel `{}`: {e}", crate::local::address(cli, crate::local::TUI).display()))?;
+    let l = crate::local::bind(cli, crate::local::TUI).map_err(|e| {
+        format!(
+            "could not open the TUI channel `{}`: {e}",
+            crate::local::address(cli, crate::local::TUI).display()
+        )
+    })?;
     let share = Arc::new(Share::default());
     let s = Arc::clone(&share);
     tokio::spawn(async move {
@@ -132,7 +163,15 @@ pub fn listen(
             let id = NEXT.fetch_add(1, Ordering::SeqCst);
             let (bye_tx, bye_rx) = oneshot::channel();
             s.bye.lock().expect("share poisoned").insert(id, bye_tx);
-            tokio::spawn(serve(id, stream, input.clone(), frames.clone(), bye_rx, Arc::clone(&s), has_view));
+            tokio::spawn(serve(
+                id,
+                stream,
+                input.clone(),
+                frames.clone(),
+                bye_rx,
+                Arc::clone(&s),
+                has_view,
+            ));
         }
     });
     Ok(share)
@@ -192,7 +231,9 @@ async fn serve(
                 _ = &mut up => break,
             }
             // this client's own frame, as a delta of what it already has
-            let Some(f) = frames.borrow().as_ref().and_then(|fs| fs.for_view(id)) else { continue };
+            let Some(f) = frames.borrow().as_ref().and_then(|fs| fs.for_view(id)) else {
+                continue;
+            };
             if let Some(m) = delta(sent.as_deref(), &f) {
                 if write_msg(&mut w, &m).await.is_err() {
                     break;
@@ -247,7 +288,14 @@ async fn run_client(
     pid: u32,
 ) -> Result<String> {
     let size = term.size()?;
-    write_msg(w, &Up::Size { w: size.width, h: size.height }).await?;
+    write_msg(
+        w,
+        &Up::Size {
+            w: size.width,
+            h: size.height,
+        },
+    )
+    .await?;
     let mut keys = crossterm::event::EventStream::new();
     let mut buf: Option<Buffer> = None;
     let mut cursor: Option<(u16, u16)> = None;
@@ -322,7 +370,14 @@ fn paint(
         let badge = badge(pid);
         let bw = badge.chars().count() as u16;
         if area.width > bw {
-            out.set_string(area.width - bw, 0, &badge, ratatui::style::Style::default().fg(crate::theme::ACCENT).bg(ratatui::style::Color::Black));
+            out.set_string(
+                area.width - bw,
+                0,
+                &badge,
+                ratatui::style::Style::default()
+                    .fg(crate::theme::ACCENT)
+                    .bg(ratatui::style::Color::Black),
+            );
         }
         if let Some((x, y)) = cursor.filter(|(x, y)| *x < area.width && *y < area.height) {
             f.set_cursor_position((x, y));
@@ -344,7 +399,11 @@ mod tests {
     fn frame(w: u16, h: u16, text: &str) -> Frame {
         let mut buf = Buffer::empty(Rect::new(0, 0, w, h));
         buf.set_string(0, 0, text, ratatui::style::Style::default());
-        Frame { buf, cursor: None, mouse: false }
+        Frame {
+            buf,
+            cursor: None,
+            mouse: false,
+        }
     }
 
     #[test]
@@ -356,13 +415,21 @@ mod tests {
             Some(Down::Diff { cells, .. }) => assert_eq!(cells.len(), 1),
             other => panic!("{other:?}"),
         }
-        assert!(delta(Some(&b), &b).is_none(), "nothing changed, nothing sent");
-        assert!(matches!(delta(Some(&b), &frame(12, 2, "x")), Some(Down::Full { .. })));
+        assert!(
+            delta(Some(&b), &b).is_none(),
+            "nothing changed, nothing sent"
+        );
+        assert!(matches!(
+            delta(Some(&b), &frame(12, 2, "x")),
+            Some(Down::Full { .. })
+        ));
     }
 
     #[test]
     fn messages_round_trip_the_wire() {
-        let rt = tokio::runtime::Builder::new_current_thread().build().unwrap();
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
         rt.block_on(async {
             let (mut a, mut b) = tokio::io::duplex(1 << 16);
             write_msg(&mut a, &Down::Full { buf: frame(4, 1, "ab").buf, cursor: Some((1, 0)), mouse: true }).await.unwrap();

@@ -33,7 +33,11 @@ const RENDERER: &str = include_str!("agents_renderer.js");
 
 /// The refusal of a read whose agent the list's record does not name (`field`).
 fn unnamed(me: &AgentId, verb: &str, field: &str) -> Value {
-    refusal_hint(NOT_FOUND, format!("{verb}: `{}` names no `{field}`", me.as_str()), format!("set `{field}` on `{}`", me.as_str()))
+    refusal_hint(
+        NOT_FOUND,
+        format!("{verb}: `{}` names no `{field}`", me.as_str()),
+        format!("set `{field}` on `{}`", me.as_str()),
+    )
 }
 
 /// Where one of the renderer's reads goes on, as the agent list: `(target, payload)`
@@ -45,22 +49,40 @@ fn unnamed(me: &AgentId, verb: &str, field: &str) -> Value {
 /// state (each chat's last phase and latest line, the files' root) is its plain
 /// `reflect`. The renderer reads again only on what the agent list publishes, never on
 /// a timer.
-fn read_target(me: &AgentId, root: &AgentId, ids: &follow::Named, read: &verbs::Call) -> Result<(AgentId, Value), Value> {
+fn read_target(
+    me: &AgentId,
+    root: &AgentId,
+    ids: &follow::Named,
+    read: &verbs::Call,
+) -> Result<(AgentId, Value), Value> {
     let files = |verb: &str, path: &str| -> Result<(AgentId, Value), Value> {
-        let to = ids.files.as_deref().ok_or_else(|| unnamed(me, verb, "files_id"))?;
+        let to = ids
+            .files
+            .as_deref()
+            .ok_or_else(|| unnamed(me, verb, "files_id"))?;
         Ok((AgentId::from(to), json!({"type": verb, "path": path})))
     };
     match read {
         verbs::Call::Tree(_) => Ok((root.clone(), json!({"type": "reflect", "detail": "full"}))),
-        verbs::Call::Chats(_) => Ok((root.clone(), json!({"type": "reflect", "handler_modules": ["ai_chat.tools"], "tree": "ids"}))),
+        verbs::Call::Chats(_) => Ok((
+            root.clone(),
+            json!({"type": "reflect", "handler_modules": ["ai_chat.tools"], "tree": "ids"}),
+        )),
         verbs::Call::Inquiries(_) => {
-            let to = ids.person.as_deref().ok_or_else(|| unnamed(me, "inquiries", "person_id"))?;
+            let to = ids
+                .person
+                .as_deref()
+                .ok_or_else(|| unnamed(me, "inquiries", "person_id"))?;
             Ok((AgentId::from(to), json!({"type": "inquiries"})))
         }
         verbs::Call::List(a) => files("list", &a.path),
         verbs::Call::WatchPath(a) => files("watch_path", &a.path),
         verbs::Call::UnwatchPath(a) => files("unwatch_path", &a.path),
-        verbs::Call::Boot(_) | verbs::Call::Reflect(_) => Err(refusal_hint(BAD_ARG, "agents: not one of its reads", "tree, chats, inquiries, list, watch_path, unwatch_path")),
+        verbs::Call::Boot(_) | verbs::Call::Reflect(_) => Err(refusal_hint(
+            BAD_ARG,
+            "agents: not one of its reads",
+            "tree, chats, inquiries, list, watch_path, unwatch_path",
+        )),
     }
 }
 
@@ -72,17 +94,32 @@ where
     F: FnOnce(String) -> Fut + Send + 'static,
     Fut: std::future::Future<Output = ()> + Send + 'static,
 {
-    let Some(files) = follow::named(kernel, me).files.map(|f| AgentId::from(f.as_str())) else {
+    let Some(files) = follow::named(kernel, me)
+        .files
+        .map(|f| AgentId::from(f.as_str()))
+    else {
         return then(String::new()).await;
     };
-    let served = kernel.resolve_target(files.as_str()).is_some_and(|a| a.handler_module.is_some());
+    let served = kernel
+        .resolve_target(files.as_str())
+        .is_some_and(|a| a.handler_module.is_some());
     if !served {
         return then(String::new()).await;
     }
     kernel
-        .call_then(Item::new(files, json!({"type": "reflect"})), move |out| async move {
-            then(out.result.get("root").and_then(Value::as_str).unwrap_or_default().to_string()).await;
-        })
+        .call_then(
+            Item::new(files, json!({"type": "reflect"})),
+            move |out| async move {
+                then(
+                    out.result
+                        .get("root")
+                        .and_then(Value::as_str)
+                        .unwrap_or_default()
+                        .to_string(),
+                )
+                .await;
+            },
+        )
         .await;
 }
 
@@ -107,7 +144,10 @@ async fn reflect(agent_id: &AgentId, kernel: &Arc<Kernel>) -> Value {
     };
     let (k2, me2) = (Arc::clone(&k), me.clone());
     let reply = reply_later(kernel, |done| async move {
-        files_root(&k.clone(), &me.clone(), move |root| async move { done(answer(&k2, &me2, root)).await }).await;
+        files_root(&k.clone(), &me.clone(), move |root| async move {
+            done(answer(&k2, &me2, root)).await
+        })
+        .await;
     })
     .await;
     if fantastic_kernel::is_refused(&reply) {
@@ -132,7 +172,10 @@ where
     let k = Arc::clone(kernel);
     flow(Box::new(move |reply: Value| {
         Box::pin(async move {
-            k.settle_deferred(d.pid(), fantastic_kernel::Outcome::of_reply(Some(d.pid()), reply));
+            k.settle_deferred(
+                d.pid(),
+                fantastic_kernel::Outcome::of_reply(Some(d.pid()), reply),
+            );
         })
     }))
     .await;
@@ -183,15 +226,21 @@ impl Handler for AgentsBundle {
             // answers (#795)
             read => {
                 // the kernel's own root, by its id (a real kernel's is not `kernel`)
-                let root = kernel.root().map_or_else(|| AgentId::from("kernel"), |r| r.id.clone());
-                let (target, payload) = match read_target(agent_id, &root, &follow::named(kernel, agent_id), &read) {
-                    Ok(t) => t,
-                    Err(refused) => return Ok(Some(refused)),
-                };
+                let root = kernel
+                    .root()
+                    .map_or_else(|| AgentId::from("kernel"), |r| r.id.clone());
+                let (target, payload) =
+                    match read_target(agent_id, &root, &follow::named(kernel, agent_id), &read) {
+                        Ok(t) => t,
+                        Err(refused) => return Ok(Some(refused)),
+                    };
                 let k = Arc::clone(kernel);
                 Ok(Some(
                     reply_later(kernel, |done| async move {
-                        k.call_then(Item::new(target, payload), move |out| async move { done(out.result).await }).await;
+                        k.call_then(Item::new(target, payload), move |out| async move {
+                            done(out.result).await
+                        })
+                        .await;
                     })
                     .await,
                 ))
@@ -206,7 +255,11 @@ impl Handler for AgentsBundle {
     }
 
     /// The kernel stops: so does the tap.
-    async fn on_shutdown(&self, agent_id: &AgentId, kernel: &Arc<Kernel>) -> Result<(), BundleError> {
+    async fn on_shutdown(
+        &self,
+        agent_id: &AgentId,
+        kernel: &Arc<Kernel>,
+    ) -> Result<(), BundleError> {
         follow::stop(kernel, agent_id);
         Ok(())
     }
@@ -222,10 +275,13 @@ mod tests {
 
     /// A test call as the operator: the settle's reply.
     async fn op(kernel: &Arc<Kernel>, target: &str, payload: Value) -> Value {
-        fantastic_kernel::send::as_operator(fantastic_kernel::test_support::settled(kernel, vec![Item::new(AgentId::from(target), payload)]))
-            .await
-            .remove(0)
-            .result
+        fantastic_kernel::send::as_operator(fantastic_kernel::test_support::settled(
+            kernel,
+            vec![Item::new(AgentId::from(target), payload)],
+        ))
+        .await
+        .remove(0)
+        .result
     }
 
     /// A kernel whose agent `agents` runs this bundle: its `reflect` defers its settle (#795),
@@ -235,7 +291,14 @@ mod tests {
         kernel.bundles.register(HANDLER_MODULE, AgentsBundle);
         let kernel = Arc::new(kernel);
         // a root above it: an agent with no parent is the kernel's own, and its reflect is the kernel's
-        let root = fantastic_kernel::Agent::new(AgentId::from("root"), None, None, Default::default(), std::path::PathBuf::new(), false);
+        let root = fantastic_kernel::Agent::new(
+            AgentId::from("root"),
+            None,
+            None,
+            Default::default(),
+            std::path::PathBuf::new(),
+            false,
+        );
         fantastic_kernel::test_support::register(&kernel, Arc::clone(&root));
         kernel.set_root(root);
         kernel
@@ -248,21 +311,30 @@ mod tests {
     #[tokio::test]
     async fn the_agent_list_answers_reflect_and_refuses_the_rest_by_declaration() {
         let kernel = world();
-        fantastic_kernel::test_support::register(&kernel, fantastic_kernel::Agent::new(
-            AgentId::from("agents"),
-            Some(HANDLER_MODULE.to_string()),
-            Some(AgentId::from("root")),
-            Default::default(),
-            std::path::PathBuf::new(),
-            false,
-        ));
+        fantastic_kernel::test_support::register(
+            &kernel,
+            fantastic_kernel::Agent::new(
+                AgentId::from("agents"),
+                Some(HANDLER_MODULE.to_string()),
+                Some(AgentId::from("root")),
+                Default::default(),
+                std::path::PathBuf::new(),
+                false,
+            ),
+        );
         let ask = |payload: Value| {
             let kernel = Arc::clone(&kernel);
             async move {
-                fantastic_kernel::Bundle::handle_binary(&AgentsBundle, &AgentId::from("agents"), Arc::new(payload), None, &kernel)
-                    .await
-                    .unwrap()
-                    .0
+                fantastic_kernel::Bundle::handle_binary(
+                    &AgentsBundle,
+                    &AgentId::from("agents"),
+                    Arc::new(payload),
+                    None,
+                    &kernel,
+                )
+                .await
+                .unwrap()
+                .0
             }
         };
         let r = ask(json!({"type": "launch"})).await.unwrap();
@@ -271,7 +343,11 @@ mod tests {
         assert!(r["error"].as_str().unwrap().contains("boot"), "{r}");
         for v in ["reflect", "boot"] {
             let r = ask(json!({"type": v, "zzz_unknown": 1})).await.unwrap();
-            assert_eq!((r["reason"].as_str(), r["arg"].as_str()), (Some("bad_arg"), Some("zzz_unknown")), "{v}: {r}");
+            assert_eq!(
+                (r["reason"].as_str(), r["arg"].as_str()),
+                (Some("bad_arg"), Some("zzz_unknown")),
+                "{v}: {r}"
+            );
         }
         let r = reflect(&kernel).await;
         assert_eq!(r["sentence"], MAN, "{r}");
@@ -283,7 +359,10 @@ mod tests {
     async fn the_roster_of_the_tree_still_lists_the_agent_lists_sentence() {
         let mut kernel = Kernel::new();
         kernel.bundles.register(HANDLER_MODULE, AgentsBundle);
-        kernel.bundles.register(fantastic_core::HANDLER_MODULE, fantastic_core::KernelStateBundle::default());
+        kernel.bundles.register(
+            fantastic_core::HANDLER_MODULE,
+            fantastic_core::KernelStateBundle::default(),
+        );
         let kernel = Arc::new(kernel);
         let root = fantastic_kernel::Agent::new(
             AgentId::from("kernel"),
@@ -298,28 +377,47 @@ mod tests {
         let made = op(&kernel, "kernel", json!({"type": "create_agent", "parent_id": "kernel", "id": "agents", "handler_module": HANDLER_MODULE})).await;
         assert!(made.get("error").is_none(), "{made}");
         let r = op(&kernel, "kernel", json!({"type": "reflect", "tree": "all"})).await;
-        let found = r["tree"]["children"].as_array().and_then(|c| c.iter().find(|n| n["id"] == "agents")).cloned();
-        assert_eq!(found.and_then(|n| n["sentence"].as_str().map(str::to_string)).as_deref(), Some(MAN), "{r}");
+        let found = r["tree"]["children"]
+            .as_array()
+            .and_then(|c| c.iter().find(|n| n["id"] == "agents"))
+            .cloned();
+        assert_eq!(
+            found
+                .and_then(|n| n["sentence"].as_str().map(str::to_string))
+                .as_deref(),
+            Some(MAN),
+            "{r}"
+        );
     }
 
     #[tokio::test]
     async fn reflect_has_no_view() {
         let kernel = world();
-        fantastic_kernel::test_support::register(&kernel, fantastic_kernel::Agent::new(
-            AgentId::from("agents"),
-            Some(HANDLER_MODULE.to_string()),
-            Some(AgentId::from("root")),
-            Default::default(),
-            std::path::PathBuf::new(),
-            false,
-        ));
+        fantastic_kernel::test_support::register(
+            &kernel,
+            fantastic_kernel::Agent::new(
+                AgentId::from("agents"),
+                Some(HANDLER_MODULE.to_string()),
+                Some(AgentId::from("root")),
+                Default::default(),
+                std::path::PathBuf::new(),
+                false,
+            ),
+        );
         let r = reflect(&kernel).await;
-        assert!(r.get("view").is_none(), "the agent list is drawn by its renderer: {r}");
+        assert!(
+            r.get("view").is_none(),
+            "the agent list is drawn by its renderer: {r}"
+        );
         assert_eq!(r["phases"], json!({}), "no chat has moved");
         assert_eq!(r["line_summaries"], json!({}), "no chat has written a line");
         assert_eq!(r["open"], json!(0));
         assert_eq!(r["files_root"], "", "no files agent: no root");
-        assert_eq!(r["files_id"], Value::Null, "the record names no files agent");
+        assert_eq!(
+            r["files_id"],
+            Value::Null,
+            "the record names no files agent"
+        );
     }
 
     /// #1125: the renderer is handed the files agent the record names (`files_id`), whatever
@@ -329,14 +427,17 @@ mod tests {
         let kernel = world();
         let mut meta = Map::new();
         meta.insert("files_id".to_string(), json!("docs"));
-        fantastic_kernel::test_support::register(&kernel, fantastic_kernel::Agent::new(
-            AgentId::from("agents"),
-            Some(HANDLER_MODULE.to_string()),
-            Some(AgentId::from("root")),
-            meta,
-            std::path::PathBuf::new(),
-            false,
-        ));
+        fantastic_kernel::test_support::register(
+            &kernel,
+            fantastic_kernel::Agent::new(
+                AgentId::from("agents"),
+                Some(HANDLER_MODULE.to_string()),
+                Some(AgentId::from("root")),
+                meta,
+                std::path::PathBuf::new(),
+                false,
+            ),
+        );
         let r = reflect(&kernel).await;
         assert_eq!(r["files_id"], "docs", "{r}");
     }
@@ -344,16 +445,36 @@ mod tests {
     /// The agent list's renderer: an ES module the page mounts, keeping the DOM the twins read.
     #[test]
     fn renderer_is_declared() {
-        let source = Handler::renderer(&AgentsBundle, &Map::new()).expect("the agent list has a renderer");
-        assert!(source.contains("export function mount(ctx)"), "an ES module with mount");
-        for kept in ["id=\"tree\"", "id=\"wait\"", "id=\"pins\"", "id=\"filter\"", "ctx.agent.call", "ctx.agent.reflect()", "ctx.agent.on", "ctx.bus.post"] {
+        let source =
+            Handler::renderer(&AgentsBundle, &Map::new()).expect("the agent list has a renderer");
+        assert!(
+            source.contains("export function mount(ctx)"),
+            "an ES module with mount"
+        );
+        for kept in [
+            "id=\"tree\"",
+            "id=\"wait\"",
+            "id=\"pins\"",
+            "id=\"filter\"",
+            "ctx.agent.call",
+            "ctx.agent.reflect()",
+            "ctx.agent.on",
+            "ctx.bus.post",
+        ] {
             assert!(source.contains(kept), "the renderer keeps {kept}");
         }
         assert!(!source.contains("fantastic."), "no page global: only ctx");
-        assert!(source.contains("// pure\n") && source.contains("// end pure"), "the pure block the logic tests read");
+        assert!(
+            source.contains("// pure\n") && source.contains("// end pure"),
+            "the pure block the logic tests read"
+        );
         // every read the agent list declares is one the renderer asks
         for v in verbs::VERBS.iter().filter(|v| v.name != "boot") {
-            assert!(source.contains(&format!("type: \"{}\"", v.name)), "the renderer asks {}", v.name);
+            assert!(
+                source.contains(&format!("type: \"{}\"", v.name)),
+                "the renderer asks {}",
+                v.name
+            );
         }
     }
 
@@ -373,14 +494,17 @@ mod tests {
         meta.insert("can".to_string(), can);
         meta.insert("person_id".to_string(), json!("user"));
         meta.insert("files_id".to_string(), json!("files"));
-        fantastic_kernel::test_support::register(&kernel, fantastic_kernel::Agent::new(
-            AgentId::from("agents"),
-            Some(HANDLER_MODULE.to_string()),
-            Some(AgentId::from("root")),
-            meta,
-            std::path::PathBuf::new(),
-            false,
-        ));
+        fantastic_kernel::test_support::register(
+            &kernel,
+            fantastic_kernel::Agent::new(
+                AgentId::from("agents"),
+                Some(HANDLER_MODULE.to_string()),
+                Some(AgentId::from("root")),
+                meta,
+                std::path::PathBuf::new(),
+                false,
+            ),
+        );
         kernel
     }
 
@@ -389,16 +513,31 @@ mod tests {
     #[test]
     fn the_reads_go_to_the_agents_the_record_names() {
         let (me, root) = (AgentId::from("agents"), AgentId::from("root"));
-        let ids = follow::Named { person: Some("pat".into()), files: Some("docs".into()) };
+        let ids = follow::Named {
+            person: Some("pat".into()),
+            files: Some("docs".into()),
+        };
         let inq = verbs::Call::Inquiries(verbs::Inquiries {});
         let (to, _) = read_target(&me, &root, &ids, &inq).unwrap();
         assert_eq!(to, AgentId::from("pat"));
         let list = verbs::Call::List(verbs::List { path: "src".into() });
         let (to, p) = read_target(&me, &root, &ids, &list).unwrap();
-        assert_eq!((to, p), (AgentId::from("docs"), json!({"type": "list", "path": "src"})));
+        assert_eq!(
+            (to, p),
+            (
+                AgentId::from("docs"),
+                json!({"type": "list", "path": "src"})
+            )
+        );
         let none = follow::Named::default();
-        assert_eq!(read_target(&me, &root, &none, &inq).unwrap_err()["reason"], json!("not_found"));
-        assert_eq!(read_target(&me, &root, &none, &list).unwrap_err()["reason"], json!("not_found"));
+        assert_eq!(
+            read_target(&me, &root, &none, &inq).unwrap_err()["reason"],
+            json!("not_found")
+        );
+        assert_eq!(
+            read_target(&me, &root, &none, &list).unwrap_err()["reason"],
+            json!("not_found")
+        );
     }
 
     async fn web(host: &Arc<Kernel>, payload: Value) -> Value {
@@ -412,9 +551,17 @@ mod tests {
         assert_eq!(r["reason"], "unhandled", "{r}");
         // a field a read does not take, a listing with no path
         let r = web(&kernel, json!({"type": "tree", "detail": "ids"})).await;
-        assert_eq!((r["reason"].as_str(), r["arg"].as_str()), (Some("bad_arg"), Some("detail")), "{r}");
+        assert_eq!(
+            (r["reason"].as_str(), r["arg"].as_str()),
+            (Some("bad_arg"), Some("detail")),
+            "{r}"
+        );
         let r = web(&kernel, json!({"type": "list"})).await;
-        assert_eq!((r["reason"].as_str(), r["arg"].as_str()), (Some("missing_arg"), Some("path")), "{r}");
+        assert_eq!(
+            (r["reason"].as_str(), r["arg"].as_str()),
+            (Some("missing_arg"), Some("path")),
+            "{r}"
+        );
     }
 
     /// The agent list's own call `payload` to `target`, as the agent list: what its read sends on.
@@ -422,9 +569,12 @@ mod tests {
         let (tx, rx) = tokio::sync::oneshot::channel();
         fantastic_kernel::test_support::as_agent(
             "agents",
-            kernel.call_then(Item::new(AgentId::from(target), payload), move |out| async move {
-                let _ = tx.send(out.result);
-            }),
+            kernel.call_then(
+                Item::new(AgentId::from(target), payload),
+                move |out| async move {
+                    let _ = tx.send(out.result);
+                },
+            ),
         )
         .await;
         rx.await.expect("the call settled")
@@ -434,11 +584,24 @@ mod tests {
     async fn tree_and_chats_answer_like_the_kernels_reflect() {
         let kernel = web_world();
         let tree = web(&kernel, json!({"type": "tree"})).await;
-        assert_eq!(tree, as_agents(&kernel, "kernel", json!({"type": "reflect", "detail": "full"})).await);
+        assert_eq!(
+            tree,
+            as_agents(
+                &kernel,
+                "kernel",
+                json!({"type": "reflect", "detail": "full"})
+            )
+            .await
+        );
         let chats = web(&kernel, json!({"type": "chats"})).await;
         assert_eq!(
             chats,
-            as_agents(&kernel, "kernel", json!({"type": "reflect", "handler_modules": ["ai_chat.tools"], "tree": "ids"})).await
+            as_agents(
+                &kernel,
+                "kernel",
+                json!({"type": "reflect", "handler_modules": ["ai_chat.tools"], "tree": "ids"})
+            )
+            .await
         );
     }
 
@@ -467,20 +630,43 @@ mod tests {
         let handler = (id == "agents").then(|| HANDLER_MODULE.to_string());
         // the agent list names the blueprint's person and files agent
         let meta = if id == "agents" {
-            Map::from_iter([("person_id".to_string(), json!("user")), ("files_id".to_string(), json!("files"))])
+            Map::from_iter([
+                ("person_id".to_string(), json!("user")),
+                ("files_id".to_string(), json!("files")),
+            ])
         } else {
             Map::new()
         };
-        fantastic_kernel::test_support::register(kernel, fantastic_kernel::Agent::new(AgentId::from(id), handler, Some(AgentId::from("root")), meta, std::path::PathBuf::new(), false));
+        fantastic_kernel::test_support::register(
+            kernel,
+            fantastic_kernel::Agent::new(
+                AgentId::from(id),
+                handler,
+                Some(AgentId::from("root")),
+                meta,
+                std::path::PathBuf::new(),
+                false,
+            ),
+        );
     }
 
     /// An AI chat `id` (no bundle runs it here: its line is set through the library),
     /// offering `line_summary` when `offered`.
     fn chat(kernel: &Arc<Kernel>, id: &str, offered: bool) {
-        let meta = Map::from_iter([(fantastic_ai::line_summary::FIELD.to_string(), json!(offered))]);
+        let meta = Map::from_iter([(
+            fantastic_ai::line_summary::FIELD.to_string(),
+            json!(offered),
+        )]);
         fantastic_kernel::test_support::register(
             kernel,
-            fantastic_kernel::Agent::new(AgentId::from(id), Some("ai_chat.tools".to_string()), Some(AgentId::from("root")), meta, std::path::PathBuf::new(), false),
+            fantastic_kernel::Agent::new(
+                AgentId::from(id),
+                Some("ai_chat.tools".to_string()),
+                Some(AgentId::from("root")),
+                meta,
+                std::path::PathBuf::new(),
+                false,
+            ),
         );
     }
 
@@ -500,28 +686,56 @@ mod tests {
             fantastic_ai::line_summary::CALL,
             Map::from_iter([("text".to_string(), json!("reading the spec"))]),
         );
-        assert_eq!(fantastic_kernel::send::as_operator(fantastic_ai::line_summary::take(&kernel, &c1, &call)).await, None);
+        assert_eq!(
+            fantastic_kernel::send::as_operator(fantastic_ai::line_summary::take(
+                &kernel, &c1, &call
+            ))
+            .await,
+            None
+        );
         let (text, ts) = fantastic_ai::line_summary::held(&kernel, &c1).expect("c1 holds its line");
         assert_eq!(text, "reading the spec");
-        assert_eq!(fantastic_ai::line_summary::held(&kernel, &AgentId::from("c2")), None, "c2 has no state: none is made");
+        assert_eq!(
+            fantastic_ai::line_summary::held(&kernel, &AgentId::from("c2")),
+            None,
+            "c2 has no state: none is made"
+        );
         assert!(!fantastic_ai::pause::held(&kernel, &c1));
 
         let me = AgentId::from("agents");
         let mut rx = kernel.ensure_inbox(&me);
-        let boot = fantastic_kernel::Bundle::handle_binary(&AgentsBundle, &me, Arc::new(json!({"type": "boot"})), None, &kernel)
-            .await
-            .unwrap()
-            .0
-            .unwrap();
+        let boot = fantastic_kernel::Bundle::handle_binary(
+            &AgentsBundle,
+            &me,
+            Arc::new(json!({"type": "boot"})),
+            None,
+            &kernel,
+        )
+        .await
+        .unwrap()
+        .0
+        .unwrap();
         assert_eq!(boot, json!({"following": true}));
-        assert_eq!(reflect(&kernel).await["line_summaries"], json!({"c1": {"text": "reading the spec", "ts": ts}}));
-        assert_eq!(reflect(&kernel).await["phases"], json!({}), "no chat is paused");
-        assert!(quiet(&mut rx), "what the list read at its start is not published");
+        assert_eq!(
+            reflect(&kernel).await["line_summaries"],
+            json!({"c1": {"text": "reading the spec", "ts": ts}})
+        );
+        assert_eq!(
+            reflect(&kernel).await["phases"],
+            json!({}),
+            "no chat is paused"
+        );
+        assert!(
+            quiet(&mut rx),
+            "what the list read at its start is not published"
+        );
 
         // an older line arriving through the tap is not kept nor published; a newer one is
         let emit = |p: Value| {
             let kernel = Arc::clone(&kernel);
-            async move { fantastic_kernel::send::as_operator(kernel.emit(&AgentId::from("c1"), p)).await }
+            async move {
+                fantastic_kernel::send::as_operator(kernel.emit(&AgentId::from("c1"), p)).await
+            }
         };
         emit(json!({"type": "line_summary_changed", "source": "c1", "text": "older", "ts": ts - 1.0})).await;
         emit(json!({"type": "line_summary_changed", "source": "c1", "text": "writing the fix", "ts": ts + 1.0})).await;
@@ -530,7 +744,10 @@ mod tests {
             json!({"type": "line_summary_changed", "agent": "c1", "text": "writing the fix", "ts": ts + 1.0}),
             "the older line was not published"
         );
-        assert_eq!(reflect(&kernel).await["line_summaries"], json!({"c1": {"text": "writing the fix", "ts": ts + 1.0}}));
+        assert_eq!(
+            reflect(&kernel).await["line_summaries"],
+            json!({"c1": {"text": "writing the fix", "ts": ts + 1.0}})
+        );
     }
 
     /// The next event the agent list published on its own inbox: `(type, the whole event)`.
@@ -570,15 +787,28 @@ mod tests {
         let ask = |payload: Value| {
             let kernel = Arc::clone(&kernel);
             async move {
-                fantastic_kernel::Bundle::handle_binary(&AgentsBundle, &AgentId::from("agents"), Arc::new(payload), None, &kernel)
-                    .await
-                    .unwrap()
-                    .0
-                    .unwrap()
+                fantastic_kernel::Bundle::handle_binary(
+                    &AgentsBundle,
+                    &AgentId::from("agents"),
+                    Arc::new(payload),
+                    None,
+                    &kernel,
+                )
+                .await
+                .unwrap()
+                .0
+                .unwrap()
             }
         };
-        assert_eq!(ask(json!({"type": "boot"})).await, json!({"following": true}));
-        assert_eq!(ask(json!({"type": "boot"})).await, json!({"following": true}), "a second boot: still one tap");
+        assert_eq!(
+            ask(json!({"type": "boot"})).await,
+            json!({"following": true})
+        );
+        assert_eq!(
+            ask(json!({"type": "boot"})).await,
+            json!({"following": true}),
+            "a second boot: still one tap"
+        );
         let emit = |at: &str, p: Value| {
             let kernel = Arc::clone(&kernel);
             let at = AgentId::from(at);
@@ -586,8 +816,15 @@ mod tests {
         };
 
         // a chat's call moved: its phase, kept for the view's first read
-        emit("c1", json!({"type": "status", "source": "c1", "phase": "thinking"})).await;
-        assert_eq!(next(&mut rx).await, json!({"type": "status_changed", "agent": "c1", "phase": "thinking"}));
+        emit(
+            "c1",
+            json!({"type": "status", "source": "c1", "phase": "thinking"}),
+        )
+        .await;
+        assert_eq!(
+            next(&mut rx).await,
+            json!({"type": "status_changed", "agent": "c1", "phase": "thinking"})
+        );
         assert_eq!(reflect(&kernel).await["phases"], json!({"c1": "thinking"}));
 
         // a chat wrote a line: passed on with the tree state, kept for the view's first read
@@ -607,32 +844,85 @@ mod tests {
         emit("web", json!({"type": "peer_connected", "guid": "g2"})).await;
 
         // a question to the person
-        emit("user", json!({"type": "inquiry_opened", "re": 4, "asker": "c1", "holder": "user"})).await;
-        assert_eq!(next(&mut rx).await, json!({"type": "inquiries_changed", "open": 0}));
+        emit(
+            "user",
+            json!({"type": "inquiry_opened", "re": 4, "asker": "c1", "holder": "user"}),
+        )
+        .await;
+        assert_eq!(
+            next(&mut rx).await,
+            json!({"type": "inquiries_changed", "open": 0})
+        );
 
         // the files: a log written in place is nothing; an entry that came or went is
-        emit("files", json!({"type": "changed", "path": "team.log", "kind": "modified"})).await;
-        emit("files", json!({"type": "changed", "path": "src/a.rs", "kind": "added"})).await;
-        assert_eq!(next(&mut rx).await, json!({"type": "files_changed", "path": "src/a.rs", "change": "added"}), "the write in place published nothing");
-        emit("files", json!({"type": "changed", "path": "src/a.rs", "kind": "deleted"})).await;
-        assert_eq!(next(&mut rx).await, json!({"type": "files_changed", "path": "src/a.rs", "change": "removed"}));
+        emit(
+            "files",
+            json!({"type": "changed", "path": "team.log", "kind": "modified"}),
+        )
+        .await;
+        emit(
+            "files",
+            json!({"type": "changed", "path": "src/a.rs", "kind": "added"}),
+        )
+        .await;
+        assert_eq!(
+            next(&mut rx).await,
+            json!({"type": "files_changed", "path": "src/a.rs", "change": "added"}),
+            "the write in place published nothing"
+        );
+        emit(
+            "files",
+            json!({"type": "changed", "path": "src/a.rs", "kind": "deleted"}),
+        )
+        .await;
+        assert_eq!(
+            next(&mut rx).await,
+            json!({"type": "files_changed", "path": "src/a.rs", "change": "removed"})
+        );
 
         // the call ended: its end is the chat's last phase, kept until the next call
-        emit("c1", json!({"type": "status", "source": "c1", "phase": "failed"})).await;
-        assert_eq!(next(&mut rx).await, json!({"type": "status_changed", "agent": "c1", "phase": "failed"}));
+        emit(
+            "c1",
+            json!({"type": "status", "source": "c1", "phase": "failed"}),
+        )
+        .await;
+        assert_eq!(
+            next(&mut rx).await,
+            json!({"type": "status_changed", "agent": "c1", "phase": "failed"})
+        );
         assert_eq!(reflect(&kernel).await["phases"], json!({"c1": "failed"}));
-        emit("c1", json!({"type": "status", "source": "c1", "phase": "paused"})).await;
-        assert_eq!(next(&mut rx).await, json!({"type": "status_changed", "agent": "c1", "phase": "paused"}));
+        emit(
+            "c1",
+            json!({"type": "status", "source": "c1", "phase": "paused"}),
+        )
+        .await;
+        assert_eq!(
+            next(&mut rx).await,
+            json!({"type": "status_changed", "agent": "c1", "phase": "paused"})
+        );
         assert_eq!(reflect(&kernel).await["phases"], json!({"c1": "paused"}));
         // resumed with nothing held: the chat is at rest
-        emit("c1", json!({"type": "status", "source": "c1", "phase": "idle"})).await;
-        assert_eq!(next(&mut rx).await, json!({"type": "status_changed", "agent": "c1", "phase": "idle"}));
+        emit(
+            "c1",
+            json!({"type": "status", "source": "c1", "phase": "idle"}),
+        )
+        .await;
+        assert_eq!(
+            next(&mut rx).await,
+            json!({"type": "status_changed", "agent": "c1", "phase": "idle"})
+        );
         assert_eq!(reflect(&kernel).await["phases"], json!({}));
         assert!(quiet(&mut rx), "nothing else was published");
 
         // deleted: it follows no more
-        fantastic_kernel::Bundle::on_delete(&AgentsBundle, &me, &kernel).await.unwrap();
-        emit("c1", json!({"type": "status", "source": "c1", "phase": "thinking"})).await;
+        fantastic_kernel::Bundle::on_delete(&AgentsBundle, &me, &kernel)
+            .await
+            .unwrap();
+        emit(
+            "c1",
+            json!({"type": "status", "source": "c1", "phase": "thinking"}),
+        )
+        .await;
         kernel.publish_state(json!({"agent_id": "c3", "kind": "added", "parent_id": "kernel"}));
         // the tap is gone; let its task run what it could still hold
         for _ in 0..32 {

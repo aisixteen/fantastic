@@ -9,8 +9,8 @@ use crate::folds::{
     chains, clean_title, expand_ids, is_open, make_fold, quoted_title, render, row_id,
     SUMMARY_INPUT_CAP,
 };
-use crate::strategies::fold::{next_span, FOLD_RUN, KEEP_TAIL};
 use crate::route::header;
+use crate::strategies::fold::{next_span, FOLD_RUN, KEEP_TAIL};
 use crate::strategies::strip::{is_reply, stub};
 use serde_json::{json, Value};
 
@@ -164,7 +164,11 @@ fn a_rendered_rows_title_is_read_back_off_its_reply_tag() {
     // ` · ` that separates them from the verb.
     let r = reply(3, 42, None, "the body");
     let content = r.get("content").and_then(Value::as_str).unwrap();
-    assert_eq!(quoted_title(content), Some("chunk 42".to_string()), "{content}");
+    assert_eq!(
+        quoted_title(content),
+        Some("chunk 42".to_string()),
+        "{content}"
+    );
     assert_eq!(quoted_title("no marks here"), None);
     // A FOLD HEAD IS NOT IN THAT GRAMMAR — it reads `] "title"`, so the title
     // comes off the row's own field, never scraped back out of the text.
@@ -195,10 +199,7 @@ fn a_span_never_takes_the_goal_row_or_the_live_tail() {
         &crate::context::estimate_one,
     );
     assert!(!span.is_empty(), "a 20-row view has something to fold");
-    assert!(
-        !span.contains(&0),
-        "the goal row must never fold: {span:?}"
-    );
+    assert!(!span.contains(&0), "the goal row must never fold: {span:?}");
     let last_foldable = rows.len() - KEEP_TAIL;
     assert!(
         span.iter().all(|&i| i < last_foldable),
@@ -310,7 +311,10 @@ fn folds_at_the_head_are_skipped_until_there_are_fold_run_of_them() {
 fn a_view_with_nothing_foldable_yields_no_span() {
     // TERMINATION. The fold loop runs `while over budget`; an empty span is the
     // only thing that stops it.
-    let rows = vec![chat_row(1, "user", None, "goal"), chat_row(2, "user", None, "one")];
+    let rows = vec![
+        chat_row(1, "user", None, "goal"),
+        chat_row(2, "user", None, "one"),
+    ];
     let view = view_of(&rows);
     assert!(next_span(
         &rows,
@@ -355,7 +359,10 @@ fn a_stripped_block_keeps_its_tag_and_names_what_it_cost() {
             "{kind}"
         );
     }
-    assert_eq!(header::reply(crate::grammar::Grammar::shipped(), block).and_then(|t| t.pid), Some(42));
+    assert_eq!(
+        header::reply(crate::grammar::Grammar::shipped(), block).and_then(|t| t.pid),
+        Some(42)
+    );
 }
 
 #[test]
@@ -364,8 +371,14 @@ fn only_a_delivered_reply_is_strippable() {
     // is tiny and it is what survives the body. Stripping it would delete the
     // only thing left.
     assert!(is_reply(&reply(1, 7, None, "body"), "ai"));
-    assert!(!is_reply(&chat_row(2, "assistant", None, "my reading of it"), "ai"));
-    assert!(!is_reply(&chat_row(3, "user", None, "a person talking"), "ai"));
+    assert!(!is_reply(
+        &chat_row(2, "assistant", None, "my reading of it"),
+        "ai"
+    ));
+    assert!(!is_reply(
+        &chat_row(3, "user", None, "a person talking"),
+        "ai"
+    ));
 }
 
 #[test]
@@ -489,7 +502,10 @@ fn a_span_is_sized_by_tokens_not_rows() {
 #[test]
 fn a_fold_is_made_under_a_provisional_id_the_kernel_never_mints() {
     // the n-th fold of one projection is -(n + 1); the rows already stored do not count
-    let mut rows = vec![chat_row(1, "user", None, "goal"), chat_row(2, "user", Some(1), "a")];
+    let mut rows = vec![
+        chat_row(1, "user", None, "goal"),
+        chat_row(2, "user", Some(1), "a"),
+    ];
     assert_eq!(crate::folds::provisional_id(&rows), -1);
     rows.push(make_fold(&[1, 2], "t", "b", false, -1, 1, 1, None));
     assert_eq!(crate::folds::provisional_id(&rows), -2);
@@ -570,8 +586,17 @@ fn a_block_that_dispatched_nothing_keys_on_its_dash() {
     // the strip state keys a block on its pid as written: a `-` block is keyed `-`, as the
     // hand scan keyed it before, and a numbered one on its number
     let key = crate::strategies::strip::pid_key;
-    assert_eq!(key("[reply to - \u{b7} - -]\ncall NOT dispatched"), Some("-".to_string()));
-    assert_eq!(key("[reply to - \u{b7} - - \u{b7} \u{2191}30]\nx"), Some("-".to_string()));
-    assert_eq!(key("[reply to 42 \u{b7} notes read]\nx"), Some("42".to_string()));
+    assert_eq!(
+        key("[reply to - \u{b7} - -]\ncall NOT dispatched"),
+        Some("-".to_string())
+    );
+    assert_eq!(
+        key("[reply to - \u{b7} - - \u{b7} \u{2191}30]\nx"),
+        Some("-".to_string())
+    );
+    assert_eq!(
+        key("[reply to 42 \u{b7} notes read]\nx"),
+        Some("42".to_string())
+    );
     assert_eq!(key("prose"), None);
 }

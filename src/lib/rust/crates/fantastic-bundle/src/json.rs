@@ -32,7 +32,10 @@ pub fn py_json_dumps_len(v: &Value, ensure_ascii: bool) -> usize {
                 return 2;
             }
             2 + 2 * (items.len() - 1)
-                + items.iter().map(|i| py_json_dumps_len(i, ensure_ascii)).sum::<usize>()
+                + items
+                    .iter()
+                    .map(|i| py_json_dumps_len(i, ensure_ascii))
+                    .sum::<usize>()
         }
         Value::Object(map) => {
             if map.is_empty() {
@@ -173,7 +176,11 @@ mod len_tests {
             json!({"type": "append", "rows": [{"id": 1, "payload": {"k": "ü😀", "n": [1.5, null]}}]}),
         ] {
             for ascii in [true, false] {
-                assert_eq!(py_json_dumps_len(&v, ascii), py_json_dumps(&v, ascii, None).len(), "{v} ascii={ascii}");
+                assert_eq!(
+                    py_json_dumps_len(&v, ascii),
+                    py_json_dumps(&v, ascii, None).len(),
+                    "{v} ascii={ascii}"
+                );
             }
         }
     }

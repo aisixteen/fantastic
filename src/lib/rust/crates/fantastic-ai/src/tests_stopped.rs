@@ -2,8 +2,8 @@
 //! `1 + CALL_RETRIES` malformed attempts, a model may write `stop` itself, and both end
 //! the chain through the same give-up.
 
-use crate::grammar::Grammar;
 use super::*;
+use crate::grammar::Grammar;
 
 const DONE: &str = r#"{"name":"done","arguments":{}}"#;
 /// A foreign call tag: the `default` reader fails every attempt at it.
@@ -31,13 +31,16 @@ fn stop_call(reason: &str) -> String {
 }
 
 async fn set_model(kernel: &Arc<Kernel>, agent: &AgentId, model: &str) {
-    let r = fantastic_kernel::test_support::send_settled(kernel, vec![Item::new(
+    let r = fantastic_kernel::test_support::send_settled(
+        kernel,
+        vec![Item::new(
             AgentId::from("kernel_state"),
             json!({"type": "update_agent", "id": agent.as_str(), "model": model}),
-        )])
-        .await
-        .remove(0)
-        .result;
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
     assert!(r.get("error").is_none(), "update_agent refused: {r}");
 }
 
@@ -75,8 +78,7 @@ fn last_end(rx: &mut fantastic_kernel::inbox::InboxReceiver) -> Value {
     while let Some(v) = rx.try_recv() {
         let p = v.into_payload();
         if p["type"] == json!("status")
-            && ["done", "failed"]
-                .contains(&p["phase"].as_str().unwrap_or_default())
+            && ["done", "failed"].contains(&p["phase"].as_str().unwrap_or_default())
         {
             ends.push(p);
         }
@@ -106,12 +108,7 @@ async fn run_chain(tag: &str, model: Option<&str>, passes: Vec<Vec<ScriptEvent>>
     let ask = call_envelope(a.as_str(), json!({"type": "inquiry", "text": "go"}), None);
     let fb = script(
         &b,
-        vec![
-            pass(ask),
-            pass(DONE),
-            pass(DONE),
-            pass(DONE),
-        ],
+        vec![pass(ask), pass(DONE), pass(DONE), pass(DONE)],
         Duration::ZERO,
     );
     let s = script(&a, passes, Duration::ZERO);
@@ -119,22 +116,30 @@ async fn run_chain(tag: &str, model: Option<&str>, passes: Vec<Vec<ScriptEvent>>
         *s.model.lock().unwrap() = m.to_string();
     }
     let mut rx = rebind_backend_inbox(&kernel, &a);
-    let _ = crate::tests::settled(&kernel, fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
-            b.clone(),
-            json!({"type": "send", "text": "ask", "client_id": "probe"}),
-        )]))
-        .await;
+    let _ = crate::tests::settled(
+        &kernel,
+        fantastic_kernel::test_support::send_settled(
+            &kernel,
+            vec![Item::new(
+                b.clone(),
+                json!({"type": "send", "text": "ask", "client_id": "probe"}),
+            )],
+        ),
+    )
+    .await;
     assert!(
         until_passes(&fb, 3).await,
         "{tag}: the asker never heard back"
     );
-    assert!(crate::tests::settle(&kernel).await, "the agents never went quiet");
+    assert!(
+        crate::tests::settle(&kernel).await,
+        "the agents never went quiet"
+    );
     let mut ends = Vec::new();
     while let Some(v) = rx.try_recv() {
         let p = v.into_payload();
         if p["type"] == json!("status")
-            && ["done", "failed"]
-                .contains(&p["phase"].as_str().unwrap_or_default())
+            && ["done", "failed"].contains(&p["phase"].as_str().unwrap_or_default())
         {
             ends.push(p);
         }
@@ -205,16 +210,28 @@ async fn stopped_row_is_a_stop_call() {
         ],
         Duration::ZERO,
     );
-    let _ = crate::tests::settled(&kernel, fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
-            a.clone(),
-            json!({"type": "send", "text": "go", "client_id": "probe"}),
-        )]))
-        .await;
+    let _ = crate::tests::settled(
+        &kernel,
+        fantastic_kernel::test_support::send_settled(
+            &kernel,
+            vec![Item::new(
+                a.clone(),
+                json!({"type": "send", "text": "go", "client_id": "probe"}),
+            )],
+        ),
+    )
+    .await;
     let all = assistant_rows(&kernel, &a).await;
     // THE ATTEMPTS STAY on a harness stop (owner, 2026-12-03): the failed attempts were
     // sent, so they are kept (`kind: attempt`) before the stop row
-    assert!(all.iter().any(|r| r["kind"] == json!("attempt")), "the attempts are kept: {all:#?}");
-    let rows: Vec<Value> = all.into_iter().filter(|r| r["kind"] != json!("attempt")).collect();
+    assert!(
+        all.iter().any(|r| r["kind"] == json!("attempt")),
+        "the attempts are kept: {all:#?}"
+    );
+    let rows: Vec<Value> = all
+        .into_iter()
+        .filter(|r| r["kind"] != json!("attempt"))
+        .collect();
     let content = rows[0]["content"].as_str().expect("the stop row");
     assert_eq!(content, stop_call(&reason));
     assert!(
@@ -227,11 +244,17 @@ async fn stopped_row_is_a_stop_call() {
     assert_eq!(calls[0].arguments["reason"], json!(reason));
 
     // D: the next request shows it as stored
-    let _ = crate::tests::settled(&kernel, fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
-            a.clone(),
-            json!({"type": "send", "text": "again", "client_id": "probe"}),
-        )]))
-        .await;
+    let _ = crate::tests::settled(
+        &kernel,
+        fantastic_kernel::test_support::send_settled(
+            &kernel,
+            vec![Item::new(
+                a.clone(),
+                json!({"type": "send", "text": "again", "client_id": "probe"}),
+            )],
+        ),
+    )
+    .await;
     let seen = s.request_messages(3);
     let shown = seen
         .iter()
@@ -244,11 +267,17 @@ async fn stopped_row_is_a_stop_call() {
     // the same row under a qwen model
     set_model(&kernel, &a, QWEN).await;
     *s.model.lock().unwrap() = QWEN.to_string();
-    let _ = crate::tests::settled(&kernel, fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
-            a.clone(),
-            json!({"type": "send", "text": "once more", "client_id": "probe"}),
-        )]))
-        .await;
+    let _ = crate::tests::settled(
+        &kernel,
+        fantastic_kernel::test_support::send_settled(
+            &kernel,
+            vec![Item::new(
+                a.clone(),
+                json!({"type": "send", "text": "once more", "client_id": "probe"}),
+            )],
+        ),
+    )
+    .await;
     let seen = s.request_messages(4);
     let shown = seen
         .iter()
@@ -278,24 +307,36 @@ async fn next_pass_after_stop() {
         ],
         Duration::ZERO,
     );
-    let _first = crate::tests::settled(&kernel, fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
-            a.clone(),
-            json!({"type": "send", "text": "go", "client_id": "probe"}),
-        )]))
-        .await
-        .remove(0)
-        .result;
+    let _first = crate::tests::settled(
+        &kernel,
+        fantastic_kernel::test_support::send_settled(
+            &kernel,
+            vec![Item::new(
+                a.clone(),
+                json!({"type": "send", "text": "go", "client_id": "probe"}),
+            )],
+        ),
+    )
+    .await
+    .remove(0)
+    .result;
     assert!(json!(crate::tests::last_answer(&kernel, &a).await)
         .as_str()
         .is_some_and(|r| r.starts_with("{\"name\":\"stop\"")));
     let mut rx = rebind_backend_inbox(&kernel, &a);
-    let second = crate::tests::settled(&kernel, fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
-            a.clone(),
-            json!({"type": "send", "text": "next", "client_id": "probe"}),
-        )]))
-        .await
-        .remove(0)
-        .result;
+    let second = crate::tests::settled(
+        &kernel,
+        fantastic_kernel::test_support::send_settled(
+            &kernel,
+            vec![Item::new(
+                a.clone(),
+                json!({"type": "send", "text": "next", "client_id": "probe"}),
+            )],
+        ),
+    )
+    .await
+    .remove(0)
+    .result;
     assert_eq!(
         json!(crate::tests::last_answer(&kernel, &a).await),
         json!("All good.\n{\"name\":\"done\",\"arguments\":{}}"),
@@ -325,13 +366,25 @@ async fn give_up_status_unchanged() {
         Duration::ZERO,
     );
     let mut rx = rebind_backend_inbox(&kernel, &a);
-    let _ = crate::tests::settled(&kernel, fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
-            a.clone(),
-            json!({"type": "send", "text": "go", "client_id": "tab1"}),
-        )]))
-        .await;
-    assert!(until_passes(&s, n).await, "the pass stalled before its last attempt");
-    assert!(crate::tests::settle(&kernel).await, "the agents never went quiet");
+    let _ = crate::tests::settled(
+        &kernel,
+        fantastic_kernel::test_support::send_settled(
+            &kernel,
+            vec![Item::new(
+                a.clone(),
+                json!({"type": "send", "text": "go", "client_id": "tab1"}),
+            )],
+        ),
+    )
+    .await;
+    assert!(
+        until_passes(&s, n).await,
+        "the pass stalled before its last attempt"
+    );
+    assert!(
+        crate::tests::settle(&kernel).await,
+        "the agents never went quiet"
+    );
     assert_eq!(s.passes_served(), n, "nothing is asked after the stop");
     let st = last_end(&mut rx);
     assert_eq!(st["phase"], json!("failed"), "{st}");
@@ -368,7 +421,11 @@ async fn model_stop_fails_chain() {
         vec![pass(crate::tests::qwen_text(&stop_call(why))), pass(DONE)],
     )
     .await;
-    assert_eq!(out.passes, 1, "no retry, no nudge: {:?} row={:?}", out.status, out.row);
+    assert_eq!(
+        out.passes, 1,
+        "no retry, no nudge: {:?} row={:?}",
+        out.status, out.row
+    );
     assert_eq!(out.row, stop_call(why));
     let st = &out.status;
     assert_eq!(st["phase"], json!("failed"), "{st}");
@@ -387,12 +444,20 @@ async fn stop_beside_other_calls() {
     let answer = format!("{}\n{DONE}", stop_call(why));
     let out = run_chain("st_t25d0", None, vec![pass(answer.clone()), pass(DONE)]).await;
     assert_eq!(out.passes, 1, "{answer}");
-    assert_eq!(out.row, stop_call(why), "the done after the stop is not read");
+    assert_eq!(
+        out.row,
+        stop_call(why),
+        "the done after the stop is not read"
+    );
     assert_model_stop(&out.status, why);
     assert!(out.closed.contains(why), "{answer}: {}", out.closed);
     let answer = format!("{DONE}\n{}", stop_call(why));
     let decl = crate::model_format::of(crate::dialect::DEFAULT_ID);
-    assert_eq!(crate::model_format::end::settle(&answer, decl), (DONE, None), "the stop after the done is not read");
+    assert_eq!(
+        crate::model_format::end::settle(&answer, decl),
+        (DONE, None),
+        "the stop after the done is not read"
+    );
 
     // beside a `send`: the `send` reaches its target, and the chain ends failed
     let tmp = TempDir::new().unwrap();
@@ -410,16 +475,25 @@ async fn stop_beside_other_calls() {
         Duration::ZERO,
     );
     let mut rx = rebind_backend_inbox(&kernel, &a);
-    let _ = crate::tests::settled(&kernel, fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
-            a.clone(),
-            json!({"type": "send", "text": "go", "client_id": "probe"}),
-        )]))
-        .await;
+    let _ = crate::tests::settled(
+        &kernel,
+        fantastic_kernel::test_support::send_settled(
+            &kernel,
+            vec![Item::new(
+                a.clone(),
+                json!({"type": "send", "text": "go", "client_id": "probe"}),
+            )],
+        ),
+    )
+    .await;
     assert!(
         until_passes(&fb, 1).await,
         "the send beside the stop never ran"
     );
-    assert!(crate::tests::settle(&kernel).await, "the agents never went quiet");
+    assert!(
+        crate::tests::settle(&kernel).await,
+        "the agents never went quiet"
+    );
     assert!(
         fb.request(0).contains("beside the stop"),
         "{}",
@@ -462,16 +536,36 @@ async fn a_repeated_call_runs_nothing_and_is_re_asked() {
     let (kernel, a) = mk_kernel(&tmp, "st_rep").await;
     let b = add_peer(&kernel, &tmp, &a).await;
     let fb = script(&b, vec![pass(DONE), pass(DONE)], Duration::ZERO);
-    let side = call_envelope(b.as_str(), json!({"type": "send", "text": "once more"}), Some("null"));
-    let s = script(&a, vec![pass(format!("{side}\n{side}\n{side}\n{side}")), pass(DONE)], Duration::ZERO);
-    let _ = crate::tests::settled(&kernel, fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
-            a.clone(),
-            json!({"type": "send", "text": "go", "client_id": "probe"}),
-        )]))
-        .await;
+    let side = call_envelope(
+        b.as_str(),
+        json!({"type": "send", "text": "once more"}),
+        Some("null"),
+    );
+    let s = script(
+        &a,
+        vec![pass(format!("{side}\n{side}\n{side}\n{side}")), pass(DONE)],
+        Duration::ZERO,
+    );
+    let _ = crate::tests::settled(
+        &kernel,
+        fantastic_kernel::test_support::send_settled(
+            &kernel,
+            vec![Item::new(
+                a.clone(),
+                json!({"type": "send", "text": "go", "client_id": "probe"}),
+            )],
+        ),
+    )
+    .await;
     assert!(until_passes(&s, 2).await, "the repeat was never re-asked");
-    assert!(crate::tests::settle(&kernel).await, "the agents never went quiet");
+    assert!(
+        crate::tests::settle(&kernel).await,
+        "the agents never went quiet"
+    );
     assert_eq!(fb.passes_served(), 0, "nothing of the repeating answer ran");
-    let note = crate::model_format::fill(crate::model_format::NOTICE_REPEAT, &[("name", "send"), ("count", "3")]);
+    let note = crate::model_format::fill(
+        crate::model_format::NOTICE_REPEAT,
+        &[("name", "send"), ("count", "3")],
+    );
     assert!(s.request(1).contains(&note), "{}", s.request(1));
 }

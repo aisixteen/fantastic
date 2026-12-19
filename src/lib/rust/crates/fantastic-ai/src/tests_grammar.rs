@@ -21,12 +21,33 @@ fn the_shipped_set_loads_and_writes_todays_form() {
     let shipped: Value = serde_json::from_str(SHIPPED).expect("the shipped set is JSON");
     let tag = |k: &str| shipped["xml"][k].as_str().expect("a tag").to_string();
     assert_eq!(
-        [g.call_open(), g.name_close(), g.call_close(), g.argument_open(), g.argument_close()],
-        [tag("call_open"), tag("name_close"), tag("call_close"), tag("argument_open"), tag("argument_close")]
+        [
+            g.call_open(),
+            g.name_close(),
+            g.call_close(),
+            g.argument_open(),
+            g.argument_close()
+        ],
+        [
+            tag("call_open"),
+            tag("name_close"),
+            tag("call_close"),
+            tag("argument_open"),
+            tag("argument_close")
+        ]
     );
     assert_eq!(g.tools(), TOOLS);
     assert_eq!(g.routes(), ROUTING);
-    assert_eq!(render_one(&g, &Call { name: "done".into(), arguments: json!({}) }), r#"{"name":"done","arguments":{}}"#);
+    assert_eq!(
+        render_one(
+            &g,
+            &Call {
+                name: "done".into(),
+                arguments: json!({})
+            }
+        ),
+        r#"{"name":"done","arguments":{}}"#
+    );
 }
 
 /// Set B writes every entry otherwise but `send` and `">`: a suite that passes under both
@@ -35,7 +56,12 @@ fn the_shipped_set_loads_and_writes_todays_form() {
 fn set_b_differs_from_the_shipped_set_in_every_other_entry() {
     let (a, b) = (Grammar::shipped(), set_b());
     let entries = |g: &'static Grammar| g.markup().into_iter().chain(g.names()).collect::<Vec<_>>();
-    let same: Vec<String> = entries(a).into_iter().zip(entries(b)).filter(|((_, x), (_, y))| x == y).map(|((e, _), _)| e).collect();
+    let same: Vec<String> = entries(a)
+        .into_iter()
+        .zip(entries(b))
+        .filter(|((_, x), (_, y))| x == y)
+        .map(|((e, _), _)| e)
+        .collect();
     assert_eq!(same, ["xml.name_close", "tools.send"]);
 }
 
@@ -55,37 +81,70 @@ fn refused(text: &str) -> GrammarError {
 
 #[test]
 fn an_empty_tag_is_refused() {
-    assert_eq!(refused(&with("think.open", json!(""))), GrammarError::Empty("think.open".into()));
-    assert_eq!(refused(&with("xml.call_close", json!(""))), GrammarError::Empty("xml.call_close".into()));
-    assert_eq!(refused(&with("tools.done", json!(""))), GrammarError::Empty("tools.done".into()));
+    assert_eq!(
+        refused(&with("think.open", json!(""))),
+        GrammarError::Empty("think.open".into())
+    );
+    assert_eq!(
+        refused(&with("xml.call_close", json!(""))),
+        GrammarError::Empty("xml.call_close".into())
+    );
+    assert_eq!(
+        refused(&with("tools.done", json!(""))),
+        GrammarError::Empty("tools.done".into())
+    );
 }
 
 #[test]
 fn a_header_set_that_cannot_be_read_back_is_refused() {
-    assert_eq!(refused(&with("headers.dot", json!("::"))), GrammarError::NotOneChar("headers.dot".into()));
-    assert_eq!(refused(&with("headers.close", json!(""))), GrammarError::Empty("headers.close".into()));
+    assert_eq!(
+        refused(&with("headers.dot", json!("::"))),
+        GrammarError::NotOneChar("headers.dot".into())
+    );
+    assert_eq!(
+        refused(&with("headers.close", json!(""))),
+        GrammarError::Empty("headers.close".into())
+    );
     let mut root: Value = serde_json::from_str(SHIPPED).expect("json");
     root.as_object_mut().expect("object").remove("headers");
-    assert_eq!(refused(&root.to_string()), GrammarError::Missing("headers".into()));
-    assert_eq!(refused(&with("headers.other", json!("x"))), GrammarError::Unknown("headers.other".into()));
+    assert_eq!(
+        refused(&root.to_string()),
+        GrammarError::Missing("headers".into())
+    );
+    assert_eq!(
+        refused(&with("headers.other", json!("x"))),
+        GrammarError::Unknown("headers.other".into())
+    );
 }
 
 #[test]
 fn a_duplicated_tag_is_refused() {
     assert_eq!(
-        refused(&with("xml.argument_close", json!(Grammar::shipped().call_close()))),
+        refused(&with(
+            "xml.argument_close",
+            json!(Grammar::shipped().call_close())
+        )),
         GrammarError::Duplicate("xml.call_close".into(), "xml.argument_close".into())
     );
 }
 
 #[test]
 fn a_tag_that_is_a_prefix_of_another_is_refused() {
-    assert_eq!(refused(&with("think.open", json!(&Grammar::shipped().call_open()[..4]))), GrammarError::Prefix("think.open".into(), "xml.call_open".into()));
+    assert_eq!(
+        refused(&with(
+            "think.open",
+            json!(&Grammar::shipped().call_open()[..4])
+        )),
+        GrammarError::Prefix("think.open".into(), "xml.call_open".into())
+    );
 }
 
 #[test]
 fn colliding_open_and_close_tags_are_refused() {
-    assert_eq!(refused(&with("think.close", json!("<think>/"))), GrammarError::Collide("think.open".into(), "think.close".into()));
+    assert_eq!(
+        refused(&with("think.close", json!("<think>/"))),
+        GrammarError::Collide("think.open".into(), "think.close".into())
+    );
 }
 
 #[test]
@@ -107,14 +166,21 @@ fn a_char_that_breaks_escaping_is_refused() {
         // a name is an identifier
         ("tools.done", "all-done".to_string(), '-'),
     ] {
-        assert_eq!(refused(&with(entry, json!(v))), GrammarError::Escaping(entry.into(), c), "{entry}");
+        assert_eq!(
+            refused(&with(entry, json!(v))),
+            GrammarError::Escaping(entry.into(), c),
+            "{entry}"
+        );
     }
 }
 
 #[test]
 fn a_name_that_clashes_with_a_field_or_a_verb_is_refused() {
     for f in FIELDS {
-        assert_eq!(refused(&with("tools.keep", json!(f))), GrammarError::Clash("tools.keep".into(), format!("field `{f}`")));
+        assert_eq!(
+            refused(&with("tools.keep", json!(f))),
+            GrammarError::Clash("tools.keep".into(), format!("field `{f}`"))
+        );
     }
     for v in fantastic_kernel::declared::kernel_verbs() {
         assert_eq!(
@@ -126,7 +192,10 @@ fn a_name_that_clashes_with_a_field_or_a_verb_is_refused() {
 
 #[test]
 fn two_names_spelled_alike_are_refused() {
-    assert_eq!(refused(&with("tools.stop", json!("done"))), GrammarError::SameName("tools.done".into(), "tools.stop".into()));
+    assert_eq!(
+        refused(&with("tools.stop", json!("done"))),
+        GrammarError::SameName("tools.done".into(), "tools.stop".into())
+    );
 }
 
 #[test]
@@ -134,10 +203,22 @@ fn a_file_of_another_shape_is_refused_by_entry() {
     assert!(matches!(refused("[]"), GrammarError::Shape(_)));
     assert!(matches!(refused("{"), GrammarError::Shape(_)));
     let mut root: Value = serde_json::from_str(SHIPPED).expect("json");
-    root["xml"].as_object_mut().expect("xml").remove("call_open");
-    assert_eq!(refused(&root.to_string()), GrammarError::Missing("xml.call_open".into()));
-    assert_eq!(refused(&with("keys.extra", json!("x"))), GrammarError::Unknown("keys.extra".into()));
-    assert_eq!(refused(&with("keys.name", json!(7))), GrammarError::NotText("keys.name".into()));
+    root["xml"]
+        .as_object_mut()
+        .expect("xml")
+        .remove("call_open");
+    assert_eq!(
+        refused(&root.to_string()),
+        GrammarError::Missing("xml.call_open".into())
+    );
+    assert_eq!(
+        refused(&with("keys.extra", json!("x"))),
+        GrammarError::Unknown("keys.extra".into())
+    );
+    assert_eq!(
+        refused(&with("keys.name", json!(7))),
+        GrammarError::NotText("keys.name".into())
+    );
 }
 
 // ─── round trip ───────────────────────────────────────────────────────────────
@@ -145,7 +226,16 @@ fn a_file_of_another_shape_is_refused_by_entry() {
 /// A value holding every markup entry of `g`, a whole call written in `g`, and the chars
 /// escaping works on.
 fn tags_of(g: &Grammar) -> String {
-    let done = render_one(g, &call_in(g, &Call { name: "done".into(), arguments: json!({}) }));
+    let done = render_one(
+        g,
+        &call_in(
+            g,
+            &Call {
+                name: "done".into(),
+                arguments: json!({}),
+            },
+        ),
+    );
     format!(
         "{} a {} {}x{} {} {}k{}v{} {done} & \\ \" `",
         g.think_open(),
@@ -165,7 +255,11 @@ fn every_shape(tags: &str) -> Vec<Call> {
         "target_id": "files", "to": ["files", "notes"], "re": tags, "reply_to": "r1",
         "title": tags, "timeout": 30, "retries": 2, "id": tags,
     });
-    assert_eq!(routing.as_object().map(Map::len), Some(ROUTING.len()), "every routing name");
+    assert_eq!(
+        routing.as_object().map(Map::len),
+        Some(ROUTING.len()),
+        "every routing name"
+    );
     TOOLS
         .iter()
         .map(|t| {
@@ -194,10 +288,16 @@ fn every_shape_round_trips_under_each_set_and_form() {
             let call = call_in(g, &shipped);
             let routed = tool_call(g, &call).unwrap_or_else(|e| panic!("{}: {e}", call.name));
             let want = tool_call(Grammar::shipped(), &shipped).expect("the shipped call reads");
-            assert_eq!((routed.name.as_str(), &routed.arguments), (want.name.as_str(), &want.arguments), "the router reads the same call");
+            assert_eq!(
+                (routed.name.as_str(), &routed.arguments),
+                (want.name.as_str(), &want.arguments),
+                "the router reads the same call"
+            );
             for d in [json_of(g), xml_of(g)] {
-                let text = (d.render)(std::slice::from_ref(&call)).unwrap_or_else(|e| panic!("{}: {e}", d.id));
-                let (prose, back) = (d.parse)(&text).unwrap_or_else(|e| panic!("{} {}: {e}\n{text}", d.id, call.name));
+                let text = (d.render)(std::slice::from_ref(&call))
+                    .unwrap_or_else(|e| panic!("{}: {e}", d.id));
+                let (prose, back) = (d.parse)(&text)
+                    .unwrap_or_else(|e| panic!("{} {}: {e}\n{text}", d.id, call.name));
                 assert_eq!(back, std::slice::from_ref(&call), "{}: {text}", d.id);
                 assert!(prose.trim().is_empty(), "{}: {prose:?}", d.id);
                 let reports = check(&text, 1, d);
@@ -206,7 +306,10 @@ fn every_shape_round_trips_under_each_set_and_form() {
             let text = render_one(g, &call);
             let read = calls_of(g, &text);
             assert_eq!(read.len(), 1, "{text}");
-            assert_eq!((read[0].name.as_str(), &read[0].arguments), (want.name.as_str(), &want.arguments));
+            assert_eq!(
+                (read[0].name.as_str(), &read[0].arguments),
+                (want.name.as_str(), &want.arguments)
+            );
         }
     }
 }
@@ -217,7 +320,10 @@ fn every_shape_round_trips_under_each_set_and_form() {
 /// the call by name and writes it in the reader's form. Never a partial read.
 #[test]
 fn a_call_written_in_one_set_is_refused_by_the_other() {
-    let send = Call { name: "send".into(), arguments: json!({"routing": {"target_id": "files"}, "payload": {"type": "reflect"}}) };
+    let send = Call {
+        name: "send".into(),
+        arguments: json!({"routing": {"target_id": "files"}, "payload": {"type": "reflect"}}),
+    };
     for (from, to) in [(sets()[0], sets()[1]), (sets()[1], sets()[0])] {
         let text = render_one(from, &call_in(from, &send));
         assert!(calls_of(to, &text).is_empty(), "{text}");
@@ -226,7 +332,11 @@ fn a_call_written_in_one_set_is_refused_by_the_other() {
         let reports = check(&text, 0, json_of(to));
         assert_eq!(reports.len(), 1, "{text}: {reports:?}");
         assert!(reports[0].contains(REPORT_JSON), "{}", reports[0]);
-        let own = format!("write it as:\n{{\"{}\":\"send\",\"{}\":", to.key("name"), to.key("arguments"));
+        let own = format!(
+            "write it as:\n{{\"{}\":\"send\",\"{}\":",
+            to.key("name"),
+            to.key("arguments")
+        );
         assert!(reports[0].contains(&own), "{}\nwant: {own}", reports[0]);
     }
 }
@@ -234,7 +344,10 @@ fn a_call_written_in_one_set_is_refused_by_the_other() {
 /// The XML twin of one set, read by the other's: no call is read from it, whole or in part.
 #[test]
 fn an_xml_call_written_in_one_set_reads_no_call_in_the_other() {
-    let done = Call { name: "done".into(), arguments: json!({}) };
+    let done = Call {
+        name: "done".into(),
+        arguments: json!({}),
+    };
     for (from, to) in [(sets()[0], sets()[1]), (sets()[1], sets()[0])] {
         let text = (xml_of(from).render)(&[call_in(from, &done)]).expect("renders");
         let (_, read) = (xml_of(to).parse)(&text).expect("parses");
@@ -249,16 +362,33 @@ fn an_xml_call_written_in_one_set_reads_no_call_in_the_other() {
 fn a_shipped_text_reads_in_set_b() {
     let b = set_b();
     assert_eq!(
-        in_set(b, r#"<think>x</think> {"name":"send","arguments":{"routing":{"target_id":"a"},"payload":{"type":"t","id":"\"done\""}}}"#),
+        in_set(
+            b,
+            r#"<think>x</think> {"name":"send","arguments":{"routing":{"target_id":"a"},"payload":{"type":"t","id":"\"done\""}}}"#
+        ),
         r#"<ponder>x</ponder> {"tool_name":"send","args":{"route":{"dest":"a"},"body":{"type":"t","ref":"\"finish\""}}}"#
     );
     let s = Grammar::shipped();
     let block = |g: &Grammar, tool: &str, arg: &str| {
-        format!("{}{tool}{}\n{}{arg}{}{{}}{}\n{}", g.call_open(), g.name_close(), g.argument_open(), g.name_close(), g.argument_close(), g.call_close())
+        format!(
+            "{}{tool}{}\n{}{arg}{}{{}}{}\n{}",
+            g.call_open(),
+            g.name_close(),
+            g.argument_open(),
+            g.name_close(),
+            g.argument_close(),
+            g.call_close()
+        )
     };
-    assert_eq!(in_set(b, &block(s, "done", "routing")), block(b, "finish", "route"));
+    assert_eq!(
+        in_set(b, &block(s, "done", "routing")),
+        block(b, "finish", "route")
+    );
     // set B's own tags, written out: the expected side does not read them back from the accessors
-    assert_eq!(block(b, "finish", "route"), "<call tool=\"finish\">\n<arg key=\"route\">{}</arg>\n</call>");
+    assert_eq!(
+        block(b, "finish", "route"),
+        "<call tool=\"finish\">\n<arg key=\"route\">{}</arg>\n</call>"
+    );
     let shipped = "<think>{\"name\":\"done\"}</think>";
     assert_eq!(in_set(Grammar::shipped(), shipped), shipped);
 }
@@ -291,14 +421,27 @@ const READER: [&str; 17] = [
 fn code_of(src: &str) -> String {
     let inline_tests = regex::Regex::new(r"#\[cfg\(test\)\]\s*mod \w+ \{").expect("regex");
     let end = inline_tests.find(src).map_or(src.len(), |m| m.start());
-    src[..end].lines().filter(|l| !l.trim_start().starts_with("//")).collect::<Vec<_>>().join("\n")
+    src[..end]
+        .lines()
+        .filter(|l| !l.trim_start().starts_with("//"))
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 /// The tag literals of the shipped set, plain and as Rust string escapes.
 fn shipped_tags() -> Vec<String> {
     let g = Grammar::shipped();
-    let mut tags: Vec<String> = g.markup().into_iter().map(|(_, t)| t.to_string()).filter(|t| t != g.name_close()).collect();
-    let escaped: Vec<String> = tags.iter().filter(|t| t.contains('"')).map(|t| t.replace('"', "\\\"")).collect();
+    let mut tags: Vec<String> = g
+        .markup()
+        .into_iter()
+        .map(|(_, t)| t.to_string())
+        .filter(|t| t != g.name_close())
+        .collect();
+    let escaped: Vec<String> = tags
+        .iter()
+        .filter(|t| t.contains('"'))
+        .map(|t| t.replace('"', "\\\""))
+        .collect();
     tags.extend(escaped);
     tags
 }
@@ -307,7 +450,11 @@ fn shipped_tags() -> Vec<String> {
 fn literals_in(file: &str, src: &str, tags: &[String]) -> Vec<String> {
     let mut found = Vec::new();
     for line in code_of(src).lines() {
-        found.extend(tags.iter().filter(|t| line.contains(t.as_str())).map(|t| format!("{file}: `{t}` in: {}", line.trim())));
+        found.extend(
+            tags.iter()
+                .filter(|t| line.contains(t.as_str()))
+                .map(|t| format!("{file}: `{t}` in: {}", line.trim())),
+        );
     }
     found
 }
@@ -327,7 +474,12 @@ fn scan_floor(tags: usize, lines: usize) -> Option<String> {
     if lines < MIN_CODE_LINES {
         why.push(format!("{lines} code lines, fewer than {MIN_CODE_LINES}"));
     }
-    (!why.is_empty()).then(|| format!("{}: a scan that reads nothing proves nothing", why.join(", ")))
+    (!why.is_empty()).then(|| {
+        format!(
+            "{}: a scan that reads nothing proves nothing",
+            why.join(", ")
+        )
+    })
 }
 
 /// THE EMPTY-SCAN CONTROL of the reader scan's floors (#928): no tags and no code each fail by name.
@@ -337,7 +489,11 @@ fn an_empty_reader_scan_fails_the_floors() {
     assert!(scan_floor(0, MIN_CODE_LINES).is_some_and(|m| m.starts_with("0 tag literals")));
     assert!(scan_floor(MIN_TAGS, 0).is_some_and(|m| m.starts_with("0 code lines")));
     assert_eq!(scan_floor(MIN_TAGS, MIN_CODE_LINES), None);
-    assert_eq!(code_of("").lines().count(), 0, "an empty source reads as no code line");
+    assert_eq!(
+        code_of("").lines().count(),
+        0,
+        "an empty source reads as no code line"
+    );
 }
 
 /// No tag or delimiter of the shipped set is written in the reader's code, plain or as a
@@ -356,7 +512,11 @@ fn no_tag_or_delimiter_literal_is_left_in_the_readers_code() {
         found.extend(literals_in(file, &src, &tags));
     }
     assert_eq!(scan_floor(MIN_TAGS, lines), None);
-    assert!(found.is_empty(), "tag literals in the reader's code:\n{}", found.join("\n"));
+    assert!(
+        found.is_empty(),
+        "tag literals in the reader's code:\n{}",
+        found.join("\n")
+    );
 }
 
 /// THE NEGATIVE CONTROL of the scan (#928): a planted reader source that writes a shipped tag
@@ -367,7 +527,13 @@ fn the_source_check_finds_a_planted_literal() {
     let tag = tags[0].clone();
     let planted = format!("fn f() -> &'static str {{\n    \"{tag}\"\n}}\n// \"{tag}\" in a comment\n#[cfg(test)]\nmod tests {{\n    const T: &str = \"{tag}\";\n}}\n");
     let got = literals_in("planted.rs", &planted, &tags);
-    assert!(!got.is_empty() && got.iter().all(|l| l.starts_with("planted.rs: ") && l.ends_with(&format!("in: \"{tag}\""))), "{got:?}");
+    assert!(
+        !got.is_empty()
+            && got
+                .iter()
+                .all(|l| l.starts_with("planted.rs: ") && l.ends_with(&format!("in: \"{tag}\""))),
+        "{got:?}"
+    );
     assert!(got.iter().any(|l| l.contains(&format!("`{tag}`"))));
     assert!(literals_in("clean.rs", "fn f() {}\n", &tags).is_empty());
     let closer = Grammar::shipped().call_close();
@@ -380,12 +546,22 @@ fn the_source_check_finds_a_planted_literal() {
 #[test]
 fn a_record_without_line_summary_reads_in_the_set_without_it() {
     let (on, off) = (Grammar::offering(true), Grammar::offering(false));
-    assert!(std::ptr::eq(on, Grammar::shipped()), "on: the whole shipped set");
+    assert!(
+        std::ptr::eq(on, Grammar::shipped()),
+        "on: the whole shipped set"
+    );
     assert_eq!(on.tools(), TOOLS);
-    assert_eq!(off.tools(), ["send", "done", "inquiry_answer", "keep", "stop"]);
+    assert_eq!(
+        off.tools(),
+        ["send", "done", "inquiry_answer", "keep", "stop"]
+    );
     assert!(on.offers("line_summary") && !off.offers("line_summary"));
     assert_eq!(on.tool_id("line_summary"), Some("line_summary"));
-    assert_eq!(off.tool_id("line_summary"), None, "off: the name is no tool");
+    assert_eq!(
+        off.tool_id("line_summary"),
+        None,
+        "off: the name is no tool"
+    );
     // still spelled: a stored call renders and the name stays taken
     assert_eq!(off.tool("line_summary"), "line_summary");
     assert_eq!(off.tool_id("done"), Some("done"));
@@ -393,12 +569,18 @@ fn a_record_without_line_summary_reads_in_the_set_without_it() {
 
 #[test]
 fn off_the_not_a_tool_refusal_names_only_the_offered_tools() {
-    let call = Call { name: "line_summary".into(), arguments: json!({"text": "reading"}) };
+    let call = Call {
+        name: "line_summary".into(),
+        arguments: json!({"text": "reading"}),
+    };
     let on = tool_call(Grammar::offering(true), &call).expect("on: a tool");
     assert_eq!(on.name, "line_summary");
     let off = tool_call(Grammar::offering(false), &call).expect_err("off: no tool");
     assert!(off.contains("`line_summary` is not a tool"), "{off}");
-    assert!(off.contains("the tools are send, done, inquiry_answer, keep, stop;"), "{off}");
+    assert!(
+        off.contains("the tools are send, done, inquiry_answer, keep, stop;"),
+        "{off}"
+    );
 }
 
 #[test]
@@ -406,8 +588,15 @@ fn off_the_checker_does_not_take_a_foreign_line_summary_object_for_a_call() {
     let answer = r#"Here: {"tool": "line_summary", "parameters": {"text": "x"}}"#;
     let d_on = crate::dialect::offering(crate::dialect::DEFAULT_ID, true);
     let d_off = crate::dialect::offering(crate::dialect::DEFAULT_ID, false);
-    assert_eq!(check(answer, 0, d_on).len(), 1, "on: a call in another shape");
-    assert!(check(answer, 0, d_off).is_empty(), "off: no tool is named, so it is prose");
+    assert_eq!(
+        check(answer, 0, d_on).len(),
+        1,
+        "on: a call in another shape"
+    );
+    assert!(
+        check(answer, 0, d_off).is_empty(),
+        "off: no tool is named, so it is prose"
+    );
 }
 
 #[test]

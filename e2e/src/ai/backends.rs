@@ -18,7 +18,10 @@ use crate::stores::{credentials, KEYED};
 
 /// The env var a plug's key is read from, by its ref (`responses`, `vllm`, `anthropic`).
 fn key_var(r: &str) -> &'static str {
-    KEYED.iter().find(|(name, _, _)| *name == r).map_or("", |(_, var, _)| *var)
+    KEYED
+        .iter()
+        .find(|(name, _, _)| *name == r)
+        .map_or("", |(_, var, _)| *var)
 }
 use crate::suite::THINK_BUDGET;
 use crate::Result;
@@ -26,7 +29,6 @@ use serde_json::{json, Map, Value};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Mutex;
-
 
 /// The caching modes the anthropic backend takes (`none` sends every row with no
 /// marks, `provider_cache` reuses the prompt prefix the provider caches).
@@ -60,7 +62,16 @@ pub struct Backend {
 
 /// The same name as a role key: any non-alphanumeric char becomes `_`, upper-cased.
 fn role_key(role: &str) -> String {
-    role.chars().map(|c| if c.is_alphanumeric() || c == '_' { c } else { '_' }).collect::<String>().to_uppercase()
+    role.chars()
+        .map(|c| {
+            if c.is_alphanumeric() || c == '_' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect::<String>()
+        .to_uppercase()
 }
 
 impl Backend {
@@ -104,12 +115,22 @@ impl Backend {
     /// default. A plug that names no model names none for any role.
     #[must_use]
     pub fn model_for_with(&self, role: Option<&str>, env: Env<'_>) -> String {
-        let Some(role) = role.filter(|r| !r.is_empty()) else { return self.model.clone() };
+        let Some(role) = role.filter(|r| !r.is_empty()) else {
+            return self.model.clone();
+        };
         if self.model.is_empty() {
             return self.model.clone();
         }
-        let model = env(&format!("FANTASTIC_AI_MODEL_{}", role_key(role))).filter(|m| !m.is_empty()).unwrap_or_else(|| self.model.clone());
-        if self.roles.lock().expect("roles").insert(role.to_string(), model.clone()).is_none() {
+        let model = env(&format!("FANTASTIC_AI_MODEL_{}", role_key(role)))
+            .filter(|m| !m.is_empty())
+            .unwrap_or_else(|| self.model.clone());
+        if self
+            .roles
+            .lock()
+            .expect("roles")
+            .insert(role.to_string(), model.clone())
+            .is_none()
+        {
             self.order.lock().expect("roles").push(role.to_string());
         }
         model
@@ -126,7 +147,12 @@ impl Backend {
     #[must_use]
     pub fn roles_used(&self) -> Vec<(String, String)> {
         let roles = self.roles.lock().expect("roles");
-        self.order.lock().expect("roles").iter().map(|r| (r.clone(), roles[r].clone())).collect()
+        self.order
+            .lock()
+            .expect("roles")
+            .iter()
+            .map(|r| (r.clone(), roles[r].clone()))
+            .collect()
     }
 
     /// The record fields for `create_agent`. Merged over by the probe's own wiring
@@ -182,14 +208,21 @@ fn nonempty(env: Env<'_>, k: &str) -> Option<String> {
 fn max_tokens(env: Env<'_>, default: u64) -> Result<u64> {
     match nonempty(env, "MAX_TOKENS") {
         None => Ok(default),
-        Some(v) => v.trim().parse().map_err(|_| format!("MAX_TOKENS={v:?} is not a number").into()),
+        Some(v) => v
+            .trim()
+            .parse()
+            .map_err(|_| format!("MAX_TOKENS={v:?} is not a number").into()),
     }
 }
 
 fn int(env: Env<'_>, k: &str) -> Result<Option<i64>> {
     match nonempty(env, k) {
         None => Ok(None),
-        Some(v) => v.trim().parse().map(Some).map_err(|_| format!("{k}={v:?} is not a number").into()),
+        Some(v) => v
+            .trim()
+            .parse()
+            .map(Some)
+            .map_err(|_| format!("{k}={v:?} is not a number").into()),
     }
 }
 
@@ -199,9 +232,16 @@ fn int(env: Env<'_>, k: &str) -> Result<Option<i64>> {
 fn runner_params(dir: &std::path::Path) -> Map<String, Value> {
     let mut out = Map::new();
     for f in ["sampling.default.json", "sampling.json"] {
-        let Ok(text) = std::fs::read_to_string(dir.join(f)) else { continue };
-        let Ok(Value::Object(m)) = serde_json::from_str::<Value>(&text) else { continue };
-        out.extend(m.into_iter().filter(|(k, v)| !k.starts_with('_') && !v.is_null()));
+        let Ok(text) = std::fs::read_to_string(dir.join(f)) else {
+            continue;
+        };
+        let Ok(Value::Object(m)) = serde_json::from_str::<Value>(&text) else {
+            continue;
+        };
+        out.extend(
+            m.into_iter()
+                .filter(|(k, v)| !k.starts_with('_') && !v.is_null()),
+        );
     }
     out.retain(|_, v| !v.is_null());
     out
@@ -219,7 +259,11 @@ fn req(var: &str, why: &str) -> (String, String) {
 /// it LOADS the model with is `num_ctx` — ollama's own default is not in its API — so a
 /// run names it (`CTX`), and the kernel folds at the same window.
 fn ollama(env: Env<'_>) -> Result<Backend> {
-    let mut b = Backend::new("ollama", "ollama_backend.tools", &model_or_die("ollama", env)?);
+    let mut b = Backend::new(
+        "ollama",
+        "ollama_backend.tools",
+        &model_or_die("ollama", env)?,
+    );
     if let Some(ep) = nonempty(env, "OLLAMA_ENDPOINT") {
         b.extra.insert("endpoint".into(), json!(ep));
     }
@@ -228,8 +272,14 @@ fn ollama(env: Env<'_>) -> Result<Backend> {
         b.extra.insert("context_window".into(), json!(ctx));
     }
     b.requires = vec![
-        req("OLLAMA_ENDPOINT", "the ollama server URL (e.g. http://127.0.0.1:11434); no host is guessed"),
-        req("CTX", "the window ollama loads the model with (num_ctx); its default is not in its API"),
+        req(
+            "OLLAMA_ENDPOINT",
+            "the ollama server URL (e.g. http://127.0.0.1:11434); no host is guessed",
+        ),
+        req(
+            "CTX",
+            "the window ollama loads the model with (num_ctx); its default is not in its API",
+        ),
     ];
     Ok(b)
 }
@@ -239,15 +289,26 @@ fn ollama(env: Env<'_>) -> Result<Backend> {
 /// this file: `no_repeat_ngram_size` and `repetition_penalty` are vLLM sampling fields,
 /// not Responses fields.
 fn responses(env: Env<'_>) -> Result<Backend> {
-    let mut b = Backend::new("responses", "responses_backend.tools", &model_or_die("responses", env)?);
-    b.extra.insert("max_tokens".into(), json!(max_tokens(env, THINK_BUDGET)?));
+    let mut b = Backend::new(
+        "responses",
+        "responses_backend.tools",
+        &model_or_die("responses", env)?,
+    );
+    b.extra
+        .insert("max_tokens".into(), json!(max_tokens(env, THINK_BUDGET)?));
     if let Some(ep) = nonempty(env, "RESPONSES_ENDPOINT") {
         b.extra.insert("endpoint".into(), json!(ep));
     }
     b.key_ref = Some("responses".into());
     b.requires = vec![
-        req("RESPONSES_ENDPOINT", "the full …/v1/responses URL; no host is guessed"),
-        req(key_var("responses"), "the `creds` store reads the key from it"),
+        req(
+            "RESPONSES_ENDPOINT",
+            "the full …/v1/responses URL; no host is guessed",
+        ),
+        req(
+            key_var("responses"),
+            "the `creds` store reads the key from it",
+        ),
     ];
     Ok(b)
 }
@@ -259,8 +320,13 @@ fn responses(env: Env<'_>) -> Result<Backend> {
 /// knobs (`temperature`, `top_p`) come from the sampling files beside this file — the
 /// chat's own knobs, never defaulted in code.
 fn openai(env: Env<'_>, params: &Map<String, Value>) -> Result<Backend> {
-    let mut b = Backend::new("openai", "openai_backend.tools", &model_or_die("openai", env)?);
-    b.extra.insert("max_tokens".into(), json!(max_tokens(env, THINK_BUDGET)?));
+    let mut b = Backend::new(
+        "openai",
+        "openai_backend.tools",
+        &model_or_die("openai", env)?,
+    );
+    b.extra
+        .insert("max_tokens".into(), json!(max_tokens(env, THINK_BUDGET)?));
     if let Some(ep) = nonempty(env, "OPENAI_ENDPOINT") {
         b.extra.insert("endpoint".into(), json!(ep));
     }
@@ -274,7 +340,10 @@ fn openai(env: Env<'_>, params: &Map<String, Value>) -> Result<Backend> {
     }
     b.key_ref = Some("openai".into());
     b.requires = vec![
-        req("OPENAI_ENDPOINT", "the server's /v1 URL; no host is guessed"),
+        req(
+            "OPENAI_ENDPOINT",
+            "the server's /v1 URL; no host is guessed",
+        ),
         req(key_var("openai"), "the `creds` store reads the key from it"),
     ];
     Ok(b)
@@ -287,7 +356,8 @@ fn openai(env: Env<'_>, params: &Map<String, Value>) -> Result<Backend> {
 /// does not names none and the server is reached keyless.
 fn vllm(env: Env<'_>, params: &Map<String, Value>) -> Result<Backend> {
     let mut b = Backend::new("vllm", "vllm_backend.tools", &model_or_die("vllm", env)?);
-    b.extra.insert("max_tokens".into(), json!(max_tokens(env, THINK_BUDGET)?));
+    b.extra
+        .insert("max_tokens".into(), json!(max_tokens(env, THINK_BUDGET)?));
     if let Some(ep) = nonempty(env, "VLLM_ENDPOINT") {
         b.extra.insert("endpoint".into(), json!(ep));
     }
@@ -317,8 +387,14 @@ fn vllm(env: Env<'_>, params: &Map<String, Value>) -> Result<Backend> {
     b.key_ref = nonempty(env, key_var("vllm")).map(|_| "vllm".to_string());
     b.requires = vec![
         req("VLLM_ENDPOINT", "the vLLM /v1 URL; no host is guessed"),
-        req("VLLM_KV_SLOTS", "how many conversations may be live on the endpoint"),
-        req("VLLM_KV_OVERFLOW", "evict (rotate the LRU out) or reject (refuse the newcomer)"),
+        req(
+            "VLLM_KV_SLOTS",
+            "how many conversations may be live on the endpoint",
+        ),
+        req(
+            "VLLM_KV_OVERFLOW",
+            "evict (rotate the LRU out) or reject (refuse the newcomer)",
+        ),
     ];
     Ok(b)
 }
@@ -329,13 +405,18 @@ fn vllm(env: Env<'_>, params: &Map<String, Value>) -> Result<Backend> {
 fn anthropic(env: Env<'_>) -> Result<Backend> {
     let caching = nonempty(env, "ANTHROPIC_CACHING").unwrap_or_else(|| "provider_cache".into());
     if !ANTHROPIC_CACHING.contains(&caching.as_str()) {
-        return Err(format!("ANTHROPIC_CACHING={caching:?} is not a caching mode; one of {}", ANTHROPIC_CACHING.join(" | ")).into());
+        return Err(format!(
+            "ANTHROPIC_CACHING={caching:?} is not a caching mode; one of {}",
+            ANTHROPIC_CACHING.join(" | ")
+        )
+        .into());
     }
     let model = model_or_die("anthropic", env)?;
     let mut b = Backend::new("anthropic", "anthropic_backend.tools", &model);
     // no max_tokens unless the operator names one: the backend's own default applies (#870)
     if nonempty(env, "MAX_TOKENS").is_some() {
-        b.extra.insert("max_tokens".into(), json!(max_tokens(env, 0)?));
+        b.extra
+            .insert("max_tokens".into(), json!(max_tokens(env, 0)?));
     }
     b.extra.insert("caching".into(), json!(caching));
     if let Some(ep) = nonempty(env, "ANTHROPIC_ENDPOINT") {
@@ -344,16 +425,30 @@ fn anthropic(env: Env<'_>) -> Result<Backend> {
     let price = |k: &str| -> Result<Option<f64>> {
         match nonempty(env, k) {
             None => Ok(None),
-            Some(v) => v.trim().parse().map(Some).map_err(|_| format!("{k}={v:?} is not a number").into()),
+            Some(v) => v
+                .trim()
+                .parse()
+                .map(Some)
+                .map_err(|_| format!("{k}={v:?} is not a number").into()),
         }
     };
-    if let (Some(i), Some(o)) = (price("ANTHROPIC_PRICE_INPUT_PER_MTOK")?, price("ANTHROPIC_PRICE_OUTPUT_PER_MTOK")?) {
-        b.extra.insert("prices".into(), json!({ model: {"input": i, "output": o} }));
+    if let (Some(i), Some(o)) = (
+        price("ANTHROPIC_PRICE_INPUT_PER_MTOK")?,
+        price("ANTHROPIC_PRICE_OUTPUT_PER_MTOK")?,
+    ) {
+        b.extra
+            .insert("prices".into(), json!({ model: {"input": i, "output": o} }));
     }
     b.key_ref = Some("anthropic".into());
     b.requires = vec![
-        req("ANTHROPIC_ENDPOINT", "the full …/v1/messages URL; no host is guessed"),
-        req(key_var("anthropic"), "the `creds` store reads the key from it"),
+        req(
+            "ANTHROPIC_ENDPOINT",
+            "the full …/v1/messages URL; no host is guessed",
+        ),
+        req(
+            key_var("anthropic"),
+            "the `creds` store reads the key from it",
+        ),
     ];
     Ok(b)
 }
@@ -373,7 +468,14 @@ fn foundation_models(dir: &std::path::Path) -> Result<Backend> {
 }
 
 /// The plugs there are.
-pub const REGISTRY: [&str; 6] = ["anthropic", "foundation_models", "ollama", "openai", "responses", "vllm"];
+pub const REGISTRY: [&str; 6] = [
+    "anthropic",
+    "foundation_models",
+    "ollama",
+    "openai",
+    "responses",
+    "vllm",
+];
 
 /// Resolve the plug `name` against `env`, the sampling files in `dir`.
 ///
@@ -396,7 +498,8 @@ pub fn backend_in(name: &str, env: Env<'_>, dir: &std::path::Path) -> Result<Bac
     }
     // the chat's repeat check (#1192), as JSON: `{"all_models": {}}` turns it on
     if let Some(r) = nonempty(env, "REPEAT_CHECK") {
-        let v: Value = serde_json::from_str(&r).map_err(|e| format!("REPEAT_CHECK is not JSON: {e}"))?;
+        let v: Value =
+            serde_json::from_str(&r).map_err(|e| format!("REPEAT_CHECK is not JSON: {e}"))?;
         b.extra.insert("repeat_check".into(), v);
     }
     Ok(b)
@@ -412,7 +515,9 @@ pub fn backend(name: Option<&str>) -> Result<Backend> {
     let env = |k: &str| std::env::var(k).ok();
     let name = match name {
         Some(n) => n.to_string(),
-        None => env("BACKEND").filter(|b| !b.is_empty()).ok_or_else(|| format!("BACKEND is unset. Name it: {}", REGISTRY.join(" | ")))?,
+        None => env("BACKEND")
+            .filter(|b| !b.is_empty())
+            .ok_or_else(|| format!("BACKEND is unset. Name it: {}", REGISTRY.join(" | ")))?,
     };
     backend_in(&name, &env, &backends_dir())
 }
@@ -423,15 +528,23 @@ pub fn backend(name: Option<&str>) -> Result<Backend> {
 #[must_use]
 pub fn anthropic_endpoint_problem(endpoint: &str) -> Option<String> {
     let Some((scheme, rest)) = endpoint.split_once("://") else {
-        return Some(format!("ANTHROPIC_ENDPOINT must be an http(s) URL, got {endpoint:?}"));
+        return Some(format!(
+            "ANTHROPIC_ENDPOINT must be an http(s) URL, got {endpoint:?}"
+        ));
     };
     let after = rest.split(['?', '#']).next().unwrap_or("");
-    let (netloc, path) = after.split_once('/').map_or((after, String::new()), |(n, p)| (n, format!("/{p}")));
+    let (netloc, path) = after
+        .split_once('/')
+        .map_or((after, String::new()), |(n, p)| (n, format!("/{p}")));
     if !matches!(scheme.to_lowercase().as_str(), "http" | "https") || netloc.is_empty() {
-        return Some(format!("ANTHROPIC_ENDPOINT must be an http(s) URL, got {endpoint:?}"));
+        return Some(format!(
+            "ANTHROPIC_ENDPOINT must be an http(s) URL, got {endpoint:?}"
+        ));
     }
     if !path.trim_end_matches('/').ends_with("/v1/messages") {
-        return Some(format!("ANTHROPIC_ENDPOINT must be the full …/v1/messages URL, got {endpoint:?}"));
+        return Some(format!(
+            "ANTHROPIC_ENDPOINT must be the full …/v1/messages URL, got {endpoint:?}"
+        ));
     }
     None
 }
@@ -441,7 +554,10 @@ mod tests {
     use super::*;
 
     fn env_of(pairs: &[(&str, &str)]) -> impl Fn(&str) -> Option<String> {
-        let m: BTreeMap<String, String> = pairs.iter().map(|(k, v)| ((*k).to_string(), (*v).to_string())).collect();
+        let m: BTreeMap<String, String> = pairs
+            .iter()
+            .map(|(k, v)| ((*k).to_string(), (*v).to_string()))
+            .collect();
         move |k| m.get(k).cloned()
     }
 
@@ -460,7 +576,10 @@ mod tests {
 
     #[test]
     fn the_blockers_name_each_unset_variable() {
-        let e = env_of(&[("FANTASTIC_AI_MODEL", "m"), ("VLLM_ENDPOINT", "http://h:1/v1")]);
+        let e = env_of(&[
+            ("FANTASTIC_AI_MODEL", "m"),
+            ("VLLM_ENDPOINT", "http://h:1/v1"),
+        ]);
         let b = backend_in("vllm", &e, &dir()).unwrap();
         assert_eq!(
             b.blockers_with(&e),
@@ -469,15 +588,27 @@ mod tests {
                 "VLLM_KV_OVERFLOW is unset — evict (rotate the LRU out) or reject (refuse the newcomer)",
             ]
         );
-        let full = env_of(&[("FANTASTIC_AI_MODEL", "m"), ("VLLM_ENDPOINT", "http://h:1/v1"), ("VLLM_KV_SLOTS", "4"), ("VLLM_KV_OVERFLOW", "evict")]);
+        let full = env_of(&[
+            ("FANTASTIC_AI_MODEL", "m"),
+            ("VLLM_ENDPOINT", "http://h:1/v1"),
+            ("VLLM_KV_SLOTS", "4"),
+            ("VLLM_KV_OVERFLOW", "evict"),
+        ]);
         let b = backend_in("vllm", &full, &dir()).unwrap();
         assert!(b.blockers_with(&full).is_empty());
         // an EMPTY variable is unset
         let empty = env_of(&[("VLLM_KV_SLOTS", "")]);
         assert_eq!(b.blockers_with(&empty).len(), 3);
         let r = backend_in("responses", &env_of(&[("FANTASTIC_AI_MODEL", "m")]), &dir()).unwrap();
-        let why: Vec<String> = r.blockers_with(&env_of(&[])).into_iter().map(|s| s.split(" — ").next().unwrap().to_string()).collect();
-        assert_eq!(why, ["RESPONSES_ENDPOINT is unset", "OPENAI_API_KEY is unset"]);
+        let why: Vec<String> = r
+            .blockers_with(&env_of(&[]))
+            .into_iter()
+            .map(|s| s.split(" — ").next().unwrap().to_string())
+            .collect();
+        assert_eq!(
+            why,
+            ["RESPONSES_ENDPOINT is unset", "OPENAI_API_KEY is unset"]
+        );
     }
 
     #[test]
@@ -492,8 +623,14 @@ mod tests {
         let b = backend_in("vllm", &e, &dir()).unwrap();
         let rec = b.record(None, &Map::new());
         assert_eq!(rec["handler_module"], "vllm_backend.tools");
-        assert_eq!((rec["model"].as_str(), rec["endpoint"].as_str()), (Some("m"), Some("http://h:1/v1")));
-        assert_eq!((rec["kv_slots"].as_i64(), rec["max_tokens"].as_u64()), (Some(4), Some(THINK_BUDGET)));
+        assert_eq!(
+            (rec["model"].as_str(), rec["endpoint"].as_str()),
+            (Some("m"), Some("http://h:1/v1"))
+        );
+        assert_eq!(
+            (rec["kv_slots"].as_i64(), rec["max_tokens"].as_u64()),
+            (Some(4), Some(THINK_BUDGET))
+        );
         assert_eq!(rec["credentials"], json!({"store": "creds", "ref": "vllm"}));
         // the committed sampling file's knobs ride on the record
         let committed = runner_params(&dir());
@@ -504,28 +641,47 @@ mod tests {
         // `/models` (Bedrock) is never probed
         assert!(rec.get("context_window").is_none());
         let ctx = env_of(&[("FANTASTIC_AI_MODEL", "m"), ("CTX", "262144")]);
-        assert_eq!(backend_in("vllm", &ctx, &dir()).unwrap().record(None, &Map::new())["context_window"], 262_144);
+        assert_eq!(
+            backend_in("vllm", &ctx, &dir())
+                .unwrap()
+                .record(None, &Map::new())["context_window"],
+            262_144
+        );
         // a keyless run names no credentials
         let keyless = env_of(&[("FANTASTIC_AI_MODEL", "m")]);
-        assert!(backend_in("vllm", &keyless, &dir()).unwrap().record(None, &Map::new()).get("credentials").is_none());
+        assert!(backend_in("vllm", &keyless, &dir())
+            .unwrap()
+            .record(None, &Map::new())
+            .get("credentials")
+            .is_none());
         // MAX_TOKENS names the budget; overrides win over the plug
         let e2 = env_of(&[("FANTASTIC_AI_MODEL", "m"), ("MAX_TOKENS", "1000")]);
         let mut o = Map::new();
         o.insert("model".into(), json!("other"));
         let rec = backend_in("vllm", &e2, &dir()).unwrap().record(None, &o);
-        assert_eq!((rec["max_tokens"].as_u64(), rec["model"].as_str()), (Some(1000), Some("other")));
+        assert_eq!(
+            (rec["max_tokens"].as_u64(), rec["model"].as_str()),
+            (Some(1000), Some("other"))
+        );
     }
 
     #[test]
     fn call_form_reaches_every_plug_and_lands_on_the_chat() {
         for name in ["ollama", "openai", "responses", "vllm", "anthropic"] {
             let e = env_of(&[("FANTASTIC_AI_MODEL", "m"), ("CALL_FORM", "xml")]);
-            let rec = backend_in(name, &e, &dir()).unwrap().record(None, &Map::new());
+            let rec = backend_in(name, &e, &dir())
+                .unwrap()
+                .record(None, &Map::new());
             assert_eq!(rec["call_form"], json!("xml"), "{name}: {rec:?}");
             let (prov, chat) = crate::ai::connect::split_record(&rec, &Map::new());
-            assert!(prov.get("call_form").is_none(), "{name}: the provider takes no call form: {prov:?}");
+            assert!(
+                prov.get("call_form").is_none(),
+                "{name}: the provider takes no call form: {prov:?}"
+            );
             assert_eq!(chat["call_form"], json!("xml"), "{name}: {chat:?}");
-            let rec = backend_in(name, &env_of(&[("FANTASTIC_AI_MODEL", "m")]), &dir()).unwrap().record(None, &Map::new());
+            let rec = backend_in(name, &env_of(&[("FANTASTIC_AI_MODEL", "m")]), &dir())
+                .unwrap()
+                .record(None, &Map::new());
             assert!(rec.get("call_form").is_none(), "{name}: {rec:?}");
         }
     }
@@ -533,11 +689,20 @@ mod tests {
     #[test]
     fn repeat_check_reaches_every_plug_and_lands_on_the_chat() {
         for name in ["ollama", "openai", "responses", "vllm", "anthropic"] {
-            let e = env_of(&[("FANTASTIC_AI_MODEL", "m"), ("REPEAT_CHECK", r#"{"all_models": {}}"#)]);
-            let rec = backend_in(name, &e, &dir()).unwrap().record(None, &Map::new());
+            let e = env_of(&[
+                ("FANTASTIC_AI_MODEL", "m"),
+                ("REPEAT_CHECK", r#"{"all_models": {}}"#),
+            ]);
+            let rec = backend_in(name, &e, &dir())
+                .unwrap()
+                .record(None, &Map::new());
             let (prov, chat) = crate::ai::connect::split_record(&rec, &Map::new());
             assert!(prov.get("repeat_check").is_none(), "{name}: {prov:?}");
-            assert_eq!(chat["repeat_check"], json!({"all_models": {}}), "{name}: {chat:?}");
+            assert_eq!(
+                chat["repeat_check"],
+                json!({"all_models": {}}),
+                "{name}: {chat:?}"
+            );
         }
         let bad = env_of(&[("FANTASTIC_AI_MODEL", "m"), ("REPEAT_CHECK", "on")]);
         assert!(backend_in("openai", &bad, &dir()).is_err());
@@ -545,12 +710,21 @@ mod tests {
 
     #[test]
     fn a_role_gets_its_own_model_when_one_is_named() {
-        let e = env_of(&[("FANTASTIC_AI_MODEL", "base"), ("FANTASTIC_AI_MODEL_SUB_AI", "small")]);
+        let e = env_of(&[
+            ("FANTASTIC_AI_MODEL", "base"),
+            ("FANTASTIC_AI_MODEL_SUB_AI", "small"),
+        ]);
         let b = backend_in("ollama", &e, &dir()).unwrap();
         assert_eq!(b.model_for_with(Some("sub-ai"), &e), "small");
         assert_eq!(b.model_for_with(Some("lead"), &e), "base");
         assert_eq!(b.model_for_with(None, &e), "base");
-        assert_eq!(b.roles_used(), [("sub-ai".to_string(), "small".to_string()), ("lead".to_string(), "base".to_string())]);
+        assert_eq!(
+            b.roles_used(),
+            [
+                ("sub-ai".to_string(), "small".to_string()),
+                ("lead".to_string(), "base".to_string())
+            ]
+        );
     }
 
     #[test]
@@ -567,15 +741,23 @@ mod tests {
             assert_eq!(anthropic_endpoint_problem(ep).is_some(), bad, "{ep}");
         }
         let e = env_of(&[("FANTASTIC_AI_MODEL", "c"), ("ANTHROPIC_CACHING", "lots")]);
-        assert!(backend_in("anthropic", &e, &dir()).unwrap_err().to_string().contains("not a caching mode"));
+        assert!(backend_in("anthropic", &e, &dir())
+            .unwrap_err()
+            .to_string()
+            .contains("not a caching mode"));
         let e = env_of(&[
             ("FANTASTIC_AI_MODEL", "c"),
             ("ANTHROPIC_PRICE_INPUT_PER_MTOK", "3"),
             ("ANTHROPIC_PRICE_OUTPUT_PER_MTOK", "15"),
         ]);
-        let rec = backend_in("anthropic", &e, &dir()).unwrap().record(None, &Map::new());
+        let rec = backend_in("anthropic", &e, &dir())
+            .unwrap()
+            .record(None, &Map::new());
         assert_eq!(rec["caching"], "provider_cache");
-        assert!(rec.get("max_tokens").is_none(), "no max_tokens unless MAX_TOKENS names one");
+        assert!(
+            rec.get("max_tokens").is_none(),
+            "no max_tokens unless MAX_TOKENS names one"
+        );
         assert_eq!(rec["prices"], json!({"c": {"input": 3.0, "output": 15.0}}));
     }
 
@@ -584,7 +766,9 @@ mod tests {
         let b = backend_in("foundation_models", &env_of(&[]), &dir()).unwrap();
         let rec = b.record(Some("lead"), &Map::new());
         assert!(rec.get("model").is_none());
-        assert!(rec["system_prompt"].as_str().is_some_and(|p| p.contains("call")));
+        assert!(rec["system_prompt"]
+            .as_str()
+            .is_some_and(|p| p.contains("call")));
         assert!(b.blockers_with(&env_of(&[])).is_empty());
     }
 
@@ -594,10 +778,23 @@ mod tests {
     fn the_openai_plug_takes_its_sampling_from_the_sampling_files() {
         let d = std::env::temp_dir().join(format!("e2e-openai-plug-{}", std::process::id()));
         std::fs::create_dir_all(&d).unwrap();
-        std::fs::write(d.join("sampling.json"), r#"{"temperature": 1.0, "top_p": 0.99, "repetition_penalty": 1.1}"#).unwrap();
-        let e = env_of(&[("FANTASTIC_AI_MODEL", "m"), ("OPENAI_ENDPOINT", "http://h:1/v1")]);
-        let rec = backend_in("openai", &e, &d).unwrap().record(None, &Map::new());
-        assert_eq!((rec["temperature"].clone(), rec["top_p"].clone()), (json!(1.0), json!(0.99)), "{rec:?}");
+        std::fs::write(
+            d.join("sampling.json"),
+            r#"{"temperature": 1.0, "top_p": 0.99, "repetition_penalty": 1.1}"#,
+        )
+        .unwrap();
+        let e = env_of(&[
+            ("FANTASTIC_AI_MODEL", "m"),
+            ("OPENAI_ENDPOINT", "http://h:1/v1"),
+        ]);
+        let rec = backend_in("openai", &e, &d)
+            .unwrap()
+            .record(None, &Map::new());
+        assert_eq!(
+            (rec["temperature"].clone(), rec["top_p"].clone()),
+            (json!(1.0), json!(0.99)),
+            "{rec:?}"
+        );
         assert!(rec.get("repetition_penalty").is_none(), "{rec:?}");
         assert_eq!(rec["handler_module"], json!("openai_backend.tools"));
         std::fs::remove_dir_all(&d).ok();

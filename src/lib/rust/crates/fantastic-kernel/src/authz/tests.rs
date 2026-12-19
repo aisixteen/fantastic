@@ -48,13 +48,22 @@ fn parent_key_is_call_level_only() {
 fn call_star_gives_no_update_create_or_delete() {
     let k = v9();
     set_can(&k, "t1_tasks", json!({"kernel_state": {"call": ["*"]}}));
-    for verb in ["create_agent", "update_agent", "delete_agent", "kernel_stop", "watch"] {
+    for verb in [
+        "create_agent",
+        "update_agent",
+        "delete_agent",
+        "kernel_stop",
+        "watch",
+    ] {
         assert!(ok(&k, "t1_tasks", &call(verb), "kernel_state"), "{verb}");
     }
     // `call *` is calling only: no level above it, anywhere on the root's tree
     for target in ["kernel_state", "user", "t1_exec"] {
         assert!(!ok(&k, "t1_tasks", &upd("description"), target), "{target}");
-        assert!(!ok(&k, "t1_tasks", &crt("worker", "x_1"), target), "{target}");
+        assert!(
+            !ok(&k, "t1_tasks", &crt("worker", "x_1"), target),
+            "{target}"
+        );
         assert!(!ok(&k, "t1_tasks", &Act::Delete, target), "{target}");
     }
 }
@@ -62,7 +71,11 @@ fn call_star_gives_no_update_create_or_delete() {
 #[test]
 fn per_verb_list_grants_exactly_those() {
     let k = v9();
-    set_can(&k, "t1_tasks", json!({"t1_exec": {"call": ["read", "send"]}}));
+    set_can(
+        &k,
+        "t1_tasks",
+        json!({"t1_exec": {"call": ["read", "send"]}}),
+    );
     assert!(ok(&k, "t1_tasks", &call("read"), "t1_exec"));
     assert!(ok(&k, "t1_tasks", &call("send"), "t1_exec"));
     assert!(!ok(&k, "t1_tasks", &call("write"), "t1_exec"));
@@ -73,7 +86,13 @@ fn per_verb_list_grants_exactly_those() {
 fn removed_tokens_match_nothing() {
     // `$self`, `$subtree` and every other `$` key but `$parent` are refused at the
     // write: no line can carry them
-    for key in ["$loader", "$children", "$subtree:worker", "$self", "$subtree"] {
+    for key in [
+        "$loader",
+        "$children",
+        "$subtree:worker",
+        "$self",
+        "$subtree",
+    ] {
         let v = json!({ key: {"call": ["*"]} });
         assert!(parse_can(&v).is_err(), "{key}");
     }
@@ -201,11 +220,17 @@ fn one_level_per_target_or_call_and_create_together() {
     ] {
         assert!(parse_can(&bad).is_err(), "{bad}");
     }
-    let both = parse_can(&json!({"ai": {"call": ["ping"], "create": {"who": ["c*"], "what": "*"}}})).unwrap();
+    let both =
+        parse_can(&json!({"ai": {"call": ["ping"], "create": {"who": ["c*"], "what": "*"}}}))
+            .unwrap();
     assert_eq!(both.len(), 2, "two lines on one target: {both:?}");
     assert!(both.iter().all(|l| l.target == Target::Id("ai".into())));
-    assert!(both.iter().any(|l| matches!(&l.level, Level::Call(v) if v == &["ping".to_string()])));
-    assert!(both.iter().any(|l| matches!(&l.level, Level::Create { .. })));
+    assert!(both
+        .iter()
+        .any(|l| matches!(&l.level, Level::Call(v) if v == &["ping".to_string()])));
+    assert!(both
+        .iter()
+        .any(|l| matches!(&l.level, Level::Create { .. })));
 }
 
 #[test]
@@ -322,7 +347,11 @@ fn ok(k: &Kernel, principal: &str, act: &Act, resource: &str) -> bool {
 /// Replace `id`'s whole `can` WITHOUT trimming the lines below it: a stale line
 /// below a narrowed ancestor, so the cap at call time is what refuses it.
 fn set_can_stale(k: &Kernel, id: &str, can: Value) {
-    let a = k.agents.get(&aid(id)).map(|e| std::sync::Arc::clone(&e)).expect("agent exists");
+    let a = k
+        .agents
+        .get(&aid(id))
+        .map(|e| std::sync::Arc::clone(&e))
+        .expect("agent exists");
     k.grants_write_can(&aid(id), || {
         let r = a.edit_can(|c, _| {
             *c = can.as_object().cloned().unwrap_or_default();
@@ -380,7 +409,12 @@ fn position_calls_and_creates_in_its_tree_and_updates_and_deletes_below_it() {
 #[test]
 fn the_compiled_gate_updates_and_deletes_below_the_caller() {
     let k = v9();
-    let ag = |id: &str| k.agents.get(&aid(id)).map(|e| std::sync::Arc::clone(&e)).expect("agent exists");
+    let ag = |id: &str| {
+        k.agents
+            .get(&aid(id))
+            .map(|e| std::sync::Arc::clone(&e))
+            .expect("agent exists")
+    };
     assert!(k.allowed(&aid("t1_lead"), &Act::Delete, &ag("t1_w1")));
     assert!(k.allowed(&aid("t1_lead"), &upd("description"), &ag("t1_w1")));
     assert!(!k.allowed(&aid("t1_lead"), &upd("handler_module"), &ag("t1_w1")));
@@ -393,12 +427,21 @@ fn the_compiled_gate_updates_and_deletes_below_the_caller() {
 #[test]
 fn an_own_tree_create_passes_the_cap_and_an_outside_one_stays_capped() {
     let k = v9();
-    let ag = |id: &str| k.agents.get(&aid(id)).map(|e| std::sync::Arc::clone(&e)).expect("agent exists");
+    let ag = |id: &str| {
+        k.agents
+            .get(&aid(id))
+            .map(|e| std::sync::Arc::clone(&e))
+            .expect("agent exists")
+    };
     let new = crt("worker", "t1_w9");
     assert!(k.capped_on(&aid("t1_lead"), &new, &ag("t1_lead"), Basis::Whole));
     assert!(k.capped_on(&aid("team_1"), &new, &ag("t1_w1"), Basis::Whole));
     // a stale create line outside its tree: its own set allows it, its ancestor does not
-    set_can_stale(&k, "t1_lead", json!({"canvas_root": {"create": {"who": ["*"], "what": "*"}}}));
+    set_can_stale(
+        &k,
+        "t1_lead",
+        json!({"canvas_root": {"create": {"who": ["*"], "what": "*"}}}),
+    );
     assert!(ok(&k, "t1_lead", &new, "canvas_root"));
     assert!(!k.capped_on(&aid("t1_lead"), &new, &ag("canvas_root"), Basis::Whole));
 }
@@ -479,7 +522,11 @@ fn who_prefix_matches_one_trailing_star() {
     let k = v9();
     // a create line outside the holder's own tree (in it, position creates anything):
     // t1_tasks, t1_lead's sibling, on t1_lead
-    set_can(&k, "t1_tasks", json!({"t1_lead": {"create": {"who": ["t1_w*"], "what": {"worker": {}}}}}));
+    set_can(
+        &k,
+        "t1_tasks",
+        json!({"t1_lead": {"create": {"who": ["t1_w*"], "what": {"worker": {}}}}}),
+    );
     assert!(ok(&k, "t1_tasks", &crt("worker", "t1_w3"), "t1_lead"));
     assert!(ok(&k, "t1_tasks", &crt("worker", "t1_w"), "t1_lead"));
     assert!(ok(&k, "t1_tasks", &crt("worker", "t1_w3_x"), "t1_lead"));
@@ -488,7 +535,11 @@ fn who_prefix_matches_one_trailing_star() {
     assert!(!ok(&k, "t1_tasks", &crt("exec_bridge", "t1_w4"), "t1_lead"));
     assert!(!ok(&k, "t1_tasks", &crt("worker", "t1_w3"), "team_1"));
     // a literal id matches itself only
-    set_can(&k, "t1_tasks", json!({"t1_lead": {"create": {"who": ["t1_w1"], "what": {"worker": {}}}}}));
+    set_can(
+        &k,
+        "t1_tasks",
+        json!({"t1_lead": {"create": {"who": ["t1_w1"], "what": {"worker": {}}}}}),
+    );
     assert!(ok(&k, "t1_tasks", &Act::Delete, "t1_w1"));
     assert!(!ok(&k, "t1_tasks", &Act::Delete, "t1_w2"));
     assert!(!ok(&k, "t1_tasks", &crt("worker", "t1_w10"), "t1_lead"));
@@ -536,7 +587,12 @@ fn a_create_line_gives_nothing_on_its_own_target() {
         assert!(!ok(&k, "canvas_ws", &upd(field), "canvas_root"), "{field}");
     }
     assert!(!ok(&k, "canvas_ws", &Act::Delete, "canvas_root"));
-    assert!(!k.cedar_all(&aid("canvas_ws"), Slot::Verb, &aid("canvas_root"), Basis::Whole));
+    assert!(!k.cedar_all(
+        &aid("canvas_ws"),
+        Slot::Verb,
+        &aid("canvas_root"),
+        Basis::Whole
+    ));
     // below it, the line reaches
     assert!(ok(&k, "canvas_ws", &call("send"), "chat_a"));
 }
@@ -556,8 +612,18 @@ fn a_create_line_creates_anywhere_in_its_targets_tree() {
     assert!(!ok(&k, "canvas_ws", &crt("chat", "cell_1"), "user"));
     assert!(!ok(&k, "canvas_ws", &crt("chat", "cell_1"), "files"));
     // canvas_root creates in its own tree (the garage) by position, any bundle
-    assert!(ok(&k, "canvas_root", &crt("chat", "cell_2"), "canvas_garage"));
-    assert!(ok(&k, "canvas_root", &crt("exec_bridge", "exec_2"), "canvas_garage"));
+    assert!(ok(
+        &k,
+        "canvas_root",
+        &crt("chat", "cell_2"),
+        "canvas_garage"
+    ));
+    assert!(ok(
+        &k,
+        "canvas_root",
+        &crt("exec_bridge", "exec_2"),
+        "canvas_garage"
+    ));
 }
 
 #[test]
@@ -596,7 +662,11 @@ fn a_forced_field_is_not_updatable_through_the_create_line() {
 fn a_create_line_gives_no_later_can_update_unless_what_frees_can() {
     let k = v9();
     // canvas_root's create line held from outside its tree: github
-    set_can(&k, "github", json!({"canvas_root": {"create": {"who": ["*"], "what": {"chat": {"model": "*"}, "canvas": {}}}}}));
+    set_can(
+        &k,
+        "github",
+        json!({"canvas_root": {"create": {"who": ["*"], "what": {"chat": {"model": "*"}, "canvas": {}}}}}),
+    );
     assert!(ok(&k, "github", &upd("model"), "chat_a"));
     assert!(!ok(&k, "github", &upd("can"), "chat_a"));
     assert!(!ok(&k, "github", &upd("can"), "canvas_garage"));
@@ -730,7 +800,12 @@ fn the_wide_set_holds_only_tree_wide_lines() {
     // a create line selecting some bundles (who `*`): written, not wide
     assert!(k.cedar_written(&aid("canvas_garage"), &call("complete"), &aid("prov_1")));
     assert!(!wide("canvas_garage", &call("complete"), "prov_1"));
-    assert!(!k.cedar_all(&aid("canvas_garage"), Slot::Verb, &aid("prov_1"), Basis::Wide));
+    assert!(!k.cedar_all(
+        &aid("canvas_garage"),
+        Slot::Verb,
+        &aid("prov_1"),
+        Basis::Wide
+    ));
     // a call line on a literal id is wide, for its verbs only
     assert!(wide("chat_a", &call("append"), "memory"));
     assert!(!wide("chat_a", &call("write"), "memory"));
@@ -741,10 +816,14 @@ fn the_wide_set_holds_only_tree_wide_lines() {
     assert!(k.cedar_all(&aid("canvas_ws"), Slot::Verb, &aid("prov_1"), Basis::Wide));
     assert!(!wide("canvas_ws", &call("send"), "canvas_root"));
     // a `*` bundle key is wide for the `*` bundle's freed fields only
-    set_can(&k, "github", json!({"canvas_root": {"create": {"who": ["*"], "what": {
-        "*": {"description": "*"},
-        "chat": {"model": "*"},
-    }}}}));
+    set_can(
+        &k,
+        "github",
+        json!({"canvas_root": {"create": {"who": ["*"], "what": {
+            "*": {"description": "*"},
+            "chat": {"model": "*"},
+        }}}}),
+    );
     assert!(wide("github", &call("send"), "chat_a"));
     assert!(wide("github", &upd("description"), "chat_a"));
     assert!(!wide("github", &upd("model"), "chat_a"));
@@ -823,13 +902,10 @@ fn a_can_change_rebuilds_one_principals_set_and_decides_the_same_as_a_global_set
 #[test]
 fn every_grant_entity_conforms_to_the_schema() {
     let k = v9();
-    let (schema, _) =
-        cedar_policy::Schema::from_cedarschema_str(super::solver::SCHEMA).expect("grant schema parses");
+    let (schema, _) = cedar_policy::Schema::from_cedarschema_str(super::solver::SCHEMA)
+        .expect("grant schema parses");
     let ids: Vec<AgentId> = k.agents.iter().map(|e| e.key().clone()).collect();
-    let es: Vec<cedar_policy::Entity> = ids
-        .iter()
-        .filter_map(|id| k.grant_entity(id))
-        .collect();
+    let es: Vec<cedar_policy::Entity> = ids.iter().filter_map(|id| k.grant_entity(id)).collect();
     assert_eq!(es.len(), ids.len());
     cedar_policy::Entities::from_entities(es, Some(&schema)).expect("every grant entity conforms");
 }
@@ -857,7 +933,11 @@ fn cap_skips_an_ancestor_whose_tree_holds_the_target() {
     let k = v9();
     // t1_tasks creates under t1_lead by its line: team_1 holds no create line, but its
     // tree holds the target, so it is skipped
-    set_can(&k, "t1_tasks", json!({"t1_lead": {"create": {"who": ["t1_w*"], "what": {"worker": {}}}}}));
+    set_can(
+        &k,
+        "t1_tasks",
+        json!({"t1_lead": {"create": {"who": ["t1_w*"], "what": {"worker": {}}}}}),
+    );
     assert!(!k.cedar_written(&aid("team_1"), &crt("worker", "t1_w3"), &aid("t1_lead")));
     assert!(allowed(&k, "t1_tasks", &crt("worker", "t1_w3"), "t1_lead"));
     // canvas_ws creates under canvas_root: web caps it (its tree does not hold
@@ -1005,7 +1085,10 @@ fn held_on_a_missing_or_remote_id_does_not_panic() {
 fn the_structure_fields_are_the_forbidden_ones() {
     let generic = solver::generic();
     let listed = solver::STRUCTURE.map(|f| format!("\"{f}\"")).join(",");
-    assert!(generic.contains(&format!("[{listed}].contains(context.field)")), "{generic}");
+    assert!(
+        generic.contains(&format!("[{listed}].contains(context.field)")),
+        "{generic}"
+    );
 }
 
 /// A bare agent `id` under `parent` (registered, not adopted: the grant index

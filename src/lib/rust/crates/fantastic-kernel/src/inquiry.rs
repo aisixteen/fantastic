@@ -136,13 +136,19 @@ fn open(kernel: &Arc<Kernel>, who: &AgentId) -> Result<Vec<Held>, Value> {
         .get(who)
         .map(|e| e.meta.read().expect("meta poisoned").clone())
         .and_then(|m| m.get(OPEN_FIELD).cloned());
-    let Some(v) = stored else { return Ok(Vec::new()) };
+    let Some(v) = stored else {
+        return Ok(Vec::new());
+    };
     serde_json::from_value(v).map_err(|e| {
         let mut r = refusal(
             refusal::BAD_ARG,
             refusal::text(
                 "inquiry.malformed",
-                &[("who", &who.to_string()), ("field", OPEN_FIELD), ("e", &e.to_string())],
+                &[
+                    ("who", &who.to_string()),
+                    ("field", OPEN_FIELD),
+                    ("e", &e.to_string()),
+                ],
             ),
         );
         refusal::with(&mut r, "arg", json!(OPEN_FIELD));
@@ -171,12 +177,23 @@ pub fn open_count(kernel: &Arc<Kernel>, who: &AgentId) -> Value {
 async fn publish(kernel: &Arc<Kernel>, who: &AgentId, kind: &str, re: i64, asker: Option<&str>) {
     let ev = json!({"type": kind, "re": re, "asker": asker, "holder": who.as_str()});
     kernel.emit(who, ev.clone()).await;
-    let Some(asker) = asker.filter(|a| *a != who.as_str()) else { return };
-    let Some(target) = kernel.agents.get(&AgentId::from(asker)).map(|e| Arc::clone(&e)) else {
+    let Some(asker) = asker.filter(|a| *a != who.as_str()) else {
+        return;
+    };
+    let Some(target) = kernel
+        .agents
+        .get(&AgentId::from(asker))
+        .map(|e| Arc::clone(&e))
+    else {
         return;
     };
     kernel
-        .fanout(&target, "emit", &crate::inbox::InboxItem::text(ev), Some(who))
+        .fanout(
+            &target,
+            "emit",
+            &crate::inbox::InboxItem::text(ev),
+            Some(who),
+        )
         .await;
 }
 
@@ -226,7 +243,11 @@ pub fn list(who: &AgentId, a: &Inquiries, kernel: &Arc<Kernel>) -> Value {
     };
     let mine: Vec<Held> = held
         .into_iter()
-        .filter(|q| a.asker.as_deref().is_none_or(|w| q.asker.as_deref() == Some(w)))
+        .filter(|q| {
+            a.asker
+                .as_deref()
+                .is_none_or(|w| q.asker.as_deref() == Some(w))
+        })
         .collect();
     json!({"inquiries": mine})
 }
@@ -274,7 +295,10 @@ pub async fn answer(who: &AgentId, a: AnswerInquiry, kernel: &Arc<Kernel>) -> Va
         &[
             ("re", &re.to_string()),
             ("who", who.as_str()),
-            ("answer", &json!({"answer": text, "request_id": rid}).to_string()),
+            (
+                "answer",
+                &json!({"answer": text, "request_id": rid}).to_string(),
+            ),
         ],
     );
     let d = match kernel.defer() {
@@ -291,7 +315,11 @@ pub async fn answer(who: &AgentId, a: AnswerInquiry, kernel: &Arc<Kernel>) -> Va
     let (k, me) = (Arc::clone(kernel), who.clone());
     let slot = Arc::new(std::sync::Mutex::new(Some((k, me, at, q))));
     let held = Arc::clone(&slot);
-    let settled = move |out: crate::outcome::Outcome, k: Arc<Kernel>, me: AgentId, at: usize, q: Held| async move {
+    let settled = move |out: crate::outcome::Outcome,
+                        k: Arc<Kernel>,
+                        me: AgentId,
+                        at: usize,
+                        q: Held| async move {
         let asker = q.asker.clone().unwrap_or_default();
         let reply = match out.result.get("error").and_then(Value::as_str) {
             // the answer did not reach the asker: the question stays open
@@ -316,7 +344,10 @@ pub async fn answer(who: &AgentId, a: AnswerInquiry, kernel: &Arc<Kernel>) -> Va
         } else {
             crate::outcome::Status::Completed
         };
-        k.settle_deferred(d.pid(), crate::outcome::Outcome::new(Some(d.pid()), status, reply));
+        k.settle_deferred(
+            d.pid(),
+            crate::outcome::Outcome::new(Some(d.pid()), status, reply),
+        );
     };
     let ack = Arc::clone(kernel)
         .call(item, move |out| async move {
@@ -418,7 +449,9 @@ mod tests {
             "request_id": "r1"
         }))
         .unwrap();
-        let held = crate::CURRENT_TASK.scope(crate::TaskId(7), ask(&who, a, &k)).await;
+        let held = crate::CURRENT_TASK
+            .scope(crate::TaskId(7), ask(&who, a, &k))
+            .await;
         assert_eq!(held["accepted"], json!(true));
         assert_eq!(held["re"], json!(7));
         assert_eq!(held["request_id"], json!("r1"));
@@ -426,7 +459,13 @@ mod tests {
         assert_eq!(open_count(&k, &who), json!(1));
         let all = list(&who, &Inquiries { asker: None }, &k);
         assert_eq!(all["inquiries"][0]["text"], json!("which one?"));
-        let none = list(&who, &Inquiries { asker: Some("someone_else".into()) }, &k);
+        let none = list(
+            &who,
+            &Inquiries {
+                asker: Some("someone_else".into()),
+            },
+            &k,
+        );
         assert_eq!(none["inquiries"], json!([]));
     }
 
@@ -445,7 +484,10 @@ mod tests {
     async fn answering_a_question_that_is_not_open_is_refused() {
         let k = Arc::new(Kernel::new());
         let who = holder(&k, "inq_answer");
-        let a = AnswerInquiry { re: 99, answer: Answer::Flag(true) };
+        let a = AnswerInquiry {
+            re: 99,
+            answer: Answer::Flag(true),
+        };
         let r = answer(&who, a, &k).await;
         assert_eq!(r["reason"], refusal::NOT_FOUND);
         assert_eq!(r["arg"], json!("re"));

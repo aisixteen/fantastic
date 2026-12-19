@@ -180,10 +180,13 @@ async fn mk(tmp: &TempDir, endpoint: &str) -> Arc<Kernel> {
 }
 
 async fn call(kernel: &Arc<Kernel>, target: &str, payload: Value) -> Value {
-    fantastic_kernel::test_support::send_settled(kernel, vec![Item::new(AgentId::from(target), payload)])
-        .await
-        .remove(0)
-        .result
+    fantastic_kernel::test_support::send_settled(
+        kernel,
+        vec![Item::new(AgentId::from(target), payload)],
+    )
+    .await
+    .remove(0)
+    .result
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -316,7 +319,10 @@ async fn image_bytes_on_the_binary_path_reach_the_wire_as_base64() {
     let srv = ollama(tags(&["m"]), 200).await;
     Mock::given(method("POST"))
         .and(path("/api/chat"))
-        .respond_with(ResponseTemplate::new(200).set_body_string("{\"message\":{\"content\":\"ok\"},\"done\":true}\n"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_string("{\"message\":{\"content\":\"ok\"},\"done\":true}\n"),
+        )
         .mount(&srv)
         .await;
     let kernel = mk(&tmp, &srv.uri()).await;
@@ -325,9 +331,15 @@ async fn image_bytes_on_the_binary_path_reach_the_wire_as_base64() {
         json!({"type": "complete", "rid": "c~1", "image": {"ref": "5", "media_type": "image/png"}}),
     )
     .with_binary_key("data", vec![0xff, 0x00, 0x10]);
-    let r = fantastic_kernel::test_support::send_settled(&kernel, vec![item]).await.remove(0).result;
+    let r = fantastic_kernel::test_support::send_settled(&kernel, vec![item])
+        .await
+        .remove(0)
+        .result;
     assert_eq!(r, json!({"rid": "c~1", "image": "5", "bytes": 3}));
-    assert!(seen(&srv).await.is_empty(), "the bytes call reaches no server");
+    assert!(
+        seen(&srv).await.is_empty(),
+        "the bytes call reaches no server"
+    );
     let r = call(
         &kernel,
         "o1",
@@ -337,9 +349,15 @@ async fn image_bytes_on_the_binary_path_reach_the_wire_as_base64() {
     .await;
     assert!(r.get("error").is_none(), "{r}");
     let reqs = srv.received_requests().await.unwrap();
-    let chat = reqs.iter().find(|q| q.url.path() == "/api/chat").expect("a chat");
+    let chat = reqs
+        .iter()
+        .find(|q| q.url.path() == "/api/chat")
+        .expect("a chat");
     let body: Value = serde_json::from_slice(&chat.body).unwrap();
-    assert_eq!(body["messages"], json!([{"role": "user", "content": "what", "images": ["/wAQ"]}]));
+    assert_eq!(
+        body["messages"],
+        json!([{"role": "user", "content": "what", "images": ["/wAQ"]}])
+    );
     let r = call(
         &kernel,
         "o1",
@@ -347,16 +365,32 @@ async fn image_bytes_on_the_binary_path_reach_the_wire_as_base64() {
             {"role": "user", "content": "again", "images": [{"type": "image", "ref": 5}]}]}),
     )
     .await;
-    assert!(r["error"].as_str().unwrap_or_default().contains("image ref 5"), "{r}");
+    assert!(
+        r["error"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("image ref 5"),
+        "{r}"
+    );
 }
 
 /// A kernel with an ollama provider `o1` whose memory store is a real (RAM) one.
 async fn mk_with_store(tmp: &TempDir, endpoint: &str) -> Arc<Kernel> {
     let mut kernel = Kernel::new();
     kernel.bundles.register(HANDLER_MODULE, OllamaBackendBundle);
-    kernel.bundles.register(fantastic_ram_store::HANDLER_MODULE, fantastic_ram_store::RamStoreBundle::default());
+    kernel.bundles.register(
+        fantastic_ram_store::HANDLER_MODULE,
+        fantastic_ram_store::RamStoreBundle::default(),
+    );
     let kernel = Arc::new(kernel);
-    let root = Agent::new(AgentId::from("kernel_state"), None, None, Map::new(), tmp.path().join(".fantastic"), false);
+    let root = Agent::new(
+        AgentId::from("kernel_state"),
+        None,
+        None,
+        Map::new(),
+        tmp.path().join(".fantastic"),
+        false,
+    );
     fantastic_kernel::test_support::register(&kernel, Arc::clone(&root));
     kernel.set_root(Arc::clone(&root));
     let mut payload = json!({"type": "create_agent", "parent_id": "kernel", "handler_module": HANDLER_MODULE,
@@ -379,14 +413,25 @@ async fn image_support_comes_from_the_capabilities_setting_not_detection() {
     let srv = ollama(tags(&["vis", "txt"]), 200).await;
     let kernel = mk_with_store(&tmp, &srv.uri()).await;
     let r = call(&kernel, "o1", json!({"type": "reflect"})).await;
-    assert_eq!(r["capabilities"], json!({"vis": {"images": false}, "txt": {"images": false}}), "{r}");
+    assert_eq!(
+        r["capabilities"],
+        json!({"vis": {"images": false}, "txt": {"images": false}}),
+        "{r}"
+    );
     let c = call(&kernel, "o1", json!({"type": "capabilities"})).await;
     assert_eq!(c["capabilities"], r["capabilities"], "{c}");
     assert_eq!(c["model"], json!("vis"), "{c}");
-    assert!(seen(&srv).await.is_empty(), "nothing is asked of the server");
+    assert!(
+        seen(&srv).await.is_empty(),
+        "nothing is asked of the server"
+    );
 
-    let store = fantastic_ai::helpers::agent_meta(&AgentId::from("o1"), &kernel)["memory_store_id"].as_str().expect("store").to_string();
-    let kept = json!({"vis": {"images": true, "max_images": 4, "max_bytes": 1000, "max_pixels": 2000}});
+    let store = fantastic_ai::helpers::agent_meta(&AgentId::from("o1"), &kernel)["memory_store_id"]
+        .as_str()
+        .expect("store")
+        .to_string();
+    let kept =
+        json!({"vis": {"images": true, "max_images": 4, "max_bytes": 1000, "max_pixels": 2000}});
     let w = fantastic_kernel::test_support::as_agent(AgentId::from("o1"), async {
         fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
             AgentId::from(store.as_str()),

@@ -60,7 +60,11 @@ pub fn product_bin(repo: &Path, bin: &Path) -> crate::Result<PathBuf> {
     if p.is_file() {
         Ok(p)
     } else {
-        Err(format!("no kernel binary at {} (the launcher builds it once per run)", p.display()).into())
+        Err(format!(
+            "no kernel binary at {} (the launcher builds it once per run)",
+            p.display()
+        )
+        .into())
     }
 }
 
@@ -69,8 +73,13 @@ pub fn product_bin(repo: &Path, bin: &Path) -> crate::Result<PathBuf> {
 /// # Errors
 /// An empty command, a failed build (its output's tail), or no binary after it.
 pub fn build_product(repo: &Path, build: &[String], bin: &Path) -> crate::Result<PathBuf> {
-    let (prog, args) = build.split_first().ok_or("the product kernel's build command is empty")?;
-    run(Command::new(prog).args(args).current_dir(repo), &build.join(" "))?;
+    let (prog, args) = build
+        .split_first()
+        .ok_or("the product kernel's build command is empty")?;
+    run(
+        Command::new(prog).args(args).current_dir(repo),
+        &build.join(" "),
+    )?;
     product_bin(repo, bin)
 }
 
@@ -95,8 +104,17 @@ const WATCH_RUST: [&str; 2] = ["src/lib/rust/crates", "src/lib/rust/Cargo.toml"]
 /// The scenario-probe switch per runtime.
 const PROBE_FEATURES: &str = "scenario-probes";
 
-const SKIP_DIRS: [&str; 9] =
-    [".venv", "__pycache__", ".pytest_cache", ".ruff_cache", "target", ".build", "node_modules", ".git", "dist"];
+const SKIP_DIRS: [&str; 9] = [
+    ".venv",
+    "__pycache__",
+    ".pytest_cache",
+    ".ruff_cache",
+    "target",
+    ".build",
+    "node_modules",
+    ".git",
+    "dist",
+];
 
 fn mtime(p: &Path) -> Option<SystemTime> {
     p.metadata().and_then(|m| m.modified()).ok()
@@ -114,7 +132,9 @@ pub fn newest_source(repo: &Path, watch: &[&str]) -> SystemTime {
             }
             continue;
         }
-        let Ok(rd) = std::fs::read_dir(&p) else { continue };
+        let Ok(rd) = std::fs::read_dir(&p) else {
+            continue;
+        };
         for e in rd.flatten() {
             let name = e.file_name();
             let is_dir = e.file_type().is_ok_and(|t| t.is_dir());
@@ -136,7 +156,14 @@ fn run(cmd: &mut Command, what: &str) -> crate::Result<()> {
     if text.trim().is_empty() {
         text = String::from_utf8_lossy(&out.stdout).to_string();
     }
-    let tail: String = text.chars().rev().take(1200).collect::<Vec<_>>().into_iter().rev().collect();
+    let tail: String = text
+        .chars()
+        .rev()
+        .take(1200)
+        .collect::<Vec<_>>()
+        .into_iter()
+        .rev()
+        .collect();
     Err(format!("{what} failed:\n{tail}").into())
 }
 
@@ -179,12 +206,17 @@ pub fn stage(repo: &Path, name: &str) -> crate::Result<PathBuf> {
         Some(pre) => {
             let t = pre.join(format!("fantastic-{name}-{profile}.tar.gz"));
             if !t.is_file() {
-                return Err(format!("E2E_ARTIFACTS: no {} in {}", t.display(), pre.display()).into());
+                return Err(
+                    format!("E2E_ARTIFACTS: no {} in {}", t.display(), pre.display()).into(),
+                );
             }
             let m = mtime(&t).unwrap_or(SystemTime::UNIX_EPOCH);
             (t, m)
         }
-        None => (dist_root.join(format!("{name}-{profile}.tar.gz")), newest_source(repo, &WATCH_RUST)),
+        None => (
+            dist_root.join(format!("{name}-{profile}.tar.gz")),
+            newest_source(repo, &WATCH_RUST),
+        ),
     };
     let binary = oslayer::exe(&dist.join("fantastic_kernel"));
     let fresh = std::fs::read_to_string(&stamp)
@@ -201,13 +233,23 @@ pub fn stage(repo: &Path, name: &str) -> crate::Result<PathBuf> {
         std::fs::remove_dir_all(&dist)?;
     }
     std::fs::create_dir_all(&dist)?;
-    run(Command::new("tar").arg("-xzf").arg(&tarball).arg("-C").arg(&dist), "extract the kernel tarball")?;
+    run(
+        Command::new("tar")
+            .arg("-xzf")
+            .arg(&tarball)
+            .arg("-C")
+            .arg(&dist),
+        "extract the kernel tarball",
+    )?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o755))?;
     }
-    let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0);
+    let now = SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .map(|d| d.as_secs_f64())
+        .unwrap_or(0.0);
     std::fs::write(&stamp, format!("{}\n{now}\n", tarball.display()))?;
     Ok(binary)
 }

@@ -30,17 +30,29 @@ fn child(host: &Host, me: &AgentId, verb: &str, id: &str) -> Result<(), Value> {
     if follow::is_child(&host.kernel, me, id) {
         Ok(())
     } else {
-        Err(refusal(NOT_FOUND, format!("{verb}: no cell {id:?} on `{}`", me.0)))
+        Err(refusal(
+            NOT_FOUND,
+            format!("{verb}: no cell {id:?} on `{}`", me.0),
+        ))
     }
 }
 
 /// `move {id, x, y, w, h}`: the cell's place, sent as the canvas.
-pub(crate) async fn move_cell(host: &Host, by: &By, me: &AgentId, a: verbs::Move, done: Done<Value>) {
+pub(crate) async fn move_cell(
+    host: &Host,
+    by: &By,
+    me: &AgentId,
+    a: verbs::Move,
+    done: Done<Value>,
+) {
     if let Err(r) = child(host, me, "move", &a.id) {
         return done(r).await;
     }
     let p = json!({"type": "update_agent", "id": a.id, "meta": {"x": a.x, "y": a.y, "w": a.w, "h": a.h}});
-    by.own(host, "kernel", p, move |out| async move { done(out.result).await }).await;
+    by.own(host, "kernel", p, move |out| async move {
+        done(out.result).await
+    })
+    .await;
 }
 
 /// `lock {id, on}`: the asker's change of the cell, judged by its lines.
@@ -50,11 +62,21 @@ pub(crate) async fn lock(host: &Host, by: &By, me: &AgentId, a: verbs::Lock, don
     }
     let lock = if a.on { json!(true) } else { Value::Null };
     let p = json!({"type": "update_agent", "id": a.id, "delete_lock": lock});
-    by.asker(host, "kernel", p, move |out| async move { done(out.result).await }).await;
+    by.asker(host, "kernel", p, move |out| async move {
+        done(out.result).await
+    })
+    .await;
 }
 
 /// `hide` / `show` / `min` / `max {id}`.
-pub(crate) async fn flag(host: &Host, by: &By, me: &AgentId, verb: &'static str, id: String, done: Done<Value>) {
+pub(crate) async fn flag(
+    host: &Host,
+    by: &By,
+    me: &AgentId,
+    verb: &'static str,
+    id: String,
+    done: Done<Value>,
+) {
     if let Err(r) = child(host, me, verb, &id) {
         return done(r).await;
     }
@@ -80,9 +102,23 @@ pub(crate) async fn skin(host: &Host, by: &By, me: &AgentId, a: verbs::Skin, don
 }
 
 /// `terminal_renderer {value}`.
-pub(crate) async fn terminal_renderer(host: &Host, by: &By, me: &AgentId, a: verbs::TerminalRenderer, done: Done<Value>) {
+pub(crate) async fn terminal_renderer(
+    host: &Host,
+    by: &By,
+    me: &AgentId,
+    a: verbs::TerminalRenderer,
+    done: Done<Value>,
+) {
     if !TERMINAL_RENDERERS.contains(&a.value.as_str()) {
-        return done(refusal(BAD_ARG, format!("terminal_renderer: {:?} is none of {}", a.value, TERMINAL_RENDERERS.join(", ")))).await;
+        return done(refusal(
+            BAD_ARG,
+            format!(
+                "terminal_renderer: {:?} is none of {}",
+                a.value,
+                TERMINAL_RENDERERS.join(", ")
+            ),
+        ))
+        .await;
     }
     canvas_level(host, by, me, done, move |doc| {
         doc.terminal_renderer = a.value;
@@ -101,11 +137,21 @@ pub(crate) async fn state_of(host: &Host, by: &By, me: &AgentId, done: Done<Valu
         me,
         Box::new(move |doc: &mut Doc| {
             let (dropped, placed) = follow::settle(&h.kernel, &me2, doc);
-            let cells: Vec<Value> = doc.order.iter().filter_map(|id| doc.cells.get(id).map(|p| follow::cell(&h.kernel, id, p))).collect();
+            let cells: Vec<Value> = doc
+                .order
+                .iter()
+                .filter_map(|id| doc.cells.get(id).map(|p| follow::cell(&h.kernel, id, p)))
+                .collect();
             let display = h
                 .kernel
                 .resolve_target(me2.as_str())
-                .and_then(|a| a.record().meta.get("display_name").and_then(Value::as_str).map(str::to_string))
+                .and_then(|a| {
+                    a.record()
+                        .meta
+                        .get("display_name")
+                        .and_then(Value::as_str)
+                        .map(str::to_string)
+                })
                 .unwrap_or_else(|| me2.0.clone());
             let reply = json!({
                 "canvas": me2.0, "display_name": display, "cells": cells, "order": doc.order,
@@ -132,14 +178,25 @@ pub(crate) async fn state_of(host: &Host, by: &By, me: &AgentId, done: Done<Valu
 
 /// `hide` / `show` / `min` / `max` on cell `id`: `min` and `max`
 /// toggle (and each clears the other). The page is told `frame`.
-async fn flags(host: &Host, by: &By, me: &AgentId, ty: &'static str, id: String, done: Done<Value>) {
+async fn flags(
+    host: &Host,
+    by: &By,
+    me: &AgentId,
+    ty: &'static str,
+    id: String,
+    done: Done<Value>,
+) {
     let (h, by2, me2) = (host.clone(), by.clone(), me.clone());
     state::with_doc(
         host,
         by,
         me,
         Box::new(move |doc: &mut Doc| {
-            let mut p = doc.cells.get(&id).cloned().unwrap_or_else(|| doc.place_for(None));
+            let mut p = doc
+                .cells
+                .get(&id)
+                .cloned()
+                .unwrap_or_else(|| doc.place_for(None));
             match ty {
                 "hide" => p.hidden = true,
                 "show" => p.hidden = false,

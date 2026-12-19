@@ -31,4 +31,3 @@ pub const IDLE: Color = DIM;
 pub fn prompt() -> Style {
     Style::default().fg(PROMPT).add_modifier(Modifier::BOLD)
 }
-

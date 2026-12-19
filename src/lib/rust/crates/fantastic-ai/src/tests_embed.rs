@@ -5,10 +5,13 @@
 use super::*;
 
 async fn call(kernel: &Arc<Kernel>, target: &str, payload: Value) -> Value {
-    fantastic_kernel::test_support::send_settled(kernel, vec![Item::new(AgentId::from(target), payload)])
-        .await
-        .remove(0)
-        .result
+    fantastic_kernel::test_support::send_settled(
+        kernel,
+        vec![Item::new(AgentId::from(target), payload)],
+    )
+    .await
+    .remove(0)
+    .result
 }
 
 /// The bundle of the agents a card shows: a stand-in that its renderer draws.
@@ -26,7 +29,12 @@ impl Handler for Drawn {
     fn renderer(&self, _record: &Map<String, Value>) -> Option<String> {
         Some("export function mount(ctx) {}\n".to_string())
     }
-    async fn handle(&self, _agent_id: &AgentId, _call: Self::Call, _kernel: &Arc<Kernel>) -> Result<Reply, BundleError> {
+    async fn handle(
+        &self,
+        _agent_id: &AgentId,
+        _call: Self::Call,
+        _kernel: &Arc<Kernel>,
+    ) -> Result<Reply, BundleError> {
         Ok(Some(json!({})))
     }
 }
@@ -43,7 +51,12 @@ impl Handler for Bare {
     fn name(&self) -> &str {
         "bare"
     }
-    async fn handle(&self, _agent_id: &AgentId, _call: Self::Call, _kernel: &Arc<Kernel>) -> Result<Reply, BundleError> {
+    async fn handle(
+        &self,
+        _agent_id: &AgentId,
+        _call: Self::Call,
+        _kernel: &Arc<Kernel>,
+    ) -> Result<Reply, BundleError> {
         Ok(Some(json!({})))
     }
 }
@@ -252,7 +265,7 @@ async fn embed_rows_never_reach_the_prompt() {
                 &kernel,
                 "probe",
                 crate::caching::Caching::ProviderCache,
-        ),
+            ),
         )
         .await
         .expect("store read")

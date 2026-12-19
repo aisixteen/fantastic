@@ -71,7 +71,12 @@ impl Ctx {
             }
         }
         if !missing.is_empty() {
-            return Err(format!("{}: declared endpoints unset: {}", probe.id, missing.join(", ")).into());
+            return Err(format!(
+                "{}: declared endpoints unset: {}",
+                probe.id,
+                missing.join(", ")
+            )
+            .into());
         }
         Ok(Self {
             repo: crate::repo_root(),
@@ -121,7 +126,10 @@ pub fn knob(var: &str) -> Option<String> {
 /// kernel it booted and exits 143.
 #[must_use]
 pub fn main(probe: &Probe, dir: PathBuf) -> i32 {
-    let rt = match tokio::runtime::Builder::new_multi_thread().enable_all().build() {
+    let rt = match tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+    {
         Ok(rt) => rt,
         Err(e) => {
             eprintln!("probe {}: no runtime: {e}", probe.id);
@@ -164,10 +172,20 @@ mod tests {
 
     #[test]
     fn endpoints_are_declared_and_set() {
-        let p = Probe { id: "x", endpoints: &["E2E_UNIT_NEVER_SET_ENDPOINT"], roster: &[], run: nothing };
+        let p = Probe {
+            id: "x",
+            endpoints: &["E2E_UNIT_NEVER_SET_ENDPOINT"],
+            roster: &[],
+            run: nothing,
+        };
         let e = Ctx::from_env(&p, PathBuf::new()).unwrap_err().to_string();
         assert!(e.contains("E2E_UNIT_NEVER_SET_ENDPOINT"), "{e}");
-        let p = Probe { id: "x", endpoints: &[], roster: &[], run: nothing };
+        let p = Probe {
+            id: "x",
+            endpoints: &[],
+            roster: &[],
+            run: nothing,
+        };
         let c = Ctx::from_env(&p, PathBuf::new()).unwrap();
         assert!(c.endpoint("VLLM_ENDPOINT").is_err());
     }

@@ -3,21 +3,35 @@ use regex::Regex;
 use std::path::{Path, PathBuf};
 
 fn repo() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).parent().expect("e2e/ sits in the repo").to_path_buf()
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .expect("e2e/ sits in the repo")
+        .to_path_buf()
 }
 
 /// A selector of the semantic attributes and nothing else: `[data-agent="…"]`, `[data-part="…"]`, `[data-part^="…"]`.
 fn semantic(css: &str) -> bool {
-    Regex::new(r#"^(\[data-(agent|part\^?)="([^"\\]|\\.)*"\])+$"#).expect("a valid pattern").is_match(css)
+    Regex::new(r#"^(\[data-(agent|part\^?)="([^"\\]|\\.)*"\])+$"#)
+        .expect("a valid pattern")
+        .is_match(css)
 }
 
 #[test]
 fn a_query_is_the_two_attributes_alone() {
     assert_eq!(Q::agent("a").css(), r#"[data-agent="a"]"#);
     assert_eq!(Q::part("frame").css(), r#"[data-part="frame"]"#);
-    assert_eq!(Q::of("a", "frame").css(), r#"[data-agent="a"][data-part="frame"]"#);
+    assert_eq!(
+        Q::of("a", "frame").css(),
+        r#"[data-agent="a"][data-part="frame"]"#
+    );
     assert_eq!(Q::keyed("view").css(), r#"[data-part^="view:"]"#);
-    for q in [Q::agent("a"), Q::part("x"), Q::of("a b", "file:/p/q.txt"), Q::keyed("tile"), Q::of(r#"q"u\o"#, "n")] {
+    for q in [
+        Q::agent("a"),
+        Q::part("x"),
+        Q::of("a b", "file:/p/q.txt"),
+        Q::keyed("tile"),
+        Q::of(r#"q"u\o"#, "n"),
+    ] {
         assert!(semantic(&q.css()), "{}", q.css());
     }
 }
@@ -37,7 +51,11 @@ fn every_path_the_driver_builds_is_semantic() {
         vec![Q::of("a", "frame"), Q::part("frame-body")],
         vec![Q::part("action-popup"), Q::part("action-input")],
         vec![Q::part("action-popup"), Q::part("tile:terminal")],
-        vec![Q::part("agents-list"), Q::of("b", "agent-row:chat"), Q::part("row-main")],
+        vec![
+            Q::part("agents-list"),
+            Q::of("b", "agent-row:chat"),
+            Q::part("row-main"),
+        ],
         vec![Q::part("agents-list"), Q::keyed("file")],
         vec![Q::part("kernels-list"), Q::keyed("kernel")],
         vec![Q::of("agents", "show-hide")],
@@ -52,29 +70,45 @@ fn every_path_the_driver_builds_is_semantic() {
 #[test]
 fn a_read_answers_null_when_its_path_misses() {
     let b = read_body(&[Q::of("a", "frame")], "txt(e)");
-    assert!(b.starts_with("opt(() => { const e = one([") && b.ends_with("return (txt(e)); })"), "{b}");
+    assert!(
+        b.starts_with("opt(() => { const e = one([") && b.ends_with("return (txt(e)); })"),
+        "{b}"
+    );
 }
 
 /// The strings of a `PARTS = [ … ]` declaration in `src`.
 fn declared(src: &str) -> Vec<String> {
-    let at = src.find("PARTS = [").unwrap_or_else(|| panic!("no PARTS declaration"));
+    let at = src
+        .find("PARTS = [")
+        .unwrap_or_else(|| panic!("no PARTS declaration"));
     let end = at + src[at..].find(']').expect("the declaration closes");
-    Regex::new(r#""([^"]+)""#).expect("a valid pattern").captures_iter(&src[at..end]).map(|c| c[1].to_string()).collect()
+    Regex::new(r#""([^"]+)""#)
+        .expect("a valid pattern")
+        .captures_iter(&src[at..end])
+        .map(|c| c[1].to_string())
+        .collect()
 }
 
 #[test]
 fn the_parts_the_driver_addresses_are_declared_by_their_renderers() {
     for (file, parts) in PAGE_PARTS {
-        let src = std::fs::read_to_string(repo().join(file)).unwrap_or_else(|e| panic!("{file}: {e}"));
+        let src =
+            std::fs::read_to_string(repo().join(file)).unwrap_or_else(|e| panic!("{file}: {e}"));
         let have = declared(&src);
         for p in *parts {
-            assert!(have.iter().any(|d| d == p), "{file} does not declare the part {p:?} (it declares {have:?})");
+            assert!(
+                have.iter().any(|d| d == p),
+                "{file} does not declare the part {p:?} (it declares {have:?})"
+            );
         }
     }
     let canvas = std::fs::read_to_string(repo().join(PAGE_PARTS[0].0)).expect("canvas.ts");
     let have = declared(&canvas);
     for c in FRAME_CONTROLS {
-        assert!(have.iter().any(|d| d == c), "canvas.ts does not declare the control {c:?}");
+        assert!(
+            have.iter().any(|d| d == c),
+            "canvas.ts does not declare the control {c:?}"
+        );
     }
 }
 
@@ -82,20 +116,38 @@ fn the_parts_the_driver_addresses_are_declared_by_their_renderers() {
 fn the_frame_controls_the_driver_reads_pressed_are_set_pressed_by_the_page() {
     // Cell::pressed reads `aria-pressed` on min and max; canvas.ts sets it from the plan's `pressedOf`
     let canvas = std::fs::read_to_string(repo().join(PAGE_PARTS[0].0)).expect("canvas.ts");
-    assert!(canvas.contains("for (const [part, on] of pressedOf(v))") && canvas.contains(r#"setAttribute("aria-pressed", String(on))"#), "canvas.ts binds pressedOf to aria-pressed");
-    let state = std::fs::read_to_string(repo().join("src/tui/web/canvas/src/bundles/canvas/canvas_state.ts")).expect("canvas_state.ts");
-    let at = state.find("export const pressedOf").expect("canvas_state.ts declares pressedOf");
+    assert!(
+        canvas.contains("for (const [part, on] of pressedOf(v))")
+            && canvas.contains(r#"setAttribute("aria-pressed", String(on))"#),
+        "canvas.ts binds pressedOf to aria-pressed"
+    );
+    let state = std::fs::read_to_string(
+        repo().join("src/tui/web/canvas/src/bundles/canvas/canvas_state.ts"),
+    )
+    .expect("canvas_state.ts");
+    let at = state
+        .find("export const pressedOf")
+        .expect("canvas_state.ts declares pressedOf");
     let decl = &state[at..at + state[at..].find("];").expect("pressedOf closes")];
     for c in ["min", "max"] {
         assert!(FRAME_CONTROLS.contains(&c), "{c} is a frame control");
-        assert!(decl.contains(&format!("[\"{c}\", v.")), "pressedOf says whether {c} is pressed: {decl}");
+        assert!(
+            decl.contains(&format!("[\"{c}\", v.")),
+            "pressedOf says whether {c} is pressed: {decl}"
+        );
     }
 }
 
 #[test]
 fn the_declarations_are_found_in_each_renderer() {
-    assert_eq!(declared("x\nexport const PARTS = [\"a\", \"b:\"] as const;\n"), ["a", "b:"]);
-    assert_eq!(declared("var PARTS = [\"kernels-list\", \"kernel:\"];"), ["kernels-list", "kernel:"]);
+    assert_eq!(
+        declared("x\nexport const PARTS = [\"a\", \"b:\"] as const;\n"),
+        ["a", "b:"]
+    );
+    assert_eq!(
+        declared("var PARTS = [\"kernels-list\", \"kernel:\"];"),
+        ["kernels-list", "kernel:"]
+    );
 }
 
 // ── the probes the driver serves ──────────────────────────────────────────────
@@ -150,7 +202,11 @@ fn markup_in(src: &str) -> Vec<&'static str> {
 #[test]
 fn moved_probes_write_no_markup() {
     let probes = canvas_probes();
-    assert!(probes.len() >= 50, "the canvas probes were not found ({})", probes.len());
+    assert!(
+        probes.len() >= 50,
+        "the canvas probes were not found ({})",
+        probes.len()
+    );
     let mut bad = Vec::new();
     for (name, src) in &probes {
         let m = markup_in(src);
@@ -158,19 +214,43 @@ fn moved_probes_write_no_markup() {
             bad.push(format!("{name}: {m:?}"));
         }
     }
-    assert!(bad.is_empty(), "probes on the driver write markup of their own:\n  {}", bad.join("\n  "));
+    assert!(
+        bad.is_empty(),
+        "probes on the driver write markup of their own:\n  {}",
+        bad.join("\n  ")
+    );
 }
 
 #[test]
 fn the_markup_scan_sees_a_selector() {
-    assert_eq!(markup_in("pg.js(\"document.querySelector('.x')\")"), ["querySelector"]);
-    assert_eq!(markup_in("let n = ui.canvas().cells().await?;"), Vec::<&str>::new());
-    assert!(markup_in("const B: &str = \"[...document.querySelectorAll('.agent-frame .frame-body')]\";").len() >= 3);
+    assert_eq!(
+        markup_in("pg.js(\"document.querySelector('.x')\")"),
+        ["querySelector"]
+    );
+    assert_eq!(
+        markup_in("let n = ui.canvas().cells().await?;"),
+        Vec::<&str>::new()
+    );
+    assert!(
+        markup_in(
+            "const B: &str = \"[...document.querySelectorAll('.agent-frame .frame-body')]\";"
+        )
+        .len()
+            >= 3
+    );
 }
 
 #[test]
 fn a_typed_line_must_show_beyond_what_the_buffer_held() {
-    assert!(!line_is_new("$ echo hi\nhi\n", "$ echo hi\nhi\n", "echo hi"));
-    assert!(line_is_new("$ echo hi\nhi\n", "$ echo hi\nhi\n$ echo hi\n", "echo hi"));
+    assert!(!line_is_new(
+        "$ echo hi\nhi\n",
+        "$ echo hi\nhi\n",
+        "echo hi"
+    ));
+    assert!(line_is_new(
+        "$ echo hi\nhi\n",
+        "$ echo hi\nhi\n$ echo hi\n",
+        "echo hi"
+    ));
     assert!(line_is_new("$ \n", "$ echo hi\n", "echo hi"));
 }

@@ -140,7 +140,9 @@ async fn boot_with_manifest(text: &str) -> (Arc<Kernel>, tempfile::TempDir) {
     let (fixture, path) = write_manifest(text);
     // Operator send (top-level → ungated); create_agent auto-boots the loader,
     // which hydrates the roster.
-    let rec = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+    let rec = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
             AgentId::from("kernel_state"),
             json!({
                 "type": "create_agent", "parent_id": "kernel",
@@ -149,22 +151,29 @@ async fn boot_with_manifest(text: &str) -> (Arc<Kernel>, tempfile::TempDir) {
                 "manifest": path,
                 "can": roster_line("static_loader"),
             }),
-        )])
-        .await
-        .remove(0)
-        .result;
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
     assert_eq!(rec["id"], json!("static_loader"), "loader create: {rec}");
     // the create's boot answers at once and its hydration goes on as calls (#795); a
     // `boot` sent AS A CALL settles once its own hydration did — idempotent by id, so it
     // is the test's barrier that the roster is in the tree
     let again = fantastic_kernel::test_support::send_settled(
         &kernel,
-        vec![Item::new(AgentId::from("static_loader"), json!({"type": "boot"}))],
+        vec![Item::new(
+            AgentId::from("static_loader"),
+            json!({"type": "boot"}),
+        )],
     )
     .await
     .remove(0)
     .result;
-    assert!(again.get("error").is_none() || again.get("booted") == Some(&json!(false)), "{again}");
+    assert!(
+        again.get("error").is_none() || again.get("booted") == Some(&json!(false)),
+        "{again}"
+    );
     (kernel, fixture)
 }
 
@@ -217,13 +226,16 @@ async fn roster_is_closed_a_child_cannot_create_more() {
 async fn boot_is_idempotent_by_id() {
     let (kernel, _fixture) = boot_with_manifest(MANIFEST).await;
     let before = kernel.agent_ids().len();
-    let r = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+    let r = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
             AgentId::from("static_loader"),
             json!({"type": "boot"}),
-        )])
-        .await
-        .remove(0)
-        .result;
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
     assert_eq!(r["booted"], json!(true), "{r}");
     let reapplied: Vec<String> = r["reapplied"]
         .as_array()
@@ -238,23 +250,29 @@ async fn boot_is_idempotent_by_id() {
 
 /// Create a static_loader under the root with `manifest`; returns the create reply.
 async fn create_loader(kernel: &Arc<Kernel>, id: &str, manifest: Value) -> Value {
-    fantastic_kernel::test_support::send_settled(kernel, vec![Item::new(
+    fantastic_kernel::test_support::send_settled(
+        kernel,
+        vec![Item::new(
             AgentId::from("kernel"),
             json!({
                 "type": "create_agent", "parent_id": "kernel", "handler_module": HANDLER_MODULE,
                 "id": id, "manifest": manifest, "can": roster_line(id),
             }),
-        )])
-        .await
-        .remove(0)
-        .result
+        )],
+    )
+    .await
+    .remove(0)
+    .result
 }
 
 async fn boot_loader(kernel: &Arc<Kernel>, id: &str) -> Value {
-    fantastic_kernel::test_support::send_settled(kernel, vec![Item::new(AgentId::from(id), json!({"type": "boot"}))])
-        .await
-        .remove(0)
-        .result
+    fantastic_kernel::test_support::send_settled(
+        kernel,
+        vec![Item::new(AgentId::from(id), json!({"type": "boot"}))],
+    )
+    .await
+    .remove(0)
+    .result
 }
 
 #[tokio::test]
@@ -333,13 +351,16 @@ async fn a_roster_entry_without_an_id_is_refused_loud() {
     // the flush persisted them all, with no word to the operator.
     let (kernel, _fixture) = boot_with_manifest("agents:\n  - handler_module: mock.tools\n").await;
     let before = kernel.agent_ids().len();
-    let r = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+    let r = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
             AgentId::from("static_loader"),
             json!({"type": "boot"}),
-        )])
-        .await
-        .remove(0)
-        .result;
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
     assert_eq!(r["booted"], json!(false), "{r}");
     let err = r["error"].as_str().unwrap_or_default();
     assert!(err.contains("explicit id"), "{err}");
@@ -356,13 +377,16 @@ async fn an_id_less_entry_is_refused_before_the_valid_ones_hydrate() {
         "agents:\n  - handler_module: mock.tools\n  - id: memory\n    handler_module: mock.tools\n",
     )
     .await;
-    let r = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+    let r = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
             AgentId::from("static_loader"),
             json!({"type": "boot"}),
-        )])
-        .await
-        .remove(0)
-        .result;
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
     assert_eq!(r["booted"], json!(false), "{r}");
     assert!(!kernel.exists("memory"));
 }
@@ -395,23 +419,29 @@ fn meta_of(pairs: &[(&str, Value)]) -> Map<String, Value> {
 async fn an_unknown_verb_is_a_coded_refusal() {
     // `shutdown` is not a verb of this bundle either.
     let (kernel, _fixture) = boot_with_manifest(MANIFEST).await;
-    let r = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+    let r = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
             AgentId::from("static_loader"),
             json!({"type": "frobnicate"}),
-        )])
-        .await
-        .remove(0)
-        .result;
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
     assert_eq!(r["reason"], json!("unhandled"), "{r}");
     assert_eq!(r["verb"], json!("frobnicate"), "{r}");
     // `shutdown` is declared by none: refused like any unknown verb
-    let r = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+    let r = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
             AgentId::from("static_loader"),
             json!({"type": "shutdown"}),
-        )])
-        .await
-        .remove(0)
-        .result;
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
     assert_eq!(r["reason"], json!("unhandled"), "{r}");
 }
 
@@ -420,24 +450,27 @@ async fn a_record_without_a_manifest_boots_with_its_own_text() {
     // A loader may exist before its roster does; `boot` says so in
     // its own words rather than the record being unwritable.
     let kernel = mk_kernel();
-    let rec = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+    let rec = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
             AgentId::from("kernel"),
             json!({
                 "type": "create_agent", "parent_id": "kernel",
                 "handler_module": HANDLER_MODULE, "id": "sl4",
             }),
-        )])
-        .await
-        .remove(0)
-        .result;
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
     assert_eq!(rec["id"], json!("sl4"), "{rec}");
-    let b = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
-            AgentId::from("sl4"),
-            json!({"type": "boot"}),
-        )])
-        .await
-        .remove(0)
-        .result;
+    let b = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(AgentId::from("sl4"), json!({"type": "boot"}))],
+    )
+    .await
+    .remove(0)
+    .result;
     assert_eq!(
         b,
         json!({
@@ -544,13 +577,16 @@ fn a_falsy_yaml_document_boots_empty() {
 #[tokio::test]
 async fn a_roster_entry_without_a_handler_module_is_refused_and_a_bad_one_is_judged_by_create() {
     let (kernel, _fixture) = boot_with_manifest("agents:\n  - id: a\n").await;
-    let r = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+    let r = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
             AgentId::from("static_loader"),
             json!({"type": "boot"}),
-        )])
-        .await
-        .remove(0)
-        .result;
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
     assert_eq!(r["booted"], json!(false), "{r}");
     assert_eq!(
         r["error"],
@@ -558,15 +594,20 @@ async fn a_roster_entry_without_a_handler_module_is_refused_and_a_bad_one_is_jud
     );
     // a handler_module that is empty or not text is judged by `create_agent`
     for value in ["''", "0", "5"] {
-        let (kernel, _fixture) =
-            boot_with_manifest(&format!("agents:\n  - id: a\n    handler_module: {value}\n")).await;
-        let r = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+        let (kernel, _fixture) = boot_with_manifest(&format!(
+            "agents:\n  - id: a\n    handler_module: {value}\n"
+        ))
+        .await;
+        let r = fantastic_kernel::test_support::send_settled(
+            &kernel,
+            vec![Item::new(
                 AgentId::from("static_loader"),
                 json!({"type": "boot"}),
-            )])
-            .await
-            .remove(0)
-            .result;
+            )],
+        )
+        .await
+        .remove(0)
+        .result;
         assert_eq!(r["booted"], json!(false), "{r}");
         assert!(
             r["error"]
@@ -585,13 +626,16 @@ async fn a_spec_type_key_cannot_change_the_create_verb() {
         "agents:\n  - id: a\n    handler_module: mock.tools\n    type: reflect\n",
     )
     .await;
-    let r = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+    let r = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
             AgentId::from("static_loader"),
             json!({"type": "boot"}),
-        )])
-        .await
-        .remove(0)
-        .result;
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
     assert_eq!(r["booted"], json!(true), "{r}");
     assert!(kernel.exists("a"), "{r}");
 }
@@ -629,21 +673,27 @@ async fn a_manifest_that_reassigns_a_handler_module_fails_loud() {
     drop(fixture);
     let (fixture, path) =
         write_manifest("agents:\n  - id: memory\n    handler_module: static_loader.tools\n");
-    let r = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+    let r = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
             AgentId::from("kernel"),
             json!({"type": "update_agent", "id": "static_loader", "manifest": path}),
-        )])
-        .await
-        .remove(0)
-        .result;
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
     assert_eq!(r["updated"], json!(true), "{r}");
-    let r = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+    let r = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
             AgentId::from("static_loader"),
             json!({"type": "boot"}),
-        )])
-        .await
-        .remove(0)
-        .result;
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
     assert_eq!(
         r,
         json!({
@@ -662,39 +712,54 @@ async fn a_manifest_that_reassigns_a_handler_module_fails_loud() {
 async fn a_manifest_never_re_applies_an_agent_outside_its_loader() {
     let (kernel, fixture) = boot_with_manifest(MANIFEST).await;
     drop(fixture);
-    let made = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+    let made = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
             AgentId::from("kernel"),
             json!({"type": "create_agent", "parent_id": "kernel", "id": "outsider",
                    "handler_module": "mock.tools"}),
-        )])
-        .await
-        .remove(0)
-        .result;
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
     assert_eq!(made["id"], json!("outsider"), "{made}");
     let (_fixture, path) = write_manifest(
         "agents:\n  - id: outsider\n    handler_module: mock.tools\n    display_name: taken\n",
     );
-    let r = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+    let r = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
             AgentId::from("kernel"),
             json!({"type": "update_agent", "id": "static_loader", "manifest": path}),
-        )])
-        .await
-        .remove(0)
-        .result;
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
     assert_eq!(r["updated"], json!(true), "{r}");
-    let r = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+    let r = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
             AgentId::from("static_loader"),
             json!({"type": "boot"}),
-        )])
-        .await
-        .remove(0)
-        .result;
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
     assert_eq!(r["booted"], json!(false), "{r}");
     assert!(
-        r["error"].as_str().unwrap().contains("'outsider' exists outside this loader"),
+        r["error"]
+            .as_str()
+            .unwrap()
+            .contains("'outsider' exists outside this loader"),
         "{r}"
     );
-    assert!(record(&kernel, "outsider").meta.get("display_name").is_none());
+    assert!(record(&kernel, "outsider")
+        .meta
+        .get("display_name")
+        .is_none());
 }
 
 #[tokio::test]
@@ -706,21 +771,27 @@ async fn a_refused_re_apply_names_the_agent_and_forwards_the_error() {
     let (_fixture, path) = write_manifest(
         "agents:\n  - id: memory\n    handler_module: mock.tools\n    handler_module_x: 1\n    id_2: 2\n    display_name: ''\n    can: 5\n",
     );
-    let r = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+    let r = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
             AgentId::from("kernel"),
             json!({"type": "update_agent", "id": "static_loader", "manifest": path}),
-        )])
-        .await
-        .remove(0)
-        .result;
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
     assert_eq!(r["updated"], json!(true), "{r}");
-    let r = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+    let r = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
             AgentId::from("static_loader"),
             json!({"type": "boot"}),
-        )])
-        .await
-        .remove(0)
-        .result;
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
     assert_eq!(r["booted"], json!(false), "{r}");
     assert!(
         r["error"]
@@ -760,22 +831,31 @@ fn an_unhashable_mapping_key_is_invalid_yaml() {
 #[tokio::test]
 async fn unknown_type_wire_shape_is_byte_exact() {
     let (kernel, _fixture) = boot_with_manifest(MANIFEST).await;
-    let r = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+    let r = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
             AgentId::from("static_loader"),
             json!({"type": "frob"}),
-        )])
-        .await
-        .remove(0)
-        .result;
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
     // the agent's own entry refuses: the verb it was asked, and what it answers
     assert_eq!(r["reason"], json!("unhandled"), "{r}");
     assert_eq!(r["verb"], json!("frob"), "{r}");
-    assert!(r["error"].as_str().is_some_and(|e| e.contains("boot")), "{r}");
+    assert!(
+        r["error"].as_str().is_some_and(|e| e.contains("boot")),
+        "{r}"
+    );
     // a call with no verb at all is refused the same way
-    let r = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(AgentId::from("static_loader"), json!({}))])
-        .await
-        .remove(0)
-        .result;
+    let r = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(AgentId::from("static_loader"), json!({}))],
+    )
+    .await
+    .remove(0)
+    .result;
     assert_eq!(r["reason"], json!("missing_arg"), "{r}");
 }
 
@@ -795,24 +875,37 @@ async fn a_boot_is_the_loaders_own_whoever_sends_it() {
         json!({"type": "update_agent", "id": "worker", "can": {"static_loader": {"call": ["boot"]}}}),
         json!({"type": "delete_agent", "id": "memory"}),
     ] {
-        let r = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(AgentId::from("kernel"), p)])
-            .await
-            .remove(0)
-            .result;
+        let r = fantastic_kernel::test_support::send_settled(
+            &kernel,
+            vec![Item::new(AgentId::from("kernel"), p)],
+        )
+        .await
+        .remove(0)
+        .result;
         assert!(r.get("error").is_none(), "{r}");
     }
     let r = as_agent(
         AgentId::from("worker"),
-        fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
-            AgentId::from("static_loader"),
-            json!({"type": "boot"}),
-        )]),
+        fantastic_kernel::test_support::send_settled(
+            &kernel,
+            vec![Item::new(
+                AgentId::from("static_loader"),
+                json!({"type": "boot"}),
+            )],
+        ),
     )
     .await
     .remove(0)
     .result;
-    assert_eq!(r, json!({"booted": true, "created": ["memory"], "reapplied": ["worker"]}), "{r}");
-    assert_eq!(record(&kernel, "worker").meta["can"], json!({"memory": {"call": ["set", "read"]}}));
+    assert_eq!(
+        r,
+        json!({"booted": true, "created": ["memory"], "reapplied": ["worker"]}),
+        "{r}"
+    );
+    assert_eq!(
+        record(&kernel, "worker").meta["can"],
+        json!({"memory": {"call": ["set", "read"]}})
+    );
 }
 
 /// The boot the kernel gives a loader after a restart ([`Kernel::announce`], as
@@ -820,18 +913,19 @@ async fn a_boot_is_the_loaders_own_whoever_sends_it() {
 /// the loader's own, so the manifest is re-applied.
 #[tokio::test]
 async fn the_boot_after_load_is_the_same_pass_as_at_create() {
-    let (kernel, _fixture) = boot_with_manifest(
-        "agents:\n  - id: memory\n    handler_module: mock.tools\n",
-    )
-    .await;
+    let (kernel, _fixture) =
+        boot_with_manifest("agents:\n  - id: memory\n    handler_module: mock.tools\n").await;
     assert!(kernel.exists("memory"));
-    let r = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+    let r = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
             AgentId::from("kernel"),
             json!({"type": "delete_agent", "id": "memory"}),
-        )])
-        .await
-        .remove(0)
-        .result;
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
     assert_eq!(r["deleted"], json!(true), "{r}");
     let loader = kernel.resolve_target("static_loader").expect("loader");
     let out = kernel
@@ -847,7 +941,10 @@ async fn the_boot_after_load_is_the_same_pass_as_at_create() {
         }
         tokio::time::sleep(std::time::Duration::from_millis(10)).await;
     }
-    assert!(kernel.exists("memory"), "the hydration re-created the roster");
+    assert!(
+        kernel.exists("memory"),
+        "the hydration re-created the roster"
+    );
 }
 
 /// A loader whose record holds no create line still builds its roster: the roster
@@ -855,18 +952,22 @@ async fn the_boot_after_load_is_the_same_pass_as_at_create() {
 #[tokio::test]
 async fn a_loader_without_a_create_line_builds_its_roster_by_position() {
     let kernel = mk_kernel();
-    let (_fixture, path) = write_manifest("agents:\n  - id: memory\n    handler_module: mock.tools\n");
-    let rec = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+    let (_fixture, path) =
+        write_manifest("agents:\n  - id: memory\n    handler_module: mock.tools\n");
+    let rec = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
             AgentId::from("kernel"),
             json!({
                 "type": "create_agent", "parent_id": "kernel",
                 "handler_module": HANDLER_MODULE, "id": "static_loader",
                 "manifest": path,
             }),
-        )])
-        .await
-        .remove(0)
-        .result;
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
     assert_eq!(rec["id"], json!("static_loader"), "{rec}");
     assert_eq!(
         record(&kernel, "memory").parent_id.as_deref(),

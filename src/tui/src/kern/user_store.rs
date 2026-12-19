@@ -14,12 +14,16 @@ pub async fn set_canvas(host: &Host, url: &str, done: Done<Result<(), String>>) 
         Ok(id) => id,
         Err(e) => return done(Err(e)).await,
     };
-    host.operator_then(&id.clone(), json!({"type": "set_canvas", "url": url}), move |out| async move {
-        done(match out.result.get("error").and_then(Value::as_str) {
-            Some(e) => Err(format!("`{id}` set_canvas: {e}")),
-            None => Ok(()),
-        })
-        .await;
-    })
+    host.operator_then(
+        &id.clone(),
+        json!({"type": "set_canvas", "url": url}),
+        move |out| async move {
+            done(match out.result.get("error").and_then(Value::as_str) {
+                Some(e) => Err(format!("`{id}` set_canvas: {e}")),
+                None => Ok(()),
+            })
+            .await;
+        },
+    )
     .await;
 }

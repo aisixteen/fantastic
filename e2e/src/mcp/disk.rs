@@ -36,7 +36,11 @@ pub fn with_vars(value: &Value, vars: &Map<String, Value>) -> Value {
             Value::String(s)
         }
         Value::Array(a) => Value::Array(a.iter().map(|x| with_vars(x, vars)).collect()),
-        Value::Object(m) => Value::Object(m.iter().map(|(k, x)| (k.clone(), with_vars(x, vars))).collect()),
+        Value::Object(m) => Value::Object(
+            m.iter()
+                .map(|(k, x)| (k.clone(), with_vars(x, vars)))
+                .collect(),
+        ),
         other => other.clone(),
     }
 }
@@ -86,7 +90,10 @@ fn open_ro(store: &Path) -> crate::Result<Option<Connection>> {
     if !f.exists() {
         return Ok(None);
     }
-    Ok(Some(Connection::open_with_flags(f, OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_URI)?))
+    Ok(Some(Connection::open_with_flags(
+        f,
+        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_URI,
+    )?))
 }
 
 /// The KERNEL'S execution rows (`call` / `settle` / `task` / `flush`) in `memory.db`.
@@ -95,7 +102,9 @@ fn open_ro(store: &Path) -> crate::Result<Option<Connection>> {
 /// # Errors
 /// A `memory.db` that cannot be read: the check fails, it does not count 0.
 pub fn kernel_rows_on_disk(store: &Path) -> crate::Result<i64> {
-    let Some(db) = open_ro(store)? else { return Ok(0) };
+    let Some(db) = open_ro(store)? else {
+        return Ok(0);
+    };
     Ok(db.query_row(
         "SELECT COUNT(*) FROM rows WHERE json_extract(doc, '$.kind') IN ('call', 'settle', 'task', 'flush')",
         [],
@@ -109,14 +118,19 @@ pub fn kernel_rows_on_disk(store: &Path) -> crate::Result<i64> {
 /// # Errors
 /// A `memory.db` that cannot be read.
 pub fn store_rows(store: &Path) -> crate::Result<Vec<Value>> {
-    let Some(db) = open_ro(store)? else { return Ok(Vec::new()) };
+    let Some(db) = open_ro(store)? else {
+        return Ok(Vec::new());
+    };
     let mut st = db.prepare("SELECT owner, doc FROM rows")?;
     let it = st.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
     let mut out: Vec<Value> = Vec::new();
     for pair in it {
         let (owner, doc) = pair?;
         if let Value::Object(mut m) = serde_json::from_str::<Value>(&doc)? {
-            let agent = owner.split_once('|').map_or(owner.as_str(), |(_, a)| a).to_string();
+            let agent = owner
+                .split_once('|')
+                .map_or(owner.as_str(), |(_, a)| a)
+                .to_string();
             m.entry("agent").or_insert(Value::String(agent));
             out.push(Value::Object(m));
         }
@@ -134,13 +148,21 @@ pub fn store_rows(store: &Path) -> crate::Result<Vec<Value>> {
 /// # Errors
 /// A `memory.db` that cannot be read.
 pub fn row_stats(store: &Path, after_ts: f64, before_ts: f64) -> crate::Result<Value> {
-    let Some(db) = open_ro(store)? else { return Err(format!("row_stats: no store at {}", store.display()).into()) };
+    let Some(db) = open_ro(store)? else {
+        return Err(format!("row_stats: no store at {}", store.display()).into());
+    };
     let w = "json_extract(doc,'$.ts') BETWEEN ?1 AND ?2";
     let txt = |v: Option<String>| v.unwrap_or_else(|| "None".to_string());
-    let rows: i64 = db.query_row(&format!("select count(*) from rows where {w}"), [after_ts, before_ts], |r| r.get(0))?;
+    let rows: i64 = db.query_row(
+        &format!("select count(*) from rows where {w}"),
+        [after_ts, before_ts],
+        |r| r.get(0),
+    )?;
     let mut by_kind = Vec::new();
     let mut st = db.prepare(&format!("select json_extract(doc,'$.kind'), count(*) from rows where {w} group by 1 order by 2 desc"))?;
-    for r in st.query_map([after_ts, before_ts], |r| Ok((r.get::<_, Option<String>>(0)?, r.get::<_, i64>(1)?)))? {
+    for r in st.query_map([after_ts, before_ts], |r| {
+        Ok((r.get::<_, Option<String>>(0)?, r.get::<_, i64>(1)?))
+    })? {
         let (k, c) = r?;
         by_kind.push(serde_json::json!([k, c]));
     }
@@ -148,7 +170,13 @@ pub fn row_stats(store: &Path, after_ts: f64, before_ts: f64) -> crate::Result<V
     let mut st = db.prepare(&format!(
         "select json_extract(doc,'$.agent') a, json_extract(doc,'$.verb') v, count(*) c from rows where {w} and json_extract(doc,'$.kind')='call' group by 1,2 order by 3 desc limit 12"
     ))?;
-    for r in st.query_map([after_ts, before_ts], |r| Ok((r.get::<_, Option<String>>(0)?, r.get::<_, Option<String>>(1)?, r.get::<_, i64>(2)?)))? {
+    for r in st.query_map([after_ts, before_ts], |r| {
+        Ok((
+            r.get::<_, Option<String>>(0)?,
+            r.get::<_, Option<String>>(1)?,
+            r.get::<_, i64>(2)?,
+        ))
+    })? {
         let (a, v, c) = r?;
         top_calls.push(format!("{} {}: {c}", txt(a), txt(v)));
     }
@@ -156,7 +184,12 @@ pub fn row_stats(store: &Path, after_ts: f64, before_ts: f64) -> crate::Result<V
     let mut st = db.prepare(&format!(
         "select json_extract(doc,'$.settled'), count(*) from rows where {w} and json_extract(doc,'$.kind')='settle' group by 1 order by 2 desc limit 6"
     ))?;
-    for r in st.query_map([after_ts, before_ts], |r| Ok((r.get::<_, Option<rusqlite::types::Value>>(0)?, r.get::<_, i64>(1)?)))? {
+    for r in st.query_map([after_ts, before_ts], |r| {
+        Ok((
+            r.get::<_, Option<rusqlite::types::Value>>(0)?,
+            r.get::<_, i64>(1)?,
+        ))
+    })? {
         let (x, c) = r?;
         let x = match x {
             Some(rusqlite::types::Value::Integer(i)) => i.to_string(),
@@ -166,7 +199,9 @@ pub fn row_stats(store: &Path, after_ts: f64, before_ts: f64) -> crate::Result<V
         };
         top_settled.push(format!("{x}: {c}"));
     }
-    Ok(serde_json::json!({"rows": rows, "by_kind": by_kind, "top_calls": top_calls, "top_settled": top_settled}))
+    Ok(
+        serde_json::json!({"rows": rows, "by_kind": by_kind, "top_calls": top_calls, "top_settled": top_settled}),
+    )
 }
 
 /// Rows in the store, of `agent` when one is named.
@@ -174,7 +209,10 @@ pub fn row_stats(store: &Path, after_ts: f64, before_ts: f64) -> crate::Result<V
 /// # Errors
 /// A `memory.db` that cannot be read.
 pub fn row_count(store: &Path, agent: Option<&str>) -> crate::Result<usize> {
-    Ok(store_rows(store)?.iter().filter(|r| agent.is_none_or(|a| r["agent"] == a)).count())
+    Ok(store_rows(store)?
+        .iter()
+        .filter(|r| agent.is_none_or(|a| r["agent"] == a))
+        .count())
 }
 
 /// Every row's document in the memory store, joined — for text checks.
@@ -182,20 +220,30 @@ pub fn row_count(store: &Path, agent: Option<&str>) -> crate::Result<usize> {
 /// # Errors
 /// A `memory.db` that cannot be read.
 pub fn rows_text(store: &Path) -> crate::Result<String> {
-    let Some(db) = open_ro(store)? else { return Ok(String::new()) };
+    let Some(db) = open_ro(store)? else {
+        return Ok(String::new());
+    };
     let mut st = db.prepare("SELECT doc FROM rows")?;
-    let docs = st.query_map([], |r| r.get::<_, String>(0))?.collect::<Result<Vec<_>, _>>()?;
+    let docs = st
+        .query_map([], |r| r.get::<_, String>(0))?
+        .collect::<Result<Vec<_>, _>>()?;
     Ok(docs.join("\n"))
 }
 
 /// Every dotted key in `want` equals the row's value there.
 #[must_use]
 pub fn row_has(row: &Value, want: &Value) -> bool {
-    let Some(want) = want.as_object() else { return false };
+    let Some(want) = want.as_object() else {
+        return false;
+    };
     want.iter().all(|(key, v)| {
         let mut cur = row.clone();
         for part in key.split('.') {
-            cur = cur.as_object().and_then(|m| m.get(part)).cloned().unwrap_or(Value::Null);
+            cur = cur
+                .as_object()
+                .and_then(|m| m.get(part))
+                .cloned()
+                .unwrap_or(Value::Null);
         }
         same(&cur, v)
     })
@@ -209,7 +257,11 @@ pub fn row_has(row: &Value, want: &Value) -> bool {
 pub fn read_yaml(f: &Path) -> crate::Result<Value> {
     let text = std::fs::read_to_string(f)?;
     let v: Value = serde_yaml::from_str(&text).map_err(|e| format!("{}: {e}", f.display()))?;
-    Ok(if v.is_null() { Value::Object(Map::new()) } else { v })
+    Ok(if v.is_null() {
+        Value::Object(Map::new())
+    } else {
+        v
+    })
 }
 
 /// The last `n` characters of `s` (`s[-n:]`).
@@ -236,19 +288,24 @@ mod row_stats_tests {
         let d = crate::oslayer::mkdtemp("e2e-unit-rowstats-").unwrap();
         let f = d.join("memory.db");
         let db = Connection::open(&f).unwrap();
-        db.execute("create table rows (owner text, doc text)", []).unwrap();
+        db.execute("create table rows (owner text, doc text)", [])
+            .unwrap();
         for doc in [
             r#"{"ts": 5, "kind": "call", "agent": "a", "verb": "go"}"#,
             r#"{"ts": 6, "kind": "call", "agent": "a", "verb": "go"}"#,
             r#"{"ts": 7, "kind": "settle", "settled": "ok"}"#,
             r#"{"ts": 99, "kind": "call", "agent": "z", "verb": "late"}"#,
         ] {
-            db.execute("insert into rows values ('o', ?1)", [doc]).unwrap();
+            db.execute("insert into rows values ('o', ?1)", [doc])
+                .unwrap();
         }
         drop(db);
         let v = row_stats(&d, 0.0, 10.0).unwrap();
         assert_eq!(v["rows"], 3);
-        assert_eq!(v["by_kind"], serde_json::json!([["call", 2], ["settle", 1]]));
+        assert_eq!(
+            v["by_kind"],
+            serde_json::json!([["call", 2], ["settle", 1]])
+        );
         assert_eq!(v["top_calls"], serde_json::json!(["a go: 2"]));
         assert_eq!(v["top_settled"], serde_json::json!(["ok: 1"]));
         assert!(row_stats(&d.join("nodir"), 0.0, 1.0).is_err());

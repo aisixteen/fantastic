@@ -47,14 +47,17 @@ async fn mk(tmp: &tempfile::TempDir) -> Arc<Kernel> {
     creds::set_key(&kernel, tmp.path(), "ai", "claude", "api.example.com", KEY).await;
     let mut meta = Map::new();
     creds::add_credentials(&mut meta, "claude");
-    fantastic_kernel::test_support::register(&kernel, Agent::new(
-        AgentId::from("ai"),
-        None,
-        Some(root.id.clone()),
-        meta,
-        std::path::PathBuf::new(),
-        false,
-    ));
+    fantastic_kernel::test_support::register(
+        &kernel,
+        Agent::new(
+            AgentId::from("ai"),
+            None,
+            Some(root.id.clone()),
+            meta,
+            std::path::PathBuf::new(),
+            false,
+        ),
+    );
     kernel
 }
 
@@ -63,7 +66,10 @@ async fn the_reader_reads_the_key_per_request_and_records_none() {
     let tmp = tempfile::TempDir::new().unwrap();
     let k = mk(&tmp).await;
     let read = key_reader(&AgentId::from("ai"), &k, "responses_backend", true);
-    assert_eq!(fantastic_kernel::test_support::as_agent(AgentId::from("ai"), read.read_now(EP)).await, Ok(Some(KEY.to_string())));
+    assert_eq!(
+        fantastic_kernel::test_support::as_agent(AgentId::from("ai"), read.read_now(EP)).await,
+        Ok(Some(KEY.to_string()))
+    );
     // rotate
     creds::set_key(&k, tmp.path(), "ai", "claude", "api.example.com", KEY2).await;
     assert_eq!(
@@ -71,14 +77,17 @@ async fn the_reader_reads_the_key_per_request_and_records_none() {
         Ok(Some(KEY2.to_string())),
         "a rotated key is used by the next request"
     );
-    let ledger = fantastic_kernel::test_support::send_settled(&k, vec![Item::new(
+    let ledger = fantastic_kernel::test_support::send_settled(
+        &k,
+        vec![Item::new(
             AgentId::from("kernel"),
             json!({"type": "ledger"}),
-        )])
-        .await
-        .remove(0)
-        .result
-        .to_string();
+        )],
+    )
+    .await
+    .remove(0)
+    .result
+    .to_string();
     assert!(!ledger.contains(KEY) && !ledger.contains(KEY2), "{ledger}");
 }
 
@@ -87,9 +96,12 @@ async fn a_key_bound_to_another_host_is_refused() {
     let tmp = tempfile::TempDir::new().unwrap();
     let k = mk(&tmp).await;
     let read = key_reader(&AgentId::from("ai"), &k, "responses_backend", true);
-    let e = fantastic_kernel::test_support::as_agent(AgentId::from("ai"), read
-        .read_now("https://evil.example.net/v1/messages")).await
-        .unwrap_err();
+    let e = fantastic_kernel::test_support::as_agent(
+        AgentId::from("ai"),
+        read.read_now("https://evil.example.net/v1/messages"),
+    )
+    .await
+    .unwrap_err();
     assert!(e.0.contains("bound to host 'api.example.com'"), "{e}");
     assert_eq!(
         e.0,
@@ -102,22 +114,32 @@ async fn a_key_bound_to_another_host_is_refused() {
 async fn no_credentials_is_no_key_or_a_loud_refusal() {
     let tmp = tempfile::TempDir::new().unwrap();
     let k = mk(&tmp).await;
-    fantastic_kernel::test_support::register(&k, Agent::new(
-        AgentId::from("bare"),
-        None,
-        Some(AgentId::from("kernel_state")),
-        Map::new(),
-        std::path::PathBuf::new(),
-        false,
-    ));
+    fantastic_kernel::test_support::register(
+        &k,
+        Agent::new(
+            AgentId::from("bare"),
+            None,
+            Some(AgentId::from("kernel_state")),
+            Map::new(),
+            std::path::PathBuf::new(),
+            false,
+        ),
+    );
     let bare = AgentId::from("bare");
     assert_eq!(
-        fantastic_kernel::test_support::as_agent(bare.clone(), key_reader(&bare, &k, "vllm_backend", false).read_now(EP)).await,
+        fantastic_kernel::test_support::as_agent(
+            bare.clone(),
+            key_reader(&bare, &k, "vllm_backend", false).read_now(EP)
+        )
+        .await,
         Ok(None)
     );
-    let e = fantastic_kernel::test_support::as_agent(bare.clone(), key_reader(&bare, &k, "responses_backend", true)
-        .read_now(EP)).await
-        .unwrap_err();
+    let e = fantastic_kernel::test_support::as_agent(
+        bare.clone(),
+        key_reader(&bare, &k, "responses_backend", true).read_now(EP),
+    )
+    .await
+    .unwrap_err();
     assert_eq!(
         e.0,
         "responses_backend: no `credentials` on bare — name the key's credential store and ref \
@@ -154,26 +176,35 @@ async fn a_malformed_record_or_a_missing_field_is_named() {
     let store = AgentId::from(creds::STORE);
     let mut refs = k.resolve_target(store.as_str()).unwrap().record().meta["refs"].clone();
     refs["other"] = json!({"host": "api.example.com"});
-    let declared = fantastic_kernel::test_support::send_settled(&k, vec![Item::new(
+    let declared = fantastic_kernel::test_support::send_settled(
+        &k,
+        vec![Item::new(
             AgentId::from("kernel"),
             json!({"type": "update_agent", "id": creds::STORE, "refs": refs}),
-        )])
-        .await
-        .remove(0)
-        .result;
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
     assert_eq!(declared["updated"], json!(true), "{declared}");
-    let out = fantastic_kernel::test_support::send_settled(&k, vec![Item::new(
+    let out = fantastic_kernel::test_support::send_settled(
+        &k,
+        vec![Item::new(
             store,
             json!({"type": "set", "ref": "other", "fields": {"token": "t"}}),
-        )])
-        .await
-        .remove(0);
+        )],
+    )
+    .await
+    .remove(0);
     assert_eq!(out.result["stored"], json!(true), "{}", out.result);
     assert_eq!(
-        fantastic_kernel::test_support::as_agent(ai.clone(), key_reader(&ai, &k, "responses_backend", true)
-            .read_now(EP)).await
-            .unwrap_err()
-            .0,
+        fantastic_kernel::test_support::as_agent(
+            ai.clone(),
+            key_reader(&ai, &k, "responses_backend", true).read_now(EP)
+        )
+        .await
+        .unwrap_err()
+        .0,
         "responses_backend: credential 'other' in 'creds' has no 'api_key' field"
     );
 }
@@ -198,7 +229,9 @@ async fn a_key_that_is_not_a_legal_header_value_is_refused_by_its_ref() {
         format!("{KEY}é"),
     ] {
         creds::set_key(&k, tmp.path(), "ai", "claude", "api.example.com", &bad).await;
-        let e = fantastic_kernel::test_support::as_agent(AgentId::from("ai"), read.read_now(EP)).await.unwrap_err();
+        let e = fantastic_kernel::test_support::as_agent(AgentId::from("ai"), read.read_now(EP))
+            .await
+            .unwrap_err();
         assert_eq!(
             e.0,
             "responses_backend: credential 'claude' in 'creds': 'api_key' is not a legal \
@@ -209,7 +242,10 @@ async fn a_key_that_is_not_a_legal_header_value_is_refused_by_its_ref() {
         assert!(!e.0.contains(&KEY[4..]));
     }
     creds::set_key(&k, tmp.path(), "ai", "claude", "api.example.com", "sk a\tb").await;
-    assert_eq!(fantastic_kernel::test_support::as_agent(AgentId::from("ai"), read.read_now(EP)).await, Ok(Some("sk a\tb".to_string())));
+    assert_eq!(
+        fantastic_kernel::test_support::as_agent(AgentId::from("ai"), read.read_now(EP)).await,
+        Ok(Some("sk a\tb".to_string()))
+    );
 }
 
 const TOKEN: &str = "tok-made-up-4455";
@@ -217,12 +253,15 @@ const APP: &str = "app-made-up-77";
 
 /// Store `fields` on ref `claude` (already declared, bound to `api.example.com`).
 async fn store_fields(k: &Arc<Kernel>, fields: Value) {
-    let out = fantastic_kernel::test_support::send_settled(k, vec![Item::new(
+    let out = fantastic_kernel::test_support::send_settled(
+        k,
+        vec![Item::new(
             AgentId::from(creds::STORE),
             json!({"type": "set", "ref": "claude", "fields": fields}),
-        )])
-        .await
-        .remove(0);
+        )],
+    )
+    .await
+    .remove(0);
     assert_eq!(out.result["stored"], json!(true), "{}", out.result);
 }
 
@@ -233,11 +272,19 @@ async fn read_fields_returns_the_named_fields_of_one_ref_in_order() {
     store_fields(&k, json!({"token": TOKEN, "app_id": APP})).await;
     let read = key_reader(&AgentId::from("ai"), &k, "github_backend", true);
     assert_eq!(
-        fantastic_kernel::test_support::as_agent(AgentId::from("ai"), read.read_fields_now(EP, &["app_id", "token"])).await,
+        fantastic_kernel::test_support::as_agent(
+            AgentId::from("ai"),
+            read.read_fields_now(EP, &["app_id", "token"])
+        )
+        .await,
         Ok(Some(vec![APP.to_string(), TOKEN.to_string()]))
     );
     assert_eq!(
-        fantastic_kernel::test_support::as_agent(AgentId::from("ai"), read.read_fields_now(EP, &["token", "app_id"])).await,
+        fantastic_kernel::test_support::as_agent(
+            AgentId::from("ai"),
+            read.read_fields_now(EP, &["token", "app_id"])
+        )
+        .await,
         Ok(Some(vec![TOKEN.to_string(), APP.to_string()]))
     );
 }
@@ -248,9 +295,12 @@ async fn read_fields_names_the_missing_field_never_a_value() {
     let k = mk(&tmp).await;
     store_fields(&k, json!({"token": TOKEN})).await;
     let read = key_reader(&AgentId::from("ai"), &k, "github_backend", true);
-    let e = fantastic_kernel::test_support::as_agent(AgentId::from("ai"), read
-        .read_fields_now(EP, &["token", "app_id"])).await
-        .unwrap_err();
+    let e = fantastic_kernel::test_support::as_agent(
+        AgentId::from("ai"),
+        read.read_fields_now(EP, &["token", "app_id"]),
+    )
+    .await
+    .unwrap_err();
     assert_eq!(
         e.0,
         "github_backend: credential 'claude' in 'creds' has no 'app_id' field"
@@ -264,9 +314,12 @@ async fn read_fields_is_pinned_to_the_endpoint_host() {
     let k = mk(&tmp).await;
     store_fields(&k, json!({"token": TOKEN})).await;
     let read = key_reader(&AgentId::from("ai"), &k, "github_backend", true);
-    let e = fantastic_kernel::test_support::as_agent(AgentId::from("ai"), read
-        .read_fields_now("https://evil.example.net/v1", &["token"])).await
-        .unwrap_err();
+    let e = fantastic_kernel::test_support::as_agent(
+        AgentId::from("ai"),
+        read.read_fields_now("https://evil.example.net/v1", &["token"]),
+    )
+    .await
+    .unwrap_err();
     assert_eq!(
         e.0,
         "github_backend: credentials creds/claude: credential_store: ref 'claude' is bound to \
@@ -279,14 +332,24 @@ async fn read_fields_is_pinned_to_the_endpoint_host() {
 async fn read_fields_without_credentials_is_none_when_optional() {
     let tmp = tempfile::TempDir::new().unwrap();
     let k = mk(&tmp).await;
-    fantastic_kernel::test_support::register(&k, Agent::new(
-        AgentId::from("bare"),
-        None,
-        Some(AgentId::from("kernel_state")),
-        Map::new(),
-        std::path::PathBuf::new(),
-        false,
-    ));
+    fantastic_kernel::test_support::register(
+        &k,
+        Agent::new(
+            AgentId::from("bare"),
+            None,
+            Some(AgentId::from("kernel_state")),
+            Map::new(),
+            std::path::PathBuf::new(),
+            false,
+        ),
+    );
     let read = key_reader(&AgentId::from("bare"), &k, "github_backend", false);
-    assert_eq!(fantastic_kernel::test_support::as_agent(AgentId::from("bare"), read.read_fields_now(EP, &["token"])).await, Ok(None));
+    assert_eq!(
+        fantastic_kernel::test_support::as_agent(
+            AgentId::from("bare"),
+            read.read_fields_now(EP, &["token"])
+        )
+        .await,
+        Ok(None)
+    );
 }

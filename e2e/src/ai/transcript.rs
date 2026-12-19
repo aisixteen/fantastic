@@ -84,7 +84,10 @@ impl Transcript {
         match tokio::time::timeout(POLL_BOUND, memstore::rows_of(k, &self.aid, false)).await {
             Ok(Ok(rows)) => self.take(&rows),
             Ok(Err(e)) => println!("  ** transcript poll failed (no new pass): {e} **"),
-            Err(_) => println!("  ** transcript poll took over {}s (no new pass) **", POLL_BOUND.as_secs()),
+            Err(_) => println!(
+                "  ** transcript poll took over {}s (no new pass) **",
+                POLL_BOUND.as_secs()
+            ),
         }
         Ok(())
     }
@@ -93,8 +96,16 @@ impl Transcript {
     /// messages among them are not the model's work of this run — a planted history's
     /// assistant rows must not count toward `MAX_PASSES` or the no-progress cap.
     pub fn baseline(&mut self, rows: &[Value]) {
-        let msgs = rows.iter().filter(|m| !m["kind"].as_str().is_some_and(|k| memstore::BOOKKEEPING.contains(&k)));
-        self.base_id = msgs.clone().filter_map(|m| m["id"].as_i64()).max().unwrap_or(0);
+        let msgs = rows.iter().filter(|m| {
+            !m["kind"]
+                .as_str()
+                .is_some_and(|k| memstore::BOOKKEEPING.contains(&k))
+        });
+        self.base_id = msgs
+            .clone()
+            .filter_map(|m| m["id"].as_i64())
+            .max()
+            .unwrap_or(0);
         self.past_pass = msgs.into_iter().any(|m| m["role"] == "assistant");
     }
 
@@ -112,20 +123,32 @@ impl Transcript {
         // past that is folded away later cannot shift what counts as this run's
         let msgs: Vec<&Value> = rows
             .iter()
-            .filter(|m| !m["kind"].as_str().is_some_and(|k| memstore::BOOKKEEPING.contains(&k)))
+            .filter(|m| {
+                !m["kind"]
+                    .as_str()
+                    .is_some_and(|k| memstore::BOOKKEEPING.contains(&k))
+            })
             .filter(|m| m["id"].as_i64().is_none_or(|i| i > self.base_id))
             .collect();
         // PRINT BOTH SIDES, count ONE: a routed reply arrives as a USER message, and
         // without showing it there is no way to tell "the model got its answer and chose
         // to stop" from "the answer never came back".
-        let incoming: Vec<String> = msgs.iter().filter(|m| m["role"] == "user").map(|m| text_of(&m["content"])).collect();
+        let incoming: Vec<String> = msgs
+            .iter()
+            .filter(|m| m["role"] == "user")
+            .map(|m| text_of(&m["content"]))
+            .collect();
         if incoming.len() > self.seen_user {
             for t in &incoming[self.seen_user..] {
                 boxed("-- USER ->", t, "<");
             }
             self.seen_user = incoming.len();
         }
-        let passes: Vec<String> = msgs.iter().filter(|m| m["role"] == "assistant").map(|m| text_of(&m["content"])).collect();
+        let passes: Vec<String> = msgs
+            .iter()
+            .filter(|m| m["role"] == "assistant")
+            .map(|m| text_of(&m["content"]))
+            .collect();
         if passes.len() > self.transcript.len() {
             let first = self.transcript.len();
             for (i, t) in passes[first..].iter().enumerate() {
@@ -166,10 +189,15 @@ mod tests {
     use serde_json::json;
 
     fn rows(passes: &[&str]) -> Vec<Value> {
-        let mut out = vec![json!({"id": 1, "role": "user", "content": "task"}), json!({"id": 2, "kind": "view", "ids": []})];
+        let mut out = vec![
+            json!({"id": 1, "role": "user", "content": "task"}),
+            json!({"id": 2, "kind": "view", "ids": []}),
+        ];
         for (i, p) in passes.iter().enumerate() {
             out.push(json!({"id": 10 + 2 * i, "role": "assistant", "content": p}));
-            out.push(json!({"id": 11 + 2 * i, "role": "user", "content": format!("[reply to {i}]")}));
+            out.push(
+                json!({"id": 11 + 2 * i, "role": "user", "content": format!("[reply to {i}]")}),
+            );
         }
         out
     }
@@ -180,7 +208,11 @@ mod tests {
         // a planted past: four assistant rows and their replies, before the watch begins
         t.baseline(&rows(&["p1", "p2", "p3", "p4"]));
         t.take(&rows(&["p1", "p2", "p3", "p4"]));
-        assert_eq!((t.n, t.text()), (0, String::new()), "the past is no pass of this run");
+        assert_eq!(
+            (t.n, t.text()),
+            (0, String::new()),
+            "the past is no pass of this run"
+        );
         // the model's own pass lands after it
         t.take(&rows(&["p1", "p2", "p3", "p4", "mine"]));
         assert_eq!((t.n, t.text()), (1, "mine".to_string()));

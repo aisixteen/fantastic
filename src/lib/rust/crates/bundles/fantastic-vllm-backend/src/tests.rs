@@ -680,7 +680,12 @@ async fn a_budget_not_below_the_pass_halves_and_none_below_the_floor() {
         .map(|b| b["thinking_token_budget"].clone())
         .collect();
     assert_eq!(sent, vec![json!(4000), json!(1000), Value::Null]);
-    let last = shared(&p.kernel).last.lock().unwrap().get(&p.agent_id).copied();
+    let last = shared(&p.kernel)
+        .last
+        .lock()
+        .unwrap()
+        .get(&p.agent_id)
+        .copied();
     assert_eq!(last, Some(None));
 }
 
@@ -692,7 +697,10 @@ async fn a_pass_with_no_budget_sends_none() {
     drain(&p, &hi(), None).await.expect("pass");
     let body = bodies(&server).await.remove(0);
     assert!(body.get("thinking_token_budget").is_none(), "{body}");
-    assert!(p.enforces_thinking_budget(), "vLLM ends the thinking itself");
+    assert!(
+        p.enforces_thinking_budget(),
+        "vLLM ends the thinking itself"
+    );
 }
 
 #[tokio::test]
@@ -732,17 +740,33 @@ fn each_effort_lands_as_reasoning_effort() {
             p.effort = Some(e);
             for side_call in [false, true] {
                 let b = p.body(&hi(), 8000, side_call).expect("body");
-                assert_eq!(b["reasoning_effort"], json!(wire), "{dialect} {e:?} side={side_call}: {b}");
+                assert_eq!(
+                    b["reasoning_effort"],
+                    json!(wire),
+                    "{dialect} {e:?} side={side_call}: {b}"
+                );
             }
         }
         let mut p = provider("http://unused/v1");
         p.dialect = dialect.into();
         let b = p.body(&hi(), 8000, false).expect("body");
-        assert!(b.get("reasoning_effort").is_none(), "{dialect}: no effort, none sent: {b}");
+        assert!(
+            b.get("reasoning_effort").is_none(),
+            "{dialect}: no effort, none sent: {b}"
+        );
     }
-    let pass = obj(json!({"endpoint": "http://x/v1", "model": "m", "context_window": 32768, "kv_slots": 2,
-                         "kv_overflow": "evict", "effort": "max"}));
-    let p = configure(&Arc::new(Kernel::new()), &AgentId::from("a"), &pass, Arc::new(NoKey), fantastic_ai::usage::Counter::default()).expect("configured");
+    let pass = obj(
+        json!({"endpoint": "http://x/v1", "model": "m", "context_window": 32768, "kv_slots": 2,
+                         "kv_overflow": "evict", "effort": "max"}),
+    );
+    let p = configure(
+        &Arc::new(Kernel::new()),
+        &AgentId::from("a"),
+        &pass,
+        Arc::new(NoKey),
+        fantastic_ai::usage::Counter::default(),
+    )
+    .expect("configured");
     assert_eq!(p.effort, Some(Effort::Max));
 }
 
@@ -767,10 +791,12 @@ fn the_budget_goes_out_under_the_dialects_name() {
     assert!(b.get("reasoning_budget_tokens").is_none());
 }
 
-
 /// What a write of `meta` to this bundle's record answers: the engine's refusal of a
 /// field, else the bundle's own check on the merged record. `None`: taken.
-pub(crate) fn at_the_write(meta: &Map<String, Value>, record: &Map<String, Value>) -> Option<String> {
+pub(crate) fn at_the_write(
+    meta: &Map<String, Value>,
+    record: &Map<String, Value>,
+) -> Option<String> {
     match fantastic_kernel::verbs::check_record(
         "update_agent",
         NAME,
@@ -800,16 +826,35 @@ fn validate_refuses_a_bad_dialect_and_the_harness_caps_a_llamacpp_pass() {
 
     // the cap is the pass's (#782: half the chat's max_tokens): a llamacpp server takes none
     // per request, so the harness cuts the stream at it instead of the pass ignoring it
-    let pass = obj(json!({"endpoint": "http://x/v1", "model": "m", "context_window": 32768, "kv_slots": 2,
-                         "kv_overflow": "evict", "server_dialect": "llamacpp", "max_tokens": 8000}));
-    let p = configure(&Arc::new(Kernel::new()), &AgentId::from("a"), &pass, Arc::new(NoKey), fantastic_ai::usage::Counter::default()).expect("configured");
+    let pass = obj(
+        json!({"endpoint": "http://x/v1", "model": "m", "context_window": 32768, "kv_slots": 2,
+                         "kv_overflow": "evict", "server_dialect": "llamacpp", "max_tokens": 8000}),
+    );
+    let p = configure(
+        &Arc::new(Kernel::new()),
+        &AgentId::from("a"),
+        &pass,
+        Arc::new(NoKey),
+        fantastic_ai::usage::Counter::default(),
+    )
+    .expect("configured");
     assert_eq!(p.budget, Some(4000));
     assert!(!p.enforces_thinking_budget(), "the harness enforces it");
     for dialect in ["vllm", "strata"] {
         let mut on = pass.clone();
         on.insert("server_dialect".into(), json!(dialect));
-        let p = configure(&Arc::new(Kernel::new()), &AgentId::from("a"), &on, Arc::new(NoKey), fantastic_ai::usage::Counter::default()).expect("configured");
-        assert!(p.enforces_thinking_budget(), "{dialect} ends the thinking itself");
+        let p = configure(
+            &Arc::new(Kernel::new()),
+            &AgentId::from("a"),
+            &on,
+            Arc::new(NoKey),
+            fantastic_ai::usage::Counter::default(),
+        )
+        .expect("configured");
+        assert!(
+            p.enforces_thinking_budget(),
+            "{dialect} ends the thinking itself"
+        );
     }
 }
 
@@ -821,16 +866,48 @@ fn validate_refuses_a_bad_dialect_and_the_harness_caps_a_llamacpp_pass() {
 fn a_pass_takes_the_chats_knobs_and_leaves_the_rest_to_the_server() {
     let base = json!({"endpoint": "http://x/v1", "model": "m", "context_window": 32768, "kv_slots": 2, "kv_overflow": "evict"});
     let mut pass = obj(base.clone());
-    pass.extend(obj(json!({"temperature": 0.9, "top_k": 5, "seed": 11, "max_tokens": 4096})));
-    let p = configure(&Arc::new(Kernel::new()), &AgentId::from("a"), &pass, Arc::new(NoKey), fantastic_ai::usage::Counter::default()).expect("configured");
+    pass.extend(obj(
+        json!({"temperature": 0.9, "top_k": 5, "seed": 11, "max_tokens": 4096}),
+    ));
+    let p = configure(
+        &Arc::new(Kernel::new()),
+        &AgentId::from("a"),
+        &pass,
+        Arc::new(NoKey),
+        fantastic_ai::usage::Counter::default(),
+    )
+    .expect("configured");
     assert_eq!(p.max_tokens, 4096);
-    assert_eq!((p.sampling["temperature"].clone(), p.sampling["top_k"].clone()), (json!(0.9), json!(5)));
-    assert!(p.sampling.get("top_p").is_none(), "an unset knob is not defaulted");
+    assert_eq!(
+        (
+            p.sampling["temperature"].clone(),
+            p.sampling["top_k"].clone()
+        ),
+        (json!(0.9), json!(5))
+    );
+    assert!(
+        p.sampling.get("top_p").is_none(),
+        "an unset knob is not defaulted"
+    );
     assert_eq!(p.sampling["seed"], json!(11), "a passthrough knob");
     assert_eq!(p.budget, Some(2048), "the cap, half the chat's max_tokens");
-    let p = configure(&Arc::new(Kernel::new()), &AgentId::from("a"), &obj(base), Arc::new(NoKey), fantastic_ai::usage::Counter::default()).expect("configured");
-    assert_eq!((p.budget, p.max_tokens), (None, 32768), "no cap, 260000 bounded by the window");
-    assert!(p.sampling.get("temperature").is_none(), "no default temperature");
+    let p = configure(
+        &Arc::new(Kernel::new()),
+        &AgentId::from("a"),
+        &obj(base),
+        Arc::new(NoKey),
+        fantastic_ai::usage::Counter::default(),
+    )
+    .expect("configured");
+    assert_eq!(
+        (p.budget, p.max_tokens),
+        (None, 32768),
+        "no cap, 260000 bounded by the window"
+    );
+    assert!(
+        p.sampling.get("temperature").is_none(),
+        "no default temperature"
+    );
 }
 
 // ─── the KV-cache session table ─────────────────────────────────────────────
@@ -948,26 +1025,10 @@ fn obj(v: Value) -> Map<String, Value> {
 #[test]
 fn a_write_the_backend_cannot_honour_is_refused() {
     let cases = [
-        (
-            json!({"kv_overflow": "drop"}),
-            json!({}),
-            "kv_overflow",
-        ),
-        (
-            json!({"kv_slots": 0}),
-            json!({}),
-            "kv_slots",
-        ),
-        (
-            json!({"context_window": true}),
-            json!({}),
-            "context_window",
-        ),
-        (
-            json!({"kv_ttl": -1}),
-            json!({}),
-            "kv_ttl",
-        ),
+        (json!({"kv_overflow": "drop"}), json!({}), "kv_overflow"),
+        (json!({"kv_slots": 0}), json!({}), "kv_slots"),
+        (json!({"context_window": true}), json!({}), "context_window"),
+        (json!({"kv_ttl": -1}), json!({}), "kv_ttl"),
     ];
     for (meta, record, fragment) in cases {
         let why = at_the_write(&obj(meta.clone()), &obj(record)).unwrap_or_default();
@@ -1030,7 +1091,10 @@ fn unique_id(tmp: &TempDir) -> String {
 async fn mk_kernel(tmp: &TempDir) -> Arc<Kernel> {
     let mut kernel = Kernel::new();
 
-    kernel.bundles.register(fantastic_ai_core::chat_bundle::HANDLER_MODULE, fantastic_ai_core::chat_bundle::AiChatBundle);
+    kernel.bundles.register(
+        fantastic_ai_core::chat_bundle::HANDLER_MODULE,
+        fantastic_ai_core::chat_bundle::AiChatBundle,
+    );
     kernel.bundles.register(HANDLER_MODULE, VllmBundle);
     kernel.bundles.register(
         fantastic_ram_store::HANDLER_MODULE,
@@ -1059,21 +1123,20 @@ async fn create(kernel: &Arc<Kernel>, meta: Value) -> Value {
     for (k, v) in obj(meta) {
         payload[k] = v;
     }
-    fantastic_kernel::test_support::send_settled(kernel, vec![Item::new(AgentId::from("kernel_state"), payload)])
-        .await
-        .remove(0)
-        .result
+    fantastic_kernel::test_support::send_settled(
+        kernel,
+        vec![Item::new(AgentId::from("kernel_state"), payload)],
+    )
+    .await
+    .remove(0)
+    .result
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_kernel_refuses_a_bad_record_at_the_write() {
     let tmp = TempDir::new().unwrap();
     let kernel = mk_kernel(&tmp).await;
-    let r = create(
-        &kernel,
-        json!({"id": unique_id(&tmp), "kv_slots": 4}),
-    )
-    .await;
+    let r = create(&kernel, json!({"id": unique_id(&tmp), "kv_slots": 4})).await;
     // the record is checked by its own bundle's declaration first (no endpoint here)
     assert_eq!(r["reason"], json!("missing_arg"), "{r}");
     assert_eq!(r["arg"], json!("endpoint"), "{r}");
@@ -1096,13 +1159,16 @@ async fn reflect_shows_the_effective_posture_and_the_shared_table() {
     )
     .await;
     assert_eq!(r["id"], json!(id), "{r}");
-    let out = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+    let out = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
             AgentId::from(id.as_str()),
             json!({"type": "reflect"}),
-        )])
-        .await
-        .remove(0)
-        .result;
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
     assert_eq!(out["sentence"], json!(MAN));
     // WHERE its key is read: absent here, shown as null (a pointer, never a secret).
     assert_eq!(out.get("credentials"), Some(&Value::Null), "{out}");
@@ -1206,9 +1272,13 @@ fn the_record_takes_optional_prices_of_anthropics_shape() {
         .err()
         .map(|r| fantastic_kernel::refusal::error_text(&r).unwrap_or_default())
     };
-    assert_eq!(check(json!({"m": {"input": 0.2, "output": 1.0, "cache_read": 0.02}})), None);
+    assert_eq!(
+        check(json!({"m": {"input": 0.2, "output": 1.0, "cache_read": 0.02}})),
+        None
+    );
     assert!(check(json!({"m": {"input": 0.2}})).is_some_and(|e| e.contains("prices.m.output")));
-    assert!(check(json!({"m": {"input": "x", "output": 1.0}})).is_some_and(|e| e.contains("prices.m.input")));
+    assert!(check(json!({"m": {"input": "x", "output": 1.0}}))
+        .is_some_and(|e| e.contains("prices.m.input")));
 }
 
 #[test]
@@ -1245,18 +1315,24 @@ async fn unknown_type_wire_shape_is_byte_exact() {
     )
     .await;
     assert_eq!(r["id"], json!(id), "{r}");
-    let r = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+    let r = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
             AgentId::from(id.as_str()),
             json!({"type": "frob"}),
-        )])
-        .await
-        .remove(0)
-        .result;
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
     // the agent's own entry refuses: the verb it was asked, and what it answers
     assert_eq!(r["reason"], json!("unhandled"));
     assert_eq!(r["verb"], json!("frob"));
     let answers = "boot, complete, capabilities, models, set_default_model, usage, reflect";
-    assert!(r["error"].as_str().is_some_and(|e| e.contains(answers)), "{r}");
+    assert!(
+        r["error"].as_str().is_some_and(|e| e.contains(answers)),
+        "{r}"
+    );
 }
 
 /// The per-agent `last_thinking_budget` is THIS agent's (a sibling of the same
@@ -1265,7 +1341,13 @@ async fn unknown_type_wire_shape_is_byte_exact() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_last_budget_is_per_agent_and_freed_on_delete() {
     let (_server, endpoint) = server_with(
-        sse(&[delta(Some("stop"), json!({"content": "ok {\"name\":\"done\",\"arguments\":{}}"}))], true),
+        sse(
+            &[delta(
+                Some("stop"),
+                json!({"content": "ok {\"name\":\"done\",\"arguments\":{}}"}),
+            )],
+            true,
+        ),
         200,
     )
     .await;
@@ -1273,8 +1355,12 @@ async fn the_last_budget_is_per_agent_and_freed_on_delete() {
     let kernel = mk_kernel(&tmp).await;
     let id = unique_id(&tmp);
     let sib = format!("{id}_sib");
-    let memory =
-        fantastic_ram_store::test_support::memory_meta(&kernel, &id, json!({"cli": {"call": ["*"]}})).await;
+    let memory = fantastic_ram_store::test_support::memory_meta(
+        &kernel,
+        &id,
+        json!({"cli": {"call": ["*"]}}),
+    )
+    .await;
     let mut meta = json!({"id": id, "endpoint": endpoint, "model": "m",
                           "kv_slots": 4, "kv_overflow": "evict", "context_window": 262144});
     for (k, v) in memory {
@@ -1293,39 +1379,51 @@ async fn the_last_budget_is_per_agent_and_freed_on_delete() {
     let last = |who: String| {
         let kernel = Arc::clone(&kernel);
         async move {
-            fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+            fantastic_kernel::test_support::send_settled(
+                &kernel,
+                vec![Item::new(
                     AgentId::from(who.as_str()),
                     json!({"type": "reflect"}),
-                )])
-                .await
-                .remove(0)
-                .result["last_thinking_budget"]
+                )],
+            )
+            .await
+            .remove(0)
+            .result["last_thinking_budget"]
                 .clone()
         }
     };
     let chat = pair_chat(&kernel, &AgentId::from(id.as_str())).await;
     // the chat names max_tokens, so its pass carries a cap: half of it (#860)
-    let set = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+    let set = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
             AgentId::from("kernel_state"),
             json!({"type": "update_agent", "id": chat.as_str(), "max_tokens": 16384}),
-        )])
-        .await
-        .remove(0)
-        .result;
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
     assert!(set.get("error").is_none(), "{set}");
-    let out = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+    let out = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
             chat.clone(),
             json!({"type": "send", "text": "hi", "client_id": "t"}),
-        )])
-        .await
-        .remove(0)
-        .result;
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
     assert_eq!(out["accepted"], json!(true), "{out}");
     assert!(fantastic_ai::state::settle(&kernel, std::time::Duration::from_secs(20)).await);
-    let rows = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(chat, json!({"type": "rows"}))])
-        .await
-        .remove(0)
-        .result;
+    let rows = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(chat, json!({"type": "rows"}))],
+    )
+    .await
+    .remove(0)
+    .result;
     let answer = rows["rows"]
         .as_array()
         .and_then(|rs| rs.iter().rev().find(|r| r["role"] == "assistant"))
@@ -1337,13 +1435,16 @@ async fn the_last_budget_is_per_agent_and_freed_on_delete() {
     // budget for the re-created id.
     let mut quiet = 0;
     for _ in 0..500 {
-        let st = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+        let st = fantastic_kernel::test_support::send_settled(
+            &kernel,
+            vec![Item::new(
                 pair_chat(&kernel, &AgentId::from(id.as_str())).await,
                 json!({"type": "status"}),
-            )])
-            .await
-            .remove(0)
-            .result;
+            )],
+        )
+        .await
+        .remove(0)
+        .result;
         quiet = if st["generating"] == json!(false) && st["current"].is_null() {
             quiet + 1
         } else {
@@ -1362,13 +1463,16 @@ async fn the_last_budget_is_per_agent_and_freed_on_delete() {
         Value::Null,
         "a sibling shares nothing"
     );
-    let gone = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+    let gone = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
             AgentId::from("kernel_state"),
             json!({"type": "delete_agent", "id": id}),
-        )])
-        .await
-        .remove(0)
-        .result;
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
     assert!(gone.get("error").is_none(), "{gone}");
     let r = create(&kernel, meta).await;
     assert_eq!(r["id"], json!(id), "{r}");
@@ -1465,7 +1569,12 @@ fn the_final_usage_chunk_adds_one_request_and_its_tokens() {
         .expect("decoded"));
     let n = fantastic_ai::usage::now(&kernel, "u1", NAME);
     assert_eq!(
-        (n["requests"].clone(), n["input_tokens"].clone(), n["prompt_tokens"].clone(), n["output_tokens"].clone()),
+        (
+            n["requests"].clone(),
+            n["input_tokens"].clone(),
+            n["prompt_tokens"].clone(),
+            n["output_tokens"].clone()
+        ),
         (json!(1), json!(120), json!(120), json!(30)),
         "{n}"
     );
@@ -1493,34 +1602,51 @@ async fn the_usage_verb_shows_the_counts_reset_zeroes_them_and_delete_drops_them
         let kernel = Arc::clone(&kernel);
         let id = id.clone();
         async move {
-            fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(AgentId::from(id.as_str()), payload)])
-                .await
-                .remove(0)
-                .result
+            fantastic_kernel::test_support::send_settled(
+                &kernel,
+                vec![Item::new(AgentId::from(id.as_str()), payload)],
+            )
+            .await
+            .remove(0)
+            .result
         }
     };
     let want = ask(json!({"type": "usage"})).await;
     assert_eq!(
-        (want["requests"].clone(), want["prompt_tokens"].clone(), want["output_tokens"].clone()),
+        (
+            want["requests"].clone(),
+            want["prompt_tokens"].clone(),
+            want["output_tokens"].clone()
+        ),
         (json!(2), json!(500), json!(70)),
         "{want}"
     );
-    assert_eq!(want["by_model"]["qwen3.8-27b"]["requests"], json!(2), "the record's model: {want}");
+    assert_eq!(
+        want["by_model"]["qwen3.8-27b"]["requests"],
+        json!(2),
+        "the record's model: {want}"
+    );
     assert_eq!(ask(json!({"type": "reflect"})).await["usage"], want);
     assert_eq!(ask(json!({"type": "usage", "reset": true})).await, want);
     assert_eq!(ask(json!({"type": "usage"})).await["requests"], json!(0));
     let bad = ask(json!({"type": "usage", "reset": "yes"})).await;
     assert_eq!(bad["arg"], json!("reset"), "{bad}");
     fantastic_ai::usage::counter(&kernel, &id).add(9, 9);
-    let gone = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+    let gone = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
             AgentId::from("kernel_state"),
             json!({"type": "delete_agent", "id": id}),
-        )])
-        .await
-        .remove(0)
-        .result;
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
     assert_eq!(gone["deleted"], json!(true), "{gone}");
-    assert_eq!(fantastic_ai::usage::now(&kernel, &id, NAME)["requests"], json!(0));
+    assert_eq!(
+        fantastic_ai::usage::now(&kernel, &id, NAME)["requests"],
+        json!(0)
+    );
 }
 
 /// Bedrock's OpenAI wire splits the prompt in `prompt_tokens_details`: the cache write and
@@ -1529,7 +1655,13 @@ async fn the_usage_verb_shows_the_counts_reset_zeroes_them_and_delete_drops_them
 fn the_usage_chunks_cache_split_counts_its_writes_and_reads() {
     let kernel = Kernel::new();
     let usage = fantastic_ai::usage::counter(&kernel, "u1");
-    let mut st = SseState::new(ReportCell::default(), usage, "http://u.test/v1".into(), (5.0, 60.0), None);
+    let mut st = SseState::new(
+        ReportCell::default(),
+        usage,
+        "http://u.test/v1".into(),
+        (5.0, 60.0),
+        None,
+    );
     let mut out = VecDeque::new();
     let first = r#"data: {"choices":[],"usage":{"prompt_tokens":5323,"completion_tokens":45,"prompt_tokens_details":{"cache_write_tokens":5319,"cached_tokens":0}}}"#;
     let second = r#"data: {"choices":[],"usage":{"prompt_tokens":5323,"completion_tokens":52,"prompt_tokens_details":{"cache_write_tokens":0,"cached_tokens":5319}}}"#;
@@ -1538,8 +1670,22 @@ fn the_usage_chunks_cache_split_counts_its_writes_and_reads() {
     let n = fantastic_ai::usage::now(&kernel, "u1", NAME);
     let [k_in, k_write, k_read, k_out] = fantastic_ai::USAGE_KEYS;
     assert_eq!(
-        (n["requests"].clone(), n["prompt_tokens"].clone(), n[k_in].clone(), n[k_write].clone(), n[k_read].clone(), n[k_out].clone()),
-        (json!(2), json!(10646), json!(8), json!(5319), json!(5319), json!(97)),
+        (
+            n["requests"].clone(),
+            n["prompt_tokens"].clone(),
+            n[k_in].clone(),
+            n[k_write].clone(),
+            n[k_read].clone(),
+            n[k_out].clone()
+        ),
+        (
+            json!(2),
+            json!(10646),
+            json!(8),
+            json!(5319),
+            json!(5319),
+            json!(97)
+        ),
         "{n}"
     );
 }
@@ -1548,7 +1694,13 @@ fn the_usage_chunks_cache_split_counts_its_writes_and_reads() {
 #[test]
 fn the_usage_chunks_cache_split_reaches_the_report() {
     let report = ReportCell::default();
-    let mut st = SseState::new(Arc::clone(&report), fantastic_ai::usage::Counter::default(), "http://u.test/v1".into(), (5.0, 60.0), None);
+    let mut st = SseState::new(
+        Arc::clone(&report),
+        fantastic_ai::usage::Counter::default(),
+        "http://u.test/v1".into(),
+        (5.0, 60.0),
+        None,
+    );
     let mut out = VecDeque::new();
     let chunk = r#"data: {"choices":[],"usage":{"prompt_tokens":100,"completion_tokens":5,"prompt_tokens_details":{"cached_tokens":70,"cache_write_tokens":20}}}"#;
     assert!(!st.decode_line(chunk, &mut out).expect("decoded"));
@@ -1577,10 +1729,16 @@ async fn the_cache_split_is_priced_at_the_records_cache_prices() {
                 "prompt_tokens": 1_000_000, "completion_tokens": 100_000,
                 "prompt_tokens_details": {"cache_write_tokens": 300_000, "cached_tokens": 500_000},
             }));
-            fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(AgentId::from(id.as_str()), json!({"type": "usage"}))])
-                .await
-                .remove(0)
-                .result
+            fantastic_kernel::test_support::send_settled(
+                &kernel,
+                vec![Item::new(
+                    AgentId::from(id.as_str()),
+                    json!({"type": "usage"}),
+                )],
+            )
+            .await
+            .remove(0)
+            .result
         }
     };
     let base = unique_id(&tmp);
@@ -1590,15 +1748,27 @@ async fn the_cache_split_is_priced_at_the_records_cache_prices() {
     )
     .await;
     // by hand, per million: 0.2 * 1.0 + 0.3 * 1.25 + 0.5 * 0.03 + 0.1 * 3.0
-    let near = |k: &str, want: f64| assert!((cached[k].as_f64().unwrap() - want).abs() < 1e-9, "{k}: {cached}");
+    let near = |k: &str, want: f64| {
+        assert!(
+            (cached[k].as_f64().unwrap() - want).abs() < 1e-9,
+            "{k}: {cached}"
+        )
+    };
     near("uncached_usd", 0.2);
     near("cache_write_usd", 0.375);
     near("cache_read_usd", 0.015);
     near("output_usd", 0.3);
     near("cost_usd", 0.89);
-    let flat = mk(format!("{base}_f"), json!({"global.amazon.ergo-1.0": {"input": 1.0, "output": 3.0}})).await;
+    let flat = mk(
+        format!("{base}_f"),
+        json!({"global.amazon.ergo-1.0": {"input": 1.0, "output": 3.0}}),
+    )
+    .await;
     // every prompt token at the input price: 1.0 + 0.3
-    assert!((flat["cost_usd"].as_f64().unwrap() - 1.3).abs() < 1e-9, "{flat}");
+    assert!(
+        (flat["cost_usd"].as_f64().unwrap() - 1.3).abs() < 1e-9,
+        "{flat}"
+    );
     assert_eq!(flat["cache_read_tokens"], json!(500_000), "{flat}");
 }
 
@@ -1624,10 +1794,16 @@ async fn the_usage_reply_is_priced_from_the_records_prices_and_never_zero_unpric
             let counts = fantastic_ai::usage::counter(&kernel, &id);
             counts.add(500_000, 100_000);
             counts.add(500_000, 100_000);
-            fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(AgentId::from(id.as_str()), json!({"type": "usage"}))])
-                .await
-                .remove(0)
-                .result
+            fantastic_kernel::test_support::send_settled(
+                &kernel,
+                vec![Item::new(
+                    AgentId::from(id.as_str()),
+                    json!({"type": "usage"}),
+                )],
+            )
+            .await
+            .remove(0)
+            .result
         }
     };
     let base = unique_id(&tmp);
@@ -1638,22 +1814,42 @@ async fn the_usage_reply_is_priced_from_the_records_prices_and_never_zero_unpric
     )
     .await;
     // by hand: 1e6 * 0.2 + 2e5 * 1.0, per million
-    assert!((priced["cost_usd"].as_f64().unwrap() - 0.4).abs() < 1e-12, "{priced}");
-    assert!((priced["uncached_usd"].as_f64().unwrap() - 0.2).abs() < 1e-12, "{priced}");
-    assert!((priced["output_usd"].as_f64().unwrap() - 0.2).abs() < 1e-12, "{priced}");
+    assert!(
+        (priced["cost_usd"].as_f64().unwrap() - 0.4).abs() < 1e-12,
+        "{priced}"
+    );
+    assert!(
+        (priced["uncached_usd"].as_f64().unwrap() - 0.2).abs() < 1e-12,
+        "{priced}"
+    );
+    assert!(
+        (priced["output_usd"].as_f64().unwrap() - 0.2).abs() < 1e-12,
+        "{priced}"
+    );
     assert_eq!(priced["cache_read_usd"], json!(0.0), "{priced}");
     // prices for other models only: this one is named unpriced
-    let other = mk(format!("{base}_o"), json!({"llama-9": {"input": 1.0, "output": 1.0}})).await;
+    let other = mk(
+        format!("{base}_o"),
+        json!({"llama-9": {"input": 1.0, "output": 1.0}}),
+    )
+    .await;
     assert!(other.get("cost_usd").is_none(), "{other}");
     assert_eq!(other["unpriced_models"], json!(["qwen3.8-27b"]), "{other}");
     // no prices at all: no cost, never 0
     let none = mk(format!("{base}_n"), Value::Null).await;
     assert_eq!(
-        (none["requests"].clone(), none["prompt_tokens"].clone(), none["output_tokens"].clone()),
+        (
+            none["requests"].clone(),
+            none["prompt_tokens"].clone(),
+            none["output_tokens"].clone()
+        ),
         (json!(2), json!(1_000_000), json!(200_000)),
         "{none}"
     );
-    assert!(none.get("cost_usd").is_none() && none["by_model"]["qwen3.8-27b"].get("unpriced").is_none(), "{none}");
+    assert!(
+        none.get("cost_usd").is_none() && none["by_model"]["qwen3.8-27b"].get("unpriced").is_none(),
+        "{none}"
+    );
 }
 
 // ─── transport: the LINK, not the model (#198) ──────────────────────────────
@@ -1728,7 +1924,10 @@ fn error_after_tokens(error: &str) -> ProviderError {
     let tok = r#"data: {"choices":[{"delta":{"content":"par"}}]}"#;
     assert!(!st.decode_line(tok, &mut out).expect("decoded"));
     let r = st.decode_line(&format!("data: {{\"error\":{error}}}"), &mut out);
-    assert!(r.is_err(), "an in-stream error line must raise, not be swallowed as a usage-only chunk");
+    assert!(
+        r.is_err(),
+        "an in-stream error line must raise, not be swallowed as a usage-only chunk"
+    );
     r.err().unwrap()
 }
 
@@ -1752,21 +1951,39 @@ fn an_in_stream_bad_request_line_stays_a_pass_failure() {
 
 #[test]
 fn an_in_stream_refused_key_line_is_permanent() {
-    let e = error_after_tokens(r#"{"message":"no","type":"invalid_request_error","code":"invalid_api_key"}"#);
-    assert_eq!(e.permanent_code(), Some(fantastic_kernel::refusal::UNAUTHORIZED), "{e}");
+    let e = error_after_tokens(
+        r#"{"message":"no","type":"invalid_request_error","code":"invalid_api_key"}"#,
+    );
+    assert_eq!(
+        e.permanent_code(),
+        Some(fantastic_kernel::refusal::UNAUTHORIZED),
+        "{e}"
+    );
 }
 
 /// The provider's ratatui view draws its default model and the models it lists, one read each.
 #[test]
 fn provider_ratatui_view_draws_default_and_models() {
-    let source = fantastic_kernel::bundle::Handler::ratatui(&crate::VllmBundle, &serde_json::Map::new()).expect("a ratatui view");
+    let source =
+        fantastic_kernel::bundle::Handler::ratatui(&crate::VllmBundle, &serde_json::Map::new())
+            .expect("a ratatui view");
     let view = fantastic_ratatui::parse(&source).expect("the view parses");
     assert!(view.subscribe.is_none(), "a provider holds no rows");
-    let reads: Vec<&str> = view.blocks.iter().filter_map(|b| b.read.as_ref().map(|r| r.verb.as_str())).collect();
+    let reads: Vec<&str> = view
+        .blocks
+        .iter()
+        .filter_map(|b| b.read.as_ref().map(|r| r.verb.as_str()))
+        .collect();
     assert_eq!(reads, ["capabilities", "models"]);
     let mut replies = fantastic_ratatui::Replies::new();
-    replies.insert("capabilities".into(), serde_json::json!({"model": "model_a", "capabilities": {}}));
-    replies.insert("models".into(), serde_json::json!({"models": ["model_a", "model_b"], "default": "model_a"}));
+    replies.insert(
+        "capabilities".into(),
+        serde_json::json!({"model": "model_a", "capabilities": {}}),
+    );
+    replies.insert(
+        "models".into(),
+        serde_json::json!({"models": ["model_a", "model_b"], "default": "model_a"}),
+    );
     let text = fantastic_ratatui::render_lines(&view, &replies, 40, 10).join("\n");
     for want in ["Default model", "default", "model_a", "model_b"] {
         assert!(text.contains(want), "{want} missing in:\n{text}");
@@ -1812,15 +2029,24 @@ async fn an_image_on_the_binary_path_is_kept_for_its_request() {
     let agent = AgentId::from("v1");
     let call = || {
         fantastic_ai::declared::metered::Call::Complete(
-            serde_json::from_value(json!({"rid": "c~1", "image": {"ref": "5", "media_type": "image/png"}})).unwrap(),
+            serde_json::from_value(
+                json!({"rid": "c~1", "image": {"ref": "5", "media_type": "image/png"}}),
+            )
+            .unwrap(),
         )
     };
     let body = fantastic_kernel::outcome::Blob::key("data", vec![0xff, 0x00, 0x10]);
-    let (r, out) = VllmBundle.handle_binary(&agent, call(), Some(body), &kernel).await.unwrap();
+    let (r, out) = VllmBundle
+        .handle_binary(&agent, call(), Some(body), &kernel)
+        .await
+        .unwrap();
     assert_eq!(r, Some(json!({"rid": "c~1", "image": "5", "bytes": 3})));
     assert!(out.is_none());
     assert!(!fantastic_ai::image_bytes::take(&kernel, "v1", "c~1").is_empty());
-    let (r, _) = VllmBundle.handle_binary(&agent, call(), None, &kernel).await.unwrap();
+    let (r, _) = VllmBundle
+        .handle_binary(&agent, call(), None, &kernel)
+        .await
+        .unwrap();
     let r = r.unwrap();
     assert_eq!(r["arg"], "data", "{r}");
     assert_eq!(r["reason"], fantastic_kernel::refusal::MISSING_ARG, "{r}");
@@ -1832,10 +2058,13 @@ async fn an_image_on_the_binary_path_is_kept_for_its_request() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn image_support_comes_from_the_capabilities_setting_not_detection() {
     async fn ask(kernel: &Arc<Kernel>, to: &str, payload: Value) -> Value {
-        fantastic_kernel::test_support::send_settled(kernel, vec![Item::new(AgentId::from(to), payload)])
-            .await
-            .remove(0)
-            .result
+        fantastic_kernel::test_support::send_settled(
+            kernel,
+            vec![Item::new(AgentId::from(to), payload)],
+        )
+        .await
+        .remove(0)
+        .result
     }
     let tmp = TempDir::new().unwrap();
     let kernel = mk_kernel(&tmp).await;
@@ -1847,13 +2076,22 @@ async fn image_support_comes_from_the_capabilities_setting_not_detection() {
     let r = create(&kernel, meta).await;
     assert!(r.get("error").is_none(), "{r}");
     let r = ask(&kernel, &id, json!({"type": "reflect"})).await;
-    assert_eq!(r["capabilities"], json!({"vis": {"images": false}, "txt": {"images": false}}), "{r}");
+    assert_eq!(
+        r["capabilities"],
+        json!({"vis": {"images": false}, "txt": {"images": false}}),
+        "{r}"
+    );
     let c = ask(&kernel, &id, json!({"type": "capabilities"})).await;
     assert_eq!(c["capabilities"], r["capabilities"], "{c}");
     assert_eq!(c["model"], json!("vis"), "{c}");
 
-    let store = fantastic_ai::helpers::agent_meta(&AgentId::from(id.as_str()), &kernel)["memory_store_id"].as_str().expect("store").to_string();
-    let kept = json!({"vis": {"images": true, "max_images": 4, "max_bytes": 1000, "max_pixels": 2000}});
+    let store = fantastic_ai::helpers::agent_meta(&AgentId::from(id.as_str()), &kernel)
+        ["memory_store_id"]
+        .as_str()
+        .expect("store")
+        .to_string();
+    let kept =
+        json!({"vis": {"images": true, "max_images": 4, "max_bytes": 1000, "max_pixels": 2000}});
     let w = fantastic_kernel::test_support::as_agent(AgentId::from(id.as_str()), async {
         ask(&kernel, &store, json!({"type": "append", "rows": [{"kind": "setting", "name": "capabilities", "value": kept}]})).await
     })

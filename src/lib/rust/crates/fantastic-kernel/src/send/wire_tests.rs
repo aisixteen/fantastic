@@ -54,7 +54,12 @@ fn wire_kernel() -> (Arc<Kernel>, Arc<Mutex<Vec<Value>>>, tempfile::TempDir) {
     let tmp = tempfile::TempDir::new().unwrap();
     let got = Arc::new(Mutex::new(Vec::new()));
     let mut kernel = Kernel::new();
-    kernel.bundles.register("wire.tools", WireBundle { got: Arc::clone(&got) });
+    kernel.bundles.register(
+        "wire.tools",
+        WireBundle {
+            got: Arc::clone(&got),
+        },
+    );
     let kernel = Arc::new(kernel);
     let root = Agent::new(
         AgentId::from("kernel_state"),
@@ -71,15 +76,23 @@ fn wire_kernel() -> (Arc<Kernel>, Arc<Mutex<Vec<Value>>>, tempfile::TempDir) {
 
 /// The operator's `payload` to `target`, settled.
 async fn op(k: &Arc<Kernel>, target: &str, payload: Value) -> Value {
-    send_settled(k, vec![Item::new(AgentId::from(target), payload)]).await.remove(0).result
+    send_settled(k, vec![Item::new(AgentId::from(target), payload)])
+        .await
+        .remove(0)
+        .result
 }
 
 /// `payload` to `target`, sent as `agent`.
 async fn send_as(k: &Arc<Kernel>, agent: &str, target: &str, payload: Value) -> Value {
     let k = Arc::clone(k);
     let t = AgentId::from(target);
-    as_agent(AgentId::from(agent), async move { send_settled(&k, vec![Item::new(t, payload)]).await.remove(0).result })
-        .await
+    as_agent(AgentId::from(agent), async move {
+        send_settled(&k, vec![Item::new(t, payload)])
+            .await
+            .remove(0)
+            .result
+    })
+    .await
 }
 
 /// The operator creates `id` under `parent`, holding `can` (none when null).
@@ -102,7 +115,13 @@ fn can_of(k: &Kernel, id: &str) -> Value {
 
 /// `update_agent` of `id`'s whole `can`, sent as `writer`.
 async fn write_can(k: &Arc<Kernel>, writer: &str, id: &str, can: Value) -> Value {
-    send_as(k, writer, "kernel", json!({"type": "update_agent", "id": id, "can": can})).await
+    send_as(
+        k,
+        writer,
+        "kernel",
+        json!({"type": "update_agent", "id": id, "can": can}),
+    )
+    .await
 }
 
 fn call(verbs: &[&str]) -> Value {
@@ -139,7 +158,11 @@ async fn gate_tree() -> (Arc<Kernel>, tempfile::TempDir) {
     .await;
     for (id, parent) in [("a", "rest"), ("b", "rest"), ("c", "a")] {
         make(&k, parent, id, Value::Null).await;
-        assert_eq!(can_of(&k, id), Value::Null, "a new agent holds no lines: {id}");
+        assert_eq!(
+            can_of(&k, id),
+            Value::Null,
+            "a new agent holds no lines: {id}"
+        );
     }
     (k, tmp)
 }
@@ -154,12 +177,19 @@ async fn one_line_on_the_caller_decides_and_the_target_keeps_no_list() {
     assert_eq!(denied, unknown("b"));
     let missing = send_as(&k, "a", "no_such_id", json!({"type": "reflect"})).await;
     assert_eq!(missing, unknown("no_such_id"));
-    assert!(denied.get("side").is_none() && denied.get("agents").is_none(), "{denied}");
+    assert!(
+        denied.get("side").is_none() && denied.get("agents").is_none(),
+        "{denied}"
+    );
     let b_before = meta(&k, "b");
     holds(&k, "a", json!({"b": call(&["reflect"])}));
     let r = send_as(&k, "a", "b", json!({"type": "reflect"})).await;
     assert_eq!(r["id"], "b", "{r}");
-    assert_eq!(meta(&k, "b"), b_before, "the target's record is unchanged by a line on the caller");
+    assert_eq!(
+        meta(&k, "b"),
+        b_before,
+        "the target's record is unchanged by a line on the caller"
+    );
     // one-way
     let r = send_as(&k, "b", "a", json!({"type": "reflect"})).await;
     assert_eq!(r, unknown("a"));
@@ -183,26 +213,50 @@ async fn the_levels_cover_verbs_and_a_verb_its_line_lacks_is_named() {
     assert!(is_not_allowed(&r, "ping"), "{r}");
     assert_eq!(r["error"], "'a' holds no call 'ping' on 'b'", "{r}");
     holds(&k, "a", json!({"b": all()}));
-    assert_eq!(send_as(&k, "a", "b", json!({"type": "ping"})).await, json!({"ok": "ping"}));
+    assert_eq!(
+        send_as(&k, "a", "b", json!({"type": "ping"})).await,
+        json!({"ok": "ping"})
+    );
     holds(&k, "a", json!({"b": {"update": []}}));
-    assert_eq!(send_as(&k, "a", "b", json!({"type": "ping"})).await, json!({"ok": "ping"}));
+    assert_eq!(
+        send_as(&k, "a", "b", json!({"type": "ping"})).await,
+        json!({"ok": "ping"})
+    );
 }
 
 #[tokio::test]
 async fn position_parent_siblings_and_lines_that_reach_a_tree() {
     let (k, _t) = gate_tree().await;
     // position: an own-tree target needs no line
-    assert_eq!(send_as(&k, "a", "c", json!({"type": "ping"})).await, json!({"ok": "ping"}));
+    assert_eq!(
+        send_as(&k, "a", "c", json!({"type": "ping"})).await,
+        json!({"ok": "ping"})
+    );
     // the parent is not in the child's tree
-    assert_eq!(send_as(&k, "c", "a", json!({"type": "ping"})).await, unknown("a"));
+    assert_eq!(
+        send_as(&k, "c", "a", json!({"type": "ping"})).await,
+        unknown("a")
+    );
     holds(&k, "c", json!({"$parent": call(&["ping"])}));
-    assert_eq!(send_as(&k, "c", "a", json!({"type": "ping"})).await, json!({"ok": "ping"}));
+    assert_eq!(
+        send_as(&k, "c", "a", json!({"type": "ping"})).await,
+        json!({"ok": "ping"})
+    );
     // reflect passes on any hold
-    assert_eq!(send_as(&k, "c", "a", json!({"type": "reflect"})).await["id"], "a");
+    assert_eq!(
+        send_as(&k, "c", "a", json!({"type": "reflect"})).await["id"],
+        "a"
+    );
     // a sibling's child
-    assert_eq!(send_as(&k, "b", "c", json!({"type": "reflect"})).await, unknown("c"));
+    assert_eq!(
+        send_as(&k, "b", "c", json!({"type": "reflect"})).await,
+        unknown("c")
+    );
     holds(&k, "b", json!({"a": call(&["reflect"])}));
-    assert_eq!(send_as(&k, "b", "c", json!({"type": "reflect"})).await["id"], "c");
+    assert_eq!(
+        send_as(&k, "b", "c", json!({"type": "reflect"})).await["id"],
+        "c"
+    );
 }
 
 #[tokio::test]
@@ -215,12 +269,23 @@ async fn the_writer_subset_and_the_cap_refuse_a_hand_out_the_writer_cannot_make(
     // `a` (an ancestor of c) holds no line on `records`: the cap
     let r = write_can(&k, "rest", "c", json!({"records": call(&["reflect"])})).await;
     assert!(is_not_allowed(&r, "can"), "{r}");
-    assert!(r["error"].as_str().is_some_and(|e| e.contains("'a' holds no line on 'records'")), "{r}");
-    assert_eq!(send_as(&k, "c", "records", json!({"type": "reflect"})).await, unknown("records"));
+    assert!(
+        r["error"]
+            .as_str()
+            .is_some_and(|e| e.contains("'a' holds no line on 'records'")),
+        "{r}"
+    );
+    assert_eq!(
+        send_as(&k, "c", "records", json!({"type": "reflect"})).await,
+        unknown("records")
+    );
     holds(&k, "a", json!({"records": call(&["reflect"])}));
     let r = write_can(&k, "rest", "c", json!({"records": call(&["reflect"])})).await;
     assert_eq!(r["updated"], true, "{r}");
-    assert_eq!(send_as(&k, "c", "records", json!({"type": "reflect"})).await["id"], "records");
+    assert_eq!(
+        send_as(&k, "c", "records", json!({"type": "reflect"})).await["id"],
+        "records"
+    );
 }
 
 #[tokio::test]
@@ -246,11 +311,23 @@ async fn nothing_writes_upward() {
     let before = can_of(&k, "a");
     let r = write_can(&k, "a", "a", json!({"records": all()})).await;
     assert!(is_not_allowed(&r, "can"), "own can via the root: {r}");
-    let r = send_as(&k, "a", "a", json!({"type": "update_agent", "id": "a", "can": {"records": all()}})).await;
+    let r = send_as(
+        &k,
+        "a",
+        "a",
+        json!({"type": "update_agent", "id": "a", "can": {"records": all()}}),
+    )
+    .await;
     assert_eq!(r["reason"], "not_here", "sent to itself: {r}");
     assert_ne!(r["updated"], true, "{r}");
     assert_eq!(can_of(&k, "a"), before);
-    let r = send_as(&k, "a", "kernel", json!({"type": "update_agent", "id": "rest", "description": "x"})).await;
+    let r = send_as(
+        &k,
+        "a",
+        "kernel",
+        json!({"type": "update_agent", "id": "rest", "description": "x"}),
+    )
+    .await;
     assert_eq!(r, unknown("rest"), "the parent's record");
 }
 
@@ -283,11 +360,24 @@ async fn a_line_is_checked_at_the_write() {
 #[tokio::test]
 async fn a_delete_its_lines_do_not_hold_is_named_with_whom_to_ask() {
     let (k, _t) = gate_tree().await;
-    holds(&k, "a", json!({"kernel": call(&["delete_agent"]), "b": call(&["reflect"])}));
-    let r = send_as(&k, "a", "kernel", json!({"type": "delete_agent", "id": "b"})).await;
+    holds(
+        &k,
+        "a",
+        json!({"kernel": call(&["delete_agent"]), "b": call(&["reflect"])}),
+    );
+    let r = send_as(
+        &k,
+        "a",
+        "kernel",
+        json!({"type": "delete_agent", "id": "b"}),
+    )
+    .await;
     assert!(is_not_allowed(&r, "delete"), "{r}");
     assert_eq!(r["error"], "'a' holds no delete of 'b'", "{r}");
-    assert_eq!(r["hint"], "your lines on 'b' do not hold it; ask whoever holds a wider line", "{r}");
+    assert_eq!(
+        r["hint"], "your lines on 'b' do not hold it; ask whoever holds a wider line",
+        "{r}"
+    );
     assert_eq!(r["deleted"], false, "{r}");
     assert!(k.exists("b"));
 }
@@ -296,16 +386,39 @@ async fn a_delete_its_lines_do_not_hold_is_named_with_whom_to_ask() {
 async fn ids_are_reusable_and_a_delete_takes_the_lines_and_the_subtree() {
     let (k, _t) = gate_tree().await;
     holds(&k, "a", json!({"b": call(&["reflect"])}));
-    let r = send_as(&k, "rest", "kernel", json!({"type": "delete_agent", "id": "b"})).await;
+    let r = send_as(
+        &k,
+        "rest",
+        "kernel",
+        json!({"type": "delete_agent", "id": "b"}),
+    )
+    .await;
     assert_eq!(r["deleted"], true, "{r}");
-    assert!(can_of(&k, "a").get("b").is_none(), "a's line on b goes with b: {}", can_of(&k, "a"));
+    assert!(
+        can_of(&k, "a").get("b").is_none(),
+        "a's line on b goes with b: {}",
+        can_of(&k, "a")
+    );
     let r = write_can(&k, "rest", "c", json!({"b": all()})).await;
     assert_eq!(r, unknown("b"), "a new line on the absent id");
     make(&k, "rest", "b", Value::Null).await;
-    assert_eq!(send_as(&k, "a", "b", json!({"type": "reflect"})).await, unknown("b"), "the old line is gone");
+    assert_eq!(
+        send_as(&k, "a", "b", json!({"type": "reflect"})).await,
+        unknown("b"),
+        "the old line is gone"
+    );
     holds(&k, "a", json!({"b": call(&["reflect"])}));
-    assert_eq!(send_as(&k, "a", "b", json!({"type": "reflect"})).await["id"], "b");
-    let r = send_as(&k, "rest", "kernel", json!({"type": "delete_agent", "id": "a"})).await;
+    assert_eq!(
+        send_as(&k, "a", "b", json!({"type": "reflect"})).await["id"],
+        "b"
+    );
+    let r = send_as(
+        &k,
+        "rest",
+        "kernel",
+        json!({"type": "delete_agent", "id": "a"}),
+    )
+    .await;
     assert_eq!(r["deleted"], true, "{r}");
     assert!(!k.exists("a") && !k.exists("c"), "c went with its parent");
 }
@@ -329,10 +442,16 @@ mod marks {
         make(&k, "kernel", "t", Value::Null).await;
         make(&k, "kernel", "w", Value::Null).await;
         let rx = k.ensure_inbox(&AgentId::from("w"));
-        assert!(crate::send::as_operator(k.watch(&AgentId::from("t"), AgentId::from("w"))).await.is_none());
+        assert!(
+            crate::send::as_operator(k.watch(&AgentId::from("t"), AgentId::from("w")))
+                .await
+                .is_none()
+        );
         let events = Arc::new(Mutex::new(Vec::<Value>::new()));
         let sink = Arc::clone(&events);
-        let tok = k.add_state_subscriber(Arc::new(move |ev: &Value, _b| sink.lock().expect("events").push(ev.clone())));
+        let tok = k.add_state_subscriber(Arc::new(move |ev: &Value, _b| {
+            sink.lock().expect("events").push(ev.clone())
+        }));
         (k, got, rx, events, (tmp, tok))
     }
 
@@ -351,23 +470,39 @@ mod marks {
         let (k, got, mut rx, events, _t) = watched().await;
         let out = send_settled(
             &k,
-            vec![Item::new("t", json!({"type": "write", "path": "f.txt", "bytes": "CLEAR-1"})).with_secret(["bytes"])],
+            vec![Item::new(
+                "t",
+                json!({"type": "write", "path": "f.txt", "bytes": "CLEAR-1"}),
+            )
+            .with_secret(["bytes"])],
         )
         .await
         .remove(0);
         assert_eq!(out.result, json!({"ok": "write"}));
         let seen = got.lock().expect("got").clone();
-        assert_eq!(seen.last().expect("handled")["bytes"], "CLEAR-1", "the handler got the payload as sent");
+        assert_eq!(
+            seen.last().expect("handled")["bytes"],
+            "CLEAR-1",
+            "the handler got the payload as sent"
+        );
         let rows = rows_blob(&k);
         assert!(!rows.contains("CLEAR-1"), "a row kept the value: {rows}");
         assert!(rows.contains(SHOWN), "{rows}");
         let evs = events.lock().expect("events").clone();
-        assert!(!format!("{evs:?}").contains("CLEAR-1"), "state stream: {evs:?}");
+        assert!(
+            !format!("{evs:?}").contains("CLEAR-1"),
+            "state stream: {evs:?}"
+        );
         let writes: Vec<&Value> = evs
             .iter()
-            .filter(|f| f["kind"] == "send" && f["agent_id"] == "t" && f["payload"]["type"] == "write")
+            .filter(|f| {
+                f["kind"] == "send" && f["agent_id"] == "t" && f["payload"]["type"] == "write"
+            })
             .collect();
-        assert!(!writes.is_empty(), "no write event in the state stream: {evs:?}");
+        assert!(
+            !writes.is_empty(),
+            "no write event in the state stream: {evs:?}"
+        );
         for f in &writes {
             assert_eq!(f["payload"]["bytes"], SHOWN, "{f}");
         }
@@ -392,7 +527,11 @@ mod marks {
         .remove(0)
         .result;
         assert_eq!(r["updated"], true, "{r}");
-        assert_eq!(meta(&k, "t")["env"], json!({"x": "NEST-CLEAR", "y": "plain"}), "the record holds env.x clear");
+        assert_eq!(
+            meta(&k, "t")["env"],
+            json!({"x": "NEST-CLEAR", "y": "plain"}),
+            "the record holds env.x clear"
+        );
         let rows = rows_blob(&k);
         assert!(!rows.contains("NEST-CLEAR"), "a row kept the value: {rows}");
         assert!(rows.contains(SHOWN) && rows.contains("plain"), "{rows}");
@@ -407,7 +546,12 @@ mod marks {
         for f in &upd {
             assert_eq!(f["payload"]["env"]["x"], SHOWN, "{f}");
             assert_eq!(f["payload"]["env"]["y"], "plain", "{f}");
-            assert!(!json!({"payload": f["payload"], "summary": f["summary"]}).to_string().contains("NEST-CLEAR"), "{f}");
+            assert!(
+                !json!({"payload": f["payload"], "summary": f["summary"]})
+                    .to_string()
+                    .contains("NEST-CLEAR"),
+                "{f}"
+            );
         }
     }
 
@@ -416,7 +560,11 @@ mod marks {
         let (k, got, _rx, _events, _t) = watched().await;
         let r = send_settled(
             &k,
-            vec![Item::new("t", json!({"type": "write", "path": "skip.txt", "bytes": "x"})).with_secret(["nosuch.path"])],
+            vec![Item::new(
+                "t",
+                json!({"type": "write", "path": "skip.txt", "bytes": "x"}),
+            )
+            .with_secret(["nosuch.path"])],
         )
         .await
         .remove(0)
@@ -431,8 +579,11 @@ mod marks {
         for bad in [vec!["a..b"], vec!["type"], vec![""]] {
             let r = send_settled(
                 &k,
-                vec![Item::new("t", json!({"type": "write", "path": "bad.txt", "bytes": "BAD-CLEAR"}))
-                    .with_secret(bad.clone())],
+                vec![Item::new(
+                    "t",
+                    json!({"type": "write", "path": "bad.txt", "bytes": "BAD-CLEAR"}),
+                )
+                .with_secret(bad.clone())],
             )
             .await
             .remove(0)

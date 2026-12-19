@@ -19,10 +19,13 @@ fn system_of(s: &Arc<MockScript>, n: usize) -> String {
 async fn update(kernel: &Arc<Kernel>, backend: &AgentId, field: &str, v: Value) -> Value {
     let mut p = json!({"type": "update_agent", "id": backend.as_str()});
     p[field] = v;
-    fantastic_kernel::test_support::send_settled(kernel, vec![Item::new(AgentId::from("kernel_state"), p)])
-        .await
-        .remove(0)
-        .result
+    fantastic_kernel::test_support::send_settled(
+        kernel,
+        vec![Item::new(AgentId::from("kernel_state"), p)],
+    )
+    .await
+    .remove(0)
+    .result
 }
 
 async fn run_pass(
@@ -38,10 +41,13 @@ async fn run_pass(
     for (k, v) in extra.as_object().cloned().unwrap_or_default() {
         p[k] = v;
     }
-    let _ = crate::tests::settled(kernel, fantastic_kernel::test_support::send_settled(kernel, vec![Item::new(backend.clone(), p)]))
-        .await
-        .remove(0)
-        .result;
+    let _ = crate::tests::settled(
+        kernel,
+        fantastic_kernel::test_support::send_settled(kernel, vec![Item::new(backend.clone(), p)]),
+    )
+    .await
+    .remove(0)
+    .result;
     assert!(until_passes(s, n).await, "pass {n} never ran");
     system_of(s, n - 1)
 }
@@ -52,13 +58,19 @@ async fn run_pass(
 async fn failed_pass(kernel: &Arc<Kernel>, backend: &AgentId, s: &Arc<MockScript>) -> Value {
     let mut rx = rebind_backend_inbox(kernel, backend);
     let before = s.passes_served();
-    let r = crate::tests::settled(kernel, fantastic_kernel::test_support::send_settled(kernel, vec![Item::new(
-            backend.clone(),
-            json!({"type": "send", "client_id": "cli", "text": "go"}),
-        )]))
-        .await
-        .remove(0)
-        .result;
+    let r = crate::tests::settled(
+        kernel,
+        fantastic_kernel::test_support::send_settled(
+            kernel,
+            vec![Item::new(
+                backend.clone(),
+                json!({"type": "send", "client_id": "cli", "text": "go"}),
+            )],
+        ),
+    )
+    .await
+    .remove(0)
+    .result;
     assert_eq!(r["accepted"], json!(true), "{r}");
     assert_eq!(
         s.passes_served(),
@@ -89,13 +101,13 @@ fn watch_inbox(backend: &AgentId) -> AgentId {
 
 /// The view's own `reflect`: is its change relay on?
 async fn view_watching(kernel: &Arc<Kernel>, view: &str) -> Value {
-    fantastic_kernel::test_support::send_settled(kernel, vec![Item::new(
-            AgentId::from(view),
-            json!({"type": "reflect"}),
-        )])
-        .await
-        .remove(0)
-        .result["watching"]
+    fantastic_kernel::test_support::send_settled(
+        kernel,
+        vec![Item::new(AgentId::from(view), json!({"type": "reflect"}))],
+    )
+    .await
+    .remove(0)
+    .result["watching"]
         .clone()
 }
 
@@ -203,9 +215,15 @@ async fn a_record_prompt_beats_the_file_and_clearing_the_field_drops_it() {
     name_file(&kernel, &backend).await;
     update(&kernel, &backend, "system_prompt", json!("RECORD")).await;
     let s = script(&backend, passes(3), Duration::ZERO);
-    assert_eq!(run_pass(&kernel, &backend, &s, 1, json!({})).await, "RECORD");
+    assert_eq!(
+        run_pass(&kernel, &backend, &s, 1, json!({})).await,
+        "RECORD"
+    );
     update(&kernel, &backend, "system_prompt", Value::Null).await;
-    assert_eq!(run_pass(&kernel, &backend, &s, 2, json!({})).await, "FILE\n");
+    assert_eq!(
+        run_pass(&kernel, &backend, &s, 2, json!({})).await,
+        "FILE\n"
+    );
     assert!(kernel.inboxes.contains_key(&watch_inbox(&backend)));
     update(&kernel, &backend, "system_prompt_file", Value::Null).await;
     let default = run_pass(&kernel, &backend, &s, 3, json!({})).await;
@@ -242,13 +260,19 @@ async fn a_missing_file_fails_the_pass_until_it_appears() {
     // a pass before the loader took the event still fails; one after reads it
     for _ in 1..=10 {
         let before = s.passes_served();
-        let _ = crate::tests::settled(&kernel, fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
-                backend.clone(),
-                json!({"type": "send", "client_id": "cli", "text": "go"}),
-            )]))
-            .await
-            .remove(0)
-            .result;
+        let _ = crate::tests::settled(
+            &kernel,
+            fantastic_kernel::test_support::send_settled(
+                &kernel,
+                vec![Item::new(
+                    backend.clone(),
+                    json!({"type": "send", "client_id": "cli", "text": "go"}),
+                )],
+            ),
+        )
+        .await
+        .remove(0)
+        .result;
         if s.passes_served() > before {
             got = system_of(&s, before);
             break;
@@ -340,5 +364,9 @@ fn a_bad_value_is_refused_at_the_write() {
         .as_object()
         .cloned()
         .unwrap();
-    assert_eq!(crate::tests_decl::refused_at_the_write(&null), None, "null clears");
+    assert_eq!(
+        crate::tests_decl::refused_at_the_write(&null),
+        None,
+        "null clears"
+    );
 }

@@ -24,7 +24,9 @@ fn main() {
         Some("gym") => std::process::exit(fantastic_e2e::gym::main(&argv[1..])),
         Some("app-e2e") => std::process::exit(fantastic_e2e::app::e2e::main(&argv[1..])),
         Some("app-smoke") => std::process::exit(fantastic_e2e::app::smoke::main(&argv[1..])),
-        Some("container-check") => std::process::exit(fantastic_e2e::ci::container::main(&argv[1..])),
+        Some("container-check") => {
+            std::process::exit(fantastic_e2e::ci::container::main(&argv[1..]))
+        }
         Some("flatpak-sources") => std::process::exit(fantastic_e2e::ci::flatpak::main(&argv[1..])),
         Some("gen-head") => std::process::exit(fantastic_e2e::ci::head::main(&argv[1..])),
         #[cfg(unix)]
@@ -53,7 +55,12 @@ mod tests {
 
     /// Why the roster check compared too few `kernel.yaml` files of `all`, or `None`.
     fn roster_floor(all: &[TestCase]) -> Option<String> {
-        let n = all.iter().filter(|t| t.dir.join("kernel.yaml").is_file() && PROBES.iter().any(|(rel, _)| *rel == t.rel)).count();
+        let n = all
+            .iter()
+            .filter(|t| {
+                t.dir.join("kernel.yaml").is_file() && PROBES.iter().any(|(rel, _)| *rel == t.rel)
+            })
+            .count();
         (n < MIN_ROSTERED).then(|| format!("the roster check compared {n} kernel.yaml files, fewer than {MIN_ROSTERED}: a scan that reads nothing proves nothing"))
     }
 
@@ -78,7 +85,11 @@ mod tests {
     fn the_checked_in_registry_matches_the_suite() {
         let all = suite();
         assert!(all.len() >= MIN_TESTS, "the guard read {} test cells, fewer than {MIN_TESTS}: a scan that reads nothing proves nothing", all.len());
-        assert!(PROBES.len() >= MIN_PROBES, "{} probes are compiled in, fewer than {MIN_PROBES}", PROBES.len());
+        assert!(
+            PROBES.len() >= MIN_PROBES,
+            "{} probes are compiled in, fewer than {MIN_PROBES}",
+            PROBES.len()
+        );
         assert_eq!(roster_floor(&all), None);
         assert_eq!(check_registry(&all, PROBES), Vec::<String>::new());
         assert!(check_muted(&all).is_empty());
@@ -116,7 +127,10 @@ mod tests {
 
         // a `muted:` that names no issue
         let mut mute = base.clone();
-        mute.doc.insert("muted".into(), serde_json::json!("waits for nothing in particular"));
+        mute.doc.insert(
+            "muted".into(),
+            serde_json::json!("waits for nothing in particular"),
+        );
         assert_eq!(
             check_muted(&[mute.clone()]),
             vec![format!("{}/{}: muted: \"waits for nothing in particular\" is not '#<issue>: <one-line reason>'", mute.group, mute.id)]
@@ -125,18 +139,41 @@ mod tests {
         // a `kernel.yaml` that lost the last agent its probe declares
         let rostered = all
             .iter()
-            .find(|t| t.dir.join("kernel.yaml").is_file() && PROBES.iter().any(|(rel, p)| *rel == t.rel && !p.roster.is_empty()))
+            .find(|t| {
+                t.dir.join("kernel.yaml").is_file()
+                    && PROBES
+                        .iter()
+                        .any(|(rel, p)| *rel == t.rel && !p.roster.is_empty())
+            })
             .expect("a real test with a kernel.yaml and a probe roster");
-        let n = PROBES.iter().find(|(rel, _)| *rel == rostered.rel).unwrap().1.roster.len();
+        let n = PROBES
+            .iter()
+            .find(|(rel, _)| *rel == rostered.rel)
+            .unwrap()
+            .1
+            .roster
+            .len();
         let text = std::fs::read_to_string(rostered.dir.join("kernel.yaml")).unwrap();
         let mut doc: serde_json::Value = serde_yaml::from_str(&text).unwrap();
         doc["roster"].as_array_mut().expect("a roster list").pop();
         let tmp = fantastic_e2e::oslayer::mkdtemp("e2e-unit-planted-roster-").unwrap();
-        std::fs::write(tmp.join("kernel.yaml"), serde_yaml::to_string(&doc).unwrap()).unwrap();
+        std::fs::write(
+            tmp.join("kernel.yaml"),
+            serde_yaml::to_string(&doc).unwrap(),
+        )
+        .unwrap();
         let mut planted = rostered.clone();
         planted.dir = tmp.clone();
         let got = check_rosters(&[planted], PROBES);
         std::fs::remove_dir_all(&tmp).unwrap();
-        assert_eq!(got, vec![format!("{}/{}: kernel.yaml declares {} agents, probe.rs declares {n}", rostered.group, rostered.id, n - 1)]);
+        assert_eq!(
+            got,
+            vec![format!(
+                "{}/{}: kernel.yaml declares {} agents, probe.rs declares {n}",
+                rostered.group,
+                rostered.id,
+                n - 1
+            )]
+        );
     }
 }

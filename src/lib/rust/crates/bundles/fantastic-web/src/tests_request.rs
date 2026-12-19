@@ -448,8 +448,9 @@ async fn reflect_carries_the_allowlist_the_ref_name_the_recent_rows_and_the_view
 /// `reflect` (`ctx.agent.reflect`) and calls nothing else.
 #[test]
 fn the_renderer_is_declared_and_reads_the_plain_reflect() {
-    let src = fantastic_kernel::bundle::Handler::renderer(&crate::WebBundle, &serde_json::Map::new())
-        .expect("a renderer");
+    let src =
+        fantastic_kernel::bundle::Handler::renderer(&crate::WebBundle, &serde_json::Map::new())
+            .expect("a renderer");
     assert!(src.contains("export function mount(ctx)"));
     assert!(src.contains("ctx.agent.reflect()"), "{src}");
     assert!(!src.contains("ctx.agent.call("), "{src}");
@@ -462,9 +463,23 @@ async fn each_request_served_is_published_on_the_agents_inbox() {
     let port = server().await;
     let k = world_named("w_pub", &[base(port)], &format!("127.0.0.1:{port}")).await;
     let mut rx = k.ensure_inbox(&AgentId::from("w_view"));
-    assert!(fantastic_kernel::send::as_operator(k.watch(&AgentId::from("w_pub"), AgentId::from("w_view"))).await.is_none());
-    request_as(&k, "w_pub", json!({"method": "GET", "url": format!("{}/text", base(port))})).await;
-    request_as(&k, "w_pub", json!({"method": "GET", "url": format!("{}/slow", base(port)), "timeout": 0.3})).await;
+    assert!(fantastic_kernel::send::as_operator(
+        k.watch(&AgentId::from("w_pub"), AgentId::from("w_view"))
+    )
+    .await
+    .is_none());
+    request_as(
+        &k,
+        "w_pub",
+        json!({"method": "GET", "url": format!("{}/text", base(port))}),
+    )
+    .await;
+    request_as(
+        &k,
+        "w_pub",
+        json!({"method": "GET", "url": format!("{}/slow", base(port)), "timeout": 0.3}),
+    )
+    .await;
     let mut got = Vec::new();
     while let Ok(Some(it)) = tokio::time::timeout(Duration::from_millis(300), rx.recv()).await {
         if it.payload["type"] == json!("request_served") {
@@ -472,9 +487,17 @@ async fn each_request_served_is_published_on_the_agents_inbox() {
         }
     }
     assert_eq!(got.len(), 2, "{got:?}");
-    assert_eq!((&got[0]["method"], &got[0]["status"]), (&json!("GET"), &json!(200)), "{got:?}");
+    assert_eq!(
+        (&got[0]["method"], &got[0]["status"]),
+        (&json!("GET"), &json!(200)),
+        "{got:?}"
+    );
     assert_eq!(got[0]["host"], json!(format!("127.0.0.1:{port}")));
-    assert_eq!(got[1]["status"], Value::Null, "a request that failed is published too: {got:?}");
+    assert_eq!(
+        got[1]["status"],
+        Value::Null,
+        "a request that failed is published too: {got:?}"
+    );
 }
 
 /// The renderer's pure parts, run in node when it is installed (they are plain JS).

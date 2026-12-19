@@ -67,12 +67,12 @@ impl Handler for Probe {
                 self.0.shut.lock().unwrap().push(id.0.clone());
                 // the shutdown dispatch may still use its tools: a nested send
                 // passes the drain
-                let r = fantastic_kernel::test_support::send_settled(kernel, vec![Item::new(
-                        AgentId::from("kernel"),
-                        json!({"type": "ps"}),
-                    )])
-                    .await
-                    .remove(0);
+                let r = fantastic_kernel::test_support::send_settled(
+                    kernel,
+                    vec![Item::new(AgentId::from("kernel"), json!({"type": "ps"}))],
+                )
+                .await
+                .remove(0);
                 Ok(Some(json!({"wrapped": true, "tools_ok": r.is_completed()})))
             }
             Call::SlowV(_) => {
@@ -116,9 +116,12 @@ async fn call(k: &Arc<Kernel>, target: &str, payload: Value) -> Outcome {
 }
 
 async fn call_named(k: &Arc<Kernel>, target: &str, payload: Value, id: &str) -> Outcome {
-    fantastic_kernel::test_support::send_settled(k, vec![Item::new(AgentId::from(target), payload).with_id(id)])
-        .await
-        .remove(0)
+    fantastic_kernel::test_support::send_settled(
+        k,
+        vec![Item::new(AgentId::from(target), payload).with_id(id)],
+    )
+    .await
+    .remove(0)
 }
 
 fn root_id(k: &Arc<Kernel>) -> String {
@@ -257,25 +260,34 @@ async fn stored_rows_keep_none_and_reduce_bytes_to_a_length() {
     let (k, _) = seeded();
     mk(&k, "probe", json!({})).await;
     with_store(&k, true).await;
-    let out = fantastic_kernel::test_support::send_settled(&k, vec![Item::new(
+    let out = fantastic_kernel::test_support::send_settled(
+        &k,
+        vec![Item::new(
             AgentId::from("probe"),
             json!({"type": "work", "none": null}),
         )
         .with_binary_key("bytes", vec![0, 1, 2])
-        .with_id("kept-whole")])
-        .await
-        .remove(0);
+        .with_id("kept-whole")],
+    )
+    .await
+    .remove(0);
     // an UNNAMED call keeps a `{type, bytes}` digest, the length over the store form (`bytes` as `{len}`)
-    let unnamed = fantastic_kernel::test_support::send_settled(&k, vec![Item::new(
+    let unnamed = fantastic_kernel::test_support::send_settled(
+        &k,
+        vec![Item::new(
             AgentId::from("probe"),
             json!({"type": "work", "none": null}),
         )
-        .with_binary_key("bytes", vec![0, 1, 2])])
-        .await
-        .remove(0);
+        .with_binary_key("bytes", vec![0, 1, 2])],
+    )
+    .await
+    .remove(0);
     k.flush_executions().await;
     let rows = kernel_rows(&k).await;
-    let d = rows.iter().find(|r| r["id"] == json!(pid(&unnamed))).unwrap();
+    let d = rows
+        .iter()
+        .find(|r| r["id"] == json!(pid(&unnamed)))
+        .unwrap();
     assert_eq!(
         d["payload"],
         json!({"type": "work", "bytes": r#"{"type": "work", "none": null, "bytes": {"len": 3}}"#.len()})
@@ -632,7 +644,9 @@ async fn the_kernels_store_is_pruned_to_its_window() {
     let rows = kernel_rows(&k).await;
     let calls: Vec<&Value> = rows
         .iter()
-        .filter(|r| r["kind"] == json!("call") && r.get("internal").is_none() && r["verb"] != json!("dump"))
+        .filter(|r| {
+            r["kind"] == json!("call") && r.get("internal").is_none() && r["verb"] != json!("dump")
+        })
         .collect();
     let ids: Vec<i64> = calls.iter().map(|r| r["id"].as_i64().unwrap()).collect();
     assert!(
@@ -681,7 +695,11 @@ impl Handler for FlakyStore {
     fn verbs(&self) -> &'static [fantastic_kernel::Verb] {
         self.inner.verbs()
     }
-    fn dynamic_verbs(&self, agent: &fantastic_kernel::Agent, kernel: &fantastic_kernel::Kernel) -> Vec<fantastic_kernel::DynVerb> {
+    fn dynamic_verbs(
+        &self,
+        agent: &fantastic_kernel::Agent,
+        kernel: &fantastic_kernel::Kernel,
+    ) -> Vec<fantastic_kernel::DynVerb> {
         self.inner.dynamic_verbs(agent, kernel)
     }
     fn record(&self) -> &'static fantastic_kernel::RecordDecl {

@@ -117,16 +117,24 @@ impl Handler for Relay {
             return Ok(Some(json!({"id": id.as_str(), "sentence": "a leg"})));
         };
         let item = Item::new(AgentId::from(r.to.as_str()), r.inner);
-        Ok(Some(fantastic_kernel::test_support::settled(&Arc::clone(k), vec![item]).await.remove(0).result))
+        Ok(Some(
+            fantastic_kernel::test_support::settled(&Arc::clone(k), vec![item])
+                .await
+                .remove(0)
+                .result,
+        ))
     }
 }
 
 /// The shell: a send from outside every agent (ungated).
 async fn op(k: &Arc<Kernel>, target: &str, payload: Value) -> Value {
-    fantastic_kernel::test_support::send_settled(&Arc::clone(k), vec![Item::new(AgentId::from(target), payload)])
-        .await
-        .remove(0)
-        .result
+    fantastic_kernel::test_support::send_settled(
+        &Arc::clone(k),
+        vec![Item::new(AgentId::from(target), payload)],
+    )
+    .await
+    .remove(0)
+    .result
 }
 
 /// What a TAB does: its call reaches the leg, which sends it on to `user`.
@@ -162,7 +170,11 @@ async fn setup() -> Arc<Kernel> {
         p
     };
     // the main canvas is the one the root names (#1125), not a flag on a canvas
-    fantastic_kernel::test_support::update(&k, &AgentId::from(root.as_str()), serde_json::Map::from_iter([("canvas_id".to_string(), json!("main"))]));
+    fantastic_kernel::test_support::update(
+        &k,
+        &AgentId::from(root.as_str()),
+        serde_json::Map::from_iter([("canvas_id".to_string(), json!("main"))]),
+    );
     for p in [
         mk(
             "leg",
@@ -170,12 +182,7 @@ async fn setup() -> Arc<Kernel> {
             "relay.tools",
             json!({"can": {"user": {"call": ["*"]}}}),
         ),
-        mk(
-            "echo",
-            &root,
-            "echo.tools",
-            json!({}),
-        ),
+        mk("echo", &root, "echo.tools", json!({})),
         mk(
             "user",
             &root,
@@ -204,7 +211,11 @@ async fn around_answers_the_cells_of_a_canvas_near_a_point_nearest_first() {
             .collect()
     };
     // the main canvas by default: the cells within the radius, nearest first, hidden ones too
-    let r = tab(&k, json!({"type": "around", "x": 102, "y": 25, "radius": 10})).await;
+    let r = tab(
+        &k,
+        json!({"type": "around", "x": 102, "y": 25, "radius": 10}),
+    )
+    .await;
     assert_eq!(r["canvas"], "main", "{r}");
     assert_eq!(ids(&r), vec!["hidden_one", "near"], "{r}");
     assert_eq!(
@@ -214,23 +225,59 @@ async fn around_answers_the_cells_of_a_canvas_near_a_point_nearest_first() {
         "{r}"
     );
     // a canvas named: its own cells
-    let r = tab(&k, json!({"type": "around", "canvas": "side", "x": 520, "y": 520, "radius": 1})).await;
+    let r = tab(
+        &k,
+        json!({"type": "around", "canvas": "side", "x": 520, "y": 520, "radius": 1}),
+    )
+    .await;
     assert_eq!(r["canvas"], "side", "{r}");
     assert_eq!(ids(&r), vec!["far"], "{r}");
     // #1125: the main canvas is the one the root names: another id named is followed
     let root = AgentId::from(k.root().unwrap().id.0.as_str());
-    fantastic_kernel::test_support::update(&k, &root, serde_json::Map::from_iter([("canvas_id".to_string(), json!("side"))]));
-    let r = tab(&k, json!({"type": "around", "x": 520, "y": 520, "radius": 1})).await;
-    assert_eq!((r["canvas"].as_str(), ids(&r)), (Some("side"), vec!["far".to_string()]), "{r}");
-    fantastic_kernel::test_support::update(&k, &root, serde_json::Map::from_iter([("canvas_id".to_string(), json!("main"))]));
+    fantastic_kernel::test_support::update(
+        &k,
+        &root,
+        serde_json::Map::from_iter([("canvas_id".to_string(), json!("side"))]),
+    );
+    let r = tab(
+        &k,
+        json!({"type": "around", "x": 520, "y": 520, "radius": 1}),
+    )
+    .await;
+    assert_eq!(
+        (r["canvas"].as_str(), ids(&r)),
+        (Some("side"), vec!["far".to_string()]),
+        "{r}"
+    );
+    fantastic_kernel::test_support::update(
+        &k,
+        &root,
+        serde_json::Map::from_iter([("canvas_id".to_string(), json!("main"))]),
+    );
     // nothing near: no member
-    let r = tab(&k, json!({"type": "around", "x": 5000, "y": 5000, "radius": 5})).await;
+    let r = tab(
+        &k,
+        json!({"type": "around", "x": 5000, "y": 5000, "radius": 5}),
+    )
+    .await;
     assert_eq!(r["members"], json!([]), "{r}");
     // an agent that is no canvas answers its refusal
-    let r = tab(&k, json!({"type": "around", "canvas": "echo", "x": 0, "y": 0, "radius": 5})).await;
+    let r = tab(
+        &k,
+        json!({"type": "around", "canvas": "echo", "x": 0, "y": 0, "radius": 5}),
+    )
+    .await;
     assert!(r.get("error").is_some(), "{r}");
-    let r = tab(&k, json!({"type": "around", "theme": "mobile", "x": 50, "y": 25, "radius": 10})).await;
-    assert_eq!((r["reason"].as_str(), r["arg"].as_str()), (Some("bad_arg"), Some("theme")), "an unknown argument is refused: {r}");
+    let r = tab(
+        &k,
+        json!({"type": "around", "theme": "mobile", "x": 50, "y": 25, "radius": 10}),
+    )
+    .await;
+    assert_eq!(
+        (r["reason"].as_str(), r["arg"].as_str()),
+        (Some("bad_arg"), Some("theme")),
+        "an unknown argument is refused: {r}"
+    );
     let r = tab(&k, json!({"type": "around", "x": "a", "y": 0, "radius": 5})).await;
     assert_eq!(r["reason"], "bad_arg", "{r}");
 }
@@ -258,12 +305,21 @@ async fn every_verb_of_user_is_checked_by_its_declaration() {
     let k = setup().await;
     let r = op(&k, "user", json!({"type": "zzz_nope"})).await;
     assert_eq!(r["reason"], "unhandled", "{r}");
-    for v in fantastic_user::verbs::VERBS.iter().map(|v| v.name).chain(["reflect"]) {
+    for v in fantastic_user::verbs::VERBS
+        .iter()
+        .map(|v| v.name)
+        .chain(["reflect"])
+    {
         assert!(r["error"].as_str().unwrap().contains(v), "{v} in {r}");
     }
     for v in fantastic_user::verbs::VERBS {
         let r = op(&k, "user", json!({"type": v.name, "zzz_unknown": 1})).await;
-        assert_eq!(why(&r), (Some("bad_arg"), Some("zzz_unknown")), "{}: {r}", v.name);
+        assert_eq!(
+            why(&r),
+            (Some("bad_arg"), Some("zzz_unknown")),
+            "{}: {r}",
+            v.name
+        );
     }
     // a verb's required argument missing is refused by its name
     for v in fantastic_user::verbs::VERBS {
@@ -277,29 +333,51 @@ async fn every_verb_of_user_is_checked_by_its_declaration() {
         }
         let r = op(&k, "user", json!({"type": v.name})).await;
         assert_eq!(r["reason"], "missing_arg", "{}: {r}", v.name);
-        assert!(required.iter().any(|n| r["arg"] == json!(n)), "{}: {r}", v.name);
+        assert!(
+            required.iter().any(|n| r["arg"] == json!(n)),
+            "{}: {r}",
+            v.name
+        );
     }
     // wrongly typed, never coerced
     for (p, arg) in [
-        (json!({"type": "around", "x": 1, "y": 2, "radius": 0}), "radius"),
-        (json!({"type": "around", "x": 1, "y": 2, "radius": 5, "canvas": 3}), "canvas"),
-        (json!({"type": "inquiry", "text": "q", "kind": "poll", "reply_client_id": "t1"}), "kind"),
+        (
+            json!({"type": "around", "x": 1, "y": 2, "radius": 0}),
+            "radius",
+        ),
+        (
+            json!({"type": "around", "x": 1, "y": 2, "radius": 5, "canvas": 3}),
+            "canvas",
+        ),
+        (
+            json!({"type": "inquiry", "text": "q", "kind": "poll", "reply_client_id": "t1"}),
+            "kind",
+        ),
         (json!({"type": "inquiries", "asker": 3}), "asker"),
-        (json!({"type": "answer_inquiry", "re": 1, "answer": 3}), "answer"),
-        (json!({"type": "answer_inquiry", "re": 1, "answer": ""}), "answer"),
+        (
+            json!({"type": "answer_inquiry", "re": 1, "answer": 3}),
+            "answer",
+        ),
+        (
+            json!({"type": "answer_inquiry", "re": 1, "answer": ""}),
+            "answer",
+        ),
     ] {
         let r = op(&k, "user", p.clone()).await;
         assert_eq!(why(&r), (Some("bad_arg"), Some(arg)), "{p}: {r}");
     }
     // the record declares no field of the caller's
     let root = k.root().unwrap().id.0.clone();
-    for p in [
-        json!({"type": "update_agent", "id": "user", "stray": 1}),
-    ] {
+    for p in [json!({"type": "update_agent", "id": "user", "stray": 1})] {
         let r = op(&k, &root, p.clone()).await;
         assert_eq!(r["reason"], "bad_arg", "{p}: {r}");
     }
     // an answer to a question nobody asked is not found
-    let r = op(&k, "user", json!({"type": "answer_inquiry", "re": 99, "answer": "yes"})).await;
+    let r = op(
+        &k,
+        "user",
+        json!({"type": "answer_inquiry", "re": 99, "answer": "yes"}),
+    )
+    .await;
     assert_eq!(r["reason"], "not_found", "{r}");
 }

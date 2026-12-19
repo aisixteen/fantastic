@@ -87,13 +87,17 @@ pub fn channel_watch(state: &Path) -> std::io::Result<std::path::PathBuf> {
 /// The kernel's MCP channel on `state`.
 #[cfg(unix)]
 async fn connect(state: &Path) -> std::io::Result<Box<dyn Duplex>> {
-    Ok(Box::new(tokio::net::UnixStream::connect(channel(state, "mcp.sock")).await?))
+    Ok(Box::new(
+        tokio::net::UnixStream::connect(channel(state, "mcp.sock")).await?,
+    ))
 }
 
 /// The kernel's MCP channel on `state`.
 #[cfg(windows)]
 async fn connect(state: &Path) -> std::io::Result<Box<dyn Duplex>> {
-    Ok(Box::new(tokio::net::windows::named_pipe::ClientOptions::new().open(channel(state, "mcp.sock"))?))
+    Ok(Box::new(
+        tokio::net::windows::named_pipe::ClientOptions::new().open(channel(state, "mcp.sock"))?,
+    ))
 }
 
 /// One MCP client session; the deadline bounds every read (a hang guard, it fails).
@@ -116,12 +120,19 @@ impl Session {
         let sock = tokio::time::timeout(bound, connect(state))
             .await
             .map_err(|_| "connecting to the kernel's channel timed out")??;
-        let mut s = Self { sock, buf: Vec::new(), deadline: Instant::now() + bound, next_id: 2, early: Vec::new() };
+        let mut s = Self {
+            sock,
+            buf: Vec::new(),
+            deadline: Instant::now() + bound,
+            next_id: 2,
+            early: Vec::new(),
+        };
         s.write(&json!({"jsonrpc": "2.0", "id": 1, "method": "initialize",
                         "params": {"protocolVersion": "2025-11-25", "capabilities": {},
                                    "clientInfo": {"name": "e2e", "version": "0"}}}))
             .await?;
-        s.write(&json!({"jsonrpc": "2.0", "method": "notifications/initialized"})).await?;
+        s.write(&json!({"jsonrpc": "2.0", "method": "notifications/initialized"}))
+            .await?;
         Ok(s)
     }
 
@@ -152,7 +163,9 @@ impl Session {
         }
         let at = self.buf.iter().position(|b| *b == b'\n').unwrap_or(0);
         let line: Vec<u8> = self.buf.drain(..=at).collect();
-        Ok(Some(serde_json::from_slice(&line[..line.len() - 1]).unwrap_or_else(|_| json!({}))))
+        Ok(Some(
+            serde_json::from_slice(&line[..line.len() - 1]).unwrap_or_else(|_| json!({})),
+        ))
     }
 
     /// The tool call's ACK: `{pid, status: accepted}`, or `{error}` with the tool's text.
@@ -162,7 +175,11 @@ impl Session {
     pub async fn send(&mut self, items: Value, tool: &str) -> crate::Result<Value> {
         let rid = self.next_id;
         self.next_id += 1;
-        let args = if tool == "send" { json!({"items": items}) } else { items[0].clone() };
+        let args = if tool == "send" {
+            json!({"items": items})
+        } else {
+            items[0].clone()
+        };
         self.write(&json!({"jsonrpc": "2.0", "id": rid, "method": "tools/call",
                            "params": {"name": tool, "arguments": args}}))
             .await?;
@@ -177,7 +194,10 @@ impl Session {
             if msg.get("error").is_some() {
                 return Ok(json!({"error": msg["error"].to_string()}));
             }
-            let text = msg["result"]["content"][0]["text"].as_str().unwrap_or("").to_string();
+            let text = msg["result"]["content"][0]["text"]
+                .as_str()
+                .unwrap_or("")
+                .to_string();
             return Ok(match serde_json::from_str::<Value>(&text) {
                 Ok(ack) if ack.is_object() => ack,
                 _ => json!({"error": text}),
@@ -199,7 +219,9 @@ impl Session {
                 return Ok(msg["params"].clone());
             }
         }
-        Ok(json!({"status": "lost", "data": {"error": "the kernel closed the channel before the call settled"}}))
+        Ok(
+            json!({"status": "lost", "data": {"error": "the kernel closed the channel before the call settled"}}),
+        )
     }
 }
 
@@ -211,17 +233,24 @@ pub async fn call_settled(state: &Path, target: &str, payload: Value, timeout: f
         Err(e) => return json!({"error": format!("{e}")}),
     };
     let run = async {
-        let ack = s.send(json!([{"target": target, "payload": payload}]), "send").await?;
+        let ack = s
+            .send(json!([{"target": target, "payload": payload}]), "send")
+            .await?;
         if ack["status"] != "accepted" {
-            return Ok::<Value, crate::Error>(json!({"error": ack.get("error").map_or_else(|| ack.to_string(), |e| e.as_str().map_or_else(|| e.to_string(), str::to_string))}));
+            return Ok::<Value, crate::Error>(
+                json!({"error": ack.get("error").map_or_else(|| ack.to_string(), |e| e.as_str().map_or_else(|| e.to_string(), str::to_string))}),
+            );
         }
         let p = s.settle(ack["pid"].as_i64().unwrap_or(-1)).await?;
-        Ok(match p["data"]["outcomes"].as_array().and_then(|r| r.first()) {
-            Some(row) => row.clone(),
-            None => json!({"error": p.to_string()}),
-        })
+        Ok(
+            match p["data"]["outcomes"].as_array().and_then(|r| r.first()) {
+                Some(row) => row.clone(),
+                None => json!({"error": p.to_string()}),
+            },
+        )
     };
-    run.await.unwrap_or_else(|e| json!({"error": format!("{e}")}))
+    run.await
+        .unwrap_or_else(|e| json!({"error": format!("{e}")}))
 }
 
 /// The item's `result` (`{}` when it has none), or `{error}`: what a probe reads.

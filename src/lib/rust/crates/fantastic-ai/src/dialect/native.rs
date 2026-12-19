@@ -6,7 +6,8 @@
 use crate::grammar::Grammar;
 
 /// The thought tags of the bundled templates: (opener, closer).
-pub(super) const THOUGHT_TAGS: [(&str, &str); 2] = [("<think>", "</think>"), ("<mm:think>", "</mm:think>")];
+pub(super) const THOUGHT_TAGS: [(&str, &str); 2] =
+    [("<think>", "</think>"), ("<mm:think>", "</mm:think>")];
 
 /// The native dialects' call blocks (opener, closer).
 const NATIVE: [(&str, &str); 8] = [
@@ -24,7 +25,9 @@ const NATIVE: [(&str, &str); 8] = [
 /// twin's, in the grammar `g`, then the native dialects'. A think closer inside one is a
 /// value's text, never a thought's end ([`crate::think::stray_end`]).
 pub(crate) fn native_blocks(g: &Grammar) -> Vec<(&str, &str)> {
-    std::iter::once((g.call_open(), g.call_close())).chain(NATIVE).collect()
+    std::iter::once((g.call_open(), g.call_close()))
+        .chain(NATIVE)
+        .collect()
 }
 
 /// The openers of every marker the active form reads as a wrapper: its call blocks, its

@@ -113,12 +113,23 @@ fn scoped_path(call: &verbs::Call) -> Option<&str> {
 impl FileBundle {
     /// Let go of every watch `view` holds on its bridge.
     fn release_holds(&self, kernel: &Arc<Kernel>, view: &Arc<fantastic_kernel::Agent>) {
-        let Some(bridge) = view.record().meta.get("bridge").and_then(Value::as_str).map(str::to_string) else {
+        let Some(bridge) = view
+            .record()
+            .meta
+            .get("bridge")
+            .and_then(Value::as_str)
+            .map(str::to_string)
+        else {
             return;
         };
-        let Some(b) = kernel.resolve_target(&bridge) else { return };
-        let Ok(root) = clamp_root(&b.record().meta, kernel, &b.root_path) else { return };
-        self.watch.release_holder(&AgentId::from(bridge.as_str()), view, &root, kernel);
+        let Some(b) = kernel.resolve_target(&bridge) else {
+            return;
+        };
+        let Ok(root) = clamp_root(&b.record().meta, kernel, &b.root_path) else {
+            return;
+        };
+        self.watch
+            .release_holder(&AgentId::from(bridge.as_str()), view, &root, kernel);
     }
 }
 
@@ -149,7 +160,11 @@ impl Handler for FileBundle {
 
     /// A VIEW answers verbs of its own beside the bridge's (`watch`, for a folder
     /// `reveal`, and `kernel_reflect`); every other record has none.
-    fn dynamic_verbs(&self, agent: &fantastic_kernel::Agent, _kernel: &fantastic_kernel::Kernel) -> Vec<fantastic_kernel::DynVerb> {
+    fn dynamic_verbs(
+        &self,
+        agent: &fantastic_kernel::Agent,
+        _kernel: &fantastic_kernel::Kernel,
+    ) -> Vec<fantastic_kernel::DynVerb> {
         views::dynamic_verbs(&agent.record().meta)
     }
 
@@ -218,7 +233,8 @@ impl Handler for FileBundle {
         // A bridge reads and writes the file a call NAMES (only a view has a file of its own).
         if matches!(
             &call,
-            Call::Read(verbs::Read { path: None, .. }) | Call::Write(verbs::Write { path: None, .. })
+            Call::Read(verbs::Read { path: None, .. })
+                | Call::Write(verbs::Write { path: None, .. })
         ) {
             return Ok((Some(rf::missing(verb, "path")), None));
         }
@@ -236,8 +252,16 @@ impl Handler for FileBundle {
             Call::Reflect(_) => reflect_reply(agent_id, &meta, &root),
             Call::OpenView(a) => views::open_view_verb(kernel, &meta, agent_id, a).await,
             Call::Read(_) | Call::Write(_) | Call::Edit(_) | Call::Append(_) | Call::Undo(_) => {
-                text::dispatch(&self.text, &agent_id.0, &meta, &root, &call, chunk, readonly)
-                    .await
+                text::dispatch(
+                    &self.text,
+                    &agent_id.0,
+                    &meta,
+                    &root,
+                    &call,
+                    chunk,
+                    readonly,
+                )
+                .await
             }
             // The PUMP coordinates a SOURCE→SINK copy by id; it never touches
             // bytes/root itself, so it rides without a clamp.
@@ -301,7 +325,8 @@ impl Handler for FileBundle {
     /// The bridge is going away — its undo slots and its disk watch go with it. A
     /// VIEW going away ends its own relay and lets go of its bridge's watch.
     async fn on_delete(&self, agent_id: &AgentId, kernel: &Arc<Kernel>) -> Result<(), BundleError> {
-        let view = kernel.resolve_target(agent_id.as_str())
+        let view = kernel
+            .resolve_target(agent_id.as_str())
             .filter(|a| a.record().meta.get("view").is_some());
         if let Some(view) = view {
             views::stop(kernel, &self.views, &view).await;
@@ -580,8 +605,10 @@ impl Pumping {
         } else {
             fantastic_kernel::Status::Completed
         };
-        self.kernel
-            .settle_deferred(self.d.pid(), fantastic_kernel::Outcome::new(Some(self.d.pid()), status, v));
+        self.kernel.settle_deferred(
+            self.d.pid(),
+            fantastic_kernel::Outcome::new(Some(self.d.pid()), status, v),
+        );
     }
 }
 
@@ -671,7 +698,8 @@ fn pump_wrote(mut p: Pumping, rmeta: Value, wmeta: Value) -> PumpStep {
         let next = rmeta.get("next_offset").and_then(Value::as_u64);
         if rmeta.get("eof").and_then(Value::as_bool) == Some(true) {
             p.offset = next.unwrap_or(p.offset);
-            let v = json!({"source": p.spath, "sink": p.dpath, "bytes": p.offset, "chunks": p.chunks});
+            let v =
+                json!({"source": p.spath, "sink": p.dpath, "bytes": p.offset, "chunks": p.chunks});
             return p.done(v);
         }
         match next {
@@ -762,7 +790,9 @@ pub(crate) fn is_state_path(norm_path: &str) -> bool {
 /// Is `path` a directory on the way to an exposed path? (`list` shows it.)
 fn leads_to(allow: &[String], path: &str) -> bool {
     let Some(p) = norm(path) else { return false };
-    !is_state_path(&p) && !allow.is_empty() && (p == "." || allow.iter().any(|s| s.starts_with(&format!("{p}/"))))
+    !is_state_path(&p)
+        && !allow.is_empty()
+        && (p == "." || allow.iter().any(|s| s.starts_with(&format!("{p}/"))))
 }
 
 /// Where `path` actually LANDS (symlinks followed) must be under the RESOLVED
@@ -924,15 +954,9 @@ fn reflect_reply(
     };
     let mut out = Map::new();
     out.insert("id".to_string(), json!(agent_id.as_str()));
-    out.insert(
-        "sentence".to_string(),
-        json!(MAN),
-    );
+    out.insert("sentence".to_string(), json!(MAN));
     out.insert("root".to_string(), json!(root_display));
-    out.insert(
-        "readonly".to_string(),
-        json!(readonly_flag(meta)),
-    );
+    out.insert("readonly".to_string(), json!(readonly_flag(meta)));
     out.insert("allow_count".to_string(), json!(allow_list(meta).len()));
     out.insert("edit_grammar".to_string(), json!(EDIT_GRAMMAR));
     out.insert("compose".to_string(), json!(COMPOSE));
@@ -1036,7 +1060,10 @@ fn delete_reply(root: &Result<PathBuf, String>, a: &verbs::Delete, readonly: boo
         Err(e) => return e,
     };
     // `exists` follows symlinks — a DANGLING link is still a deletable name.
-    match (fantastic_fs::exists(root, path_str), fantastic_fs::is_symlink(root, path_str)) {
+    match (
+        fantastic_fs::exists(root, path_str),
+        fantastic_fs::is_symlink(root, path_str),
+    ) {
         (Ok(false), Ok(false)) => {
             let mut v = rf::refusal(
                 rf::NOT_FOUND,
@@ -1115,23 +1142,23 @@ fn args<T: serde::de::DeserializeOwned>(v: Value) -> T {
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
+mod tests_clamp;
+#[cfg(test)]
 mod tests_path_gate;
 #[cfg(test)]
 mod tests_paths;
 #[cfg(test)]
 mod tests_pump_identity;
 #[cfg(test)]
+mod tests_ratatui;
+#[cfg(test)]
 mod tests_text;
 #[cfg(test)]
 mod tests_views;
 #[cfg(test)]
-mod tests_ratatui;
-#[cfg(test)]
 mod tests_watch;
 #[cfg(test)]
 mod tests_watch_missing;
-#[cfg(test)]
-mod tests_clamp;
 
 /// The descriptions of this crate's verb and record schemas, by key (#760).
 pub(crate) static SCHEMA_TEXTS: fantastic_kernel::texts::Texts =

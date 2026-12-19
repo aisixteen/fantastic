@@ -6,8 +6,8 @@
 //! Now every `send` is acked once its message is stored, and a peer answers with its own
 //! `send` back, `re` naming the question's `msg`.
 
-use crate::grammar::Grammar;
 use super::*;
+use crate::grammar::Grammar;
 
 const DONE: &str = "{\"name\":\"done\",\"arguments\":{}}";
 
@@ -17,10 +17,13 @@ fn send_call(target: &str, text: &str, re: Option<&str>) -> String {
     if let Some(r) = re {
         routing["re"] = json!(r.parse::<i64>().expect("a message id"));
     }
-    crate::dialect::render_one(Grammar::shipped(), &crate::dialect::Call {
-        name: "send".into(),
-        arguments: json!({"routing": routing, "payload": {"type": "send", "text": text}}),
-    })
+    crate::dialect::render_one(
+        Grammar::shipped(),
+        &crate::dialect::Call {
+            name: "send".into(),
+            arguments: json!({"routing": routing, "payload": {"type": "send", "text": text}}),
+        },
+    )
 }
 
 /// `n` AI peers in one kernel, each with its own leg and a line on every other.
@@ -45,13 +48,16 @@ async fn peers(tmp: &TempDir, tag: &str, n: usize) -> (Arc<Kernel>, Vec<AgentId>
                 can[other.as_str()] = json!({"call": ["*"]});
             }
         }
-        let r = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+        let r = fantastic_kernel::test_support::send_settled(
+            &kernel,
+            vec![Item::new(
                 AgentId::from("kernel_state"),
                 json!({"type": "update_agent", "id": me.as_str(), "can": can}),
-            )])
-            .await
-            .remove(0)
-            .result;
+            )],
+        )
+        .await
+        .remove(0)
+        .result;
         assert!(r.get("error").is_none(), "{r}");
     }
     (kernel, ids)
@@ -68,7 +74,9 @@ fn ring_model(me: &str, next: &str) -> Responder {
         let mut calls = String::new();
         let mut seen = done_with.lock().unwrap();
         for m in msgs.iter().filter(|m| m["role"] == "user") {
-            let f = m["content"].as_str().map_or_else(|| m["content"].to_string(), str::to_string);
+            let f = m["content"]
+                .as_str()
+                .map_or_else(|| m["content"].to_string(), str::to_string);
             if f.contains("KICK") && seen.insert("KICK".into()) {
                 calls.push_str(&send_call(&next, &format!("QUESTION from {me}"), None));
             }
@@ -78,9 +86,15 @@ fn ring_model(me: &str, next: &str) -> Responder {
                 };
                 let mut parts = head.split(" \u{b7} ");
                 let from = parts.next().unwrap_or_default().to_string();
-                let msg = parts.find_map(|p| p.strip_prefix("msg ")).map(str::to_string);
+                let msg = parts
+                    .find_map(|p| p.strip_prefix("msg "))
+                    .map(str::to_string);
                 if seen.insert(format!("{from}/{msg:?}")) {
-                    calls.push_str(&send_call(&from, &format!("ANSWER from {me}"), msg.as_deref()));
+                    calls.push_str(&send_call(
+                        &from,
+                        &format!("ANSWER from {me}"),
+                        msg.as_deref(),
+                    ));
                 }
             }
         }
@@ -94,7 +108,9 @@ async fn answer_with(kernel: &Arc<Kernel>, agent: &AgentId, needle: &str) -> Opt
         .await
         .expect("history")
         .iter()
-        .find(|r| r["role"] == "assistant" && r["content"].as_str().is_some_and(|c| c.contains(needle)))
+        .find(|r| {
+            r["role"] == "assistant" && r["content"].as_str().is_some_and(|c| c.contains(needle))
+        })
         .and_then(|r| r["id"].as_i64())
 }
 
@@ -104,27 +120,45 @@ async fn answer_with(kernel: &Arc<Kernel>, agent: &AgentId, needle: &str) -> Opt
 async fn ring(tag: &str, n: usize) {
     let tmp = TempDir::new().unwrap();
     let (kernel, ids) = peers(&tmp, tag, n).await;
-    let scripts: Vec<Arc<MockScript>> = ids.iter().map(|id| script(id, vec![], Duration::ZERO)).collect();
+    let scripts: Vec<Arc<MockScript>> = ids
+        .iter()
+        .map(|id| script(id, vec![], Duration::ZERO))
+        .collect();
     for (i, s) in scripts.iter().enumerate() {
         let next = &ids[(i + 1) % n];
         *s.responder.lock().unwrap() = Some(ring_model(ids[i].as_str(), next.as_str()));
     }
     for id in &ids {
-        let ack = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(id.clone(), json!({"type": "send", "text": "KICK", "client_id": "ring"}))])
-            .await
-            .remove(0)
-            .result;
+        let ack = fantastic_kernel::test_support::send_settled(
+            &kernel,
+            vec![Item::new(
+                id.clone(),
+                json!({"type": "send", "text": "KICK", "client_id": "ring"}),
+            )],
+        )
+        .await
+        .remove(0)
+        .result;
         assert_eq!(ack["accepted"], json!(true), "{ack}");
     }
     // EVENT-DRIVEN: quiet is woken by the agents' lives, never a clock; its bound only
     // FAILS a hang (a peer waiting on a peer would never go quiet before its ceiling)
-    assert!(settle(&kernel).await, "the ring never went quiet: a peer waited on a peer");
+    assert!(
+        settle(&kernel).await,
+        "the ring never went quiet: a peer waited on a peer"
+    );
     // NO CEILING HIT: no call of the ring ended a dead letter (a wait that ran into a
     // deadline settles `timed_out`), read from each peer's own ledger
     for id in &ids {
         let l = fantastic_kernel::test_support::as_agent(
             id.clone(),
-            fantastic_kernel::test_support::settled(&kernel, vec![Item::new(AgentId::from("kernel"), json!({"type": "ledger"}))]),
+            fantastic_kernel::test_support::settled(
+                &kernel,
+                vec![Item::new(
+                    AgentId::from("kernel"),
+                    json!({"type": "ledger"}),
+                )],
+            ),
         )
         .await
         .remove(0)
@@ -133,13 +167,23 @@ async fn ring(tag: &str, n: usize) {
             .as_array()
             .unwrap_or_else(|| panic!("{id}: the ledger: {l}"))
             .iter()
-            .filter(|e| matches!(e["status"].as_str(), Some("failed" | "timed_out" | "cancelled")))
+            .filter(|e| {
+                matches!(
+                    e["status"].as_str(),
+                    Some("failed" | "timed_out" | "cancelled")
+                )
+            })
             .collect();
-        assert!(dead.is_empty(), "{id}: a call of the ring ended a dead letter: {dead:#?}");
+        assert!(
+            dead.is_empty(),
+            "{id}: a call of the ring ended a dead letter: {dead:#?}"
+        );
     }
     for (i, me) in ids.iter().enumerate() {
         let next = &ids[(i + 1) % n];
-        let asked = answer_with(&kernel, me, "QUESTION from").await.expect("the question");
+        let asked = answer_with(&kernel, me, "QUESTION from")
+            .await
+            .expect("the question");
         let got: Vec<String> = history_of(&kernel, me)
             .await
             .expect("history")
@@ -151,7 +195,8 @@ async fn ring(tag: &str, n: usize) {
         let all = history_of(&kernel, me).await.expect("history");
         assert_eq!(got.len(), 1, "{me}: its answer, once: {got:?}\n{all:#?}");
         assert!(
-            got[0].starts_with(&format!("[from {next} \u{b7} msg ")) && got[0].contains(&format!(" \u{b7} re {asked}")),
+            got[0].starts_with(&format!("[from {next} \u{b7} msg "))
+                && got[0].contains(&format!(" \u{b7} re {asked}")),
             "{me}: the answer names the question it answers: {}",
             got[0]
         );
@@ -165,10 +210,13 @@ async fn ring(tag: &str, n: usize) {
         assert!((2..=3).contains(&passes), "{me}: {passes} passes");
         assert_eq!(passes, answers, "{me}: one answer row per pass");
     }
-    let table = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(AgentId::from("kernel"), json!({"type": "ps"}))])
-        .await
-        .remove(0)
-        .result;
+    let table = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(AgentId::from("kernel"), json!({"type": "ps"}))],
+    )
+    .await
+    .remove(0)
+    .result;
     let left: Vec<&Value> = table["tasks"]
         .as_array()
         .expect("tasks")
@@ -196,16 +244,41 @@ async fn an_answer_with_re_lands_as_a_message_on_the_asker() {
     let tmp = TempDir::new().unwrap();
     let (kernel, ids) = peers(&tmp, "re", 2).await;
     let (a, b) = (&ids[0], &ids[1]);
-    let sa = script(a, vec![pass(format!("{}{DONE}", send_call(b.as_str(), "QUESTION from a", None))), pass(DONE)], Duration::ZERO);
+    let sa = script(
+        a,
+        vec![
+            pass(format!(
+                "{}{DONE}",
+                send_call(b.as_str(), "QUESTION from a", None)
+            )),
+            pass(DONE),
+        ],
+        Duration::ZERO,
+    );
     let sb = script(b, vec![], Duration::ZERO);
     *sb.responder.lock().unwrap() = Some(ring_model(b.as_str(), a.as_str()));
-    let _ = crate::tests::settled(&kernel, fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(a.clone(), json!({"type": "send", "client_id": "cli", "text": "go"}))])).await;
+    let _ = crate::tests::settled(
+        &kernel,
+        fantastic_kernel::test_support::send_settled(
+            &kernel,
+            vec![Item::new(
+                a.clone(),
+                json!({"type": "send", "client_id": "cli", "text": "go"}),
+            )],
+        ),
+    )
+    .await;
     assert_eq!(sa.passes_served(), 2, "the answer woke the asker once");
-    let asked = answer_with(&kernel, a, "QUESTION from a").await.expect("the question");
+    let asked = answer_with(&kernel, a, "QUESTION from a")
+        .await
+        .expect("the question");
     // the answer is in the asker's next request: after its answer, or above it with the
     // notice when it landed while that pass worked
     let read = Value::Array(sa.request_messages(1)).to_string();
-    assert!(read.contains(&format!("re {asked}")) && read.contains(&format!("ANSWER from {b}")), "{read}");
+    assert!(
+        read.contains(&format!("re {asked}")) && read.contains(&format!("ANSWER from {b}")),
+        "{read}"
+    );
 }
 
 /// THE ACK OF A MESSAGE TO AN AI IS STORED AND WAKES NOTHING (Q2): the sender's next
@@ -215,13 +288,35 @@ async fn an_ack_only_reply_is_stored_and_wakes_nothing() {
     let tmp = TempDir::new().unwrap();
     let (kernel, ids) = peers(&tmp, "ack", 2).await;
     let (a, b) = (&ids[0], &ids[1]);
-    let sa = script(a, vec![pass(format!("{}{DONE}", send_call(b.as_str(), "fyi", None)))], Duration::ZERO);
+    let sa = script(
+        a,
+        vec![pass(format!(
+            "{}{DONE}",
+            send_call(b.as_str(), "fyi", None)
+        ))],
+        Duration::ZERO,
+    );
     let _sb = script(b, vec![pass(DONE)], Duration::ZERO);
-    let _ = crate::tests::settled(&kernel, fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(a.clone(), json!({"type": "send", "client_id": "cli", "text": "go"}))])).await;
+    let _ = crate::tests::settled(
+        &kernel,
+        fantastic_kernel::test_support::send_settled(
+            &kernel,
+            vec![Item::new(
+                a.clone(),
+                json!({"type": "send", "client_id": "cli", "text": "go"}),
+            )],
+        ),
+    )
+    .await;
     assert_eq!(sa.passes_served(), 1, "an ack woke a pass");
     let replies = reply_rows(&kernel, a).await;
     assert_eq!(replies.len(), 1, "{replies:#?}");
-    assert!(replies[0].contains(&format!("{b} send")) && crate::tests::has(&replies[0], "\"accepted\":true"), "{}", replies[0]);
+    assert!(
+        replies[0].contains(&format!("{b} send"))
+            && crate::tests::has(&replies[0], "\"accepted\":true"),
+        "{}",
+        replies[0]
+    );
 }
 
 /// A REFUSED send wakes the sender (Q2): a refusal is news the model must read.
@@ -232,16 +327,40 @@ async fn a_refused_send_in_a_batch_wakes() {
     let a = &ids[0];
     // `stranger` is an agent `a` holds no line on; a sibling under a parent `a` holds a
     // line on, so the refusal is named (`not_allowed`)
-    let stranger = add_backend(&kernel, &format!("{}_stranger", id_for(&tmp, "refused")), "nobody").await;
+    let stranger = add_backend(
+        &kernel,
+        &format!("{}_stranger", id_for(&tmp, "refused")),
+        "nobody",
+    )
+    .await;
     let sa = script(
         a,
-        vec![pass(format!("{}{DONE}", send_call(stranger.as_str(), "hi", None))), pass(DONE)],
+        vec![
+            pass(format!(
+                "{}{DONE}",
+                send_call(stranger.as_str(), "hi", None)
+            )),
+            pass(DONE),
+        ],
         Duration::ZERO,
     );
-    let _ = crate::tests::settled(&kernel, fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(a.clone(), json!({"type": "send", "client_id": "cli", "text": "go"}))])).await;
+    let _ = crate::tests::settled(
+        &kernel,
+        fantastic_kernel::test_support::send_settled(
+            &kernel,
+            vec![Item::new(
+                a.clone(),
+                json!({"type": "send", "client_id": "cli", "text": "go"}),
+            )],
+        ),
+    )
+    .await;
     assert_eq!(sa.passes_served(), 2, "the refusal woke the sender");
     let read = Value::Array(sa.request_messages(1)).to_string();
-    assert!(read.contains(&format!("{stranger} send")) && read.contains("not_allowed"), "{read}");
+    assert!(
+        read.contains(&format!("{stranger} send")) && read.contains("not_allowed"),
+        "{read}"
+    );
 }
 
 /// A chat on the echo provider agent: its id.
@@ -258,10 +377,13 @@ async fn echo_chat(kernel: &Arc<Kernel>, chat: &str, prov: &str, model: &str) ->
     for (k, v) in memory {
         create[k] = v;
     }
-    let made = fantastic_kernel::test_support::send_settled(kernel, vec![Item::new(AgentId::from("kernel_state"), create)])
-        .await
-        .remove(0)
-        .result;
+    let made = fantastic_kernel::test_support::send_settled(
+        kernel,
+        vec![Item::new(AgentId::from("kernel_state"), create)],
+    )
+    .await
+    .remove(0)
+    .result;
     assert_eq!(made["id"], chat, "{made}");
     AgentId::from(chat)
 }
@@ -269,17 +391,23 @@ async fn echo_chat(kernel: &Arc<Kernel>, chat: &str, prov: &str, model: &str) ->
 async fn echo_kernel(tmp: &TempDir) -> Arc<Kernel> {
     base_kernel(tmp, |k| {
         k.bundles.register("echo_provider.tools", EchoProvider);
-        k.bundles.register(crate::chat::test_chat::HANDLER_MODULE, crate::chat::test_chat::TestChat);
+        k.bundles.register(
+            crate::chat::test_chat::HANDLER_MODULE,
+            crate::chat::test_chat::TestChat,
+        );
     })
     .await
 }
 
 /// The `ps` rows of `agent` with `verb`.
 async fn tasks_of(kernel: &Arc<Kernel>, agent: &str, verb: Option<&str>) -> Vec<Value> {
-    fantastic_kernel::test_support::send_settled(kernel, vec![Item::new(AgentId::from("kernel"), json!({"type": "ps"}))])
-        .await
-        .remove(0)
-        .result["tasks"]
+    fantastic_kernel::test_support::send_settled(
+        kernel,
+        vec![Item::new(AgentId::from("kernel"), json!({"type": "ps"}))],
+    )
+    .await
+    .remove(0)
+    .result["tasks"]
         .as_array()
         .cloned()
         .unwrap_or_default()
@@ -292,7 +420,9 @@ async fn tasks_of(kernel: &Arc<Kernel>, agent: &str, verb: Option<&str>) -> Vec<
 fn completes(kernel: &Arc<Kernel>, prov: &str) -> usize {
     fantastic_kernel::test_support::rows_about(kernel, &AgentId::from(prov))
         .iter()
-        .filter(|r| r.get("kind") == Some(&json!("call")) && r.get("verb") == Some(&json!("complete")))
+        .filter(|r| {
+            r.get("kind") == Some(&json!("call")) && r.get("verb") == Some(&json!("complete"))
+        })
         .count()
 }
 
@@ -304,29 +434,46 @@ async fn a_pass_ends_when_it_sends_complete() {
     let tmp = TempDir::new().unwrap();
     let kernel = echo_kernel(&tmp).await;
     let chat = echo_chat(&kernel, "chat_gated", "prov_gated", "m-gated-ends").await;
-    let ack = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(chat.clone(), json!({"type": "send", "client_id": "cli", "text": "hi"}))])
-        .await
-        .remove(0)
-        .result;
+    let ack = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
+            chat.clone(),
+            json!({"type": "send", "client_id": "cli", "text": "hi"}),
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
     assert_eq!(ack["accepted"], json!(true), "{ack}");
     // the provider's `complete` is in flight once its handler is entered (its execution is in `ps` then)
-    crate::tests::until_noted("the provider's complete in flight", &crate::tests::echo_entered("m-gated-ends"), || {
-        completes(&kernel, "prov_gated") == 1
-    })
+    crate::tests::until_noted(
+        "the provider's complete in flight",
+        &crate::tests::echo_entered("m-gated-ends"),
+        || completes(&kernel, "prov_gated") == 1,
+    )
     .await;
     // the provider's execution is the request; nothing of the chat waits on it
     let theirs = tasks_of(&kernel, "prov_gated", Some("complete")).await;
     assert!(!theirs.is_empty(), "the provider's complete is in ps");
     // one execution is the request; the provider's own I/O (its stream) runs under it
     let ids: Vec<Value> = theirs.iter().map(|t| t["id"].clone()).collect();
-    let requests = theirs.iter().filter(|t| !ids.contains(&t["parent"])).count();
+    let requests = theirs
+        .iter()
+        .filter(|t| !ids.contains(&t["parent"]))
+        .count();
     assert_eq!(requests, 1, "the provider answers the request: {theirs:?}");
     let mine = tasks_of(&kernel, chat.as_str(), None).await;
     assert!(mine.is_empty(), "no task of the chat waits: {mine:?}");
-    assert!(crate::state::is_generating(&kernel, &chat), "the pass is in flight, as a record");
+    assert!(
+        crate::state::is_generating(&kernel, &chat),
+        "the pass is in flight, as a record"
+    );
     echo_gate("m-gated-ends").notify_one();
     assert!(settle(&kernel).await);
-    assert_eq!(last_answer(&kernel, &chat).await, "released {\"name\":\"done\",\"arguments\":{}}");
+    assert_eq!(
+        last_answer(&kernel, &chat).await,
+        "released {\"name\":\"done\",\"arguments\":{}}"
+    );
 }
 
 /// A CANCEL OF THE PASS'S `complete` ends the pass as stopped: no re-ask, a `stopped`
@@ -336,24 +483,51 @@ async fn a_cancelled_complete_ends_the_pass() {
     let tmp = TempDir::new().unwrap();
     let kernel = echo_kernel(&tmp).await;
     let chat = echo_chat(&kernel, "chat_cut", "prov_cut", "m-gated-cut").await;
-    let _ = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(chat.clone(), json!({"type": "send", "client_id": "cli", "text": "hi"}))])
-        .await;
-    crate::tests::until_noted("the provider's complete in flight", &crate::tests::echo_entered("m-gated-cut"), || {
-        completes(&kernel, "prov_cut") == 1
-    })
+    let _ = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
+            chat.clone(),
+            json!({"type": "send", "client_id": "cli", "text": "hi"}),
+        )],
+    )
+    .await;
+    crate::tests::until_noted(
+        "the provider's complete in flight",
+        &crate::tests::echo_entered("m-gated-cut"),
+        || completes(&kernel, "prov_cut") == 1,
+    )
     .await;
     let theirs = tasks_of(&kernel, "prov_cut", Some("complete")).await;
-    let pid = theirs.first().and_then(|t| t["id"].as_i64()).expect("the provider's complete in ps");
-    let r = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(AgentId::from("kernel"), json!({"type": "cancel", "task_id": pid}))])
-        .await
-        .remove(0)
-        .result;
+    let pid = theirs
+        .first()
+        .and_then(|t| t["id"].as_i64())
+        .expect("the provider's complete in ps");
+    let r = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
+            AgentId::from("kernel"),
+            json!({"type": "cancel", "task_id": pid}),
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
     assert_eq!(r["cancelled"], json!(true), "{r}");
     assert!(settle(&kernel).await);
-    assert_eq!(completes(&kernel, "prov_cut"), 1, "a cancelled request is not re-asked");
+    assert_eq!(
+        completes(&kernel, "prov_cut"),
+        1,
+        "a cancelled request is not re-asked"
+    );
     let rows = history_of(&kernel, &chat).await.expect("history");
-    assert!(rows.iter().any(|r| r["kind"] == json!("stopped")), "{rows:#?}");
-    assert!(!rows.iter().any(|r| r["role"] == json!("assistant") && r["content"].as_str().is_some_and(|c| c.contains("released"))));
+    assert!(
+        rows.iter().any(|r| r["kind"] == json!("stopped")),
+        "{rows:#?}"
+    );
+    assert!(!rows.iter().any(|r| r["role"] == json!("assistant")
+        && r["content"]
+            .as_str()
+            .is_some_and(|c| c.contains("released"))));
     assert!(!crate::state::is_generating(&kernel, &chat));
 }
 
@@ -364,8 +538,22 @@ async fn a_reask_is_a_second_complete() {
     let tmp = TempDir::new().unwrap();
     let kernel = echo_kernel(&tmp).await;
     let chat = echo_chat(&kernel, "chat_reask", "prov_reask", "m-reask").await;
-    let _ = crate::tests::settled(&kernel, fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(chat.clone(), json!({"type": "send", "client_id": "cli", "text": "hi"}))])).await;
-    assert_eq!(completes(&kernel, "prov_reask"), 2, "the re-ask is a second complete");
+    let _ = crate::tests::settled(
+        &kernel,
+        fantastic_kernel::test_support::send_settled(
+            &kernel,
+            vec![Item::new(
+                chat.clone(),
+                json!({"type": "send", "client_id": "cli", "text": "hi"}),
+            )],
+        ),
+    )
+    .await;
+    assert_eq!(
+        completes(&kernel, "prov_reask"),
+        2,
+        "the re-ask is a second complete"
+    );
     let answers: Vec<String> = history_of(&kernel, &chat)
         .await
         .expect("history")
@@ -373,7 +561,10 @@ async fn a_reask_is_a_second_complete() {
         .filter(|r| r["role"] == "assistant" && r["kind"] != "attempt")
         .filter_map(|r| r["content"].as_str().map(str::to_string))
         .collect();
-    assert_eq!(answers, vec!["fixed {\"name\":\"done\",\"arguments\":{}}".to_string()]);
+    assert_eq!(
+        answers,
+        vec!["fixed {\"name\":\"done\",\"arguments\":{}}".to_string()]
+    );
 }
 
 /// A MESSAGE STORED BEFORE A PASS READS ITS HISTORY IS THAT PASS'S (#795): it arrived
@@ -385,10 +576,26 @@ async fn a_message_the_history_read_holds_wakes_no_second_pass() {
     let (kernel, ids) = peers(&tmp, "readby", 1).await;
     let a = &ids[0];
     let sa = script(a, vec![pass(DONE), pass(DONE)], Duration::ZERO);
-    let _ = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(a.clone(), json!({"type": "send", "client_id": "cli", "text": "first"}))]).await;
-    let _ = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(a.clone(), json!({"type": "send", "client_id": "cli", "text": "second"}))]).await;
+    let _ = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
+            a.clone(),
+            json!({"type": "send", "client_id": "cli", "text": "first"}),
+        )],
+    )
+    .await;
+    let _ = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
+            a.clone(),
+            json!({"type": "send", "client_id": "cli", "text": "second"}),
+        )],
+    )
+    .await;
     assert!(settle(&kernel).await);
-    let reqs: Vec<String> = (0..sa.passes_served()).map(|i| Value::Array(sa.request_messages(i)).to_string()).collect();
+    let reqs: Vec<String> = (0..sa.passes_served())
+        .map(|i| Value::Array(sa.request_messages(i)).to_string())
+        .collect();
     let reading = reqs.iter().filter(|r| r.contains("second")).count();
     let fresh_second = reqs
         .iter()
@@ -398,7 +605,10 @@ async fn a_message_the_history_read_holds_wakes_no_second_pass() {
         })
         .count();
     assert!(reading >= 1, "{reqs:#?}");
-    assert_eq!(fresh_second, 1, "the second message is read anew by exactly one pass: {reqs:#?}");
+    assert_eq!(
+        fresh_second, 1,
+        "the second message is read anew by exactly one pass: {reqs:#?}"
+    );
 }
 
 /// STOP KEEPS WHAT IS UNREAD (#1245): a message stored while a pass runs is still unread when
@@ -407,26 +617,56 @@ async fn a_message_the_history_read_holds_wakes_no_second_pass() {
 async fn a_message_stored_during_a_pass_starts_the_next_pass_after_stop() {
     let tmp = TempDir::new().unwrap();
     let (kernel, a) = mk_kernel(&tmp, "stop_keeps").await;
-    let s = script(&a, vec![vec![ScriptEvent::Hang], pass(DONE)], Duration::ZERO);
+    let s = script(
+        &a,
+        vec![vec![ScriptEvent::Hang], pass(DONE)],
+        Duration::ZERO,
+    );
     let k = Arc::clone(&kernel);
     let b = a.clone();
     let first = tokio::spawn(async move {
-        fantastic_kernel::test_support::send_settled(&k, vec![Item::new(b, json!({"type": "send", "text": "one", "client_id": "cli"}))]).await
+        fantastic_kernel::test_support::send_settled(
+            &k,
+            vec![Item::new(
+                b,
+                json!({"type": "send", "text": "one", "client_id": "cli"}),
+            )],
+        )
+        .await
     });
     assert!(until_passes(&s, 1).await, "the first pass never started");
-    let r = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(a.clone(), json!({"type": "send", "text": "two", "client_id": "cli"}))])
-        .await
-        .remove(0)
-        .result;
+    let r = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
+            a.clone(),
+            json!({"type": "send", "text": "two", "client_id": "cli"}),
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
     assert_eq!(r["accepted"], json!(true), "{r}");
     until_unread(&kernel, &a, 1).await;
-    let stopped = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(a.clone(), json!({"type": "stop"}))])
-        .await
-        .remove(0)
-        .result;
+    let stopped = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(a.clone(), json!({"type": "stop"}))],
+    )
+    .await
+    .remove(0)
+    .result;
     assert_eq!(stopped["stopped"], json!(true), "{stopped}");
-    assert!(until_passes(&s, 2).await, "the message stored during the stopped pass started no next pass");
-    assert!(s.request(1).to_string().contains("two"), "the next pass reads it: {}", s.request(1));
+    assert!(
+        until_passes(&s, 2).await,
+        "the message stored during the stopped pass started no next pass"
+    );
+    assert!(
+        s.request(1).to_string().contains("two"),
+        "the next pass reads it: {}",
+        s.request(1)
+    );
     let _ = first.await;
-    assert!(crate::tests::settle(&kernel).await, "the agent never went quiet");
+    assert!(
+        crate::tests::settle(&kernel).await,
+        "the agent never went quiet"
+    );
 }

@@ -40,16 +40,23 @@ async fn kernel(tmp: &tempfile::TempDir, allow: Value) -> Arc<Kernel> {
 }
 
 async fn call(kernel: &Arc<Kernel>, payload: Value) -> Value {
-    fantastic_kernel::test_support::send_settled(kernel, vec![Item::new(AgentId::from("fb"), payload)])
-        .await
-        .remove(0)
-        .result
+    fantastic_kernel::test_support::send_settled(
+        kernel,
+        vec![Item::new(AgentId::from("fb"), payload)],
+    )
+    .await
+    .remove(0)
+    .result
 }
 
 async fn inbox(kernel: &Arc<Kernel>) -> fantastic_kernel::inbox::InboxReceiver {
     let w = AgentId::from("_t_watch_missing");
     let rx = kernel.ensure_inbox(&w);
-    assert!(fantastic_kernel::send::as_operator(kernel.watch(&AgentId::from("fb"), w)).await.is_none());
+    assert!(
+        fantastic_kernel::send::as_operator(kernel.watch(&AgentId::from("fb"), w))
+            .await
+            .is_none()
+    );
     rx
 }
 

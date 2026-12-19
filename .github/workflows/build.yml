@@ -153,6 +153,15 @@ jobs:
         shell: bash
         run: sh scripts/check-trust-roots.sh
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt
+      - name: format (#847)
+        # every Rust workspace stays rustfmt-clean; formatting is the same on
+        # every OS, so Linux checks it once
+        if: runner.os == 'Linux'
+        working-directory: .
+        shell: bash
+        run: for w in src/lib/rust src src/app e2e kiosk; do (cd "$w" && cargo fmt --all --check) || exit 1; done
       - uses: Swatinem/rust-cache@v2
         with:
           save-if: ${{ inputs.cleanup || github.ref == 'refs/heads/main' }}

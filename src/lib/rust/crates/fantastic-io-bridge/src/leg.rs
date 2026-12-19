@@ -79,7 +79,11 @@ pub struct InboundStateSubscribe {
 /// onward call answering a chunk) and the onward reply's own secret paths (a
 /// credential store's `get` fields), which the leg's settle row hides too. Nothing
 /// waits. `None`: deferred; `Some`: the answer now (a dispatch that cannot defer).
-pub async fn call(a: InboundCall, body: Option<Blob>, kernel: &Arc<Kernel>) -> Option<(Value, Option<Blob>)> {
+pub async fn call(
+    a: InboundCall,
+    body: Option<Blob>,
+    kernel: &Arc<Kernel>,
+) -> Option<(Value, Option<Blob>)> {
     let item = a.item;
     let mut inner = item.payload;
     // The body rode at `item.payload.<slot>`; onward it sits at `<slot>` of the
@@ -141,14 +145,19 @@ pub async fn emit(a: InboundEmit, body: Option<Blob>, kernel: &Arc<Kernel>) -> V
         }
         None => fantastic_kernel::inbox::InboxItem::text(inner),
     };
-    kernel.emit_item(&AgentId::from(a.target.as_str()), item).await;
+    kernel
+        .emit_item(&AgentId::from(a.target.as_str()), item)
+        .await;
     Value::Null
 }
 
 /// Mirror `src`'s traffic into `reader` as the leg.
 pub async fn watch(a: InboundWatch, kernel: &Arc<Kernel>) -> Value {
     match kernel
-        .watch(&AgentId::from(a.src.as_str()), AgentId::from(a.reader.as_str()))
+        .watch(
+            &AgentId::from(a.src.as_str()),
+            AgentId::from(a.reader.as_str()),
+        )
         .await
     {
         Some(denial) => denial,

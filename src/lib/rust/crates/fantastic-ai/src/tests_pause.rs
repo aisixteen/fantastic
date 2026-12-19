@@ -11,9 +11,9 @@ use std::time::Duration;
 
 use crate::agent_loop::BackendConfig;
 use crate::provider::{Provider, ProviderError, ProviderEvent, ProviderStream};
+use crate::tests_decl::chat_decls;
 use async_trait::async_trait;
 use fantastic_kernel::bundle::{BundleError, Handler, Reply};
-use crate::tests_decl::chat_decls;
 use fantastic_kernel::{Agent, AgentId, Item, Kernel};
 use serde_json::{json, Map, Value};
 use tempfile::TempDir;
@@ -58,8 +58,9 @@ impl Provider for Mock {
     ) -> Result<ProviderStream, ProviderError> {
         self.served.requests.lock().unwrap().push(messages.to_vec());
         self.served.arrived.notify_one();
-        let ev: Vec<Result<ProviderEvent, ProviderError>> =
-            vec![Ok(ProviderEvent::Token("answer {\"name\":\"done\",\"arguments\":{}}".to_string()))];
+        let ev: Vec<Result<ProviderEvent, ProviderError>> = vec![Ok(ProviderEvent::Token(
+            "answer {\"name\":\"done\",\"arguments\":{}}".to_string(),
+        ))];
         Ok(Box::pin(futures_util::stream::iter(ev)))
     }
     fn model(&self) -> String {
@@ -180,8 +181,12 @@ async fn setup_with(tmp: &TempDir, tag: &str, extra: Value) -> (Arc<Kernel>, Age
     fantastic_ram_store::test_support::ensure_memory(&kernel).await;
 
     let id = format!("pause_{tag}");
-    let memory =
-        fantastic_ram_store::test_support::memory_meta(&kernel, &id, json!({"cli": {"call": ["*"]}})).await;
+    let memory = fantastic_ram_store::test_support::memory_meta(
+        &kernel,
+        &id,
+        json!({"cli": {"call": ["*"]}}),
+    )
+    .await;
     let mut create = json!({
         "type": "create_agent",
         "parent_id": "kernel",
@@ -196,10 +201,13 @@ async fn setup_with(tmp: &TempDir, tag: &str, extra: Value) -> (Arc<Kernel>, Age
     for (k, v) in extra.as_object().unwrap() {
         create[k.as_str()] = v.clone();
     }
-    let _ = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(AgentId::from("kernel_state"), create)])
-        .await
-        .remove(0)
-        .result;
+    let _ = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(AgentId::from("kernel_state"), create)],
+    )
+    .await
+    .remove(0)
+    .result;
     let agent = AgentId::from(id.as_str());
     (kernel, agent)
 }
@@ -241,7 +249,12 @@ async fn pause_stops_the_generation_and_holds_a_send() {
     let served = served_for(&id);
     let p = send(&kernel, &id, json!({"type": "pause"})).await;
     assert_eq!(p["paused"], true);
-    let r = send(&kernel, &id, json!({"type": "send", "client_id": "cli", "text": "held-probe"})).await;
+    let r = send(
+        &kernel,
+        &id,
+        json!({"type": "send", "client_id": "cli", "text": "held-probe"}),
+    )
+    .await;
     assert_eq!(r["held"], 1, "{r}");
     // a paused agent holds the message unread, so it never goes quiet: `settle` cannot
     // end this window, and "no pass ran" has no event, so a short wait is all there is
@@ -264,7 +277,12 @@ async fn resume_runs_one_pass_over_the_held_and_the_resumed_row() {
     let (kernel, id) = setup(&tmp, "resume").await;
     let served = served_for(&id);
     send(&kernel, &id, json!({"type": "pause"})).await;
-    send(&kernel, &id, json!({"type": "send", "client_id": "cli", "text": "held-probe"})).await;
+    send(
+        &kernel,
+        &id,
+        json!({"type": "send", "client_id": "cli", "text": "held-probe"}),
+    )
+    .await;
     let r = send(&kernel, &id, json!({"type": "resume"})).await;
     assert_eq!(r["resumed"], true, "{r}");
     assert_eq!(r["released"], 1, "{r}");
@@ -279,7 +297,11 @@ async fn resume_runs_one_pass_over_the_held_and_the_resumed_row() {
         held_at < resumed_at,
         "the held message, as it arrived, then the resumed row"
     );
-    assert_eq!(served.requests.lock().unwrap().len(), 1, "one pass, nothing re-sent");
+    assert_eq!(
+        served.requests.lock().unwrap().len(),
+        1,
+        "one pass, nothing re-sent"
+    );
 }
 
 /// #1153: a notice alone on the unread list (the restart notice of a call cut while the
@@ -300,16 +322,29 @@ async fn a_resume_with_only_a_notice_unread_wakes_the_pass_that_reads_it() {
         notice: true,
         attached: None,
     };
-    fantastic_kernel::test_support::as_agent(id.clone(), crate::life::arrived(&kernel, &id, m, true))
-        .await
-        .expect("the notice is stored");
-    assert_eq!(crate::life::unread_count(&kernel, &id), 0, "a notice is not a message");
-    assert!(crate::life::has_unread(&kernel, &id), "the notice is unread");
+    fantastic_kernel::test_support::as_agent(
+        id.clone(),
+        crate::life::arrived(&kernel, &id, m, true),
+    )
+    .await
+    .expect("the notice is stored");
+    assert_eq!(
+        crate::life::unread_count(&kernel, &id),
+        0,
+        "a notice is not a message"
+    );
+    assert!(
+        crate::life::has_unread(&kernel, &id),
+        "the notice is unread"
+    );
     let _ = phases(&mut rx);
     let r = send(&kernel, &id, json!({"type": "resume"})).await;
     assert_eq!(r["resumed"], true, "{r}");
     assert_eq!(r["released"], 0, "no message was held: {r}");
-    assert!(!phases(&mut rx).iter().any(|p| p == "idle"), "a resume with a notice unread is not idle");
+    assert!(
+        !phases(&mut rx).iter().any(|p| p == "idle"),
+        "a resume with a notice unread is not idle"
+    );
     await_request(&served, "notice-wake-probe")
         .await
         .expect("the notice was never read: the resume did not wake a pass");
@@ -322,7 +357,12 @@ async fn held_messages_keep_their_order() {
     let served = served_for(&id);
     send(&kernel, &id, json!({"type": "pause"})).await;
     for t in ["m1-probe", "m2-probe", "m3-probe"] {
-        send(&kernel, &id, json!({"type": "send", "client_id": "cli", "text": t})).await;
+        send(
+            &kernel,
+            &id,
+            json!({"type": "send", "client_id": "cli", "text": t}),
+        )
+        .await;
     }
     let r = send(&kernel, &id, json!({"type": "resume"})).await;
     assert_eq!(r["released"], 3, "{r}");
@@ -362,7 +402,10 @@ fn pause_and_resume_are_declared_like_every_other_verb() {
             .find(|v| v.name == verb)
             .unwrap_or_else(|| panic!("{verb} is not declared"));
         assert!(v.doc().contains(reply), "{verb}: {}", v.doc());
-        assert!(v.schema()["properties"].is_object(), "{verb} declares its arguments");
+        assert!(
+            v.schema()["properties"].is_object(),
+            "{verb} declares its arguments"
+        );
     }
 }
 
@@ -370,12 +413,15 @@ fn pause_and_resume_are_declared_like_every_other_verb() {
 async fn resume_has_no_registry_gate() {
     let tmp = TempDir::new().unwrap();
     let (kernel, id) = setup_with(&tmp, "nogate", json!({"spawned_by": "reg_nogate"})).await;
-    let _ = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+    let _ = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
             AgentId::from("kernel_state"),
             json!({"type": "create_agent", "parent_id": "kernel",
                    "handler_module": "limit_registry.tools", "id": "reg_nogate"}),
-        )])
-        .await;
+        )],
+    )
+    .await;
     send(&kernel, &id, json!({"type": "pause"})).await;
     let r = send(&kernel, &id, json!({"type": "resume"})).await;
     assert_eq!(r["resumed"], true, "{r}");
@@ -523,13 +569,20 @@ async fn a_boot_sets_the_pause_before_it_says_paused() {
     let b = send(&kernel, &id, json!({"type": "boot"})).await;
     kernel.remove_state_subscriber(token);
     assert!(b.get("error").is_none(), "{b}");
-    assert_eq!(*seen.lock().unwrap(), [true], "the pause is held when `paused` is said");
+    assert_eq!(
+        *seen.lock().unwrap(),
+        [true],
+        "the pause is held when `paused` is said"
+    );
     assert!(crate::pause::held(&kernel, &id));
     // an agent with no state on this kernel: none is made by the read
     let ghost = AgentId::from("no_such_chat");
     assert!(!crate::pause::held(&kernel, &ghost));
     assert!(crate::line_summary::held(&kernel, &ghost).is_none());
-    assert!(crate::state::existing(&kernel, &ghost).is_none(), "the reads made no state");
+    assert!(
+        crate::state::existing(&kernel, &ghost).is_none(),
+        "the reads made no state"
+    );
 }
 
 /// THE BOOT'S READS ARE STEPS (#795): a boot of an agent whose store says paused keeps
@@ -543,10 +596,19 @@ async fn a_boot_keeps_the_stored_pause_and_holds_what_arrives() {
     send(&kernel, &id, json!({"type": "pause"})).await;
     let b = send(&kernel, &id, json!({"type": "boot"})).await;
     assert!(b.get("error").is_none(), "{b}");
-    let r = send(&kernel, &id, json!({"type": "send", "client_id": "cli", "text": "after-boot-probe"})).await;
+    let r = send(
+        &kernel,
+        &id,
+        json!({"type": "send", "client_id": "cli", "text": "after-boot-probe"}),
+    )
+    .await;
     assert_eq!(r["paused"], json!(true), "{r}");
     let st = send(&kernel, &id, json!({"type": "status"})).await;
-    assert_eq!(st["generating"], json!(false), "a paused agent ran a pass: {st}");
+    assert_eq!(
+        st["generating"],
+        json!(false),
+        "a paused agent ran a pass: {st}"
+    );
     send(&kernel, &id, json!({"type": "resume"})).await;
     await_request(&served, "after-boot-probe")
         .await

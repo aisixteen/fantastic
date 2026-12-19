@@ -11,7 +11,10 @@ use std::path::Path;
 /// When there is no python on the `PATH`.
 #[must_use]
 pub fn py() -> String {
-    crate::pyexec::python().expect("a python on the PATH").to_string_lossy().into_owned()
+    crate::pyexec::python()
+        .expect("a python on the PATH")
+        .to_string_lossy()
+        .into_owned()
 }
 
 /// The build step's program.
@@ -53,13 +56,24 @@ pub fn run_argv(port: u16) -> Vec<String> {
 /// The argv as one shell line, each word quoted as [`crate::kernel_fx::pyexec::shlex_quote`] does.
 #[must_use]
 pub fn shlex_join(argv: &[String]) -> String {
-    argv.iter().map(|a| crate::kernel_fx::pyexec::shlex_quote(a)).collect::<Vec<_>>().join(" ")
+    argv.iter()
+        .map(|a| crate::kernel_fx::pyexec::shlex_quote(a))
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 /// Regex escape: only the characters a regex can read as special are backslashed.
 #[must_use]
 pub fn re_escape(s: &str) -> String {
-    s.chars().map(|c| if "()[]{}?*+-|^$\\.&~# \t\n\r\x0b\x0c".contains(c) { format!("\\{c}") } else { c.to_string() }).collect()
+    s.chars()
+        .map(|c| {
+            if "()[]{}?*+-|^$\\.&~# \t\n\r\x0b\x0c".contains(c) {
+                format!("\\{c}")
+            } else {
+                c.to_string()
+            }
+        })
+        .collect()
 }
 
 /// The project: `app/title.txt`, `build.py`, `serve.py`.
@@ -76,7 +90,10 @@ pub fn write_project(proj: &Path, title: &str) -> std::io::Result<()> {
 /// `dev`: exactly the build step and the static server on `port`.
 #[must_use]
 pub fn exec_record(port: u16) -> Value {
-    let allowed: Vec<String> = [build_argv(), run_argv(port)].iter().map(|a| format!("^{}$", re_escape(&shlex_join(a)))).collect();
+    let allowed: Vec<String> = [build_argv(), run_argv(port)]
+        .iter()
+        .map(|a| format!("^{}$", re_escape(&shlex_join(a))))
+        .collect();
     json!({"id": "dev", "handler_module": "exec_bridge.tools", "parent_id": "canvas_root", "allowed": allowed, "cwd": ".", "inherit_env": ["*"]})
 }
 
@@ -92,7 +109,10 @@ mod tests {
         assert_eq!(allowed.len(), 2);
         let (b, s) = (allowed[0].as_str().unwrap(), allowed[1].as_str().unwrap());
         assert!(b.starts_with('^') && b.ends_with("build\\.py$"), "{b}");
-        assert!(s.ends_with("serve\\.py 4321$") || s.contains("serve\\.py\\ 4321"), "{s}");
+        assert!(
+            s.ends_with("serve\\.py 4321$") || s.contains("serve\\.py\\ 4321"),
+            "{s}"
+        );
         let re = Regex::new(b).unwrap();
         assert!(re.is_match(&shlex_join(&build_argv())));
         assert!(!re.is_match("rm -rf /"));
@@ -100,7 +120,10 @@ mod tests {
 
     #[test]
     fn shlex_join_quotes_only_what_a_shell_reads() {
-        assert_eq!(shlex_join(&["a".into(), "b c".into(), "it's".into(), String::new()]), "a 'b c' 'it'\"'\"'s' ''");
+        assert_eq!(
+            shlex_join(&["a".into(), "b c".into(), "it's".into(), String::new()]),
+            "a 'b c' 'it'\"'\"'s' ''"
+        );
         assert_eq!(re_escape("a b.c_"), "a\\ b\\.c_");
     }
 
@@ -108,9 +131,16 @@ mod tests {
     fn the_project_has_its_three_files() {
         let d = crate::oslayer::mkdtemp("e2e-unit-dev-").unwrap();
         write_project(&d, "Hello v1").unwrap();
-        assert_eq!(std::fs::read_to_string(d.join("app/title.txt")).unwrap(), "Hello v1");
-        assert!(std::fs::read_to_string(d.join("build.py")).unwrap().starts_with("import pathlib\n"));
-        assert!(std::fs::read_to_string(d.join("serve.py")).unwrap().contains("serve_forever()"));
+        assert_eq!(
+            std::fs::read_to_string(d.join("app/title.txt")).unwrap(),
+            "Hello v1"
+        );
+        assert!(std::fs::read_to_string(d.join("build.py"))
+            .unwrap()
+            .starts_with("import pathlib\n"));
+        assert!(std::fs::read_to_string(d.join("serve.py"))
+            .unwrap()
+            .contains("serve_forever()"));
         let _ = std::fs::remove_dir_all(d);
     }
 }

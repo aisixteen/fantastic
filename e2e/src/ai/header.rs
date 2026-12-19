@@ -15,12 +15,16 @@ use std::collections::HashMap;
 use std::sync::OnceLock;
 
 /// The header ids of the `headers` group.
-const IDS: [&str; 13] = ["reply", "from", "fold", "dot", "close", "up", "to", "msg", "re", "of", "batch", "refs", "level"];
+const IDS: [&str; 13] = [
+    "reply", "from", "fold", "dot", "close", "up", "to", "msg", "re", "of", "batch", "refs",
+    "level",
+];
 
 fn entries() -> &'static HashMap<&'static str, String> {
     static E: OnceLock<HashMap<&'static str, String>> = OnceLock::new();
     E.get_or_init(|| {
-        let g: Value = serde_json::from_str(super::grammar::SHIPPED_GRAMMAR).expect("the shipped grammar is JSON");
+        let g: Value = serde_json::from_str(super::grammar::SHIPPED_GRAMMAR)
+            .expect("the shipped grammar is JSON");
         IDS.iter()
             .map(|id| match g["headers"][*id].as_str() {
                 Some(t) if !t.is_empty() => (*id, t.to_string()),
@@ -36,7 +40,9 @@ fn entries() -> &'static HashMap<&'static str, String> {
 /// `id` is not one of the group's ids.
 #[must_use]
 pub fn header(id: &str) -> &'static str {
-    entries().get(id).unwrap_or_else(|| panic!("no header {id}"))
+    entries()
+        .get(id)
+        .unwrap_or_else(|| panic!("no header {id}"))
 }
 
 /// A reply block's tag, read: `[reply to <pid> · <target> <verb> · "<title>" · ↑<up> · k of m in batch <b>]`.
@@ -106,7 +112,11 @@ pub fn reply(content: &str) -> Option<Reply> {
         title: text("title"),
         up: text("up"),
         batch: match (c.name("n"), c.name("m"), c.name("b")) {
-            (Some(n), Some(m), Some(b)) => Some((n.as_str().parse().ok()?, m.as_str().parse().ok()?, b.as_str().to_string())),
+            (Some(n), Some(m), Some(b)) => Some((
+                n.as_str().parse().ok()?,
+                m.as_str().parse().ok()?,
+                b.as_str().to_string(),
+            )),
             _ => None,
         },
         end: c.get(0)?.end(),
@@ -118,7 +128,14 @@ pub fn reply(content: &str) -> Option<Reply> {
 #[must_use]
 pub fn replies_in(text: &str) -> Vec<Reply> {
     let open = header("reply");
-    text.match_indices(open).filter_map(|(at, _)| reply(&text[at..]).map(|r| Reply { end: at + r.end, ..r })).collect()
+    text.match_indices(open)
+        .filter_map(|(at, _)| {
+            reply(&text[at..]).map(|r| Reply {
+                end: at + r.end,
+                ..r
+            })
+        })
+        .collect()
 }
 
 /// The `[from …]` line opening `content`.
@@ -178,9 +195,19 @@ pub fn reply_blocks(content: &str) -> Vec<&str> {
 
 /// A reply tag, written.
 #[must_use]
-pub fn reply_head(pid: &str, target_verb: (&str, &str), title: Option<&str>, up: Option<&str>) -> String {
+pub fn reply_head(
+    pid: &str,
+    target_verb: (&str, &str),
+    title: Option<&str>,
+    up: Option<&str>,
+) -> String {
     let dot = header("dot");
-    let mut tag = format!("{}{pid} {dot} {} {}", header("reply"), target_verb.0, target_verb.1);
+    let mut tag = format!(
+        "{}{pid} {dot} {} {}",
+        header("reply"),
+        target_verb.0,
+        target_verb.1
+    );
     if let Some(t) = title {
         tag.push_str(&format!(" {dot} \"{t}\""));
     }
@@ -196,7 +223,11 @@ pub fn reply_head(pid: &str, target_verb: (&str, &str), title: Option<&str>, up:
 pub fn with_pid(content: &str, pid: &str) -> Option<String> {
     let r = reply(content)?;
     let old = format!("{}{} ", header("reply"), r.pid);
-    Some(format!("{}{pid} {}", header("reply"), &content[old.len()..]))
+    Some(format!(
+        "{}{pid} {}",
+        header("reply"),
+        &content[old.len()..]
+    ))
 }
 
 /// A peer message's line, written: `[from <sender> · msg <n>]` (the `msg` segment only
@@ -205,7 +236,12 @@ pub fn with_pid(content: &str, pid: &str) -> Option<String> {
 pub fn from_head(sender: &str, msg: Option<u64>) -> String {
     let dot = header("dot");
     match msg {
-        Some(m) => format!("{}{sender} {dot} {}{m}{}", header("from"), header("msg"), header("close")),
+        Some(m) => format!(
+            "{}{sender} {dot} {}{m}{}",
+            header("from"),
+            header("msg"),
+            header("close")
+        ),
         None => format!("{}{sender}{}", header("from"), header("close")),
     }
 }
@@ -214,7 +250,13 @@ pub fn from_head(sender: &str, msg: Option<u64>) -> String {
 #[must_use]
 pub fn fold_mark(id: i64, refs: usize, level: i64) -> String {
     let dot = header("dot");
-    format!("{}{id} {dot} {refs} {} {dot} {}{level}{}", header("fold"), header("refs"), header("level"), header("close"))
+    format!(
+        "{}{id} {dot} {refs} {} {dot} {}{level}{}",
+        header("fold"),
+        header("refs"),
+        header("level"),
+        header("close")
+    )
 }
 
 /// A fold's mark, written: `[fold <id> · <refs> refs · L<level>] "<title>"`.
@@ -236,21 +278,41 @@ mod tests {
     #[test]
     fn what_is_written_reads_back() {
         let head = reply_head("4711", ("notes", "read"), Some("t"), Some("4660"));
-        assert_eq!(head, "[reply to 4711 \u{b7} notes read \u{b7} \"t\" \u{b7} \u{2191}4660]");
+        assert_eq!(
+            head,
+            "[reply to 4711 \u{b7} notes read \u{b7} \"t\" \u{b7} \u{2191}4660]"
+        );
         let r = reply(&head).expect("a tag");
-        assert_eq!((r.pid.as_str(), r.target.as_str(), r.verb.as_str(), r.title.as_deref(), r.up.as_deref(), r.end), ("4711", "notes", "read", Some("t"), Some("4660"), head.len()));
+        assert_eq!(
+            (
+                r.pid.as_str(),
+                r.target.as_str(),
+                r.verb.as_str(),
+                r.title.as_deref(),
+                r.up.as_deref(),
+                r.end
+            ),
+            ("4711", "notes", "read", Some("t"), Some("4660"), head.len())
+        );
         let f = from_head("w1", Some(9));
         assert_eq!(f, "[from w1 \u{b7} msg 9]");
         let v = from(&f).expect("a line");
-        assert_eq!((v.from.as_str(), v.msg, v.re, v.end), ("w1", Some(9), None, f.len()));
-        assert_eq!(fold_head(8132, 8, 1, "t"), "[fold 8132 \u{b7} 8 refs \u{b7} L1] \"t\"");
+        assert_eq!(
+            (v.from.as_str(), v.msg, v.re, v.end),
+            ("w1", Some(9), None, f.len())
+        );
+        assert_eq!(
+            fold_head(8132, 8, 1, "t"),
+            "[fold 8132 \u{b7} 8 refs \u{b7} L1] \"t\""
+        );
         assert_eq!(fold_open_of(8132), "[fold 8132 ");
         assert_eq!(fold_mark(8132, 8, 1), "[fold 8132 \u{b7} 8 refs \u{b7} L1]");
     }
 
     #[test]
     fn a_tag_reads_its_batch_place_and_a_quoted_one_is_no_tag() {
-        let r = reply("[reply to 3 \u{b7} x reflect \u{b7} 2 of 5 in batch b9]\nbody").expect("a tag");
+        let r =
+            reply("[reply to 3 \u{b7} x reflect \u{b7} 2 of 5 in batch b9]\nbody").expect("a tag");
         assert_eq!(r.batch, Some((2, 5, "b9".to_string())));
         assert!(reply("prose [reply to 3 \u{b7} x reflect]").is_none());
         assert!(reply("[reply to 3 x reflect]").is_none());
@@ -271,7 +333,10 @@ mod tests {
 
     #[test]
     fn with_pid_replaces_only_the_pid() {
-        assert_eq!(with_pid("[reply to 7 \u{b7} n read]\nbody", "9").as_deref(), Some("[reply to 9 \u{b7} n read]\nbody"));
+        assert_eq!(
+            with_pid("[reply to 7 \u{b7} n read]\nbody", "9").as_deref(),
+            Some("[reply to 9 \u{b7} n read]\nbody")
+        );
         assert_eq!(with_pid("no tag", "9"), None);
     }
 }

@@ -67,7 +67,10 @@ pub async fn read_model(endpoint: &str, key: &dyn KeySource) -> Result<String, S
 
 /// [`read_model`], with the server's HTTP status when it answered one
 /// (`provider::read_reason`).
-pub(crate) async fn read_model_at(endpoint: &str, key: &dyn KeySource) -> Result<String, (Option<u16>, String)> {
+pub(crate) async fn read_model_at(
+    endpoint: &str,
+    key: &dyn KeySource,
+) -> Result<String, (Option<u16>, String)> {
     let url = format!("{}/api/tags", endpoint.trim_end_matches('/'));
     let secret = key.key(endpoint).await.map_err(|e| (None, e.to_string()))?;
     let client = reqwest::Client::builder()
@@ -105,7 +108,11 @@ pub(crate) async fn read_model_at(endpoint: &str, key: &dyn KeySource) -> Result
 ///
 /// # Errors
 /// The refusal, naming `model`.
-pub async fn resolve(agent_id: &AgentId, kernel: &Arc<Kernel>, key: &dyn KeySource) -> Result<Map<String, Value>, Value> {
+pub async fn resolve(
+    agent_id: &AgentId,
+    kernel: &Arc<Kernel>,
+    key: &dyn KeySource,
+) -> Result<Map<String, Value>, Value> {
     let rec = helpers::agent_meta(agent_id, kernel);
     let endpoint = rec
         .get("endpoint")
@@ -130,4 +137,3 @@ pub async fn resolve(agent_id: &AgentId, kernel: &Arc<Kernel>, key: &dyn KeySour
         }
     }
 }
-

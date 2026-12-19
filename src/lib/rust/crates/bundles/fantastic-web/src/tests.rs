@@ -14,11 +14,17 @@ const ANY_PORT: u16 = 0;
 
 /// The port web `web_id` bound at boot (its `reflect`), once it accepts connections.
 async fn bound(kernel: &Arc<Kernel>, web_id: &str) -> u16 {
-    let r = fantastic_kernel::test_support::send_settled(kernel, vec![Item::new(AgentId::from(web_id), json!({"type": "reflect"}))])
-        .await
-        .remove(0)
-        .result;
-    let port = r["port"].as_u64().and_then(|p| u16::try_from(p).ok()).filter(|p| *p != 0);
+    let r = fantastic_kernel::test_support::send_settled(
+        kernel,
+        vec![Item::new(AgentId::from(web_id), json!({"type": "reflect"}))],
+    )
+    .await
+    .remove(0)
+    .result;
+    let port = r["port"]
+        .as_u64()
+        .and_then(|p| u16::try_from(p).ok())
+        .filter(|p| *p != 0);
     let port = port.unwrap_or_else(|| panic!("{web_id} reflects no bound port: {r}"));
     wait_until_port_accepts(port).await;
     port
@@ -75,11 +81,17 @@ pub(super) fn host_holds(kernel: &Arc<Kernel>, web_id: &str, can: Value) {
 /// The host's copy of its legs' lines, written after them (a line the host did not
 /// hold when the leg was made was trimmed: use [`host_holds`] first for those).
 pub(super) fn host_holds_legs_lines(kernel: &Arc<Kernel>, web_id: &str) {
-    let Some(web) = kernel.resolve_target(web_id) else { return };
+    let Some(web) = kernel.resolve_target(web_id) else {
+        return;
+    };
     for leg in web.child_ids() {
-        let Some(a) = kernel.resolve_target(leg.as_str()) else { continue };
+        let Some(a) = kernel.resolve_target(leg.as_str()) else {
+            continue;
+        };
         let rec = a.record();
-        let Some(lines) = rec.meta.get("can").and_then(Value::as_object) else { continue };
+        let Some(lines) = rec.meta.get("can").and_then(Value::as_object) else {
+            continue;
+        };
         for (target, line) in lines {
             if target != "$parent" {
                 fantastic_kernel::test_support::grant(kernel, web_id, target, line.clone());
@@ -110,7 +122,9 @@ async fn web_alone_has_no_ws_endpoint() {
     let web_id = "web_alone";
 
     // create + boot web
-    let create_reply = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+    let create_reply = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
             AgentId::from("kernel_state"),
             json!({
                 "type": "create_agent", "parent_id": "kernel",
@@ -118,22 +132,23 @@ async fn web_alone_has_no_ws_endpoint() {
                 "id": web_id,
                 "port": ANY_PORT,
             }),
-        )])
-        .await
-        .remove(0)
-        .result;
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
     assert!(
         create_reply.get("error").is_none(),
         "create: {create_reply}"
     );
     host_holds_legs_lines(&kernel, web_id);
-    let boot_reply = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
-            AgentId::from(web_id),
-            json!({"type": "boot"}),
-        )])
-        .await
-        .remove(0)
-        .result;
+    let boot_reply = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(AgentId::from(web_id), json!({"type": "boot"}))],
+    )
+    .await
+    .remove(0)
+    .result;
     assert_eq!(boot_reply["running"], true, "boot: {boot_reply}");
     let port = bound(&kernel, web_id).await;
 
@@ -151,13 +166,13 @@ async fn web_alone_has_no_ws_endpoint() {
     );
 
     // cleanup
-    let _ = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
-            AgentId::from(web_id),
-            json!({"type": "stop"}),
-        )])
-        .await
-        .remove(0)
-        .result;
+    let _ = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(AgentId::from(web_id), json!({"type": "stop"}))],
+    )
+    .await
+    .remove(0)
+    .result;
 }
 
 /// `web` + `web_ws` child: WS endpoint live at `/<web_id>/ws` after boot.
@@ -170,7 +185,9 @@ async fn web_with_ws_child_serves_ws() {
     let kernel = mk_kernel(&tmp, true, false);
     let web_id = "web_with_ws";
 
-    let _ = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+    let _ = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
             AgentId::from("kernel_state"),
             json!({
                 "type": "create_agent", "parent_id": "kernel",
@@ -178,12 +195,15 @@ async fn web_with_ws_child_serves_ws() {
                 "id": web_id,
                 "port": ANY_PORT,
             }),
-        )])
-        .await
-        .remove(0)
-        .result;
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
     host_holds(&kernel, web_id, json!({"kernel_state": {"call": ["*"]}}));
-    let _ = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+    let _ = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
             AgentId::from("kernel"),
             json!({
                 "type": "create_agent", "parent_id": web_id,
@@ -193,18 +213,19 @@ async fn web_with_ws_child_serves_ws() {
                 // never a target, only a verb wildcard.
                 "can": {"$parent": {"call": ["watch"]}, "kernel_state": {"call": ["*"]}},
             }),
-        )])
-        .await
-        .remove(0)
-        .result;
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
     host_holds_legs_lines(&kernel, web_id);
-    let boot_reply = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
-            AgentId::from(web_id),
-            json!({"type": "boot"}),
-        )])
-        .await
-        .remove(0)
-        .result;
+    let boot_reply = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(AgentId::from(web_id), json!({"type": "boot"}))],
+    )
+    .await
+    .remove(0)
+    .result;
     assert_eq!(boot_reply["running"], true, "boot: {boot_reply}");
     let port = bound(&kernel, web_id).await;
 
@@ -213,8 +234,7 @@ async fn web_with_ws_child_serves_ws() {
     let (mut ws, _resp) = tokio_tungstenite::connect_async(&url)
         .await
         .expect("ws connect");
-    let frame =
-        json!({"type": "call", "target": "kernel", "payload": {"type": "reflect", "tree": "ids"}, "id": "x1"});
+    let frame = json!({"type": "call", "target": "kernel", "payload": {"type": "reflect", "tree": "ids"}, "id": "x1"});
     ws.send(TMessage::Text(frame.to_string()))
         .await
         .expect("ws send");
@@ -224,13 +244,13 @@ async fn web_with_ws_child_serves_ws() {
     assert_eq!(v["id"], "x1");
     assert!(v["data"]["tree"].is_array(), "{v}");
 
-    let _ = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
-            AgentId::from(web_id),
-            json!({"type": "stop"}),
-        )])
-        .await
-        .remove(0)
-        .result;
+    let _ = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(AgentId::from(web_id), json!({"type": "stop"}))],
+    )
+    .await
+    .remove(0)
+    .result;
 }
 
 /// `web` + `web_rest` child: POST endpoint live at `/<rest_id>/<target>`.
@@ -241,7 +261,9 @@ async fn web_with_rest_child_serves_rest() {
     let web_id = "web_with_rest";
     let rest_id = "wr_child";
 
-    let _ = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+    let _ = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
             AgentId::from("kernel_state"),
             json!({
                 "type": "create_agent", "parent_id": "kernel",
@@ -249,12 +271,15 @@ async fn web_with_rest_child_serves_rest() {
                 "id": web_id,
                 "port": ANY_PORT,
             }),
-        )])
-        .await
-        .remove(0)
-        .result;
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
     host_holds(&kernel, web_id, json!({"kernel_state": {"call": ["*"]}}));
-    let _ = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+    let _ = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
             AgentId::from("kernel"),
             json!({
                 "type": "create_agent",
@@ -266,25 +291,28 @@ async fn web_with_rest_child_serves_rest() {
                 // lands. This test POSTs to `kernel_state`.
                 "can": {"kernel_state": {"call": ["*"]}},
             }),
-        )])
-        .await
-        .remove(0)
-        .result;
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
     host_holds_legs_lines(&kernel, web_id);
-    let boot_reply = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
-            AgentId::from(web_id),
-            json!({"type": "boot"}),
-        )])
-        .await
-        .remove(0)
-        .result;
+    let boot_reply = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(AgentId::from(web_id), json!({"type": "boot"}))],
+    )
+    .await
+    .remove(0)
+    .result;
     assert_eq!(boot_reply["running"], true, "boot: {boot_reply}");
     let port = bound(&kernel, web_id).await;
 
     // A WATCHER OF THE LEG, before the POST: the settle is told there (#795)
     let reader = AgentId::from("rest_settle_reader");
     let mut inbox = kernel.ensure_inbox(&reader);
-    let w = fantastic_kernel::send::as_operator(kernel.watch(&AgentId::from(rest_id), reader.clone())).await;
+    let w =
+        fantastic_kernel::send::as_operator(kernel.watch(&AgentId::from(rest_id), reader.clone()))
+            .await;
     assert!(w.is_none(), "watch the leg: {w:?}");
 
     let url = format!("http://127.0.0.1:{port}/{rest_id}/kernel_state");
@@ -298,8 +326,13 @@ async fn web_with_rest_child_serves_rest() {
     assert!(resp.status().is_success(), "status: {}", resp.status());
     // THE POST ANSWERS ITS ACK only
     let ack: Value = resp.json().await.expect("body json");
-    assert_eq!(ack["status"], "accepted", "the POST's body is the ack: {ack}");
-    let pid = ack["pid"].as_i64().unwrap_or_else(|| panic!("the ack names its pid: {ack}"));
+    assert_eq!(
+        ack["status"], "accepted",
+        "the POST's body is the ack: {ack}"
+    );
+    let pid = ack["pid"]
+        .as_i64()
+        .unwrap_or_else(|| panic!("the ack names its pid: {ack}"));
     assert!(ack.get("tree").is_none(), "no result in the ack: {ack}");
     // THE SETTLE rides the leg's own stream, naming the pid
     let settle = tokio::time::timeout(Duration::from_secs(30), async {
@@ -321,13 +354,13 @@ async fn web_with_rest_child_serves_rest() {
         "the settle's shape"
     );
 
-    let _ = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
-            AgentId::from(web_id),
-            json!({"type": "stop"}),
-        )])
-        .await
-        .remove(0)
-        .result;
+    let _ = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(AgentId::from(web_id), json!({"type": "stop"}))],
+    )
+    .await
+    .remove(0)
+    .result;
 }
 
 // ── The WS frame loop ──────────────────────────────────────────────
@@ -345,13 +378,11 @@ async fn web_with_rest_child_serves_rest() {
 /// Stage a web + web_ws on `port`. `open_leg` gives the web_ws child its own
 /// lines — WITHOUT them every frame it is handed is refused by the kernel, which
 /// is what a bare leg means everywhere else in this kernel.
-async fn stage_web_with_ws_leg(
-    tmp: &TempDir,
-    web_id: &str,
-    open_leg: bool,
-) -> (Arc<Kernel>, u16) {
+async fn stage_web_with_ws_leg(tmp: &TempDir, web_id: &str, open_leg: bool) -> (Arc<Kernel>, u16) {
     let kernel = mk_kernel(tmp, true, false);
-    let _ = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+    let _ = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
             AgentId::from("kernel_state"),
             json!({
                 "type": "create_agent", "parent_id": "kernel",
@@ -359,10 +390,11 @@ async fn stage_web_with_ws_leg(
                 "id": web_id,
                 "port": ANY_PORT,
             }),
-        )])
-        .await
-        .remove(0)
-        .result;
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
     let mut ws_rec = json!({
         "type": "create_agent",
         "parent_id": web_id,
@@ -375,18 +407,21 @@ async fn stage_web_with_ws_leg(
         ws_rec["can"] = json!({"kernel_state": {"call": ["*"]}, "$parent": {"call": ["*"]}});
         host_holds(&kernel, web_id, ws_rec["can"].clone());
     }
-    let _ = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(AgentId::from("kernel"), ws_rec)])
-        .await
-        .remove(0)
-        .result;
+    let _ = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(AgentId::from("kernel"), ws_rec)],
+    )
+    .await
+    .remove(0)
+    .result;
     host_holds_legs_lines(&kernel, web_id);
-    let r = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
-            AgentId::from(web_id),
-            json!({"type": "boot"}),
-        )])
-        .await
-        .remove(0)
-        .result;
+    let r = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(AgentId::from(web_id), json!({"type": "boot"}))],
+    )
+    .await
+    .remove(0)
+    .result;
     assert_eq!(r["running"], true, "boot: {r}");
     let port = bound(&kernel, web_id).await;
     (kernel, port)
@@ -445,7 +480,10 @@ async fn drain_frames(ws: &mut TestWs, window_ms: u64) -> (Vec<Value>, Vec<Vec<u
 /// "settle"|"reply"|"error", id, status?, data, secret?}`, the body of a binary settle
 /// with its path from `data`, and every other frame read before it (text heads). The
 /// bound is a hang guard: it fails.
-pub(crate) async fn ws_answer(ws: &mut TestWs, id: &Value) -> (Value, Option<fantastic_kernel::Blob>, Vec<Value>) {
+pub(crate) async fn ws_answer(
+    ws: &mut TestWs,
+    id: &Value,
+) -> (Value, Option<fantastic_kernel::Blob>, Vec<Value>) {
     use futures_util::StreamExt;
     use tokio_tungstenite::tungstenite::Message as TMessage;
     let mut before = Vec::new();
@@ -453,26 +491,46 @@ pub(crate) async fn ws_answer(ws: &mut TestWs, id: &Value) -> (Value, Option<fan
     let read = async {
         loop {
             let (head, body) = match ws.next().await {
-                Some(Ok(TMessage::Text(t))) => (serde_json::from_str::<Value>(&t).expect("json frame"), None),
+                Some(Ok(TMessage::Text(t))) => {
+                    (serde_json::from_str::<Value>(&t).expect("json frame"), None)
+                }
                 Some(Ok(TMessage::Binary(b))) => {
-                    let f = fantastic_io_bridge::codec::decode_binary_frame(&b).expect("a binary frame");
-                    (f.head, f.path.map(|p| fantastic_kernel::Blob::new(p, f.body)))
+                    let f = fantastic_io_bridge::codec::decode_binary_frame(&b)
+                        .expect("a binary frame");
+                    (
+                        f.head,
+                        f.path.map(|p| fantastic_kernel::Blob::new(p, f.body)),
+                    )
                 }
                 Some(Ok(_)) => continue,
                 other => panic!("the socket ended before the answer: {other:?} after {before:?}"),
             };
             let p = &head["payload"];
-            if head["type"] == "event" && head.get("src").is_none() && p["type"] == "settle" && &p["re"] == id {
-                assert!(acked, "the settle came before its ack: {head} after {before:?}");
-                let mut out = json!({"type": "settle", "id": id, "status": p["status"], "data": p["data"]});
+            if head["type"] == "event"
+                && head.get("src").is_none()
+                && p["type"] == "settle"
+                && &p["re"] == id
+            {
+                assert!(
+                    acked,
+                    "the settle came before its ack: {head} after {before:?}"
+                );
+                let mut out =
+                    json!({"type": "settle", "id": id, "status": p["status"], "data": p["data"]});
                 if let Some(m) = p.get("secret") {
                     out["secret"] = m.clone();
                 }
-                let body = body.and_then(|b| b.under("payload")).and_then(|b| b.under("data"));
+                let body = body
+                    .and_then(|b| b.under("payload"))
+                    .and_then(|b| b.under("data"));
                 return (out, body, before);
             }
             if matches!(head["type"].as_str(), Some("reply" | "error")) && &head["id"] == id {
-                if head["type"] == "reply" && head.get("data").is_some_and(fantastic_io_bridge::inbound::is_ack) {
+                if head["type"] == "reply"
+                    && head
+                        .get("data")
+                        .is_some_and(fantastic_io_bridge::inbound::is_ack)
+                {
                     acked = true;
                     continue;
                 }
@@ -482,7 +540,9 @@ pub(crate) async fn ws_answer(ws: &mut TestWs, id: &Value) -> (Value, Option<fan
             before.push(head);
         }
     };
-    tokio::time::timeout(Duration::from_secs(30), read).await.expect("the call's answer in time (hang guard)")
+    tokio::time::timeout(Duration::from_secs(30), read)
+        .await
+        .expect("the call's answer in time (hang guard)")
 }
 
 /// The raw BINARY settle frame of the WS call `id`, as it crossed the wire (its ack
@@ -497,7 +557,11 @@ pub(crate) async fn ws_binary_settle(ws: &mut TestWs, id: &Value) -> Vec<u8> {
                 Some(Ok(TMessage::Text(t))) => {
                     let f: Value = serde_json::from_str(&t).expect("json");
                     if f["type"] == "reply" && &f["id"] == id {
-                        assert!(f.get("data").is_some_and(fantastic_io_bridge::inbound::is_ack), "not an ack: {f}");
+                        assert!(
+                            f.get("data")
+                                .is_some_and(fantastic_io_bridge::inbound::is_ack),
+                            "not an ack: {f}"
+                        );
                         acked = true;
                     }
                 }
@@ -513,7 +577,9 @@ pub(crate) async fn ws_binary_settle(ws: &mut TestWs, id: &Value) -> Vec<u8> {
             }
         }
     };
-    tokio::time::timeout(Duration::from_secs(30), read).await.expect("the binary settle in time (hang guard)")
+    tokio::time::timeout(Duration::from_secs(30), read)
+        .await
+        .expect("the binary settle in time (hang guard)")
 }
 
 /// THE REST LEG'S SETTLES, watched in process (#795): a POST answers its ACK, and
@@ -528,7 +594,8 @@ impl RestSettles {
     pub(crate) async fn new(kernel: &Arc<Kernel>, leg: &str) -> Self {
         let reader = AgentId::from(format!("rest_settles_{leg}").as_str());
         let inbox = kernel.ensure_inbox(&reader);
-        let w = fantastic_kernel::send::as_operator(kernel.watch(&AgentId::from(leg), reader)).await;
+        let w =
+            fantastic_kernel::send::as_operator(kernel.watch(&AgentId::from(leg), reader)).await;
         assert!(w.is_none(), "watch the REST leg {leg}: {w:?}");
         Self { inbox }
     }
@@ -550,7 +617,9 @@ impl RestSettles {
                 }
             }
         };
-        tokio::time::timeout(Duration::from_secs(30), read).await.expect("the settle in time (hang guard)")
+        tokio::time::timeout(Duration::from_secs(30), read)
+            .await
+            .expect("the settle in time (hang guard)")
     }
 }
 
@@ -568,7 +637,9 @@ async fn round_trip(
 /// the WS leg its line on it — the leg is the sender of every frame now, so its
 /// own line is what makes a browser fetch reach disk at all.
 async fn make_file_bridge(kernel: &Arc<Kernel>, id: &str, root: &std::path::Path, leg: &str) {
-    let r = fantastic_kernel::test_support::send_settled(kernel, vec![Item::new(
+    let r = fantastic_kernel::test_support::send_settled(
+        kernel,
+        vec![Item::new(
             AgentId::from("kernel"),
             json!({
                 "type": "create_agent",
@@ -577,23 +648,27 @@ async fn make_file_bridge(kernel: &Arc<Kernel>, id: &str, root: &std::path::Path
                 "id": id,
                 "root": root.to_string_lossy(),
             }),
-        )])
-        .await
-        .remove(0)
-        .result;
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
     assert!(r.get("error").is_none(), "create file_bridge: {r}");
     let lines = json!({"kernel_state": {"call": ["*"]}, id: {"call": ["*"]}});
     // its host first, which caps it
     if let Some(host) = kernel.resolve_target(leg).and_then(|a| a.parent_id.clone()) {
         host_holds(kernel, host.as_str(), lines.clone());
     }
-    let g = fantastic_kernel::test_support::send_settled(kernel, vec![Item::new(
+    let g = fantastic_kernel::test_support::send_settled(
+        kernel,
+        vec![Item::new(
             AgentId::from("kernel"),
             json!({"type": "update_agent", "id": leg, "can": lines}),
-        )])
-        .await
-        .remove(0)
-        .result;
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
     assert!(g.get("error").is_none(), "grant the leg: {g}");
 }
 
@@ -625,7 +700,9 @@ async fn a_text_write_stream_keeps_the_clients_bytes_value() {
     });
     {
         use futures_util::SinkExt;
-        ws.send(TMessage::Text(frame.to_string())).await.expect("send");
+        ws.send(TMessage::Text(frame.to_string()))
+            .await
+            .expect("send");
     }
     let (reply, _, _) = ws_answer(&mut ws, &json!("s1")).await;
     assert_eq!(
@@ -643,7 +720,9 @@ async fn a_text_write_stream_keeps_the_clients_bytes_value() {
     });
     {
         use futures_util::SinkExt;
-        ws.send(TMessage::Text(frame.to_string())).await.expect("send");
+        ws.send(TMessage::Text(frame.to_string()))
+            .await
+            .expect("send");
     }
     let (reply, _, _) = ws_answer(&mut ws, &json!("s2")).await;
     assert_eq!(reply["data"]["written"], 0, "{reply}");
@@ -678,7 +757,9 @@ async fn binary_ws_frame_routes_like_a_text_call() {
     });
     {
         use futures_util::SinkExt;
-        ws.send(TMessage::Binary(build_binary_frame(&header, &blob)),).await.expect("send");
+        ws.send(TMessage::Binary(build_binary_frame(&header, &blob)))
+            .await
+            .expect("send");
     }
     let (reply, _, _) = ws_answer(&mut ws, &json!("w1")).await;
     assert_eq!(reply["type"], "settle", "{reply}");
@@ -696,7 +777,9 @@ async fn binary_ws_frame_routes_like_a_text_call() {
     });
     {
         use futures_util::SinkExt;
-        ws.send(TMessage::Text(frame.to_string())).await.expect("send");
+        ws.send(TMessage::Text(frame.to_string()))
+            .await
+            .expect("send");
     }
     // its SETTLE is the binary frame (#795), the body at `["payload", "data", "bytes"]`
     let wire = ws_binary_settle(&mut ws, &json!("r1")).await;
@@ -815,14 +898,17 @@ async fn open_leg_autowatches_and_calls_run_as_the_leg() {
     let (kernel, port) = stage_web_with_ws(&tmp, web_id).await;
     // The leg holds its host only: a line on the root would reach every agent of
     // the tree, the private one included.
-    let r = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+    let r = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
             AgentId::from("kernel"),
             json!({"type": "update_agent", "id": format!("{web_id}_ws"),
                    "can": {"$parent": {"call": ["*"]}}}),
-        )])
-        .await
-        .remove(0)
-        .result;
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
     assert!(r.get("error").is_none(), "{r}");
     // A private agent: nothing may call it.
     let r = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
@@ -843,12 +929,11 @@ async fn open_leg_autowatches_and_calls_run_as_the_leg() {
         .expect("ws connect");
     tokio::time::sleep(Duration::from_millis(150)).await;
 
-    fantastic_kernel::send::as_operator(kernel
-        .emit(
-            &AgentId::from(web_id),
-            json!({"type": "output", "data": "hi"}),
-        ))
-        .await;
+    fantastic_kernel::send::as_operator(kernel.emit(
+        &AgentId::from(web_id),
+        json!({"type": "output", "data": "hi"}),
+    ))
+    .await;
     let (t, _) = drain_frames(&mut ws, 600).await;
     assert!(
         t.iter().any(|f| f["type"] == "event"),
@@ -866,7 +951,9 @@ async fn open_leg_autowatches_and_calls_run_as_the_leg() {
     let frame = json!({"type": "call", "target": "private_one", "id": "p1", "payload": {"type": "reflect"}});
     {
         use futures_util::SinkExt;
-        ws.send(TMessage::Text(frame.to_string())).await.expect("send");
+        ws.send(TMessage::Text(frame.to_string()))
+            .await
+            .expect("send");
     }
     let (reply, _, _) = ws_answer(&mut ws, &json!("p1")).await;
     // a denial is the unknown answer
@@ -895,7 +982,9 @@ async fn call_frame_without_id_or_payload_replies_exactly() {
     // host is NEVER substituted.
     {
         use futures_util::SinkExt;
-        ws.send(TMessage::Text(json!({"type": "call"}).to_string())).await.expect("send");
+        ws.send(TMessage::Text(json!({"type": "call"}).to_string()))
+            .await
+            .expect("send");
     }
     // the ack echoes the absent id as `""`, and the leg's refusal is the settle
     let (reply, _, _) = ws_answer(&mut ws, &json!("")).await;
@@ -912,7 +1001,9 @@ async fn call_frame_without_id_or_payload_replies_exactly() {
         json!({"type": "call", "target": "kernel", "id": 7, "payload": {"type": "reflect"}});
     {
         use futures_util::SinkExt;
-        ws.send(TMessage::Text(frame.to_string())).await.expect("send");
+        ws.send(TMessage::Text(frame.to_string()))
+            .await
+            .expect("send");
     }
     // the ack echoes the raw id, and the settle names it as its `re`
     let (reply, _, _) = ws_answer(&mut ws, &json!(7)).await;
@@ -936,16 +1027,25 @@ async fn a_call_frame_answers_its_ack_then_its_settle_event() {
     let web_id = "web_ack_settle";
     let (kernel, port) = stage_web_with_ws(&tmp, web_id).await;
     let url = format!("ws://127.0.0.1:{port}/{web_id}/ws");
-    let (mut ws, _) = tokio_tungstenite::connect_async(&url).await.expect("ws connect");
+    let (mut ws, _) = tokio_tungstenite::connect_async(&url)
+        .await
+        .expect("ws connect");
     let frame = json!({"type": "call", "target": "kernel", "id": "as-1", "payload": {"type": "reflect", "tree": "ids"}});
-    ws.send(TMessage::Text(frame.to_string())).await.expect("send");
+    ws.send(TMessage::Text(frame.to_string()))
+        .await
+        .expect("send");
     let mut seen: Vec<Value> = Vec::new();
     let settle = tokio::time::timeout(Duration::from_secs(30), async {
         loop {
-            let Some(Ok(TMessage::Text(t))) = ws.next().await else { continue };
+            let Some(Ok(TMessage::Text(t))) = ws.next().await else {
+                continue;
+            };
             let f: Value = serde_json::from_str(&t).expect("json");
             seen.push(f.clone());
-            if f["type"] == "event" && f["payload"]["type"] == "settle" && f["payload"]["re"] == "as-1" {
+            if f["type"] == "event"
+                && f["payload"]["type"] == "settle"
+                && f["payload"]["re"] == "as-1"
+            {
                 return f;
             }
         }
@@ -956,23 +1056,35 @@ async fn a_call_frame_answers_its_ack_then_its_settle_event() {
         .iter()
         .position(|f| f["type"] == "reply" && f["id"] == "as-1")
         .unwrap_or_else(|| panic!("no ack: {seen:?}"));
-    assert!(ack_at < seen.len() - 1, "the ack comes before the settle: {seen:?}");
+    assert!(
+        ack_at < seen.len() - 1,
+        "the ack comes before the settle: {seen:?}"
+    );
     let ack = &seen[ack_at]["data"];
     assert_eq!(ack["status"], "accepted", "{ack}");
     assert!(ack["pid"].is_i64(), "{ack}");
     let p = &settle["payload"];
     assert_eq!(p["status"], "completed", "{settle}");
-    assert!(p["data"]["tree"].is_array(), "the result rides the settle: {settle}");
-    assert!(settle.get("src").is_none(), "a settle is told to the connection, not an agent's event: {settle}");
+    assert!(
+        p["data"]["tree"].is_array(),
+        "the result rides the settle: {settle}"
+    );
+    assert!(
+        settle.get("src").is_none(),
+        "a settle is told to the connection, not an agent's event: {settle}"
+    );
     // THE FRAME ID NAMES NOTHING: a named execution keeps its whole result in the
     // ledger, and a page's reads are re-sent on every redraw
-    let rows = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+    let rows = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
             AgentId::from("kernel"),
             json!({"type": "ledger"}),
-        )])
-        .await
-        .remove(0)
-        .result["executions"]
+        )],
+    )
+    .await
+    .remove(0)
+    .result["executions"]
         .as_array()
         .cloned()
         .unwrap_or_default();
@@ -1036,50 +1148,59 @@ async fn web_rest_octet_leg_edit_and_read_stream() {
     let fb_id = "fb_octet";
 
     // web host.
-    let _ = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+    let _ = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
             AgentId::from("kernel_state"),
             json!({
                 "type": "create_agent", "parent_id": "kernel",
                 "handler_module": HANDLER_MODULE, "id": web_id, "port": ANY_PORT,
             }),
-        )])
-        .await
-        .remove(0)
-        .result;
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
     // file_bridge — OPEN (its own io-bridge gate) + accept the REST surface as a
     // caller (two-sided call gate: ingress side).
-    let _ = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+    let _ = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
             AgentId::from("kernel_state"),
             json!({
                 "type": "create_agent", "parent_id": "kernel_state",
                 "handler_module": "file_bridge.tools", "allow": ["."], "id": fb_id,
                 "root": "served",
             }),
-        )])
-        .await
-        .remove(0)
-        .result;
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
     // web_rest child — may reach the file_bridge (egress side).
     host_holds(&kernel, web_id, json!({fb_id: {"call": ["*"]}}));
-    let _ = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+    let _ = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
             AgentId::from("kernel"),
             json!({
                 "type": "create_agent", "parent_id": web_id,
                 "handler_module": "web_rest.tools", "id": rest_id,
                 "can": {fb_id: {"call": ["*"]}},
             }),
-        )])
-        .await
-        .remove(0)
-        .result;
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
     host_holds_legs_lines(&kernel, web_id);
-    let boot_reply = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
-            AgentId::from(web_id),
-            json!({"type": "boot"}),
-        )])
-        .await
-        .remove(0)
-        .result;
+    let boot_reply = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(AgentId::from(web_id), json!({"type": "boot"}))],
+    )
+    .await
+    .remove(0)
+    .result;
     assert_eq!(boot_reply["running"], true, "boot: {boot_reply}");
     let port = bound(&kernel, web_id).await;
 
@@ -1136,19 +1257,23 @@ async fn web_rest_octet_leg_edit_and_read_stream() {
     let (env, body) = settles.of(&ack).await;
     // the envelope is the settle's data; the ONE bytes field rides beside it, raw
     let body = body.expect("the settle carries the read's bytes");
-    assert_eq!(body.path, vec![fantastic_kernel::Step::from("bytes")], "the bytes field");
+    assert_eq!(
+        body.path,
+        vec![fantastic_kernel::Step::from("bytes")],
+        "the bytes field"
+    );
     assert_eq!(env["path"], "greeting.txt", "reply envelope: {env}");
     assert_eq!(env["bytes"], Value::Null, "the slot holds no copy: {env}");
     // The body is the raw file bytes — reflects the applied patch, never base64.
     assert_eq!(&body.bytes[..], b"goodbye world\n", "read_stream body");
 
-    let _ = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
-            AgentId::from(web_id),
-            json!({"type": "stop"}),
-        )])
-        .await
-        .remove(0)
-        .result;
+    let _ = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(AgentId::from(web_id), json!({"type": "stop"}))],
+    )
+    .await
+    .remove(0)
+    .result;
 }
 
 /// A host whose record asks for port `0` binds the port the OS gives and reports it on
@@ -1158,31 +1283,37 @@ async fn a_host_asked_for_port_zero_reports_the_port_it_bound() {
     let tmp = TempDir::new().unwrap();
     let kernel = mk_kernel(&tmp, false, false);
     let web_id = "web_port_zero";
-    let made = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+    let made = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
             AgentId::from("kernel_state"),
             json!({"type": "create_agent", "parent_id": "kernel",
                    "handler_module": HANDLER_MODULE, "id": web_id, "port": 0}),
-        )])
-        .await
-        .remove(0)
-        .result;
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
     assert_eq!(made["id"], web_id, "{made}");
     let mut bound = 0;
     for _ in 0..100 {
-        let r = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
-                AgentId::from(web_id),
-                json!({"type": "reflect"}),
-            )])
-            .await
-            .remove(0)
-            .result;
+        let r = fantastic_kernel::test_support::send_settled(
+            &kernel,
+            vec![Item::new(AgentId::from(web_id), json!({"type": "reflect"}))],
+        )
+        .await
+        .remove(0)
+        .result;
         bound = r["port"].as_u64().unwrap_or(0);
         if bound > 0 {
             break;
         }
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
-    assert!(bound > 0, "reflect must report the bound port, not the 0 asked for");
+    assert!(
+        bound > 0,
+        "reflect must report the bound port, not the 0 asked for"
+    );
     wait_until_port_accepts(bound as u16).await;
     // the host writes the port it got to its own record, from the bind
     let mut held = 0;
@@ -1205,32 +1336,42 @@ async fn open_rest_leg_dispatches_including_the_reflect_routes() {
     let web_id = "web_open_rest";
     let rest_id = "wr_open";
 
-    let _ = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+    let _ = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
             AgentId::from("kernel_state"),
             json!({"type": "create_agent", "parent_id": "kernel",
                    "handler_module": HANDLER_MODULE, "id": web_id, "port": ANY_PORT}),
-        )])
-        .await
-        .remove(0)
-        .result;
-    host_holds(&kernel, web_id, json!({"kernel_state": {"call": ["*"]}, "kernel": {"call": ["*"]}}));
-    let _ = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
+    host_holds(
+        &kernel,
+        web_id,
+        json!({"kernel_state": {"call": ["*"]}, "kernel": {"call": ["*"]}}),
+    );
+    let _ = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
             AgentId::from("kernel"),
             json!({"type": "create_agent", "parent_id": web_id,
                    "handler_module": "web_rest.tools", "id": rest_id,
                    "can": {"kernel_state": {"call": ["*"]}, "kernel": {"call": ["*"]}}}),
-        )])
-        .await
-        .remove(0)
-        .result;
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
     host_holds_legs_lines(&kernel, web_id);
-    let boot_reply = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
-            AgentId::from(web_id),
-            json!({"type": "boot"}),
-        )])
-        .await
-        .remove(0)
-        .result;
+    let boot_reply = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(AgentId::from(web_id), json!({"type": "boot"}))],
+    )
+    .await
+    .remove(0)
+    .result;
     assert_eq!(boot_reply["running"], true, "boot: {boot_reply}");
     let port = bound(&kernel, web_id).await;
 
@@ -1257,13 +1398,13 @@ async fn open_rest_leg_dispatches_including_the_reflect_routes() {
         .expect("http get");
     assert_eq!(resp.status().as_u16(), 200);
 
-    let _ = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
-            AgentId::from(web_id),
-            json!({"type": "stop"}),
-        )])
-        .await
-        .remove(0)
-        .result;
+    let _ = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(AgentId::from(web_id), json!({"type": "stop"}))],
+    )
+    .await
+    .remove(0)
+    .result;
 }
 
 /// Finished call handles are pruned, so a long-lived socket cannot grow the
@@ -1306,12 +1447,7 @@ async fn finished_call_handles_are_pruned_before_the_next_push() {
 /// Stage one `web` host with an OPEN `web_rest` child and an OPEN
 /// `file_bridge` rooted at `<tmp>/served`, booted and accepting. The shape
 /// every HTTP-envelope twin below needs.
-async fn stage_host(
-    tmp: &TempDir,
-    web_id: &str,
-    rest_id: &str,
-    fb_id: &str,
-) -> (Arc<Kernel>, u16) {
+async fn stage_host(tmp: &TempDir, web_id: &str, rest_id: &str, fb_id: &str) -> (Arc<Kernel>, u16) {
     let mut kernel = Kernel::with_storage(fantastic_kernel::StorageMode::Disk {
         state_dir: tmp.path().join(".fantastic"),
         work_dir: tmp.path().to_path_buf(),
@@ -1356,20 +1492,23 @@ async fn stage_host(
                "handler_module": "web_rest.tools", "id": rest_id,
                "can": {"kernel_state": {"call": ["*"]}, "kernel": {"call": ["*"]}, fb_id: {"call": ["*"]}}}),
     ] {
-        let reply = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(AgentId::from("kernel_state"), item)])
-            .await
-            .remove(0)
-            .result;
-        assert!(reply.get("error").is_none(), "stage: {reply}");
-    }
-    host_holds_legs_lines(&kernel, web_id);
-    let boot = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
-            AgentId::from(web_id),
-            json!({"type": "boot"}),
-        )])
+        let reply = fantastic_kernel::test_support::send_settled(
+            &kernel,
+            vec![Item::new(AgentId::from("kernel_state"), item)],
+        )
         .await
         .remove(0)
         .result;
+        assert!(reply.get("error").is_none(), "stage: {reply}");
+    }
+    host_holds_legs_lines(&kernel, web_id);
+    let boot = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(AgentId::from(web_id), json!({"type": "boot"}))],
+    )
+    .await
+    .remove(0)
+    .result;
     assert_eq!(boot["running"], true, "boot: {boot}");
     let port = bound(&kernel, web_id).await;
     (kernel, port)
@@ -1642,13 +1781,13 @@ async fn rest_post_accepts_bodies_over_2mb() {
 
 /// Shared teardown.
 async fn stop(kernel: &Arc<Kernel>, web_id: &str) {
-    let _ = fantastic_kernel::test_support::send_settled(kernel, vec![Item::new(
-            AgentId::from(web_id),
-            json!({"type": "stop"}),
-        )])
-        .await
-        .remove(0)
-        .result;
+    let _ = fantastic_kernel::test_support::send_settled(
+        kernel,
+        vec![Item::new(AgentId::from(web_id), json!({"type": "stop"}))],
+    )
+    .await
+    .remove(0)
+    .result;
 }
 
 /// The response header BLOCK, in a fixed order: `date`,
@@ -1734,8 +1873,15 @@ fn a_null_reply_is_204_with_date_and_server_only() {
     assert_eq!(resp.status(), axum::http::StatusCode::NO_CONTENT);
     let names: Vec<&str> = resp.headers().keys().map(|k| k.as_str()).collect();
     assert_eq!(names.len(), 2, "{names:?}");
-    assert!(resp.headers().contains_key("date") && resp.headers().contains_key("server"), "{names:?}");
-    assert!(resp.headers().get("content-length").is_none() && resp.headers().get("content-type").is_none(), "{names:?}");
+    assert!(
+        resp.headers().contains_key("date") && resp.headers().contains_key("server"),
+        "{names:?}"
+    );
+    assert!(
+        resp.headers().get("content-length").is_none()
+            && resp.headers().get("content-type").is_none(),
+        "{names:?}"
+    );
 }
 
 /// The octet leg's header contract.
@@ -1763,7 +1909,16 @@ async fn octet_leg_header_contract_is_exact() {
     let ack: Value = resp.json().await.expect("json");
     let (env, chunk) = settles.of(&ack).await;
     assert_eq!(env["path"], "na\u{ef}ve.txt", "{env}");
-    assert_eq!((env["offset"].clone(), env["next_offset"].clone(), env["eof"].clone(), env["size"].clone()), (json!(0), json!(7), json!(true), json!(7)), "{env}");
+    assert_eq!(
+        (
+            env["offset"].clone(),
+            env["next_offset"].clone(),
+            env["eof"].clone(),
+            env["size"].clone()
+        ),
+        (json!(0), json!(7), json!(true), json!(7)),
+        "{env}"
+    );
     let chunk = chunk.expect("the chunk rides the settle");
     assert_eq!(chunk.path, vec![fantastic_kernel::Step::from("bytes")]);
     assert_eq!(chunk.bytes, &b"naive!\n"[..]);
@@ -1874,10 +2029,7 @@ async fn octet_leg_header_contract_is_exact() {
     let ack: Value = resp.json().await.expect("json");
     let (body, _) = settles.of(&ack).await;
     assert_eq!(body["reason"], "bad_arg", "body: {body}");
-    assert_eq!(
-        body["error"],
-        "write_stream: unknown argument 'bytes'"
-    );
+    assert_eq!(body["error"], "write_stream: unknown argument 'bytes'");
     assert!(!tmp.path().join("served/bf3.bin").exists());
     stop(&kernel, "web_oct").await;
 }
@@ -1928,13 +2080,16 @@ async fn get_reflect_query_flags_are_exact() {
 async fn reflect_sentence_and_verbs_are_exact() {
     let tmp = TempDir::new().unwrap();
     let (kernel, port) = stage_host(&tmp, "web_r", "rest", "fb_r").await;
-    let reply = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+    let reply = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
             AgentId::from("web_r"),
             json!({"type": "reflect"}),
-        )])
-        .await
-        .remove(0)
-        .result;
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
     let obj = reply.as_object().expect("object");
     // The bundle's own frame, in its key order; the kernel then appends
     // its reflect decoration (can / kernel_verbs / tree).
@@ -1955,10 +2110,7 @@ async fn reflect_sentence_and_verbs_are_exact() {
             "recent_requests",
         ]
     );
-    assert_eq!(
-        obj["sentence"],
-        json!(crate::MAN)
-    );
+    assert_eq!(obj["sentence"], json!(crate::MAN));
     assert_eq!(obj["port"], json!(port));
     assert_eq!(obj["running"], json!(true));
     assert_eq!(obj["served_agent_count"], json!(kernel.agent_ids().len()));
@@ -2032,13 +2184,16 @@ async fn a_reflect_flag_value_that_is_not_listed_is_refused_by_the_target() {
     let tmp = TempDir::new().unwrap();
     let (kernel, _) = stage_host(&tmp, "web_qr", "rest", "fb_qr").await;
     for q in ["tree=deep", "bundles=none"] {
-        let r = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+        let r = fantastic_kernel::test_support::send_settled(
+            &kernel,
+            vec![Item::new(
                 AgentId::from("web_qr"),
                 routes::reflect_payload(q),
-            )])
-            .await
-            .remove(0)
-            .result;
+            )],
+        )
+        .await
+        .remove(0)
+        .result;
         assert_eq!(r["reason"], "bad_arg", "{q}: {r}");
         assert_eq!(r["arg"], q.split('=').next().unwrap(), "{q}: {r}");
     }
@@ -2052,48 +2207,54 @@ async fn boot_and_stop_replies_are_exact() {
     let tmp = TempDir::new().unwrap();
     let (kernel, _) = stage_host(&tmp, "web_b", "rest", "fb_b").await;
     host_holds_legs_lines(&kernel, "web_b");
-    let boot = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
-            AgentId::from("web_b"),
-            json!({"type": "boot"}),
-        )])
-        .await
-        .remove(0)
-        .result;
+    let boot = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(AgentId::from("web_b"), json!({"type": "boot"}))],
+    )
+    .await
+    .remove(0)
+    .result;
     assert_eq!(boot, json!({"running": true, "surfaces": ["rest"]}));
-    let stopped = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
-            AgentId::from("web_b"),
-            json!({"type": "stop"}),
-        )])
-        .await
-        .remove(0)
-        .result;
+    let stopped = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(AgentId::from("web_b"), json!({"type": "stop"}))],
+    )
+    .await
+    .remove(0)
+    .result;
     assert_eq!(stopped, json!({"stopped": true}));
-    let again = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
-            AgentId::from("web_b"),
-            json!({"type": "stop"}),
-        )])
-        .await
-        .remove(0)
-        .result;
+    let again = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(AgentId::from("web_b"), json!({"type": "stop"}))],
+    )
+    .await
+    .remove(0)
+    .result;
     assert_eq!(again, json!({"stopped": false}));
 
     // A record with no `port` RAISES — no default, no fallback.
-    let _ = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+    let _ = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
             AgentId::from("kernel_state"),
             json!({"type": "create_agent", "parent_id": "kernel",
                    "handler_module": HANDLER_MODULE, "id": "web_noport"}),
-        )])
-        .await
-        .remove(0)
-        .result;
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
     host_holds_legs_lines(&kernel, "web_noport");
-    let boot = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+    let boot = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
             AgentId::from("web_noport"),
             json!({"type": "boot"}),
-        )])
-        .await
-        .remove(0)
-        .result;
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
     assert_eq!(boot["raised"], json!(true), "boot: {boot}");
     assert_eq!(
         boot["error"],
@@ -2110,17 +2271,28 @@ async fn mount_unmount_and_unknown_verb_replies_are_exact() {
     let call = |payload: Value| {
         let kernel = Arc::clone(&kernel);
         async move {
-            fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(AgentId::from("web_m"), payload)])
-                .await
-                .remove(0)
-                .result
+            fantastic_kernel::test_support::send_settled(
+                &kernel,
+                vec![Item::new(AgentId::from("web_m"), payload)],
+            )
+            .await
+            .remove(0)
+            .result
         }
     };
     let r = call(json!({"type": "mount"})).await;
-    assert_eq!(r["error"], json!("mount: missing argument 'child_id'"), "{r}");
+    assert_eq!(
+        r["error"],
+        json!("mount: missing argument 'child_id'"),
+        "{r}"
+    );
     assert_eq!(r["reason"], json!("missing_arg"), "{r}");
     let r = call(json!({"type": "unmount"})).await;
-    assert_eq!(r["error"], json!("unmount: missing argument 'child_id'"), "{r}");
+    assert_eq!(
+        r["error"],
+        json!("unmount: missing argument 'child_id'"),
+        "{r}"
+    );
     // an empty child is refused by the declaration too, a number by its type
     let r = call(json!({"type": "mount", "child_id": ""})).await;
     assert_eq!(r["arg"], json!("child_id"), "{r}");
@@ -2179,22 +2351,25 @@ async fn a_reboot_replaces_a_legs_routes_and_unmount_removes_them_all() {
         "{first:?}"
     );
     host_holds_legs_lines(&kernel, "web_rb");
-    let again = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
-            AgentId::from("web_rb"),
-            json!({"type": "boot"}),
-        )])
-        .await
-        .remove(0)
-        .result;
+    let again = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(AgentId::from("web_rb"), json!({"type": "boot"}))],
+    )
+    .await
+    .remove(0)
+    .result;
     assert_eq!(again["running"], json!(true), "{again}");
     assert_eq!(paths(&*table.read().await), first, "the re-boot body");
-    let out = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+    let out = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
             AgentId::from("web_rb"),
             json!({"type": "unmount", "child_id": "rest_rb"}),
-        )])
-        .await
-        .remove(0)
-        .result;
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
     assert_eq!(out, json!({"unmounted": "rest_rb"}));
     let left: Vec<String> = paths(&*table.read().await)
         .into_iter()
@@ -2214,37 +2389,43 @@ async fn a_child_created_after_boot_mounts_only_through_mount() {
     for item in [json!({"type": "create_agent", "parent_id": "kernel",
                "handler_module": HANDLER_MODULE, "id": web_id, "port": ANY_PORT})]
     {
-        let _ = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(AgentId::from("kernel_state"), item)])
-            .await
-            .remove(0)
-            .result;
-    }
-    // Unmount before boot is refused, not silently ignored.
-    let _ = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
-            AgentId::from(web_id),
-            json!({"type": "stop"}),
-        )])
+        let _ = fantastic_kernel::test_support::send_settled(
+            &kernel,
+            vec![Item::new(AgentId::from("kernel_state"), item)],
+        )
         .await
         .remove(0)
         .result;
+    }
+    // Unmount before boot is refused, not silently ignored.
+    let _ = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(AgentId::from(web_id), json!({"type": "stop"}))],
+    )
+    .await
+    .remove(0)
+    .result;
     assert_eq!(
-        fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+        fantastic_kernel::test_support::send_settled(
+            &kernel,
+            vec![Item::new(
                 AgentId::from(web_id),
                 json!({"type": "unmount", "child_id": "ws_hot"}),
-            )])
-            .await
-            .remove(0)
-            .result,
+            )]
+        )
+        .await
+        .remove(0)
+        .result,
         json!({"error": "web.unmount: not running"})
     );
     host_holds_legs_lines(&kernel, web_id);
-    let _ = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
-            AgentId::from(web_id),
-            json!({"type": "boot"}),
-        )])
-        .await
-        .remove(0)
-        .result;
+    let _ = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(AgentId::from(web_id), json!({"type": "boot"}))],
+    )
+    .await
+    .remove(0)
+    .result;
     let port = bound(&kernel, web_id).await;
 
     // A child created AFTER boot is not routed until it is mounted.
@@ -2266,13 +2447,16 @@ async fn a_child_created_after_boot_mounts_only_through_mount() {
     assert_eq!(resp.status().as_u16(), 404, "no auto-remount");
 
     assert_eq!(
-        fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+        fantastic_kernel::test_support::send_settled(
+            &kernel,
+            vec![Item::new(
                 AgentId::from(web_id),
                 json!({"type": "mount", "child_id": "ws_hot"}),
-            )])
-            .await
-            .remove(0)
-            .result,
+            )]
+        )
+        .await
+        .remove(0)
+        .result,
         json!({"mounted": ["/{host_id}/ws"]})
     );
     let (sock, _) = tokio_tungstenite::connect_async(format!("ws://127.0.0.1:{port}/{web_id}/ws"))
@@ -2281,13 +2465,16 @@ async fn a_child_created_after_boot_mounts_only_through_mount() {
     drop(sock);
 
     assert_eq!(
-        fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+        fantastic_kernel::test_support::send_settled(
+            &kernel,
+            vec![Item::new(
                 AgentId::from(web_id),
                 json!({"type": "unmount", "child_id": "ws_hot"}),
-            )])
-            .await
-            .remove(0)
-            .result,
+            )]
+        )
+        .await
+        .remove(0)
+        .result,
         json!({"unmounted": "ws_hot"})
     );
     let resp = reqwest::Client::new()
@@ -2332,20 +2519,23 @@ async fn boot_announces_say_to_cli() {
                "handler_module": HANDLER_MODULE, "id": "web_say", "port": ANY_PORT,
                "can": {"$parent": {"call": ["*"]}, "cli": {"call": ["*"]}}}),
     ] {
-        let reply = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(AgentId::from("kernel_state"), item)])
-            .await
-            .remove(0)
-            .result;
-        assert!(reply.get("error").is_none(), "stage: {reply}");
-    }
-    host_holds_legs_lines(&kernel, "web_say");
-    let _ = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
-            AgentId::from("web_say"),
-            json!({"type": "boot"}),
-        )])
+        let reply = fantastic_kernel::test_support::send_settled(
+            &kernel,
+            vec![Item::new(AgentId::from("kernel_state"), item)],
+        )
         .await
         .remove(0)
         .result;
+        assert!(reply.get("error").is_none(), "stage: {reply}");
+    }
+    host_holds_legs_lines(&kernel, "web_say");
+    let _ = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(AgentId::from("web_say"), json!({"type": "boot"}))],
+    )
+    .await
+    .remove(0)
+    .result;
     let port = bound(&kernel, "web_say").await;
     let said = SAID.lock().expect("said").clone();
     assert!(
@@ -2388,20 +2578,26 @@ async fn boot_announces_the_bound_host() {
                "host": "localhost",
                "can": {"$parent": {"call": ["*"]}, "cli": {"call": ["*"]}}}),
     ] {
-        let reply = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(AgentId::from("kernel_state"), item)])
-            .await
-            .remove(0)
-            .result;
-        assert!(reply.get("error").is_none(), "stage: {reply}");
-    }
-    host_holds_legs_lines(&kernel, "web_host");
-    let _ = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
-            AgentId::from("web_host"),
-            json!({"type": "boot"}),
-        )])
+        let reply = fantastic_kernel::test_support::send_settled(
+            &kernel,
+            vec![Item::new(AgentId::from("kernel_state"), item)],
+        )
         .await
         .remove(0)
         .result;
+        assert!(reply.get("error").is_none(), "stage: {reply}");
+    }
+    host_holds_legs_lines(&kernel, "web_host");
+    let _ = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
+            AgentId::from("web_host"),
+            json!({"type": "boot"}),
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
     let port = bound(&kernel, "web_host").await;
     let said = SAID.lock().expect("said").clone();
     assert!(
@@ -2445,20 +2641,26 @@ async fn boot_announces_to_the_sink_the_record_names() {
                "sink": "page_sink",
                "can": {"$parent": {"call": ["*"]}, "page_sink": {"call": ["*"]}}}),
     ] {
-        let reply = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(AgentId::from("kernel_state"), item)])
-            .await
-            .remove(0)
-            .result;
-        assert!(reply.get("error").is_none(), "stage: {reply}");
-    }
-    host_holds_legs_lines(&kernel, "web_sink");
-    let _ = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
-            AgentId::from("web_sink"),
-            json!({"type": "boot"}),
-        )])
+        let reply = fantastic_kernel::test_support::send_settled(
+            &kernel,
+            vec![Item::new(AgentId::from("kernel_state"), item)],
+        )
         .await
         .remove(0)
         .result;
+        assert!(reply.get("error").is_none(), "stage: {reply}");
+    }
+    host_holds_legs_lines(&kernel, "web_sink");
+    let _ = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
+            AgentId::from("web_sink"),
+            json!({"type": "boot"}),
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
     let port = bound(&kernel, "web_sink").await;
     let said = SAID.lock().expect("said").clone();
     assert!(
@@ -2526,19 +2728,22 @@ async fn client_close_is_echoed_with_its_code() {
         json!({"type": "create_agent", "parent_id": web_id,
                "handler_module": "web_ws.tools", "can": {"$parent": {"call": ["watch"]}}, "id": "ws_close"}),
     ] {
-        let _ = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(AgentId::from("kernel_state"), item)])
-            .await
-            .remove(0)
-            .result;
-    }
-    host_holds_legs_lines(&kernel, web_id);
-    let _ = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
-            AgentId::from(web_id),
-            json!({"type": "boot"}),
-        )])
+        let _ = fantastic_kernel::test_support::send_settled(
+            &kernel,
+            vec![Item::new(AgentId::from("kernel_state"), item)],
+        )
         .await
         .remove(0)
         .result;
+    }
+    host_holds_legs_lines(&kernel, web_id);
+    let _ = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(AgentId::from(web_id), json!({"type": "boot"}))],
+    )
+    .await
+    .remove(0)
+    .result;
     let port = bound(&kernel, web_id).await;
 
     let (mut sock, resp) =
@@ -2615,12 +2820,15 @@ async fn ws_watcher_gets_a_binary_frame_for_a_bytes_payload() {
     tokio::time::sleep(Duration::from_millis(150)).await;
 
     let blob: Vec<u8> = vec![0xCA, 0xFE, 0xBA, 0xBE, 0x01];
-    let _ = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+    let _ = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
             AgentId::from(web_id),
             json!({"type": "write_stream", "path": "x.bin"}),
         )
-        .with_binary_key("bytes", blob.clone())])
-        .await;
+        .with_binary_key("bytes", blob.clone())],
+    )
+    .await;
 
     let mut binary: Option<Vec<u8>> = None;
     let deadline = tokio::time::Instant::now() + Duration::from_millis(1500);
@@ -2659,17 +2867,28 @@ async fn json_leg_read_stream_settles_with_its_chunk_including_an_empty_one() {
     let mut settles = RestSettles::new(&kernel, "rest").await;
     let url = format!("http://127.0.0.1:{port}/rest/fb_jsonoct");
     let read = |path: &'static str| {
-        client.post(&url).json(&json!({"type": "read_stream", "path": path})).send()
+        client
+            .post(&url)
+            .json(&json!({"type": "read_stream", "path": path}))
+            .send()
     };
 
     let resp = read("hello.txt").await.expect("post");
     assert_eq!(resp.status().as_u16(), 200);
-    assert_eq!(resp.headers()["content-type"], "application/json", "the POST answers its ack");
+    assert_eq!(
+        resp.headers()["content-type"],
+        "application/json",
+        "the POST answers its ack"
+    );
     let (env, chunk) = settles.of(&resp.json::<Value>().await.unwrap()).await;
     let chunk = chunk.expect("a chunk");
     assert_eq!(chunk.path, vec![fantastic_kernel::Step::from("bytes")]);
     assert_eq!(chunk.bytes, &b"hello world\n"[..]);
-    assert_eq!((env["path"].clone(), env["size"].clone(), env["eof"].clone()), (json!("hello.txt"), json!(12), json!(true)), "{env}");
+    assert_eq!(
+        (env["path"].clone(), env["size"].clone(), env["eof"].clone()),
+        (json!("hello.txt"), json!(12), json!(true)),
+        "{env}"
+    );
 
     // AN EMPTY FILE IS STILL A FILE: a chunk, 0 bytes.
     let resp = read("empty.txt").await.expect("post");
@@ -2846,13 +3065,16 @@ async fn a_missing_or_refused_file_is_a_bare_404() {
     // reads each chunk AS ITSELF, so the kernel now answers it the unknown answer,
     // and the browser gets the same bare 404 as a missing file — a refused read
     // leaks no existence.
-    let r = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+    let r = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
             AgentId::from("kernel"),
             json!({"type": "update_agent", "id": "web_fp", "can": {}}),
-        )])
-        .await
-        .remove(0)
-        .result;
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
     assert!(r.get("error").is_none(), "{r}");
     let denied = client
         .get(format!("http://127.0.0.1:{port}/fb_fp/file/hello.txt"))
@@ -2878,13 +3100,16 @@ async fn the_web_serves_only_what_the_list_exposes() {
     std::fs::write(served.join("docs/a.pdf"), b"%PDF-a").unwrap();
     std::fs::write(served.join("docs/b.pdf"), b"%PDF-b").unwrap();
     std::fs::write(served.join("secret.txt"), b"private\n").unwrap();
-    let r = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+    let r = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
             AgentId::from("kernel"),
             json!({"type": "update_agent", "id": "fb_al", "allow": ["docs/a.pdf"]}),
-        )])
-        .await
-        .remove(0)
-        .result;
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
     assert!(r.get("error").is_none(), "{r}");
     let client = reqwest::Client::new();
     let ok = client
@@ -3105,7 +3330,10 @@ async fn the_watch_event_always_precedes_its_reply() {
                 Some("event") if v["payload"]["type"] == json!("reflect") => seen_event = true,
                 // the call's RESULT is its settle (#795): it never overtakes the
                 // watch event the call produced
-                Some("event") if v["payload"]["type"] == json!("settle") && v["payload"]["re"] == json!(id) => {
+                Some("event")
+                    if v["payload"]["type"] == json!("settle")
+                        && v["payload"]["re"] == json!(id) =>
+                {
                     assert!(
                         seen_event,
                         "iteration {n}: the settle overtook the watch event"
@@ -3182,13 +3410,16 @@ async fn foreign_post_is_403_own_and_originless_pass_get_is_not_gated() {
         .unwrap();
     assert_eq!(r.status(), 200);
     // Loopback by default, and reflect names it.
-    let reflect = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+    let reflect = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
             AgentId::from("web_og"),
             json!({"type": "reflect"}),
-        )])
-        .await
-        .remove(0)
-        .result;
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
     assert_eq!(reflect["host"], json!("127.0.0.1"));
     assert_eq!(
         reflect["allowed_origins"],
@@ -3209,14 +3440,17 @@ async fn foreign_websocket_upgrade_is_refused_listed_origin_passes() {
     use tokio_tungstenite::tungstenite::Error as WsError;
     let tmp = TempDir::new().unwrap();
     let (kernel, port) = stage_web_with_ws(&tmp, "web_ow").await;
-    let _ = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+    let _ = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
             AgentId::from("kernel_state"),
             json!({"type": "update_agent", "id": "web_ow",
                    "allowed_origins": ["https://ui.example"]}),
-        )])
-        .await
-        .remove(0)
-        .result;
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
     let url = format!("ws://127.0.0.1:{port}/web_ow/ws");
     let mut req = url.as_str().into_client_request().unwrap();
     req.headers_mut()
@@ -3390,20 +3624,23 @@ async fn the_file_proxy_reads_on_until_a_truthy_eof() {
         json!({"type": "create_agent", "parent_id": "kernel", "handler_module": "odd_source.tools",
                "id": "broken"}),
     ] {
-        let r = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(AgentId::from("kernel_state"), item)])
-            .await
-            .remove(0)
-            .result;
-        assert!(r.get("error").is_none(), "stage: {r}");
-    }
-    host_holds_legs_lines(&kernel, "web_odd");
-    let boot = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
-            AgentId::from("web_odd"),
-            json!({"type": "boot"}),
-        )])
+        let r = fantastic_kernel::test_support::send_settled(
+            &kernel,
+            vec![Item::new(AgentId::from("kernel_state"), item)],
+        )
         .await
         .remove(0)
         .result;
+        assert!(r.get("error").is_none(), "stage: {r}");
+    }
+    host_holds_legs_lines(&kernel, "web_odd");
+    let boot = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(AgentId::from("web_odd"), json!({"type": "boot"}))],
+    )
+    .await
+    .remove(0)
+    .result;
     assert_eq!(boot["running"], true, "boot: {boot}");
     let port = bound(&kernel, "web_odd").await;
 
@@ -3453,14 +3690,17 @@ fn reflect_query_splits_on_ampersand_and_keeps_the_last_repeat() {
 async fn an_unknown_verb_echoes_the_raw_type() {
     let tmp = TempDir::new().unwrap();
     let kernel = mk_kernel(&tmp, false, false);
-    fantastic_kernel::test_support::register(&kernel, Agent::new(
-        AgentId::from("web_x"),
-        Some(HANDLER_MODULE.into()),
-        None,
-        Map::new(),
-        std::path::PathBuf::new(),
-        false,
-    ));
+    fantastic_kernel::test_support::register(
+        &kernel,
+        Agent::new(
+            AgentId::from("web_x"),
+            Some(HANDLER_MODULE.into()),
+            None,
+            Map::new(),
+            std::path::PathBuf::new(),
+            false,
+        ),
+    );
     for (payload, verb) in [
         (json!({"type": "frob"}), json!("frob")),
         (json!({"type": "it's"}), json!("it's")),
@@ -3489,37 +3729,43 @@ async fn an_unknown_verb_echoes_the_raw_type() {
 async fn deleting_one_web_agent_frees_only_its_own_listener() {
     let tmp = TempDir::new().unwrap();
     let (kernel, pa) = stage_host(&tmp, "web_s4a", "rest_s4a", "fb_s4a").await;
-    let r = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+    let r = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
             AgentId::from("kernel_state"),
             json!({"type": "create_agent", "parent_id": "kernel",
                    "handler_module": HANDLER_MODULE, "id": "web_s4b", "port": ANY_PORT}),
-        )])
-        .await
-        .remove(0)
-        .result;
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
     assert!(r.get("error").is_none(), "{r}");
     let pb = bound(&kernel, "web_s4b").await;
     let reflect = |id: &'static str| {
         let kernel = Arc::clone(&kernel);
         async move {
-            fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
-                    AgentId::from(id),
-                    json!({"type": "reflect"}),
-                )])
-                .await
-                .remove(0)
-                .result
+            fantastic_kernel::test_support::send_settled(
+                &kernel,
+                vec![Item::new(AgentId::from(id), json!({"type": "reflect"}))],
+            )
+            .await
+            .remove(0)
+            .result
         }
     };
     assert_eq!(reflect("web_s4a").await["running"], json!(true));
     assert_eq!(reflect("web_s4b").await["running"], json!(true));
-    let gone = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+    let gone = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
             AgentId::from("kernel_state"),
             json!({"type": "delete_agent", "id": "web_s4b"}),
-        )])
-        .await
-        .remove(0)
-        .result;
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
     assert!(gone.get("error").is_none(), "{gone}");
     // the delete settled after the teardown dropped the listener: the port is free now
     assert!(
@@ -3608,10 +3854,13 @@ async fn the_hosts_record_is_checked_by_its_declaration() {
         let mut create = json!({"type": "create_agent", "parent_id": "kernel",
                                 "handler_module": HANDLER_MODULE, "id": "web_rec"});
         create[field] = value.clone();
-        let r = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(AgentId::from("kernel_state"), create)])
-            .await
-            .remove(0)
-            .result;
+        let r = fantastic_kernel::test_support::send_settled(
+            &kernel,
+            vec![Item::new(AgentId::from("kernel_state"), create)],
+        )
+        .await
+        .remove(0)
+        .result;
         assert_eq!(r["arg"], json!(field), "{field}={value}: {r}");
     }
 }
@@ -3622,14 +3871,17 @@ async fn the_hosts_record_is_checked_by_its_declaration() {
 async fn fetch_file_is_checked_by_its_declaration() {
     let tmp = TempDir::new().unwrap();
     let kernel = mk_kernel(&tmp, false, false);
-    let made = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+    let made = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
             AgentId::from("kernel_state"),
             json!({"type": "create_agent", "parent_id": "kernel",
                    "handler_module": HANDLER_MODULE, "id": "web_ff"}),
-        )])
-        .await
-        .remove(0)
-        .result;
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
     assert_eq!(made["id"], json!("web_ff"), "{made}");
     for (args, want) in [
         (
@@ -3655,10 +3907,13 @@ async fn fetch_file_is_checked_by_its_declaration() {
     ] {
         let mut payload = args;
         payload["type"] = json!("fetch_file");
-        let r = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(AgentId::from("web_ff"), payload.clone())])
-            .await
-            .remove(0)
-            .result;
+        let r = fantastic_kernel::test_support::send_settled(
+            &kernel,
+            vec![Item::new(AgentId::from("web_ff"), payload.clone())],
+        )
+        .await
+        .remove(0)
+        .result;
         assert!(
             r["error"].as_str().unwrap_or_default().starts_with(want),
             "{payload} -> {r}"

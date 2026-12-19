@@ -31,7 +31,6 @@ macro_rules! chat_decls {
 }
 pub(crate) use chat_decls;
 
-
 /// What a write of `meta` to a chat's record answers: the engine's refusal of a field
 /// (its name, type, range or pattern). `None`: the write is taken.
 pub fn refused_at_the_write(meta: &serde_json::Map<String, serde_json::Value>) -> Option<String> {

@@ -76,7 +76,12 @@ struct LogState {
 
 fn state() -> &'static Mutex<LogState> {
     static S: OnceLock<Mutex<LogState>> = OnceLock::new();
-    S.get_or_init(|| Mutex::new(LogState { t0: Instant::now(), file: None }))
+    S.get_or_init(|| {
+        Mutex::new(LogState {
+            t0: Instant::now(),
+            file: None,
+        })
+    })
 }
 
 /// Every [`log`] line is also appended to `path`.
@@ -93,7 +98,11 @@ pub fn log(text: &str) {
     let line = format!("[{t:7.1}s] {text}");
     println!("{line}");
     if let Some(f) = file {
-        if let Ok(mut h) = std::fs::OpenOptions::new().create(true).append(true).open(f) {
+        if let Ok(mut h) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(f)
+        {
             let _ = writeln!(h, "{line}");
         }
     }
@@ -121,7 +130,12 @@ pub fn step() -> String {
 pub fn retrying(what: &str, e: &str) {
     static SEEN: OnceLock<Mutex<std::collections::HashSet<String>>> = OnceLock::new();
     let text = format!("{what}: {e}");
-    if SEEN.get_or_init(Mutex::default).lock().expect("seen").insert(text.clone()) {
+    if SEEN
+        .get_or_init(Mutex::default)
+        .lock()
+        .expect("seen")
+        .insert(text.clone())
+    {
         log(&format!("(retrying) {text}"));
     }
 }
@@ -140,7 +154,13 @@ pub trait Watch {
 ///
 /// # Errors
 /// The check's own failure, the watched run's exit, or the timeout.
-pub async fn until<T, F, Fut>(vm: Option<&dyn Watch>, what: &str, mut check: F, timeout: f64, every: f64) -> Res<T>
+pub async fn until<T, F, Fut>(
+    vm: Option<&dyn Watch>,
+    what: &str,
+    mut check: F,
+    timeout: f64,
+    every: f64,
+) -> Res<T>
 where
     F: FnMut() -> Fut,
     Fut: Future<Output = Res<Option<T>>>,
@@ -179,7 +199,9 @@ impl Args {
             let Some(k) = a.strip_prefix("--").filter(|k| known.contains(k)) else {
                 return Err(format!("{cmd}: unknown argument {a:?}"));
             };
-            let v = it.next().ok_or_else(|| format!("{cmd}: --{k} needs a value"))?;
+            let v = it
+                .next()
+                .ok_or_else(|| format!("{cmd}: --{k} needs a value"))?;
             given.insert(k.to_string(), v.clone());
         }
         Ok(Self { cmd, given })
@@ -190,7 +212,10 @@ impl Args {
     /// # Errors
     /// The flag was not given.
     pub fn need(&self, k: &str) -> Result<String, String> {
-        self.given.get(k).cloned().ok_or_else(|| format!("{}: --{k} is required", self.cmd))
+        self.given
+            .get(k)
+            .cloned()
+            .ok_or_else(|| format!("{}: --{k} is required", self.cmd))
     }
 
     /// A required flag, one of `choices`.
@@ -202,7 +227,11 @@ impl Args {
         if choices.contains(&v.as_str()) {
             Ok(v)
         } else {
-            Err(format!("{}: --{k} must be one of {}, got {v:?}", self.cmd, choices.join("|")))
+            Err(format!(
+                "{}: --{k} must be one of {}, got {v:?}",
+                self.cmd,
+                choices.join("|")
+            ))
         }
     }
 
@@ -213,7 +242,9 @@ impl Args {
     pub fn num(&self, k: &str, default: f64) -> Result<f64, String> {
         match self.given.get(k) {
             None => Ok(default),
-            Some(v) => v.parse().map_err(|_| format!("{}: --{k} is not a number: {v:?}", self.cmd)),
+            Some(v) => v
+                .parse()
+                .map_err(|_| format!("{}: --{k} is not a number: {v:?}", self.cmd)),
         }
     }
 
@@ -229,7 +260,11 @@ impl Args {
 /// # Panics
 /// No runtime can be built.
 pub fn run<F: Future<Output = i32>>(f: F) -> i32 {
-    tokio::runtime::Builder::new_multi_thread().enable_all().build().expect("a tokio runtime").block_on(f)
+    tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .expect("a tokio runtime")
+        .block_on(f)
 }
 
 #[cfg(test)]
@@ -242,7 +277,12 @@ mod tests {
 
     #[test]
     fn args_are_parsed_against_the_known_flags() {
-        let a = Args::parse("x", &argv(&["--out", "d", "--step", "5"]), &["out", "step", "engine"]).unwrap();
+        let a = Args::parse(
+            "x",
+            &argv(&["--out", "d", "--step", "5"]),
+            &["out", "step", "engine"],
+        )
+        .unwrap();
         assert_eq!(a.need("out").unwrap(), "d");
         assert_eq!(a.num("step", 90.0).unwrap(), 5.0);
         assert_eq!(a.num("stop", 30.0).unwrap(), 30.0);
@@ -255,11 +295,17 @@ mod tests {
     #[tokio::test]
     async fn until_returns_the_value() {
         let mut calls = 0;
-        let got = until(None, "x", || {
-            calls += 1;
-            let n = calls;
-            async move { Ok((n > 2).then_some("v")) }
-        }, 5.0, 0.01)
+        let got = until(
+            None,
+            "x",
+            || {
+                calls += 1;
+                let n = calls;
+                async move { Ok((n > 2).then_some("v")) }
+            },
+            5.0,
+            0.01,
+        )
         .await
         .unwrap();
         assert_eq!(got, "v");
@@ -267,7 +313,9 @@ mod tests {
 
     #[tokio::test]
     async fn until_fails_naming_the_wait() {
-        let e = until::<(), _, _>(None, "never", || async { Ok(None) }, 0.05, 0.01).await.unwrap_err();
+        let e = until::<(), _, _>(None, "never", || async { Ok(None) }, 0.05, 0.01)
+            .await
+            .unwrap_err();
         assert!(e.0.contains("never: not within"), "{e}");
     }
 }

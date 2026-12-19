@@ -15,14 +15,25 @@ fn passes(n: usize) -> Vec<Vec<ScriptEvent>> {
 }
 
 async fn ask(kernel: &Arc<Kernel>, agent: &AgentId, payload: Value) -> Value {
-    crate::tests::settled(kernel, fantastic_kernel::test_support::send_settled(kernel, vec![Item::new(agent.clone(), payload)]))
-        .await
-        .remove(0)
-        .result
+    crate::tests::settled(
+        kernel,
+        fantastic_kernel::test_support::send_settled(
+            kernel,
+            vec![Item::new(agent.clone(), payload)],
+        ),
+    )
+    .await
+    .remove(0)
+    .result
 }
 
 async fn say(kernel: &Arc<Kernel>, agent: &AgentId, text: &str) {
-    let r = ask(kernel, agent, json!({"type": "send", "client_id": "cli", "text": text})).await;
+    let r = ask(
+        kernel,
+        agent,
+        json!({"type": "send", "client_id": "cli", "text": text}),
+    )
+    .await;
     assert!(r.get("error").is_none(), "{r}");
 }
 
@@ -237,7 +248,10 @@ async fn a_stored_row_maps_the_same_on_every_request() {
     for text in ["go", "again", "third"] {
         // ONE CHAIN PER AGENT (#227): a send while the last chain is still alive is held
         // and answered by a wake pass; each pass here is its own chain
-        assert!(crate::state::until_quiet(&kernel, &agent, Duration::from_secs(10)).await, "the chain never ended");
+        assert!(
+            crate::state::until_quiet(&kernel, &agent, Duration::from_secs(10)).await,
+            "the chain never ended"
+        );
         say(&kernel, &agent, text).await;
     }
     let all = rows(&kernel, &agent).await;
@@ -287,13 +301,28 @@ async fn a_dead_pass_keeps_the_ts_of_its_request() {
         Duration::from_millis(150),
     );
     let t0 = crate::helpers::now_secs();
-    let r = ask(&kernel, &agent, json!({"type": "send", "client_id": "cli", "text": "go"})).await;
+    let r = ask(
+        &kernel,
+        &agent,
+        json!({"type": "send", "client_id": "cli", "text": "go"}),
+    )
+    .await;
     assert_eq!(r["accepted"], json!(true), "{r}");
     assert_eq!(crate::tests::last_answer(&kernel, &agent).await, GO);
-    assert_eq!(s.passes_served(), 2, "the thinking-only attempt was not re-asked");
-    assert!(crate::state::until_quiet(&kernel, &agent, Duration::from_secs(10)).await, "the chain never ended");
+    assert_eq!(
+        s.passes_served(),
+        2,
+        "the thinking-only attempt was not re-asked"
+    );
+    assert!(
+        crate::state::until_quiet(&kernel, &agent, Duration::from_secs(10)).await,
+        "the chain never ended"
+    );
     let all = rows(&kernel, &agent).await;
-    let users: Vec<&Value> = all.iter().filter(|r| r["role"] == "user" && r["kind"] != "attempt").collect();
+    let users: Vec<&Value> = all
+        .iter()
+        .filter(|r| r["role"] == "user" && r["kind"] != "attempt")
+        .collect();
     assert_eq!(users.len(), 1, "{all:#?}");
     let go = users[0];
     assert_eq!(go["content"], "go");
@@ -336,7 +365,7 @@ async fn two_identical_builds_give_the_same_parts_and_a_changed_prompt_only_its_
                     &kernel,
                     "c",
                     crate::caching::Caching::ProviderCache,
-        ),
+                ),
             )
             .await
             .map(|(m, _)| parts_of_default(&agent, &m))
@@ -528,7 +557,12 @@ fn a_new_row_first_sent_in_anchor_form_counts_as_a_fold() {
     };
     let (_, t1, p1) = build(None, None, 1, mk(&[(1, "whole")], "big reply"));
     // the large reply is now a stored row, sent already as an anchor
-    let (_, t2, p2) = build(Some(&p1), None, 2, mk(&[(1, "whole"), (2, "anchor")], "next"));
+    let (_, t2, p2) = build(
+        Some(&p1),
+        None,
+        2,
+        mk(&[(1, "whole"), (2, "anchor")], "next"),
+    );
     assert_eq!(t1["folds"], json!(0));
     assert_eq!(t2["folds"], json!(1), "{t2}");
     // the anchor row staying anchor, and a new whole row, count nothing more
@@ -539,7 +573,11 @@ fn a_new_row_first_sent_in_anchor_form_counts_as_a_fold() {
         mk(&[(1, "whole"), (2, "anchor"), (3, "whole")], "more"),
     );
     assert_eq!(
-        (t3["folds"].clone(), t3["recalls"].clone(), t3["refolds"].clone()),
+        (
+            t3["folds"].clone(),
+            t3["recalls"].clone(),
+            t3["refolds"].clone()
+        ),
         (json!(1), json!(0), json!(0))
     );
 }
@@ -564,21 +602,81 @@ fn a_synthetic_run_through_every_form_replays_from_its_deltas_to_the_scripted_co
     #[allow(clippy::type_complexity)]
     let script: Vec<(Vec<Value>, &str, [u64; 3])> = vec![
         // 1: two bodies whole
-        (vec![row(1, "whole", "big one"), row(2, "whole", "big two")], "P1", [0, 0, 0]),
+        (
+            vec![row(1, "whole", "big one"), row(2, "whole", "big two")],
+            "P1",
+            [0, 0, 0],
+        ),
         // 2: body 1 folded to an anchor, a thought row appears under its marker
-        (vec![row(1, "anchor", "a1"), row(2, "whole", "big two"), row(3, "thought", "t3 whole")], "P1", [1, 0, 0]),
+        (
+            vec![
+                row(1, "anchor", "a1"),
+                row(2, "whole", "big two"),
+                row(3, "thought", "t3 whole"),
+            ],
+            "P1",
+            [1, 0, 0],
+        ),
         // 3: body 1 recalled whole (a recall reply row 4 arrives whole)
-        (vec![row(1, "whole", "big one"), row(2, "whole", "big two"), row(3, "thought", "t3 whole"), row(4, "whole", "recall reply")], "P1", [1, 1, 0]),
+        (
+            vec![
+                row(1, "whole", "big one"),
+                row(2, "whole", "big two"),
+                row(3, "thought", "t3 whole"),
+                row(4, "whole", "recall reply"),
+            ],
+            "P1",
+            [1, 1, 0],
+        ),
         // 4: body 1 refolded, recall reply 4 refolded (whole -> anchor)
-        (vec![row(1, "anchor", "a1"), row(2, "whole", "big two"), row(3, "thought", "t3 whole"), row(4, "anchor", "a4")], "P1", [3, 1, 0]),
+        (
+            vec![
+                row(1, "anchor", "a1"),
+                row(2, "whole", "big two"),
+                row(3, "thought", "t3 whole"),
+                row(4, "anchor", "a4"),
+            ],
+            "P1",
+            [3, 1, 0],
+        ),
         // 5: body 1 recalled a second time, the thought reduced to its anchor (a refold)
-        (vec![row(1, "whole", "big one"), row(2, "whole", "big two"), row(3, "anchor", "t3 anchor"), row(4, "anchor", "a4")], "P1", [3, 2, 1]),
+        (
+            vec![
+                row(1, "whole", "big one"),
+                row(2, "whole", "big two"),
+                row(3, "anchor", "t3 anchor"),
+                row(4, "anchor", "a4"),
+            ],
+            "P1",
+            [3, 2, 1],
+        ),
         // 6: the thought anchor is cut (anchor -> cut: a refold); the prompt file changes once
-        (vec![row(1, "whole", "big one"), row(2, "whole", "big two"), row(3, "cut", "t3 cut"), row(4, "anchor", "a4")], "P2", [3, 2, 2]),
+        (
+            vec![
+                row(1, "whole", "big one"),
+                row(2, "whole", "big two"),
+                row(3, "cut", "t3 cut"),
+                row(4, "anchor", "a4"),
+            ],
+            "P2",
+            [3, 2, 2],
+        ),
         // 7: a compaction drops rows 1 and 2
-        (vec![row(3, "cut", "t3 cut"), row(4, "anchor", "a4")], "P2", [3, 2, 2]),
+        (
+            vec![row(3, "cut", "t3 cut"), row(4, "anchor", "a4")],
+            "P2",
+            [3, 2, 2],
+        ),
         // 8: a large reply arrives already folded
-        (vec![row(3, "cut", "t3 cut"), row(4, "anchor", "a4"), row(5, "anchor", "a5")], "P2", [4, 2, 2]),
+        (
+            vec![
+                row(3, "cut", "t3 cut"),
+                row(4, "anchor", "a4"),
+                row(5, "anchor", "a5"),
+            ],
+            "P2",
+            [4, 2, 2],
+        ),
     ];
     let mut prev: Option<crate::row_attrs::PrevRequest> = None;
     let mut walked: Vec<Value> = Vec::new();
@@ -596,12 +694,18 @@ fn a_synthetic_run_through_every_form_replays_from_its_deltas_to_the_scripted_co
         assert_eq!(parts["digest"], json!(digest(&full)), "request {i}");
         // BYTES per part, summed by the walk
         for p in &full {
-            *bytes.entry(p["part"].as_str().unwrap().to_string()).or_default() += p["bytes"].as_u64().unwrap();
+            *bytes
+                .entry(p["part"].as_str().unwrap().to_string())
+                .or_default() += p["bytes"].as_u64().unwrap();
         }
         assert_eq!(totals["bytes"], json!(bytes), "request {i}");
         assert_eq!(totals["requests"], json!(i + 1));
         assert_eq!(
-            [totals["folds"].as_u64().unwrap(), totals["recalls"].as_u64().unwrap(), totals["refolds"].as_u64().unwrap()],
+            [
+                totals["folds"].as_u64().unwrap(),
+                totals["recalls"].as_u64().unwrap(),
+                totals["refolds"].as_u64().unwrap()
+            ],
             *counts,
             "request {i}: {totals}"
         );
@@ -647,14 +751,31 @@ fn a_pass_is_priced_from_the_serving_providers_prices_and_never_as_zero() {
     let v = cost_value(&c, Running::default().plus(&c));
     // by hand: 200*3 + 50*15 + 600*0.3 + 200*3.75 = 600 + 750 + 180 + 750, per million
     assert!((v["usd"].as_f64().unwrap() - 0.00228).abs() < 1e-12, "{v}");
-    assert!((v["uncached_usd"].as_f64().unwrap() - 0.0006).abs() < 1e-12, "{v}");
-    assert!((v["output_usd"].as_f64().unwrap() - 0.00075).abs() < 1e-12, "{v}");
-    assert!((v["cache_read_usd"].as_f64().unwrap() - 0.00018).abs() < 1e-12, "{v}");
-    assert!((v["cache_write_usd"].as_f64().unwrap() - 0.00075).abs() < 1e-12, "{v}");
-    let parts: f64 = ["uncached_usd", "cache_write_usd", "cache_read_usd", "output_usd"]
-        .iter()
-        .map(|k| v[*k].as_f64().unwrap())
-        .sum();
+    assert!(
+        (v["uncached_usd"].as_f64().unwrap() - 0.0006).abs() < 1e-12,
+        "{v}"
+    );
+    assert!(
+        (v["output_usd"].as_f64().unwrap() - 0.00075).abs() < 1e-12,
+        "{v}"
+    );
+    assert!(
+        (v["cache_read_usd"].as_f64().unwrap() - 0.00018).abs() < 1e-12,
+        "{v}"
+    );
+    assert!(
+        (v["cache_write_usd"].as_f64().unwrap() - 0.00075).abs() < 1e-12,
+        "{v}"
+    );
+    let parts: f64 = [
+        "uncached_usd",
+        "cache_write_usd",
+        "cache_read_usd",
+        "output_usd",
+    ]
+    .iter()
+    .map(|k| v[*k].as_f64().unwrap())
+    .sum();
     assert!((parts - v["usd"].as_f64().unwrap()).abs() < 1e-15, "{v}");
     assert_eq!(v["prices"]["input"], json!(3.0));
     assert_eq!(v["running"]["usd"], v["usd"], "{v}");
@@ -673,16 +794,23 @@ fn a_pass_is_priced_from_the_serving_providers_prices_and_never_as_zero() {
     );
     // a cache count with no cache price and no provider default: unpriced
     let no_cache = meta(json!({"prices": {"m-a": {"input": 3.0, "output": 15.0}}}));
-    assert_eq!(cost(Some(&usage), &no_cache, "m-a", None).unwrap(), PassCost::Unpriced);
+    assert_eq!(
+        cost(Some(&usage), &no_cache, "m-a", None).unwrap(),
+        PassCost::Unpriced
+    );
     // the provider's default rates price it (anthropic_backend's: a read 0.1x, a write 1.25x)
     let defaults = crate::prices::cache_defaults_of("anthropic_backend");
-    let PassCost::Priced { cost: d, .. } = cost(Some(&usage), &no_cache, "m-a", defaults).unwrap() else {
+    let PassCost::Priced { cost: d, .. } = cost(Some(&usage), &no_cache, "m-a", defaults).unwrap()
+    else {
         panic!("the defaults price it");
     };
     assert!((d.total() - (600.0 + 750.0 + 600.0 * 0.3 + 200.0 * 3.75) / 1e6).abs() < 1e-12);
     // the same pass without cache counts is priced
     let plain = counts(200, 50, 0, 0);
-    assert!(matches!(cost(Some(&plain), &no_cache, "m-a", None), Some(PassCost::Priced { .. })));
+    assert!(matches!(
+        cost(Some(&plain), &no_cache, "m-a", None),
+        Some(PassCost::Priced { .. })
+    ));
     // no usage reported: no cost either
     assert!(cost(None, &priced, "m-a", None).is_none());
     assert!(cost(Some(&counts(0, 0, 0, 0)), &priced, "m-a", None).is_none());
@@ -692,10 +820,16 @@ fn a_pass_is_priced_from_the_serving_providers_prices_and_never_as_zero() {
 fn the_running_cost_sums_priced_passes_and_is_seeded_from_the_newest_row() {
     use crate::row_attrs::{cost_value, seed_cost, PassCost, Running};
     let pass = |usd: f64| PassCost::Priced {
-        cost: crate::prices::Cost { uncached: usd, ..Default::default() },
+        cost: crate::prices::Cost {
+            uncached: usd,
+            ..Default::default()
+        },
         entry: json!({}),
     };
-    let r = Running::default().plus(&pass(0.5)).plus(&PassCost::Unpriced).plus(&pass(0.25));
+    let r = Running::default()
+        .plus(&pass(0.5))
+        .plus(&PassCost::Unpriced)
+        .plus(&pass(0.25));
     assert_eq!((r.priced, r.unpriced), (2, 1));
     assert!((r.cost.total() - 0.75).abs() < 1e-15);
     // a restart reads the newest assistant row that carries the totals
@@ -832,7 +966,12 @@ async fn the_totals_of_a_scripted_run_validate_against_the_request_and_the_provi
     let s = script(&agent, passes(6), Duration::ZERO);
     // a frontend watching the chat (#970): the row event carries each pass's cost
     let mut rx = kernel.ensure_inbox(&AgentId::from("ui_cost_probe"));
-    let w = ask(&kernel, &agent, json!({"type": "watch", "watcher": "ui_cost_probe"})).await;
+    let w = ask(
+        &kernel,
+        &agent,
+        json!({"type": "watch", "watcher": "ui_cost_probe"}),
+    )
+    .await;
     assert_eq!(w["watching"], json!(true), "{w}");
     // two providers, three models; cache figures scripted per pass (absent, zero, set)
     let run = [
@@ -890,7 +1029,11 @@ async fn the_totals_of_a_scripted_run_validate_against_the_request_and_the_provi
                 .collect()
         };
         let (before, after) = (keep(&pair[0].1), keep(&pair[1].1));
-        assert_eq!(after[..before.len()], before[..], "a part changed across a switch");
+        assert_eq!(
+            after[..before.len()],
+            before[..],
+            "a part changed across a switch"
+        );
     }
     assert_eq!(answers[0]["attributes"]["parts"]["full"], json!(true));
     assert!(answers[1..]
@@ -996,14 +1139,21 @@ async fn the_totals_of_a_scripted_run_validate_against_the_request_and_the_provi
         near(r["usd"].as_f64().unwrap(), so_far);
         let unpriced_so_far = usize::from(i >= 4);
         assert_eq!(r["unpriced_passes"], json!(unpriced_so_far), "row {i}: {r}");
-        assert_eq!(r["priced_passes"], json!(i + 1 - unpriced_so_far), "row {i}: {r}");
+        assert_eq!(
+            r["priced_passes"],
+            json!(i + 1 - unpriced_so_far),
+            "row {i}: {r}"
+        );
     }
 
     // 4c. THE ROW EVENT (#970): once per pass, with the row's cost and running totals
     let mut seen: Vec<Value> = Vec::new();
     while let Some(item) = rx.try_recv() {
         let ev = item.into_payload();
-        if ev["type"] == "row" && ev["row"]["role"] == "assistant" && ev["row"]["kind"] == "assistant" {
+        if ev["type"] == "row"
+            && ev["row"]["role"] == "assistant"
+            && ev["row"]["kind"] == "assistant"
+        {
             seen.push(ev["row"].clone());
         }
     }
@@ -1116,7 +1266,12 @@ async fn a_restart_and_a_compaction_each_start_a_checkpoint_and_the_totals_go_on
 async fn the_running_cost_continues_after_a_restart() {
     let tmp = TempDir::new().unwrap();
     let (kernel, agent) = mk_kernel(&tmp, "ra_cost_restart").await;
-    provider_agent(&kernel, "prov_r", json!({"m-r": {"input": 2.0, "output": 10.0}})).await;
+    provider_agent(
+        &kernel,
+        "prov_r",
+        json!({"m-r": {"input": 2.0, "output": 10.0}}),
+    )
+    .await;
     let r = ask(
         &kernel,
         &AgentId::from("kernel_state"),
@@ -1137,7 +1292,10 @@ async fn the_running_cost_continues_after_a_restart() {
     let third = last_answer(&kernel, &agent).await;
     let one = (1000.0 * 2.0 + 100.0 * 10.0) / 1e6;
     let running = &third["attributes"]["cost"]["running"];
-    assert!((running["usd"].as_f64().unwrap() - 3.0 * one).abs() < 1e-12, "{third}");
+    assert!(
+        (running["usd"].as_f64().unwrap() - 3.0 * one).abs() < 1e-12,
+        "{third}"
+    );
     assert_eq!(running["priced_passes"], json!(3), "{running}");
 }
 
@@ -1169,14 +1327,35 @@ async fn the_chats_own_reads_carry_only_the_visible_attributes() {
         let own = by(agent.clone(), json!({"type": verb})).await;
         let whole = by(other.clone(), json!({"type": verb})).await;
         let person = ask(&kernel, &agent, json!({"type": verb})).await;
-        assert_eq!(whole, person, "{verb}: another agent reads what a person reads");
-        let (own, whole) = (own["rows"].as_array().unwrap(), whole["rows"].as_array().unwrap());
+        assert_eq!(
+            whole, person,
+            "{verb}: another agent reads what a person reads"
+        );
+        let (own, whole) = (
+            own["rows"].as_array().unwrap(),
+            whole["rows"].as_array().unwrap(),
+        );
         assert_eq!(own.len(), whole.len(), "{verb}");
         for r in own {
-            let keys: Vec<&String> = r["attributes"].as_object().into_iter().flatten().map(|(k, _)| k).collect();
-            assert!(keys.iter().all(|k| crate::row_attrs::VISIBLE.contains(&k.as_str())), "{verb}: {r}");
+            let keys: Vec<&String> = r["attributes"]
+                .as_object()
+                .into_iter()
+                .flatten()
+                .map(|(k, _)| k)
+                .collect();
+            assert!(
+                keys.iter()
+                    .all(|k| crate::row_attrs::VISIBLE.contains(&k.as_str())),
+                "{verb}: {r}"
+            );
         }
-        assert!(own.iter().all(|r| r["attributes"]["ts"].is_number()), "{verb}: {own:?}");
-        assert!(whole.iter().any(|r| r["attributes"]["source"].is_string()), "{verb}: {whole:?}");
+        assert!(
+            own.iter().all(|r| r["attributes"]["ts"].is_number()),
+            "{verb}: {own:?}"
+        );
+        assert!(
+            whole.iter().any(|r| r["attributes"]["source"].is_string()),
+            "{verb}: {whole:?}"
+        );
     }
 }

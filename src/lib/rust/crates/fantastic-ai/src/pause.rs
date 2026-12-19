@@ -65,7 +65,10 @@ where
     F: FnOnce(R, MemResult<PauseView>) -> Fut + Send + 'static,
     Fut: std::future::Future<Output = ()> + Send + 'static,
 {
-    crate::steps::head(agent_id, kernel, rec, move |rec, rows| next(rec, rows.map(|r| view_of(&r)))).await;
+    crate::steps::head(agent_id, kernel, rec, move |rec, rows| {
+        next(rec, rows.map(|r| view_of(&r)))
+    })
+    .await;
 }
 
 /// The chat's `status` outside a call — `paused` or `idle` — on its own inbox. No
@@ -96,8 +99,12 @@ pub fn held(kernel: &Kernel, agent_id: &AgentId) -> bool {
 /// the head is not loaded, so the boot stays lazy for the conversation. The next step
 /// gets whether the store says paused. Paused, the flag is set here, before the
 /// status goes out; the boot sets it again, either way, once its reads ran.
-pub(crate) async fn announce_at_boot<R, F, Fut>(agent_id: &AgentId, kernel: &Arc<Kernel>, rec: R, next: F)
-where
+pub(crate) async fn announce_at_boot<R, F, Fut>(
+    agent_id: &AgentId,
+    kernel: &Arc<Kernel>,
+    rec: R,
+    next: F,
+) where
     R: Send + 'static,
     F: FnOnce(R, MemResult<bool>) -> Fut + Send + 'static,
     Fut: std::future::Future<Output = ()> + Send + 'static,
@@ -142,37 +149,49 @@ pub(crate) async fn pause(
 ) {
     let (me, k) = (agent_id.clone(), Arc::clone(kernel));
     let who = crate::verbs::stopper();
-    view(agent_id, kernel, (reason, settle), move |(reason, settle), v| async move {
-        let v = match v {
-            Ok(v) => v,
-            Err(e) => return settle.with(Err::<Value, _>(e)),
-        };
-        if v.paused {
-            return settle.with(Ok::<_, BundleError>(
-                json!({"paused": true, "held": crate::life::unread_count(&k, &me)}),
-            ));
-        }
-        // The stop writes the `[stopped by …]` marker and closes the open parts.
-        let (me2, k2) = (me.clone(), Arc::clone(&k));
-        crate::verbs::stop(&me, None, who, &k, (reason, settle), move |(reason, settle), _| async move {
-            crate::life::set_paused(&k2, &me2, true);
-            let row = json!({
-                "kind": PAUSE,
-                "paused_since": now_secs(),
-                "reason": reason,
-            });
-            let (me3, k3) = (me2.clone(), Arc::clone(&k2));
-            crate::steps::append(&me2, &k2, &[row], settle, move |settle, r| async move {
-                if let Err(e) = r {
-                    return settle.with(Err::<Value, _>(e));
-                }
-                announce(&me3, &k3, "paused").await;
-                settle.with(Ok::<_, BundleError>(json!({"paused": true, "held": 0})));
-            })
+    view(
+        agent_id,
+        kernel,
+        (reason, settle),
+        move |(reason, settle), v| async move {
+            let v = match v {
+                Ok(v) => v,
+                Err(e) => return settle.with(Err::<Value, _>(e)),
+            };
+            if v.paused {
+                return settle.with(Ok::<_, BundleError>(
+                    json!({"paused": true, "held": crate::life::unread_count(&k, &me)}),
+                ));
+            }
+            // The stop writes the `[stopped by …]` marker and closes the open parts.
+            let (me2, k2) = (me.clone(), Arc::clone(&k));
+            crate::verbs::stop(
+                &me,
+                None,
+                who,
+                &k,
+                (reason, settle),
+                move |(reason, settle), _| async move {
+                    crate::life::set_paused(&k2, &me2, true);
+                    let row = json!({
+                        "kind": PAUSE,
+                        "paused_since": now_secs(),
+                        "reason": reason,
+                    });
+                    let (me3, k3) = (me2.clone(), Arc::clone(&k2));
+                    crate::steps::append(&me2, &k2, &[row], settle, move |settle, r| async move {
+                        if let Err(e) = r {
+                            return settle.with(Err::<Value, _>(e));
+                        }
+                        announce(&me3, &k3, "paused").await;
+                        settle.with(Ok::<_, BundleError>(json!({"paused": true, "held": 0})));
+                    })
+                    .await;
+                },
+            )
             .await;
-        })
-        .await;
-    })
+        },
+    )
     .await;
 }
 
@@ -186,38 +205,47 @@ pub(crate) async fn resume(
     settle: crate::steps::Settle,
 ) {
     let (me, k) = (agent_id.clone(), Arc::clone(kernel));
-    view(agent_id, kernel, (note, settle), move |(note, settle), v| async move {
-        let v = match v {
-            Ok(v) => v,
-            Err(e) => return settle.with(Err::<Value, _>(e)),
-        };
-        if !v.paused {
-            return settle.with(Ok::<_, BundleError>(json!({"resumed": false, "released": 0})));
-        }
-        let since = v.since.unwrap_or_else(now_secs);
-        let secs = (now_secs() - since).max(0.0);
-        let mut content = format!("[resumed after a pause of {secs:.0}s]");
-        if let Some(note) = note {
-            content.push_str(&format!(" {note}"));
-        }
-        let row = json!({"kind": RESUME, "role": "user", "content": content});
-        let (me2, k2) = (me.clone(), Arc::clone(&k));
-        crate::steps::append(&me, &k, &[row], settle, move |settle, r| async move {
-            if let Err(e) = r {
-                return settle.with(Err::<Value, _>(e));
+    view(
+        agent_id,
+        kernel,
+        (note, settle),
+        move |(note, settle), v| async move {
+            let v = match v {
+                Ok(v) => v,
+                Err(e) => return settle.with(Err::<Value, _>(e)),
+            };
+            if !v.paused {
+                return settle.with(Ok::<_, BundleError>(
+                    json!({"resumed": false, "released": 0}),
+                ));
             }
-            crate::life::set_paused(&k2, &me2, false);
-            // the count is of messages; a notice alone (a restart notice, #1153) is read
-            // by a pass too, so anything unread wakes one
-            let released = crate::life::unread_count(&k2, &me2);
-            if !crate::life::has_unread(&k2, &me2) {
-                announce(&me2, &k2, "idle").await;
-            } else {
-                crate::life::wake(&k2, &me2);
+            let since = v.since.unwrap_or_else(now_secs);
+            let secs = (now_secs() - since).max(0.0);
+            let mut content = format!("[resumed after a pause of {secs:.0}s]");
+            if let Some(note) = note {
+                content.push_str(&format!(" {note}"));
             }
-            settle.with(Ok::<_, BundleError>(json!({"resumed": true, "released": released})));
-        })
-        .await;
-    })
+            let row = json!({"kind": RESUME, "role": "user", "content": content});
+            let (me2, k2) = (me.clone(), Arc::clone(&k));
+            crate::steps::append(&me, &k, &[row], settle, move |settle, r| async move {
+                if let Err(e) = r {
+                    return settle.with(Err::<Value, _>(e));
+                }
+                crate::life::set_paused(&k2, &me2, false);
+                // the count is of messages; a notice alone (a restart notice, #1153) is read
+                // by a pass too, so anything unread wakes one
+                let released = crate::life::unread_count(&k2, &me2);
+                if !crate::life::has_unread(&k2, &me2) {
+                    announce(&me2, &k2, "idle").await;
+                } else {
+                    crate::life::wake(&k2, &me2);
+                }
+                settle.with(Ok::<_, BundleError>(
+                    json!({"resumed": true, "released": released}),
+                ));
+            })
+            .await;
+        },
+    )
     .await;
 }

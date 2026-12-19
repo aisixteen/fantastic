@@ -472,6 +472,9 @@ mod texts_tests {
             kernel::VERBS.iter().chain(common::VERBS),
             [&record::RECORD, &bare_record::RECORD],
         );
-        assert!(unused.is_empty(), "keys in src/res/schema.txt no schema uses: {unused:?}");
+        assert!(
+            unused.is_empty(),
+            "keys in src/res/schema.txt no schema uses: {unused:?}"
+        );
     }
 }

@@ -102,7 +102,10 @@ impl Session {
             .spawn()
             .map_err(|e| {
                 ProviderError::permanent(
-                    format!("{BACKEND}: the engine `{}` did not start: {e}", label(command)),
+                    format!(
+                        "{BACKEND}: the engine `{}` did not start: {e}",
+                        label(command)
+                    ),
                     fantastic_kernel::refusal::NOT_FOUND,
                 )
             })?;
@@ -130,11 +133,21 @@ impl Session {
         tail: Tail,
         child: Option<tokio::process::Child>,
     ) -> Self {
-        Self { lines: BufReader::new(output).lines(), input, owed: false, tail, _child: child }
+        Self {
+            lines: BufReader::new(output).lines(),
+            input,
+            owed: false,
+            tail,
+            _child: child,
+        }
     }
 
     /// Read up to the `READY` line, keeping what comes before it.
-    pub(crate) async fn ready(&mut self, command: &[String], idle: Duration) -> Result<(), ProviderError> {
+    pub(crate) async fn ready(
+        &mut self,
+        command: &[String],
+        idle: Duration,
+    ) -> Result<(), ProviderError> {
         loop {
             match self.next_line(command, idle).await? {
                 Some(l) if l.trim_end_matches('\r') == "READY" => return Ok(()),
@@ -151,7 +164,11 @@ impl Session {
     }
 
     /// The next line the engine prints, within `idle`; `None` at its end.
-    pub(crate) async fn next_line(&mut self, command: &[String], idle: Duration) -> Result<Option<String>, ProviderError> {
+    pub(crate) async fn next_line(
+        &mut self,
+        command: &[String],
+        idle: Duration,
+    ) -> Result<Option<String>, ProviderError> {
         match within(idle, self.lines.next_line()).await {
             Ok(Ok(l)) => Ok(l),
             Ok(Err(e)) => Err(ProviderError::transport(format!(
@@ -163,7 +180,11 @@ impl Session {
     }
 
     /// Read off what an earlier request still owes, up to its `DONE`.
-    pub(crate) async fn settle(&mut self, command: &[String], idle: Duration) -> Result<(), ProviderError> {
+    pub(crate) async fn settle(
+        &mut self,
+        command: &[String],
+        idle: Duration,
+    ) -> Result<(), ProviderError> {
         while self.owed {
             match self.next_line(command, idle).await? {
                 Some(l) => match parse_line(&l) {
@@ -178,7 +199,11 @@ impl Session {
     }
 
     /// Send one request line; the reply is owed from here on.
-    pub(crate) async fn send(&mut self, command: &[String], line: &str) -> Result<(), ProviderError> {
+    pub(crate) async fn send(
+        &mut self,
+        command: &[String],
+        line: &str,
+    ) -> Result<(), ProviderError> {
         self.owed = true;
         let wrote = async {
             self.input.write_all(line.as_bytes()).await?;
@@ -240,14 +265,22 @@ pub(crate) struct Stops {
 impl Stops {
     /// The scan for `stops` (empty strings are dropped).
     pub(crate) fn new(stops: Vec<String>) -> Self {
-        Self { stops: stops.into_iter().filter(|s| !s.is_empty()).collect(), held: String::new() }
+        Self {
+            stops: stops.into_iter().filter(|s| !s.is_empty()).collect(),
+            held: String::new(),
+        }
     }
 
     /// `chunk` added: the text that may go out, and whether a stop string matched (the
     /// text then ends before it, and nothing after it goes out).
     pub(crate) fn push(&mut self, chunk: &str) -> (String, bool) {
         self.held.push_str(chunk);
-        if let Some(at) = self.stops.iter().filter_map(|s| self.held.find(s.as_str())).min() {
+        if let Some(at) = self
+            .stops
+            .iter()
+            .filter_map(|s| self.held.find(s.as_str()))
+            .min()
+        {
             let out = self.held[..at].to_string();
             self.held.clear();
             return (out, true);
@@ -256,7 +289,12 @@ impl Stops {
         let keep = self
             .stops
             .iter()
-            .flat_map(|s| (1..s.len()).rev().filter(|n| s.is_char_boundary(*n)).map(move |n| &s[..n]))
+            .flat_map(|s| {
+                (1..s.len())
+                    .rev()
+                    .filter(|n| s.is_char_boundary(*n))
+                    .map(move |n| &s[..n])
+            })
             .filter(|p| self.held.ends_with(p))
             .map(str::len)
             .max()
@@ -284,14 +322,26 @@ pub(crate) struct Detok {
 
 impl Detok {
     pub(crate) fn new() -> Self {
-        Self { ids: Vec::new(), prefix: 0, read: 0 }
+        Self {
+            ids: Vec::new(),
+            prefix: 0,
+            read: 0,
+        }
     }
 
     /// `id` added: the new text, when there is whole text to let out.
-    pub(crate) fn step(&mut self, tok: &tokenizers::Tokenizer, id: u32) -> Result<Option<String>, String> {
+    pub(crate) fn step(
+        &mut self,
+        tok: &tokenizers::Tokenizer,
+        id: u32,
+    ) -> Result<Option<String>, String> {
         self.ids.push(id);
-        let before = tok.decode(&self.ids[self.prefix..self.read], false).map_err(|e| e.to_string())?;
-        let now = tok.decode(&self.ids[self.prefix..], false).map_err(|e| e.to_string())?;
+        let before = tok
+            .decode(&self.ids[self.prefix..self.read], false)
+            .map_err(|e| e.to_string())?;
+        let now = tok
+            .decode(&self.ids[self.prefix..], false)
+            .map_err(|e| e.to_string())?;
         if now.len() > before.len() && now.starts_with(&before) && !now.ends_with('\u{FFFD}') {
             let out = now[before.len()..].to_string();
             self.prefix = self.read;
@@ -303,10 +353,17 @@ impl Detok {
 
     /// The text of the ids not let out yet, at the reply's end.
     pub(crate) fn finish(&mut self, tok: &tokenizers::Tokenizer) -> Result<String, String> {
-        let before = tok.decode(&self.ids[self.prefix..self.read], false).map_err(|e| e.to_string())?;
-        let now = tok.decode(&self.ids[self.prefix..], false).map_err(|e| e.to_string())?;
+        let before = tok
+            .decode(&self.ids[self.prefix..self.read], false)
+            .map_err(|e| e.to_string())?;
+        let now = tok
+            .decode(&self.ids[self.prefix..], false)
+            .map_err(|e| e.to_string())?;
         self.prefix = self.ids.len();
         self.read = self.ids.len();
-        Ok(now.strip_prefix(before.as_str()).map(str::to_string).unwrap_or_default())
+        Ok(now
+            .strip_prefix(before.as_str())
+            .map(str::to_string)
+            .unwrap_or_default())
     }
 }

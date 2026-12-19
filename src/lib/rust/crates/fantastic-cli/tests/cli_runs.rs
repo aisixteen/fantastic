@@ -678,7 +678,11 @@ fn ledger_cap_flag_is_stripped_and_applied() {
         .env("FANTASTIC_LEDGER_CAP", "abc")
         .output()
         .unwrap();
-    assert_eq!(out.status.code(), Some(1), "a cap that is not a count is refused");
+    assert_eq!(
+        out.status.code(),
+        Some(1),
+        "a cap that is not a count is refused"
+    );
     assert!(
         String::from_utf8_lossy(&out.stderr)
             .contains("--ledger-cap \"abc\": invalid digit found in string"),
@@ -998,12 +1002,16 @@ impl LegWatch {
             match std::net::TcpStream::connect(("127.0.0.1", port)) {
                 Ok(s) => break s,
                 Err(e) => {
-                    assert!(std::time::Instant::now() < deadline, "no listener on {port}: {e}");
+                    assert!(
+                        std::time::Instant::now() < deadline,
+                        "no listener on {port}: {e}"
+                    );
                     std::thread::sleep(std::time::Duration::from_millis(50));
                 }
             }
         };
-        sock.set_read_timeout(Some(std::time::Duration::from_secs(30))).unwrap();
+        sock.set_read_timeout(Some(std::time::Duration::from_secs(30)))
+            .unwrap();
         sock.write_all(
             format!(
                 "GET /web/ws HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUpgrade: websocket\r\n\
@@ -1019,10 +1027,19 @@ impl LegWatch {
             sock.read_exact(&mut byte).expect("the upgrade answer");
             head.push(byte[0]);
         }
-        assert!(String::from_utf8_lossy(&head).starts_with("HTTP/1.1 101"), "{}", String::from_utf8_lossy(&head));
-        let mut w = Self { sock, buf: Vec::new() };
+        assert!(
+            String::from_utf8_lossy(&head).starts_with("HTTP/1.1 101"),
+            "{}",
+            String::from_utf8_lossy(&head)
+        );
+        let mut w = Self {
+            sock,
+            buf: Vec::new(),
+        };
         w.send(&serde_json::json!({"type": "watch", "src": leg}));
-        w.send(&serde_json::json!({"type": "emit", "target": leg, "payload": {"type": "watch_ready"}}));
+        w.send(
+            &serde_json::json!({"type": "emit", "target": leg, "payload": {"type": "watch_ready"}}),
+        );
         w.until(|f| f["type"] == "event" && f["payload"]["type"] == "watch_ready");
         w
     }
@@ -1048,7 +1065,10 @@ impl LegWatch {
         use std::io::Read;
         while self.buf.len() < n {
             let mut chunk = [0u8; 4096];
-            let got = self.sock.read(&mut chunk).expect("a frame in time (hang guard)");
+            let got = self
+                .sock
+                .read(&mut chunk)
+                .expect("a frame in time (hang guard)");
             assert!(got > 0, "the ws face closed");
             self.buf.extend_from_slice(&chunk[..got]);
         }
@@ -1090,7 +1110,10 @@ impl LegWatch {
     /// The settle of the call `pid` on the watched leg: `{type, re, status, data}`.
     fn settle(&mut self, pid: &serde_json::Value) -> serde_json::Value {
         let pid = pid.clone();
-        self.until(|f| f["type"] == "event" && f["payload"]["type"] == "settle" && f["payload"]["re"] == pid)["payload"].clone()
+        self.until(|f| {
+            f["type"] == "event" && f["payload"]["type"] == "settle" && f["payload"]["re"] == pid
+        })["payload"]
+            .clone()
     }
 }
 
@@ -1129,8 +1152,20 @@ fn post_rest(port: u16, path: &str, execution_id: &str, body: &str) -> String {
 /// store. Needs [`create_store`] first so the records persist.
 /// The root says this tree runs as a daemon (`daemon: true`).
 fn mark_daemon(dir: &std::path::Path) {
-    let out = run_cli(dir, &["kernel_state", "update_agent", "id=kernel_state", "daemon=true"]);
-    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let out = run_cli(
+        dir,
+        &[
+            "kernel_state",
+            "update_agent",
+            "id=kernel_state",
+            "daemon=true",
+        ],
+    );
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
 }
 
 /// A web agent alone does not make a daemon: without `daemon: true` on the root the
@@ -1140,15 +1175,36 @@ fn a_web_agent_without_the_daemon_flag_exits() {
     let tmp = tempfile::TempDir::new().unwrap();
     create_store(tmp.path());
     name_memory_store(tmp.path());
-    run_cli(tmp.path(), &["kernel_state", "create_agent", "parent_id=kernel", "handler_module=web.tools", "id=web", "port=0"]);
+    run_cli(
+        tmp.path(),
+        &[
+            "kernel_state",
+            "create_agent",
+            "parent_id=kernel",
+            "handler_module=web.tools",
+            "id=web",
+            "port=0",
+        ],
+    );
     let out = Command::new(fantastic_bin())
         .current_dir(tmp.path())
         .stdin(std::process::Stdio::null())
         .output()
         .expect("run fantastic");
-    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
-    assert!(out.stdout.is_empty(), "nothing booted: {}", String::from_utf8_lossy(&out.stdout));
-    assert!(!tmp.path().join(".fantastic/lock.yaml").exists(), "no lock taken");
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(
+        out.stdout.is_empty(),
+        "nothing booted: {}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+    assert!(
+        !tmp.path().join(".fantastic/lock.yaml").exists(),
+        "no lock taken"
+    );
 }
 
 fn name_memory_store(dir: &std::path::Path) {
@@ -1348,7 +1404,10 @@ fn a_daemon_with_a_store_stops_cleanly_and_releases_its_lock() {
     let ack: serde_json::Value =
         serde_json::from_str(reply.split("\r\n\r\n").nth(1).unwrap_or("")).expect("a JSON ack");
     let settle = watcher.settle(&ack["pid"]);
-    assert_eq!(settle["status"], "completed", "the live REST call must settle: {settle}");
+    assert_eq!(
+        settle["status"], "completed",
+        "the live REST call must settle: {settle}"
+    );
     assert!(settle["data"]["tree"].is_array(), "{settle}");
 
     sys::stop(&child);
@@ -1429,7 +1488,8 @@ fn the_catalog_carries_each_backend_kinds_record_schema() {
     );
     // the request knobs are the CHAT's (#632): declared there with no default (a backend
     // fills its own for a knob a chat leaves out)
-    let chat: std::collections::HashMap<&str, &serde_json::Value> = by["ai_chat"]["schema"]["fields"]
+    let chat: std::collections::HashMap<&str, &serde_json::Value> = by["ai_chat"]["schema"]
+        ["fields"]
         .as_array()
         .expect("ai_chat declares a record")
         .iter()
@@ -1465,12 +1525,18 @@ fn the_catalog_carries_each_backend_kinds_record_schema() {
         .iter()
         .map(|f| f["name"].as_str().unwrap())
         .collect();
-    assert_eq!(store_fields, ["backend", "file", "keychain_namespace", "refs"]);
+    assert_eq!(
+        store_fields,
+        ["backend", "file", "keychain_namespace", "refs"]
+    );
     let bridge_fields = by["file_bridge"]["schema"]["fields"]
         .as_array()
         .expect("file_bridge declares a record");
     assert!(bridge_fields.iter().any(|f| f["name"] == "root"));
-    assert_eq!(by["file_bridge"]["schema"]["open"], serde_json::json!(false));
+    assert_eq!(
+        by["file_bridge"]["schema"]["open"],
+        serde_json::json!(false)
+    );
 }
 
 /// The on-device backend is in the REAL catalog of this binary, in every tier,
@@ -1492,7 +1558,10 @@ fn the_catalog_carries_the_on_device_backend() {
         .unwrap_or_else(|| panic!("no foundation_models_backend in {r}"));
     let fields = fm["schema"]["fields"].as_array().expect("a schema");
     let names: Vec<&str> = fields.iter().map(|f| f["name"].as_str().unwrap()).collect();
-    assert_eq!(names, ["caching", "memory_store_id", "context_window", "prices"]);
+    assert_eq!(
+        names,
+        ["caching", "memory_store_id", "context_window", "prices"]
+    );
     // the window is the model's own, read at use: the record declares no default
     assert!(fields[2].get("default").is_none(), "{}", fields[2]);
 }
@@ -1541,10 +1610,7 @@ fn the_schema_is_what_the_write_enforces() {
     assert!(out.stdout.is_empty());
     let r: serde_json::Value = serde_json::from_slice(&out.stderr).expect("the refusal on stderr");
     assert_eq!(r["reason"], "bad_arg", "{r}");
-    assert!(
-        r["error"].as_str().unwrap().contains("caching"),
-        "{r}"
-    );
+    assert!(r["error"].as_str().unwrap().contains("caching"), "{r}");
     let r = create(&[
         "id=a3",
         "endpoint=http://127.0.0.1:9/stub",
@@ -1705,11 +1771,25 @@ fn workdir_and_statedir_flags_place_the_state_folder() {
     let run = |flags: &[&str], store_root: &str| {
         for (id, root) in [("store", store_root), ("ff", "/tmp")] {
             let mut args: Vec<&str> = flags.to_vec();
-            args.extend(["kernel_state", "create_agent", "parent_id=kernel", "handler_module=file_bridge.tools", r#"allow=["."]"#]);
+            args.extend([
+                "kernel_state",
+                "create_agent",
+                "parent_id=kernel",
+                "handler_module=file_bridge.tools",
+                r#"allow=["."]"#,
+            ]);
             let (id_arg, root_arg) = (format!("id={id}"), format!("root={root}"));
             args.extend([id_arg.as_str(), root_arg.as_str()]);
-            let out = Command::new(fantastic_bin()).args(&args).current_dir(elsewhere.path()).output().expect("create");
-            assert!(out.status.success(), "{flags:?} {id}: {}", String::from_utf8_lossy(&out.stderr));
+            let out = Command::new(fantastic_bin())
+                .args(&args)
+                .current_dir(elsewhere.path())
+                .output()
+                .expect("create");
+            assert!(
+                out.status.success(),
+                "{flags:?} {id}: {}",
+                String::from_utf8_lossy(&out.stderr)
+            );
         }
     };
     let seed = |state: &std::path::Path| {
@@ -1723,15 +1803,31 @@ fn workdir_and_statedir_flags_place_the_state_folder() {
     let work = tempfile::TempDir::new().unwrap();
     seed(&work.path().join(".fantastic"));
     run(&["--workdir", work.path().to_str().unwrap()], ".fantastic");
-    assert!(work.path().join(".fantastic/agents/ff/agent.yaml").exists(), "--workdir: no record under <workdir>/.fantastic");
+    assert!(
+        work.path().join(".fantastic/agents/ff/agent.yaml").exists(),
+        "--workdir: no record under <workdir>/.fantastic"
+    );
     let state = tempfile::TempDir::new().unwrap();
     let st = state.path().join("st");
     seed(&st);
     run(&["--statedir", st.to_str().unwrap()], "@state");
-    assert!(st.join("agents/ff/agent.yaml").exists(), "--statedir: no record under the state folder");
-    assert!(!elsewhere.path().join(".fantastic").exists(), "nothing is written in the folder the process runs in");
-    let bad = Command::new(fantastic_bin()).args(["reflect", "--statedir"]).current_dir(elsewhere.path()).output().unwrap();
-    assert!(!bad.status.success() && String::from_utf8_lossy(&bad.stderr).contains("--statedir needs a folder"));
+    assert!(
+        st.join("agents/ff/agent.yaml").exists(),
+        "--statedir: no record under the state folder"
+    );
+    assert!(
+        !elsewhere.path().join(".fantastic").exists(),
+        "nothing is written in the folder the process runs in"
+    );
+    let bad = Command::new(fantastic_bin())
+        .args(["reflect", "--statedir"])
+        .current_dir(elsewhere.path())
+        .output()
+        .unwrap();
+    assert!(
+        !bad.status.success()
+            && String::from_utf8_lossy(&bad.stderr).contains("--statedir needs a folder")
+    );
 }
 
 /// A daemon tree with a store and the daemon flag, nothing else.
@@ -1779,9 +1875,15 @@ fn the_daemon_stops_when_its_stdin_ends() {
     let out = child.wait_with_output().expect("collect");
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(status.success(), "status={status:?} stderr={stderr}");
-    assert!(stderr.contains("[kernel] stdin EOF — shutting down...\n"), "stderr={stderr}");
+    assert!(
+        stderr.contains("[kernel] stdin EOF — shutting down...\n"),
+        "stderr={stderr}"
+    );
     assert!(stderr.contains("[kernel] down\n"), "stderr={stderr}");
-    assert!(!tmp.path().join(".fantastic/lock.yaml").exists(), "the lock is released");
+    assert!(
+        !tmp.path().join(".fantastic/lock.yaml").exists(),
+        "the lock is released"
+    );
 }
 
 /// Without the flag an ended stdin changes nothing: the daemon keeps running.
@@ -1823,8 +1925,14 @@ fn a_closed_stderr_pipe_does_not_panic_the_daemon() {
     drop(child.stderr.take());
     sys::stop(&child);
     let status = wait_bounded(&mut child, 10);
-    assert!(status.success(), "a closed stderr must not panic: {status:?}");
-    assert!(!tmp.path().join(".fantastic/lock.yaml").exists(), "the lock is released");
+    assert!(
+        status.success(),
+        "a closed stderr must not panic: {status:?}"
+    );
+    assert!(
+        !tmp.path().join(".fantastic/lock.yaml").exists(),
+        "the lock is released"
+    );
 }
 
 /// #1153: a kernel killed (SIGKILL, no stop) at several points while calls are in flight
@@ -1848,16 +1956,56 @@ fn a_kernel_killed_at_several_points_boots_clean_with_no_duplicated_or_open_rows
             "path=.fantastic/memory.db",
         ],
     );
-    run_cli(dir, &["kernel_state", "update_agent", "id=kernel_state", "memory_store_id=memory"]);
-    let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
-    let port_kv = format!("port={port}");
-    let line = "can={\"kernel_state\": {\"call\": [\"*\"]}}";
-    run_cli(dir, &["kernel_state", "create_agent", "parent_id=kernel", "handler_module=web.tools", "id=web", &port_kv, line]);
-    mark_daemon(dir);
-    run_cli(dir, &["kernel_state", "create_agent", "parent_id=web", "handler_module=web_rest.tools", "id=rest", line]);
     run_cli(
         dir,
-        &["kernel_state", "create_agent", "parent_id=web", "handler_module=web_ws.tools", "id=ws", "can={\"rest\": {\"call\": [\"*\"]}}"],
+        &[
+            "kernel_state",
+            "update_agent",
+            "id=kernel_state",
+            "memory_store_id=memory",
+        ],
+    );
+    let port = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    let port_kv = format!("port={port}");
+    let line = "can={\"kernel_state\": {\"call\": [\"*\"]}}";
+    run_cli(
+        dir,
+        &[
+            "kernel_state",
+            "create_agent",
+            "parent_id=kernel",
+            "handler_module=web.tools",
+            "id=web",
+            &port_kv,
+            line,
+        ],
+    );
+    mark_daemon(dir);
+    run_cli(
+        dir,
+        &[
+            "kernel_state",
+            "create_agent",
+            "parent_id=web",
+            "handler_module=web_rest.tools",
+            "id=rest",
+            line,
+        ],
+    );
+    run_cli(
+        dir,
+        &[
+            "kernel_state",
+            "create_agent",
+            "parent_id=web",
+            "handler_module=web_ws.tools",
+            "id=ws",
+            "can={\"rest\": {\"call\": [\"*\"]}}",
+        ],
     );
     let spawn = || {
         let mut child = sys::stoppable(&mut Command::new(fantastic_bin()))
@@ -1869,7 +2017,11 @@ fn a_kernel_killed_at_several_points_boots_clean_with_no_duplicated_or_open_rows
             .expect("spawn the daemon");
         let stdout = child.stdout.take().expect("piped stdout");
         let up = read_line_bounded(stdout, std::time::Duration::from_secs(20));
-        assert_eq!(up.as_deref(), Some("[kernel] up"), "a clean boot after every kill");
+        assert_eq!(
+            up.as_deref(),
+            Some("[kernel] up"),
+            "a clean boot after every kill"
+        );
         child
     };
     for run in 0..5 {
@@ -1878,7 +2030,12 @@ fn a_kernel_killed_at_several_points_boots_clean_with_no_duplicated_or_open_rows
         let _watch = LegWatch::open(port, "rest");
         // each run is killed after a different number of calls: at a different point
         for n in 0..(run * 3 + 1) {
-            let reply = post_rest(port, "/rest/kernel_state", &format!("kill_{run}_{n}"), "{\"type\":\"reflect\"}");
+            let reply = post_rest(
+                port,
+                "/rest/kernel_state",
+                &format!("kill_{run}_{n}"),
+                "{\"type\":\"reflect\"}",
+            );
             assert!(reply.contains("\"status\":\"accepted\""), "{reply}");
         }
         child.kill().expect("SIGKILL");
@@ -1887,13 +2044,25 @@ fn a_kernel_killed_at_several_points_boots_clean_with_no_duplicated_or_open_rows
     // the last run: a call settles, then a clean stop
     let mut child = spawn();
     let mut watcher = LegWatch::open(port, "rest");
-    let reply = post_rest(port, "/rest/kernel_state", "after_the_kills", "{\"type\":\"reflect\"}");
-    let ack: serde_json::Value = serde_json::from_str(reply.split("\r\n\r\n").nth(1).unwrap_or("")).expect("a JSON ack");
+    let reply = post_rest(
+        port,
+        "/rest/kernel_state",
+        "after_the_kills",
+        "{\"type\":\"reflect\"}",
+    );
+    let ack: serde_json::Value =
+        serde_json::from_str(reply.split("\r\n\r\n").nth(1).unwrap_or("")).expect("a JSON ack");
     let settle = watcher.settle(&ack["pid"]);
     assert_eq!(settle["status"], "completed", "{settle}");
     sys::stop(&child);
-    let out = child.wait_with_output().expect("the daemon exits after the stop");
-    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let out = child
+        .wait_with_output()
+        .expect("the daemon exits after the stop");
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
     assert!(
         !String::from_utf8_lossy(&out.stderr).contains("STALL")
             && !String::from_utf8_lossy(&out.stderr).contains("already holds"),
@@ -1905,10 +2074,20 @@ fn a_kernel_killed_at_several_points_boots_clean_with_no_duplicated_or_open_rows
     let rows = read["rows"].as_array().unwrap_or_else(|| panic!("{read}"));
     let ids: Vec<i64> = rows.iter().filter_map(|r| r["id"].as_i64()).collect();
     let unique: std::collections::HashSet<i64> = ids.iter().copied().collect();
-    assert_eq!(ids.len(), unique.len(), "an id was handed out twice: {ids:?}");
-    let settled: std::collections::HashSet<i64> =
-        rows.iter().filter(|r| r["kind"] == "settle").filter_map(|r| r["parent"].as_i64()).collect();
-    for r in rows.iter().filter(|r| r["kind"] == "call" && r["internal"] != true) {
+    assert_eq!(
+        ids.len(),
+        unique.len(),
+        "an id was handed out twice: {ids:?}"
+    );
+    let settled: std::collections::HashSet<i64> = rows
+        .iter()
+        .filter(|r| r["kind"] == "settle")
+        .filter_map(|r| r["parent"].as_i64())
+        .collect();
+    for r in rows
+        .iter()
+        .filter(|r| r["kind"] == "call" && r["internal"] != true)
+    {
         let id = r["id"].as_i64().expect("a call row has an id");
         assert!(settled.contains(&id), "call {id} has no ending: {r}");
     }

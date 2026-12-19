@@ -29,8 +29,8 @@ use fantastic_ai::constants::DEFAULT_PASS_TOKENS;
 use fantastic_ai::credentials::KeySource;
 use fantastic_ai::declared::provider;
 use fantastic_ai::provider::{
-    stream_idle_of, Provider, ProviderError, ProviderEvent, ProviderReport, ProviderStream, ReportCell,
-    Unconfigured,
+    stream_idle_of, Provider, ProviderError, ProviderEvent, ProviderReport, ProviderStream,
+    ReportCell, Unconfigured,
 };
 use fantastic_ai::record::ProviderRecord;
 use fantastic_ai::{helpers, verbs};
@@ -95,7 +95,11 @@ fn slot_of(kernel: &Kernel, agent: &AgentId) -> Arc<tokio::sync::Mutex<Slot>> {
 
 /// Drop `agent`'s slot: its engine is killed once no request holds it.
 fn forget(kernel: &Kernel, agent: &AgentId) {
-    shared(kernel).slots.lock().expect("stdio slots poisoned").remove(agent.as_str());
+    shared(kernel)
+        .slots
+        .lock()
+        .expect("stdio slots poisoned")
+        .remove(agent.as_str());
 }
 
 // ── the provider ────────────────────────────────────────────────────
@@ -141,19 +145,33 @@ impl Provider for StdioProvider {
         self.report.lock().expect("report poisoned").stop_reason = None;
     }
 
-    async fn chat(&self, messages: &[Value], max_tokens: Option<i64>) -> Result<ProviderStream, ProviderError> {
-        let prompt = fantastic_ai::dialect::prompt::render(&self.model, self.call_form.as_deref(), messages)
-            .map_err(|e| ProviderError::raised(format!("{BACKEND}: {e}")))?;
+    async fn chat(
+        &self,
+        messages: &[Value],
+        max_tokens: Option<i64>,
+    ) -> Result<ProviderStream, ProviderError> {
+        let prompt =
+            fantastic_ai::dialect::prompt::render(&self.model, self.call_form.as_deref(), messages)
+                .map_err(|e| ProviderError::raised(format!("{BACKEND}: {e}")))?;
         let mut slot = Arc::clone(&self.slot).lock_owned().await;
         let tok = self.tokenizer_in(&mut slot).await?;
         let ids = {
             let tok = Arc::clone(&tok);
-            tokio::task::spawn_blocking(move || tok.encode(prompt.as_str(), true).map(|e| e.get_ids().to_vec()))
-                .await
-                .map_err(|e| ProviderError::raised(format!("{BACKEND}: encoding the prompt failed: {e}")))?
-                .map_err(|e| ProviderError::raised(format!("{BACKEND}: encoding the prompt failed: {e}")))?
+            tokio::task::spawn_blocking(move || {
+                tok.encode(prompt.as_str(), true)
+                    .map(|e| e.get_ids().to_vec())
+            })
+            .await
+            .map_err(|e| {
+                ProviderError::raised(format!("{BACKEND}: encoding the prompt failed: {e}"))
+            })?
+            .map_err(|e| {
+                ProviderError::raised(format!("{BACKEND}: encoding the prompt failed: {e}"))
+            })?
         };
-        let max_new = max_tokens.and_then(|n| u64::try_from(n).ok()).unwrap_or(self.max_new);
+        let max_new = max_tokens
+            .and_then(|n| u64::try_from(n).ok())
+            .unwrap_or(self.max_new);
         let line = engine::gen_line(max_new, &self.params, &ids);
         // a session that cannot take the request is dropped (its engine killed) and a new
         // one started, once
@@ -208,7 +226,10 @@ impl Provider for StdioProvider {
 
 impl StdioProvider {
     /// The record's tokenizer, loaded once per path.
-    async fn tokenizer_in(&self, slot: &mut Slot) -> Result<Arc<tokenizers::Tokenizer>, ProviderError> {
+    async fn tokenizer_in(
+        &self,
+        slot: &mut Slot,
+    ) -> Result<Arc<tokenizers::Tokenizer>, ProviderError> {
         if let Some((path, tok)) = &slot.tokenizer {
             if *path == self.tokenizer {
                 return Ok(Arc::clone(tok));
@@ -217,10 +238,15 @@ impl StdioProvider {
         let path = self.tokenizer.clone();
         let tok = tokio::task::spawn_blocking(move || tokenizers::Tokenizer::from_file(&path))
             .await
-            .map_err(|e| ProviderError::raised(format!("{BACKEND}: reading the tokenizer failed: {e}")))?
+            .map_err(|e| {
+                ProviderError::raised(format!("{BACKEND}: reading the tokenizer failed: {e}"))
+            })?
             .map_err(|e| {
                 ProviderError::permanent(
-                    format!("{BACKEND}: the tokenizer `{}` cannot be read: {e}", self.tokenizer),
+                    format!(
+                        "{BACKEND}: the tokenizer `{}` cannot be read: {e}",
+                        self.tokenizer
+                    ),
                     fantastic_kernel::refusal::NOT_FOUND,
                 )
             })?;
@@ -233,7 +259,11 @@ impl StdioProvider {
     /// it is that command's (an owed reply read off first), else a new one (`fresh`: always
     /// a new one).
     async fn session_in(&self, slot: &mut Slot, fresh: bool) -> Result<(), ProviderError> {
-        let reuse = !fresh && slot.session.as_ref().is_some_and(|(cmd, _)| *cmd == self.command);
+        let reuse = !fresh
+            && slot
+                .session
+                .as_ref()
+                .is_some_and(|(cmd, _)| *cmd == self.command);
         if reuse {
             let (_, session) = slot.session.as_mut().expect("checked");
             return session.settle(&self.command, self.stream_idle).await;
@@ -273,7 +303,11 @@ impl Reading {
     /// The reply ends at its `DONE`: what is held goes out (up to a stop string), then
     /// [`Self::end`].
     fn done(&mut self) {
-        let why = if self.read >= self.max_new { "max_tokens" } else { "stop" };
+        let why = if self.read >= self.max_new {
+            "max_tokens"
+        } else {
+            "stop"
+        };
         match self.detok.finish(&self.tok) {
             Ok(rest) => {
                 let (text, hit) = self.stops.push(&rest);
@@ -283,7 +317,9 @@ impl Reading {
                     self.out(rest);
                 }
             }
-            Err(e) => self.pending.push_back(Err(ProviderError::raised(format!("{BACKEND}: decoding failed: {e}")))),
+            Err(e) => self.pending.push_back(Err(ProviderError::raised(format!(
+                "{BACKEND}: decoding failed: {e}"
+            )))),
         }
         self.end(why);
     }
@@ -306,7 +342,9 @@ impl Reading {
     async fn next_event(&mut self) {
         while self.pending.is_empty() && !self.finished {
             let Some((_, session)) = self.slot.session.as_mut() else {
-                self.fail(ProviderError::transport(format!("{BACKEND}: the engine is gone")));
+                self.fail(ProviderError::transport(format!(
+                    "{BACKEND}: the engine is gone"
+                )));
                 return;
             };
             let line = match session.next_line(&self.command, self.idle).await {
@@ -336,7 +374,9 @@ impl Reading {
                             }
                         }
                         Ok(None) => {}
-                        Err(e) => self.fail(ProviderError::raised(format!("{BACKEND}: decoding failed: {e}"))),
+                        Err(e) => self.fail(ProviderError::raised(format!(
+                            "{BACKEND}: decoding failed: {e}"
+                        ))),
                     }
                 }
                 Line::Done => {
@@ -418,7 +458,12 @@ impl Handler for StdioBackendBundle {
         Some(fantastic_ai::PROVIDER_RATATUI.to_string())
     }
 
-    async fn handle(&self, agent_id: &AgentId, call: Self::Call, kernel: &Arc<Kernel>) -> Result<Reply, BundleError> {
+    async fn handle(
+        &self,
+        agent_id: &AgentId,
+        call: Self::Call,
+        kernel: &Arc<Kernel>,
+    ) -> Result<Reply, BundleError> {
         let slot = slot_of(kernel, agent_id);
         fantastic_ai::remote_provider::handle(
             agent_id,
@@ -443,7 +488,12 @@ impl Handler for StdioBackendBundle {
     /// The kernel is killing a task of this agent. If it is the in-flight generation,
     /// close the pass out for the caller before the substrate drops the future; the reply
     /// left unread is read off by the next request.
-    async fn on_cancel(&self, agent_id: &AgentId, task_id: &TaskId, kernel: &Arc<Kernel>) -> Result<(), BundleError> {
+    async fn on_cancel(
+        &self,
+        agent_id: &AgentId,
+        task_id: &TaskId,
+        kernel: &Arc<Kernel>,
+    ) -> Result<(), BundleError> {
         verbs::on_cancel(agent_id, &task_id.0.to_string(), kernel).await
     }
 }
@@ -461,7 +511,12 @@ fn build_provider_with(
     let command: Vec<String> = meta
         .get("command")
         .and_then(Value::as_array)
-        .map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect())
+        .map(|a| {
+            a.iter()
+                .filter_map(Value::as_str)
+                .map(str::to_string)
+                .collect()
+        })
         .unwrap_or_default();
     if command.first().is_none_or(|p| p.trim().is_empty()) {
         return Arc::new(Unconfigured(ProviderError::value_error(format!(
@@ -481,12 +536,20 @@ fn build_provider_with(
         command,
         tokenizer,
         model,
-        call_form: meta.get(fantastic_ai::dialect::CALL_FORM).and_then(Value::as_str).map(str::to_string),
+        call_form: meta
+            .get(fantastic_ai::dialect::CALL_FORM)
+            .and_then(Value::as_str)
+            .map(str::to_string),
         params: params_of(&meta),
         stop: meta
             .get("stop")
             .and_then(Value::as_array)
-            .map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect())
+            .map(|a| {
+                a.iter()
+                    .filter_map(Value::as_str)
+                    .map(str::to_string)
+                    .collect()
+            })
             .unwrap_or_default(),
         max_new: meta
             .get("max_tokens")
@@ -501,14 +564,23 @@ fn build_provider_with(
 fn params_of(meta: &Map<String, Value>) -> Vec<(String, String)> {
     SAMPLING
         .iter()
-        .filter_map(|k| meta.get(*k).filter(|v| v.is_number()).map(|v| ((*k).to_string(), v.to_string())))
+        .filter_map(|k| {
+            meta.get(*k)
+                .filter(|v| v.is_number())
+                .map(|v| ((*k).to_string(), v.to_string()))
+        })
         .collect()
 }
 
 /// `reflect` — the shared base body, then the engine's command and tokenizer, and that a
 /// pass's effort is ignored.
 fn reflect_reply(agent_id: &AgentId, kernel: &Kernel) -> Value {
-    let mut out = verbs::reflect_base(agent_id, kernel, MAN, fantastic_ai::constants::DEFAULT_CONTEXT_WINDOW);
+    let mut out = verbs::reflect_base(
+        agent_id,
+        kernel,
+        MAN,
+        fantastic_ai::constants::DEFAULT_CONTEXT_WINDOW,
+    );
     let meta = helpers::agent_meta(agent_id, kernel);
     for k in ["command", "tokenizer"] {
         out.insert(k.to_string(), meta.get(k).cloned().unwrap_or(Value::Null));

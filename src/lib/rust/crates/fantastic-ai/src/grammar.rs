@@ -47,12 +47,20 @@ pub const KEYS: [&str; 4] = ["name", "arguments", "routing", "payload"];
 pub const THINK: [&str; 2] = ["open", "close"];
 
 /// The ids of the XML twin's markup, in the order a call is written.
-pub const XML: [&str; 5] = ["call_open", "name_close", "call_close", "argument_open", "argument_close"];
+pub const XML: [&str; 5] = [
+    "call_open",
+    "name_close",
+    "call_close",
+    "argument_open",
+    "argument_close",
+];
 
 /// The ids of the row header shapes ([`crate::route::header`]): the three openers, the
 /// separator and closing chars, and the words between a header's segments.
-pub const HEADERS: [&str; 13] =
-    ["reply", "from", "fold", "dot", "close", "up", "to", "msg", "re", "of", "batch", "refs", "level"];
+pub const HEADERS: [&str; 13] = [
+    "reply", "from", "fold", "dot", "close", "up", "to", "msg", "re", "of", "batch", "refs",
+    "level",
+];
 
 /// The fields a call carries beside the grammar's names: the control tools' argument
 /// names and the payload's verb key. A grammar name equal to one of them is refused.
@@ -77,7 +85,9 @@ fn breaks(c: char) -> bool {
 /// A name as the grammar takes one: an identifier.
 fn is_name(s: &str) -> bool {
     let mut cs = s.chars();
-    cs.next().is_some_and(|c| c.is_ascii_alphabetic() || c == '_') && cs.all(|c| c.is_ascii_alphanumeric() || c == '_')
+    cs.next()
+        .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+        && cs.all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
 /// Why a set is refused, naming the entries (`group.id`) at fault.
@@ -114,16 +124,29 @@ impl fmt::Display for GrammarError {
         match self {
             Self::Shape(why) => write!(f, "call grammar: {why}"),
             Self::Missing(e) => write!(f, "call grammar: `{e}` is missing"),
-            Self::NotOneChar(e) => f.write_str(&crate::model_format::fill(crate::model_format::texts::GRAMMAR_NOT_ONE_CHAR, &[("e", e)])),
+            Self::NotOneChar(e) => f.write_str(&crate::model_format::fill(
+                crate::model_format::texts::GRAMMAR_NOT_ONE_CHAR,
+                &[("e", e)],
+            )),
             Self::Unknown(e) => write!(f, "call grammar: `{e}` is not an entry of the grammar"),
             Self::NotText(e) => write!(f, "call grammar: `{e}` is not a string"),
             Self::Empty(e) => write!(f, "call grammar: `{e}` is empty"),
             Self::Duplicate(a, b) => write!(f, "call grammar: `{a}` and `{b}` are the same text"),
             Self::Prefix(a, b) => write!(f, "call grammar: `{a}` is a prefix of `{b}`"),
-            Self::Collide(a, b) => write!(f, "call grammar: the opener `{a}` and the closer `{b}` hold each other"),
-            Self::Escaping(e, c) => write!(f, "call grammar: `{e}` holds {c:?}, which breaks escaping"),
-            Self::SameName(a, b) => write!(f, "call grammar: the names `{a}` and `{b}` are the same text"),
-            Self::Clash(e, what) => write!(f, "call grammar: the name `{e}` clashes with the {what}"),
+            Self::Collide(a, b) => write!(
+                f,
+                "call grammar: the opener `{a}` and the closer `{b}` hold each other"
+            ),
+            Self::Escaping(e, c) => {
+                write!(f, "call grammar: `{e}` holds {c:?}, which breaks escaping")
+            }
+            Self::SameName(a, b) => write!(
+                f,
+                "call grammar: the names `{a}` and `{b}` are the same text"
+            ),
+            Self::Clash(e, what) => {
+                write!(f, "call grammar: the name `{e}` clashes with the {what}")
+            }
         }
     }
 }
@@ -155,17 +178,29 @@ pub struct Grammar {
 }
 
 /// One group of the file, its entries in `ids` order.
-fn group<const N: usize>(root: &Map<String, Value>, g: &str, ids: [&str; N]) -> Result<[String; N], GrammarError> {
-    let obj = root.get(g).ok_or_else(|| GrammarError::Missing(g.to_string()))?;
-    let obj = obj.as_object().ok_or_else(|| GrammarError::Shape(format!("`{g}` is not an object")))?;
+fn group<const N: usize>(
+    root: &Map<String, Value>,
+    g: &str,
+    ids: [&str; N],
+) -> Result<[String; N], GrammarError> {
+    let obj = root
+        .get(g)
+        .ok_or_else(|| GrammarError::Missing(g.to_string()))?;
+    let obj = obj
+        .as_object()
+        .ok_or_else(|| GrammarError::Shape(format!("`{g}` is not an object")))?;
     if let Some(k) = obj.keys().find(|k| !ids.contains(&k.as_str())) {
         return Err(GrammarError::Unknown(format!("{g}.{k}")));
     }
     let mut out: [String; N] = std::array::from_fn(|_| String::new());
     for (slot, id) in out.iter_mut().zip(ids) {
         let entry = format!("{g}.{id}");
-        let v = obj.get(id).ok_or_else(|| GrammarError::Missing(entry.clone()))?;
-        let s = v.as_str().ok_or_else(|| GrammarError::NotText(entry.clone()))?;
+        let v = obj
+            .get(id)
+            .ok_or_else(|| GrammarError::Missing(entry.clone()))?;
+        let s = v
+            .as_str()
+            .ok_or_else(|| GrammarError::NotText(entry.clone()))?;
         if s.is_empty() {
             return Err(GrammarError::Empty(entry));
         }
@@ -181,8 +216,11 @@ impl Grammar {
     /// # Errors
     /// [`GrammarError`], naming the entries at fault.
     pub fn load(text: &str) -> Result<Self, GrammarError> {
-        let root: Value = serde_json::from_str(text).map_err(|e| GrammarError::Shape(e.to_string()))?;
-        let root = root.as_object().ok_or_else(|| GrammarError::Shape("the file is not an object".to_string()))?;
+        let root: Value =
+            serde_json::from_str(text).map_err(|e| GrammarError::Shape(e.to_string()))?;
+        let root = root
+            .as_object()
+            .ok_or_else(|| GrammarError::Shape("the file is not an object".to_string()))?;
         const GROUPS: [&str; 6] = ["think", "xml", "keys", "tools", "routing", "headers"];
         if let Some(k) = root.keys().find(|k| !GROUPS.contains(&k.as_str())) {
             return Err(GrammarError::Unknown(k.clone()));
@@ -200,8 +238,22 @@ impl Grammar {
             }
         }
         let shapes = crate::route::header::Shapes::build(&headers);
-        let named = Regex::new(&format!(r#"^\{{\s*"{}"\s*:\s*"([^"\\]*)""#, regex::escape(&keys[0]))).map_err(|e| GrammarError::Shape(e.to_string()))?;
-        let g = Self { think, xml, keys, tools, offered: [true; 6], routing, headers, shapes, named };
+        let named = Regex::new(&format!(
+            r#"^\{{\s*"{}"\s*:\s*"([^"\\]*)""#,
+            regex::escape(&keys[0])
+        ))
+        .map_err(|e| GrammarError::Shape(e.to_string()))?;
+        let g = Self {
+            think,
+            xml,
+            keys,
+            tools,
+            offered: [true; 6],
+            routing,
+            headers,
+            shapes,
+            named,
+        };
         g.check_markup()?;
         g.check_names()?;
         Ok(g)
@@ -213,7 +265,9 @@ impl Grammar {
     /// The shipped file is refused; its test loads it.
     pub fn shipped() -> &'static Self {
         static G: OnceLock<Grammar> = OnceLock::new();
-        G.get_or_init(|| Self::load(SHIPPED).unwrap_or_else(|e| panic!("the shipped call grammar: {e}")))
+        G.get_or_init(|| {
+            Self::load(SHIPPED).unwrap_or_else(|e| panic!("the shipped call grammar: {e}"))
+        })
     }
 
     /// The shipped set as a chat reads its model's answers: every tool, or, for a chat
@@ -236,7 +290,10 @@ impl Grammar {
     #[must_use]
     pub fn without(&self, id: &str) -> Self {
         let mut g = self.clone();
-        g.offered[TOOLS.iter().position(|k| *k == id).unwrap_or_else(|| panic!("`{id}` is not a tool id"))] = false;
+        g.offered[TOOLS
+            .iter()
+            .position(|k| *k == id)
+            .unwrap_or_else(|| panic!("`{id}` is not a tool id"))] = false;
         g
     }
 
@@ -246,7 +303,10 @@ impl Grammar {
     /// `id` is not in [`TOOLS`]: ids are code facts.
     #[must_use]
     pub fn offers(&self, id: &str) -> bool {
-        self.offered[TOOLS.iter().position(|k| *k == id).unwrap_or_else(|| panic!("`{id}` is not a tool id"))]
+        self.offered[TOOLS
+            .iter()
+            .position(|k| *k == id)
+            .unwrap_or_else(|| panic!("`{id}` is not a tool id"))]
     }
 
     /// Every markup entry, `(group.id, text)`.
@@ -255,16 +315,28 @@ impl Grammar {
             .iter()
             .zip(&self.think)
             .map(|(id, t)| (format!("think.{id}"), t.as_str()))
-            .chain(XML.iter().zip(&self.xml).map(|(id, t)| (format!("xml.{id}"), t.as_str())))
+            .chain(
+                XML.iter()
+                    .zip(&self.xml)
+                    .map(|(id, t)| (format!("xml.{id}"), t.as_str())),
+            )
             .collect()
     }
 
     /// Every name entry, `(group.id, text)`.
     fn names(&self) -> Vec<(String, &str)> {
-        [("keys", &KEYS[..], &self.keys[..]), ("tools", &TOOLS[..], &self.tools[..]), ("routing", &ROUTING[..], &self.routing[..])]
-            .into_iter()
-            .flat_map(|(g, ids, vals)| ids.iter().zip(vals).map(move |(id, v)| (format!("{g}.{id}"), v.as_str())))
-            .collect()
+        [
+            ("keys", &KEYS[..], &self.keys[..]),
+            ("tools", &TOOLS[..], &self.tools[..]),
+            ("routing", &ROUTING[..], &self.routing[..]),
+        ]
+        .into_iter()
+        .flat_map(|(g, ids, vals)| {
+            ids.iter()
+                .zip(vals)
+                .map(move |(id, v)| (format!("{g}.{id}"), v.as_str()))
+        })
+        .collect()
     }
 
     fn check_markup(&self) -> Result<(), GrammarError> {
@@ -283,7 +355,11 @@ impl Grammar {
                 return Err(GrammarError::Escaping(e.clone(), first));
             }
         }
-        for (open, close) in [("think.open", "think.close"), ("xml.call_open", "xml.call_close"), ("xml.argument_open", "xml.argument_close")] {
+        for (open, close) in [
+            ("think.open", "think.close"),
+            ("xml.call_open", "xml.call_close"),
+            ("xml.argument_open", "xml.argument_close"),
+        ] {
             let text = |id: &str| all.iter().find(|(e, _)| e == id).map_or("", |(_, t)| *t);
             let (o, c) = (text(open), text(close));
             if o.contains(c) || c.contains(o) {
@@ -309,12 +385,18 @@ impl Grammar {
     fn check_names(&self) -> Result<(), GrammarError> {
         let all = self.names();
         for (e, t) in &all {
-            if let Some(c) = t.chars().find(|c| !(c.is_ascii_alphanumeric() || *c == '_')) {
+            if let Some(c) = t
+                .chars()
+                .find(|c| !(c.is_ascii_alphanumeric() || *c == '_'))
+            {
                 return Err(GrammarError::Escaping(e.clone(), c));
             }
             // a name opens with a letter or `_`
             if !is_name(t) {
-                return Err(GrammarError::Escaping(e.clone(), t.chars().next().expect("checked non-empty")));
+                return Err(GrammarError::Escaping(
+                    e.clone(),
+                    t.chars().next().expect("checked non-empty"),
+                ));
             }
         }
         for (i, (a, ta)) in all.iter().enumerate() {
@@ -326,7 +408,10 @@ impl Grammar {
             if FIELDS.contains(t) {
                 return Err(GrammarError::Clash(e.clone(), format!("field `{t}`")));
             }
-            if fantastic_kernel::declared::kernel_verbs().iter().any(|v| v.name == *t) {
+            if fantastic_kernel::declared::kernel_verbs()
+                .iter()
+                .any(|v| v.name == *t)
+            {
                 return Err(GrammarError::Clash(e.clone(), format!("verb `{t}`")));
             }
         }
@@ -381,7 +466,10 @@ impl Grammar {
     /// `id` is not in [`KEYS`]: ids are code facts.
     #[must_use]
     pub fn key(&self, id: &str) -> &str {
-        &self.keys[KEYS.iter().position(|k| *k == id).unwrap_or_else(|| panic!("`{id}` is not a call key id"))]
+        &self.keys[KEYS
+            .iter()
+            .position(|k| *k == id)
+            .unwrap_or_else(|| panic!("`{id}` is not a call key id"))]
     }
 
     /// The tool name for `id`, one of [`TOOLS`].
@@ -390,20 +478,32 @@ impl Grammar {
     /// `id` is not in [`TOOLS`]: ids are code facts.
     #[must_use]
     pub fn tool(&self, id: &str) -> &str {
-        &self.tools[TOOLS.iter().position(|k| *k == id).unwrap_or_else(|| panic!("`{id}` is not a tool id"))]
+        &self.tools[TOOLS
+            .iter()
+            .position(|k| *k == id)
+            .unwrap_or_else(|| panic!("`{id}` is not a tool id"))]
     }
 
     /// The id of the tool written `name`; `None` for a name that is no tool, or names
     /// a tool this set does not offer.
     #[must_use]
     pub fn tool_id(&self, name: &str) -> Option<&'static str> {
-        self.tools.iter().position(|t| t == name).filter(|i| self.offered[*i]).map(|i| TOOLS[i])
+        self.tools
+            .iter()
+            .position(|t| t == name)
+            .filter(|i| self.offered[*i])
+            .map(|i| TOOLS[i])
     }
 
     /// Every offered tool name, in [`TOOLS`] order.
     #[must_use]
     pub fn tools(&self) -> Vec<&str> {
-        self.tools.iter().zip(self.offered).filter(|(_, on)| *on).map(|(t, _)| t.as_str()).collect()
+        self.tools
+            .iter()
+            .zip(self.offered)
+            .filter(|(_, on)| *on)
+            .map(|(t, _)| t.as_str())
+            .collect()
     }
 
     /// The routing name for `id`, one of [`ROUTING`].
@@ -412,13 +512,19 @@ impl Grammar {
     /// `id` is not in [`ROUTING`]: ids are code facts.
     #[must_use]
     pub fn route(&self, id: &str) -> &str {
-        &self.routing[ROUTING.iter().position(|k| *k == id).unwrap_or_else(|| panic!("`{id}` is not a routing id"))]
+        &self.routing[ROUTING
+            .iter()
+            .position(|k| *k == id)
+            .unwrap_or_else(|| panic!("`{id}` is not a routing id"))]
     }
 
     /// The id of the routing name written `name`; `None` for a name that is no routing name.
     #[must_use]
     pub fn route_id(&self, name: &str) -> Option<&'static str> {
-        self.routing.iter().position(|t| t == name).map(|i| ROUTING[i])
+        self.routing
+            .iter()
+            .position(|t| t == name)
+            .map(|i| ROUTING[i])
     }
 
     /// Every routing name, in [`ROUTING`] order.
@@ -433,7 +539,10 @@ impl Grammar {
     /// `id` is not in [`HEADERS`]: ids are code facts.
     #[must_use]
     pub fn header(&self, id: &str) -> &str {
-        &self.headers[HEADERS.iter().position(|k| *k == id).unwrap_or_else(|| panic!("`{id}` is not a header id"))]
+        &self.headers[HEADERS
+            .iter()
+            .position(|k| *k == id)
+            .unwrap_or_else(|| panic!("`{id}` is not a header id"))]
     }
 
     /// The readers of this set's row headers.
@@ -444,7 +553,10 @@ impl Grammar {
     /// The name a JSON value starting at `json` gives first, under the name key.
     #[must_use]
     pub fn named<'t>(&self, json: &'t str) -> Option<&'t str> {
-        self.named.captures(json).and_then(|c| c.get(1)).map(|m| m.as_str())
+        self.named
+            .captures(json)
+            .and_then(|c| c.get(1))
+            .map(|m| m.as_str())
     }
 
     /// `json` (compact JSON text) with `<`, `>` and `&`, and the first char of every XML
@@ -455,7 +567,10 @@ impl Grammar {
     pub fn escape(&self, json: &str) -> String {
         let mut chars: Vec<char> = vec!['<', '>', '&'];
         for id in IN_VALUES {
-            let first = self.xml[XML.iter().position(|x| *x == id).expect("an XML id")].chars().next().expect("checked non-empty");
+            let first = self.xml[XML.iter().position(|x| *x == id).expect("an XML id")]
+                .chars()
+                .next()
+                .expect("checked non-empty");
             if !chars.contains(&first) {
                 chars.push(first);
             }

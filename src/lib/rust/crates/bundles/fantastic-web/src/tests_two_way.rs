@@ -80,7 +80,12 @@ struct Canned;
 #[async_trait]
 impl Provider for Canned {
     async fn chat(&self, _m: &[Value], _max: Option<i64>) -> Result<ProviderStream, ProviderError> {
-        let toks = ["Hel", "lo th", "ere ", "{\"name\":\"done\",\"arguments\":{}}"];
+        let toks = [
+            "Hel",
+            "lo th",
+            "ere ",
+            "{\"name\":\"done\",\"arguments\":{}}",
+        ];
         let evs: Vec<_> = toks
             .iter()
             .map(|t| Ok(ProviderEvent::Token((*t).to_string())))
@@ -698,7 +703,12 @@ async fn b_watches_an_ai_on_a_and_gets_its_stream_until_unwatch_or_drop() {
             out.result
         );
         assert_eq!(out.result["client_id"], json!("remote"), "{wire:?}");
-        assert_eq!(out.result["accepted"], json!(true), "{wire:?}: {:?}", out.result);
+        assert_eq!(
+            out.result["accepted"],
+            json!(true),
+            "{wire:?}: {:?}",
+            out.result
+        );
         // the pass's events rode the same socket, `done` last
         assert_stream_before_done(&stream_of_pass(&p.ka, &mut rx).await, wire);
 
@@ -806,14 +816,16 @@ async fn a_reply_secret_from_a_is_secret_in_bs_records() {
         let token = p.kb.add_state_subscriber(Arc::new(move |ev: &Value, _b| {
             tap.lock().unwrap().push(ev.clone());
         }));
-        let out =
-            fantastic_kernel::test_support::send_settled(&p.kb, vec![Item::new(
+        let out = fantastic_kernel::test_support::send_settled(
+            &p.kb,
+            vec![Item::new(
                 p.remote("creds"),
                 json!({"type": "get", "ref": REF, "host": "api.example.com"}),
             )
-            .with_id("b-get-1")])
-                .await
-                .remove(0);
+            .with_id("b-get-1")],
+        )
+        .await
+        .remove(0);
         // the caller gets it whole
         assert_eq!(
             out.result["fields"]["api_key"],

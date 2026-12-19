@@ -266,7 +266,11 @@ impl PartSplitter {
     fn step(&mut self, out: &mut Vec<PartEvent>) -> bool {
         // Look for the next markup that changes the part: the thinking boundary.
         let g = crate::grammar::Grammar::shipped();
-        let opens: &[&str] = if self.in_think { &[g.think_close()] } else { &[g.think_open()] };
+        let opens: &[&str] = if self.in_think {
+            &[g.think_close()]
+        } else {
+            &[g.think_open()]
+        };
         let Some((i, tag)) = self.first_hit(opens) else {
             let cut = self.buf.len() - held_tail(&self.buf, opens);
             let prose = self.buf[..cut].to_string();
@@ -312,14 +316,20 @@ fn prose_and_unsent(text: &str) -> (String, Vec<String>) {
                     .map(str::to_string)
                     .or_else(|| {
                         c.arguments.pointer(&to).and_then(Value::as_array).map(|a| {
-                            a.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(", ")
+                            a.iter()
+                                .filter_map(Value::as_str)
+                                .collect::<Vec<_>>()
+                                .join(", ")
                         })
                     })
                     .filter(|t| !t.is_empty()),
             ),
             Body::Open => {
                 let held = &text[f.start..];
-                (field_of(held, g.key("name")).unwrap_or_else(|| "call".to_string()), field_of(held, g.route("target_id")))
+                (
+                    field_of(held, g.key("name")).unwrap_or_else(|| "call".to_string()),
+                    field_of(held, g.route("target_id")),
+                )
             }
             Body::Bad(_) => continue,
         };
@@ -332,7 +342,13 @@ fn prose_and_unsent(text: &str) -> (String, Vec<String>) {
 /// The line that names a call as not sent.
 fn unsent(name: &str, to: Option<String>) -> String {
     use crate::model_format::texts::{CUT_CALLER, CUT_UNSENT};
-    crate::model_format::fill(CUT_UNSENT, &[("name", name), ("to", &to.unwrap_or_else(|| CUT_CALLER.to_string()))])
+    crate::model_format::fill(
+        CUT_UNSENT,
+        &[
+            ("name", name),
+            ("to", &to.unwrap_or_else(|| CUT_CALLER.to_string())),
+        ],
+    )
 }
 
 /// The line naming the call a model's OWN dialect wrote and was cut off in (`held`: its
@@ -347,7 +363,11 @@ pub(crate) fn unsent_line(held: &str) -> String {
 /// written whole.
 fn field_of(held: &str, key: &str) -> Option<String> {
     let at = held.find(&format!("\"{key}\""))? + key.len() + 2;
-    let rest = held[at..].trim_start().strip_prefix(':')?.trim_start().strip_prefix('"')?;
+    let rest = held[at..]
+        .trim_start()
+        .strip_prefix(':')?
+        .trim_start()
+        .strip_prefix('"')?;
     let end = rest.find('"')?;
     Some(rest[..end].to_string())
 }
@@ -381,7 +401,11 @@ pub(crate) fn cut_head(why: &str) -> String {
 pub fn cut_marker(text_so_far: &str, why: &str) -> String {
     let (prose, unsent) = prose_and_unsent(text_so_far);
     let (visible, in_think) = visible_of(&prose);
-    let why = if in_think && visible.is_empty() { format!("{why} while thinking") } else { why.to_string() };
+    let why = if in_think && visible.is_empty() {
+        format!("{why} while thinking")
+    } else {
+        why.to_string()
+    };
     let mut lines = vec![cut_head(&why)];
     if !visible.is_empty() {
         lines.push(visible);

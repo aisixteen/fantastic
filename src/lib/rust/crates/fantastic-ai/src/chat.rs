@@ -32,7 +32,6 @@ pub const MAN: &str = include_str!("res/man.txt");
 const CFG: BackendConfig = BackendConfig {
     name: NAME,
     model_window: crate::constants::DEFAULT_CONTEXT_WINDOW,
-
 };
 
 /// The fields a chat's record carries, beside the ones every record has.
@@ -79,15 +78,25 @@ fantastic_kernel::record!(texts: crate::SCHEMA_TEXTS; ChatRecord);
 ///
 /// # Errors
 /// The verb's own failure.
-pub async fn handle(agent_id: &AgentId, call: Call, kernel: &Arc<Kernel>) -> Result<Value, BundleError> {
+pub async fn handle(
+    agent_id: &AgentId,
+    call: Call,
+    kernel: &Arc<Kernel>,
+) -> Result<Value, BundleError> {
     let (me, k) = (agent_id.clone(), Arc::clone(kernel));
     let provider = move || chat_provider(&me, &k);
     let reflect = || {
         let mut out = verbs::reflect_base(agent_id, kernel, MAN, CFG.model_window);
         let meta = crate::helpers::agent_meta(agent_id, kernel);
         // the name the view shows in its head: the record's `display_name`, else the id
-        let shown = meta.get("display_name").and_then(Value::as_str).filter(|n| !n.is_empty());
-        out.insert("display_name".into(), json!(shown.unwrap_or(agent_id.as_str())));
+        let shown = meta
+            .get("display_name")
+            .and_then(Value::as_str)
+            .filter(|n| !n.is_empty());
+        out.insert(
+            "display_name".into(),
+            json!(shown.unwrap_or(agent_id.as_str())),
+        );
         out.insert(
             PROVIDER_FIELD.into(),
             meta.get(PROVIDER_FIELD).cloned().unwrap_or(Value::Null),
@@ -107,7 +116,11 @@ pub async fn on_delete(agent_id: &AgentId, kernel: &Arc<Kernel>) {
 ///
 /// # Errors
 /// The cancel's own failure.
-pub async fn on_cancel(agent_id: &AgentId, task_id: &fantastic_kernel::TaskId, kernel: &Arc<Kernel>) -> Result<(), BundleError> {
+pub async fn on_cancel(
+    agent_id: &AgentId,
+    task_id: &fantastic_kernel::TaskId,
+    kernel: &Arc<Kernel>,
+) -> Result<(), BundleError> {
     verbs::on_cancel(agent_id, &task_id.0.to_string(), kernel).await
 }
 
@@ -140,14 +153,28 @@ pub(crate) mod test_chat {
         fn record(&self) -> &'static fantastic_kernel::RecordDecl {
             &RECORD
         }
-        async fn handle(&self, agent_id: &AgentId, call: Call, kernel: &Arc<Kernel>) -> Result<Reply, BundleError> {
+        async fn handle(
+            &self,
+            agent_id: &AgentId,
+            call: Call,
+            kernel: &Arc<Kernel>,
+        ) -> Result<Reply, BundleError> {
             Ok(Some(handle(agent_id, call, kernel).await?))
         }
-        async fn on_delete(&self, agent_id: &AgentId, kernel: &Arc<Kernel>) -> Result<(), BundleError> {
+        async fn on_delete(
+            &self,
+            agent_id: &AgentId,
+            kernel: &Arc<Kernel>,
+        ) -> Result<(), BundleError> {
             on_delete(agent_id, kernel).await;
             Ok(())
         }
-        async fn on_cancel(&self, agent_id: &AgentId, task_id: &fantastic_kernel::TaskId, kernel: &Arc<Kernel>) -> Result<(), BundleError> {
+        async fn on_cancel(
+            &self,
+            agent_id: &AgentId,
+            task_id: &fantastic_kernel::TaskId,
+            kernel: &Arc<Kernel>,
+        ) -> Result<(), BundleError> {
             on_cancel(agent_id, task_id, kernel).await
         }
     }

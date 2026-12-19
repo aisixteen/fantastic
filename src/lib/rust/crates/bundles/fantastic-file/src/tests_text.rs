@@ -43,10 +43,13 @@ async fn mk(tmp: &tempfile::TempDir, extra: Value) -> Arc<Kernel> {
             create[k] = v.clone();
         }
     }
-    let r = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(AgentId::from("kernel_state"), create)])
-        .await
-        .remove(0)
-        .result;
+    let r = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(AgentId::from("kernel_state"), create)],
+    )
+    .await
+    .remove(0)
+    .result;
     assert_eq!(r["id"], "fb", "{r}");
     kernel
 }
@@ -60,9 +63,10 @@ async fn call(k: &Arc<Kernel>, payload: Value) -> Value {
 
 /// On the BINARY channel: the blob IS the `bytes` argument.
 async fn call_bin(k: &Arc<Kernel>, payload: Value, blob: &[u8]) -> Value {
-    fantastic_kernel::test_support::send_settled(k, vec![
-        Item::new(AgentId::from("fb"), payload).with_binary_key("bytes", blob.to_vec())
-    ])
+    fantastic_kernel::test_support::send_settled(
+        k,
+        vec![Item::new(AgentId::from("fb"), payload).with_binary_key("bytes", blob.to_vec())],
+    )
     .await
     .remove(0)
     .result
@@ -345,7 +349,10 @@ async fn readonly_leg_refuses_the_edit() {
 async fn only_a_caller_with_a_line_edits() {
     let tmp = tempfile::TempDir::new().unwrap();
     let k = mk(&tmp, json!({})).await;
-    for (id, can) in [("stranger", json!({})), ("editor", json!({"fb": {"call": ["edit"]}}))] {
+    for (id, can) in [
+        ("stranger", json!({})),
+        ("editor", json!({"fb": {"call": ["edit"]}})),
+    ] {
         fantastic_kernel::test_support::register(
             &k,
             Agent::new(
@@ -364,11 +371,14 @@ async fn only_a_caller_with_a_line_edits() {
         async move {
             fantastic_kernel::test_support::as_agent(
                 AgentId::from(who),
-                fantastic_kernel::test_support::send_settled(&k, vec![Item::new(
-                    AgentId::from("fb"),
-                    json!({"type": "edit", "edits": [{"path": "m.py", "hunks": 1}],
+                fantastic_kernel::test_support::send_settled(
+                    &k,
+                    vec![Item::new(
+                        AgentId::from("fb"),
+                        json!({"type": "edit", "edits": [{"path": "m.py", "hunks": 1}],
                            "bytes": block("a = 1", "a = 2")}),
-                )]),
+                    )],
+                ),
             )
             .await
             .remove(0)
@@ -807,7 +817,10 @@ async fn edit_hunk_count_must_be_an_int() {
         .await;
         // the entry judges the list; the call's own typed decode names the item field
         assert_eq!(r["reason"], "bad_arg", "{bad}: {r}");
-        assert!(r["error"].as_str().unwrap().starts_with("edit: "), "{bad}: {r}");
+        assert!(
+            r["error"].as_str().unwrap().starts_with("edit: "),
+            "{bad}: {r}"
+        );
     }
     assert_eq!(text_of(&tmp, "m.py"), "a = 1\n");
 }
@@ -883,13 +896,16 @@ async fn deleting_the_bridge_drops_its_slots() {
     let tmp = tempfile::TempDir::new().unwrap();
     let k = mk(&tmp, json!({})).await;
     seed(&k, "s.txt", "x\n").await;
-    let del = fantastic_kernel::test_support::send_settled(&k, vec![Item::new(
+    let del = fantastic_kernel::test_support::send_settled(
+        &k,
+        vec![Item::new(
             AgentId::from("kernel_state"),
             json!({"type": "delete_agent", "id": "fb"}),
-        )])
-        .await
-        .remove(0)
-        .result;
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
     assert_eq!(del["deleted"], true, "{del}");
     let k2 = mk(&tmp, json!({})).await;
     let r = call(&k2, json!({"type": "undo", "path": "s.txt"})).await;

@@ -49,7 +49,10 @@ pub(crate) enum End {
 /// is no clean read, even when the answer's other calls run).
 fn calls(raw: &str, decl: &Decl) -> (Vec<ToolCall>, bool) {
     let r = read_at(raw, decl, false);
-    (calls_of(decl.dialect.grammar, &r.text), r.bad.is_none() && r.slips.is_none() && !r.open)
+    (
+        calls_of(decl.dialect.grammar, &r.text),
+        r.bad.is_none() && r.slips.is_none() && !r.open,
+    )
 }
 
 /// The first call that ends the answer in `calls`: (its index, why).
@@ -108,8 +111,15 @@ fn after_call(raw: &str, decl: &Decl, i: usize) -> usize {
 pub(crate) fn end_of(raw: &str, decl: &Decl) -> Option<(usize, End)> {
     let (all, clean) = calls(raw, decl);
     let by_call = first_end(&all).map(|(i, why)| (after_call(raw, decl, i), why));
-    let by_fault = if clean { None } else { bad_repeat(raw, decl).map(|at| (at, End::Malformed)) };
-    [by_call, by_fault].into_iter().flatten().min_by_key(|(at, _)| *at)
+    let by_fault = if clean {
+        None
+    } else {
+        bad_repeat(raw, decl).map(|at| (at, End::Malformed))
+    };
+    [by_call, by_fault]
+        .into_iter()
+        .flatten()
+        .min_by_key(|(at, _)| *at)
 }
 
 /// Where the same bad block ends its [`REPEATS`]th finished time in a row (the call-repeat

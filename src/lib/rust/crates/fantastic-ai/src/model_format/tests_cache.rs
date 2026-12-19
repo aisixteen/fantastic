@@ -55,7 +55,13 @@ impl Renderer for Qwen {
 /// The stored text a test row holds: ONE call of ours that carries `text`, so a dialect
 /// that renders it (the counting one) sees exactly the text.
 pub(super) fn wrap(text: &str) -> String {
-    crate::dialect::render_one(Grammar::shipped(), &Call { name: "x".into(), arguments: json!({"text": text}) })
+    crate::dialect::render_one(
+        Grammar::shipped(),
+        &Call {
+            name: "x".into(),
+            arguments: json!({"text": text}),
+        },
+    )
 }
 
 /// The dialect id a model id is read with.
@@ -69,7 +75,16 @@ pub(super) fn call_of(name: &str, args: Value) -> String {
     let o = args.as_object().cloned().unwrap_or_default();
     let arguments = if name == "send" {
         let mut routing = Map::new();
-        for k in ["target_id", "to", "re", "reply_to", "title", "timeout", "retries", "id"] {
+        for k in [
+            "target_id",
+            "to",
+            "re",
+            "reply_to",
+            "title",
+            "timeout",
+            "retries",
+            "id",
+        ] {
             if let Some(v) = o.get(k) {
                 routing.insert(k.to_string(), v.clone());
             }
@@ -78,20 +93,33 @@ pub(super) fn call_of(name: &str, args: Value) -> String {
     } else {
         Value::Object(o)
     };
-    crate::dialect::render_one(Grammar::shipped(), &Call { name: name.into(), arguments })
+    crate::dialect::render_one(
+        Grammar::shipped(),
+        &Call {
+            name: name.into(),
+            arguments,
+        },
+    )
 }
 
 /// A dialect (leaked: a test's own) writing each `x` call as `f(its text)`.
-fn dialect_of(name: &'static str, f: impl Fn(&str) -> String + Send + Sync + 'static) -> &'static Decl {
+fn dialect_of(
+    name: &'static str,
+    f: impl Fn(&str) -> String + Send + Sync + 'static,
+) -> &'static Decl {
     let d: &'static Dialect = Box::leak(Box::new(Dialect {
         id: name,
         render: Box::new(move |calls| {
-            Ok(calls.iter().map(|c| f(c.arguments["text"].as_str().unwrap_or(""))).collect::<Vec<_>>().join(""))
+            Ok(calls
+                .iter()
+                .map(|c| f(c.arguments["text"].as_str().unwrap_or("")))
+                .collect::<Vec<_>>()
+                .join(""))
         }),
         parse: Box::new(|t| Ok((t.to_string(), vec![]))),
         marker: Box::new(|_| false),
-            starts: Box::new(|_| vec![]),
-            grammar: Grammar::shipped(),
+        starts: Box::new(|_| vec![]),
+        grammar: Grammar::shipped(),
     }));
     Box::leak(Box::new(Decl { dialect: d }))
 }
@@ -108,13 +136,20 @@ impl Count {
     }
 
     /// As [`Self::new`], with `f` mapping the text first.
-    pub(super) fn with(name: &'static str, f: impl Fn(&str) -> String + Send + Sync + 'static) -> Self {
+    pub(super) fn with(
+        name: &'static str,
+        f: impl Fn(&str) -> String + Send + Sync + 'static,
+    ) -> Self {
         let calls = Arc::new(AtomicUsize::new(0));
         let n = Arc::clone(&calls);
         let decl = dialect_of(name, move |t| {
             n.fetch_add(1, Ordering::SeqCst);
             let t = f(t);
-            if t.is_empty() { t } else { format!("<{name}>{t}</{name}>") }
+            if t.is_empty() {
+                t
+            } else {
+                format!("<{name}>{t}</{name}>")
+            }
         });
         Self { decl, calls }
     }
@@ -729,7 +764,11 @@ fn default_type_keeps_entries() {
         assert_eq!(d.rows, 0);
     }
     for (i, (id, text)) in refs(&rows_n(1, 6, 10)).into_iter().enumerate() {
-        assert_eq!(first.messages[i + 1]["content"], json!(wrap(text)), "row {id}");
+        assert_eq!(
+            first.messages[i + 1]["content"],
+            json!(wrap(text)),
+            "row {id}"
+        );
     }
     let s = c.stats();
     assert_eq!(s.entries, 6);
@@ -987,7 +1026,11 @@ fn recorded_prefix() {
         panic!("{file}: recorded by W4's last step (section 3, Fixtures): {e}")
     });
     let (fp, body) = super::tests_determinism::recorded(&text);
-    assert_eq!(fp, super::tests_determinism::fingerprint(), "{file}: another dialect layer: record the prefix files again");
+    assert_eq!(
+        fp,
+        super::tests_determinism::fingerprint(),
+        "{file}: another dialect layer: record the prefix files again"
+    );
     assert_eq!(cached_history(&cache(), r), body, "{file}");
 }
 
@@ -1022,7 +1065,13 @@ fn marks_do_not_touch_cache() {
 
 /// Renders `drop me` to nothing, anything else as `Count` does.
 fn empties() -> Count {
-    Count::with("e", |t| if t == "drop me" { String::new() } else { t.to_string() })
+    Count::with("e", |t| {
+        if t == "drop me" {
+            String::new()
+        } else {
+            t.to_string()
+        }
+    })
 }
 
 // K31
@@ -1308,7 +1357,9 @@ async fn dropped_chat_frees_cache() {
         &m,
         &Opts::default(),
     );
-    let other_stats = crate::state::state_for(&kernel, &other).render_cache.stats();
+    let other_stats = crate::state::state_for(&kernel, &other)
+        .render_cache
+        .stats();
 
     // dropped while a pass holds its guard: freed once the pass has ended
     let id = fantastic_kernel::AgentId::from("k45_dropped");
@@ -1329,13 +1380,16 @@ async fn dropped_chat_frees_cache() {
         run(&state.render_cache, &r, &m, &Opts::default());
         Arc::downgrade(&state)
     };
-    let out = fantastic_kernel::test_support::send_settled(&kernel, vec![fantastic_kernel::Item::new(
+    let out = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![fantastic_kernel::Item::new(
             fantastic_kernel::AgentId::from("kernel"),
             json!({"type": "delete_agent", "id": agent.as_str()}),
-        )])
-        .await
-        .remove(0)
-        .result;
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
     assert_eq!(out["deleted"], true, "{out}");
     let t0 = std::time::Instant::now();
     while weak.upgrade().is_some() && t0.elapsed() < std::time::Duration::from_secs(5) {
@@ -1343,7 +1397,9 @@ async fn dropped_chat_frees_cache() {
     }
     assert!(weak.upgrade().is_none(), "deleted: freed");
     assert_eq!(
-        crate::state::state_for(&kernel, &other).render_cache.stats(),
+        crate::state::state_for(&kernel, &other)
+            .render_cache
+            .stats(),
         other_stats
     );
     crate::state::drop_state(&kernel, &other);
@@ -1427,13 +1483,16 @@ async fn chat_kernel(tmp: &tempfile::TempDir, meta: &str) -> Arc<fantastic_kerne
 }
 
 async fn kernel_state(kernel: &Arc<fantastic_kernel::Kernel>, payload: Value) -> Value {
-    fantastic_kernel::test_support::send_settled(kernel, vec![fantastic_kernel::Item::new(
+    fantastic_kernel::test_support::send_settled(
+        kernel,
+        vec![fantastic_kernel::Item::new(
             fantastic_kernel::AgentId::from("kernel_state"),
             payload,
-        )])
-        .await
-        .remove(0)
-        .result
+        )],
+    )
+    .await
+    .remove(0)
+    .result
 }
 
 async fn make_chat(
@@ -1694,12 +1753,8 @@ pub(super) fn qwen_pass(
     provider: Arc<Canned>,
 ) -> (super::pass::Pass, Arc<crate::state::BackendState>) {
     let state = crate::state::BackendState::new();
-    let pass = super::pass::Pass::typed_for_test(
-        provider,
-        Arc::clone(&state),
-        "qwen3",
-        Some("qwen3-8b"),
-    );
+    let pass =
+        super::pass::Pass::typed_for_test(provider, Arc::clone(&state), "qwen3", Some("qwen3-8b"));
     (pass, state)
 }
 
@@ -1742,7 +1797,10 @@ async fn task_pass_leaves_cache() {
     assert!(a.cold && a.rows == rows.len());
     let before = state.render_cache.stats();
     let span: Vec<Value> = first[1..first.len() - 1].to_vec();
-    let (summary, _) = crate::model_format::pass::settled(&pass, None, |p| crate::strategies::summarize(p, &span, None)).await;
+    let (summary, _) = crate::model_format::pass::settled(&pass, None, |p| {
+        crate::strategies::summarize(p, &span, None)
+    })
+    .await;
     assert_eq!(summary, "TITLE\n\nthe summary");
     assert_eq!(provider.asked().len(), 1, "one task request");
     assert_eq!(

@@ -416,7 +416,14 @@ impl<H: Hasher> RenderCache<H> {
     where
         H: 'static,
     {
-        Self::build(&Arc::clone(self), CacheRef::Shared(Arc::clone(self), PhantomData), decl, own, shown, ctx)
+        Self::build(
+            &Arc::clone(self),
+            CacheRef::Shared(Arc::clone(self), PhantomData),
+            decl,
+            own,
+            shown,
+            ctx,
+        )
     }
 
     fn build<'c>(

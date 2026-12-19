@@ -356,7 +356,8 @@ fn ledger_cap_from(argv: Vec<String>) -> Result<(Vec<String>, Option<Option<usiz
 }
 
 /// The text this binary builds (#760), by key.
-static TEXTS: fantastic_kernel::texts::Texts = fantastic_kernel::texts::Texts::new(include_str!("res/texts.txt"));
+static TEXTS: fantastic_kernel::texts::Texts =
+    fantastic_kernel::texts::Texts::new(include_str!("res/texts.txt"));
 
 /// The `--statedir DIR` and `--workdir DIR` a command line names, as `(statedir, workdir)`.
 type Dirs = (Option<PathBuf>, Option<PathBuf>);
@@ -388,14 +389,19 @@ fn dirs_from(argv: Vec<String>) -> Result<(Vec<String>, Dirs), String> {
 /// that holds the other end of the pipe died or closed it.
 fn exit_on_stdin_eof_from(argv: Vec<String>) -> (Vec<String>, bool) {
     let n = argv.len();
-    let out: Vec<String> = argv.into_iter().filter(|a| a != "--exit-on-stdin-eof").collect();
+    let out: Vec<String> = argv
+        .into_iter()
+        .filter(|a| a != "--exit-on-stdin-eof")
+        .collect();
     let found = out.len() != n;
     (out, found)
 }
 
 /// Resolves when `input` reaches end of file or fails to read. A plain thread, not
 /// a runtime blocking task: the process may leave while the read is still waiting.
-fn stdin_eof_from<R: std::io::Read + Send + 'static>(mut input: R) -> tokio::sync::oneshot::Receiver<()> {
+fn stdin_eof_from<R: std::io::Read + Send + 'static>(
+    mut input: R,
+) -> tokio::sync::oneshot::Receiver<()> {
     let (tx, rx) = tokio::sync::oneshot::channel();
     std::thread::spawn(move || {
         let mut buf = [0u8; 4096];
@@ -618,7 +624,11 @@ async fn dispatch(
     // THE ROOT'S RECORD SAYS whether this run is a daemon (`daemon: true`); no agent is
     // looked for by its bundle.
     let daemon = kernel.root().is_some_and(|r| {
-        r.record().meta.get("daemon").and_then(serde_json::Value::as_bool) == Some(true)
+        r.record()
+            .meta
+            .get("daemon")
+            .and_then(serde_json::Value::as_bool)
+            == Some(true)
     });
     if !daemon {
         // nothing to serve: silent, exit 0, no lock ever taken.
@@ -723,7 +733,10 @@ async fn dispatch(
 
 /// A `k=v` that is not the type its verb declares: the refusal, on stderr, exit 1.
 fn refuse_args(refused: &Value) -> ExitCode {
-    eprintln!("{}", serde_json::to_string_pretty(refused).unwrap_or_default());
+    eprintln!(
+        "{}",
+        serde_json::to_string_pretty(refused).unwrap_or_default()
+    );
     ExitCode::from(1)
 }
 
@@ -799,8 +812,13 @@ mod typed_payload_tests {
     #[test]
     fn an_argument_without_an_equals_sign_is_refused_not_dropped() {
         let kernel = Arc::new(fantastic_kernel::Kernel::new());
-        let e = typed_payload(&kernel, "nobody", "ping", &["n=42".into(), "no_equals".into()])
-            .unwrap_err();
+        let e = typed_payload(
+            &kernel,
+            "nobody",
+            "ping",
+            &["n=42".into(), "no_equals".into()],
+        )
+        .unwrap_err();
         assert_eq!(e["reason"], json!("bad_arg"));
         assert_eq!(e["arg"], json!("no_equals"));
     }

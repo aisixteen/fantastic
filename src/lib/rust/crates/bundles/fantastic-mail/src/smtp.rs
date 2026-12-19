@@ -19,9 +19,20 @@ pub(crate) struct Outgoing<'a> {
 }
 
 /// Submit the message; Ok when the server accepted it.
-pub(crate) async fn send(host: &str, port: u16, tls: bool, user: &str, pass: &str, m: Outgoing<'_>) -> Result<(), Fail> {
-    let bad = |what: &str, e: &dyn std::fmt::Display| Fail::new(BAD_ARG, format!("mail: {what}: {e}"));
-    let from: Address = m.from.parse().map_err(|e| bad("the stored username is not a mail address", &e))?;
+pub(crate) async fn send(
+    host: &str,
+    port: u16,
+    tls: bool,
+    user: &str,
+    pass: &str,
+    m: Outgoing<'_>,
+) -> Result<(), Fail> {
+    let bad =
+        |what: &str, e: &dyn std::fmt::Display| Fail::new(BAD_ARG, format!("mail: {what}: {e}"));
+    let from: Address = m
+        .from
+        .parse()
+        .map_err(|e| bad("the stored username is not a mail address", &e))?;
     let mut b = Message::builder()
         .from(Mailbox::new(None, from))
         .subject(m.subject)
@@ -45,7 +56,8 @@ pub(crate) async fn send(host: &str, port: u16, tls: bool, user: &str, pass: &st
     } else if port == 465 {
         AsyncSmtpTransport::<Tokio1Executor>::relay(host).map_err(|e| bad("smtp host", &e))?
     } else {
-        AsyncSmtpTransport::<Tokio1Executor>::starttls_relay(host).map_err(|e| bad("smtp host", &e))?
+        AsyncSmtpTransport::<Tokio1Executor>::starttls_relay(host)
+            .map_err(|e| bad("smtp host", &e))?
     };
     let transport = builder
         .port(port)
@@ -54,9 +66,17 @@ pub(crate) async fn send(host: &str, port: u16, tls: bool, user: &str, pass: &st
     transport.send(msg).await.map(|_| ()).map_err(|e| {
         let text = scrub(&e.to_string(), pass);
         if e.is_permanent() && text.contains("535") {
-            Fail::new(UNAUTHORIZED, format!("mail: SMTP login refused by {host} — check the stored username and password"))
+            Fail::new(
+                UNAUTHORIZED,
+                format!(
+                    "mail: SMTP login refused by {host} — check the stored username and password"
+                ),
+            )
         } else {
-            Fail::new(TRANSPORT_ERROR, format!("mail: SMTP send via {host}: {text}"))
+            Fail::new(
+                TRANSPORT_ERROR,
+                format!("mail: SMTP send via {host}: {text}"),
+            )
         }
     })
 }

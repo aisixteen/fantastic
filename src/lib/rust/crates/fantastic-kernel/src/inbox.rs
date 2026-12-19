@@ -276,8 +276,14 @@ mod tests {
         }
         let mut seen = std::collections::HashSet::new();
         while seen.len() < 1600 {
-            let it = tokio::time::timeout(Duration::from_secs(10), rx.recv()).await.expect("no stall").unwrap();
-            assert!(seen.insert((it.payload["s"].as_i64().unwrap(), it.payload["i"].as_i64().unwrap())));
+            let it = tokio::time::timeout(Duration::from_secs(10), rx.recv())
+                .await
+                .expect("no stall")
+                .unwrap();
+            assert!(seen.insert((
+                it.payload["s"].as_i64().unwrap(),
+                it.payload["i"].as_i64().unwrap()
+            )));
         }
         for h in hs {
             h.await.unwrap();
@@ -305,7 +311,10 @@ mod tests {
         tx.send(InboxItem::text(json!({"n": 1})));
         tx.send(InboxItem::text(json!({"n": 2})));
         let got = tokio::time::timeout(Duration::from_secs(5), async {
-            let mut v = vec![ha.await.unwrap().unwrap().payload["n"].as_i64().unwrap(), hb.await.unwrap().unwrap().payload["n"].as_i64().unwrap()];
+            let mut v = vec![
+                ha.await.unwrap().unwrap().payload["n"].as_i64().unwrap(),
+                hb.await.unwrap().unwrap().payload["n"].as_i64().unwrap(),
+            ];
             v.sort_unstable();
             v
         })

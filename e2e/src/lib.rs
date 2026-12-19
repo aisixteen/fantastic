@@ -30,17 +30,17 @@ pub mod agentic;
 pub mod ai;
 pub mod app;
 pub mod artifacts;
+pub mod browser;
+pub mod build_out;
+pub mod capture;
+pub mod cdp;
+pub mod ci;
 pub mod coding;
 pub mod fetch;
 pub mod fixtures;
 pub mod fswatch;
 pub mod group;
 pub mod gym;
-pub mod browser;
-pub mod capture;
-pub mod build_out;
-pub mod ci;
-pub mod cdp;
 pub mod host;
 pub mod http;
 pub mod kernel_fx;
@@ -101,12 +101,17 @@ impl Harness {
     #[must_use]
     pub fn base() -> Self {
         let e2e = crate_root();
-        let repo = e2e.parent().map_or_else(|| e2e.clone(), std::path::Path::to_path_buf);
+        let repo = e2e
+            .parent()
+            .map_or_else(|| e2e.clone(), std::path::Path::to_path_buf);
         Self {
             repo,
             backends: e2e.join("backends"),
             e2e,
-            test_roots: probe_registry::BASE_ROOTS.iter().map(|r| (*r).to_string()).collect(),
+            test_roots: probe_registry::BASE_ROOTS
+                .iter()
+                .map(|r| (*r).to_string())
+                .collect(),
             kernel: artifacts::Kernel::Packaged,
         }
     }
@@ -115,8 +120,19 @@ impl Harness {
     /// kernel build; the plug configs are base's own ([`crate_root`]`/backends`), so
     /// nothing is copied (set `backends` to override).
     #[must_use]
-    pub fn product(repo: PathBuf, e2e: PathBuf, test_roots: Vec<String>, kernel: artifacts::Kernel) -> Self {
-        Self { repo, e2e, test_roots, backends: crate_root().join("backends"), kernel }
+    pub fn product(
+        repo: PathBuf,
+        e2e: PathBuf,
+        test_roots: Vec<String>,
+        kernel: artifacts::Kernel,
+    ) -> Self {
+        Self {
+            repo,
+            e2e,
+            test_roots,
+            backends: crate_root().join("backends"),
+            kernel,
+        }
     }
 }
 
@@ -127,7 +143,9 @@ static HARNESS: OnceLock<Harness> = OnceLock::new();
 /// # Errors
 /// When it is already set (by an earlier [`init`], or read before one).
 pub fn init(h: Harness) -> Result<()> {
-    HARNESS.set(h).map_err(|_| "the harness is already set: init it once, before anything reads it".into())
+    HARNESS
+        .set(h)
+        .map_err(|_| "the harness is already set: init it once, before anything reads it".into())
 }
 
 /// This process's harness: the one [`init`] set (a lib unit test, which has no binary
@@ -142,9 +160,15 @@ pub fn harness() -> &'static Harness {
     #[cfg(test)]
     let h = HARNESS.get_or_init(Harness::base);
     #[cfg(not(test))]
-    let h = HARNESS.get().expect("no harness: the binary calls fantastic_e2e::init first");
+    let h = HARNESS
+        .get()
+        .expect("no harness: the binary calls fantastic_e2e::init first");
     if h.e2e == crate_root() {
-        assert!(h.e2e.join(".e2e-root").is_file(), "no .e2e-root in {}", h.e2e.display());
+        assert!(
+            h.e2e.join(".e2e-root").is_file(),
+            "no .e2e-root in {}",
+            h.e2e.display()
+        );
     }
     h
 }

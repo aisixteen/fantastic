@@ -229,20 +229,17 @@ mod declared {
     /// No args. {available, why?, locked, has_pin, auto_lock_min (0 = off), failures (wrong PINs in a row), retry_at_ms|null (the epoch ms before which no PIN is looked at)}. A kiosk UI lock, not a security boundary.
     #[derive(Debug, Deserialize, JsonSchema)]
     #[serde(deny_unknown_fields)]
-    pub struct State {
-    }
+    pub struct State {}
 
     /// Kernel lifecycle — starts the agent's loop (reads <home>/lock.yaml, follows the display session's Lock and Unlock, holds the sleep inhibitor). Returns {running}.
     #[derive(Debug, Deserialize, JsonSchema)]
     #[serde(deny_unknown_fields)]
-    pub struct Boot {
-    }
+    pub struct Boot {}
 
     /// No args. Locks the screen; the Home page covers itself until `unlock`. Refused: unsupported (no PIN set), unavailable. Returns the state.
     #[derive(Debug, Deserialize, JsonSchema, Serialize)]
     #[serde(deny_unknown_fields)]
-    pub struct Lock {
-    }
+    pub struct Lock {}
 
     /// args: pin (text, 4 to 12 digits). Opens the screen when the PIN is right; no effect when the screen is not locked or no PIN is set. After 5 wrong PINs in a row each further try waits 30 s, doubling to 15 min. Refused: wrong_pin, retry_later, bad_arg, busy, unavailable. Returns the state.
     #[derive(Debug, Deserialize, JsonSchema, Serialize)]
@@ -282,8 +279,7 @@ mod declared {
     /// No args. The Home page's input signal, taken at most once per 10 s; it moves the idle lock's deadline. Returns the state.
     #[derive(Debug, Deserialize, JsonSchema, Serialize)]
     #[serde(deny_unknown_fields)]
-    pub struct Activity {
-    }
+    pub struct Activity {}
 
     /// The fields a lock agent's record carries beside the ones every record has: none.
     #[derive(Debug, Deserialize, JsonSchema)]

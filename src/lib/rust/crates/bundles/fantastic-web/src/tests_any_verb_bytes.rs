@@ -159,11 +159,7 @@ async fn one() -> One {
         ],
     )
     .await;
-    let made = create(
-        &kernel,
-        json!({"handler_module": PROBE, "id": "probe"}),
-    )
-    .await;
+    let made = create(&kernel, json!({"handler_module": PROBE, "id": "probe"})).await;
     assert_eq!(made["id"], json!("probe"), "{made}");
     One {
         kernel,
@@ -197,10 +193,16 @@ async fn ws_call(ws: &mut Ws, fid: &str, payload: Value) -> TMessage {
             _ => continue,
         };
         if head["type"] == "reply" && head["id"] == fid {
-            assert_eq!(head["data"]["status"], "accepted", "the reply is the ack: {head}");
+            assert_eq!(
+                head["data"]["status"], "accepted",
+                "the reply is the ack: {head}"
+            );
             acked = true;
         }
-        if head["type"] == "event" && head["payload"]["type"] == "settle" && head["payload"]["re"] == fid {
+        if head["type"] == "event"
+            && head["payload"]["type"] == "settle"
+            && head["payload"]["re"] == fid
+        {
             assert!(acked, "the settle came before its ack");
             return msg;
         }
@@ -233,7 +235,10 @@ async fn a_web_ws_custom_verb_text_call_gets_a_binary_reply_frame() {
     let TMessage::Text(text) = ws_call(&mut ws, "e2", json!({"type": "idle"})).await else {
         panic!("a reply with no bytes is a TEXT frame");
     };
-    assert_eq!(text, r#"{"type": "event", "payload": {"type": "settle", "re": "e2", "status": "completed", "data": {"seq": 3}}}"#);
+    assert_eq!(
+        text,
+        r#"{"type": "event", "payload": {"type": "settle", "re": "e2", "status": "completed", "data": {"seq": 3}}}"#
+    );
     assert_eq!(asked(&o.calls), ["events", "idle"]);
     stop(&o.kernel, &o.web).await;
 }
@@ -322,13 +327,18 @@ async fn rest_settles_bytes_below_the_top_level(verb: &str, path: Vec<fantastic_
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn e_web_rest_bytes_at_a_nested_key_ride_the_settle() {
     use fantastic_kernel::Step;
-    rest_settles_bytes_below_the_top_level("nested", vec![Step::from("out"), Step::from("chunk")]).await;
+    rest_settles_bytes_below_the_top_level("nested", vec![Step::from("out"), Step::from("chunk")])
+        .await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn e_web_rest_bytes_inside_a_list_ride_the_settle() {
     use fantastic_kernel::Step;
-    rest_settles_bytes_below_the_top_level("listed", vec![Step::from("events"), Step::Index(1), Step::from("bytes")]).await;
+    rest_settles_bytes_below_the_top_level(
+        "listed",
+        vec![Step::from("events"), Step::Index(1), Step::from("bytes")],
+    )
+    .await;
 }
 
 // ─── two kernels ─────────────────────────────────────────────────────────────
@@ -410,7 +420,8 @@ fn calls_and_replies(wire: &Crossed) -> Vec<(&'static str, &'static str, Value, 
         .unwrap()
         .iter()
         .filter(|(_, _, head, _)| {
-            matches!(head["type"].as_str(), Some("call" | "reply")) || head["payload"]["type"] == "settle"
+            matches!(head["type"].as_str(), Some("call" | "reply"))
+                || head["payload"]["type"] == "settle"
         })
         .cloned()
         .collect()
@@ -445,11 +456,7 @@ async fn c_a_ws_bridge_forward_text_call_binary_reply() {
                  "can": {"$parent": {"call": ["watch"]}, "probe": {"call": ["*"]}}})],
     )
     .await;
-    let made = create(
-        &kb,
-        json!({"handler_module": PROBE, "id": "probe"}),
-    )
-    .await;
+    let made = create(&kb, json!({"handler_module": PROBE, "id": "probe"})).await;
     assert_eq!(made["id"], json!("probe"), "{made}");
     let made = create(
         &ka,
@@ -488,7 +495,11 @@ async fn c_a_ws_bridge_forward_text_call_binary_reply() {
     let call = &crossed[0].2;
     assert_eq!(call["target"], "probe");
     assert_eq!(call["payload"], json!({"type": "events"}));
-    assert_eq!(crossed[1].2["data"]["status"], "accepted", "the ack first: {}", crossed[1].2);
+    assert_eq!(
+        crossed[1].2["data"]["status"], "accepted",
+        "the ack first: {}",
+        crossed[1].2
+    );
     assert_binary_reply(&crossed[2].2, &crossed[2].3, &call["id"]);
     assert_eq!(asked(&calls), ["events"]);
     stop(&kb, &b_web).await;
@@ -530,11 +541,7 @@ async fn d_a_peer_bridge_engine_answers_a_text_call_with_bytes() {
     .await;
     assert_eq!(made["id"], json!(p_leg), "{made}");
     // P's leg serves H's call AS ITSELF: the target accepts the leg
-    let made = create(
-        &kp,
-        json!({"handler_module": PROBE, "id": "probe"}),
-    )
-    .await;
+    let made = create(&kp, json!({"handler_module": PROBE, "id": "probe"})).await;
     assert_eq!(made["id"], json!("probe"), "{made}");
     let half = fantastic_bridge::inject_one(&AgentId::from(p_leg.as_str()));
     let booted = op(&kp, &p_leg, json!({"type": "boot"})).await.result;

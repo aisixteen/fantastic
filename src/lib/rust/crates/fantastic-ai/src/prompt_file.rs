@@ -144,7 +144,10 @@ where
 ///
 /// # Errors
 /// The file is set and unusable, or no refresh has read it yet.
-pub(crate) fn current(self_id: &AgentId, kernel: &Kernel) -> Result<Option<String>, PromptFileError> {
+pub(crate) fn current(
+    self_id: &AgentId,
+    kernel: &Kernel,
+) -> Result<Option<String>, PromptFileError> {
     let meta = crate::helpers::agent_meta(self_id, kernel);
     if ref_of(&meta).is_none() {
         if let Some(path) = named(&meta, "system_prompt_file") {
@@ -193,7 +196,13 @@ fn set_error(kernel: &Kernel, self_id: &AgentId, e: String) {
 /// Watch the view (its events reach a private inbox), then arm its change relay
 /// (`watch`, a step) — the watch first, so no change between the two is missed; then
 /// the first read.
-async fn arm<R: Send + 'static>(self_id: &AgentId, kernel: &Arc<Kernel>, file: (String, String), rec: R, next: Next<R>) {
+async fn arm<R: Send + 'static>(
+    self_id: &AgentId,
+    kernel: &Arc<Kernel>,
+    file: (String, String),
+    rec: R,
+    next: Next<R>,
+) {
     let (view, path) = file.clone();
     let inbox = AgentId::from(format!("{}/prompt_file", self_id.as_str()));
     let stale = Arc::new(AtomicBool::new(true));
@@ -228,7 +237,11 @@ async fn arm<R: Send + 'static>(self_id: &AgentId, kernel: &Arc<Kernel>, file: (
         if failed(out.status, &out.result) {
             k.unwatch(&view_id, &inbox).await;
             k.remove_inbox(&inbox);
-            set_error(&k, &me, format!("{view} watch {path}: {}", why(out.status, &out.result)));
+            set_error(
+                &k,
+                &me,
+                format!("{view} watch {path}: {}", why(out.status, &out.result)),
+            );
             return next(rec).await;
         }
         let norm = normpath(&path);
@@ -246,11 +259,7 @@ async fn arm<R: Send + 'static>(self_id: &AgentId, kernel: &Arc<Kernel>, file: (
                 }
             }
         });
-        if let Some(st) = files(&k)
-            .lock()
-            .expect("prompt files")
-            .get_mut(me.as_str())
-        {
+        if let Some(st) = files(&k).lock().expect("prompt files").get_mut(me.as_str()) {
             st.task = Some(tid);
         }
         reread(&me, &k, file, rec, next).await;
@@ -260,7 +269,13 @@ async fn arm<R: Send + 'static>(self_id: &AgentId, kernel: &Arc<Kernel>, file: (
 
 /// Read the file again when the view said it changed (or it was never read): its text
 /// or why not is kept; then `next`.
-async fn reread<R: Send + 'static>(self_id: &AgentId, kernel: &Arc<Kernel>, file: (String, String), rec: R, next: Next<R>) {
+async fn reread<R: Send + 'static>(
+    self_id: &AgentId,
+    kernel: &Arc<Kernel>,
+    file: (String, String),
+    rec: R,
+    next: Next<R>,
+) {
     let held = files(kernel)
         .lock()
         .expect("prompt files")
@@ -283,11 +298,7 @@ async fn reread<R: Send + 'static>(self_id: &AgentId, kernel: &Arc<Kernel>, file
                 txt = None;
                 err = Some(format!("{} {}: the file is empty", file.0, file.1));
             }
-            if let Some(st) = files(&k)
-                .lock()
-                .expect("prompt files")
-                .get_mut(me.as_str())
-            {
+            if let Some(st) = files(&k).lock().expect("prompt files").get_mut(me.as_str()) {
                 st.text = txt;
                 st.error = err;
             }
@@ -295,12 +306,21 @@ async fn reread<R: Send + 'static>(self_id: &AgentId, kernel: &Arc<Kernel>, file
         })
     });
     let (view, path) = file.clone();
-    read_lines(Arc::clone(kernel), view, path, Vec::new(), (rec, next, file), lines).await;
+    read_lines(
+        Arc::clone(kernel),
+        view,
+        path,
+        Vec::new(),
+        (rec, next, file),
+        lines,
+    )
+    .await;
 }
 
 /// The step that gets a whole file's text, or why not.
-type ReadLines<R> =
-    Box<dyn FnOnce(R, Result<String, String>) -> futures_util::future::BoxFuture<'static, ()> + Send>;
+type ReadLines<R> = Box<
+    dyn FnOnce(R, Result<String, String>) -> futures_util::future::BoxFuture<'static, ()> + Send,
+>;
 
 /// The whole file through the view's `read`, page by page, as STEPS: its lines joined
 /// again, with the trailing newline it had. The view refuses a binary or non-utf-8
@@ -348,8 +368,13 @@ fn read_lines<R: Send + 'static>(
 
 /// The whole file through `read_stream`, as STEPS (#795): one page per call, each
 /// settle the next step; `next` gets its bytes, or why not.
-pub(crate) async fn read_bytes<R, F, Fut>(kernel: &Arc<Kernel>, bridge: String, path: String, rec: R, next: F)
-where
+pub(crate) async fn read_bytes<R, F, Fut>(
+    kernel: &Arc<Kernel>,
+    bridge: String,
+    path: String,
+    rec: R,
+    next: F,
+) where
     R: Send + 'static,
     F: FnOnce(R, Result<Vec<u8>, String>) -> Fut + Send + 'static,
     Fut: std::future::Future<Output = ()> + Send + 'static,
@@ -359,8 +384,9 @@ where
 }
 
 /// The step that gets a whole file's bytes.
-type ReadNext<R> =
-    Box<dyn FnOnce(R, Result<Vec<u8>, String>) -> futures_util::future::BoxFuture<'static, ()> + Send>;
+type ReadNext<R> = Box<
+    dyn FnOnce(R, Result<Vec<u8>, String>) -> futures_util::future::BoxFuture<'static, ()> + Send,
+>;
 
 /// One page of [`read_bytes`] from `offset`, `bytes` read so far.
 fn read_page<R: Send + 'static>(
@@ -378,20 +404,32 @@ fn read_page<R: Send + 'static>(
             json!({"type": "read_stream", "path": path, "offset": offset}),
         );
         let k = Arc::clone(&kernel);
-        crate::steps::call(&kernel, item, (rec, bytes), move |(rec, mut bytes), out| async move {
-            if failed(out.status, &out.result) {
-                let why = format!("{bridge} read_stream {path}: {}", why(out.status, &out.result));
-                return next(rec, Err(why)).await;
-            }
-            if let Some(b) = out.body.as_ref().and_then(|b| b.at("bytes")) {
-                bytes.extend_from_slice(b);
-            }
-            if out.result.get("eof").and_then(Value::as_bool) == Some(true) {
-                return next(rec, Ok(bytes)).await;
-            }
-            let at = out.result.get("next_offset").and_then(Value::as_u64).unwrap_or(offset);
-            read_page(k, bridge, path, at, bytes, rec, next).await;
-        })
+        crate::steps::call(
+            &kernel,
+            item,
+            (rec, bytes),
+            move |(rec, mut bytes), out| async move {
+                if failed(out.status, &out.result) {
+                    let why = format!(
+                        "{bridge} read_stream {path}: {}",
+                        why(out.status, &out.result)
+                    );
+                    return next(rec, Err(why)).await;
+                }
+                if let Some(b) = out.body.as_ref().and_then(|b| b.at("bytes")) {
+                    bytes.extend_from_slice(b);
+                }
+                if out.result.get("eof").and_then(Value::as_bool) == Some(true) {
+                    return next(rec, Ok(bytes)).await;
+                }
+                let at = out
+                    .result
+                    .get("next_offset")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(offset);
+                read_page(k, bridge, path, at, bytes, rec, next).await;
+            },
+        )
         .await;
     })
 }

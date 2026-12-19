@@ -4,7 +4,7 @@
 //! `data-agent`), a row's twisty and glyph, and the previewed text (`preview-code`). A row's flags
 //! (`cur`, `marked`, `hidden`, ...) are its `data-flags`.
 
-use super::{js, Part, Q, Ui};
+use super::{js, Part, Ui, Q};
 
 /// ONE TREE VIEW: the tree drawn in agent `cell`'s frame.
 #[derive(Clone)]
@@ -17,7 +17,10 @@ impl<'p> Ui<'p> {
     /// The tree view drawn in agent `cell`'s frame.
     #[must_use]
     pub fn tree(&self, cell: &str) -> Tree<'p> {
-        Tree { ui: *self, cell: cell.to_string() }
+        Tree {
+            ui: *self,
+            cell: cell.to_string(),
+        }
     }
 
     /// The text the previewer in agent `cell`'s frame shows; `None` when it shows none.
@@ -25,7 +28,9 @@ impl<'p> Ui<'p> {
     /// # Errors
     /// The page's.
     pub async fn preview_text(&self, cell: &str) -> crate::Result<Option<String>> {
-        self.at(&[Q::of(cell, "frame"), Q::part("preview-code")]).text().await
+        self.at(&[Q::of(cell, "frame"), Q::part("preview-code")])
+            .text()
+            .await
     }
 
     /// The agent whose frame shows a preview that holds `text`, if one does.
@@ -97,7 +102,11 @@ impl<'p> Tree<'p> {
     /// The row of agent `id` (an agent the canvas reflects of itself).
     #[must_use]
     pub fn agent_row(&self, id: &str) -> Part<'p> {
-        self.at(&[Q { agent: Some(id.to_string()), part: Some("tree-row:".to_string()), prefix: true }])
+        self.at(&[Q {
+            agent: Some(id.to_string()),
+            part: Some("tree-row:".to_string()),
+            prefix: true,
+        }])
     }
 
     /// Whether the tree has drawn its view.
@@ -121,7 +130,13 @@ impl<'p> Tree<'p> {
     /// # Errors
     /// The page's.
     pub async fn flags(row: &Part<'_>) -> crate::Result<Vec<String>> {
-        Ok(row.attr("data-flags").await?.unwrap_or_default().split_whitespace().map(str::to_string).collect())
+        Ok(row
+            .attr("data-flags")
+            .await?
+            .unwrap_or_default()
+            .split_whitespace()
+            .map(str::to_string)
+            .collect())
     }
 
     /// Whether `row` carries `flag`.
@@ -138,7 +153,11 @@ impl<'p> Tree<'p> {
     /// The page's.
     pub async fn badge(&self, id: &str) -> crate::Result<Option<String>> {
         let mut path = self.base();
-        path.push(Q { agent: Some(id.to_string()), part: Some("tree-row:".to_string()), prefix: true });
+        path.push(Q {
+            agent: Some(id.to_string()),
+            part: Some("tree-row:".to_string()),
+            prefix: true,
+        });
         path.push(Q::part("tree-glyph"));
         self.ui.at(&path).text().await
     }
@@ -148,7 +167,9 @@ impl<'p> Tree<'p> {
     /// # Errors
     /// The twisty is absent, covered or outside the viewport.
     pub async fn toggle(&self, path: &str) -> crate::Result<()> {
-        self.at(&[Q::part(&format!("tree-row:{path}")), Q::part("tree-twisty")]).click().await
+        self.at(&[Q::part(&format!("tree-row:{path}")), Q::part("tree-twisty")])
+            .click()
+            .await
     }
 
     /// Type `text` into the filter (replacing what it held), as typing does.
@@ -160,7 +181,11 @@ impl<'p> Tree<'p> {
         f.eval(&format!("(e) => {{ e.value = {}; e.dispatchEvent(new Event('input', {{bubbles: true}})); return true; }}", js::lit(text))).await?;
         let got = f.value().await?;
         if got.as_deref() != Some(text) {
-            return Err(format!("ui step `tree({}).set_filter` failed: it reads back {got:?}, set {text:?}", self.cell).into());
+            return Err(format!(
+                "ui step `tree({}).set_filter` failed: it reads back {got:?}, set {text:?}",
+                self.cell
+            )
+            .into());
         }
         Ok(())
     }
@@ -170,12 +195,20 @@ impl<'p> Tree<'p> {
     /// # Errors
     /// The target is absent.
     pub async fn press_key(&self, target: &str, key: &str) -> crate::Result<()> {
-        let part = if target == "filter" { "tree-filter" } else { "tree-list" };
+        let part = if target == "filter" {
+            "tree-filter"
+        } else {
+            "tree-list"
+        };
         let v = self.at(&[Q::part(part)]).eval(&format!("(e) => (e.dispatchEvent(new KeyboardEvent('keydown', {{key: {}, bubbles: true}})), true)", js::lit(key))).await?;
         if v.as_bool() == Some(true) {
             Ok(())
         } else {
-            Err(format!("ui step `tree({}).press_key({target}, {key})` failed: it is absent", self.cell).into())
+            Err(format!(
+                "ui step `tree({}).press_key({target}, {key})` failed: it is absent",
+                self.cell
+            )
+            .into())
         }
     }
 
@@ -184,7 +217,12 @@ impl<'p> Tree<'p> {
     /// # Errors
     /// The page's.
     pub async fn list_focused(&self) -> crate::Result<bool> {
-        Ok(self.at(&[Q::part("tree-list")]).eval("(e) => e.getRootNode().activeElement === e").await?.as_bool() == Some(true))
+        Ok(self
+            .at(&[Q::part("tree-list")])
+            .eval("(e) => e.getRootNode().activeElement === e")
+            .await?
+            .as_bool()
+            == Some(true))
     }
 
     /// Whether some row is the cursor.
@@ -218,7 +256,11 @@ impl<'p> Tree<'p> {
     /// # Errors
     /// The page's.
     pub async fn preview_has(&self, needle: &str) -> crate::Result<bool> {
-        Ok(self.ui.preview_text(&self.cell).await?.is_some_and(|t| t.contains(needle)))
+        Ok(self
+            .ui
+            .preview_text(&self.cell)
+            .await?
+            .is_some_and(|t| t.contains(needle)))
     }
 
     /// Whether the cell holds any row at all (the view lists something).
@@ -226,6 +268,20 @@ impl<'p> Tree<'p> {
     /// # Errors
     /// The page's.
     pub async fn lists_anything(&self) -> crate::Result<bool> {
-        Ok(self.ui.run("tree.lists_anything", &format!("opt(() => all({}).length > 0) === true", js::path(&[Q::of(&self.cell, "frame").css(), "[data-part^=\"tree-row:\"]".to_string()]))).await?.as_bool() == Some(true))
+        Ok(self
+            .ui
+            .run(
+                "tree.lists_anything",
+                &format!(
+                    "opt(() => all({}).length > 0) === true",
+                    js::path(&[
+                        Q::of(&self.cell, "frame").css(),
+                        "[data-part^=\"tree-row:\"]".to_string()
+                    ])
+                ),
+            )
+            .await?
+            .as_bool()
+            == Some(true))
     }
 }

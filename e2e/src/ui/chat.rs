@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
-use super::{js, strings, Part, Q, Ui};
+use super::{js, strings, Part, Ui, Q};
 
 /// How long a chain must be over before [`Chat::wait_quiet`] takes it for ended.
 pub const ENDED_HOLD_S: f64 = 3.0;
@@ -32,18 +32,25 @@ impl<'p> Ui<'p> {
     /// The `n`th chat view on the page (by order of its dialog).
     #[must_use]
     pub fn chat(&self, n: usize) -> Chat<'p> {
-        Chat { ui: *self, scope: Scope::Nth(n) }
+        Chat {
+            ui: *self,
+            scope: Scope::Nth(n),
+        }
     }
 
     /// The chat view drawn in agent `id`'s frame.
     #[must_use]
     pub fn chat_of(&self, id: &str) -> Chat<'p> {
-        Chat { ui: *self, scope: Scope::Agent(id.to_string()) }
+        Chat {
+            ui: *self,
+            scope: Scope::Agent(id.to_string()),
+        }
     }
 }
 
 /// JS: a `part` under `root`.
-const PARTS_OF: &str = "const P = (n, r = d) => deep(r, '[data-part=\"' + n + '\"]'); const T = (e) => e.textContent;";
+const PARTS_OF: &str =
+    "const P = (n, r = d) => deep(r, '[data-part=\"' + n + '\"]'); const T = (e) => e.textContent;";
 
 impl<'p> Chat<'p> {
     /// JS: the chat's shadow root (`d`), or `null` before the chat has drawn.
@@ -105,7 +112,11 @@ impl<'p> Chat<'p> {
     ///
     /// # Errors
     /// The page's.
-    pub async fn rows_until(&self, secs: f64, pred: impl Fn(&Value) -> bool) -> crate::Result<Value> {
+    pub async fn rows_until(
+        &self,
+        secs: f64,
+        pred: impl Fn(&Value) -> bool,
+    ) -> crate::Result<Value> {
         let got = std::sync::Mutex::new(json!({}));
         self.ui
             .until(secs, || async {
@@ -133,7 +144,10 @@ impl<'p> Chat<'p> {
     /// The page's.
     pub async fn phase(&self) -> crate::Result<(String, String)> {
         let v = self.read("phase", "({phase: P('state')[0]?.dataset.phase || '', reason: P('state')[0]?.dataset.reason || ''})").await?;
-        Ok((v["phase"].as_str().unwrap_or("").to_string(), v["reason"].as_str().unwrap_or("").to_string()))
+        Ok((
+            v["phase"].as_str().unwrap_or("").to_string(),
+            v["reason"].as_str().unwrap_or("").to_string(),
+        ))
     }
 
     /// The bubbles in the order the dialog draws them: `(role, text)`.
@@ -142,7 +156,16 @@ impl<'p> Chat<'p> {
     /// The page's.
     pub async fn sequence(&self) -> crate::Result<Vec<(String, String)>> {
         let v = self.read("sequence", "deep(d, '[data-part^=\"msg:\"]').map(m => [m.dataset.part.slice(4), m.textContent])").await?;
-        Ok(v.as_array().into_iter().flatten().map(|p| (p[0].as_str().unwrap_or("").to_string(), p[1].as_str().unwrap_or("").to_string())).collect())
+        Ok(v.as_array()
+            .into_iter()
+            .flatten()
+            .map(|p| {
+                (
+                    p[0].as_str().unwrap_or("").to_string(),
+                    p[1].as_str().unwrap_or("").to_string(),
+                )
+            })
+            .collect())
     }
 
     /// Type `text` into the chat's input and press Send, as a person does (the input and the button are the page's own).
@@ -170,11 +193,22 @@ impl<'p> Chat<'p> {
         let press = self.ui.at(&self.parts_path(button)?);
         for _ in 0..3 {
             press.click().await?;
-            if self.ui.pg.until_fn(5.0, || async { Ok(input.value().await?.is_some_and(|v| v.trim().is_empty())) }).await? {
+            if self
+                .ui
+                .pg
+                .until_fn(5.0, || async {
+                    Ok(input.value().await?.is_some_and(|v| v.trim().is_empty()))
+                })
+                .await?
+            {
                 return Ok(());
             }
         }
-        Err(format!("ui step `{button}` failed: three presses and the input still holds {:?}", input.value().await?).into())
+        Err(format!(
+            "ui step `{button}` failed: three presses and the input still holds {:?}",
+            input.value().await?
+        )
+        .into())
     }
 
     /// The path to a part of this chat (its frame, then the part), for an agent-scoped chat; a chat by order has none.
@@ -204,13 +238,29 @@ impl<'p> Chat<'p> {
     /// No such option, or it is covered.
     pub async fn choose(&self, label: &str) -> crate::Result<()> {
         let n = self.read("choose", &format!("(() => {{ const i = P('inquiry-option').findIndex(b => b.textContent === {}); if (i < 0) throw new Error('no option ' + {}); return i; }})()", js::lit(label), js::lit(label))).await?;
-        let i = n.as_u64().ok_or_else(|| format!("ui step `chat choose {label}` failed: no such option"))?;
+        let i = n
+            .as_u64()
+            .ok_or_else(|| format!("ui step `chat choose {label}` failed: no such option"))?;
         let base = self.parts_path("inquiry-option")?;
         // the i-th option: the path reaches them all in order, so click by position through the page
-        let at = self.ui.run(&format!("chat choose {label}"), &format!("hit(all({})[{i}])", js::path(&base.iter().map(Q::css).collect::<Vec<_>>()))).await?;
-        let (x, y) = (at["x"].as_f64().unwrap_or(f64::NAN), at["y"].as_f64().unwrap_or(f64::NAN));
+        let at = self
+            .ui
+            .run(
+                &format!("chat choose {label}"),
+                &format!(
+                    "hit(all({})[{i}])",
+                    js::path(&base.iter().map(Q::css).collect::<Vec<_>>())
+                ),
+            )
+            .await?;
+        let (x, y) = (
+            at["x"].as_f64().unwrap_or(f64::NAN),
+            at["y"].as_f64().unwrap_or(f64::NAN),
+        );
         if !x.is_finite() || !y.is_finite() {
-            return Err(format!("ui step `chat choose {label}` failed: no point to click ({at})").into());
+            return Err(
+                format!("ui step `chat choose {label}` failed: no point to click ({at})").into(),
+            );
         }
         self.ui.page().click_at(x, y).await
     }
@@ -220,7 +270,12 @@ impl<'p> Chat<'p> {
     /// # Errors
     /// The page's.
     pub async fn open_tools(&self) -> crate::Result<()> {
-        self.read("open_tools", "(P('tools').forEach(g => { g.open = true; }), true)").await.map(|_| ())
+        self.read(
+            "open_tools",
+            "(P('tools').forEach(g => { g.open = true; }), true)",
+        )
+        .await
+        .map(|_| ())
     }
 
     /// Whether the bubbles of at least `min` characters, and the column, fit: `{n, column_fits, bubbles_fit}`.
@@ -270,7 +325,12 @@ impl<'p> Chat<'p> {
     /// # Errors
     /// The page's.
     pub async fn recorded(&self) -> crate::Result<Vec<String>> {
-        Ok(strings(&self.ui.run("chat recorded", "window.__chat_recorded || []").await?))
+        Ok(strings(
+            &self
+                .ui
+                .run("chat recorded", "window.__chat_recorded || []")
+                .await?,
+        ))
     }
 
     /// The AI's last words: its last agent bubble with text, skipping one that is only call markup (a malformed call shows as text but is no answer).

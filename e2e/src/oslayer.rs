@@ -27,14 +27,20 @@ pub fn exe(path: &Path) -> PathBuf {
 #[must_use]
 pub fn which(program: &str) -> Option<PathBuf> {
     let path = std::env::var_os("PATH")?;
-    std::env::split_paths(&path).map(|d| exe(&d.join(program))).find(|p| p.is_file())
+    std::env::split_paths(&path)
+        .map(|d| exe(&d.join(program)))
+        .find(|p| p.is_file())
 }
 
 /// `p` as an absolute path, links resolved on POSIX; on Windows only made absolute, never the
 /// `\\?\` form `canonicalize` gives (a child's `current_dir()` and a kernel's registry say it plain).
 #[must_use]
 pub fn absolute(p: &Path) -> PathBuf {
-    let r = if cfg!(windows) { std::path::absolute(p).ok() } else { p.canonicalize().ok() };
+    let r = if cfg!(windows) {
+        std::path::absolute(p).ok()
+    } else {
+        p.canonicalize().ok()
+    };
     r.unwrap_or_else(|| p.to_path_buf())
 }
 
@@ -121,7 +127,11 @@ pub fn kill_strays(keep: &std::collections::HashSet<u32>) -> usize {
                         .collect()
                 })
                 .unwrap_or_default();
-            let top: Vec<u32> = parents.iter().filter(|(p, pp)| *pp == me && !keep.contains(p)).map(|(p, _)| *p).collect();
+            let top: Vec<u32> = parents
+                .iter()
+                .filter(|(p, pp)| *pp == me && !keep.contains(p))
+                .map(|(p, _)| *p)
+                .collect();
             if top.is_empty() {
                 return signalled;
             }
@@ -224,7 +234,9 @@ impl ChildExits {
     pub fn arm() -> Self {
         #[cfg(unix)]
         {
-            Self { sig: tokio::signal::unix::signal(tokio::signal::unix::SignalKind::child()).ok() }
+            Self {
+                sig: tokio::signal::unix::signal(tokio::signal::unix::SignalKind::child()).ok(),
+            }
         }
         #[cfg(windows)]
         {
@@ -256,7 +268,9 @@ impl ChildExits {
 pub fn pid_alive(pid: u32) -> bool {
     #[cfg(unix)]
     {
-        let Ok(p) = libc::pid_t::try_from(pid) else { return false };
+        let Ok(p) = libc::pid_t::try_from(pid) else {
+            return false;
+        };
         // SAFETY: signal 0 probes existence only.
         let r = unsafe { libc::kill(p, 0) };
         r == 0 || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
@@ -287,7 +301,9 @@ pub fn pid_alive(pid: u32) -> bool {
 pub fn reaped(pid: u32) -> bool {
     #[cfg(unix)]
     {
-        let Ok(p) = libc::pid_t::try_from(pid) else { return true };
+        let Ok(p) = libc::pid_t::try_from(pid) else {
+            return true;
+        };
         let mut status = 0;
         // SAFETY: a non-blocking wait on one pid; `status` is a local.
         let r = unsafe { libc::waitpid(p, &mut status, libc::WNOHANG) };
@@ -363,7 +379,11 @@ pub fn symlink(target: &Path, link: &Path) -> std::io::Result<()> {
 /// # Errors
 /// When the file cannot be opened or locked.
 pub fn exclusive_lock(path: &Path) -> std::io::Result<File> {
-    let f = File::options().create(true).truncate(false).write(true).open(path)?;
+    let f = File::options()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(path)?;
     f.lock()?;
     Ok(f)
 }
@@ -380,7 +400,9 @@ pub fn walk(dir: &Path) -> Vec<PathBuf> {
     let mut out = Vec::new();
     let mut todo = vec![dir.to_path_buf()];
     while let Some(d) = todo.pop() {
-        let Ok(rd) = std::fs::read_dir(&d) else { continue };
+        let Ok(rd) = std::fs::read_dir(&d) else {
+            continue;
+        };
         for e in rd.flatten() {
             let p = e.path();
             if e.file_type().is_ok_and(|t| t.is_dir()) {
@@ -408,10 +430,22 @@ pub fn make_private(d: &Path) -> std::io::Result<()> {
     }
     #[cfg(windows)]
     {
-        let who = std::process::Command::new("whoami").args(["/user", "/fo", "csv", "/nh"]).output()?;
+        let who = std::process::Command::new("whoami")
+            .args(["/user", "/fo", "csv", "/nh"])
+            .output()?;
         let who = String::from_utf8_lossy(&who.stdout);
-        let sid = who.trim().rsplit(',').next().unwrap_or("").trim_matches('"').to_string();
-        let grant = if d.is_dir() { format!("*{sid}:(OI)(CI)F") } else { format!("*{sid}:F") };
+        let sid = who
+            .trim()
+            .rsplit(',')
+            .next()
+            .unwrap_or("")
+            .trim_matches('"')
+            .to_string();
+        let grant = if d.is_dir() {
+            format!("*{sid}:(OI)(CI)F")
+        } else {
+            format!("*{sid}:F")
+        };
         let ok = std::process::Command::new("icacls")
             .arg(d)
             .args(["/inheritance:r", "/grant:r", &grant])
@@ -421,7 +455,10 @@ pub fn make_private(d: &Path) -> std::io::Result<()> {
         if ok {
             Ok(())
         } else {
-            Err(std::io::Error::other(format!("icacls refused {}", d.display())))
+            Err(std::io::Error::other(format!(
+                "icacls refused {}",
+                d.display()
+            )))
         }
     }
 }
@@ -509,7 +546,9 @@ pub fn read_text(path: &Path) -> std::io::Result<String> {
     for _ in 0..100 {
         match std::fs::read_to_string(path) {
             // NO EVENT: a Windows sharing violation clears with no notice; the read is retried
-            Err(e) if cfg!(windows) && e.kind() == std::io::ErrorKind::PermissionDenied => std::thread::sleep(std::time::Duration::from_millis(20)),
+            Err(e) if cfg!(windows) && e.kind() == std::io::ErrorKind::PermissionDenied => {
+                std::thread::sleep(std::time::Duration::from_millis(20))
+            }
             r => return r,
         }
     }
@@ -519,7 +558,9 @@ pub fn read_text(path: &Path) -> std::io::Result<String> {
 /// A file's text as lossy UTF-8; empty when it cannot be read.
 #[must_use]
 pub fn read_lossy(path: &Path) -> String {
-    std::fs::read(path).map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default()
+    std::fs::read(path)
+        .map(|b| String::from_utf8_lossy(&b).into_owned())
+        .unwrap_or_default()
 }
 
 /// Kill ONE process (not its group, not its tree) now: SIGKILL, or `TerminateProcess` on
@@ -572,7 +613,13 @@ pub fn fake_command(directory: &Path, name: &str, mark: &str) -> crate::Result<P
     if cfg!(windows) {
         let echo = "import sys; [print(l, end='', flush=True) for l in sys.stdin]";
         let fake = directory.join(format!("{name}.cmd"));
-        std::fs::write(&fake, format!("@echo off\r\necho {mark}\r\n\"{}\" -u -c \"{echo}\"\r\n", crate::pyexec::python()?.display()))?;
+        std::fs::write(
+            &fake,
+            format!(
+                "@echo off\r\necho {mark}\r\n\"{}\" -u -c \"{echo}\"\r\n",
+                crate::pyexec::python()?.display()
+            ),
+        )?;
         return Ok(fake);
     }
     let fake = directory.join(name);
@@ -589,7 +636,10 @@ pub fn fake_command(directory: &Path, name: &str, mark: &str) -> crate::Result<P
 /// command line holds every needle.
 #[must_use]
 pub fn cpu_sum(ps: &str, needles: &[&str]) -> f64 {
-    ps.lines().filter(|r| !r.trim().is_empty() && needles.iter().all(|n| r.contains(n))).filter_map(|r| r.split_whitespace().next()?.parse::<f64>().ok()).sum()
+    ps.lines()
+        .filter(|r| !r.trim().is_empty() && needles.iter().all(|n| r.contains(n)))
+        .filter_map(|r| r.split_whitespace().next()?.parse::<f64>().ok())
+        .sum()
 }
 
 /// `%CPU` summed over every process whose command line holds all of `needles`, read
@@ -598,7 +648,10 @@ pub async fn cpu_percent(needles: &[&str]) -> f64 {
     if cfg!(windows) {
         return 0.0;
     }
-    let run = tokio::process::Command::new("ps").args(["-A", "-o", "pcpu=,args="]).kill_on_drop(true).output();
+    let run = tokio::process::Command::new("ps")
+        .args(["-A", "-o", "pcpu=,args="])
+        .kill_on_drop(true)
+        .output();
     match tokio::time::timeout(std::time::Duration::from_secs(10), run).await {
         Ok(Ok(o)) => cpu_sum(&String::from_utf8_lossy(&o.stdout), needles),
         _ => 0.0,
@@ -622,7 +675,10 @@ mod tests {
         assert_ne!(a, b);
         std::fs::create_dir(a.join("d")).unwrap();
         std::fs::write(a.join("d/f"), "x").unwrap();
-        let names: Vec<_> = walk(&a).iter().map(|p| p.strip_prefix(&a).unwrap().to_path_buf()).collect();
+        let names: Vec<_> = walk(&a)
+            .iter()
+            .map(|p| p.strip_prefix(&a).unwrap().to_path_buf())
+            .collect();
         assert_eq!(names, [PathBuf::from("d"), PathBuf::from("d/f")]);
         std::fs::remove_dir_all(&a).unwrap();
         std::fs::remove_dir_all(&b).unwrap();
@@ -645,7 +701,10 @@ mod tests {
     #[test]
     fn the_os_value_cpu_and_fake_command_helpers() {
         let v = serde_json::json!({"posix": "a", "nt": "b"});
-        assert_eq!(for_os(&v), serde_json::json!(if cfg!(windows) { "b" } else { "a" }));
+        assert_eq!(
+            for_os(&v),
+            serde_json::json!(if cfg!(windows) { "b" } else { "a" })
+        );
         assert_eq!(for_os(&serde_json::json!("x")), serde_json::json!("x"));
         assert_eq!(cpu_sum(" 1.5 chrome --type=gpu-process headless\n 2.0 chrome --type=renderer headless\n 3.0 x --type=gpu-process headless\n", &["--type=gpu-process", "headless"]), 4.5);
         let d = mkdtemp("e2e-unit-fake-").unwrap();
@@ -678,7 +737,10 @@ mod tests {
             // NO EVENT: this test reads `reaped` itself, the subject, on its grain
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
-        assert!(z.wait().is_err(), "already reaped: nothing left to wait for");
+        assert!(
+            z.wait().is_err(),
+            "already reaped: nothing left to wait for"
+        );
     }
 
     #[test]

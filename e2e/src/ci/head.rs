@@ -17,7 +17,11 @@ const GITHUB: &str = "https://github.com/aisixteen/fantastic";
 pub const DOCS: &[(&str, &str, &str)] = &[
     ("Main", "Root — Aisixteen Fantastic", "README.md"),
     ("Kernels", "rust kernel", "src/lib/rust/README.md"),
-    ("Containers", "container (this image)", "container/README.md"),
+    (
+        "Containers",
+        "container (this image)",
+        "container/README.md",
+    ),
 ];
 
 const CSS: &str = "
@@ -78,7 +82,11 @@ pub fn escape(s: &str) -> String {
 /// A section anchor: alphanumerics lower-cased, anything else `-`, the ends trimmed.
 #[must_use]
 pub fn slug(s: &str) -> String {
-    let m: String = s.to_lowercase().chars().map(|c| if c.is_alphanumeric() { c } else { '-' }).collect();
+    let m: String = s
+        .to_lowercase()
+        .chars()
+        .map(|c| if c.is_alphanumeric() { c } else { '-' })
+        .collect();
     m.trim_matches('-').to_string()
 }
 
@@ -113,8 +121,14 @@ pub fn page(repo: &Path) -> String {
             nav.push(format!("<b>{}</b><ul>", escape(group)));
             last_group = Some(group);
         }
-        nav.push(format!("<li><a href='#{sid}'>{}</a> <span style='color:#5a5a70'>{}</span></li>", escape(title), escape(rel)));
-        let body = escape(&String::from_utf8_lossy(&std::fs::read(&path).unwrap_or_default()));
+        nav.push(format!(
+            "<li><a href='#{sid}'>{}</a> <span style='color:#5a5a70'>{}</span></li>",
+            escape(title),
+            escape(rel)
+        ));
+        let body = escape(&String::from_utf8_lossy(
+            &std::fs::read(&path).unwrap_or_default(),
+        ));
         sections.push(format!(
             "<section id='{sid}'><h2>{} — {} <span style='color:#5a5a70;font-weight:400'>({})</span></h2><pre>{body}</pre></section>",
             escape(group),
@@ -143,7 +157,11 @@ pub fn main(argv: &[String]) -> i32 {
     use std::io::Write;
     let html = page(&crate::repo_root());
     let mut out = std::io::stdout().lock();
-    if out.write_all(html.as_bytes()).and_then(|()| out.flush()).is_err() {
+    if out
+        .write_all(html.as_bytes())
+        .and_then(|()| out.flush())
+        .is_err()
+    {
         return 1;
     }
     0
@@ -155,13 +173,19 @@ mod tests {
 
     #[test]
     fn html_escape_spells_each_entity_exactly() {
-        assert_eq!(escape("<a href=\"x\">&'</a>"), "&lt;a href=&quot;x&quot;&gt;&amp;&#x27;&lt;/a&gt;");
+        assert_eq!(
+            escape("<a href=\"x\">&'</a>"),
+            "&lt;a href=&quot;x&quot;&gt;&amp;&#x27;&lt;/a&gt;"
+        );
     }
 
     #[test]
     fn slugs() {
         assert_eq!(slug("Kernels-rust kernel"), "kernels-rust-kernel");
-        assert_eq!(slug("Main-Root — Aisixteen Fantastic"), "main-root---aisixteen-fantastic");
+        assert_eq!(
+            slug("Main-Root — Aisixteen Fantastic"),
+            "main-root---aisixteen-fantastic"
+        );
     }
 
     #[test]
@@ -171,7 +195,10 @@ mod tests {
         assert!(html.contains("KERNEL HEAD"));
         assert!(html.contains("Aisixteen Fantastic"));
         for (_, _, rel) in DOCS {
-            assert!(html.contains(&format!("({})", escape(rel))), "{rel} is a section");
+            assert!(
+                html.contains(&format!("({})", escape(rel))),
+                "{rel} is a section"
+            );
         }
         assert!(html.ends_with("</body></html>"));
     }

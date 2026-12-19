@@ -1,5 +1,5 @@
 //! Run the canvas scenario (E19) — a REAL headless Chrome over CDP, no model
-//! 
+//!
 //!
 //! The canvas page is a thin client: it holds no store, no agents and no AI. Every cell
 //! is an AGENT, a child of the canvas (`canvas_root`, under `user`); where it sits (and
@@ -66,7 +66,14 @@ impl Host {
     #[must_use]
     pub fn new(binary: &Path, cwd: &Path, port: u16) -> Self {
         let log = cwd.parent().unwrap_or(cwd).join("host.log");
-        Self { binary: binary.to_path_buf(), cwd: cwd.to_path_buf(), port, child: None, log, url: None }
+        Self {
+            binary: binary.to_path_buf(),
+            cwd: cwd.to_path_buf(),
+            port,
+            child: None,
+            log,
+            url: None,
+        }
     }
 
     /// Start it, waiting for the canvas url it announces. The port is named on the
@@ -82,13 +89,23 @@ impl Host {
         }
         {
             use std::io::Write;
-            let mut f = std::fs::OpenOptions::new().create(true).append(true).open(&self.log)?;
+            let mut f = std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(&self.log)?;
             f.write_all(b"\n=== start\n")?;
         }
-        let out = std::fs::OpenOptions::new().create(true).append(true).open(&self.log)?;
+        let out = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&self.log)?;
         let err = out.try_clone()?;
         let mut cmd = tokio::process::Command::new(&self.binary);
-        cmd.args(&args).current_dir(&self.cwd).stdin(Stdio::null()).stdout(out).stderr(err);
+        cmd.args(&args)
+            .current_dir(&self.cwd)
+            .stdin(Stdio::null())
+            .stdout(out)
+            .stderr(err);
         // guarded from the spawn: an error, a cancel or no announcement kills the group
         let mut child = Proc::spawn(&mut cmd)?;
         // the host log's own file events end the wait; the host's exit ends it too
@@ -105,7 +122,11 @@ impl Host {
             self.child = Some(child);
             return Ok(());
         }
-        Err(format!("the host never announced the canvas:\n{}", tail_of(&oslayer::read_lossy(&self.log), 2000)).into())
+        Err(format!(
+            "the host never announced the canvas:\n{}",
+            tail_of(&oslayer::read_lossy(&self.log), 2000)
+        )
+        .into())
     }
 
     /// Stop it with its SIGTERM; its exit code.
@@ -113,7 +134,9 @@ impl Host {
     /// # Errors
     /// It did not stop in 20 s.
     pub async fn stop(&mut self) -> crate::Result<i32> {
-        let Some(mut child) = self.child.take() else { return Ok(0) };
+        let Some(mut child) = self.child.take() else {
+            return Ok(0);
+        };
         child.term();
         match child.wait(20.0).await {
             Some(code) => Ok(code),
@@ -143,7 +166,10 @@ pub fn last_run(log: &str) -> &str {
 /// The canvas url the last start announced (`fantastic: the canvas: <url>`).
 #[must_use]
 pub fn announced(log: &str) -> Option<String> {
-    last_run(log).lines().find_map(|l| l.strip_prefix("fantastic: the canvas: ").map(|u| u.trim().to_string()))
+    last_run(log).lines().find_map(|l| {
+        l.strip_prefix("fantastic: the canvas: ")
+            .map(|u| u.trim().to_string())
+    })
 }
 
 /// The last `n` characters of `s`.
@@ -161,18 +187,34 @@ pub fn tail_of(s: &str, n: usize) -> String {
 ///
 /// # Errors
 /// The socket refused or closed, or no answer within `per_read`.
-pub async fn call_on(port: u16, path: &str, frame: Value, origin: Option<&str>, per_read: Duration) -> crate::Result<Value> {
+pub async fn call_on(
+    port: u16,
+    path: &str,
+    frame: Value,
+    origin: Option<&str>,
+    per_read: Duration,
+) -> crate::Result<Value> {
     let fid = frame["id"].clone();
     let mut req = format!("ws://127.0.0.1:{port}{path}").into_client_request()?;
     if let Some(origin) = origin {
         req.headers_mut().insert("Origin", origin.parse()?);
     }
-    let (mut ws, _) = tokio::time::timeout(Duration::from_secs(30), tokio_tungstenite::connect_async(req)).await.map_err(|_| "call_on: no upgrade in 30 s")??;
+    let (mut ws, _) = tokio::time::timeout(
+        Duration::from_secs(30),
+        tokio_tungstenite::connect_async(req),
+    )
+    .await
+    .map_err(|_| "call_on: no upgrade in 30 s")??;
     ws.send(Message::Text(frame.to_string())).await?;
     loop {
-        let m = tokio::time::timeout(per_read, ws.next()).await.map_err(|_| format!("call_on: no answer in {} s", per_read.as_secs()))?.ok_or("call_on: the socket closed")??;
+        let m = tokio::time::timeout(per_read, ws.next())
+            .await
+            .map_err(|_| format!("call_on: no answer in {} s", per_read.as_secs()))?
+            .ok_or("call_on: the socket closed")??;
         let Message::Text(t) = m else { continue };
-        let Ok(v) = serde_json::from_str::<Value>(&t) else { continue };
+        let Ok(v) = serde_json::from_str::<Value>(&t) else {
+            continue;
+        };
         if let Some(answer) = crate::ws::call_answer(&v, &fid) {
             let _ = ws.close(None).await;
             return Ok(answer);
@@ -193,8 +235,21 @@ pub fn page_call_frame(target: &str, payload: Value) -> Value {
 ///
 /// # Errors
 /// The socket refused, or no answer within `secs`.
-pub async fn page_call(port: u16, canvas: &str, target: &str, payload: Value, secs: f64) -> crate::Result<Value> {
-    call_on(port, &format!("/{canvas}/ws"), page_call_frame(target, payload), Some(&format!("http://127.0.0.1:{port}")), Duration::from_secs_f64(secs)).await
+pub async fn page_call(
+    port: u16,
+    canvas: &str,
+    target: &str,
+    payload: Value,
+    secs: f64,
+) -> crate::Result<Value> {
+    call_on(
+        port,
+        &format!("/{canvas}/ws"),
+        page_call_frame(target, payload),
+        Some(&format!("http://127.0.0.1:{port}")),
+        Duration::from_secs_f64(secs),
+    )
+    .await
 }
 
 /// The state of canvas `canvas`: its own `state`.
@@ -226,7 +281,12 @@ pub fn yaml_or_empty(p: &Path) -> Value {
 pub fn records(cwd: &Path) -> Vec<Value> {
     let d = cwd.join(FOLDER).join("agents");
     let mut files: Vec<PathBuf> = std::fs::read_dir(&d)
-        .map(|rd| rd.flatten().map(|e| e.path().join("agent.yaml")).filter(|p| p.is_file()).collect())
+        .map(|rd| {
+            rd.flatten()
+                .map(|e| e.path().join("agent.yaml"))
+                .filter(|p| p.is_file())
+                .collect()
+        })
         .unwrap_or_default();
     files.sort();
     let mut every = Vec::new();
@@ -235,7 +295,11 @@ pub fn records(cwd: &Path) -> Vec<Value> {
         // mid-check is simply not there
         if let Ok(mut r) = yaml_of(&f) {
             if let Some(m) = r.as_object_mut() {
-                let dir = f.parent().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                let dir = f
+                    .parent()
+                    .and_then(|p| p.file_name())
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_default();
                 m.entry("id").or_insert(json!(dir.clone()));
                 m.insert("_dir".into(), json!(dir));
                 every.push(r);
@@ -248,13 +312,22 @@ pub fn records(cwd: &Path) -> Vec<Value> {
 /// The tree cells: the main canvas's children of the tree bundle.
 #[must_use]
 pub fn tree_cells(cwd: &Path) -> Vec<String> {
-    records(cwd).iter().filter(|m| m["handler_module"] == TREE_MODULE).filter_map(|m| m["_dir"].as_str().map(str::to_string)).collect()
+    records(cwd)
+        .iter()
+        .filter(|m| m["handler_module"] == TREE_MODULE)
+        .filter_map(|m| m["_dir"].as_str().map(str::to_string))
+        .collect()
 }
 
 /// The scenario's cells: the main canvas's children but the tree cell and a nested canvas.
 #[must_use]
 pub fn members(cwd: &Path) -> Vec<Value> {
-    records(cwd).into_iter().filter(|m| ![TREE_MODULE, CANVAS_MODULE].contains(&m["handler_module"].as_str().unwrap_or(""))).collect()
+    records(cwd)
+        .into_iter()
+        .filter(|m| {
+            ![TREE_MODULE, CANVAS_MODULE].contains(&m["handler_module"].as_str().unwrap_or(""))
+        })
+        .collect()
 }
 
 /// The agent ids of the scenario's cells on the page: the frames but the tree cell's and a nested canvas's ([`members`]).
@@ -262,13 +335,27 @@ pub fn members(cwd: &Path) -> Vec<Value> {
 /// # Errors
 /// The page's.
 pub async fn cell_frames(page: &Page, cwd: &Path) -> crate::Result<Vec<String>> {
-    let skip: Vec<String> = records(cwd).into_iter().filter(|m| [TREE_MODULE, CANVAS_MODULE].contains(&m["handler_module"].as_str().unwrap_or(""))).filter_map(|m| m["_dir"].as_str().map(str::to_string)).collect();
-    Ok(Ui::new(page).canvas().cells().await?.into_iter().filter(|c| !skip.contains(c)).collect())
+    let skip: Vec<String> = records(cwd)
+        .into_iter()
+        .filter(|m| {
+            [TREE_MODULE, CANVAS_MODULE].contains(&m["handler_module"].as_str().unwrap_or(""))
+        })
+        .filter_map(|m| m["_dir"].as_str().map(str::to_string))
+        .collect();
+    Ok(Ui::new(page)
+        .canvas()
+        .cells()
+        .await?
+        .into_iter()
+        .filter(|c| !skip.contains(c))
+        .collect())
 }
 
 /// The first scenario cell's agent id.
 fn first_cell(cwd: &Path) -> Option<String> {
-    members(cwd).first().and_then(|m| m["id"].as_str().map(str::to_string))
+    members(cwd)
+        .first()
+        .and_then(|m| m["id"].as_str().map(str::to_string))
 }
 
 /// The scenario cell the page draws a frame for (an older cell may sit hidden on disk first); the first member when none is drawn.
@@ -278,7 +365,10 @@ async fn shown_cell(page: &Page, cwd: &Path) -> String {
     let _ = ui
         .until(10.0, || async {
             let frames = ui.frames().await?;
-            Ok(members(cwd).iter().filter_map(|m| m["id"].as_str()).any(|id| frames.iter().any(|f| f == id)))
+            Ok(members(cwd)
+                .iter()
+                .filter_map(|m| m["id"].as_str())
+                .any(|id| frames.iter().any(|f| f == id)))
         })
         .await;
     let frames = ui.frames().await.unwrap_or_default();
@@ -294,14 +384,24 @@ async fn shown_cell(page: &Page, cwd: &Path) -> String {
 /// Where `cell` sits on the main canvas: its `place` in the canvas's state (`{}` when the
 /// canvas holds none for it or does not answer).
 pub async fn rect_of(port: u16, cell: &str) -> Value {
-    let Ok(st) = canvas_state(port, CANVAS).await else { return json!({}) };
-    st["cells"].as_array().into_iter().flatten().find(|c| c["id"] == cell).map_or_else(|| json!({}), |c| c["place"].clone())
+    let Ok(st) = canvas_state(port, CANVAS).await else {
+        return json!({});
+    };
+    st["cells"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|c| c["id"] == cell)
+        .map_or_else(|| json!({}), |c| c["place"].clone())
 }
 
 /// The scenario's cells' ids ([`members`]), sorted.
 #[must_use]
 pub fn group_ids(cwd: &Path) -> Vec<String> {
-    let mut out: Vec<String> = members(cwd).iter().filter_map(|r| r["id"].as_str().map(str::to_string)).collect();
+    let mut out: Vec<String> = members(cwd)
+        .iter()
+        .filter_map(|r| r["id"].as_str().map(str::to_string))
+        .collect();
     out.sort();
     out
 }
@@ -309,10 +409,16 @@ pub fn group_ids(cwd: &Path) -> Vec<String> {
 /// The record file of the host agent `agent_id`.
 #[must_use]
 pub fn host_record(cwd: &Path, agent_id: &str) -> Option<PathBuf> {
-    oslayer::walk(&cwd.join(".fantastic")).into_iter().find(|f| {
-        f.file_name().is_some_and(|n| n == "agent.yaml")
-            && (f.parent().and_then(|p| p.file_name()).is_some_and(|n| n == agent_id) || yaml_or_empty(f)["id"] == agent_id)
-    })
+    oslayer::walk(&cwd.join(".fantastic"))
+        .into_iter()
+        .find(|f| {
+            f.file_name().is_some_and(|n| n == "agent.yaml")
+                && (f
+                    .parent()
+                    .and_then(|p| p.file_name())
+                    .is_some_and(|n| n == agent_id)
+                    || yaml_or_empty(f)["id"] == agent_id)
+        })
 }
 
 /// Wait until `cond` holds, resuming on each file change under `root`, at most `timeout` s
@@ -342,7 +448,12 @@ where
 /// after a restart's ▶ — can take seconds; keys typed before it reads them are its to lose).
 pub async fn prompt(page: &Page, bad: &mut Vec<String>) -> crate::Result<()> {
     // a login shell under load (a busy machine) takes a while: the wait ends on the prompt
-    if !Ui::new(page).until(60.0, || async { Ok(!Ui::new(page).terminals_text().await?.trim().is_empty()) }).await? {
+    if !Ui::new(page)
+        .until(60.0, || async {
+            Ok(!Ui::new(page).terminals_text().await?.trim().is_empty())
+        })
+        .await?
+    {
         bad.push("the shell drew no prompt".into());
     }
     // NO EVENT: the shell drew its prompt, but when it starts READING keys shows nowhere
@@ -378,27 +489,50 @@ pub struct State {
 /// Stop the host, apply an OFFLINE edit to the disk (a crash's leftovers), start it
 /// again and reload the page.
 #[allow(clippy::too_many_arguments)]
-pub async fn restart(spec: &Value, page: &Page, host: &mut Host, cwd: &Path, url: &str, state: &mut State, exp: &Value, bad: &mut Vec<String>) -> crate::Result<()> {
+pub async fn restart(
+    spec: &Value,
+    page: &Page,
+    host: &mut Host,
+    cwd: &Path,
+    url: &str,
+    state: &mut State,
+    exp: &Value,
+    bad: &mut Vec<String>,
+) -> crate::Result<()> {
     // ONE KERNEL PER DIRECTORY: while it runs, ANY argument is refused, exit 2,
     // "already running" — even a --port that would change it (a swallowed command
     // confuses more than a refusal).
     if spec.get("wrong_port").is_some_and(crate::value::truthy) {
         let r = tokio::time::timeout(
             Duration::from_secs(60),
-            tokio::process::Command::new(&host.binary).args(["canvas", "--port", &(host.port + 1).to_string()]).current_dir(cwd).kill_on_drop(true).output(),
+            tokio::process::Command::new(&host.binary)
+                .args(["canvas", "--port", &(host.port + 1).to_string()])
+                .current_dir(cwd)
+                .kill_on_drop(true)
+                .output(),
         )
         .await
         .map_err(|_| "the refused start did not return in 60 s")??;
-        let said = format!("{}{}", String::from_utf8_lossy(&r.stdout), String::from_utf8_lossy(&r.stderr));
+        let said = format!(
+            "{}{}",
+            String::from_utf8_lossy(&r.stdout),
+            String::from_utf8_lossy(&r.stderr)
+        );
         if r.status.code() != Some(2) || !said.contains("already running") {
-            bad.push(format!("an argument against the running kernel was not refused: exit {}: {:?}", r.status.code().map_or("None".into(), |c| c.to_string()), tail_of(&said, 300)));
+            bad.push(format!(
+                "an argument against the running kernel was not refused: exit {}: {:?}",
+                r.status.code().map_or("None".into(), |c| c.to_string()),
+                tail_of(&said, 300)
+            ));
         }
     }
     let code = host.stop().await?;
     if code != 0 {
         bad.push(format!("host exited {code} on SIGTERM"));
     }
-    if crate::value::truthy(&exp["lock_released_between"]) && cwd.join(".fantastic/lock.yaml").exists() {
+    if crate::value::truthy(&exp["lock_released_between"])
+        && cwd.join(".fantastic/lock.yaml").exists()
+    {
         bad.push("lock.yaml left behind by the stop".into());
     }
     let offline = spec.get("offline").and_then(Value::as_str);
@@ -410,7 +544,11 @@ pub async fn restart(spec: &Value, page: &Page, host: &mut Host, cwd: &Path, url
             None => bad.push("no member folder to remove".into()),
             Some(m) => {
                 state.orphan = Some(m["id"].clone());
-                std::fs::remove_dir_all(cwd.join(FOLDER).join("agents").join(m["_dir"].as_str().unwrap_or("")))?;
+                std::fs::remove_dir_all(
+                    cwd.join(FOLDER)
+                        .join("agents")
+                        .join(m["_dir"].as_str().unwrap_or("")),
+                )?;
             }
         },
         Some(other) => return Err(format!("unknown offline edit {other:?}").into()),
@@ -436,12 +574,19 @@ async fn reopen(page: &Page, url: &str) -> crate::Result<()> {
 /// As [`Page::cdp`].
 pub async fn type_term(page: &Page, text: &str) -> crate::Result<()> {
     let ui = Ui::new(page);
-    let Some(id) = ui.canvas().terminals().await?.into_iter().next() else { return Err("type_term: no terminal on the page".into()) };
+    let Some(id) = ui.canvas().terminals().await?.into_iter().next() else {
+        return Err("type_term: no terminal on the page".into());
+    };
     ui.terminal(&id).type_raw(text).await
 }
 
 /// Right-click a cell's head, then pick `intent` (`hide` | `delete`) from the menu it opens.
-pub async fn head_menu(page: &Page, cwd: &Path, intent: &str, bad: &mut Vec<String>) -> crate::Result<()> {
+pub async fn head_menu(
+    page: &Page,
+    cwd: &Path,
+    intent: &str,
+    bad: &mut Vec<String>,
+) -> crate::Result<()> {
     let ui = Ui::new(page);
     let id = shown_cell(page, cwd).await;
     if id.is_empty() {
@@ -449,7 +594,12 @@ pub async fn head_menu(page: &Page, cwd: &Path, intent: &str, bad: &mut Vec<Stri
         return Ok(());
     }
     ui.cell(&id).part("frame-head").right_click().await?;
-    ui.at(&[crate::ui::Q::part("cell-menu"), crate::ui::Q::part(&format!("menu:{intent}"))]).click().await
+    ui.at(&[
+        crate::ui::Q::part("cell-menu"),
+        crate::ui::Q::part(&format!("menu:{intent}")),
+    ])
+    .click()
+    .await
 }
 
 /// How many cells of `kind` (`terminal`, the file tree) the page draws.
@@ -474,14 +624,29 @@ fn num(v: &Value) -> f64 {
 
 /// One run of the scenario: its actions, then its expectations; the failures.
 #[allow(clippy::too_many_lines)]
-pub async fn step(run: &Value, page: &Page, host: &mut Host, cwd: &Path, url: &str, state: &mut State) -> crate::Result<Vec<String>> {
+pub async fn step(
+    run: &Value,
+    page: &Page,
+    host: &mut Host,
+    cwd: &Path,
+    url: &str,
+    state: &mut State,
+) -> crate::Result<Vec<String>> {
     let mut bad: Vec<String> = Vec::new();
-    let exp = run.get("expect").filter(|v| !v.is_null()).cloned().unwrap_or_else(|| json!({}));
+    let exp = run
+        .get("expect")
+        .filter(|v| !v.is_null())
+        .cloned()
+        .unwrap_or_else(|| json!({}));
     // `pick: hidden` — the file tree's row for the agent of the hidden cell, read before
     // anything else is placed (a placed file tree is a member too) (#133)
     let pick_hidden = run["pick"] == "hidden";
     if pick_hidden {
-        state.pick_bid = state.hid.clone().or_else(|| members(cwd).first().and_then(|m| m["id"].as_str().map(str::to_string)));
+        state.pick_bid = state.hid.clone().or_else(|| {
+            members(cwd)
+                .first()
+                .and_then(|m| m["id"].as_str().map(str::to_string))
+        });
     }
     if crate::value::truthy(&run["restart"]) {
         restart(&run["restart"], page, host, cwd, url, state, &exp, &mut bad).await?;
@@ -493,7 +658,12 @@ pub async fn step(run: &Value, page: &Page, host: &mut Host, cwd: &Path, url: &s
         let before = kind_cells(&ui, kind).await?;
         let (x, y) = (num(&d["x"]), num(&d["y"]));
         // the scenario's spot is the canvas pane's own; the nearest bare spot is the one used (columns and docks may cover the rest)
-        let origin = ui.canvas().pane().rect().await?.map_or((0.0, 0.0), |r| (r.x, r.y));
+        let origin = ui
+            .canvas()
+            .pane()
+            .rect()
+            .await?
+            .map_or((0.0, 0.0), |r| (r.x, r.y));
         let Some((x, y)) = ui.canvas().free_spot(origin.0 + x, origin.1 + y).await? else {
             bad.push(format!("no bare spot on the canvas for the {kind}"));
             return Ok(bad);
@@ -503,7 +673,10 @@ pub async fn step(run: &Value, page: &Page, host: &mut Host, cwd: &Path, url: &s
             bad.push(format!("no {kind} placed from the action popup: {e}"));
             return Ok(bad);
         }
-        if !ui.until(10.0, || async { Ok(kind_cells(&ui, kind).await? > before) }).await? {
+        if !ui
+            .until(10.0, || async { Ok(kind_cells(&ui, kind).await? > before) })
+            .await?
+        {
             bad.push(format!("no {kind} appeared after the double click"));
         }
         wait_disk(cwd, || !members(cwd).is_empty(), 15.0).await;
@@ -519,7 +692,11 @@ pub async fn step(run: &Value, page: &Page, host: &mut Host, cwd: &Path, url: &s
                 // first, then up onto the head, as a hand does
                 if let Some(body) = ui.cell(&id).body().rect().await? {
                     page.cdp("Input.dispatchMouseEvent", json!({"type": "mouseMoved", "x": body.x + body.w / 2.0, "y": body.y + 20.0})).await?;
-                    page.cdp("Input.dispatchMouseEvent", json!({"type": "mouseMoved", "x": x0, "y": y0})).await?;
+                    page.cdp(
+                        "Input.dispatchMouseEvent",
+                        json!({"type": "mouseMoved", "x": x0, "y": y0}),
+                    )
+                    .await?;
                 }
                 let (dx, dy) = (num(&d["dx"]), num(&d["dy"]));
                 page.mouse("mousePressed", x0, y0, 1, 0).await?;
@@ -544,9 +721,24 @@ pub async fn step(run: &Value, page: &Page, host: &mut Host, cwd: &Path, url: &s
         }
         // a cell under another one: a click on its head raises it first
         if let Some(h) = cell.part("frame-head").rect().await? {
-            page.mouse("mouseMoved", h.x + h.w / 2.0 - 40.0, h.y + h.h / 2.0, 0, 0).await?;
-            page.mouse("mousePressed", h.x + h.w / 2.0 - 40.0, h.y + h.h / 2.0, 1, 0).await?;
-            page.mouse("mouseReleased", h.x + h.w / 2.0 - 40.0, h.y + h.h / 2.0, 1, 0).await?;
+            page.mouse("mouseMoved", h.x + h.w / 2.0 - 40.0, h.y + h.h / 2.0, 0, 0)
+                .await?;
+            page.mouse(
+                "mousePressed",
+                h.x + h.w / 2.0 - 40.0,
+                h.y + h.h / 2.0,
+                1,
+                0,
+            )
+            .await?;
+            page.mouse(
+                "mouseReleased",
+                h.x + h.w / 2.0 - 40.0,
+                h.y + h.h / 2.0,
+                1,
+                0,
+            )
+            .await?;
         }
         let close = cell.part("close");
         if run["close"] == "delete" {
@@ -560,7 +752,11 @@ pub async fn step(run: &Value, page: &Page, host: &mut Host, cwd: &Path, url: &s
     }
     // a part of the cell: `terminal-start` (the human's ▶ on a stopped terminal)
     if let Some(part) = run.get("click").and_then(Value::as_str) {
-        state.prev_backend = Some(members(cwd).first().map_or(Value::Null, |m| m["id"].clone()));
+        state.prev_backend = Some(
+            members(cwd)
+                .first()
+                .map_or(Value::Null, |m| m["id"].clone()),
+        );
         let ui = Ui::new(page);
         let id = shown_cell(page, cwd).await;
         // after a restart the page draws the terminal anew: its part is waited for
@@ -574,7 +770,12 @@ pub async fn step(run: &Value, page: &Page, host: &mut Host, cwd: &Path, url: &s
         pick_hidden_step(page, host.port, cwd, state, &mut bad).await?;
     }
     if let Some(t) = run.get("type") {
-        if !Ui::new(page).until(10.0, || async { Ok(!Ui::new(page).canvas().terminals().await?.is_empty()) }).await? {
+        if !Ui::new(page)
+            .until(10.0, || async {
+                Ok(!Ui::new(page).canvas().terminals().await?.is_empty())
+            })
+            .await?
+        {
             bad.push("no terminal to type into".into());
         }
         prompt(page, &mut bad).await?;
@@ -582,7 +783,12 @@ pub async fn step(run: &Value, page: &Page, host: &mut Host, cwd: &Path, url: &s
     }
     if let Some(w) = run.get("before_reload_xterm").and_then(Value::as_str) {
         // a login shell under load can take a while to answer; this returns on the hit
-        if !Ui::new(page).until(30.0, || async { Ok(Ui::new(page).terminals_text().await?.contains(w)) }).await? {
+        if !Ui::new(page)
+            .until(30.0, || async {
+                Ok(Ui::new(page).terminals_text().await?.contains(w))
+            })
+            .await?
+        {
             bad.push(format!("the shell never answered {w:?} before the reload"));
         }
     }
@@ -590,7 +796,12 @@ pub async fn step(run: &Value, page: &Page, host: &mut Host, cwd: &Path, url: &s
         reopen(page, url).await?;
     }
     if let Some(t) = run.get("type_after") {
-        if !Ui::new(page).until(10.0, || async { Ok(!Ui::new(page).canvas().terminals().await?.is_empty()) }).await? {
+        if !Ui::new(page)
+            .until(10.0, || async {
+                Ok(!Ui::new(page).canvas().terminals().await?.is_empty())
+            })
+            .await?
+        {
             bad.push("no terminal to type into after the reload".into());
         }
         prompt(page, &mut bad).await?;
@@ -601,7 +812,10 @@ pub async fn step(run: &Value, page: &Page, host: &mut Host, cwd: &Path, url: &s
     }
     checks(&exp, page, host, cwd, url, state, &mut bad).await?;
     for line in page.logs() {
-        bad.push(format!("page: {}", line.chars().take(240).collect::<String>()));
+        bad.push(format!(
+            "page: {}",
+            line.chars().take(240).collect::<String>()
+        ));
     }
     page.clear_logs();
     Ok(bad)
@@ -609,18 +823,38 @@ pub async fn step(run: &Value, page: &Page, host: &mut Host, cwd: &Path, url: &s
 
 /// `pick: hidden`: the hidden cell shown again — the canvas's own `show` (the page's
 /// control) — its frame back on the page, its terminal taking the keys.
-async fn pick_hidden_step(page: &Page, port: u16, cwd: &Path, state: &mut State, bad: &mut Vec<String>) -> crate::Result<()> {
+async fn pick_hidden_step(
+    page: &Page,
+    port: u16,
+    cwd: &Path,
+    state: &mut State,
+    bad: &mut Vec<String>,
+) -> crate::Result<()> {
     let bid = state.pick_bid.clone().unwrap_or_default();
-    let answer = page_call(port, CANVAS, CANVAS, json!({"type": "show", "id": bid}), 10.0).await?;
+    let answer = page_call(
+        port,
+        CANVAS,
+        CANVAS,
+        json!({"type": "show", "id": bid}),
+        10.0,
+    )
+    .await?;
     if answer.get("error").is_some() || answer.get("place").is_none() {
         bad.push(format!("the canvas did not show {bid}: {answer}"));
     }
     let ui = Ui::new(page);
-    if !ui.until(10.0, || async { ui.cell(&bid).frame().shown().await }).await? {
+    if !ui
+        .until(10.0, || async { ui.cell(&bid).frame().shown().await })
+        .await?
+    {
         bad.push(format!("the frame of {bid} is not shown"));
     }
     // the shown terminal takes the keys: its renderer draws a moment after the frame is shown
-    let drawn = ui.until(20.0, || async { Ok(ui.canvas().terminals().await?.contains(&bid)) }).await?;
+    let drawn = ui
+        .until(20.0, || async {
+            Ok(ui.canvas().terminals().await?.contains(&bid))
+        })
+        .await?;
     if !drawn {
         bad.push(format!("the terminal of {bid} is not drawn in its frame"));
     }
@@ -633,7 +867,9 @@ async fn pick_hidden_step(page: &Page, port: u16, cwd: &Path, state: &mut State,
 
 fn matches_stream_line(l: &str) -> bool {
     // `^\[\d+\] \S+ \S+`
-    let Some(rest) = l.strip_prefix('[') else { return false };
+    let Some(rest) = l.strip_prefix('[') else {
+        return false;
+    };
     let digits = rest.chars().take_while(char::is_ascii_digit).count();
     if digits == 0 || !rest[digits..].starts_with("] ") {
         return false;
@@ -641,21 +877,50 @@ fn matches_stream_line(l: &str) -> bool {
     let mut it = rest[digits + 2..].split(' ');
     let a = it.next().unwrap_or("");
     let b = it.next().unwrap_or("");
-    !a.is_empty() && !b.is_empty() && !a.contains(char::is_whitespace) && !b.starts_with(char::is_whitespace)
+    !a.is_empty()
+        && !b.is_empty()
+        && !a.contains(char::is_whitespace)
+        && !b.starts_with(char::is_whitespace)
 }
 
 /// The checks of a run: the page, the disk, the host's stream.
 #[allow(clippy::too_many_lines)]
-async fn checks(exp: &Value, page: &Page, host: &Host, cwd: &Path, url: &str, state: &mut State, bad: &mut Vec<String>) -> crate::Result<()> {
-    let list = |k: &str| -> Vec<String> { exp[k].as_array().into_iter().flatten().map(|v| v.as_str().map_or_else(|| v.to_string(), str::to_string)).collect() };
+async fn checks(
+    exp: &Value,
+    page: &Page,
+    host: &Host,
+    cwd: &Path,
+    url: &str,
+    state: &mut State,
+    bad: &mut Vec<String>,
+) -> crate::Result<()> {
+    let list = |k: &str| -> Vec<String> {
+        exp[k]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|v| v.as_str().map_or_else(|| v.to_string(), str::to_string))
+            .collect()
+    };
     for word in list("page_contains") {
-        if !page.until(&format!("document.body.innerText.includes({})", js_str(&word)), 10.0).await? {
+        if !page
+            .until(
+                &format!("document.body.innerText.includes({})", js_str(&word)),
+                10.0,
+            )
+            .await?
+        {
             bad.push(format!("page lacks {word:?}"));
         }
     }
     for word in list("xterm_contains") {
         let ui = Ui::new(page);
-        if !ui.until(10.0, || async { Ok(ui.terminals_text().await?.contains(&word)) }).await? {
+        if !ui
+            .until(10.0, || async {
+                Ok(ui.terminals_text().await?.contains(&word))
+            })
+            .await?
+        {
             let txt = ui.terminals_text().await?;
             bad.push(format!("xterm lacks {word:?}: {:?}", tail_of(&txt, 200)));
         }
@@ -672,11 +937,28 @@ async fn checks(exp: &Value, page: &Page, host: &Host, cwd: &Path, url: &str, st
     }
     if let Some(n) = exp.get("canvas_members").and_then(Value::as_u64) {
         if !wait_disk(cwd, || members(cwd).len() as u64 == n, 15.0).await {
-            bad.push(format!("{} members under the canvas, want {n}: {:?}", members(cwd).len(), members(cwd).iter().map(|m| m["_dir"].clone()).collect::<Vec<_>>()));
+            bad.push(format!(
+                "{} members under the canvas, want {n}: {:?}",
+                members(cwd).len(),
+                members(cwd)
+                    .iter()
+                    .map(|m| m["_dir"].clone())
+                    .collect::<Vec<_>>()
+            ));
         }
     }
     if let Some(want) = exp.get("member").and_then(Value::as_object) {
-        wait_disk(cwd, || members(cwd).first().is_some_and(|m| want.iter().all(|(k, v)| m.get(k).unwrap_or(&Value::Null) == v)), 15.0).await;
+        wait_disk(
+            cwd,
+            || {
+                members(cwd).first().is_some_and(|m| {
+                    want.iter()
+                        .all(|(k, v)| m.get(k).unwrap_or(&Value::Null) == v)
+                })
+            },
+            15.0,
+        )
+        .await;
     }
     let ms = members(cwd);
     let m = ms.first();
@@ -688,7 +970,11 @@ async fn checks(exp: &Value, page: &Page, host: &Host, cwd: &Path, url: &str, st
             }
         }
         if m["id"] != m["_dir"] {
-            bad.push(format!("member folder {} holds id {}", m["_dir"].as_str().unwrap_or(""), m["id"]));
+            bad.push(format!(
+                "member folder {} holds id {}",
+                m["_dir"].as_str().unwrap_or(""),
+                m["id"]
+            ));
         }
         state.member = Some(m.clone());
         state.rect = rect_of(host.port, m["id"].as_str().unwrap_or("")).await;
@@ -696,8 +982,15 @@ async fn checks(exp: &Value, page: &Page, host: &Host, cwd: &Path, url: &str, st
     // a cell is its agent, a child of the canvas: never written beside the canvas, under `user`
     if crate::value::truthy(&exp["not_top_level"]) {
         if let Some(m) = m {
-            if cwd.join(".fantastic/agents/user/agents").join(m["id"].as_str().unwrap_or("")).exists() {
-                bad.push(format!("{} also written at the top level", m["id"].as_str().unwrap_or("")));
+            if cwd
+                .join(".fantastic/agents/user/agents")
+                .join(m["id"].as_str().unwrap_or(""))
+                .exists()
+            {
+                bad.push(format!(
+                    "{} also written at the top level",
+                    m["id"].as_str().unwrap_or("")
+                ));
             }
         }
     }
@@ -705,13 +998,21 @@ async fn checks(exp: &Value, page: &Page, host: &Host, cwd: &Path, url: &str, st
         if let Some(m) = m {
             let bid = m["id"].as_str().unwrap_or("").to_string();
             if !wait_disk(cwd, || group_ids(cwd).contains(&bid), 15.0).await {
-                bad.push(format!("agent {bid} is not a child of the canvas's folder (record at {:?})", host_record(cwd, &bid)));
+                bad.push(format!(
+                    "agent {bid} is not a child of the canvas's folder (record at {:?})",
+                    host_record(cwd, &bid)
+                ));
             }
         }
     }
     if crate::value::truthy(&exp["backend_kept"]) {
         if let Some(m) = m {
-            if m["id"] != state.member.as_ref().map_or(Value::Null, |s| s["id"].clone()) {
+            if m["id"]
+                != state
+                    .member
+                    .as_ref()
+                    .map_or(Value::Null, |s| s["id"].clone())
+            {
                 bad.push("the page reload changed the agent".into());
             }
         }
@@ -722,10 +1023,16 @@ async fn checks(exp: &Value, page: &Page, host: &Host, cwd: &Path, url: &str, st
             let bid = m["id"].as_str().unwrap_or("").to_string();
             wait_disk(cwd, || group_ids(cwd).contains(&bid), 15.0).await;
             if !group_ids(cwd).contains(&bid) {
-                bad.push(format!("cell {bid:?} is not a child of canvas_root: {:?}", group_ids(cwd)));
+                bad.push(format!(
+                    "cell {bid:?} is not a child of canvas_root: {:?}",
+                    group_ids(cwd)
+                ));
             }
             if m["handler_module"] != "exec_bridge.tools" {
-                bad.push(format!("cell {bid:?} is a {}, not an exec agent", m["handler_module"]));
+                bad.push(format!(
+                    "cell {bid:?} is a {}, not an exec agent",
+                    m["handler_module"]
+                ));
             }
         }
     }
@@ -738,15 +1045,27 @@ async fn checks(exp: &Value, page: &Page, host: &Host, cwd: &Path, url: &str, st
     }
     if let Some(n) = exp.get("group_size").and_then(Value::as_u64) {
         if !wait_disk(cwd, || group_ids(cwd).len() as u64 == n, 15.0).await {
-            bad.push(format!("{} agents in the canvas's folder, want {n}: {:?}", group_ids(cwd).len(), group_ids(cwd)));
+            bad.push(format!(
+                "{} agents in the canvas's folder, want {n}: {:?}",
+                group_ids(cwd).len(),
+                group_ids(cwd)
+            ));
         }
     }
     if let Some(want) = exp.get("backend_record").map(crate::value::truthy) {
-        let bid = state.member.as_ref().and_then(|s| s["id"].as_str()).unwrap_or("").to_string();
+        let bid = state
+            .member
+            .as_ref()
+            .and_then(|s| s["id"].as_str())
+            .unwrap_or("")
+            .to_string();
         if bid.is_empty() {
             bad.push("no id on the member".into());
         } else if !wait_disk(cwd, || host_record(cwd, &bid).is_some() == want, 15.0).await {
-            bad.push(format!("host record of {bid}: {}", if want { "missing" } else { "still there" }));
+            bad.push(format!(
+                "host record of {bid}: {}",
+                if want { "missing" } else { "still there" }
+            ));
         }
     }
     if crate::value::truthy(&exp["moved"]) {
@@ -754,8 +1073,20 @@ async fn checks(exp: &Value, page: &Page, host: &Host, cwd: &Path, url: &str, st
             let cell = m["id"].as_str().unwrap_or("").to_string();
             let before = state.rect.clone();
             let port = host.port;
-            if !wait_async(|| { let (c, b) = (cell.clone(), before["x"].clone()); async move { rect_of(port, &c).await["x"] != b } }, 15.0).await {
-                bad.push(format!("x did not move: {} → {}", before["x"], rect_of(port, &cell).await["x"]));
+            if !wait_async(
+                || {
+                    let (c, b) = (cell.clone(), before["x"].clone());
+                    async move { rect_of(port, &c).await["x"] != b }
+                },
+                15.0,
+            )
+            .await
+            {
+                bad.push(format!(
+                    "x did not move: {} → {}",
+                    before["x"],
+                    rect_of(port, &cell).await["x"]
+                ));
             }
             let r = rect_of(port, &cell).await;
             state.moved = Some((r["x"].clone(), r["y"].clone()));
@@ -766,7 +1097,10 @@ async fn checks(exp: &Value, page: &Page, host: &Host, cwd: &Path, url: &str, st
             let r = rect_of(host.port, m["id"].as_str().unwrap_or("")).await;
             let now = (r["x"].clone(), r["y"].clone());
             if Some(&now) != state.moved.as_ref() {
-                bad.push(format!("position after restart {now:?} != {:?}", state.moved));
+                bad.push(format!(
+                    "position after restart {now:?} != {:?}",
+                    state.moved
+                ));
             }
         }
     }
@@ -784,22 +1118,41 @@ async fn checks(exp: &Value, page: &Page, host: &Host, cwd: &Path, url: &str, st
     // after a restart: what the canvas holds (its state) — `canvas` = it names itself;
     // `member_parent` = exactly one cell, under that canvas; else no cell at all
     if let Some(want) = exp.get("load_tree") {
-        let has = |k: &str| want.as_array().is_some_and(|a| a.iter().any(|x| x == k)) || want.get(k).is_some() || want == k;
-        let shown = format!("{:?}", state.tree.iter().map(|c| c["id"].clone()).collect::<Vec<_>>());
+        let has = |k: &str| {
+            want.as_array().is_some_and(|a| a.iter().any(|x| x == k))
+                || want.get(k).is_some()
+                || want == k
+        };
+        let shown = format!(
+            "{:?}",
+            state
+                .tree
+                .iter()
+                .map(|c| c["id"].clone())
+                .collect::<Vec<_>>()
+        );
         if has("canvas") && state.tree_canvas != CANVAS {
-            bad.push(format!("the canvas state names no {CANVAS} ({}): {shown}", state.tree_canvas));
+            bad.push(format!(
+                "the canvas state names no {CANVAS} ({}): {shown}",
+                state.tree_canvas
+            ));
         }
         let mut others: Vec<String> = state
             .tree
             .iter()
-            .filter(|c| ![TREE_MODULE, CANVAS_MODULE].contains(&c["handler_module"].as_str().unwrap_or("")))
+            .filter(|c| {
+                ![TREE_MODULE, CANVAS_MODULE].contains(&c["handler_module"].as_str().unwrap_or(""))
+            })
             .filter_map(|c| c["id"].as_str().map(str::to_string))
             .collect();
         let mut seen = std::collections::HashSet::new();
         others.retain(|i| seen.insert(i.clone()));
         if let Some(parent) = want.get("member_parent") {
             if others.len() != 1 || &state.tree_canvas != parent {
-                bad.push(format!("canvas cells {others:?} under {}, want one under {parent}", state.tree_canvas));
+                bad.push(format!(
+                    "canvas cells {others:?} under {}, want one under {parent}",
+                    state.tree_canvas
+                ));
             }
         } else if !others.is_empty() {
             bad.push(format!("the canvas still has {others:?}"));
@@ -808,7 +1161,10 @@ async fn checks(exp: &Value, page: &Page, host: &Host, cwd: &Path, url: &str, st
     if let Some(n) = exp.get("page_frames") {
         // the frame count lands at `n` the moment the page draws it; the guard bounds a miss
         let want = n.as_u64().unwrap_or(0) as usize;
-        page.until_fn(5.0, || async { Ok(cell_frames(page, cwd).await?.len() == want) }).await?;
+        page.until_fn(5.0, || async {
+            Ok(cell_frames(page, cwd).await?.len() == want)
+        })
+        .await?;
         // No event says "nothing more will be drawn": the count is read after the page has
         // drawn six more frames, so an extra frame drawn late (got = n + 1) is caught
         page.frames(6).await?;
@@ -826,7 +1182,11 @@ async fn checks(exp: &Value, page: &Page, host: &Host, cwd: &Path, url: &str, st
 /// # Errors
 /// A missing or non-numeric side.
 pub fn window(w: &Value) -> crate::Result<(u32, u32)> {
-    let side = |k: &str| w[k].as_u64().and_then(|v| u32::try_from(v).ok()).ok_or_else(|| format!("the scenario's window names no {k}"));
+    let side = |k: &str| {
+        w[k].as_u64()
+            .and_then(|v| u32::try_from(v).ok())
+            .ok_or_else(|| format!("the scenario's window names no {k}"))
+    };
     Ok((side("width")?, side("height")?))
 }
 
@@ -856,20 +1216,39 @@ pub async fn run_all(sc: &Value, tmp: &Path) -> crate::Result<bool> {
         page.viewport(i64::from(ww), i64::from(wh)).await?;
         page.open(&url).await?;
         // the page drew its canvas (it read the canvas's state first) before a run acts on it
-        Ui::new(&page).expect("the canvas", 30.0, || async { Ui::new(&page).canvas().present().await }).await?;
+        Ui::new(&page)
+            .expect("the canvas", 30.0, || async {
+                Ui::new(&page).canvas().present().await
+            })
+            .await?;
         // the page opens in fit (#905); the scenario places, drags and closes cells on the free canvas, which a person picks with the view switch
         Ui::new(&page).canvas().set_view_mode("spatial").await?;
         // the blueprint's garage is a cell of the main canvas: hidden, as the frame's own
         // control hides it, so the runs' clicks land on the bare canvas (`Rig::hide_garage`)
-        let hid = page_call(port, CANVAS, CANVAS, json!({"type": "hide", "id": super::rig::GARAGE}), 30.0).await?;
+        let hid = page_call(
+            port,
+            CANVAS,
+            CANVAS,
+            json!({"type": "hide", "id": super::rig::GARAGE}),
+            30.0,
+        )
+        .await?;
         if hid.get("error").is_some() {
             return Err(format!("{CANVAS} hide {}: {hid}", super::rig::GARAGE).into());
         }
-        Ui::new(&page).expect("the garage hidden", 10.0, || async { Ok(!Ui::new(&page).cell(super::rig::GARAGE).present().await?) }).await?;
+        Ui::new(&page)
+            .expect("the garage hidden", 10.0, || async {
+                Ok(!Ui::new(&page).cell(super::rig::GARAGE).present().await?)
+            })
+            .await?;
         let mut state = State::default();
         for run in sc["runs"].as_array().into_iter().flatten() {
             let bad = step(run, &page, &mut host, &cwd, &url, &mut state).await?;
-            println!("  {} {}", if bad.is_empty() { "✓" } else { "✗" }, run["name"].as_str().unwrap_or(""));
+            println!(
+                "  {} {}",
+                if bad.is_empty() { "✓" } else { "✗" },
+                run["name"].as_str().unwrap_or("")
+            );
             for b in &bad {
                 println!("      {b}");
             }
@@ -892,7 +1271,11 @@ pub async fn run_all(sc: &Value, tmp: &Path) -> crate::Result<bool> {
 /// The scenario file is unreadable or the harness could not run.
 pub async fn run_scenario(sc_path: &Path, code: &str) -> crate::Result<Outcome> {
     let sc: Value = serde_yaml::from_str(&std::fs::read_to_string(sc_path)?)?;
-    println!("{code}_{} · {}", sc["id"].as_str().unwrap_or(""), sc["title"].as_str().unwrap_or(""));
+    println!(
+        "{code}_{} · {}",
+        sc["id"].as_str().unwrap_or(""),
+        sc["title"].as_str().unwrap_or("")
+    );
     builds::throwaway_home()?;
     let tmp = oslayer::mkdtemp("e2e-canvas-")?;
     let ok = run_all(&sc, &tmp).await;
@@ -902,7 +1285,14 @@ pub async fn run_scenario(sc_path: &Path, code: &str) -> crate::Result<Outcome> 
         let _ = std::fs::remove_dir_all(&tmp);
     }
     let ok = ok?;
-    Ok(Outcome::of(ok, if ok { "all runs green" } else { "failures above" }))
+    Ok(Outcome::of(
+        ok,
+        if ok {
+            "all runs green"
+        } else {
+            "failures above"
+        },
+    ))
 }
 
 #[cfg(test)]
@@ -932,7 +1322,10 @@ mod tests {
         for (dir, rec) in [
             ("t1", "id: t1\nhandler_module: exec_bridge.tools\n"),
             ("tree", "id: tree\nhandler_module: agents.tools\n"),
-            ("canvas_garage", "id: canvas_garage\nhandler_module: canvas.tools\n"),
+            (
+                "canvas_garage",
+                "id: canvas_garage\nhandler_module: canvas.tools\n",
+            ),
             ("p2", "handler_module: kick\n"),
         ] {
             std::fs::create_dir_all(kids.join(dir)).unwrap();
@@ -940,11 +1333,21 @@ mod tests {
         }
         assert_eq!(records(&d).len(), 4);
         let ms = members(&d);
-        assert_eq!(ms.iter().map(|m| m["_dir"].clone()).collect::<Vec<_>>(), vec![json!("p2"), json!("t1")]);
-        assert_eq!(ms[0]["id"], "p2", "an id-less record takes its folder's name");
+        assert_eq!(
+            ms.iter().map(|m| m["_dir"].clone()).collect::<Vec<_>>(),
+            vec![json!("p2"), json!("t1")]
+        );
+        assert_eq!(
+            ms[0]["id"], "p2",
+            "an id-less record takes its folder's name"
+        );
         assert_eq!(tree_cells(&d), vec!["tree".to_string()]);
         assert_eq!(group_ids(&d), vec!["p2".to_string(), "t1".to_string()]);
-        assert!(host_record(&d, "t1").is_some() && host_record(&d, "p2").is_some() && host_record(&d, "zz").is_none());
+        assert!(
+            host_record(&d, "t1").is_some()
+                && host_record(&d, "p2").is_some()
+                && host_record(&d, "zz").is_none()
+        );
         let _ = std::fs::remove_dir_all(d);
     }
 

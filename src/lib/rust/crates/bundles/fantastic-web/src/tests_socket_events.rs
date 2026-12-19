@@ -31,16 +31,19 @@ async fn the_leg_emits_socket_open_and_socket_closed() {
     let mut rx = kernel.ensure_inbox(&watcher);
     fantastic_kernel::send::as_operator(kernel.watch(&leg, watcher.clone())).await;
 
-    let (mut ws, _) = tokio_tungstenite::connect_async(format!("ws://127.0.0.1:{port}/{web_id}/ws"))
-        .await
-        .expect("ws connect");
+    let (mut ws, _) =
+        tokio_tungstenite::connect_async(format!("ws://127.0.0.1:{port}/{web_id}/ws"))
+            .await
+            .expect("ws connect");
     let open = next_of(&mut rx, "socket_open").await;
     let client = open["client_id"].as_str().expect("a client id").to_string();
     assert!(!client.is_empty(), "{open}");
 
-    ws.send(TMessage::Text(json!({"type": "hello", "guid": "g-peer", "leg": "g_peer_leg"}).to_string()))
-        .await
-        .unwrap();
+    ws.send(TMessage::Text(
+        json!({"type": "hello", "guid": "g-peer", "leg": "g_peer_leg"}).to_string(),
+    ))
+    .await
+    .unwrap();
     // the peer is addressable now: the leg says so, with the guid the view re-reads the peers for
     let hello = next_of(&mut rx, "peer_connected").await;
     assert_eq!(hello["guid"], json!("g-peer"), "{hello}");

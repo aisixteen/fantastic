@@ -50,7 +50,10 @@ impl Handler for AiChatBundle {
 
     /// Drawn by its renderer, compiled in (no record field holds it).
     fn renderer(&self, _record: &serde_json::Map<String, Value>) -> Option<String> {
-        Some(format!("{CHAT_STATE}\n{CHAT_RENDERER}").replace("__PERSON__", fantastic_ai::web::PERSON))
+        Some(
+            format!("{CHAT_STATE}\n{CHAT_RENDERER}")
+                .replace("__PERSON__", fantastic_ai::web::PERSON),
+        )
     }
 
     /// Drawn in a terminal by its ratatui view, compiled in.

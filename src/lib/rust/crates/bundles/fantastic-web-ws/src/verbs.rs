@@ -2,7 +2,9 @@
 //! four inbound verbs are the ones a wire leg shares, declared in the io library
 //! (`fantastic_io_bridge::leg`): how an admitted frame becomes the leg's own call.
 
-pub use fantastic_io_bridge::leg::{InboundCall, InboundEmit, InboundStateSubscribe, InboundWatch, OnwardCall};
+pub use fantastic_io_bridge::leg::{
+    InboundCall, InboundEmit, InboundStateSubscribe, InboundWatch, OnwardCall,
+};
 use schemars::JsonSchema;
 use serde::Deserialize;
 

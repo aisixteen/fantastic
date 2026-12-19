@@ -15,20 +15,29 @@ fn system_of(s: &Arc<MockScript>, n: usize) -> String {
 }
 
 async fn set_record_prompt(kernel: &Arc<Kernel>, backend: &AgentId, v: Value) -> Value {
-    fantastic_kernel::test_support::send_settled(kernel, vec![Item::new(
+    fantastic_kernel::test_support::send_settled(
+        kernel,
+        vec![Item::new(
             AgentId::from("kernel_state"),
             json!({"type": "update_agent", "id": backend.as_str(), "system_prompt": v}),
-        )])
-        .await
-        .remove(0)
-        .result
+        )],
+    )
+    .await
+    .remove(0)
+    .result
 }
 
 async fn say(kernel: &Arc<Kernel>, backend: &AgentId, payload: Value) {
-    let _ = crate::tests::settled(kernel, fantastic_kernel::test_support::send_settled(kernel, vec![Item::new(backend.clone(), payload)]))
-        .await
-        .remove(0)
-        .result;
+    let _ = crate::tests::settled(
+        kernel,
+        fantastic_kernel::test_support::send_settled(
+            kernel,
+            vec![Item::new(backend.clone(), payload)],
+        ),
+    )
+    .await
+    .remove(0)
+    .result;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -49,7 +58,12 @@ async fn the_record_prompt_is_the_system_block_of_a_main_and_a_reply_woken_pass(
         ],
         Duration::ZERO,
     );
-    say(&kernel, &backend, json!({"type": "send", "client_id": "cli", "text": "go"})).await;
+    say(
+        &kernel,
+        &backend,
+        json!({"type": "send", "client_id": "cli", "text": "go"}),
+    )
+    .await;
     assert!(until_passes(&s, 2).await, "the reply never woke a pass");
     assert_eq!(system_of(&s, 0), "You are the record's role.");
     // pass 2 is the one the list_agents reply woke
@@ -91,7 +105,12 @@ async fn an_update_agent_lands_on_the_next_restart_and_null_restores_the_default
         Duration::ZERO,
     );
     // no record prompt: the default block (it names the agent)
-    say(&kernel, &backend, json!({"type": "send", "client_id": "cli", "text": "a"})).await;
+    say(
+        &kernel,
+        &backend,
+        json!({"type": "send", "client_id": "cli", "text": "a"}),
+    )
+    .await;
     assert!(until_passes(&s, 1).await);
     let default = system_of(&s, 0);
     assert!(
@@ -100,19 +119,34 @@ async fn an_update_agent_lands_on_the_next_restart_and_null_restores_the_default
     );
     set_record_prompt(&kernel, &backend, json!("first role")).await;
     crate::state::drop_state(&kernel, &backend);
-    say(&kernel, &backend, json!({"type": "send", "client_id": "cli", "text": "b"})).await;
+    say(
+        &kernel,
+        &backend,
+        json!({"type": "send", "client_id": "cli", "text": "b"}),
+    )
+    .await;
     assert!(until_passes(&s, 2).await);
     assert_eq!(system_of(&s, 1), "first role");
     set_record_prompt(&kernel, &backend, json!("second role")).await;
     crate::state::drop_state(&kernel, &backend);
-    say(&kernel, &backend, json!({"type": "send", "client_id": "cli", "text": "c"})).await;
+    say(
+        &kernel,
+        &backend,
+        json!({"type": "send", "client_id": "cli", "text": "c"}),
+    )
+    .await;
     assert!(until_passes(&s, 3).await);
     assert_eq!(system_of(&s, 2), "second role");
     // null clears it: the default block again
     let r = set_record_prompt(&kernel, &backend, Value::Null).await;
     assert!(r.get("error").is_none(), "{r}");
     crate::state::drop_state(&kernel, &backend);
-    say(&kernel, &backend, json!({"type": "send", "client_id": "cli", "text": "d"})).await;
+    say(
+        &kernel,
+        &backend,
+        json!({"type": "send", "client_id": "cli", "text": "d"}),
+    )
+    .await;
     assert!(until_passes(&s, 4).await);
     assert!(
         system_of(&s, 3).contains(&format!("You are `{}`.", backend.as_str())),
@@ -139,13 +173,16 @@ async fn recall_sizes_the_block_the_pass_uses() {
             json!({"role": "user", "content": "THE GOAL"}),
         )
         .await;
-        let r = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+        let r = fantastic_kernel::test_support::send_settled(
+            &kernel,
+            vec![Item::new(
                 backend,
                 json!({"type": "context_recall", "dry": true}),
-            )])
-            .await
-            .remove(0)
-            .result;
+            )],
+        )
+        .await
+        .remove(0)
+        .result;
         budgets.push(r["budget"].as_i64().unwrap_or_else(|| panic!("{r:#?}")));
     }
     assert!(budgets[1] > budgets[0], "{budgets:?}");
@@ -156,10 +193,13 @@ async fn update(kernel: &Arc<Kernel>, backend: &AgentId, fields: Value) -> Value
     for (k, v) in fields.as_object().unwrap() {
         p[k] = v.clone();
     }
-    fantastic_kernel::test_support::send_settled(kernel, vec![Item::new(AgentId::from("kernel_state"), p)])
-        .await
-        .remove(0)
-        .result
+    fantastic_kernel::test_support::send_settled(
+        kernel,
+        vec![Item::new(AgentId::from("kernel_state"), p)],
+    )
+    .await
+    .remove(0)
+    .result
 }
 
 /// `pre_system_prompt` / `post_system_prompt` WRAP the block in
@@ -177,7 +217,12 @@ async fn pre_and_post_wrap_whichever_block_is_in_force() {
     assert!(r.get("error").is_none(), "{r}");
     let done = || pass(r#"ok {"name":"done","arguments":{}}"#);
     let s = script(&backend, vec![done(), done(), done()], Duration::ZERO);
-    say(&kernel, &backend, json!({"type": "send", "client_id": "cli", "text": "go"})).await;
+    say(
+        &kernel,
+        &backend,
+        json!({"type": "send", "client_id": "cli", "text": "go"}),
+    )
+    .await;
     assert!(until_passes(&s, 1).await);
     // the default block stays whole between them, verbatim pre (no fill)
     let first = system_of(&s, 0);
@@ -186,7 +231,12 @@ async fn pre_and_post_wrap_whichever_block_is_in_force() {
     assert!(first.contains("\n\nYou are `"), "{first}");
     update(&kernel, &backend, json!({"system_prompt": "ROLE"})).await;
     crate::state::drop_state(&kernel, &backend);
-    say(&kernel, &backend, json!({"type": "send", "client_id": "cli", "text": "go"})).await;
+    say(
+        &kernel,
+        &backend,
+        json!({"type": "send", "client_id": "cli", "text": "go"}),
+    )
+    .await;
     assert!(until_passes(&s, 2).await);
     assert_eq!(system_of(&s, 1), "PRE {tree}\n\nROLE\n\nPOST");
     update(
@@ -196,7 +246,12 @@ async fn pre_and_post_wrap_whichever_block_is_in_force() {
     )
     .await;
     crate::state::drop_state(&kernel, &backend);
-    say(&kernel, &backend, json!({"type": "send", "client_id": "cli", "text": "go"})).await;
+    say(
+        &kernel,
+        &backend,
+        json!({"type": "send", "client_id": "cli", "text": "go"}),
+    )
+    .await;
     assert!(until_passes(&s, 3).await);
     assert_eq!(system_of(&s, 2), "ROLE");
 }

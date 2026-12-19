@@ -234,11 +234,29 @@ pub fn handle(app: &mut App, e: Event) {
             }
         }
         Event::Resize(_, _) => app.dirty = true,
-        Event::Mouse(m) if app.mouse && m.kind == crossterm::event::MouseEventKind::Down(crossterm::event::MouseButton::Left) => {
+        Event::Mouse(m)
+            if app.mouse
+                && m.kind
+                    == crossterm::event::MouseEventKind::Down(
+                        crossterm::event::MouseButton::Left,
+                    ) =>
+        {
             click(app, m.column, m.row)
         }
-        Event::Mouse(m) if app.mouse && matches!(m.kind, crossterm::event::MouseEventKind::ScrollUp | crossterm::event::MouseEventKind::ScrollDown) => {
-            wheel(app, m.column, m.row, m.kind == crossterm::event::MouseEventKind::ScrollUp)
+        Event::Mouse(m)
+            if app.mouse
+                && matches!(
+                    m.kind,
+                    crossterm::event::MouseEventKind::ScrollUp
+                        | crossterm::event::MouseEventKind::ScrollDown
+                ) =>
+        {
+            wheel(
+                app,
+                m.column,
+                m.row,
+                m.kind == crossterm::event::MouseEventKind::ScrollUp,
+            )
         }
         _ => {}
     }
@@ -354,7 +372,10 @@ fn key(app: &mut App, k: KeyEvent) {
 /// then the panel and the composer. From the terminal both ways go to the agent list (or the
 /// ring's first stop when there is none).
 pub fn focus_ring(app: &App) -> Vec<Focus> {
-    let mut ring: Vec<Focus> = crate::ui::left::sidebar::parts_of(app).iter().map(crate::ui::left::sidebar::Part::focus).collect();
+    let mut ring: Vec<Focus> = crate::ui::left::sidebar::parts_of(app)
+        .iter()
+        .map(crate::ui::left::sidebar::Part::focus)
+        .collect();
     ring.extend([Focus::Panel, Focus::Composer]);
     ring
 }
@@ -362,18 +383,33 @@ pub fn focus_ring(app: &App) -> Vec<Focus> {
 /// Where Tab (`forward`) or Shift-Tab moves the focus.
 pub fn next_focus(app: &App, forward: bool) -> Focus {
     let ring = focus_ring(app);
-    let home = if ring.contains(&Focus::Tree) { Focus::Tree } else { ring[0] };
+    let home = if ring.contains(&Focus::Tree) {
+        Focus::Tree
+    } else {
+        ring[0]
+    };
     if app.focus == Focus::Term {
         return home;
     }
-    let Some(i) = ring.iter().position(|f| *f == app.focus) else { return home };
+    let Some(i) = ring.iter().position(|f| *f == app.focus) else {
+        return home;
+    };
     let n = ring.len();
-    ring[if forward { (i + 1) % n } else { (i + n - 1) % n }]
+    ring[if forward {
+        (i + 1) % n
+    } else {
+        (i + n - 1) % n
+    }]
 }
 
 /// A key while the terminal below the page has the keyboard.
 fn term_key(app: &mut App, k: KeyEvent) {
-    let Some((id, mut p)) = app.named.term.clone().and_then(|id| app.panels.remove(&id).map(|p| (id, p))) else {
+    let Some((id, mut p)) = app
+        .named
+        .term
+        .clone()
+        .and_then(|id| app.panels.remove(&id).map(|p| (id, p)))
+    else {
         app.focus = Focus::Tree;
         return;
     };
@@ -434,7 +470,11 @@ fn quit_gesture(app: &mut App, k: KeyEvent, now: std::time::Instant) -> bool {
     }
     // Never while typing: `q` is a letter in the composer, the filter and a
     // panel's open text field.
-    if k.code == KeyCode::Char('q') && app.focus != Focus::Composer && !app.filtering && !panel_typing(app) {
+    if k.code == KeyCode::Char('q')
+        && app.focus != Focus::Composer
+        && !app.filtering
+        && !panel_typing(app)
+    {
         app.q_streak = q_hold_streak(app.q_streak, app.last_q, now);
         app.last_q = Some(now);
         if app.q_streak >= Q_HOLD_STREAK {
@@ -459,7 +499,10 @@ fn panel_tab(app: &mut App, forward: bool) -> bool {
 /// The focused panel has a text field open.
 fn panel_typing(app: &App) -> bool {
     app.focus == Focus::Panel
-        && app.selected().and_then(|a| app.panels.get(a)).is_some_and(|p| p.text_input())
+        && app
+            .selected()
+            .and_then(|a| app.panels.get(a))
+            .is_some_and(|p| p.text_input())
 }
 
 fn panel_key(app: &mut App, k: KeyEvent) {
@@ -666,7 +709,6 @@ impl App {
     }
 }
 
-
 /// THE WHEEL SCROLLS WHAT IS UNDER THE POINTER, and moves no focus: over the
 /// tree it moves the selection, over the page it is the page's own ↑/↓ (the AI
 /// panel moves by message). One notch, one step. The terminal and the composer
@@ -676,7 +718,10 @@ pub fn wheel(app: &mut App, x: u16, y: u16, up: bool) {
     if app.help || app.screen.width == 0 {
         return;
     }
-    let k = KeyEvent::new(if up { KeyCode::Up } else { KeyCode::Down }, crossterm::event::KeyModifiers::NONE);
+    let k = KeyEvent::new(
+        if up { KeyCode::Up } else { KeyCode::Down },
+        crossterm::event::KeyModifiers::NONE,
+    );
     let a = areas(app, app.screen);
     match hit(&a, x, y) {
         Hit::Left(i) => {
@@ -684,7 +729,9 @@ pub fn wheel(app: &mut App, x: u16, y: u16, up: bool) {
                 return;
             }
         }
-        Hit::Page if app.selected().is_some_and(|id| app.panels.contains_key(id)) => panel_key(app, k),
+        Hit::Page if app.selected().is_some_and(|id| app.panels.contains_key(id)) => {
+            panel_key(app, k)
+        }
         _ => return,
     }
     app.dirty = true;
@@ -708,8 +755,16 @@ pub fn click(app: &mut App, x: u16, y: u16) {
         Hit::Page => app.focus = Focus::Panel,
         Hit::Term => {
             app.focus = Focus::Term;
-            if let Some(p) = app.named.term.as_ref().and_then(|id| app.panels.get_mut(id)) {
-                if let Some(t) = p.as_any_mut().downcast_mut::<crate::panel::terminal::TerminalPanel>() {
+            if let Some(p) = app
+                .named
+                .term
+                .as_ref()
+                .and_then(|id| app.panels.get_mut(id))
+            {
+                if let Some(t) = p
+                    .as_any_mut()
+                    .downcast_mut::<crate::panel::terminal::TerminalPanel>()
+                {
                     t.takeover = true;
                 }
             }
@@ -757,9 +812,17 @@ mod tests {
             children: vec![],
         };
         let mut app = App::new();
-        app.tree = Some(TreeNode { children: ["a", "b"].map(leaf).to_vec(), ..leaf("root") });
+        app.tree = Some(TreeNode {
+            children: ["a", "b"].map(leaf).to_vec(),
+            ..leaf("root")
+        });
         app.reflow();
-        let at = |app: &App, id: &str| app.trows.iter().position(|r| r.id.as_str() == id).expect("the row");
+        let at = |app: &App, id: &str| {
+            app.trows
+                .iter()
+                .position(|r| r.id.as_str() == id)
+                .expect("the row")
+        };
         app.sel = at(&app, "b");
         app.composer_follows();
         app.composer.insert_str("older line for b");
@@ -768,16 +831,33 @@ mod tests {
         for c in "please review the diff @".chars() {
             composer_key(&mut app, key(KeyCode::Char(c)));
         }
-        assert!(matches!(app.composer.palette, Palette::Agents { .. }), "@ opens the agent palette");
-        let to_b = agent_options(&app, "").iter().position(|o| o == "b").expect("b is offered");
+        assert!(
+            matches!(app.composer.palette, Palette::Agents { .. }),
+            "@ opens the agent palette"
+        );
+        let to_b = agent_options(&app, "")
+            .iter()
+            .position(|o| o == "b")
+            .expect("b is offered");
         for _ in 0..to_b {
             composer_key(&mut app, key(KeyCode::Down));
         }
         composer_key(&mut app, key(KeyCode::Enter));
-        assert_eq!(app.selected().map(|a| a.as_str()), Some("b"), "addressing b selects b");
+        assert_eq!(
+            app.selected().map(|a| a.as_str()),
+            Some("b"),
+            "addressing b selects b"
+        );
         app.composer_follows(); // the next layout pass
-        assert_eq!(app.composer.text, "please review the diff ", "the line went with the retarget");
-        assert_eq!(app.composer.history, vec!["older line for b"], "b's older line is kept in history");
+        assert_eq!(
+            app.composer.text, "please review the diff ",
+            "the line went with the retarget"
+        );
+        assert_eq!(
+            app.composer.history,
+            vec!["older line for b"],
+            "b's older line is kept in history"
+        );
         app.sel = at(&app, "a");
         app.composer_follows();
         assert_eq!(app.composer.text, "", "nothing was left behind on a");
@@ -792,11 +872,22 @@ mod tests {
             app.focus = next_focus(&app, true);
             seen.push(app.focus);
         }
-        assert_eq!(seen, [Focus::Kernels, Focus::Tree, Focus::Panel, Focus::Composer]);
+        assert_eq!(
+            seen,
+            [Focus::Kernels, Focus::Tree, Focus::Panel, Focus::Composer]
+        );
         app.focus = Focus::Kernels;
-        assert_eq!(next_focus(&app, false), Focus::Composer, "Shift-Tab goes back round");
+        assert_eq!(
+            next_focus(&app, false),
+            Focus::Composer,
+            "Shift-Tab goes back round"
+        );
         app.focus = Focus::Term;
-        assert_eq!(next_focus(&app, true), Focus::Tree, "from the terminal: the agent list");
+        assert_eq!(
+            next_focus(&app, true),
+            Focus::Tree,
+            "from the terminal: the agent list"
+        );
         // no sidebar: no stop of the left pane
         app.tree = None;
         app.focus = Focus::Panel;
@@ -814,11 +905,19 @@ mod tests {
         let sel = app.sel;
         crate::ui::left::kernels::key(&mut app, key(KeyCode::Down));
         crate::ui::left::kernels::key(&mut app, key(KeyCode::Down));
-        assert_eq!((app.ksel, app.sel), (1, sel), "the highlight stops at the last kernel; the agent selection stays");
+        assert_eq!(
+            (app.ksel, app.sel),
+            (1, sel),
+            "the highlight stops at the last kernel; the agent selection stays"
+        );
         crate::ui::left::kernels::key(&mut app, key(KeyCode::Char('g')));
         assert_eq!(app.ksel, 0);
         crate::ui::left::kernels::key(&mut app, key(KeyCode::Enter));
-        assert_eq!(app.selected().map(String::as_str), Some("kernels"), "the kernel list's panel is on the right");
+        assert_eq!(
+            app.selected().map(String::as_str),
+            Some("kernels"),
+            "the kernel list's panel is on the right"
+        );
         assert_eq!(app.focus, Focus::Panel);
         // the list shrank under the highlight: the next key starts from its last row
         app.focus = Focus::Kernels;
@@ -832,7 +931,11 @@ mod tests {
         let mut app = crate::ui::frame::tests::app();
         app.focus = Focus::Kernels;
         app.tree = None;
-        assert_eq!(next_focus(&app, true), Focus::Panel, "no left pane: the ring's first stop");
+        assert_eq!(
+            next_focus(&app, true),
+            Focus::Panel,
+            "no left pane: the ring's first stop"
+        );
     }
 
     #[test]
@@ -843,10 +946,18 @@ mod tests {
         let a = crate::ui::frame::areas(&app, app.screen);
         let kb = a.part_box(crate::ui::left::Renderer::Kernels).unwrap();
         let k = crate::ui::frame::inner(kb);
-        click(&mut app, k.x + 2, k.y + crate::ui::left::agents::side::rail_y(1) + 1);
+        click(
+            &mut app,
+            k.x + 2,
+            k.y + crate::ui::left::agents::side::rail_y(1) + 1,
+        );
         assert_eq!((app.focus, app.ksel), (Focus::Kernels, 1));
         click(&mut app, kb.x + 2, kb.y);
-        assert_eq!((app.focus, app.ksel), (Focus::Kernels, 1), "the border row: focus, no tile");
+        assert_eq!(
+            (app.focus, app.ksel),
+            (Focus::Kernels, 1),
+            "the border row: focus, no tile"
+        );
     }
 
     #[test]
@@ -854,8 +965,14 @@ mod tests {
         use std::time::{Duration, Instant};
         let now = Instant::now();
         assert!(!ctrl_c_exits(None, now));
-        assert!(ctrl_c_exits(Some(now - Duration::from_millis(DOUBLE_PRESS_MS / 2)), now));
-        assert!(!ctrl_c_exits(Some(now - Duration::from_millis(DOUBLE_PRESS_MS + 50)), now));
+        assert!(ctrl_c_exits(
+            Some(now - Duration::from_millis(DOUBLE_PRESS_MS / 2)),
+            now
+        ));
+        assert!(!ctrl_c_exits(
+            Some(now - Duration::from_millis(DOUBLE_PRESS_MS + 50)),
+            now
+        ));
     }
 
     #[test]
@@ -863,22 +980,41 @@ mod tests {
         use std::time::{Duration, Instant};
         let now = Instant::now();
         assert_eq!(q_hold_streak(0, None, now), 1);
-        assert_eq!(q_hold_streak(3, Some(now - Duration::from_millis(Q_REPEAT_MS / 2)), now), 4);
-        assert_eq!(q_hold_streak(9, Some(now - Duration::from_millis(Q_REPEAT_MS * 3)), now), 1);
+        assert_eq!(
+            q_hold_streak(3, Some(now - Duration::from_millis(Q_REPEAT_MS / 2)), now),
+            4
+        );
+        assert_eq!(
+            q_hold_streak(9, Some(now - Duration::from_millis(Q_REPEAT_MS * 3)), now),
+            1
+        );
     }
 
     #[test]
     fn the_wheel_moves_the_selection_under_the_pointer_and_never_the_focus() {
         use fantastic_host::model::TreeNode;
-        let leaf = |id: &str| TreeNode { id: id.into(), parent_id: None, handler_module: Some("x.tools".into()), display_name: None, description: None, children: vec![] };
+        let leaf = |id: &str| TreeNode {
+            id: id.into(),
+            parent_id: None,
+            handler_module: Some("x.tools".into()),
+            display_name: None,
+            description: None,
+            children: vec![],
+        };
         let mut app = App::new();
         app.screen = ratatui::layout::Rect::new(0, 0, 120, 40);
         let sidebar = TreeNode {
             handler_module: Some(fantastic_sidebar::HANDLER_MODULE.into()),
-            children: vec![TreeNode { handler_module: Some(fantastic_agents::HANDLER_MODULE.into()), ..leaf("agents") }],
+            children: vec![TreeNode {
+                handler_module: Some(fantastic_agents::HANDLER_MODULE.into()),
+                ..leaf("agents")
+            }],
             ..leaf("sidebar")
         };
-        app.tree = Some(TreeNode { children: vec![leaf("a"), leaf("b"), leaf("c"), sidebar], ..leaf("root") });
+        app.tree = Some(TreeNode {
+            children: vec![leaf("a"), leaf("b"), leaf("c"), sidebar],
+            ..leaf("root")
+        });
         app.records = crate::ui::left::sidebar::records_with("sidebar", &["agents"]);
         app.reflow();
         app.focus = Focus::Composer;
@@ -887,7 +1023,11 @@ mod tests {
         let (x, y) = (t.x + 2, t.y + 2);
         let before = app.sel;
         wheel(&mut app, x, y, false);
-        assert_eq!(app.sel, before + 1, "a notch down moves the selection one row");
+        assert_eq!(
+            app.sel,
+            before + 1,
+            "a notch down moves the selection one row"
+        );
         wheel(&mut app, x, y, true);
         assert_eq!(app.sel, before);
         assert_eq!(app.focus, Focus::Composer, "scrolling moves no focus");
@@ -898,26 +1038,55 @@ mod tests {
 
     #[test]
     fn an_open_text_field_takes_every_character_no_shortcut_swallows_one() {
-        use fantastic_host::model::TreeNode;
         use crossterm::event::{KeyEvent, KeyEventKind, KeyEventState};
-        let leaf = |id: &str| TreeNode { id: id.into(), parent_id: None, handler_module: Some("x.tools".into()), display_name: None, description: None, children: vec![] };
+        use fantastic_host::model::TreeNode;
+        let leaf = |id: &str| TreeNode {
+            id: id.into(),
+            parent_id: None,
+            handler_module: Some("x.tools".into()),
+            display_name: None,
+            description: None,
+            children: vec![],
+        };
         let mut app = App::new();
         app.screen = ratatui::layout::Rect::new(0, 0, 120, 40);
-        app.tree = Some(TreeNode { children: vec![leaf("s")], ..leaf("root") });
+        app.tree = Some(TreeNode {
+            children: vec![leaf("s")],
+            ..leaf("root")
+        });
         app.reflow();
-        app.sel = app.trows.iter().position(|r| r.id.as_str() == "s").expect("the row");
+        app.sel = app
+            .trows
+            .iter()
+            .position(|r| r.id.as_str() == "s")
+            .expect("the row");
         let mut p = crate::panel::setup::SetupPanel::new();
         p.open_key_prompt();
         app.panels.insert("s".into(), Box::new(p));
         app.focus = Focus::Panel;
         let typed = "aRSq?Rz";
         for c in typed.chars() {
-            let k = KeyEvent { code: KeyCode::Char(c), modifiers: KeyModifiers::NONE, kind: KeyEventKind::Press, state: KeyEventState::NONE };
+            let k = KeyEvent {
+                code: KeyCode::Char(c),
+                modifiers: KeyModifiers::NONE,
+                kind: KeyEventKind::Press,
+                state: KeyEventState::NONE,
+            };
             handle(&mut app, Event::Key(k));
         }
-        let p = app.panels.get_mut(&fantastic_host::model::AgentId::from("s")).unwrap();
-        let p = p.as_any_mut().downcast_mut::<crate::panel::setup::SetupPanel>().unwrap();
-        assert_eq!(p.key_typed(), Some(typed), "every character reaches the field");
+        let p = app
+            .panels
+            .get_mut(&fantastic_host::model::AgentId::from("s"))
+            .unwrap();
+        let p = p
+            .as_any_mut()
+            .downcast_mut::<crate::panel::setup::SetupPanel>()
+            .unwrap();
+        assert_eq!(
+            p.key_typed(),
+            Some(typed),
+            "every character reaches the field"
+        );
         assert!(!app.help && !app.stale, "no shortcut fired");
     }
 

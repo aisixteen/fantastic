@@ -249,7 +249,9 @@ async fn rig_with_store(
     let tmp = tempfile::TempDir::new().unwrap();
     let mut kernel = Kernel::new();
     match held {
-        Some(h) => kernel.bundles.register(fantastic_credential_store::HANDLER_MODULE, h),
+        Some(h) => kernel
+            .bundles
+            .register(fantastic_credential_store::HANDLER_MODULE, h),
         None => kernel
             .bundles
             .register(fantastic_credential_store::HANDLER_MODULE, creds::bundle()),
@@ -274,14 +276,17 @@ async fn rig_with_store(
     if credentials {
         creds::add_credentials(&mut meta, "main");
     }
-    fantastic_kernel::test_support::register(&kernel, Agent::new(
-        AgentId::from("mcp"),
-        Some(HANDLER_MODULE.to_string()),
-        Some(root.id.clone()),
-        meta,
-        std::path::PathBuf::new(),
-        false,
-    ));
+    fantastic_kernel::test_support::register(
+        &kernel,
+        Agent::new(
+            AgentId::from("mcp"),
+            Some(HANDLER_MODULE.to_string()),
+            Some(root.id.clone()),
+            meta,
+            std::path::PathBuf::new(),
+            false,
+        ),
+    );
     (kernel, tmp)
 }
 
@@ -371,15 +376,25 @@ async fn boot_lists_every_page_and_skips_what_it_cannot_serve() {
 #[tokio::test]
 async fn docs_serve_this_agents_own_table_built_from_the_schemas() {
     let r = booted().await;
-    let d = send(&r.kernel, "mcp", json!({"type": "reflect", "tier": "oneliners"}))
-        .await
-        .result;
+    let d = send(
+        &r.kernel,
+        "mcp",
+        json!({"type": "reflect", "tier": "oneliners"}),
+    )
+    .await
+    .result;
     // rendered from the tool's own schema and description
     assert_eq!(
         d["verbs"]["get_weather"],
         "args: city:string (req), days:int?, region:string? — Current weather for a city"
     );
-    assert!(d["verbs"]["picture"].as_str().unwrap().starts_with("No args"), "{d}");
+    assert!(
+        d["verbs"]["picture"]
+            .as_str()
+            .unwrap()
+            .starts_with("No args"),
+        "{d}"
+    );
     assert_eq!(d["verbs"].as_object().unwrap().len(), 10, "{d}");
     let full = send(
         &r.kernel,
@@ -625,8 +640,17 @@ async fn failures_are_refusals_from_the_closed_set() {
     }
     let r2 = send(&r.kernel, "mcp", json!({"type": "nope"})).await.result;
     // the agent's own entry names what it answers (its tools included) and where the arguments are
-    assert!(r2["error"].as_str().unwrap().contains("get_weather"), "{r2}");
-    assert!(r2["hint"].as_str().unwrap().contains("reflect mcp tier=detailed"), "{r2}");
+    assert!(
+        r2["error"].as_str().unwrap().contains("get_weather"),
+        "{r2}"
+    );
+    assert!(
+        r2["hint"]
+            .as_str()
+            .unwrap()
+            .contains("reflect mcp tier=detailed"),
+        "{r2}"
+    );
 }
 
 // ─── versions, connection, lifecycle ─────────────────────────────────
@@ -648,7 +672,10 @@ async fn an_unsupported_version_error_names_the_servers_versions() {
     // the only protocol this client speaks is 2026-07-28
     assert_eq!(out["reason"], "transport_error");
     let e = out["error"].as_str().unwrap();
-    assert!(e.contains("2025-06-18") && e.contains("2026-07-28"), "{out}");
+    assert!(
+        e.contains("2025-06-18") && e.contains("2026-07-28"),
+        "{out}"
+    );
 }
 
 #[tokio::test]
@@ -679,9 +706,13 @@ async fn a_failed_relist_keeps_the_tools_already_listed() {
     r._server.reset().await; // the server is gone: every request 404s
     let out = send(&r.kernel, "mcp", json!({"type": "boot"})).await.result;
     assert_eq!(out["reason"], "transport_error", "{out}");
-    let d = send(&r.kernel, "mcp", json!({"type": "reflect", "tier": "oneliners"}))
-        .await
-        .result;
+    let d = send(
+        &r.kernel,
+        "mcp",
+        json!({"type": "reflect", "tier": "oneliners"}),
+    )
+    .await
+    .result;
     assert!(
         d["verbs"].get("get_weather").is_some(),
         "the earlier listing stands"
@@ -696,24 +727,38 @@ async fn its_boot_lists_the_servers_tools_again() {
     let before = calls(&r.seen, "tools/list").len();
     let out = send(&r.kernel, "mcp", json!({"type": "boot"})).await;
     assert_eq!(out.status, Status::Completed, "{}", out.result);
-    assert_eq!(out.result["server"], json!({"name": "fake", "version": "9"}), "{}", out.result);
-    assert!(calls(&r.seen, "tools/list").len() > before, "the server was asked again");
+    assert_eq!(
+        out.result["server"],
+        json!({"name": "fake", "version": "9"}),
+        "{}",
+        out.result
+    );
+    assert!(
+        calls(&r.seen, "tools/list").len() > before,
+        "the server was asked again"
+    );
     let renderer = crate::RENDERER;
-    assert!(renderer.contains("ctx.agent.call({ type: \"boot\" })"), "its ⟳ calls its own agent: {renderer}");
+    assert!(
+        renderer.contains("ctx.agent.call({ type: \"boot\" })"),
+        "its ⟳ calls its own agent: {renderer}"
+    );
 }
 
 #[tokio::test]
 async fn a_line_names_tools_like_verbs() {
     let r = booted().await;
     let k = &r.kernel;
-    fantastic_kernel::test_support::register(k, Agent::new(
-        AgentId::from("caller"),
-        None,
-        Some(AgentId::from("kernel_state")),
-        Map::new(),
-        std::path::PathBuf::new(),
-        false,
-    ));
+    fantastic_kernel::test_support::register(
+        k,
+        Agent::new(
+            AgentId::from("caller"),
+            None,
+            Some(AgentId::from("kernel_state")),
+            Map::new(),
+            std::path::PathBuf::new(),
+            false,
+        ),
+    );
     fantastic_kernel::test_support::grant(k, "caller", "mcp", json!({"call": ["get_weather"]}));
     let (ok, no) = fantastic_kernel::test_support::as_agent("caller", async {
         (
@@ -724,7 +769,11 @@ async fn a_line_names_tools_like_verbs() {
     .await;
     assert_eq!(ok.status, Status::Completed, "{}", ok.result);
     // the caller sees the connector through its line, so the tool it lacks is named
-    assert_eq!(no.result["reason"], "not_allowed", "a tool the line does not name: {}", no.result);
+    assert_eq!(
+        no.result["reason"], "not_allowed",
+        "a tool the line does not name: {}",
+        no.result
+    );
     assert_eq!(no.result["arg"], "fail", "{}", no.result);
 }
 
@@ -749,7 +798,9 @@ fn the_record_is_checked_at_the_write() {
         )
         .expect_err("refused");
         assert!(
-            refused["arg"].as_str().is_some_and(|a| a.starts_with(field)),
+            refused["arg"]
+                .as_str()
+                .is_some_and(|a| a.starts_with(field)),
             "{meta}: {refused}"
         );
     }
@@ -810,7 +861,9 @@ async fn a_call_past_its_timeout_settles_timed_out() {
         json!({"type": "get_weather", "city": "x"}),
     );
     item.timeout = Some(0.5);
-    let out = fantastic_kernel::test_support::send_settled(&r.kernel, vec![item]).await.remove(0);
+    let out = fantastic_kernel::test_support::send_settled(&r.kernel, vec![item])
+        .await
+        .remove(0);
     assert_eq!(out.status, Status::TimedOut, "{}", out.result);
 }
 
@@ -833,16 +886,32 @@ async fn the_key_read_is_a_step_and_its_settle_lists_the_tools() {
     }
     assert!(gate.held() >= 1, "the key was never read");
     tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-    assert!(!boot.is_finished(), "boot was answered before its key was read");
-    assert!(seen.lock().unwrap().is_empty(), "the server was reached before the key was read");
+    assert!(
+        !boot.is_finished(),
+        "boot was answered before its key was read"
+    );
+    assert!(
+        seen.lock().unwrap().is_empty(),
+        "the server was reached before the key was read"
+    );
     gate.open();
     let out = tokio::time::timeout(std::time::Duration::from_secs(5), boot)
         .await
         .expect("boot never settled")
         .unwrap();
     assert_eq!(out.status, Status::Completed, "{}", out.result);
-    assert!(out.result["tools"].as_array().is_some_and(|t| !t.is_empty()), "{}", out.result);
+    assert!(
+        out.result["tools"]
+            .as_array()
+            .is_some_and(|t| !t.is_empty()),
+        "{}",
+        out.result
+    );
     for (h, _) in seen.lock().unwrap().iter() {
-        assert_eq!(h["authorization"], format!("Bearer {KEY}"), "the key read is the one sent");
+        assert_eq!(
+            h["authorization"],
+            format!("Bearer {KEY}"),
+            "the key read is the one sent"
+        );
     }
 }

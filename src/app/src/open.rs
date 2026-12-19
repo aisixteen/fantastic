@@ -58,7 +58,11 @@ pub fn run_text(pid: u32, port: u16, url: &str) -> String {
 /// the address it listens on (`fantastic_web::listen_host`; an IPv6 literal bracketed).
 /// A record with no port, or one listening off this machine's loopback, is refused; a
 /// wildcard (`0.0.0.0`, `::`) listens on every interface, so it is refused too.
-pub fn canvas_url(web: &Map<String, Value>, page: &str, canvas: &str) -> Result<(String, u16), String> {
+pub fn canvas_url(
+    web: &Map<String, Value>,
+    page: &str,
+    canvas: &str,
+) -> Result<(String, u16), String> {
     let port = web
         .get("port")
         .and_then(Value::as_u64)

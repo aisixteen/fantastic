@@ -33,8 +33,8 @@ use super::line::{parse_can, Level, Line, Target, What};
 use super::solver::{lines_of, Act, Basis, Slot};
 use crate::agent::{Agent, AgentId};
 use crate::kernel::Kernel;
-use crate::refusal::text;
 use crate::lifecycle::{field_rule, matching_create_lines, what_selects, FieldRule};
+use crate::refusal::text;
 use crate::send::gate::{sample_id, Held, PROBE};
 use serde_json::{json, Map, Value};
 use std::sync::Arc;
@@ -138,7 +138,13 @@ fn may_write_can(kernel: &Kernel, writer: &AgentId, r: &AgentId) -> Result<(), V
         return Ok(());
     }
     Err(refuse(kernel, writer, r, || {
-        text("can.no_update_can", &[("writer", &repr(writer.as_str())), ("id", &repr(r.as_str()))])
+        text(
+            "can.no_update_can",
+            &[
+                ("writer", &repr(writer.as_str())),
+                ("id", &repr(r.as_str())),
+            ],
+        )
     }))
 }
 
@@ -171,7 +177,11 @@ fn hands_out(
         refuse(kernel, writer, &t, || {
             text(
                 "can.holds_no",
-                &[("writer", &repr(writer.as_str())), ("what", &what), ("id", &repr(t.as_str()))],
+                &[
+                    ("writer", &repr(writer.as_str())),
+                    ("what", &what),
+                    ("id", &repr(t.as_str())),
+                ],
             )
         })
     };
@@ -230,7 +240,10 @@ fn hands_out(
                         new_id: new_id.clone(),
                     };
                     if !kernel.allowed_written(writer, &act, &ta) {
-                        return Err(lacks(text("can.what_create_for", &[("bundle", &repr(b)), ("who", &repr(w))])));
+                        return Err(lacks(text(
+                            "can.what_create_for",
+                            &[("bundle", &repr(b)), ("who", &repr(w))],
+                        )));
                     }
                     for h in &holders {
                         let hold = matching_create_lines(kernel, h, &ta.id, sent, &new_id);
@@ -293,12 +306,17 @@ pub(crate) fn check_live(
 ) -> Result<(), String> {
     let lines = lines_of(can);
     for line in &lines {
-        let Target::Id(t) = &line.target else { continue };
+        let Target::Id(t) = &line.target else {
+            continue;
+        };
         let tid = AgentId::from(t.as_str());
         let here = kernel.agents.contains_key(&tid);
         let named = here || known.is_some_and(|k| k.contains(t.as_str()));
         if !named {
-            return Err(text("can.names_no_agent", &[("holder", &repr(holder)), ("target", &repr(t))]));
+            return Err(text(
+                "can.names_no_agent",
+                &[("holder", &repr(holder)), ("target", &repr(t))],
+            ));
         }
         let Some(p) = parent else { continue };
         if !here || kernel.in_tree(&tid, p) {
@@ -306,13 +324,20 @@ pub(crate) fn check_live(
         }
         if let Err(refused) = hands_out(kernel, p, Recipient::Pending { parent: p }, line) {
             let why = if refused == crate::refusal::unknown_agent(t) {
-                text("can.holds_no_line", &[("holder", &repr(p.as_str())), ("target", &repr(t))])
+                text(
+                    "can.holds_no_line",
+                    &[("holder", &repr(p.as_str())), ("target", &repr(t))],
+                )
             } else {
                 crate::refusal::error_text(&refused).unwrap_or_default()
             };
             return Err(text(
                 "can.over_cap",
-                &[("holder", &repr(holder)), ("target", &repr(t)), ("why", &why)],
+                &[
+                    ("holder", &repr(holder)),
+                    ("target", &repr(t)),
+                    ("why", &why),
+                ],
             ));
         }
     }
@@ -323,8 +348,15 @@ pub(crate) fn check_live(
 /// level on each target judged alone ([`check_live`]); one over the parent's cap is
 /// dropped, and a target left with none goes. A line on an id not in the tree is
 /// kept: only the cap is trimmed. What the operator's write keeps.
-pub(crate) fn within_cap(kernel: &Kernel, holder: &str, parent: Option<&AgentId>, can: &Value) -> Value {
-    let Some(map) = can.as_object() else { return can.clone() };
+pub(crate) fn within_cap(
+    kernel: &Kernel,
+    holder: &str,
+    parent: Option<&AgentId>,
+    can: &Value,
+) -> Value {
+    let Some(map) = can.as_object() else {
+        return can.clone();
+    };
     let mut out = Map::new();
     for (t, entry) in map {
         let Some(levels) = entry.as_object() else {
@@ -352,18 +384,38 @@ pub(crate) fn within_cap(kernel: &Kernel, holder: &str, parent: Option<&AgentId>
 /// `updated` event). A line is one level on one target, so a target holding
 /// `call` and `create` may lose one and keep the other.
 pub(crate) fn prune_below(kernel: &Kernel, holder: &AgentId) {
-    let Some(h) = agent(kernel, holder) else { return };
+    let Some(h) = agent(kernel, holder) else {
+        return;
+    };
     let mut queue: std::collections::VecDeque<AgentId> = h.child_ids().into();
     while let Some(id) = queue.pop_front() {
-        let Some(a) = agent(kernel, &id) else { continue };
+        let Some(a) = agent(kernel, &id) else {
+            continue;
+        };
         queue.extend(a.child_ids());
-        let Some(parent) = a.parent_id.clone() else { continue };
-        let can = a.meta.read().expect("meta lock poisoned").get("can").cloned();
-        let Some(Value::Object(map)) = can else { continue };
-        let kept = within_cap(kernel, id.as_str(), Some(&parent), &Value::Object(map.clone()));
+        let Some(parent) = a.parent_id.clone() else {
+            continue;
+        };
+        let can = a
+            .meta
+            .read()
+            .expect("meta lock poisoned")
+            .get("can")
+            .cloned();
+        let Some(Value::Object(map)) = can else {
+            continue;
+        };
+        let kept = within_cap(
+            kernel,
+            id.as_str(),
+            Some(&parent),
+            &Value::Object(map.clone()),
+        );
         let mut dead: Vec<(String, String)> = Vec::new();
         for (t, entry) in &map {
-            let Some(levels) = entry.as_object() else { continue };
+            let Some(levels) = entry.as_object() else {
+                continue;
+            };
             for level in levels.keys() {
                 if kept.get(t).and_then(|e| e.get(level)).is_none() {
                     dead.push((t.clone(), level.clone()));
@@ -429,7 +481,11 @@ fn fields_within(
                 if fields.get(f) != Some(&v) {
                     return Err(text(
                         "can.forced",
-                        &[("bundle", &repr(b)), ("field", &repr(f)), ("value", &fantastic_bundle::py_repr_value(&v))],
+                        &[
+                            ("bundle", &repr(b)),
+                            ("field", &repr(f)),
+                            ("value", &fantastic_bundle::py_repr_value(&v)),
+                        ],
                     ));
                 }
             }
@@ -450,7 +506,10 @@ fn fields_within(
             given.as_str() != Some("*") && forced.iter().all(|v| *v == given)
         };
         if !ok {
-            return Err(text("can.field_not_free", &[("bundle", &repr(b)), ("field", &repr(f))]));
+            return Err(text(
+                "can.field_not_free",
+                &[("bundle", &repr(b)), ("field", &repr(f))],
+            ));
         }
     }
     Ok(())
@@ -513,12 +572,12 @@ fn what_within(n: &What, o: &What) -> bool {
                 }
             }
         }
-        names.iter().all(|f| {
-            match (field_rule(n, b, f), field_rule(o, b, f)) {
+        names
+            .iter()
+            .all(|f| match (field_rule(n, b, f), field_rule(o, b, f)) {
                 (_, FieldRule::Free) | (FieldRule::Unnamed, FieldRule::Unnamed) => true,
                 (FieldRule::Forced(a), FieldRule::Forced(c)) => a == c,
                 _ => false,
-            }
-        })
+            })
     })
 }

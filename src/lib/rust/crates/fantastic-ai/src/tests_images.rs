@@ -25,10 +25,16 @@ fn png(w: u32, h: u32) -> Vec<u8> {
 }
 
 async fn ask(kernel: &Arc<Kernel>, agent: &AgentId, payload: Value) -> Value {
-    crate::tests::settled(kernel, fantastic_kernel::test_support::send_settled(kernel, vec![Item::new(agent.clone(), payload)]))
-        .await
-        .remove(0)
-        .result
+    crate::tests::settled(
+        kernel,
+        fantastic_kernel::test_support::send_settled(
+            kernel,
+            vec![Item::new(agent.clone(), payload)],
+        ),
+    )
+    .await
+    .remove(0)
+    .result
 }
 
 async fn update(kernel: &Arc<Kernel>, agent: &AgentId, fields: Value) {
@@ -193,20 +199,33 @@ async fn a_model_that_sees_gets_the_image_in_every_request_and_recall_carries_it
         say(&kernel, &chat, text, json!(null)).await;
         let req = script.request_messages(n);
         let old = message(&req, "look");
-        assert_eq!(old["images"].as_array().map(Vec::len), Some(1), "request {n}: {old}");
+        assert_eq!(
+            old["images"].as_array().map(Vec::len),
+            Some(1),
+            "request {n}: {old}"
+        );
         assert_eq!(text_of(old), json!("look"), "no anchor beside it");
     }
     // a recall of the row names its images and carries them for the reply row
     let back = ask(&kernel, &chat, json!({"type": "recall", "id": id})).await;
-    let note = crate::model_format::fill(crate::model_format::texts::RECALL_IMAGES_HERE, &[("n", "1")]);
+    let note = crate::model_format::fill(
+        crate::model_format::texts::RECALL_IMAGES_HERE,
+        &[("n", "1")],
+    );
     assert!(
-        back["messages"][0]["content"].as_str().unwrap().contains(&note),
+        back["messages"][0]["content"]
+            .as_str()
+            .unwrap()
+            .contains(&note),
         "{back}"
     );
     // the answer is the row and nothing else: the parts are no key of it (#868)
     let keys: Vec<&String> = back.as_object().unwrap().keys().collect();
     assert_eq!(keys, ["messages", "total", "truncated"], "{back}");
-    assert!(!back.to_string().contains("\"ref\""), "no image part in the answer: {back}");
+    assert!(
+        !back.to_string().contains("\"ref\""),
+        "no image part in the answer: {back}"
+    );
     // the requests' parts name the form
     let all: String = rows(&kernel, &chat)
         .await
@@ -434,10 +453,11 @@ impl Handler for Pics {
     ) -> Result<(Reply, Option<fantastic_kernel::outcome::Blob>), BundleError> {
         if let pics_verbs::Call::Complete(a) = &call {
             if let (Some(image), Some(bytes)) = (&a.image, body.and_then(|b| b.into_at("data"))) {
-                seen()
-                    .lock()
-                    .unwrap()
-                    .push((a.rid.clone(), image.image_ref.clone(), bytes.to_vec()));
+                seen().lock().unwrap().push((
+                    a.rid.clone(),
+                    image.image_ref.clone(),
+                    bytes.to_vec(),
+                ));
                 return Ok((Some(json!({"rid": a.rid})), None));
             }
         }
@@ -634,7 +654,8 @@ async fn the_images_of_a_request_reach_the_provider_on_the_binary_path_before_th
     let rp = crate::remote_provider::RemoteProvider::new(&k, &chat, "pics");
     // the request as a message: its image goes first (a store read, then one `complete`
     // item, each a step), then the `complete` that carries the messages
-    let (tx, rx) = tokio::sync::oneshot::channel::<Result<String, crate::provider::ProviderError>>();
+    let (tx, rx) =
+        tokio::sync::oneshot::channel::<Result<String, crate::provider::ProviderError>>();
     fantastic_kernel::test_support::as_agent(chat.clone(), async {
         crate::memory::put_bytes(&chat, &k, "img-7", "image/png", raw.clone())
             .await
@@ -661,7 +682,11 @@ async fn the_images_of_a_request_reach_the_provider_on_the_binary_path_before_th
         .await
         .expect("the request settled")
         .expect("done ran");
-    assert_eq!(whole.ok().as_deref(), Some(""), "the pass's answer: the provider streams nothing");
+    assert_eq!(
+        whole.ok().as_deref(),
+        Some(""),
+        "the pass's answer: the provider streams nothing"
+    );
     let got = seen().lock().unwrap().clone();
     let mine: Vec<_> = got
         .iter()
@@ -681,7 +706,10 @@ impl crate::provider::Live for NoLive {
 
 #[test]
 fn the_failed_image_recall_text_names_the_row_and_the_error_and_not_the_message() {
-    let t = crate::model_format::fill(crate::model_format::texts::RECALL_IMAGES_FAILED, &[("id", "42"), ("error", "store down")]);
+    let t = crate::model_format::fill(
+        crate::model_format::texts::RECALL_IMAGES_FAILED,
+        &[("id", "42"), ("error", "store down")],
+    );
     assert!(t.contains("42") && t.contains("store down"), "{t}");
     assert!(!t.contains("are in this message"), "{t}");
 }
@@ -690,7 +718,9 @@ fn the_failed_image_recall_text_names_the_row_and_the_error_and_not_the_message(
 fn a_row_without_images_attaches_nothing() {
     let kernel = Arc::new(Kernel::new());
     let rows = vec![json!({"id": 7, "role": "user", "content": "plain"})];
-    assert!(crate::route::images_of_row(&AgentId::from("no_img_probe"), &kernel, &rows, 7).is_none());
+    assert!(
+        crate::route::images_of_row(&AgentId::from("no_img_probe"), &kernel, &rows, 7).is_none()
+    );
 }
 
 /// Under `context_strategy: none` a request over the model's image limit is refused for
@@ -704,7 +734,13 @@ async fn under_none_a_request_over_the_image_limit_is_refused_for_the_images() {
     put_file(&tmp, "pic.png", &png(32, 32));
     let mut rx = rebind_backend_inbox(&kernel, &chat);
     for n in 0..2 {
-        say(&kernel, &chat, &format!("pic {n}"), json!([{"path": "pic.png"}])).await;
+        say(
+            &kernel,
+            &chat,
+            &format!("pic {n}"),
+            json!([{"path": "pic.png"}]),
+        )
+        .await;
         drain(&mut rx).await;
     }
     let served = script.passes_served();
@@ -717,11 +753,17 @@ async fn under_none_a_request_over_the_image_limit_is_refused_for_the_images() {
         .unwrap_or_else(|| panic!("the refusal is said: {evs:#?}"))
         .to_string();
     assert!(err.contains("images"), "{err}");
-    assert!(err.contains("3 in the request, and this model takes 2 per request"), "{err}");
+    assert!(
+        err.contains("3 in the request, and this model takes 2 per request"),
+        "{err}"
+    );
     assert!(!err.contains("context full"), "{err}");
-    assert_eq!(script.passes_served(), served, "no request reached the backend");
+    assert_eq!(
+        script.passes_served(),
+        served,
+        "no request reached the backend"
+    );
 }
-
 
 // ── the three unit lines of the Anthropic path (#622) ────────────────────────────
 
@@ -743,7 +785,10 @@ async fn a_new_image_on_a_model_that_cannot_see_is_accepted_and_stored() {
     let image_ref = row["images"][0]["ref"].as_str().unwrap().to_string();
     assert_eq!(stored(&kernel, &chat, &image_ref).await, Some(png(64, 48)));
     let sent = script.request_messages(0);
-    assert!(text_of(message(&sent, "look")).as_str().unwrap().contains("not shown to this model"));
+    assert!(text_of(message(&sent, "look"))
+        .as_str()
+        .unwrap()
+        .contains("not shown to this model"));
 }
 
 /// THE LEDGER of an image request: the request's `attributes.parts` names the image
@@ -752,13 +797,21 @@ async fn a_new_image_on_a_model_that_cannot_see_is_accepted_and_stored() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_ledger_names_the_image_part_by_its_form_and_the_row_keeps_its_token_estimate() {
     let tmp = TempDir::new().unwrap();
-    for (tag, sees, form) in [("img_led_see", true, "image"), ("img_led_blind", false, "image_alt")] {
-        let (kernel, chat, _script) = chat_with(&tmp, tag, caps(sees, 5, 5_000_000, 1_150_000)).await;
+    for (tag, sees, form) in [
+        ("img_led_see", true, "image"),
+        ("img_led_blind", false, "image_alt"),
+    ] {
+        let (kernel, chat, _script) =
+            chat_with(&tmp, tag, caps(sees, 5, 5_000_000, 1_150_000)).await;
         put_file(&tmp, "pic.png", &png(150, 100));
         say(&kernel, &chat, "look", json!([{"path": "pic.png"}])).await;
         let all = rows(&kernel, &chat).await;
         let row = user_rows(&all).remove(0);
-        assert_eq!(row["attributes"]["image"][0]["tokens"], json!(150 * 100 / 750), "{tag}");
+        assert_eq!(
+            row["attributes"]["image"][0]["tokens"],
+            json!(150 * 100 / 750),
+            "{tag}"
+        );
         let answer = all
             .iter()
             .find(|r| r["role"] == "assistant" && r["attributes"].get("parts").is_some())
@@ -794,7 +847,10 @@ async fn nothing_of_the_attributes_reaches_the_context_beyond_the_image_s_form()
         if sees {
             assert_eq!(shown, json!("look"), "{tag}");
         } else {
-            let (w, h) = (part["width"].as_u64().unwrap(), part["height"].as_u64().unwrap());
+            let (w, h) = (
+                part["width"].as_u64().unwrap(),
+                part["height"].as_u64().unwrap(),
+            );
             assert_eq!(
                 shown,
                 json!(format!(
@@ -815,7 +871,10 @@ async fn nothing_of_the_attributes_reaches_the_context_beyond_the_image_s_form()
             leaks.push(format!("\"{}\"", info["original"]["width"]));
         }
         for leaked in leaks {
-            assert!(!text.contains(&leaked), "{tag}: {leaked:?} reached the context: {text}");
+            assert!(
+                !text.contains(&leaked),
+                "{tag}: {leaked:?} reached the context: {text}"
+            );
         }
     }
 }

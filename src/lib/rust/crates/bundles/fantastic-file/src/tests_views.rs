@@ -41,10 +41,13 @@ async fn kernel(tmp: &tempfile::TempDir) -> Arc<Kernel> {
 }
 
 async fn call(kernel: &Arc<Kernel>, target: &str, payload: Value) -> Value {
-    fantastic_kernel::test_support::send_settled(kernel, vec![Item::new(AgentId::from(target), payload)])
-        .await
-        .remove(0)
-        .result
+    fantastic_kernel::test_support::send_settled(
+        kernel,
+        vec![Item::new(AgentId::from(target), payload)],
+    )
+    .await
+    .remove(0)
+    .result
 }
 
 async fn open(kernel: &Arc<Kernel>, kind: &str, path: &str) -> Value {
@@ -70,7 +73,8 @@ async fn open_view_makes_one_view_per_path() {
     let again = open(&k, "file", "notes.md").await;
     assert_eq!(again["id"], first["id"]);
     assert_eq!(again["created"], false);
-    let rec = k.resolve_target(first["id"].as_str().unwrap())
+    let rec = k
+        .resolve_target(first["id"].as_str().unwrap())
         .unwrap()
         .record();
     assert_eq!(rec.meta["view"], "file");
@@ -83,7 +87,13 @@ async fn open_view_makes_one_view_per_path() {
         rec.meta["can"],
         json!({"$parent": {"call": ["read", "write", "watch_path", "unwatch_path"]}})
     );
-    assert!(k.resolve_target("fb").unwrap().record().meta.get("can").is_none());
+    assert!(k
+        .resolve_target("fb")
+        .unwrap()
+        .record()
+        .meta
+        .get("can")
+        .is_none());
 }
 
 /// A view is the bridge's own child: a record elsewhere in the tree that names the same
@@ -196,14 +206,25 @@ async fn a_folder_view_reads_a_chunk_raw_inside_itself() {
     std::fs::create_dir_all(served(&tmp).join("docs")).unwrap();
     std::fs::write(served(&tmp).join("docs/c.md"), "chunk").unwrap();
     std::fs::write(served(&tmp).join("other.md"), "x").unwrap();
-    let v = open(&k, "folder", "docs").await["id"].as_str().unwrap().to_string();
+    let v = open(&k, "folder", "docs").await["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
     // the view's own line on its bridge (the blueprint gives the static files the same)
-    let up = call(&k, "kernel_state", json!({"type": "update_agent", "id": v, "can": {"$parent": {"call": ["read_stream"]}}})).await;
+    let up = call(
+        &k,
+        "kernel_state",
+        json!({"type": "update_agent", "id": v, "can": {"$parent": {"call": ["read_stream"]}}}),
+    )
+    .await;
     assert!(up.get("error").is_none(), "{up}");
-    let out = fantastic_kernel::test_support::send_settled(&k, vec![Item::new(
-        AgentId::from(v.as_str()),
-        json!({"type": "read_stream", "path": "docs/c.md"}),
-    )])
+    let out = fantastic_kernel::test_support::send_settled(
+        &k,
+        vec![Item::new(
+            AgentId::from(v.as_str()),
+            json!({"type": "read_stream", "path": "docs/c.md"}),
+        )],
+    )
     .await
     .remove(0);
     assert_eq!(out.result["eof"], true, "{}", out.result);
@@ -224,7 +245,10 @@ async fn a_folder_views_list_takes_the_bridges_path_and_its_enter_lists_a_row() 
     std::fs::create_dir_all(served(&tmp).join("docs/a")).unwrap();
     std::fs::write(served(&tmp).join("docs/a/n.md"), "n").unwrap();
     std::fs::write(served(&tmp).join("other.md"), "x").unwrap();
-    let d = open(&k, "folder", "docs").await["id"].as_str().unwrap().to_string();
+    let d = open(&k, "folder", "docs").await["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
     let top = call(&k, &d, json!({"type": "list"})).await;
     let named = call(&k, &d, json!({"type": "list", "path": "docs"})).await;
     assert_eq!(top["files"], named["files"], "{named}");
@@ -234,14 +258,30 @@ async fn a_folder_views_list_takes_the_bridges_path_and_its_enter_lists_a_row() 
     }
     // the ratatui view's Enter, filled from the listed row
     let meta = k.resolve_target(&d).expect("the view").record().meta;
-    let source = FileBundle::default().ratatui(&meta).expect("a folder view ships a ratatui view");
+    let source = FileBundle::default()
+        .ratatui(&meta)
+        .expect("a folder view ships a ratatui view");
     let view = fantastic_ratatui::parse(&source).expect("the view parses");
-    let enter = view.block("entries").and_then(|b| b.enter.clone()).expect("an enter");
-    let row = top["files"].as_array().unwrap().iter().find(|f| f["name"] == "a").cloned().expect("the row of a");
+    let enter = view
+        .block("entries")
+        .and_then(|b| b.enter.clone())
+        .expect("an enter");
+    let row = top["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|f| f["name"] == "a")
+        .cloned()
+        .expect("the row of a");
     let mut args = fantastic_ratatui::fill_row(&Value::Object(enter.args.clone()), &row);
     args["type"] = json!(enter.verb);
     let inner = call(&k, &d, args).await;
-    let names: Vec<&str> = inner["files"].as_array().unwrap_or_else(|| panic!("{inner}")).iter().filter_map(|f| f["name"].as_str()).collect();
+    let names: Vec<&str> = inner["files"]
+        .as_array()
+        .unwrap_or_else(|| panic!("{inner}"))
+        .iter()
+        .filter_map(|f| f["name"].as_str())
+        .collect();
     assert_eq!(names, ["n.md"], "{inner}");
 }
 
@@ -256,7 +296,11 @@ async fn a_file_view_relays_its_changes_to_its_watchers() {
         .to_string();
     let w = AgentId::from("_t_view");
     let mut rx = k.ensure_inbox(&w);
-    assert!(fantastic_kernel::send::as_operator(k.watch(&AgentId::from(v.as_str()), w)).await.is_none());
+    assert!(
+        fantastic_kernel::send::as_operator(k.watch(&AgentId::from(v.as_str()), w))
+            .await
+            .is_none()
+    );
     let r = call(&k, &v, json!({"type": "watch"})).await;
     assert_eq!(r["watching"], "live.txt", "{r}");
     assert_eq!(r["relayed"], false);
@@ -294,13 +338,16 @@ async fn events_for(rx: &mut fantastic_kernel::inbox::InboxReceiver, secs: u64) 
 
 /// The verbs the verb docs of `of`'s reflect name, sorted.
 async fn docs_verbs(k: &Arc<Kernel>, of: &str) -> Vec<String> {
-    let r = fantastic_kernel::test_support::send_settled(k, vec![Item::new(
+    let r = fantastic_kernel::test_support::send_settled(
+        k,
+        vec![Item::new(
             AgentId::from(of),
             json!({"type": "reflect", "tier": "oneliners"}),
-        )])
-        .await
-        .remove(0)
-        .result;
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
     let mut names: Vec<String> = r["verbs"].as_object().unwrap().keys().cloned().collect();
     names.sort();
     names
@@ -317,7 +364,11 @@ async fn a_folder_view_relays_added_changed_removed() {
         .to_string();
     let w = AgentId::from("_t_folder");
     let mut rx = k.ensure_inbox(&w);
-    assert!(fantastic_kernel::send::as_operator(k.watch(&AgentId::from(v.as_str()), w)).await.is_none());
+    assert!(
+        fantastic_kernel::send::as_operator(k.watch(&AgentId::from(v.as_str()), w))
+            .await
+            .is_none()
+    );
     call(&k, &v, json!({"type": "watch"})).await;
     tokio::time::sleep(Duration::from_millis(300)).await; // the disk watcher is up
     std::fs::write(served(&tmp).join("box/n.md"), "n").unwrap();
@@ -363,7 +414,11 @@ async fn two_opens_of_one_file_share_one_relay() {
         .to_string();
     let w = AgentId::from("_t_shared");
     let mut rx = k.ensure_inbox(&w);
-    assert!(fantastic_kernel::send::as_operator(k.watch(&AgentId::from(v.as_str()), w)).await.is_none());
+    assert!(
+        fantastic_kernel::send::as_operator(k.watch(&AgentId::from(v.as_str()), w))
+            .await
+            .is_none()
+    );
     let reflect = call(&k, &v, json!({"type": "reflect"})).await;
     assert_eq!(reflect["watching"], false, "{reflect}");
     let first = call(&k, &v, json!({"type": "watch"})).await;
@@ -401,7 +456,11 @@ async fn deleting_a_view_ends_its_relay() {
     // the bridge's own watcher: it sees a change while a view holds the path
     let w = AgentId::from("_t_bridge_watch");
     let mut rx = k.ensure_inbox(&w);
-    assert!(fantastic_kernel::send::as_operator(k.watch(&AgentId::from("fb"), w)).await.is_none());
+    assert!(
+        fantastic_kernel::send::as_operator(k.watch(&AgentId::from("fb"), w))
+            .await
+            .is_none()
+    );
     call(&k, &v, json!({"type": "watch"})).await;
     tokio::time::sleep(Duration::from_millis(300)).await; // the disk watcher is up
     std::fs::write(served(&tmp).join("gone.txt"), "h\n").unwrap();
@@ -410,22 +469,28 @@ async fn deleting_a_view_ends_its_relay() {
         before.iter().any(|e| e["type"] == "changed"),
         "the bridge sees the change while the view watches: {before:?}"
     );
-    let del = fantastic_kernel::test_support::send_settled(&k, vec![Item::new(
+    let del = fantastic_kernel::test_support::send_settled(
+        &k,
+        vec![Item::new(
             AgentId::from("kernel_state"),
             json!({"type": "delete_agent", "id": v}),
-        )])
-        .await
-        .remove(0)
-        .result;
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
     assert_eq!(del["deleted"], true, "{del}");
     // the view's `unwatch_path` to the bridge is a call (#795): its settle comes after
     // the delete's, so the write below waits until nothing is in flight but the read
     let mut quiet = false;
     for _ in 0..500 {
-        let l = fantastic_kernel::test_support::send_settled(&k, vec![Item::new(
-            AgentId::from("kernel_state"),
-            json!({"type": "ledger"}),
-        )])
+        let l = fantastic_kernel::test_support::send_settled(
+            &k,
+            vec![Item::new(
+                AgentId::from("kernel_state"),
+                json!({"type": "ledger"}),
+            )],
+        )
         .await
         .remove(0)
         .result;
@@ -459,14 +524,17 @@ async fn open_view_refuses_a_path_the_bridge_does_not_expose() {
     std::fs::create_dir_all(served(&tmp).join("secret")).unwrap();
     std::fs::write(served(&tmp).join("secret/s.txt"), "s").unwrap();
     // a second bridge exposing only `docs`
-    let made = fantastic_kernel::test_support::send_settled(&k, vec![Item::new(
+    let made = fantastic_kernel::test_support::send_settled(
+        &k,
+        vec![Item::new(
             AgentId::from("kernel_state"),
             json!({"type": "create_agent", "parent_id": "kernel", "handler_module": HANDLER_MODULE,
                    "id": "fb_docs", "root": served(&tmp).display().to_string(), "allow": ["docs"]}),
-        )])
-        .await
-        .remove(0)
-        .result;
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
     assert_eq!(made["id"], "fb_docs", "{made}");
     let open_on = |kind: &str, path: &str| json!({"type": "open_view", "kind": kind, "path": path});
     let folder = call(&k, "fb_docs", open_on("folder", "secret")).await;
@@ -500,7 +568,11 @@ fn a_folder_view_relays_what_is_inside_it() {
     let got = crate::views::relay_event(crate::views::FOLDER, "box", &modified).unwrap();
     assert_eq!(got["type"], "changed");
     // something deeper (a folder its page's tree opened through it) is its event too
-    assert_eq!(crate::views::relay_event(crate::views::FOLDER, "box", &at("box/a/deep.md")).unwrap()["path"], "box/a/deep.md");
+    assert_eq!(
+        crate::views::relay_event(crate::views::FOLDER, "box", &at("box/a/deep.md")).unwrap()
+            ["path"],
+        "box/a/deep.md"
+    );
     // the folder itself, and another folder, are not its events
     assert!(crate::views::relay_event(crate::views::FOLDER, "box", &at("box")).is_none());
     assert!(crate::views::relay_event(crate::views::FOLDER, "box", &at("other/n.md")).is_none());
@@ -545,13 +617,28 @@ async fn a_view_declares_its_own_verbs() {
     // a view's own verbs (`watch`, a folder's `reveal`) are declared on the view alone
     let file_verbs = docs_verbs(&k, &f).await;
     assert!(file_verbs.contains(&"watch".to_string()), "{file_verbs:?}");
-    assert!(!file_verbs.contains(&"reveal".to_string()), "{file_verbs:?}");
+    assert!(
+        !file_verbs.contains(&"reveal".to_string()),
+        "{file_verbs:?}"
+    );
     let folder_verbs = docs_verbs(&k, &d).await;
-    assert!(folder_verbs.contains(&"watch".to_string()), "{folder_verbs:?}");
-    assert!(folder_verbs.contains(&"reveal".to_string()), "{folder_verbs:?}");
+    assert!(
+        folder_verbs.contains(&"watch".to_string()),
+        "{folder_verbs:?}"
+    );
+    assert!(
+        folder_verbs.contains(&"reveal".to_string()),
+        "{folder_verbs:?}"
+    );
     let bridge_verbs = docs_verbs(&k, "fb").await;
-    assert!(!bridge_verbs.contains(&"watch".to_string()), "{bridge_verbs:?}");
-    assert!(!bridge_verbs.contains(&"reveal".to_string()), "{bridge_verbs:?}");
+    assert!(
+        !bridge_verbs.contains(&"watch".to_string()),
+        "{bridge_verbs:?}"
+    );
+    assert!(
+        !bridge_verbs.contains(&"reveal".to_string()),
+        "{bridge_verbs:?}"
+    );
     // the bridge still answers its whole table
     assert!(docs_verbs(&k, "fb").await.contains(&"delete".to_string()));
     // and a verb a view does not answer is refused by the view
@@ -655,9 +742,10 @@ async fn binary_as(
 ) -> (Value, Option<Vec<u8>>) {
     let out = fantastic_kernel::test_support::as_agent(
         caller.clone(),
-        fantastic_kernel::test_support::send_settled(k, vec![
-            Item::new(AgentId::from("fb"), header).with_binary_key("bytes", blob.to_vec())
-        ]),
+        fantastic_kernel::test_support::send_settled(
+            k,
+            vec![Item::new(AgentId::from("fb"), header).with_binary_key("bytes", blob.to_vec())],
+        ),
     )
     .await
     .remove(0);
@@ -716,7 +804,6 @@ fn a_relay_event_without_a_known_kind_is_dropped() {
     );
 }
 
-
 /// The events of `type: changed` a watcher's inbox holds within `secs`, as (path, kind).
 async fn changed_for(
     rx: &mut fantastic_kernel::inbox::InboxReceiver,
@@ -747,7 +834,11 @@ async fn a_view_gets_one_relayed_event_per_edit_with_stamp_kinds() {
         .to_string();
     let w = AgentId::from("_t_stamp");
     let mut rx = k.ensure_inbox(&w);
-    assert!(fantastic_kernel::send::as_operator(k.watch(&AgentId::from(v.as_str()), w)).await.is_none());
+    assert!(
+        fantastic_kernel::send::as_operator(k.watch(&AgentId::from(v.as_str()), w))
+            .await
+            .is_none()
+    );
     call(&k, &v, json!({"type": "watch"})).await;
     tokio::time::sleep(Duration::from_millis(500)).await; // the disk watcher is up
     let live = |kind: &str| vec![("live.txt".to_string(), kind.to_string())];
@@ -761,16 +852,15 @@ async fn a_view_gets_one_relayed_event_per_edit_with_stamp_kinds() {
     assert_eq!(changed_for(&mut rx, 2).await, live("added"));
 }
 
-
-
-
-
 #[tokio::test]
 async fn reflect_has_no_view() {
     let tmp = tempfile::TempDir::new().unwrap();
     let k = kernel(&tmp).await;
     std::fs::write(served(&tmp).join("a.txt"), "x\n").unwrap();
-    let f = open(&k, "file", "a.txt").await["id"].as_str().unwrap().to_string();
+    let f = open(&k, "file", "a.txt").await["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
     let r = call(&k, &f, json!({"type": "reflect"})).await;
     assert_eq!(r["kind"], "file", "{r}");
     // `view` is the record's own kind field, never an html body
@@ -783,17 +873,34 @@ async fn renderer_is_declared() {
     let k = kernel(&tmp).await;
     std::fs::write(served(&tmp).join("a.txt"), "x\n").unwrap();
     std::fs::create_dir(served(&tmp).join("box")).unwrap();
-    let f = open(&k, "file", "a.txt").await["id"].as_str().unwrap().to_string();
-    let d = open(&k, "folder", "box").await["id"].as_str().unwrap().to_string();
+    let f = open(&k, "file", "a.txt").await["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let d = open(&k, "folder", "box").await["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
     let rec = |id: &str| k.resolve_target(id).unwrap().record().meta;
-    let src = Handler::renderer(&FileBundle::default(), &rec(&f)).expect("a file view has a renderer");
+    let src =
+        Handler::renderer(&FileBundle::default(), &rec(&f)).expect("a file view has a renderer");
     assert!(src.contains("export function mount(ctx)"), "{src}");
-    assert!(src.contains("const PATH = \"a.txt\""), "the path is in the module");
+    assert!(
+        src.contains("const PATH = \"a.txt\""),
+        "the path is in the module"
+    );
     assert!(src.contains("const KIND = \"file\""));
-    assert!(src.contains("function trail("), "the shared header logic is spliced in");
-    assert!(!src.contains("export function trail("), "the spliced head exports nothing");
+    assert!(
+        src.contains("function trail("),
+        "the shared header logic is spliced in"
+    );
+    assert!(
+        !src.contains("export function trail("),
+        "the spliced head exports nothing"
+    );
     assert!(!src.contains("{{"), "every placeholder is filled");
-    let src = Handler::renderer(&FileBundle::default(), &rec(&d)).expect("a folder view has a renderer");
+    let src =
+        Handler::renderer(&FileBundle::default(), &rec(&d)).expect("a folder view has a renderer");
     assert!(src.contains("const KIND = \"folder\""));
     // a bridge has none: the canvas shows its name
     assert!(Handler::renderer(&FileBundle::default(), &rec("fb")).is_none());
@@ -805,10 +912,18 @@ async fn a_file_views_read_takes_the_bridges_path_of_its_own_file_only() {
     let k = kernel(&tmp).await;
     std::fs::write(served(&tmp).join("a.txt"), "one\ntwo\n").unwrap();
     std::fs::write(served(&tmp).join("b.txt"), "secret\n").unwrap();
-    let f = open(&k, "file", "a.txt").await["id"].as_str().unwrap().to_string();
+    let f = open(&k, "file", "a.txt").await["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
     let own = call(&k, &f, json!({"type": "read", "offset": 0, "limit": 200})).await;
     // the page's previewer names the bridge's (the project's) path
-    let named = call(&k, &f, json!({"type": "read", "path": "a.txt", "offset": 0, "limit": 200})).await;
+    let named = call(
+        &k,
+        &f,
+        json!({"type": "read", "path": "a.txt", "offset": 0, "limit": 200}),
+    )
+    .await;
     assert_eq!(named["lines"], own["lines"], "{named}");
     assert_eq!(named["lines"][1]["text"], "two", "{named}");
     let other = call(&k, &f, json!({"type": "read", "path": "b.txt"})).await;
@@ -827,7 +942,10 @@ async fn a_views_bridge_verbs_are_sent_on_within_its_reach() {
     std::fs::create_dir_all(served(&tmp).join("docs/a")).unwrap();
     std::fs::write(served(&tmp).join("docs/a/n.md"), "note\n").unwrap();
     std::fs::write(served(&tmp).join("other.md"), "secret\n").unwrap();
-    let d = open(&k, "folder", "docs").await["id"].as_str().unwrap().to_string();
+    let d = open(&k, "folder", "docs").await["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
     for out in ["other.md", "docs/../other.md"] {
         let escape = call(&k, &d, json!({"type": "read", "path": out})).await;
         assert_eq!(escape["reason"], "unauthorized", "{out}: {escape}");
@@ -839,9 +957,15 @@ async fn a_views_bridge_verbs_are_sent_on_within_its_reach() {
     let held = call(&k, &d, json!({"type": "watch_path", "path": "docs/a"})).await;
     assert_eq!(held["paths"], json!(["docs/a"]), "{held}");
     std::fs::write(served(&tmp).join("a.txt"), "x\n").unwrap();
-    let f = open(&k, "file", "a.txt").await["id"].as_str().unwrap().to_string();
+    let f = open(&k, "file", "a.txt").await["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
     let listed = call(&k, &f, json!({"type": "list", "path": "docs"})).await;
-    assert_eq!(listed["reason"], "not_allowed", "sent on; the file view's line holds no list: {listed}");
+    assert_eq!(
+        listed["reason"], "not_allowed",
+        "sent on; the file view's line holds no list: {listed}"
+    );
     let watch_other = call(&k, &f, json!({"type": "watch_path", "path": "other.md"})).await;
     assert_eq!(watch_other["reason"], "unauthorized", "{watch_other}");
 }
@@ -851,11 +975,20 @@ async fn a_second_watch_finds_the_relay_held() {
     let tmp = tempfile::TempDir::new().unwrap();
     let k = kernel(&tmp).await;
     std::fs::write(served(&tmp).join("a.txt"), "x\n").unwrap();
-    let f = open(&k, "file", "a.txt").await["id"].as_str().unwrap().to_string();
+    let f = open(&k, "file", "a.txt").await["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
     let first = call(&k, &f, json!({"type": "watch"})).await;
-    assert_eq!(first, json!({"watching": "a.txt", "agent": f, "relayed": false}));
+    assert_eq!(
+        first,
+        json!({"watching": "a.txt", "agent": f, "relayed": false})
+    );
     let second = call(&k, &f, json!({"type": "watch"})).await;
-    assert_eq!(second, json!({"watching": "a.txt", "agent": f, "relayed": true}));
+    assert_eq!(
+        second,
+        json!({"watching": "a.txt", "agent": f, "relayed": true})
+    );
 }
 
 #[tokio::test]
@@ -863,7 +996,10 @@ async fn kernel_reflect_answers_like_the_kernels_reflect_sent_as_the_view() {
     let tmp = tempfile::TempDir::new().unwrap();
     let k = kernel(&tmp).await;
     std::fs::write(served(&tmp).join("a.txt"), "x\n").unwrap();
-    let f = open(&k, "file", "a.txt").await["id"].as_str().unwrap().to_string();
+    let f = open(&k, "file", "a.txt").await["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
     let r = call(&k, &f, json!({"type": "kernel_reflect"})).await;
     // the view's own lines judge it: the tree, or the kernel's refusal — never this view's own
     assert!(r.get("tree").is_some() || r["reason"] != "unhandled", "{r}");
@@ -881,10 +1017,21 @@ async fn a_bridge_verb_a_view_does_not_take_is_unhandled() {
     let k = kernel(&tmp).await;
     std::fs::write(served(&tmp).join("a.txt"), "x\n").unwrap();
     std::fs::create_dir(served(&tmp).join("box")).unwrap();
-    let f = open(&k, "file", "a.txt").await["id"].as_str().unwrap().to_string();
-    let d = open(&k, "folder", "box").await["id"].as_str().unwrap().to_string();
+    let f = open(&k, "file", "a.txt").await["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let d = open(&k, "folder", "box").await["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
     for v in [&f, &d] {
-        let out = call(&k, v, json!({"type": "append", "path": "a.txt", "bytes": "y"})).await;
+        let out = call(
+            &k,
+            v,
+            json!({"type": "append", "path": "a.txt", "bytes": "y"}),
+        )
+        .await;
         assert_eq!(out["reason"], "unhandled", "{v}: {out}");
     }
 }
@@ -892,19 +1039,44 @@ async fn a_bridge_verb_a_view_does_not_take_is_unhandled() {
 /// The view verbs' texts come from the resource file: each is described, its argument too.
 #[test]
 fn the_view_verbs_are_described_from_the_resource_file() {
-    let meta = json!({"view": "folder", "path": "docs"}).as_object().cloned().unwrap();
+    let meta = json!({"view": "folder", "path": "docs"})
+        .as_object()
+        .cloned()
+        .unwrap();
     let verbs = crate::views::dynamic_verbs(&meta);
-    for (name, part) in [("watch", "Start relaying"), ("kernel_reflect", "sent on AS THIS VIEW"), ("reveal", "the folders to open")] {
-        let v = verbs.iter().find(|v| v.name == name).unwrap_or_else(|| panic!("{name}"));
-        assert!(v.schema["description"].as_str().is_some_and(|d| d.contains(part)), "{name}: {}", v.schema);
+    for (name, part) in [
+        ("watch", "Start relaying"),
+        ("kernel_reflect", "sent on AS THIS VIEW"),
+        ("reveal", "the folders to open"),
+    ] {
+        let v = verbs
+            .iter()
+            .find(|v| v.name == name)
+            .unwrap_or_else(|| panic!("{name}"));
+        assert!(
+            v.schema["description"]
+                .as_str()
+                .is_some_and(|d| d.contains(part)),
+            "{name}: {}",
+            v.schema
+        );
     }
     let reveal = verbs.iter().find(|v| v.name == "reveal").unwrap();
-    assert!(reveal.schema["properties"]["path"]["description"].as_str().is_some_and(|d| d.contains("inside this one")), "{}", reveal.schema);
+    assert!(
+        reveal.schema["properties"]["path"]["description"]
+            .as_str()
+            .is_some_and(|d| d.contains("inside this one")),
+        "{}",
+        reveal.schema
+    );
 }
 
 #[test]
 fn a_path_cannot_end_the_script() {
-    assert_eq!(crate::views::js_string("a</script>\"b"), "\"a\\u003c/script>\\\"b\"");
+    assert_eq!(
+        crate::views::js_string("a</script>\"b"),
+        "\"a\\u003c/script>\\\"b\""
+    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -913,24 +1085,41 @@ async fn a_retargeted_view_lets_go_of_its_old_path_and_a_deleted_one_of_all() {
     let k = kernel(&tmp).await;
     std::fs::write(served(&tmp).join("a.txt"), "a\n").unwrap();
     std::fs::write(served(&tmp).join("b.txt"), "b\n").unwrap();
-    let v = open(&k, "file", "a.txt").await["id"].as_str().unwrap().to_string();
+    let v = open(&k, "file", "a.txt").await["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
     let w = |ty: &str, p: &str| json!({"type": ty, "path": p});
     let held = call(&k, &v, w("watch_path", "a.txt")).await;
     assert_eq!(held["paths"], json!(["a.txt"]), "{held}");
     // the AI moves the view to b.txt; the page takes b.txt, then lets a.txt go
-    let up = call(&k, "kernel_state", json!({"type": "update_agent", "id": v, "path": "b.txt"})).await;
+    let up = call(
+        &k,
+        "kernel_state",
+        json!({"type": "update_agent", "id": v, "path": "b.txt"}),
+    )
+    .await;
     assert_eq!(up["updated"], true, "{up}");
     let both = call(&k, &v, w("watch_path", "b.txt")).await;
     assert_eq!(both["paths"], json!(["a.txt", "b.txt"]), "{both}");
     let one = call(&k, &v, w("unwatch_path", "a.txt")).await;
-    assert!(one.get("error").is_none(), "the old path's release was refused: {one}");
+    assert!(
+        one.get("error").is_none(),
+        "the old path's release was refused: {one}"
+    );
     assert_eq!(one["paths"], json!(["b.txt"]), "{one}");
     // deleting the view releases what it still holds
     let del = call(&k, "kernel_state", json!({"type": "delete_agent", "id": v})).await;
     assert_eq!(del["deleted"], true, "{del}");
     let mut left = json!(null);
     for _ in 0..200 {
-        left = call(&k, "fb", json!({"type": "unwatch_path", "path": "sentinel"})).await["paths"].clone();
+        left = call(
+            &k,
+            "fb",
+            json!({"type": "unwatch_path", "path": "sentinel"}),
+        )
+        .await["paths"]
+            .clone();
         if left == json!([]) {
             break;
         }
@@ -942,7 +1131,9 @@ async fn a_retargeted_view_lets_go_of_its_old_path_and_a_deleted_one_of_all() {
 /// The call a view's ratatui view subscribes with, as the shell sends it (the operator's).
 fn subscribe_of(k: &Arc<Kernel>, view: &str) -> Value {
     let meta = k.resolve_target(view).expect("the view").record().meta;
-    let source = FileBundle::default().ratatui(&meta).expect("a view ships a ratatui view");
+    let source = FileBundle::default()
+        .ratatui(&meta)
+        .expect("a view ships a ratatui view");
     fantastic_ratatui::parse(&source)
         .expect("the view parses")
         .subscribe
@@ -963,13 +1154,20 @@ async fn a_subscribed_view_that_is_deleted_leaves_no_hold() {
     let k = kernel(&tmp).await;
     std::fs::write(served(&tmp).join("a.txt"), "a\n").unwrap();
     for (kind, path) in [(FILE, "a.txt"), (FOLDER, ".")] {
-        let v = open(&k, kind, path).await["id"].as_str().unwrap().to_string();
+        let v = open(&k, kind, path).await["id"]
+            .as_str()
+            .unwrap()
+            .to_string();
         let r = call(&k, &v, subscribe_of(&k, &v)).await;
         assert_eq!(r["watching"], path, "{r}");
         assert_eq!(held(&k).await, json!([path]));
         let del = call(&k, "kernel_state", json!({"type": "delete_agent", "id": v})).await;
         assert_eq!(del["deleted"], true, "{del}");
-        assert_eq!(held(&k).await, json!([]), "the deleted {kind} view still holds its path");
+        assert_eq!(
+            held(&k).await,
+            json!([]),
+            "the deleted {kind} view still holds its path"
+        );
     }
 }
 
@@ -981,16 +1179,30 @@ async fn a_subscribe_in_flight_when_its_view_is_deleted_takes_no_hold() {
     let k = kernel(&tmp).await;
     std::fs::write(served(&tmp).join("a.txt"), "a\n").unwrap();
     for _ in 0..20 {
-        let v = open(&k, "file", "a.txt").await["id"].as_str().unwrap().to_string();
+        let v = open(&k, "file", "a.txt").await["id"]
+            .as_str()
+            .unwrap()
+            .to_string();
         let subscribe = subscribe_of(&k, &v);
         // one batch: both are launched before either settles
-        let outs = fantastic_kernel::test_support::send_settled(&k, vec![
-            Item::new(AgentId::from(v.as_str()), subscribe),
-            Item::new(AgentId::from("kernel_state"), json!({"type": "delete_agent", "id": v})),
-        ])
+        let outs = fantastic_kernel::test_support::send_settled(
+            &k,
+            vec![
+                Item::new(AgentId::from(v.as_str()), subscribe),
+                Item::new(
+                    AgentId::from("kernel_state"),
+                    json!({"type": "delete_agent", "id": v}),
+                ),
+            ],
+        )
         .await;
         assert_eq!(outs[1].result["deleted"], true, "{}", outs[1].result);
         // the subscribe settles once the bridge has answered its `watch_path`
-        assert_eq!(held(&k).await, json!([]), "subscribe answered {}", outs[0].result);
+        assert_eq!(
+            held(&k).await,
+            json!([]),
+            "subscribe answered {}",
+            outs[0].result
+        );
     }
 }

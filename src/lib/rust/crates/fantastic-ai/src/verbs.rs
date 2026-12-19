@@ -86,8 +86,13 @@ pub fn reflect_base(
 /// A reply that answers a call of a chain that is over — a previous incarnation's,
 /// or one a stop / clear / lost wake ended — is kept as a `late` row in this
 /// agent's own store and wakes nothing. A STEP: `next` gets the store's word.
-pub(crate) async fn save_late<R, F, Fut>(agent_id: &AgentId, kernel: &Arc<Kernel>, raw: &str, rec: R, next: F)
-where
+pub(crate) async fn save_late<R, F, Fut>(
+    agent_id: &AgentId,
+    kernel: &Arc<Kernel>,
+    raw: &str,
+    rec: R,
+    next: F,
+) where
     R: Send + 'static,
     F: FnOnce(R, MemResult<()>) -> Fut + Send + 'static,
     Fut: std::future::Future<Output = ()> + Send + 'static,
@@ -101,7 +106,10 @@ where
              recorded, not acted on]\n{raw}"
         ),
     });
-    crate::steps::append(agent_id, kernel, &[row], rec, move |rec, r| next(rec, r.map(|_| ()))).await;
+    crate::steps::append(agent_id, kernel, &[row], rec, move |rec, r| {
+        next(rec, r.map(|_| ()))
+    })
+    .await;
 }
 
 /// A HANDLER'S DEFERRED SETTLE: the execution `d` settles with `result` — an `Err` is
@@ -109,10 +117,17 @@ where
 /// that of its `MemoryStoreError`. `None`: the handler ran as the kernel's bookkeeping
 /// (a delivered settle: the kernel runs the `reply` verb directly), which answers no
 /// call — nothing settles, and an `Err` is said.
-pub(crate) fn settle_with<E: Into<BundleError>>(kernel: &Kernel, d: Option<fantastic_kernel::Deferred>, result: Result<Value, E>) {
+pub(crate) fn settle_with<E: Into<BundleError>>(
+    kernel: &Kernel,
+    d: Option<fantastic_kernel::Deferred>,
+    result: Result<Value, E>,
+) {
     let Some(d) = d else {
         if let Err(e) = result {
-            fantastic_kernel::elog!("  [ai] a message the kernel handed over was not taken: {}", e.into());
+            fantastic_kernel::elog!(
+                "  [ai] a message the kernel handed over was not taken: {}",
+                e.into()
+            );
         }
         return;
     };
@@ -210,7 +225,10 @@ pub(crate) async fn close_stopped<R, F, Fut>(
             "parent": prev,
         });
         if let Some(m) = row.as_object_mut() {
-            m.extend(crate::think::thinking_fields(crate::grammar::Grammar::shipped(), &entry.text_so_far));
+            m.extend(crate::think::thinking_fields(
+                crate::grammar::Grammar::shipped(),
+                &entry.text_so_far,
+            ));
         }
         rows.push(row);
         prev = answer_id;
@@ -230,16 +248,22 @@ pub(crate) async fn close_stopped<R, F, Fut>(
     // to read: the cancel detail passes `started_at` explicitly from the entry it took.
     detail.insert("started_at".to_string(), json!(entry.started_at));
     let (me, k) = (agent_id.clone(), Arc::clone(kernel));
-    crate::steps::append(agent_id, kernel, &rows, (rec, parts_guard), move |(rec, guard), r| async move {
-        if let Err(e) = r {
+    crate::steps::append(
+        agent_id,
+        kernel,
+        &rows,
+        (rec, parts_guard),
+        move |(rec, guard), r| async move {
+            if let Err(e) = r {
+                drop(guard);
+                // `str(e)` — the message alone, as the kernel's log line prints it.
+                return next(rec, Err(BundleError::from(e.0))).await;
+            }
+            emit_status(&k, &state_for(&k, &me), &me, &client_id, "done", detail).await;
             drop(guard);
-            // `str(e)` — the message alone, as the kernel's log line prints it.
-            return next(rec, Err(BundleError::from(e.0))).await;
-        }
-        emit_status(&k, &state_for(&k, &me), &me, &client_id, "done", detail).await;
-        drop(guard);
-        next(rec, Ok(())).await;
-    })
+            next(rec, Ok(())).await;
+        },
+    )
     .await;
 }
 
@@ -299,7 +323,10 @@ pub async fn stop<R, F, Fut>(
         let reached = kernel.cancel_task(&TaskId(pid)).await;
         if reached["cancelled"] != json!(true) {
             // named, not dropped: the request had ended already, or was never a task
-            println!("  [stop] {} kernel cancel did not reach task {pid}: {reached}", agent_id.0);
+            println!(
+                "  [stop] {} kernel cancel did not reach task {pid}: {reached}",
+                agent_id.0
+            );
         }
     }
     close_stopped(agent_id, entry, kernel, rec, move |rec, r| async move {
@@ -322,11 +349,22 @@ pub(crate) fn stopper() -> String {
 
 /// TESTS: [`stop`] driven to its end.
 #[cfg(test)]
-pub(crate) async fn stopped(agent_id: &AgentId, stream_id: Option<&str>, kernel: &Arc<Kernel>) -> Value {
+pub(crate) async fn stopped(
+    agent_id: &AgentId,
+    stream_id: Option<&str>,
+    kernel: &Arc<Kernel>,
+) -> Value {
     let (tx, rx) = tokio::sync::oneshot::channel();
-    stop(agent_id, stream_id, stopper(), kernel, tx, |tx, v| async move {
-        let _ = tx.send(v);
-    })
+    stop(
+        agent_id,
+        stream_id,
+        stopper(),
+        kernel,
+        tx,
+        |tx, v| async move {
+            let _ = tx.send(v);
+        },
+    )
     .await;
     rx.await.unwrap_or(Value::Null)
 }
@@ -363,11 +401,13 @@ pub fn rows(agent_id: &AgentId, args: &Rows, kernel: &Kernel) -> Value {
     let total = head.len();
     let mut rows = head;
     if let Some(after) = args.after {
-        rows.retain(|r| r.get("id").and_then(Value::as_i64).is_some_and(|i| i > after));
+        rows.retain(|r| {
+            r.get("id")
+                .and_then(Value::as_i64)
+                .is_some_and(|i| i > after)
+        });
     }
-    let limit = args
-        .limit
-        .map(|l| usize::try_from(l).unwrap_or(usize::MAX));
+    let limit = args.limit.map(|l| usize::try_from(l).unwrap_or(usize::MAX));
     let more = limit.is_some_and(|l| l < rows.len());
     let mut page: Vec<Value> = match limit {
         Some(l) => rows.into_iter().take(l).collect(),
@@ -409,10 +449,17 @@ fn digest(r: &Value, own: bool) -> Value {
     // what the row knows about itself, whole and for the caller only
     // (the chat's own model gets only the visible set, #652)
     if let Some(a) = r.get("attributes") {
-        d["attributes"] = if own { crate::row_attrs::visible_of(a) } else { a.clone() };
+        d["attributes"] = if own {
+            crate::row_attrs::visible_of(a)
+        } else {
+            a.clone()
+        };
     }
     // a row that kept its generation's thinking says so (`has_thinking`)
-    if r.get("thinking").and_then(Value::as_str).is_some_and(|t| !t.is_empty()) {
+    if r.get("thinking")
+        .and_then(Value::as_str)
+        .is_some_and(|t| !t.is_empty())
+    {
         d["has_thinking"] = json!(true);
     }
     d
@@ -435,17 +482,41 @@ pub(crate) async fn history(
     let own = asked_by_itself(agent_id);
     // ONE READ, a step (#795): the whole conversation for a fold, else the head
     if args.fold.is_some() {
-        crate::steps::whole(agent_id, kernel, (args, settle), move |(args, settle), r| async move {
-            settle.with(r.map(|all| history_page(&me, &args, &k, model_window, all, Vec::new(), own)));
-        })
+        crate::steps::whole(
+            agent_id,
+            kernel,
+            (args, settle),
+            move |(args, settle), r| async move {
+                settle.with(
+                    r.map(|all| history_page(&me, &args, &k, model_window, all, Vec::new(), own)),
+                );
+            },
+        )
         .await;
     } else {
-        crate::steps::refreshed(agent_id, kernel, (args, settle), move |(args, settle), r| async move {
-            settle.with(r.map(|head| {
-                let cards: Vec<Value> = head.iter().filter(|r| crate::embed::is_card_row(r)).cloned().collect();
-                history_page(&me, &args, &k, model_window, crate::memory::chat_rows(head, me.as_str()), cards, own)
-            }));
-        })
+        crate::steps::refreshed(
+            agent_id,
+            kernel,
+            (args, settle),
+            move |(args, settle), r| async move {
+                settle.with(r.map(|head| {
+                    let cards: Vec<Value> = head
+                        .iter()
+                        .filter(|r| crate::embed::is_card_row(r))
+                        .cloned()
+                        .collect();
+                    history_page(
+                        &me,
+                        &args,
+                        &k,
+                        model_window,
+                        crate::memory::chat_rows(head, me.as_str()),
+                        cards,
+                        own,
+                    )
+                }));
+            },
+        )
         .await;
     }
 }
@@ -497,7 +568,10 @@ fn history_page(
             }));
             // in id order (the conversation's order): the cursors are id bounds, so a
             // page boundary must be one
-            let mut members: Vec<Value> = refs.iter().filter_map(|m| by_id.get(m).map(|r| (*r).clone())).collect();
+            let mut members: Vec<Value> = refs
+                .iter()
+                .filter_map(|m| by_id.get(m).map(|r| (*r).clone()))
+                .collect();
             members.sort_by_key(|r| r.get("id").and_then(Value::as_i64).unwrap_or(0));
             members
         }
@@ -524,7 +598,10 @@ fn history_page(
         }
     }
     if args.after.is_some() && args.before.is_some() {
-        let mut r = refusal(BAD_ARG, crate::model_format::texts::HISTORY_ONE_WAY.to_string());
+        let mut r = refusal(
+            BAD_ARG,
+            crate::model_format::texts::HISTORY_ONE_WAY.to_string(),
+        );
         with(&mut r, "arg", json!("before"));
         return r;
     }
@@ -544,13 +621,17 @@ fn history_page(
     // opened with one call, never by walking every page from its first row.
     let (kept, next) = if args.after.is_some() {
         let (kept, truncated) = crate::context::fit_reply(&digests, cap, args.limit);
-        let next = truncated.then(|| kept.last().map(|d| d["id"].clone())).flatten();
+        let next = truncated
+            .then(|| kept.last().map(|d| d["id"].clone()))
+            .flatten();
         (kept, next)
     } else {
         digests.reverse();
         let (mut kept, truncated) = crate::context::fit_reply(&digests, cap, args.limit);
         kept.reverse();
-        let next = truncated.then(|| kept.first().map(|d| d["id"].clone())).flatten();
+        let next = truncated
+            .then(|| kept.first().map(|d| d["id"].clone()))
+            .flatten();
         (kept, next)
     };
     let next = next.unwrap_or(Value::Null);
@@ -581,7 +662,9 @@ fn recall_render(m: &Value) -> String {
 /// `recall` or `grep` (the reply tag names the agent and the verb).
 fn own_search_reply(agent_id: &AgentId, m: &Value) -> bool {
     // read only on a row the chat wrote: a person's typed `[reply to …]` is plain text (#1243)
-    if m.get("role").and_then(Value::as_str) != Some("user") || !crate::row_attrs::chat_wrote(m, agent_id.as_str()) {
+    if m.get("role").and_then(Value::as_str) != Some("user")
+        || !crate::row_attrs::chat_wrote(m, agent_id.as_str())
+    {
         return false;
     }
     let Some(text) = m.get("content").and_then(Value::as_str) else {
@@ -591,7 +674,9 @@ fn own_search_reply(agent_id: &AgentId, m: &Value) -> bool {
     let blocks = crate::route::header::blocks(g, text);
     !blocks.is_empty()
         && blocks.iter().all(|b| {
-            crate::route::header::reply(g, b).is_some_and(|t| t.target == agent_id.as_str() && matches!(t.verb.as_str(), "recall" | "grep"))
+            crate::route::header::reply(g, b).is_some_and(|t| {
+                t.target == agent_id.as_str() && matches!(t.verb.as_str(), "recall" | "grep")
+            })
         })
 }
 
@@ -611,14 +696,25 @@ pub(crate) async fn recall(
 ) {
     // the whole conversation is read by a step (#795); the page is cut from it
     let (me, k) = (agent_id.clone(), Arc::clone(kernel));
-    crate::steps::whole(agent_id, kernel, (args, settle), move |(args, settle), r| async move {
-        settle.with(r.map(|full| recall_page(&me, &args, &k, model_window, &full)));
-    })
+    crate::steps::whole(
+        agent_id,
+        kernel,
+        (args, settle),
+        move |(args, settle), r| async move {
+            settle.with(r.map(|full| recall_page(&me, &args, &k, model_window, &full)));
+        },
+    )
     .await;
 }
 
 /// The `recall` reply over `full`, the whole conversation.
-fn recall_page(agent_id: &AgentId, args: &Recall, kernel: &Kernel, model_window: i64, full: &[Value]) -> Value {
+fn recall_page(
+    agent_id: &AgentId,
+    args: &Recall,
+    kernel: &Kernel,
+    model_window: i64,
+    full: &[Value],
+) -> Value {
     // BY ID: the row whole — its content and, when it had any, its thinking.
     if let Some(id) = args.id {
         let Some((i, row)) = full
@@ -646,9 +742,15 @@ fn recall_page(agent_id: &AgentId, args: &Recall, kernel: &Kernel, model_window:
             let seen = crate::images::can(&agent_meta(agent_id, kernel), crate::images::NEEDS);
             let n = parts.len().to_string();
             let how = if seen {
-                crate::model_format::fill(crate::model_format::texts::RECALL_IMAGES_HERE, &[("n", &n)])
+                crate::model_format::fill(
+                    crate::model_format::texts::RECALL_IMAGES_HERE,
+                    &[("n", &n)],
+                )
             } else {
-                crate::model_format::fill(crate::model_format::texts::RECALL_IMAGES_HIDDEN, &[("n", &n)])
+                crate::model_format::fill(
+                    crate::model_format::texts::RECALL_IMAGES_HIDDEN,
+                    &[("n", &n)],
+                )
             };
             let text = m["content"].as_str().unwrap_or("");
             m["content"] = json!(if text.is_empty() {
@@ -760,26 +862,44 @@ pub(crate) async fn context_status(
 ) {
     let state = state_for(kernel, agent_id);
     let (me, k) = (agent_id.clone(), Arc::clone(kernel));
-    crate::projection::derive_reaction(agent_id, &state, kernel, settle, move |settle, r| async move {
-        let reaction = match r {
-            Ok(reaction) => reaction,
-            Err(e) => return settle.with(Err::<Value, _>(e)),
-        };
-        // the `cache` part reads the stored rows, a step; a failed read leaves the part
-        // `null` and never fails the budget status
-        let (me2, k2) = (me.clone(), Arc::clone(&k));
-        crate::steps::rows(&me, &k, json!({"type": "read"}), settle, move |settle, rows| async move {
-            let mut status = status_of_context(&me2, &k2, model_window, reaction);
-            status["cache"] = rows.map_or(Value::Null, |rows| crate::cache_usage::cache_of(&rows));
-            settle.reply(status);
-        })
-        .await;
-    })
+    crate::projection::derive_reaction(
+        agent_id,
+        &state,
+        kernel,
+        settle,
+        move |settle, r| async move {
+            let reaction = match r {
+                Ok(reaction) => reaction,
+                Err(e) => return settle.with(Err::<Value, _>(e)),
+            };
+            // the `cache` part reads the stored rows, a step; a failed read leaves the part
+            // `null` and never fails the budget status
+            let (me2, k2) = (me.clone(), Arc::clone(&k));
+            crate::steps::rows(
+                &me,
+                &k,
+                json!({"type": "read"}),
+                settle,
+                move |settle, rows| async move {
+                    let mut status = status_of_context(&me2, &k2, model_window, reaction);
+                    status["cache"] =
+                        rows.map_or(Value::Null, |rows| crate::cache_usage::cache_of(&rows));
+                    settle.reply(status);
+                },
+            )
+            .await;
+        },
+    )
     .await;
 }
 
 /// The `context_status` reply, the reaction read.
-fn status_of_context(agent_id: &AgentId, kernel: &Kernel, model_window: i64, reaction: Option<Value>) -> Value {
+fn status_of_context(
+    agent_id: &AgentId,
+    kernel: &Kernel,
+    model_window: i64,
+    reaction: Option<Value>,
+) -> Value {
     let meta = agent_meta(agent_id, kernel);
     let state = state_for(kernel, agent_id);
     let last_projection = state
@@ -836,7 +956,11 @@ pub async fn send(
         if sender != *agent_id {
             // the stream this message was previewed as — what an AI consumer that
             // watched it stream matches its draft to
-            let tail: Vec<String> = args.stream_id.iter().map(|s| format!("stream {s}")).collect();
+            let tail: Vec<String> = args
+                .stream_id
+                .iter()
+                .map(|s| format!("stream {s}"))
+                .collect();
             let head = crate::route::header::from_head(
                 crate::grammar::Grammar::shipped(),
                 sender.as_str(),
@@ -883,14 +1007,21 @@ pub async fn send(
     let d = kernel.defer().ok();
     // THE END OF A JOB a call of an ended chain started (#961): the message the job's
     // exec agent sends as this agent's own call is kept as a late reply is.
-    let job_late = asked_by_itself(agent_id) && crate::route::job_ended(kernel, agent_id, &args.text);
+    let job_late =
+        asked_by_itself(agent_id) && crate::route::job_ended(kernel, agent_id, &args.text);
     if args.late == Some(true) || job_late {
         // A reply to a call a PREVIOUS incarnation made (see `route::deliver`), or a job
         // end of an ended chain: recorded in this agent's own store, never a pass.
         let k = Arc::clone(kernel);
-        save_late(agent_id, kernel, &args.text, client_id, move |cid, r| async move {
-            settle_with(&k, d, r.map(|()| json!({"late": true, "client_id": cid})));
-        })
+        save_late(
+            agent_id,
+            kernel,
+            &args.text,
+            client_id,
+            move |cid, r| async move {
+                settle_with(&k, d, r.map(|()| json!({"late": true, "client_id": cid})));
+            },
+        )
         .await;
         return Ok(Value::Null);
     }
@@ -953,19 +1084,40 @@ impl Accepting {
             notice: self.notice,
             attached,
         };
-        let (k, me, d, cid) = (Arc::clone(&self.kernel), self.me.clone(), self.d, self.client_id);
-        let wake = if self.force { crate::life::Wake::Force } else { crate::life::Wake::Yes };
-        crate::life::arrive_with(&self.kernel, &self.me, m, wake, (), move |(), r| async move {
-            let reply = r.map(|row| {
-                // PAUSED (#219): stored, read by the pass the resume starts
-                if state_for(&k, &me).life.lock().expect("life poisoned").paused {
-                    json!({"held": crate::life::unread_count(&k, &me), "paused": true})
-                } else {
-                    json!({"accepted": true, "re": row, "client_id": cid})
-                }
-            });
-            settle_with(&k, d, reply);
-        })
+        let (k, me, d, cid) = (
+            Arc::clone(&self.kernel),
+            self.me.clone(),
+            self.d,
+            self.client_id,
+        );
+        let wake = if self.force {
+            crate::life::Wake::Force
+        } else {
+            crate::life::Wake::Yes
+        };
+        crate::life::arrive_with(
+            &self.kernel,
+            &self.me,
+            m,
+            wake,
+            (),
+            move |(), r| async move {
+                let reply = r.map(|row| {
+                    // PAUSED (#219): stored, read by the pass the resume starts
+                    if state_for(&k, &me)
+                        .life
+                        .lock()
+                        .expect("life poisoned")
+                        .paused
+                    {
+                        json!({"held": crate::life::unread_count(&k, &me), "paused": true})
+                    } else {
+                        json!({"accepted": true, "re": row, "client_id": cid})
+                    }
+                });
+                settle_with(&k, d, reply);
+            },
+        )
         .await;
     }
 }
@@ -977,7 +1129,9 @@ impl Accepting {
 /// its verdict as prose and ends with `done`. The head is verbatim
 /// (who asked, the pid).
 pub fn inquiry_head(asker: &str, pid: &str) -> String {
-    crate::model_format::texts::INQUIRY_HEAD.replace("{asker}", asker).replace("{pid}", pid)
+    crate::model_format::texts::INQUIRY_HEAD
+        .replace("{asker}", asker)
+        .replace("{pid}", pid)
 }
 
 /// Open an `inquiry`: render it as the text of the `send` that runs it.
@@ -1086,7 +1240,10 @@ pub async fn boot(agent_id: &AgentId, kernel: &Arc<Kernel>) -> Value {
     // now acts on nothing.
     crate::life::abandon(kernel, agent_id);
     crate::life::forget_unread(kernel, agent_id);
-    *state_for(kernel, agent_id).current_meta.lock().expect("current poisoned") = None;
+    *state_for(kernel, agent_id)
+        .current_meta
+        .lock()
+        .expect("current poisoned") = None;
     if let Err(e) = crate::memory::store_of(agent_id, kernel) {
         let mut r = refusal(MISSING_ARG, e.0);
         with(&mut r, "arg", json!("memory_store_id"));
@@ -1146,7 +1303,12 @@ pub async fn boot(agent_id: &AgentId, kernel: &Arc<Kernel>) -> Value {
 
 /// A boot whose store refused a read: the boot's refusal (said when the kernel ran the
 /// boot itself, which answers no call), and the agent no longer booting.
-fn boot_refused(kernel: &Kernel, agent_id: &AgentId, settle: crate::steps::Settle, e: crate::memory::MemoryStoreError) {
+fn boot_refused(
+    kernel: &Kernel,
+    agent_id: &AgentId,
+    settle: crate::steps::Settle,
+    e: crate::memory::MemoryStoreError,
+) {
     crate::life::set_booting(kernel, agent_id, false);
     if settle.pid().is_none() {
         fantastic_kernel::elog!("  [ai] {agent_id}: boot: {}", e.0);
@@ -1236,7 +1398,10 @@ where
     // HOW THIS AGENT'S PASSES REACH THEIR MODEL, kept for the passes that start outside a
     // call to it (a reply's wake, the next pass over what arrived meanwhile)
     let provider_for: crate::state::ProviderFor = Arc::new(provider_for);
-    *state_for(kernel, agent_id).machine.lock().expect("machine poisoned") = Some(crate::state::Machine {
+    *state_for(kernel, agent_id)
+        .machine
+        .lock()
+        .expect("machine poisoned") = Some(crate::state::Machine {
         provider: Arc::clone(&provider_for),
         cfg,
     });
@@ -1250,11 +1415,18 @@ where
         Call::Stop(a) => {
             let settle = crate::steps::deferred(kernel);
             let (k, me) = (Arc::clone(kernel), agent_id.clone());
-            stop(agent_id, a.stream_id.as_deref(), stopper(), kernel, settle, move |settle, v| async move {
-                // the pass is over, its unread messages are not (#1245): the next pass reads them
-                crate::life::wake(&k, &me);
-                settle.with(Ok::<_, BundleError>(v));
-            })
+            stop(
+                agent_id,
+                a.stream_id.as_deref(),
+                stopper(),
+                kernel,
+                settle,
+                move |settle, v| async move {
+                    // the pass is over, its unread messages are not (#1245): the next pass reads them
+                    crate::life::wake(&k, &me);
+                    settle.with(Ok::<_, BundleError>(v));
+                },
+            )
             .await;
             Value::Null
         }
@@ -1268,7 +1440,14 @@ where
             inquiry_accept(agent_id, &a, &text, kernel).await?
         }
         Call::History(a) => {
-            history(agent_id, a, kernel, cfg.model_window, crate::steps::deferred(kernel)).await;
+            history(
+                agent_id,
+                a,
+                kernel,
+                cfg.model_window,
+                crate::steps::deferred(kernel),
+            )
+            .await;
             Value::Null
         }
         // A CARD in the chat: an agent drawn by its renderer, inline (#339).
@@ -1282,7 +1461,13 @@ where
         }
         Call::Status(a) => status(kernel, agent_id, &a),
         Call::ContextStatus(_) => {
-            context_status(agent_id, kernel, cfg.model_window, crate::steps::deferred(kernel)).await;
+            context_status(
+                agent_id,
+                kernel,
+                cfg.model_window,
+                crate::steps::deferred(kernel),
+            )
+            .await;
             Value::Null
         }
         Call::CacheUsage(_) => {
@@ -1290,12 +1475,26 @@ where
             Value::Null
         }
         Call::Recall(a) => {
-            recall(agent_id, a, kernel, cfg.model_window, crate::steps::deferred(kernel)).await;
+            recall(
+                agent_id,
+                a,
+                kernel,
+                cfg.model_window,
+                crate::steps::deferred(kernel),
+            )
+            .await;
             Value::Null
         }
         // FIND the line anywhere in memory — rows, shared rows, bodies held this run.
         Call::Grep(a) => {
-            crate::retrieval::grep(agent_id, a, kernel, cfg.model_window, crate::steps::deferred(kernel)).await;
+            crate::retrieval::grep(
+                agent_id,
+                a,
+                kernel,
+                cfg.model_window,
+                crate::steps::deferred(kernel),
+            )
+            .await;
             Value::Null
         }
         // Rebuild the view from the store: on boot, after folds, on request.
@@ -1310,23 +1509,50 @@ where
             crate::steps::history(agent_id, kernel, settle, move |settle, rows| async move {
                 let st = state_for(&k, &me);
                 let (k2, me2) = (Arc::clone(&k), me.clone());
-                Pass::begin(p, &me, &st, &k, rows.unwrap_or_default(), settle, move |settle, pass| async move {
-                    let (k3, me3) = (Arc::clone(&k2), me2.clone());
-                    crate::prompt_file::refresh(&me2, &k2, (settle, pass), move |(settle, pass)| async move {
-                        let (k4, me4) = (Arc::clone(&k3), me3.clone());
-                        crate::steps::own_reflect(&me3, &k3, (settle, pass), move |(settle, pass), reflected| async move {
-                            // A dry recall makes no model call, so it uses no pass (#766).
-                            let decl = pass.decl;
-                            crate::retrieval::context_recall(
-                                &me4, dry, &k4, Some(pass), decl, window, None, Vec::new(), reflected, settle,
-                                |settle, _pass, r| async move { settle.with(r) },
-                            )
-                            .await;
-                        })
+                Pass::begin(
+                    p,
+                    &me,
+                    &st,
+                    &k,
+                    rows.unwrap_or_default(),
+                    settle,
+                    move |settle, pass| async move {
+                        let (k3, me3) = (Arc::clone(&k2), me2.clone());
+                        crate::prompt_file::refresh(
+                            &me2,
+                            &k2,
+                            (settle, pass),
+                            move |(settle, pass)| async move {
+                                let (k4, me4) = (Arc::clone(&k3), me3.clone());
+                                crate::steps::own_reflect(
+                                    &me3,
+                                    &k3,
+                                    (settle, pass),
+                                    move |(settle, pass), reflected| async move {
+                                        // A dry recall makes no model call, so it uses no pass (#766).
+                                        let decl = pass.decl;
+                                        crate::retrieval::context_recall(
+                                            &me4,
+                                            dry,
+                                            &k4,
+                                            Some(pass),
+                                            decl,
+                                            window,
+                                            None,
+                                            Vec::new(),
+                                            reflected,
+                                            settle,
+                                            |settle, _pass, r| async move { settle.with(r) },
+                                        )
+                                        .await;
+                                    },
+                                )
+                                .await;
+                            },
+                        )
                         .await;
-                    })
-                    .await;
-                })
+                    },
+                )
                 .await;
             })
             .await;
@@ -1335,7 +1561,8 @@ where
         // A new thread on the same store: the view starts here, nothing is deleted.
         Call::ContextClear(a) => {
             let settle = crate::steps::deferred(kernel);
-            crate::retrieval::context_clear(agent_id, a.why, kernel, cfg.model_window, settle).await;
+            crate::retrieval::context_clear(agent_id, a.why, kernel, cfg.model_window, settle)
+                .await;
             Value::Null
         }
         // Fold a chosen stretch of the view into one fold row — the operator's mark.
@@ -1347,9 +1574,17 @@ where
             crate::steps::history(agent_id, kernel, settle, move |settle, rows| async move {
                 let st = state_for(&k, &me);
                 let (k2, me2) = (Arc::clone(&k), me.clone());
-                Pass::begin(p, &me, &st, &k, rows.unwrap_or_default(), settle, move |settle, pass| async move {
-                    crate::retrieval::context_fold(&me2, a, &k2, pass, window, settle).await;
-                })
+                Pass::begin(
+                    p,
+                    &me,
+                    &st,
+                    &k,
+                    rows.unwrap_or_default(),
+                    settle,
+                    move |settle, pass| async move {
+                        crate::retrieval::context_fold(&me2, a, &k2, pass, window, settle).await;
+                    },
+                )
                 .await;
             })
             .await;
@@ -1358,7 +1593,13 @@ where
         // Compact the store: drop the rows the folds already summarise.
         Call::ContextForget(a) => {
             let settle = crate::steps::deferred(kernel);
-            crate::retrieval::context_forget(agent_id, a.include_cleared == Some(true), kernel, settle).await;
+            crate::retrieval::context_forget(
+                agent_id,
+                a.include_cleared == Some(true),
+                kernel,
+                settle,
+            )
+            .await;
             Value::Null
         }
         // A child made as a copy of this agent (its rows too, with `fork`); a mark to fork
@@ -1396,15 +1637,24 @@ mod own_search_tests {
     fn a_reply_to_the_agents_own_search_is_left_out_of_a_query() {
         let me = AgentId::from("ai");
         let row = |c: &str| json!({"role": "user", "content": c});
-        assert!(own_search_reply(&me, &row("[reply to 3 · ai recall]\nPRJ-1")));
+        assert!(own_search_reply(
+            &me,
+            &row("[reply to 3 · ai recall]\nPRJ-1")
+        ));
         assert!(own_search_reply(&me, &row("[reply to 4 · ai grep]\nPRJ-1")));
         assert!(own_search_reply(
             &me,
             &row("[reply to 5 · ai recall · 1 of 2 in batch ab]\nx\n\n[reply to 6 · ai grep · 2 of 2 in batch ab]\ny")
         ));
         // another agent's reply, another verb, a mixed batch, a root, an assistant row
-        assert!(!own_search_reply(&me, &row("[reply to 3 · notes recall]\nPRJ-1")));
-        assert!(!own_search_reply(&me, &row("[reply to 3 · ai history]\nPRJ-1")));
+        assert!(!own_search_reply(
+            &me,
+            &row("[reply to 3 · notes recall]\nPRJ-1")
+        ));
+        assert!(!own_search_reply(
+            &me,
+            &row("[reply to 3 · ai history]\nPRJ-1")
+        ));
         assert!(!own_search_reply(
             &me,
             &row("[reply to 5 · ai recall · 1 of 2 in batch ab]\nx\n\n[reply to 6 · fb read · 2 of 2 in batch ab]\nPRJ-1")

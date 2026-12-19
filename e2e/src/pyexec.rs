@@ -25,8 +25,9 @@ pub fn find_in(path: &std::ffi::OsStr) -> Option<PathBuf> {
 /// # Errors
 /// No interpreter on the `PATH`.
 pub fn python() -> crate::Result<PathBuf> {
-    find_in(&std::env::var_os("PATH").unwrap_or_default())
-        .ok_or_else(|| "no python3 on the PATH: the harness runs the runner's own interpreter".into())
+    find_in(&std::env::var_os("PATH").unwrap_or_default()).ok_or_else(|| {
+        "no python3 on the PATH: the harness runs the runner's own interpreter".into()
+    })
 }
 
 #[cfg(test)]
@@ -38,11 +39,29 @@ mod tests {
         let a = crate::oslayer::mkdtemp("e2e-unit-py-a-").unwrap();
         let b = crate::oslayer::mkdtemp("e2e-unit-py-b-").unwrap();
         assert!(find_in(&std::env::join_paths([&a, &b]).unwrap()).is_none());
-        std::fs::write(b.join(crate::oslayer::exe(std::path::Path::new("python")).file_name().unwrap()), "").unwrap();
+        std::fs::write(
+            b.join(
+                crate::oslayer::exe(std::path::Path::new("python"))
+                    .file_name()
+                    .unwrap(),
+            ),
+            "",
+        )
+        .unwrap();
         let found = find_in(&std::env::join_paths([&a, &b]).unwrap()).unwrap();
         assert!(found.starts_with(&b));
-        std::fs::write(a.join(crate::oslayer::exe(std::path::Path::new("python3")).file_name().unwrap()), "").unwrap();
-        assert!(find_in(&std::env::join_paths([&a, &b]).unwrap()).unwrap().starts_with(&a));
+        std::fs::write(
+            a.join(
+                crate::oslayer::exe(std::path::Path::new("python3"))
+                    .file_name()
+                    .unwrap(),
+            ),
+            "",
+        )
+        .unwrap();
+        assert!(find_in(&std::env::join_paths([&a, &b]).unwrap())
+            .unwrap()
+            .starts_with(&a));
         for d in [a, b] {
             std::fs::remove_dir_all(d).unwrap();
         }

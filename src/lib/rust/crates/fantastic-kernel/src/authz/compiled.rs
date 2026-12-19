@@ -151,7 +151,10 @@ pub(crate) struct Answers {
 impl Answers {
     /// The answer for `v`, its name read in `names`.
     pub(crate) fn get(&self, names: &Names, v: &str) -> bool {
-        names.0.get(v).map_or(self.other, |i| self.other ^ self.flip.has(*i))
+        names
+            .0
+            .get(v)
+            .map_or(self.other, |i| self.other ^ self.flip.has(*i))
     }
 }
 
@@ -245,7 +248,9 @@ impl Snapshot {
 
     #[cfg(test)]
     fn slots(&self) -> impl Iterator<Item = &Slot> {
-        self.chunks.iter().flat_map(|c| c.iter().flatten().map(|s| &**s))
+        self.chunks
+            .iter()
+            .flat_map(|c| c.iter().flatten().map(|s| &**s))
     }
 }
 
@@ -814,7 +819,8 @@ impl Compiler {
             (call_all, update_all),
         );
         let any = |a: &(HashMap<Box<str>, bool>, bool)| a.1 || !a.0.is_empty();
-        let held_any = any(&call) || any(&update) || call_all || update_all || delete || held != Held::Nothing;
+        let held_any =
+            any(&call) || any(&update) || call_all || update_all || delete || held != Held::Nothing;
         held_any.then_some(Raw {
             call,
             update,
@@ -863,7 +869,8 @@ impl Compiler {
             match &l.target {
                 Target::Id(tg) => self.subtree(&AgentId::from(tg.as_str()), &mut reach),
                 Target::Parent => {
-                    if let Some(par) = pn.chain.first().filter(|par| self.nodes.contains_key(*par)) {
+                    if let Some(par) = pn.chain.first().filter(|par| self.nodes.contains_key(*par))
+                    {
                         reach.insert(par.clone());
                     }
                 }
@@ -903,9 +910,11 @@ impl Compiler {
         let mut touched: HashMap<usize, Vec<Option<Arc<Slot>>>> = HashMap::new();
         let mut put = |i: usize, v: Option<Arc<Slot>>, only: Option<Ix>| {
             let c = i / CHUNK;
-            let ch = touched
-                .entry(c)
-                .or_insert_with(|| chunks.get(c).map_or_else(|| vec![None; CHUNK], |a| a.to_vec()));
+            let ch = touched.entry(c).or_insert_with(|| {
+                chunks
+                    .get(c)
+                    .map_or_else(|| vec![None; CHUNK], |a| a.to_vec())
+            });
             if only.is_none_or(|ix| ch[i % CHUNK].as_ref().is_some_and(|s| s.node.ix == ix)) {
                 ch[i % CHUNK] = v;
             }
@@ -916,7 +925,15 @@ impl Compiler {
         for (id, d) in stage {
             let ix = d.node.ix;
             let sets = self.sets.get(&id).cloned();
-            put(ix.index(), Some(Arc::new(Slot { node: d.node, by: d.by, sets })), None);
+            put(
+                ix.index(),
+                Some(Arc::new(Slot {
+                    node: d.node,
+                    by: d.by,
+                    sets,
+                })),
+                None,
+            );
         }
         for (c, v) in touched {
             while chunks.len() <= c {
@@ -959,7 +976,10 @@ impl Compiler {
         // the new nodes' handles: a handle of an agent gone from the tree is
         // still in `t.ids` (readers of the live snapshot use it) but is no
         // node's ancestor
-        let fresh: HashMap<AgentId, Ix> = built.iter().map(|(a, ix, ..)| (a.id.clone(), *ix)).collect();
+        let fresh: HashMap<AgentId, Ix> = built
+            .iter()
+            .map(|(a, ix, ..)| (a.id.clone(), *ix))
+            .collect();
         let stale: Vec<AgentId> = t
             .ids
             .iter()
@@ -1235,7 +1255,12 @@ impl Kernel {
     /// delete on [`Basis::Whole`]; `None` for an act that is not compiled (a
     /// create with a real id). Position (a call on the caller's own tree) is
     /// read off the target's ancestors; everything else is one entry lookup.
-    pub(crate) fn compiled_act(&self, caller: &AgentId, act: &Act, target: &AgentId) -> Option<bool> {
+    pub(crate) fn compiled_act(
+        &self,
+        caller: &AgentId,
+        act: &Act,
+        target: &AgentId,
+    ) -> Option<bool> {
         let Some(v) = self.view(target) else {
             // no slot: a missing target holds nothing, but a call on oneself is
             // position
@@ -1256,7 +1281,8 @@ impl Kernel {
         Some(match act {
             Act::Call(verb) => mine() || e().is_some_and(|e| e.call.get(names, verb)),
             Act::Update(f) => {
-                (below() && !STRUCTURE.contains(&f.as_str())) || e().is_some_and(|e| e.update.get(names, f))
+                (below() && !STRUCTURE.contains(&f.as_str()))
+                    || e().is_some_and(|e| e.update.get(names, f))
             }
             Act::Delete => below() || e().is_some_and(|e| e.delete),
             Act::Create { .. } => return None,
@@ -1291,7 +1317,8 @@ impl Kernel {
         if target == caller || s.node.above(caller, who) {
             return Held::Own;
         }
-        who.and_then(|w| s.by.get(&w)).map_or(Held::Nothing, |e| e.held)
+        who.and_then(|w| s.by.get(&w))
+            .map_or(Held::Nothing, |e| e.held)
     }
 
     /// The principals whose lines name any of `ids` as a literal target (the
@@ -1328,9 +1355,18 @@ impl Kernel {
     /// The direct check (a create with a real id, the writer's written and wide
     /// bases): Cedar for `caller` on `basis`, then the cap, over the sets and
     /// entities published in the live snapshot, with no lock. Nothing is kept.
-    pub(crate) fn capped_direct(&self, caller: &AgentId, act: &Act, target: &AgentId, basis: Basis) -> bool {
+    pub(crate) fn capped_direct(
+        &self,
+        caller: &AgentId,
+        act: &Act,
+        target: &AgentId,
+        basis: Basis,
+    ) -> bool {
         let snap = self.published_for([caller, target]);
-        let src = Published { t: &self.grants.t, snap: &snap };
+        let src = Published {
+            t: &self.grants.t,
+            snap: &snap,
+        };
         Ask::new(&src, target).capped(caller, act, basis)
     }
 
@@ -1340,7 +1376,10 @@ impl Kernel {
     /// with no lock ([`Cedar::who_lines`]). A holder with no slot holds none.
     pub(crate) fn who_lines(&self, holder: &AgentId, under: &AgentId, new_id: &str) -> Vec<Line> {
         let snap = self.published_for([holder, under]);
-        let src = Published { t: &self.grants.t, snap: &snap };
+        let src = Published {
+            t: &self.grants.t,
+            snap: &snap,
+        };
         let Some(sets) = src.sets(holder) else {
             return Vec::new();
         };
@@ -1356,9 +1395,18 @@ impl Kernel {
     }
 
     /// [`Self::capped_direct`] for every value of `slot`.
-    pub(crate) fn capped_all_direct(&self, caller: &AgentId, slot: Every, target: &AgentId, basis: Basis) -> bool {
+    pub(crate) fn capped_all_direct(
+        &self,
+        caller: &AgentId,
+        slot: Every,
+        target: &AgentId,
+        basis: Basis,
+    ) -> bool {
         let snap = self.published_for([caller, target]);
-        let src = Published { t: &self.grants.t, snap: &snap };
+        let src = Published {
+            t: &self.grants.t,
+            snap: &snap,
+        };
         Ask::new(&src, target).capped_all(caller, slot, basis)
     }
 }
@@ -1366,7 +1414,13 @@ impl Kernel {
 #[cfg(test)]
 impl Kernel {
     /// `principal`'s own set on `basis` (no cap) allows `act` on `resource`.
-    pub(crate) fn cedar_on(&self, principal: &AgentId, act: &Act, resource: &AgentId, basis: Basis) -> bool {
+    pub(crate) fn cedar_on(
+        &self,
+        principal: &AgentId,
+        act: &Act,
+        resource: &AgentId,
+        basis: Basis,
+    ) -> bool {
         let c = self.grants.lock();
         Ask::new(&*c, resource).one(principal, act, basis)
     }
@@ -1382,7 +1436,13 @@ impl Kernel {
     }
 
     /// `principal`'s own set on `basis` (no cap) allows every value of `slot`.
-    pub(crate) fn cedar_all(&self, principal: &AgentId, slot: Every, resource: &AgentId, basis: Basis) -> bool {
+    pub(crate) fn cedar_all(
+        &self,
+        principal: &AgentId,
+        slot: Every,
+        resource: &AgentId,
+        basis: Basis,
+    ) -> bool {
         let c = self.grants.lock();
         Ask::new(&*c, resource).one_all(principal, slot, basis)
     }
@@ -1428,7 +1488,11 @@ impl Kernel {
     /// Every slot's entries, as `(principal, resource) -> entry`.
     pub(crate) fn grant_entries(&self) -> HashMap<(AgentId, AgentId), Entry> {
         let t = &self.grants.t;
-        let who: HashMap<Ix, AgentId> = t.ids.iter().map(|e| (*e.value(), e.key().clone())).collect();
+        let who: HashMap<Ix, AgentId> = t
+            .ids
+            .iter()
+            .map(|e| (*e.value(), e.key().clone()))
+            .collect();
         let snap = t.snap.load();
         let mut out = HashMap::new();
         for s in snap.slots() {

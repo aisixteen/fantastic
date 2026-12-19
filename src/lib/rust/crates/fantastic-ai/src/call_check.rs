@@ -24,10 +24,11 @@ use crate::grammar::Grammar;
 use crate::model_format::fill;
 use crate::model_format::hint::Fault;
 use crate::model_format::texts::{
-    FORM, REPORT_FINISHED, REPORT_HEAD, REPORT_HEAD_RAN, REPORT_JSON, REPORT_NO_OPENER, REPORT_OTHER_FORM, REPORT_WRAPPED, REPORT_WRAPPER_ONLY,
+    FORM, REPORT_FINISHED, REPORT_HEAD, REPORT_HEAD_RAN, REPORT_JSON, REPORT_NO_OPENER,
+    REPORT_OTHER_FORM, REPORT_WRAPPED, REPORT_WRAPPER_ONLY,
 };
-use crate::tool_parse::markup::{blank_found, open_tags, scan, OpenTag};
 use crate::tool_parse::defang;
+use crate::tool_parse::markup::{blank_found, open_tags, scan, OpenTag};
 use regex::Regex;
 use serde_json::{Map, Value};
 use std::sync::OnceLock;
@@ -46,12 +47,19 @@ const ARGS_KEYS: [&str; 2] = ["arguments", "parameters"];
 
 /// `key` first, then every entry of `others` that is not `key`.
 fn keys<'k>(key: &'k str, others: &[&'k str]) -> Vec<&'k str> {
-    std::iter::once(key).chain(others.iter().copied().filter(|k| *k != key)).collect()
+    std::iter::once(key)
+        .chain(others.iter().copied().filter(|k| *k != key))
+        .collect()
 }
 
 /// A JSON object opening with a name key and one of `g`'s tool names.
 fn json_re(g: &Grammar) -> Regex {
-    let quote = |v: Vec<&str>| v.into_iter().map(regex::escape).collect::<Vec<_>>().join("|");
+    let quote = |v: Vec<&str>| {
+        v.into_iter()
+            .map(regex::escape)
+            .collect::<Vec<_>>()
+            .join("|")
+    };
     // a named call, or `send`'s arguments written bare (`{"routing": …, "payload": …}`)
     Regex::new(&format!(
         r#"\{{\s*(?:"(?:{})"\s*:\s*"({})"|"{}"\s*:)"#,
@@ -117,7 +125,11 @@ fn rm_rf(line: &str) -> bool {
 
 fn flat(v: &Value) -> String {
     match v {
-        Value::Array(xs) => xs.iter().map(crate::helpers::shown).collect::<Vec<_>>().join(" "),
+        Value::Array(xs) => xs
+            .iter()
+            .map(crate::helpers::shown)
+            .collect::<Vec<_>>()
+            .join(" "),
         other => crate::helpers::shown(other),
     }
 }
@@ -168,11 +180,13 @@ pub(crate) fn left_out(payload: &[(String, Value)]) -> Option<(String, Args)> {
         })
         .collect();
     Some((
-        fill(include_str!("model_format/res/texts/hint_careful.txt"), &[("what", what)]),
+        fill(
+            include_str!("model_format/res/texts/hint_careful.txt"),
+            &[("what", what)],
+        ),
         shown,
     ))
 }
-
 
 /// One call, written for the model in its own dialect; `None` when its template refuses
 /// it — the report then shows no form at all (no fallback to ours, owner 2026-12-03).
@@ -193,14 +207,18 @@ pub(crate) fn rewrite(d: &Dialect, call: &Call) -> Vec<String> {
     let (send, payload) = (g.tool("send"), g.key("payload"));
     let payload_of = |c: &Call| -> Args {
         let obj = match &c.arguments {
-            Value::Object(a) if c.name == send => a.get(payload).and_then(Value::as_object).cloned(),
+            Value::Object(a) if c.name == send => {
+                a.get(payload).and_then(Value::as_object).cloned()
+            }
             Value::Object(a) => Some(a.clone()),
             _ => None,
         };
         obj.map(|o| o.into_iter().collect()).unwrap_or_default()
     };
     match left_out(&payload_of(call)) {
-        None => written(d, call).map(|w| vec![WRITE_IT.to_string(), w]).unwrap_or_default(),
+        None => written(d, call)
+            .map(|w| vec![WRITE_IT.to_string(), w])
+            .unwrap_or_default(),
         Some((careful, shown)) => {
             let mut c = call.clone();
             if let Value::Object(a) = &mut c.arguments {
@@ -233,7 +251,12 @@ fn newlines(s: &str, upto: usize) -> usize {
 /// (line, col, the quoted line, its caret) — 1-based, the line windowed to [`SHOWN`]
 /// chars around the span, defanged so the quote cannot arm the reader (`defang` swaps
 /// one char for one, so the caret still lines up).
-pub(crate) fn place(g: &Grammar, text: &str, start: usize, end: usize) -> (usize, usize, String, String) {
+pub(crate) fn place(
+    g: &Grammar,
+    text: &str,
+    start: usize,
+    end: usize,
+) -> (usize, usize, String, String) {
     let line_start = text[..start].rfind('\n').map_or(0, |i| i + 1);
     let line_end = text[start..].find('\n').map_or(text.len(), |i| i + start);
     let line: Vec<char> = text[line_start..line_end].chars().collect();
@@ -242,7 +265,11 @@ pub(crate) fn place(g: &Grammar, text: &str, start: usize, end: usize) -> (usize
     let shown: String = line.iter().skip(lo).take(SHOWN).collect();
     let shown_len = shown.chars().count();
     let lead = if lo > 0 { "…" } else { "" };
-    let width = text[start..end].chars().count().min(shown_len - (col - lo)).max(1);
+    let width = text[start..end]
+        .chars()
+        .count()
+        .min(shown_len - (col - lo))
+        .max(1);
     let caret = format!(
         "{}^{}",
         " ".repeat(lead.chars().count() + col - lo),
@@ -270,7 +297,11 @@ fn head(line: usize, col: usize) -> String {
 /// The report's three lines: where, the quoted line, the caret and why.
 fn pointed(g: &Grammar, text: &str, start: usize, end: usize, why: &str) -> Vec<String> {
     let (line, col, quoted, caret) = place(g, text, start, end);
-    vec![head(line, col), format!("  {quoted}"), format!("  {caret} {why}")]
+    vec![
+        head(line, col),
+        format!("  {quoted}"),
+        format!("  {caret} {why}"),
+    ]
 }
 
 /// The report for a call written INSIDE a wrapper tag (see [`scan`]). It is not
@@ -294,12 +325,27 @@ fn wrapper_only(d: &Dialect, answer: &str) -> Option<(OpenTag, String)> {
         return None;
     }
     let outer = open_tags(g, answer).into_iter().next()?;
-    let why = fill(REPORT_WRAPPER_ONLY, &[("tag", defang(g, &answer[outer.start..outer.end]).as_str())]);
+    let why = fill(
+        REPORT_WRAPPER_ONLY,
+        &[("tag", defang(g, &answer[outer.start..outer.end]).as_str())],
+    );
     let mut out = pointed(g, answer, outer.start, outer.end, &why);
-    out.extend(rewrite(d, &Call { name: g.tool("send").into(), arguments: crate::model_format::hint::skeleton_call(d).arguments }));
+    out.extend(rewrite(
+        d,
+        &Call {
+            name: g.tool("send").into(),
+            arguments: crate::model_format::hint::skeleton_call(d).arguments,
+        },
+    ));
     // The done path stays open: a finished answer that only wrote a wrapper still ends
     // the chain, as the no-call reminder says.
-    if let Some(done) = written(d, &Call { name: g.tool("done").into(), arguments: Value::Object(Map::new()) }) {
+    if let Some(done) = written(
+        d,
+        &Call {
+            name: g.tool("done").into(),
+            arguments: Value::Object(Map::new()),
+        },
+    ) {
         out.push(fill(REPORT_FINISHED, &[("done", done.as_str())]));
     }
     out.push(crate::model_format::map::in_dialect(d, FORM));
@@ -326,7 +372,10 @@ fn foreign(d: &Dialect, answer: &str, covered: &[(usize, usize)]) -> Vec<(usize,
     // our calls are blanked, and so is code: a JSON object written in code is shown, not run
     let masked = crate::tool_parse::markup::code_masked(g, &blank_found(answer, &found));
     let re = json_re(g);
-    let (name_keys, args_keys) = (keys(g.key("name"), &NAME_KEYS), keys(g.key("arguments"), &ARGS_KEYS));
+    let (name_keys, args_keys) = (
+        keys(g.key("name"), &NAME_KEYS),
+        keys(g.key("arguments"), &ARGS_KEYS),
+    );
     let inside = |at: usize| covered.iter().any(|(a, b)| at >= *a && at < *b);
     let mut out: Vec<(usize, usize, String)> = Vec::new();
     let mut at = 0usize;
@@ -338,17 +387,31 @@ fn foreign(d: &Dialect, answer: &str, covered: &[(usize, usize)]) -> Vec<(usize,
         if inside(m.start()) {
             continue;
         }
-        let Some(Value::Object(obj)) = parsed else { continue };
-        let name = name_keys.iter().find_map(|k| obj.get(*k).and_then(Value::as_str));
+        let Some(Value::Object(obj)) = parsed else {
+            continue;
+        };
+        let name = name_keys
+            .iter()
+            .find_map(|k| obj.get(*k).and_then(Value::as_str));
         // `send`'s arguments with no call around them: the call they are is `send`
-        let bare = name.is_none() && obj.contains_key(g.key("routing")) && obj.contains_key(g.key("payload"));
-        let Some(name) = name.or(bare.then_some("send")) else { continue };
+        let bare = name.is_none()
+            && obj.contains_key(g.key("routing"))
+            && obj.contains_key(g.key("payload"));
+        let Some(name) = name.or(bare.then_some("send")) else {
+            continue;
+        };
         let args = if bare {
             Value::Object(obj.clone())
         } else {
-            args_keys.iter().find_map(|k| obj.get(*k).cloned()).unwrap_or_else(|| Value::Object(Map::new()))
+            args_keys
+                .iter()
+                .find_map(|k| obj.get(*k).cloned())
+                .unwrap_or_else(|| Value::Object(Map::new()))
         };
-        let call = Call { name: name.to_string(), arguments: args };
+        let call = Call {
+            name: name.to_string(),
+            arguments: args,
+        };
         let mut lines = pointed(g, answer, m.start(), m.end(), REPORT_JSON);
         lines.extend(rewrite(d, &call));
         lines.push(crate::model_format::map::in_dialect(d, FORM));
@@ -370,7 +433,14 @@ pub(crate) fn other_form(d: &Dialect, prose: &str) -> (String, Vec<String>) {
             _ => None,
         };
         let (line, col, _, _) = place(d.grammar, prose, f.start, f.end);
-        reports.push(crate::model_format::hint::report(d, Fault::OtherForm, "", Some((line, col)), &prose[f.start..f.end], rewritten.as_deref()));
+        reports.push(crate::model_format::hint::report(
+            d,
+            Fault::OtherForm,
+            "",
+            Some((line, col)),
+            &prose[f.start..f.end],
+            rewritten.as_deref(),
+        ));
     }
     kept.push_str(&prose[at..]);
     (kept, reports)
@@ -381,7 +451,10 @@ pub(crate) fn other_form(d: &Dialect, prose: &str) -> (String, Vec<String>) {
 fn found_all(d: &Dialect, answer: &str) -> Vec<(usize, String)> {
     let scanned = scan(d.grammar, answer);
     let mut found: Vec<(usize, String)> = Vec::new();
-    let mut covered: Vec<(usize, usize)> = scanned.iter().map(|s| (s.found.start, s.found.end)).collect();
+    let mut covered: Vec<(usize, usize)> = scanned
+        .iter()
+        .map(|s| (s.found.start, s.found.end))
+        .collect();
     for s in &scanned {
         match (&s.wrapper, &s.found.body) {
             (Some(w), Body::Call(call)) => {
@@ -392,7 +465,13 @@ fn found_all(d: &Dialect, answer: &str) -> Vec<(usize, String)> {
             (Some(w), Body::Bad(fault)) => {
                 covered.push((w.start, s.found.end));
                 let mut out = pointed(d.grammar, answer, w.start, w.end, REPORT_WRAPPED);
-                out.push(crate::model_format::fill(include_str!("model_format/res/texts/hint_also_inner.txt"), &[("fault", &crate::model_format::hint::fill_reason(d, &fault.to_string()))]));
+                out.push(crate::model_format::fill(
+                    include_str!("model_format/res/texts/hint_also_inner.txt"),
+                    &[(
+                        "fault",
+                        &crate::model_format::hint::fill_reason(d, &fault.to_string()),
+                    )],
+                ));
                 out.push(crate::model_format::map::in_dialect(d, FORM));
                 found.push((s.found.start, out.join("\n")));
             }
@@ -439,10 +518,13 @@ fn tokens(s: &str) -> Vec<Tok<'_>> {
     static R: OnceLock<Regex> = OnceLock::new();
     let re = R.get_or_init(|| Regex::new(r"<\|(open|close|sep)\|?>").expect("marks"));
     let mut out = Vec::new();
-    let marks: Vec<(usize, usize, &str)> = re.captures_iter(s).map(|c| {
-        let m = c.get(0).expect("whole");
-        (m.start(), m.end(), c.get(1).expect("kind").as_str())
-    }).collect();
+    let marks: Vec<(usize, usize, &str)> = re
+        .captures_iter(s)
+        .map(|c| {
+            let m = c.get(0).expect("whole");
+            (m.start(), m.end(), c.get(1).expect("kind").as_str())
+        })
+        .collect();
     let mut at = 0usize;
     for (i, (start, end, kind)) in marks.iter().enumerate() {
         if *start < at {
@@ -481,7 +563,9 @@ fn marked_args(t: &[Tok<'_>], mut i: usize) -> Option<(Map<String, Value>, usize
             }
             i += 1;
         }
-        let Some(Tok::Open(head)) = t.get(i) else { return Some((out, i)) };
+        let Some(Tok::Open(head)) = t.get(i) else {
+            return Some((out, i));
+        };
         let key = attr(head, "key")?.to_string();
         i += 1;
         let v = if attr(head, "type") == Some("object") {
@@ -525,7 +609,11 @@ fn token_marked(d: &Dialect, answer: &str, covered: &[(usize, usize)]) -> Vec<(u
         let end = answer[i..].find(&close).map_or(answer.len(), |e| {
             let after = i + e + close.len();
             // its separator, as loosely as the model writes it
-            after + ["<|sep|>", "<|sep>"].iter().find(|s| answer[after..].starts_with(**s)).map_or(0, |s| s.len())
+            after
+                + ["<|sep|>", "<|sep>"]
+                    .iter()
+                    .find(|s| answer[after..].starts_with(**s))
+                    .map_or(0, |s| s.len())
         });
         at = end;
         if covered.iter().any(|(a, b)| i >= *a && i < *b) {
@@ -535,7 +623,10 @@ fn token_marked(d: &Dialect, answer: &str, covered: &[(usize, usize)]) -> Vec<(u
             let t = tokens(&answer[i..end]);
             match t.first() {
                 Some(Tok::Open(head)) => attr(head, "tool").and_then(|name| {
-                    marked_args(&t, 1).map(|(args, _)| Call { name: name.to_string(), arguments: Value::Object(args) })
+                    marked_args(&t, 1).map(|(args, _)| Call {
+                        name: name.to_string(),
+                        arguments: Value::Object(args),
+                    })
                 }),
                 _ => None,
             }
@@ -563,7 +654,9 @@ fn headless(d: &Dialect, answer: &str, covered: &[(usize, usize)]) -> Vec<(usize
     let mut whole: Vec<(usize, usize)> = covered.to_vec();
     let mut from = 0usize;
     while let Some(o) = answer[from..].find(g.call_open()).map(|o| o + from) {
-        let e = answer[o..].find(g.call_close()).map_or(answer.len(), |e| o + e + g.call_close().len());
+        let e = answer[o..]
+            .find(g.call_close())
+            .map_or(answer.len(), |e| o + e + g.call_close().len());
         whole.push((o, e));
         from = e.max(o + 1);
     }
@@ -577,9 +670,14 @@ fn headless(d: &Dialect, answer: &str, covered: &[(usize, usize)]) -> Vec<(usize
         // the run: parameters and white space, then the call's closer when it is there
         let (mut args, mut end, mut rest) = (Map::new(), i, &answer[i..]);
         while let Some(after) = rest.trim_start().strip_prefix(open) {
-            let Some((key, after)) = after.split_once(g.name_close()) else { break };
-            let Some((raw, after)) = after.split_once(close) else { break };
-            let v = serde_json::from_str::<Value>(raw).unwrap_or_else(|_| Value::String(raw.to_string()));
+            let Some((key, after)) = after.split_once(g.name_close()) else {
+                break;
+            };
+            let Some((raw, after)) = after.split_once(close) else {
+                break;
+            };
+            let v = serde_json::from_str::<Value>(raw)
+                .unwrap_or_else(|_| Value::String(raw.to_string()));
             args.insert(key.to_string(), v);
             end = answer.len() - after.len();
             rest = after;
@@ -590,7 +688,13 @@ fn headless(d: &Dialect, answer: &str, covered: &[(usize, usize)]) -> Vec<(usize
         at = end.max(i + open.len());
         let mut lines = pointed(g, answer, i, end, REPORT_NO_OPENER);
         if args.contains_key(g.key("routing")) && args.contains_key(g.key("payload")) {
-            lines.extend(rewrite(d, &Call { name: g.tool("send").into(), arguments: Value::Object(args) }));
+            lines.extend(rewrite(
+                d,
+                &Call {
+                    name: g.tool("send").into(),
+                    arguments: Value::Object(args),
+                },
+            ));
         }
         lines.push(crate::model_format::map::in_dialect(d, FORM));
         out.push((i, lines.join("\n")));
@@ -607,7 +711,10 @@ pub(crate) fn ran_reports(reports: Vec<String>, ran: usize) -> Vec<String> {
     let tail = if ran == 1 {
         include_str!("model_format/res/texts/hint_ran_one.txt").to_string()
     } else {
-        fill(include_str!("model_format/res/texts/hint_ran_many.txt"), &[("ran", &ran.to_string())])
+        fill(
+            include_str!("model_format/res/texts/hint_ran_many.txt"),
+            &[("ran", &ran.to_string())],
+        )
     };
     reports
         .into_iter()
@@ -636,7 +743,10 @@ pub fn check(answer: &str, ran: usize, d: &Dialect) -> Vec<String> {
         .collect();
     if total > MAX_REPORTS {
         if let Some(last) = reports.last_mut() {
-            last.push_str(&fill(include_str!("model_format/res/texts/hint_more.txt"), &[("n", &(total - MAX_REPORTS).to_string())]));
+            last.push_str(&fill(
+                include_str!("model_format/res/texts/hint_more.txt"),
+                &[("n", &(total - MAX_REPORTS).to_string())],
+            ));
         }
     }
     if ran > 0 {

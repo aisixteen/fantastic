@@ -214,9 +214,15 @@ async fn closed(kernel: &Arc<Kernel>, agent: &AgentId, tag: &str, big: usize) ->
 }
 
 async fn call(kernel: &Arc<Kernel>, target: &AgentId, payload: Value) -> Value {
-    let out = crate::tests::settled(kernel, fantastic_kernel::test_support::send_settled(kernel, vec![Item::new(target.clone(), payload)]))
-        .await
-        .remove(0);
+    let out = crate::tests::settled(
+        kernel,
+        fantastic_kernel::test_support::send_settled(
+            kernel,
+            vec![Item::new(target.clone(), payload)],
+        ),
+    )
+    .await
+    .remove(0);
     assert_eq!(out.status.as_str(), "completed", "{:?}", out.result);
     out.result
 }
@@ -226,8 +232,11 @@ async fn set(kernel: &Arc<Kernel>, agent: &AgentId, fields: Value) {
     for (k, v) in fields.as_object().unwrap() {
         p[k] = v.clone();
     }
-    let _ = fantastic_kernel::test_support::send_settled(kernel, vec![Item::new(AgentId::from("kernel_state"), p)])
-        .await;
+    let _ = fantastic_kernel::test_support::send_settled(
+        kernel,
+        vec![Item::new(AgentId::from("kernel_state"), p)],
+    )
+    .await;
 }
 
 /// Every row of the agent in its store, bookkeeping included.
@@ -614,13 +623,16 @@ async fn context_forget_include_cleared() {
     assert!(new.iter().all(|r| left.contains(r)));
     assert_eq!(out["pruned"], old.len(), "{out}");
     assert_eq!(kept["pruned"], 0, "{kept}");
-    let bad = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+    let bad = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
             backend.clone(),
             json!({"type": "context_forget", "include_cleared": "yes"}),
-        )])
-        .await
-        .remove(0)
-        .result;
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
     assert_eq!(bad["reason"], "bad_arg", "{bad}");
     assert_eq!(bad["arg"], "include_cleared", "{bad}");
 }
@@ -632,22 +644,43 @@ async fn context_forget_waits_for_a_running_pass() {
     let tmp = TempDir::new().unwrap();
     let (kernel, backend) = mk_kernel(&tmp, "fw").await;
     let s = script(&backend, vec![pass(DONE)], Duration::from_millis(400));
-    let _ = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(backend.clone(), json!({"type": "send", "client_id": "cli", "text": "go"}))])
-        .await;
-    assert!(crate::tests::until_passes(&s, 1).await, "the pass never reached the model");
+    let _ = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
+            backend.clone(),
+            json!({"type": "send", "client_id": "cli", "text": "go"}),
+        )],
+    )
+    .await;
+    assert!(
+        crate::tests::until_passes(&s, 1).await,
+        "the pass never reached the model"
+    );
     assert!(
         !s.requests.lock().unwrap().is_empty(),
         "the pass reached the model"
     );
-    let busy = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(backend.clone(), json!({"type": "context_forget"}))])
-        .await
-        .remove(0)
-        .result;
+    let busy = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
+            backend.clone(),
+            json!({"type": "context_forget"}),
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
     assert_eq!(busy["reason"], json!("locked"), "{busy}");
     assert!(crate::tests::settle(&kernel).await);
-    let out = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(backend.clone(), json!({"type": "context_forget"}))])
-        .await
-        .remove(0);
+    let out = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
+            backend.clone(),
+            json!({"type": "context_forget"}),
+        )],
+    )
+    .await
+    .remove(0);
     assert_eq!(out.status.as_str(), "completed", "{:?}", out.result);
     assert!(out.result["pruned"].as_i64().is_some());
 }
@@ -691,7 +724,9 @@ async fn folds_at_a_small_window_and_every_pass_answers() {
     // how-to moves the window with the block.
     let block = as_agent(backend.clone(), async {
         let me = crate::assembly::self_reflect(&backend, &kernel).await;
-        let rows = crate::memory::load_history(&backend, &kernel, false).await.unwrap_or_default();
+        let rows = crate::memory::load_history(&backend, &kernel, false)
+            .await
+            .unwrap_or_default();
         crate::assembly::refreshed(&backend, &kernel).await;
         crate::assembly::system_content(
             &backend,
@@ -755,11 +790,17 @@ async fn folds_at_a_small_window_and_every_pass_answers() {
             // to be quiet before each message, so every message has its own pass.
             crate::tests::settle(&kernel).await;
             s.passes.lock().unwrap().push_back(pass(reply));
-            let _ = crate::tests::settled(&kernel, fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
-                    backend,
-                    json!({"type": "send", "text": text, "client_id": "cell"}),
-                )]))
-                .await;
+            let _ = crate::tests::settled(
+                &kernel,
+                fantastic_kernel::test_support::send_settled(
+                    &kernel,
+                    vec![Item::new(
+                        backend,
+                        json!({"type": "send", "text": text, "client_id": "cell"}),
+                    )],
+                ),
+            )
+            .await;
         }
     };
     // EIGHT LONG PASSES, then on until a fold batch has made a recall due (the debounce
@@ -861,10 +902,9 @@ async fn summarize_fold_reports_an_unplaceable_span_before_it_summarizes() {
         kernel: &kernel,
         client_id: "cli",
     };
-    let out = as_agent(
-        backend.clone(),
-        async { crate::strategies::fold::summarize_fold(&ctx, &rows, &[0, 1]) },
-    )
+    let out = as_agent(backend.clone(), async {
+        crate::strategies::fold::summarize_fold(&ctx, &rows, &[0, 1])
+    })
     .await;
     match out {
         Err(crate::strategies::fold::FoldFail::Anchor(e)) => {

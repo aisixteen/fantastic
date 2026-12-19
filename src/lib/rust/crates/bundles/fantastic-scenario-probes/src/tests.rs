@@ -24,10 +24,7 @@ fn kernel() -> Arc<Kernel> {
         AgentId::from("kernel_state"),
         None,
         None,
-        json!({})
-            .as_object()
-            .cloned()
-            .unwrap(),
+        json!({}).as_object().cloned().unwrap(),
         std::env::temp_dir().join("fantastic-probe-tests"),
         true,
     );
@@ -662,5 +659,8 @@ fn every_schema_text_reaches_a_schema() {
             &record::vault::RECORD,
         ],
     );
-    assert!(unused.is_empty(), "keys in src/res/*.txt no schema uses: {unused:?}");
+    assert!(
+        unused.is_empty(),
+        "keys in src/res/*.txt no schema uses: {unused:?}"
+    );
 }

@@ -25,7 +25,12 @@ pub(crate) const VISIBLE: &[&str] = &["ts"];
 pub(crate) fn visible_of(attributes: &Value) -> Value {
     let kept: Map<String, Value> = attributes
         .as_object()
-        .map(|a| a.iter().filter(|(k, _)| VISIBLE.contains(&k.as_str())).map(|(k, v)| (k.clone(), v.clone())).collect())
+        .map(|a| {
+            a.iter()
+                .filter(|(k, _)| VISIBLE.contains(&k.as_str()))
+                .map(|(k, v)| (k.clone(), v.clone()))
+                .collect()
+        })
         .unwrap_or_default();
     Value::Object(kept)
 }
@@ -442,7 +447,10 @@ pub(crate) fn seed_used(rows: &[Value]) -> Option<crate::used::Used> {
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum PassCost {
     /// Priced from `entry`, the serving provider's price entry for the model.
-    Priced { cost: crate::prices::Cost, entry: Value },
+    Priced {
+        cost: crate::prices::Cost,
+        entry: Value,
+    },
     /// No entry for the model, or a count that needs a price the entry lacks.
     Unpriced,
 }
@@ -471,9 +479,14 @@ pub(crate) fn cost(
     };
     let priced = crate::prices::PriceBook::of(provider_meta)
         .prices_for(model)
-        .and_then(|p| crate::prices::cost_of(model, tally, crate::prices::Tally::default(), &p, defaults));
+        .and_then(|p| {
+            crate::prices::cost_of(model, tally, crate::prices::Tally::default(), &p, defaults)
+        });
     Some(match priced {
-        Some(cost) => PassCost::Priced { cost, entry: entry.clone() },
+        Some(cost) => PassCost::Priced {
+            cost,
+            entry: entry.clone(),
+        },
         None => PassCost::Unpriced,
     })
 }

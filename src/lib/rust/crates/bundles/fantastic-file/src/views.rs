@@ -11,8 +11,8 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use fantastic_bundle::quote_str;
-use fantastic_kernel::inbox::{InboxItem, InboxReceiver};
 use fantastic_kernel::declared::kernel::CreateAgent;
+use fantastic_kernel::inbox::{InboxItem, InboxReceiver};
 use fantastic_kernel::refusal as rf;
 use fantastic_kernel::{Agent, AgentId, DynVerb, Item, Kernel, Verb};
 use serde_json::{json, Map, Value};
@@ -40,7 +40,10 @@ pub(crate) fn js_string(s: &str) -> String {
 /// THE RENDERER of a view record (`view: file|folder`): the module for this view's kind
 /// and path; `None` for any other record of this bundle (a bridge is shown by its name).
 pub(crate) fn renderer(meta: &Map<String, Value>) -> Option<String> {
-    let kind = meta.get("view").and_then(Value::as_str).filter(|k| *k == FILE || *k == FOLDER)?;
+    let kind = meta
+        .get("view")
+        .and_then(Value::as_str)
+        .filter(|k| *k == FILE || *k == FOLDER)?;
     let path = meta.get("path").and_then(Value::as_str).unwrap_or("");
     Some(
         RENDERER_JS
@@ -69,13 +72,18 @@ pub(crate) fn ratatui(meta: &Map<String, Value>) -> String {
 
 fn plain(x: &str) -> String {
     let x = x.trim_start_matches("./").trim_matches('/');
-    if x == "." { String::new() } else { x.to_string() }
+    if x == "." {
+        String::new()
+    } else {
+        x.to_string()
+    }
 }
 
 /// Is bridge path `p` inside folder `own` (both the bridge's own, `.` its root)?
 fn within_folder(own: &str, p: &str) -> bool {
     let (own, p) = (plain(own), plain(p));
-    !p.split('/').any(|s| s == "..") && (own.is_empty() || p == own || p.starts_with(&format!("{own}/")))
+    !p.split('/').any(|s| s == "..")
+        && (own.is_empty() || p == own || p.starts_with(&format!("{own}/")))
 }
 
 /// Is bridge path `p` file `own` itself?
@@ -91,14 +99,21 @@ async fn forward_bridge(kernel: &Arc<Kernel>, bridge: &str, payload: Value) -> V
         Err(refused) => return refused,
     };
     let k = Arc::clone(kernel);
-    crate::call_or_now(kernel, Item::new(AgentId::from(bridge), payload), move |o| async move {
-        let status = if fantastic_kernel::is_refused(&o.result) {
-            fantastic_kernel::Status::Errored
-        } else {
-            fantastic_kernel::Status::Completed
-        };
-        k.settle_deferred(d.pid(), fantastic_kernel::Outcome::new(Some(d.pid()), status, o.result).with_body(o.body));
-    })
+    crate::call_or_now(
+        kernel,
+        Item::new(AgentId::from(bridge), payload),
+        move |o| async move {
+            let status = if fantastic_kernel::is_refused(&o.result) {
+                fantastic_kernel::Status::Errored
+            } else {
+                fantastic_kernel::Status::Completed
+            };
+            k.settle_deferred(
+                d.pid(),
+                fantastic_kernel::Outcome::new(Some(d.pid()), status, o.result).with_body(o.body),
+            );
+        },
+    )
     .await;
     Value::Null
 }
@@ -273,15 +288,22 @@ where
         Err(refused) => return refused,
     };
     let (k, b, v) = (Arc::clone(kernel), bridge.to_string(), verb.to_string());
-    crate::call_or_now(kernel, Item::new(AgentId::from(bridge), payload), move |o| async move {
-        let answer = then(bridge_reply(o, &b, &v)).await;
-        let status = if fantastic_kernel::is_refused(&answer) {
-            fantastic_kernel::Status::Errored
-        } else {
-            fantastic_kernel::Status::Completed
-        };
-        k.settle_deferred(d.pid(), fantastic_kernel::Outcome::new(Some(d.pid()), status, answer));
-    })
+    crate::call_or_now(
+        kernel,
+        Item::new(AgentId::from(bridge), payload),
+        move |o| async move {
+            let answer = then(bridge_reply(o, &b, &v)).await;
+            let status = if fantastic_kernel::is_refused(&answer) {
+                fantastic_kernel::Status::Errored
+            } else {
+                fantastic_kernel::Status::Completed
+            };
+            k.settle_deferred(
+                d.pid(),
+                fantastic_kernel::Outcome::new(Some(d.pid()), status, answer),
+            );
+        },
+    )
     .await;
     Value::Null
 }
@@ -290,10 +312,25 @@ where
 /// bridge as the view (its line on the bridge), and handed back with its body at
 /// `bytes`: this is how `GET /<view>/file/<path>` serves a folder. Nothing waits: the
 /// view's call defers, and the bridge's settle settles it.
-pub(crate) async fn read_stream(kernel: &Arc<Kernel>, id: &AgentId, a: &verbs::ReadStream) -> Value {
-    let meta = kernel.resolve_target(id.as_str()).map(|e| e.record().meta).unwrap_or_default();
-    let own = meta.get("path").and_then(Value::as_str).unwrap_or("").to_string();
-    let bridge = meta.get("bridge").and_then(Value::as_str).unwrap_or("").to_string();
+pub(crate) async fn read_stream(
+    kernel: &Arc<Kernel>,
+    id: &AgentId,
+    a: &verbs::ReadStream,
+) -> Value {
+    let meta = kernel
+        .resolve_target(id.as_str())
+        .map(|e| e.record().meta)
+        .unwrap_or_default();
+    let own = meta
+        .get("path")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    let bridge = meta
+        .get("bridge")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
     // the bridge's path, inside the folder
     if !within_folder(&own, &a.path) {
         return outside("read_stream", a.path.clone(), &own);
@@ -303,18 +340,26 @@ pub(crate) async fn read_stream(kernel: &Arc<Kernel>, id: &AgentId, a: &verbs::R
         Ok(d) => d,
         Err(refused) => return refused,
     };
-    let payload = json!({"type": "read_stream", "path": target, "offset": a.offset, "length": a.length});
+    let payload =
+        json!({"type": "read_stream", "path": target, "offset": a.offset, "length": a.length});
     let (k, b) = (Arc::clone(kernel), bridge.clone());
-    crate::call_or_now(kernel, Item::new(AgentId::from(bridge.as_str()), payload), move |o| async move {
-        let body = o.body.clone();
-        let answer = bridge_reply(o, &b, "read_stream");
-        let status = if fantastic_kernel::is_refused(&answer) {
-            fantastic_kernel::Status::Errored
-        } else {
-            fantastic_kernel::Status::Completed
-        };
-        k.settle_deferred(d.pid(), fantastic_kernel::Outcome::new(Some(d.pid()), status, answer).with_body(body));
-    })
+    crate::call_or_now(
+        kernel,
+        Item::new(AgentId::from(bridge.as_str()), payload),
+        move |o| async move {
+            let body = o.body.clone();
+            let answer = bridge_reply(o, &b, "read_stream");
+            let status = if fantastic_kernel::is_refused(&answer) {
+                fantastic_kernel::Status::Errored
+            } else {
+                fantastic_kernel::Status::Completed
+            };
+            k.settle_deferred(
+                d.pid(),
+                fantastic_kernel::Outcome::new(Some(d.pid()), status, answer).with_body(body),
+            );
+        },
+    )
     .await;
     Value::Null
 }
@@ -348,9 +393,7 @@ pub(crate) async fn open_view(
     let bid = bridge.id.0.clone();
     let existing = find_view(kernel, bridge, kind, path);
     if let Some(chosen) = chosen {
-        if let Some(held) = kernel.resolve_target(chosen)
-            .map(|a| a.record().meta)
-        {
+        if let Some(held) = kernel.resolve_target(chosen).map(|a| a.record().meta) {
             if !is_view_of(&held, &bid, kind, path) {
                 let mut r = rf::refusal(
                     rf::EXISTS,
@@ -414,7 +457,11 @@ pub(crate) async fn open_view(
         let answer = if made.get("error").is_some() {
             made
         } else {
-            let vid = made.get("id").and_then(Value::as_str).unwrap_or("").to_string();
+            let vid = made
+                .get("id")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string();
             json!({"id": vid, "kind": kind, "path": path, "created": true})
         };
         let status = if fantastic_kernel::is_refused(&answer) {
@@ -422,7 +469,10 @@ pub(crate) async fn open_view(
         } else {
             fantastic_kernel::Status::Completed
         };
-        k.settle_deferred(d.pid(), fantastic_kernel::Outcome::new(Some(d.pid()), status, answer));
+        k.settle_deferred(
+            d.pid(),
+            fantastic_kernel::Outcome::new(Some(d.pid()), status, answer),
+        );
     };
     let ack = kernel
         .call_for(&asker, item, move |out| async move {
@@ -492,7 +542,9 @@ pub(crate) fn deliver(kernel: &Arc<Kernel>, view: &str, payload: Value) -> bool 
             true
         }
         None => {
-            fantastic_kernel::elog!("  [file_bridge] view relay: {view:?} has no relay inbox; change dropped");
+            fantastic_kernel::elog!(
+                "  [file_bridge] view relay: {view:?} has no relay inbox; change dropped"
+            );
             false
         }
     }
@@ -505,7 +557,9 @@ pub(crate) fn relay_event(kind: &str, own: &str, ev: &Value) -> Option<Value> {
     let Some(raw) = raw.filter(|k| matches!(*k, "added" | "modified" | "deleted")) else {
         // The bridge reports added / modified / deleted, always. Anything else is a bug
         // upstream: dropped and logged, never relabelled as a change.
-        fantastic_kernel::elog!("  [file_bridge] view relay: dropped event with kind {raw:?} for {p:?}");
+        fantastic_kernel::elog!(
+            "  [file_bridge] view relay: dropped event with kind {raw:?} for {p:?}"
+        );
         return None;
     };
     if kind == FILE {
@@ -553,7 +607,13 @@ async fn watch(
     own: &str,
     bridge: &str,
 ) -> Value {
-    if relays.held.lock().expect("relays").relays.contains_key(&view.0) {
+    if relays
+        .held
+        .lock()
+        .expect("relays")
+        .relays
+        .contains_key(&view.0)
+    {
         return json!({"watching": own, "agent": view.0, "relayed": true});
     }
     let inbox = relay_inbox(&view.0);
@@ -637,7 +697,8 @@ pub(crate) async fn dispatch(
     call: verbs::Call,
 ) -> Value {
     use verbs::Call;
-    let meta = kernel.resolve_target(id.as_str())
+    let meta = kernel
+        .resolve_target(id.as_str())
         .map(|a| a.record().meta)
         .unwrap_or_default();
     let own = meta
@@ -652,7 +713,12 @@ pub(crate) async fn dispatch(
         .to_string();
     match (kind, call) {
         (_, Call::Reflect(_)) => {
-            let watching = relays.held.lock().expect("relays").relays.contains_key(&id.0);
+            let watching = relays
+                .held
+                .lock()
+                .expect("relays")
+                .relays
+                .contains_key(&id.0);
             reflect(kind, id, &meta, watching)
         }
         (FILE, Call::Read(a)) => match scope("read", FILE, &own, a.path.as_deref()) {
@@ -662,7 +728,14 @@ pub(crate) async fn dispatch(
                 body.insert("path".into(), json!(target));
                 body.insert("offset".into(), json!(a.offset));
                 body.insert("limit".into(), json!(a.limit));
-                send_bridge(kernel, &bridge, "read", fantastic_kernel::verbs::call("read", Value::Object(body)), |r| async { r }).await
+                send_bridge(
+                    kernel,
+                    &bridge,
+                    "read",
+                    fantastic_kernel::verbs::call("read", Value::Object(body)),
+                    |r| async { r },
+                )
+                .await
             }
         },
         (FILE, Call::Write(a)) => match scope("write", FILE, &own, a.path.as_deref()) {
@@ -676,7 +749,14 @@ pub(crate) async fn dispatch(
                 if let Some(m) = &a.if_match {
                     body.insert("if_match".into(), json!(m));
                 }
-                send_bridge(kernel, &bridge, "write", fantastic_kernel::verbs::call("write", Value::Object(body)), |r| async { r }).await
+                send_bridge(
+                    kernel,
+                    &bridge,
+                    "write",
+                    fantastic_kernel::verbs::call("write", Value::Object(body)),
+                    |r| async { r },
+                )
+                .await
             }
         },
         (FILE | FOLDER, Call::Dynamic(c)) if c.name == "watch" => {
@@ -698,21 +778,76 @@ pub(crate) async fn dispatch(
             if let Some(k) = c.args.as_object().and_then(|a| a.keys().next()) {
                 return rf::bad("kernel_reflect", k, "absent: kernel_reflect takes no field");
             }
-            send_bridge(kernel, "kernel", "reflect", json!({"type": "reflect", "detail": "full"}), |r| async { r }).await
+            send_bridge(
+                kernel,
+                "kernel",
+                "reflect",
+                json!({"type": "reflect", "detail": "full"}),
+                |r| async { r },
+            )
+            .await
         }
-        (FILE, Call::List(a)) => pass_on(kernel, kind, &own, &bridge, "list", json!({"path": a.path})).await,
+        (FILE, Call::List(a)) => {
+            pass_on(kernel, kind, &own, &bridge, "list", json!({"path": a.path})).await
+        }
         (FILE, Call::ReadStream(a)) => {
-            pass_on(kernel, kind, &own, &bridge, "read_stream", json!({"path": a.path, "offset": a.offset, "length": a.length})).await
+            pass_on(
+                kernel,
+                kind,
+                &own,
+                &bridge,
+                "read_stream",
+                json!({"path": a.path, "offset": a.offset, "length": a.length}),
+            )
+            .await
         }
         (FOLDER, Call::Read(a)) => {
-            pass_on(kernel, kind, &own, &bridge, "read", json!({"path": a.path, "offset": a.offset, "limit": a.limit})).await
+            pass_on(
+                kernel,
+                kind,
+                &own,
+                &bridge,
+                "read",
+                json!({"path": a.path, "offset": a.offset, "limit": a.limit}),
+            )
+            .await
         }
         (FOLDER, Call::Write(a)) => {
-            pass_on(kernel, kind, &own, &bridge, "write", json!({"path": a.path, "bytes": a.bytes, "if_match": a.if_match})).await
+            pass_on(
+                kernel,
+                kind,
+                &own,
+                &bridge,
+                "write",
+                json!({"path": a.path, "bytes": a.bytes, "if_match": a.if_match}),
+            )
+            .await
         }
-        (FILE | FOLDER, Call::Undo(a)) => pass_on(kernel, kind, &own, &bridge, "undo", json!({"path": a.path})).await,
-        (FILE | FOLDER, Call::WatchPath(a)) => pass_on(kernel, kind, &own, &bridge, "watch_path", json!({"path": a.path})).await,
-        (FILE | FOLDER, Call::UnwatchPath(a)) => pass_on(kernel, kind, &own, &bridge, "unwatch_path", json!({"path": a.path})).await,
+        (FILE | FOLDER, Call::Undo(a)) => {
+            pass_on(kernel, kind, &own, &bridge, "undo", json!({"path": a.path})).await
+        }
+        (FILE | FOLDER, Call::WatchPath(a)) => {
+            pass_on(
+                kernel,
+                kind,
+                &own,
+                &bridge,
+                "watch_path",
+                json!({"path": a.path}),
+            )
+            .await
+        }
+        (FILE | FOLDER, Call::UnwatchPath(a)) => {
+            pass_on(
+                kernel,
+                kind,
+                &own,
+                &bridge,
+                "unwatch_path",
+                json!({"path": a.path}),
+            )
+            .await
+        }
         (_, other) => {
             let verb = super::verb_name(&other);
             let mut v = rf::refusal(
@@ -727,7 +862,14 @@ pub(crate) async fn dispatch(
 
 /// The refusal of a path outside a view's reach.
 fn outside(ty: &str, path: String, own: &str) -> Value {
-    let mut v = rf::refusal(rf::UNAUTHORIZED, format!("{ty}: {} is outside this view's path {}", quote_str(&path), quote_str(own)));
+    let mut v = rf::refusal(
+        rf::UNAUTHORIZED,
+        format!(
+            "{ty}: {} is outside this view's path {}",
+            quote_str(&path),
+            quote_str(own)
+        ),
+    );
     rf::with(&mut v, "path", Value::String(path));
     v
 }
@@ -740,9 +882,25 @@ fn outside(ty: &str, path: String, own: &str) -> Value {
 /// drops only the caller's own hold: any path, so a retargeted view lets go of its old one.
 /// `args` are the verb's own (a `null` field is left out); the bridge's answer, its raw
 /// chunk included, is the view's.
-async fn pass_on(kernel: &Arc<Kernel>, kind: &str, own: &str, bridge: &str, ty: &str, args: Value) -> Value {
-    let path = args.get("path").and_then(Value::as_str).unwrap_or("").to_string();
-    let reaches = ty == "unwatch_path" || if kind == FOLDER { within_folder(own, &path) } else { ty == "list" || same(own, &path) };
+async fn pass_on(
+    kernel: &Arc<Kernel>,
+    kind: &str,
+    own: &str,
+    bridge: &str,
+    ty: &str,
+    args: Value,
+) -> Value {
+    let path = args
+        .get("path")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    let reaches = ty == "unwatch_path"
+        || if kind == FOLDER {
+            within_folder(own, &path)
+        } else {
+            ty == "list" || same(own, &path)
+        };
     if !reaches {
         return outside(ty, path, own);
     }

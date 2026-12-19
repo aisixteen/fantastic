@@ -142,14 +142,17 @@ async fn forward_get_to_a_connected_credential_store_is_recorded_as_secret() {
     assert_eq!(set.result["stored"], json!(true), "{}", set.result);
     let (ka, leg, events) = connected_caller(port, &web).await;
 
-    let out = fantastic_kernel::test_support::send_settled(&ka, vec![Item::new(
+    let out = fantastic_kernel::test_support::send_settled(
+        &ka,
+        vec![Item::new(
             AgentId::from(leg.as_str()),
             json!({"type": "forward", "target": "creds",
                    "payload": {"type": "get", "ref": REF, "host": "api.example.com"}}),
         )
-        .with_id("far-get-1")])
-        .await
-        .remove(0);
+        .with_id("far-get-1")],
+    )
+    .await
+    .remove(0);
     assert_eq!(
         out.result["fields"]["api_key"],
         json!(VALUE),
@@ -173,14 +176,17 @@ async fn forward_set_to_a_connected_credential_store_never_records_the_value_on_
     let (port, web, _ws) = serve_store(&kb).await;
     let (ka, leg, events) = connected_caller(port, &web).await;
 
-    let out = fantastic_kernel::test_support::send_settled(&ka, vec![Item::new(
+    let out = fantastic_kernel::test_support::send_settled(
+        &ka,
+        vec![Item::new(
             AgentId::from(leg.as_str()),
             json!({"type": "forward", "target": "creds",
                    "payload": {"type": "set", "ref": REF, "fields": {"api_key": VALUE}}}),
         )
-        .with_id("far-set-1")])
-        .await
-        .remove(0);
+        .with_id("far-set-1")],
+    )
+    .await
+    .remove(0);
     assert_eq!(out.result["stored"], json!(true), "{}", out.result);
 
     let kept = everything_kept(&ka, &events).await;
@@ -191,7 +197,12 @@ async fn forward_set_to_a_connected_credential_store_never_records_the_value_on_
     assert!(kept.contains("[secret]"), "{kept}");
     assert!(!kept.contains(VALUE), "the caller kept the value: {kept}");
     // B really stored it
-    let there = op(&kb, "creds", json!({"type": "get", "ref": REF, "host": "api.example.com"})).await;
+    let there = op(
+        &kb,
+        "creds",
+        json!({"type": "get", "ref": REF, "host": "api.example.com"}),
+    )
+    .await;
     assert_eq!(
         there.result["fields"]["api_key"],
         json!(VALUE),

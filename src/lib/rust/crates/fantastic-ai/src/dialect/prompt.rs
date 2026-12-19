@@ -16,10 +16,13 @@ use super::{env_for, mj, Source, DIALECTS};
 #[must_use]
 pub fn template_of(model: &str, call_form: Option<&str>) -> Option<&'static str> {
     let id = super::for_model(model, call_form).id;
-    DIALECTS.iter().find(|(i, _, _)| *i == id).and_then(|(_, _, src)| match src {
-        Source::Crate { template, .. } => Some(*template),
-        Source::Default | Source::Custom(_) => None,
-    })
+    DIALECTS
+        .iter()
+        .find(|(i, _, _)| *i == id)
+        .and_then(|(_, _, src)| match src {
+            Source::Crate { template, .. } => Some(*template),
+            Source::Default | Source::Custom(_) => None,
+        })
 }
 
 /// `messages` written with `model`'s bundled chat template, ending with the generation
@@ -32,13 +35,18 @@ pub fn template_of(model: &str, call_form: Option<&str>) -> Option<&'static str>
 /// refuses the conversation (its `raise_exception`).
 pub fn render(model: &str, call_form: Option<&str>, messages: &[Value]) -> Result<String, String> {
     let template = template_of(model, call_form).ok_or_else(|| {
-        format!("no chat template is bundled for model `{model}`: its calls are one of our own forms")
+        format!(
+            "no chat template is bundled for model `{model}`: its calls are one of our own forms"
+        )
     })?;
     let msgs: Vec<Value> = messages
         .iter()
         .map(|m| {
             let role = m.get("role").and_then(Value::as_str).unwrap_or("user");
-            let content = m.get("content").map(crate::helpers::shown).unwrap_or_default();
+            let content = m
+                .get("content")
+                .map(crate::helpers::shown)
+                .unwrap_or_default();
             serde_json::json!({"role": role, "content": content})
         })
         .collect();
@@ -51,8 +59,14 @@ pub fn render(model: &str, call_form: Option<&str>, messages: &[Value]) -> Resul
 /// The template environment of `template`, built once per process.
 fn env_of(template: &'static str) -> Arc<Environment<'static>> {
     static ENVS: OnceLock<Mutex<HashMap<usize, Arc<Environment<'static>>>>> = OnceLock::new();
-    let mut envs = ENVS.get_or_init(Mutex::default).lock().expect("template envs");
-    Arc::clone(envs.entry(template.as_ptr() as usize).or_insert_with(|| Arc::new(env_for(template))))
+    let mut envs = ENVS
+        .get_or_init(Mutex::default)
+        .lock()
+        .expect("template envs");
+    Arc::clone(
+        envs.entry(template.as_ptr() as usize)
+            .or_insert_with(|| Arc::new(env_for(template))),
+    )
 }
 
 #[cfg(test)]
@@ -62,7 +76,10 @@ mod tests {
 
     #[test]
     fn a_declared_model_renders_with_its_template_and_the_generation_prompt() {
-        let msgs = [json!({"role": "system", "content": "be brief"}), json!({"role": "user", "content": "hi"})];
+        let msgs = [
+            json!({"role": "system", "content": "be brief"}),
+            json!({"role": "user", "content": "hi"}),
+        ];
         let out = render("qwen3-8b", None, &msgs).expect("qwen3 renders");
         assert!(out.contains("be brief") && out.contains("hi"), "{out}");
         assert!(out.ends_with("<|im_start|>assistant\n"), "{out:?}");
@@ -71,14 +88,27 @@ mod tests {
     #[test]
     fn a_model_on_our_own_form_has_no_template() {
         assert_eq!(template_of("some-unknown-model", None), None);
-        assert_eq!(template_of("some-unknown-model", Some(super::super::XML_ID)), None);
-        let err = render("some-unknown-model", None, &[json!({"role": "user", "content": "hi"})]).unwrap_err();
+        assert_eq!(
+            template_of("some-unknown-model", Some(super::super::XML_ID)),
+            None
+        );
+        let err = render(
+            "some-unknown-model",
+            None,
+            &[json!({"role": "user", "content": "hi"})],
+        )
+        .unwrap_err();
         assert!(err.contains("no chat template"), "{err}");
     }
 
     #[test]
     fn a_non_string_content_is_its_json_text() {
-        let out = render("qwen3-8b", None, &[json!({"role": "user", "content": {"a": 1}})]).expect("renders");
+        let out = render(
+            "qwen3-8b",
+            None,
+            &[json!({"role": "user", "content": {"a": 1}})],
+        )
+        .expect("renders");
         assert!(out.contains("{\"a\":1}"), "{out}");
     }
 }

@@ -282,7 +282,12 @@ pub async fn resolve(
     // a pass's output budget is the chat's alone: never the provider's record
     rec.remove("max_tokens");
     let kept_key = kept_key(agent_id, &rec);
-    let kept = crate::shared(kernel).budgets.lock().expect("budgets poisoned").get(&kept_key).copied();
+    let kept = crate::shared(kernel)
+        .budgets
+        .lock()
+        .expect("budgets poisoned")
+        .get(&kept_key)
+        .copied();
     if chat_max.is_none() {
         if let Some(n) = kept {
             rec.insert("max_tokens".into(), json!(n));
@@ -342,7 +347,11 @@ pub async fn resolve(
     }
     let read_max = values.remove("max_tokens").and_then(|v| v.as_i64());
     if let Some(n) = read_max {
-        crate::shared(kernel).budgets.lock().expect("budgets poisoned").insert(kept_key, n);
+        crate::shared(kernel)
+            .budgets
+            .lock()
+            .expect("budgets poisoned")
+            .insert(kept_key, n);
     }
     let budget = match chat_max {
         Some(c) => Some(capped(c, read_max)),
@@ -350,5 +359,3 @@ pub async fn resolve(
     };
     Ok((budget, values))
 }
-
-

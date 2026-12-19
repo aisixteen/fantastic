@@ -585,13 +585,7 @@ async fn edit(
     };
     let keys: Vec<String> = plan.iter().map(|e| key_of(&e.path)).collect();
     let _held = st.hold(bridge, &keys).await;
-    edit_txn(
-        st,
-        bridge,
-        root,
-        plan,
-        a.dry_run,
-    )
+    edit_txn(st, bridge, root, plan, a.dry_run)
 }
 
 /// The locked half of `edit`: verify every hunk against the CURRENT document

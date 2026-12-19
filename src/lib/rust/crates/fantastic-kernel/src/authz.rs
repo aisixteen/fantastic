@@ -34,9 +34,9 @@
 
 mod line;
 pub use line::{parse_can, Level, Line, Target, What};
-pub(crate) mod solver;
 pub(crate) mod compiled;
 pub(crate) mod glue;
+pub(crate) mod solver;
 
 #[cfg(test)]
 mod tests;

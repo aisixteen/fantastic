@@ -230,7 +230,11 @@ impl RatatuiView {
 
     pub(crate) fn check(&self) -> Result<(), String> {
         if self.layout.constraints.len() != self.blocks.len() {
-            return Err(format!("ratatui view: layout has {} constraints for {} blocks", self.layout.constraints.len(), self.blocks.len()));
+            return Err(format!(
+                "ratatui view: layout has {} constraints for {} blocks",
+                self.layout.constraints.len(),
+                self.blocks.len()
+            ));
         }
         let mut seen = HashSet::new();
         for b in &self.blocks {
@@ -252,18 +256,29 @@ impl RatatuiView {
                 if !self.on.values().any(|ids| ids.iter().any(maps)) {
                     return Err(format!("ratatui view: block `{}` appends `{}` text, and no `on` entry names it to empty it", b.id, a.event));
                 }
-                if self.on.get(&a.event).is_some_and(|ids| ids.iter().any(maps)) || self.on.get("*").is_some_and(|ids| ids.iter().any(maps)) {
+                if self
+                    .on
+                    .get(&a.event)
+                    .is_some_and(|ids| ids.iter().any(maps))
+                    || self.on.get("*").is_some_and(|ids| ids.iter().any(maps))
+                {
                     return Err(format!("ratatui view: block `{}` appends `{}` text, and `on` empties it on that same event", b.id, a.event));
                 }
             }
             if let Some(into) = b.enter.as_ref().and_then(|e| e.into.as_ref()) {
                 if !seen.contains(into.as_str()) {
-                    return Err(format!("ratatui view: block `{}` enter.into names no block `{into}`", b.id));
+                    return Err(format!(
+                        "ratatui view: block `{}` enter.into names no block `{into}`",
+                        b.id
+                    ));
                 }
             }
             if let Some(into) = b.input.as_ref().and_then(|i| i.into.as_ref()) {
                 if !seen.contains(into.as_str()) {
-                    return Err(format!("ratatui view: block `{}` input.into names no block `{into}`", b.id));
+                    return Err(format!(
+                        "ratatui view: block `{}` input.into names no block `{into}`",
+                        b.id
+                    ));
                 }
             }
         }
@@ -274,7 +289,12 @@ impl RatatuiView {
 impl RatatuiBlock {
     fn check(&self) -> Result<(), String> {
         let id = &self.id;
-        let bad = |why: &str| Err(format!("ratatui view: block `{id}` ({:?}): {why}", self.widget));
+        let bad = |why: &str| {
+            Err(format!(
+                "ratatui view: block `{id}` ({:?}): {why}",
+                self.widget
+            ))
+        };
         match self.widget {
             Widget::Table => {
                 match (&self.rows, &self.columns, &self.fields) {
@@ -282,7 +302,16 @@ impl RatatuiBlock {
                     (None, None, Some(f)) if !f.is_empty() => {}
                     _ => return bad("needs `rows` with `columns`, or `fields`, and not both"),
                 }
-                if self.items.is_some() || self.item.is_some() || self.lines.is_some() || self.ratio.is_some() || self.value.is_some() || self.max.is_some() || self.label.is_some() || self.input.is_some() || self.append.is_some() {
+                if self.items.is_some()
+                    || self.item.is_some()
+                    || self.lines.is_some()
+                    || self.ratio.is_some()
+                    || self.value.is_some()
+                    || self.max.is_some()
+                    || self.label.is_some()
+                    || self.input.is_some()
+                    || self.append.is_some()
+                {
                     return bad("holds a key of another widget");
                 }
             }
@@ -290,7 +319,17 @@ impl RatatuiBlock {
                 if self.items.is_none() || self.item.is_none() {
                     return bad("needs `items` and `item`");
                 }
-                if self.rows.is_some() || self.columns.is_some() || self.fields.is_some() || self.lines.is_some() || self.ratio.is_some() || self.value.is_some() || self.max.is_some() || self.label.is_some() || self.input.is_some() || self.append.is_some() {
+                if self.rows.is_some()
+                    || self.columns.is_some()
+                    || self.fields.is_some()
+                    || self.lines.is_some()
+                    || self.ratio.is_some()
+                    || self.value.is_some()
+                    || self.max.is_some()
+                    || self.label.is_some()
+                    || self.input.is_some()
+                    || self.append.is_some()
+                {
                     return bad("holds a key of another widget");
                 }
             }
@@ -298,7 +337,17 @@ impl RatatuiBlock {
                 if self.lines.is_none() && self.input.is_none() && self.append.is_none() {
                     return bad("needs `lines`, `input` or `append`");
                 }
-                if self.rows.is_some() || self.columns.is_some() || self.fields.is_some() || self.items.is_some() || self.item.is_some() || self.ratio.is_some() || self.value.is_some() || self.max.is_some() || self.label.is_some() || self.enter.is_some() {
+                if self.rows.is_some()
+                    || self.columns.is_some()
+                    || self.fields.is_some()
+                    || self.items.is_some()
+                    || self.item.is_some()
+                    || self.ratio.is_some()
+                    || self.value.is_some()
+                    || self.max.is_some()
+                    || self.label.is_some()
+                    || self.enter.is_some()
+                {
                     return bad("holds a key of another widget");
                 }
             }
@@ -308,10 +357,26 @@ impl RatatuiBlock {
                 if !by_ratio && !by_share {
                     return bad("needs `ratio` alone, or `value` with `max`, and not both");
                 }
-                if self.label.iter().flatten().any(|s| s.style.is_some() || s.style_of.is_some()) {
-                    return bad("a label span takes no `style` or `style_of` (the label is one text)");
+                if self
+                    .label
+                    .iter()
+                    .flatten()
+                    .any(|s| s.style.is_some() || s.style_of.is_some())
+                {
+                    return bad(
+                        "a label span takes no `style` or `style_of` (the label is one text)",
+                    );
                 }
-                if self.rows.is_some() || self.columns.is_some() || self.fields.is_some() || self.items.is_some() || self.item.is_some() || self.lines.is_some() || self.enter.is_some() || self.input.is_some() || self.append.is_some() {
+                if self.rows.is_some()
+                    || self.columns.is_some()
+                    || self.fields.is_some()
+                    || self.items.is_some()
+                    || self.item.is_some()
+                    || self.lines.is_some()
+                    || self.enter.is_some()
+                    || self.input.is_some()
+                    || self.append.is_some()
+                {
                     return bad("holds a key of another widget");
                 }
             }
@@ -326,6 +391,8 @@ impl RatatuiBlock {
 
     fn spans(&self) -> impl Iterator<Item = &RatatuiSpan> {
         let lines = self.lines.iter().flatten().flatten();
-        lines.chain(self.item.iter().flatten()).chain(self.label.iter().flatten())
+        lines
+            .chain(self.item.iter().flatten())
+            .chain(self.label.iter().flatten())
     }
 }

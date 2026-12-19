@@ -8,16 +8,21 @@ const DONE: &str = r#"{"name":"done","arguments":{}}"#;
 
 /// A pass that says the same line again and again and never ends: only a live cut ends it.
 fn looping() -> Vec<ScriptEvent> {
-    let mut v: Vec<ScriptEvent> = (0..400).map(|_| ScriptEvent::Token("I'll call.\n\n".to_string())).collect();
+    let mut v: Vec<ScriptEvent> = (0..400)
+        .map(|_| ScriptEvent::Token("I'll call.\n\n".to_string()))
+        .collect();
     v.push(ScriptEvent::Hang);
     v
 }
 
 async fn set_check(kernel: &Arc<Kernel>, agent: &AgentId, check: Value) {
-    let r = fantastic_kernel::test_support::send_settled(kernel, vec![Item::new(
-        AgentId::from("kernel_state"),
-        json!({"type": "update_agent", "id": agent.as_str(), "repeat_check": check}),
-    )])
+    let r = fantastic_kernel::test_support::send_settled(
+        kernel,
+        vec![Item::new(
+            AgentId::from("kernel_state"),
+            json!({"type": "update_agent", "id": agent.as_str(), "repeat_check": check}),
+        )],
+    )
     .await
     .remove(0)
     .result;
@@ -25,10 +30,13 @@ async fn set_check(kernel: &Arc<Kernel>, agent: &AgentId, check: Value) {
 }
 
 async fn say(kernel: &Arc<Kernel>, agent: &AgentId, text: &str) {
-    let _ = fantastic_kernel::test_support::send_settled(kernel, vec![Item::new(
-        agent.clone(),
-        json!({"type": "send", "text": text, "client_id": "t"}),
-    )])
+    let _ = fantastic_kernel::test_support::send_settled(
+        kernel,
+        vec![Item::new(
+            agent.clone(),
+            json!({"type": "send", "text": text, "client_id": "t"}),
+        )],
+    )
     .await;
 }
 
@@ -44,11 +52,27 @@ async fn a_looping_answer_is_dropped_and_asked_again_like_a_wrong_call() {
     assert_eq!(s.passes_served(), 2, "the dropped pass, then the re-ask");
     let second = s.request_messages(1);
     let n = second.len();
-    assert_eq!(second[n - 2]["role"], json!("assistant"), "the answer goes back: {second:?}");
-    assert!(second[n - 2]["content"].as_str().unwrap().contains("I'll call."), "{second:?}");
+    assert_eq!(
+        second[n - 2]["role"],
+        json!("assistant"),
+        "the answer goes back: {second:?}"
+    );
+    assert!(
+        second[n - 2]["content"]
+            .as_str()
+            .unwrap()
+            .contains("I'll call."),
+        "{second:?}"
+    );
     let note = second[n - 1]["content"].as_str().unwrap();
-    assert!(note.contains("repeated \"I'll call."), "the note says what is wrong: {note}");
-    assert!(note.contains("a call written in your answer is the call"), "{note}");
+    assert!(
+        note.contains("repeated \"I'll call."),
+        "the note says what is wrong: {note}"
+    );
+    assert!(
+        note.contains("a call written in your answer is the call"),
+        "{note}"
+    );
 }
 
 /// `max_loops` looping answers in a row fail the pass with an error; the loops are asked
@@ -63,7 +87,11 @@ async fn max_loops_in_a_row_fail_the_pass() {
         let s = script(&a, passes, Duration::ZERO);
         say(&kernel, &a, "go").await;
         assert!(settle(&kernel).await, "the agent never went quiet");
-        assert_eq!(s.passes_served(), max, "max {max}: asked until the last loop, then failed");
+        assert_eq!(
+            s.passes_served(),
+            max,
+            "max {max}: asked until the last loop, then failed"
+        );
         let rows = fantastic_kernel::test_support::as_agent(
             a.clone(),
             crate::memory::store_call(&a, &kernel, json!({"type": "read"})),
@@ -71,7 +99,12 @@ async fn max_loops_in_a_row_fail_the_pass() {
         .await
         .unwrap();
         let all = Value::Object(rows).to_string();
-        assert!(all.contains(&format!("repeat_check: {max} answers in a row repeated themselves")), "max {max}: {all}");
+        assert!(
+            all.contains(&format!(
+                "repeat_check: {max} answers in a row repeated themselves"
+            )),
+            "max {max}: {all}"
+        );
     }
 }
 
@@ -93,7 +126,12 @@ async fn three_loops_by_default() {
 async fn a_model_entry_overrides_all_models() {
     let tmp = TempDir::new().unwrap();
     let (kernel, a) = mk_kernel(&tmp, "repeat_override").await;
-    set_check(&kernel, &a, json!({"all_models": {}, "test-model": {"repeats": 0}})).await;
+    set_check(
+        &kernel,
+        &a,
+        json!({"all_models": {}, "test-model": {"repeats": 0}}),
+    )
+    .await;
     let text = "I'll call.\n\n".repeat(400) + DONE;
     let s = script(&a, vec![pass(&text)], Duration::ZERO);
     say(&kernel, &a, "go").await;

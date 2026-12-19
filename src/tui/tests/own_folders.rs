@@ -30,7 +30,16 @@ async fn boot(name: &str) -> (PathBuf, Arc<Kernel>) {
     let d = folder(name);
     assert_eq!(seed_dir_with(&d.join(".fantastic"), &[CHAT]), Ok(true));
     std::env::set_current_dir(&d).unwrap();
-    let k = booted(&d.join(".fantastic"), &d, &[], None, None, fantastic_tui::done(|()| async {})).await.expect("boots");
+    let k = booted(
+        &d.join(".fantastic"),
+        &d,
+        &[],
+        None,
+        None,
+        fantastic_tui::done(|()| async {}),
+    )
+    .await
+    .expect("boots");
     (d, k)
 }
 
@@ -61,11 +70,18 @@ async fn the_prompt_file_is_a_view_of_the_store() {
     let (d, k) = boot("prompt").await;
     let state = d.join(".fantastic");
     until_file(&state.join("prompt.md")).await;
-    let text = std::fs::read_to_string(state.join("prompt.md")).expect("seeded at the state folder's top");
+    let text =
+        std::fs::read_to_string(state.join("prompt.md")).expect("seeded at the state folder's top");
     assert!(text.starts_with("{self}\n\n{howto}"), "{text}");
     assert_eq!(meta(&k, "prompt_file", "view"), Some(Value::from("file")));
-    assert_eq!(meta(&k, "prompt_file", "bridge"), Some(Value::from("store")));
-    assert_eq!(meta(&k, "prompt_file", "path"), Some(Value::from("prompt.md")));
+    assert_eq!(
+        meta(&k, "prompt_file", "bridge"),
+        Some(Value::from("store"))
+    );
+    assert_eq!(
+        meta(&k, "prompt_file", "path"),
+        Some(Value::from("prompt.md"))
+    );
     stop_kernel(&k, fantastic_kernel::kernel::QUIET_TIMEOUT).await;
     std::env::set_current_dir(std::env::temp_dir()).unwrap();
     let _ = std::fs::remove_dir_all(&d);
@@ -128,7 +144,16 @@ async fn the_readme_names_the_live_paths_and_is_rewritten_each_boot() {
     }
     stop_kernel(&k, fantastic_kernel::kernel::QUIET_TIMEOUT).await;
     std::fs::write(&readme, "x").unwrap();
-    let k = booted(&d.join(".fantastic"), &d, &[], None, None, fantastic_tui::done(|()| async {})).await.expect("boots again");
+    let k = booted(
+        &d.join(".fantastic"),
+        &d,
+        &[],
+        None,
+        None,
+        fantastic_tui::done(|()| async {}),
+    )
+    .await
+    .expect("boots again");
     for _ in 0..3000 {
         if std::fs::read_to_string(&readme).is_ok_and(|t| t != "x") {
             break;
@@ -146,7 +171,10 @@ async fn the_readme_names_the_live_paths_and_is_rewritten_each_boot() {
 }
 
 async fn call(k: &Arc<Kernel>, to: &str, payload: Value) -> Value {
-    fantastic_kernel::test_support::send_settled(k, vec![Item::new(AgentId::from(to), payload)]).await.remove(0).result
+    fantastic_kernel::test_support::send_settled(k, vec![Item::new(AgentId::from(to), payload)])
+        .await
+        .remove(0)
+        .result
 }
 
 /// State `<tmp>/s` and work `<tmp>/w`, apart: seeded and booted in-process.
@@ -158,7 +186,16 @@ async fn boot_far(name: &str) -> (PathBuf, PathBuf, PathBuf, Arc<Kernel>) {
     std::fs::create_dir_all(&work).unwrap();
     std::fs::write(work.join("in_work.txt"), "x").unwrap();
     assert_eq!(seed_dir_with(&state, &[]), Ok(true));
-    let k = booted(&state, &work, &[], None, None, fantastic_tui::done(|()| async {})).await.expect("boots");
+    let k = booted(
+        &state,
+        &work,
+        &[],
+        None,
+        None,
+        fantastic_tui::done(|()| async {}),
+    )
+    .await
+    .expect("boots");
     (t, state, work, k)
 }
 
@@ -169,7 +206,10 @@ async fn the_first_boot_records_the_workdir_and_the_kernel_reports_it() {
     assert_eq!(k.work_dir().unwrap(), work);
     assert_eq!(k.state_dir().unwrap(), state);
     let root = k.root().unwrap().id.0.clone();
-    assert_eq!(meta(&k, &root, "workdir"), Some(Value::from(work.display().to_string())));
+    assert_eq!(
+        meta(&k, &root, "workdir"),
+        Some(Value::from(work.display().to_string()))
+    );
     stop_kernel(&k, fantastic_kernel::kernel::QUIET_TIMEOUT).await;
     let recorded = std::fs::read_to_string(state.join("agent.yaml")).unwrap();
     assert!(recorded.contains("workdir:"), "{recorded}");
@@ -182,20 +222,33 @@ async fn exec_and_files_resolve_against_a_workdir_far_from_the_state() {
     let (t, _state, work, k) = boot_far("workdir_far").await;
     // the seeded bridge exposes nothing (its `allow` holds no `.` entry): the operator
     // exposes the work folder, which here holds no state
-    let allowed = call(&k, "kernel", json!({"type": "update_agent", "id": "files", "allow": ["."]})).await;
+    let allowed = call(
+        &k,
+        "kernel",
+        json!({"type": "update_agent", "id": "files", "allow": ["."]}),
+    )
+    .await;
     assert!(allowed.get("error").is_none(), "{allowed}");
     let listed = call(&k, "files", json!({"type": "list", "path": "."})).await;
     let names: Vec<&str> = listed["files"]
         .as_array()
         .map(|f| f.iter().filter_map(|e| e["name"].as_str()).collect())
         .unwrap_or_default();
-    assert!(names.contains(&"in_work.txt"), "the files bridge lists the work folder: {listed}");
-    assert!(!names.contains(&"agent.yaml"), "not the state folder: {listed}");
+    assert!(
+        names.contains(&"in_work.txt"),
+        "the files bridge lists the work folder: {listed}"
+    );
+    assert!(
+        !names.contains(&"agent.yaml"),
+        "not the state folder: {listed}"
+    );
     #[cfg(unix)]
     {
         let r = call(&k, "exec", json!({"type": "run", "command": "pwd"})).await;
         let want = std::fs::canonicalize(&work).unwrap().display().to_string();
-        let ran_there = r["lines"].as_array().is_some_and(|l| l.iter().any(|row| row["line"].as_str() == Some(&want)));
+        let ran_there = r["lines"]
+            .as_array()
+            .is_some_and(|l| l.iter().any(|row| row["line"].as_str() == Some(&want)));
         assert!(ran_there, "exec cwd `.` runs in the work folder: {r}");
     }
     stop_kernel(&k, fantastic_kernel::kernel::QUIET_TIMEOUT).await;
@@ -213,9 +266,14 @@ async fn booted(
     served: fantastic_tui::Done<()>,
 ) -> Result<std::sync::Arc<fantastic_kernel::Kernel>, String> {
     let (tx, rx) = tokio::sync::oneshot::channel();
-    let started = fantastic_tui::done(move |r: Result<std::sync::Arc<fantastic_kernel::Kernel>, String>| async move {
-        let _ = tx.send(r);
-    });
+    let started = fantastic_tui::done(
+        move |r: Result<std::sync::Arc<fantastic_kernel::Kernel>, String>| async move {
+            let _ = tx.send(r);
+        },
+    );
     boot_kernel(state, work, extras, port, bind, started, served).await;
-    tokio::time::timeout(std::time::Duration::from_secs(120), rx).await.expect("started (hang guard)").expect("started once")
+    tokio::time::timeout(std::time::Duration::from_secs(120), rx)
+        .await
+        .expect("started (hang guard)")
+        .expect("started once")
 }

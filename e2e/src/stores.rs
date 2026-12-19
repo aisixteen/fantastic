@@ -36,7 +36,10 @@ pub fn env_refs() -> Vec<(String, String, String)> {
     KEYED
         .iter()
         .filter_map(|(r, var, ep)| {
-            std::env::var(ep).ok().filter(|v| !v.is_empty()).map(|e| ((*r).to_string(), (*var).to_string(), e))
+            std::env::var(ep)
+                .ok()
+                .filter(|v| !v.is_empty())
+                .map(|e| ((*r).to_string(), (*var).to_string(), e))
         })
         .collect()
 }
@@ -46,7 +49,10 @@ pub fn env_refs() -> Vec<(String, String, String)> {
 pub fn creds_record(parent_id: &str, refs: &[(String, String, String)]) -> Value {
     let mut m = Map::new();
     for (r, var, endpoint) in refs {
-        m.insert(r.clone(), json!({"host": endpoint, "env": {"api_key": var}}));
+        m.insert(
+            r.clone(),
+            json!({"host": endpoint, "env": {"api_key": var}}),
+        );
     }
     json!({"id": CREDS, "handler_module": "credential_store.tools", "parent_id": parent_id,
            "backend": "env", "refs": m})
@@ -64,8 +70,14 @@ mod tests {
 
     #[test]
     fn a_creds_record_names_refs_not_values() {
-        let r = creds_record("rest", &[("vllm".into(), "VLLM_API_KEY".into(), "http://h:1/v1".into())]);
-        assert_eq!(r["refs"]["vllm"], json!({"host": "http://h:1/v1", "env": {"api_key": "VLLM_API_KEY"}}));
+        let r = creds_record(
+            "rest",
+            &[("vllm".into(), "VLLM_API_KEY".into(), "http://h:1/v1".into())],
+        );
+        assert_eq!(
+            r["refs"]["vllm"],
+            json!({"host": "http://h:1/v1", "env": {"api_key": "VLLM_API_KEY"}})
+        );
         assert_eq!(r["backend"], "env");
         assert_eq!(memory_record("rest")["handler_module"], "ram_store.tools");
     }

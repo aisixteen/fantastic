@@ -14,10 +14,10 @@ use ratatui::Frame;
 use serde_json::Value;
 
 use crate::app::{App, Focus};
-use fantastic_host::model::AgentId;
 use crate::theme;
 use crate::ui::left::agents::side::{rail_row_at, rail_y, tile_colour, TILE_H};
 use crate::ui::left::sidebar::{parts_of, Part};
+use fantastic_host::model::AgentId;
 
 /// The column's width, its border included: a 5-cell tile, its left mark, a gap.
 pub const KERNELS_W: u16 = 9;
@@ -35,7 +35,10 @@ pub struct KernelRow {
 /// A name's mark: the initials of its first two words, or its first two letters.
 #[must_use]
 pub fn mark_of(name: &str) -> String {
-    let words: Vec<&str> = name.split(|c: char| !c.is_ascii_alphanumeric()).filter(|w| !w.is_empty()).collect();
+    let words: Vec<&str> = name
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .collect();
     let m: String = match words.as_slice() {
         [a, b, ..] => a.chars().take(1).chain(b.chars().take(1)).collect(),
         [a] => a.chars().take(2).collect(),
@@ -49,11 +52,32 @@ pub fn mark_of(name: &str) -> String {
 #[must_use]
 pub fn rows(reflect: Option<&Value>) -> Vec<KernelRow> {
     let mut out: Vec<KernelRow> = Vec::new();
-    for k in reflect.and_then(|r| r.get("kernels")).and_then(Value::as_array).into_iter().flatten() {
-        let s = |f: &str| k.get(f).and_then(Value::as_str).unwrap_or_default().to_string();
+    for k in reflect
+        .and_then(|r| r.get("kernels"))
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        let s = |f: &str| {
+            k.get(f)
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string()
+        };
         if k.get("here").and_then(Value::as_bool) == Some(true) {
-            let name = Some(s("name")).filter(|n| !n.is_empty()).unwrap_or_else(|| "this kernel".to_string());
-            out.insert(0, KernelRow { guid: s("guid"), mark: mark_of(&name), name, here: true, via: String::new() });
+            let name = Some(s("name"))
+                .filter(|n| !n.is_empty())
+                .unwrap_or_else(|| "this kernel".to_string());
+            out.insert(
+                0,
+                KernelRow {
+                    guid: s("guid"),
+                    mark: mark_of(&name),
+                    name,
+                    here: true,
+                    via: String::new(),
+                },
+            );
             continue;
         }
         let guid = s("guid");
@@ -61,7 +85,13 @@ pub fn rows(reflect: Option<&Value>) -> Vec<KernelRow> {
             continue;
         }
         let name: String = guid.chars().take(6).collect();
-        out.push(KernelRow { mark: mark_of(&name), name, guid, here: false, via: s("via") });
+        out.push(KernelRow {
+            mark: mark_of(&name),
+            name,
+            guid,
+            here: false,
+            via: s("via"),
+        });
     }
     out
 }
@@ -124,20 +154,39 @@ pub fn click(app: &mut App, area: Rect, y: u16) {
 #[must_use]
 pub fn row_at(n: usize, sel: usize, area: Rect, y: u16) -> Option<usize> {
     // the column's own border row is no tile
-    (y >= area.y).then(|| rail_row_at(n, sel, area, y)).flatten()
+    (y >= area.y)
+        .then(|| rail_row_at(n, sel, area, y))
+        .flatten()
 }
 
 /// The column: one tile per kernel; the selected one marked while the column has the focus.
 pub fn render(buf: &mut Buffer, area: Rect, rows: &[KernelRow], sel: usize, focused: bool) {
     let fit = (area.height.saturating_sub(1) / TILE_H) as usize;
-    let top = if sel >= fit && fit > 0 { sel + 1 - fit } else { 0 };
+    let top = if sel >= fit && fit > 0 {
+        sel + 1 - fit
+    } else {
+        0
+    };
     let x = area.x + 1;
     for (slot, (i, k)) in rows.iter().enumerate().skip(top).take(fit).enumerate() {
         let y = area.y + rail_y(slot);
-        let colour = if k.here { theme::ACCENT } else { tile_colour(&k.guid) };
+        let colour = if k.here {
+            theme::ACCENT
+        } else {
+            tile_colour(&k.guid)
+        };
         put(buf, x, y, "▄▄▄▄▄", Style::default().fg(colour));
         put(buf, x, y + 1, "     ", Style::default().bg(colour));
-        put(buf, x + 1, y + 1, &k.mark, Style::default().fg(theme::FG).bg(colour).add_modifier(Modifier::BOLD));
+        put(
+            buf,
+            x + 1,
+            y + 1,
+            &k.mark,
+            Style::default()
+                .fg(theme::FG)
+                .bg(colour)
+                .add_modifier(Modifier::BOLD),
+        );
         put(buf, x, y + 2, "▀▀▀▀▀", Style::default().fg(colour));
         if focused && i == sel {
             let mark = Style::default().fg(theme::ACCENT_HI);
@@ -172,14 +221,34 @@ mod tests {
         assert_eq!(
             rows,
             vec![
-                KernelRow { guid: "abc".into(), name: "demo".into(), mark: "DE".into(), here: true, via: String::new() },
-                KernelRow { guid: "99aabbccdd".into(), name: "99aabb".into(), mark: "99".into(), here: false, via: "canvas_ws".into() },
+                KernelRow {
+                    guid: "abc".into(),
+                    name: "demo".into(),
+                    mark: "DE".into(),
+                    here: true,
+                    via: String::new()
+                },
+                KernelRow {
+                    guid: "99aabbccdd".into(),
+                    name: "99aabb".into(),
+                    mark: "99".into(),
+                    here: false,
+                    via: "canvas_ws".into()
+                },
             ]
         );
-        assert_eq!(mark_of("launch-week"), "LW", "several words: their initials");
+        assert_eq!(
+            mark_of("launch-week"),
+            "LW",
+            "several words: their initials"
+        );
         assert_eq!(mark_of(""), "?");
         assert!(super::rows(None).is_empty(), "not read yet: no rows");
-        assert_eq!(super::rows(Some(&json!({"kernels": [{"here": true}]})))[0].name, "this kernel", "a root with no name");
+        assert_eq!(
+            super::rows(Some(&json!({"kernels": [{"here": true}]})))[0].name,
+            "this kernel",
+            "a root with no name"
+        );
     }
 
     fn cell(buf: &Buffer, x: u16, y: u16) -> String {
@@ -188,36 +257,80 @@ mod tests {
 
     #[test]
     fn each_kernel_is_a_tile_this_one_marked_and_the_selection_shown_only_with_the_focus() {
-        let rows = rows(Some(&json!({"kernels": [{"guid": "abc", "name": "demo", "here": true}, {"guid": "99aabbccdd", "via": "ws"}]})));
+        let rows = rows(Some(
+            &json!({"kernels": [{"guid": "abc", "name": "demo", "here": true}, {"guid": "99aabbccdd", "via": "ws"}]}),
+        ));
         let area = Rect::new(0, 0, KERNELS_W - 2, 12);
         let mut buf = Buffer::empty(area);
         render(&mut buf, area, &rows, 1, false);
-        assert_eq!(format!("{}{}", cell(&buf, 2, rail_y(0) + 1), cell(&buf, 3, rail_y(0) + 1)), "DE");
-        assert_eq!(format!("{}{}", cell(&buf, 2, rail_y(1) + 1), cell(&buf, 3, rail_y(1) + 1)), "99");
+        assert_eq!(
+            format!(
+                "{}{}",
+                cell(&buf, 2, rail_y(0) + 1),
+                cell(&buf, 3, rail_y(0) + 1)
+            ),
+            "DE"
+        );
+        assert_eq!(
+            format!(
+                "{}{}",
+                cell(&buf, 2, rail_y(1) + 1),
+                cell(&buf, 3, rail_y(1) + 1)
+            ),
+            "99"
+        );
         assert_eq!(cell(&buf, 0, rail_y(0) + 1), "◆", "this kernel");
-        assert_eq!(cell(&buf, 0, rail_y(1) + 1), " ", "no selection mark without the focus");
+        assert_eq!(
+            cell(&buf, 0, rail_y(1) + 1),
+            " ",
+            "no selection mark without the focus"
+        );
         let mut buf = Buffer::empty(area);
         render(&mut buf, area, &rows, 1, true);
-        assert_eq!(cell(&buf, 0, rail_y(1) + 1), "▐", "the selected kernel, focused");
+        assert_eq!(
+            cell(&buf, 0, rail_y(1) + 1),
+            "▐",
+            "the selected kernel, focused"
+        );
         assert_eq!(row_at(rows.len(), 0, area, rail_y(1) + 1), Some(1));
         let inside = Rect::new(1, 1, KERNELS_W - 2, 12);
-        assert_eq!(row_at(rows.len(), 0, inside, 0), None, "the border row above the column");
+        assert_eq!(
+            row_at(rows.len(), 0, inside, 0),
+            None,
+            "the border row above the column"
+        );
     }
 
     fn tile_mark(buf: &Buffer, slot: usize) -> String {
-        format!("{}{}", cell(buf, 2, rail_y(slot) + 1), cell(buf, 3, rail_y(slot) + 1))
+        format!(
+            "{}{}",
+            cell(buf, 2, rail_y(slot) + 1),
+            cell(buf, 3, rail_y(slot) + 1)
+        )
     }
 
     #[test]
     fn the_current_kernel_alone_is_one_tile_marked_as_this_kernel() {
         let mut app = crate::ui::frame::tests::app();
-        app.reflects.insert("kernels".into(), json!({"kernels": [{"guid": "g-here", "name": "demo", "here": true}]}));
+        app.reflects.insert(
+            "kernels".into(),
+            json!({"kernels": [{"guid": "g-here", "name": "demo", "here": true}]}),
+        );
         let rows = rows_of(&app);
-        assert_eq!(rows.iter().map(|r| (r.name.as_str(), r.here)).collect::<Vec<_>>(), [("demo", true)]);
+        assert_eq!(
+            rows.iter()
+                .map(|r| (r.name.as_str(), r.here))
+                .collect::<Vec<_>>(),
+            [("demo", true)]
+        );
         let area = Rect::new(0, 0, KERNELS_W - 2, 12);
         let mut buf = Buffer::empty(area);
         render(&mut buf, area, &rows, 0, false);
-        assert_eq!((tile_mark(&buf, 0), cell(&buf, 0, rail_y(0) + 1)), ("DE".to_string(), "◆".to_string()), "this kernel: its mark and ◆");
+        assert_eq!(
+            (tile_mark(&buf, 0), cell(&buf, 0, rail_y(0) + 1)),
+            ("DE".to_string(), "◆".to_string()),
+            "this kernel: its mark and ◆"
+        );
         assert_eq!(tile_mark(&buf, 1), "  ", "no second tile");
         // the list agent not read yet: no tile, the column says it is waiting for it
         app.reflects.clear();
@@ -231,21 +344,39 @@ mod tests {
         use crossterm::event::KeyModifiers;
         let mut app = crate::ui::frame::tests::app();
         let here = json!({"guid": "g-here", "name": "demo", "here": true});
-        app.reflects.insert("kernels".into(), json!({"kernels": [here, {"guid": "99aabbccdd", "via": "ws"}]}));
+        app.reflects.insert(
+            "kernels".into(),
+            json!({"kernels": [here, {"guid": "99aabbccdd", "via": "ws"}]}),
+        );
         app.ksel = 1;
         assert_eq!(rows_of(&app).len(), 2, "connected: listed");
         // the list holds only kernels the kernel has a live route to: one that stopped
         // answering is gone from its next reflect, and from the column
-        app.reflects.insert("kernels".into(), json!({"kernels": [here]}));
+        app.reflects
+            .insert("kernels".into(), json!({"kernels": [here]}));
         let rows = rows_of(&app);
-        assert_eq!(rows.iter().map(|r| r.guid.as_str()).collect::<Vec<_>>(), ["g-here"]);
+        assert_eq!(
+            rows.iter().map(|r| r.guid.as_str()).collect::<Vec<_>>(),
+            ["g-here"]
+        );
         let area = Rect::new(0, 0, KERNELS_W - 2, 12);
         let mut buf = Buffer::empty(area);
         render(&mut buf, area, &rows, app.ksel.min(rows.len() - 1), true);
         assert_eq!(tile_mark(&buf, 1), "  ", "its tile is not drawn");
-        assert_eq!(cell(&buf, 0, rail_y(0) + 1), "▐", "the highlight falls back to the last tile left");
+        assert_eq!(
+            cell(&buf, 0, rail_y(0) + 1),
+            "▐",
+            "the highlight falls back to the last tile left"
+        );
         key(&mut app, KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
-        assert_eq!(app.ksel, 0, "a key clamps the highlight into the shorter list");
-        assert_eq!(row_at(rows.len(), app.ksel, area, rail_y(1) + 1), None, "a click where its tile was lands on nothing");
+        assert_eq!(
+            app.ksel, 0,
+            "a key clamps the highlight into the shorter list"
+        );
+        assert_eq!(
+            row_at(rows.len(), app.ksel, area, rail_y(1) + 1),
+            None,
+            "a click where its tile was lands on nothing"
+        );
     }
 }

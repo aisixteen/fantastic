@@ -11,11 +11,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 /// A web host on the port the OS gives it with ONE rest leg `leg`, granted the root: the
 /// kernel and that port.
-async fn host(
-    tmp: &TempDir,
-    web_id: &str,
-    leg: &str,
-) -> (Arc<Kernel>, u16) {
+async fn host(tmp: &TempDir, web_id: &str, leg: &str) -> (Arc<Kernel>, u16) {
     let kernel = mk_kernel(tmp, false, true);
     let rest = json!({"type": "create_agent", "parent_id": web_id,
                           "handler_module": "web_rest.tools", "id": leg,
@@ -26,20 +22,23 @@ async fn host(
                "can": {"kernel_state": {"call": ["*"]}}}),
         rest,
     ] {
-        let r = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(AgentId::from("kernel_state"), item)])
-            .await
-            .remove(0)
-            .result;
-        assert!(r.get("error").is_none(), "stage: {r}");
-    }
-    super::host_holds_legs_lines(&kernel, web_id);
-    let boot = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
-            AgentId::from(web_id),
-            json!({"type": "boot"}),
-        )])
+        let r = fantastic_kernel::test_support::send_settled(
+            &kernel,
+            vec![Item::new(AgentId::from("kernel_state"), item)],
+        )
         .await
         .remove(0)
         .result;
+        assert!(r.get("error").is_none(), "stage: {r}");
+    }
+    super::host_holds_legs_lines(&kernel, web_id);
+    let boot = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(AgentId::from(web_id), json!({"type": "boot"}))],
+    )
+    .await
+    .remove(0)
+    .result;
     assert_eq!(boot["running"], true, "boot: {boot}");
     let port = bound(&kernel, web_id).await;
     (kernel, port)
@@ -153,12 +152,7 @@ fn the_body_bound_is_the_one_frame_cap() {
 #[tokio::test]
 async fn a_declared_oversize_body_is_refused_unread() {
     let tmp = TempDir::new().unwrap();
-    let (kernel, port) = host(
-        &tmp,
-        "web_order_big",
-        "ro",
-    )
-    .await;
+    let (kernel, port) = host(&tmp, "web_order_big", "ro").await;
     let max = crate::handlers::MAX_BODY;
     let got = post_holding_back(port, "/ro/kernel_state", &[], max + 1, b"").await;
     assert_eq!(got, Some((413, too_large(max))));
@@ -170,12 +164,7 @@ async fn a_declared_oversize_body_is_refused_unread() {
 #[tokio::test]
 async fn an_undeclared_oversize_body_stops_at_the_bound() {
     let tmp = TempDir::new().unwrap();
-    let (kernel, port) = host(
-        &tmp,
-        "web_order_chunked",
-        "ro",
-    )
-    .await;
+    let (kernel, port) = host(&tmp, "web_order_chunked", "ro").await;
     let max = crate::handlers::MAX_BODY;
     let sock = tokio::net::TcpStream::connect(("127.0.0.1", port))
         .await

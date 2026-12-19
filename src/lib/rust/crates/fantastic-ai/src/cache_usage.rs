@@ -89,7 +89,12 @@ pub(crate) fn cache_of(rows: &[Value]) -> Value {
         .rev()
         .filter(is_pass)
         .find(|r| is_trace(r, "render_cold") || is_trace(r, "render_warm"));
-    let count = |event: &str| rows.iter().filter(is_pass).filter(|r| is_trace(r, event)).count();
+    let count = |event: &str| {
+        rows.iter()
+            .filter(is_pass)
+            .filter(|r| is_trace(r, event))
+            .count()
+    };
     json!({
         "last_pass": last_pass,
         "kept": render.map_or(Value::Null, |r| json!(int(r, "kept"))),
@@ -173,7 +178,9 @@ pub(crate) async fn cache_usage(kernel: &Arc<Kernel>, settle: crate::steps::Sett
             };
             if let Some((mut found, Some(settle))) = done {
                 found.sort_by_key(|(at, _, _)| *at);
-                settle.reply(usage_of(found.into_iter().map(|(_, id, c)| (id, c)).collect()));
+                settle.reply(usage_of(
+                    found.into_iter().map(|(_, id, c)| (id, c)).collect(),
+                ));
             }
         })
         .await;

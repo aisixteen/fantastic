@@ -3,8 +3,8 @@
 use super::*;
 use crate::agent::AgentId;
 use crate::kernel::Kernel;
-use std::sync::Arc;
 use serde_json::json;
+use std::sync::Arc;
 
 /// A compiled base with no verbs of its own.
 struct Plain;

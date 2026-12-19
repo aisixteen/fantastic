@@ -11,11 +11,11 @@ use tempfile::TempDir;
 
 use super::cache::RenderCache;
 use super::model_id::{model_of, note_seen};
-use super::texts as default;
 use super::tests_cache::{plain, run, type_of, Done, Opts, Renderer, Tags, QWEN as QWEN_TYPE};
 use super::tests_trace::{
     answered, chat_on, names, set_model, traces_of, Scripted, Step, PLAIN, QWEN,
 };
+use super::texts as default;
 use super::DEFAULT;
 use crate::dialect::written::{opener, NATIVE_ID};
 
@@ -190,10 +190,7 @@ async fn same_type_keeps_all() {
         !names(&rows).contains(&"model_switched".to_string()),
         "{rows:?}"
     );
-    assert!(
-        rows.iter().all(|r| r["type"] == json!("qwen3")),
-        "{rows:?}"
-    );
+    assert!(rows.iter().all(|r| r["type"] == json!("qwen3")), "{rows:?}");
     assert_eq!(names(&rows).last().map(String::as_str), Some("render_warm"));
     crate::state::drop_state(&kernel, &a);
 }
@@ -324,7 +321,10 @@ async fn unexpected_match_is_traced() {
     answered(&kernel, &a, &p, "m10_a").await;
     let rows = traces_of(&kernel, &a, "m10_a").await;
     assert!(!rows.is_empty());
-    assert!(rows.iter().all(|r| r["type"] == json!("qwen3coder")), "{rows:?}");
+    assert!(
+        rows.iter().all(|r| r["type"] == json!("qwen3coder")),
+        "{rows:?}"
+    );
     // the system block carries the default how-to
     let sys = p.asked()[0][0]["content"]
         .as_str()
@@ -354,9 +354,20 @@ async fn unknown_model_is_default() {
     // fails with NoModel
     let got = model_of(&meta, &state, || None::<String>);
     assert_eq!(got, None);
-    let pass = super::pass::Pass::typed_for_test(Scripted::new("", vec![]), std::sync::Arc::clone(&state), DEFAULT, got.as_deref());
-    let view = pass.view(&super::tests_cache::conv(&[(1, "hello")], "go"), &Map::new());
-    assert_eq!(view.fault, Some(super::map::PassFault::NoModel("p".to_string())));
+    let pass = super::pass::Pass::typed_for_test(
+        Scripted::new("", vec![]),
+        std::sync::Arc::clone(&state),
+        DEFAULT,
+        got.as_deref(),
+    );
+    let view = pass.view(
+        &super::tests_cache::conv(&[(1, "hello")], "go"),
+        &Map::new(),
+    );
+    assert_eq!(
+        view.fault,
+        Some(super::map::PassFault::NoModel("p".to_string()))
+    );
     // a model no dialect maps: the `default` form
     note_seen(&state, "some-unmapped-model");
     let p = Scripted::new("", vec![]);
@@ -381,7 +392,10 @@ async fn reply_names_the_type() {
         None,
     )
     .await;
-    let p = Scripted::new(PLAIN, vec![Step::says(super::tests_trace::DONE).named_model(QWEN)]);
+    let p = Scripted::new(
+        PLAIN,
+        vec![Step::says(super::tests_trace::DONE).named_model(QWEN)],
+    );
     let (text, _) = answered(&kernel, &a, &p, "m15_a").await;
     assert_eq!(text, super::tests_trace::DONE, "the default pass stands");
     let first = traces_of(&kernel, &a, "m15_a").await;
@@ -411,35 +425,19 @@ async fn provider_change_forgets_model() {
         m
     };
     let none = || None::<String>;
-    let _ = model_of(
-        &meta("p1"),
-        &state,
-        none,
-    );
+    let _ = model_of(&meta("p1"), &state, none);
     note_seen(&state, QWEN);
-    let got = model_of(
-        &meta("p1"),
-        &state,
-        none,
-    );
+    let got = model_of(&meta("p1"), &state, none);
     assert_eq!(got.as_deref(), Some(QWEN));
     assert_eq!(type_of(got.as_deref().unwrap()), "qwen3");
     // the record names another provider
-    let got = model_of(
-        &meta("p2"),
-        &state,
-        none,
-    );
+    let got = model_of(&meta("p2"), &state, none);
     assert_eq!(got, None, "model_seen was the old provider's");
     assert!(state.model_seen.lock().unwrap().is_none());
     assert_eq!(type_of(got.as_deref().unwrap_or("")), DEFAULT);
     // the new provider's first reply names its model
     note_seen(&state, "llama-3.1-8b-instruct");
-    let got = model_of(
-        &meta("p2"),
-        &state,
-        none,
-    );
+    let got = model_of(&meta("p2"), &state, none);
     assert_eq!(got.as_deref(), Some("llama-3.1-8b-instruct"));
     assert_eq!(type_of(got.as_deref().unwrap()), DEFAULT);
 }
@@ -513,7 +511,10 @@ fn during_fold() {
     let m2 = view(&rows, &arriving());
     let h = run(&c, &QWEN_TYPE, &m2, &model(QWEN));
     assert_eq!(h.messages, plain(&QWEN_TYPE, &m2));
-    assert_eq!(h.messages[2]["content"], json!(QWEN_TYPE.render(&folded_text)));
+    assert_eq!(
+        h.messages[2]["content"],
+        json!(QWEN_TYPE.render(&folded_text))
+    );
 }
 
 // H2
@@ -626,8 +627,15 @@ fn stop_call_uniform() {
     ] {
         assert_eq!(Tags.render(&text), text, "{who}: D verbatim");
         let shown = QWEN_TYPE.render(&text);
-        assert!(shown.contains(&opener(NATIVE_ID)), "{who}: written in the model's own form: {shown}");
-        assert_eq!(read_back(QWEN_TYPE.decl(), &shown), text, "{who}: round trip");
+        assert!(
+            shown.contains(&opener(NATIVE_ID)),
+            "{who}: written in the model's own form: {shown}"
+        );
+        assert_eq!(
+            read_back(QWEN_TYPE.decl(), &shown),
+            text,
+            "{who}: round trip"
+        );
         assert_eq!(read_back(Tags.decl(), &text), text, "{who}: D round trip");
         let parsed = crate::tool_parse::calls_of(Grammar::shipped(), &text);
         assert_eq!(parsed.len(), 1, "{who}");

@@ -60,7 +60,9 @@ pub fn rows(app: &App) -> (Vec<TreeRow>, usize) {
         let (rows, n) = side::flatten(all, |r| {
             r.id == app.root_id
                 || app.provider.as_deref() == Some(r.id.as_str())
-                || modules.get(&r.id).is_some_and(|m| m == "static_loader.tools")
+                || modules
+                    .get(&r.id)
+                    .is_some_and(|m| m == "static_loader.tools")
         });
         out = rows;
         folded = n;
@@ -102,7 +104,11 @@ pub fn draw(f: &mut Frame, app: &App, area: Rect, focused: bool) {
 /// `v`: tree ↔ flat. From the rail it expands to the other one.
 pub fn toggle_side(app: &mut App) {
     use SideView::*;
-    let from = if app.side == Rail { app.side_before_rail } else { app.side };
+    let from = if app.side == Rail {
+        app.side_before_rail
+    } else {
+        app.side
+    };
     app.side = if from == Flat { Tree } else { Flat };
     app.reflow();
 }
@@ -147,9 +153,14 @@ pub fn filter_key(app: &mut App, k: KeyEvent) {
 
 /// The in-app terminal takes the keyboard.
 fn take_term(app: &mut App) {
-    let Some(id) = app.named.term.clone() else { return };
+    let Some(id) = app.named.term.clone() else {
+        return;
+    };
     if let Some(p) = app.panels.get_mut(&id) {
-        if let Some(t) = p.as_any_mut().downcast_mut::<crate::panel::terminal::TerminalPanel>() {
+        if let Some(t) = p
+            .as_any_mut()
+            .downcast_mut::<crate::panel::terminal::TerminalPanel>()
+        {
             t.takeover = true;
         }
     }
@@ -217,14 +228,25 @@ pub fn key(app: &mut App, k: KeyEvent) {
 
 /// A wheel notch over the list: the selection moves one row.
 pub fn wheel(app: &mut App, up: bool) {
-    let k = KeyEvent::new(if up { KeyCode::Up } else { KeyCode::Down }, crossterm::event::KeyModifiers::NONE);
+    let k = KeyEvent::new(
+        if up { KeyCode::Up } else { KeyCode::Down },
+        crossterm::event::KeyModifiers::NONE,
+    );
     key(app, k);
 }
 
 /// A left click at screen row `y` inside the list (`area`): the row under it is selected and
 /// its agent opened, like Enter.
 pub fn click(app: &mut App, area: Rect, y: u16) {
-    let row = tree::row_at(app.trows.len(), app.sel, area, app.filter.is_some(), app.side, app.system_folded, y);
+    let row = tree::row_at(
+        app.trows.len(),
+        app.sel,
+        area,
+        app.filter.is_some(),
+        app.side,
+        app.system_folded,
+        y,
+    );
     if let Some(i) = row {
         app.sel = i;
         let (id, kind) = (app.trows[i].id.clone(), app.trows[i].kind);
@@ -247,7 +269,11 @@ mod tests {
         app.reflow();
         assert_eq!((app.side, width(&app)), (SideView::Tree, TREE_W));
         key(&mut app, key_of(KeyCode::Char('<')));
-        assert_eq!((app.side, width(&app)), (SideView::Rail, side::RAIL_W), "collapsed to the rail");
+        assert_eq!(
+            (app.side, width(&app)),
+            (SideView::Rail, side::RAIL_W),
+            "collapsed to the rail"
+        );
         key(&mut app, key_of(KeyCode::Char('>')));
         assert_eq!(app.side, SideView::Tree, "back to the look it came from");
         key(&mut app, key_of(KeyCode::Char('v')));
@@ -259,13 +285,22 @@ mod tests {
         let mut app = crate::ui::frame::tests::app();
         let (all, _) = rows(&app);
         assert_eq!(all.last().map(|r| r.id.as_str()), Some(SETUP_ID));
-        assert!(all.iter().any(|r| r.id == "agents"), "the list shows its own agent too");
+        assert!(
+            all.iter().any(|r| r.id == "agents"),
+            "the list shows its own agent too"
+        );
         app.filter = Some("user".into());
         let (found, _) = rows(&app);
-        assert_eq!(found.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(), ["user"]);
+        assert_eq!(
+            found.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(),
+            ["user"]
+        );
         app.tree = None;
         app.filter = None;
-        assert!(rows(&app).0.is_empty(), "no tree read yet: no rows, no set-up row");
+        assert!(
+            rows(&app).0.is_empty(),
+            "no tree read yet: no rows, no set-up row"
+        );
     }
 
     #[test]
@@ -277,9 +312,16 @@ mod tests {
         for c in "us".chars() {
             filter_key(&mut app, key_of(KeyCode::Char(c)));
         }
-        assert_eq!(app.trows.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(), ["user"]);
+        assert_eq!(
+            app.trows.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(),
+            ["user"]
+        );
         filter_key(&mut app, key_of(KeyCode::Enter));
-        assert_eq!((app.filtering, app.filter.as_deref()), (false, Some("us")), "Enter keeps the filter");
+        assert_eq!(
+            (app.filtering, app.filter.as_deref()),
+            (false, Some("us")),
+            "Enter keeps the filter"
+        );
         key(&mut app, key_of(KeyCode::Esc));
         assert_eq!(app.filter, None, "Esc in the list drops it");
     }
@@ -289,9 +331,16 @@ mod tests {
         let mut app = crate::ui::frame::tests::app();
         app.reflow();
         let area = Rect::new(10, 1, TREE_W - 2, 20);
-        let want = app.trows.iter().position(|r| r.id == "user").expect("the user row");
+        let want = app
+            .trows
+            .iter()
+            .position(|r| r.id == "user")
+            .expect("the user row");
         click(&mut app, area, area.y + want as u16);
-        assert_eq!((app.sel, app.selected().map(String::as_str)), (want, Some("user")));
+        assert_eq!(
+            (app.sel, app.selected().map(String::as_str)),
+            (want, Some("user"))
+        );
         click(&mut app, area, area.y + area.height - 1);
         assert_eq!(app.sel, want, "the hint line selects nothing");
     }
@@ -302,18 +351,35 @@ mod tests {
         app.reflow();
         let ids = |app: &App| app.trows.iter().map(|r| r.id.clone()).collect::<Vec<_>>();
         let open = ids(&app);
-        let at = open.iter().position(|id| id == "sidebar").expect("the sidebar row");
-        assert!(open.contains(&"kernels".to_string()) && open.contains(&"agents".to_string()), "unfolded: its children are rows");
+        let at = open
+            .iter()
+            .position(|id| id == "sidebar")
+            .expect("the sidebar row");
+        assert!(
+            open.contains(&"kernels".to_string()) && open.contains(&"agents".to_string()),
+            "unfolded: its children are rows"
+        );
         let row = &app.trows[at];
         assert_eq!((row.has_children, row.collapsed), (true, false));
         app.sel = at;
         key(&mut app, key_of(KeyCode::Left));
         let row = &app.trows[at];
-        assert_eq!((row.id.as_str(), row.has_children, row.collapsed), ("sidebar", true, true), "folded, still drawn");
+        assert_eq!(
+            (row.id.as_str(), row.has_children, row.collapsed),
+            ("sidebar", true, true),
+            "folded, still drawn"
+        );
         let folded = ids(&app);
-        assert!(!folded.iter().any(|id| id == "kernels" || id == "agents"), "folded: its children are not rows");
+        assert!(
+            !folded.iter().any(|id| id == "kernels" || id == "agents"),
+            "folded: its children are not rows"
+        );
         assert_eq!(folded.len(), open.len() - 2, "nothing else hidden");
         key(&mut app, key_of(KeyCode::Right));
-        assert_eq!((ids(&app), app.trows[at].collapsed), (open, false), "unfolded: as before");
+        assert_eq!(
+            (ids(&app), app.trows[at].collapsed),
+            (open, false),
+            "unfolded: as before"
+        );
     }
 }

@@ -105,7 +105,10 @@ pub fn home_dir_from_env() -> Result<PathBuf, String> {
     }
     match std::env::var_os(sys::USER_HOME).filter(|v| !v.is_empty()) {
         Some(h) => Ok(PathBuf::from(h).join(".fantastic")),
-        None => Err(format!("neither {HOME_VAR} nor {} is set — no home dir for saved set-ups", sys::USER_HOME)),
+        None => Err(format!(
+            "neither {HOME_VAR} nor {} is set — no home dir for saved set-ups",
+            sys::USER_HOME
+        )),
     }
 }
 
@@ -123,7 +126,10 @@ impl UserHomeStore {
     /// The saved set-ups dir for a READ: `None` when nothing was ever saved — a
     /// read creates nothing on the user's disk.
     fn saved_if_any(&self) -> Result<Option<PathBuf>, Value> {
-        let home = self.home.as_ref().map_err(|e| refusal(NOT_FOUND, format!("user_home_store: {e}")))?;
+        let home = self
+            .home
+            .as_ref()
+            .map_err(|e| refusal(NOT_FOUND, format!("user_home_store: {e}")))?;
         let dir = saved_dir(home);
         if !dir.exists() {
             return Ok(None);
@@ -135,7 +141,10 @@ impl UserHomeStore {
 
     /// The saved set-ups dir for a WRITE: created `0700` (both levels) if missing.
     fn saved_for_write(&self) -> Result<PathBuf, Value> {
-        let home = self.home.as_ref().map_err(|e| refusal(NOT_FOUND, format!("user_home_store: {e}")))?;
+        let home = self
+            .home
+            .as_ref()
+            .map_err(|e| refusal(NOT_FOUND, format!("user_home_store: {e}")))?;
         let dir = saved_dir(home);
         private_dirs(home, &dir)?;
         Ok(dir)
@@ -144,11 +153,15 @@ impl UserHomeStore {
 
 /// Refuse a path others can read or write — the ssh rule — naming the fix.
 pub(crate) fn private(p: &Path, dir: bool) -> Result<(), Value> {
-    let mode = sys::mode_of(p).map_err(|e| refusal(BAD_ARG, format!("user_home_store: {}: {e}", p.display())))?;
+    let mode = sys::mode_of(p)
+        .map_err(|e| refusal(BAD_ARG, format!("user_home_store: {}: {e}", p.display())))?;
     if mode & 0o077 != 0 {
         return Err(refusal_hint(
             UNAUTHORIZED,
-            format!("user_home_store: {} is readable by others (mode {mode:o})", p.display()),
+            format!(
+                "user_home_store: {} is readable by others (mode {mode:o})",
+                p.display()
+            ),
             sys::private_fix(p, dir),
         ));
     }
@@ -163,14 +176,18 @@ fn version(bytes: &[u8]) -> String {
 /// Is `n` a name `forget_record` would take: its declared `name` (one pattern, in the
 /// verb's declaration) read by the shared engine, for a name found on disk.
 pub(crate) fn valid_name(n: &str) -> bool {
-    let verb = user_store::verbs::VERBS.iter().find(|v| v.name == "forget_record").expect("forget_record is declared");
+    let verb = user_store::verbs::VERBS
+        .iter()
+        .find(|v| v.name == "forget_record")
+        .expect("forget_record is declared");
     fantastic_kernel::verbs::validate("forget_record", verb.schema(), &json!({"name": n})).is_ok()
 }
 
 /// Write `bytes` to `path` atomically, created `0600`.
 pub(crate) fn write_private(path: &Path, bytes: &[u8]) -> Result<(), Value> {
     let tmp = path.with_extension(format!("tmp.{}", std::process::id()));
-    let io = |e: std::io::Error| refusal(BAD_ARG, format!("user_home_store: {}: {e}", path.display()));
+    let io =
+        |e: std::io::Error| refusal(BAD_ARG, format!("user_home_store: {}: {e}", path.display()));
     let mut f = sys::create_private_file(&tmp).map_err(io)?;
     f.write_all(bytes).and_then(|()| f.sync_all()).map_err(io)?;
     fs::rename(&tmp, path).map_err(io)
@@ -181,7 +198,9 @@ pub(crate) fn read_private(path: &Path) -> Result<Option<Vec<u8>>, Value> {
         return Ok(None);
     }
     private(path, false)?;
-    fs::read(path).map(Some).map_err(|e| refusal(BAD_ARG, format!("user_home_store: {}: {e}", path.display())))
+    fs::read(path)
+        .map(Some)
+        .map_err(|e| refusal(BAD_ARG, format!("user_home_store: {}: {e}", path.display())))
 }
 
 fn stale(verb: &str, name: &str, want: &str, have: Option<&str>) -> Value {
@@ -198,11 +217,18 @@ fn stale(verb: &str, name: &str, want: &str, have: Option<&str>) -> Value {
 }
 
 impl UserHomeStore {
-    pub(crate) fn persist(&self, a: verbs::PersistRecord, kernel: &Arc<Kernel>) -> Result<Value, Value> {
+    pub(crate) fn persist(
+        &self,
+        a: verbs::PersistRecord,
+        kernel: &Arc<Kernel>,
+    ) -> Result<Value, Value> {
         let name = a.name;
         let hm = a.record.handler_module.as_str();
         let Some(bundle) = kernel.bundles.get(hm) else {
-            return Err(refusal(INVALID_META, format!("persist_record: no bundle {hm:?} is linked into this build")));
+            return Err(refusal(
+                INVALID_META,
+                format!("persist_record: no bundle {hm:?} is linked into this build"),
+            ));
         };
         // A saved set-up is checked against the bundle's DECLARED RECORD (the same
         // declaration its create is checked with, by the bundle's own shared entry):
@@ -221,20 +247,31 @@ impl UserHomeStore {
             }
         }
         let mut rec = a.record.rest;
-        rec.insert("handler_module".into(), Value::String(a.record.handler_module));
+        rec.insert(
+            "handler_module".into(),
+            Value::String(a.record.handler_module),
+        );
         let text = fantastic_kernel::yaml_io::dump(&Value::Object(rec));
         write_private(&path, text.as_bytes())?;
-        Ok(json!({"name": name, "version": version(text.as_bytes()), "path": path.display().to_string()}))
+        Ok(
+            json!({"name": name, "version": version(text.as_bytes()), "path": path.display().to_string()}),
+        )
     }
 
     pub(crate) fn forget(&self, a: verbs::ForgetRecord) -> Result<Value, Value> {
         let name = a.name;
         let Some(dir) = self.saved_if_any()? else {
-            return Err(refusal(NOT_FOUND, format!("forget_record: no saved set-up {name}")));
+            return Err(refusal(
+                NOT_FOUND,
+                format!("forget_record: no saved set-up {name}"),
+            ));
         };
         let path = dir.join(format!("{name}.yaml"));
         let Some(bytes) = read_private(&path)? else {
-            return Err(refusal(NOT_FOUND, format!("forget_record: no saved set-up {name}")));
+            return Err(refusal(
+                NOT_FOUND,
+                format!("forget_record: no saved set-up {name}"),
+            ));
         };
         if let Some(want) = a.if_match.as_deref() {
             let have = version(&bytes);
@@ -242,7 +279,8 @@ impl UserHomeStore {
                 return Err(stale("forget_record", &name, want, Some(&have)));
             }
         }
-        fs::remove_file(&path).map_err(|e| refusal(BAD_ARG, format!("user_home_store: {}: {e}", path.display())))?;
+        fs::remove_file(&path)
+            .map_err(|e| refusal(BAD_ARG, format!("user_home_store: {}: {e}", path.display())))?;
         if self.preferred(&dir)?.as_deref() == Some(name.as_str()) {
             let _ = fs::remove_file(dir.join(PREFERRED));
         }
@@ -256,26 +294,41 @@ impl UserHomeStore {
     }
 
     pub(crate) fn load_tree(&self) -> Result<Value, Value> {
-        let shown = self.home.as_ref().map(|h| saved_dir(h).display().to_string()).unwrap_or_default();
+        let shown = self
+            .home
+            .as_ref()
+            .map(|h| saved_dir(h).display().to_string())
+            .unwrap_or_default();
         let Some(dir) = self.saved_if_any()? else {
             return Ok(json!({"saved": [], "preferred": null, "dir": shown}));
         };
         let mut names: Vec<String> = fs::read_dir(&dir)
             .map_err(|e| refusal(BAD_ARG, format!("user_home_store: {}: {e}", dir.display())))?
             .filter_map(|e| e.ok())
-            .filter_map(|e| e.file_name().to_str().and_then(|n| n.strip_suffix(".yaml")).map(str::to_string))
+            .filter_map(|e| {
+                e.file_name()
+                    .to_str()
+                    .and_then(|n| n.strip_suffix(".yaml"))
+                    .map(str::to_string)
+            })
             .filter(|n| valid_name(n))
             .collect();
         names.sort();
         let mut out = Vec::new();
         for n in names {
             let path = dir.join(format!("{n}.yaml"));
-            let Some(bytes) = read_private(&path)? else { continue };
-            let rec = fantastic_kernel::yaml_io::load(&String::from_utf8_lossy(&bytes))
-                .map_err(|e| refusal(BAD_ARG, format!("user_home_store: {}: {e}", path.display())))?;
+            let Some(bytes) = read_private(&path)? else {
+                continue;
+            };
+            let rec =
+                fantastic_kernel::yaml_io::load(&String::from_utf8_lossy(&bytes)).map_err(|e| {
+                    refusal(BAD_ARG, format!("user_home_store: {}: {e}", path.display()))
+                })?;
             out.push(json!({"name": n, "version": version(&bytes), "record": rec}));
         }
-        Ok(json!({"saved": out, "preferred": self.preferred(&dir)?, "dir": dir.display().to_string()}))
+        Ok(
+            json!({"saved": out, "preferred": self.preferred(&dir)?, "dir": dir.display().to_string()}),
+        )
     }
 
     pub(crate) fn prefer(&self, a: verbs::Prefer) -> Result<Value, Value> {
@@ -289,20 +342,24 @@ impl UserHomeStore {
         match a.name {
             None => {
                 if p.exists() {
-                    fs::remove_file(&p).map_err(|e| refusal(BAD_ARG, format!("user_home_store: {}: {e}", p.display())))?;
+                    fs::remove_file(&p).map_err(|e| {
+                        refusal(BAD_ARG, format!("user_home_store: {}: {e}", p.display()))
+                    })?;
                 }
                 Ok(json!({"preferred": null}))
             }
             Some(name) => {
                 if !dir.join(format!("{name}.yaml")).exists() {
-                    return Err(refusal(NOT_FOUND, format!("prefer: no saved set-up {name}")));
+                    return Err(refusal(
+                        NOT_FOUND,
+                        format!("prefer: no saved set-up {name}"),
+                    ));
                 }
                 write_private(&p, name.as_bytes())?;
                 Ok(json!({"preferred": name}))
             }
         }
     }
-
 }
 
 pub mod secrets;

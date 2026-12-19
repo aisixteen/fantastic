@@ -117,7 +117,9 @@ fn failed() {
 /// A boot step the command line asked for (`ai BACKEND …`, `run COMMAND…`) ended: said on
 /// the announce line and in the notes; one that cannot be done is a loud stop, like no page.
 fn booted(app: &mut App, boot: &Boot, ev: &Ev) {
-    let Ev::Boot { step, result } = ev else { return };
+    let Ev::Boot { step, result } = ev else {
+        return;
+    };
     let what = match step {
         BootStep::Ai => "ai",
         BootStep::Run => "run",
@@ -139,7 +141,14 @@ fn booted(app: &mut App, boot: &Boot, ev: &Ev) {
 /// THE WEB SERVED (`Ev::Served`, the `web` boot's settle; #920): with the canvas asked for,
 /// its URL is said, the run file written and `home` told (a call: its refusal comes back as
 /// a note); no page is a loud stop, like a boot step that cannot be done. True once served.
-async fn served(app: &mut App, boot: &Boot, host: Option<&Arc<Host>>, paths: &Paths, tx: &mpsc::Sender<Ev>, ev: &Ev) -> bool {
+async fn served(
+    app: &mut App,
+    boot: &Boot,
+    host: Option<&Arc<Host>>,
+    paths: &Paths,
+    tx: &mpsc::Sender<Ev>,
+    ev: &Ev,
+) -> bool {
     let Ev::Served(r) = ev else { return false };
     match r {
         Ok(None) => true,
@@ -202,8 +211,18 @@ pub struct Vm {
 pub fn new() -> (Handle, Vm) {
     let (in_tx, input) = mpsc::channel(1024);
     let (frames, f_rx) = watch::channel(None);
-    let h = Handle { input: in_tx.clone(), frames: f_rx };
-    (h, Vm { input, input_tx: in_tx, frames })
+    let h = Handle {
+        input: in_tx.clone(),
+        frames: f_rx,
+    };
+    (
+        h,
+        Vm {
+            input,
+            input_tx: in_tx,
+            frames,
+        },
+    )
 }
 
 impl Vm {
@@ -269,15 +288,29 @@ async fn run(
             // stop; the reason is said on the way out.
             // the web boot's settle comes later, as `Ev::Served` (#920: nothing waits for it)
             let tx_served = tx.clone();
-            let served = fantastic_host::cps::done(move |r: Result<Option<crate::kern::web::Urls>, String>| async move {
-                let _ = tx_served.send(Ev::Served(r)).await;
-            });
+            let served = fantastic_host::cps::done(
+                move |r: Result<Option<crate::kern::web::Urls>, String>| async move {
+                    let _ = tx_served.send(Ev::Served(r)).await;
+                },
+            );
             // the kernel up and its agents booted comes later too, as `Ev::Started`
             let tx_started = tx.clone();
-            let started = fantastic_host::cps::done(move |r: Result<Arc<Host>, String>| async move {
-                let _ = tx_started.send(Ev::Started(r.map(crate::ev::Started))).await;
-            });
-            crate::kern::host::boot_all(&paths, crate::extras(), boot.port, boot.bind.clone(), boot.canvas, started, served).await;
+            let started =
+                fantastic_host::cps::done(move |r: Result<Arc<Host>, String>| async move {
+                    let _ = tx_started
+                        .send(Ev::Started(r.map(crate::ev::Started)))
+                        .await;
+                });
+            crate::kern::host::boot_all(
+                &paths,
+                crate::extras(),
+                boot.port,
+                boot.bind.clone(),
+                boot.canvas,
+                started,
+                served,
+            )
+            .await;
         }
         // THE KERNEL IS UP (`Ev::Started`, taken below): the shell links to it
         if let Some(r) = up.take() {
@@ -286,7 +319,11 @@ async fn run(
                     app.cfg = h.cfg.clone();
                     app.named = crate::app::Named::of(&h);
                     app.link = Link::Up;
-                    crate::kern::runner::spawn_row_tail(Arc::clone(&h), tx.clone(), h.kernel.rows.next_id() - 1);
+                    crate::kern::runner::spawn_row_tail(
+                        Arc::clone(&h),
+                        tx.clone(),
+                        h.kernel.rows.next_id() - 1,
+                    );
                     crate::kern::runner::spawn_row_watch(Arc::clone(&h), tx.clone()).await;
                     crate::kern::runner::subscribe_state(&h, tx.clone());
                     cmds = Some(crate::kern::runner::spawn(Arc::clone(&h), tx.clone()));
@@ -298,9 +335,16 @@ async fn run(
                         fantastic_setup::root_ai::run(
                             &h,
                             b,
-                            fantastic_host::cps::done(move |result: Result<String, String>| async move {
-                                let _ = tx2.send(Ev::Boot { step: BootStep::Ai, result }).await;
-                            }),
+                            fantastic_host::cps::done(
+                                move |result: Result<String, String>| async move {
+                                    let _ = tx2
+                                        .send(Ev::Boot {
+                                            step: BootStep::Ai,
+                                            result,
+                                        })
+                                        .await;
+                                },
+                            ),
                         )
                         .await;
                     }
@@ -311,20 +355,37 @@ async fn run(
                             crate::kern::terminal::canvas_cell(
                                 &h,
                                 argv,
-                                fantastic_host::cps::done(move |r: Result<String, String>| async move {
-                                    let result = r.map(|cell| format!("`{line}` runs in the canvas cell `{cell}`"));
-                                    let _ = tx2.send(Ev::Boot { step: BootStep::Run, result }).await;
-                                }),
+                                fantastic_host::cps::done(
+                                    move |r: Result<String, String>| async move {
+                                        let result = r.map(|cell| {
+                                            format!("`{line}` runs in the canvas cell `{cell}`")
+                                        });
+                                        let _ = tx2
+                                            .send(Ev::Boot {
+                                                step: BootStep::Run,
+                                                result,
+                                            })
+                                            .await;
+                                    },
+                                ),
                             )
                             .await;
                         } else {
                             crate::kern::terminal::prepare_run(
                                 &h,
                                 argv,
-                                fantastic_host::cps::done(move |r: Result<(), String>| async move {
-                                    let result = r.map(|()| format!("`{line}` runs in the terminal"));
-                                    let _ = tx2.send(Ev::Boot { step: BootStep::Run, result }).await;
-                                }),
+                                fantastic_host::cps::done(
+                                    move |r: Result<(), String>| async move {
+                                        let result =
+                                            r.map(|()| format!("`{line}` runs in the terminal"));
+                                        let _ = tx2
+                                            .send(Ev::Boot {
+                                                step: BootStep::Run,
+                                                result,
+                                            })
+                                            .await;
+                                    },
+                                ),
                             )
                             .await;
                         }
@@ -335,7 +396,12 @@ async fn run(
                     }
                     // THE TUI CHANNEL: a second `fantastic` here is a thin client
                     // of THIS ViewModel.
-                    match crate::share::listen(input_tx.clone(), frames.subscribe(), boot.tui, &paths.cli) {
+                    match crate::share::listen(
+                        input_tx.clone(),
+                        frames.subscribe(),
+                        boot.tui,
+                        &paths.cli,
+                    ) {
                         Ok(s) => share = Some(s),
                         Err(e) => {
                             boot.say(&format!("fantastic: {e}"));
@@ -343,8 +409,7 @@ async fn run(
                         }
                     }
                     // THE MCP CHANNEL: a coding CLI's `fantastic mcp` attaches here.
-                    match crate::mcp::listen(crate::mcp::Served::new(Arc::clone(&h)), &paths.cli)
-                    {
+                    match crate::mcp::listen(crate::mcp::Served::new(Arc::clone(&h)), &paths.cli) {
                         // the MCP channel listens; ready, for a `Type=notify` unit, once the
                         // web serves too (`Ev::Served`)
                         Ok(_) => mcp_up = true,
@@ -527,7 +592,11 @@ async fn run(
         };
         // a person at the TUI waits a short while for running calls, then the stop hurries;
         // a headless stop keeps the full quiet of the 120 s budget (#1153)
-        let quiet = if boot.tui { fantastic_kernel::kernel::INTERACTIVE_QUIET } else { fantastic_kernel::kernel::QUIET_TIMEOUT };
+        let quiet = if boot.tui {
+            fantastic_kernel::kernel::INTERACTIVE_QUIET
+        } else {
+            fantastic_kernel::kernel::QUIET_TIMEOUT
+        };
         match crate::kern::host::stop_bounded(
             &h.kernel,
             crate::kern::host::stop(&h.kernel, quiet),
@@ -545,7 +614,10 @@ async fn run(
             crate::kern::host::Stopped::Cut => {
                 crate::mcp::close_socket(&paths.cli);
                 crate::share::close(&paths.cli);
-                app.note(format!("the stop was cut (a hang past {:?})", crate::kern::host::STOP_GRACE));
+                app.note(format!(
+                    "the stop was cut (a hang past {:?})",
+                    crate::kern::host::STOP_GRACE
+                ));
                 CUT.store(true, std::sync::atomic::Ordering::SeqCst);
             }
         }
@@ -567,7 +639,10 @@ fn dispatch(app: &mut App, cmds: &Option<mpsc::Sender<Cmd>>) {
     for c in out {
         if let Err(e) = tx.try_send(c.clone()) {
             if c.is_act() {
-                app.note(format!("{:?} was not sent: the command queue is full ({e})", c.what()));
+                app.note(format!(
+                    "{:?} was not sent: the command queue is full ({e})",
+                    c.what()
+                ));
             }
         }
     }
@@ -595,7 +670,8 @@ fn spawn_stream(h: Arc<Host>, boot: Boot) {
             let (h2, who, watcher) = (Arc::clone(&h), agent.0.clone(), w.0.clone());
             h.subscribe_then(&agent.0, move |call| async move {
                 if let Some(call) = call {
-                    h2.operator_then(&who, call.payload(Some(&watcher)), |_| async {}).await;
+                    h2.operator_then(&who, call.payload(Some(&watcher)), |_| async {})
+                        .await;
                 }
             })
             .await;
@@ -616,9 +692,18 @@ fn spawn_stream(h: Arc<Host>, boot: Boot) {
 /// row names the agent that made it.
 pub fn stream_line(row: &serde_json::Value) -> String {
     let s = |k: &str| row.get(k).and_then(serde_json::Value::as_str).unwrap_or("");
-    let what = if s("kind").is_empty() { s("role") } else { s("kind") };
+    let what = if s("kind").is_empty() {
+        s("role")
+    } else {
+        s("kind")
+    };
     let head = crate::tags::head_of(row, s("agent"));
-    let mut line = format!("[{}] {} {}", row.get("id").map(|v| v.to_string()).unwrap_or_default(), s("agent"), what);
+    let mut line = format!(
+        "[{}] {} {}",
+        row.get("id").map(|v| v.to_string()).unwrap_or_default(),
+        s("agent"),
+        what
+    );
     if !s("verb").is_empty() {
         line.push(' ');
         line.push_str(s("verb"));
@@ -641,7 +726,8 @@ mod tests {
 
     #[test]
     fn a_stream_line_says_who_what_and_the_first_line() {
-        let row = json!({"id": 12, "agent": "ai", "role": "assistant", "content": "I'll scan it.\nmore"});
+        let row =
+            json!({"id": 12, "agent": "ai", "role": "assistant", "content": "I'll scan it.\nmore"});
         assert_eq!(stream_line(&row), "[12] ai assistant · I'll scan it.");
         let call = json!({"id": 13, "agent": "files", "kind": "call", "verb": "list"});
         assert_eq!(stream_line(&call), "[13] files call list");
@@ -654,8 +740,20 @@ mod tests {
         // the boot's announce and the stream task share one file
         let path = std::env::temp_dir().join(format!("fantastic-say-{}.log", std::process::id()));
         let _ = std::fs::remove_file(&path);
-        let file = std::fs::OpenOptions::new().create(true).append(true).open(&path).unwrap();
-        let boot = Boot { canvas: false, port: None, bind: None, ai: None, run: None, tui: false, announce: Some(Arc::new(file)) };
+        let file = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&path)
+            .unwrap();
+        let boot = Boot {
+            canvas: false,
+            port: None,
+            bind: None,
+            ai: None,
+            run: None,
+            tui: false,
+            announce: Some(Arc::new(file)),
+        };
         let threads: Vec<_> = ["[1] ai call write", "fantastic: the canvas: http://x/"]
             .into_iter()
             .map(|line| {
@@ -667,6 +765,8 @@ mod tests {
         let text = std::fs::read_to_string(&path).unwrap();
         let _ = std::fs::remove_file(&path);
         assert_eq!(text.lines().count(), 4000);
-        assert!(text.lines().all(|l| l == "[1] ai call write" || l == "fantastic: the canvas: http://x/"));
+        assert!(text
+            .lines()
+            .all(|l| l == "[1] ai call write" || l == "fantastic: the canvas: http://x/"));
     }
 }

@@ -319,17 +319,17 @@ async fn a_literal_key_crosses_a_ws_bridge_forward_both_ways() {
     assert_eq!(booted["booted"], json!(true), "{booted}");
     let heads = ws_end(port, &b_web, half).await;
 
-    let out = fantastic_kernel::test_support::send_settled(&ka, vec![Item::new(
+    let out = fantastic_kernel::test_support::send_settled(
+        &ka,
+        vec![Item::new(
             AgentId::from(a_leg.as_str()),
             json!({"type": "forward", "target": "echo",
                    "payload": {"type": "take", "a": {"b": "kept"}, "a.b": null}}),
         )
-        .with_binary(
-            vec![Step::from("payload"), Step::from("a.b")],
-            RAW.to_vec(),
-        )])
-        .await
-        .remove(0);
+        .with_binary(vec![Step::from("payload"), Step::from("a.b")], RAW.to_vec())],
+    )
+    .await
+    .remove(0);
     assert_got_sent(&got);
     assert_eq!(
         serde_json::to_string(&out.result).unwrap(),

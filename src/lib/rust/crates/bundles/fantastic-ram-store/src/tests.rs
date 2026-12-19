@@ -29,32 +29,40 @@ fn store() -> Arc<Kernel> {
     fantastic_kernel::test_support::register(&k, Arc::clone(&root));
     k.set_root(root);
     for a in ["alice", "bob", "carol", "leg"] {
-        fantastic_kernel::test_support::register(&k, agent(
-            a,
-            None,
-            Some("kernel_state"),
-            json!({"can": {"mem": {"call": ["*"]}}}),
-        ));
+        fantastic_kernel::test_support::register(
+            &k,
+            agent(
+                a,
+                None,
+                Some("kernel_state"),
+                json!({"can": {"mem": {"call": ["*"]}}}),
+            ),
+        );
     }
-    fantastic_kernel::test_support::register(&k, agent(
-        "mem",
-        Some(HANDLER_MODULE),
-        Some("kernel_state"),
-        json!({
-        }),
-    ));
+    fantastic_kernel::test_support::register(
+        &k,
+        agent("mem", Some(HANDLER_MODULE), Some("kernel_state"), json!({})),
+    );
     k
 }
 
 async fn call(k: &Arc<Kernel>, payload: Value, as_: Option<&str>) -> Value {
     let item = Item::new(AgentId::from("mem"), payload);
     match as_ {
-        None => fantastic_kernel::test_support::send_settled(k, vec![item]).await.remove(0).result,
-        Some(who) => {
-            as_agent(AgentId::from(who), fantastic_kernel::test_support::send_settled(k, vec![item]))
+        None => {
+            fantastic_kernel::test_support::send_settled(k, vec![item])
                 .await
                 .remove(0)
                 .result
+        }
+        Some(who) => {
+            as_agent(
+                AgentId::from(who),
+                fantastic_kernel::test_support::send_settled(k, vec![item]),
+            )
+            .await
+            .remove(0)
+            .result
         }
     }
 }
@@ -102,12 +110,15 @@ async fn rows_are_keyed_by_caller() {
 async fn copy_moves_rows_between_owners_only_as_the_kernel_allows() {
     let k = store();
     // alice's own child: alice holds her own tree by position
-    fantastic_kernel::test_support::register(&k, agent(
-        "alice_kid",
-        None,
-        Some("alice"),
-        json!({"can": {"mem": {"call": ["*"]}}}),
-    ));
+    fantastic_kernel::test_support::register(
+        &k,
+        agent(
+            "alice_kid",
+            None,
+            Some("alice"),
+            json!({"can": {"mem": {"call": ["*"]}}}),
+        ),
+    );
     append(
         &k,
         "alice",
@@ -115,10 +126,20 @@ async fn copy_moves_rows_between_owners_only_as_the_kernel_allows() {
     )
     .await;
     // to an agent alice holds nothing on: the unknown answer for it, nothing written
-    let out = call(&k, json!({"type": "copy", "from": "alice", "to": "bob"}), Some("alice")).await;
+    let out = call(
+        &k,
+        json!({"type": "copy", "from": "alice", "to": "bob"}),
+        Some("alice"),
+    )
+    .await;
     assert_eq!(out, fantastic_kernel::unknown_agent("bob"), "{out}");
     // from an agent bob holds nothing on: the same, for it
-    let out = call(&k, json!({"type": "copy", "from": "alice", "to": "bob"}), Some("bob")).await;
+    let out = call(
+        &k,
+        json!({"type": "copy", "from": "alice", "to": "bob"}),
+        Some("bob"),
+    )
+    .await;
     assert_eq!(out, fantastic_kernel::unknown_agent("alice"), "{out}");
     assert!(ids(&call(&k, json!({"type": "read"}), Some("bob")).await).is_empty());
     // a fold without its members is refused whole
@@ -131,15 +152,33 @@ async fn copy_moves_rows_between_owners_only_as_the_kernel_allows() {
     assert_eq!(out["reason"], "not_found", "{out}");
     assert_eq!(out["arg"], "ids", "{out}");
     // into her own child: ids, fields and folds kept, under the child's key
-    let out = call(&k, json!({"type": "copy", "from": "alice", "to": "alice_kid"}), Some("alice")).await;
+    let out = call(
+        &k,
+        json!({"type": "copy", "from": "alice", "to": "alice_kid"}),
+        Some("alice"),
+    )
+    .await;
     assert_eq!(out, json!({"ids": [1, 2, 3], "copied": 3}));
     let theirs = call(&k, json!({"type": "read"}), Some("alice_kid")).await;
-    assert_eq!(theirs["rows"], call(&k, json!({"type": "read"}), Some("alice")).await["rows"]);
+    assert_eq!(
+        theirs["rows"],
+        call(&k, json!({"type": "read"}), Some("alice")).await["rows"]
+    );
     // a second copy finds the rows there and writes nothing
-    let out = call(&k, json!({"type": "copy", "from": "alice", "to": "alice_kid"}), Some("alice")).await;
+    let out = call(
+        &k,
+        json!({"type": "copy", "from": "alice", "to": "alice_kid"}),
+        Some("alice"),
+    )
+    .await;
     assert_eq!(out["reason"], "exists", "{out}");
     // the operator is never checked
-    let out = call(&k, json!({"type": "copy", "from": "alice", "to": "carol", "ids": [1]}), None).await;
+    let out = call(
+        &k,
+        json!({"type": "copy", "from": "alice", "to": "carol", "ids": [1]}),
+        None,
+    )
+    .await;
     assert_eq!(out, json!({"ids": [1], "copied": 1}));
 }
 
@@ -149,25 +188,41 @@ async fn copy_moves_rows_between_owners_only_as_the_kernel_allows() {
 #[tokio::test]
 async fn a_call_line_on_from_is_not_enough_to_copy_its_rows() {
     let k = store();
-    fantastic_kernel::test_support::register(&k, agent(
-        "dave",
-        None,
-        Some("kernel_state"),
-        json!({"can": {"mem": {"call": ["*"]}, "alice": {"call": ["send"]}}}),
-    ));
+    fantastic_kernel::test_support::register(
+        &k,
+        agent(
+            "dave",
+            None,
+            Some("kernel_state"),
+            json!({"can": {"mem": {"call": ["*"]}, "alice": {"call": ["send"]}}}),
+        ),
+    );
     append(&k, "alice", json!([{"id": 1, "content": "secret"}])).await;
-    let out = call(&k, json!({"type": "copy", "from": "alice", "to": "dave"}), Some("dave")).await;
+    let out = call(
+        &k,
+        json!({"type": "copy", "from": "alice", "to": "dave"}),
+        Some("dave"),
+    )
+    .await;
     assert_eq!(out, fantastic_kernel::unknown_agent("alice"), "{out}");
     assert!(ids(&call(&k, json!({"type": "read"}), Some("dave")).await).is_empty());
     // dave copies his own rows into his own child: from is his own
     append(&k, "dave", json!([{"id": 7, "content": "mine"}])).await;
-    fantastic_kernel::test_support::register(&k, agent(
-        "dave_kid",
-        None,
+    fantastic_kernel::test_support::register(
+        &k,
+        agent(
+            "dave_kid",
+            None,
+            Some("dave"),
+            json!({"can": {"mem": {"call": ["*"]}}}),
+        ),
+    );
+    let out = call(
+        &k,
+        json!({"type": "copy", "from": "dave", "to": "dave_kid"}),
         Some("dave"),
-        json!({"can": {"mem": {"call": ["*"]}}}),
-    ));
-    let out = call(&k, json!({"type": "copy", "from": "dave", "to": "dave_kid"}), Some("dave")).await;
+    )
+    .await;
     assert_eq!(out, json!({"ids": [7], "copied": 1}), "{out}");
 }
 
@@ -182,7 +237,9 @@ async fn a_copy_check_with_no_origin_scope_is_refused() {
         ids: None,
     };
     let kk = Arc::clone(&k);
-    let bare = tokio::spawn(async move { may_copy(&kk, &a) }).await.unwrap();
+    let bare = tokio::spawn(async move { may_copy(&kk, &a) })
+        .await
+        .unwrap();
     assert_eq!(bare, Err(fantastic_kernel::unknown_agent("alice")));
     let a = verbs::CopyRows {
         from: "alice".to_string(),
@@ -605,9 +662,15 @@ async fn arg_refusals_carry_error_reason_arg_in_that_order() {
     append(&k, "alice", json!([{"id": 1, "content": "a"}])).await;
     // a row id that is not a kernel int and refs that are not row ids are the engine's refusals
     for (payload, at) in [
-        (json!({"type": "append", "rows": [{"id": "5"}]}), "rows[0].id"),
+        (
+            json!({"type": "append", "rows": [{"id": "5"}]}),
+            "rows[0].id",
+        ),
         (json!({"type": "append", "rows": [{"id": 0}]}), "rows[0].id"),
-        (json!({"type": "append", "rows": [{"id": 7, "refs": ["x"]}]}), "rows[0].refs[0]"),
+        (
+            json!({"type": "append", "rows": [{"id": 7, "refs": ["x"]}]}),
+            "rows[0].refs[0]",
+        ),
     ] {
         let got = call(&k, payload.clone(), Some("alice")).await;
         assert_eq!(got["reason"], "bad_arg", "{payload}: {got}");
@@ -622,7 +685,11 @@ async fn arg_refusals_carry_error_reason_arg_in_that_order() {
     ] {
         let got = call(&k, payload.clone(), Some("alice")).await;
         assert_eq!(got["reason"], json!(reason), "{payload}: {got}");
-        let at = if payload["rows"] == json!([1]) { "rows[0]" } else { "rows" };
+        let at = if payload["rows"] == json!([1]) {
+            "rows[0]"
+        } else {
+            "rows"
+        };
         assert_eq!(got["arg"], json!(at), "{payload}: {got}");
     }
 }
@@ -676,20 +743,23 @@ async fn two_stores_hold_separate_tables_and_delete_frees_one() {
     // per-agent state: a second store of the same kind starts empty, and its
     // own delete does not touch the first's rows.
     let k = store();
-    fantastic_kernel::test_support::register(&k, agent(
-        "mem2",
-        Some(HANDLER_MODULE),
-        Some("kernel_state"),
-        json!({}),
-    ));
+    fantastic_kernel::test_support::register(
+        &k,
+        agent(
+            "mem2",
+            Some(HANDLER_MODULE),
+            Some("kernel_state"),
+            json!({}),
+        ),
+    );
     fantastic_kernel::test_support::grant(&k, "alice", "mem2", json!({"call": ["*"]}));
     append(&k, "alice", json!([{"id": 1, "content": "in mem"}])).await;
     let read2 = as_agent(
         AgentId::from("alice"),
-        fantastic_kernel::test_support::send_settled(&k, vec![Item::new(
-            AgentId::from("mem2"),
-            json!({"type": "read"}),
-        )]),
+        fantastic_kernel::test_support::send_settled(
+            &k,
+            vec![Item::new(AgentId::from("mem2"), json!({"type": "read"}))],
+        ),
     )
     .await
     .remove(0)
@@ -699,13 +769,16 @@ async fn two_stores_hold_separate_tables_and_delete_frees_one() {
         json!([]),
         "mem2 shares nothing with mem: {read2}"
     );
-    let gone = fantastic_kernel::test_support::send_settled(&k, vec![Item::new(
+    let gone = fantastic_kernel::test_support::send_settled(
+        &k,
+        vec![Item::new(
             AgentId::from("kernel_state"),
             json!({"type": "delete_agent", "id": "mem2"}),
-        )])
-        .await
-        .remove(0)
-        .result;
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
     assert!(gone.get("error").is_none(), "{gone}");
     let read1 = call(&k, json!({"type": "read"}), Some("alice")).await;
     assert_eq!(ids(&read1), vec![1], "mem keeps its rows");
@@ -773,7 +846,13 @@ async fn prune_and_inject_are_published_on_the_stores_inbox() {
             got.push(item.into_payload());
         }
     }
-    assert_eq!(got, vec![json!({"type": "pruned", "n": 1}), json!({"type": "injected", "rows": 1})]);
+    assert_eq!(
+        got,
+        vec![
+            json!({"type": "pruned", "n": 1}),
+            json!({"type": "injected", "rows": 1})
+        ]
+    );
 }
 
 // ─── put_bytes / get_bytes (#622) ───────────────────────────────────
@@ -789,9 +868,12 @@ async fn call_bytes(
     if let Some(b) = bytes {
         item = item.with_binary_key("data", b.to_vec());
     }
-    let out = as_agent(AgentId::from(as_), fantastic_kernel::test_support::send_settled(k, vec![item]))
-        .await
-        .remove(0);
+    let out = as_agent(
+        AgentId::from(as_),
+        fantastic_kernel::test_support::send_settled(k, vec![item]),
+    )
+    .await
+    .remove(0);
     let body = out.body_bytes().map(<[u8]>::to_vec);
     (out.result, body)
 }
@@ -924,7 +1006,10 @@ async fn stored_bytes_never_show_in_rows_or_the_dump() {
 fn renderer_is_declared() {
     let src = Handler::renderer(&RamStoreBundle::default(), &Map::new()).expect("a renderer");
     assert!(src.contains("export function mount(ctx)"), "{src}");
-    assert!(src.contains("call({ type: \"dump\" })"), "it calls its own verbs: {src}");
+    assert!(
+        src.contains("call({ type: \"dump\" })"),
+        "it calls its own verbs: {src}"
+    );
 }
 
 #[tokio::test]
@@ -945,16 +1030,30 @@ async fn a_new_store_dumps_an_empty_tables_rows_list() {
 /// The store's ratatui view lists rows by owner, id, kind and role and never a body.
 #[test]
 fn store_ratatui_view_draws_owners_and_never_a_row_body() {
-    let source = fantastic_kernel::bundle::Handler::ratatui(&crate::RamStoreBundle::default(), &serde_json::Map::new()).expect("a ratatui view");
+    let source = fantastic_kernel::bundle::Handler::ratatui(
+        &crate::RamStoreBundle::default(),
+        &serde_json::Map::new(),
+    )
+    .expect("a ratatui view");
     let view = fantastic_ratatui::parse(&source).expect("the view parses");
     let mut replies = fantastic_ratatui::Replies::new();
     replies.insert("rows".into(), serde_json::json!({"tables": {"rows": [{"owner": "owner_one", "row": {"id": 7, "kind": "msg", "role": "user", "content": "BODY TEXT"}}]}}));
     replies.insert("hits".into(), serde_json::json!({"total": 8, "truncated": false, "matches": (1..=8).map(|n| serde_json::json!({"id": 7, "line": n, "text": format!("found text {n}")})).collect::<Vec<_>>()}));
     let text = fantastic_ratatui::render_lines(&view, &replies, 80, 40).join("\n");
-    for want in ["owner_one", "msg", "user", "7 1  found text 1", "7 8  found text 8"] {
+    for want in [
+        "owner_one",
+        "msg",
+        "user",
+        "7 1  found text 1",
+        "7 8  found text 8",
+    ] {
         assert!(text.contains(want), "{want} missing in:\n{text}");
     }
     assert!(!text.contains("BODY TEXT"), "{text}");
-    let reads = view.blocks.iter().filter(|b| b.read.as_ref().is_some_and(|r| r.verb == "dump")).count();
+    let reads = view
+        .blocks
+        .iter()
+        .filter(|b| b.read.as_ref().is_some_and(|r| r.verb == "dump"))
+        .count();
     assert_eq!(reads, 1, "one dump read per refresh");
 }

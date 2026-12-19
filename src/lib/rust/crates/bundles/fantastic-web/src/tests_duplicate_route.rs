@@ -55,10 +55,13 @@ async fn make(kernel: &Arc<Kernel>, rec: Value) {
     for (k, v) in rec.as_object().unwrap() {
         p[k] = v.clone();
     }
-    let r = fantastic_kernel::test_support::send_settled(kernel, vec![Item::new(AgentId::from("kernel"), p)])
-        .await
-        .remove(0)
-        .result;
+    let r = fantastic_kernel::test_support::send_settled(
+        kernel,
+        vec![Item::new(AgentId::from("kernel"), p)],
+    )
+    .await
+    .remove(0)
+    .result;
     assert_eq!(r["id"], rec["id"], "{r}");
 }
 
@@ -118,21 +121,27 @@ fn held_refusing_port() -> (u16, tokio::net::TcpSocket) {
 }
 
 async fn give_port(kernel: &Arc<Kernel>, web_id: &str, port: u16) {
-    let r = fantastic_kernel::test_support::send_settled(kernel, vec![Item::new(
+    let r = fantastic_kernel::test_support::send_settled(
+        kernel,
+        vec![Item::new(
             AgentId::from("kernel"),
             json!({"type": "update_agent", "id": web_id, "port": port}),
-        )])
-        .await
-        .remove(0)
-        .result;
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
     assert!(r.get("error").is_none(), "{r}");
 }
 
 async fn verb(kernel: &Arc<Kernel>, web_id: &str, payload: Value) -> Value {
-    fantastic_kernel::test_support::send_settled(kernel, vec![Item::new(AgentId::from(web_id), payload)])
-        .await
-        .remove(0)
-        .result
+    fantastic_kernel::test_support::send_settled(
+        kernel,
+        vec![Item::new(AgentId::from(web_id), payload)],
+    )
+    .await
+    .remove(0)
+    .result
 }
 
 fn table_of(kernel: &Kernel, web_id: &str) -> Arc<AsyncRwLock<crate::routes::RouteTable>> {

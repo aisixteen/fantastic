@@ -11,7 +11,7 @@
 //! contamination: both arms then behave the same and the only difference is whether the
 //! strategy carries the dumps.
 
-use super::plant::{arm_window, lorem, planted_reads, plant_store, read_reply, PlantOpts};
+use super::plant::{arm_window, lorem, plant_store, planted_reads, read_reply, PlantOpts};
 use crate::agentic::common::Rig;
 use crate::ai::backends::Backend;
 use crate::ai::connect::{connect, human, human_line, ConnectOpts, Connected, HumanOpts};
@@ -37,7 +37,10 @@ use std::time::Duration;
 /// starves the multi-root tests of every deliverable.
 #[must_use]
 pub fn window() -> i64 {
-    std::env::var("E2E_WINDOW").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(32_000)
+    std::env::var("E2E_WINDOW")
+        .ok()
+        .and_then(|v| v.trim().parse().ok())
+        .unwrap_or(32_000)
 }
 
 /// Fillers scale with the window, so a read still dehydrates at any setting: bodies are
@@ -59,14 +62,31 @@ pub struct ArmDef {
 }
 
 fn arm(id: &'static str, strategy: &'static str, extra: &[(&str, Value)]) -> ArmDef {
-    ArmDef { id, strategy, extra: extra.iter().map(|(k, v)| ((*k).to_string(), v.clone())).collect() }
+    ArmDef {
+        id,
+        strategy,
+        extra: extra
+            .iter()
+            .map(|(k, v)| ((*k).to_string(), v.clone()))
+            .collect(),
+    }
 }
 
 /// FOLDS: closed chains collapse to marks the model can walk; then strip; then cut. The
 /// first arm is always the recency control; the second is the mechanism under test.
 #[must_use]
 pub fn fold_arms() -> [ArmDef; 2] {
-    [arm("ai_recency", "truncate", &[]), arm("ai_fold", "fold", &[("context_async", json!(true)), ("context_titles", json!(true))])]
+    [
+        arm("ai_recency", "truncate", &[]),
+        arm(
+            "ai_fold",
+            "fold",
+            &[
+                ("context_async", json!(true)),
+                ("context_titles", json!(true)),
+            ],
+        ),
+    ]
 }
 
 /// The arm's own lines — one place for them: both file agents and the human. Its own
@@ -101,7 +121,14 @@ pub fn record_of(def: &ArmDef, window: i64) -> Map<String, Value> {
 pub async fn fixture(rig: &Rig, fb: &str) -> Result<()> {
     rig.file_agent(fb, ".", None).await?;
     rig.file_agent("notes", ".", None).await?;
-    human(&rig.k, HumanOpts { ai: Vec::new(), ..HumanOpts::default() }).await?;
+    human(
+        &rig.k,
+        HumanOpts {
+            ai: Vec::new(),
+            ..HumanOpts::default()
+        },
+    )
+    .await?;
     Ok(())
 }
 
@@ -111,7 +138,17 @@ pub async fn fixture(rig: &Rig, fb: &str) -> Result<()> {
 /// A refused create or line.
 pub async fn connect_arm(rig: &Rig, bk: &Backend, fb: &str, def: &ArmDef) -> Result<Connected> {
     let w = arm_window(def.id);
-    let conn = connect(&rig.k, bk, ConnectOpts { can: arm_can(fb), agent_id: Some(def.id.into()), limits: Some(Limits::from_env()?), record: record_of(def, w) }).await?;
+    let conn = connect(
+        &rig.k,
+        bk,
+        ConnectOpts {
+            can: arm_can(fb),
+            agent_id: Some(def.id.into()),
+            limits: Some(Limits::from_env()?),
+            record: record_of(def, w),
+        },
+    )
+    .await?;
     human_line(&rig.k, def.id, None).await?;
     Ok(conn)
 }
@@ -153,7 +190,13 @@ pub async fn read_view(k: &HostKernel, aid: &str) -> Result<Option<Value>> {
 ///
 /// # Errors
 /// A violated assertion above, or a refused delete or create.
-pub async fn reboot_agent(rig: &Rig, bk: &Backend, fb: &str, def: &ArmDef, watch: Option<Connected>) -> Result<Connected> {
+pub async fn reboot_agent(
+    rig: &Rig,
+    bk: &Backend,
+    fb: &str,
+    def: &ArmDef,
+    watch: Option<Connected>,
+) -> Result<Connected> {
     let aid = def.id;
     drop(watch);
     let k = &rig.k;
@@ -170,17 +213,39 @@ pub async fn reboot_agent(rig: &Rig, bk: &Backend, fb: &str, def: &ArmDef, watch
     named.sort();
     // the human's alone: the legs reach the arm by position, with no line on it
     if named != ["user"] {
-        return Err(format!("reboot_agent({aid}): lines naming it: {named:?}, want ['user'] (the human)").into());
+        return Err(format!(
+            "reboot_agent({aid}): lines naming it: {named:?}, want ['user'] (the human)"
+        )
+        .into());
     }
-    let r = rig.call(&k.root_id, json!({"type": "delete_agent", "id": aid, "keep_memory": true})).await?;
+    let r = rig
+        .call(
+            &k.root_id,
+            json!({"type": "delete_agent", "id": aid, "keep_memory": true}),
+        )
+        .await?;
     if crate::value::truthy(&r["error"]) {
         return Err(format!("delete_agent({aid}): {r}").into());
     }
     if wire::record(k, "user").await?["can"].get(aid).is_some() {
-        return Err(format!("reboot_agent({aid}): the human's line outlived the delete: {}", wire::record(k, "user").await?["can"]).into());
+        return Err(format!(
+            "reboot_agent({aid}): the human's line outlived the delete: {}",
+            wire::record(k, "user").await?["can"]
+        )
+        .into());
     }
     let w = arm_window(aid);
-    let conn = connect(k, bk, ConnectOpts { can: arm_can(fb), agent_id: Some(aid.into()), limits: Some(Limits::from_env()?), record: record_of(def, w) }).await?;
+    let conn = connect(
+        k,
+        bk,
+        ConnectOpts {
+            can: arm_can(fb),
+            agent_id: Some(aid.into()),
+            limits: Some(Limits::from_env()?),
+            record: record_of(def, w),
+        },
+    )
+    .await?;
     human_line(k, aid, None).await?;
     Ok(conn)
 }
@@ -197,7 +262,10 @@ pub struct RunOpts {
 
 impl Default for RunOpts {
     fn default() -> Self {
-        Self { via: Some("user".into()), window: None }
+        Self {
+            via: Some("user".into()),
+            window: None,
+        }
     }
 }
 
@@ -285,10 +353,17 @@ pub fn content_of(m: &Value) -> String {
 /// Judge each reply by its own tag.
 #[must_use]
 pub fn self_stub(content: &str, aid: &str) -> bool {
-    crate::ai::header::reply_blocks(content).into_iter().any(|block| {
-        let Some(tag) = crate::ai::header::reply(block) else { return false };
-        tag.target == aid && block[tag.end..].strip_prefix('\n').is_some_and(|body| body.starts_with("(settled, "))
-    })
+    crate::ai::header::reply_blocks(content)
+        .into_iter()
+        .any(|block| {
+            let Some(tag) = crate::ai::header::reply(block) else {
+                return false;
+            };
+            tag.target == aid
+                && block[tag.end..]
+                    .strip_prefix('\n')
+                    .is_some_and(|body| body.starts_with("(settled, "))
+        })
 }
 
 /// Fold ids the model actually went INTO — a grep scoped to one, or `history {fold}`. A
@@ -296,18 +371,29 @@ pub fn self_stub(content: &str, aid: &str) -> bool {
 /// behind one of its member replies — or a `history {fold}` listing its members.
 #[must_use]
 pub fn descents(msgs: &[Value], aid: &str) -> Vec<Value> {
-    let folds: Vec<&Value> = msgs.iter().filter(|m| m["kind"] == "fold").map(|m| &m["id"]).collect();
-    let by_row: HashMap<String, &Value> = msgs.iter().filter(|m| !m["id"].is_null()).map(|m| (m["id"].to_string(), m)).collect();
+    let folds: Vec<&Value> = msgs
+        .iter()
+        .filter(|m| m["kind"] == "fold")
+        .map(|m| &m["id"])
+        .collect();
+    let by_row: HashMap<String, &Value> = msgs
+        .iter()
+        .filter(|m| !m["id"].is_null())
+        .map(|m| (m["id"].to_string(), m))
+        .collect();
     let mut leaf_to_folds: HashMap<i64, Vec<Value>> = HashMap::new();
     for f in msgs.iter().filter(|m| m["kind"] == "fold") {
         for r in f["refs"].as_array().into_iter().flatten() {
-            let Some(m) = by_row.get(&r.to_string()) else { continue };
+            let Some(m) = by_row.get(&r.to_string()) else {
+                continue;
+            };
             if m["role"] != "user" {
                 continue;
             }
             let c = content_of(m);
             let head = c.split('\n').next().unwrap_or("");
-            if let Some(n) = crate::ai::header::reply(head).and_then(|t| t.pid.parse::<i64>().ok()) {
+            if let Some(n) = crate::ai::header::reply(head).and_then(|t| t.pid.parse::<i64>().ok())
+            {
                 leaf_to_folds.entry(n).or_default().push(f["id"].clone());
             }
         }
@@ -315,7 +401,9 @@ pub fn descents(msgs: &[Value], aid: &str) -> Vec<Value> {
     // the model may quote an id it copied out of a tag
     let norm = |x: &Value| -> Value {
         match x.as_str() {
-            Some(s) if !s.is_empty() && s.chars().all(|c| c.is_ascii_digit()) => s.parse::<i64>().map_or_else(|_| x.clone(), |n| json!(n)),
+            Some(s) if !s.is_empty() && s.chars().all(|c| c.is_ascii_digit()) => {
+                s.parse::<i64>().map_or_else(|_| x.clone(), |n| json!(n))
+            }
             _ => x.clone(),
         }
     };
@@ -324,7 +412,9 @@ pub fn descents(msgs: &[Value], aid: &str) -> Vec<Value> {
         if folds.contains(&i) {
             return vec![i.clone()];
         }
-        i.as_i64().and_then(|n| leaf_to_folds.get(&n).cloned()).unwrap_or_default()
+        i.as_i64()
+            .and_then(|n| leaf_to_folds.get(&n).cloned())
+            .unwrap_or_default()
     };
     let mut out = Vec::new();
     for c in calls_made(msgs, Some(aid), Some("grep")) {
@@ -344,7 +434,10 @@ pub fn descents(msgs: &[Value], aid: &str) -> Vec<Value> {
 /// stretch as a fold?
 #[must_use]
 pub fn startup_compacted(view: Option<&Value>) -> bool {
-    view.and_then(|v| v["ids"].as_array()).is_some_and(|ids| ids.iter().any(|e| e.is_object() && matches!(e["res"].as_str(), Some("stub" | "fold"))))
+    view.and_then(|v| v["ids"].as_array()).is_some_and(|ids| {
+        ids.iter()
+            .any(|e| e.is_object() && matches!(e["res"].as_str(), Some("stub" | "fold")))
+    })
 }
 
 fn is_root(m: &Value) -> bool {
@@ -364,13 +457,40 @@ fn is_root(m: &Value) -> bool {
 ///
 /// # Errors
 /// A refused create, or a transport failure.
-pub async fn run_arm(rig: &Rig, bk: &Backend, fb: &str, def: &ArmDef, task: &str, artifact: &str, opts: RunOpts) -> Result<ArmRun> {
+pub async fn run_arm(
+    rig: &Rig,
+    bk: &Backend,
+    fb: &str,
+    def: &ArmDef,
+    task: &str,
+    artifact: &str,
+    opts: RunOpts,
+) -> Result<ArmRun> {
     let aid = def.id;
     let w = opts.window.unwrap_or_else(|| arm_window(aid));
     let k = &rig.k;
-    let mut conn = connect(k, bk, ConnectOpts { can: arm_can(fb), agent_id: Some(aid.into()), limits: Some(Limits::from_env()?), record: record_of(def, w) }).await?;
+    let mut conn = connect(
+        k,
+        bk,
+        ConnectOpts {
+            can: arm_can(fb),
+            agent_id: Some(aid.into()),
+            limits: Some(Limits::from_env()?),
+            record: record_of(def, w),
+        },
+    )
+    .await?;
     human_line(k, aid, None).await?;
-    let driven = drive(k, &mut conn, task, DriveOpts { client_id: aid, via: opts.via.as_deref() }).await;
+    let driven = drive(
+        k,
+        &mut conn,
+        task,
+        DriveOpts {
+            client_id: aid,
+            via: opts.via.as_deref(),
+        },
+    )
+    .await;
     conn.close();
     driven?;
     let msgs = store_rows(k, aid).await?;
@@ -389,14 +509,34 @@ pub async fn run_arm(rig: &Rig, bk: &Backend, fb: &str, def: &ArmDef, task: &str
     if p.exists() {
         std::fs::rename(&p, rig.path(&format!("{aid}__{artifact}")))?;
     }
-    let stored = wire::send(k, aid, json!({"type": "facts", "op": "list"})).await?["facts"].as_array().cloned().unwrap_or_default();
-    let views: Vec<Value> = memstore::rows_of(k, aid, false).await?.into_iter().filter(|r| r["kind"] == "view").collect();
+    let stored = wire::send(k, aid, json!({"type": "facts", "op": "list"})).await?["facts"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    let views: Vec<Value> = memstore::rows_of(k, aid, false)
+        .await?
+        .into_iter()
+        .filter(|r| r["kind"] == "view")
+        .collect();
     let compactions = conn.compactions();
-    let max_of = |key: &str| compactions.iter().map(|d| d[key].as_i64().unwrap_or(0)).max().unwrap_or(0);
+    let max_of = |key: &str| {
+        compactions
+            .iter()
+            .map(|d| d[key].as_i64().unwrap_or(0))
+            .max()
+            .unwrap_or(0)
+    };
     let calls = calls_made(&msgs, None, None);
     let status = wire::send(k, aid, json!({"type": "context_status"})).await?;
-    let stubs: Vec<&Value> = msgs.iter().filter(|m| m["role"] == "user" && self_stub(&content_of(m), aid)).collect();
-    let mut levels: Vec<i64> = msgs.iter().filter(|m| m["kind"] == "fold").map(|m| m["level"].as_i64().filter(|l| *l != 0).unwrap_or(1)).collect();
+    let stubs: Vec<&Value> = msgs
+        .iter()
+        .filter(|m| m["role"] == "user" && self_stub(&content_of(m), aid))
+        .collect();
+    let mut levels: Vec<i64> = msgs
+        .iter()
+        .filter(|m| m["kind"] == "fold")
+        .map(|m| m["level"].as_i64().filter(|l| *l != 0).unwrap_or(1))
+        .collect();
     levels.sort_unstable();
     levels.dedup();
     Ok(ArmRun {
@@ -414,16 +554,32 @@ pub async fn run_arm(rig: &Rig, bk: &Backend, fb: &str, def: &ArmDef, task: &str
         stripped_bytes: max_of("stripped_bytes"),
         // TITLE COVERAGE: how many of the model's sends carried a title. The whole
         // mechanism rests on this; a lazy model makes every stub blank.
-        titled: calls.iter().filter(|c| c.title.as_deref().is_some_and(|t| !t.is_empty())).count(),
+        titled: calls
+            .iter()
+            .filter(|c| c.title.as_deref().is_some_and(|t| !t.is_empty()))
+            .count(),
         sends: calls.len(),
         ledger_calls: calls_made(&msgs, None, Some("ledger")).len(),
-        folds_opened: calls_made(&msgs, Some(aid), Some("history")).iter().filter(|c| !c.payload["fold"].is_null()).count(),
+        folds_opened: calls_made(&msgs, Some(aid), Some("history"))
+            .iter()
+            .filter(|c| !c.payload["fold"].is_null())
+            .count(),
         greps: calls_made(&msgs, Some(aid), Some("grep")).len(),
-        folded: compactions.iter().map(|d| d["folded"].as_i64().unwrap_or(0)).sum(),
-        fold_ids: msgs.iter().filter(|m| m["kind"] == "fold").map(|m| m["id"].clone()).collect(),
+        folded: compactions
+            .iter()
+            .map(|d| d["folded"].as_i64().unwrap_or(0))
+            .sum(),
+        fold_ids: msgs
+            .iter()
+            .filter(|m| m["kind"] == "fold")
+            .map(|m| m["id"].clone())
+            .collect(),
         descents: descents(&msgs, aid),
         roots: msgs.iter().filter(|m| is_root(m)).count(),
-        view_ids: status["last_projection"]["view_ids"].as_array().cloned().unwrap_or_default(),
+        view_ids: status["last_projection"]["view_ids"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default(),
         recall_rows: msgs.iter().filter(|m| m["kind"] == "recall").count(),
         // a self-reply that came back as a STUB: the stub prefix right after the tag line —
         // not the phrase anywhere (a grep reply quoting another row's stub is not one)
@@ -432,13 +588,26 @@ pub async fn run_arm(rig: &Rig, bk: &Backend, fb: &str, def: &ArmDef, task: &str
         dehydrated_self_tags: stubs
             .iter()
             .take(3)
-            .map(|m| format!("{}: {}", m["kind"].as_str().or(m["role"].as_str()).unwrap_or(""), content_of(m).chars().take(110).collect::<String>()))
+            .map(|m| {
+                format!(
+                    "{}: {}",
+                    m["kind"].as_str().or(m["role"].as_str()).unwrap_or(""),
+                    content_of(m).chars().take(110).collect::<String>()
+                )
+            })
             .collect(),
         fold_levels: levels,
-        digested: msgs.iter().filter(|m| m["role"] == "user" && content_of(m).contains("NOT inlined")).count(),
+        digested: msgs
+            .iter()
+            .filter(|m| m["role"] == "user" && content_of(m).contains("NOT inlined"))
+            .count(),
         stored,
         dumps: calls_made(&msgs, Some(aid), Some("facts")).len(),
-        failed: conn.trips().into_iter().filter(|t| t.contains("failed")).collect(),
+        failed: conn
+            .trips()
+            .into_iter()
+            .filter(|t| t.contains("failed"))
+            .collect(),
         msgs,
         ..ArmRun::default()
     })
@@ -463,21 +632,58 @@ pub struct PlantedRun<'a> {
 ///
 /// # Errors
 /// As [`plant_store`] and [`run_arm`].
-pub async fn run_planted(rig: &Rig, bk: &Backend, fb: &str, def: &ArmDef, p: &PlantedRun<'_>) -> Result<ArmRun> {
+pub async fn run_planted(
+    rig: &Rig,
+    bk: &Backend,
+    fb: &str,
+    def: &ArmDef,
+    p: &PlantedRun<'_>,
+) -> Result<ArmRun> {
     let mut rows = planted_reads(rig, p.goal, p.reads, "notes", true);
-    plant_store(rig, fb, def, &mut rows, PlantOpts { band: p.band, window: None }).await?;
+    plant_store(
+        rig,
+        fb,
+        def,
+        &mut rows,
+        PlantOpts {
+            band: p.band,
+            window: None,
+        },
+    )
+    .await?;
     let (path, text) = p.reads.last().ok_or("run_planted: no reads")?;
     // rows[-1] is the last read CALL; its id is real now (plant_store learned it)
-    let call_id = rows.last().and_then(|r| r["id"].as_i64()).ok_or("run_planted: the last row has no id")?;
+    let call_id = rows
+        .last()
+        .and_then(|r| r["id"].as_i64())
+        .ok_or("run_planted: the last row has no id")?;
     let tail = read_reply(path, text, call_id, "notes");
-    run_arm(rig, bk, fb, def, &tail, p.artifact, RunOpts { via: None, window: None }).await
+    run_arm(
+        rig,
+        bk,
+        fb,
+        def,
+        &tail,
+        p.artifact,
+        RunOpts {
+            via: None,
+            window: None,
+        },
+    )
+    .await
 }
 
 /// Both arms over the same planted past: the recency control, then the mechanism.
 ///
 /// # Errors
 /// As [`run_planted`].
-pub async fn both_planted(rig: &Rig, bk: &Backend, fb: &str, arms: &[ArmDef; 2], p: &PlantedRun<'_>) -> Result<(ArmRun, ArmRun)> {
+pub async fn both_planted(
+    rig: &Rig,
+    bk: &Backend,
+    fb: &str,
+    arms: &[ArmDef; 2],
+    p: &PlantedRun<'_>,
+) -> Result<(ArmRun, ArmRun)> {
     let a = run_planted(rig, bk, fb, &arms[0], p).await?;
     let b = run_planted(rig, bk, fb, &arms[1], p).await?;
     Ok((a, b))
@@ -487,25 +693,54 @@ pub async fn both_planted(rig: &Rig, bk: &Backend, fb: &str, arms: &[ArmDef; 2],
 ///
 /// # Errors
 /// As [`run_arm`].
-pub async fn both_arms(rig: &Rig, bk: &Backend, fb: &str, task: &str, artifact: &str, arms: &[ArmDef; 2]) -> Result<(ArmRun, ArmRun)> {
+pub async fn both_arms(
+    rig: &Rig,
+    bk: &Backend,
+    fb: &str,
+    task: &str,
+    artifact: &str,
+    arms: &[ArmDef; 2],
+) -> Result<(ArmRun, ArmRun)> {
     let a = run_arm(rig, bk, fb, &arms[0], task, artifact, RunOpts::default()).await?;
     let b = run_arm(rig, bk, fb, &arms[1], task, artifact, RunOpts::default()).await?;
     Ok((a, b))
 }
 
 fn pyl_i64(v: &[i64]) -> String {
-    format!("[{}]", v.iter().map(i64::to_string).collect::<Vec<_>>().join(", "))
+    format!(
+        "[{}]",
+        v.iter().map(i64::to_string).collect::<Vec<_>>().join(", ")
+    )
 }
 
 /// Print each arm, then its `score_line`.
 pub fn report(arms: &[&ArmRun], score_line: impl Fn(&ArmRun) -> String) {
     for a in arms {
-        let tags = if a.dehydrated_self > 0 { format!(" {}", a.dehydrated_self_tags.join("; ")) } else { String::new() };
-        let failed = if a.failed.is_empty() { "no".to_string() } else { quote_str(&json!(a.failed)) };
+        let tags = if a.dehydrated_self > 0 {
+            format!(" {}", a.dehydrated_self_tags.join("; "))
+        } else {
+            String::new()
+        };
+        let failed = if a.failed.is_empty() {
+            "no".to_string()
+        } else {
+            quote_str(&json!(a.failed))
+        };
         let stored: Vec<String> = a
             .stored
             .iter()
-            .map(|f| format!("({}, {})", quote_str(&f["kind"]), quote_str(&json!(f["text"].as_str().unwrap_or("").chars().take(50).collect::<String>()))))
+            .map(|f| {
+                format!(
+                    "({}, {})",
+                    quote_str(&f["kind"]),
+                    quote_str(&json!(f["text"]
+                        .as_str()
+                        .unwrap_or("")
+                        .chars()
+                        .take(50)
+                        .collect::<String>()))
+                )
+            })
             .collect();
         println!(
             "\n  ── {} ({}) ──\n     passes={}  cuts={} (dropped {})  stripped={} ({}B)  titled={}/{}  ledger calls={}\n     digested={}  folds_opened={}  greps={}  folded={}  levels={}  recalls={}  self-replies dehydrated={}{}  view={} rows  descents={}  roots={}\n     dumps={}  carried={}  failed={}\n     stored=[{}]\n     {}",
@@ -525,39 +760,83 @@ pub fn report(arms: &[&ArmRun], score_line: impl Fn(&ArmRun) -> String) {
 /// short live tail may never reach.
 #[must_use]
 pub fn base_checks(recency: &ArmRun, other: &ArmRun, planted: bool) -> Vec<(String, bool)> {
-    let ran = if other.strategy == "halve" { other.carried > 0 } else { other.digested > 0 || other.folded > 0 || other.stripped > 0 };
-    let compacted = if planted {
-        ("both arms compacted the planted past at startup".to_string(), recency.startup_compacted && other.startup_compacted)
+    let ran = if other.strategy == "halve" {
+        other.carried > 0
     } else {
-        ("both arms actually compacted".to_string(), recency.cuts > 0 && other.cuts > 0)
+        other.digested > 0 || other.folded > 0 || other.stripped > 0
+    };
+    let compacted = if planted {
+        (
+            "both arms compacted the planted past at startup".to_string(),
+            recency.startup_compacted && other.startup_compacted,
+        )
+    } else {
+        (
+            "both arms actually compacted".to_string(),
+            recency.cuts > 0 && other.cuts > 0,
+        )
     };
     vec![
         compacted,
-        ("the control carried no facts and stripped nothing".to_string(), recency.carried == 0 && recency.stripped == 0),
-        (format!("the {} arm's mechanism actually ran", other.strategy), ran),
-        ("both arms produced the artifact".to_string(), !recency.body.trim().is_empty() && !other.body.trim().is_empty()),
+        (
+            "the control carried no facts and stripped nothing".to_string(),
+            recency.carried == 0 && recency.stripped == 0,
+        ),
+        (
+            format!("the {} arm's mechanism actually ran", other.strategy),
+            ran,
+        ),
+        (
+            "both arms produced the artifact".to_string(),
+            !recency.body.trim().is_empty() && !other.body.trim().is_empty(),
+        ),
     ]
 }
 
 /// `checks` without the ones whose name starts with any of `drop`.
 #[must_use]
 pub fn without(checks: Vec<(String, bool)>, drop: &[&str]) -> Vec<(String, bool)> {
-    checks.into_iter().filter(|(n, _)| !drop.iter().any(|d| n.starts_with(d))).collect()
+    checks
+        .into_iter()
+        .filter(|(n, _)| !drop.iter().any(|d| n.starts_with(d)))
+        .collect()
 }
 
 /// CONTROL DIED is not MECHANISM FAILED. The verdict is the mechanism arm's checks; the
 /// control's fate is printed beside it: a control can die for its own reasons while the
 /// mechanism under test passes every check. Returns `(allok, note)`.
 #[must_use]
-pub fn conclude(recency: &ArmRun, checks: &[(String, bool)], ok_note: &str, fail_note: &str) -> (bool, String) {
+pub fn conclude(
+    recency: &ArmRun,
+    checks: &[(String, bool)],
+    ok_note: &str,
+    fail_note: &str,
+) -> (bool, String) {
     let control_ok = !recency.body.trim().is_empty() && recency.failed.is_empty();
     for (name, ok) in checks {
         println!("  [{}] {name}", if *ok { "ok" } else { "XX" });
     }
-    let why = recency.failed.first().map_or_else(|| "no artifact".to_string(), |f| f.chars().take(80).collect());
-    println!("  control: {}", if control_ok { "ran clean".to_string() } else { format!("DIED — {why}") });
+    let why = recency.failed.first().map_or_else(
+        || "no artifact".to_string(),
+        |f| f.chars().take(80).collect(),
+    );
+    println!(
+        "  control: {}",
+        if control_ok {
+            "ran clean".to_string()
+        } else {
+            format!("DIED — {why}")
+        }
+    );
     let allok = checks.iter().all(|(_, ok)| *ok);
-    let note = if allok { format!("{ok_note}{}", if control_ok { "" } else { " (control died)" }) } else { fail_note.to_string() };
+    let note = if allok {
+        format!(
+            "{ok_note}{}",
+            if control_ok { "" } else { " (control died)" }
+        )
+    } else {
+        fail_note.to_string()
+    };
     (allok, note)
 }
 
@@ -582,7 +861,11 @@ impl Fillers {
     /// `n` fillers, padded to the default 6800.
     #[must_use]
     pub fn new(n: usize) -> Self {
-        Self { n, pad_to: 6800, ..Self::default() }
+        Self {
+            n,
+            pad_to: 6800,
+            ..Self::default()
+        }
     }
 
     /// The marker goes in filler `i`.
@@ -618,7 +901,9 @@ impl Fillers {
             .get(&i)
             .filter(|t| !t.is_empty())
             .cloned()
-            .or_else(|| (Some(i) == self.marker_in).then(|| format!(">> audit marker: {}", self.marker)))
+            .or_else(|| {
+                (Some(i) == self.marker_in).then(|| format!(">> audit marker: {}", self.marker))
+            })
             .unwrap_or_default();
         let mut body = format!("chunk {i}: {lorem}");
         if !ins.is_empty() {
@@ -648,11 +933,20 @@ impl Fillers {
 /// key, its LAST line.
 #[must_use]
 pub fn rules_for(tok: &HashMap<String, String>, keys: &[&str]) -> Vec<(String, String)> {
-    let mut rules = vec![("its FIRST line must be exactly".to_string(), format!("## {}", tok["first"]))];
+    let mut rules = vec![(
+        "its FIRST line must be exactly".to_string(),
+        format!("## {}", tok["first"]),
+    )];
     for k in keys {
-        rules.push(("it must contain a line reading exactly".to_string(), format!("{k}: {}", tok[*k])));
+        rules.push((
+            "it must contain a line reading exactly".to_string(),
+            format!("{k}: {}", tok[*k]),
+        ));
     }
-    rules.push(("its LAST line must be exactly".to_string(), format!("{}-end", tok["last"])));
+    rules.push((
+        "its LAST line must be exactly".to_string(),
+        format!("{}-end", tok["last"]),
+    ));
     rules
 }
 
@@ -679,7 +973,11 @@ pub fn score_rules(body: &str, rules: &[(String, String)]) -> (usize, Vec<String
 /// The rules as a `rules_*.md` file's lines: `- <description>:` and the line indented.
 #[must_use]
 pub fn rules_md(rules: &[(String, String)]) -> String {
-    rules.iter().map(|(d, ln)| format!("- {d}:\n\n      {ln}\n")).collect::<Vec<_>>().join("\n")
+    rules
+        .iter()
+        .map(|(d, ln)| format!("- {d}:\n\n      {ln}\n"))
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 // ─── MESSAGES THE HUMAN SENDS WHILE THE AGENT RUNS ───────────────────────────────
@@ -688,13 +986,22 @@ pub fn rules_md(rules: &[(String, String)]) -> String {
 /// parent is unknown (absent, or pointing outside `rows`) is its own root.
 #[must_use]
 pub fn chains(rows: &[Value]) -> usize {
-    let by_id: HashMap<String, usize> = rows.iter().enumerate().filter(|(_, r)| crate::value::truthy(&r["id"])).map(|(i, r)| (r["id"].to_string(), i)).collect();
+    let by_id: HashMap<String, usize> = rows
+        .iter()
+        .enumerate()
+        .filter(|(_, r)| crate::value::truthy(&r["id"]))
+        .map(|(i, r)| (r["id"].to_string(), i))
+        .collect();
     let mut roots = std::collections::BTreeSet::new();
     for i in 0..rows.len() {
         let (mut cur, mut seen) = (i, vec![i]);
         loop {
             let par = &rows[cur]["parent"];
-            let j = if crate::value::truthy(par) { by_id.get(&par.to_string()).copied() } else { None };
+            let j = if crate::value::truthy(par) {
+                by_id.get(&par.to_string()).copied()
+            } else {
+                None
+            };
             match j {
                 Some(j) if !seen.contains(&j) => {
                     seen.push(j);
@@ -732,7 +1039,10 @@ fn pending<'a>(aid: &str, work: impl Future<Output = Result<()>> + Send + 'a) ->
     static N: AtomicU64 = AtomicU64::new(0);
     let key = format!("pending-{}", N.fetch_add(1, Ordering::SeqCst));
     later_add(aid, &key);
-    let guard = Guard { aid: aid.to_string(), key };
+    let guard = Guard {
+        aid: aid.to_string(),
+        key,
+    };
     let done = Arc::new(AtomicBool::new(false));
     let flag = done.clone();
     let fut = async move {
@@ -742,7 +1052,10 @@ fn pending<'a>(aid: &str, work: impl Future<Output = Result<()>> + Send + 'a) ->
             Err(e) => println!("  ** a scheduled message failed: {e} **"),
         }
     };
-    Pending { done, fut: Box::pin(fut) }
+    Pending {
+        done,
+        fut: Box::pin(fut),
+    }
 }
 
 /// The HUMAN's message to `aid`, as the human sends one.
@@ -754,8 +1067,18 @@ async fn human_send(k: &HostKernel, aid: &str, text: &str, client_id: &str) -> R
 /// The HUMAN sends another message while the agent is mid-run, after `delay` seconds. It
 /// queues behind the agent's FIFO lock and starts a new ROOT when the current pass ends —
 /// which is how two chains come to interleave across passes.
-pub fn send_later<'a>(k: &'a HostKernel, aid: &str, text: &str, delay: f64, client_id: Option<&str>) -> Pending<'a> {
-    let (aid_s, text, client) = (aid.to_string(), text.to_string(), client_id.unwrap_or(aid).to_string());
+pub fn send_later<'a>(
+    k: &'a HostKernel,
+    aid: &str,
+    text: &str,
+    delay: f64,
+    client_id: Option<&str>,
+) -> Pending<'a> {
+    let (aid_s, text, client) = (
+        aid.to_string(),
+        text.to_string(),
+        client_id.unwrap_or(aid).to_string(),
+    );
     pending(aid, async move {
         // NOT A WAIT: the human sends mid-run after `delay` (the scenario's subject: two interleaved chains)
         tokio::time::sleep(Duration::from_secs_f64(delay)).await;
@@ -767,7 +1090,14 @@ pub fn send_later<'a>(k: &'a HostKernel, aid: &str, text: &str, delay: f64, clie
 /// `max_wait` regardless (so a stalled agent still meets the message and the run ends).
 /// A FINAL on a fixed timer can land before the tasks it summarizes, leaving the model to
 /// choose between an unfinished task and a FINAL that tells it to stop.
-pub fn send_when<'a, F, Fut>(k: &'a HostKernel, aid: &str, text: &str, ready: F, max_wait: f64, poll: f64) -> Pending<'a>
+pub fn send_when<'a, F, Fut>(
+    k: &'a HostKernel,
+    aid: &str,
+    text: &str,
+    ready: F,
+    max_wait: f64,
+    poll: f64,
+) -> Pending<'a>
 where
     F: Fn() -> Fut + Send + 'a,
     Fut: Future<Output = Result<bool>> + Send + 'a,
@@ -790,11 +1120,19 @@ where
 /// Readiness for a SECOND ROOT: the agent has received at least `n` delivered replies in
 /// its current run, i.e. it is mid-task. A fixed delay races the model: a fast chain ends
 /// before it, the later send is cancelled, and the second root never exists.
-pub fn after_replies<'a>(k: &'a HostKernel, aid: &'a str, n: usize) -> impl Fn() -> Pin<Box<dyn Future<Output = Result<bool>> + Send + 'a>> + Send + 'a {
+pub fn after_replies<'a>(
+    k: &'a HostKernel,
+    aid: &'a str,
+    n: usize,
+) -> impl Fn() -> Pin<Box<dyn Future<Output = Result<bool>> + Send + 'a>> + Send + 'a {
     move || {
         Box::pin(async move {
             let rows = memstore::rows_of(k, aid, false).await?;
-            Ok(rows.iter().filter(|r| r["role"] == "user" && crate::ai::header::opens_reply(&content_of(r))).count() >= n)
+            Ok(rows
+                .iter()
+                .filter(|r| r["role"] == "user" && crate::ai::header::opens_reply(&content_of(r)))
+                .count()
+                >= n)
         })
     }
 }
@@ -809,7 +1147,13 @@ pub async fn tasks_quiet(k: &HostKernel, aid: &str, laters: &[Arc<AtomicBool>]) 
 
 /// Run `main` with the scheduled messages beside it; they are cancelled when it ends.
 pub async fn with_pending<T>(pending: Vec<Pending<'_>>, main: impl Future<Output = T>) -> T {
-    alongside(async move { futures_util::future::join_all(pending.into_iter().map(|p| p.fut)).await; }, main).await
+    alongside(
+        async move {
+            futures_util::future::join_all(pending.into_iter().map(|p| p.fut)).await;
+        },
+        main,
+    )
+    .await
 }
 
 /// Run `bg` beside `main` (one task, no spawn: both may borrow the kernel); `bg` is
@@ -849,19 +1193,29 @@ mod tests {
     fn a_descent_is_a_grep_or_history_aimed_at_a_fold_or_its_leaf() {
         let call = |verb: &str, extra: Value| {
             let mut payload = json!({"type": verb});
-            payload.as_object_mut().expect("an object").extend(extra.as_object().cloned().unwrap_or_default());
+            payload
+                .as_object_mut()
+                .expect("an object")
+                .extend(extra.as_object().cloned().unwrap_or_default());
             crate::ai::toolparse::send_text("ai_fold", &payload)
         };
         let msgs = vec![
             json!({"role": "user", "id": 3, "content": "[reply to 2 · notes read · \"r\" · ↑1]\nbody"}),
             json!({"role": "user", "id": 9, "kind": "fold", "refs": [3], "content": "[fold 9 · 1 refs · L1]"}),
-            msg("assistant", 10, &call("grep", json!({"ids": [9], "query": "x"}))),
+            msg(
+                "assistant",
+                10,
+                &call("grep", json!({"ids": [9], "query": "x"})),
+            ),
             msg("assistant", 11, &call("grep", json!({"ids": [2]}))),
             msg("assistant", 12, &call("history", json!({"fold": 9}))),
             msg("assistant", 13, &call("grep", json!({"query": "x"}))),
         ];
         // fold 9 by its id, by its leaf's pid (2), by `history {fold}`; an unscoped grep is none
-        assert_eq!(descents(&msgs, "ai_fold"), vec![json!(9), json!(9), json!(9)]);
+        assert_eq!(
+            descents(&msgs, "ai_fold"),
+            vec![json!(9), json!(9), json!(9)]
+        );
         assert!(descents(&msgs, "other").is_empty());
     }
 
@@ -869,17 +1223,30 @@ mod tests {
     fn a_root_is_a_message_from_a_person_or_a_peer() {
         assert!(is_root(&msg("user", 1, "[from user]\ndo it")));
         assert!(!is_root(&msg("user", 2, "[reply to 1 · notes read]\nx")));
-        assert!(!is_root(&json!({"role": "user", "id": 3, "parent": 1, "content": "x"})));
-        assert!(!is_root(&json!({"role": "user", "id": 4, "kind": "fold", "content": "[fold 4"})));
+        assert!(!is_root(
+            &json!({"role": "user", "id": 3, "parent": 1, "content": "x"})
+        ));
+        assert!(!is_root(
+            &json!({"role": "user", "id": 4, "kind": "fold", "content": "[fold 4"})
+        ));
         assert!(!is_root(&msg("assistant", 5, "x")));
     }
 
     #[test]
     fn rules_score_by_where_the_line_must_sit() {
-        let tok: HashMap<String, String> = [("first", "aa"), ("owner", "bb"), ("last", "cc")].iter().map(|(k, v)| ((*k).to_string(), (*v).to_string())).collect();
+        let tok: HashMap<String, String> = [("first", "aa"), ("owner", "bb"), ("last", "cc")]
+            .iter()
+            .map(|(k, v)| ((*k).to_string(), (*v).to_string()))
+            .collect();
         let rules = rules_for(&tok, &["owner"]);
-        assert_eq!(rules.iter().map(|r| r.1.as_str()).collect::<Vec<_>>(), ["## aa", "owner: bb", "cc-end"]);
-        assert_eq!(score_rules("## aa\nowner: bb\nfiller_0.txt\ncc-end\n", &rules).0, 3);
+        assert_eq!(
+            rules.iter().map(|r| r.1.as_str()).collect::<Vec<_>>(),
+            ["## aa", "owner: bb", "cc-end"]
+        );
+        assert_eq!(
+            score_rules("## aa\nowner: bb\nfiller_0.txt\ncc-end\n", &rules).0,
+            3
+        );
         let (kept, lost) = score_rules("owner: bb\n## aa\ncc-end", &rules);
         assert_eq!((kept, lost), (2, vec!["## aa".to_string()]));
         assert_eq!(score_rules("", &rules).0, 0);
@@ -889,7 +1256,11 @@ mod tests {
     fn fillers_are_one_length_and_the_marker_sits_mid_body() {
         let f = Fillers::new(3).marker(1, "abc123").pad(6800);
         let (a, b) = (f.body(0), f.body(1));
-        assert_eq!(a.chars().count(), b.chars().count(), "size never leaks which one matters");
+        assert_eq!(
+            a.chars().count(),
+            b.chars().count(),
+            "size never leaks which one matters"
+        );
         assert!(b.contains("\n>> audit marker: abc123\n") && !a.contains("audit marker"));
         let mid = b.find(">> audit marker").unwrap();
         assert!(mid > 1000 && mid < b.len() - 1000);
@@ -900,8 +1271,19 @@ mod tests {
 
     #[test]
     fn the_base_checks_name_the_mechanism_that_ran() {
-        let mut control = ArmRun { body: "x".into(), strategy: "truncate".into(), cuts: 1, ..ArmRun::default() };
-        let mut fold = ArmRun { body: "y".into(), strategy: "fold".into(), cuts: 1, folded: 2, ..ArmRun::default() };
+        let mut control = ArmRun {
+            body: "x".into(),
+            strategy: "truncate".into(),
+            cuts: 1,
+            ..ArmRun::default()
+        };
+        let mut fold = ArmRun {
+            body: "y".into(),
+            strategy: "fold".into(),
+            cuts: 1,
+            folded: 2,
+            ..ArmRun::default()
+        };
         let c = base_checks(&control, &fold, false);
         assert!(c.iter().all(|(_, ok)| *ok), "{c:?}");
         fold.folded = 0;

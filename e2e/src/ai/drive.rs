@@ -36,7 +36,10 @@ pub struct DriveOpts<'a> {
 
 impl Default for DriveOpts<'_> {
     fn default() -> Self {
-        Self { client_id: "probe", via: None }
+        Self {
+            client_id: "probe",
+            via: None,
+        }
     }
 }
 
@@ -45,7 +48,10 @@ impl Default for DriveOpts<'_> {
 pub fn opening(aid: &str, task: &str, opts: &DriveOpts<'_>) -> (String, Value) {
     let send = json!({"type": "send", "text": task, "client_id": opts.client_id});
     match opts.via {
-        Some(via) => (via.to_string(), json!({"type": "send", "target": aid, "payload": send})),
+        Some(via) => (
+            via.to_string(),
+            json!({"type": "send", "target": aid, "payload": send}),
+        ),
         None => (aid.to_string(), send),
     }
 }
@@ -63,7 +69,13 @@ pub fn first_answer(first: Value, via: bool) -> Value {
 /// Why the run is cut, or `""` while it is not: a trip first, then no progress, then
 /// the pass cap. (The chain's end is `ChainEnd`'s.)
 #[must_use]
-pub fn cap_reason(trips: &[String], stale: u64, passes: usize, no_progress: u64, max_passes: u64) -> String {
+pub fn cap_reason(
+    trips: &[String],
+    stale: u64,
+    passes: usize,
+    no_progress: u64,
+    max_passes: u64,
+) -> String {
     if let Some(last) = trips.last() {
         return format!("RUNAWAY PASS — {last}");
     }
@@ -81,7 +93,12 @@ pub fn cap_reason(trips: &[String], stale: u64, passes: usize, no_progress: u64,
 ///
 /// # Errors
 /// A transport failure.
-pub async fn drive(k: &HostKernel, conn: &mut Connected, task: &str, opts: DriveOpts<'_>) -> Result<String> {
+pub async fn drive(
+    k: &HostKernel,
+    conn: &mut Connected,
+    task: &str,
+    opts: DriveOpts<'_>,
+) -> Result<String> {
     let (aid, limits) = (conn.id.clone(), conn.limits.clone());
     // THE TRANSCRIPT FOLLOWS THE DRIVEN CLIENT: a probe driving any other client than
     // the default would otherwise get no transcript checks that match.
@@ -158,8 +175,15 @@ pub async fn drive(k: &HostKernel, conn: &mut Connected, task: &str, opts: Drive
                 if held_at.is_none_or(|t: Instant| t.elapsed().as_secs_f64() >= 30.0) {
                     held_at = Some(Instant::now());
                     let rows = live_tasks(k, &aid).await.unwrap_or_default();
-                    let rows: Vec<String> = rows.iter().map(|t| format!("({}, {})", t["agent"], t["verb"])).collect();
-                    println!("  … held open (not idle): {} · own ps rows=[{}]", conn.pass_watch.describe(), rows.join(", "));
+                    let rows: Vec<String> = rows
+                        .iter()
+                        .map(|t| format!("({}, {})", t["agent"], t["verb"]))
+                        .collect();
+                    println!(
+                        "  … held open (not idle): {} · own ps rows=[{}]",
+                        conn.pass_watch.describe(),
+                        rows.join(", ")
+                    );
                 }
             }
         }
@@ -168,7 +192,10 @@ pub async fn drive(k: &HostKernel, conn: &mut Connected, task: &str, opts: Drive
         // per-send ceiling is a wedged call, not work (the kernel's own ceiling is the
         // same bound); the run is cut and says so, never held to the no-progress stop.
         if let Some(t) = held_since.filter(|t| t.elapsed().as_secs_f64() >= SEND_CEILING) {
-            capped = format!("HELD OPEN {:.0}s: a pass or task stayed live and no new pass landed", t.elapsed().as_secs_f64());
+            capped = format!(
+                "HELD OPEN {:.0}s: a pass or task stayed live and no new pass landed",
+                t.elapsed().as_secs_f64()
+            );
         }
         let trips = conn.trips();
         let why = cap_reason(&trips, stale, n, limits.no_progress, limits.max_passes);
@@ -183,11 +210,19 @@ pub async fn drive(k: &HostKernel, conn: &mut Connected, task: &str, opts: Drive
             // and what the AI started elsewhere (a job): the rows its calls own
             let _ = conn.pass_watch.refresh_calls(k, &aid).await;
             let all = ps_rows(k).await?;
-            let own: Vec<Value> = all.into_iter().filter(|t| conn.pass_watch.owns(std::slice::from_ref(t))).collect();
-            let fresh: Vec<Value> = own.into_iter().filter(|t| !tasks.iter().any(|u| u["id"] == t["id"])).collect();
+            let own: Vec<Value> = all
+                .into_iter()
+                .filter(|t| conn.pass_watch.owns(std::slice::from_ref(t)))
+                .collect();
+            let fresh: Vec<Value> = own
+                .into_iter()
+                .filter(|t| !tasks.iter().any(|u| u["id"] == t["id"]))
+                .collect();
             tasks.extend(fresh);
             for t in tasks {
-                let c = k.send("kernel", json!({"type": "cancel", "task_id": t["id"]})).await?;
+                let c = k
+                    .send("kernel", json!({"type": "cancel", "task_id": t["id"]}))
+                    .await?;
                 if let Some(e) = c["error"].as_str().filter(|e| !e.is_empty()) {
                     println!("  ** CANCEL REFUSED: {e} **");
                 }
@@ -251,27 +286,51 @@ mod tests {
     #[test]
     fn the_task_goes_to_the_ai_or_through_the_human() {
         let o = DriveOpts::default();
-        assert_eq!(opening("ai", "do it", &o), ("ai".to_string(), json!({"type": "send", "text": "do it", "client_id": "probe"})));
-        let via = DriveOpts { client_id: "unfold", via: Some("user") };
+        assert_eq!(
+            opening("ai", "do it", &o),
+            (
+                "ai".to_string(),
+                json!({"type": "send", "text": "do it", "client_id": "probe"})
+            )
+        );
+        let via = DriveOpts {
+            client_id: "unfold",
+            via: Some("user"),
+        };
         let (t, p) = opening("ai", "do it", &via);
         assert_eq!(t, "user");
-        assert_eq!(p, json!({"type": "send", "target": "ai", "payload": {"type": "send", "text": "do it", "client_id": "unfold"}}));
+        assert_eq!(
+            p,
+            json!({"type": "send", "target": "ai", "payload": {"type": "send", "text": "do it", "client_id": "unfold"}})
+        );
     }
 
     #[test]
     fn through_the_human_the_ais_answer_rides_inside() {
         let inner = json!({"error": "refused"});
-        assert_eq!(first_answer(json!({"sent": "ai", "result": inner}), true), inner);
+        assert_eq!(
+            first_answer(json!({"sent": "ai", "result": inner}), true),
+            inner
+        );
         let plain = json!({"accepted": true});
         assert_eq!(first_answer(plain.clone(), true), plain);
-        assert_eq!(first_answer(json!({"result": {"a": 1}}), false), json!({"result": {"a": 1}}));
+        assert_eq!(
+            first_answer(json!({"result": {"a": 1}}), false),
+            json!({"result": {"a": 1}})
+        );
     }
 
     #[test]
     fn the_caps_name_themselves_in_order() {
         let t = |s: &str| vec![s.to_string()];
-        assert_eq!(cap_reason(&t("pass 2: 9 chars"), 99, 99, 8, 40), "RUNAWAY PASS — pass 2: 9 chars");
-        assert_eq!(cap_reason(&[], 8, 3, 8, 40), "NO_PROGRESS=8 passes with no new call");
+        assert_eq!(
+            cap_reason(&t("pass 2: 9 chars"), 99, 99, 8, 40),
+            "RUNAWAY PASS — pass 2: 9 chars"
+        );
+        assert_eq!(
+            cap_reason(&[], 8, 3, 8, 40),
+            "NO_PROGRESS=8 passes with no new call"
+        );
         assert_eq!(cap_reason(&[], 1, 12, 8, 12), "MAX_PASSES=12");
         assert_eq!(cap_reason(&[], 7, 11, 8, 12), "");
         // zero is "unbounded"

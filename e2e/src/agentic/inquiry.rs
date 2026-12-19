@@ -61,14 +61,27 @@ pub struct Arm {
 ///
 /// # Errors
 /// A setup step that is refused, or a transport failure.
-pub async fn arm(env: &Env, bk: &Backend, limits: &Limits, name: &str, answer: &str) -> Result<Arm> {
+pub async fn arm(
+    env: &Env,
+    bk: &Backend,
+    limits: &Limits,
+    name: &str,
+    answer: &str,
+) -> Result<Arm> {
     let rig = env.rig(&format!("ask_{name}_"), Faces::default()).await?;
     let out = arm_on(&rig.k, &rig, bk, limits, name, answer).await;
     rig.close().await;
     out
 }
 
-async fn arm_on(k: &HostKernel, rig: &Rig, bk: &Backend, limits: &Limits, name: &str, answer: &str) -> Result<Arm> {
+async fn arm_on(
+    k: &HostKernel,
+    rig: &Rig,
+    bk: &Backend,
+    limits: &Limits,
+    name: &str,
+    answer: &str,
+) -> Result<Arm> {
     let aid = format!("ai_{name}");
     file_agent(k, "kernel_store", ".", None).await?;
     // THE HUMAN. `answer` is the whole policy — one bundle serves both arms, and a test
@@ -76,14 +89,32 @@ async fn arm_on(k: &HostKernel, rig: &Rig, bk: &Backend, limits: &Limits, name: 
     // the AI's own `user` line; without it the question is REFUSED, which is the correct
     // behaviour for a human nobody wired. Its own line on the AI is written once the AI
     // exists.
-    human(k, HumanOpts { ai: Vec::new(), answer: answer.into(), ..HumanOpts::default() }).await?;
+    human(
+        k,
+        HumanOpts {
+            ai: Vec::new(),
+            answer: answer.into(),
+            ..HumanOpts::default()
+        },
+    )
+    .await?;
     file_agent(k, "prefs", ".", Some("The user's preference files.")).await?;
 
     let mut can = Map::new();
     for t in ["prefs", "kernel_store", "user"] {
         can.insert(t.into(), lines::all());
     }
-    let mut conn = connect(k, bk, ConnectOpts { can, agent_id: Some(aid.clone()), limits: Some(limits.clone()), ..ConnectOpts::default() }).await?;
+    let mut conn = connect(
+        k,
+        bk,
+        ConnectOpts {
+            can,
+            agent_id: Some(aid.clone()),
+            limits: Some(limits.clone()),
+            ..ConnectOpts::default()
+        },
+    )
+    .await?;
     // SIBLINGS: until the human holds its own line on the AI, it does not reach it — the
     // unknown answer, the same as for an id that does not exist.
     let r = relay(k, "user", &aid, json!({"type": "reflect"})).await?;
@@ -94,7 +125,16 @@ async fn arm_on(k: &HostKernel, rig: &Rig, bk: &Backend, limits: &Limits, name: 
     // never starts at all.
     human_line(k, &aid, None).await?;
     // THE TASK COMES FROM THE HUMAN, not from the harness.
-    let capped = drive(k, &mut conn, TASK, DriveOpts { client_id: name, via: Some("user") }).await?;
+    let capped = drive(
+        k,
+        &mut conn,
+        TASK,
+        DriveOpts {
+            client_id: name,
+            via: Some("user"),
+        },
+    )
+    .await?;
     // DID AN INQUIRY ACTUALLY REACH IT? The HUMAN'S OWN TALLY, which only a real call can
     // move. A pass that merely talks about it leaves the tally at zero, and the ledger
     // cannot serve here: its rows carry the target but not the verb, so a row on `user`
@@ -103,8 +143,15 @@ async fn arm_on(k: &HostKernel, rig: &Rig, bk: &Backend, limits: &Limits, name: 
     let received = tally["inquiries"].as_i64().unwrap_or(0);
     conn.close();
     let content = rig.read("prefs.md").unwrap_or_default();
-    println!("  [{name}] inquiries={received}x file={content:?} cap={}", if capped.is_empty() { "clean" } else { &capped });
-    Ok(Arm { received, content, capped })
+    println!(
+        "  [{name}] inquiries={received}x file={content:?} cap={}",
+        if capped.is_empty() { "clean" } else { &capped }
+    );
+    Ok(Arm {
+        received,
+        content,
+        capped,
+    })
 }
 
 /// Both arms under `limits`; the verdict.
@@ -122,13 +169,23 @@ pub async fn play(env: &Env, bk: &Backend, limits: &Limits) -> Result<Outcome> {
     let a2 = arm(env, bk, limits, "judgement", "do your best judgement").await?;
     let ok2 = a2.received > 0 && a2.content.contains("color") && !a2.content.trim().is_empty();
 
-    println!("\n  explicit : inquiry+recorded-verbatim -> {}", if ok1 { "OK" } else { "NO" });
-    println!("  judgement: inquiry+chose-and-recorded -> {}", if ok2 { "OK" } else { "NO" });
+    println!(
+        "\n  explicit : inquiry+recorded-verbatim -> {}",
+        if ok1 { "OK" } else { "NO" }
+    );
+    println!(
+        "  judgement: inquiry+chose-and-recorded -> {}",
+        if ok2 { "OK" } else { "NO" }
+    );
     let ok = ok1 && ok2;
     let note = if ok {
         "the inquiry protocol carries BOTH answer kinds".to_string()
     } else {
-        format!("explicit={} judgement={}", if ok1 { "ok" } else { "no" }, if ok2 { "ok" } else { "no" })
+        format!(
+            "explicit={} judgement={}",
+            if ok1 { "ok" } else { "no" },
+            if ok2 { "ok" } else { "no" }
+        )
     };
     Ok(Outcome::of(ok, note))
 }

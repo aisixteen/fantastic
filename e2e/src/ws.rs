@@ -60,7 +60,11 @@ pub fn token(prefix: &str) -> String {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_nanos())
         .unwrap_or(0);
-    format!("{prefix}-{:x}{nanos:x}{}", std::process::id(), TOKEN.fetch_add(1, Ordering::Relaxed))
+    format!(
+        "{prefix}-{:x}{nanos:x}{}",
+        std::process::id(),
+        TOKEN.fetch_add(1, Ordering::Relaxed)
+    )
 }
 
 /// A decoded binary frame: the head (`_binary_path` popped, `null` in the slot),
@@ -80,10 +84,19 @@ pub struct Binary {
 /// # Errors
 /// A frame shorter than its head, or a head that is not JSON.
 pub fn decode_binary(buf: &[u8]) -> crate::Result<Binary> {
-    let n = u32::from_be_bytes(buf.get(..4).ok_or("a binary frame under 4 bytes")?.try_into()?) as usize;
-    let head_raw = buf.get(4..4 + n).ok_or("a binary frame shorter than its head")?;
+    let n = u32::from_be_bytes(
+        buf.get(..4)
+            .ok_or("a binary frame under 4 bytes")?
+            .try_into()?,
+    ) as usize;
+    let head_raw = buf
+        .get(4..4 + n)
+        .ok_or("a binary frame shorter than its head")?;
     let mut head: Value = serde_json::from_slice(head_raw)?;
-    let path = match head.as_object_mut().and_then(|m| m.shift_remove("_binary_path")) {
+    let path = match head
+        .as_object_mut()
+        .and_then(|m| m.shift_remove("_binary_path"))
+    {
         Some(Value::Array(p)) => p,
         _ => Vec::new(),
     };
@@ -98,8 +111,13 @@ fn slot_mut<'a>(v: &'a mut Value, path: &[Value]) -> Option<&'a mut Value> {
     let mut node = v;
     for step in path {
         node = match step {
-            Value::String(k) => node.as_object_mut()?.entry(k.clone()).or_insert(Value::Null),
-            Value::Number(i) => node.as_array_mut()?.get_mut(usize::try_from(i.as_u64()?).ok()?)?,
+            Value::String(k) => node
+                .as_object_mut()?
+                .entry(k.clone())
+                .or_insert(Value::Null),
+            Value::Number(i) => node
+                .as_array_mut()?
+                .get_mut(usize::try_from(i.as_u64()?).ok()?)?,
             _ => return None,
         };
     }
@@ -114,9 +132,12 @@ async fn open(port: u16, web_id: &str) -> crate::Result<Ws> {
         max_frame_size: Some(1 << 30),
         ..Default::default()
     };
-    let (ws, _) = tokio::time::timeout(Duration::from_secs(30), tokio_tungstenite::connect_async_with_config(url, Some(cfg), false))
-        .await
-        .map_err(|_| format!("ws :{port}/{web_id}: no upgrade in 30 s"))??;
+    let (ws, _) = tokio::time::timeout(
+        Duration::from_secs(30),
+        tokio_tungstenite::connect_async_with_config(url, Some(cfg), false),
+    )
+    .await
+    .map_err(|_| format!("ws :{port}/{web_id}: no upgrade in 30 s"))??;
     Ok(ws)
 }
 
@@ -129,7 +150,9 @@ fn text(v: &Value) -> Message {
 fn decoded(m: &Message) -> Option<(Value, Option<Binary>)> {
     match m {
         Message::Text(t) => serde_json::from_str(t).ok().map(|v| (v, None)),
-        Message::Binary(b) => decode_binary(b).ok().map(|bin| (bin.head.clone(), Some(bin))),
+        Message::Binary(b) => decode_binary(b)
+            .ok()
+            .map(|bin| (bin.head.clone(), Some(bin))),
         _ => None,
     }
 }
@@ -158,10 +181,14 @@ impl WsWatcher {
     /// A refused upgrade, or a watch that never came live.
     pub async fn connect(port: u16, agent_id: &str, ready: bool) -> crate::Result<Self> {
         let mut ws = open(port, "web").await?;
-        ws.send(text(&json!({"type": "watch", "src": agent_id}))).await?;
+        ws.send(text(&json!({"type": "watch", "src": agent_id})))
+            .await?;
         if ready {
             let marker = token("watch-ready");
-            ws.send(text(&json!({"type": "emit", "target": agent_id, "payload": {"type": marker}}))).await?;
+            ws.send(text(
+                &json!({"type": "emit", "target": agent_id, "payload": {"type": marker}}),
+            ))
+            .await?;
             let wait = async {
                 while let Some(m) = ws.next().await {
                     if let Some((f, _)) = decoded(&m?) {
@@ -170,13 +197,18 @@ impl WsWatcher {
                         }
                     }
                 }
-                Err::<(), crate::Error>(format!("the watch on {agent_id:?} closed before it came live").into())
+                Err::<(), crate::Error>(
+                    format!("the watch on {agent_id:?} closed before it came live").into(),
+                )
             };
             tokio::time::timeout(Duration::from_secs(30), wait)
                 .await
                 .map_err(|_| format!("the watch on {agent_id:?} did not come live in 30 s"))??;
         }
-        Ok(Self { ws, agent_id: agent_id.to_string() })
+        Ok(Self {
+            ws,
+            agent_id: agent_id.to_string(),
+        })
     }
 
     /// The next `{type:"event"}` frame's PAYLOAD within `within`: `Event`, `Closed`
@@ -191,9 +223,15 @@ impl WsWatcher {
                     return Next::Closed;
                 }
                 let Message::Text(t) = &m else { continue };
-                let Ok(f) = serde_json::from_str::<Value>(t) else { continue };
+                let Ok(f) = serde_json::from_str::<Value>(t) else {
+                    continue;
+                };
                 if f["type"] == "event" {
-                    return Next::Event(if f["payload"].is_null() { json!({}) } else { f["payload"].clone() });
+                    return Next::Event(if f["payload"].is_null() {
+                        json!({})
+                    } else {
+                        f["payload"].clone()
+                    });
                 }
                 if f["type"] == "error" {
                     println!("  ** ws watch {}: {} **", self.agent_id, f["error"]);
@@ -201,7 +239,9 @@ impl WsWatcher {
             }
             Next::Closed
         };
-        tokio::time::timeout(within, read).await.unwrap_or(Next::Quiet)
+        tokio::time::timeout(within, read)
+            .await
+            .unwrap_or(Next::Quiet)
     }
 
     /// Close the socket.
@@ -266,7 +306,10 @@ impl StateWatcher {
     /// A refused upgrade.
     pub async fn connect(port: u16, node: &str) -> crate::Result<Self> {
         let mut ws = open(port, "web").await?;
-        ws.send(text(&json!({"type": "state_subscribe", "id": "state", "src": node}))).await?;
+        ws.send(text(
+            &json!({"type": "state_subscribe", "id": "state", "src": node}),
+        ))
+        .await?;
         Ok(Self { ws })
     }
 
@@ -288,7 +331,9 @@ impl StateWatcher {
             }
             Ok::<Next, crate::Error>(Next::Closed)
         };
-        tokio::time::timeout(within, read).await.unwrap_or(Ok(Next::Quiet))
+        tokio::time::timeout(within, read)
+            .await
+            .unwrap_or(Ok(Next::Quiet))
     }
 }
 
@@ -325,7 +370,9 @@ impl SettleFollower {
                 if matches!(m, Message::Close(_)) {
                     break;
                 }
-                let Some((frame, bin)) = decoded(&m) else { continue };
+                let Some((frame, bin)) = decoded(&m) else {
+                    continue;
+                };
                 if frame["type"] != "event" || frame["src"] != leg2.as_str() {
                     continue;
                 }
@@ -336,23 +383,43 @@ impl SettleFollower {
                     }
                 } else if p["type"] == "settle" {
                     let bytes = bin.and_then(|b| {
-                        (b.path.len() >= 2 && b.path[0] == "payload" && b.path[1] == "data").then_some(b.body)
+                        (b.path.len() >= 2 && b.path[0] == "payload" && b.path[1] == "data")
+                            .then_some(b.body)
                     });
-                    let reply = Reply { data: p["data"].clone(), bytes };
-                    f2.0.lock().expect("settles").settles.insert(p["re"].to_string(), reply);
+                    let reply = Reply {
+                        data: p["data"].clone(),
+                        bytes,
+                    };
+                    f2.0.lock()
+                        .expect("settles")
+                        .settles
+                        .insert(p["re"].to_string(), reply);
                     f2.1.notify_waiters();
                 }
             }
             f2.0.lock().expect("settles").closed = true;
             f2.1.notify_waiters();
         });
-        sink.send(text(&json!({"type": "watch", "src": leg}))).await?;
-        sink.send(text(&json!({"type": "emit", "target": leg, "payload": {"type": marker}}))).await?;
-        if tokio::time::timeout(Duration::from_secs(30), ready_rx).await.ok().and_then(Result::ok).is_none() {
+        sink.send(text(&json!({"type": "watch", "src": leg})))
+            .await?;
+        sink.send(text(
+            &json!({"type": "emit", "target": leg, "payload": {"type": marker}}),
+        ))
+        .await?;
+        if tokio::time::timeout(Duration::from_secs(30), ready_rx)
+            .await
+            .ok()
+            .and_then(Result::ok)
+            .is_none()
+        {
             task.abort();
             return Err(format!("the watch on {leg:?} did not come live in 30 s").into());
         }
-        Ok(Self { filed, sink: tokio::sync::Mutex::new(sink), task })
+        Ok(Self {
+            filed,
+            sink: tokio::sync::Mutex::new(sink),
+            task,
+        })
     }
 
     /// The settle of the call `pid`. A HANG GUARD, not a pass: past `timeout`, or
@@ -441,16 +508,34 @@ mod tests {
     #[test]
     fn call_answers() {
         let fid = json!(7);
-        assert_eq!(call_answer(&json!({"type": "reply", "id": 7, "data": {"status": "accepted", "pid": 3}}), &fid), None);
         assert_eq!(
-            call_answer(&json!({"type": "reply", "id": 7, "data": {"error": "no"}}), &fid),
+            call_answer(
+                &json!({"type": "reply", "id": 7, "data": {"status": "accepted", "pid": 3}}),
+                &fid
+            ),
+            None
+        );
+        assert_eq!(
+            call_answer(
+                &json!({"type": "reply", "id": 7, "data": {"error": "no"}}),
+                &fid
+            ),
             Some(json!({"error": "no"}))
         );
         assert_eq!(
-            call_answer(&json!({"type": "event", "payload": {"type": "settle", "re": 7, "data": 1}}), &fid),
+            call_answer(
+                &json!({"type": "event", "payload": {"type": "settle", "re": 7, "data": 1}}),
+                &fid
+            ),
             Some(json!(1))
         );
-        assert_eq!(call_answer(&json!({"type": "event", "payload": {"type": "settle", "re": 8}}), &fid), None);
+        assert_eq!(
+            call_answer(
+                &json!({"type": "event", "payload": {"type": "settle", "re": 8}}),
+                &fid
+            ),
+            None
+        );
     }
 
     #[tokio::test]
@@ -462,12 +547,19 @@ mod tests {
             let (s, _) = l.accept().await.unwrap();
             let mut ws = tokio_tungstenite::accept_async(s).await.unwrap();
             let _watch = ws.next().await;
-            ws.send(Message::Text(json!({"type": "event", "payload": {"type": "changed"}}).to_string())).await.unwrap();
+            ws.send(Message::Text(
+                json!({"type": "event", "payload": {"type": "changed"}}).to_string(),
+            ))
+            .await
+            .unwrap();
             let _ = go_rx.await;
             let _ = ws.close(None).await;
         });
         let mut w = WsWatcher::connect(port, "fb", false).await.unwrap();
-        assert_eq!(w.next_event(Duration::from_secs(5)).await, Next::Event(json!({"type": "changed"})));
+        assert_eq!(
+            w.next_event(Duration::from_secs(5)).await,
+            Next::Event(json!({"type": "changed"}))
+        );
         assert_eq!(w.next_event(Duration::from_millis(100)).await, Next::Quiet);
         go_tx.send(()).unwrap();
         assert_eq!(w.next_event(Duration::from_secs(5)).await, Next::Closed);

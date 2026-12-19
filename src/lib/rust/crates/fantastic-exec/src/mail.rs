@@ -26,6 +26,11 @@ pub fn forget(kernel: &Kernel, owner: &AgentId) {
 
 /// Replace `owner`'s declared verbs with `list`; `reserved` are the verbs the agent
 /// already answers, which a program cannot redeclare. `Err` is the refusal.
-pub fn declare(kernel: &Kernel, owner: &AgentId, list: &Value, reserved: &[&[Verb]]) -> Result<(), Value> {
+pub fn declare(
+    kernel: &Kernel,
+    owner: &AgentId,
+    list: &Value,
+    reserved: &[&[Verb]],
+) -> Result<(), Value> {
     registry(kernel).declare(owner.as_str(), list, reserved)
 }

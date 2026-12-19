@@ -27,7 +27,9 @@
 use super::common::{file_agent, reach, Env, Rig};
 use super::groups::{self, make_queue, master_prompt, wall_seconds, GroupLedger, PromptSpec, Task};
 use crate::ai::backends::Backend;
-use crate::ai::connect::{add_lines, chat_pair, connect, probe_agent, relay, ConnectOpts, CHAT_MODULE};
+use crate::ai::connect::{
+    add_lines, chat_pair, connect, probe_agent, relay, ConnectOpts, CHAT_MODULE,
+};
 use crate::ai::memstore;
 use crate::ai::passes::{Ends, QuietWatch, IDLE_END};
 use crate::ai::proxy::{quote_str, Limits, W};
@@ -153,7 +155,11 @@ pub fn worker_pair(bk: &Backend, ctx: u64) -> Result<(Map<String, Value>, Map<St
 /// As [`worker_pair`].
 pub fn worker_fields(bk: &Backend, ctx: u64) -> Result<(Map<String, Value>, Map<String, Value>)> {
     let (prov, chat) = worker_pair(bk, ctx)?;
-    let keep = |m: Map<String, Value>| m.into_iter().filter(|(k, _)| !NAMED.contains(&k.as_str())).collect::<Map<_, _>>();
+    let keep = |m: Map<String, Value>| {
+        m.into_iter()
+            .filter(|(k, _)| !NAMED.contains(&k.as_str()))
+            .collect::<Map<_, _>>()
+    };
     Ok((keep(chat), keep(prov)))
 }
 
@@ -165,7 +171,10 @@ pub fn worker_fields(bk: &Backend, ctx: u64) -> Result<(Map<String, Value>, Map<
 pub fn key_line(bk: &Backend, ctx: u64) -> Result<Map<String, Value>> {
     let (prov, _) = worker_pair(bk, ctx)?;
     let mut m = Map::new();
-    if prov["can"].as_object().is_some_and(|c| c.contains_key(CREDS)) {
+    if prov["can"]
+        .as_object()
+        .is_some_and(|c| c.contains_key(CREDS))
+    {
         m.insert(CREDS.into(), get());
     }
     Ok(m)
@@ -209,14 +218,31 @@ pub fn provider_can(bk: &Backend, ctx: u64) -> Result<Value> {
 /// # Errors
 /// As [`worker_pair`].
 pub fn master_lines(bk: &Backend, ctx: u64) -> Result<Map<String, Value>> {
-    let prov = bk.record(Some("worker"), &Map::new()).get("handler_module").and_then(Value::as_str).unwrap_or_default().to_string();
+    let prov = bk
+        .record(Some("worker"), &Map::new())
+        .get("handler_module")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_string();
     let mut what = Map::new();
-    what.insert(CHAT_MODULE.into(), json!({"*": "*", "can": worker_can(bk, ctx)?}));
+    what.insert(
+        CHAT_MODULE.into(),
+        json!({"*": "*", "can": worker_can(bk, ctx)?}),
+    );
     what.insert(prov, json!({"*": "*", "can": provider_can(bk, ctx)?}));
-    what.insert("file_bridge.tools".into(), json!({"root": "*", "allow": "*"}));
-    what.insert("exec_bridge.tools".into(), json!({"cwd": "*", "inherit_env": "*", "allowed": "*"}));
+    what.insert(
+        "file_bridge.tools".into(),
+        json!({"root": "*", "allow": "*"}),
+    );
+    what.insert(
+        "exec_bridge.tools".into(),
+        json!({"cwd": "*", "inherit_env": "*", "allowed": "*"}),
+    );
     let mut out = key_line(bk, ctx)?;
-    out.insert(MASTER.into(), lines::create(&[&format!("{PREFIX}*")], Value::Object(what)));
+    out.insert(
+        MASTER.into(),
+        lines::create(&[&format!("{PREFIX}*")], Value::Object(what)),
+    );
     Ok(out)
 }
 
@@ -229,22 +255,40 @@ pub fn max_pass_input(prompt: &str, conv: &[Value]) -> usize {
         if r["role"] == "assistant" {
             best = best.max(seen);
         }
-        seen += if r["content"].is_null() { 0 } else { text_of(&r["content"]).chars().count() };
+        seen += if r["content"].is_null() {
+            0
+        } else {
+            text_of(&r["content"]).chars().count()
+        };
     }
     best
 }
 
 /// A task's suite, run in its folder: `(passed, the last non-empty line, cut to 80)`.
 pub async fn run_suite(cmd: &[String], cwd: &str, timeout: f64) -> (bool, String) {
-    let Some((prog, args)) = cmd.split_first() else { return (false, "no test command".into()) };
+    let Some((prog, args)) = cmd.split_first() else {
+        return (false, "no test command".into());
+    };
     let mut c = tokio::process::Command::new(prog);
-    c.args(args).current_dir(cwd).env("PYTHONDONTWRITEBYTECODE", "1").kill_on_drop(true);
+    c.args(args)
+        .current_dir(cwd)
+        .env("PYTHONDONTWRITEBYTECODE", "1")
+        .kill_on_drop(true);
     match tokio::time::timeout(Duration::from_secs_f64(timeout), c.output()).await {
         Err(_) => (false, format!("suite timed out ({timeout:.0}s)")),
         Ok(Err(e)) => (false, format!("{e}")),
         Ok(Ok(out)) => {
-            let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
-            let last = text.trim().lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("");
+            let text = format!(
+                "{}{}",
+                String::from_utf8_lossy(&out.stdout),
+                String::from_utf8_lossy(&out.stderr)
+            );
+            let last = text
+                .trim()
+                .lines()
+                .rev()
+                .find(|l| !l.trim().is_empty())
+                .unwrap_or("");
             (out.status.success(), crate::value::cut(last, 80))
         }
     }
@@ -268,7 +312,10 @@ async fn rows(k: &HostKernel, aid: &str) -> Vec<Value> {
 pub async fn run(env: &Env, bk: &Backend, req: Required) -> Result<Outcome> {
     fn knob<T: std::str::FromStr>(var: &str, default: T) -> Result<T> {
         match std::env::var(var) {
-            Ok(v) if !v.is_empty() => v.trim().parse::<T>().map_err(|_| format!("{var}={v:?} is not a number").into()),
+            Ok(v) if !v.is_empty() => v
+                .trim()
+                .parse::<T>()
+                .map_err(|_| format!("{var}={v:?} is not a number").into()),
             _ => Ok(default),
         }
     }
@@ -298,7 +345,11 @@ pub async fn run(env: &Env, bk: &Backend, req: Required) -> Result<Outcome> {
 /// # Errors
 /// A setup step that fails (no verdict).
 pub async fn play(env: &Env, bk: &Backend, o: &Opts) -> Result<Played> {
-    let missing: Vec<&String> = o.tasks.iter().filter(|n| !o.practice.join(n).is_dir()).collect();
+    let missing: Vec<&String> = o
+        .tasks
+        .iter()
+        .filter(|n| !o.practice.join(n).is_dir())
+        .collect();
     if !missing.is_empty() {
         return Err(format!(
             "exercises missing under {}: {} — clone the polyglot benchmark there (see tests/coding_exercism/README.md)",
@@ -311,7 +362,12 @@ pub async fn play(env: &Env, bk: &Backend, o: &Opts) -> Result<Played> {
     let _ = bk.model_for(Some("master"));
     let bar = "=".repeat(W + 4);
     println!("{bar}");
-    println!("  SELF-MANAGED GROUPS · {} · MAX_GROUPS={} · tasks={}", bk.name, o.max_groups, quote_str(&json!(o.tasks)));
+    println!(
+        "  SELF-MANAGED GROUPS · {} · MAX_GROUPS={} · tasks={}",
+        bk.name,
+        o.max_groups,
+        quote_str(&json!(o.tasks))
+    );
     for (role, model) in bk.roles_used() {
         println!("    role {role:<8} -> {model}");
     }
@@ -329,9 +385,26 @@ async fn steps(rig: &Rig, bk: &Backend, o: &Opts, wmodel: &str) -> Result<Played
     let queue_dir = rig.work.join("queue").display().to_string();
     let protected: Vec<Vec<(String, String)>> = tasks
         .iter()
-        .map(|t| t.tests.iter().map(|f| (f.clone(), std::fs::read_to_string(std::path::Path::new(&t.dir).join(f)).unwrap_or_default())).collect())
+        .map(|t| {
+            t.tests
+                .iter()
+                .map(|f| {
+                    (
+                        f.clone(),
+                        std::fs::read_to_string(std::path::Path::new(&t.dir).join(f))
+                            .unwrap_or_default(),
+                    )
+                })
+                .collect()
+        })
         .collect();
-    file_agent(k, QUEUE, &queue_dir, Some("The task queue: one folder per task, README.task.md in each.")).await?;
+    file_agent(
+        k,
+        QUEUE,
+        &queue_dir,
+        Some("The task queue: one folder per task, README.task.md in each."),
+    )
+    .await?;
     let (chat_fields, prov_fields) = worker_fields(bk, o.ctx)?;
     let prompt = master_prompt(&PromptSpec {
         worker_chat: Some(&chat_fields),
@@ -350,14 +423,22 @@ async fn steps(rig: &Rig, bk: &Backend, o: &Opts, wmodel: &str) -> Result<Played
     let mut conn = connect(
         k,
         bk,
-        ConnectOpts { can, agent_id: None, limits: Some(o.limits.clone()), record: bk.record(Some("master"), &overrides) },
+        ConnectOpts {
+            can,
+            agent_id: None,
+            limits: Some(o.limits.clone()),
+            record: bk.record(Some("master"), &overrides),
+        },
     )
     .await?;
     add_lines(k, &conn.id, &master_lines(bk, o.ctx)?).await?;
     // THE PREFIX IS THE BOUND OF ITS RIGHT (harness, before the model): a hand holding
     // the master's lines creates a `g…` agent under the master, and an id outside `g*` is
     // `not_allowed` naming `id`.
-    let master_can = wire::record(k, &conn.id).await?["can"].as_object().cloned().unwrap_or_default();
+    let master_can = wire::record(k, &conn.id).await?["can"]
+        .as_object()
+        .cloned()
+        .unwrap_or_default();
     probe_agent(k, "master_hand", Some(&master_can), None).await?;
     let bad = relay(
         k,
@@ -382,7 +463,12 @@ async fn steps(rig: &Rig, bk: &Backend, o: &Opts, wmodel: &str) -> Result<Played
         return Err(format!("a `{PREFIX}*` create under the master: {good}").into());
     }
     for gone_id in [format!("{PREFIX}0_editor"), "master_hand".to_string()] {
-        let gone = wire::send(k, &k.root_id, json!({"type": "delete_agent", "id": gone_id})).await?;
+        let gone = wire::send(
+            k,
+            &k.root_id,
+            json!({"type": "delete_agent", "id": gone_id}),
+        )
+        .await?;
         if crate::value::truthy(&gone["error"]) {
             return Err(format!("delete {gone_id}: {gone}").into());
         }
@@ -393,7 +479,10 @@ async fn steps(rig: &Rig, bk: &Backend, o: &Opts, wmodel: &str) -> Result<Played
     let sampler = async {
         loop {
             if let Ok(ids) = live_ids(k).await {
-                ledger.lock().expect("ledger").observe(t0.elapsed().as_secs_f64(), ids);
+                ledger
+                    .lock()
+                    .expect("ledger")
+                    .observe(t0.elapsed().as_secs_f64(), ids);
             }
             // NO EVENT: the group ledger SAMPLES the live ids over time (main pushes no
             // create/delete to a watcher); `sample_every` is its grain
@@ -412,7 +501,10 @@ async fn steps(rig: &Rig, bk: &Backend, o: &Opts, wmodel: &str) -> Result<Played
         if crate::value::truthy(&kick["error"]) {
             println!("  ** the first send failed: {} **", kick.data);
         }
-        println!("  kicked off the master; watching up to {:.0}s\n", o.unattended);
+        println!(
+            "  kicked off the master; watching up to {:.0}s\n",
+            o.unattended
+        );
         let mut watch = QuietWatch::with(o.idle_end);
         let mut finished = false;
         let mut seen = 0usize;
@@ -426,25 +518,57 @@ async fn steps(rig: &Rig, bk: &Backend, o: &Opts, wmodel: &str) -> Result<Played
             }
             let conv = rows(k, MASTER).await;
             for r in conv.iter().skip(seen) {
-                let body = text_of(&r["content"]).split_whitespace().collect::<Vec<_>>().join(" ");
-                let role = r["role"].as_str().filter(|s| !s.is_empty()).or_else(|| r["kind"].as_str()).unwrap_or("None");
+                let body = text_of(&r["content"])
+                    .split_whitespace()
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                let role = r["role"]
+                    .as_str()
+                    .filter(|s| !s.is_empty())
+                    .or_else(|| r["kind"].as_str())
+                    .unwrap_or("None");
                 println!("      master {role:9} {}", crate::value::cut(&body, 200));
             }
             seen = conv.len();
             let (live_groups, max_live) = {
                 let l = ledger.lock().expect("ledger");
-                let live = l.samples.last().map(|(_, ids)| ids.clone()).unwrap_or_default();
-                (l.groups(&live).into_iter().collect::<Vec<u64>>(), l.max_live())
+                let live = l
+                    .samples
+                    .last()
+                    .map(|(_, ids)| ids.clone())
+                    .unwrap_or_default();
+                (
+                    l.groups(&live).into_iter().collect::<Vec<u64>>(),
+                    l.max_live(),
+                )
             };
-            let shown = format!("[{}]", live_groups.iter().map(ToString::to_string).collect::<Vec<_>>().join(", "));
-            println!("  · {:5.0}s live groups={shown} max={max_live}", t0.elapsed().as_secs_f64());
-            let said = conv.iter().filter(|r| r["role"] == "assistant").map(|r| text_of(&r["content"])).collect::<Vec<_>>().join(" ");
+            let shown = format!(
+                "[{}]",
+                live_groups
+                    .iter()
+                    .map(ToString::to_string)
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            );
+            println!(
+                "  · {:5.0}s live groups={shown} max={max_live}",
+                t0.elapsed().as_secs_f64()
+            );
+            let said = conv
+                .iter()
+                .filter(|r| r["role"] == "assistant")
+                .map(|r| text_of(&r["content"]))
+                .collect::<Vec<_>>()
+                .join(" ");
             if said.contains("ALL DONE") && live_groups.is_empty() {
                 finished = true;
                 break;
             }
             if watch.quiet(k).await? {
-                println!("  · nothing in flight for {:.0}s — the master stopped", o.idle_end);
+                println!(
+                    "  · nothing in flight for {:.0}s — the master stopped",
+                    o.idle_end
+                );
                 break;
             }
         }
@@ -455,7 +579,10 @@ async fn steps(rig: &Rig, bk: &Backend, o: &Opts, wmodel: &str) -> Result<Played
         _ = sampler => return Err("the ledger's sampler ended".into()),
     };
     let final_ids = live_ids(k).await?;
-    ledger.lock().expect("ledger").observe(t0.elapsed().as_secs_f64(), final_ids.clone());
+    ledger
+        .lock()
+        .expect("ledger")
+        .observe(t0.elapsed().as_secs_f64(), final_ids.clone());
     conn.close();
     let ledger = ledger.lock().expect("ledger").clone();
 
@@ -463,14 +590,26 @@ async fn steps(rig: &Rig, bk: &Backend, o: &Opts, wmodel: &str) -> Result<Played
     println!("\n{}", "=".repeat(W + 4));
     let yn = |b: bool| if b { "OK" } else { "NO" };
     let c1 = (1..=o.max_groups as usize).contains(&ledger.max_live());
-    println!("    1. bound held                     {} max_live={} max_groups={}", yn(c1), ledger.max_live(), o.max_groups);
+    println!(
+        "    1. bound held                     {} max_live={} max_groups={}",
+        yn(c1),
+        ledger.max_live(),
+        o.max_groups
+    );
     let orphans = ledger.orphans(&final_ids);
     let c2 = orphans.is_empty();
-    println!("    2. no orphans                     {} orphans={}", yn(c2), quote_str(&json!(orphans)));
+    println!(
+        "    2. no orphans                     {} orphans={}",
+        yn(c2),
+        quote_str(&json!(orphans))
+    );
     let mut results: Vec<(String, bool, String)> = Vec::new();
     for (t, prot) in tasks.iter().zip(&protected) {
         let (ok, line) = run_suite(&o.test_cmd, &t.dir, o.suite_timeout).await;
-        let untouched = prot.iter().all(|(f, body)| std::fs::read_to_string(std::path::Path::new(&t.dir).join(f)).is_ok_and(|now| now == *body));
+        let untouched = prot.iter().all(|(f, body)| {
+            std::fs::read_to_string(std::path::Path::new(&t.dir).join(f))
+                .is_ok_and(|now| now == *body)
+        });
         results.push((t.name.clone(), ok && untouched, line));
     }
     let c3 = results.iter().all(|r| r.1);
@@ -481,7 +620,10 @@ async fn steps(rig: &Rig, bk: &Backend, o: &Opts, wmodel: &str) -> Result<Played
         results.len()
     );
     for (name, ok, line) in &results {
-        println!("         {name:<24} {} {line}", if *ok { "pass" } else { "FAIL" });
+        println!(
+            "         {name:<24} {} {line}",
+            if *ok { "pass" } else { "FAIL" }
+        );
     }
     let biggest = max_pass_input(&prompt, &rows(k, MASTER).await);
     let c4 = 0 < biggest && biggest <= o.master_input_chars_max;
@@ -493,9 +635,16 @@ async fn steps(rig: &Rig, bk: &Backend, o: &Opts, wmodel: &str) -> Result<Played
     );
 
     println!("\n  ── observed ──");
-    println!("  wall (ledger)          : {:.0}s  finished={}", wall_seconds(&ledger), if finished { "True" } else { "False" });
+    println!(
+        "  wall (ledger)          : {:.0}s  finished={}",
+        wall_seconds(&ledger),
+        if finished { "True" } else { "False" }
+    );
     for (g, (a, b)) in ledger.lifetimes() {
-        println!("  group {g:<3} lived       : {a:6.0}s → {b:6.0}s ({:.0}s)", b - a);
+        println!(
+            "  group {g:<3} lived       : {a:6.0}s → {b:6.0}s ({:.0}s)",
+            b - a
+        );
     }
     let mut agents = vec![MASTER.to_string()];
     for kk in 1..=tasks.len() {
@@ -506,10 +655,20 @@ async fn steps(rig: &Rig, bk: &Backend, o: &Opts, wmodel: &str) -> Result<Played
     }
     for aid in &agents {
         let conv = rows(k, aid).await;
-        println!("  passes {aid:<16}: {}", conv.iter().filter(|r| r["role"] == "assistant").count());
+        println!(
+            "  passes {aid:<16}: {}",
+            conv.iter().filter(|r| r["role"] == "assistant").count()
+        );
     }
     let ok = c1 && c2 && c3 && c4;
-    println!("\n  RESULT: {}", if ok { "PASS — the master ran its groups within the bound and cleaned up" } else { "FAIL" });
+    println!(
+        "\n  RESULT: {}",
+        if ok {
+            "PASS — the master ran its groups within the bound and cleaned up"
+        } else {
+            "FAIL"
+        }
+    );
     Ok(Played {
         outcome: Outcome::of(ok, ""),
         checks: [c1, c2, c3, c4],
@@ -537,10 +696,22 @@ mod tests {
         // pass 1 saw prompt(10) + 4; pass 2 saw prompt + 4 + 2 + 7
         assert_eq!(max_pass_input(&"p".repeat(10), &conv), 10 + 4 + 2 + 7);
         // no reply, no pass
-        assert_eq!(max_pass_input("prompt", &[json!({"role": "user", "content": "hi"})]), 0);
+        assert_eq!(
+            max_pass_input("prompt", &[json!({"role": "user", "content": "hi"})]),
+            0
+        );
         assert_eq!(max_pass_input("prompt", &[]), 0);
         // a row with no content adds nothing
-        assert_eq!(max_pass_input("ab", &[json!({"role": "user", "content": null}), json!({"role": "assistant", "content": "x"})]), 2);
+        assert_eq!(
+            max_pass_input(
+                "ab",
+                &[
+                    json!({"role": "user", "content": null}),
+                    json!({"role": "assistant", "content": "x"})
+                ]
+            ),
+            2
+        );
     }
 
     #[test]
@@ -550,20 +721,33 @@ mod tests {
         assert_eq!(skip_reason(&bk, &d), None);
         let gone = d.join("nope");
         let why = skip_reason(&bk, &gone).unwrap();
-        assert!(why.starts_with("polyglot-benchmark clone missing at ") && why.ends_with("and the runner could not fetch it"), "{why}");
+        assert!(
+            why.starts_with("polyglot-benchmark clone missing at ")
+                && why.ends_with("and the runner could not fetch it"),
+            "{why}"
+        );
         let mut blocked = Backend::new("vllm", "vllm_backend.tools", "m");
-        blocked.requires.push(("E2E_UNIT_NEVER_SET_VAR".into(), "the endpoint".into()));
-        assert_eq!(skip_reason(&blocked, &d).unwrap(), "vllm is not ready: E2E_UNIT_NEVER_SET_VAR is unset — the endpoint");
+        blocked
+            .requires
+            .push(("E2E_UNIT_NEVER_SET_VAR".into(), "the endpoint".into()));
+        assert_eq!(
+            skip_reason(&blocked, &d).unwrap(),
+            "vllm is not ready: E2E_UNIT_NEVER_SET_VAR is unset — the endpoint"
+        );
         std::fs::remove_dir_all(d).unwrap();
     }
 
     #[test]
     fn the_masters_lines_force_what_the_recipe_sets() {
         let mut bk = Backend::new("vllm", "vllm_backend.tools", "m");
-        bk.extra.insert("endpoint".into(), json!("http://127.0.0.1:9/v1"));
+        bk.extra
+            .insert("endpoint".into(), json!("http://127.0.0.1:9/v1"));
         let (chat, prov) = worker_fields(&bk, 4096).unwrap();
         for named in NAMED {
-            assert!(!chat.contains_key(named) && !prov.contains_key(named), "{named}");
+            assert!(
+                !chat.contains_key(named) && !prov.contains_key(named),
+                "{named}"
+            );
         }
         assert_eq!(chat["handler_module"], CHAT_MODULE);
         assert_eq!(chat["context_window"], 4096);
@@ -578,7 +762,10 @@ mod tests {
         let create = &ml[MASTER]["create"];
         assert_eq!(create["who"], json!(["g*"]));
         assert_eq!(create["what"][CHAT_MODULE]["can"], Value::Object(can));
-        assert_eq!(create["what"]["vllm_backend.tools"]["can"], provider_can(&bk, 4096).unwrap());
+        assert_eq!(
+            create["what"]["vllm_backend.tools"]["can"],
+            provider_can(&bk, 4096).unwrap()
+        );
         assert_eq!(create["what"]["exec_bridge.tools"]["allowed"], "*");
         // a keyed plug hands the key line down: the chat above the provider carries it
         let mut keyed = Backend::new("vllm", "vllm_backend.tools", "m");

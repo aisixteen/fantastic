@@ -170,7 +170,13 @@ pub(crate) fn safe_summary(pass: &Pass, overflow: &[Value]) -> Result<String, Pe
 ///
 /// `earlier`: the notice rows an earlier compaction stored. The new notice replaces them, so
 /// their summary goes into the new one: it is summarised with the overflow (#868).
-pub(crate) fn compact(body: &[Value], earlier: &[Value], recent: usize, budget: i64, pass: &Pass) -> Result<Projection, Pending> {
+pub(crate) fn compact(
+    body: &[Value],
+    earlier: &[Value],
+    recent: usize,
+    budget: i64,
+    pass: &Pass,
+) -> Result<Projection, Pending> {
     let size = |m: &Value| pass.tokens(m);
     let (overflow, recent_messages) = recent_split(body, recent);
     if overflow.is_empty() && earlier.is_empty() {

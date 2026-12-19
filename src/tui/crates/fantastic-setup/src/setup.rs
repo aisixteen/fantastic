@@ -49,7 +49,9 @@ fn takes_text(prop: &Value) -> bool {
     };
     named(&prop["type"])
         || ["anyOf", "oneOf"].iter().any(|k| {
-            prop[*k].as_array().is_some_and(|v| v.iter().any(|x| named(&x["type"])))
+            prop[*k]
+                .as_array()
+                .is_some_and(|v| v.iter().any(|x| named(&x["type"])))
         })
 }
 
@@ -58,7 +60,12 @@ fn takes_text(prop: &Value) -> bool {
 fn enum_set(prop: &Value) -> Vec<String> {
     let mut out: Vec<String> = prop["enum"]
         .as_array()
-        .map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect())
+        .map(|a| {
+            a.iter()
+                .filter_map(Value::as_str)
+                .map(str::to_string)
+                .collect()
+        })
         .unwrap_or_default();
     for k in ["oneOf", "anyOf"] {
         for alt in prop[k].as_array().into_iter().flatten() {
@@ -102,7 +109,11 @@ impl Backend {
             .into_iter()
             .find(|a| a.name == "credentials")
             .map(|a| a.required);
-        Self { module: module.to_string(), fields, key }
+        Self {
+            module: module.to_string(),
+            fields,
+            key,
+        }
     }
 }
 
@@ -131,7 +142,10 @@ pub fn check_backend(host: &Host, handler: &str) -> Result<(), Value> {
 fn set_up_schema(backend: &Value) -> Value {
     let mut s = backend.clone();
     let chat = fantastic_ai::chat::RECORD.schema();
-    if let (Some(props), Some(more)) = (s.get_mut("properties").and_then(Value::as_object_mut), chat["properties"].as_object()) {
+    if let (Some(props), Some(more)) = (
+        s.get_mut("properties").and_then(Value::as_object_mut),
+        chat["properties"].as_object(),
+    ) {
         for (k, v) in more {
             if k != fantastic_ai::remote_provider::PROVIDER_FIELD && !props.contains_key(k) {
                 props.insert(k.clone(), v.clone());
@@ -200,12 +214,14 @@ fn err_of(r: &fantastic_kernel::Outcome) -> Option<String> {
     })
 }
 
-
-
 /// The TUI form's field TEXTS (`{name: text}`) read as values by `handler`'s declared
 /// field types (an empty text is left out). Only the form calls this: the verbs take
 /// typed values.
-pub fn typed(host: &Host, handler: &str, texts: &Map<String, Value>) -> Result<Map<String, Value>, String> {
+pub fn typed(
+    host: &Host,
+    handler: &str,
+    texts: &Map<String, Value>,
+) -> Result<Map<String, Value>, String> {
     let backend = backends(host)
         .into_iter()
         .find(|b| b.module == handler)
@@ -235,11 +251,18 @@ pub async fn write(host: &Host, rec: &Record, done: Done<Result<String, String>>
     // the pair: the provider (the backend, its fields and key) and the chat `id` naming it, on the
     // kernel's memory store; the targets the page names are the chat's to call: one line each.
     // Both are made under the person by `make_ai`, from the main canvas (the ids the root names)
-    let (person, canvas) = match (host.root_id(fantastic_host::ids::PERSON), host.root_id(fantastic_host::ids::CANVAS)) {
+    let (person, canvas) = match (
+        host.root_id(fantastic_host::ids::PERSON),
+        host.root_id(fantastic_host::ids::CANVAS),
+    ) {
         (Ok(p), Ok(c)) => (p, c),
         (Err(e), _) | (_, Err(e)) => return done(Err(e)).await,
     };
-    let peer: Map<String, Value> = rec.may_call.iter().map(|t| (t.clone(), json!({"call": ["*"]}))).collect();
+    let peer: Map<String, Value> = rec
+        .may_call
+        .iter()
+        .map(|t| (t.clone(), json!({"call": ["*"]})))
+        .collect();
     let mut spec = rec.fields.clone();
     spec.insert("handler_module".into(), json!(rec.handler));
     let (h, id) = (host.clone(), id.to_string());
@@ -263,22 +286,50 @@ pub async fn write(host: &Host, rec: &Record, done: Done<Result<String, String>>
 }
 
 /// Boot the written agents in order, each when the one before settled; then the record's path.
-fn boot_each(host: Host, person: String, id: String, mut agents: std::collections::VecDeque<String>, done: Done<Result<String, String>>) -> futures_util::future::BoxFuture<'static, ()> {
+fn boot_each(
+    host: Host,
+    person: String,
+    id: String,
+    mut agents: std::collections::VecDeque<String>,
+    done: Done<Result<String, String>>,
+) -> futures_util::future::BoxFuture<'static, ()> {
     Box::pin(async move {
         let Some(agent) = agents.pop_front() else {
-            return done(host.kernel.state_dir().map(|s| s.join("agents").join(&person).join("agents").join(&id).join("agent.yaml").display().to_string()).map_err(|e| e.to_string())).await;
+            return done(
+                host.kernel
+                    .state_dir()
+                    .map(|s| {
+                        s.join("agents")
+                            .join(&person)
+                            .join("agents")
+                            .join(&id)
+                            .join("agent.yaml")
+                            .display()
+                            .to_string()
+                    })
+                    .map_err(|e| e.to_string()),
+            )
+            .await;
         };
         // only an agent whose bundle declares `boot` is sent it
-        if !host.kernel.advertises(&fantastic_kernel::AgentId::from(agent.as_str()), "boot").await {
+        if !host
+            .kernel
+            .advertises(&fantastic_kernel::AgentId::from(agent.as_str()), "boot")
+            .await
+        {
             return boot_each(host, person, id, agents, done).await;
         }
         let h = host.clone();
-        host.operator_then(&agent.clone(), json!({"type": "boot"}), move |r| async move {
-            if let Some(e) = err_of(&r) {
-                return done(Err(format!("`{agent}` was written but did not boot: {e}"))).await;
-            }
-            boot_each(h, person, id, agents, done).await;
-        })
+        host.operator_then(
+            &agent.clone(),
+            json!({"type": "boot"}),
+            move |r| async move {
+                if let Some(e) = err_of(&r) {
+                    return done(Err(format!("`{agent}` was written but did not boot: {e}"))).await;
+                }
+                boot_each(h, person, id, agents, done).await;
+            },
+        )
         .await;
     })
 }
@@ -291,9 +342,16 @@ mod tests {
             "effort": {"anyOf": [{"type": "string", "enum": ["low", "high"]}, {"type": "null"}]},
         }});
         let b = super::Backend::from_schema("x.tools", &schema);
-        let f = b.fields.iter().find(|f| f.name == "effort").expect("effort");
+        let f = b
+            .fields
+            .iter()
+            .find(|f| f.name == "effort")
+            .expect("effort");
         assert_eq!(f.one_of, vec!["low".to_string(), "high".to_string()]);
-        assert_eq!(super::literal(f, "low").unwrap(), Some(serde_json::json!("low")));
+        assert_eq!(
+            super::literal(f, "low").unwrap(),
+            Some(serde_json::json!("low"))
+        );
     }
 
     #[test]
@@ -303,13 +361,24 @@ mod tests {
             "max_tokens": {"type": "integer"},
         }});
         let b = super::Backend::from_schema("x.tools", &schema);
-        let ep = b.fields.iter().find(|f| f.name == "endpoint").expect("endpoint");
+        let ep = b
+            .fields
+            .iter()
+            .find(|f| f.name == "endpoint")
+            .expect("endpoint");
         assert_eq!(
             super::literal(ep, "http://127.0.0.1:1/v1").unwrap(),
             Some(serde_json::json!("http://127.0.0.1:1/v1"))
         );
-        let mt = b.fields.iter().find(|f| f.name == "max_tokens").expect("max_tokens");
-        assert_eq!(super::literal(mt, "8192").unwrap(), Some(serde_json::json!(8192)));
+        let mt = b
+            .fields
+            .iter()
+            .find(|f| f.name == "max_tokens")
+            .expect("max_tokens");
+        assert_eq!(
+            super::literal(mt, "8192").unwrap(),
+            Some(serde_json::json!(8192))
+        );
     }
 
     use super::*;
@@ -333,12 +402,27 @@ mod tests {
     async fn the_providers_fields_are_listed_before_the_chats() {
         // the real backend: its record declares the fields (the shared test host's is a stand-in)
         let mut kernel = fantastic_kernel::Kernel::new();
-        kernel.bundles.register(fantastic_vllm_backend::HANDLER_MODULE, fantastic_vllm_backend::VllmBundle);
-        let h = Host { kernel: std::sync::Arc::new(kernel), cfg: fantastic_host::ClientCfg::here(), root: "kernel".to_string() };
+        kernel.bundles.register(
+            fantastic_vllm_backend::HANDLER_MODULE,
+            fantastic_vllm_backend::VllmBundle,
+        );
+        let h = Host {
+            kernel: std::sync::Arc::new(kernel),
+            cfg: fantastic_host::ClientCfg::here(),
+            root: "kernel".to_string(),
+        };
         let listed = backends(&h);
         let names: Vec<&str> = listed[0].fields.iter().map(|f| f.name.as_str()).collect();
-        let at = |n: &str| names.iter().position(|x| *x == n).unwrap_or_else(|| panic!("{n} in {names:?}"));
-        assert!(at("kv_slots") < at("temperature") && at("temperature") < at("max_tokens"), "the provider's first, then the chat's: {names:?}");
+        let at = |n: &str| {
+            names
+                .iter()
+                .position(|x| *x == n)
+                .unwrap_or_else(|| panic!("{n} in {names:?}"))
+        };
+        assert!(
+            at("kv_slots") < at("temperature") && at("temperature") < at("max_tokens"),
+            "the provider's first, then the chat's: {names:?}"
+        );
         assert!(!names.contains(&"provider_id"), "{names:?}");
     }
 
@@ -354,14 +438,19 @@ mod tests {
             fields,
             may_call: vec![],
         };
-        let at = fantastic_host::cps::run(|d| write(&h, &rec, d)).await.unwrap();
-        assert!(std::path::Path::new(&at).ends_with("agents/mine/agent.yaml"), "{at}");
-        assert!(at.starts_with(&h.kernel.state_dir().unwrap().display().to_string()), "{at}");
+        let at = fantastic_host::cps::run(|d| write(&h, &rec, d))
+            .await
+            .unwrap();
+        assert!(
+            std::path::Path::new(&at).ends_with("agents/mine/agent.yaml"),
+            "{at}"
+        );
+        assert!(
+            at.starts_with(&h.kernel.state_dir().unwrap().display().to_string()),
+            "{at}"
+        );
         for id in ["mine", "mine_provider"] {
-            assert!(
-                h.kernel.exists(id),
-                "{id} is written"
-            );
+            assert!(h.kernel.exists(id), "{id} is written");
         }
         let (chat, prov) = (record_of(&h, "mine"), record_of(&h, "mine_provider"));
         assert_eq!(chat["provider_id"], json!("mine_provider"));

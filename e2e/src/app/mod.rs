@@ -35,10 +35,30 @@ pub fn canvas_run(folder: &Path) -> Option<Map<String, Value>> {
 /// # Errors
 /// No run file naming the app within 60 s, or its url does not answer within 30 s.
 pub async fn served(folder: &Path, app_pid: u32) -> crate::Result<Map<String, Value>> {
-    let name = folder.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    let run = until(&format!("{name}'s run file naming the app {app_pid}"), || async { Ok(canvas_run(folder).filter(|r| r.get("pid").and_then(Value::as_u64) == Some(u64::from(app_pid)))) }, 60.0).await?;
-    let url = run.get("url").and_then(Value::as_str).unwrap_or("").to_string();
-    until(&format!("{name}'s canvas {url} answers 200"), || async { Ok(http_ok(&url).await.then_some(())) }, 30.0).await?;
+    let name = folder
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let run = until(
+        &format!("{name}'s run file naming the app {app_pid}"),
+        || async {
+            Ok(canvas_run(folder)
+                .filter(|r| r.get("pid").and_then(Value::as_u64) == Some(u64::from(app_pid))))
+        },
+        60.0,
+    )
+    .await?;
+    let url = run
+        .get("url")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    until(
+        &format!("{name}'s canvas {url} answers 200"),
+        || async { Ok(http_ok(&url).await.then_some(())) },
+        30.0,
+    )
+    .await?;
     Ok(run)
 }
 
@@ -48,10 +68,24 @@ pub async fn served(folder: &Path, app_pid: u32) -> crate::Result<Map<String, Va
 /// # Errors
 /// The canvas still answers, or (orderly) the run file is still there.
 pub async fn stopped(folder: &Path, run: &Map<String, Value>, orderly: bool) -> crate::Result<()> {
-    let url = run.get("url").and_then(Value::as_str).unwrap_or("").to_string();
-    until(&format!("the canvas {url} stops with the app"), || async { Ok((!http_ok(&url).await).then_some(())) }, 20.0).await?;
+    let url = run
+        .get("url")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    until(
+        &format!("the canvas {url} stops with the app"),
+        || async { Ok((!http_ok(&url).await).then_some(())) },
+        20.0,
+    )
+    .await?;
     if orderly {
-        until("the run file removed at the orderly quit", || async { Ok(canvas_run(folder).is_none().then_some(())) }, 20.0).await?;
+        until(
+            "the run file removed at the orderly quit",
+            || async { Ok(canvas_run(folder).is_none().then_some(())) },
+            20.0,
+        )
+        .await?;
     }
     Ok(())
 }
@@ -72,14 +106,21 @@ pub fn flat_of(text: &str) -> Map<String, Value> {
         if !line.contains(':') || line.starts_with([' ', '#', '-']) {
             continue;
         }
-        let Some((k, v)) = line.split_once(':') else { continue };
+        let Some((k, v)) = line.split_once(':') else {
+            continue;
+        };
         let mut v = v.trim();
         let b = v.as_bytes();
         if b.len() >= 2 && b[0] == b[b.len() - 1] && (b[0] == b'\'' || b[0] == b'"') {
             v = &v[1..v.len() - 1];
         }
         let digits = !v.is_empty() && v.bytes().all(|c| c.is_ascii_digit());
-        let val = if digits { v.parse::<u64>().map_or_else(|_| Value::String(v.to_string()), Value::from) } else { Value::String(v.to_string()) };
+        let val = if digits {
+            v.parse::<u64>()
+                .map_or_else(|_| Value::String(v.to_string()), Value::from)
+        } else {
+            Value::String(v.to_string())
+        };
         out.insert(k.trim().to_string(), val);
     }
     out
@@ -123,14 +164,24 @@ pub fn need(ok: bool, what: impl Into<String>) -> crate::Result<()> {
 /// Does `url` (the loopback http face of a run file) answer 200? Never through a proxy:
 /// the client speaks to 127.0.0.1 only.
 pub async fn http_ok(url: &str) -> bool {
-    let Some(rest) = url.strip_prefix("http://") else { return false };
-    let (host, path) = rest.split_once('/').map_or((rest, "/".to_string()), |(h, p)| (h, format!("/{p}")));
-    let Some((name, port)) = host.rsplit_once(':') else { return false };
+    let Some(rest) = url.strip_prefix("http://") else {
+        return false;
+    };
+    let (host, path) = rest
+        .split_once('/')
+        .map_or((rest, "/".to_string()), |(h, p)| (h, format!("/{p}")));
+    let Some((name, port)) = host.rsplit_once(':') else {
+        return false;
+    };
     if name != "127.0.0.1" && name != "localhost" {
         return false;
     }
-    let Ok(port) = port.parse::<u16>() else { return false };
-    crate::http::request(port, "GET", &path, &[], b"", Duration::from_secs(5)).await.is_ok_and(|r| r.status == 200)
+    let Ok(port) = port.parse::<u16>() else {
+        return false;
+    };
+    crate::http::request(port, "GET", &path, &[], b"", Duration::from_secs(5))
+        .await
+        .is_ok_and(|r| r.status == 200)
 }
 
 /// A live process: a zombie (exited, not yet reaped) is not one.
@@ -168,7 +219,10 @@ pub fn parse_stat(raw: &str) -> Option<(char, u32)> {
 /// macOS: one `ps` field of `pid`, or `None` when there is no such process.
 #[must_use]
 pub fn ps(pid: u32, field: &str) -> Option<String> {
-    let out = std::process::Command::new("ps").args(["-o", &format!("{field}="), "-p", &pid.to_string()]).output().ok()?;
+    let out = std::process::Command::new("ps")
+        .args(["-o", &format!("{field}="), "-p", &pid.to_string()])
+        .output()
+        .ok()?;
     let s = String::from_utf8_lossy(&out.stdout).trim().to_string();
     (!s.is_empty()).then_some(s)
 }
@@ -231,7 +285,9 @@ pub fn quit_app(pid: u32) -> crate::Result<()> {
     #[cfg(windows)]
     {
         use windows_sys::Win32::Foundation::{HWND, LPARAM};
-        use windows_sys::Win32::UI::WindowsAndMessaging::{EnumWindows, GetWindowThreadProcessId, IsWindowVisible, PostMessageW, WM_CLOSE};
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            EnumWindows, GetWindowThreadProcessId, IsWindowVisible, PostMessageW, WM_CLOSE,
+        };
         struct Seen {
             pid: u32,
             found: Vec<HWND>,
@@ -248,10 +304,16 @@ pub fn quit_app(pid: u32) -> crate::Result<()> {
             }
             1
         }
-        let mut seen = Seen { pid, found: Vec::new() };
+        let mut seen = Seen {
+            pid,
+            found: Vec::new(),
+        };
         // SAFETY: the callback only reads `seen`, which outlives the call.
         unsafe { EnumWindows(Some(each), std::ptr::addr_of_mut!(seen) as LPARAM) };
-        need(!seen.found.is_empty(), format!("no window of the app {pid}"))?;
+        need(
+            !seen.found.is_empty(),
+            format!("no window of the app {pid}"),
+        )?;
         for h in seen.found {
             // SAFETY: a post of WM_CLOSE to a window handle just enumerated.
             unsafe { PostMessageW(h, WM_CLOSE, 0, 0) };
@@ -265,7 +327,9 @@ pub fn quit_app(pid: u32) -> crate::Result<()> {
 pub fn exit_status(code: Option<i32>) -> String {
     match code {
         None => "still running".into(),
-        Some(c) if cfg!(windows) && !(0..256).contains(&c) => format!("with {c} (0x{:08X})", c as u32),
+        Some(c) if cfg!(windows) && !(0..256).contains(&c) => {
+            format!("with {c} (0x{:08X})", c as u32)
+        }
         Some(c) => format!("with {c}"),
     }
 }
@@ -288,7 +352,10 @@ mod tests {
 
     #[test]
     fn a_proc_stat_line_gives_state_and_parent_past_a_command_with_parens() {
-        assert_eq!(parse_stat("123 (fantastic (app)) S 77 1 2"), Some(('S', 77)));
+        assert_eq!(
+            parse_stat("123 (fantastic (app)) S 77 1 2"),
+            Some(('S', 77))
+        );
         assert_eq!(parse_stat("9 (x) Z 3 3"), Some(('Z', 3)));
         assert_eq!(parse_stat("garbage"), None);
     }
@@ -308,7 +375,9 @@ mod tests {
             let (mut s, _) = l.accept().await.unwrap();
             let mut b = [0u8; 1024];
             let _ = s.read(&mut b).await;
-            let _ = s.write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 0\r\n\r\n").await;
+            let _ = s
+                .write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 0\r\n\r\n")
+                .await;
         });
         assert!(http_ok(&format!("http://127.0.0.1:{port}/")).await);
         assert!(!http_ok("http://example.com:80/").await);
@@ -317,7 +386,14 @@ mod tests {
 
     #[tokio::test]
     async fn until_names_what_it_waited_for() {
-        let e = until("the thing", || async { Ok::<Option<()>, crate::Error>(None) }, 0.0).await.unwrap_err().to_string();
+        let e = until(
+            "the thing",
+            || async { Ok::<Option<()>, crate::Error>(None) },
+            0.0,
+        )
+        .await
+        .unwrap_err()
+        .to_string();
         assert_eq!(e, "the thing: not within 0 s");
         assert_eq!(until("x", || async { Ok(Some(5)) }, 1.0).await.unwrap(), 5);
     }

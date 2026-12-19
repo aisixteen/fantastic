@@ -55,8 +55,16 @@ pub fn runtime(name: &str) -> Result<String> {
     if RUNTIMES.contains(&name) {
         Ok(name.to_string())
     } else {
-        Err(format!("RUNTIME must be named: {}{}", RUNTIMES.join(" | "),
-                    if name.is_empty() { String::new() } else { format!(" (got {name:?})") }).into())
+        Err(format!(
+            "RUNTIME must be named: {}{}",
+            RUNTIMES.join(" | "),
+            if name.is_empty() {
+                String::new()
+            } else {
+                format!(" (got {name:?})")
+            }
+        )
+        .into())
     }
 }
 
@@ -72,13 +80,20 @@ pub fn ensure_runtime(repo: &Path, name: &str) -> Result<KernelSpec> {
     if !bin.exists() {
         return Err(format!("{name}: no staged artifact at {}", bin.display()).into());
     }
-    Ok(KernelSpec { cmd: vec![bin], root_id: lines::ROOT.to_string(), env: Vec::new() })
+    Ok(KernelSpec {
+        cmd: vec![bin],
+        root_id: lines::ROOT.to_string(),
+        env: Vec::new(),
+    })
 }
 
 /// True when the run left runtime `name` out (`--exclude-runtime`).
 #[must_use]
 pub fn excluded(name: &str) -> bool {
-    std::env::var("E2E_EXCLUDE_RUNTIME").unwrap_or_default().split(',').any(|r| r == name)
+    std::env::var("E2E_EXCLUDE_RUNTIME")
+        .unwrap_or_default()
+        .split(',')
+        .any(|r| r == name)
 }
 
 /// A free loopback port.
@@ -86,7 +101,9 @@ pub fn excluded(name: &str) -> bool {
 /// # Errors
 /// When no port can be bound.
 pub fn free_port() -> Result<u16> {
-    Ok(std::net::TcpListener::bind("127.0.0.1:0")?.local_addr()?.port())
+    Ok(std::net::TcpListener::bind("127.0.0.1:0")?
+        .local_addr()?
+        .port())
 }
 
 /// Is a POST's body an ACK (`{pid, status: "accepted"}`) — a call launched whose
@@ -129,7 +146,14 @@ fn print_log(path: &Path) {
     println!("\n  ── kernel stdout+stderr · {} bytes ──", raw.len());
     if !raw.is_empty() {
         let tail = String::from_utf8_lossy(&raw[raw.len().saturating_sub(4000)..]).to_string();
-        println!("{}", if raw.len() <= 4000 { tail } else { format!("…\n{tail}") });
+        println!(
+            "{}",
+            if raw.len() <= 4000 {
+                tail
+            } else {
+                format!("…\n{tail}")
+            }
+        );
     }
 }
 
@@ -251,12 +275,17 @@ impl HostKernel {
             .stdout(log.try_clone()?)
             .stderr(log);
         let child = oslayer::group_std(&mut cmd).spawn()?;
-        LIVE.lock().expect("live kernels").push((child.id(), k.klog_path.clone()));
+        LIVE.lock()
+            .expect("live kernels")
+            .push((child.id(), k.klog_path.clone()));
         k.child = Some(child);
         // WAIT ON THE PORT, never on a guessed sleep — long enough for a hydrated
         // host (a boot may recall context first): 120 s, bounded.
         for _ in 0..1200 {
-            if tokio::net::TcpStream::connect(("127.0.0.1", k.port)).await.is_ok() {
+            if tokio::net::TcpStream::connect(("127.0.0.1", k.port))
+                .await
+                .is_ok()
+            {
                 return Ok(k);
             }
             if let Some(Ok(Some(st))) = k.child.as_mut().map(Child::try_wait) {
@@ -283,7 +312,12 @@ impl HostKernel {
         let root_file = w.join("agent.yaml");
         if !root_file.exists() {
             std::fs::create_dir_all(&w)?;
-            std::fs::write(&root_file, dump_yaml(&json!({"id": self.root_id, "handler_module": "kernel_state.tools", "daemon": true}))?)?;
+            std::fs::write(
+                &root_file,
+                dump_yaml(
+                    &json!({"id": self.root_id, "handler_module": "kernel_state.tools", "daemon": true}),
+                )?,
+            )?;
         }
         let rest_dir = w.join("agents/web/agents/rest");
         std::fs::create_dir_all(&rest_dir)?;
@@ -297,25 +331,40 @@ impl HostKernel {
             }
             std::fs::write(&root_file, dump_yaml(&root)?)?;
             std::fs::create_dir_all(&mem_dir)?;
-            std::fs::write(mem_dir.join("agent.yaml"), dump_yaml(&stores::memory_record("rest"))?)?;
+            std::fs::write(
+                mem_dir.join("agent.yaml"),
+                dump_yaml(&stores::memory_record("rest"))?,
+            )?;
             let rec_dir = w.join("agents").join(RECORDS);
             std::fs::create_dir_all(&rec_dir)?;
             std::fs::write(
                 rec_dir.join("agent.yaml"),
-                dump_yaml(&json!({"id": RECORDS, "handler_module": "file_bridge.tools",
-                                  "parent_id": self.root_id, "root": ".fantastic", "allow": ["."]}))?,
+                dump_yaml(
+                    &json!({"id": RECORDS, "handler_module": "file_bridge.tools",
+                                  "parent_id": self.root_id, "root": ".fantastic", "allow": ["."]}),
+                )?,
             )?;
             let creds_dir = rest_dir.join("agents").join(CREDS);
             std::fs::create_dir_all(&creds_dir)?;
-            std::fs::write(creds_dir.join("agent.yaml"), dump_yaml(&stores::creds_record("rest", &stores::env_refs()))?)?;
+            std::fs::write(
+                creds_dir.join("agent.yaml"),
+                dump_yaml(&stores::creds_record("rest", &stores::env_refs()))?,
+            )?;
         }
         let mut reach = Map::new();
         for t in &self.reach {
-            if t != &self.root_id && t != "kernel" && self.stored(t)?.as_object().is_some_and(|m| !m.is_empty()) {
+            if t != &self.root_id
+                && t != "kernel"
+                && self.stored(t)?.as_object().is_some_and(|m| !m.is_empty())
+            {
                 reach.insert(t.clone(), lines::all());
             }
         }
-        let watch: Vec<&str> = if self.watch_root { vec!["watch"] } else { vec![] };
+        let watch: Vec<&str> = if self.watch_root {
+            vec!["watch"]
+        } else {
+            vec![]
+        };
         let verbs = |extra: &[&str]| -> Value {
             let mut v = vec!["reflect"];
             v.extend_from_slice(extra);
@@ -331,19 +380,25 @@ impl HostKernel {
         let root = self.root_id.as_str();
         std::fs::write(
             w.join("agents/web/agent.yaml"),
-            dump_yaml(&json!({"id": "web", "handler_module": "web.tools", "parent_id": root, "port": port,
-                              "can": with(&reach, &[(root, verbs(&watch))])}))?,
+            dump_yaml(
+                &json!({"id": "web", "handler_module": "web.tools", "parent_id": root, "port": port,
+                              "can": with(&reach, &[(root, verbs(&watch))])}),
+            )?,
         )?;
         std::fs::create_dir_all(w.join("agents/web/agents/ws"))?;
         std::fs::write(
             w.join("agents/web/agents/ws/agent.yaml"),
-            dump_yaml(&json!({"id": "ws", "handler_module": "web_ws.tools", "parent_id": "web",
-                              "can": with(&reach, &[(root, verbs(&watch)), ("rest", lines::all())])}))?,
+            dump_yaml(
+                &json!({"id": "ws", "handler_module": "web_ws.tools", "parent_id": "web",
+                              "can": with(&reach, &[(root, verbs(&watch)), ("rest", lines::all())])}),
+            )?,
         )?;
         std::fs::write(
             rest_dir.join("agent.yaml"),
-            dump_yaml(&json!({"id": "rest", "handler_module": "web_rest.tools", "parent_id": "web",
-                              "can": with(&reach, &[(root, verbs(&[])), ("rest", lines::create_any())])}))?,
+            dump_yaml(
+                &json!({"id": "rest", "handler_module": "web_rest.tools", "parent_id": "web",
+                              "can": with(&reach, &[(root, verbs(&[])), ("rest", lines::create_any())])}),
+            )?,
         )?;
         Ok(port)
     }
@@ -360,7 +415,9 @@ impl HostKernel {
     /// # Errors
     /// The follower could not connect or come live.
     pub async fn settles(&self) -> Result<&SettleFollower> {
-        self.settles.get_or_try_init(|| SettleFollower::connect(self.port, "rest")).await
+        self.settles
+            .get_or_try_init(|| SettleFollower::connect(self.port, "rest"))
+            .await
     }
 
     /// One call: the POST answers its ACK, the result is the leg's settle. A
@@ -376,16 +433,43 @@ impl HostKernel {
     ///
     /// # Errors
     /// As [`HostKernel::send`].
-    pub async fn send_timeout(&self, target: &str, payload: Value, timeout: Duration) -> Result<Reply> {
-        self.call(target, payload, &Call { timeout: Some(timeout), ..Call::default() }).await
+    pub async fn send_timeout(
+        &self,
+        target: &str,
+        payload: Value,
+        timeout: Duration,
+    ) -> Result<Reply> {
+        self.call(
+            target,
+            payload,
+            &Call {
+                timeout: Some(timeout),
+                ..Call::default()
+            },
+        )
+        .await
     }
 
     /// [`HostKernel::send`] on the binary leg: `field` carries raw `bytes`.
     ///
     /// # Errors
     /// As [`HostKernel::send`].
-    pub async fn send_blob(&self, target: &str, payload: Value, field: &str, bytes: &[u8]) -> Result<Reply> {
-        self.call(target, payload, &Call { blob: Some((field, bytes)), ..Call::default() }).await
+    pub async fn send_blob(
+        &self,
+        target: &str,
+        payload: Value,
+        field: &str,
+        bytes: &[u8],
+    ) -> Result<Reply> {
+        self.call(
+            target,
+            payload,
+            &Call {
+                blob: Some((field, bytes)),
+                ..Call::default()
+            },
+        )
+        .await
     }
 
     /// One call with options.
@@ -400,7 +484,16 @@ impl HostKernel {
         let follow = tokio::time::timeout(left(), self.settles())
             .await
             .map_err(|_| format!("call {target}: the settle follower did not come up in time"))??;
-        let ack = self.post(target, payload, &Call { timeout: Some(left()), ..opts.clone() }).await?;
+        let ack = self
+            .post(
+                target,
+                payload,
+                &Call {
+                    timeout: Some(left()),
+                    ..opts.clone()
+                },
+            )
+            .await?;
         if !is_ack(&ack) {
             return Ok(Reply::json(ack));
         }
@@ -429,9 +522,21 @@ impl HostKernel {
         if let Some(id) = opts.execution_id {
             headers.push((EXEC_ID_HEADER.into(), id.to_string()));
         }
-        headers.extend(opts.headers.iter().map(|(k, v)| ((*k).to_string(), v.clone())));
+        headers.extend(
+            opts.headers
+                .iter()
+                .map(|(k, v)| ((*k).to_string(), v.clone())),
+        );
         let timeout = opts.timeout.unwrap_or(SEND_TIMEOUT);
-        let r = crate::http::request(self.port, "POST", &format!("/rest/{target}"), &headers, &body, timeout).await?;
+        let r = crate::http::request(
+            self.port,
+            "POST",
+            &format!("/rest/{target}"),
+            &headers,
+            &body,
+            timeout,
+        )
+        .await?;
         if r.status >= 400 {
             let text: String = String::from_utf8_lossy(&r.body).chars().take(300).collect();
             return Ok(json!({"error": format!("HTTP {}", r.status), "body": text}));
@@ -489,25 +594,50 @@ impl HostKernel {
     /// A transport failure, or the marker not landing within `bound`: the test fails.
     pub async fn flushed(&self, bound: Duration) -> Result<()> {
         let end = tokio::time::Instant::now() + bound;
-        let ack = self.post(MEMORY, json!({"type": "dump"}), &Call { timeout: Some(bound), ..Call::default() }).await?;
+        let ack = self
+            .post(
+                MEMORY,
+                json!({"type": "dump"}),
+                &Call {
+                    timeout: Some(bound),
+                    ..Call::default()
+                },
+            )
+            .await?;
         let Some(marker) = ack["pid"].as_i64() else {
             return Err(format!("flushed: the marker call was refused: {ack}").into());
         };
         let left = || end.saturating_duration_since(tokio::time::Instant::now());
-        let expired = || -> crate::Error { format!("flushed: the marker (row {marker}) did not land in {bound:?}").into() };
+        let expired = || -> crate::Error {
+            format!("flushed: the marker (row {marker}) did not land in {bound:?}").into()
+        };
         // a step cut by the bound is the marker not landing in time
-        let past = |e: crate::Error| if left().is_zero() { Err(expired()) } else { Err(e) };
+        let past = |e: crate::Error| {
+            if left().is_zero() {
+                Err(expired())
+            } else {
+                Err(e)
+            }
+        };
         if let Err(e) = self.settles().await?.wait(&ack["pid"], left()).await {
             return past(e);
         }
         // each dump is itself a new row, so it wakes the flusher: the marker lands
         // on the next batch, and every dump's own settle paces the loop
         while !left().is_zero() {
-            let d = match self.send_timeout(MEMORY, json!({"type": "dump"}), left()).await {
+            let d = match self
+                .send_timeout(MEMORY, json!({"type": "dump"}), left())
+                .await
+            {
                 Ok(d) => d,
                 Err(e) => return past(e),
             };
-            if d["tables"]["rows"].as_array().into_iter().flatten().any(|r| r["row"]["id"].as_i64() == Some(marker)) {
+            if d["tables"]["rows"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .any(|r| r["row"]["id"].as_i64() == Some(marker))
+            {
                 return Ok(());
             }
         }
@@ -521,7 +651,9 @@ impl HostKernel {
     /// A record that is not YAML.
     pub fn stored(&self, aid: &str) -> Result<Value> {
         let want = Path::new("agents").join(aid).join("agent.yaml");
-        let hit = oslayer::walk(&self.workdir.join(".fantastic")).into_iter().find(|p| p.ends_with(&want));
+        let hit = oslayer::walk(&self.workdir.join(".fantastic"))
+            .into_iter()
+            .find(|p| p.ends_with(&want));
         match hit {
             Some(p) => Ok(serde_yaml::from_str::<Value>(&std::fs::read_to_string(p)?)?),
             None => Ok(json!({})),
@@ -599,7 +731,9 @@ impl HostKernel {
                     }
                 }
             }
-            LIVE.lock().expect("live kernels").retain(|(p, _)| *p != pid);
+            LIVE.lock()
+                .expect("live kernels")
+                .retain(|(p, _)| *p != pid);
         }
         self.finish();
     }
@@ -629,10 +763,14 @@ impl HostKernel {
             }
         };
         match tokio::runtime::Handle::try_current() {
-            Ok(h) if h.runtime_flavor() == tokio::runtime::RuntimeFlavor::MultiThread => tokio::task::block_in_place(stop),
+            Ok(h) if h.runtime_flavor() == tokio::runtime::RuntimeFlavor::MultiThread => {
+                tokio::task::block_in_place(stop)
+            }
             _ => stop(),
         }
-        LIVE.lock().expect("live kernels").retain(|(p, _)| *p != pid);
+        LIVE.lock()
+            .expect("live kernels")
+            .retain(|(p, _)| *p != pid);
         self.finish();
     }
 
@@ -658,10 +796,15 @@ mod tests {
     #[test]
     fn acks_and_runtimes() {
         assert!(is_ack(&json!({"pid": 1, "status": "accepted"})));
-        assert!(!is_ack(&json!({"pid": 1, "status": "accepted", "error": "x"})));
+        assert!(!is_ack(
+            &json!({"pid": 1, "status": "accepted", "error": "x"})
+        ));
         assert!(!is_ack(&json!({"error": "HTTP 500"})));
         assert!(runtime("rust").is_ok());
-        assert!(runtime("").unwrap_err().to_string().starts_with("RUNTIME must be named: rust"));
+        assert!(runtime("")
+            .unwrap_err()
+            .to_string()
+            .starts_with("RUNTIME must be named: rust"));
     }
 
     #[test]
@@ -682,29 +825,61 @@ mod tests {
             settles: OnceCell::new(),
         };
         std::fs::create_dir_all(wd.join(".fantastic/agents/outside")).unwrap();
-        std::fs::write(wd.join(".fantastic/agents/outside/agent.yaml"), "id: outside\n").unwrap();
+        std::fs::write(
+            wd.join(".fantastic/agents/outside/agent.yaml"),
+            "id: outside\n",
+        )
+        .unwrap();
         let port = k.seed().unwrap();
-        let read = |p: &str| serde_yaml::from_str::<Value>(&std::fs::read_to_string(wd.join(p)).unwrap()).unwrap();
+        let read = |p: &str| {
+            serde_yaml::from_str::<Value>(&std::fs::read_to_string(wd.join(p)).unwrap()).unwrap()
+        };
         let root = read(".fantastic/agent.yaml");
         assert_eq!(root["memory_store_id"], "memory");
-        assert_eq!(root["daemon"], json!(true), "the fantastic_kernel binary serves only a root that says so");
+        assert_eq!(
+            root["daemon"],
+            json!(true),
+            "the fantastic_kernel binary serves only a root that says so"
+        );
         let web = read(".fantastic/agents/web/agent.yaml");
         assert_eq!(web["port"], json!(port));
-        assert_eq!(web["can"]["kernel_state"], json!({"call": ["reflect", "watch"]}));
+        assert_eq!(
+            web["can"]["kernel_state"],
+            json!({"call": ["reflect", "watch"]})
+        );
         assert_eq!(web["can"]["outside"], lines::all());
-        assert!(web["can"].get("later").is_none(), "an id the tree holds no record of gets no line yet");
+        assert!(
+            web["can"].get("later").is_none(),
+            "an id the tree holds no record of gets no line yet"
+        );
         let ws = read(".fantastic/agents/web/agents/ws/agent.yaml");
-        assert_eq!(ws["can"]["kernel_state"], json!({"call": ["reflect", "watch"]}));
+        assert_eq!(
+            ws["can"]["kernel_state"],
+            json!({"call": ["reflect", "watch"]})
+        );
         assert_eq!(ws["can"]["rest"], lines::all());
         let rest = read(".fantastic/agents/web/agents/rest/agent.yaml");
         assert_eq!(rest["can"]["rest"], lines::create_any());
         assert_eq!(rest["can"]["kernel_state"], json!({"call": ["reflect"]}));
-        assert_eq!(read(".fantastic/agents/records/agent.yaml")["root"], ".fantastic");
+        assert_eq!(
+            read(".fantastic/agents/records/agent.yaml")["root"],
+            ".fantastic"
+        );
         // a reopen keeps what the stores hold
-        std::fs::write(wd.join(".fantastic/agents/web/agents/rest/agents/memory/agent.yaml"), "id: memory\nx: 1\n").unwrap();
+        std::fs::write(
+            wd.join(".fantastic/agents/web/agents/rest/agents/memory/agent.yaml"),
+            "id: memory\nx: 1\n",
+        )
+        .unwrap();
         k.seed().unwrap();
-        assert_eq!(read(".fantastic/agents/web/agents/rest/agents/memory/agent.yaml")["x"], json!(1));
-        assert_eq!(k.stored("records").unwrap()["handler_module"], "file_bridge.tools");
+        assert_eq!(
+            read(".fantastic/agents/web/agents/rest/agents/memory/agent.yaml")["x"],
+            json!(1)
+        );
+        assert_eq!(
+            k.stored("records").unwrap()["handler_module"],
+            "file_bridge.tools"
+        );
         assert_eq!(k.stored("nobody").unwrap(), json!({}));
         std::fs::remove_dir_all(&wd).unwrap();
     }

@@ -23,29 +23,29 @@ pub(crate) mod texts;
 pub(crate) mod trace;
 
 #[cfg(test)]
-mod tests_hint;
-#[cfg(test)]
 mod tests_cache;
-#[cfg(test)]
-mod tests_end;
 #[cfg(test)]
 mod tests_chain;
 #[cfg(test)]
 mod tests_default;
 #[cfg(test)]
-mod tests_texts;
-#[cfg(test)]
 mod tests_determinism;
+#[cfg(test)]
+mod tests_end;
+#[cfg(test)]
+mod tests_hint;
 #[cfg(test)]
 mod tests_map;
 #[cfg(test)]
-mod tests_restart;
-#[cfg(test)]
 mod tests_model_id;
+#[cfg(test)]
+mod tests_restart;
 #[cfg(test)]
 mod tests_scale;
 #[cfg(test)]
 mod tests_switch;
+#[cfg(test)]
+mod tests_texts;
 #[cfg(test)]
 mod tests_trace;
 
@@ -220,7 +220,14 @@ pub(crate) fn offering(id: &str, line_summary: bool) -> &'static Decl {
     cell.get_or_init(|| {
         crate::dialect::ids()
             .into_iter()
-            .map(|id| (id, Decl { dialect: crate::dialect::offering(id, line_summary) }))
+            .map(|id| {
+                (
+                    id,
+                    Decl {
+                        dialect: crate::dialect::offering(id, line_summary),
+                    },
+                )
+            })
             .collect()
     })
     .iter()

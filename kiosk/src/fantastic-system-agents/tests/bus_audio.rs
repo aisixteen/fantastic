@@ -194,13 +194,10 @@ async fn the_monitor_child_is_restarted_when_it_exits() {
 }
 
 async fn op(k: &Arc<Kernel>, target: &str, payload: Value) -> Value {
-    fantastic_kernel::test_support::send_settled(
-        k,
-        vec![Item::new(AgentId::from(target), payload)],
-    )
-    .await
-    .remove(0)
-    .result
+    fantastic_kernel::test_support::send_settled(k, vec![Item::new(AgentId::from(target), payload)])
+        .await
+        .remove(0)
+        .result
 }
 
 #[tokio::test(flavor = "multi_thread")]

@@ -42,7 +42,10 @@ use fantastic_kernel::refusal::{refusal, refusal_hint, with, BAD_ARG, NOT_FOUND}
 use fantastic_kernel::{AgentId, Kernel};
 use serde_json::{json, Value};
 
-use crate::{private, private_dirs, read_private, secrets::Secrets, saved_dir, valid_name, write_private, UserHomeStore};
+use crate::{
+    private, private_dirs, read_private, saved_dir, secrets::Secrets, valid_name, write_private,
+    UserHomeStore,
+};
 
 /// The `handler_module` this bundle answers to.
 pub const HANDLER_MODULE: &str = "user_store.tools";
@@ -73,7 +76,9 @@ pub fn fantastics_dir(home: &Path) -> PathBuf {
 }
 
 fn now() -> u64 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs())
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
 }
 
 fn io(p: &Path) -> impl Fn(std::io::Error) -> Value + '_ {
@@ -92,18 +97,36 @@ impl Me {
     fn of(agent_id: &AgentId, kernel: &Kernel) -> Self {
         let guid = kernel
             .root()
-            .and_then(|r| r.record().meta.get("guid").and_then(Value::as_str).map(str::to_string))
+            .and_then(|r| {
+                r.record()
+                    .meta
+                    .get("guid")
+                    .and_then(Value::as_str)
+                    .map(str::to_string)
+            })
             .filter(|g| !g.is_empty());
-        let meta = kernel.resolve_target(agent_id.as_str()).map(|a| a.record().meta.clone()).unwrap_or_default();
+        let meta = kernel
+            .resolve_target(agent_id.as_str())
+            .map(|a| a.record().meta.clone())
+            .unwrap_or_default();
         Self {
             guid,
             on: meta.get(SWITCH) == Some(&Value::Bool(true)),
-            name: meta.get(NAME).and_then(Value::as_str).filter(|n| !n.is_empty()).map(str::to_string),
+            name: meta
+                .get(NAME)
+                .and_then(Value::as_str)
+                .filter(|n| !n.is_empty())
+                .map(str::to_string),
         }
     }
 
     fn guid(&self) -> Result<&str, Value> {
-        self.guid.as_deref().ok_or_else(|| refusal(NOT_FOUND, "user_store: the root carries no guid — nothing names this fantastic's folder"))
+        self.guid.as_deref().ok_or_else(|| {
+            refusal(
+                NOT_FOUND,
+                "user_store: the root carries no guid — nothing names this fantastic's folder",
+            )
+        })
     }
 
     /// The folder's name: the one given, else the guid.
@@ -132,13 +155,22 @@ impl UserStore {
     /// `home`: the resolved home dir (or why there is none); `here`: this fantastic's state folder.
     pub fn new(home: Result<PathBuf, String>, here: PathBuf) -> Self {
         let setups = Arc::new(UserHomeStore::new(home.clone()));
-        Self { place: Arc::new(Place { home, here, canvas: Mutex::new(None) }), setups }
+        Self {
+            place: Arc::new(Place {
+                home,
+                here,
+                canvas: Mutex::new(None),
+            }),
+            setups,
+        }
     }
 }
 
 impl Place {
     fn home(&self) -> Result<&Path, Value> {
-        self.home.as_deref().map_err(|e| refusal(NOT_FOUND, format!("user_store: {e}")))
+        self.home
+            .as_deref()
+            .map_err(|e| refusal(NOT_FOUND, format!("user_store: {e}")))
     }
 
     /// Every fantastic's folder with its `fantastic.yaml`, oldest stored first. A
@@ -155,8 +187,12 @@ impl Place {
             if !p.is_dir() {
                 continue;
             }
-            let Some(bytes) = read_private(&p.join(INFO))? else { continue };
-            let Ok(v) = fantastic_kernel::yaml_io::load(&String::from_utf8_lossy(&bytes)) else { continue };
+            let Some(bytes) = read_private(&p.join(INFO))? else {
+                continue;
+            };
+            let Ok(v) = fantastic_kernel::yaml_io::load(&String::from_utf8_lossy(&bytes)) else {
+                continue;
+            };
             out.push((p, v));
         }
         out.sort_by_key(|(_, v)| v["stored_at"].as_u64().unwrap_or(0));
@@ -165,7 +201,11 @@ impl Place {
 
     /// The folder whose `fantastic.yaml` names `guid`.
     fn find(&self, guid: &str) -> Result<Option<PathBuf>, Value> {
-        Ok(self.folders()?.into_iter().find(|(_, v)| v["guid"] == guid).map(|(p, _)| p))
+        Ok(self
+            .folders()?
+            .into_iter()
+            .find(|(_, v)| v["guid"] == guid)
+            .map(|(p, _)| p))
     }
 
     fn locations(&self, me: &Me) -> Result<Vec<Value>, Value> {
@@ -176,7 +216,10 @@ impl Place {
                 let path = v["path"].as_str().unwrap_or("").to_string();
                 let here = me.guid.is_some() && v["guid"].as_str() == me.guid.as_deref();
                 if let Some(o) = v.as_object_mut() {
-                    o.insert("folder".into(), json!(p.file_name().and_then(|s| s.to_str()).unwrap_or("")));
+                    o.insert(
+                        "folder".into(),
+                        json!(p.file_name().and_then(|s| s.to_str()).unwrap_or("")),
+                    );
                     o.insert("here".into(), json!(here));
                     o.insert("exists".into(), json!(Path::new(&path).is_dir()));
                 }
@@ -197,14 +240,22 @@ impl Place {
         let mut saved: Vec<String> = fs::read_dir(&tdir)
             .map(|rd| {
                 rd.flatten()
-                    .filter_map(|e| e.file_name().to_str().and_then(|n| n.strip_suffix(".yaml")).map(str::to_string))
+                    .filter_map(|e| {
+                        e.file_name()
+                            .to_str()
+                            .and_then(|n| n.strip_suffix(".yaml"))
+                            .map(str::to_string)
+                    })
                     .filter(|n| valid_name(n))
                     .collect()
             })
             .unwrap_or_default();
         saved.sort();
         let locations = self.locations(me)?;
-        let folder = locations.iter().find(|l| l["here"] == true).map(|l| l["folder"].clone());
+        let folder = locations
+            .iter()
+            .find(|l| l["here"] == true)
+            .map(|l| l["folder"].clone());
         Ok(json!({
             "home": home.display().to_string(),
             "here": {"path": self.here.display().to_string(), "guid": me.guid, "name": me.name,
@@ -227,9 +278,13 @@ impl Place {
         }
         private_dirs(home, &target)?;
         let file = target.join(INFO);
-        let was = read_private(&file)?.and_then(|b| fantastic_kernel::yaml_io::load(&String::from_utf8_lossy(&b)).ok());
+        let was = read_private(&file)?
+            .and_then(|b| fantastic_kernel::yaml_io::load(&String::from_utf8_lossy(&b)).ok());
         let t = now();
-        let stored_at = was.as_ref().and_then(|w| w["stored_at"].as_u64()).unwrap_or(t);
+        let stored_at = was
+            .as_ref()
+            .and_then(|w| w["stored_at"].as_u64())
+            .unwrap_or(t);
         let canvas = self.canvas.lock().expect("canvas poisoned").clone();
         let info = json!({
             "guid": guid, "name": me.name, "path": self.here.display().to_string(),
@@ -266,7 +321,14 @@ impl Place {
             .filter(|n| n != INFO)
             .collect();
         if !others.is_empty() {
-            return Err(refusal(BAD_ARG, format!("user_store: {} holds more than {INFO} ({}) — left as it is", dir.display(), others.join(", "))));
+            return Err(refusal(
+                BAD_ARG,
+                format!(
+                    "user_store: {} holds more than {INFO} ({}) — left as it is",
+                    dir.display(),
+                    others.join(", ")
+                ),
+            ));
         }
         fs::remove_file(&file).map_err(io(&file))?;
         fs::remove_dir(dir).map_err(io(dir))
@@ -275,7 +337,10 @@ impl Place {
     /// The canvas this run serves (`null`: none): kept for the run, and with the
     /// switch on written into the folder at once.
     fn set_canvas(&self, me: &Me, url: Option<String>) -> Result<Value, Value> {
-        let was = std::mem::replace(&mut *self.canvas.lock().expect("canvas poisoned"), url.clone());
+        let was = std::mem::replace(
+            &mut *self.canvas.lock().expect("canvas poisoned"),
+            url.clone(),
+        );
         let mut out = json!({"canvas": url});
         if me.on {
             match self.write_here(me) {
@@ -328,9 +393,13 @@ impl Place {
         if !me.on {
             return Ok(json!({"stopped": false}));
         }
-        let Some(dir) = self.find(me.guid()?)? else { return Ok(json!({"stopped": false})) };
+        let Some(dir) = self.find(me.guid()?)? else {
+            return Ok(json!({"stopped": false}));
+        };
         let file = dir.join(INFO);
-        let Some(bytes) = read_private(&file)? else { return Ok(json!({"stopped": false})) };
+        let Some(bytes) = read_private(&file)? else {
+            return Ok(json!({"stopped": false}));
+        };
         let mut info = fantastic_kernel::yaml_io::load(&String::from_utf8_lossy(&bytes))
             .map_err(|e| refusal(BAD_ARG, format!("user_store: {}: {e}", file.display())))?;
         if let Some(o) = info.as_object_mut() {
@@ -357,11 +426,16 @@ impl Place {
             };
             return match at {
                 Ok(None) => None,
-                Ok(Some(d)) => Some(Self::remove_folder(&d).map_or_else(|r| r, |()| json!({"unstored": true}))),
+                Ok(Some(d)) => {
+                    Some(Self::remove_folder(&d).map_or_else(|r| r, |()| json!({"unstored": true})))
+                }
                 Err(r) => Some(r),
             };
         }
-        Some(self.write_here(me).map_or_else(|r| r, |info| json!({"stored": info})))
+        Some(
+            self.write_here(me)
+                .map_or_else(|r| r, |info| json!({"stored": info})),
+        )
     }
 
     fn reflect(&self, me: &Me) -> Value {
@@ -382,8 +456,13 @@ impl UserStore {
     /// the switch or name has landed before the home is touched; then `then`. The
     /// write is a call (#795): `then` runs with its settle, nothing waits for it. A
     /// crash after it leaves a record the next boot makes the home match.
-    async fn persist<F, Fut>(agent_id: &AgentId, kernel: &Arc<Kernel>, key: &str, value: Value, then: F)
-    where
+    async fn persist<F, Fut>(
+        agent_id: &AgentId,
+        kernel: &Arc<Kernel>,
+        key: &str,
+        value: Value,
+        then: F,
+    ) where
         F: FnOnce() -> Fut + Send + 'static,
         Fut: std::future::Future<Output = ()> + Send + 'static,
     {
@@ -402,38 +481,68 @@ impl UserStore {
     /// Settle the deferred verb `d` with `out` (a refusal as its answer).
     fn settle(kernel: &Kernel, d: fantastic_kernel::Deferred, out: Result<Value, Value>) {
         let v = out.unwrap_or_else(|r| r);
-        kernel.settle_deferred(d.pid(), fantastic_kernel::Outcome::of_reply(Some(d.pid()), v));
+        kernel.settle_deferred(
+            d.pid(),
+            fantastic_kernel::Outcome::of_reply(Some(d.pid()), v),
+        );
     }
 
     /// The switch: checked against the home first (no home, no guid, a taken name:
     /// refused, nothing touched), then the RECORD lands (the verb defers until it
     /// has, #795), then the home follows — a home write that fails puts the switch
     /// back.
-    async fn register_home_folder(&self, agent_id: &AgentId, kernel: &Arc<Kernel>, me: &Me, on: bool) -> Result<Value, Value> {
-        let set = Me { guid: me.guid.clone(), on, name: me.name.clone() };
-        let at = if on { self.place.place(&set)?.1 } else { self.place.find(set.guid()?)? };
+    async fn register_home_folder(
+        &self,
+        agent_id: &AgentId,
+        kernel: &Arc<Kernel>,
+        me: &Me,
+        on: bool,
+    ) -> Result<Value, Value> {
+        let set = Me {
+            guid: me.guid.clone(),
+            on,
+            name: me.name.clone(),
+        };
+        let at = if on {
+            self.place.place(&set)?.1
+        } else {
+            self.place.find(set.guid()?)?
+        };
         let d = kernel.defer()?;
-        let (place, id, k, was) = (Arc::clone(&self.place), agent_id.clone(), Arc::clone(kernel), me.on);
-        Self::persist(agent_id, kernel, SWITCH, Value::Bool(on), move || async move {
-            let done = if on {
-                place.write_here(&set).map(|s| json!({"stored": s}))
-            } else {
-                at.as_deref().map_or(Ok(()), Place::remove_folder).map(|()| json!({"unstored": at.is_some()}))
-            };
-            match done {
-                Ok(mut out) => {
-                    with(&mut out, SWITCH, Value::Bool(on));
-                    Self::settle(&k, d, Ok(out));
+        let (place, id, k, was) = (
+            Arc::clone(&self.place),
+            agent_id.clone(),
+            Arc::clone(kernel),
+            me.on,
+        );
+        Self::persist(
+            agent_id,
+            kernel,
+            SWITCH,
+            Value::Bool(on),
+            move || async move {
+                let done = if on {
+                    place.write_here(&set).map(|s| json!({"stored": s}))
+                } else {
+                    at.as_deref()
+                        .map_or(Ok(()), Place::remove_folder)
+                        .map(|()| json!({"unstored": at.is_some()}))
+                };
+                match done {
+                    Ok(mut out) => {
+                        with(&mut out, SWITCH, Value::Bool(on));
+                        Self::settle(&k, d, Ok(out));
+                    }
+                    Err(e) => {
+                        let k2 = Arc::clone(&k);
+                        Self::persist(&id, &k, SWITCH, Value::Bool(was), move || async move {
+                            Self::settle(&k2, d, Err(e));
+                        })
+                        .await;
+                    }
                 }
-                Err(e) => {
-                    let k2 = Arc::clone(&k);
-                    Self::persist(&id, &k, SWITCH, Value::Bool(was), move || async move {
-                        Self::settle(&k2, d, Err(e));
-                    })
-                    .await;
-                }
-            }
-        })
+            },
+        )
         .await;
         Ok(Value::Null)
     }
@@ -442,32 +551,60 @@ impl UserStore {
     /// refused, nothing touched), then the RECORD lands (the verb defers until it
     /// has, #795), then the folder is renamed — a rename that fails puts the name
     /// back. `null` = the guid.
-    async fn name_home_folder(&self, agent_id: &AgentId, kernel: &Arc<Kernel>, me: &Me, name: Option<String>) -> Result<Value, Value> {
-        let named = Me { guid: me.guid.clone(), on: me.on, name: name.clone() };
+    async fn name_home_folder(
+        &self,
+        agent_id: &AgentId,
+        kernel: &Arc<Kernel>,
+        me: &Me,
+        name: Option<String>,
+    ) -> Result<Value, Value> {
+        let named = Me {
+            guid: me.guid.clone(),
+            on: me.on,
+            name: name.clone(),
+        };
         let mut out = json!({"name": name, "folder": named.folder()?});
         if me.on {
             self.place.place(&named)?;
         }
         let d = kernel.defer()?;
-        let (place, id, k, on, was) = (Arc::clone(&self.place), agent_id.clone(), Arc::clone(kernel), me.on, me.name.clone());
-        Self::persist(agent_id, kernel, NAME, name.map_or(Value::Null, Value::String), move || async move {
-            if !on {
-                return Self::settle(&k, d, Ok(out));
-            }
-            match place.write_here(&named) {
-                Ok(s) => {
-                    with(&mut out, "stored", s);
-                    Self::settle(&k, d, Ok(out));
+        let (place, id, k, on, was) = (
+            Arc::clone(&self.place),
+            agent_id.clone(),
+            Arc::clone(kernel),
+            me.on,
+            me.name.clone(),
+        );
+        Self::persist(
+            agent_id,
+            kernel,
+            NAME,
+            name.map_or(Value::Null, Value::String),
+            move || async move {
+                if !on {
+                    return Self::settle(&k, d, Ok(out));
                 }
-                Err(e) => {
-                    let k2 = Arc::clone(&k);
-                    Self::persist(&id, &k, NAME, was.map_or(Value::Null, Value::String), move || async move {
-                        Self::settle(&k2, d, Err(e));
-                    })
-                    .await;
+                match place.write_here(&named) {
+                    Ok(s) => {
+                        with(&mut out, "stored", s);
+                        Self::settle(&k, d, Ok(out));
+                    }
+                    Err(e) => {
+                        let k2 = Arc::clone(&k);
+                        Self::persist(
+                            &id,
+                            &k,
+                            NAME,
+                            was.map_or(Value::Null, Value::String),
+                            move || async move {
+                                Self::settle(&k2, d, Err(e));
+                            },
+                        )
+                        .await;
+                    }
                 }
-            }
-        })
+            },
+        )
         .await;
         Ok(Value::Null)
     }
@@ -498,14 +635,24 @@ impl Handler for UserStore {
         Some(RENDERER.to_string())
     }
 
-    async fn handle(&self, agent_id: &AgentId, call: Self::Call, kernel: &Arc<Kernel>) -> Result<Reply, BundleError> {
+    async fn handle(
+        &self,
+        agent_id: &AgentId,
+        call: Self::Call,
+        kernel: &Arc<Kernel>,
+    ) -> Result<Reply, BundleError> {
         let me = Me::of(agent_id, kernel);
         let out = match call {
             verbs::Call::Boot(_) => return Ok(self.place.boot(&me)),
             verbs::Call::Reflect(_) => return Ok(Some(self.place.reflect(&me))),
             verbs::Call::List(_) => self.place.list(&me),
-            verbs::Call::RegisterHomeFolder(a) => self.register_home_folder(agent_id, kernel, &me, a.value).await,
-            verbs::Call::NameHomeFolder(a) => self.name_home_folder(agent_id, kernel, &me, a.name).await,
+            verbs::Call::RegisterHomeFolder(a) => {
+                self.register_home_folder(agent_id, kernel, &me, a.value)
+                    .await
+            }
+            verbs::Call::NameHomeFolder(a) => {
+                self.name_home_folder(agent_id, kernel, &me, a.name).await
+            }
             verbs::Call::SetCanvas(a) => self.place.set_canvas(&me, a.url),
             verbs::Call::Unstore(a) => self.place.unstore(&me, &a.guid),
             verbs::Call::UnstoreOthers(_) => self.place.unstore_others(&me),
@@ -519,7 +666,11 @@ impl Handler for UserStore {
     }
 
     /// Deleting the agent never deletes what the user stored.
-    async fn on_delete(&self, _agent_id: &AgentId, _kernel: &Arc<Kernel>) -> Result<(), BundleError> {
+    async fn on_delete(
+        &self,
+        _agent_id: &AgentId,
+        _kernel: &Arc<Kernel>,
+    ) -> Result<(), BundleError> {
         Ok(())
     }
 }
@@ -537,7 +688,14 @@ mod tests {
     }
 
     fn agent(id: &str, hm: Option<&str>, parent: Option<&str>, meta: Value) -> Arc<Agent> {
-        Agent::new(AgentId::from(id), hm.map(str::to_string), parent.map(AgentId::from), meta.as_object().cloned().unwrap_or_default(), PathBuf::new(), false)
+        Agent::new(
+            AgentId::from(id),
+            hm.map(str::to_string),
+            parent.map(AgentId::from),
+            meta.as_object().cloned().unwrap_or_default(),
+            PathBuf::new(),
+            false,
+        )
     }
 
     /// One fantastic: a root carrying `guid` (`None`: no guid) and a `user_store`
@@ -546,11 +704,24 @@ mod tests {
         let mut k = Kernel::new();
         k.bundles.register(HANDLER_MODULE, store.clone());
         let k = Arc::new(k);
-        let root = agent("kernel_state", None, None, guid.map_or(json!({}), |g| json!({"guid": g})));
+        let root = agent(
+            "kernel_state",
+            None,
+            None,
+            guid.map_or(json!({}), |g| json!({"guid": g})),
+        );
         fantastic_kernel::test_support::register(&k, Arc::clone(&root));
         k.set_root(root);
         let id = AgentId::from("user_store");
-        fantastic_kernel::test_support::register(&k, agent("user_store", Some(HANDLER_MODULE), Some("kernel_state"), meta));
+        fantastic_kernel::test_support::register(
+            &k,
+            agent(
+                "user_store",
+                Some(HANDLER_MODULE),
+                Some("kernel_state"),
+                meta,
+            ),
+        );
         (k, id)
     }
 
@@ -558,16 +729,29 @@ mod tests {
         // THROUGH A DISPATCH, `s` the agent's bundle: the call is checked against the
         // declared verbs, its own record writes are its own calls, and a verb that
         // defers until its write settled answers then (#795)
-        fantastic_kernel::test_support::send_settled(k, vec![fantastic_kernel::Item::new(id.clone(), p)]).await.remove(0).result
+        fantastic_kernel::test_support::send_settled(
+            k,
+            vec![fantastic_kernel::Item::new(id.clone(), p)],
+        )
+        .await
+        .remove(0)
+        .result
     }
 
     fn info(h: &Path, folder: &str) -> Option<Value> {
         let f = fantastics_dir(h).join(folder).join(INFO);
-        f.exists().then(|| fantastic_kernel::yaml_io::load(&fs::read_to_string(f).unwrap()).unwrap())
+        f.exists()
+            .then(|| fantastic_kernel::yaml_io::load(&fs::read_to_string(f).unwrap()).unwrap())
     }
 
     fn folders(h: &Path) -> Vec<String> {
-        let mut v: Vec<String> = fs::read_dir(fantastics_dir(h)).map(|rd| rd.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect()).unwrap_or_default();
+        let mut v: Vec<String> = fs::read_dir(fantastics_dir(h))
+            .map(|rd| {
+                rd.flatten()
+                    .map(|e| e.file_name().to_string_lossy().into_owned())
+                    .collect()
+            })
+            .unwrap_or_default();
         v.sort();
         v
     }
@@ -581,13 +765,22 @@ mod tests {
         let h = home();
         let s = UserStore::new(Ok(h.clone()), h.parent().unwrap().join("p"));
         let (k, id) = fantastic(&s, Some("g-1"), json!({}));
-        assert_eq!(call(&s, &k, &id, json!({"type": "boot"})).await, Value::Null);
+        assert_eq!(
+            call(&s, &k, &id, json!({"type": "boot"})).await,
+            Value::Null
+        );
         assert!(!h.exists(), "an off boot creates nothing in the home");
         let r = call(&s, &k, &id, json!({"type": "reflect"})).await;
-        assert_eq!((r[SWITCH].clone(), r[NAME].clone()), (json!(false), Value::Null));
+        assert_eq!(
+            (r[SWITCH].clone(), r[NAME].clone()),
+            (json!(false), Value::Null)
+        );
         let l = call(&s, &k, &id, json!({"type": "list"})).await;
         assert_eq!(l["here"]["guid"], "g-1");
-        assert_eq!((l["here"]["stored"].clone(), l["here"]["folder"].clone()), (json!(false), Value::Null));
+        assert_eq!(
+            (l["here"]["stored"].clone(), l["here"]["folder"].clone()),
+            (json!(false), Value::Null)
+        );
         assert!(!h.exists(), "a list creates nothing");
     }
 
@@ -614,8 +807,17 @@ mod tests {
         assert_eq!(i["pid"], json!(std::process::id()));
         assert_eq!(i["canvas"], Value::Null, "no canvas served");
         assert!(i["stored_at"].as_u64().is_some() && i["last_seen"].as_u64().is_some());
-        for (p, dir) in [(fantastics_dir(&h), true), (fantastics_dir(&h).join("g-1"), true), (fantastics_dir(&h).join("g-1").join(INFO), false)] {
-            assert_eq!(crate::sys::mode_of(&p).unwrap(), if dir { 0o700 } else { 0o600 }, "{}", p.display());
+        for (p, dir) in [
+            (fantastics_dir(&h), true),
+            (fantastics_dir(&h).join("g-1"), true),
+            (fantastics_dir(&h).join("g-1").join(INFO), false),
+        ] {
+            assert_eq!(
+                crate::sys::mode_of(&p).unwrap(),
+                if dir { 0o700 } else { 0o600 },
+                "{}",
+                p.display()
+            );
         }
         assert_eq!(meta(&k, &id)[SWITCH], true, "the switch is on the record");
         let l = call(&s, &k, &id, json!({"type": "list"})).await;
@@ -626,7 +828,10 @@ mod tests {
         assert_eq!(r, json!({"unstored": true, SWITCH: false}));
         assert_eq!(meta(&k, &id)[SWITCH], false);
         assert!(folders(&h).is_empty(), "off removes the folder");
-        assert_eq!(call(&s, &k, &id, json!({"type": SWITCH, "value": false})).await["unstored"], false);
+        assert_eq!(
+            call(&s, &k, &id, json!({"type": SWITCH, "value": false})).await["unstored"],
+            false
+        );
     }
 
     #[tokio::test]
@@ -645,7 +850,10 @@ mod tests {
         assert!(again["last_seen"].as_u64() >= first["last_seen"].as_u64());
         fs::remove_dir_all(fantastics_dir(&h).join("work")).unwrap();
         call(&s, &k, &id, json!({"type": "boot"})).await;
-        assert!(info(&h, "work").is_some(), "a removed folder comes back while the switch is on");
+        assert!(
+            info(&h, "work").is_some(),
+            "a removed folder comes back while the switch is on"
+        );
     }
 
     #[tokio::test]
@@ -655,16 +863,38 @@ mod tests {
         let (k, id) = fantastic(&s, Some("g-1"), json!({}));
         call(&s, &k, &id, json!({"type": SWITCH, "value": true})).await;
         let stored_at = info(&h, "g-1").unwrap()["stored_at"].clone();
-        let r = call(&s, &k, &id, json!({"type": "name_home_folder", "name": "my-app"})).await;
-        assert_eq!((r["name"].clone(), r["folder"].clone()), (json!("my-app"), json!("my-app")), "{r}");
+        let r = call(
+            &s,
+            &k,
+            &id,
+            json!({"type": "name_home_folder", "name": "my-app"}),
+        )
+        .await;
+        assert_eq!(
+            (r["name"].clone(), r["folder"].clone()),
+            (json!("my-app"), json!("my-app")),
+            "{r}"
+        );
         assert_eq!(folders(&h), vec!["my-app"], "renamed, not copied");
         let i = info(&h, "my-app").unwrap();
-        assert_eq!((i["name"].clone(), i["guid"].clone()), (json!("my-app"), json!("g-1")));
+        assert_eq!(
+            (i["name"].clone(), i["guid"].clone()),
+            (json!("my-app"), json!("g-1"))
+        );
         assert_eq!(i["stored_at"], stored_at, "the same folder, moved");
         assert_eq!(meta(&k, &id)[NAME], "my-app");
-        assert_eq!(call(&s, &k, &id, json!({"type": "reflect"})).await[NAME], "my-app");
+        assert_eq!(
+            call(&s, &k, &id, json!({"type": "reflect"})).await[NAME],
+            "my-app"
+        );
 
-        let r = call(&s, &k, &id, json!({"type": "name_home_folder", "name": null})).await;
+        let r = call(
+            &s,
+            &k,
+            &id,
+            json!({"type": "name_home_folder", "name": null}),
+        )
+        .await;
         assert_eq!(r["folder"], "g-1", "{r}");
         assert_eq!(folders(&h), vec!["g-1"]);
         assert_eq!(info(&h, "g-1").unwrap()["name"], Value::Null);
@@ -676,7 +906,13 @@ mod tests {
         let h = home();
         let s = UserStore::new(Ok(h.clone()), h.parent().unwrap().join("proj"));
         let (k, id) = fantastic(&s, Some("g-1"), json!({}));
-        let r = call(&s, &k, &id, json!({"type": "name_home_folder", "name": "later"})).await;
+        let r = call(
+            &s,
+            &k,
+            &id,
+            json!({"type": "name_home_folder", "name": "later"}),
+        )
+        .await;
         assert_eq!(r, json!({"name": "later", "folder": "later"}));
         assert!(!h.exists(), "off: nothing written");
         call(&s, &k, &id, json!({"type": SWITCH, "value": true})).await;
@@ -692,16 +928,48 @@ mod tests {
         let (kb, b) = fantastic(&sb, Some("g-b"), json!({}));
         call(&sa, &ka, &a, json!({"type": SWITCH, "value": true})).await;
         call(&sb, &kb, &b, json!({"type": SWITCH, "value": true})).await;
-        call(&sb, &kb, &b, json!({"type": "name_home_folder", "name": "bee"})).await;
-        for bad in [json!("../up"), json!("a b"), json!("-x"), json!(7), json!("x".repeat(65))] {
-            let r = call(&sa, &ka, &a, json!({"type": "name_home_folder", "name": bad})).await;
-            assert_eq!((r["reason"].as_str(), r["arg"].as_str()), (Some(BAD_ARG), Some("name")), "{bad}: {r}");
+        call(
+            &sb,
+            &kb,
+            &b,
+            json!({"type": "name_home_folder", "name": "bee"}),
+        )
+        .await;
+        for bad in [
+            json!("../up"),
+            json!("a b"),
+            json!("-x"),
+            json!(7),
+            json!("x".repeat(65)),
+        ] {
+            let r = call(
+                &sa,
+                &ka,
+                &a,
+                json!({"type": "name_home_folder", "name": bad}),
+            )
+            .await;
+            assert_eq!(
+                (r["reason"].as_str(), r["arg"].as_str()),
+                (Some(BAD_ARG), Some("name")),
+                "{bad}: {r}"
+            );
         }
         // another fantastic's folder, by name or by guid
         for taken in ["bee", "g-b"] {
             fs::create_dir_all(fantastics_dir(&h).join("g-b")).ok();
-            let r = call(&sa, &ka, &a, json!({"type": "name_home_folder", "name": taken})).await;
-            assert_eq!((r["reason"].as_str(), r["arg"].as_str()), (Some(BAD_ARG), Some("name")), "{taken}: {r}");
+            let r = call(
+                &sa,
+                &ka,
+                &a,
+                json!({"type": "name_home_folder", "name": taken}),
+            )
+            .await;
+            assert_eq!(
+                (r["reason"].as_str(), r["arg"].as_str()),
+                (Some(BAD_ARG), Some("name")),
+                "{taken}: {r}"
+            );
             let _ = fs::remove_dir(fantastics_dir(&h).join("g-b"));
         }
         assert_eq!(folders(&h), vec!["bee", "g-a"], "nothing moved");
@@ -715,7 +983,11 @@ mod tests {
         let (k, id) = fantastic(&s, Some("g-1"), json!({SWITCH: true}));
         call(&s, &k, &id, json!({"type": "boot"})).await;
         // renamed by hand: the next write finds it by guid and puts it back
-        fs::rename(fantastics_dir(&h).join("g-1"), fantastics_dir(&h).join("moved")).unwrap();
+        fs::rename(
+            fantastics_dir(&h).join("g-1"),
+            fantastics_dir(&h).join("moved"),
+        )
+        .unwrap();
         call(&s, &k, &id, json!({"type": "boot"})).await;
         assert_eq!(folders(&h), vec!["g-1"]);
     }
@@ -726,7 +998,10 @@ mod tests {
         let s = UserStore::new(Ok(h.clone()), h.parent().unwrap().join("proj"));
         let (k, id) = fantastic(&s, Some("g-1"), json!({}));
         let url = "http://127.0.0.1:8123/canvas_page/file/index.html";
-        assert_eq!(call(&s, &k, &id, json!({"type": "set_canvas", "url": url})).await, json!({"canvas": url}));
+        assert_eq!(
+            call(&s, &k, &id, json!({"type": "set_canvas", "url": url})).await,
+            json!({"canvas": url})
+        );
         assert!(!h.exists(), "off: kept for the run, nothing written");
         call(&s, &k, &id, json!({"type": SWITCH, "value": true})).await;
         assert_eq!(info(&h, "g-1").unwrap()["canvas"], url);
@@ -735,11 +1010,17 @@ mod tests {
         assert_eq!(info(&h, "g-1").unwrap()["canvas"], Value::Null);
         assert!(!meta(&k, &id).contains_key("canvas"), "never on the record");
         // `url` is optional: absent means none, the same as null
-        assert_eq!(call(&s, &k, &id, json!({"type": "set_canvas", "url": url})).await["canvas"], url);
+        assert_eq!(
+            call(&s, &k, &id, json!({"type": "set_canvas", "url": url})).await["canvas"],
+            url
+        );
         let r = call(&s, &k, &id, json!({"type": "set_canvas"})).await;
         assert_eq!(r["stored"]["canvas"], Value::Null, "{r}");
         assert_eq!(info(&h, "g-1").unwrap()["canvas"], Value::Null);
-        for bad in [json!({"type": "set_canvas", "url": ""}), json!({"type": "set_canvas", "url": 1})] {
+        for bad in [
+            json!({"type": "set_canvas", "url": ""}),
+            json!({"type": "set_canvas", "url": 1}),
+        ] {
             assert_eq!(call(&s, &k, &id, bad.clone()).await["arg"], "url", "{bad}");
         }
     }
@@ -755,18 +1036,36 @@ mod tests {
             call(&s, &k, &id, json!({"type": SWITCH, "value": true})).await;
         }
         call(&sa, &ka, &a, json!({"type": SWITCH, "value": true})).await;
-        assert_eq!(call(&sa, &ka, &a, json!({"type": "unstore", "guid": "g-b"})).await, json!({"unstored": "g-b"}));
-        assert_eq!(call(&sa, &ka, &a, json!({"type": "unstore", "guid": "g-b"})).await["reason"], NOT_FOUND);
-        assert_eq!(call(&sa, &ka, &a, json!({"type": "unstore"})).await["arg"], "guid");
+        assert_eq!(
+            call(&sa, &ka, &a, json!({"type": "unstore", "guid": "g-b"})).await,
+            json!({"unstored": "g-b"})
+        );
+        assert_eq!(
+            call(&sa, &ka, &a, json!({"type": "unstore", "guid": "g-b"})).await["reason"],
+            NOT_FOUND
+        );
+        assert_eq!(
+            call(&sa, &ka, &a, json!({"type": "unstore"})).await["arg"],
+            "guid"
+        );
         let r = call(&sa, &ka, &a, json!({"type": "unstore", "guid": "g-a"})).await;
         assert!(r["hint"].as_str().unwrap().contains(SWITCH), "{r}");
         // a folder holding something else is refused, never emptied
         fs::write(fantastics_dir(&h).join("g-c").join("notes.txt"), "mine").unwrap();
-        assert_eq!(call(&sa, &ka, &a, json!({"type": "unstore", "guid": "g-c"})).await["reason"], BAD_ARG);
+        assert_eq!(
+            call(&sa, &ka, &a, json!({"type": "unstore", "guid": "g-c"})).await["reason"],
+            BAD_ARG
+        );
         assert!(fantastics_dir(&h).join("g-c").join("notes.txt").exists());
-        assert!(info(&h, "g-c").is_some(), "its fantastic.yaml untouched too");
+        assert!(
+            info(&h, "g-c").is_some(),
+            "its fantastic.yaml untouched too"
+        );
         fs::remove_file(fantastics_dir(&h).join("g-c").join("notes.txt")).unwrap();
-        let mut gone = call(&sa, &ka, &a, json!({"type": "unstore_others"})).await["unstored"].as_array().unwrap().clone();
+        let mut gone = call(&sa, &ka, &a, json!({"type": "unstore_others"})).await["unstored"]
+            .as_array()
+            .unwrap()
+            .clone();
         gone.sort_by_key(|g| g.to_string());
         assert_eq!(gone, vec![json!("g-c"), json!("g-d")]);
         assert_eq!(folders(&h), vec!["g-a"]);
@@ -777,25 +1076,59 @@ mod tests {
         let h = home();
         let s = UserStore::new(Ok(h.clone()), h.parent().unwrap().join("proj"));
         let (k, id) = fantastic(&s, Some("g-1"), json!({SWITCH: true}));
-        call(&s, &k, &id, json!({"type": "set_canvas", "url": "http://127.0.0.1:9/canvas_page/file/index.html"})).await;
+        call(
+            &s,
+            &k,
+            &id,
+            json!({"type": "set_canvas", "url": "http://127.0.0.1:9/canvas_page/file/index.html"}),
+        )
+        .await;
         let before = info(&h, "g-1").unwrap();
         assert!(before["pid"].is_u64() && before["canvas"].is_string());
         // the kernel's stop tells it: the bundle advertises the verb
-        assert!(fantastic_kernel::Handler::verbs(&s).iter().any(|v| v.name == "shutdown"));
-        assert_eq!(call(&s, &k, &id, json!({"type": "shutdown"})).await, json!({"stopped": true}));
+        assert!(fantastic_kernel::Handler::verbs(&s)
+            .iter()
+            .any(|v| v.name == "shutdown"));
+        assert_eq!(
+            call(&s, &k, &id, json!({"type": "shutdown"})).await,
+            json!({"stopped": true})
+        );
         let after = info(&h, "g-1").unwrap();
-        assert_eq!((after["pid"].clone(), after["canvas"].clone()), (Value::Null, Value::Null));
-        assert_eq!((after["guid"].clone(), after["stored_at"].clone(), after["path"].clone()), (before["guid"].clone(), before["stored_at"].clone(), before["path"].clone()));
+        assert_eq!(
+            (after["pid"].clone(), after["canvas"].clone()),
+            (Value::Null, Value::Null)
+        );
+        assert_eq!(
+            (
+                after["guid"].clone(),
+                after["stored_at"].clone(),
+                after["path"].clone()
+            ),
+            (
+                before["guid"].clone(),
+                before["stored_at"].clone(),
+                before["path"].clone()
+            )
+        );
         // the next start fills the pid again; no canvas until one is served
         call(&s, &k, &id, json!({"type": "boot"})).await;
         let next = info(&h, "g-1").unwrap();
-        assert_eq!((next["pid"].clone(), next["canvas"].clone()), (json!(std::process::id()), Value::Null));
+        assert_eq!(
+            (next["pid"].clone(), next["canvas"].clone()),
+            (json!(std::process::id()), Value::Null)
+        );
         // a folder removed meanwhile stays removed; off touches nothing
         fs::remove_dir_all(fantastics_dir(&h).join("g-1")).unwrap();
-        assert_eq!(call(&s, &k, &id, json!({"type": "shutdown"})).await, json!({"stopped": false}));
+        assert_eq!(
+            call(&s, &k, &id, json!({"type": "shutdown"})).await,
+            json!({"stopped": false})
+        );
         assert!(folders(&h).is_empty());
         let (ko, ido) = fantastic(&s, Some("g-2"), json!({}));
-        assert_eq!(call(&s, &ko, &ido, json!({"type": "shutdown"})).await, json!({"stopped": false}));
+        assert_eq!(
+            call(&s, &ko, &ido, json!({"type": "shutdown"})).await,
+            json!({"stopped": false})
+        );
         assert!(folders(&h).is_empty());
     }
 
@@ -810,9 +1143,16 @@ mod tests {
         let (ko, ido) = fantastic(&other, Some("g-2"), json!({SWITCH: true}));
         call(&other, &ko, &ido, json!({"type": "boot"})).await;
         let (k, id) = fantastic(&s, Some("g-1"), json!({SWITCH: false}));
-        assert_eq!(call(&s, &k, &id, json!({"type": "boot"})).await, json!({"unstored": true}));
+        assert_eq!(
+            call(&s, &k, &id, json!({"type": "boot"})).await,
+            json!({"unstored": true})
+        );
         assert_eq!(folders(&h), vec!["g-2"], "only this guid's folder goes");
-        assert_eq!(call(&s, &k, &id, json!({"type": "boot"})).await, Value::Null, "nothing left: touches nothing");
+        assert_eq!(
+            call(&s, &k, &id, json!({"type": "boot"})).await,
+            Value::Null,
+            "nothing left: touches nothing"
+        );
     }
 
     #[tokio::test]
@@ -830,7 +1170,13 @@ mod tests {
         ro(0o700);
         call(&s, &k, &id, json!({"type": SWITCH, "value": true})).await;
         ro(0o500);
-        let r = call(&s, &k, &id, json!({"type": "name_home_folder", "name": "nope"})).await;
+        let r = call(
+            &s,
+            &k,
+            &id,
+            json!({"type": "name_home_folder", "name": "nope"}),
+        )
+        .await;
         assert_eq!(r["reason"], BAD_ARG, "{r}");
         assert_eq!(meta(&k, &id)[NAME], Value::Null, "the name is put back");
         ro(0o700);
@@ -844,20 +1190,37 @@ mod tests {
         let s = UserStore::new(Ok(h.clone()), here.clone());
         let (k, id) = fantastic(&s, Some("g-1"), json!({}));
         let r = call(&s, &k, &id, json!({"type": SWITCH})).await;
-        assert_eq!((r["reason"].as_str(), r["arg"].as_str()), (Some("missing_arg"), Some("value")), "{r}");
+        assert_eq!(
+            (r["reason"].as_str(), r["arg"].as_str()),
+            (Some("missing_arg"), Some("value")),
+            "{r}"
+        );
         let r = call(&s, &k, &id, json!({"type": SWITCH, "value": "yes"})).await;
-        assert_eq!((r["reason"].as_str(), r["arg"].as_str()), (Some(BAD_ARG), Some("value")), "{r}");
+        assert_eq!(
+            (r["reason"].as_str(), r["arg"].as_str()),
+            (Some(BAD_ARG), Some("value")),
+            "{r}"
+        );
         let none = UserStore::new(Err("neither FANTASTIC_HOME nor HOME is set".into()), here);
         let (kz, idz) = fantastic(&none, Some("g-1"), json!({}));
-        assert_eq!(call(&none, &kz, &idz, json!({"type": SWITCH, "value": true})).await["reason"], NOT_FOUND);
+        assert_eq!(
+            call(&none, &kz, &idz, json!({"type": SWITCH, "value": true})).await["reason"],
+            NOT_FOUND
+        );
         let (kn, idn) = fantastic(&s, None, json!({}));
         let r = call(&s, &kn, &idn, json!({"type": SWITCH, "value": true})).await;
         assert!(r["error"].as_str().unwrap().contains("guid"), "{r}");
         assert!(!h.exists());
-        assert!(!meta(&k, &id).contains_key(SWITCH) && !meta(&kn, &idn).contains_key(SWITCH), "the records untouched");
+        assert!(
+            !meta(&k, &id).contains_key(SWITCH) && !meta(&kn, &idn).contains_key(SWITCH),
+            "the records untouched"
+        );
         // a boot with the switch on and no home answers the refusal
         let (k2, id2) = fantastic(&none, Some("g-2"), json!({SWITCH: true}));
-        assert_eq!(call(&none, &k2, &id2, json!({"type": "boot"})).await["reason"], NOT_FOUND);
+        assert_eq!(
+            call(&none, &k2, &id2, json!({"type": "boot"})).await["reason"],
+            NOT_FOUND
+        );
     }
 
     #[tokio::test]
@@ -867,11 +1230,29 @@ mod tests {
         let (k, id) = fantastic(&s, Some("g-1"), json!({}));
         let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
         let tap = Arc::clone(&seen);
-        k.add_state_subscriber(Arc::new(move |ev: &Value, _| tap.lock().unwrap().push(ev.clone())));
+        k.add_state_subscriber(Arc::new(move |ev: &Value, _| {
+            tap.lock().unwrap().push(ev.clone())
+        }));
         call(&s, &k, &id, json!({"type": SWITCH, "value": true})).await;
-        call(&s, &k, &id, json!({"type": "name_home_folder", "name": "n"})).await;
-        let changed: Vec<Value> = seen.lock().unwrap().iter().filter(|e| e["kind"] == "updated" && e["agent_id"] == "user_store").map(|e| e["changed"].clone()).collect();
-        assert_eq!(changed, vec![json!([SWITCH]), json!([NAME])], "the loader persists each changed field");
+        call(
+            &s,
+            &k,
+            &id,
+            json!({"type": "name_home_folder", "name": "n"}),
+        )
+        .await;
+        let changed: Vec<Value> = seen
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|e| e["kind"] == "updated" && e["agent_id"] == "user_store")
+            .map(|e| e["changed"].clone())
+            .collect();
+        assert_eq!(
+            changed,
+            vec![json!([SWITCH]), json!([NAME])],
+            "the loader persists each changed field"
+        );
     }
 
     #[tokio::test]
@@ -882,25 +1263,51 @@ mod tests {
         // an unknown verb answers the list; an unknown argument is named; a missing one too
         let r = call(&s, &k, &id, json!({"type": "nope"})).await;
         assert_eq!(r["reason"], "unhandled", "{r}");
-        for verb in ["list", SWITCH, "name_home_folder", "set_canvas", "unstore", "unstore_others", "shutdown", "boot"] {
+        for verb in [
+            "list",
+            SWITCH,
+            "name_home_folder",
+            "set_canvas",
+            "unstore",
+            "unstore_others",
+            "shutdown",
+            "boot",
+        ] {
             assert!(r["error"].as_str().unwrap().contains(verb), "{verb} in {r}");
         }
         for verb in ["list", "unstore_others", "boot", "shutdown"] {
             let r = call(&s, &k, &id, json!({"type": verb, "extra": 1})).await;
-            assert_eq!((r["reason"].as_str(), r["arg"].as_str()), (Some(BAD_ARG), Some("extra")), "{verb}: {r}");
+            assert_eq!(
+                (r["reason"].as_str(), r["arg"].as_str()),
+                (Some(BAD_ARG), Some("extra")),
+                "{verb}: {r}"
+            );
         }
         let r = call(&s, &k, &id, json!({"type": "unstore", "guid": 3})).await;
-        assert_eq!((r["reason"].as_str(), r["arg"].as_str()), (Some(BAD_ARG), Some("guid")), "{r}");
+        assert_eq!(
+            (r["reason"].as_str(), r["arg"].as_str()),
+            (Some(BAD_ARG), Some("guid")),
+            "{r}"
+        );
         for verb in verbs::VERBS {
             let r = call(&s, &k, &id, json!({"type": verb.name, "zzz_unknown": 1})).await;
-            assert_eq!((r["reason"].as_str(), r["arg"].as_str()), (Some(BAD_ARG), Some("zzz_unknown")), "{}: {r}", verb.name);
+            assert_eq!(
+                (r["reason"].as_str(), r["arg"].as_str()),
+                (Some(BAD_ARG), Some("zzz_unknown")),
+                "{}: {r}",
+                verb.name
+            );
         }
         for (p, arg) in [
             (json!({"type": SWITCH}), "value"),
             (json!({"type": "unstore"}), "guid"),
         ] {
             let r = call(&s, &k, &id, p.clone()).await;
-            assert_eq!((r["reason"].as_str(), r["arg"].as_str()), (Some("missing_arg"), Some(arg)), "{p}: {r}");
+            assert_eq!(
+                (r["reason"].as_str(), r["arg"].as_str()),
+                (Some("missing_arg"), Some(arg)),
+                "{p}: {r}"
+            );
         }
         for (p, arg) in [
             (json!({"type": SWITCH, "value": "yes"}), "value"),
@@ -908,7 +1315,11 @@ mod tests {
             (json!({"type": "set_canvas", "url": 1}), "url"),
         ] {
             let r = call(&s, &k, &id, p.clone()).await;
-            assert_eq!((r["reason"].as_str(), r["arg"].as_str()), (Some(BAD_ARG), Some(arg)), "{p}: {r}");
+            assert_eq!(
+                (r["reason"].as_str(), r["arg"].as_str()),
+                (Some(BAD_ARG), Some(arg)),
+                "{p}: {r}"
+            );
         }
         // no name is the guid: the folder is named by it
         call(&s, &k, &id, json!({"type": SWITCH, "value": true})).await;
@@ -916,9 +1327,18 @@ mod tests {
         assert_eq!(r["folder"], "g-1", "{r}");
         // the record declares its two fields and no other
         let bundle = &s as &dyn fantastic_kernel::Bundle;
-        assert!(bundle.check_record("update_agent", json!({SWITCH: true, NAME: "n"}).as_object().unwrap()).is_ok());
-        assert!(bundle.check_record("update_agent", json!({"stray": 1}).as_object().unwrap()).is_err());
-        assert!(bundle.check_record("update_agent", json!({SWITCH: "yes"}).as_object().unwrap()).is_err());
+        assert!(bundle
+            .check_record(
+                "update_agent",
+                json!({SWITCH: true, NAME: "n"}).as_object().unwrap()
+            )
+            .is_ok());
+        assert!(bundle
+            .check_record("update_agent", json!({"stray": 1}).as_object().unwrap())
+            .is_err());
+        assert!(bundle
+            .check_record("update_agent", json!({SWITCH: "yes"}).as_object().unwrap())
+            .is_err());
     }
 
     #[test]
@@ -926,11 +1346,19 @@ mod tests {
         let h = home();
         let s = Secrets::new(Ok(h.clone()));
         s.set_mode(crate::secrets::Mode::Plain).unwrap();
-        s.remember_ref("page_credentials", "vllm/box:8000", "box:8000").unwrap();
+        s.remember_ref("page_credentials", "vllm/box:8000", "box:8000")
+            .unwrap();
         let st = UserStore::new(Ok(h.clone()), h.parent().unwrap().join("p"));
-        let me = Me { guid: Some("g".into()), on: false, name: None };
+        let me = Me {
+            guid: Some("g".into()),
+            on: false,
+            name: None,
+        };
         let l = st.place.list(&me).unwrap();
-        assert_eq!(l["keys"], json!([{"store": "page_credentials", "ref": "vllm/box:8000", "host": "box:8000"}]));
+        assert_eq!(
+            l["keys"],
+            json!([{"store": "page_credentials", "ref": "vllm/box:8000", "host": "box:8000"}])
+        );
         assert!(h.join("user/keys/refs.json").exists());
     }
 
@@ -942,7 +1370,10 @@ mod tests {
         let s = UserStore::new(Ok(h.clone()), h.parent().unwrap().join("p"));
         let src = Handler::renderer(&s, &Map::new()).expect("a renderer");
         assert!(src.contains("export function mount(ctx)"), "{src}");
-        assert!(src.contains("ctx.agent.call("), "it calls its own verbs: {src}");
+        assert!(
+            src.contains("ctx.agent.call("),
+            "it calls its own verbs: {src}"
+        );
     }
 
     #[tokio::test]
@@ -952,4 +1383,5 @@ mod tests {
         let (k, id) = fantastic(&s, Some("g-1"), json!({}));
         let r = call(&s, &k, &id, json!({"type": "reflect"})).await;
         assert!(r.get("view").is_none(), "{r}");
-    }}
+    }
+}

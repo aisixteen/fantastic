@@ -117,7 +117,9 @@ fn plan(rows: &[Value], at: i64, explicit_at: bool) -> Result<Vec<Value>, NoFork
         if above && (below || id <= at) {
             return Err(NoFork {
                 code: BAD_ARG,
-                why: format!("row {at} cuts fold {id}: some of its members are before it, some after"),
+                why: format!(
+                    "row {at} cuts fold {id}: some of its members are before it, some after"
+                ),
                 hint: "fork at a row before the fold or after all of it",
             });
         }
@@ -137,9 +139,9 @@ fn plan(rows: &[Value], at: i64, explicit_at: bool) -> Result<Vec<Value>, NoFork
     // reply, role `user`) is then a fork point, mid-pass included: the copy ends with it
     // and its next pass answers it; the rows after it stay behind.
     let delivered = explicit_at
-        && conv
-            .iter()
-            .any(|r| row_id(r) == Some(at) && r.get("role").and_then(Value::as_str) == Some("user"));
+        && conv.iter().any(|r| {
+            row_id(r) == Some(at) && r.get("role").and_then(Value::as_str) == Some("user")
+        });
     for chain in chains(&in_chain).into_iter().filter(|_| !delivered) {
         let below = chain
             .iter()
@@ -191,14 +193,23 @@ fn plan(rows: &[Value], at: i64, explicit_at: bool) -> Result<Vec<Value>, NoFork
 /// What a subagent never takes from its parent's record: who the parent is, where it
 /// sits, its own lock, and a row id of its own conversation (`cache_primer_until`; a fork
 /// keeps it when the copy holds that row, see [`primer_for_fork`]).
-const PARENTS_ALONE: [&str; 7] =
-    ["id", "parent_id", "handler_module", "display_name", "delete_lock", "type", "cache_primer_until"];
+const PARENTS_ALONE: [&str; 7] = [
+    "id",
+    "parent_id",
+    "handler_module",
+    "display_name",
+    "delete_lock",
+    "type",
+    "cache_primer_until",
+];
 
 /// A fork's `create_agent`: the parent's `cache_primer_until` added back when the copy
 /// holds that row (ids are kept, so it names the same row in the child's store).
 fn primer_for_fork(create: &Value, parent: &AgentId, kernel: &Kernel, at: Option<i64>) -> Value {
     let mut create = create.clone();
-    let primer = agent_meta(parent, kernel).get("cache_primer_until").and_then(Value::as_i64);
+    let primer = agent_meta(parent, kernel)
+        .get("cache_primer_until")
+        .and_then(Value::as_i64);
     if let (Some(p), Some(at), Some(m)) = (primer, at, create.as_object_mut()) {
         if p <= at && !m.contains_key("cache_primer_until") {
             m.insert("cache_primer_until".to_string(), json!(p));
@@ -215,10 +226,16 @@ fn refused(made: &Value) -> bool {
 /// The newest row a fork may copy up to: the end of the last finished pass outside a
 /// fold. `None`: the conversation has none yet.
 fn last_point(rows: &[Value]) -> Option<i64> {
-    let mut ids: Vec<i64> = rows.iter().filter(|r| is_conversation(r)).filter_map(row_id).collect();
+    let mut ids: Vec<i64> = rows
+        .iter()
+        .filter(|r| is_conversation(r))
+        .filter_map(row_id)
+        .collect();
     ids.sort_unstable();
     ids.dedup();
-    ids.into_iter().rev().find(|&at| plan(rows, at, false).is_ok())
+    ids.into_iter()
+        .rev()
+        .find(|&at| plan(rows, at, false).is_ok())
 }
 
 /// `subagent {id?, name?, parent_id?, fields?, fork?, at?}`: a CHILD of this agent (or of
@@ -242,7 +259,13 @@ pub async fn subagent(
     // THE ASKER: the create (and its rollback) is sent for whoever asked
     // ([`Kernel::call_for`]), and checked as that asker.
     let Some(asker) = fantastic_kernel::Asker::current() else {
-        return refuse(verb, UNKNOWN_AGENT, crate::REFUSALS.text("subagent.no_asker"), "", None);
+        return refuse(
+            verb,
+            UNKNOWN_AGENT,
+            crate::REFUSALS.text("subagent.no_asker"),
+            "",
+            None,
+        );
     };
     let create = match card(agent_id, kernel, &args) {
         Ok(c) => c,
@@ -251,16 +274,32 @@ pub async fn subagent(
     let settle = crate::steps::deferred(kernel);
     if !fork {
         let make = Item::new(AgentId::from("kernel"), create);
-        crate::steps::call_for(kernel, &asker, make, settle, move |settle, made| async move {
-            let made = made.result;
-            let out = if refused(&made) { made } else { json!({"id": made.get("id").cloned().unwrap_or(Value::Null)}) };
-            settle.with(Ok::<_, MemoryStoreError>(out));
-        })
+        crate::steps::call_for(
+            kernel,
+            &asker,
+            make,
+            settle,
+            move |settle, made| async move {
+                let made = made.result;
+                let out = if refused(&made) {
+                    made
+                } else {
+                    json!({"id": made.get("id").cloned().unwrap_or(Value::Null)})
+                };
+                settle.with(Ok::<_, MemoryStoreError>(out));
+            },
+        )
         .await;
         return Value::Null;
     }
     if let Err(e) = store_of(agent_id, kernel) {
-        return refuse(verb, "store_refused", &format!("{e}"), crate::REFUSALS.text("subagent.fork_needs_store"), None);
+        return refuse(
+            verb,
+            "store_refused",
+            &format!("{e}"),
+            crate::REFUSALS.text("subagent.fork_needs_store"),
+            None,
+        );
     }
     let (me, k) = (agent_id.clone(), Arc::clone(kernel));
     let want = args.at;
@@ -330,19 +369,35 @@ pub async fn subagent(
 /// the record of this agent (`agent_id`, the source). Its `can`: the source's lines, the
 /// bundle's over them, and `send` on the child's own parent (`$parent`: the source, or
 /// `parent_id`) unless the bundle names that line.
-fn card(agent_id: &AgentId, kernel: &Arc<Kernel>, args: &crate::declared::Subagent) -> Result<Value, Value> {
+fn card(
+    agent_id: &AgentId,
+    kernel: &Arc<Kernel>,
+    args: &crate::declared::Subagent,
+) -> Result<Value, Value> {
     let verb = "subagent";
     let Some(parent) = kernel.resolve_target(agent_id.as_str()) else {
         return Err(refuse(verb, UNKNOWN_AGENT, "the agent is gone", "", None));
     };
     let Some(mine) = parent.handler_module.clone() else {
-        return Err(refuse(verb, UNKNOWN_AGENT, "the agent runs no bundle", "", None));
+        return Err(refuse(
+            verb,
+            UNKNOWN_AGENT,
+            "the agent runs no bundle",
+            "",
+            None,
+        ));
     };
     let mut fields = args.fields.clone().unwrap_or_default();
     let hm = match fields.remove("handler_module") {
         None => mine.clone(),
         Some(Value::String(h)) if !h.trim().is_empty() => h,
-        Some(_) => return Err(bad(verb, "fields.handler_module", crate::REFUSALS.text("subagent.handler_module"))),
+        Some(_) => {
+            return Err(bad(
+                verb,
+                "fields.handler_module",
+                crate::REFUSALS.text("subagent.handler_module"),
+            ))
+        }
     };
     let mut meta = agent_meta(agent_id, kernel);
     for k in PARENTS_ALONE {
@@ -363,7 +418,8 @@ fn card(agent_id: &AgentId, kernel: &Arc<Kernel>, args: &crate::declared::Subage
             }
         }
     }
-    can.entry("$parent").or_insert_with(|| json!({"call": ["send"]}));
+    can.entry("$parent")
+        .or_insert_with(|| json!({"call": ["send"]}));
     meta.insert("can".to_string(), Value::Object(can));
     // The fields first, then the verb and its place: a field can never change which verb
     // is called or where the child goes.
@@ -378,7 +434,10 @@ fn card(agent_id: &AgentId, kernel: &Arc<Kernel>, args: &crate::declared::Subage
     create.insert("handler_module".to_string(), json!(hm));
     // THE PLACE: under this agent, or under `parent_id` (the kernel judges the asker's
     // `create` line over it and caps the child's lines by it).
-    let place = args.parent_id.clone().unwrap_or_else(|| parent.id.0.clone());
+    let place = args
+        .parent_id
+        .clone()
+        .unwrap_or_else(|| parent.id.0.clone());
     create.insert("parent_id".to_string(), json!(place));
     match &args.id {
         Some(id) => create.insert("id".to_string(), json!(id)),
@@ -391,11 +450,7 @@ fn card(agent_id: &AgentId, kernel: &Arc<Kernel>, args: &crate::declared::Subage
 /// boundary, outside any fold — a point `fork` always accepts. Keeps the last
 /// [`MAX_MARKS`]. Returns `{marked, at, label}`. The store read, the mark's append and
 /// the prune of older marks are steps (#795).
-pub async fn mark(
-    agent_id: &AgentId,
-    args: &crate::declared::Mark,
-    kernel: &Arc<Kernel>,
-) -> Value {
+pub async fn mark(agent_id: &AgentId, args: &crate::declared::Mark, kernel: &Arc<Kernel>) -> Value {
     let verb = "mark";
     if args.label.trim().is_empty() {
         return bad(verb, "label", "a non-empty string");
@@ -414,67 +469,81 @@ pub async fn mark(
     }
     let settle = crate::steps::deferred(kernel);
     let (me, k) = (agent_id.clone(), Arc::clone(kernel));
-    crate::steps::rows(agent_id, kernel, json!({"type": "read"}), settle, move |settle, rows| async move {
-        let rows = match rows {
-            Ok(r) => r,
-            Err(e) => return settle.with(Err::<Value, _>(e)),
-        };
-        let Some(at) = rows
-            .iter()
-            .filter(|r| is_conversation(r))
-            .filter_map(row_id)
-            .max()
-        else {
-            return settle.with(Ok::<_, MemoryStoreError>(refuse(
-                verb,
-                NOT_FOUND,
-                "there is nothing in the conversation to mark",
-                "mark after the first pass",
-                None,
-            )));
-        };
-        if let Err(no) = plan(&rows, at, false) {
-            return settle.with(Ok::<_, MemoryStoreError>(refuse(
-                verb,
-                BAD_ARG,
-                &no.why,
-                "mark once the pass has ended",
-                Some(at),
-            )));
-        }
-        let row = json!({"kind": "mark", "label": label, "note": note, "version": version, "at": at});
-        let (me2, k2) = (me.clone(), Arc::clone(&k));
-        crate::steps::append(&me, &k, &[row], settle, move |settle, ids| async move {
-            let ids = match ids {
-                Ok(i) => i,
+    crate::steps::rows(
+        agent_id,
+        kernel,
+        json!({"type": "read"}),
+        settle,
+        move |settle, rows| async move {
+            let rows = match rows {
+                Ok(r) => r,
                 Err(e) => return settle.with(Err::<Value, _>(e)),
             };
-            let marked = ids.first().copied().unwrap_or_default();
-            let done = json!({"marked": marked, "at": at, "label": label});
-            // THE LAST N: older marks go in the same step.
-            let mut marks: Vec<i64> = rows
+            let Some(at) = rows
                 .iter()
-                .filter(|r| kind_of(r) == Some("mark"))
+                .filter(|r| is_conversation(r))
                 .filter_map(row_id)
-                .collect();
-            marks.push(marked);
-            if marks.len() <= MAX_MARKS {
-                return settle.with(Ok::<_, MemoryStoreError>(done));
+                .max()
+            else {
+                return settle.with(Ok::<_, MemoryStoreError>(refuse(
+                    verb,
+                    NOT_FOUND,
+                    "there is nothing in the conversation to mark",
+                    "mark after the first pass",
+                    None,
+                )));
+            };
+            if let Err(no) = plan(&rows, at, false) {
+                return settle.with(Ok::<_, MemoryStoreError>(refuse(
+                    verb,
+                    BAD_ARG,
+                    &no.why,
+                    "mark once the pass has ended",
+                    Some(at),
+                )));
             }
-            let doomed: Vec<i64> = marks[..marks.len() - MAX_MARKS].to_vec();
-            let (me3, k3) = (me2.clone(), Arc::clone(&k2));
-            let prune = json!({"type": "prune", "ids": doomed});
-            crate::steps::store(&me2, &k2, prune, None, settle, move |settle, r| async move {
-                // The head cache holds what the store just dropped: read it afresh.
-                if r.is_ok() {
-                    crate::memory::forget_head(&me3, &k3);
+            let row =
+                json!({"kind": "mark", "label": label, "note": note, "version": version, "at": at});
+            let (me2, k2) = (me.clone(), Arc::clone(&k));
+            crate::steps::append(&me, &k, &[row], settle, move |settle, ids| async move {
+                let ids = match ids {
+                    Ok(i) => i,
+                    Err(e) => return settle.with(Err::<Value, _>(e)),
+                };
+                let marked = ids.first().copied().unwrap_or_default();
+                let done = json!({"marked": marked, "at": at, "label": label});
+                // THE LAST N: older marks go in the same step.
+                let mut marks: Vec<i64> = rows
+                    .iter()
+                    .filter(|r| kind_of(r) == Some("mark"))
+                    .filter_map(row_id)
+                    .collect();
+                marks.push(marked);
+                if marks.len() <= MAX_MARKS {
+                    return settle.with(Ok::<_, MemoryStoreError>(done));
                 }
-                settle.with(r.map(|_| done));
+                let doomed: Vec<i64> = marks[..marks.len() - MAX_MARKS].to_vec();
+                let (me3, k3) = (me2.clone(), Arc::clone(&k2));
+                let prune = json!({"type": "prune", "ids": doomed});
+                crate::steps::store(
+                    &me2,
+                    &k2,
+                    prune,
+                    None,
+                    settle,
+                    move |settle, r| async move {
+                        // The head cache holds what the store just dropped: read it afresh.
+                        if r.is_ok() {
+                            crate::memory::forget_head(&me3, &k3);
+                        }
+                        settle.with(r.map(|_| done));
+                    },
+                )
+                .await;
             })
             .await;
-        })
-        .await;
-    })
+        },
+    )
     .await;
     Value::Null
 }
@@ -489,14 +558,25 @@ pub(crate) async fn fork_points(
     settle: crate::steps::Settle,
 ) {
     let (me, k) = (agent_id.clone(), Arc::clone(kernel));
-    crate::steps::rows(agent_id, kernel, json!({"type": "read"}), (args, settle), move |(args, settle), rows| async move {
-        settle.with(rows.map(|rows| points(&me, &k, &args, &rows)));
-    })
+    crate::steps::rows(
+        agent_id,
+        kernel,
+        json!({"type": "read"}),
+        (args, settle),
+        move |(args, settle), rows| async move {
+            settle.with(rows.map(|rows| points(&me, &k, &args, &rows)));
+        },
+    )
     .await;
 }
 
 /// The `fork_points` reply over the whole store's `rows`.
-fn points(agent_id: &AgentId, kernel: &Kernel, args: &crate::declared::ForkPoints, rows: &[Value]) -> Value {
+fn points(
+    agent_id: &AgentId,
+    kernel: &Kernel,
+    args: &crate::declared::ForkPoints,
+    rows: &[Value],
+) -> Value {
     let want_label = args.filter.as_ref().and_then(|f| f.label.as_deref());
     let want_version = args.filter.as_ref().and_then(|f| f.version.as_deref());
     let model = agent_meta(agent_id, kernel)

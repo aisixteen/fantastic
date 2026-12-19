@@ -12,8 +12,8 @@ use ratatui::layout::Rect;
 use ratatui::Frame;
 
 use crate::app::{App, Focus};
-use fantastic_host::model::{AgentId, Record, TreeNode};
 use crate::ui::left::{agents, kernels, Renderer};
+use fantastic_host::model::{AgentId, Record, TreeNode};
 
 /// One child the pane draws.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -34,8 +34,15 @@ fn sidebar(n: &TreeNode) -> Option<&TreeNode> {
 /// `parts` (in `records`) names them.
 #[must_use]
 pub fn parts(tree: Option<&TreeNode>, records: &BTreeMap<AgentId, Record>) -> Vec<Part> {
-    let Some(s) = tree.and_then(sidebar) else { return Vec::new() };
-    let named = records.get(&s.id).and_then(|r| r.meta.get("parts")).and_then(serde_json::Value::as_array).cloned().unwrap_or_default();
+    let Some(s) = tree.and_then(sidebar) else {
+        return Vec::new();
+    };
+    let named = records
+        .get(&s.id)
+        .and_then(|r| r.meta.get("parts"))
+        .and_then(serde_json::Value::as_array)
+        .cloned()
+        .unwrap_or_default();
     named
         .iter()
         .filter_map(serde_json::Value::as_str)
@@ -143,7 +150,8 @@ impl Part {
 /// TEST ONLY: the records of one sidebar `id` whose `parts` are `ids`.
 #[cfg(test)]
 pub(crate) fn records_with(id: &str, ids: &[&str]) -> BTreeMap<AgentId, Record> {
-    let r: Record = serde_json::from_value(serde_json::json!({"id": id, "parts": ids})).expect("a record");
+    let r: Record =
+        serde_json::from_value(serde_json::json!({"id": id, "parts": ids})).expect("a record");
     BTreeMap::from([(id.into(), r)])
 }
 
@@ -152,38 +160,89 @@ mod tests {
     use super::*;
 
     fn node(id: &str, hm: Option<&str>, children: Vec<TreeNode>) -> TreeNode {
-        TreeNode { id: id.into(), parent_id: None, handler_module: hm.map(str::to_string), display_name: None, description: None, children }
+        TreeNode {
+            id: id.into(),
+            parent_id: None,
+            handler_module: hm.map(str::to_string),
+            display_name: None,
+            description: None,
+            children,
+        }
     }
 
     #[test]
     fn the_parts_are_the_sidebars_children_in_its_records_order() {
-        let t = node("root", None, vec![
-            node("user", Some("user.tools"), vec![]),
-            node("sidebar", Some("sidebar.tools"), vec![
-                node("agents", Some("agents.tools"), vec![]),
-                node("x", Some("file_bridge.tools"), vec![]),
-                node("kernels", Some("kernels.tools"), vec![]),
-            ]),
-        ]);
+        let t = node(
+            "root",
+            None,
+            vec![
+                node("user", Some("user.tools"), vec![]),
+                node(
+                    "sidebar",
+                    Some("sidebar.tools"),
+                    vec![
+                        node("agents", Some("agents.tools"), vec![]),
+                        node("x", Some("file_bridge.tools"), vec![]),
+                        node("kernels", Some("kernels.tools"), vec![]),
+                    ],
+                ),
+            ],
+        );
         let r = records_with("sidebar", &["kernels", "agents"]);
-        assert_eq!(parts(Some(&t), &r), vec![Part::Kernels("kernels".into()), Part::Agents("agents".into())]);
+        assert_eq!(
+            parts(Some(&t), &r),
+            vec![
+                Part::Kernels("kernels".into()),
+                Part::Agents("agents".into())
+            ]
+        );
         let r = records_with("sidebar", &["agents", "kernels", "x"]);
-        assert_eq!(parts(Some(&t), &r), vec![Part::Agents("agents".into()), Part::Kernels("kernels".into())], "no order by type");
+        assert_eq!(
+            parts(Some(&t), &r),
+            vec![
+                Part::Agents("agents".into()),
+                Part::Kernels("kernels".into())
+            ],
+            "no order by type"
+        );
     }
 
     #[test]
     fn a_sidebar_named_inside_a_sidebar_is_not_drawn_as_a_part() {
-        let t = node("root", None, vec![node("sidebar", Some("sidebar.tools"), vec![
-            node("inner", Some("sidebar.tools"), vec![]),
-            node("agents", Some("agents.tools"), vec![]),
-        ])]);
-        assert_eq!(parts(Some(&t), &records_with("sidebar", &["inner", "agents"])), vec![Part::Agents("agents".into())]);
+        let t = node(
+            "root",
+            None,
+            vec![node(
+                "sidebar",
+                Some("sidebar.tools"),
+                vec![
+                    node("inner", Some("sidebar.tools"), vec![]),
+                    node("agents", Some("agents.tools"), vec![]),
+                ],
+            )],
+        );
+        assert_eq!(
+            parts(Some(&t), &records_with("sidebar", &["inner", "agents"])),
+            vec![Part::Agents("agents".into())]
+        );
     }
 
     #[test]
     fn each_part_holds_its_own_focus_and_draws_by_its_own_renderer() {
-        assert_eq!((Part::Kernels("k".into()).focus(), Part::Kernels("k".into()).renderer()), (Focus::Kernels, Renderer::Kernels));
-        assert_eq!((Part::Agents("a".into()).focus(), Part::Agents("a".into()).renderer()), (Focus::Tree, Renderer::Agents));
+        assert_eq!(
+            (
+                Part::Kernels("k".into()).focus(),
+                Part::Kernels("k".into()).renderer()
+            ),
+            (Focus::Kernels, Renderer::Kernels)
+        );
+        assert_eq!(
+            (
+                Part::Agents("a".into()).focus(),
+                Part::Agents("a".into()).renderer()
+            ),
+            (Focus::Tree, Renderer::Agents)
+        );
         let mut app = crate::ui::frame::tests::app();
         app.focus = Focus::Kernels;
         assert_eq!(focused(&app), Some(Part::Kernels("kernels".into())));
@@ -194,35 +253,87 @@ mod tests {
 
     #[test]
     fn an_unnamed_child_is_not_drawn_and_with_no_sidebar_nothing_is() {
-        let t = node("root", None, vec![node("sidebar", Some("sidebar.tools"), vec![
-            node("agents", Some("agents.tools"), vec![]),
-            node("kernels", Some("kernels.tools"), vec![]),
-        ])]);
-        assert_eq!(parts(Some(&t), &records_with("sidebar", &["agents", "user"])), vec![Part::Agents("agents".into())]);
-        assert!(parts(Some(&t), &BTreeMap::new()).is_empty(), "no parts named: none drawn");
-        let t = node("root", None, vec![node("agents", Some("agents.tools"), vec![])]);
-        assert!(parts(Some(&t), &records_with("sidebar", &["agents"])).is_empty(), "a list with no sidebar over it: no pane");
-        assert!(parts(None, &BTreeMap::new()).is_empty(), "the tree not read yet");
+        let t = node(
+            "root",
+            None,
+            vec![node(
+                "sidebar",
+                Some("sidebar.tools"),
+                vec![
+                    node("agents", Some("agents.tools"), vec![]),
+                    node("kernels", Some("kernels.tools"), vec![]),
+                ],
+            )],
+        );
+        assert_eq!(
+            parts(Some(&t), &records_with("sidebar", &["agents", "user"])),
+            vec![Part::Agents("agents".into())]
+        );
+        assert!(
+            parts(Some(&t), &BTreeMap::new()).is_empty(),
+            "no parts named: none drawn"
+        );
+        let t = node(
+            "root",
+            None,
+            vec![node("agents", Some("agents.tools"), vec![])],
+        );
+        assert!(
+            parts(Some(&t), &records_with("sidebar", &["agents"])).is_empty(),
+            "a list with no sidebar over it: no pane"
+        );
+        assert!(
+            parts(None, &BTreeMap::new()).is_empty(),
+            "the tree not read yet"
+        );
     }
 
     #[test]
     fn a_named_child_draws_while_present_and_once_removed_the_other_still_draws() {
         let mut app = crate::ui::frame::tests::app();
-        assert_eq!(parts_of(&app), vec![Part::Kernels("kernels".into()), Part::Agents("agents".into())], "both present");
+        assert_eq!(
+            parts_of(&app),
+            vec![
+                Part::Kernels("kernels".into()),
+                Part::Agents("agents".into())
+            ],
+            "both present"
+        );
         let without = |app: &mut App, gone: &str| {
             let tree = app.tree.as_mut().expect("a tree");
-            let side = tree.children.iter_mut().find(|c| c.id == "sidebar").expect("the sidebar");
+            let side = tree
+                .children
+                .iter_mut()
+                .find(|c| c.id == "sidebar")
+                .expect("the sidebar");
             side.children.retain(|c| c.id != gone);
         };
         // the sidebar still names both: the one removed is not drawn, the other is
         without(&mut app, "kernels");
-        assert_eq!((parts_of(&app), width(&app)), (vec![Part::Agents("agents".into())], crate::ui::layout::TREE_W));
+        assert_eq!(
+            (parts_of(&app), width(&app)),
+            (
+                vec![Part::Agents("agents".into())],
+                crate::ui::layout::TREE_W
+            )
+        );
         app.tree = Some(crate::ui::frame::tests::seeded());
         without(&mut app, "agents");
-        assert_eq!((parts_of(&app), width(&app)), (vec![Part::Kernels("kernels".into())], kernels::KERNELS_W));
+        assert_eq!(
+            (parts_of(&app), width(&app)),
+            (vec![Part::Kernels("kernels".into())], kernels::KERNELS_W)
+        );
         app.focus = Focus::Kernels;
-        assert_eq!(focused(&app), Some(Part::Kernels("kernels".into())), "the one left keeps its focus");
+        assert_eq!(
+            focused(&app),
+            Some(Part::Kernels("kernels".into())),
+            "the one left keeps its focus"
+        );
         without(&mut app, "kernels");
-        assert_eq!((parts_of(&app), width(&app)), (Vec::new(), 0), "both removed: no pane");
+        assert_eq!(
+            (parts_of(&app), width(&app)),
+            (Vec::new(), 0),
+            "both removed: no pane"
+        );
     }
 }

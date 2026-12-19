@@ -121,7 +121,9 @@ pub(crate) async fn store_item(
     body: Option<Vec<u8>>,
 ) -> MemResult<StoreReply> {
     let (item, sid, verb) = store_request(self_id, kernel, payload, body)?;
-    let out = fantastic_kernel::test_support::settled(kernel, vec![item]).await.remove(0);
+    let out = fantastic_kernel::test_support::settled(kernel, vec![item])
+        .await
+        .remove(0);
     checked(self_id, &sid, &verb, out)
 }
 
@@ -158,7 +160,9 @@ pub(crate) fn checked(
     let refused = res.get("error").is_some_and(|e| !e.is_null());
     if !out.status.is_completed_or(refused) {
         let err = match &res {
-            Value::Object(m) => m.get("error").map_or_else(|| "null".to_string(), crate::helpers::shown),
+            Value::Object(m) => m
+                .get("error")
+                .map_or_else(|| "null".to_string(), crate::helpers::shown),
             _ => out.status.as_str().to_string(),
         };
         let hint = res
@@ -277,7 +281,12 @@ pub async fn head(self_id: &AgentId, kernel: &Arc<Kernel>) -> MemResult<Vec<Valu
 
 /// The head cache as it is, when it is loaded (no store read).
 pub(crate) fn cached_head(self_id: &AgentId, kernel: &Kernel) -> Option<Vec<Value>> {
-    mem(kernel).heads.lock().expect("heads poisoned").get(&self_id.0).cloned()
+    mem(kernel)
+        .heads
+        .lock()
+        .expect("heads poisoned")
+        .get(&self_id.0)
+        .cloned()
 }
 
 /// The read that brings the head cache up to the store: the WHOLE head (from the last
@@ -296,7 +305,11 @@ pub(crate) fn head_read(self_id: &AgentId, kernel: &Kernel) -> HeadRead {
     let mut heads = m.heads.lock().expect("heads poisoned");
     let ids: Vec<i64> = heads
         .get(&self_id.0)
-        .map(|h| h.iter().filter_map(|r| r.get("id").and_then(Value::as_i64)).collect())
+        .map(|h| {
+            h.iter()
+                .filter_map(|r| r.get("id").and_then(Value::as_i64))
+                .collect()
+        })
         .unwrap_or_default();
     match ids.iter().copied().max() {
         Some(newest) => HeadRead::After { newest, ids },
@@ -317,12 +330,20 @@ impl HeadRead {
     }
 
     /// The store's answer `res` taken into the head cache: the head as it is now.
-    pub(crate) fn merge(&self, self_id: &AgentId, kernel: &Kernel, res: &Map<String, Value>) -> Vec<Value> {
+    pub(crate) fn merge(
+        &self,
+        self_id: &AgentId,
+        kernel: &Kernel,
+        res: &Map<String, Value>,
+    ) -> Vec<Value> {
         let m = mem(kernel);
         match self {
             Self::Whole => {
                 // TRACE ROWS ARE NO PART OF THE HEAD (#766): the head does not grow by the cap
-                let h: Vec<Value> = rows_of(res, self_id).into_iter().filter(|r| !is_trace(r)).collect();
+                let h: Vec<Value> = rows_of(res, self_id)
+                    .into_iter()
+                    .filter(|r| !is_trace(r))
+                    .collect();
                 m.heads
                     .lock()
                     .expect("heads poisoned")
@@ -408,7 +429,13 @@ pub(crate) fn chat_rows(rows: Vec<Value>, own: &str) -> Vec<Value> {
     let kept: Vec<(i64, i64, Value)> = rows
         .iter()
         .filter(|r| kind_of(r) == Some("keep"))
-        .filter_map(|r| Some((r.get("id")?.as_i64()?, r.get("of")?.as_i64()?, r.get("summary")?.clone())))
+        .filter_map(|r| {
+            Some((
+                r.get("id")?.as_i64()?,
+                r.get("of")?.as_i64()?,
+                r.get("summary")?.clone(),
+            ))
+        })
         .collect();
     let mut rows: Vec<Value> = rows
         .into_iter()
@@ -426,8 +453,13 @@ pub(crate) fn chat_rows(rows: Vec<Value>, own: &str) -> Vec<Value> {
 /// The parent of a row a pass wrote (an answer or a kept attempt): the last row its request
 /// read. `None` for any other row.
 pub(crate) fn pass_parent(r: &Value) -> Option<i64> {
-    let pass = r.get("role").and_then(Value::as_str) == Some("assistant") || kind_of(r) == Some("attempt");
-    match (pass, r.get("id").and_then(Value::as_i64), r.get("parent").and_then(Value::as_i64)) {
+    let pass =
+        r.get("role").and_then(Value::as_str) == Some("assistant") || kind_of(r) == Some("attempt");
+    match (
+        pass,
+        r.get("id").and_then(Value::as_i64),
+        r.get("parent").and_then(Value::as_i64),
+    ) {
         (true, Some(me), Some(p)) if p < me => Some(p),
         _ => None,
     }
@@ -467,7 +499,11 @@ pub(crate) fn sent_order(rows: Vec<Value>) -> Vec<Value> {
             return (p, 1, me);
         }
         if !from_outside(r) {
-            if let Some(s) = spans.iter().filter(|s| s.0 < me && me < s.1).max_by_key(|s| s.0) {
+            if let Some(s) = spans
+                .iter()
+                .filter(|s| s.0 < me && me < s.1)
+                .max_by_key(|s| s.0)
+            {
                 return (s.0, 1, me);
             }
         }
@@ -481,7 +517,10 @@ pub(crate) fn sent_order(rows: Vec<Value>) -> Vec<Value> {
 /// The model's `keep` (#641) checked: the reply block `of` (its pid) is in the conversation
 /// the pass read (the head cache its history step loaded). `Err` names why not.
 pub(crate) fn keep_check(self_id: &AgentId, kernel: &Kernel, of: i64) -> Result<(), String> {
-    let rows = chat_rows(cached_head(self_id, kernel).unwrap_or_default(), self_id.as_str());
+    let rows = chat_rows(
+        cached_head(self_id, kernel).unwrap_or_default(),
+        self_id.as_str(),
+    );
     let is_reply = rows.iter().any(|r| {
         r.get("role").and_then(Value::as_str) == Some("user")
             // only a reply the chat wrote: a person's typed `[reply to …]` is plain text (#1243)
@@ -493,7 +532,9 @@ pub(crate) fn keep_check(self_id: &AgentId, kernel: &Kernel, of: i64) -> Result<
     if is_reply {
         Ok(())
     } else {
-        Err(format!("keep: there is no reply with id {of} in your conversation"))
+        Err(format!(
+            "keep: there is no reply with id {of} in your conversation"
+        ))
     }
 }
 
@@ -533,7 +574,10 @@ pub(crate) fn rows_to_append(
                 .collect(),
             other => {
                 let mut m = Map::new();
-                m.insert("content".to_string(), Value::from(crate::helpers::shown(other)));
+                m.insert(
+                    "content".to_string(),
+                    Value::from(crate::helpers::shown(other)),
+                );
                 m
             }
         };
@@ -579,7 +623,11 @@ pub(crate) fn append_payload(rows: &[Map<String, Value>]) -> Value {
 
 /// The store TOOK `rows`: each enters the head cache (once) and is announced to the
 /// agent's watchers. Their ids.
-pub(crate) fn appended(self_id: &AgentId, kernel: &Arc<Kernel>, rows: Vec<Map<String, Value>>) -> Vec<i64> {
+pub(crate) fn appended(
+    self_id: &AgentId,
+    kernel: &Arc<Kernel>,
+    rows: Vec<Map<String, Value>>,
+) -> Vec<i64> {
     let ids: Vec<i64> = rows
         .iter()
         .filter_map(|r| r.get("id").and_then(Value::as_i64))
@@ -595,7 +643,8 @@ pub(crate) fn appended(self_id: &AgentId, kernel: &Arc<Kernel>, rows: Vec<Map<St
                 // a head refresh that read the store while this append was out took
                 // the row already (#795): it is kept once
                 let id = stored.get("id").and_then(Value::as_i64);
-                let have = id.is_some() && h.iter().any(|x| x.get("id").and_then(Value::as_i64) == id);
+                let have =
+                    id.is_some() && h.iter().any(|x| x.get("id").and_then(Value::as_i64) == id);
                 if !have {
                     if kind_of(&stored) == Some("clear") {
                         h.clear();
@@ -646,7 +695,10 @@ pub fn forget(self_id: &AgentId, kernel: &Kernel) {
     let m = mem(kernel);
     m.heads.lock().expect("heads poisoned").remove(&self_id.0);
     m.bodies.lock().expect("bodies poisoned").remove(&self_id.0);
-    m.dropped.lock().expect("dropped poisoned").remove(&self_id.0);
+    m.dropped
+        .lock()
+        .expect("dropped poisoned")
+        .remove(&self_id.0);
     m.watchers
         .lock()
         .expect("watchers poisoned")

@@ -2,8 +2,8 @@
 //! slow NON-AI target; a send to an AI never times out (it is acked at once); the
 //! deadline the model is told; and `status` counting the messages not read yet.
 
-use crate::grammar::Grammar;
 use super::*;
+use crate::grammar::Grammar;
 use fantastic_kernel::test_support::as_agent;
 
 const DONE: &str = "{\"name\":\"done\",\"arguments\":{}}";
@@ -35,7 +35,9 @@ fn spawn_send(
         if let Some(s) = timeout {
             item = item.with_timeout(s);
         }
-        fantastic_kernel::test_support::send_settled(&k, vec![item]).await.remove(0)
+        fantastic_kernel::test_support::send_settled(&k, vec![item])
+            .await
+            .remove(0)
     })
 }
 
@@ -50,15 +52,30 @@ async fn an_ai_send_never_times_out_it_is_acked_at_once() {
     let gate = s.hold_next();
     let _first = spawn_send(&kernel, &backend, "one", "o", None);
     assert!(until_passes(&s, 1).await, "the first pass never started");
-    let out = spawn_send(&kernel, &backend, "two", "t", Some(0.3)).await.unwrap();
-    assert_eq!(out.status, fantastic_kernel::outcome::Status::Completed, "{:?}", out.result);
+    let out = spawn_send(&kernel, &backend, "two", "t", Some(0.3))
+        .await
+        .unwrap();
+    assert_eq!(
+        out.status,
+        fantastic_kernel::outcome::Status::Completed,
+        "{:?}",
+        out.result
+    );
     assert_eq!(out.result["accepted"], json!(true), "{}", out.result);
     gate.notify_one();
     assert!(settle(&kernel).await, "the agent never went quiet");
-    assert_eq!(s.passes_served(), 2, "the message was read by the next pass");
+    assert_eq!(
+        s.passes_served(),
+        2,
+        "the message was read by the next pass"
+    );
     assert!(s.request(1).contains("two"), "{}", s.request(1));
     let all = rows(&kernel, &backend).await;
-    assert!(!all.iter().any(|r| r["kind"] == "withdrawn" || r["kind"] == "stopped"), "{all:?}");
+    assert!(
+        !all.iter()
+            .any(|r| r["kind"] == "withdrawn" || r["kind"] == "stopped"),
+        "{all:?}"
+    );
 }
 
 /// A CALL PAST ITS DEADLINE IS A DEAD LETTER, on a slow NON-AI target (#568): the
@@ -74,11 +91,17 @@ async fn a_slow_call_past_its_deadline_tells_the_sender_its_dead_letter_and_can_
         vec![pass(send_call("sleeper", "ping", None)), pass(DONE)],
         Duration::ZERO,
     );
-    let _ = crate::tests::settled(&kernel, fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
-            backend.clone(),
-            json!({"type": "send", "text": "go", "client_id": "o"}),
-        )]))
-        .await;
+    let _ = crate::tests::settled(
+        &kernel,
+        fantastic_kernel::test_support::send_settled(
+            &kernel,
+            vec![Item::new(
+                backend.clone(),
+                json!({"type": "send", "text": "go", "client_id": "o"}),
+            )],
+        ),
+    )
+    .await;
     assert!(until_passes(&s, 2).await, "the dead letter woke no pass");
     let req = s.request(1);
     let marker = "your message to sleeper hit its 0.3s deadline \u{2192} dead letter ";
@@ -90,10 +113,13 @@ async fn a_slow_call_past_its_deadline_tells_the_sender_its_dead_letter_and_can_
     assert!(!pid.is_empty(), "{req}");
     let acked = as_agent(
         backend.clone(),
-        fantastic_kernel::test_support::settled(&kernel, vec![Item::new(
-            AgentId::from("kernel_state"),
-            json!({"type": "ack_deadletter", "id": pid.parse::<i64>().unwrap()}),
-        )]),
+        fantastic_kernel::test_support::settled(
+            &kernel,
+            vec![Item::new(
+                AgentId::from("kernel_state"),
+                json!({"type": "ack_deadletter", "id": pid.parse::<i64>().unwrap()}),
+            )],
+        ),
     )
     .await
     .remove(0)
@@ -101,11 +127,14 @@ async fn a_slow_call_past_its_deadline_tells_the_sender_its_dead_letter_and_can_
     assert_eq!(acked["acked"], json!(true), "{acked}");
     let resent = as_agent(
         backend.clone(),
-        fantastic_kernel::test_support::settled(&kernel, vec![Item::new(
-            AgentId::from("sleeper"),
-            json!({"type": "send", "client_id": "cli", "text": "ping", "ms": 10}),
-        )
-        .with_timeout(10.0)]),
+        fantastic_kernel::test_support::settled(
+            &kernel,
+            vec![Item::new(
+                AgentId::from("sleeper"),
+                json!({"type": "send", "client_id": "cli", "text": "ping", "ms": 10}),
+            )
+            .with_timeout(10.0)],
+        ),
     )
     .await
     .remove(0)
@@ -126,24 +155,37 @@ async fn status_answers_at_once_and_an_unread_message_gets_one_next_pass() {
     assert!(until_passes(&s, 1).await);
     let two = as_agent(
         peer.clone(),
-        fantastic_kernel::test_support::settled(&kernel, vec![Item::new(
-            backend.clone(),
-            json!({"type": "send", "text": "two", "client_id": "pc"}),
-        )]),
+        fantastic_kernel::test_support::settled(
+            &kernel,
+            vec![Item::new(
+                backend.clone(),
+                json!({"type": "send", "text": "two", "client_id": "pc"}),
+            )],
+        ),
     )
     .await
     .remove(0)
     .result;
     assert_eq!(two["accepted"], json!(true), "{two}");
     let t = std::time::Instant::now();
-    let bare = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(backend.clone(), json!({"type": "status"}))])
-        .await
-        .remove(0)
-        .result;
-    assert!(t.elapsed() < Duration::from_millis(200), "{:?}", t.elapsed());
+    let bare = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(backend.clone(), json!({"type": "status"}))],
+    )
+    .await
+    .remove(0)
+    .result;
+    assert!(
+        t.elapsed() < Duration::from_millis(200),
+        "{:?}",
+        t.elapsed()
+    );
     assert_eq!(bare["generating"], json!(true), "{bare}");
     gate.notify_one();
-    assert!(until_passes(&s, 2).await, "the stored message woke no next pass");
+    assert!(
+        until_passes(&s, 2).await,
+        "the stored message woke no next pass"
+    );
     assert!(settle(&kernel).await);
 }
 
@@ -169,10 +211,13 @@ fn send_call(target: &str, text: &str, timeout: Option<&str>) -> String {
         // a number when it reads as one: the model's own types are kept
         routing["timeout"] = t.parse::<f64>().map_or_else(|_| json!(t), |n| json!(n));
     }
-    crate::dialect::render_one(Grammar::shipped(), &crate::dialect::Call {
-        name: "send".into(),
-        arguments: json!({"routing": routing, "payload": {"type": "send", "text": text}}),
-    })
+    crate::dialect::render_one(
+        Grammar::shipped(),
+        &crate::dialect::Call {
+            name: "send".into(),
+            arguments: json!({"routing": routing, "payload": {"type": "send", "text": text}}),
+        },
+    )
 }
 
 /// The reply to a `send` says the deadline it ran under: the root's, or the call's own
@@ -193,11 +238,17 @@ async fn a_send_reply_states_its_deadline_and_a_per_call_timeout_overrides_it() 
         ))],
         Duration::ZERO,
     );
-    let _ = crate::tests::settled(&kernel, fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
-            backend.clone(),
-            json!({"type": "send", "text": "go", "client_id": "o"}),
-        )]))
-        .await;
+    let _ = crate::tests::settled(
+        &kernel,
+        fantastic_kernel::test_support::send_settled(
+            &kernel,
+            vec![Item::new(
+                backend.clone(),
+                json!({"type": "send", "text": "go", "client_id": "o"}),
+            )],
+        ),
+    )
+    .await;
     let kept: String = rows(&kernel, &backend)
         .await
         .iter()
@@ -223,7 +274,13 @@ async fn ask_inquiry(kernel: &Arc<Kernel>, to: &AgentId, from: Option<&AgentId>)
         json!({"type": "inquiry", "text": "ship?", "reply_client_id": "cli"}),
     )];
     let out = match from {
-        Some(f) => as_agent(f.clone(), fantastic_kernel::test_support::send_settled(kernel, item)).await,
+        Some(f) => {
+            as_agent(
+                f.clone(),
+                fantastic_kernel::test_support::send_settled(kernel, item),
+            )
+            .await
+        }
         None => fantastic_kernel::test_support::send_settled(kernel, item).await,
     };
     assert_eq!(
@@ -289,7 +346,11 @@ async fn status_drops_an_inquiry_from_inquiry_from_once_it_is_answered() {
         "the agent never went quiet after answering"
     );
     let now = status_reply(&kernel, &backend, json!({"type": "status"})).await;
-    assert_eq!(now["inquiry_from"], json!([]), "the answered inquiry is still named: {now}");
+    assert_eq!(
+        now["inquiry_from"],
+        json!([]),
+        "the answered inquiry is still named: {now}"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

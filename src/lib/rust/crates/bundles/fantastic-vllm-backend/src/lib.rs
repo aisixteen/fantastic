@@ -40,21 +40,20 @@
 //!   started without `--api-key` keeps working. A 401 or 403 says to name
 //!   `credentials`.
 
-
 use async_trait::async_trait;
+use fantastic_ai::constants::default_max_tokens;
 use fantastic_ai::credentials::KeySource;
 use fantastic_ai::provider::{
     Provider, ProviderError, ProviderEvent, ProviderReport, ProviderStream, ReportCell, Stalled,
     Unconfigured,
 };
-use fantastic_ai::constants::default_max_tokens;
 use fantastic_ai::record::{effort_of, thinking_cap, Credentials, Effort};
 use fantastic_ai::think::{decode_openai_delta, ThinkWrap};
 use fantastic_ai::{agent_loop::BackendConfig, helpers, verbs};
 use fantastic_kernel::bundle::{BundleError, Handler, Reply};
-use schemars::JsonSchema;
 use fantastic_kernel::{AgentId, Kernel, TaskId};
 use futures_util::StreamExt;
+use schemars::JsonSchema;
 use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, VecDeque};
@@ -238,7 +237,9 @@ fn monotonic() -> f64 {
 
 /// The message's `content` as text (empty when absent).
 fn content_text(m: &Value) -> String {
-    m.get("content").map(fantastic_ai::helpers::shown).unwrap_or_default()
+    m.get("content")
+        .map(fantastic_ai::helpers::shown)
+        .unwrap_or_default()
 }
 
 fn role(m: &Value) -> Option<&str> {
@@ -468,7 +469,10 @@ impl VllmProvider {
         }
         // THE EFFORT (#965): vLLM's reasoning control tops out at `high`
         if let Some(e) = self.effort {
-            body.insert("reasoning_effort".into(), json!(e.at_most(Effort::High).name()));
+            body.insert(
+                "reasoning_effort".into(),
+                json!(e.at_most(Effort::High).name()),
+            );
         }
         let budget = self.budget_for(call_max, side_call)?;
         shared(&self.kernel)
@@ -982,8 +986,10 @@ fn read_clock_of(meta: &Map<String, Value>, read_timeout: f64) -> f64 {
 }
 
 /// How this backend reads its key: optional (a keyless local server).
-const KEYS: fantastic_ai::remote_provider::Keys =
-    fantastic_ai::remote_provider::Keys { backend: NAME, required: false };
+const KEYS: fantastic_ai::remote_provider::Keys = fantastic_ai::remote_provider::Keys {
+    backend: NAME,
+    required: false,
+};
 
 /// [`build_provider`] from a record (`complete` lays the pass's `model` over the agent's)
 /// and the key read for the pass.
@@ -1057,7 +1063,10 @@ fn reflect_reply(agent_id: &AgentId, kernel: &Kernel) -> Value {
     let mut out = verbs::reflect_base(agent_id, kernel, MAN, CFG.model_window);
     let meta = helpers::agent_meta(agent_id, kernel);
     let secs = |key: &str| seconds(&meta, key);
-    out.insert("usage".into(), fantastic_ai::usage::now(kernel, agent_id.as_str(), NAME));
+    out.insert(
+        "usage".into(),
+        fantastic_ai::usage::now(kernel, agent_id.as_str(), NAME),
+    );
     // what the last pass actually SENT (the default adapts to small calls)
     let last = shared(kernel)
         .last
@@ -1163,7 +1172,10 @@ pub struct VllmRecord {
     #[schemars(schema_with = "kv_ttl_seconds", default = "default_kv_ttl")]
     pub kv_ttl: Option<f64>,
     /// Seconds to reach the server.
-    #[schemars(schema_with = "connect_timeout_seconds", default = "default_connect_timeout")]
+    #[schemars(
+        schema_with = "connect_timeout_seconds",
+        default = "default_connect_timeout"
+    )]
     pub connect_timeout: Option<f64>,
     /// Seconds to wait on a generation.
     #[schemars(schema_with = "read_timeout_seconds", default = "default_read_timeout")]
@@ -1258,27 +1270,42 @@ impl Handler for VllmBundle {
         use fantastic_ai::declared::metered::Call;
         let reply = match call {
             Call::Reflect(_) => {
-                fantastic_ai::remote_provider::reflect_verb(agent_id, kernel, reflect_reply(agent_id, kernel), fantastic_ai::steps::deferred(kernel)).await;
+                fantastic_ai::remote_provider::reflect_verb(
+                    agent_id,
+                    kernel,
+                    reflect_reply(agent_id, kernel),
+                    fantastic_ai::steps::deferred(kernel),
+                )
+                .await;
                 Value::Null
             }
             Call::Capabilities(_) => {
-                fantastic_ai::remote_provider::capabilities_verb(agent_id, kernel, fantastic_ai::remote_provider::no_images, fantastic_ai::steps::deferred(kernel)).await;
+                fantastic_ai::remote_provider::capabilities_verb(
+                    agent_id,
+                    kernel,
+                    fantastic_ai::remote_provider::no_images,
+                    fantastic_ai::steps::deferred(kernel),
+                )
+                .await;
                 Value::Null
             }
             Call::Boot(_) => verbs::boot(agent_id, kernel).await,
-            Call::UsageVerb(a) => fantastic_ai::usage::reply(kernel, agent_id.as_str(), NAME, a.reset == Some(true)),
+            Call::UsageVerb(a) => {
+                fantastic_ai::usage::reply(kernel, agent_id.as_str(), NAME, a.reset == Some(true))
+            }
             Call::Complete(a) => {
                 // A verb that runs a pass first reads what the record leaves to the server
                 // (with the key read for it, a step); a server that does not answer
                 // refuses the verb, naming the field.
                 let (id, k) = (agent_id.clone(), Arc::clone(kernel));
-                let prepare: fantastic_ai::remote_provider::Prepare = Box::new(move |key, args, _chosen| {
-                    Box::pin(async move {
-                        server::resolve(&id, &k, key.as_ref())
-                            .await
-                            .map(|write| fantastic_ai::remote_provider::Prepared { args, write })
-                    })
-                });
+                let prepare: fantastic_ai::remote_provider::Prepare =
+                    Box::new(move |key, args, _chosen| {
+                        Box::pin(async move {
+                            server::resolve(&id, &k, key.as_ref()).await.map(|write| {
+                                fantastic_ai::remote_provider::Prepared { args, write }
+                            })
+                        })
+                    });
                 let (id, k2) = (agent_id.clone(), Arc::clone(kernel));
                 fantastic_ai::remote_provider::complete_verb(
                     agent_id,
@@ -1329,7 +1356,14 @@ impl Handler for VllmBundle {
     ) -> Result<(Reply, Option<fantastic_kernel::outcome::Blob>), BundleError> {
         if let fantastic_ai::declared::metered::Call::Complete(a) = &call {
             let image = a.image.as_ref();
-            if let Some(r) = fantastic_ai::image_bytes::on_binary(kernel, agent_id.as_str(), NAME, &a.rid, image, body) {
+            if let Some(r) = fantastic_ai::image_bytes::on_binary(
+                kernel,
+                agent_id.as_str(),
+                NAME,
+                &a.rid,
+                image,
+                body,
+            ) {
                 return Ok((Some(r), None));
             }
         }

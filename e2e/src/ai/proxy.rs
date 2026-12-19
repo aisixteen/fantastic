@@ -19,7 +19,18 @@ fn splitlines(s: &str) -> Vec<&str> {
     let mut out = Vec::new();
     let (mut start, mut chars) = (0usize, s.char_indices().peekable());
     while let Some((i, c)) = chars.next() {
-        let brk = matches!(c, '\n' | '\r' | '\x0b' | '\x0c' | '\x1c' | '\x1d' | '\x1e' | '\u{85}' | '\u{2028}' | '\u{2029}');
+        let brk = matches!(
+            c,
+            '\n' | '\r'
+                | '\x0b'
+                | '\x0c'
+                | '\x1c'
+                | '\x1d'
+                | '\x1e'
+                | '\u{85}'
+                | '\u{2028}'
+                | '\u{2029}'
+        );
         if !brk {
             continue;
         }
@@ -67,7 +78,11 @@ pub fn quote_str(v: &Value) -> String {
         Value::String(s) => {
             // `repr(str)`: single quotes unless the text holds a `'` and no `"`; the quote,
             // the backslash and the control characters escaped; printable text as it is
-            let q = if s.contains('\'') && !s.contains('"') { '"' } else { '\'' };
+            let q = if s.contains('\'') && !s.contains('"') {
+                '"'
+            } else {
+                '\''
+            };
             let mut out = String::from(q);
             for c in s.chars() {
                 match c {
@@ -79,7 +94,9 @@ pub fn quote_str(v: &Value) -> String {
                         out.push('\\');
                         out.push(c);
                     }
-                    c if (c as u32) < 0x20 || c as u32 == 0x7f => out.push_str(&format!("\\x{:02x}", c as u32)),
+                    c if (c as u32) < 0x20 || c as u32 == 0x7f => {
+                        out.push_str(&format!("\\x{:02x}", c as u32))
+                    }
                     c => out.push(c),
                 }
             }
@@ -88,8 +105,17 @@ pub fn quote_str(v: &Value) -> String {
         }
         Value::Null => "None".into(),
         Value::Bool(b) => if *b { "True" } else { "False" }.into(),
-        Value::Array(a) => format!("[{}]", a.iter().map(quote_str).collect::<Vec<_>>().join(", ")),
-        Value::Object(m) => format!("{{{}}}", m.iter().map(|(k, x)| format!("{}: {}", quote_str(&Value::String(k.clone())), quote_str(x))).collect::<Vec<_>>().join(", ")),
+        Value::Array(a) => format!(
+            "[{}]",
+            a.iter().map(quote_str).collect::<Vec<_>>().join(", ")
+        ),
+        Value::Object(m) => format!(
+            "{{{}}}",
+            m.iter()
+                .map(|(k, x)| format!("{}: {}", quote_str(&Value::String(k.clone())), quote_str(x)))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
         Value::Number(n) => n.to_string(),
     }
 }
@@ -127,7 +153,13 @@ pub struct Limits {
 
 impl Default for Limits {
     fn default() -> Self {
-        Self { idle: 25.0, max_passes: 40, no_progress: 32, ctx: 262_144, show_system: false }
+        Self {
+            idle: 25.0,
+            max_passes: 40,
+            no_progress: 32,
+            ctx: 262_144,
+            show_system: false,
+        }
     }
 }
 
@@ -139,10 +171,17 @@ impl Limits {
     /// A variable that is set and is not a number.
     pub fn from_env_with(env: impl Fn(&str) -> Option<String>) -> crate::Result<Self> {
         let d = Self::default();
-        fn num<T: std::str::FromStr>(env: &impl Fn(&str) -> Option<String>, k: &str, cur: T) -> crate::Result<T> {
+        fn num<T: std::str::FromStr>(
+            env: &impl Fn(&str) -> Option<String>,
+            k: &str,
+            cur: T,
+        ) -> crate::Result<T> {
             match env(k) {
                 None => Ok(cur),
-                Some(v) => v.trim().parse::<T>().map_err(|_| format!("{k}={v:?} is not a number").into()),
+                Some(v) => v
+                    .trim()
+                    .parse::<T>()
+                    .map_err(|_| format!("{k}={v:?} is not a number").into()),
             }
         }
         Ok(Self {
@@ -188,20 +227,31 @@ mod tests {
         assert_eq!(quote_str(&json!("a")), "'a'");
         assert_eq!(quote_str(&json!("it's")), "\"it's\"");
         assert_eq!(quote_str(&json!("a\nb\\")), "'a\\nb\\\\'");
-        assert_eq!(quote_str(&json!("open('x', \"y\")")), "'open(\\'x\\', \"y\")'");
+        assert_eq!(
+            quote_str(&json!("open('x', \"y\")")),
+            "'open(\\'x\\', \"y\")'"
+        );
         assert_eq!(quote_str(&json!("\u{1}é")), "'\\x01é'");
         assert_eq!(quote_str(&json!(null)), "None");
-        assert_eq!(quote_str(&json!([true, 1, "x", null])), "[True, 1, 'x', None]");
+        assert_eq!(
+            quote_str(&json!([true, 1, "x", null])),
+            "[True, 1, 'x', None]"
+        );
         assert_eq!(quote_str(&json!({"a": [1.5]})), "{'a': [1.5]}");
     }
 
     #[test]
     fn repetition_never_moves_distinct_calls() {
         let one = r#"{"name":"send","arguments":{"routing":{"target_id":"a"}}}"#;
-        let spaced = "\n  {\"name\": \"send\", \"arguments\": {\"routing\": {\"target_id\": \"a\"}}}\n";
+        let spaced =
+            "\n  {\"name\": \"send\", \"arguments\": {\"routing\": {\"target_id\": \"a\"}}}\n";
         let two = r#"{"name":"send","arguments":{"routing":{"target_id":"b"}}}"#;
         assert_eq!(distinct_calls(&[one.into(), one.into()]), 1);
-        assert_eq!(distinct_calls(&[one.into(), spaced.into()]), 1, "the same JSON is the same call, however it is spaced");
+        assert_eq!(
+            distinct_calls(&[one.into(), spaced.into()]),
+            1,
+            "the same JSON is the same call, however it is spaced"
+        );
         assert_eq!(distinct_calls(&[one.into(), two.into()]), 2);
         assert_eq!(distinct_calls(&[]), 0);
     }
@@ -215,8 +265,13 @@ mod tests {
             _ => None,
         };
         let l = Limits::from_env_with(env).unwrap();
-        assert_eq!((l.idle, l.max_passes, l.no_progress, l.ctx, l.show_system), (90.0, 12, 32, 262_144, true));
-        let bad = Limits::from_env_with(|k| (k == "NO_PROGRESS").then(|| "x".to_string())).unwrap_err().to_string();
+        assert_eq!(
+            (l.idle, l.max_passes, l.no_progress, l.ctx, l.show_system),
+            (90.0, 12, 32, 262_144, true)
+        );
+        let bad = Limits::from_env_with(|k| (k == "NO_PROGRESS").then(|| "x".to_string()))
+            .unwrap_err()
+            .to_string();
         assert!(bad.contains("NO_PROGRESS"), "{bad}");
     }
 }

@@ -28,15 +28,24 @@ pub async fn check(h: &Host, done: Done<Result<(), String>>) {
         Err(e) => return done(Err(e)).await,
     };
     if !h.kernel.exists(&bridge) {
-        return done(Err(format!("`{leg}`'s bridge `{bridge}` is not in the tree"))).await;
-    }
-    h.operator_then(&leg, json!({"type": "reflect", "tree": "none"}), move |out| async move {
-        done(match out.result.get("mcp_config_error").and_then(Value::as_str) {
-            Some(e) => Err(format!("{FILE}: {e}")),
-            None => Ok(()),
-        })
+        return done(Err(format!(
+            "`{leg}`'s bridge `{bridge}` is not in the tree"
+        )))
         .await;
-    })
+    }
+    h.operator_then(
+        &leg,
+        json!({"type": "reflect", "tree": "none"}),
+        move |out| async move {
+            done(
+                match out.result.get("mcp_config_error").and_then(Value::as_str) {
+                    Some(e) => Err(format!("{FILE}: {e}")),
+                    None => Ok(()),
+                },
+            )
+            .await;
+        },
+    )
     .await;
 }
 
@@ -72,13 +81,27 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let h = crate::kern::web::canvas_tree_tests::harness(&dir);
-        fantastic_kernel::test_support::update(&h.kernel, &AgentId::from("kernel"), Map::from_iter([(fantastic_host::ids::MCP.to_string(), json!("leg2"))]));
+        fantastic_kernel::test_support::update(
+            &h.kernel,
+            &AgentId::from("kernel"),
+            Map::from_iter([(fantastic_host::ids::MCP.to_string(), json!("leg2"))]),
+        );
         assert_eq!(leg_and_bridge(&h).unwrap_err(), "`leg2` is not in the tree");
         let made = fantastic_host::cps::op(&h, "kernel", json!({"type": "create_agent", "parent_id": "kernel", "id": "leg2", "handler_module": fantastic_core::HANDLER_MODULE})).await;
         assert!(made.result.get("error").is_none(), "{:?}", made.result);
-        assert_eq!(leg_and_bridge(&h).unwrap_err(), "`leg2` names no `file_bridge_id`");
-        fantastic_kernel::test_support::update(&h.kernel, &AgentId::from("leg2"), Map::from_iter([("file_bridge_id".to_string(), json!("cfg2"))]));
-        assert_eq!(leg_and_bridge(&h).unwrap(), ("leg2".to_string(), "cfg2".to_string()));
+        assert_eq!(
+            leg_and_bridge(&h).unwrap_err(),
+            "`leg2` names no `file_bridge_id`"
+        );
+        fantastic_kernel::test_support::update(
+            &h.kernel,
+            &AgentId::from("leg2"),
+            Map::from_iter([("file_bridge_id".to_string(), json!("cfg2"))]),
+        );
+        assert_eq!(
+            leg_and_bridge(&h).unwrap(),
+            ("leg2".to_string(), "cfg2".to_string())
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

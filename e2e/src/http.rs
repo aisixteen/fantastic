@@ -44,9 +44,12 @@ pub async fn request(
         s.read_to_end(&mut raw).await?;
         parse(&raw)
     };
-    tokio::time::timeout(timeout, go)
-        .await
-        .map_err(|_| format!("{method} :{port}{path}: no answer in {}s", timeout.as_secs()))?
+    tokio::time::timeout(timeout, go).await.map_err(|_| {
+        format!(
+            "{method} :{port}{path}: no answer in {}s",
+            timeout.as_secs()
+        )
+    })?
 }
 
 /// Parse a whole response (the connection closed after it).
@@ -65,9 +68,14 @@ pub fn parse(raw: &[u8]) -> crate::Result<Response> {
     let mut length = None;
     for h in r.headers.iter() {
         if h.name.eq_ignore_ascii_case("transfer-encoding") {
-            chunked = String::from_utf8_lossy(h.value).to_ascii_lowercase().contains("chunked");
+            chunked = String::from_utf8_lossy(h.value)
+                .to_ascii_lowercase()
+                .contains("chunked");
         } else if h.name.eq_ignore_ascii_case("content-length") {
-            length = String::from_utf8_lossy(h.value).trim().parse::<usize>().ok();
+            length = String::from_utf8_lossy(h.value)
+                .trim()
+                .parse::<usize>()
+                .ok();
         }
     }
     let rest = &raw[n..];
@@ -84,7 +92,10 @@ pub fn parse(raw: &[u8]) -> crate::Result<Response> {
 fn dechunk(mut b: &[u8]) -> crate::Result<Vec<u8>> {
     let mut out = Vec::new();
     loop {
-        let eol = b.windows(2).position(|w| w == b"\r\n").ok_or("a chunk size without CRLF")?;
+        let eol = b
+            .windows(2)
+            .position(|w| w == b"\r\n")
+            .ok_or("a chunk size without CRLF")?;
         let size_txt = String::from_utf8_lossy(&b[..eol]);
         let size = usize::from_str_radix(size_txt.split(';').next().unwrap_or("").trim(), 16)?;
         b = &b[eol + 2..];
@@ -125,14 +136,27 @@ mod tests {
                 buf.extend_from_slice(&chunk[..n]);
             }
             let req = String::from_utf8_lossy(&buf).to_string();
-            s.write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 4\r\n\r\npong").await.unwrap();
+            s.write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 4\r\n\r\npong")
+                .await
+                .unwrap();
             req
         });
-        let r = request(port, "POST", "/rest/x", &[("X-A".into(), "1".into())], b"hi", Duration::from_secs(5))
-            .await
-            .unwrap();
+        let r = request(
+            port,
+            "POST",
+            "/rest/x",
+            &[("X-A".into(), "1".into())],
+            b"hi",
+            Duration::from_secs(5),
+        )
+        .await
+        .unwrap();
         assert_eq!(r.body, b"pong");
         let req = srv.await.unwrap();
-        assert!(req.starts_with("POST /rest/x HTTP/1.1\r\n") && req.contains("X-A: 1\r\n") && req.ends_with("hi"));
+        assert!(
+            req.starts_with("POST /rest/x HTTP/1.1\r\n")
+                && req.contains("X-A: 1\r\n")
+                && req.ends_with("hi")
+        );
     }
 }

@@ -80,8 +80,21 @@ fn child_record(_gen: &mut schemars::gen::SchemaGenerator) -> schemars::schema::
 /// The schema of a stamp: an object of the caller's own fields, none structural.
 fn stamp(_gen: &mut schemars::gen::SchemaGenerator) -> schemars::schema::Schema {
     let mut props = Map::new();
-    never(&["type", "id", "parent_id", "guid", "handler_module", "agents"], &mut props);
-    serde_json::from_value(serde_json::json!({"type": "object", "properties": props, "default": {}})).expect("a stamp schema")
+    never(
+        &[
+            "type",
+            "id",
+            "parent_id",
+            "guid",
+            "handler_module",
+            "agents",
+        ],
+        &mut props,
+    );
+    serde_json::from_value(
+        serde_json::json!({"type": "object", "properties": props, "default": {}}),
+    )
+    .expect("a stamp schema")
 }
 
 /// Delete an agent under this one, and its subtree.

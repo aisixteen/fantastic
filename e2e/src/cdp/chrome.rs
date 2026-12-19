@@ -35,7 +35,12 @@ pub struct Chrome {
 }
 
 /// The Chrome names looked up on `PATH` on Linux, in order.
-pub const LINUX_CHROMES: [&str; 4] = ["google-chrome", "google-chrome-stable", "chromium", "chromium-browser"];
+pub const LINUX_CHROMES: [&str; 4] = [
+    "google-chrome",
+    "google-chrome-stable",
+    "chromium",
+    "chromium-browser",
+];
 
 /// The Chrome to run: `CHROME` when set, else the one for this OS (the macOS
 /// app path; on Linux the first of [`LINUX_CHROMES`] found on `PATH`).
@@ -56,7 +61,12 @@ pub fn chrome_path() -> crate::Result<String> {
 ///
 /// # Errors
 /// An override that is not a file, or no Chrome for `os`: set `CHROME`.
-pub fn find_chrome(env: Option<&str>, os: &str, path: Option<&std::ffi::OsStr>, is_file: impl Fn(&Path) -> bool) -> crate::Result<String> {
+pub fn find_chrome(
+    env: Option<&str>,
+    os: &str,
+    path: Option<&std::ffi::OsStr>,
+    is_file: impl Fn(&Path) -> bool,
+) -> crate::Result<String> {
     if let Some(exe) = env.filter(|s| !s.is_empty()) {
         if !is_file(Path::new(exe)) {
             return Err(format!("CHROME={exe} is missing").into());
@@ -68,7 +78,11 @@ pub fn find_chrome(env: Option<&str>, os: &str, path: Option<&std::ffi::OsStr>, 
         "linux" => path.and_then(|p| {
             LINUX_CHROMES
                 .iter()
-                .find_map(|name| std::env::split_paths(p).map(|d| d.join(name)).find(|c| is_file(c.as_path())))
+                .find_map(|name| {
+                    std::env::split_paths(p)
+                        .map(|d| d.join(name))
+                        .find(|c| is_file(c.as_path()))
+                })
                 .map(|c| c.display().to_string())
         }),
         _ => None,
@@ -91,8 +105,18 @@ impl Chrome {
     pub fn launch(argv: Vec<String>, out: &Path, port: u16) -> crate::Result<Self> {
         let fh = std::fs::File::create(out)?;
         let fh2 = fh.try_clone()?;
-        let child = Command::new(&argv[0]).args(&argv[1..]).stdin(Stdio::null()).stdout(fh).stderr(fh2).spawn()?;
-        Ok(Self { argv, out: out.to_path_buf(), port, child: Some(child) })
+        let child = Command::new(&argv[0])
+            .args(&argv[1..])
+            .stdin(Stdio::null())
+            .stdout(fh)
+            .stderr(fh2)
+            .spawn()?;
+        Ok(Self {
+            argv,
+            out: out.to_path_buf(),
+            port,
+            child: Some(child),
+        })
     }
 
     /// Fail at once if Chrome has exited.
@@ -102,7 +126,14 @@ impl Chrome {
     pub fn check(&mut self, last: &str) -> crate::Result<()> {
         if let Some(c) = self.child.as_mut() {
             if let Ok(Some(st)) = c.try_wait() {
-                return Err(self.evidence(&format!("Chrome exited with status {st} before opening its debugging port"), Some(last)).into());
+                return Err(self
+                    .evidence(
+                        &format!(
+                            "Chrome exited with status {st} before opening its debugging port"
+                        ),
+                        Some(last),
+                    )
+                    .into());
             }
         }
         Ok(())
@@ -113,16 +144,26 @@ impl Chrome {
     pub fn evidence(&self, headline: &str, last: Option<&str>) -> String {
         let tail: Vec<String> = match std::fs::read(&self.out) {
             Ok(raw) => {
-                let all: Vec<String> = String::from_utf8_lossy(&raw).lines().map(str::to_string).collect();
+                let all: Vec<String> = String::from_utf8_lossy(&raw)
+                    .lines()
+                    .map(str::to_string)
+                    .collect();
                 all[all.len().saturating_sub(TAIL)..].to_vec()
             }
             Err(e) => vec![format!("(output unreadable: {e})")],
         };
-        let mut lines = vec![headline.to_string(), format!("  command: {}", self.argv.join(" "))];
+        let mut lines = vec![
+            headline.to_string(),
+            format!("  command: {}", self.argv.join(" ")),
+        ];
         if let Some(l) = last {
             lines.push(format!("  last poll error: {l}"));
         }
-        lines.push(format!("  output: {} (last {} lines)", self.out.display(), tail.len()));
+        lines.push(format!(
+            "  output: {} (last {} lines)",
+            self.out.display(),
+            tail.len()
+        ));
         lines.extend(tail.iter().map(|l| format!("    {l}")));
         lines.join("\n")
     }
@@ -131,7 +172,12 @@ impl Chrome {
     ///
     /// # Errors
     /// Chrome exited, or never answered in `timeout`: the evidence.
-    pub async fn wait_port<T, F, Fut>(&mut self, timeout: Duration, interval: Duration, mut probe: F) -> crate::Result<T>
+    pub async fn wait_port<T, F, Fut>(
+        &mut self,
+        timeout: Duration,
+        interval: Duration,
+        mut probe: F,
+    ) -> crate::Result<T>
     where
         F: FnMut() -> Fut,
         Fut: Future<Output = crate::Result<T>>,
@@ -147,7 +193,14 @@ impl Chrome {
             if Instant::now() > deadline {
                 self.check(&last)?;
                 return Err(self
-                    .evidence(&format!("Chrome never opened its debugging port {} in {:.0} s", self.port, timeout.as_secs_f64()), Some(&last))
+                    .evidence(
+                        &format!(
+                            "Chrome never opened its debugging port {} in {:.0} s",
+                            self.port,
+                            timeout.as_secs_f64()
+                        ),
+                        Some(&last),
+                    )
                     .into());
             }
             // NO EVENT: the port opens with no notice to the run; a refused probe is
@@ -202,7 +255,9 @@ impl Chrome {
 
     /// Whether the process is still running.
     pub fn running(&mut self) -> bool {
-        self.child.as_mut().is_some_and(|c| matches!(c.try_wait(), Ok(None)))
+        self.child
+            .as_mut()
+            .is_some_and(|c| matches!(c.try_wait(), Ok(None)))
     }
 }
 
@@ -231,10 +286,25 @@ impl Drop for Chrome {
 /// (SwiftShader) unless `headful`, the desktop pointer, the window, the debugging
 /// port and a user-data dir of its own.
 #[must_use]
-pub fn launch_argv(exe: &str, headful: bool, width: u32, height: u32, port: u16, user_data: &Path, extra: &[String]) -> Vec<String> {
+pub fn launch_argv(
+    exe: &str,
+    headful: bool,
+    width: u32,
+    height: u32,
+    port: u16,
+    user_data: &Path,
+    extra: &[String],
+) -> Vec<String> {
     let mut v = vec![exe.to_string()];
     if !headful {
-        v.extend(["--headless=new", "--use-angle=swiftshader", "--enable-unsafe-swiftshader"].map(str::to_string));
+        v.extend(
+            [
+                "--headless=new",
+                "--use-angle=swiftshader",
+                "--enable-unsafe-swiftshader",
+            ]
+            .map(str::to_string),
+        );
     }
     v.push(DESKTOP_POINTER.to_string());
     v.push(format!("--window-size={width},{height}"));
@@ -254,13 +324,28 @@ mod tests {
     fn a_chrome_that_exits_fails_at_once_with_its_output() {
         let d = crate::oslayer::mkdtemp("e2e-unit-chrome-").unwrap();
         let out = d.join("c.log");
-        let mut c = Chrome::launch(vec!["sh".into(), "-c".into(), "echo boom; exit 3".into()], &out, 1).unwrap();
-        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let mut c = Chrome::launch(
+            vec!["sh".into(), "-c".into(), "echo boom; exit 3".into()],
+            &out,
+            1,
+        )
+        .unwrap();
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
         let e = rt
-            .block_on(c.wait_port(Duration::from_secs(5), Duration::from_millis(20), || async { Err::<(), _>("refused".into()) }))
+            .block_on(c.wait_port(
+                Duration::from_secs(5),
+                Duration::from_millis(20),
+                || async { Err::<(), _>("refused".into()) },
+            ))
             .unwrap_err()
             .to_string();
-        assert!(e.contains("exited with status") && e.contains("boom") && e.contains("last poll error"), "{e}");
+        assert!(
+            e.contains("exited with status") && e.contains("boom") && e.contains("last poll error"),
+            "{e}"
+        );
         let _ = std::fs::remove_dir_all(d);
     }
 
@@ -268,12 +353,22 @@ mod tests {
     fn a_chrome_that_never_listens_fails_at_the_deadline() {
         let d = crate::oslayer::mkdtemp("e2e-unit-chrome-").unwrap();
         let mut c = Chrome::launch(vec!["sleep".into(), "30".into()], &d.join("c.log"), 7).unwrap();
-        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
         let e = rt
-            .block_on(c.wait_port(Duration::from_millis(300), Duration::from_millis(50), || async { Err::<(), _>("nope".into()) }))
+            .block_on(c.wait_port(
+                Duration::from_millis(300),
+                Duration::from_millis(50),
+                || async { Err::<(), _>("nope".into()) },
+            ))
             .unwrap_err()
             .to_string();
-        assert!(e.contains("never opened its debugging port 7") && e.contains("nope"), "{e}");
+        assert!(
+            e.contains("never opened its debugging port 7") && e.contains("nope"),
+            "{e}"
+        );
         let _ = std::fs::remove_dir_all(d);
     }
 
@@ -286,29 +381,84 @@ mod tests {
         let path = std::ffi::OsString::from("/opt/bin:/usr/bin");
         let p = Some(path.as_os_str());
         // CHROME wins on every OS, and must exist
-        assert_eq!(find_chrome(Some("/x/chrome"), "linux", p, has(&["/x/chrome", "/usr/bin/google-chrome"])).unwrap(), "/x/chrome");
-        let e = find_chrome(Some("/x/chrome"), "macos", p, has(&[MAC_CHROME])).unwrap_err().to_string();
+        assert_eq!(
+            find_chrome(
+                Some("/x/chrome"),
+                "linux",
+                p,
+                has(&["/x/chrome", "/usr/bin/google-chrome"])
+            )
+            .unwrap(),
+            "/x/chrome"
+        );
+        let e = find_chrome(Some("/x/chrome"), "macos", p, has(&[MAC_CHROME]))
+            .unwrap_err()
+            .to_string();
         assert!(e.contains("CHROME=/x/chrome"), "{e}");
         // an empty CHROME is unset
-        assert_eq!(find_chrome(Some(""), "macos", p, has(&[MAC_CHROME])).unwrap(), MAC_CHROME);
+        assert_eq!(
+            find_chrome(Some(""), "macos", p, has(&[MAC_CHROME])).unwrap(),
+            MAC_CHROME
+        );
         // Linux: names in order, PATH dirs in order
-        assert_eq!(find_chrome(None, "linux", p, has(&["/usr/bin/google-chrome"])).unwrap(), "/usr/bin/google-chrome");
-        assert_eq!(find_chrome(None, "linux", p, has(&["/usr/bin/chromium", "/opt/bin/chromium-browser"])).unwrap(), "/usr/bin/chromium");
-        assert_eq!(find_chrome(None, "linux", p, has(&["/usr/bin/chromium", "/opt/bin/chromium"])).unwrap(), "/opt/bin/chromium");
+        assert_eq!(
+            find_chrome(None, "linux", p, has(&["/usr/bin/google-chrome"])).unwrap(),
+            "/usr/bin/google-chrome"
+        );
+        assert_eq!(
+            find_chrome(
+                None,
+                "linux",
+                p,
+                has(&["/usr/bin/chromium", "/opt/bin/chromium-browser"])
+            )
+            .unwrap(),
+            "/usr/bin/chromium"
+        );
+        assert_eq!(
+            find_chrome(
+                None,
+                "linux",
+                p,
+                has(&["/usr/bin/chromium", "/opt/bin/chromium"])
+            )
+            .unwrap(),
+            "/opt/bin/chromium"
+        );
         // Linux never takes the macOS path; nothing found names what it looked for
-        let e = find_chrome(None, "linux", p, has(&[MAC_CHROME])).unwrap_err().to_string();
-        assert!(e.contains("google-chrome") && e.contains("set CHROME"), "{e}");
+        let e = find_chrome(None, "linux", p, has(&[MAC_CHROME]))
+            .unwrap_err()
+            .to_string();
+        assert!(
+            e.contains("google-chrome") && e.contains("set CHROME"),
+            "{e}"
+        );
         assert!(find_chrome(None, "linux", None, has(&["/usr/bin/google-chrome"])).is_err());
-        let e = find_chrome(None, "windows", p, has(&[])).unwrap_err().to_string();
+        let e = find_chrome(None, "windows", p, has(&[]))
+            .unwrap_err()
+            .to_string();
         assert!(e.contains("windows") && e.contains("set CHROME"), "{e}");
     }
 
     #[test]
     fn the_launch_line_is_headless_desktop() {
-        let v = launch_argv("chrome", false, 1500, 950, 9222, Path::new("/u"), &["--x".into()]);
+        let v = launch_argv(
+            "chrome",
+            false,
+            1500,
+            950,
+            9222,
+            Path::new("/u"),
+            &["--x".into()],
+        );
         assert_eq!(v[1], "--headless=new");
-        assert!(v.contains(&DESKTOP_POINTER.to_string()) && v.contains(&"--window-size=1500,950".to_string()));
+        assert!(
+            v.contains(&DESKTOP_POINTER.to_string())
+                && v.contains(&"--window-size=1500,950".to_string())
+        );
         assert_eq!(v.last().unwrap(), "about:blank");
-        assert!(launch_argv("c", true, 1, 1, 1, Path::new("/u"), &[]).iter().all(|a| a != "--headless=new"));
+        assert!(launch_argv("c", true, 1, 1, 1, Path::new("/u"), &[])
+            .iter()
+            .all(|a| a != "--headless=new"));
     }
 }

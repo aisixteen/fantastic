@@ -12,8 +12,11 @@ struct Words(Vec<String>, crate::provider::ProviderReport);
 #[async_trait]
 impl Provider for Words {
     async fn chat(&self, _m: &[Value], _x: Option<i64>) -> Result<ProviderStream, ProviderError> {
-        let toks: Vec<Result<ProviderEvent, ProviderError>> =
-            self.0.iter().map(|w| Ok(ProviderEvent::Token(w.clone()))).collect();
+        let toks: Vec<Result<ProviderEvent, ProviderError>> = self
+            .0
+            .iter()
+            .map(|w| Ok(ProviderEvent::Token(w.clone())))
+            .collect();
         Ok(Box::pin(futures_util::stream::iter(toks)))
     }
     fn model(&self) -> String {
@@ -49,7 +52,12 @@ impl Handler for Echo {
     fn record(&self) -> &'static fantastic_kernel::RecordDecl {
         &crate::tests_decl::any::RECORD
     }
-    async fn handle(&self, id: &AgentId, call: Self::Call, kernel: &Arc<Kernel>) -> Result<Reply, BundleError> {
+    async fn handle(
+        &self,
+        id: &AgentId,
+        call: Self::Call,
+        kernel: &Arc<Kernel>,
+    ) -> Result<Reply, BundleError> {
         // the record's `cache_read` / `cache_write` are what the endpoint reports
         let build = |m: Map<String, Value>| -> Arc<dyn Provider> {
             let report = crate::provider::ProviderReport {
@@ -65,22 +73,50 @@ impl Handler for Echo {
         Ok(Some(match call {
             Call::Reflect(_) => json!({"id": id.as_str()}),
             Call::Complete(a) => {
-                crate::remote_provider::complete_verb(id, a, kernel, None, None, move |m, _key, _usage| build(m), crate::steps::deferred(kernel)).await;
+                crate::remote_provider::complete_verb(
+                    id,
+                    a,
+                    kernel,
+                    None,
+                    None,
+                    move |m, _key, _usage| build(m),
+                    crate::steps::deferred(kernel),
+                )
+                .await;
                 Value::Null
             }
             Call::Models(_) => {
-                crate::remote_provider::models_verb(id, kernel, None, NO_LIVE, crate::steps::deferred(kernel)).await;
+                crate::remote_provider::models_verb(
+                    id,
+                    kernel,
+                    None,
+                    NO_LIVE,
+                    crate::steps::deferred(kernel),
+                )
+                .await;
                 Value::Null
             }
             Call::SetDefaultModel(a) => {
-                crate::remote_provider::set_default_verb(id, &a, kernel, crate::steps::deferred(kernel)).await;
+                crate::remote_provider::set_default_verb(
+                    id,
+                    &a,
+                    kernel,
+                    crate::steps::deferred(kernel),
+                )
+                .await;
                 Value::Null
             }
         }))
     }
 }
 
-fn agent(k: &Arc<Kernel>, root: &Arc<fantastic_kernel::Agent>, id: &str, meta: Value, dir: &std::path::Path) {
+fn agent(
+    k: &Arc<Kernel>,
+    root: &Arc<fantastic_kernel::Agent>,
+    id: &str,
+    meta: Value,
+    dir: &std::path::Path,
+) {
     let a = fantastic_kernel::Agent::new(
         AgentId::from(id),
         Some("echo.tools".into()),
@@ -109,7 +145,11 @@ async fn request(rp: &RemoteProvider, chat: &str) -> (String, Result<String, Pro
 }
 
 /// [`request`] with this request's own `effort` (a helper's, #965).
-async fn request_with(rp: &RemoteProvider, chat: &str, effort: Option<crate::record::Effort>) -> (String, Result<String, ProviderError>) {
+async fn request_with(
+    rp: &RemoteProvider,
+    chat: &str,
+    effort: Option<crate::record::Effort>,
+) -> (String, Result<String, ProviderError>) {
     let live = Arc::new(Shown(std::sync::Mutex::new(String::new())));
     let (tx, rx) = tokio::sync::oneshot::channel::<Result<String, ProviderError>>();
     let done: crate::provider::Done = Box::new(move |r| {
@@ -147,11 +187,24 @@ async fn a_chat_completes_through_its_provider_agent_by_id() {
     });
     k.bundles.register("echo.tools", Echo);
     let k = Arc::new(k);
-    let root = fantastic_kernel::Agent::new(AgentId::from("kernel_state"), None, None, Map::new(), tmp.path().join(".fantastic"), false);
+    let root = fantastic_kernel::Agent::new(
+        AgentId::from("kernel_state"),
+        None,
+        None,
+        Map::new(),
+        tmp.path().join(".fantastic"),
+        false,
+    );
     fantastic_kernel::test_support::register(&k, Arc::clone(&root));
     k.set_root(Arc::clone(&root));
     agent(&k, &root, "p", json!({}), tmp.path());
-    agent(&k, &root, "chat", json!({"can": {"p": {"call": ["complete", "watch"]}}}), tmp.path());
+    agent(
+        &k,
+        &root,
+        "chat",
+        json!({"can": {"p": {"call": ["complete", "watch"]}}}),
+        tmp.path(),
+    );
     let rp = RemoteProvider::new(&k, &AgentId::from("chat"), "p");
     let (shown, whole) = request(&rp, "chat").await;
     assert_eq!(whole.unwrap(), "hello", "the settle's whole answer");
@@ -177,19 +230,33 @@ impl Handler for Knobbed {
     fn record(&self) -> &'static fantastic_kernel::RecordDecl {
         &crate::tests_decl::any::RECORD
     }
-    async fn handle(&self, id: &AgentId, call: Self::Call, kernel: &Arc<Kernel>) -> Result<Reply, BundleError> {
+    async fn handle(
+        &self,
+        id: &AgentId,
+        call: Self::Call,
+        kernel: &Arc<Kernel>,
+    ) -> Result<Reply, BundleError> {
         struct Named(String);
         #[async_trait]
         impl Provider for Named {
-            async fn chat(&self, _m: &[Value], _x: Option<i64>) -> Result<ProviderStream, ProviderError> {
-                Ok(Box::pin(futures_util::stream::iter(vec![Ok(ProviderEvent::Token("ok".into()))])))
+            async fn chat(
+                &self,
+                _m: &[Value],
+                _x: Option<i64>,
+            ) -> Result<ProviderStream, ProviderError> {
+                Ok(Box::pin(futures_util::stream::iter(vec![Ok(
+                    ProviderEvent::Token("ok".into()),
+                )])))
             }
             fn model(&self) -> String {
                 self.0.clone()
             }
         }
         let build = |m: Map<String, Value>| -> Arc<dyn Provider> {
-            let knob = |k: &str| m.get(k).map_or_else(|| "-".to_string(), ToString::to_string);
+            let knob = |k: &str| {
+                m.get(k)
+                    .map_or_else(|| "-".to_string(), ToString::to_string)
+            };
             Arc::new(Named(format!(
                 "t={} m={} stop={} e={}",
                 knob("temperature"),
@@ -201,7 +268,16 @@ impl Handler for Knobbed {
         use provider_verbs::Call;
         Ok(Some(match call {
             Call::Complete(a) => {
-                crate::remote_provider::complete_verb(id, a, kernel, None, None, move |m, _key, _usage| build(m), crate::steps::deferred(kernel)).await;
+                crate::remote_provider::complete_verb(
+                    id,
+                    a,
+                    kernel,
+                    None,
+                    None,
+                    move |m, _key, _usage| build(m),
+                    crate::steps::deferred(kernel),
+                )
+                .await;
                 Value::Null
             }
             _ => json!({"id": id.as_str()}),
@@ -221,23 +297,41 @@ async fn two_chats_on_one_provider_each_send_their_own_knobs() {
     });
     k.bundles.register("knobbed.tools", Knobbed);
     let k = Arc::new(k);
-    let root = fantastic_kernel::Agent::new(AgentId::from("kernel_state"), None, None, Map::new(), tmp.path().join(".fantastic"), false);
+    let root = fantastic_kernel::Agent::new(
+        AgentId::from("kernel_state"),
+        None,
+        None,
+        Map::new(),
+        tmp.path().join(".fantastic"),
+        false,
+    );
     fantastic_kernel::test_support::register(&k, Arc::clone(&root));
     k.set_root(Arc::clone(&root));
     let made = |id: &str, handler: &str, meta: Value| {
-        fantastic_kernel::test_support::register(&k, fantastic_kernel::Agent::new(
-            AgentId::from(id),
-            Some(handler.into()),
-            Some(root.id.clone()),
-            meta.as_object().cloned().unwrap_or_default(),
-            tmp.path().join(id),
-            false,
-        ));
+        fantastic_kernel::test_support::register(
+            &k,
+            fantastic_kernel::Agent::new(
+                AgentId::from(id),
+                Some(handler.into()),
+                Some(root.id.clone()),
+                meta.as_object().cloned().unwrap_or_default(),
+                tmp.path().join(id),
+                false,
+            ),
+        );
     };
     made("p", "knobbed.tools", json!({"temperature": 9.9}));
     let line = json!({"p": {"call": ["complete", "watch"]}});
-    made("a", "echo.tools", json!({"can": line, "temperature": 0.1, "max_tokens": 64}));
-    made("b", "echo.tools", json!({"can": line, "temperature": 0.7, "stop": ["END"]}));
+    made(
+        "a",
+        "echo.tools",
+        json!({"can": line, "temperature": 0.1, "max_tokens": 64}),
+    );
+    made(
+        "b",
+        "echo.tools",
+        json!({"can": line, "temperature": 0.7, "stop": ["END"]}),
+    );
     made("c", "echo.tools", json!({"can": line}));
     let mut seen = Vec::new();
     for chat in ["a", "b", "c"] {
@@ -245,31 +339,52 @@ async fn two_chats_on_one_provider_each_send_their_own_knobs() {
         request(&rp, chat).await.1.unwrap();
         seen.push(rp.model());
     }
-    assert_eq!(seen, ["t=0.1 m=64 stop=- e=-", "t=0.7 m=- stop=[\"END\"] e=-", "t=- m=- stop=- e=-"]);
+    assert_eq!(
+        seen,
+        [
+            "t=0.1 m=64 stop=- e=-",
+            "t=0.7 m=- stop=[\"END\"] e=-",
+            "t=- m=- stop=- e=-"
+        ]
+    );
 }
 
 /// A kernel with the knob-reporting provider agents `providers` and the echo agents
 /// `chats` (id, record), each chat holding `complete` and `watch` on every provider.
-fn knobbed_kernel(tmp: &tempfile::TempDir, providers: &[&str], chats: &[(&str, Value)]) -> Arc<Kernel> {
+fn knobbed_kernel(
+    tmp: &tempfile::TempDir,
+    providers: &[&str],
+    chats: &[(&str, Value)],
+) -> Arc<Kernel> {
     let mut k = Kernel::with_storage(fantastic_kernel::StorageMode::Disk {
         state_dir: tmp.path().join(".fantastic"),
         work_dir: tmp.path().to_path_buf(),
     });
     k.bundles.register("knobbed.tools", Knobbed);
     let k = Arc::new(k);
-    let root = fantastic_kernel::Agent::new(AgentId::from("kernel_state"), None, None, Map::new(), tmp.path().join(".fantastic"), false);
+    let root = fantastic_kernel::Agent::new(
+        AgentId::from("kernel_state"),
+        None,
+        None,
+        Map::new(),
+        tmp.path().join(".fantastic"),
+        false,
+    );
     fantastic_kernel::test_support::register(&k, Arc::clone(&root));
     k.set_root(Arc::clone(&root));
     let mut line = Map::new();
     for p in providers {
-        fantastic_kernel::test_support::register(&k, fantastic_kernel::Agent::new(
-            AgentId::from(*p),
-            Some("knobbed.tools".into()),
-            Some(root.id.clone()),
-            Map::new(),
-            tmp.path().join(p),
-            false,
-        ));
+        fantastic_kernel::test_support::register(
+            &k,
+            fantastic_kernel::Agent::new(
+                AgentId::from(*p),
+                Some("knobbed.tools".into()),
+                Some(root.id.clone()),
+                Map::new(),
+                tmp.path().join(p),
+                false,
+            ),
+        );
         line.insert((*p).to_string(), json!({"call": ["complete", "watch"]}));
     }
     for (id, meta) in chats {
@@ -285,14 +400,21 @@ fn knobbed_kernel(tmp: &tempfile::TempDir, providers: &[&str], chats: &[(&str, V
 #[tokio::test]
 async fn a_chats_effort_survives_a_provider_switch() {
     let tmp = tempfile::TempDir::new().unwrap();
-    let k = knobbed_kernel(&tmp, &["p1", "p2"], &[("a", json!({"effort": "high"})), ("n", json!({}))]);
+    let k = knobbed_kernel(
+        &tmp,
+        &["p1", "p2"],
+        &[("a", json!({"effort": "high"})), ("n", json!({}))],
+    );
     let mut seen = Vec::new();
     for provider in ["p1", "p2"] {
         let rp = RemoteProvider::new(&k, &AgentId::from("a"), provider);
         request(&rp, "a").await.1.unwrap();
         seen.push(rp.model());
     }
-    assert_eq!(seen, ["t=- m=- stop=- e=\"high\"", "t=- m=- stop=- e=\"high\""]);
+    assert_eq!(
+        seen,
+        ["t=- m=- stop=- e=\"high\"", "t=- m=- stop=- e=\"high\""]
+    );
     let rp = RemoteProvider::new(&k, &AgentId::from("n"), "p1");
     request(&rp, "n").await.1.unwrap();
     assert_eq!(rp.model(), "t=- m=- stop=- e=-", "no effort, none sent");
@@ -304,7 +426,11 @@ async fn a_chats_effort_survives_a_provider_switch() {
 #[tokio::test]
 async fn a_summary_helper_carries_low_while_the_chats_pass_carries_its_own() {
     let tmp = tempfile::TempDir::new().unwrap();
-    let k = knobbed_kernel(&tmp, &["p"], &[("a", json!({"effort": "high", "max_tokens": 64}))]);
+    let k = knobbed_kernel(
+        &tmp,
+        &["p"],
+        &[("a", json!({"effort": "high", "max_tokens": 64}))],
+    );
     let chat = AgentId::from("a");
     let rp = Arc::new(RemoteProvider::new(&k, &chat, "p"));
     request(&rp, "a").await.1.unwrap();
@@ -338,13 +464,31 @@ async fn a_summary_helper_carries_low_while_the_chats_pass_carries_its_own() {
         .await;
     })
     .await;
-    let text = tokio::time::timeout(Duration::from_secs(20), rx).await.expect("the helper settled").expect("it ran");
+    let text = tokio::time::timeout(Duration::from_secs(20), rx)
+        .await
+        .expect("the helper settled")
+        .expect("it ran");
     assert_eq!(text, "ok", "the helper's answer");
-    assert_eq!(rp.model(), "t=- m=64 stop=- e=\"low\"", "the helper's request");
+    assert_eq!(
+        rp.model(),
+        "t=- m=64 stop=- e=\"low\"",
+        "the helper's request"
+    );
     request(&rp, "a").await.1.unwrap();
-    assert_eq!(rp.model(), "t=- m=64 stop=- e=\"high\"", "the chat's next pass, its own again");
-    request_with(&rp, "a", Some(crate::record::Effort::Low)).await.1.unwrap();
-    assert_eq!(rp.model(), "t=- m=64 stop=- e=\"low\"", "a request's own effort");
+    assert_eq!(
+        rp.model(),
+        "t=- m=64 stop=- e=\"high\"",
+        "the chat's next pass, its own again"
+    );
+    request_with(&rp, "a", Some(crate::record::Effort::Low))
+        .await
+        .1
+        .unwrap();
+    assert_eq!(
+        rp.model(),
+        "t=- m=64 stop=- e=\"low\"",
+        "a request's own effort"
+    );
 }
 
 /// THE OLD THINKING FIELDS ARE GONE (#965): a chat record write carrying one is refused,
@@ -360,9 +504,15 @@ fn a_chat_record_with_an_old_thinking_field_is_refused_naming_it() {
             &crate::chat::RECORD,
         )
     };
-    for (field, v) in [("reasoning_effort", json!("high")), ("thinking_token_budget", json!(8000))] {
+    for (field, v) in [
+        ("reasoning_effort", json!("high")),
+        ("thinking_token_budget", json!(8000)),
+    ] {
         let r = check(json!({field: v}));
-        assert!(r.as_ref().is_err_and(|e| e.to_string().contains(field)), "{field}: {r:?}");
+        assert!(
+            r.as_ref().is_err_and(|e| e.to_string().contains(field)),
+            "{field}: {r:?}"
+        );
     }
     for e in ["low", "medium", "high", "max"] {
         assert!(check(json!({"effort": e})).is_ok(), "{e}");
@@ -379,7 +529,14 @@ async fn a_chat_without_the_grant_is_refused_by_name() {
     });
     k.bundles.register("echo.tools", Echo);
     let k = Arc::new(k);
-    let root = fantastic_kernel::Agent::new(AgentId::from("kernel_state"), None, None, Map::new(), tmp.path().join(".fantastic"), false);
+    let root = fantastic_kernel::Agent::new(
+        AgentId::from("kernel_state"),
+        None,
+        None,
+        Map::new(),
+        tmp.path().join(".fantastic"),
+        false,
+    );
     fantastic_kernel::test_support::register(&k, Arc::clone(&root));
     k.set_root(Arc::clone(&root));
     agent(&k, &root, "p", json!({}), tmp.path());
@@ -407,24 +564,48 @@ async fn a_chats_watch_is_its_own_kernels() {
         });
         k.bundles.register("echo.tools", Echo);
         let k = Arc::new(k);
-        let root = fantastic_kernel::Agent::new(AgentId::from("kernel_state"), None, None, Map::new(), tmp.path().join(".fantastic"), false);
+        let root = fantastic_kernel::Agent::new(
+            AgentId::from("kernel_state"),
+            None,
+            None,
+            Map::new(),
+            tmp.path().join(".fantastic"),
+            false,
+        );
         fantastic_kernel::test_support::register(&k, Arc::clone(&root));
         k.set_root(Arc::clone(&root));
         agent(&k, &root, "p", json!({}), tmp.path());
-        let can = if granted { json!({"can": {"p": {"call": ["complete", "watch"]}}}) } else { json!({}) };
+        let can = if granted {
+            json!({"can": {"p": {"call": ["complete", "watch"]}}})
+        } else {
+            json!({})
+        };
         agent(&k, &root, "twin_chat", can, tmp.path());
         k
     };
-    let (ta, tb) = (tempfile::TempDir::new().unwrap(), tempfile::TempDir::new().unwrap());
+    let (ta, tb) = (
+        tempfile::TempDir::new().unwrap(),
+        tempfile::TempDir::new().unwrap(),
+    );
     let (a, b) = (boot(&ta, true), boot(&tb, false));
     let chat = AgentId::from("twin_chat");
     let (_, whole) = request(&RemoteProvider::new(&a, &chat, "p"), "twin_chat").await;
-    assert_eq!(whole.unwrap(), "hello", "A's chat streams through A's grant");
-    let r = match request(&RemoteProvider::new(&b, &chat, "p"), "twin_chat").await.1 {
+    assert_eq!(
+        whole.unwrap(),
+        "hello",
+        "A's chat streams through A's grant"
+    );
+    let r = match request(&RemoteProvider::new(&b, &chat, "p"), "twin_chat")
+        .await
+        .1
+    {
         Err(e) => e.message,
         Ok(t) => format!("answered {t:?}"),
     };
-    assert!(r.contains("cannot watch provider `p`"), "B's chat is refused, A's watch is not B's: {r}");
+    assert!(
+        r.contains("cannot watch provider `p`"),
+        "B's chat is refused, A's watch is not B's: {r}"
+    );
     forget_watch(&chat, &a).await;
 }
 
@@ -435,9 +616,19 @@ async fn kernel_with_provider(tmp: &tempfile::TempDir, with_store: bool) -> Arc<
         work_dir: tmp.path().to_path_buf(),
     });
     k.bundles.register("echo.tools", Echo);
-    k.bundles.register(fantastic_ram_store::HANDLER_MODULE, fantastic_ram_store::RamStoreBundle::default());
+    k.bundles.register(
+        fantastic_ram_store::HANDLER_MODULE,
+        fantastic_ram_store::RamStoreBundle::default(),
+    );
     let k = Arc::new(k);
-    let root = fantastic_kernel::Agent::new(AgentId::from("kernel_state"), None, None, Map::new(), tmp.path().join(".fantastic"), false);
+    let root = fantastic_kernel::Agent::new(
+        AgentId::from("kernel_state"),
+        None,
+        None,
+        Map::new(),
+        tmp.path().join(".fantastic"),
+        false,
+    );
     fantastic_kernel::test_support::register(&k, Arc::clone(&root));
     k.set_root(Arc::clone(&root));
     let meta = if with_store {
@@ -605,7 +796,12 @@ impl Handler for Many {
     fn record(&self) -> &'static fantastic_kernel::RecordDecl {
         &crate::tests_decl::any::RECORD
     }
-    async fn handle(&self, id: &AgentId, call: Self::Call, kernel: &Arc<Kernel>) -> Result<Reply, BundleError> {
+    async fn handle(
+        &self,
+        id: &AgentId,
+        call: Self::Call,
+        kernel: &Arc<Kernel>,
+    ) -> Result<Reply, BundleError> {
         let build = |_m: Map<String, Value>| -> Arc<dyn Provider> {
             let mut toks: Vec<String> = (0..400).map(|i| format!("w{i} ")).collect();
             toks.push("{\"name\":\"done\",\"arguments\":{}}".into());
@@ -614,7 +810,16 @@ impl Handler for Many {
         use provider_verbs::Call;
         Ok(Some(match call {
             Call::Complete(a) => {
-                crate::remote_provider::complete_verb(id, a, kernel, None, None, move |m, _key, _usage| build(m), crate::steps::deferred(kernel)).await;
+                crate::remote_provider::complete_verb(
+                    id,
+                    a,
+                    kernel,
+                    None,
+                    None,
+                    move |m, _key, _usage| build(m),
+                    crate::steps::deferred(kernel),
+                )
+                .await;
                 Value::Null
             }
             _ => json!({"id": id.as_str()}),
@@ -634,12 +839,32 @@ async fn the_route_reads_the_settled_text_not_the_stream() {
     });
     k.bundles.register("many.tools", Many);
     let k = Arc::new(k);
-    let root = fantastic_kernel::Agent::new(AgentId::from("kernel_state"), None, None, Map::new(), tmp.path().join(".fantastic"), false);
+    let root = fantastic_kernel::Agent::new(
+        AgentId::from("kernel_state"),
+        None,
+        None,
+        Map::new(),
+        tmp.path().join(".fantastic"),
+        false,
+    );
     fantastic_kernel::test_support::register(&k, Arc::clone(&root));
     k.set_root(Arc::clone(&root));
-    let a = fantastic_kernel::Agent::new(AgentId::from("p"), Some("many.tools".into()), Some(root.id.clone()), Map::new(), tmp.path().join("p"), false);
+    let a = fantastic_kernel::Agent::new(
+        AgentId::from("p"),
+        Some("many.tools".into()),
+        Some(root.id.clone()),
+        Map::new(),
+        tmp.path().join("p"),
+        false,
+    );
     fantastic_kernel::test_support::register(&k, a);
-    agent(&k, &root, "chat", json!({"can": {"p": {"call": ["complete", "watch"]}}}), tmp.path());
+    agent(
+        &k,
+        &root,
+        "chat",
+        json!({"can": {"p": {"call": ["complete", "watch"]}}}),
+        tmp.path(),
+    );
     let rp = RemoteProvider::new(&k, &AgentId::from("chat"), "p");
     let live = Arc::new(SlowLive(std::sync::Mutex::new(String::new())));
     let (tx, rx) = tokio::sync::oneshot::channel::<Result<String, ProviderError>>();
@@ -675,7 +900,10 @@ async fn the_route_reads_the_settled_text_not_the_stream() {
     assert_eq!(whole, want, "the settle's text is the whole answer");
     let shown = live.0.lock().unwrap().clone();
     // the live view lost nothing: what it showed so far is the answer's head
-    assert!(want.starts_with(&shown), "the live view skipped tokens: {shown}");
+    assert!(
+        want.starts_with(&shown),
+        "the live view skipped tokens: {shown}"
+    );
 }
 
 /// THE CHAT'S ONE WATCH (#795): a chat watches its provider once, at its first request,
@@ -690,11 +918,24 @@ async fn the_chat_keeps_one_watch_on_its_provider_across_requests() {
     });
     k.bundles.register("echo.tools", Echo);
     let k = Arc::new(k);
-    let root = fantastic_kernel::Agent::new(AgentId::from("kernel_state"), None, None, Map::new(), tmp.path().join(".fantastic"), false);
+    let root = fantastic_kernel::Agent::new(
+        AgentId::from("kernel_state"),
+        None,
+        None,
+        Map::new(),
+        tmp.path().join(".fantastic"),
+        false,
+    );
     fantastic_kernel::test_support::register(&k, Arc::clone(&root));
     k.set_root(Arc::clone(&root));
     agent(&k, &root, "p1w", json!({}), tmp.path());
-    agent(&k, &root, "chat1w", json!({"can": {"p1w": {"call": ["complete", "watch"]}}}), tmp.path());
+    agent(
+        &k,
+        &root,
+        "chat1w",
+        json!({"can": {"p1w": {"call": ["complete", "watch"]}}}),
+        tmp.path(),
+    );
     let chat = AgentId::from("chat1w");
     let provider = AgentId::from("p1w");
     let mut first: Option<AgentId> = None;
@@ -730,9 +971,20 @@ async fn the_chat_keeps_one_watch_on_its_provider_across_requests() {
             .expect("done ran")
             .expect("an answer");
         assert_eq!(whole, "hello", "round {round}");
-        assert_eq!(live.0.lock().unwrap().as_str(), "hello", "round {round}: its own tokens");
-        assert!(k.has_watchers(&provider).await, "round {round}: the chat still watches");
-        let reader = chat_watches(&k).lock().unwrap().get(&chat).map(|w| w.reader.clone());
+        assert_eq!(
+            live.0.lock().unwrap().as_str(),
+            "hello",
+            "round {round}: its own tokens"
+        );
+        assert!(
+            k.has_watchers(&provider).await,
+            "round {round}: the chat still watches"
+        );
+        let reader = chat_watches(&k)
+            .lock()
+            .unwrap()
+            .get(&chat)
+            .map(|w| w.reader.clone());
         assert!(reader.is_some(), "round {round}: the watch is the chat's");
         match &first {
             None => first = reader,
@@ -740,5 +992,8 @@ async fn the_chat_keeps_one_watch_on_its_provider_across_requests() {
         }
     }
     forget_watch(&chat, &k).await;
-    assert!(!k.has_watchers(&provider).await, "the watch ends with the chat");
+    assert!(
+        !k.has_watchers(&provider).await,
+        "the watch ends with the chat"
+    );
 }

@@ -14,16 +14,16 @@ use crate::constants::{BUDGET_FLOOR, NOTICE_ENVELOPE_RESERVE};
 use crate::context::{
     budget as agent_budget, estimate_one, fit_reply, inline_cap, recent_n as cfg_recent_n,
 };
-use crate::machine::{
-    is_boundary, is_task_root, listed_entries, recalls_first, render_history, standing, PIN_SHARE,
-};
 use crate::events::to_caller;
 use crate::folds::member_anchor;
 use crate::folds::{expand_ids, quoted_title, render as fold_render, row_content, row_id};
-use crate::helpers::{agent_meta, now_secs};
 use crate::grammar::Grammar;
-use crate::route::header::{blocks as reply_blocks, reply};
+use crate::helpers::{agent_meta, now_secs};
+use crate::machine::{
+    is_boundary, is_task_root, listed_entries, recalls_first, render_history, standing, PIN_SHARE,
+};
 use crate::model_format::pass::{Pass, Pending};
+use crate::route::header::{blocks as reply_blocks, reply};
 use crate::strategies::fold::{fold_down, fold_row, summarize_span, summary_title};
 use crate::strategies::strip::LOW;
 use crate::strategies::ProjectionCtx;
@@ -75,12 +75,18 @@ pub(crate) async fn grep(
     // THE LABELS ARE THE ROWS': the whole store is read first (a step, #795) — the
     // roles, stamps, reply tags and kept thinking, and the folds an `ids` descends
     let (me, k) = (agent_id.clone(), Arc::clone(kernel));
-    crate::steps::rows(agent_id, kernel, json!({"type": "read"}), (args, settle), move |(args, settle), r| async move {
-        match r {
-            Ok(rows) => search(&me, &k, args, model_window, rows, settle).await,
-            Err(e) => settle.with(Err::<Value, _>(e)),
-        }
-    })
+    crate::steps::rows(
+        agent_id,
+        kernel,
+        json!({"type": "read"}),
+        (args, settle),
+        move |(args, settle), r| async move {
+            match r {
+                Ok(rows) => search(&me, &k, args, model_window, rows, settle).await,
+                Err(e) => settle.with(Err::<Value, _>(e)),
+            }
+        },
+    )
     .await;
 }
 
@@ -150,7 +156,12 @@ fn decoded_lines(body: &str) -> Option<Vec<String>> {
 
 /// The lines of a held body: decoded when it is JSON, its own lines otherwise.
 fn body_lines(text: &str) -> Vec<String> {
-    decoded_lines(text).unwrap_or_else(|| py_splitlines(text).into_iter().map(str::to_string).collect())
+    decoded_lines(text).unwrap_or_else(|| {
+        py_splitlines(text)
+            .into_iter()
+            .map(str::to_string)
+            .collect()
+    })
 }
 
 /// The lines a row is searched by when it holds a reply with a JSON body: its title and
@@ -158,13 +169,17 @@ fn body_lines(text: &str) -> Vec<String> {
 /// store's own line hits stand.
 fn reply_row_lines(row: &Value, own: &AgentId) -> Option<Vec<String>> {
     // read only on a row the chat wrote: a person's typed `[reply to …]` is plain text (#1243)
-    if row.get("role").and_then(Value::as_str) != Some("user") || !crate::row_attrs::chat_wrote(row, own.as_str()) {
+    if row.get("role").and_then(Value::as_str) != Some("user")
+        || !crate::row_attrs::chat_wrote(row, own.as_str())
+    {
         return None;
     }
     let text = searched_text(row)?;
     let (mut out, mut any) = (Vec::new(), false);
     for block in reply_blocks(Grammar::shipped(), &text) {
-        let body = reply(Grammar::shipped(), block).and_then(|_| block.split_once('\n')).and_then(|(head, body)| Some((head, decoded_lines(body)?)));
+        let body = reply(Grammar::shipped(), block)
+            .and_then(|_| block.split_once('\n'))
+            .and_then(|(head, body)| Some((head, decoded_lines(body)?)));
         match body {
             Some((head, lines)) => {
                 any = true;
@@ -180,7 +195,11 @@ fn reply_row_lines(row: &Value, own: &AgentId) -> Option<Vec<String>> {
 /// The reply tag (`from`, `verb`) of the last tag line at or above line `n` (1-based) of
 /// `lines`.
 fn tag_in(lines: &[String], n: usize) -> Option<(String, String)> {
-    lines.iter().take(n).rev().find_map(|l| reply(Grammar::shipped(), l).map(|t| (t.target, t.verb)))
+    lines
+        .iter()
+        .take(n)
+        .rev()
+        .find_map(|l| reply(Grammar::shipped(), l).map(|t| (t.target, t.verb)))
 }
 
 /// The reply tag (`from`, `verb`) line `n` (1-based) of a row falls under: the last
@@ -199,7 +218,12 @@ fn tag_at(row: &Value, n: usize) -> Option<(String, String)> {
 /// The labels of a hit in `row` (#816): `kind`, then `role`, `ts`, `from`, `verb` when
 /// known. `thinking`: the line is in the row's kept thinking; `tag`: the reply
 /// (`from`, `verb`) the line belongs to.
-fn labels(row: Option<&Value>, me: &AgentId, thinking: bool, tag: Option<(String, String)>) -> Map<String, Value> {
+fn labels(
+    row: Option<&Value>,
+    me: &AgentId,
+    thinking: bool,
+    tag: Option<(String, String)>,
+) -> Map<String, Value> {
     let role = row.and_then(|r| r.get("role")).and_then(Value::as_str);
     let rkind = row.and_then(|r| r.get("kind")).and_then(Value::as_str);
     let kind = if thinking {
@@ -268,7 +292,9 @@ async fn search(
     // A HELD BODY'S LABELS are its reply row's: the row whose block carries its pid
     let mut holder: HashMap<i64, (usize, String, String)> = HashMap::new();
     for (i, m) in rows.iter().enumerate() {
-        if m.get("role").and_then(Value::as_str) != Some("user") || !crate::row_attrs::chat_wrote(m, agent_id.as_str()) {
+        if m.get("role").and_then(Value::as_str) != Some("user")
+            || !crate::row_attrs::chat_wrote(m, agent_id.as_str())
+        {
             continue;
         }
         let c = m.get("content").and_then(Value::as_str).unwrap_or("");
@@ -292,7 +318,9 @@ async fn search(
             if !row_id(m).is_some_and(|i| s.contains(&i)) {
                 continue;
             }
-            if m.get("role").and_then(Value::as_str) != Some("user") || !crate::row_attrs::chat_wrote(m, agent_id.as_str()) {
+            if m.get("role").and_then(Value::as_str) != Some("user")
+                || !crate::row_attrs::chat_wrote(m, agent_id.as_str())
+            {
                 continue;
             }
             let c = m.get("content").and_then(Value::as_str).unwrap_or("");
@@ -334,7 +362,10 @@ async fn search(
         if crate::memory::dropped(agent_id, kernel, pid) {
             let text = crate::model_format::texts::BODY_GONE
                 .replace("{pid}", &pid.to_string())
-                .replace("{cap_mb}", &(crate::memory::HELD_BODIES_CAP / (1024 * 1024)).to_string());
+                .replace(
+                    "{cap_mb}",
+                    &(crate::memory::HELD_BODIES_CAP / (1024 * 1024)).to_string(),
+                );
             let held = holder.get(&pid);
             let mut lab = labels(
                 held.map(|(i, _, _)| &rows[*i]),
@@ -355,14 +386,19 @@ async fn search(
     let mut thought: HashMap<usize, Vec<(usize, String)>> = HashMap::new();
     for (i, r) in rows.iter().enumerate() {
         if r.get("role").and_then(Value::as_str) != Some("assistant")
-            || scope.as_ref().is_some_and(|s| !row_id(r).is_some_and(|id| s.contains(&id)))
+            || scope
+                .as_ref()
+                .is_some_and(|s| !row_id(r).is_some_and(|id| s.contains(&id)))
         {
             continue;
         }
         let t = r.get("thinking").and_then(Value::as_str).unwrap_or("");
         for (n, line) in py_splitlines(t).into_iter().enumerate() {
             if line.to_lowercase().contains(&q) {
-                thought.entry(i).or_default().push((n + 1, line.to_string()));
+                thought
+                    .entry(i)
+                    .or_default()
+                    .push((n + 1, line.to_string()));
             }
         }
     }
@@ -370,7 +406,12 @@ async fn search(
     let decoded_rows: Vec<usize> = rows
         .iter()
         .enumerate()
-        .filter(|(_, r)| scope.as_ref().is_none_or(|s| row_id(r).is_some_and(|id| s.contains(&id))) && reply_row_lines(r, agent_id).is_some())
+        .filter(|(_, r)| {
+            scope
+                .as_ref()
+                .is_none_or(|s| row_id(r).is_some_and(|id| s.contains(&id)))
+                && reply_row_lines(r, agent_id).is_some()
+        })
         .map(|(i, _)| i)
         .collect();
     // YOUR ROWS — the WHOLE conversation, searched by the store itself (a step).
@@ -383,82 +424,108 @@ async fn search(
         req.insert("ids".to_string(), json!(ids));
     }
     let (me, k) = (agent_id.clone(), Arc::clone(kernel));
-    crate::steps::store(agent_id, kernel, Value::Object(req), None, (found, hits, settle), move |(mut found, mut hits, settle), r| async move {
-        let res = match r {
-            Ok((res, _)) => res,
-            Err(e) => return settle.with(Err::<Value, _>(e)),
-        };
-        // the store's hits grouped by row, each row's lines in order
-        let mut by_row: HashMap<usize, Vec<(Value, Value, String)>> = HashMap::new();
-        let mut loose: Vec<(Value, Value, String)> = Vec::new();
-        for m in res
-            .get("matches")
-            .and_then(Value::as_array)
-            .cloned()
-            .unwrap_or_default()
-        {
-            let text = m.get("text").and_then(Value::as_str).unwrap_or("").to_string();
-            let rid = m.get("id").cloned().unwrap_or(Value::Null);
-            let n = m.get("line").cloned().unwrap_or(json!(0));
-            match rid.as_i64().and_then(|id| pos.get(&id)) {
-                Some(&i) => by_row.entry(i).or_default().push((rid, n, text)),
-                None => loose.push((rid, n, text)),
-            }
-        }
-        // NEWEST ROW FIRST; in a row its thinking, then its text
-        let mut order: Vec<usize> = by_row.keys().chain(thought.keys()).chain(&decoded_rows).copied().collect();
-        order.sort_unstable_by(|a, b| b.cmp(a));
-        order.dedup();
-        for i in order {
-            let row = &rows[i];
-            let rid = row.get("id").cloned().unwrap_or(Value::Null);
-            for (n, line) in thought.remove(&i).unwrap_or_default() {
-                hits.push((rid.clone(), json!(n), labels(Some(row), &me, true, None), line));
-            }
-            // a reply row with a JSON body is searched by its decoded lines, not the store's
-            // (its escaped text is one line there)
-            if let Some(lines) = reply_row_lines(row, &me) {
-                by_row.remove(&i);
-                for (n, line) in lines.iter().enumerate() {
-                    if line.to_lowercase().contains(&q) {
-                        let tag = tag_in(&lines, n + 1);
-                        hits.push((rid.clone(), json!(n + 1), labels(Some(row), &me, false, tag), line.clone()));
-                    }
+    crate::steps::store(
+        agent_id,
+        kernel,
+        Value::Object(req),
+        None,
+        (found, hits, settle),
+        move |(mut found, mut hits, settle), r| async move {
+            let res = match r {
+                Ok((res, _)) => res,
+                Err(e) => return settle.with(Err::<Value, _>(e)),
+            };
+            // the store's hits grouped by row, each row's lines in order
+            let mut by_row: HashMap<usize, Vec<(Value, Value, String)>> = HashMap::new();
+            let mut loose: Vec<(Value, Value, String)> = Vec::new();
+            for m in res
+                .get("matches")
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default()
+            {
+                let text = m
+                    .get("text")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string();
+                let rid = m.get("id").cloned().unwrap_or(Value::Null);
+                let n = m.get("line").cloned().unwrap_or(json!(0));
+                match rid.as_i64().and_then(|id| pos.get(&id)) {
+                    Some(&i) => by_row.entry(i).or_default().push((rid, n, text)),
+                    None => loose.push((rid, n, text)),
                 }
-                continue;
             }
-            for (id, n, line) in by_row.remove(&i).unwrap_or_default() {
-                let tag = n.as_u64().and_then(|n| tag_at(row, n as usize));
-                hits.push((id, n, labels(Some(row), &me, false, tag), line));
+            // NEWEST ROW FIRST; in a row its thinking, then its text
+            let mut order: Vec<usize> = by_row
+                .keys()
+                .chain(thought.keys())
+                .chain(&decoded_rows)
+                .copied()
+                .collect();
+            order.sort_unstable_by(|a, b| b.cmp(a));
+            order.dedup();
+            for i in order {
+                let row = &rows[i];
+                let rid = row.get("id").cloned().unwrap_or(Value::Null);
+                for (n, line) in thought.remove(&i).unwrap_or_default() {
+                    hits.push((
+                        rid.clone(),
+                        json!(n),
+                        labels(Some(row), &me, true, None),
+                        line,
+                    ));
+                }
+                // a reply row with a JSON body is searched by its decoded lines, not the store's
+                // (its escaped text is one line there)
+                if let Some(lines) = reply_row_lines(row, &me) {
+                    by_row.remove(&i);
+                    for (n, line) in lines.iter().enumerate() {
+                        if line.to_lowercase().contains(&q) {
+                            let tag = tag_in(&lines, n + 1);
+                            hits.push((
+                                rid.clone(),
+                                json!(n + 1),
+                                labels(Some(row), &me, false, tag),
+                                line.clone(),
+                            ));
+                        }
+                    }
+                    continue;
+                }
+                for (id, n, line) in by_row.remove(&i).unwrap_or_default() {
+                    let tag = n.as_u64().and_then(|n| tag_at(row, n as usize));
+                    hits.push((id, n, labels(Some(row), &me, false, tag), line));
+                }
             }
-        }
-        for (id, n, line) in loose {
-            hits.push((id, n, labels(None, &me, false, None), line));
-        }
-        for (id, n, lab, line) in hits {
-            found.take(id, n, lab, &line);
-        }
-        let (kept, cut) = fit_reply(
-            &found.matches,
-            inline_cap(&agent_meta(&me, &k), model_window),
-            Some(found.limit as i64),
-        );
-        let more = cut || found.total > kept.len();
-        // KEY ORDER: matches, total, truncated, next.
-        let mut out = Map::new();
-        out.insert("matches".to_string(), json!(kept));
-        out.insert("total".to_string(), json!(found.total));
-        out.insert("truncated".to_string(), json!(more));
-        if more {
-            if let Some(last) = kept.last() {
-                out.insert(
-                    "next".to_string(),
-                    json!({"id": last.get("id"), "line": last.get("line")}),
-                );
+            for (id, n, line) in loose {
+                hits.push((id, n, labels(None, &me, false, None), line));
             }
-        }
-        settle.with(Ok::<_, crate::memory::MemoryStoreError>(Value::Object(out)));
-    })
+            for (id, n, lab, line) in hits {
+                found.take(id, n, lab, &line);
+            }
+            let (kept, cut) = fit_reply(
+                &found.matches,
+                inline_cap(&agent_meta(&me, &k), model_window),
+                Some(found.limit as i64),
+            );
+            let more = cut || found.total > kept.len();
+            // KEY ORDER: matches, total, truncated, next.
+            let mut out = Map::new();
+            out.insert("matches".to_string(), json!(kept));
+            out.insert("total".to_string(), json!(found.total));
+            out.insert("truncated".to_string(), json!(more));
+            if more {
+                if let Some(last) = kept.last() {
+                    out.insert(
+                        "next".to_string(),
+                        json!({"id": last.get("id"), "line": last.get("line")}),
+                    );
+                }
+            }
+            settle.with(Ok::<_, crate::memory::MemoryStoreError>(Value::Object(out)));
+        },
+    )
     .await;
 }
 
@@ -530,75 +597,89 @@ pub(crate) async fn context_clear(
 ) {
     // the head (a step), the clear row and the emptied view (one append each, steps)
     let (me, k) = (agent_id.clone(), Arc::clone(kernel));
-    crate::steps::head(agent_id, kernel, (why, settle), move |(why, settle), head| async move {
-        let members: Vec<i64> = match head {
-            Ok(h) => h
-                .iter()
-                .filter(|r| {
-                    !r.get("kind")
-                        .and_then(Value::as_str)
-                        .is_some_and(|k| crate::memory::BOOKKEEPING.contains(&k))
-                })
-                .filter_map(|r| r.get("id").and_then(Value::as_i64))
-                .collect(),
-            Err(e) => return settle.with(Err::<Value, _>(e)),
-        };
-        let why: String = py_split_whitespace(why.as_deref().unwrap_or(""))
-            .join(" ")
-            .chars()
-            .take(200)
-            .collect();
-        let rid = k.mint_id();
-        let row = json!({
-            "role": "user",
-            "id": rid,
-            "parent": Value::Null,
-            "kind": "clear",
-            "refs": members,
-            "title": if why.is_empty() { "cleared" } else { why.as_str() },
-            "content": format!(
-                "[cleared {rid} · {} rows]{} — a new thread; the rows before it are this \
-                 clear's members, reachable by id (grep, recall, history fold={rid}).",
-                members.len(),
-                if why.is_empty() { String::new() } else { format!(" {why}") }
-            ),
-        });
-        let (me2, k2) = (me.clone(), Arc::clone(&k));
-        crate::steps::append(&me, &k, &[row], settle, move |settle, r| async move {
-            if let Err(e) = r {
-                return settle.with(Err::<Value, _>(e));
-            }
-            // The persisted view names rows behind the clear — empty it, so the view is the
-            // store from the clear on. RAM is scratch; the store is never cleared.
-            let budget = agent_budget(&agent_meta(&me2, &k2), model_window);
-            let (me3, k3) = (me2.clone(), Arc::clone(&k2));
-            crate::steps::save_view(&me2, &k2, &[], &[], budget, "cleared", settle, move |settle, r| async move {
+    crate::steps::head(
+        agent_id,
+        kernel,
+        (why, settle),
+        move |(why, settle), head| async move {
+            let members: Vec<i64> = match head {
+                Ok(h) => h
+                    .iter()
+                    .filter(|r| {
+                        !r.get("kind")
+                            .and_then(Value::as_str)
+                            .is_some_and(|k| crate::memory::BOOKKEEPING.contains(&k))
+                    })
+                    .filter_map(|r| r.get("id").and_then(Value::as_i64))
+                    .collect(),
+                Err(e) => return settle.with(Err::<Value, _>(e)),
+            };
+            let why: String = py_split_whitespace(why.as_deref().unwrap_or(""))
+                .join(" ")
+                .chars()
+                .take(200)
+                .collect();
+            let rid = k.mint_id();
+            let row = json!({
+                "role": "user",
+                "id": rid,
+                "parent": Value::Null,
+                "kind": "clear",
+                "refs": members,
+                "title": if why.is_empty() { "cleared" } else { why.as_str() },
+                "content": format!(
+                    "[cleared {rid} · {} rows]{} — a new thread; the rows before it are this \
+                     clear's members, reachable by id (grep, recall, history fold={rid}).",
+                    members.len(),
+                    if why.is_empty() { String::new() } else { format!(" {why}") }
+                ),
+            });
+            let (me2, k2) = (me.clone(), Arc::clone(&k));
+            crate::steps::append(&me, &k, &[row], settle, move |settle, r| async move {
                 if let Err(e) = r {
                     return settle.with(Err::<Value, _>(e));
                 }
-                let st = crate::state::state_for(&k3, &me3);
-                *st.projection.lock().expect("projection poisoned") = None;
-                *st.compaction_mark.lock().expect("mark poisoned") = None;
-                crate::strategies::strip::forget(&k3, me3.as_str());
-                *st.folds_since.lock().expect("folds_since poisoned") = 0;
-                *st.recall_due.lock().expect("recall_due poisoned") = false;
-                // A NEW THREAD: the messages not read yet belong to the old one, and wake nothing.
-                // The jobs its calls started end with it (#961).
-                {
-                    let mut life = st.life.lock().expect("life poisoned");
-                    life.unread.clear();
-                    life.clears += 1;
-                }
-                st.changed();
-                *st.view_source.lock().expect("view_source poisoned") = None;
-                settle.with(Ok::<_, crate::memory::MemoryStoreError>(
-                    json!({"cleared": rid, "rows": members.len()}),
-                ));
+                // The persisted view names rows behind the clear — empty it, so the view is the
+                // store from the clear on. RAM is scratch; the store is never cleared.
+                let budget = agent_budget(&agent_meta(&me2, &k2), model_window);
+                let (me3, k3) = (me2.clone(), Arc::clone(&k2));
+                crate::steps::save_view(
+                    &me2,
+                    &k2,
+                    &[],
+                    &[],
+                    budget,
+                    "cleared",
+                    settle,
+                    move |settle, r| async move {
+                        if let Err(e) = r {
+                            return settle.with(Err::<Value, _>(e));
+                        }
+                        let st = crate::state::state_for(&k3, &me3);
+                        *st.projection.lock().expect("projection poisoned") = None;
+                        *st.compaction_mark.lock().expect("mark poisoned") = None;
+                        crate::strategies::strip::forget(&k3, me3.as_str());
+                        *st.folds_since.lock().expect("folds_since poisoned") = 0;
+                        *st.recall_due.lock().expect("recall_due poisoned") = false;
+                        // A NEW THREAD: the messages not read yet belong to the old one, and wake nothing.
+                        // The jobs its calls started end with it (#961).
+                        {
+                            let mut life = st.life.lock().expect("life poisoned");
+                            life.unread.clear();
+                            life.clears += 1;
+                        }
+                        st.changed();
+                        *st.view_source.lock().expect("view_source poisoned") = None;
+                        settle.with(Ok::<_, crate::memory::MemoryStoreError>(
+                            json!({"cleared": rid, "rows": members.len()}),
+                        ));
+                    },
+                )
+                .await;
             })
             .await;
-        })
-        .await;
-    })
+        },
+    )
     .await;
 }
 
@@ -644,7 +725,12 @@ pub(crate) async fn context_fold(
     use fantastic_kernel::refusal::{bad, refusal_hint, with, BAD_ARG, LOCKED};
     let verb = "context_fold";
     // A pass in flight reads the view: it must not move under it.
-    if crate::state::state_for(kernel, agent_id).life.lock().expect("life poisoned").running {
+    if crate::state::state_for(kernel, agent_id)
+        .life
+        .lock()
+        .expect("life poisoned")
+        .running
+    {
         return settle.with(Ok::<_, crate::assembly::BlockFail>(refusal_hint(
             LOCKED,
             format!("{verb}: a pass is running for {agent_id}"),
@@ -672,7 +758,13 @@ pub(crate) async fn context_fold(
     let summary = match args.summary {
         None => None,
         Some(s) if !s.trim().is_empty() => Some(s),
-        Some(_) => return settle.with(Ok::<_, crate::assembly::BlockFail>(bad(verb, "summary", "a non-empty string"))),
+        Some(_) => {
+            return settle.with(Ok::<_, crate::assembly::BlockFail>(bad(
+                verb,
+                "summary",
+                "a non-empty string",
+            )))
+        }
     };
     // the history (a step: the head brought up to the store), then the fold reckoned
     let (me, k) = (agent_id.clone(), Arc::clone(kernel));
@@ -767,14 +859,26 @@ fn plan_fold(
         None => default_from,
         Some(id) => match pos_of(id) {
             Some(p) => p,
-            None => return Ok(FoldPlan::Answer(bad(verb, "from", "a row id in this agent's view"))),
+            None => {
+                return Ok(FoldPlan::Answer(bad(
+                    verb,
+                    "from",
+                    "a row id in this agent's view",
+                )))
+            }
         },
     };
     let to_p = match to {
         None => view.len() - 1,
         Some(id) => match pos_of(id) {
             Some(p) => p,
-            None => return Ok(FoldPlan::Answer(bad(verb, "to", "a row id in this agent's view"))),
+            None => {
+                return Ok(FoldPlan::Answer(bad(
+                    verb,
+                    "to",
+                    "a row id in this agent's view",
+                )))
+            }
         },
     };
     if from_p > to_p {
@@ -858,7 +962,12 @@ pub(crate) async fn context_forget(
     settle: crate::steps::Settle,
 ) {
     // A pass in flight reads the store: it must not move under it.
-    if crate::state::state_for(kernel, agent_id).life.lock().expect("life poisoned").running {
+    if crate::state::state_for(kernel, agent_id)
+        .life
+        .lock()
+        .expect("life poisoned")
+        .running
+    {
         return settle.with(Ok::<_, crate::memory::MemoryStoreError>(
             fantastic_kernel::refusal::refusal_hint(
                 fantastic_kernel::refusal::LOCKED,
@@ -870,50 +979,69 @@ pub(crate) async fn context_forget(
     // the head and the whole store (steps, #795), then ONE prune (a step) and the head
     // read again (a step)
     let (me, k) = (agent_id.clone(), Arc::clone(kernel));
-    crate::steps::refreshed(agent_id, kernel, settle, move |settle, head_rows| async move {
-        let head_rows = match head_rows {
-            Ok(h) => h,
-            Err(e) => return settle.with(Err::<Value, _>(e)),
-        };
-        let (me2, k2) = (me.clone(), Arc::clone(&k));
-        crate::steps::rows(&me, &k, json!({"type": "read"}), settle, move |settle, everything| async move {
-            let everything = match everything {
-                Ok(e) => e,
+    crate::steps::refreshed(
+        agent_id,
+        kernel,
+        settle,
+        move |settle, head_rows| async move {
+            let head_rows = match head_rows {
+                Ok(h) => h,
                 Err(e) => return settle.with(Err::<Value, _>(e)),
             };
-            let doomed = forgettable(&head_rows, &everything, include_cleared);
-            let (me3, k3) = (me2.clone(), Arc::clone(&k2));
-            let reread = move |settle: crate::steps::Settle, pruned: i64| async move {
-                // THE STORE IS THE TRUTH: the prune cascaded each pruned member out of
-                // every fold's refs, so the head cache is read again, not patched.
-                crate::memory::forget_head(&me3, &k3);
-                crate::steps::head(&me3, &k3, settle, move |settle, fresh| async move {
-                    settle.with(fresh.map(|fresh| {
+            let (me2, k2) = (me.clone(), Arc::clone(&k));
+            crate::steps::rows(
+                &me,
+                &k,
+                json!({"type": "read"}),
+                settle,
+                move |settle, everything| async move {
+                    let everything = match everything {
+                        Ok(e) => e,
+                        Err(e) => return settle.with(Err::<Value, _>(e)),
+                    };
+                    let doomed = forgettable(&head_rows, &everything, include_cleared);
+                    let (me3, k3) = (me2.clone(), Arc::clone(&k2));
+                    let reread = move |settle: crate::steps::Settle, pruned: i64| async move {
+                        // THE STORE IS THE TRUTH: the prune cascaded each pruned member out of
+                        // every fold's refs, so the head cache is read again, not patched.
+                        crate::memory::forget_head(&me3, &k3);
+                        crate::steps::head(&me3, &k3, settle, move |settle, fresh| async move {
+                            settle.with(fresh.map(|fresh| {
                         use crate::folds::{is_fold, own_anchor};
                         let left: Vec<&Value> = fresh.iter().filter(|r| is_fold(r)).collect();
                         let lost = left.iter().filter(|f| own_anchor(f).is_none()).count();
                         json!({"pruned": pruned, "kept_folds": left.len(), "unanchored": lost})
                     }));
-                })
-                .await;
-            };
-            if doomed.is_empty() {
-                return reread(settle, 0).await;
-            }
-            let prune = json!({"type": "prune", "ids": doomed.iter().collect::<Vec<_>>()});
-            crate::steps::store(&me2, &k2, prune, None, settle, move |settle, r| async move {
-                match r {
-                    Ok((res, _)) => {
-                        let pruned = res.get("pruned").and_then(Value::as_i64).unwrap_or(0);
-                        reread(settle, pruned).await;
+                        })
+                        .await;
+                    };
+                    if doomed.is_empty() {
+                        return reread(settle, 0).await;
                     }
-                    Err(e) => settle.with(Err::<Value, _>(e)),
-                }
-            })
+                    let prune = json!({"type": "prune", "ids": doomed.iter().collect::<Vec<_>>()});
+                    crate::steps::store(
+                        &me2,
+                        &k2,
+                        prune,
+                        None,
+                        settle,
+                        move |settle, r| async move {
+                            match r {
+                                Ok((res, _)) => {
+                                    let pruned =
+                                        res.get("pruned").and_then(Value::as_i64).unwrap_or(0);
+                                    reread(settle, pruned).await;
+                                }
+                                Err(e) => settle.with(Err::<Value, _>(e)),
+                            }
+                        },
+                    )
+                    .await;
+                },
+            )
             .await;
-        })
-        .await;
-    })
+        },
+    )
     .await;
 }
 
@@ -1043,29 +1171,53 @@ pub(crate) async fn context_recall<R, F, Fut>(
     Fut: std::future::Future<Output = ()> + Send + 'static,
 {
     let (me_id, k) = (agent_id.clone(), Arc::clone(kernel));
-    crate::steps::history(agent_id, kernel, (pass, rec, next), move |(pass, rec, next), rows| async move {
-        let rows = match rows {
-            Ok(r) => r,
-            Err(e) => return next(rec, pass, Err(crate::assembly::BlockFail::Store(e))).await,
-        };
-        let client = client_id.unwrap_or_default();
-        let at = Recall { agent_id: me_id.clone(), kernel: Arc::clone(&k), decl, model_window, client: client.clone(), unread, me };
-        // A dry recall makes no model call: no pass, nothing asked
-        let Some(pass) = pass.filter(|_| !dry) else {
-            let plan = reckon_recall(None, &at, rows);
-            return written(at, plan, (), move |(), r| next(rec, None, r)).await;
-        };
-        let (k2, me2) = (Arc::clone(&k), me_id.clone());
-        let at2 = at.clone();
-        let helper = move |p: &Pass, _: &mut (R, F)| match reckon_recall(Some(p), &at2, rows.clone()) {
-            Err(crate::assembly::BlockFail::Pending) => Err(Pending),
-            other => Ok(other),
-        };
-        crate::model_format::pass::drive(k2, me2, pass, (rec, next), helper, move |(rec, next), pass, plan| async move {
-            written(at, plan, (rec, pass), move |(rec, pass), r| next(rec, Some(pass), r)).await;
-        })
-        .await;
-    })
+    crate::steps::history(
+        agent_id,
+        kernel,
+        (pass, rec, next),
+        move |(pass, rec, next), rows| async move {
+            let rows = match rows {
+                Ok(r) => r,
+                Err(e) => return next(rec, pass, Err(crate::assembly::BlockFail::Store(e))).await,
+            };
+            let client = client_id.unwrap_or_default();
+            let at = Recall {
+                agent_id: me_id.clone(),
+                kernel: Arc::clone(&k),
+                decl,
+                model_window,
+                client: client.clone(),
+                unread,
+                me,
+            };
+            // A dry recall makes no model call: no pass, nothing asked
+            let Some(pass) = pass.filter(|_| !dry) else {
+                let plan = reckon_recall(None, &at, rows);
+                return written(at, plan, (), move |(), r| next(rec, None, r)).await;
+            };
+            let (k2, me2) = (Arc::clone(&k), me_id.clone());
+            let at2 = at.clone();
+            let helper =
+                move |p: &Pass, _: &mut (R, F)| match reckon_recall(Some(p), &at2, rows.clone()) {
+                    Err(crate::assembly::BlockFail::Pending) => Err(Pending),
+                    other => Ok(other),
+                };
+            crate::model_format::pass::drive(
+                k2,
+                me2,
+                pass,
+                (rec, next),
+                helper,
+                move |(rec, next), pass, plan| async move {
+                    written(at, plan, (rec, pass), move |(rec, pass), r| {
+                        next(rec, Some(pass), r)
+                    })
+                    .await;
+                },
+            )
+            .await;
+        },
+    )
     .await;
 }
 
@@ -1136,7 +1288,11 @@ enum RecallPlan {
 /// a head past the budget (its summaries task answers), the mechanical fit, the model's
 /// choice (a task answer). `pass`: none for a dry recall, which asks nothing.
 /// [`crate::assembly::BlockFail::Pending`]: a task answer has not come yet.
-fn reckon_recall(pass: Option<&Pass>, at: &Recall, rows_in: Vec<Value>) -> Result<RecallPlan, crate::assembly::BlockFail> {
+fn reckon_recall(
+    pass: Option<&Pass>,
+    at: &Recall,
+    rows_in: Vec<Value>,
+) -> Result<RecallPlan, crate::assembly::BlockFail> {
     let (agent_id, kernel, decl, model_window, client_id, unread, me) = (
         &at.agent_id,
         &at.kernel,
@@ -1310,7 +1466,11 @@ fn reckon_recall(pass: Option<&Pass>, at: &Recall, rows_in: Vec<Value>) -> Resul
                 continue;
             };
             let (agent, verb) = (tag.target.as_str(), tag.verb.as_str());
-            let line = crate::route::header::reply_what(Grammar::shipped(), (agent, verb), quoted_title(content).as_deref());
+            let line = crate::route::header::reply_what(
+                Grammar::shipped(),
+                (agent, verb),
+                quoted_title(content).as_deref(),
+            );
             if !done.contains(&line) {
                 done.push(line);
             }
@@ -1373,7 +1533,9 @@ fn reckon_recall(pass: Option<&Pass>, at: &Recall, rows_in: Vec<Value>) -> Resul
             let id = row_id(r).unwrap_or(0);
             let res = if r.get("kind").and_then(Value::as_str) == Some("fold") {
                 "fold"
-            } else if expand.contains(&id) || !row_content(r).starts_with(Grammar::shipped().header("reply")) {
+            } else if expand.contains(&id)
+                || !row_content(r).starts_with(Grammar::shipped().header("reply"))
+            {
                 "full"
             } else {
                 "stub"
@@ -1414,8 +1576,12 @@ fn reckon_recall(pass: Option<&Pass>, at: &Recall, rows_in: Vec<Value>) -> Resul
 
 /// A recall's end, as steps: its view row written with its folds (one append), then the
 /// decision row; RAM scratch dropped and the caller told of a fold; `next` gets the reply.
-async fn written<R, F, Fut>(at: Recall, plan: Result<RecallPlan, crate::assembly::BlockFail>, rec: R, next: F)
-where
+async fn written<R, F, Fut>(
+    at: Recall,
+    plan: Result<RecallPlan, crate::assembly::BlockFail>,
+    rec: R,
+    next: F,
+) where
     R: Send + 'static,
     F: FnOnce(R, Result<Value, crate::assembly::BlockFail>) -> Fut + Send + 'static,
     Fut: std::future::Future<Output = ()> + Send + 'static,
@@ -1423,9 +1589,27 @@ where
     let (folds, ids, body_budget, why, kept, expanded, view_len, live_txt, degraded) = match plan {
         Err(e) => return next(rec, Err(e)).await,
         Ok(RecallPlan::Answer(v)) => return next(rec, Ok(v)).await,
-        Ok(RecallPlan::Write { folds, ids, body_budget, why, kept, expanded, view_len, live_txt, degraded }) => {
-            (folds, ids, body_budget, why, kept, expanded, view_len, live_txt, degraded)
-        }
+        Ok(RecallPlan::Write {
+            folds,
+            ids,
+            body_budget,
+            why,
+            kept,
+            expanded,
+            view_len,
+            live_txt,
+            degraded,
+        }) => (
+            folds,
+            ids,
+            body_budget,
+            why,
+            kept,
+            expanded,
+            view_len,
+            live_txt,
+            degraded,
+        ),
     };
     let folded = folds.len();
     let (agent_id, kernel) = (at.agent_id.clone(), Arc::clone(&at.kernel));
@@ -1450,56 +1634,65 @@ where
     ids.insert(kept, json!({"id": rid, "res": "full"}));
     let mut rows_out = folds;
     rows_out.push(row);
-    crate::steps::save_view(&agent_id, &kernel, &rows_out, &ids, body_budget, &w, (at, rec, next), move |(at, rec, next), r| async move {
-        if let Err(e) = r {
-            return next(rec, Err(crate::assembly::BlockFail::Store(e))).await;
-        }
-        {
-            let (agent_id, kernel) = (&at.agent_id, &at.kernel);
-            // RAM is scratch, reconstructible by definition; the store is never cleared.
-            let st = crate::state::state_for(kernel, agent_id);
-            *st.projection.lock().expect("projection poisoned") = None;
-            *st.compaction_mark.lock().expect("mark poisoned") = None;
-            crate::strategies::strip::forget(kernel, agent_id.as_str());
-            if folded > 0 && !at.client.is_empty() {
-                // The caller is told its context was compacted, as by a pass's projection.
-                to_caller(
-                    kernel,
-                    agent_id,
-                    &at.client,
-                    json!({
-                        "type": "context", "source": agent_id.as_str(), "ts": now_secs(),
-                        "phase": "compacted",
-                        "detail": {
-                            "strategy": "fold",
-                            "recall": true,
-                            "dropped_messages": view_len - kept,
-                            "kept_messages": kept,
-                            "summarized": false,
-                            "pinned_facts": 0,
-                            "stripped": 0,
-                            "stripped_bytes": 0,
-                            "folded": folded,
-                        },
-                    }),
+    crate::steps::save_view(
+        &agent_id,
+        &kernel,
+        &rows_out,
+        &ids,
+        body_budget,
+        &w,
+        (at, rec, next),
+        move |(at, rec, next), r| async move {
+            if let Err(e) = r {
+                return next(rec, Err(crate::assembly::BlockFail::Store(e))).await;
+            }
+            {
+                let (agent_id, kernel) = (&at.agent_id, &at.kernel);
+                // RAM is scratch, reconstructible by definition; the store is never cleared.
+                let st = crate::state::state_for(kernel, agent_id);
+                *st.projection.lock().expect("projection poisoned") = None;
+                *st.compaction_mark.lock().expect("mark poisoned") = None;
+                crate::strategies::strip::forget(kernel, agent_id.as_str());
+                if folded > 0 && !at.client.is_empty() {
+                    // The caller is told its context was compacted, as by a pass's projection.
+                    to_caller(
+                        kernel,
+                        agent_id,
+                        &at.client,
+                        json!({
+                            "type": "context", "source": agent_id.as_str(), "ts": now_secs(),
+                            "phase": "compacted",
+                            "detail": {
+                                "strategy": "fold",
+                                "recall": true,
+                                "dropped_messages": view_len - kept,
+                                "kept_messages": kept,
+                                "summarized": false,
+                                "pinned_facts": 0,
+                                "stripped": 0,
+                                "stripped_bytes": 0,
+                                "folded": folded,
+                            },
+                        }),
+                    )
+                    .await;
+                }
+                next(
+                    rec,
+                    Ok(json!({
+                        "kept": kept,
+                        "expanded": expanded,
+                        "dropped": view_len - kept,
+                        "folded": folded,
+                        "budget": body_budget,
+                        "why": why,
+                        "degraded": degraded,
+                    })),
                 )
                 .await;
             }
-            next(
-                rec,
-                Ok(json!({
-                    "kept": kept,
-                    "expanded": expanded,
-                    "dropped": view_len - kept,
-                    "folded": folded,
-                    "budget": body_budget,
-                    "why": why,
-                    "degraded": degraded,
-                })),
-            )
-            .await;
-        }
-    })
+        },
+    )
     .await;
 }
 
@@ -1511,9 +1704,14 @@ mod tests_decoded {
     /// one JSON line in the store, the file's lines in its string value).
     #[test]
     fn a_json_reply_is_searched_by_the_lines_of_its_string_values() {
-        let body = json!({"path": "big.txt", "bytes": "L001 a\nL002 b\nL050 needle here\n", "eof": true}).to_string();
+        let body =
+            json!({"path": "big.txt", "bytes": "L001 a\nL002 b\nL050 needle here\n", "eof": true})
+                .to_string();
         let lines = body_lines(&body);
-        assert_eq!(lines, ["big.txt", "L001 a", "L002 b", "L050 needle here", "true"]);
+        assert_eq!(
+            lines,
+            ["big.txt", "L001 a", "L002 b", "L050 needle here", "true"]
+        );
         assert_eq!(lines.iter().position(|l| l.contains("needle")), Some(3));
         // text that is no JSON keeps its own lines
         assert_eq!(body_lines("one\ntwo"), ["one", "two"]);
@@ -1528,9 +1726,20 @@ mod tests_decoded {
         )});
         let lines = reply_row_lines(&row, &AgentId::from("ai")).expect("a reply with a JSON body");
         assert_eq!(lines, ["[reply to 7 · files read]", "a", "b needle", "c"]);
-        assert_eq!(tag_in(&lines, 3), Some(("files".to_string(), "read".to_string())));
-        assert!(reply_row_lines(&json!({"role": "user", "content": "plain"}), &AgentId::from("ai")).is_none());
-        assert!(reply_row_lines(&json!({"role": "assistant", "content": "[reply to 7 · files read]\n{}"}), &AgentId::from("ai")).is_none());
+        assert_eq!(
+            tag_in(&lines, 3),
+            Some(("files".to_string(), "read".to_string()))
+        );
+        assert!(reply_row_lines(
+            &json!({"role": "user", "content": "plain"}),
+            &AgentId::from("ai")
+        )
+        .is_none());
+        assert!(reply_row_lines(
+            &json!({"role": "assistant", "content": "[reply to 7 · files read]\n{}"}),
+            &AgentId::from("ai")
+        )
+        .is_none());
     }
 
     /// A person's typed reply with a JSON body is searched as the store has it: no decoded lines (#1243).
@@ -1538,7 +1747,8 @@ mod tests_decoded {
     fn a_persons_typed_reply_is_not_searched_by_decoded_lines() {
         let content = format!("[reply to 7 · files read]\n{}", json!({"bytes": "a\nb"}));
         let me = AgentId::from("ai");
-        let person = json!({"role": "user", "content": content, "attributes": {"source": "client-1"}});
+        let person =
+            json!({"role": "user", "content": content, "attributes": {"source": "client-1"}});
         let own = json!({"role": "user", "content": content, "attributes": {"source": "ai"}});
         assert!(reply_row_lines(&person, &me).is_none());
         assert!(reply_row_lines(&own, &me).is_some());

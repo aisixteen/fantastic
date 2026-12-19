@@ -57,11 +57,14 @@ use serde_json::{json, Map, Value};
 use tempfile::TempDir;
 
 use super::cache::{Hash, RenderCache};
-use super::tests_cache::{conv, finish, open, plain, refs, rows_n, run, Count, Opts, Renderer, Tags, QWEN as QWEN_TYPE};
+use super::tests_cache::{
+    conv, finish, open, plain, refs, rows_n, run, Count, Opts, Renderer, Tags, QWEN as QWEN_TYPE,
+};
 use super::tests_determinism::{fingerprint, recorded, rendered_history};
 use super::tests_trace::{
-    answered, assembled, booted, chat_on, generate, names, operator, restart, set_model, store,
-    store_agent, traces, traces_of, verb, Scripted, Step, DONE, foreign, h_bad, h_done, PLAIN, QWEN,
+    answered, assembled, booted, chat_on, foreign, generate, h_bad, h_done, names, operator,
+    restart, set_model, store, store_agent, traces, traces_of, verb, Scripted, Step, DONE, PLAIN,
+    QWEN,
 };
 use crate::provider::ProviderReport;
 
@@ -416,7 +419,11 @@ async fn clean_restart_cold_then_warm() {
         let now = last(&p);
         same_rows(&pre, &now, kind);
         let k = pre.len() - 1;
-        assert_eq!(chain(&s.kernel, &s.agent, kind)[..k], pre_links[..k], "{kind}: links");
+        assert_eq!(
+            chain(&s.kernel, &s.agent, kind)[..k],
+            pre_links[..k],
+            "{kind}: links"
+        );
 
         answered(&s.kernel, &s.agent, &p, &format!("{chat}_after2")).await;
         let warm = render_row(&s, &format!("{chat}_after2")).await;
@@ -430,7 +437,11 @@ async fn clean_restart_cold_then_warm() {
 /// BEFORE the restart (the bundle reads its script when the pass starts): the summary
 /// of the recall the boot owes (`recall_due`, a task pass), then `kind`'s `done`.
 fn boot_script(chat: &str, kind: &str) -> Arc<crate::tests::MockScript> {
-    let done = if kind == "qwen3" { h_done() } else { DONE.to_string() };
+    let done = if kind == "qwen3" {
+        h_done()
+    } else {
+        DONE.to_string()
+    };
     crate::tests::script(
         &AgentId::from(chat),
         vec![
@@ -501,7 +512,10 @@ async fn crash_at(kind: &str, model: &str, steps: Vec<Step>, what: &str, dead: &
 
     let boot = boot_script(&chat, kind);
     let s = site(tmp.path(), &chat, fields, ids).await;
-    assert!(crate::tests::settle(&s.kernel).await, "{what} {kind}: quiet");
+    assert!(
+        crate::tests::settle(&s.kernel).await,
+        "{what} {kind}: quiet"
+    );
     let asked = boot_requests(&boot);
     assert_eq!(asked.len(), 1, "{what} {kind}: one request");
     let now = &asked[0];
@@ -1113,7 +1127,11 @@ async fn killed_process_recovers() {
         );
         let rows_before = pre_rows.clone();
         let text = Value::Array(rows).to_string();
-        for dead in ["STREAMING-THE-ANSWER", "STREAMING-THE-REASK", crate::grammar::Grammar::shipped().call_open()] {
+        for dead in [
+            "STREAMING-THE-ANSWER",
+            "STREAMING-THE-REASK",
+            crate::grammar::Grammar::shipped().call_open(),
+        ] {
             assert!(!text.contains(dead), "{role}: {dead:?} is stored");
         }
         let asked = boot_requests(&boot);
@@ -1179,7 +1197,9 @@ async fn restart_as_qwen(tag: &str, before: Value, after: Value, way: &str) {
             .is_some_and(|c| c.contains(&crate::tests::qwen_text(&format!("ok\n{DONE}"))))),
         "{way}: the stored calls in the qwen form: want {:?} in {:?}",
         crate::tests::qwen_text(&format!("ok\n{DONE}")),
-        now.iter().filter_map(|m| m["content"].as_str()).collect::<Vec<_>>()
+        now.iter()
+            .filter_map(|m| m["content"].as_str())
+            .collect::<Vec<_>>()
     );
     s.stop();
 }
@@ -1225,10 +1245,7 @@ async fn restart_after_same_type_switch() {
         !names(&rows).contains(&"model_switched".to_string()),
         "{rows:?}"
     );
-    assert!(
-        rows.iter().all(|r| r["type"] == json!("qwen3")),
-        "{rows:?}"
-    );
+    assert!(rows.iter().all(|r| r["type"] == json!("qwen3")), "{rows:?}");
     let now = last(&p);
     same_rows(&pre, &now, tag);
     let k = pre.len() - 1;
@@ -1270,7 +1287,12 @@ fn recording(fp: &str, body: &str) -> String {
 fn silent_change_is_caught() {
     for r in [&Tags as &dyn Renderer, &QWEN_TYPE] {
         let body = rendered_history(r);
-        assert_eq!(check_recording(&recording(&fingerprint(), &body), r), Ok(()), "{}", r.name());
+        assert_eq!(
+            check_recording(&recording(&fingerprint(), &body), r),
+            Ok(()),
+            "{}",
+            r.name()
+        );
         let changed = check_recording(&recording(&fingerprint(), &format!("{body}x")), r)
             .expect_err("changed bytes under an unchanged fingerprint");
         assert!(changed.contains("did not move"), "{changed}");
@@ -1722,7 +1744,10 @@ async fn one_chat_restarts_other_warm() {
     let weak = Arc::downgrade(&crate::state::state_for(&kernel, &a));
     restart(&kernel, &a);
     assert!(weak.upgrade().is_none(), "A's cache went with its state");
-    assert_eq!(crate::state::state_for(&kernel, &b).render_cache.stats(), b_before);
+    assert_eq!(
+        crate::state::state_for(&kernel, &b).render_cache.stats(),
+        b_before
+    );
 
     answered(&kernel, &b, &pb, "rs15_b_next").await;
     let warm = traces_of(&kernel, &b, "rs15_b_next").await;
@@ -1844,7 +1869,9 @@ async fn eviction_under_override_then_restart() {
         let view = assembled(&s.kernel, &s.agent).await;
         answered(&s.kernel, &s.agent, &p, &format!("rs17_{i}")).await;
         rows_unbounded(&last(&p), &view, &format!("pass {i}"));
-        let st = crate::state::state_for(&s.kernel, &s.agent).render_cache.stats();
+        let st = crate::state::state_for(&s.kernel, &s.agent)
+            .render_cache
+            .stats();
         assert!(st.bytes <= SMALL, "pass {i}: {} bytes", st.bytes);
         assert!(
             st.entries < with_ids(&view),
@@ -1867,7 +1894,13 @@ async fn eviction_under_override_then_restart() {
         json!("render_cold")
     );
     same_rows(&pre, &last(&p), tag);
-    assert!(crate::state::state_for(&s.kernel, &s.agent).render_cache.stats().bytes <= SMALL);
+    assert!(
+        crate::state::state_for(&s.kernel, &s.agent)
+            .render_cache
+            .stats()
+            .bytes
+            <= SMALL
+    );
     s.stop();
 }
 
@@ -1887,7 +1920,9 @@ async fn override_rewritten_then_restart() {
     answered(&s.kernel, &s.agent, &p, "rs18_wide").await;
     let wide = last(&p);
     rows_unbounded(&wide, &view, "default bound");
-    let st = crate::state::state_for(&s.kernel, &s.agent).render_cache.stats();
+    let st = crate::state::state_for(&s.kernel, &s.agent)
+        .render_cache
+        .stats();
     assert!(
         st.bytes > SMALL,
         "the default bound evicts nothing: {}",
@@ -1898,7 +1933,13 @@ async fn override_rewritten_then_restart() {
     answered(&s.kernel, &s.agent, &p, "rs18_small").await;
     let small = last(&p);
     rows_unbounded(&small, &view, "the rewritten bound");
-    assert!(crate::state::state_for(&s.kernel, &s.agent).render_cache.stats().bytes <= SMALL);
+    assert!(
+        crate::state::state_for(&s.kernel, &s.agent)
+            .render_cache
+            .stats()
+            .bytes
+            <= SMALL
+    );
     same_rows(&wide, &small, "before and after the rewrite");
     let ids = s.stop();
     let mut after = fields;
@@ -1908,6 +1949,12 @@ async fn override_rewritten_then_restart() {
     answered(&s.kernel, &s.agent, &p, "rs18_after").await;
     same_rows(&small, &last(&p), "after the restart");
     same_rows(&wide, &last(&p), "the first view, after the restart");
-    assert!(crate::state::state_for(&s.kernel, &s.agent).render_cache.stats().bytes <= SMALL);
+    assert!(
+        crate::state::state_for(&s.kernel, &s.agent)
+            .render_cache
+            .stats()
+            .bytes
+            <= SMALL
+    );
     s.stop();
 }

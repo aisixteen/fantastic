@@ -31,7 +31,11 @@ impl Checks {
     /// The names that failed, in order.
     #[must_use]
     pub fn failed(&self) -> Vec<&str> {
-        self.0.iter().filter(|(_, ok)| !*ok).map(|(n, _)| n.as_str()).collect()
+        self.0
+            .iter()
+            .filter(|(_, ok)| !*ok)
+            .map(|(n, _)| n.as_str())
+            .collect()
     }
 
     /// Every check passed.
@@ -72,7 +76,11 @@ impl Checks {
     /// `limit` characters; none when `limit` is 0).
     pub fn record(&self, rig: &mut Rig, info: Map<String, Value>, limit: usize) {
         rig.summary.insert("checks".into(), self.to_value());
-        let shown: String = serde_json::to_string_pretty(&info).unwrap_or_default().chars().take(limit).collect();
+        let shown: String = serde_json::to_string_pretty(&info)
+            .unwrap_or_default()
+            .chars()
+            .take(limit)
+            .collect();
         rig.summary.insert("info".into(), Value::Object(info));
         if limit > 0 {
             println!("{shown}");
@@ -89,7 +97,11 @@ impl Checks {
 /// The page's console lines but the WebGL ones, the first 8.
 #[must_use]
 pub fn page_errors(logs: &[String]) -> Vec<String> {
-    logs.iter().filter(|x| !x.contains("WebGL")).take(8).cloned().collect()
+    logs.iter()
+        .filter(|x| !x.contains("WebGL"))
+        .take(8)
+        .cloned()
+        .collect()
 }
 
 #[cfg(test)]

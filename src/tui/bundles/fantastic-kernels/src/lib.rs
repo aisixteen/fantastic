@@ -36,11 +36,21 @@ const RENDERER: &str = include_str!("kernels_renderer.js");
 #[must_use]
 pub fn rows(kernel: &Kernel) -> Value {
     let here = kernel.root().map(|r| {
-        let guid = r.record().meta.get("guid").and_then(Value::as_str).unwrap_or_default().to_string();
+        let guid = r
+            .record()
+            .meta
+            .get("guid")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string();
         json!({"guid": guid, "name": r.name_or_id(), "here": true})
     });
     let peers = kernel.peer_rows();
-    Value::Array(here.into_iter().chain(peers.as_array().cloned().unwrap_or_default()).collect())
+    Value::Array(
+        here.into_iter()
+            .chain(peers.as_array().cloned().unwrap_or_default())
+            .collect(),
+    )
 }
 
 /// The bundle.
@@ -101,7 +111,11 @@ impl Handler for KernelsBundle {
     }
 
     /// The kernel stops: so does the tap.
-    async fn on_shutdown(&self, agent_id: &AgentId, kernel: &Arc<Kernel>) -> Result<(), BundleError> {
+    async fn on_shutdown(
+        &self,
+        agent_id: &AgentId,
+        kernel: &Arc<Kernel>,
+    ) -> Result<(), BundleError> {
         follow::stop(kernel, agent_id);
         Ok(())
     }
@@ -118,10 +132,13 @@ mod tests {
 
     /// A test call as the operator: the settle's reply.
     async fn op(kernel: &Arc<Kernel>, target: &str, payload: Value) -> Value {
-        fantastic_kernel::send::as_operator(fantastic_kernel::test_support::settled(kernel, vec![Item::new(AgentId::from(target), payload)]))
-            .await
-            .remove(0)
-            .result
+        fantastic_kernel::send::as_operator(fantastic_kernel::test_support::settled(
+            kernel,
+            vec![Item::new(AgentId::from(target), payload)],
+        ))
+        .await
+        .remove(0)
+        .result
     }
 
     /// A kernel with its root (guid `g-here`, named `demo`) and the agent `kernels` under it.
@@ -129,48 +146,87 @@ mod tests {
         let mut kernel = Kernel::new();
         kernel.bundles.register(HANDLER_MODULE, KernelsBundle);
         let kernel = Arc::new(kernel);
-        let meta = json!({"guid": "g-here", "display_name": "demo"}).as_object().cloned().unwrap();
-        let root = fantastic_kernel::Agent::new(AgentId::from("root"), None, None, meta, std::path::PathBuf::new(), false);
-        fantastic_kernel::test_support::register(&kernel, Arc::clone(&root));
-        kernel.set_root(root);
-        fantastic_kernel::test_support::register(&kernel, fantastic_kernel::Agent::new(
-            AgentId::from("kernels"),
-            Some(HANDLER_MODULE.to_string()),
-            Some(AgentId::from("root")),
-            Default::default(),
+        let meta = json!({"guid": "g-here", "display_name": "demo"})
+            .as_object()
+            .cloned()
+            .unwrap();
+        let root = fantastic_kernel::Agent::new(
+            AgentId::from("root"),
+            None,
+            None,
+            meta,
             std::path::PathBuf::new(),
             false,
-        ));
+        );
+        fantastic_kernel::test_support::register(&kernel, Arc::clone(&root));
+        kernel.set_root(root);
+        fantastic_kernel::test_support::register(
+            &kernel,
+            fantastic_kernel::Agent::new(
+                AgentId::from("kernels"),
+                Some(HANDLER_MODULE.to_string()),
+                Some(AgentId::from("root")),
+                Default::default(),
+                std::path::PathBuf::new(),
+                false,
+            ),
+        );
         kernel
     }
 
     async fn ask(kernel: &Arc<Kernel>, payload: Value) -> Value {
-        fantastic_kernel::Bundle::handle_binary(&KernelsBundle, &AgentId::from("kernels"), Arc::new(payload), None, kernel)
-            .await
-            .unwrap()
-            .0
-            .unwrap()
+        fantastic_kernel::Bundle::handle_binary(
+            &KernelsBundle,
+            &AgentId::from("kernels"),
+            Arc::new(payload),
+            None,
+            kernel,
+        )
+        .await
+        .unwrap()
+        .0
+        .unwrap()
     }
 
     #[tokio::test]
     async fn reflect_lists_this_kernel_first_and_carries_no_view() {
         let kernel = world();
         let r = op(&kernel, "kernels", json!({"type": "reflect"})).await;
-        assert_eq!(r["kernels"], json!([{"guid": "g-here", "name": "demo", "here": true}]), "{r}");
-        assert!(r.get("view").is_none(), "the kernel list is drawn by its renderer: {r}");
+        assert_eq!(
+            r["kernels"],
+            json!([{"guid": "g-here", "name": "demo", "here": true}]),
+            "{r}"
+        );
+        assert!(
+            r.get("view").is_none(),
+            "the kernel list is drawn by its renderer: {r}"
+        );
         assert_eq!(r["sentence"], MAN);
     }
 
     /// The kernel list's renderer: an ES module the page mounts, reading its agent's list.
     #[test]
     fn renderer_is_declared() {
-        let source = Handler::renderer(&KernelsBundle, &Map::new()).expect("the kernel list has a renderer");
-        assert!(source.contains("export function mount(ctx)"), "an ES module with mount");
-        for kept in ["id=\"strip\"", "ctx.agent.reflect()", "ctx.agent.on", "ctx.bus.post", "select_kernel"] {
+        let source =
+            Handler::renderer(&KernelsBundle, &Map::new()).expect("the kernel list has a renderer");
+        assert!(
+            source.contains("export function mount(ctx)"),
+            "an ES module with mount"
+        );
+        for kept in [
+            "id=\"strip\"",
+            "ctx.agent.reflect()",
+            "ctx.agent.on",
+            "ctx.bus.post",
+            "select_kernel",
+        ] {
             assert!(source.contains(kept), "the renderer keeps {kept}");
         }
         assert!(!source.contains("fantastic."), "no page global: only ctx");
-        assert!(source.contains("// pure\n") && source.contains("// end pure"), "the pure block the logic tests read");
+        assert!(
+            source.contains("// pure\n") && source.contains("// end pure"),
+            "the pure block the logic tests read"
+        );
     }
 
     /// A route that carries nothing: only its presence in the kernel's route table matters.
@@ -183,16 +239,26 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_kernel_is_listed_while_the_kernel_holds_a_live_route_to_it_and_not_before_or_after() {
+    async fn a_kernel_is_listed_while_the_kernel_holds_a_live_route_to_it_and_not_before_or_after()
+    {
         let kernel = world();
         let guids = |kernel: &Arc<Kernel>| -> Vec<String> {
-            rows(kernel).as_array().unwrap().iter().map(|r| r["guid"].as_str().unwrap().to_string()).collect()
+            rows(kernel)
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|r| r["guid"].as_str().unwrap().to_string())
+                .collect()
         };
         // no route registered: only this kernel is listed
         assert_eq!(guids(&kernel), ["g-here"]);
         let r = route("web");
         kernel.register_peer("g-peer", &r);
-        assert_eq!(guids(&kernel), ["g-here", "g-peer"], "a live route lists it");
+        assert_eq!(
+            guids(&kernel),
+            ["g-here", "g-peer"],
+            "a live route lists it"
+        );
         kernel.unregister_peer("g-peer", &r);
         assert_eq!(guids(&kernel), ["g-here"], "the route dropped: gone again");
     }
@@ -204,7 +270,11 @@ mod tests {
         assert_eq!(r["reason"], "unhandled", "{r}");
         for v in ["reflect", "boot"] {
             let r = ask(&kernel, json!({"type": v, "zzz_unknown": 1})).await;
-            assert_eq!((r["reason"].as_str(), r["arg"].as_str()), (Some("bad_arg"), Some("zzz_unknown")), "{v}: {r}");
+            assert_eq!(
+                (r["reason"].as_str(), r["arg"].as_str()),
+                (Some("bad_arg"), Some("zzz_unknown")),
+                "{v}: {r}"
+            );
         }
     }
 
@@ -212,41 +282,74 @@ mod tests {
     async fn from_its_boot_it_publishes_each_kernel_that_came_or_went_and_nothing_else() {
         let kernel = world();
         for id in ["web", "c1"] {
-            fantastic_kernel::test_support::register(&kernel, fantastic_kernel::Agent::new(AgentId::from(id), None, Some(AgentId::from("root")), Default::default(), std::path::PathBuf::new(), false));
+            fantastic_kernel::test_support::register(
+                &kernel,
+                fantastic_kernel::Agent::new(
+                    AgentId::from(id),
+                    None,
+                    Some(AgentId::from("root")),
+                    Default::default(),
+                    std::path::PathBuf::new(),
+                    false,
+                ),
+            );
         }
         let me = AgentId::from("kernels");
         let mut rx = kernel.ensure_inbox(&me);
-        assert_eq!(ask(&kernel, json!({"type": "boot"})).await, json!({"following": true}));
-        assert_eq!(ask(&kernel, json!({"type": "boot"})).await, json!({"following": true}), "a second boot: still one tap");
+        assert_eq!(
+            ask(&kernel, json!({"type": "boot"})).await,
+            json!({"following": true})
+        );
+        assert_eq!(
+            ask(&kernel, json!({"type": "boot"})).await,
+            json!({"following": true}),
+            "a second boot: still one tap"
+        );
         let emit = |at: &str, p: Value| {
             let kernel = Arc::clone(&kernel);
             let at = AgentId::from(at);
             async move { fantastic_kernel::send::as_operator(kernel.emit(&at, p)).await }
         };
-        let next = |rx: &mut fantastic_kernel::inbox::InboxReceiver| rx.try_recv().map(|m| m.payload);
+        let next =
+            |rx: &mut fantastic_kernel::inbox::InboxReceiver| rx.try_recv().map(|m| m.payload);
         // an agent that came, a chat that moved: the agent list's, not this one's
         kernel.publish_state(json!({"agent_id": "c2", "kind": "added", "parent_id": "root"}));
-        emit("c1", json!({"type": "status", "source": "c1", "phase": "thinking"})).await;
+        emit(
+            "c1",
+            json!({"type": "status", "source": "c1", "phase": "thinking"}),
+        )
+        .await;
         for ty in follow::KERNEL_EMITS {
             emit("web", json!({"type": ty, "guid": "g2"})).await;
             // the event is waited for; the timeout only ends a test that would hang
-            let got = tokio::time::timeout(std::time::Duration::from_secs(60), rx.recv()).await.expect("published").expect("open");
+            let got = tokio::time::timeout(std::time::Duration::from_secs(60), rx.recv())
+                .await
+                .expect("published")
+                .expect("open");
             assert_eq!(*got.payload, json!({"type": "tree_changed"}), "{ty}");
         }
         // the follower publishes in order on one task: one more change, read, and
         // nothing may be left behind it, so nothing else was published before it
         emit("web", json!({"type": "peer_connected", "guid": "g9"})).await;
-        let last = tokio::time::timeout(std::time::Duration::from_secs(60), rx.recv()).await.expect("published").expect("open");
+        let last = tokio::time::timeout(std::time::Duration::from_secs(60), rx.recv())
+            .await
+            .expect("published")
+            .expect("open");
         assert_eq!(*last.payload, json!({"type": "tree_changed"}));
         assert!(next(&mut rx).is_none(), "nothing else was published");
 
         // deleted: it follows no more
-        fantastic_kernel::Bundle::on_delete(&KernelsBundle, &me, &kernel).await.unwrap();
+        fantastic_kernel::Bundle::on_delete(&KernelsBundle, &me, &kernel)
+            .await
+            .unwrap();
         emit("web", json!({"type": "peer_connected", "guid": "g3"})).await;
         // the tap is gone; let its task run what it could still hold
         for _ in 0..32 {
             tokio::task::yield_now().await;
         }
-        assert!(next(&mut rx).is_none(), "a deleted kernel list publishes nothing");
+        assert!(
+            next(&mut rx).is_none(),
+            "a deleted kernel list publishes nothing"
+        );
     }
 }

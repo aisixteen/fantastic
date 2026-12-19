@@ -18,10 +18,10 @@ pub mod session;
 use crate::lines::{is_not_allowed, is_unknown};
 use crate::oslayer;
 use crate::probe::Ctx;
+use crate::value::cut;
 use crate::value::same;
 use crate::verdict::Outcome;
 use client::Client;
-use crate::value::cut;
 use disk::{dig, holds, row_count, row_has, sorted_names, store_rows, tail, with_vars};
 use serde_json::{json, Map, Value};
 use std::path::{Path, PathBuf};
@@ -34,7 +34,10 @@ fn nonce() -> String {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_nanos())
         .unwrap_or(0);
-    format!("{:012x}", (n ^ (u128::from(std::process::id()) << 40)) & 0xffff_ffff_ffff)
+    format!(
+        "{:012x}",
+        (n ^ (u128::from(std::process::id()) << 40)) & 0xffff_ffff_ffff
+    )
 }
 
 /// The binary under test: `FANTASTIC_BIN`, else a fresh build of `src/tui`.
@@ -49,7 +52,11 @@ pub async fn resolve_bin(repo: &Path) -> crate::Result<PathBuf> {
         println!("building {} …", tui.display());
         let manifest = tui.join("Cargo.toml");
         let out = tokio::task::spawn_blocking(move || {
-            std::process::Command::new("cargo").arg("build").arg("--manifest-path").arg(manifest).output()
+            std::process::Command::new("cargo")
+                .arg("build")
+                .arg("--manifest-path")
+                .arg(manifest)
+                .output()
         })
         .await??;
         if !out.status.success() {
@@ -57,7 +64,8 @@ pub async fn resolve_bin(repo: &Path) -> crate::Result<PathBuf> {
             println!("{}", tail(&e, 2000));
             return Err("cargo build of src/tui failed".into());
         }
-        let target = std::env::var_os("CARGO_TARGET_DIR").map_or_else(|| repo.join("src").join("target"), PathBuf::from);
+        let target = std::env::var_os("CARGO_TARGET_DIR")
+            .map_or_else(|| repo.join("src").join("target"), PathBuf::from);
         oslayer::exe(&target.join("debug").join("fantastic"))
     };
     let b = b.canonicalize().unwrap_or(b);
@@ -73,7 +81,8 @@ pub fn is_executable(p: &Path) -> bool {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        p.metadata().is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+        p.metadata()
+            .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
     }
     #[cfg(not(unix))]
     {
@@ -107,13 +116,19 @@ pub fn tool_body(reply: &Value) -> (String, Option<Value>, bool) {
 ///
 /// # Errors
 /// No settle in time.
-pub async fn settled_reply(client: &mut Client, tool: &str, reply: Value) -> crate::Result<(Value, Vec<String>)> {
+pub async fn settled_reply(
+    client: &mut Client,
+    tool: &str,
+    reply: Value,
+) -> crate::Result<(Value, Vec<String>)> {
     let (_, ack, is_err) = tool_body(&reply);
     let pid = match &ack {
         Some(a) if a["status"] == "accepted" => a["pid"].as_i64(),
         _ => None,
     };
-    let Some(pid) = pid else { return Ok((reply, Vec::new())) };
+    let Some(pid) = pid else {
+        return Ok((reply, Vec::new()));
+    };
     let mut bad = Vec::new();
     if is_err {
         bad.push(format!("an ack is not an error: {reply}"));
@@ -124,14 +139,21 @@ pub async fn settled_reply(client: &mut Client, tool: &str, reply: Value) -> cra
         bad.push(format!("the settle carries no rows: {p}"));
         return Ok((reply, bad));
     };
-    let body = if tool == "reflect" && rows.len() == 1 { rows[0]["result"].clone() } else { Value::Array(rows.clone()) };
+    let body = if tool == "reflect" && rows.len() == 1 {
+        rows[0]["result"].clone()
+    } else {
+        Value::Array(rows.clone())
+    };
     let all_failed = !rows.is_empty() && rows.iter().all(|r| r["status"] != "completed");
     let text = serde_json::to_string_pretty(&body)?;
     let mut res = json!({"content": [{"type": "text", "text": text}], "isError": all_failed});
     if body.is_object() {
         res["structuredContent"] = body;
     }
-    Ok((json!({"jsonrpc": "2.0", "id": reply["id"], "result": res}), bad))
+    Ok((
+        json!({"jsonrpc": "2.0", "id": reply["id"], "result": res}),
+        bad,
+    ))
 }
 
 fn item0(body: &Option<Value>) -> Value {
@@ -153,13 +175,22 @@ fn verbs_of(v: Option<&Value>) -> Value {
 pub fn check(step: &Value, reply: &Value) -> Vec<String> {
     let exp = step["expect"].as_object().cloned().unwrap_or_default();
     let mut bad: Vec<String> = Vec::new();
-    let (text, body, is_err) = if step.get("tool").is_some() { tool_body(reply) } else { (String::new(), None, false) };
+    let (text, body, is_err) = if step.get("tool").is_some() {
+        tool_body(reply)
+    } else {
+        (String::new(), None, false)
+    };
     let t160 = cut(&text, 160);
     let body_or_null = body.clone().unwrap_or(Value::Null);
     for (key, want) in &exp {
         match key.as_str() {
             "tool_names" => {
-                let got: Vec<Value> = reply["result"]["tools"].as_array().into_iter().flatten().map(|t| t["name"].clone()).collect();
+                let got: Vec<Value> = reply["result"]["tools"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .map(|t| t["name"].clone())
+                    .collect();
                 if !same(&Value::Array(got.clone()), want) {
                     bad.push(format!("tools {} != {want}", Value::Array(got)));
                 }
@@ -175,8 +206,15 @@ pub fn check(step: &Value, reply: &Value) -> Vec<String> {
                 }
             }
             "body_has_keys" => {
-                let missing: Vec<&Value> =
-                    want.as_array().into_iter().flatten().filter(|k| !(body_or_null.is_object() && body_or_null.get(k.as_str().unwrap_or("")).is_some())).collect();
+                let missing: Vec<&Value> = want
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter(|k| {
+                        !(body_or_null.is_object()
+                            && body_or_null.get(k.as_str().unwrap_or("")).is_some())
+                    })
+                    .collect();
                 if !missing.is_empty() {
                     bad.push(format!("body lacks keys {missing:?}"));
                 }
@@ -184,15 +222,27 @@ pub fn check(step: &Value, reply: &Value) -> Vec<String> {
             "item0_verbs_include" => {
                 let item = item0(&body);
                 let verbs = verbs_of(item.get("result").filter(|r| r.is_object()));
-                let missing: Vec<&Value> = want.as_array().into_iter().flatten().filter(|v| !holds(&verbs, v)).collect();
+                let missing: Vec<&Value> = want
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter(|v| !holds(&verbs, v))
+                    .collect();
                 if !missing.is_empty() {
-                    let res = item.get("result").map_or_else(String::new, ToString::to_string);
+                    let res = item
+                        .get("result")
+                        .map_or_else(String::new, ToString::to_string);
                     bad.push(format!("docs verbs lack {missing:?}: {}", cut(&res, 160)));
                 }
             }
             "verbs_include" => {
                 let verbs = verbs_of(body.as_ref());
-                let missing: Vec<&Value> = want.as_array().into_iter().flatten().filter(|v| !holds(&verbs, v)).collect();
+                let missing: Vec<&Value> = want
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter(|v| !holds(&verbs, v))
+                    .collect();
                 if !missing.is_empty() {
                     bad.push(format!("verbs lack {missing:?}"));
                 }
@@ -214,7 +264,11 @@ pub fn check(step: &Value, reply: &Value) -> Vec<String> {
             "body_verbs" => {
                 // the verbs a reflect lists, exactly (none listed counts as [])
                 let verbs = verbs_of(body.as_ref());
-                let got = if verbs.is_object() || verbs.is_array() { sorted_names(&verbs) } else { vec![verbs.to_string()] };
+                let got = if verbs.is_object() || verbs.is_array() {
+                    sorted_names(&verbs)
+                } else {
+                    vec![verbs.to_string()]
+                };
                 let want_s = sorted_names(want);
                 if got != want_s {
                     bad.push(format!("verbs {got:?} != {want_s:?}: {t160}"));
@@ -223,13 +277,17 @@ pub fn check(step: &Value, reply: &Value) -> Vec<String> {
             "body_unknown" => {
                 // a reflect refused: the kernel's unknown answer, no side, no ids
                 if !is_unknown(&body_or_null, want.as_str().unwrap_or("")) {
-                    bad.push(format!("reflect is not the unknown answer for {want}: {t160}"));
+                    bad.push(format!(
+                        "reflect is not the unknown answer for {want}: {t160}"
+                    ));
                 }
             }
             "item0_unknown" => {
                 let item = item0(&body);
                 if !is_unknown(&item["result"], want.as_str().unwrap_or("")) {
-                    bad.push(format!("item0 is not the unknown answer for {want}: {t160}"));
+                    bad.push(format!(
+                        "item0 is not the unknown answer for {want}: {t160}"
+                    ));
                 }
             }
             "item0_not_allowed" => {
@@ -254,7 +312,10 @@ pub fn check(step: &Value, reply: &Value) -> Vec<String> {
                         bad.push(format!("{k} missing"));
                     }
                 } else if !got.is_some_and(|g| same(g, want)) {
-                    bad.push(format!("{k} {} != {want}", got.map_or_else(|| "missing".to_string(), ToString::to_string)));
+                    bad.push(format!(
+                        "{k} {} != {want}",
+                        got.map_or_else(|| "missing".to_string(), ToString::to_string)
+                    ));
                 }
             }
         }
@@ -268,10 +329,20 @@ fn state_of(run: &Value, cwd: &Path) -> PathBuf {
 }
 
 fn lacking(rel: &str, rec: &Value, fk: &str, fv: &Value) -> Option<String> {
-    let as_map = |base: &str| rec.get(base).filter(|v| crate::value::truthy(v)).cloned().unwrap_or_else(|| json!({}));
+    let as_map = |base: &str| {
+        rec.get(base)
+            .filter(|v| crate::value::truthy(v))
+            .cloned()
+            .unwrap_or_else(|| json!({}))
+    };
     if let Some(base) = fk.strip_suffix("_has") {
         let m = as_map(base);
-        let miss: Vec<&Value> = fv.as_array().into_iter().flatten().filter(|x| !holds(&m, x)).collect();
+        let miss: Vec<&Value> = fv
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|x| !holds(&m, x))
+            .collect();
         return (!miss.is_empty()).then(|| format!("{rel}: {base} lacks {miss:?}"));
     }
     if let Some(base) = fk.strip_suffix("_keys") {
@@ -283,7 +354,12 @@ fn lacking(rel: &str, rec: &Value, fk: &str, fv: &Value) -> Option<String> {
     if let Some(base) = fk.strip_suffix("_lacks") {
         // none of these keys (no line naming them)
         let m = as_map(base);
-        let held: Vec<&Value> = fv.as_array().into_iter().flatten().filter(|x| holds(&m, x)).collect();
+        let held: Vec<&Value> = fv
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|x| holds(&m, x))
+            .collect();
         return (!held.is_empty()).then(|| format!("{rel}: {base} names {held:?}"));
     }
     let got = rec.get(fk).cloned().unwrap_or(Value::Null);
@@ -291,12 +367,23 @@ fn lacking(rel: &str, rec: &Value, fk: &str, fv: &Value) -> Option<String> {
 }
 
 fn names_of(v: &Value) -> Vec<String> {
-    v.as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_string).collect()
+    v.as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .map(str::to_string)
+        .collect()
 }
 
 /// A run's `after_exit` checks: what is wrong on disk and in the exit.
 #[must_use]
-pub fn after(run: &Value, cwd: &Path, code: i32, stderr: &str, state: &mut Map<String, Value>) -> Vec<String> {
+pub fn after(
+    run: &Value,
+    cwd: &Path,
+    code: i32,
+    stderr: &str,
+    state: &mut Map<String, Value>,
+) -> Vec<String> {
     let store = state_of(run, cwd);
     let mut bad = Vec::new();
     let exp = run["after_exit"].as_object().cloned().unwrap_or_default();
@@ -304,16 +391,36 @@ pub fn after(run: &Value, cwd: &Path, code: i32, stderr: &str, state: &mut Map<S
         match key.as_str() {
             "exit_code" => {
                 if want.as_i64() != Some(i64::from(code)) {
-                    bad.push(format!("exit {code} != {want}; stderr: {}", tail(stderr, 300)));
+                    bad.push(format!(
+                        "exit {code} != {want}; stderr: {}",
+                        tail(stderr, 300)
+                    ));
                 }
             }
             "lock_released" => {
                 if store.join("lock.yaml").exists() == want.as_bool().unwrap_or(false) {
-                    bad.push(if want.as_bool().unwrap_or(false) { "lock.yaml left behind" } else { "lock.yaml missing" }.to_string());
+                    bad.push(
+                        if want.as_bool().unwrap_or(false) {
+                            "lock.yaml left behind"
+                        } else {
+                            "lock.yaml missing"
+                        }
+                        .to_string(),
+                    );
                 }
             }
-            "files_exist" => bad.extend(names_of(want).into_iter().filter(|p| !cwd.join(p).exists()).map(|p| format!("missing {p}"))),
-            "files_absent" => bad.extend(names_of(want).into_iter().filter(|p| cwd.join(p).exists()).map(|p| format!("unexpected {p}"))),
+            "files_exist" => bad.extend(
+                names_of(want)
+                    .into_iter()
+                    .filter(|p| !cwd.join(p).exists())
+                    .map(|p| format!("missing {p}")),
+            ),
+            "files_absent" => bad.extend(
+                names_of(want)
+                    .into_iter()
+                    .filter(|p| cwd.join(p).exists())
+                    .map(|p| format!("unexpected {p}")),
+            ),
             "store_has" => {
                 // THE MEMORY STORE: each spec must match at least one row (dotted keys).
                 let rows = match store_rows(&store) {
@@ -352,18 +459,21 @@ pub fn after(run: &Value, cwd: &Path, code: i32, stderr: &str, state: &mut Map<S
                 };
                 let at_least = want["at_least"].as_u64().unwrap_or(0) as usize;
                 if n < at_least {
-                    bad.push(format!("rows by {}: {n} < {at_least}", want["agent"].as_str().unwrap_or("")));
+                    bad.push(format!(
+                        "rows by {}: {n} < {at_least}",
+                        want["agent"].as_str().unwrap_or("")
+                    ));
                 }
             }
-            "no_kernel_rows" => {
-                match disk::kernel_rows_on_disk(&store) {
-                    Ok(n) if want.as_bool().unwrap_or(false) && n != 0 => {
-                        bad.push(format!("memory.db holds {n} kernel execution rows (the kernel's store is RAM)"));
-                    }
-                    Ok(_) => {}
-                    Err(e) => bad.push(format!("memory.db: {e}")),
+            "no_kernel_rows" => match disk::kernel_rows_on_disk(&store) {
+                Ok(n) if want.as_bool().unwrap_or(false) && n != 0 => {
+                    bad.push(format!(
+                        "memory.db holds {n} kernel execution rows (the kernel's store is RAM)"
+                    ));
                 }
-            }
+                Ok(_) => {}
+                Err(e) => bad.push(format!("memory.db: {e}")),
+            },
             "rows_grew" => {
                 let before = state.get("rows").and_then(Value::as_u64).unwrap_or(0);
                 match row_count(&store, None) {
@@ -440,7 +550,11 @@ pub async fn run_scenario(ctx: &Ctx) -> crate::Result<Outcome> {
     let nonce = nonce();
     let raw = serde_json::to_string(&disk::load_scenario(&ctx.dir)?)?.replace("$NONCE", &nonce);
     let sc: Value = serde_json::from_str(&raw)?;
-    println!("E15 · {}\n  binary: {}", sc["title"].as_str().unwrap_or("mcp"), binary.display());
+    println!(
+        "E15 · {}\n  binary: {}",
+        sc["title"].as_str().unwrap_or("mcp"),
+        binary.display()
+    );
 
     let tmp = oslayer::mkdtemp("e2e-mcp-")?;
     let home = match oslayer::throwaway_home() {
@@ -462,11 +576,20 @@ pub async fn run_scenario(ctx: &Ctx) -> crate::Result<Outcome> {
     }
     Ok(Outcome::of(
         failures.is_empty(),
-        if failures.is_empty() { "all runs green".to_string() } else { format!("{} failure(s)", failures.len()) },
+        if failures.is_empty() {
+            "all runs green".to_string()
+        } else {
+            format!("{} failure(s)", failures.len())
+        },
     ))
 }
 
-async fn scenario_runs(sc: &Value, binary: &Path, cwd: &Path, home: &Path) -> crate::Result<Vec<String>> {
+async fn scenario_runs(
+    sc: &Value,
+    binary: &Path,
+    cwd: &Path,
+    home: &Path,
+) -> crate::Result<Vec<String>> {
     let mut failures: Vec<String> = Vec::new();
     let mut state = Map::new();
     for (name, body) in sc["fixture"].as_object().into_iter().flatten() {
@@ -497,17 +620,30 @@ async fn scenario_runs(sc: &Value, binary: &Path, cwd: &Path, home: &Path) -> cr
             let sock = || session::channel(&state, "mcp.sock");
             wait_for(sock, &mut h).await;
             if !sock().exists() {
-                failures.push(format!("{name}/host: no MCP channel {} (host exit {:?})", sock().display(), h.try_wait().ok().flatten().map(client::exit_code)));
+                failures.push(format!(
+                    "{name}/host: no MCP channel {} (host exit {:?})",
+                    sock().display(),
+                    h.try_wait().ok().flatten().map(client::exit_code)
+                ));
             }
             host = Some(h);
         }
         let mut client = Client::spawn(binary, &argv, cwd, home)?;
         let vars = run["vars"].as_object().cloned().unwrap_or_default();
-        for (i, step) in run["steps"].as_array().into_iter().flatten().map(|s| with_vars(s, &vars)).enumerate() {
+        for (i, step) in run["steps"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|s| with_vars(s, &vars))
+            .enumerate()
+        {
             let label = step["call"]
                 .as_str()
                 .or_else(|| step["notify"].as_str())
-                .map_or_else(|| format!("tool {}", step["tool"].as_str().unwrap_or("None")), str::to_string);
+                .map_or_else(
+                    || format!("tool {}", step["tool"].as_str().unwrap_or("None")),
+                    str::to_string,
+                );
             let bad = match step_once(&mut client, &step).await {
                 Ok(Some(bad)) => bad,
                 Ok(None) => {
@@ -518,15 +654,34 @@ async fn scenario_runs(sc: &Value, binary: &Path, cwd: &Path, home: &Path) -> cr
                 Err(e) => vec![format!("Error: {e}")],
             };
             let mark = if bad.is_empty() { "✓" } else { "✕" };
-            println!("  {mark} {i:02} {label}{}", if bad.is_empty() { String::new() } else { format!("  — {}", bad.join(" · ")) });
-            failures.extend(bad.into_iter().map(|b| format!("{name}/{i:02} {label}: {b}")));
+            println!(
+                "  {mark} {i:02} {label}{}",
+                if bad.is_empty() {
+                    String::new()
+                } else {
+                    format!("  — {}", bad.join(" · "))
+                }
+            );
+            failures.extend(
+                bad.into_iter()
+                    .map(|b| format!("{name}/{i:02} {label}: {b}")),
+            );
         }
         let code = client.close(Duration::from_secs(30)).await;
         if let Some(mut h) = host {
             // the lock is still the host's: the client ran no kernel
-            let lock = disk::read_yaml(&state_of(run, cwd).join("lock.yaml")).unwrap_or_else(|_| json!({}));
-            if run["after_exit"]["lock_held_by_host"].as_bool().unwrap_or(false) && lock["pid"].as_u64() != h.id().map(u64::from) {
-                failures.push(format!("{name}/after: lock pid {} != host {:?}", lock["pid"], h.id()));
+            let lock = disk::read_yaml(&state_of(run, cwd).join("lock.yaml"))
+                .unwrap_or_else(|_| json!({}));
+            if run["after_exit"]["lock_held_by_host"]
+                .as_bool()
+                .unwrap_or(false)
+                && lock["pid"].as_u64() != h.id().map(u64::from)
+            {
+                failures.push(format!(
+                    "{name}/after: lock pid {} != host {:?}",
+                    lock["pid"],
+                    h.id()
+                ));
             }
             let hc = stop_host(&mut h).await;
             if hc != 0 {
@@ -534,7 +689,15 @@ async fn scenario_runs(sc: &Value, binary: &Path, cwd: &Path, home: &Path) -> cr
             }
         }
         let bad = after(run, cwd, code, &client.stderr(), &mut state);
-        println!("  {} after exit (code {code}){}", if bad.is_empty() { "✓" } else { "✕" }, if bad.is_empty() { String::new() } else { format!("  — {}", bad.join(" · ")) });
+        println!(
+            "  {} after exit (code {code}){}",
+            if bad.is_empty() { "✓" } else { "✕" },
+            if bad.is_empty() {
+                String::new()
+            } else {
+                format!("  — {}", bad.join(" · "))
+            }
+        );
         failures.extend(bad.into_iter().map(|b| format!("{name}/after: {b}")));
     }
     Ok(failures)
@@ -549,12 +712,19 @@ async fn step_once(client: &mut Client, step: &Value) -> crate::Result<Option<Ve
     let mut acked: Vec<String> = Vec::new();
     let reply = if let Some(tool) = step["tool"].as_str() {
         let args = step.get("args").cloned().unwrap_or_else(|| json!({}));
-        let reply = client.call("tools/call", Some(json!({"name": tool, "arguments": args}))).await?;
+        let reply = client
+            .call("tools/call", Some(json!({"name": tool, "arguments": args})))
+            .await?;
         let (reply, ack) = settled_reply(client, tool, reply).await?;
         acked = ack;
         reply
     } else {
-        client.call(step["call"].as_str().unwrap_or(""), step.get("params").cloned()).await?
+        client
+            .call(
+                step["call"].as_str().unwrap_or(""),
+                step.get("params").cloned(),
+            )
+            .await?
     };
     acked.extend(check(step, &reply));
     Ok(Some(acked))
@@ -572,7 +742,8 @@ mod tests {
     fn expectations_read_the_settled_reply() {
         let step = json!({"tool": "send", "expect": {
             "is_error": false, "item0.status": "completed", "text_contains": "hello", "item0_verbs_include": ["list"]}});
-        let body = json!([{"status": "completed", "result": {"verbs": {"list": 1}, "text": "hello"}}]);
+        let body =
+            json!([{"status": "completed", "result": {"verbs": {"list": 1}, "text": "hello"}}]);
         assert!(check(&step, &tool_reply(&body.to_string(), false)).is_empty());
         let bad = check(&step, &tool_reply("[]", true));
         assert_eq!(bad.len(), 4, "{bad:?}");
@@ -580,27 +751,39 @@ mod tests {
 
     #[test]
     fn the_refusals_and_a_plain_path() {
-        let step = json!({"tool": "send", "expect": {"item0_not_allowed": "delete", "is_error": true}});
+        let step =
+            json!({"tool": "send", "expect": {"item0_not_allowed": "delete", "is_error": true}});
         let body = json!([{"result": {"reason": "not_allowed", "arg": "delete", "hint": "h"}}]);
         assert!(check(&step, &tool_reply(&body.to_string(), true)).is_empty());
         let step = json!({"call": "initialize", "expect": {"result.protocolVersion": "2025-11-25", "result.capabilities.tools": "present", "error.code": -32601}});
         let r = json!({"result": {"protocolVersion": "2025-11-25", "capabilities": {"tools": {}}}});
-        assert_eq!(check(&step, &r), vec!["error.code missing != -32601".to_string()]);
+        assert_eq!(
+            check(&step, &r),
+            vec!["error.code missing != -32601".to_string()]
+        );
     }
 
     #[test]
     fn record_checks_read_a_line_set() {
-        let rec = json!({"handler_module": "web_mcp.tools", "can": {"canvas_root": {}, "user": {}}});
-        assert_eq!(lacking("r", &rec, "can_keys", &json!(["user", "canvas_root"])), None);
+        let rec =
+            json!({"handler_module": "web_mcp.tools", "can": {"canvas_root": {}, "user": {}}});
+        assert_eq!(
+            lacking("r", &rec, "can_keys", &json!(["user", "canvas_root"])),
+            None
+        );
         assert!(lacking("r", &rec, "can_keys", &json!(["user"])).is_some());
         assert_eq!(lacking("r", &rec, "can_lacks", &json!(["mcp"])), None);
         assert!(lacking("r", &rec, "can_has", &json!(["mcp"])).is_some());
-        assert_eq!(lacking("r", &rec, "handler_module", &json!("web_mcp.tools")), None);
+        assert_eq!(
+            lacking("r", &rec, "handler_module", &json!("web_mcp.tools")),
+            None
+        );
     }
 
     #[test]
     fn vars_pick_this_os_and_keep_a_list_whole() {
-        let vars = json!({"c": {"posix": "pwd", "nt": "cmd"}, "a": {"posix": [], "nt": ["/c", "cd"]}});
+        let vars =
+            json!({"c": {"posix": "pwd", "nt": "cmd"}, "a": {"posix": [], "nt": ["/c", "cd"]}});
         let step = json!({"command": "{c}", "args": "{a}", "t": "run {c}"});
         let out = with_vars(&step, vars.as_object().unwrap());
         assert_eq!(out, json!({"command": "pwd", "args": [], "t": "run pwd"}));

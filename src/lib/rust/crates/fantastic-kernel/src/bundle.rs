@@ -71,7 +71,11 @@ pub trait Bundle: sealed::Sealed + Send + Sync {
     fn verbs(&self) -> &'static [crate::verbs::Verb];
 
     /// The verbs this agent carries beside the builtin ones, built at runtime.
-    fn dynamic_verbs(&self, agent: &crate::agent::Agent, kernel: &crate::Kernel) -> Vec<crate::verbs::DynVerb>;
+    fn dynamic_verbs(
+        &self,
+        agent: &crate::agent::Agent,
+        kernel: &crate::Kernel,
+    ) -> Vec<crate::verbs::DynVerb>;
 
     /// The record the bundle's agents carry, declared.
     fn record(&self) -> &'static crate::verbs::RecordDecl;
@@ -203,7 +207,11 @@ impl<T: Handler> Bundle for T {
     fn verbs(&self) -> &'static [crate::verbs::Verb] {
         Handler::verbs(self)
     }
-    fn dynamic_verbs(&self, agent: &crate::agent::Agent, kernel: &crate::Kernel) -> Vec<crate::verbs::DynVerb> {
+    fn dynamic_verbs(
+        &self,
+        agent: &crate::agent::Agent,
+        kernel: &crate::Kernel,
+    ) -> Vec<crate::verbs::DynVerb> {
         Handler::dynamic_verbs(self, agent, kernel)
     }
     fn record(&self) -> &'static crate::verbs::RecordDecl {
@@ -239,17 +247,12 @@ impl<T: Handler> Bundle for T {
         // built at runtime for it) judge the call; the handler gets a typed `Call` or
         // the call never reaches it.
         let Some(agent) = kernel.agents.get(agent_id).map(|e| Arc::clone(&e)) else {
-            return Ok((
-                Some(crate::refusal::unknown_agent(agent_id.as_str())),
-                None,
-            ));
+            return Ok((Some(crate::refusal::unknown_agent(agent_id.as_str())), None));
         };
         let dynamic = Handler::dynamic_verbs(self, &agent, kernel);
         match <T::Call as Parse>::parse_shared(&agent_id.0, header, &dynamic) {
             Err(refused) => Ok((Some(refused), None)),
-            Ok(call) => {
-                Handler::handle_binary(self, agent_id, call, body, kernel).await
-            }
+            Ok(call) => Handler::handle_binary(self, agent_id, call, body, kernel).await,
         }
     }
     async fn on_delete(&self, agent_id: &AgentId, kernel: &Arc<Kernel>) -> Result<(), BundleError> {
@@ -384,7 +387,11 @@ pub trait Handler: Send + Sync + 'static {
     /// verb's and checked by the same engine. `reflect` renders them with
     /// the builtin ones. `kernel` is the agent's own: what the agent's running program
     /// declared lives there. A bundle that does not implement it carries none.
-    fn dynamic_verbs(&self, agent: &crate::agent::Agent, kernel: &crate::Kernel) -> Vec<crate::verbs::DynVerb> {
+    fn dynamic_verbs(
+        &self,
+        agent: &crate::agent::Agent,
+        kernel: &crate::Kernel,
+    ) -> Vec<crate::verbs::DynVerb> {
         let _ = (agent, kernel);
         Vec::new()
     }
@@ -655,9 +662,7 @@ impl BundleRegistry {
         let record = match spec.get("record") {
             None | Some(Value::Null) => Value::Object(serde_json::Map::new()),
             Some(r @ Value::Object(_)) => r.clone(),
-            Some(_) => {
-                return Err(crate::refusal::text("meta_bundle.record", &[]))
-            }
+            Some(_) => return Err(crate::refusal::text("meta_bundle.record", &[])),
         };
         let Some(handler) = self.handler_of(base) else {
             return Err(crate::refusal::text(
@@ -707,7 +712,9 @@ impl BundleRegistry {
             .and_then(Value::as_str)
             .map(str::trim)
             .filter(|s| !s.is_empty())
-            .ok_or_else(|| crate::refusal::text("meta_bundle.sentence_required", &[("name", name)]))?;
+            .ok_or_else(|| {
+                crate::refusal::text("meta_bundle.sentence_required", &[("name", name)])
+            })?;
         let row = serde_json::json!({"name": name, "handler_module": name});
         let row = self
             .meta_row(name, base, sentence, &spec, row)

@@ -205,11 +205,7 @@ impl Handler for WebBundle {
         Ok(serve(agent_id, call, kernel).await?.0)
     }
 
-    async fn on_delete(
-        &self,
-        agent_id: &AgentId,
-        kernel: &Arc<Kernel>,
-    ) -> Result<(), BundleError> {
+    async fn on_delete(&self, agent_id: &AgentId, kernel: &Arc<Kernel>) -> Result<(), BundleError> {
         stop_reply(agent_id, kernel).await;
         request::forget(kernel, agent_id);
         Ok(())
@@ -233,7 +229,11 @@ async fn reflect_reply(agent_id: &AgentId, kernel: &Arc<Kernel>) -> Value {
         let servers = servers(kernel);
         let handle = servers.lock();
         match handle.get(agent_id) {
-            Some(h) => (true, Some(Arc::clone(&h.table)), h.task.is_some().then_some(h.port)),
+            Some(h) => (
+                true,
+                Some(Arc::clone(&h.table)),
+                h.task.is_some().then_some(h.port),
+            ),
             None => (false, None, None),
         }
     };
@@ -249,10 +249,7 @@ async fn reflect_reply(agent_id: &AgentId, kernel: &Arc<Kernel>) -> Value {
     }
     let mut out = Map::new();
     out.insert("id".into(), json!(agent_id.as_str()));
-    out.insert(
-        "sentence".into(),
-        json!(MAN),
-    );
+    out.insert("sentence".into(), json!(MAN));
     out.insert("port".into(), port.map_or(Value::Null, |p| json!(p)));
     let rec = read_rec(agent_id, kernel);
     out.insert("host".into(), json!(origin::effective_host(&rec)));
@@ -309,7 +306,11 @@ async fn reflect_reply(agent_id: &AgentId, kernel: &Arc<Kernel>) -> Value {
                 out.insert("request_credentials".into(), refs);
                 k.settle_deferred(
                     d.pid(),
-                    fantastic_kernel::Outcome::new(Some(d.pid()), fantastic_kernel::Status::Completed, Value::Object(out)),
+                    fantastic_kernel::Outcome::new(
+                        Some(d.pid()),
+                        fantastic_kernel::Status::Completed,
+                        Value::Object(out),
+                    ),
                 );
             })
         }),
@@ -369,7 +370,10 @@ fn browser_reachable(web_id: &AgentId, kernel: &Kernel) -> Vec<String> {
 /// The client sink a web record names (`sink`); `cli` when it names none.
 #[must_use]
 pub fn sink_of(rec: &Map<String, Value>) -> String {
-    rec.get("sink").and_then(Value::as_str).unwrap_or(DEFAULT_SINK).to_string()
+    rec.get("sink")
+        .and_then(Value::as_str)
+        .unwrap_or(DEFAULT_SINK)
+        .to_string()
 }
 
 /// The client sink of a web record that names none.
@@ -412,7 +416,8 @@ Set port on create_agent or via update_agent."
         inherited: fantastic_kernel::Inherited::capture(),
     };
     // Mount all child surfaces BEFORE the listener starts accepting.
-    let children: Vec<AgentId> = kernel.resolve_target(agent_id.as_str())
+    let children: Vec<AgentId> = kernel
+        .resolve_target(agent_id.as_str())
         .map(|e| e.child_ids())
         .unwrap_or_default();
     // A BOOT THAT IS A CALL defers: its settle comes once every child is mounted and
@@ -432,7 +437,11 @@ Set port on create_agent or via update_agent."
         deferred,
     })
     .await;
-    Ok(if direct { json!({"running": true}) } else { Value::Null })
+    Ok(if direct {
+        json!({"running": true})
+    } else {
+        Value::Null
+    })
 }
 
 /// A boot on its way to serving: the children still to mount, and where its answer goes.
@@ -453,18 +462,26 @@ impl Booting {
     fn end(self, r: Result<Value, String>) {
         match (self.deferred, r) {
             (Some(d), Ok(reply)) => {
-                self.kernel
-                    .settle_deferred(d.pid(), fantastic_kernel::Outcome::of_reply(Some(d.pid()), reply));
+                self.kernel.settle_deferred(
+                    d.pid(),
+                    fantastic_kernel::Outcome::of_reply(Some(d.pid()), reply),
+                );
             }
             (Some(d), Err(reason)) => {
                 let raised = json!({"error": format!("RuntimeError: {reason}"), "raised": true});
                 self.kernel.settle_deferred(
                     d.pid(),
-                    fantastic_kernel::Outcome::new(Some(d.pid()), fantastic_kernel::Status::Failed, raised),
+                    fantastic_kernel::Outcome::new(
+                        Some(d.pid()),
+                        fantastic_kernel::Status::Failed,
+                        raised,
+                    ),
                 );
             }
             (None, Ok(_)) => {}
-            (None, Err(reason)) => fantastic_kernel::elog!("webapp {} boot: RuntimeError: {reason}", self.agent_id),
+            (None, Err(reason)) => {
+                fantastic_kernel::elog!("webapp {} boot: RuntimeError: {reason}", self.agent_id)
+            }
         }
     }
 }
@@ -486,7 +503,10 @@ fn mount_all(mut b: Booting) -> std::pin::Pin<Box<dyn std::future::Future<Output
                 kernel
                     .write_own(&id, patch, move |written| async move {
                         if fantastic_kernel::is_refused(&written) {
-                            fantastic_kernel::elog!("webapp {} :{port} its port was not recorded: {written}", b.agent_id);
+                            fantastic_kernel::elog!(
+                                "webapp {} :{port} its port was not recorded: {written}",
+                                b.agent_id
+                            );
                         }
                         announce_and_end(b, port).await;
                     })
@@ -647,7 +667,11 @@ fn as_own_reply(out: fantastic_kernel::Outcome) -> fantastic_kernel::Outcome {
 /// `get_routes` is a call (#795): the verb defers, and its settle mounts the child.
 async fn mount_reply(agent_id: &AgentId, child_id: &str, kernel: &Arc<Kernel>) -> Value {
     let child = AgentId::from(child_id);
-    let Some(table) = servers(kernel).lock().get(agent_id).map(|h| Arc::clone(&h.table)) else {
+    let Some(table) = servers(kernel)
+        .lock()
+        .get(agent_id)
+        .map(|h| Arc::clone(&h.table))
+    else {
         return json!({"error": "web.mount: not running"});
     };
     let d = match kernel.defer() {
@@ -662,7 +686,10 @@ async fn mount_reply(agent_id: &AgentId, child_id: &str, kernel: &Arc<Kernel>) -
             Err(reason) => json!({"error": reason}),
             Ok(()) => json!({"mounted": t.read().await.paths_for(&child)}),
         };
-        k.settle_deferred(d.pid(), fantastic_kernel::Outcome::of_reply(Some(d.pid()), reply));
+        k.settle_deferred(
+            d.pid(),
+            fantastic_kernel::Outcome::of_reply(Some(d.pid()), reply),
+        );
     })
     .await;
     Value::Null
@@ -671,7 +698,11 @@ async fn mount_reply(agent_id: &AgentId, child_id: &str, kernel: &Arc<Kernel>) -
 /// Remove every route belonging to the named child.
 async fn unmount_reply(agent_id: &AgentId, child_id: &str, kernel: &Kernel) -> Value {
     let child = AgentId::from(child_id);
-    let Some(table) = servers(kernel).lock().get(agent_id).map(|h| Arc::clone(&h.table)) else {
+    let Some(table) = servers(kernel)
+        .lock()
+        .get(agent_id)
+        .map(|h| Arc::clone(&h.table))
+    else {
         return json!({"error": "web.unmount: not running"});
     };
     table.write().await.unmount(&child);
@@ -716,12 +747,15 @@ async fn mount_surface<F, Fut>(
 fn read_port(agent_id: &AgentId, kernel: &Kernel) -> Option<u16> {
     let agent = kernel.resolve_target(agent_id.as_str())?;
     let meta = agent.record().meta;
-    meta.get("port")?.as_u64().and_then(|n| u16::try_from(n).ok())
+    meta.get("port")?
+        .as_u64()
+        .and_then(|n| u16::try_from(n).ok())
 }
 
 /// The agent's record meta.
 pub(crate) fn read_rec(agent_id: &AgentId, kernel: &Kernel) -> Map<String, Value> {
-    kernel.resolve_target(agent_id.as_str())
+    kernel
+        .resolve_target(agent_id.as_str())
         .map(|e| e.record().meta.clone())
         .unwrap_or_default()
 }

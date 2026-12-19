@@ -36,18 +36,18 @@
 
 use async_trait::async_trait;
 use fantastic_ai::credentials::KeySource;
+use fantastic_ai::declared::metered;
 use fantastic_ai::provider::{
     stream_idle_of, within, Provider, ProviderError, ProviderEvent, ProviderReport, ProviderStream,
     ReportCell, Unconfigured,
 };
-use fantastic_ai::declared::metered;
 use fantastic_ai::record::{effort_of, Credentials, Effort, ProviderRecord};
 use fantastic_ai::{agent_loop::BackendConfig, helpers, verbs};
 use fantastic_bundle::py_repr_value;
 use fantastic_kernel::bundle::{BundleError, Handler, Reply};
-use schemars::JsonSchema;
 use fantastic_kernel::{AgentId, Kernel, TaskId};
 use futures_util::StreamExt;
+use schemars::JsonSchema;
 use serde_json::{json, Map, Value};
 use std::collections::HashMap;
 use std::collections::VecDeque;
@@ -139,7 +139,12 @@ fn build_client() -> Result<reqwest::Client, String> {
 /// request and rides that request's headers.
 fn get_or_build_client(kernel: &Kernel, self_id: &AgentId) -> Result<Arc<reqwest::Client>, String> {
     let clients = http_clients(kernel);
-    if let Some(c) = clients.lock().expect("http clients poisoned").get(self_id).cloned() {
+    if let Some(c) = clients
+        .lock()
+        .expect("http clients poisoned")
+        .get(self_id)
+        .cloned()
+    {
         return Ok(c);
     }
     let client = Arc::new(build_client()?);
@@ -151,7 +156,10 @@ fn get_or_build_client(kernel: &Kernel, self_id: &AgentId) -> Result<Arc<reqwest
 }
 
 fn drop_cached_client(kernel: &Kernel, self_id: &AgentId) {
-    http_clients(kernel).lock().expect("http clients poisoned").remove(self_id);
+    http_clients(kernel)
+        .lock()
+        .expect("http clients poisoned")
+        .remove(self_id);
 }
 
 // ── plain messages → Responses translation ──────────────────────────
@@ -297,7 +305,10 @@ impl Provider for ResponsesProvider {
         }
         // THE EFFORT (#965): the API's reasoning effort, whose levels end at `high`
         if let Some(e) = self.effort {
-            body.insert("reasoning".into(), json!({"effort": e.at_most(Effort::High).name()}));
+            body.insert(
+                "reasoning".into(),
+                json!({"effort": e.at_most(Effort::High).name()}),
+            );
         }
         for (k, v) in &self.sampling {
             body.insert(k.clone(), v.clone());
@@ -315,7 +326,8 @@ impl Provider for ResponsesProvider {
 
         let mut attempt: u32 = 0;
         let resp = loop {
-            let client = get_or_build_client(&self.kernel, &self.self_id).map_err(ProviderError::raised)?;
+            let client =
+                get_or_build_client(&self.kernel, &self.self_id).map_err(ProviderError::raised)?;
             let req = client
                 .post(&self.endpoint)
                 .header(reqwest::header::AUTHORIZATION, auth.clone())
@@ -581,20 +593,29 @@ fn decode_sse_line(st: &mut SseState, line: &str) -> Result<Vec<ProviderEvent>, 
                 .cloned()
                 .unwrap_or(Value::Null);
             return Err(ProviderError::in_stream(
-                format!("responses stream failed: {}", fantastic_ai::helpers::shown(&err)),
+                format!(
+                    "responses stream failed: {}",
+                    fantastic_ai::helpers::shown(&err)
+                ),
                 fantastic_ai::provider::in_stream_kind(&err),
             ));
         }
         "error" => {
             // The event's own `code`, else the nested error's `code` or `type`.
             let top = obj.get("code").and_then(Value::as_str).unwrap_or("");
-            let code = if fantastic_ai::provider::in_stream_class(top) == fantastic_ai::provider::ErrorClass::Pass {
-                obj.get("error").map_or(top, fantastic_ai::provider::in_stream_kind)
+            let code = if fantastic_ai::provider::in_stream_class(top)
+                == fantastic_ai::provider::ErrorClass::Pass
+            {
+                obj.get("error")
+                    .map_or(top, fantastic_ai::provider::in_stream_kind)
             } else {
                 top
             };
             return Err(ProviderError::in_stream(
-                format!("responses stream error: {}", fantastic_ai::helpers::shown(&obj)),
+                format!(
+                    "responses stream error: {}",
+                    fantastic_ai::helpers::shown(&obj)
+                ),
                 code,
             ));
         }
@@ -636,12 +657,7 @@ fn consume_sse(
     endpoint: String,
 ) -> ProviderStream {
     let inner = resp.bytes_stream();
-    let init = (
-        inner,
-        st,
-        VecDeque::new(),
-        false,
-    );
+    let init = (inner, st, VecDeque::new(), false);
     Box::pin(futures_util::stream::unfold(
         init,
         move |(mut inner, mut st, mut pending, mut finished)| {
@@ -748,7 +764,6 @@ pub struct ResponsesRecord {
     pub provider: ProviderRecord,
 }
 
-
 fantastic_kernel::record!(texts: crate::SCHEMA_TEXTS; ResponsesRecord);
 
 /// The OpenAI Responses-API backend bundle.
@@ -788,14 +803,24 @@ impl Handler for ResponsesBundle {
         // `usage` is this agent's counts; every other verb is a provider verb
         let call = match call.provider() {
             Ok(call) => call,
-            Err(a) => return Ok(Some(fantastic_ai::usage::reply(kernel, agent_id.as_str(), BACKEND, a.reset == Some(true)))),
+            Err(a) => {
+                return Ok(Some(fantastic_ai::usage::reply(
+                    kernel,
+                    agent_id.as_str(),
+                    BACKEND,
+                    a.reset == Some(true),
+                )))
+            }
         };
         // THE PROVIDER VERBS (`complete`, `models`, `set_default_model`): an AI chat completes here
         fantastic_ai::remote_provider::handle(
             agent_id,
             call,
             kernel,
-            Some(fantastic_ai::remote_provider::Keys { backend: BACKEND, required: true }),
+            Some(fantastic_ai::remote_provider::Keys {
+                backend: BACKEND,
+                required: true,
+            }),
             None,
             {
                 let (id, k) = (agent_id.clone(), Arc::clone(kernel));
@@ -830,7 +855,14 @@ impl Handler for ResponsesBundle {
     ) -> Result<(Reply, Option<fantastic_kernel::outcome::Blob>), BundleError> {
         if let metered::Call::Complete(a) = &call {
             let image = a.image.as_ref();
-            if let Some(r) = fantastic_ai::image_bytes::on_binary(kernel, agent_id.as_str(), BACKEND, &a.rid, image, body) {
+            if let Some(r) = fantastic_ai::image_bytes::on_binary(
+                kernel,
+                agent_id.as_str(),
+                BACKEND,
+                &a.rid,
+                image,
+                body,
+            ) {
                 return Ok((Some(r), None));
             }
         }
@@ -926,12 +958,7 @@ const OWNED_KEYS: [&str; 7] = [
 
 /// `reflect` with no extra fields.
 fn reflect_reply(agent_id: &AgentId, kernel: &Kernel) -> Value {
-    Value::Object(verbs::reflect_base(
-        agent_id,
-        kernel,
-        MAN,
-        CFG.model_window,
-    ))
+    Value::Object(verbs::reflect_base(agent_id, kernel, MAN, CFG.model_window))
 }
 
 #[cfg(test)]

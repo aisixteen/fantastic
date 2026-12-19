@@ -26,7 +26,10 @@ pub const DONE: &str = "end your run by calling done — emit {\"name\":\"done\"
 /// An `E2E_WINDOW` that is not a number.
 pub fn window() -> Result<u64> {
     match std::env::var("E2E_WINDOW") {
-        Ok(v) if !v.is_empty() => v.trim().parse().map_err(|_| format!("E2E_WINDOW={v:?} is not a number").into()),
+        Ok(v) if !v.is_empty() => v
+            .trim()
+            .parse()
+            .map_err(|_| format!("E2E_WINDOW={v:?} is not a number").into()),
         _ => Ok(32_000),
     }
 }
@@ -51,7 +54,14 @@ pub async fn files(k: &HostKernel) -> Result<()> {
             return Err(format!("create {id}: {r}").into());
         }
     }
-    human(k, HumanOpts { ai: Vec::new(), ..HumanOpts::default() }).await?;
+    human(
+        k,
+        HumanOpts {
+            ai: Vec::new(),
+            ..HumanOpts::default()
+        },
+    )
+    .await?;
     Ok(())
 }
 
@@ -73,7 +83,12 @@ pub struct AgentOpts {
 ///
 /// # Errors
 /// As [`connect`].
-pub async fn agent(k: &HostKernel, bk: &super::backends::Backend, aid: &str, o: AgentOpts) -> Result<Connected> {
+pub async fn agent(
+    k: &HostKernel,
+    bk: &super::backends::Backend,
+    aid: &str,
+    o: AgentOpts,
+) -> Result<Connected> {
     let w = match o.window {
         Some(w) => w,
         None => window()?,
@@ -85,14 +100,22 @@ pub async fn agent(k: &HostKernel, bk: &super::backends::Backend, aid: &str, o: 
     let mut record = Map::new();
     record.insert("context_window".into(), json!(w));
     record.insert("num_ctx".into(), json!(w));
-    record.insert("context_strategy".into(), json!(o.strategy.unwrap_or_else(|| "fold".into())));
+    record.insert(
+        "context_strategy".into(),
+        json!(o.strategy.unwrap_or_else(|| "fold".into())),
+    );
     record.insert("context_async".into(), json!(true));
     record.insert("context_titles".into(), json!(true));
     record.extend(o.record);
     let conn = connect(
         k,
         bk,
-        ConnectOpts { can, agent_id: Some(aid.into()), limits: Some(Limits::from_env()?), record },
+        ConnectOpts {
+            can,
+            agent_id: Some(aid.into()),
+            limits: Some(Limits::from_env()?),
+            record,
+        },
     )
     .await?;
     human_line(k, aid, None).await?;
@@ -134,7 +157,18 @@ pub fn answers(rows: &[Value], since: usize) -> String {
     rows.iter()
         .skip(since)
         .filter(|r| r["role"] == "assistant")
-        .map(|r| r["content"].as_str().map_or_else(|| if r["content"].is_null() { String::new() } else { r["content"].to_string() }, str::to_string))
+        .map(|r| {
+            r["content"].as_str().map_or_else(
+                || {
+                    if r["content"].is_null() {
+                        String::new()
+                    } else {
+                        r["content"].to_string()
+                    }
+                },
+                str::to_string,
+            )
+        })
         .collect::<Vec<_>>()
         .join(" ")
 }
@@ -144,7 +178,11 @@ pub fn answers(rows: &[Value], since: usize) -> String {
 pub fn reads(rows: &[Value], path_prefix: &str) -> Vec<String> {
     ctx_score::calls_made(rows, Some("notes"), Some("read"))
         .into_iter()
-        .map(|c| c.payload["path"].as_str().map_or_else(String::new, str::to_string))
+        .map(|c| {
+            c.payload["path"]
+                .as_str()
+                .map_or_else(String::new, str::to_string)
+        })
         .filter(|p| p.starts_with(path_prefix))
         .collect()
 }
@@ -156,7 +194,14 @@ pub fn reads(rows: &[Value], path_prefix: &str) -> Vec<String> {
 /// A prefix that is not a pattern.
 pub fn seen(rows: &[Value], path_prefix: &str) -> Result<BTreeSet<String>> {
     let re = Regex::new(&format!(r"{}[\w.]+\.txt", regex::escape(path_prefix)))?;
-    Ok(ctx_score::reply_blocks(rows, "notes", "read").iter().flat_map(|b| re.find_iter(b).map(|m| m.as_str().to_string()).collect::<Vec<_>>()).collect())
+    Ok(ctx_score::reply_blocks(rows, "notes", "read")
+        .iter()
+        .flat_map(|b| {
+            re.find_iter(b)
+                .map(|m| m.as_str().to_string())
+                .collect::<Vec<_>>()
+        })
+        .collect())
 }
 
 /// `context_status` of `aid`.
@@ -193,10 +238,27 @@ mod tests {
             json!({"role": "user", "content": "[reply to 1 · notes read · \"x\"]\norigin: filler_1.txt\nbody\n\n[reply to 2 · notes read]\nfiller_2.txt cut"}),
             json!({"role": "assistant", "content": format!("b {}{}", read("other.txt"), read("filler_2.txt"))}),
         ];
-        assert_eq!(answers(&rows, 0), format!("a {} b {}{}", read("filler_1.txt"), read("other.txt"), read("filler_2.txt")));
-        assert_eq!(answers(&rows, 3), format!("b {}{}", read("other.txt"), read("filler_2.txt")));
+        assert_eq!(
+            answers(&rows, 0),
+            format!(
+                "a {} b {}{}",
+                read("filler_1.txt"),
+                read("other.txt"),
+                read("filler_2.txt")
+            )
+        );
+        assert_eq!(
+            answers(&rows, 3),
+            format!("b {}{}", read("other.txt"), read("filler_2.txt"))
+        );
         assert_eq!(reads(&rows, "filler_"), ["filler_1.txt", "filler_2.txt"]);
-        assert_eq!(seen(&rows, "filler_").unwrap().into_iter().collect::<Vec<_>>(), ["filler_1.txt", "filler_2.txt"]);
+        assert_eq!(
+            seen(&rows, "filler_")
+                .unwrap()
+                .into_iter()
+                .collect::<Vec<_>>(),
+            ["filler_1.txt", "filler_2.txt"]
+        );
         assert!(seen(&rows[..2], "filler_").unwrap().is_empty());
     }
 

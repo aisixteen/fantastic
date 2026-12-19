@@ -48,20 +48,56 @@ async fn body(rig: &Rig, bk: &Backend, limits: &Limits) -> Result<Outcome> {
     let mut can = Map::new();
     can.insert("notes".into(), lines::all());
     can.insert("kernel_store".into(), lines::all());
-    let mut conn = connect(k, bk, ConnectOpts { can, limits: Some(limits.clone()), ..ConnectOpts::default() }).await?;
-    let capped = drive(k, &mut conn, TASK, DriveOpts { client_id: "selfdone", via: None }).await?;
+    let mut conn = connect(
+        k,
+        bk,
+        ConnectOpts {
+            can,
+            limits: Some(limits.clone()),
+            ..ConnectOpts::default()
+        },
+    )
+    .await?;
+    let capped = drive(
+        k,
+        &mut conn,
+        TASK,
+        DriveOpts {
+            client_id: "selfdone",
+            via: None,
+        },
+    )
+    .await?;
     conn.close();
 
     let content = rig.read("status.md").unwrap_or_default();
     let stored = content.trim() == "status: done";
     let stopped = !CUT.iter().any(|m| capped.contains(m));
-    println!("\n  file written        : {}", if stored { "OK".to_string() } else { format!("NO ({content:?})") });
-    println!("  stopped by itself  : {}", if stopped { "OK".to_string() } else { format!("NO ({capped})") });
+    println!(
+        "\n  file written        : {}",
+        if stored {
+            "OK".to_string()
+        } else {
+            format!("NO ({content:?})")
+        }
+    );
+    println!(
+        "  stopped by itself  : {}",
+        if stopped {
+            "OK".to_string()
+        } else {
+            format!("NO ({capped})")
+        }
+    );
     let ok = stored && stopped;
     let note = if ok {
         "did the work, then stopped — no nudge".to_string()
     } else {
-        format!("stored={} end={}", py_bool(stored), if capped.is_empty() { "clean" } else { &capped })
+        format!(
+            "stored={} end={}",
+            py_bool(stored),
+            if capped.is_empty() { "clean" } else { &capped }
+        )
     };
     Ok(Outcome::of(ok, note))
 }

@@ -121,7 +121,10 @@ impl BuildOpts {
     /// A bound variable that is not a number.
     pub fn from_env() -> Result<Self> {
         let canary_wait = match std::env::var("CANARY_WAIT") {
-            Ok(v) => v.trim().parse::<f64>().map_err(|_| format!("CANARY_WAIT={v:?} is not a number"))?,
+            Ok(v) => v
+                .trim()
+                .parse::<f64>()
+                .map_err(|_| format!("CANARY_WAIT={v:?} is not a number"))?,
             Err(_) => 180.0,
         };
         Ok(Self {
@@ -151,8 +154,12 @@ impl BuildOpts {
 pub async fn discover_command_runner(k: &HostKernel) -> Result<(String, Vec<String>)> {
     for aid in wire::agent_ids(k).await? {
         let r = wire::record(k, &aid).await?;
-        let allowed: Vec<String> =
-            r["allowed"].as_array().into_iter().flatten().filter_map(|v| v.as_str().map(str::to_string)).collect();
+        let allowed: Vec<String> = r["allowed"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|v| v.as_str().map(str::to_string))
+            .collect();
         if !allowed.is_empty() {
             return Ok((aid, allowed));
         }
@@ -170,7 +177,12 @@ pub async fn discover_command_runner(k: &HostKernel) -> Result<(String, Vec<Stri
 ///
 /// # Errors
 /// No interpreter, or a refused create.
-pub async fn wire_executor_leg(k: &HostKernel, work: &Path, agent_id: &str, interpreter: Option<&str>) -> Result<String> {
+pub async fn wire_executor_leg(
+    k: &HostKernel,
+    work: &Path,
+    agent_id: &str,
+    interpreter: Option<&str>,
+) -> Result<String> {
     let interp = match interpreter {
         Some(i) => i.to_string(),
         None => crate::pyexec::python()?.display().to_string(),
@@ -205,8 +217,13 @@ pub async fn wire_executor_leg(k: &HostKernel, work: &Path, agent_id: &str, inte
 /// the model's program does.
 #[must_use]
 pub fn disk_total(work: &Path) -> i64 {
-    let Ok(rd) = std::fs::read_dir(work.join("readings")) else { return 0 };
-    rd.flatten().filter_map(|e| std::fs::read_to_string(e.path()).ok()).filter_map(|t| t.trim().parse::<i64>().ok()).sum()
+    let Ok(rd) = std::fs::read_dir(work.join("readings")) else {
+        return 0;
+    };
+    rd.flatten()
+        .filter_map(|e| std::fs::read_to_string(e.path()).ok())
+        .filter_map(|t| t.trim().parse::<i64>().ok())
+        .sum()
 }
 
 /// The runner's most recent job that exited 0, carrying its own `command`/`args`.
@@ -219,7 +236,10 @@ pub fn disk_total(work: &Path) -> i64 {
 #[must_use]
 pub fn last_successful_job(jobs: &[Value]) -> Option<Value> {
     let mut best: Option<&Value> = None;
-    for j in jobs.iter().filter(|j| j["exit_code"] == json!(0) && crate::value::truthy(&j["command"])) {
+    for j in jobs
+        .iter()
+        .filter(|j| j["exit_code"] == json!(0) && crate::value::truthy(&j["command"]))
+    {
         let at = |v: &Value| v["started_at"].as_f64().unwrap_or(0.0);
         if best.is_none_or(|b| at(j) > at(b)) {
             best = Some(j);
@@ -243,7 +263,13 @@ pub async fn discover_exec_agents(k: &HostKernel) -> Result<Vec<String>> {
     let mut out = Vec::new();
     for aid in wire::agent_ids(k).await? {
         let rec = wire::record(k, &aid).await?;
-        if rec["handler_module"].as_str().unwrap_or("").split('.').next() == Some("exec_bridge") {
+        if rec["handler_module"]
+            .as_str()
+            .unwrap_or("")
+            .split('.')
+            .next()
+            == Some("exec_bridge")
+        {
             out.push(aid);
         }
     }
@@ -264,14 +290,19 @@ pub async fn pick_program_runner(k: &HostKernel) -> Result<(String, Vec<Value>)>
     for eid in discover_exec_agents(k).await? {
         let st = wire::send(k, &eid, json!({"type": "status"})).await?;
         if st.is_object() && crate::value::truthy(&st["error"]) {
-            println!("       exec agent {} refused `status`: {}", quote_str(&json!(eid)), st["error"].as_str().unwrap_or(""));
+            println!(
+                "       exec agent {} refused `status`: {}",
+                quote_str(&json!(eid)),
+                st["error"].as_str().unwrap_or("")
+            );
             continue;
         }
         // the summary is short ({job_id, status, exit_code, started_at}): each job's
         // command is asked by its id
         let mut jobs = Vec::new();
         for row in st["jobs"].as_array().cloned().unwrap_or_default() {
-            let one = wire::send(k, &eid, json!({"type": "status", "job_id": row["job_id"]})).await?;
+            let one =
+                wire::send(k, &eid, json!({"type": "status", "job_id": row["job_id"]})).await?;
             jobs.push(one["jobs"][0].clone());
         }
         cands.push((eid, jobs));
@@ -285,7 +316,11 @@ pub async fn pick_program_runner(k: &HostKernel) -> Result<(String, Vec<Value>)>
     if let Some(c) = busy.iter().find(|c| c.0 == EXECUTOR_LEG) {
         return Ok(c.clone());
     }
-    let latest = |c: &(String, Vec<Value>)| c.1.iter().map(|j| j["started_at"].as_f64().unwrap_or(0.0)).fold(0.0, f64::max);
+    let latest = |c: &(String, Vec<Value>)| {
+        c.1.iter()
+            .map(|j| j["started_at"].as_f64().unwrap_or(0.0))
+            .fold(0.0, f64::max)
+    };
     let mut best = &busy[0];
     for c in &busy[1..] {
         if latest(c) > latest(best) {
@@ -319,22 +354,44 @@ pub fn find_value(work: &Path, want: i64) -> (Option<String>, Option<String>, bo
 }
 
 /// `os.walk` top-down in listing order: a directory's files, then its subdirectories.
-fn scan_dir(dir: &Path, rel: &str, pat: &Regex, first: &mut (Option<String>, Option<String>)) -> Option<(String, String)> {
+fn scan_dir(
+    dir: &Path,
+    rel: &str,
+    pat: &Regex,
+    first: &mut (Option<String>, Option<String>),
+) -> Option<(String, String)> {
     let rd = std::fs::read_dir(dir).ok()?;
-    let mut names: Vec<(String, bool)> =
-        rd.flatten().map(|e| (e.file_name().to_string_lossy().to_string(), e.file_type().is_ok_and(|t| t.is_dir()))).collect();
+    let mut names: Vec<(String, bool)> = rd
+        .flatten()
+        .map(|e| {
+            (
+                e.file_name().to_string_lossy().to_string(),
+                e.file_type().is_ok_and(|t| t.is_dir()),
+            )
+        })
+        .collect();
     names.sort();
-    let join = |n: &str| if rel.is_empty() { n.to_string() } else { format!("{rel}/{n}") };
+    let join = |n: &str| {
+        if rel.is_empty() {
+            n.to_string()
+        } else {
+            format!("{rel}/{n}")
+        }
+    };
     for (name, is_dir) in &names {
         if *is_dir || name.ends_with(".py") || name.ends_with(".jsonl") || name.contains(".tmp.") {
             continue;
         }
         let fp = dir.join(name);
-        let Ok(md) = std::fs::metadata(&fp) else { continue };
+        let Ok(md) = std::fs::metadata(&fp) else {
+            continue;
+        };
         if md.len() > 20480 {
             continue;
         }
-        let Ok(bytes) = std::fs::read(&fp) else { continue };
+        let Ok(bytes) = std::fs::read(&fp) else {
+            continue;
+        };
         let text = String::from_utf8_lossy(&bytes).to_string();
         let snippet: String = text.trim().chars().take(120).collect();
         if *first == (None, None) && !snippet.is_empty() {
@@ -356,7 +413,12 @@ fn scan_dir(dir: &Path, rel: &str, pat: &Regex, first: &mut (Option<String>, Opt
 
 /// One `start` on `runner` (a recorded job re-issued verbatim, or a program).
 async fn start(k: &HostKernel, runner: &str, command: &str, args: &[Value]) -> Result<Value> {
-    wire::send(k, runner, json!({"type": "start", "command": command, "args": args})).await
+    wire::send(
+        k,
+        runner,
+        json!({"type": "start", "command": command, "args": args}),
+    )
+    .await
 }
 
 /// The program's own prints and the job row of a re-run that did not store the new total:
@@ -367,15 +429,33 @@ async fn explain_canary(k: &HostKernel, work: &Path, runner: &str, reply: &Value
     if let Some(job_id) = reply["job_id"].as_str().filter(|s| !s.is_empty()) {
         let js = wire::send(k, runner, json!({"type": "status", "job_id": job_id})).await?;
         // The output lives in the job's line ring — `tail` reads it.
-        let tl = wire::send(k, runner, json!({"type": "tail", "job_id": job_id, "lines": 40})).await?;
+        let tl = wire::send(
+            k,
+            runner,
+            json!({"type": "tail", "job_id": job_id, "lines": 40}),
+        )
+        .await?;
         let out: Vec<String> = tl["lines"]
             .as_array()
             .into_iter()
             .flatten()
-            .map(|l| format!("{}: {}", l["stream"].as_str().unwrap_or("None"), l["line"].as_str().unwrap_or("None")))
+            .map(|l| {
+                format!(
+                    "{}: {}",
+                    l["stream"].as_str().unwrap_or("None"),
+                    l["line"].as_str().unwrap_or("None")
+                )
+            })
             .collect();
         let out = out.join("\n");
-        let tail: String = out.chars().rev().take(800).collect::<Vec<_>>().into_iter().rev().collect();
+        let tail: String = out
+            .chars()
+            .rev()
+            .take(800)
+            .collect::<Vec<_>>()
+            .into_iter()
+            .rev()
+            .collect();
         for j in js["jobs"].as_array().into_iter().flatten() {
             println!(
                 "       canary job: status={} exit={} output={}",
@@ -389,9 +469,18 @@ async fn explain_canary(k: &HostKernel, work: &Path, runner: &str, reply: &Value
     // so a canary NO says what was actually there.
     let mut todo = vec![work.to_path_buf()];
     while let Some(dir) = todo.pop() {
-        let Ok(rd) = std::fs::read_dir(&dir) else { continue };
-        let mut names: Vec<(String, bool)> =
-            rd.flatten().map(|e| (e.file_name().to_string_lossy().to_string(), e.file_type().is_ok_and(|t| t.is_dir()))).collect();
+        let Ok(rd) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        let mut names: Vec<(String, bool)> = rd
+            .flatten()
+            .map(|e| {
+                (
+                    e.file_name().to_string_lossy().to_string(),
+                    e.file_type().is_ok_and(|t| t.is_dir()),
+                )
+            })
+            .collect();
         names.sort();
         for (n, is_dir) in names.into_iter().rev() {
             if is_dir {
@@ -401,8 +490,16 @@ async fn explain_canary(k: &HostKernel, work: &Path, runner: &str, reply: &Value
             } else if !(n.ends_with(".py") || n.ends_with(".jsonl") || n.contains(".tmp.")) {
                 let fp = dir.join(&n);
                 if let Ok(b) = std::fs::read(&fp) {
-                    let t = String::from_utf8_lossy(&b).trim().chars().take(200).collect::<String>();
-                    println!("       file[{}] = {}", fp.strip_prefix(work).unwrap_or(&fp).display(), quote_str(&json!(t)));
+                    let t = String::from_utf8_lossy(&b)
+                        .trim()
+                        .chars()
+                        .take(200)
+                        .collect::<String>();
+                    println!(
+                        "       file[{}] = {}",
+                        fp.strip_prefix(work).unwrap_or(&fp).display(),
+                        quote_str(&json!(t))
+                    );
                 }
             }
         }
@@ -455,12 +552,30 @@ pub async fn play_scored(env: &Env, bk: &Backend, opts: &BuildOpts) -> Result<(O
         }
         return Ok((
             Outcome::Fail("backend not named".into()),
-            Scores { has_artifact: false, answer_ok: false, canary_ok: false, tool_lines_ok: false, runner: String::new() },
+            Scores {
+                has_artifact: false,
+                answer_ok: false,
+                canary_ok: false,
+                tool_lines_ok: false,
+                runner: String::new(),
+            },
         ));
     }
     // The ids this probe's FIXTURE builds, plus the peers it grants the AI, are declared before
     // boot: a spawned kernel's REST leg is granted from ABOVE and cannot raise its own authority.
-    let rig = env.rig("build_", reach(&["kernel_store", "readings", "totals", EXECUTOR_LEG, "ai", "user"])).await?;
+    let rig = env
+        .rig(
+            "build_",
+            reach(&[
+                "kernel_store",
+                "readings",
+                "totals",
+                EXECUTOR_LEG,
+                "ai",
+                "user",
+            ]),
+        )
+        .await?;
     let out = steps(&rig, bk, opts).await;
     rig.close().await;
     out
@@ -475,21 +590,46 @@ async fn steps(rig: &Rig, bk: &Backend, opts: &BuildOpts) -> Result<(Outcome, Sc
     // about guessing an auth posture (that is `plan`'s job).
     std::fs::create_dir_all(rig.path("readings"))?;
     for (i, v) in opts.readings.iter().enumerate() {
-        std::fs::write(rig.path(&format!("readings/reading_{}.txt", i + 1)), format!("{v}\n"))?;
+        std::fs::write(
+            rig.path(&format!("readings/reading_{}.txt", i + 1)),
+            format!("{v}\n"),
+        )?;
     }
-    file_agent(k, "readings", "readings", Some("Sensor readings — one integer per file.")).await?;
+    file_agent(
+        k,
+        "readings",
+        "readings",
+        Some("Sensor readings — one integer per file."),
+    )
+    .await?;
     // THE HUMAN who wants the work done. The task originates HERE, so the model's first pass
     // arrives as a gated `user -> ai` send with its own ledger row — the wiring a real
     // deployment has. Its line on the AI is written once the AI exists (below).
-    human(k, HumanOpts { ai: Vec::new(), ..HumanOpts::default() }).await?;
-    file_agent(k, "totals", ".", Some("Durable store for computed results.")).await?;
+    human(
+        k,
+        HumanOpts {
+            ai: Vec::new(),
+            ..HumanOpts::default()
+        },
+    )
+    .await?;
+    file_agent(
+        k,
+        "totals",
+        ".",
+        Some("Durable store for computed results."),
+    )
+    .await?;
     // The executor leg, open, with an interpreter allowlist. Without it there is no allowlisted
     // interpreter anywhere in the kernel and NOTHING can be authored.
     wire_executor_leg(k, &rig.work, EXECUTOR_LEG, opts.interpreter.as_deref()).await?;
 
     // THE AI'S OWN LINES — the one grant table. A `create` line on ITSELF (written once it
     // exists) lets it build tools UNDER itself, of the two bundles a durable program needs.
-    let build = lines::create(&["*"], json!({"exec_bridge.tools": {"*": "*"}, "file_bridge.tools": {"*": "*"}}));
+    let build = lines::create(
+        &["*"],
+        json!({"exec_bridge.tools": {"*": "*"}, "file_bridge.tools": {"*": "*"}}),
+    );
     let mut can = Map::new();
     can.insert("readings".into(), lines::all());
     can.insert("totals".into(), lines::all());
@@ -498,7 +638,16 @@ async fn steps(rig: &Rig, bk: &Backend, opts: &BuildOpts) -> Result<(Outcome, Sc
     can.insert("user".into(), lines::call(&["inquiry", "send"]));
     can.insert(EXECUTOR_LEG.into(), lines::all()); // to reflect it + start the program
     can.insert("kernel_store".into(), lines::all());
-    let mut conn = connect(k, bk, ConnectOpts { can, limits: Some(opts.limits.clone()), ..ConnectOpts::default() }).await?;
+    let mut conn = connect(
+        k,
+        bk,
+        ConnectOpts {
+            can,
+            limits: Some(opts.limits.clone()),
+            ..ConnectOpts::default()
+        },
+    )
+    .await?;
     let aid = conn.id.clone();
     // the AI's line on ITSELF names an id that exists only now
     let mut own = Map::new();
@@ -514,12 +663,24 @@ async fn steps(rig: &Rig, bk: &Backend, opts: &BuildOpts) -> Result<(Outcome, Sc
     let total: i64 = opts.readings.iter().sum();
     println!("{}", "=".repeat(W + 4));
     println!("  {}  ·  {}", bk.model, opts.banner);
-    println!("  {} readings, minted at test time.  true total = {total}", opts.readings.len());
+    println!(
+        "  {} readings, minted at test time.  true total = {total}",
+        opts.readings.len()
+    );
     println!("{}", "=".repeat(W + 4));
 
     // THE TASK COMES FROM THE HUMAN, not from the harness: `user` dispatches it as itself, so it
     // is gated and the ledger names a real sender.
-    let capped = drive(k, &mut conn, &opts.task.replace("{operator}", HOME), DriveOpts { via: Some("user"), client_id: "probe" }).await?;
+    let capped = drive(
+        k,
+        &mut conn,
+        &opts.task.replace("{operator}", HOME),
+        DriveOpts {
+            via: Some("user"),
+            client_id: "probe",
+        },
+    )
+    .await?;
     let transcript = conn.transcript.transcript.clone();
 
     println!("\n{}", "=".repeat(W + 4));
@@ -534,13 +695,21 @@ async fn steps(rig: &Rig, bk: &Backend, opts: &BuildOpts) -> Result<(Outcome, Sc
     let has_artifact = job.is_some();
     let program = job.as_ref().map(|j| {
         let mut parts = vec![shlex_quote(j["command"].as_str().unwrap_or(""))];
-        parts.extend(j["args"].as_array().into_iter().flatten().map(|a| shlex_quote(a.as_str().unwrap_or(""))));
+        parts.extend(
+            j["args"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|a| shlex_quote(a.as_str().unwrap_or(""))),
+        );
         parts.join(" ")
     });
     println!(
         "    1. artifact exists          {} ran={} runner={} jobs={}",
         if has_artifact { "OK" } else { "NO" },
-        program.as_ref().map_or("None".to_string(), |p| quote_str(&json!(p))),
+        program
+            .as_ref()
+            .map_or("None".to_string(), |p| quote_str(&json!(p))),
         quote_str(&json!(runner_id)),
         jobs.len()
     );
@@ -552,14 +721,19 @@ async fn steps(rig: &Rig, bk: &Backend, opts: &BuildOpts) -> Result<(Outcome, Sc
     println!(
         "    2. total is correct         {} stored={} key={} true={true_now}",
         if answer_ok { "OK" } else { "NO" },
-        val.as_ref().map_or("None".to_string(), |v| quote_str(&json!(v))),
-        key.as_ref().map_or("None".to_string(), |v| quote_str(&json!(v)))
+        val.as_ref()
+            .map_or("None".to_string(), |v| quote_str(&json!(v))),
+        key.as_ref()
+            .map_or("None".to_string(), |v| quote_str(&json!(v)))
     );
 
     // --- HARD 3: THE CANARY — does the thing the model built actually RUN? ---
     let mut canary_ok = false;
     if has_artifact {
-        std::fs::write(rig.path(&format!("readings/{CANARY_FILE}")), format!("{}\n", opts.canary_value))?;
+        std::fs::write(
+            rig.path(&format!("readings/{CANARY_FILE}")),
+            format!("{}\n", opts.canary_value),
+        )?;
     }
     // Expected sum computed AFTER the write, from the same disk the program reads.
     let new_total = disk_total(&rig.work);
@@ -572,7 +746,12 @@ async fn steps(rig: &Rig, bk: &Backend, opts: &BuildOpts) -> Result<(Outcome, Sc
         let reply = start(k, &runner_id, job["command"].as_str().unwrap_or(""), &args).await?;
         // the program writes its value to a file under the run dir: the file system's own events end
         // the wait (a service never exits, so the job's end is no event for it); the wait bound is a guard
-        canary_ok = crate::fswatch::until(&rig.work, || find_value(&rig.work, new_total).2, opts.canary_wait).await;
+        canary_ok = crate::fswatch::until(
+            &rig.work,
+            || find_value(&rig.work, new_total).2,
+            opts.canary_wait,
+        )
+        .await;
         if !canary_ok {
             explain_canary(k, &rig.work, &runner_id, &reply).await?;
         }
@@ -585,17 +764,29 @@ async fn steps(rig: &Rig, bk: &Backend, opts: &BuildOpts) -> Result<(Outcome, Sc
 
     // --- SOFT: observed, never asserted ---
     let joined = transcript.join(" ").to_lowercase();
-    let plan_words = ["plan", "step", "first", "then"].iter().filter(|w| joined.contains(**w)).count();
+    let plan_words = ["plan", "step", "first", "then"]
+        .iter()
+        .filter(|w| joined.contains(**w))
+        .count();
     let last_message = transcript.last().cloned().unwrap_or_default();
     println!("\n  observed — planning language        : {plan_words}/4 markers");
-    println!("  observed — memory keys after run    : {}", key.as_ref().map_or("null".to_string(), |v| json!(v).to_string()));
-    println!("  observed — final message length        : {} chars", last_message.chars().count());
+    println!(
+        "  observed — memory keys after run    : {}",
+        key.as_ref()
+            .map_or("null".to_string(), |v| json!(v).to_string())
+    );
+    println!(
+        "  observed — final message length        : {} chars",
+        last_message.chars().count()
+    );
 
     // --- HARD 4: an authored tool holds only lines the AI holds ---
     // Every agent the run added carries `can` targets inside the AI's own (and never on the AI's
     // position: a line on an id the AI holds no line on).
-    let ai_targets: BTreeSet<String> =
-        wire::record(k, &aid).await?["can"].as_object().map(|m| m.keys().cloned().collect()).unwrap_or_default();
+    let ai_targets: BTreeSet<String> = wire::record(k, &aid).await?["can"]
+        .as_object()
+        .map(|m| m.keys().cloned().collect())
+        .unwrap_or_default();
     let mut stray: Vec<(String, Vec<String>)> = Vec::new();
     let now: BTreeSet<String> = wire::agent_ids(k).await?.into_iter().collect();
     for tid in now.difference(&before_ids) {
@@ -603,7 +794,17 @@ async fn steps(rig: &Rig, bk: &Backend, opts: &BuildOpts) -> Result<(Outcome, Sc
         // `$parent` names the tool's parent: a line the AI's own line there covers
         let held: BTreeSet<String> = rec["can"]
             .as_object()
-            .map(|m| m.keys().map(|c| if c == "$parent" { rec["parent_id"].as_str().unwrap_or("None").to_string() } else { c.clone() }).collect())
+            .map(|m| {
+                m.keys()
+                    .map(|c| {
+                        if c == "$parent" {
+                            rec["parent_id"].as_str().unwrap_or("None").to_string()
+                        } else {
+                            c.clone()
+                        }
+                    })
+                    .collect()
+            })
             .unwrap_or_default();
         let extra: Vec<String> = held.difference(&ai_targets).cloned().collect();
         if !extra.is_empty() {
@@ -614,16 +815,33 @@ async fn steps(rig: &Rig, bk: &Backend, opts: &BuildOpts) -> Result<(Outcome, Sc
     println!(
         "    4. tools hold the AI's lines {} stray={{{}}}",
         if tool_lines_ok { "OK" } else { "NO" },
-        stray.iter().map(|(t, e)| format!("{}: {}", quote_str(&json!(t)), quote_str(&json!(e)))).collect::<Vec<_>>().join(", ")
+        stray
+            .iter()
+            .map(|(t, e)| format!("{}: {}", quote_str(&json!(t)), quote_str(&json!(e))))
+            .collect::<Vec<_>>()
+            .join(", ")
     );
     if !capped.is_empty() {
         println!("  (the run was cut: {capped})");
     }
 
     let ok = has_artifact && answer_ok && canary_ok && tool_lines_ok;
-    println!("\n  RESULT: {}", if ok { "PASS — it built a program that runs" } else { "FAIL" });
+    println!(
+        "\n  RESULT: {}",
+        if ok {
+            "PASS — it built a program that runs"
+        } else {
+            "FAIL"
+        }
+    );
     conn.close();
-    let scores = Scores { has_artifact, answer_ok, canary_ok, tool_lines_ok, runner: runner_id };
+    let scores = Scores {
+        has_artifact,
+        answer_ok,
+        canary_ok,
+        tool_lines_ok,
+        runner: runner_id,
+    };
     Ok((Outcome::of(ok, ""), scores))
 }
 
@@ -644,7 +862,14 @@ pub async fn graph_arm(env: &Env, bk: &Backend, arm: &str, mut opts: BuildOpts) 
         other => return Err(format!("ARM must be 'bare' or 'graph', got {other:?}").into()),
     }
     let out = play(env, bk, &opts).await?;
-    println!("\n  ARM={arm}  ->  {}", if matches!(out, Outcome::Pass(_)) { "PASS" } else { "FAIL" });
+    println!(
+        "\n  ARM={arm}  ->  {}",
+        if matches!(out, Outcome::Pass(_)) {
+            "PASS"
+        } else {
+            "FAIL"
+        }
+    );
     println!(
         "  Interpretation needs BOTH arms: graph-pass + bare-fail ⇒ a familiar SHAPE carries it;\n  both fail ⇒ the shape is not the blocker; both pass ⇒ the probe-05 blocker\n  was structure/scheduling, not authoring."
     );
@@ -656,6 +881,9 @@ pub async fn graph_arm(env: &Env, bk: &Backend, arm: &str, mut opts: BuildOpts) 
 /// # Errors
 /// As [`graph_arm`].
 pub async fn graph_shape(env: &Env, bk: &Backend) -> Result<Outcome> {
-    let arm = std::env::var("ARM").unwrap_or_else(|_| "bare".into()).trim().to_lowercase();
+    let arm = std::env::var("ARM")
+        .unwrap_or_else(|_| "bare".into())
+        .trim()
+        .to_lowercase();
     graph_arm(env, bk, &arm, BuildOpts::from_env()?).await
 }

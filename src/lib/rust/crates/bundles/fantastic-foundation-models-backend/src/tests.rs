@@ -224,7 +224,10 @@ fn the_record_is_a_store_and_the_window() {
     let declared = fantastic_kernel::verbs::record_fields(&RECORD);
     let fields = declared["fields"].as_array().unwrap();
     let names: Vec<&str> = fields.iter().map(|f| f["name"].as_str().unwrap()).collect();
-    assert_eq!(names, ["caching", "memory_store_id", "context_window", "prices"]);
+    assert_eq!(
+        names,
+        ["caching", "memory_store_id", "context_window", "prices"]
+    );
 }
 
 /// #970: `prices` has Anthropic's shape; an entry missing a base price, or a negative
@@ -232,11 +235,18 @@ fn the_record_is_a_store_and_the_window() {
 #[test]
 fn prices_take_anthropics_shape_and_a_bad_entry_is_refused() {
     let b = bundle(FakeEngine::new());
-    let check = |prices: Value| at_the_write(&b, json!({"memory_store_id": "memory", "prices": prices}));
-    assert_eq!(check(json!({"m": {"input": 0.1, "output": 0.2, "cache_read": 0.01, "cache_write_5m": 0.125}})), None);
+    let check =
+        |prices: Value| at_the_write(&b, json!({"memory_store_id": "memory", "prices": prices}));
+    assert_eq!(
+        check(
+            json!({"m": {"input": 0.1, "output": 0.2, "cache_read": 0.01, "cache_write_5m": 0.125}})
+        ),
+        None
+    );
     assert_eq!(check(json!({"m": {"input": 0, "output": 0}})), None);
     assert!(check(json!({"m": {"input": 0.1}})).is_some_and(|e| e.contains("prices.m.output")));
-    assert!(check(json!({"m": {"input": -1, "output": 0.2}})).is_some_and(|e| e.contains("prices.m.input")));
+    assert!(check(json!({"m": {"input": -1, "output": 0.2}}))
+        .is_some_and(|e| e.contains("prices.m.input")));
     assert!(check(json!({"m": {"input": 0.1, "output": 0.2, "extra": 1}})).is_some());
 }
 
@@ -405,13 +415,20 @@ async fn reflect_shows_availability_the_window_and_the_knobs() {
 /// ignored: the pass is sent and answers, and `reflect` says so.
 #[tokio::test]
 async fn an_effort_is_ignored_and_reflect_says_so() {
-    let engine = Arc::new(FakeEngine::new().context_size(32768).script(vec![vec![Step::Text(
-        "ok {\"name\":\"done\",\"arguments\":{}}",
-    )]]));
+    let engine = Arc::new(
+        FakeEngine::new()
+            .context_size(32768)
+            .script(vec![vec![Step::Text(
+                "ok {\"name\":\"done\",\"arguments\":{}}",
+            )]]),
+    );
     let fx = kernel(&engine, json!({})).await;
     fx.chat_knobs(json!({"effort": "max"})).await;
     fx.send("hi", json!({})).await;
-    assert!(fx.last_answer().await.starts_with("ok"), "the pass answered");
+    assert!(
+        fx.last_answer().await.starts_with("ok"),
+        "the pass answered"
+    );
     assert_eq!(engine.requests().len(), 1);
     let r = fx.call(json!({"type": "reflect"})).await;
     assert_eq!(r["effort"], json!(EFFORT_IGNORED));
@@ -647,7 +664,9 @@ async fn asked_max_tokens(window: i64, knobs: Value) -> Option<i64> {
     let engine = Arc::new(
         FakeEngine::new()
             .context_size(window)
-            .script(vec![vec![Step::Text("{\"name\":\"done\",\"arguments\":{}}")]]),
+            .script(vec![vec![Step::Text(
+                "{\"name\":\"done\",\"arguments\":{}}",
+            )]]),
     );
     let fx = kernel(&engine, json!({})).await;
     fx.chat_knobs(knobs).await;
@@ -1020,14 +1039,28 @@ async fn off_macos_the_engine_refuses_naming_the_platform() {
 /// The provider's ratatui view draws its default model and the models it lists, one read each.
 #[test]
 fn provider_ratatui_view_draws_default_and_models() {
-    let source = fantastic_kernel::bundle::Handler::ratatui(&bundle(FakeEngine::new()), &serde_json::Map::new()).expect("a ratatui view");
+    let source = fantastic_kernel::bundle::Handler::ratatui(
+        &bundle(FakeEngine::new()),
+        &serde_json::Map::new(),
+    )
+    .expect("a ratatui view");
     let view = fantastic_ratatui::parse(&source).expect("the view parses");
     assert!(view.subscribe.is_none(), "a provider holds no rows");
-    let reads: Vec<&str> = view.blocks.iter().filter_map(|b| b.read.as_ref().map(|r| r.verb.as_str())).collect();
+    let reads: Vec<&str> = view
+        .blocks
+        .iter()
+        .filter_map(|b| b.read.as_ref().map(|r| r.verb.as_str()))
+        .collect();
     assert_eq!(reads, ["capabilities", "models"]);
     let mut replies = fantastic_ratatui::Replies::new();
-    replies.insert("capabilities".into(), serde_json::json!({"model": "model_a", "capabilities": {}}));
-    replies.insert("models".into(), serde_json::json!({"models": ["model_a", "model_b"], "default": "model_a"}));
+    replies.insert(
+        "capabilities".into(),
+        serde_json::json!({"model": "model_a", "capabilities": {}}),
+    );
+    replies.insert(
+        "models".into(),
+        serde_json::json!({"models": ["model_a", "model_b"], "default": "model_a"}),
+    );
     let text = fantastic_ratatui::render_lines(&view, &replies, 40, 10).join("\n");
     for want in ["Default model", "default", "model_a", "model_b"] {
         assert!(text.contains(want), "{want} missing in:\n{text}");

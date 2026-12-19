@@ -60,7 +60,10 @@ fn app_pid(launched: u32, app: &Path) -> u32 {
         let found = std::fs::read_dir("/proc").ok().and_then(|rd| {
             rd.flatten()
                 .filter_map(|e| e.file_name().to_str().and_then(|n| n.parse::<u32>().ok()))
-                .find(|pid| super::descends_from(*pid, launched) && std::fs::read_link(format!("/proc/{pid}/exe")).is_ok_and(|x| x == want))
+                .find(|pid| {
+                    super::descends_from(*pid, launched)
+                        && std::fs::read_link(format!("/proc/{pid}/exe")).is_ok_and(|x| x == want)
+                })
         });
         found.unwrap_or(launched)
     }
@@ -78,18 +81,32 @@ fn diagnose(app: Option<&Path>) {
         let mut files: Vec<PathBuf> = exe
             .parent()
             .and_then(|d| std::fs::read_dir(d).ok())
-            .map(|rd| rd.flatten().map(|e| e.path()).filter(|p| p.file_name().is_some_and(|n| n.to_string_lossy().starts_with("fantastic"))).collect())
+            .map(|rd| {
+                rd.flatten()
+                    .map(|e| e.path())
+                    .filter(|p| {
+                        p.file_name()
+                            .is_some_and(|n| n.to_string_lossy().starts_with("fantastic"))
+                    })
+                    .collect()
+            })
             .unwrap_or_default();
         files.sort();
         for f in files {
-            println!("{:>12}  {}", std::fs::metadata(&f).map_or(0, |m| m.len()), f.display());
+            println!(
+                "{:>12}  {}",
+                std::fs::metadata(&f).map_or(0, |m| m.len()),
+                f.display()
+            );
         }
     }
 }
 
 /// The announced canvas URL in the app's output, once it is there.
 fn announced(text: &str) -> Option<String> {
-    text.lines().find_map(|l| l.strip_prefix("fantastic-app: the canvas: ")).map(|u| u.trim().to_string())
+    text.lines()
+        .find_map(|l| l.strip_prefix("fantastic-app: the canvas: "))
+        .map(|u| u.trim().to_string())
 }
 
 async fn steps(root: &Path, command: &[String], app: &Path, log: &Path) -> Result<()> {
@@ -97,17 +114,26 @@ async fn steps(root: &Path, command: &[String], app: &Path, log: &Path) -> Resul
     let alpha = root.join("alpha");
     std::fs::create_dir_all(&alpha)?;
 
-    say(&format!("1. launch: {} {}; the app serves alpha's canvas in its own process and announces it", command.join(" "), alpha.display()));
+    say(&format!(
+        "1. launch: {} {}; the app serves alpha's canvas in its own process and announces it",
+        command.join(" "),
+        alpha.display()
+    ));
     let out = std::fs::File::create(log)?;
     let mut c = Command::new(&command[0]);
-    c.args(&command[1..]).arg(&alpha).env("FANTASTIC_HOME", &home).stdout(out.try_clone()?).stderr(out);
+    c.args(&command[1..])
+        .arg(&alpha)
+        .env("FANTASTIC_HOME", &home)
+        .stdout(out.try_clone()?)
+        .stderr(out);
     let mut launched = Proc::spawn(&mut c)?;
     let r = async {
         let cell = std::cell::RefCell::new(&mut launched);
         let url = until(
             "the app's `the canvas:` line",
             || async {
-                let text = String::from_utf8_lossy(&std::fs::read(log).unwrap_or_default()).into_owned();
+                let text =
+                    String::from_utf8_lossy(&std::fs::read(log).unwrap_or_default()).into_owned();
                 if let Some(code) = cell.borrow_mut().exited() {
                     return Err(format!("the app exited {code} before it opened the canvas").into());
                 }
@@ -120,20 +146,45 @@ async fn steps(root: &Path, command: &[String], app: &Path, log: &Path) -> Resul
         let app_pid = app_pid(launched_pid, app);
         say(&format!("   app pid {app_pid}"));
         let run = served(&alpha, app_pid).await?;
-        let canvas_url = run.get("url").and_then(serde_json::Value::as_str).unwrap_or("").to_string();
-        need(url == canvas_url, format!("the app opened {url}, the run file says {canvas_url}"))?;
-        let gone = |launched: &mut Proc| if app_pid == launched_pid { launched.exited().is_some() } else { !pid_alive(app_pid) };
+        let canvas_url = run
+            .get("url")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        need(
+            url == canvas_url,
+            format!("the app opened {url}, the run file says {canvas_url}"),
+        )?;
+        let gone = |launched: &mut Proc| {
+            if app_pid == launched_pid {
+                launched.exited().is_some()
+            } else {
+                !pid_alive(app_pid)
+            }
+        };
         if WINDOWS {
             say("2. Stop-Process the app (TerminateProcess): gone within 10 s");
-            let st = Command::new("taskkill").args(["/PID", &app_pid.to_string(), "/F"]).output().await?;
-            need(st.status.success(), format!("taskkill {app_pid}: {}", String::from_utf8_lossy(&st.stderr).trim()))?;
+            let st = Command::new("taskkill")
+                .args(["/PID", &app_pid.to_string(), "/F"])
+                .output()
+                .await?;
+            need(
+                st.status.success(),
+                format!(
+                    "taskkill {app_pid}: {}",
+                    String::from_utf8_lossy(&st.stderr).trim()
+                ),
+            )?;
             wait_gone(&mut launched, gone, 10.0).await?;
         } else {
             say("2. SIGTERM, the orderly quit: the app gone within 20 s");
             crate::oslayer::stop_one(app_pid);
             wait_gone(&mut launched, gone, 20.0).await?;
         }
-        let code = launched.wait(20.0).await.ok_or_else(|| format!("the launch command {} outlived the app by 20 s", command[0]))?;
+        let code = launched
+            .wait(20.0)
+            .await
+            .ok_or_else(|| format!("the launch command {} outlived the app by 20 s", command[0]))?;
         say(&format!("   the launch command exited {code}"));
         Ok::<_, crate::Error>(run)
     }
@@ -185,7 +236,9 @@ pub fn main(argv: &[String]) -> i32 {
             }
         }
     }
-    let (Some(root), false) = (root, command.is_empty()) else { return usage() };
+    let (Some(root), false) = (root, command.is_empty()) else {
+        return usage();
+    };
     let root = PathBuf::from(root);
     if root.exists() && std::fs::read_dir(&root).is_ok_and(|mut d| d.next().is_some()) {
         eprintln!("app-smoke: {} is not empty", root.display());
@@ -197,7 +250,10 @@ pub fn main(argv: &[String]) -> i32 {
     }
     let root = crate::oslayer::absolute(&root);
     let log = root.join("app.log");
-    let rt = match tokio::runtime::Builder::new_multi_thread().enable_all().build() {
+    let rt = match tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+    {
         Ok(rt) => rt,
         Err(e) => {
             eprintln!("app-smoke: no runtime: {e}");
@@ -213,7 +269,13 @@ pub fn main(argv: &[String]) -> i32 {
             Err(e) => {
                 println!("SMOKE: FAIL: {e}");
                 println!("--- the app's output ---");
-                println!("{}", last_chars(&String::from_utf8_lossy(&std::fs::read(&log).unwrap_or_default()), 8000));
+                println!(
+                    "{}",
+                    last_chars(
+                        &String::from_utf8_lossy(&std::fs::read(&log).unwrap_or_default()),
+                        8000
+                    )
+                );
                 1
             }
         }
@@ -240,7 +302,15 @@ mod tests {
     fn a_non_empty_root_is_refused() {
         let d = crate::oslayer::mkdtemp("e2e-unit-smoke-").unwrap();
         std::fs::write(d.join("f"), "x").unwrap();
-        assert_eq!(main(&["--root".into(), d.display().to_string(), "--".into(), "true".into()]), 2);
+        assert_eq!(
+            main(&[
+                "--root".into(),
+                d.display().to_string(),
+                "--".into(),
+                "true".into()
+            ]),
+            2
+        );
         let _ = std::fs::remove_dir_all(d);
     }
 
@@ -253,14 +323,23 @@ mod tests {
     #[test]
     fn the_app_is_the_commands_last_word_not_an_option() {
         let cmd = |w: &[&str]| w.iter().map(|s| (*s).to_string()).collect::<Vec<_>>();
-        assert_eq!(app_of(&cmd(&["xvfb-run", "-a", "/usr/bin/fantastic-app"])), Some(PathBuf::from("/usr/bin/fantastic-app")));
-        assert_eq!(app_of(&cmd(&["/opt/x/fantastic-app", "--fullscreen"])), Some(PathBuf::from("/opt/x/fantastic-app")));
+        assert_eq!(
+            app_of(&cmd(&["xvfb-run", "-a", "/usr/bin/fantastic-app"])),
+            Some(PathBuf::from("/usr/bin/fantastic-app"))
+        );
+        assert_eq!(
+            app_of(&cmd(&["/opt/x/fantastic-app", "--fullscreen"])),
+            Some(PathBuf::from("/opt/x/fantastic-app"))
+        );
         assert_eq!(app_of(&cmd(&["--x"])), None);
     }
 
     #[test]
     fn the_announced_canvas_is_read_from_the_output() {
-        assert_eq!(announced("noise\nfantastic-app: the canvas: http://127.0.0.1:9/x \n").as_deref(), Some("http://127.0.0.1:9/x"));
+        assert_eq!(
+            announced("noise\nfantastic-app: the canvas: http://127.0.0.1:9/x \n").as_deref(),
+            Some("http://127.0.0.1:9/x")
+        );
         assert_eq!(announced("fantastic-app: the backdrop: none"), None);
     }
 }

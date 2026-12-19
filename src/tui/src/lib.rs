@@ -63,14 +63,10 @@ use std::sync::OnceLock;
 
 use anyhow::Result;
 
-/// The kernel this shell is built on, re-exported so an embedder writes its
-/// bundles against the SAME crate (`fantastic_tui::fantastic_kernel::bundle::Bundle`).
-pub use fantastic_kernel;
-/// A flow's answer, run once when it ends ([`boot_kernel`]'s `started` and `served`).
-pub use fantastic_host::cps::{done, Done};
-/// The root's id fields (#1125) and their reader: an embedder finds the shell's agents by them.
-pub use fantastic_host::{ids, root_id};
-pub use fantastic_kernel::BundleRegistry;
+/// The stock blueprint's `root:` fields (the shell's agents by field, `fantastic_host::ids`),
+/// as the kernel's root takes them at boot: for a launcher that needs one before the boot (a
+/// product printing the page of the main canvas, `canvas_id`, on a folder never booted).
+pub use boot::seed::root_fields;
 /// Seed a directory like the `fantastic` CLI's first run: writes the blueprint
 /// tree (the `user` record and its children) when `.fantastic` is absent and
 /// returns `Ok(true)`; a no-op returning `Ok(false)` once it exists.
@@ -80,10 +76,14 @@ pub use fantastic_kernel::BundleRegistry;
 /// They take the STATE folder: a launcher derives it from the command line with
 /// [`state_dir_of`] (`--statedir DIR`, else `<--workdir DIR or the current dir>/.fantastic`).
 pub use boot::seed::{seed_dir, seed_dir_with};
-/// The stock blueprint's `root:` fields (the shell's agents by field, `fantastic_host::ids`),
-/// as the kernel's root takes them at boot: for a launcher that needs one before the boot (a
-/// product printing the page of the main canvas, `canvas_id`, on a folder never booted).
-pub use boot::seed::root_fields;
+/// A flow's answer, run once when it ends ([`boot_kernel`]'s `started` and `served`).
+pub use fantastic_host::cps::{done, Done};
+/// The root's id fields (#1125) and their reader: an embedder finds the shell's agents by them.
+pub use fantastic_host::{ids, root_id};
+/// The kernel this shell is built on, re-exported so an embedder writes its
+/// bundles against the SAME crate (`fantastic_tui::fantastic_kernel::bundle::Bundle`).
+pub use fantastic_kernel;
+pub use fantastic_kernel::BundleRegistry;
 /// The web host's address helpers, for a host that serves the canvas page itself: a free
 /// loopback port for a first run that names none, whether a bind address is a wildcard, and the
 /// authority a browser dials for it.
@@ -121,26 +121,37 @@ pub async fn boot_kernel(
         return started(Err(e)).await;
     }
     let cli = paths.cli.clone();
-    let on_served = done(move |_: Result<Option<kern::web::Urls>, String>| async move { served(()).await });
-    let on_started = done(move |r: Result<std::sync::Arc<fantastic_host::Host>, String>| async move {
-        let host = match r {
-            Ok(h) => h,
-            Err(e) => return started(Err(e)).await,
-        };
-        // every process that owns a kernel serves its MCP channel (`fantastic send`, `fantastic mcp`)
-        if let Err(e) = mcp::listen(mcp::Served::new(std::sync::Arc::clone(&host)), &cli) {
-            return started(Err(e)).await;
-        }
-        started(Ok(std::sync::Arc::clone(&host.kernel))).await;
-    });
-    kern::host::boot_all(&paths, extras, web_port, web_bind, false, on_started, on_served).await;
+    let on_served =
+        done(move |_: Result<Option<kern::web::Urls>, String>| async move { served(()).await });
+    let on_started = done(
+        move |r: Result<std::sync::Arc<fantastic_host::Host>, String>| async move {
+            let host = match r {
+                Ok(h) => h,
+                Err(e) => return started(Err(e)).await,
+            };
+            // every process that owns a kernel serves its MCP channel (`fantastic send`, `fantastic mcp`)
+            if let Err(e) = mcp::listen(mcp::Served::new(std::sync::Arc::clone(&host)), &cli) {
+                return started(Err(e)).await;
+            }
+            started(Ok(std::sync::Arc::clone(&host.kernel))).await;
+        },
+    );
+    kern::host::boot_all(
+        &paths, extras, web_port, web_bind, false, on_started, on_served,
+    )
+    .await;
 }
 
 /// STOP A KERNEL [`boot_kernel`] returned, in the kernel's order: the pages, the drain, the
 /// store close, then the lock release, then the MCP channel's socket. The same stop the modes end in.
 /// `quiet`: how long running calls get before the stop hurries (`kern::host::stop`).
-pub async fn stop_kernel(kernel: &std::sync::Arc<fantastic_kernel::Kernel>, quiet: std::time::Duration) {
-    let cli = kernel.state_dir().and_then(|s| kernel.work_dir().map(|w| env::Paths::of(s, w).cli));
+pub async fn stop_kernel(
+    kernel: &std::sync::Arc<fantastic_kernel::Kernel>,
+    quiet: std::time::Duration,
+) {
+    let cli = kernel
+        .state_dir()
+        .and_then(|s| kernel.work_dir().map(|w| env::Paths::of(s, w).cli));
     kern::host::stop(kernel, quiet).await;
     // the MCP channel `boot_kernel` opened: its socket goes, so the next boot binds a fresh one
     if let Ok(cli) = cli {
@@ -183,7 +194,8 @@ pub fn state_dir_of(args: &[String]) -> Result<std::path::PathBuf, String> {
             (o.statedir, o.workdir)
         }
     };
-    fantastic_kernel::bootstrap::state_dir_for(statedir.as_deref(), workdir.as_deref()).map_err(|e| e.to_string())
+    fantastic_kernel::bootstrap::state_dir_for(statedir.as_deref(), workdir.as_deref())
+        .map_err(|e| e.to_string())
 }
 
 /// THE LAUNCHER'S PREDICATE. True when `main_with(args, …)` would boot a kernel
@@ -196,7 +208,9 @@ pub fn state_dir_of(args: &[String]) -> Result<std::path::PathBuf, String> {
 /// blueprints)`. Nothing in the lib or the kernel calls it, and the kernel never
 /// seeds.
 pub fn starts_kernel(args: &[String]) -> bool {
-    kernel_mode(args, std::io::stdout().is_terminal(), &|| sys::open_tty().is_ok())
+    kernel_mode(args, std::io::stdout().is_terminal(), &|| {
+        sys::open_tty().is_ok()
+    })
 }
 
 /// [`starts_kernel`] with the environment injected; mirrors the dispatch order
@@ -289,24 +303,45 @@ mod tests {
 
     #[test]
     fn starts_kernel_is_true_for_each_mode_that_boots_a_kernel() {
-        for s in ["", "--headless", "canvas", "canvas --port 8123", "mcp", "mcp --statedir s", "mcp --workdir w --statedir s", "ai", "run htop"] {
+        for s in [
+            "",
+            "--headless",
+            "canvas",
+            "canvas --port 8123",
+            "mcp",
+            "mcp --statedir s",
+            "mcp --workdir w --statedir s",
+            "ai",
+            "run htop",
+        ] {
             assert!(kernel_mode(&a(s), true, &|| true), "{s:?}");
         }
         for s in ["--headless", "canvas"] {
-            assert!(kernel_mode(&a(s), true, &|| false), "{s:?} needs no terminal");
+            assert!(
+                kernel_mode(&a(s), true, &|| false),
+                "{s:?} needs no terminal"
+            );
         }
     }
 
     #[test]
     fn starts_kernel_is_false_for_one_shots_and_refusals() {
         for s in [
-            "send x", "import p --parent user",
-            "__ctrl_break 1", "mcp --can-call files", "mcp --bogus", "bogus", "--headless canvas",
+            "send x",
+            "import p --parent user",
+            "__ctrl_break 1",
+            "mcp --can-call files",
+            "mcp --bogus",
+            "bogus",
+            "--headless canvas",
         ] {
             assert!(!kernel_mode(&a(s), true, &|| true), "{s:?}");
         }
         assert!(!kernel_mode(&a(""), false, &|| true), "the bare readme");
-        assert!(!kernel_mode(&a(""), true, &|| false), "the UI with no terminal");
+        assert!(
+            !kernel_mode(&a(""), true, &|| false),
+            "the UI with no terminal"
+        );
     }
 
     #[test]
@@ -316,7 +351,10 @@ mod tests {
         let abs = |p: &str| std::path::absolute(p).unwrap();
         assert_eq!(v("--headless --workdir /w"), abs("/w").join(".fantastic"));
         assert_eq!(v("canvas --statedir /s"), abs("/s"));
-        assert_eq!(v("mcp"), std::env::current_dir().unwrap().join(".fantastic"));
+        assert_eq!(
+            v("mcp"),
+            std::env::current_dir().unwrap().join(".fantastic")
+        );
         assert_eq!(v("mcp --workdir /w --statedir /s"), abs("/s"));
         assert!(state_dir_of(&a("mcp --bogus")).is_err());
         assert!(state_dir_of(&a("bogus")).is_err());

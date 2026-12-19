@@ -132,7 +132,12 @@ impl Kernel {
     /// create line sets it false in its blueprint.
     pub(crate) fn position_creates(&self) -> bool {
         self.root()
-            .and_then(|r| r.record().meta.get("position_creates").and_then(serde_json::Value::as_bool))
+            .and_then(|r| {
+                r.record()
+                    .meta
+                    .get("position_creates")
+                    .and_then(serde_json::Value::as_bool)
+            })
             .unwrap_or(true)
     }
 
@@ -298,12 +303,14 @@ impl Kernel {
         if self.allowed(sender_id, &Act::Call(verb.to_string()), target) {
             return None;
         }
-        Some(self.lacks(sender_id, &target.id, target.id.as_str(), verb, || {
-            crate::refusal::text(
-                "gate.lacks.call",
-                &[("verb", &fantastic_bundle::quote_str(verb))],
-            )
-        }))
+        Some(
+            self.lacks(sender_id, &target.id, target.id.as_str(), verb, || {
+                crate::refusal::text(
+                    "gate.lacks.call",
+                    &[("verb", &fantastic_bundle::quote_str(verb))],
+                )
+            }),
+        )
     }
 
     /// THE ONE REFUSAL of an act `caller`'s lines do not hold on `target`
@@ -401,17 +408,29 @@ mod tests {
     #[test]
     fn the_denial_texts_render_the_words_the_code_built() {
         let lacks = |what: String| {
-            text("gate.lacks", &[("caller", "'a'"), ("what", &what), ("target", "'b'")])
+            text(
+                "gate.lacks",
+                &[("caller", "'a'"), ("what", &what), ("target", "'b'")],
+            )
         };
         let cases = [
-            (text("gate.lacks.call", &[("verb", "'ping'")]), "'a' holds no call 'ping' on 'b'"),
+            (
+                text("gate.lacks.call", &[("verb", "'ping'")]),
+                "'a' holds no call 'ping' on 'b'",
+            ),
             (
                 text("gate.lacks.create_as", &[("bundle", "'x'"), ("id", "'y'")]),
                 "'a' holds no create of 'x' as 'y' under 'b'",
             ),
-            (text("gate.lacks.create", &[("bundle", "'x'")]), "'a' holds no create of 'x' under 'b'"),
+            (
+                text("gate.lacks.create", &[("bundle", "'x'")]),
+                "'a' holds no create of 'x' under 'b'",
+            ),
             (text("gate.lacks.delete", &[]), "'a' holds no delete of 'b'"),
-            (text("gate.lacks.update_key", &[("key", "'k'")]), "'a' holds no update 'k' on 'b'"),
+            (
+                text("gate.lacks.update_key", &[("key", "'k'")]),
+                "'a' holds no update 'k' on 'b'",
+            ),
             (text("gate.lacks.update", &[]), "'a' holds no update on 'b'"),
         ];
         for (what, want) in cases {

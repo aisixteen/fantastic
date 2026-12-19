@@ -57,16 +57,29 @@ impl fantastic_kernel::bundle::Handler for FakeExec {
         Ok(Some(match call {
             job_verbs::Call::Start(_) => {
                 let job = kernel.mint_id();
-                self.0 .0.lock().unwrap().push((job, fantastic_kernel::Asker::current()));
+                self.0
+                     .0
+                    .lock()
+                    .unwrap()
+                    .push((job, fantastic_kernel::Asker::current()));
                 self.0 .2.notify_one();
                 let ack = json!({"job_id": job, "status": "running", "pty": false});
-                let Some(hold) = self.0 .1.lock().unwrap().take() else { return Ok(Some(ack)) };
+                let Some(hold) = self.0 .1.lock().unwrap().take() else {
+                    return Ok(Some(ack));
+                };
                 // the ack settles once the test releases it
                 let pid = kernel.defer().expect("a dispatch defers").pid();
                 let k = Arc::clone(kernel);
                 tokio::spawn(async move {
                     let _ = hold.await;
-                    k.settle_deferred(pid, fantastic_kernel::Outcome::new(Some(pid), fantastic_kernel::Status::Completed, ack));
+                    k.settle_deferred(
+                        pid,
+                        fantastic_kernel::Outcome::new(
+                            Some(pid),
+                            fantastic_kernel::Status::Completed,
+                            ack,
+                        ),
+                    );
                 });
                 Value::Null
             }
@@ -79,11 +92,16 @@ impl fantastic_kernel::bundle::Handler for FakeExec {
                     .iter_mut()
                     .find(|(j, _)| *j == a.job_id)
                     .and_then(|(_, asker)| asker.take());
-                let Some(asker) = asker else { return Ok(Some(json!({"error": "no such job"}))) };
+                let Some(asker) = asker else {
+                    return Ok(Some(json!({"error": "no such job"})));
+                };
                 let starter = asker.id().cloned().expect("an agent started it");
                 let result = json!({"job_id": a.job_id, "status": "exited", "exit_code": 0, "lines": ["bye"]});
                 let text = format!("[exec job {} ended] {result}", a.job_id);
-                let item = Item::new(starter, json!({"type": "send", "client_id": "cli", "text": text}));
+                let item = Item::new(
+                    starter,
+                    json!({"type": "send", "client_id": "cli", "text": text}),
+                );
                 // answered once the starter took the message (its ack): a test then waits
                 // for what the message woke
                 let d = kernel.defer().expect("a dispatch defers");
@@ -92,7 +110,14 @@ impl fantastic_kernel::bundle::Handler for FakeExec {
                     .call_for_then(&asker, item, move |o| async move {
                         let pid = d.pid();
                         let out = json!({"ended": id, "taken": o.result});
-                        k.settle_deferred(pid, fantastic_kernel::Outcome::new(Some(pid), fantastic_kernel::Status::Completed, out));
+                        k.settle_deferred(
+                            pid,
+                            fantastic_kernel::Outcome::new(
+                                Some(pid),
+                                fantastic_kernel::Status::Completed,
+                                out,
+                            ),
+                        );
                     })
                     .await;
                 Value::Null
@@ -135,7 +160,11 @@ async fn with_jobs(tmp: &TempDir, tag: &str) -> (Arc<Kernel>, AgentId, AgentId, 
 
 /// A `start` call to the stand-in, its reply going to `reply_to`.
 fn start(reply_to: &str) -> String {
-    call_envelope(JOBS, json!({"type": "start", "command": "make"}), Some(reply_to))
+    call_envelope(
+        JOBS,
+        json!({"type": "start", "command": "make"}),
+        Some(reply_to),
+    )
 }
 
 /// The id of the `n`th job the stand-in started.
@@ -153,7 +182,12 @@ async fn op(kernel: &Arc<Kernel>, target: &AgentId, payload: Value) -> Value {
 
 /// Job `id` ends: its end message reaches its starter; then every agent goes quiet.
 async fn end(kernel: &Arc<Kernel>, id: i64) {
-    let r = op(kernel, &AgentId::from(JOBS), json!({"type": "end", "job_id": id})).await;
+    let r = op(
+        kernel,
+        &AgentId::from(JOBS),
+        json!({"type": "end", "job_id": id}),
+    )
+    .await;
     assert_eq!(r["ended"], json!(id), "{r}");
     assert!(settle(kernel).await, "the agents never went quiet");
 }
@@ -176,12 +210,21 @@ fn ended(id: i64) -> String {
 
 /// A pass that starts a job (its reply wakes the next pass), and that next pass, held at
 /// its request, then STOPPED. Returns the script.
-async fn start_then_stop(kernel: &Arc<Kernel>, backend: &AgentId, more: Vec<Vec<ScriptEvent>>) -> Arc<MockScript> {
+async fn start_then_stop(
+    kernel: &Arc<Kernel>,
+    backend: &AgentId,
+    more: Vec<Vec<ScriptEvent>>,
+) -> Arc<MockScript> {
     let mut passes = vec![pass(start("self")), pass(DONE)];
     passes.extend(more);
     let s = script(backend, passes, Duration::ZERO);
     let first = s.hold_next();
-    let _ = op(kernel, backend, json!({"type": "send", "text": "build it", "client_id": "o"})).await;
+    let _ = op(
+        kernel,
+        backend,
+        json!({"type": "send", "text": "build it", "client_id": "o"}),
+    )
+    .await;
     assert!(until_passes(&s, 1).await, "the first pass never started");
     // the gate of the first pass is spent: hold the second, which the start's reply wakes
     let second = s.hold_next();
@@ -214,14 +257,32 @@ async fn a_job_of_a_stopped_chain_ends_late_and_wakes_nothing() {
 async fn a_job_of_the_current_chain_wakes_the_next_pass() {
     let tmp = TempDir::new().unwrap();
     let (kernel, backend, _, started) = with_jobs(&tmp, "jobnow").await;
-    let s = script(&backend, vec![pass(start("self")), pass(DONE), pass(DONE)], Duration::ZERO);
-    let _ = settled(&kernel, op(&kernel, &backend, json!({"type": "send", "client_id": "cli", "text": "build it"}))).await;
+    let s = script(
+        &backend,
+        vec![pass(start("self")), pass(DONE), pass(DONE)],
+        Duration::ZERO,
+    );
+    let _ = settled(
+        &kernel,
+        op(
+            &kernel,
+            &backend,
+            json!({"type": "send", "client_id": "cli", "text": "build it"}),
+        ),
+    )
+    .await;
     assert_eq!(s.passes_served(), 2);
     let id = job(&started, 0);
     end(&kernel, id).await;
     assert_eq!(s.passes_served(), 3, "the job's end woke no pass");
-    assert!(has(&s.request(2), &ended(id)), "the pass did not read the end");
-    assert!(late_rows(&kernel, &backend).await.is_empty(), "a live chain's job was kept late");
+    assert!(
+        has(&s.request(2), &ended(id)),
+        "the pass did not read the end"
+    );
+    assert!(
+        late_rows(&kernel, &backend).await.is_empty(),
+        "a live chain's job was kept late"
+    );
 }
 
 /// A pass starts a job and ends with `done`: `done` does not end the chain, so the end
@@ -230,13 +291,28 @@ async fn a_job_of_the_current_chain_wakes_the_next_pass() {
 async fn a_job_of_a_pass_that_ended_with_done_wakes_the_next_pass() {
     let tmp = TempDir::new().unwrap();
     let (kernel, backend, _, started) = with_jobs(&tmp, "jobdone").await;
-    let s = script(&backend, vec![pass(format!("{}\n{DONE}", start("null"))), pass(DONE)], Duration::ZERO);
-    let _ = settled(&kernel, op(&kernel, &backend, json!({"type": "send", "client_id": "cli", "text": "build it"}))).await;
+    let s = script(
+        &backend,
+        vec![pass(format!("{}\n{DONE}", start("null"))), pass(DONE)],
+        Duration::ZERO,
+    );
+    let _ = settled(
+        &kernel,
+        op(
+            &kernel,
+            &backend,
+            json!({"type": "send", "client_id": "cli", "text": "build it"}),
+        ),
+    )
+    .await;
     assert_eq!(s.passes_served(), 1);
     let id = job(&started, 0);
     end(&kernel, id).await;
     assert_eq!(s.passes_served(), 2, "the job's end woke no pass");
-    assert!(late_rows(&kernel, &backend).await.is_empty(), "a done pass's job was kept late");
+    assert!(
+        late_rows(&kernel, &backend).await.is_empty(),
+        "a done pass's job was kept late"
+    );
 }
 
 /// A job started before `context_clear` ends after it: `late`, no pass.
@@ -244,9 +320,26 @@ async fn a_job_of_a_pass_that_ended_with_done_wakes_the_next_pass() {
 async fn a_job_started_before_a_clear_ends_late() {
     let tmp = TempDir::new().unwrap();
     let (kernel, backend, _, started) = with_jobs(&tmp, "jobclear").await;
-    let s = script(&backend, vec![pass(format!("{}\n{DONE}", start("null"))), pass(DONE)], Duration::ZERO);
-    let _ = settled(&kernel, op(&kernel, &backend, json!({"type": "send", "client_id": "cli", "text": "build it"}))).await;
-    let r = op(&kernel, &backend, json!({"type": "context_clear", "why": "next task"})).await;
+    let s = script(
+        &backend,
+        vec![pass(format!("{}\n{DONE}", start("null"))), pass(DONE)],
+        Duration::ZERO,
+    );
+    let _ = settled(
+        &kernel,
+        op(
+            &kernel,
+            &backend,
+            json!({"type": "send", "client_id": "cli", "text": "build it"}),
+        ),
+    )
+    .await;
+    let r = op(
+        &kernel,
+        &backend,
+        json!({"type": "context_clear", "why": "next task"}),
+    )
+    .await;
     assert!(r.get("cleared").is_some(), "{r}");
     let id = job(&started, 0);
     end(&kernel, id).await;
@@ -263,11 +356,25 @@ async fn a_job_whose_start_acks_after_a_clear_ends_late() {
     let (kernel, backend, _, started) = with_jobs(&tmp, "jobclearack").await;
     let (release, hold) = tokio::sync::oneshot::channel();
     *started.1.lock().unwrap() = Some(hold);
-    let s = script(&backend, vec![pass(format!("{}\n{DONE}", start("null"))), pass(DONE)], Duration::ZERO);
-    let _ = op(&kernel, &backend, json!({"type": "send", "client_id": "cli", "text": "build it"})).await;
+    let s = script(
+        &backend,
+        vec![pass(format!("{}\n{DONE}", start("null"))), pass(DONE)],
+        Duration::ZERO,
+    );
+    let _ = op(
+        &kernel,
+        &backend,
+        json!({"type": "send", "client_id": "cli", "text": "build it"}),
+    )
+    .await;
     let begun = tokio::time::timeout(Duration::from_secs(60), started.2.notified()).await;
     assert!(begun.is_ok(), "the job never started");
-    let r = op(&kernel, &backend, json!({"type": "context_clear", "why": "next task"})).await;
+    let r = op(
+        &kernel,
+        &backend,
+        json!({"type": "context_clear", "why": "next task"}),
+    )
+    .await;
     assert!(r.get("cleared").is_some(), "{r}");
     release.send(()).expect("the start still waits for its ack");
     assert!(settle(&kernel).await, "the agents never went quiet");
@@ -287,16 +394,25 @@ async fn after_a_stop_a_peers_send_still_wakes_the_agent() {
     let target = backend.clone();
     let k = Arc::clone(&kernel);
     let out = fantastic_kernel::test_support::as_agent(peer, async move {
-        fantastic_kernel::test_support::settled(&k, vec![Item::new(target, json!({"type": "send", "client_id": "cli", "text": "check-in"}))])
-            .await
-            .remove(0)
-            .result
+        fantastic_kernel::test_support::settled(
+            &k,
+            vec![Item::new(
+                target,
+                json!({"type": "send", "client_id": "cli", "text": "check-in"}),
+            )],
+        )
+        .await
+        .remove(0)
+        .result
     })
     .await;
     assert_eq!(out["accepted"], json!(true), "{out}");
     assert!(settle(&kernel).await, "the agents never went quiet");
     assert_eq!(s.passes_served(), 3, "the peer's message woke no pass");
-    assert!(has(&s.request(2), "check-in"), "the pass did not read the peer's message");
+    assert!(
+        has(&s.request(2), "check-in"),
+        "the pass did not read the peer's message"
+    );
 }
 
 /// Two jobs: one started by a chain a stop ended, one by the chain after it. The first
@@ -307,15 +423,30 @@ async fn of_two_jobs_only_the_new_chains_wakes() {
     let (kernel, backend, _, started) = with_jobs(&tmp, "jobtwo").await;
     let _ = start_then_stop(&kernel, &backend, Vec::new()).await;
     // the new chain: its own script, whatever the stopped pass left unserved
-    let s = script(&backend, vec![pass(format!("{}\n{DONE}", start("null"))), pass(DONE)], Duration::ZERO);
-    let _ = settled(&kernel, op(&kernel, &backend, json!({"type": "send", "text": "again", "client_id": "o"}))).await;
+    let s = script(
+        &backend,
+        vec![pass(format!("{}\n{DONE}", start("null"))), pass(DONE)],
+        Duration::ZERO,
+    );
+    let _ = settled(
+        &kernel,
+        op(
+            &kernel,
+            &backend,
+            json!({"type": "send", "text": "again", "client_id": "o"}),
+        ),
+    )
+    .await;
     assert_eq!(s.passes_served(), 1, "the new message woke no pass");
     let (old, new) = (job(&started, 0), job(&started, 1));
     end(&kernel, old).await;
     assert_eq!(s.passes_served(), 1, "the stopped chain's job woke a pass");
     end(&kernel, new).await;
     assert_eq!(s.passes_served(), 2, "the new chain's job woke no pass");
-    assert!(has(&s.request(1), &ended(new)), "the pass did not read the new job's end");
+    assert!(
+        has(&s.request(1), &ended(new)),
+        "the pass did not read the new job's end"
+    );
     let late = late_rows(&kernel, &backend).await;
     assert!(late.iter().any(|c| c.contains(&ended(old))), "{late:?}");
     assert!(!late.iter().any(|c| c.contains(&ended(new))), "{late:?}");
@@ -327,12 +458,28 @@ async fn of_two_jobs_only_the_new_chains_wakes() {
 async fn a_job_that_ends_after_a_restart_is_late() {
     let tmp = TempDir::new().unwrap();
     let (kernel, backend, _, started) = with_jobs(&tmp, "jobboot").await;
-    let s = script(&backend, vec![pass(format!("{}\n{DONE}", start("null"))), pass(DONE)], Duration::ZERO);
-    let _ = settled(&kernel, op(&kernel, &backend, json!({"type": "send", "client_id": "cli", "text": "build it"}))).await;
+    let s = script(
+        &backend,
+        vec![pass(format!("{}\n{DONE}", start("null"))), pass(DONE)],
+        Duration::ZERO,
+    );
+    let _ = settled(
+        &kernel,
+        op(
+            &kernel,
+            &backend,
+            json!({"type": "send", "client_id": "cli", "text": "build it"}),
+        ),
+    )
+    .await;
     let _ = settled(&kernel, op(&kernel, &backend, json!({"type": "boot"}))).await;
     let id = job(&started, 0);
     end(&kernel, id).await;
-    assert_eq!(s.passes_served(), 1, "the previous incarnation's job woke a pass");
+    assert_eq!(
+        s.passes_served(),
+        1,
+        "the previous incarnation's job woke a pass"
+    );
     let late = late_rows(&kernel, &backend).await;
     assert!(late.iter().any(|c| c.contains(&ended(id))), "{late:?}");
 }
@@ -345,13 +492,29 @@ async fn a_stopped_pass_with_no_jobs_leaves_the_next_message_to_wake() {
     let (kernel, backend, _, _) = with_jobs(&tmp, "jobnone").await;
     let s = script(&backend, vec![pass(DONE), pass(DONE)], Duration::ZERO);
     let gate = s.hold_next();
-    let _ = op(&kernel, &backend, json!({"type": "send", "text": "one", "client_id": "o"})).await;
+    let _ = op(
+        &kernel,
+        &backend,
+        json!({"type": "send", "text": "one", "client_id": "o"}),
+    )
+    .await;
     assert!(until_passes(&s, 1).await, "the first pass never started");
     let r = op(&kernel, &backend, json!({"type": "stop"})).await;
     assert_eq!(r["stopped"], json!(true), "{r}");
     gate.notify_one();
     assert!(settle(&kernel).await, "the agents never went quiet");
-    let _ = settled(&kernel, op(&kernel, &backend, json!({"type": "send", "text": "two", "client_id": "o"}))).await;
+    let _ = settled(
+        &kernel,
+        op(
+            &kernel,
+            &backend,
+            json!({"type": "send", "text": "two", "client_id": "o"}),
+        ),
+    )
+    .await;
     assert_eq!(s.passes_served(), 2, "the next message woke no pass");
-    assert!(late_rows(&kernel, &backend).await.is_empty(), "a message was kept late");
+    assert!(
+        late_rows(&kernel, &backend).await.is_empty(),
+        "a message was kept late"
+    );
 }

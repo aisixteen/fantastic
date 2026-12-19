@@ -316,7 +316,12 @@ pub fn ack_reply(kernel: &Kernel, owner: &AgentId, job_id: i64, chars: u64) -> V
 }
 
 /// `output {job_id, max_bytes?}` — the ring, for a client re-attaching.
-pub fn output_reply(kernel: &Kernel, owner: &AgentId, job_id: i64, max_bytes: Option<u64>) -> Value {
+pub fn output_reply(
+    kernel: &Kernel,
+    owner: &AgentId,
+    job_id: i64,
+    max_bytes: Option<u64>,
+) -> Value {
     let jid = JobRef::of(job_id);
     let table = jobs::jobs(kernel);
     let g = table.lock();
@@ -375,7 +380,13 @@ pub fn paste_image_text(kernel: &Kernel, owner: &AgentId, job_id: i64) -> Value 
 }
 
 /// `paste_image {job_id, data:bytes, mime}` — the BINARY channel: `data` IS the blob.
-pub async fn paste_image_reply(kernel: &Kernel, owner: &AgentId, job_id: i64, mime: Mime, data: &[u8]) -> Value {
+pub async fn paste_image_reply(
+    kernel: &Kernel,
+    owner: &AgentId,
+    job_id: i64,
+    mime: Mime,
+    data: &[u8],
+) -> Value {
     let pty = match pty_job("paste_image", kernel, owner, &JobRef::of(job_id)) {
         Ok(p) => p,
         Err(e) => return e,

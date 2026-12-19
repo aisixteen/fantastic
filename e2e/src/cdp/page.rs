@@ -66,7 +66,14 @@ const SETTLED_JS: &str = "(async () => { const frame = () => new Promise((r) => 
 
 /// Whether a CDP error says the page's document went away under the call (a navigation).
 fn lost_context(e: &str) -> bool {
-    ["Execution context was destroyed", "Cannot find context", "Inspected target navigated", "Cannot find default execution context"].iter().any(|m| e.contains(m))
+    [
+        "Execution context was destroyed",
+        "Cannot find context",
+        "Inspected target navigated",
+        "Cannot find default execution context",
+    ]
+    .iter()
+    .any(|m| e.contains(m))
 }
 
 /// A bound in seconds in its shortest form (`10`, `0.5`).
@@ -76,7 +83,12 @@ fn g(x: f64) -> String {
 }
 
 fn squeeze(s: &str, n: usize) -> String {
-    s.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(n).collect()
+    s.split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .chars()
+        .take(n)
+        .collect()
 }
 
 /// What a probe may ask the page to keep, and what it kept (the `hasattr` extras of
@@ -122,11 +134,23 @@ impl Page {
     /// # Errors
     /// A refused connection.
     pub async fn connect(url: &str) -> crate::Result<Self> {
-        let cfg = WebSocketConfig { max_message_size: None, max_frame_size: None, ..WebSocketConfig::default() };
-        let (ws, _) = tokio::time::timeout(Duration::from_secs(10), tokio_tungstenite::connect_async_with_config(url, Some(cfg), false))
-            .await
-            .map_err(|_| format!("no upgrade on {url} in 10 s"))??;
-        Ok(Self { ws: tokio::sync::Mutex::new(ws), n: std::sync::atomic::AtomicU64::new(0), t0: Instant::now(), st: Mutex::new(Shared::default()) })
+        let cfg = WebSocketConfig {
+            max_message_size: None,
+            max_frame_size: None,
+            ..WebSocketConfig::default()
+        };
+        let (ws, _) = tokio::time::timeout(
+            Duration::from_secs(10),
+            tokio_tungstenite::connect_async_with_config(url, Some(cfg), false),
+        )
+        .await
+        .map_err(|_| format!("no upgrade on {url} in 10 s"))??;
+        Ok(Self {
+            ws: tokio::sync::Mutex::new(ws),
+            n: std::sync::atomic::AtomicU64::new(0),
+            t0: Instant::now(),
+            st: Mutex::new(Shared::default()),
+        })
     }
 
     /// Close the socket.
@@ -233,7 +257,8 @@ impl Page {
     /// Chrome's error answer, or no word from Chrome in [`REPLY_S`] s (with the page's
     /// state), or the socket closing.
     pub async fn cdp(&self, method: &str, params: Value) -> crate::Result<Value> {
-        self.call(method, params, None, Duration::from_secs(REPLY_S)).await
+        self.call(method, params, None, Duration::from_secs(REPLY_S))
+            .await
     }
 
     /// One CDP command on a flattened child SESSION (an out-of-process frame) when
@@ -241,7 +266,13 @@ impl Page {
     ///
     /// # Errors
     /// As [`Page::cdp`].
-    pub async fn call(&self, method: &str, params: Value, session: Option<&str>, timeout: Duration) -> crate::Result<Value> {
+    pub async fn call(
+        &self,
+        method: &str,
+        params: Value,
+        session: Option<&str>,
+        timeout: Duration,
+    ) -> crate::Result<Value> {
         let me = self.n.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
         let sent = Instant::now();
         let mut msg = json!({"id": me, "method": method, "params": params});
@@ -254,24 +285,51 @@ impl Page {
         let overall = Instant::now() + timeout * 4;
         tokio::time::timeout(timeout, ws.send(Message::Text(msg.to_string())))
             .await
-            .map_err(|_| self.no_reply(method, &params, sent.elapsed().as_secs_f64(), timeout.as_secs_f64()))??;
+            .map_err(|_| {
+                self.no_reply(
+                    method,
+                    &params,
+                    sent.elapsed().as_secs_f64(),
+                    timeout.as_secs_f64(),
+                )
+            })??;
         loop {
             let left = overall.saturating_duration_since(Instant::now());
             if left.is_zero() {
-                return Err(self.no_reply(method, &params, sent.elapsed().as_secs_f64(), timeout.as_secs_f64()).into());
+                return Err(self
+                    .no_reply(
+                        method,
+                        &params,
+                        sent.elapsed().as_secs_f64(),
+                        timeout.as_secs_f64(),
+                    )
+                    .into());
             }
             let raw = match tokio::time::timeout(timeout.min(left), ws.next()).await {
-                Err(_) => return Err(self.no_reply(method, &params, sent.elapsed().as_secs_f64(), timeout.as_secs_f64()).into()),
+                Err(_) => {
+                    return Err(self
+                        .no_reply(
+                            method,
+                            &params,
+                            sent.elapsed().as_secs_f64(),
+                            timeout.as_secs_f64(),
+                        )
+                        .into())
+                }
                 Ok(None) => return Err(format!("{method}: the page's socket closed").into()),
                 Ok(Some(Err(e))) => return Err(format!("{method}: {e}").into()),
                 Ok(Some(Ok(m))) => m,
             };
             let text = match raw {
                 Message::Text(t) => t,
-                Message::Close(_) => return Err(format!("{method}: the page's socket closed").into()),
+                Message::Close(_) => {
+                    return Err(format!("{method}: the page's socket closed").into())
+                }
                 _ => continue,
             };
-            let Ok(m) = serde_json::from_str::<Value>(&text) else { continue };
+            let Ok(m) = serde_json::from_str::<Value>(&text) else {
+                continue;
+            };
             self.observe(&m);
             if frame_id(&m) == Some(me) && m.get("sessionId").and_then(Value::as_str) == session {
                 if let Some(e) = m.get("error") {
@@ -284,7 +342,9 @@ impl Page {
 
     /// One event: what the verdict and the extras keep, and what `no_reply` quotes.
     fn observe(&self, m: &Value) {
-        let Some(ev) = m.get("method").and_then(Value::as_str) else { return };
+        let Some(ev) = m.get("method").and_then(Value::as_str) else {
+            return;
+        };
         let p = &m["params"];
         let at = format!("+{:.1}s", self.t0.elapsed().as_secs_f64());
         let arg_text = |args: &Value| -> String {
@@ -304,8 +364,14 @@ impl Page {
         };
         let mut s = self.shared();
         match ev {
-            "Network.webSocketFrameReceived" | "Network.webSocketFrameSent" | "Network.webSocketClosed" | "Network.webSocketCreated" => {
-                let pd = p["response"]["payloadData"].as_str().unwrap_or("").to_string();
+            "Network.webSocketFrameReceived"
+            | "Network.webSocketFrameSent"
+            | "Network.webSocketClosed"
+            | "Network.webSocketCreated" => {
+                let pd = p["response"]["payloadData"]
+                    .as_str()
+                    .unwrap_or("")
+                    .to_string();
                 if ev == "Network.webSocketFrameReceived" {
                     if let Some(v) = s.ws_received.as_mut() {
                         v.push(pd.clone());
@@ -313,8 +379,14 @@ impl Page {
                 }
                 if let Some(v) = s.ws_log.as_mut() {
                     let head: String = pd.chars().take(160).collect();
-                    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0.0, |d| d.as_secs_f64());
-                    v.push(format!("{now:.3} {} {} {head}", ev.rsplit('.').next().unwrap_or(ev), pd.chars().count()));
+                    let now = std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .map_or(0.0, |d| d.as_secs_f64());
+                    v.push(format!(
+                        "{now:.3} {} {} {head}",
+                        ev.rsplit('.').next().unwrap_or(ev),
+                        pd.chars().count()
+                    ));
                 } else if let Some(f) = s.ws_frames.as_mut() {
                     if ev.ends_with("Received") || ev.ends_with("Sent") {
                         let way = usize::from(!ev.ends_with("Received"));
@@ -325,9 +397,13 @@ impl Page {
             }
             "Runtime.exceptionThrown" => {
                 let d = &p["exceptionDetails"];
-                let text = d["exception"]["description"].as_str().or_else(|| d["text"].as_str()).unwrap_or("");
+                let text = d["exception"]["description"]
+                    .as_str()
+                    .or_else(|| d["text"].as_str())
+                    .unwrap_or("");
                 s.logs.push(format!("EXC {text}"));
-                s.console.push_back(format!("{at} exception {}", squeeze(text, EXPR_SHOWN)));
+                s.console
+                    .push_back(format!("{at} exception {}", squeeze(text, EXPR_SHOWN)));
             }
             "Tracing.dataCollected" => {
                 if let Some(t) = s.trace.as_mut() {
@@ -374,7 +450,11 @@ impl Page {
                 if p["type"] == "error" {
                     s.logs.push(format!("ERR {text}"));
                 }
-                s.console.push_back(format!("{at} {} {}", p["type"].as_str().unwrap_or(""), squeeze(&text, EXPR_SHOWN)));
+                s.console.push_back(format!(
+                    "{at} {} {}",
+                    p["type"].as_str().unwrap_or(""),
+                    squeeze(&text, EXPR_SHOWN)
+                ));
             }
             _ => {}
         }
@@ -400,7 +480,11 @@ impl Page {
         };
         // the main frame's FIRST load starts before it commits (and is named)
         let others = s.loading.len() - usize::from(main_loading.is_some());
-        let lines = if s.console.is_empty() { "(none)".to_string() } else { s.console.iter().cloned().collect::<Vec<_>>().join("\n  ") };
+        let lines = if s.console.is_empty() {
+            "(none)".to_string()
+        } else {
+            s.console.iter().cloned().collect::<Vec<_>>().join("\n  ")
+        };
         format!(
             "CDP {method} got no reply in {waited:.1} s (nothing from Chrome for {} s) at +{:.1}s{}\n{frame}; {others} other frame(s) loading\nlast console lines:\n  {lines}",
             g(quiet),
@@ -415,7 +499,12 @@ impl Page {
     /// # Errors
     /// As [`Page::cdp`].
     pub async fn js(&self, expr: &str) -> crate::Result<Value> {
-        let r = self.cdp("Runtime.evaluate", json!({"expression": expr, "returnByValue": true, "awaitPromise": true})).await?;
+        let r = self
+            .cdp(
+                "Runtime.evaluate",
+                json!({"expression": expr, "returnByValue": true, "awaitPromise": true}),
+            )
+            .await?;
         Ok(r["result"]["value"].clone())
     }
 
@@ -467,7 +556,11 @@ impl Page {
             self.t0.elapsed().as_secs_f64(),
             g(timeout),
             squeeze(expr, 160),
-            if at.is_empty() { String::new() } else { format!(" @ {at}") }
+            if at.is_empty() {
+                String::new()
+            } else {
+                format!(" @ {at}")
+            }
         );
         // a wait that ran out is said at once: it is the one place a test spends its guard
         println!("  wait ran out: {line}");
@@ -572,7 +665,15 @@ impl Page {
             // NO EVENT: a refused open is retried after a beat (the page's server shows no readiness)
             tokio::time::sleep(Duration::from_secs(1)).await;
         }
-        Err(format!("the page never loaded {url}: {}", if why.is_empty() { "not at its origin" } else { &why }).into())
+        Err(format!(
+            "the page never loaded {url}: {}",
+            if why.is_empty() {
+                "not at its origin"
+            } else {
+                &why
+            }
+        )
+        .into())
     }
 
     /// The page's viewport AT LEAST `width` x `height` — what the window size gives on
@@ -587,7 +688,11 @@ impl Page {
         let (hw, hh) = (have[0].as_i64().unwrap_or(0), have[1].as_i64().unwrap_or(0));
         let (w, h) = (width.max(hw), height.max(hh));
         if (w, h) != (hw, hh) {
-            self.cdp("Emulation.setDeviceMetricsOverride", json!({"width": w, "height": h, "deviceScaleFactor": 0, "mobile": false})).await?;
+            self.cdp(
+                "Emulation.setDeviceMetricsOverride",
+                json!({"width": w, "height": h, "deviceScaleFactor": 0, "mobile": false}),
+            )
+            .await?;
         }
         Ok(())
     }
@@ -596,7 +701,14 @@ impl Page {
     ///
     /// # Errors
     /// As [`Page::cdp`].
-    pub async fn mouse(&self, typ: &str, x: f64, y: f64, clicks: u32, modifiers: u32) -> crate::Result<()> {
+    pub async fn mouse(
+        &self,
+        typ: &str,
+        x: f64,
+        y: f64,
+        clicks: u32,
+        modifiers: u32,
+    ) -> crate::Result<()> {
         self.cdp("Input.dispatchMouseEvent", json!({"type": typ, "x": x, "y": y, "button": "left", "clickCount": clicks, "modifiers": modifiers}))
             .await?;
         Ok(())
@@ -616,7 +728,8 @@ impl Page {
     /// # Errors
     /// As [`Page::cdp`].
     pub async fn type_line(&self, text: &str) -> crate::Result<()> {
-        self.js("document.querySelector('.xterm-helper-textarea')?.focus()").await?;
+        self.js("document.querySelector('.xterm-helper-textarea')?.focus()")
+            .await?;
         self.cdp("Input.insertText", json!({"text": text})).await?;
         self.enter().await
     }
@@ -628,7 +741,11 @@ impl Page {
     pub async fn enter(&self) -> crate::Result<()> {
         self.cdp("Input.dispatchKeyEvent", json!({"type": "keyDown", "key": "Enter", "code": "Enter", "windowsVirtualKeyCode": 13, "text": "\r"}))
             .await?;
-        self.cdp("Input.dispatchKeyEvent", json!({"type": "keyUp", "key": "Enter", "code": "Enter", "windowsVirtualKeyCode": 13})).await?;
+        self.cdp(
+            "Input.dispatchKeyEvent",
+            json!({"type": "keyUp", "key": "Enter", "code": "Enter", "windowsVirtualKeyCode": 13}),
+        )
+        .await?;
         Ok(())
     }
 
@@ -651,13 +768,20 @@ impl Page {
 #[must_use]
 pub fn rect_of(v: &Value) -> Option<Rect> {
     let f = |k: &str| v.get(k).and_then(Value::as_f64);
-    Some(Rect { x: f("x")?, y: f("y")?, w: f("w")?, h: f("h")? })
+    Some(Rect {
+        x: f("x")?,
+        y: f("y")?,
+        w: f("w")?,
+        h: f("h")?,
+    })
 }
 
 /// `scheme://host[:port]` of a url (the page's origin).
 #[must_use]
 pub fn origin_of(url: &str) -> String {
-    let Some((scheme, rest)) = url.split_once("://") else { return url.to_string() };
+    let Some((scheme, rest)) = url.split_once("://") else {
+        return url.to_string();
+    };
     let host = rest.split(['/', '?', '#']).next().unwrap_or("");
     format!("{scheme}://{host}")
 }
@@ -686,7 +810,16 @@ pub async fn attach(chrome: &mut Chrome, timeout: Duration) -> crate::Result<Pag
         }
         if Instant::now() > deadline {
             chrome.check(&why)?;
-            return Err(chrome.evidence(&format!("Chrome on port {}: not attached in {:.0} s", chrome.port, timeout.as_secs_f64()), Some(&why)).into());
+            return Err(chrome
+                .evidence(
+                    &format!(
+                        "Chrome on port {}: not attached in {:.0} s",
+                        chrome.port,
+                        timeout.as_secs_f64()
+                    ),
+                    Some(&why),
+                )
+                .into());
         }
         // NO EVENT: Chrome lists a new target with no event to an unattached client
         tokio::time::sleep(Duration::from_millis(200)).await;
@@ -713,7 +846,17 @@ pub async fn devtools(port: u16, method: &str, path: &str) -> crate::Result<Vec<
                 if r.code != Some(200) {
                     return Err(format!("{method} :{port}{path}: HTTP {:?}", r.code).into());
                 }
-                let want = r.headers.iter().find(|h| h.name.eq_ignore_ascii_case("content-length")).and_then(|h| std::str::from_utf8(h.value).ok()?.trim().parse::<usize>().ok());
+                let want = r
+                    .headers
+                    .iter()
+                    .find(|h| h.name.eq_ignore_ascii_case("content-length"))
+                    .and_then(|h| {
+                        std::str::from_utf8(h.value)
+                            .ok()?
+                            .trim()
+                            .parse::<usize>()
+                            .ok()
+                    });
                 let mut body = raw[n..].to_vec();
                 while want.is_none_or(|w| body.len() < w) {
                     let k = s.read(&mut buf).await?;
@@ -726,12 +869,17 @@ pub async fn devtools(port: u16, method: &str, path: &str) -> crate::Result<Vec<
             }
             let k = s.read(&mut buf).await?;
             if k == 0 {
-                return Err(format!("{method} :{port}{path}: the connection closed before an answer").into());
+                return Err(format!(
+                    "{method} :{port}{path}: the connection closed before an answer"
+                )
+                .into());
             }
             raw.extend_from_slice(&buf[..k]);
         }
     };
-    tokio::time::timeout(Duration::from_secs(10), go).await.map_err(|_| format!("{method} :{port}{path}: no answer in 10s"))?
+    tokio::time::timeout(Duration::from_secs(10), go)
+        .await
+        .map_err(|_| format!("{method} :{port}{path}: no answer in 10s"))?
 }
 
 /// The debugger socket urls of Chrome's page targets, `/json/list`.
@@ -757,7 +905,10 @@ pub async fn list_pages(port: u16) -> crate::Result<Vec<String>> {
 pub async fn new_tab(port: u16) -> crate::Result<String> {
     let body = devtools(port, "PUT", "/json/new?about:blank").await?;
     let t: Value = serde_json::from_slice(&body)?;
-    t["webSocketDebuggerUrl"].as_str().map(str::to_string).ok_or_else(|| "Chrome's new tab has no debugger socket".into())
+    t["webSocketDebuggerUrl"]
+        .as_str()
+        .map(str::to_string)
+        .ok_or_else(|| "Chrome's new tab has no debugger socket".into())
 }
 
 #[cfg(test)]
@@ -773,7 +924,10 @@ mod tests {
 
     #[test]
     fn an_origin_is_scheme_and_host() {
-        assert_eq!(origin_of("http://127.0.0.1:18830/x?y#z"), "http://127.0.0.1:18830");
+        assert_eq!(
+            origin_of("http://127.0.0.1:18830/x?y#z"),
+            "http://127.0.0.1:18830"
+        );
         assert_eq!(origin_of("http://h"), "http://h");
     }
 
@@ -804,7 +958,11 @@ mod tests {
                                 let ev = json!({"method": "Runtime.consoleAPICalled", "params": {"type": "error", "args": [{"value": "bad"}, {"value": 3}]}});
                                 ws.send(Message::Text(ev.to_string())).await.unwrap();
                                 let expr = m["params"]["expression"].as_str().unwrap();
-                                let n = if expr.starts_with("zero") { 0 } else { expr.len() };
+                                let n = if expr.starts_with("zero") {
+                                    0
+                                } else {
+                                    expr.len()
+                                };
                                 let r = json!({"id": m["id"], "result": {"result": {"value": n}}});
                                 ws.send(Message::Text(r.to_string())).await.unwrap();
                             }
@@ -823,12 +981,21 @@ mod tests {
     #[tokio::test]
     async fn a_call_gets_its_reply_and_the_events_around_it_are_kept() {
         let port = peer().await;
-        let p = Page::connect(&format!("ws://127.0.0.1:{port}/")).await.unwrap();
+        let p = Page::connect(&format!("ws://127.0.0.1:{port}/"))
+            .await
+            .unwrap();
         assert_eq!(p.js("abcd").await.unwrap(), json!(4));
-        assert_eq!(p.logs(), vec!["EXC boom".to_string(), "ERR bad 3".to_string()]);
+        assert_eq!(
+            p.logs(),
+            vec!["EXC boom".to_string(), "ERR bad 3".to_string()]
+        );
         p.clear_logs();
         assert!(p.logs().is_empty());
-        let e = p.cdp("Else.method", json!({})).await.unwrap_err().to_string();
+        let e = p
+            .cdp("Else.method", json!({}))
+            .await
+            .unwrap_err()
+            .to_string();
         assert!(e.contains("nope"), "{e}");
         assert!(p.until("zero", 0.2).await.is_ok_and(|b| !b));
     }
@@ -836,14 +1003,34 @@ mod tests {
     #[tokio::test]
     async fn a_wait_that_runs_out_is_kept_and_a_silent_chrome_says_where_it_stood() {
         let port = peer().await;
-        let p = Page::connect(&format!("ws://127.0.0.1:{port}/")).await.unwrap();
+        let p = Page::connect(&format!("ws://127.0.0.1:{port}/"))
+            .await
+            .unwrap();
         p.set_mark(|| "log at [7]".to_string());
         assert!(!p.until("zero", 1.1).await.unwrap());
         let m = p.misses();
         assert_eq!(m.len(), 1);
-        assert!(m[0].contains("1.1s") && m[0].contains("@ log at [7]"), "{m:?}");
-        let e = p.call("Never.answers", json!({"expression": "  a   b "}), None, Duration::from_millis(200)).await.unwrap_err().to_string();
-        assert!(e.contains("got no reply") && e.contains(": a b") && e.contains("no main-frame navigation seen") && e.contains("exception boom"), "{e}");
+        assert!(
+            m[0].contains("1.1s") && m[0].contains("@ log at [7]"),
+            "{m:?}"
+        );
+        let e = p
+            .call(
+                "Never.answers",
+                json!({"expression": "  a   b "}),
+                None,
+                Duration::from_millis(200),
+            )
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(
+            e.contains("got no reply")
+                && e.contains(": a b")
+                && e.contains("no main-frame navigation seen")
+                && e.contains("exception boom"),
+            "{e}"
+        );
     }
 }
 

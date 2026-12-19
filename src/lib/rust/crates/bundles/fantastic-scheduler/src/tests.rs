@@ -116,7 +116,9 @@ impl Handler for ProbeBundle {
                 tokio::spawn(async {
                     tokio::time::sleep(Duration::from_secs(30)).await;
                 });
-                Ok(Some(json!({"accepted": true, "re": 7, "client_id": send.client_id})))
+                Ok(Some(
+                    json!({"accepted": true, "re": 7, "client_id": send.client_id}),
+                ))
             }
         }
     }
@@ -190,7 +192,9 @@ async fn mk_probed(
     }
     let mut can = Map::new();
     for p in probes {
-        let r = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+        let r = fantastic_kernel::test_support::send_settled(
+            &kernel,
+            vec![Item::new(
                 AgentId::from("kernel_state"),
                 json!({
                     "type":"create_agent",
@@ -198,15 +202,18 @@ async fn mk_probed(
                     "handler_module":"sched_probe.tools",
                     "id": p,
                 }),
-            )])
-            .await
-            .remove(0)
-            .result;
+            )],
+        )
+        .await
+        .remove(0)
+        .result;
         assert!(r.get("error").is_none(), "probe {p}: {r}");
         can.insert((*p).to_string(), json!({"call": ["*"]}));
     }
     // Nothing to wire: the scheduler persists THROUGH the loader.
-    let r = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+    let r = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
             AgentId::from("kernel_state"),
             json!({
                 "type":"create_agent",
@@ -215,10 +222,11 @@ async fn mk_probed(
                 "id": sch_id,
                 "can": can,
             }),
-        )])
-        .await
-        .remove(0)
-        .result;
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
     assert!(r.get("error").is_none(), "scheduler: {r}");
     (kernel, AgentId::from(sch_id.as_str()), hits)
 }
@@ -288,10 +296,13 @@ async fn stop_tick(kernel: &Arc<Kernel>, sch: &AgentId) {
 async fn reflect_reports_state() {
     let tmp = TempDir::new().unwrap();
     let (kernel, sch) = mk_kernel(&tmp).await;
-    let r = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(sch.clone(), json!({"type": "reflect"}))])
-        .await
-        .remove(0)
-        .result;
+    let r = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(sch.clone(), json!({"type": "reflect"}))],
+    )
+    .await
+    .remove(0)
+    .result;
     assert_eq!(r["id"], sch.as_str());
     assert_eq!(r["paused"], false);
     // `create_agent` auto-fires boot (see
@@ -306,12 +317,17 @@ async fn boot_succeeds_without_store_schedule_failfasts() {
     // surfaces the loader's error, and nothing lingers in the cache.
     let tmp = TempDir::new().unwrap();
     let (kernel, sch, _hits) = mk_probed(&tmp, &[], None, false).await;
-    let r = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(sch.clone(), json!({"type": "boot"}))])
-        .await
-        .remove(0)
-        .result;
+    let r = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(sch.clone(), json!({"type": "boot"}))],
+    )
+    .await
+    .remove(0)
+    .result;
     assert_eq!(r["running"], true, "{r}");
-    let r = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+    let r = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
             sch.clone(),
             json!({
                 "type": "schedule",
@@ -319,17 +335,21 @@ async fn boot_succeeds_without_store_schedule_failfasts() {
                 "payload": {"type": "list_agents"},
                 "interval_seconds": 5,
             }),
-        )])
-        .await
-        .remove(0)
-        .result;
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
     let err = r["error"].as_str().unwrap_or_default();
     assert!(err.starts_with("scheduler.schedule:"), "{r}");
     assert!(err.contains("no store"), "{r}");
-    let listed = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(sch.clone(), json!({"type": "list"}))])
-        .await
-        .remove(0)
-        .result;
+    let listed = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(sch.clone(), json!({"type": "list"}))],
+    )
+    .await
+    .remove(0)
+    .result;
     assert!(listed["schedules"].as_array().unwrap().is_empty());
 }
 
@@ -337,7 +357,9 @@ async fn boot_succeeds_without_store_schedule_failfasts() {
 async fn schedule_persists_and_lists() {
     let tmp = TempDir::new().unwrap();
     let (kernel, sch) = mk_kernel(&tmp).await;
-    let r = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+    let r = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
             sch.clone(),
             json!({
                 "type": "schedule",
@@ -345,19 +367,23 @@ async fn schedule_persists_and_lists() {
                 "payload": {"type": "list_agents"},
                 "interval_seconds": 5,
             }),
-        )])
-        .await
-        .remove(0)
-        .result;
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
     let sid = r["schedule_id"]
         .as_str()
         .unwrap_or_else(|| panic!("{r}"))
         .to_string();
     assert!(sid.starts_with("sch_"));
-    let listed = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(sch.clone(), json!({"type": "list"}))])
-        .await
-        .remove(0)
-        .result;
+    let listed = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(sch.clone(), json!({"type": "list"}))],
+    )
+    .await
+    .remove(0)
+    .result;
     let schedules = listed["schedules"].as_array().unwrap();
     assert!(schedules.iter().any(|s| s["id"] == sid));
     // schedules.yaml exists on disk via the loader's store.
@@ -371,44 +397,56 @@ async fn schedule_persists_and_lists() {
 async fn schedule_requires_target_and_payload_type() {
     let tmp = TempDir::new().unwrap();
     let (kernel, sch) = mk_kernel(&tmp).await;
-    let r = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+    let r = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
             sch.clone(),
             json!({"type": "schedule", "interval_seconds": 5, "payload": {"type": "ping"}}),
-        )])
-        .await
-        .remove(0)
-        .result;
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
     assert_eq!(r["reason"], "missing_arg", "{r}");
     assert!(r["error"].as_str().unwrap().contains("target"), "{r}");
-    let r2 = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+    let r2 = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
             sch.clone(),
             json!({"type": "schedule", "target": "kernel_state"}),
-        )])
-        .await
-        .remove(0)
-        .result;
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
     assert_eq!(r2["reason"], "missing_arg", "{r2}");
     assert!(r2["error"].as_str().unwrap().contains("payload"), "{r2}");
     // a call without a `type` is refused by name, by the declaration
-    let r3 = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+    let r3 = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
             sch.clone(),
             json!({"type": "schedule", "target": "kernel_state", "payload": {}}),
-        )])
-        .await
-        .remove(0)
-        .result;
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
     assert!(
         r3["error"].as_str().unwrap().contains("payload.type"),
         "{r3}"
     );
     // an empty `type` is no verb: a rule the type cannot say
-    let r4 = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+    let r4 = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
             sch.clone(),
             json!({"type": "schedule", "target": "kernel_state", "payload": {"type": ""}}),
-        )])
-        .await
-        .remove(0)
-        .result;
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
     assert_eq!(r4["reason"], "bad_arg", "{r4}");
     assert_eq!(r4["arg"], "payload.type", "{r4}");
 }
@@ -418,7 +456,9 @@ async fn schedule_rejects_a_bad_timeout() {
     let tmp = TempDir::new().unwrap();
     let (kernel, sch) = mk_kernel(&tmp).await;
     for bad_value in [json!(0), json!(-1), json!("5"), json!(true)] {
-        let r = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+        let r = fantastic_kernel::test_support::send_settled(
+            &kernel,
+            vec![Item::new(
                 sch.clone(),
                 json!({
                     "type": "schedule",
@@ -426,17 +466,21 @@ async fn schedule_rejects_a_bad_timeout() {
                     "payload": {"type": "list_agents"},
                     "fire_timeout": bad_value,
                 }),
-            )])
-            .await
-            .remove(0)
-            .result;
-        assert_eq!(r["reason"], "bad_arg", "{r}");
-        assert_eq!(r["arg"], "fire_timeout", "{r}");
-    }
-    let listed = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(sch.clone(), json!({"type": "list"}))])
+            )],
+        )
         .await
         .remove(0)
         .result;
+        assert_eq!(r["reason"], "bad_arg", "{r}");
+        assert_eq!(r["arg"], "fire_timeout", "{r}");
+    }
+    let listed = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(sch.clone(), json!({"type": "list"}))],
+    )
+    .await
+    .remove(0)
+    .result;
     assert!(listed["schedules"].as_array().unwrap().is_empty());
 }
 
@@ -444,7 +488,9 @@ async fn schedule_rejects_a_bad_timeout() {
 async fn unschedule_removes() {
     let tmp = TempDir::new().unwrap();
     let (kernel, sch) = mk_kernel(&tmp).await;
-    let r = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+    let r = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
             sch.clone(),
             json!({
                 "type": "schedule",
@@ -452,23 +498,30 @@ async fn unschedule_removes() {
                 "payload": {"type": "list_agents"},
                 "interval_seconds": 5,
             }),
-        )])
-        .await
-        .remove(0)
-        .result;
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
     let sid = r["schedule_id"].as_str().unwrap().to_string();
-    let removed = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+    let removed = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
             sch.clone(),
             json!({"type": "unschedule", "schedule_id": sid}),
-        )])
-        .await
-        .remove(0)
-        .result;
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
     assert_eq!(removed["removed"], true);
-    let listed = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(sch.clone(), json!({"type": "list"}))])
-        .await
-        .remove(0)
-        .result;
+    let listed = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(sch.clone(), json!({"type": "list"}))],
+    )
+    .await
+    .remove(0)
+    .result;
     assert!(listed["schedules"].as_array().unwrap().is_empty());
 }
 
@@ -483,23 +536,35 @@ async fn pause_resume_flips_meta() {
     let _tap = kernel.add_state_subscriber(Arc::new(move |ev, _| {
         sink.lock().unwrap().push(ev.clone());
     }));
-    let _ = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(sch.clone(), json!({"type": "pause"}))])
-        .await
-        .remove(0)
-        .result;
-    let r = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(sch.clone(), json!({"type": "reflect"}))])
-        .await
-        .remove(0)
-        .result;
+    let _ = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(sch.clone(), json!({"type": "pause"}))],
+    )
+    .await
+    .remove(0)
+    .result;
+    let r = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(sch.clone(), json!({"type": "reflect"}))],
+    )
+    .await
+    .remove(0)
+    .result;
     assert_eq!(r["paused"], true);
-    let _ = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(sch.clone(), json!({"type": "resume"}))])
-        .await
-        .remove(0)
-        .result;
-    let r2 = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(sch.clone(), json!({"type": "reflect"}))])
-        .await
-        .remove(0)
-        .result;
+    let _ = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(sch.clone(), json!({"type": "resume"}))],
+    )
+    .await
+    .remove(0)
+    .result;
+    let r2 = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(sch.clone(), json!({"type": "reflect"}))],
+    )
+    .await
+    .remove(0)
+    .result;
     assert_eq!(r2["paused"], false);
     let flips = seen
         .lock()
@@ -520,7 +585,9 @@ async fn pause_resume_flips_meta() {
 async fn tick_now_reports_a_refused_fire() {
     let tmp = TempDir::new().unwrap();
     let (kernel, sch) = mk_kernel(&tmp).await;
-    let r = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+    let r = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
             sch.clone(),
             json!({
                 "type": "schedule",
@@ -528,18 +595,22 @@ async fn tick_now_reports_a_refused_fire() {
                 "payload": {"type": "tick"},
                 "interval_seconds": 999_999,
             }),
-        )])
-        .await
-        .remove(0)
-        .result;
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
     let sid = r["schedule_id"].as_str().unwrap().to_string();
-    let fired = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+    let fired = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
             sch.clone(),
             json!({"type": "tick_now", "schedule_id": sid}),
-        )])
-        .await
-        .remove(0)
-        .result;
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
     assert_eq!(fired["fired"], true, "{fired}");
     let said = if fired["error"].is_null() {
         fired["result"]["error"].clone()
@@ -569,7 +640,13 @@ async fn a_fire_to_an_ai_settles_with_its_ack() {
     let t0 = std::time::Instant::now();
     let fired = tokio::time::timeout(
         Duration::from_secs(5),
-        fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(sch.clone(), json!({"type": "tick_now", "schedule_id": sid}))]),
+        fantastic_kernel::test_support::send_settled(
+            &kernel,
+            vec![Item::new(
+                sch.clone(),
+                json!({"type": "tick_now", "schedule_id": sid}),
+            )],
+        ),
     )
     .await
     .expect("tick_now settles with the fire's ack")
@@ -579,12 +656,25 @@ async fn a_fire_to_an_ai_settles_with_its_ack() {
     assert_eq!(fired["fired"], true, "{fired}");
     assert_eq!(fired["result"]["accepted"], true, "{fired}");
     assert_eq!(fired["result"]["client_id"], sch.as_str(), "{fired}");
-    assert!(hits.0.lock().unwrap().contains_key("p_ai"), "the message reached the AI");
-    let hist = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(sch.clone(), json!({"type": "history", "schedule_id": sid}))])
-        .await
-        .remove(0)
-        .result;
-    let entries = hist["entries"].as_array().or_else(|| hist["history"].as_array()).cloned().unwrap_or_default();
+    assert!(
+        hits.0.lock().unwrap().contains_key("p_ai"),
+        "the message reached the AI"
+    );
+    let hist = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
+            sch.clone(),
+            json!({"type": "history", "schedule_id": sid}),
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
+    let entries = hist["entries"]
+        .as_array()
+        .or_else(|| hist["history"].as_array())
+        .cloned()
+        .unwrap_or_default();
     assert!(
         entries.iter().any(|e| e["result"]["accepted"] == true),
         "the history records the ack: {hist}"
@@ -595,7 +685,9 @@ async fn a_fire_to_an_ai_settles_with_its_ack() {
 async fn tick_now_fires_immediately_and_appends_history() {
     let tmp = TempDir::new().unwrap();
     let (kernel, sch) = mk_kernel(&tmp).await;
-    let r = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+    let r = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
             sch.clone(),
             json!({
                 "type": "schedule",
@@ -603,31 +695,38 @@ async fn tick_now_fires_immediately_and_appends_history() {
                 "payload": {"type": "list_agents"},
                 "interval_seconds": 999_999,
             }),
-        )])
-        .await
-        .remove(0)
-        .result;
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
     let sid = r["schedule_id"].as_str().unwrap().to_string();
-    let fired = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+    let fired = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
             sch.clone(),
             json!({"type": "tick_now", "schedule_id": sid}),
-        )])
-        .await
-        .remove(0)
-        .result;
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
     assert_eq!(fired["fired"], true);
     // exactly one of the two: the target's answer, or why it did not answer
     assert!(
         fired.get("result").is_some() != fired.get("error").is_some(),
         "{fired}"
     );
-    let hist = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+    let hist = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
             sch.clone(),
             json!({"type": "history", "limit": 10}),
-        )])
-        .await
-        .remove(0)
-        .result;
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
     let entries = hist["history"].as_array().unwrap();
     assert!(!entries.is_empty());
     assert_eq!(entries[0]["target"], "kernel_state");
@@ -638,7 +737,9 @@ async fn tick_loop_fires_due_schedule() {
     let tmp = TempDir::new().unwrap();
     let (kernel, sch) = mk_kernel(&tmp).await;
     // Schedule with a 0-interval (loop will fire on first tick).
-    let r = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+    let r = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
             sch.clone(),
             json!({
                 "type": "schedule",
@@ -646,22 +747,29 @@ async fn tick_loop_fires_due_schedule() {
                 "payload": {"type": "list_agents"},
                 "interval_seconds": 1,
             }),
-        )])
-        .await
-        .remove(0)
-        .result;
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
     let sid = r["schedule_id"].as_str().unwrap().to_string();
-    let _ = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(sch.clone(), json!({"type": "boot"}))])
-        .await
-        .remove(0)
-        .result;
+    let _ = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(sch.clone(), json!({"type": "boot"}))],
+    )
+    .await
+    .remove(0)
+    .result;
     // the loop fires at the schedule's due time → wait ~1.5s for at least one fire.
     tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
     stop_tick(&kernel, &sch).await;
-    let listed = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(sch.clone(), json!({"type": "list"}))])
-        .await
-        .remove(0)
-        .result;
+    let listed = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(sch.clone(), json!({"type": "list"}))],
+    )
+    .await
+    .remove(0)
+    .result;
     let sched = listed["schedules"]
         .as_array()
         .unwrap()
@@ -685,15 +793,21 @@ async fn due_schedules_fire_as_one_concurrent_batch() {
     // BOTH DUE when the loop looks: it fires at each schedule's exact due time (no
     // tick to coalesce on), so the two are made due while the scheduler is paused,
     // and the resume wakes it to one batch.
-    let _ = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(sch.clone(), json!({"type": "pause"}))])
-        .await;
+    let _ = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(sch.clone(), json!({"type": "pause"}))],
+    )
+    .await;
     let r1 = schedule(&kernel, &sch, "p_slow", 1, json!({"hit": {"block": 0.3}})).await;
     let r2 = schedule(&kernel, &sch, "p_fast", 1, json!({})).await;
     assert!(r1["schedule_id"].is_string(), "{r1}");
     assert!(r2["schedule_id"].is_string(), "{r2}");
     tokio::time::sleep(Duration::from_millis(1200)).await;
-    let _ = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(sch.clone(), json!({"type": "resume"}))])
-        .await;
+    let _ = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(sch.clone(), json!({"type": "resume"}))],
+    )
+    .await;
     let both = wait_for(|| hits.has("p_slow") && hits.has("p_fast"), 3.0).await;
     stop_tick(&kernel, &sch).await;
     assert!(both, "both probes must be hit");
@@ -702,10 +816,13 @@ async fn due_schedules_fire_as_one_concurrent_batch() {
         gap.abs() < 0.25,
         "not one batch: fast started {gap:.3}s after slow"
     );
-    let listed = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(sch.clone(), json!({"type": "list"}))])
-        .await
-        .remove(0)
-        .result;
+    let listed = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(sch.clone(), json!({"type": "list"}))],
+    )
+    .await
+    .remove(0)
+    .result;
     for s in listed["schedules"].as_array().unwrap() {
         assert!(s["run_count"].as_u64().unwrap() >= 1, "{s}");
     }
@@ -720,9 +837,15 @@ async fn a_slow_fire_does_not_delay_another_due_schedule() {
     let (kernel, sch, hits) = mk_probed(&tmp, &["p_slow", "p_fast"], None, true).await;
     let slow = schedule(&kernel, &sch, "p_slow", 1, json!({"hit": {"block": 5.0}})).await;
     let slow_id = slow["schedule_id"].as_str().unwrap().to_string();
-    let _ = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(sch.clone(), json!({"type": "boot"}))])
-        .await;
-    assert!(wait_for(|| hits.has("p_slow"), 3.0).await, "the slow probe was never hit");
+    let _ = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(sch.clone(), json!({"type": "boot"}))],
+    )
+    .await;
+    assert!(
+        wait_for(|| hits.has("p_slow"), 3.0).await,
+        "the slow probe was never hit"
+    );
     // due one second after it is made, while the slow fire is still out
     let fast = schedule(&kernel, &sch, "p_fast", 1, json!({})).await;
     let fast_id = fast["schedule_id"].as_str().unwrap().to_string();
@@ -732,18 +855,25 @@ async fn a_slow_fire_does_not_delay_another_due_schedule() {
         let kernel = Arc::clone(&kernel);
         let sch = sch.clone();
         async move {
-            fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+            fantastic_kernel::test_support::send_settled(
+                &kernel,
+                vec![Item::new(
                     sch,
                     json!({"type": "history", "schedule_id": sid}),
-                )])
-                .await
-                .remove(0)
-                .result
+                )],
+            )
+            .await
+            .remove(0)
+            .result
         }
     };
     let mut recorded = false;
     for _ in 0..40 {
-        if history(fast_id.clone()).await["count"].as_u64().unwrap_or(0) >= 1 {
+        if history(fast_id.clone()).await["count"]
+            .as_u64()
+            .unwrap_or(0)
+            >= 1
+        {
             recorded = true;
             break;
         }
@@ -753,7 +883,11 @@ async fn a_slow_fire_does_not_delay_another_due_schedule() {
     stop_tick(&kernel, &sch).await;
     assert!(fired, "the fast schedule waited on the slow fire");
     let at = hits.get("p_fast").unwrap().0;
-    assert!(at - made < 2.0, "fast fired {:.3}s after it was made", at - made);
+    assert!(
+        at - made < 2.0,
+        "fast fired {:.3}s after it was made",
+        at - made
+    );
     assert!(recorded, "the fast fire was not recorded when it settled");
     assert_eq!(slow_history["count"], 0, "{slow_history}");
 }
@@ -766,27 +900,36 @@ async fn each_fire_of_one_batch_is_recorded_when_it_settles() {
     let tmp = TempDir::new().unwrap();
     let (kernel, sch, hits) = mk_probed(&tmp, &["p_slow", "p_fast"], None, true).await;
     // both made due while paused, so the resume wakes the loop to one batch
-    let _ = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(sch.clone(), json!({"type": "pause"}))])
-        .await;
+    let _ = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(sch.clone(), json!({"type": "pause"}))],
+    )
+    .await;
     let slow = schedule(&kernel, &sch, "p_slow", 1, json!({"hit": {"block": 4.0}})).await;
     let fast = schedule(&kernel, &sch, "p_fast", 1, json!({})).await;
     let slow_id = slow["schedule_id"].as_str().unwrap().to_string();
     let fast_id = fast["schedule_id"].as_str().unwrap().to_string();
     tokio::time::sleep(Duration::from_millis(1200)).await;
-    let _ = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(sch.clone(), json!({"type": "resume"}))])
-        .await;
+    let _ = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(sch.clone(), json!({"type": "resume"}))],
+    )
+    .await;
     let both = wait_for(|| hits.has("p_slow") && hits.has("p_fast"), 3.0).await;
     let count = |sid: String| {
         let kernel = Arc::clone(&kernel);
         let sch = sch.clone();
         async move {
-            fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+            fantastic_kernel::test_support::send_settled(
+                &kernel,
+                vec![Item::new(
                     sch,
                     json!({"type": "history", "schedule_id": sid}),
-                )])
-                .await
-                .remove(0)
-                .result["count"]
+                )],
+            )
+            .await
+            .remove(0)
+            .result["count"]
                 .as_u64()
                 .unwrap_or(0)
         }
@@ -803,8 +946,14 @@ async fn each_fire_of_one_batch_is_recorded_when_it_settles() {
     stop_tick(&kernel, &sch).await;
     assert!(both, "both probes must be hit");
     let gap = hits.get("p_fast").unwrap().0 - hits.get("p_slow").unwrap().0;
-    assert!(gap.abs() < 0.25, "not one batch: fast started {gap:.3}s after slow");
-    assert!(recorded, "the fast fire waited on the slow fire of its batch to be recorded");
+    assert!(
+        gap.abs() < 0.25,
+        "not one batch: fast started {gap:.3}s after slow"
+    );
+    assert!(
+        recorded,
+        "the fast fire waited on the slow fire of its batch to be recorded"
+    );
     assert_eq!(slow_count, 0, "the slow fire settled early");
 }
 
@@ -820,8 +969,11 @@ async fn next_run_is_persisted_before_the_fire() {
     let (kernel, sch, hits) = mk_probed(&tmp, &["p_cap"], Some(capture), true).await;
     let r = schedule(&kernel, &sch, "p_cap", 1, json!({})).await;
     let sid = r["schedule_id"].as_str().unwrap().to_string();
-    let _ = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(sch.clone(), json!({"type": "boot"}))])
-        .await;
+    let _ = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(sch.clone(), json!({"type": "boot"}))],
+    )
+    .await;
     let hit = wait_for(|| hits.has("p_cap"), 3.0).await;
     stop_tick(&kernel, &sch).await;
     assert!(hit, "probe must be hit");
@@ -856,25 +1008,31 @@ async fn a_schedule_timeout_bounds_its_fire() {
     let sid = r["schedule_id"].as_str().unwrap().to_string();
     assert_eq!(r["schedule"]["fire_timeout"], 0.1, "{r}");
     let t0 = now();
-    let fired = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+    let fired = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
             sch.clone(),
             json!({"type": "tick_now", "schedule_id": sid}),
-        )])
-        .await
-        .remove(0)
-        .result;
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
     assert_eq!(fired["fired"], true, "{fired}");
     assert!(
         now() - t0 < 1.5,
         "fire was not bounded by the schedule timeout"
     );
-    let h = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+    let h = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
             sch.clone(),
             json!({"type": "history", "schedule_id": sid}),
-        )])
-        .await
-        .remove(0)
-        .result;
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
     assert_eq!(h["count"], 1, "{h}");
     let err = h["history"][0]["error"].as_str().unwrap_or_default();
     assert!(err.contains("timed_out"), "{h}");
@@ -896,52 +1054,74 @@ async fn non_int_args_are_bad_arg_refusals() {
         json!(-1),
         json!([60]),
     ] {
-        let r = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+        let r = fantastic_kernel::test_support::send_settled(
+            &kernel,
+            vec![Item::new(
                 sch.clone(),
                 json!({
                     "type": "schedule", "target": "p_x", "payload": {"type": "hit"},
                     "interval_seconds": bad_value.clone(),
                 }),
-            )])
-            .await
-            .remove(0)
-            .result;
+            )],
+        )
+        .await
+        .remove(0)
+        .result;
         assert_eq!(r["reason"], json!("bad_arg"), "{bad_value}: {r}");
         assert_eq!(r["arg"], json!("interval_seconds"), "{bad_value}: {r}");
     }
     // Nothing was scheduled by a refused call.
-    let listed = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(sch.clone(), json!({"type": "list"}))])
-        .await
-        .remove(0)
-        .result;
+    let listed = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(sch.clone(), json!({"type": "list"}))],
+    )
+    .await
+    .remove(0)
+    .result;
     assert_eq!(listed["schedules"], json!([]), "{listed}");
     // ABSENT still takes the documented default (60s), and is NOT refused.
-    let ok = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+    let ok = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
             sch.clone(),
             json!({"type": "schedule", "target": "p_x", "payload": {"type": "hit"}}),
-        )])
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
+    assert_eq!(ok["schedule"]["interval_seconds"], json!(60), "{ok}");
+
+    for bad_value in [
+        json!("100"),
+        json!(2.0),
+        json!(true),
+        json!(null),
+        json!(0),
+        json!(100000),
+    ] {
+        let h = fantastic_kernel::test_support::send_settled(
+            &kernel,
+            vec![Item::new(
+                sch.clone(),
+                json!({"type": "history", "limit": bad_value.clone()}),
+            )],
+        )
         .await
         .remove(0)
         .result;
-    assert_eq!(ok["schedule"]["interval_seconds"], json!(60), "{ok}");
-
-    for bad_value in [json!("100"), json!(2.0), json!(true), json!(null), json!(0), json!(100000)] {
-        let h = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
-                sch.clone(),
-                json!({"type": "history", "limit": bad_value.clone()}),
-            )])
-            .await
-            .remove(0)
-            .result;
         assert_eq!(h["reason"], json!("bad_arg"), "{bad_value}: {h}");
         assert_eq!(h["arg"], json!("limit"), "{bad_value}: {h}");
     }
     // a `limit` above 500 is refused by the declared maximum (in the loop above).
     // ABSENT `limit` is the default page, not a refusal.
-    let h = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(sch.clone(), json!({"type": "history"}))])
-        .await
-        .remove(0)
-        .result;
+    let h = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(sch.clone(), json!({"type": "history"}))],
+    )
+    .await
+    .remove(0)
+    .result;
     assert!(
         h.get("history").is_some() && h.get("reason").is_none(),
         "{h}"
@@ -954,13 +1134,16 @@ async fn schedule_refuses_a_non_object_payload() {
     let tmp = TempDir::new().unwrap();
     let (kernel, sch, _hits) = mk_probed(&tmp, &["p_x"], None, true).await;
     for bad_value in [json!([1]), json!("hit"), json!(7)] {
-        let r = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+        let r = fantastic_kernel::test_support::send_settled(
+            &kernel,
+            vec![Item::new(
                 sch.clone(),
                 json!({"type": "schedule", "target": "p_x", "payload": bad_value.clone()}),
-            )])
-            .await
-            .remove(0)
-            .result;
+            )],
+        )
+        .await
+        .remove(0)
+        .result;
         assert_eq!(r["reason"], json!("bad_arg"), "{bad_value}: {r}");
         assert_eq!(r["arg"], json!("payload"), "{bad_value}: {r}");
     }
@@ -973,10 +1156,13 @@ async fn an_idle_scheduler_never_wakes_and_a_change_wakes_it() {
     // update_agent, wakes it.
     let tmp = TempDir::new().unwrap();
     let (kernel, sch, hits) = mk_probed(&tmp, &["p_idle"], None, true).await;
-    let _ = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(sch.clone(), json!({"type": "boot"}))])
-        .await
-        .remove(0)
-        .result;
+    let _ = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(sch.clone(), json!({"type": "boot"}))],
+    )
+    .await
+    .remove(0)
+    .result;
     // no schedule: nothing fires, and nothing is read on a timer
     tokio::time::sleep(Duration::from_millis(300)).await;
     let r = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
@@ -1017,10 +1203,13 @@ async fn an_idle_scheduler_never_wakes_and_a_change_wakes_it() {
 async fn reflect_renders_every_declared_verb() {
     let tmp = TempDir::new().unwrap();
     let (kernel, sch) = mk_kernel(&tmp).await;
-    let r = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(sch.clone(), json!({"type": "reflect"}))])
-        .await
-        .remove(0)
-        .result;
+    let r = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(sch.clone(), json!({"type": "reflect"}))],
+    )
+    .await
+    .remove(0)
+    .result;
     let verbs = r["verbs"].as_object().expect("verbs block");
     for name in [
         "boot",
@@ -1059,22 +1248,28 @@ async fn reflect_renders_every_declared_verb() {
 async fn refusal_text_quotes_values_with_quote_str() {
     let tmp = TempDir::new().unwrap();
     let (kernel, sch) = mk_kernel(&tmp).await;
-    let r = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+    let r = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
             sch.clone(),
             json!({"type": "tick_now", "schedule_id": "nope"}),
-        )])
-        .await
-        .remove(0)
-        .result;
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
     assert_eq!(r["error"], "schedule 'nope' not found");
     // A non-string id is refused by name, never coerced.
-    let r = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+    let r = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
             sch.clone(),
             json!({"type": "tick_now", "schedule_id": 7}),
-        )])
-        .await
-        .remove(0)
-        .result;
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
     assert_eq!(r["reason"], "bad_arg", "{r}");
     assert_eq!(r["arg"], "schedule_id", "{r}");
 }
@@ -1086,10 +1281,13 @@ async fn boot_twice_replies_running_only() {
     let tmp = TempDir::new().unwrap();
     let (kernel, sch) = mk_kernel(&tmp).await;
     for _ in 0..2 {
-        let r = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(sch.clone(), json!({"type": "boot"}))])
-            .await
-            .remove(0)
-            .result;
+        let r = fantastic_kernel::test_support::send_settled(
+            &kernel,
+            vec![Item::new(sch.clone(), json!({"type": "boot"}))],
+        )
+        .await
+        .remove(0)
+        .result;
         assert_eq!(r, json!({"running": true}), "{r}");
     }
     stop_tick(&kernel, &sch).await;
@@ -1103,7 +1301,12 @@ async fn schedule_faults_are_named_by_the_declaration() {
     let call = |p: Value| {
         let kernel = Arc::clone(&kernel);
         let sch = sch.clone();
-        async move { fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(sch, p)]).await.remove(0).result }
+        async move {
+            fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(sch, p)])
+                .await
+                .remove(0)
+                .result
+        }
     };
     let r = call(json!({"type": "schedule", "interval_seconds": "60",
                         "target": "kernel_state", "payload": {"type": "ping"}}))
@@ -1132,14 +1335,17 @@ async fn schedule_faults_are_named_by_the_declaration() {
 async fn an_int_timeout_stays_an_int() {
     let tmp = TempDir::new().unwrap();
     let (kernel, sch) = mk_kernel(&tmp).await;
-    let r = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+    let r = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
             sch.clone(),
             json!({"type": "schedule", "target": "kernel_state",
                    "payload": {"type": "list_agents"}, "fire_timeout": 5}),
-        )])
-        .await
-        .remove(0)
-        .result;
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
     assert_eq!(r["schedule"]["fire_timeout"], json!(5), "{r}");
     assert!(r["schedule"]["fire_timeout"].is_i64(), "{r}");
 }
@@ -1152,7 +1358,12 @@ async fn schedule_id_must_be_text() {
     let call = |p: Value| {
         let kernel = Arc::clone(&kernel);
         let sch = sch.clone();
-        async move { fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(sch, p)]).await.remove(0).result }
+        async move {
+            fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(sch, p)])
+                .await
+                .remove(0)
+                .result
+        }
     };
     for verb in ["unschedule", "tick_now", "pause", "resume", "history"] {
         // an explicit `null` is an argument left out: only the required verbs refuse it
@@ -1183,21 +1394,27 @@ async fn schedule_id_must_be_text() {
 async fn paused_record_field_is_a_bool() {
     let tmp = TempDir::new().unwrap();
     let (kernel, sch) = mk_kernel(&tmp).await;
-    let r = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+    let r = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
             AgentId::from("kernel_state"),
             json!({"type": "update_agent", "id": sch.as_str(), "paused": "no"}),
-        )])
-        .await
-        .remove(0)
-        .result;
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
     assert_eq!(r["reason"], "bad_arg", "{r}");
     let r = reflect_reply(&sch, &kernel);
     assert_eq!(r["paused"], false, "{r}");
-    let _ = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+    let _ = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
             AgentId::from("kernel_state"),
             json!({"type": "update_agent", "id": sch.as_str(), "paused": true}),
-        )])
-        .await;
+        )],
+    )
+    .await;
     let r = reflect_reply(&sch, &kernel);
     assert_eq!(r["paused"], true, "{r}");
 }
@@ -1208,14 +1425,17 @@ async fn paused_record_field_is_a_bool() {
 async fn schedules_sidecar_is_a_block_yaml_sequence() {
     let tmp = TempDir::new().unwrap();
     let (kernel, sch) = mk_kernel(&tmp).await;
-    let r = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+    let r = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
             sch.clone(),
             json!({"type": "schedule", "target": "córe",
                    "payload": {"type": "list_agents"}}),
-        )])
-        .await
-        .remove(0)
-        .result;
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
     assert!(r["schedule_id"].is_string(), "{r}");
     let body = std::fs::read_to_string(
         tmp.path()
@@ -1246,13 +1466,16 @@ async fn recreated_scheduler_drops_the_process_cache() {
         .result;
     let sid = r["schedule_id"].clone();
     assert!(sid.is_string(), "{r}");
-    let _ = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+    let _ = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
             AgentId::from("kernel_state"),
             json!({"type": "delete_agent", "id": sch.as_str()}),
-        )])
-        .await
-        .remove(0)
-        .result;
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
     assert_eq!(
         schedulers(&kernel).cache().get(&sch).map(Vec::len),
         None,
@@ -1313,18 +1536,24 @@ async fn failed_tick_persist_does_not_refire_next_tick() {
             "paused": false,
         })],
     );
-    let _ = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(sch.clone(), json!({"type": "boot"}))])
-        .await
-        .remove(0)
-        .result;
+    let _ = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(sch.clone(), json!({"type": "boot"}))],
+    )
+    .await
+    .remove(0)
+    .result;
     assert!(wait_for(|| hits.has("p_np"), 3.0).await, "never fired");
     // Let time go by: the schedule must not re-fire before its interval.
     tokio::time::sleep(Duration::from_millis(600)).await;
     stop_tick(&kernel, &sch).await;
-    let listed = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(sch.clone(), json!({"type": "list"}))])
-        .await
-        .remove(0)
-        .result;
+    let listed = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(sch.clone(), json!({"type": "list"}))],
+    )
+    .await
+    .remove(0)
+    .result;
     let s = listed["schedules"][0].clone();
     assert_eq!(
         s["run_count"], 1,
@@ -1355,26 +1584,32 @@ async fn a_failed_persist_rolls_back_tick_now_but_not_pause() {
             "paused": false,
         })],
     );
-    let r = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+    let r = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
             sch.clone(),
             json!({"type": "tick_now", "schedule_id": "sch_rb"}),
-        )])
-        .await
-        .remove(0)
-        .result;
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
     assert!(r["error"].is_string(), "the persist must fail: {r}");
     assert_eq!(
         schedulers(&kernel).cache()[&sch][0]["run_count"],
         0,
         "tick_now must roll its bump back"
     );
-    let r = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+    let r = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
             sch.clone(),
             json!({"type": "pause", "schedule_id": "sch_rb"}),
-        )])
-        .await
-        .remove(0)
-        .result;
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
     assert!(r["error"].is_string(), "the persist must fail: {r}");
     assert_eq!(
         schedulers(&kernel).cache()[&sch][0]["paused"],
@@ -1389,24 +1624,30 @@ async fn a_failed_persist_rolls_back_tick_now_but_not_pause() {
 async fn pause_reply_leads_with_the_flag() {
     let tmp = TempDir::new().unwrap();
     let (kernel, sch) = mk_kernel(&tmp).await;
-    let r = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+    let r = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
             sch.clone(),
             json!({"type": "pause", "schedule_id": "nope"}),
-        )])
-        .await
-        .remove(0)
-        .result;
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
     assert_eq!(
         r.as_object().unwrap().keys().collect::<Vec<_>>(),
         ["paused", "schedule_id"]
     );
-    let r = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+    let r = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
             sch.clone(),
             json!({"type": "resume", "schedule_id": "nope"}),
-        )])
-        .await
-        .remove(0)
-        .result;
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
     assert_eq!(
         r.as_object().unwrap().keys().collect::<Vec<_>>(),
         ["resumed", "schedule_id"]
@@ -1437,10 +1678,13 @@ async fn a_failed_persist_prints_a_bare_line() {
             "paused": false,
         })],
     );
-    let _ = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(sch.clone(), json!({"type": "boot"}))])
-        .await
-        .remove(0)
-        .result;
+    let _ = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(sch.clone(), json!({"type": "boot"}))],
+    )
+    .await
+    .remove(0)
+    .result;
     assert!(wait_for(|| hits.has("p_log"), 3.0).await, "never fired");
     // The history append runs after the fire — give it a sweep to land.
     tokio::time::sleep(Duration::from_millis(300)).await;
@@ -1469,9 +1713,17 @@ async fn a_failed_persist_prints_a_bare_line() {
 async fn a_fire_carries_the_stored_timeout() {
     let tmp = TempDir::new().unwrap();
     let (kernel, sch) = mk_kernel(&tmp).await;
-    let item = fire_item(&sch, &kernel, &json!({"target": "t", "payload": {"type": "x"}, "fire_timeout": 5}));
+    let item = fire_item(
+        &sch,
+        &kernel,
+        &json!({"target": "t", "payload": {"type": "x"}, "fire_timeout": 5}),
+    );
     assert_eq!(item.timeout, Some(5.0));
-    let item = fire_item(&sch, &kernel, &json!({"target": "t", "payload": {"type": "x"}, "fire_timeout": null}));
+    let item = fire_item(
+        &sch,
+        &kernel,
+        &json!({"target": "t", "payload": {"type": "x"}, "fire_timeout": null}),
+    );
     assert!(item.timeout.is_none());
 }
 
@@ -1481,10 +1733,13 @@ async fn a_fire_carries_the_stored_timeout() {
 async fn unknown_type_is_refused_by_the_entry() {
     let tmp = TempDir::new().unwrap();
     let (kernel, sch) = mk_kernel(&tmp).await;
-    let r = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(sch.clone(), json!({"type": "frob"}))])
-        .await
-        .remove(0)
-        .result;
+    let r = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(sch.clone(), json!({"type": "frob"}))],
+    )
+    .await
+    .remove(0)
+    .result;
     assert_eq!(r["reason"], "unhandled", "{r}");
     assert_eq!(r["verb"], "frob", "{r}");
     let text = r["error"].as_str().unwrap();
@@ -1499,10 +1754,13 @@ async fn unknown_type_is_refused_by_the_entry() {
     ] {
         assert!(text.contains(verb), "{text}");
     }
-    let r = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(sch.clone(), json!({}))])
-        .await
-        .remove(0)
-        .result;
+    let r = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(sch.clone(), json!({}))],
+    )
+    .await
+    .remove(0)
+    .result;
     // no `type` at all is refused before any agent is asked
     assert_eq!(r["reason"], "missing_arg", "{r}");
     assert_eq!(r["arg"], "payload.type", "{r}");
@@ -1516,14 +1774,17 @@ async fn schedule_ids_are_sch_and_token_hex_3() {
     let (kernel, sch) = mk_kernel(&tmp).await;
     let mut seen = std::collections::HashSet::new();
     for _ in 0..8 {
-        let r = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+        let r = fantastic_kernel::test_support::send_settled(
+            &kernel,
+            vec![Item::new(
                 sch.clone(),
                 json!({"type": "schedule", "target": "kernel_state",
                        "payload": {"type": "list_agents"}, "interval_seconds": 3600}),
-            )])
-            .await
-            .remove(0)
-            .result;
+            )],
+        )
+        .await
+        .remove(0)
+        .result;
         let sid = r["schedule_id"]
             .as_str()
             .unwrap_or_else(|| panic!("{r}"))
@@ -1548,14 +1809,17 @@ async fn two_schedulers_share_nothing_and_delete_frees_only_its_own() {
     let tmp = TempDir::new().unwrap();
     let (kernel, a) = mk_kernel(&tmp).await;
     let b = AgentId::from(format!("{}_b", a.as_str()).as_str());
-    let r = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+    let r = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
             AgentId::from("kernel_state"),
             json!({"type": "create_agent", "parent_id": "kernel",
                    "handler_module": HANDLER_MODULE, "id": b.as_str()}),
-        )])
-        .await
-        .remove(0)
-        .result;
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
     assert!(r.get("error").is_none(), "{r}");
     let ask = |who: AgentId, payload: Value| {
         let kernel = Arc::clone(&kernel);
@@ -1658,7 +1922,12 @@ async fn schedule_changes_and_runs_are_published_on_its_inbox() {
     let send = |p: Value| {
         let kernel = Arc::clone(&kernel);
         let sch = sch.clone();
-        async move { fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(sch, p)]).await.remove(0).result }
+        async move {
+            fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(sch, p)])
+                .await
+                .remove(0)
+                .result
+        }
     };
     let made = send(json!({"type": "schedule", "target": "kernel_state", "payload": {"type": "list_agents"}, "interval_seconds": 999_999})).await;
     let sid = made["schedule_id"].as_str().unwrap().to_string();
@@ -1669,26 +1938,47 @@ async fn schedule_changes_and_runs_are_published_on_its_inbox() {
     send(json!({"type": "unschedule", "schedule_id": sid})).await;
     let mut got = Vec::new();
     while let Some(item) = rx.try_recv() {
-        let kind = item.payload["type"].as_str().unwrap_or_default().to_string();
-        if matches!(kind.as_str(), "scheduled" | "paused" | "resumed" | "schedule_fired" | "unscheduled") {
+        let kind = item.payload["type"]
+            .as_str()
+            .unwrap_or_default()
+            .to_string();
+        if matches!(
+            kind.as_str(),
+            "scheduled" | "paused" | "resumed" | "schedule_fired" | "unscheduled"
+        ) {
             assert_eq!(item.payload["schedule_id"], json!(sid), "{}", item.payload);
             got.push(kind);
         }
     }
-    assert_eq!(got, ["scheduled", "paused", "resumed", "schedule_fired", "unscheduled"]);
+    assert_eq!(
+        got,
+        [
+            "scheduled",
+            "paused",
+            "resumed",
+            "schedule_fired",
+            "unscheduled"
+        ]
+    );
 }
 
 // ─── the web side: its renderer ─────────────────────
 
 async fn ask(kernel: &Arc<Kernel>, sch: &AgentId, p: Value) -> Value {
-    fantastic_kernel::test_support::send_settled(kernel, vec![Item::new(sch.clone(), p)]).await.remove(0).result
+    fantastic_kernel::test_support::send_settled(kernel, vec![Item::new(sch.clone(), p)])
+        .await
+        .remove(0)
+        .result
 }
 
 #[test]
 fn renderer_is_declared() {
     let src = Handler::renderer(&SchedulerBundle, &Map::new()).expect("a renderer");
     assert!(src.contains("export function mount(ctx)"), "{src}");
-    assert!(src.contains("call({ type: \"list\" })"), "it calls its own verbs: {src}");
+    assert!(
+        src.contains("call({ type: \"list\" })"),
+        "it calls its own verbs: {src}"
+    );
 }
 
 #[tokio::test]
@@ -1712,7 +2002,11 @@ async fn a_new_scheduler_lists_no_schedules() {
 /// asks that job's history into the last-runs block.
 #[test]
 fn scheduler_ratatui_view_draws_jobs_and_last_runs() {
-    let source = fantastic_kernel::bundle::Handler::ratatui(&crate::SchedulerBundle, &serde_json::Map::new()).expect("a ratatui view");
+    let source = fantastic_kernel::bundle::Handler::ratatui(
+        &crate::SchedulerBundle,
+        &serde_json::Map::new(),
+    )
+    .expect("a ratatui view");
     let view = fantastic_ratatui::parse(&source).expect("the view parses");
     let mut replies = fantastic_ratatui::Replies::new();
     replies.insert("jobs".into(), serde_json::json!({"schedules": [{"id": "job_1", "target": "agent_a", "payload": {"type": "ping"}, "interval_seconds": 30, "run_count": 4, "paused": false}]}));
@@ -1721,8 +2015,14 @@ fn scheduler_ratatui_view_draws_jobs_and_last_runs() {
     for want in ["job_1", "agent_a", "ping", "30", "pong_ok"] {
         assert!(text.contains(want), "{want} missing in:\n{text}");
     }
-    let enter = view.block("jobs").and_then(|b| b.enter.as_ref()).expect("jobs has an enter");
-    assert_eq!((enter.verb.as_str(), enter.into.as_deref()), ("history", Some("last")));
+    let enter = view
+        .block("jobs")
+        .and_then(|b| b.enter.as_ref())
+        .expect("jobs has an enter");
+    assert_eq!(
+        (enter.verb.as_str(), enter.into.as_deref()),
+        ("history", Some("last"))
+    );
     let row = serde_json::json!({"id": "job_1"});
     let args = fantastic_ratatui::fill_row(&serde_json::Value::Object(enter.args.clone()), &row);
     assert_eq!(args["schedule_id"], "job_1");
@@ -1734,14 +2034,32 @@ fn scheduler_ratatui_view_draws_jobs_and_last_runs() {
 fn next_at_is_the_next_wall_clock_time_in_its_zone() {
     // 2026-01-15T06:00:00Z
     let winter = 1_768_456_800.0;
-    assert_eq!(next_at("07:30", None, winter).unwrap(), winter + 5_400.0, "later the same UTC day");
-    assert_eq!(next_at("05:00", None, winter).unwrap(), winter + 82_800.0, "passed today: tomorrow");
-    assert_eq!(next_at("06:00", None, winter).unwrap(), winter + 86_400.0, "strictly after: never now");
+    assert_eq!(
+        next_at("07:30", None, winter).unwrap(),
+        winter + 5_400.0,
+        "later the same UTC day"
+    );
+    assert_eq!(
+        next_at("05:00", None, winter).unwrap(),
+        winter + 82_800.0,
+        "passed today: tomorrow"
+    );
+    assert_eq!(
+        next_at("06:00", None, winter).unwrap(),
+        winter + 86_400.0,
+        "strictly after: never now"
+    );
     // 09:00 in Kyiv in January is 07:00Z
-    assert_eq!(next_at("09:00", Some("Europe/Kyiv"), winter).unwrap(), winter + 3_600.0);
+    assert_eq!(
+        next_at("09:00", Some("Europe/Kyiv"), winter).unwrap(),
+        winter + 3_600.0
+    );
     // 2026-07-15T06:00:00Z: 09:00 in Kyiv in July is 06:00Z, so strictly after is the next day
     let summer = 1_784_095_200.0;
-    assert_eq!(next_at("09:00", Some("Europe/Kyiv"), summer).unwrap(), summer + 86_400.0);
+    assert_eq!(
+        next_at("09:00", Some("Europe/Kyiv"), summer).unwrap(),
+        summer + 86_400.0
+    );
     for bad in ["7:30", "24:00", "07:60", "0730", "ab:cd"] {
         assert!(next_at(bad, None, winter).is_err(), "{bad}");
     }
@@ -1759,16 +2077,37 @@ async fn schedule_at_a_daily_time() {
     let (kernel, sch) = mk_kernel(&tmp).await;
     let call = |payload: Value| {
         let (k, s) = (Arc::clone(&kernel), sch.clone());
-        async move { fantastic_kernel::test_support::send_settled(&k, vec![Item::new(s, payload)]).await.remove(0).result }
+        async move {
+            fantastic_kernel::test_support::send_settled(&k, vec![Item::new(s, payload)])
+                .await
+                .remove(0)
+                .result
+        }
     };
     let before = now();
-    let r = call(json!({"type": "schedule", "target": "kernel_state", "payload": {"type": "list_agents"},
-                        "at": "07:30", "tz": "Europe/Kyiv"})).await;
+    let r = call(
+        json!({"type": "schedule", "target": "kernel_state", "payload": {"type": "list_agents"},
+                        "at": "07:30", "tz": "Europe/Kyiv"}),
+    )
+    .await;
     let s = &r["schedule"];
-    assert_eq!((s["at"].clone(), s["tz"].clone()), (json!("07:30"), json!("Europe/Kyiv")), "{r}");
+    assert_eq!(
+        (s["at"].clone(), s["tz"].clone()),
+        (json!("07:30"), json!("Europe/Kyiv")),
+        "{r}"
+    );
     let next = s["next_run"].as_f64().unwrap();
     assert!(next > before && next <= before + 86_400.0 + 1.0, "{r}");
-    assert_eq!(next, next_at("07:30", Some("Europe/Kyiv"), s["created_at"].as_f64().unwrap()).unwrap(), "{r}");
+    assert_eq!(
+        next,
+        next_at(
+            "07:30",
+            Some("Europe/Kyiv"),
+            s["created_at"].as_f64().unwrap()
+        )
+        .unwrap(),
+        "{r}"
+    );
     let utc = call(json!({"type": "schedule", "target": "kernel_state", "payload": {"type": "list_agents"}, "at": "23:59"})).await;
     assert_eq!(utc["schedule"]["tz"], json!("UTC"), "{utc}");
     let bad = call(json!({"type": "schedule", "target": "kernel_state", "payload": {"type": "list_agents"}, "at": "25:00"})).await;
@@ -1793,7 +2132,11 @@ async fn only_if_fires(check_target: &str, check_payload: Value) -> bool {
     )
     .await;
     assert!(r.get("error").is_none(), "{r}");
-    let _ = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(sch.clone(), json!({"type": "boot"}))]).await;
+    let _ = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(sch.clone(), json!({"type": "boot"}))],
+    )
+    .await;
     let fired = wait_for(|| hits.has("tgt"), 1.8).await;
     stop_tick(&kernel, &sch).await;
     fired
@@ -1801,7 +2144,13 @@ async fn only_if_fires(check_target: &str, check_payload: Value) -> bool {
 
 #[tokio::test]
 async fn only_if_true_fires() {
-    assert!(only_if_fires("chk", json!({"type": "check", "reply": {"tasks": [{"id": 1}]}})).await);
+    assert!(
+        only_if_fires(
+            "chk",
+            json!({"type": "check", "reply": {"tasks": [{"id": 1}]}})
+        )
+        .await
+    );
     assert!(only_if_fires("chk", json!({"type": "check", "reply": [1]})).await);
     assert!(only_if_fires("chk", json!({"type": "check", "reply": {"ok": true}})).await);
 }
@@ -1825,7 +2174,11 @@ async fn a_schedule_without_only_if_still_fires() {
     let (kernel, sch, hits) = mk_probed(&tmp, &["tgt"], None, true).await;
     let r = schedule(&kernel, &sch, "tgt", 1, json!({})).await;
     assert!(r.get("error").is_none(), "{r}");
-    let _ = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(sch.clone(), json!({"type": "boot"}))]).await;
+    let _ = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(sch.clone(), json!({"type": "boot"}))],
+    )
+    .await;
     assert!(wait_for(|| hits.has("tgt"), 1.8).await);
     stop_tick(&kernel, &sch).await;
 }

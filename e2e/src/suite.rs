@@ -92,13 +92,25 @@ impl TestCase {
     /// The `cases:` a group test lists (#925): the ids of the scenarios its one launch loops over.
     #[must_use]
     pub fn cases(&self) -> Vec<String> {
-        self.doc.get("cases").and_then(Value::as_array).map(|v| v.iter().filter_map(Value::as_str).map(str::to_string).collect()).unwrap_or_default()
+        self.doc
+            .get("cases")
+            .and_then(Value::as_array)
+            .map(|v| {
+                v.iter()
+                    .filter_map(Value::as_str)
+                    .map(str::to_string)
+                    .collect()
+            })
+            .unwrap_or_default()
     }
 
     /// The cases of [`TestCase::cases`] that `ids` names, in the group's order.
     #[must_use]
     pub fn cases_named(&self, ids: &[String]) -> Vec<String> {
-        self.cases().into_iter().filter(|c| ids.contains(c)).collect()
+        self.cases()
+            .into_iter()
+            .filter(|c| ids.contains(c))
+            .collect()
     }
 
     /// The `muted:` value, when there is one (any type: the form check judges it).
@@ -119,8 +131,17 @@ impl TestCase {
     /// stalled. A test whose log gets nothing new for this long is stopped.
     #[must_use]
     pub fn no_progress_secs(&self) -> u64 {
-        let set = self.doc.get("no_progress_seconds").and_then(Value::as_u64).filter(|s| *s > 0).unwrap_or(NO_PROGRESS_SECS);
-        let idle = self.limits().get("idle_seconds").and_then(Value::as_f64).filter(|s| *s > 0.0);
+        let set = self
+            .doc
+            .get("no_progress_seconds")
+            .and_then(Value::as_u64)
+            .filter(|s| *s > 0)
+            .unwrap_or(NO_PROGRESS_SECS);
+        let idle = self
+            .limits()
+            .get("idle_seconds")
+            .and_then(Value::as_f64)
+            .filter(|s| *s > 0.0);
         // a fractional idle rounds up; the cast is of a small positive whole number
         #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
         let waits = idle.map_or(0, |s| s.ceil() as u64 + IDLE_MARGIN_SECS);
@@ -128,7 +149,11 @@ impl TestCase {
     }
 
     fn limits(&self) -> Map<String, Value> {
-        self.doc.get("limits").and_then(Value::as_object).cloned().unwrap_or_default()
+        self.doc
+            .get("limits")
+            .and_then(Value::as_object)
+            .cloned()
+            .unwrap_or_default()
     }
 
     /// The env this test's process gets beyond the launcher's own: the yaml `env:`,
@@ -166,7 +191,10 @@ impl TestCase {
     #[must_use]
     pub fn size(&self) -> (bool, bool, f64) {
         let lim = self.limits();
-        let guess = self.num(self.doc.get("duration")).or(self.num(lim.get("max_passes"))).or(self.num(lim.get("seconds")));
+        let guess = self
+            .num(self.doc.get("duration"))
+            .or(self.num(lim.get("max_passes")))
+            .or(self.num(lim.get("seconds")));
         (self.long(), guess.is_none(), guess.unwrap_or(0.0))
     }
 }
@@ -187,7 +215,9 @@ pub fn log_name(name: &str) -> String {
 #[must_use]
 pub fn mute_form_ok(m: &Value) -> bool {
     let Some(s) = m.as_str() else { return false };
-    let Some(rest) = s.strip_prefix('#') else { return false };
+    let Some(rest) = s.strip_prefix('#') else {
+        return false;
+    };
     let digits = rest.chars().take_while(char::is_ascii_digit).count();
     let tail = &rest[digits..];
     digits > 0
@@ -203,8 +233,12 @@ pub fn check_muted(tests: &[TestCase]) -> Vec<String> {
         .iter()
         .filter_map(|t| {
             let m = t.muted()?;
-            (!mute_form_ok(m))
-                .then(|| format!("{}/{}: muted: {m} is not '#<issue>: <one-line reason>'", t.group, t.id))
+            (!mute_form_ok(m)).then(|| {
+                format!(
+                    "{}/{}: muted: {m} is not '#<issue>: <one-line reason>'",
+                    t.group, t.id
+                )
+            })
         })
         .collect()
 }
@@ -233,11 +267,21 @@ pub fn load<S: AsRef<str>>(repo: &Path, roots: &[S]) -> crate::Result<Vec<TestCa
             .map_err(|e| format!("{}: {e}", f.display()))?;
         let doc = doc.as_object().cloned().unwrap_or_default();
         if doc.get("runner").and_then(Value::as_str) != Some(RUST_RUNNER) {
-            return Err(format!("{}: every test declares `runner: {RUST_RUNNER}`", f.display()).into());
+            return Err(format!(
+                "{}: every test declares `runner: {RUST_RUNNER}`",
+                f.display()
+            )
+            .into());
         }
-        let dir = f.parent().expect("a test.yaml sits in its dir").to_path_buf();
+        let dir = f
+            .parent()
+            .expect("a test.yaml sits in its dir")
+            .to_path_buf();
         let field = |k: &str| -> crate::Result<String> {
-            doc.get(k).and_then(Value::as_str).map(str::to_string).ok_or_else(|| format!("{}: no {k}", f.display()).into())
+            doc.get(k)
+                .and_then(Value::as_str)
+                .map(str::to_string)
+                .ok_or_else(|| format!("{}: no {k}", f.display()).into())
         };
         let (id, group) = (field("id")?, field("group")?);
         if doc.contains_key("selftest") {
@@ -245,15 +289,35 @@ pub fn load<S: AsRef<str>>(repo: &Path, roots: &[S]) -> crate::Result<Vec<TestCa
             return Err(format!("{}: a `runner: probe.rs` test declares `selftest`, which the Rust launcher does not run", f.display()).into());
         }
         let title = doc.get("title").map(scalar).unwrap_or_default();
-        let costs = doc.get("costs").map_or_else(|| "passes".to_string(), scalar);
+        let costs = doc
+            .get("costs")
+            .map_or_else(|| "passes".to_string(), scalar);
         let env: BTreeMap<String, String> = doc
             .get("env")
             .and_then(Value::as_object)
             .map(|m| m.iter().map(|(k, v)| (k.clone(), scalar(v))).collect())
             .unwrap_or_default();
-        let rel = dir.strip_prefix(repo).unwrap_or(&dir).to_string_lossy().replace('\\', "/");
-        let base = TestCase { id: id.clone(), group, title: title.clone(), dir, rel, costs, runtime: None, env, doc: doc.clone() };
-        match doc.get("runtimes").and_then(Value::as_array).filter(|a| !a.is_empty()) {
+        let rel = dir
+            .strip_prefix(repo)
+            .unwrap_or(&dir)
+            .to_string_lossy()
+            .replace('\\', "/");
+        let base = TestCase {
+            id: id.clone(),
+            group,
+            title: title.clone(),
+            dir,
+            rel,
+            costs,
+            runtime: None,
+            env,
+            doc: doc.clone(),
+        };
+        match doc
+            .get("runtimes")
+            .and_then(Value::as_array)
+            .filter(|a| !a.is_empty())
+        {
             Some(rts) => {
                 for rt in rts.iter().map(scalar) {
                     let mut t = base.clone();
@@ -272,7 +336,12 @@ pub fn load<S: AsRef<str>>(repo: &Path, roots: &[S]) -> crate::Result<Vec<TestCa
 
 fn sorted_dirs(dir: &Path) -> Vec<PathBuf> {
     let mut v: Vec<PathBuf> = std::fs::read_dir(dir)
-        .map(|rd| rd.filter_map(|e| e.ok()).map(|e| e.path()).filter(|p| p.is_dir()).collect())
+        .map(|rd| {
+            rd.filter_map(|e| e.ok())
+                .map(|e| e.path())
+                .filter(|p| p.is_dir())
+                .collect()
+        })
         .unwrap_or_default();
     v.sort();
     v
@@ -301,7 +370,9 @@ pub fn select(tests: &[TestCase], s: &Selection) -> Vec<TestCase> {
     tests
         .iter()
         .filter(|t| s.groups.is_empty() || s.groups.contains(&t.group))
-        .filter(|t| s.runtimes.is_empty() || t.runtime.as_ref().is_some_and(|r| s.runtimes.contains(r)))
+        .filter(|t| {
+            s.runtimes.is_empty() || t.runtime.as_ref().is_some_and(|r| s.runtimes.contains(r))
+        })
         .filter(|t| !t.runtime.as_ref().is_some_and(|r| s.excluded.contains(r)))
         .filter(|t| {
             if s.ids.is_empty() {
@@ -309,9 +380,15 @@ pub fn select(tests: &[TestCase], s: &Selection) -> Vec<TestCase> {
             }
             let stem = t.id.split(':').next().unwrap_or("");
             let bare = stem.split_once('_').map_or(stem, |(_, b)| b);
-            s.ids.iter().any(|i| i == &t.id || i == stem || i == bare) || !t.cases_named(&s.ids).is_empty()
+            s.ids.iter().any(|i| i == &t.id || i == stem || i == bare)
+                || !t.cases_named(&s.ids).is_empty()
         })
-        .filter(|t| t.doc.get("only_backend").and_then(Value::as_str).is_none_or(|b| b == s.backend))
+        .filter(|t| {
+            t.doc
+                .get("only_backend")
+                .and_then(Value::as_str)
+                .is_none_or(|b| b == s.backend)
+        })
         .filter(|t| s.include_free || !t.free())
         .cloned()
         .collect()
@@ -372,9 +449,22 @@ mod tests {
     #[test]
     fn the_no_progress_window_outlasts_the_tests_own_idle_wait() {
         assert_eq!(case("a", json!({})).no_progress_secs(), NO_PROGRESS_SECS);
-        assert_eq!(case("b", json!({"limits": {"idle_seconds": 240}})).no_progress_secs(), 240 + IDLE_MARGIN_SECS);
-        assert_eq!(case("c", json!({"limits": {"idle_seconds": 40}})).no_progress_secs(), NO_PROGRESS_SECS);
-        assert_eq!(case("d", json!({"no_progress_seconds": 600, "limits": {"idle_seconds": 240}})).no_progress_secs(), 600);
+        assert_eq!(
+            case("b", json!({"limits": {"idle_seconds": 240}})).no_progress_secs(),
+            240 + IDLE_MARGIN_SECS
+        );
+        assert_eq!(
+            case("c", json!({"limits": {"idle_seconds": 40}})).no_progress_secs(),
+            NO_PROGRESS_SECS
+        );
+        assert_eq!(
+            case(
+                "d",
+                json!({"no_progress_seconds": 600, "limits": {"idle_seconds": 240}})
+            )
+            .no_progress_secs(),
+            600
+        );
     }
 
     #[test]
@@ -382,13 +472,34 @@ mod tests {
         let repo = crate::oslayer::mkdtemp("e2e-unit-suite-").unwrap();
         let d = repo.join("e2e/tests/kernel/E1_x");
         std::fs::create_dir_all(&d).unwrap();
-        std::fs::write(d.join("test.yaml"), "id: x\ngroup: kernel\nrunner: probe.rs\ncosts: free\nruntimes: [rust]\n").unwrap();
+        std::fs::write(
+            d.join("test.yaml"),
+            "id: x\ngroup: kernel\nrunner: probe.rs\ncosts: free\nruntimes: [rust]\n",
+        )
+        .unwrap();
         let t = load(&repo, &crate::probe_registry::BASE_ROOTS).unwrap();
-        assert_eq!((t.len(), t[0].id.as_str(), t[0].rel.as_str()), (1, "x:rust", "e2e/tests/kernel/E1_x"));
-        std::fs::write(d.join("test.yaml"), "id: x\ngroup: kernel\nrunner: probe.rs\nselftest: {runner: selftest.py}\n").unwrap();
-        assert!(load(&repo, &crate::probe_registry::BASE_ROOTS).unwrap_err().to_string().contains("declares `selftest`"));
-        std::fs::write(d.join("test.yaml"), "id: x\ngroup: kernel\nrunner: probe.py\n").unwrap();
-        assert!(load(&repo, &crate::probe_registry::BASE_ROOTS).unwrap_err().to_string().contains("every test declares"));
+        assert_eq!(
+            (t.len(), t[0].id.as_str(), t[0].rel.as_str()),
+            (1, "x:rust", "e2e/tests/kernel/E1_x")
+        );
+        std::fs::write(
+            d.join("test.yaml"),
+            "id: x\ngroup: kernel\nrunner: probe.rs\nselftest: {runner: selftest.py}\n",
+        )
+        .unwrap();
+        assert!(load(&repo, &crate::probe_registry::BASE_ROOTS)
+            .unwrap_err()
+            .to_string()
+            .contains("declares `selftest`"));
+        std::fs::write(
+            d.join("test.yaml"),
+            "id: x\ngroup: kernel\nrunner: probe.py\n",
+        )
+        .unwrap();
+        assert!(load(&repo, &crate::probe_registry::BASE_ROOTS)
+            .unwrap_err()
+            .to_string()
+            .contains("every test declares"));
         std::fs::remove_dir_all(&repo).unwrap();
     }
 
@@ -397,12 +508,22 @@ mod tests {
     /// test lists picks nothing.
     #[test]
     fn an_id_naming_a_case_picks_its_group() {
-        let group = case("E284_scenario_ui", json!({"costs": "free", "cases": ["S01", "S02", "S03"]}));
+        let group = case(
+            "E284_scenario_ui",
+            json!({"costs": "free", "cases": ["S01", "S02", "S03"]}),
+        );
         let other = case("E61_empty", json!({"costs": "free"}));
         let all = [group, other];
         let by = |ids: &[&str]| {
-            let s = Selection { ids: ids.iter().map(|s| (*s).to_string()).collect(), include_free: true, ..Selection::default() };
-            select(&all, &s).into_iter().map(|t| t.id).collect::<Vec<_>>()
+            let s = Selection {
+                ids: ids.iter().map(|s| (*s).to_string()).collect(),
+                include_free: true,
+                ..Selection::default()
+            };
+            select(&all, &s)
+                .into_iter()
+                .map(|t| t.id)
+                .collect::<Vec<_>>()
         };
         assert_eq!(by(&["S03", "S01"]), ["E284_scenario_ui"]);
         assert_eq!(by(&["E284_scenario_ui", "S01"]), ["E284_scenario_ui"]);
@@ -415,11 +536,27 @@ mod tests {
     #[test]
     fn the_mute_form() {
         let t = case("t:rust", json!({"muted": "#616: waits for the redesign"}));
-        assert_eq!(t.mute_note().as_deref(), Some("muted #616: waits for the redesign"));
+        assert_eq!(
+            t.mute_note().as_deref(),
+            Some("muted #616: waits for the redesign")
+        );
         assert!(case("u", json!({})).mute_note().is_none());
         assert!(check_muted(std::slice::from_ref(&t)).is_empty());
-        for form in [json!(""), json!("no issue"), json!("#: no number"), json!("#12"), json!("#12:"), json!("#12:   "), json!(12), json!(["#1: x"])] {
-            assert_eq!(check_muted(&[case("t", json!({"muted": form}))]).len(), 1, "{form}");
+        for form in [
+            json!(""),
+            json!("no issue"),
+            json!("#: no number"),
+            json!("#12"),
+            json!("#12:"),
+            json!("#12:   "),
+            json!(12),
+            json!(["#1: x"]),
+        ] {
+            assert_eq!(
+                check_muted(&[case("t", json!({"muted": form}))]).len(),
+                1,
+                "{form}"
+            );
         }
     }
 
@@ -432,8 +569,14 @@ mod tests {
                     for name in ["test.yaml", "scenario.yaml"] {
                         let f = test.join(name);
                         if f.is_file() {
-                            let doc: Value = serde_yaml::from_str(&std::fs::read_to_string(&f).unwrap()).unwrap_or_else(|e| panic!("{}: {e}", f.display()));
-                            let rel = f.strip_prefix(repo).unwrap_or(&f).to_string_lossy().replace('\\', "/");
+                            let doc: Value =
+                                serde_yaml::from_str(&std::fs::read_to_string(&f).unwrap())
+                                    .unwrap_or_else(|e| panic!("{}: {e}", f.display()));
+                            let rel = f
+                                .strip_prefix(repo)
+                                .unwrap_or(&f)
+                                .to_string_lossy()
+                                .replace('\\', "/");
                             out.push((rel, doc.as_object().cloned().unwrap_or_default()));
                         }
                     }
@@ -451,7 +594,11 @@ mod tests {
     fn malformed_mutes(decls: &[(String, Map<String, Value>)]) -> Vec<String> {
         decls
             .iter()
-            .filter_map(|(rel, doc)| doc.get("muted").filter(|m| !mute_form_ok(m)).map(|m| format!("{rel}: muted: {m}")))
+            .filter_map(|(rel, doc)| {
+                doc.get("muted")
+                    .filter(|m| !mute_form_ok(m))
+                    .map(|m| format!("{rel}: muted: {m}"))
+            })
             .collect()
     }
 
@@ -465,7 +612,10 @@ mod tests {
             decls.len()
         );
         let bad = malformed_mutes(&decls);
-        assert!(bad.is_empty(), "every `muted:` in the suite is well formed: {bad:?}");
+        assert!(
+            bad.is_empty(),
+            "every `muted:` in the suite is well formed: {bad:?}"
+        );
     }
 
     /// THE NEGATIVE CONTROL of `every_muted_in_the_suite_is_well_formed` (#928): the real
@@ -475,8 +625,14 @@ mod tests {
     #[test]
     fn a_planted_malformed_mute_fails_the_scan_by_name() {
         let mut decls = declarations(&crate::harness().repo);
-        assert!(malformed_mutes(&decls).is_empty(), "every mute is well formed before the plant");
-        let (rel, doc) = decls.iter_mut().find(|(_, d)| !d.contains_key("muted")).expect("an unmuted declaration");
+        assert!(
+            malformed_mutes(&decls).is_empty(),
+            "every mute is well formed before the plant"
+        );
+        let (rel, doc) = decls
+            .iter_mut()
+            .find(|(_, d)| !d.contains_key("muted"))
+            .expect("an unmuted declaration");
         doc.insert("muted".into(), json!("waits for nothing in particular"));
         let want = format!("{rel}: muted: \"waits for nothing in particular\"");
         assert_eq!(malformed_mutes(&decls), vec![want]);
@@ -491,14 +647,20 @@ mod tests {
 
     #[test]
     fn limits_become_env() {
-        let t = case("t", json!({"limits": {"idle_seconds": 60, "max_passes": 7, "other": 1}, "env": {}}));
+        let t = case(
+            "t",
+            json!({"limits": {"idle_seconds": 60, "max_passes": 7, "other": 1}, "env": {}}),
+        );
         let e = t.limit_env();
         assert_eq!(e["IDLE"], "60");
         assert_eq!(e["MAX_PASSES"], "7");
         assert!(!e.contains_key("MAX_TOKENS"));
         assert!(!e.contains_key("NO_PROGRESS"));
         assert_eq!(t.no_progress_secs(), 120);
-        assert_eq!(case("t", json!({"no_progress_seconds": 300})).no_progress_secs(), 300);
+        assert_eq!(
+            case("t", json!({"no_progress_seconds": 300})).no_progress_secs(),
+            300
+        );
     }
 
     #[test]
@@ -508,26 +670,46 @@ mod tests {
         let tests = vec![
             case("scheduler_restart:rust", json!({"costs": "free"})),
             case("call_gate:rust", json!({"costs": "free"})),
-            case("build:rust", json!({"costs": "passes", "only_backend": "vllm"})),
+            case(
+                "build:rust",
+                json!({"costs": "passes", "only_backend": "vllm"}),
+            ),
         ];
         let pick = |ids: &[&str], free: bool, backend: &str| -> Vec<String> {
-            let s = Selection { ids: ids.iter().map(|s| (*s).to_string()).collect(), include_free: free, backend: backend.into(), ..Selection::default() };
+            let s = Selection {
+                ids: ids.iter().map(|s| (*s).to_string()).collect(),
+                include_free: free,
+                backend: backend.into(),
+                ..Selection::default()
+            };
             select(&tests, &s).into_iter().map(|t| t.id).collect()
         };
         assert_eq!(pick(&["call_gate"], true, ""), ["call_gate:rust"]);
         assert_eq!(pick(&["call_gate:rust"], true, ""), ["call_gate:rust"]);
-        assert_eq!(pick(&["scheduler_restart", "build"], true, "vllm"), ["scheduler_restart:rust", "build:rust"]);
-        assert!(pick(&["E114"], true, "").is_empty(), "no E-code selection: a test.yaml id carries none");
+        assert_eq!(
+            pick(&["scheduler_restart", "build"], true, "vllm"),
+            ["scheduler_restart:rust", "build:rust"]
+        );
+        assert!(
+            pick(&["E114"], true, "").is_empty(),
+            "no E-code selection: a test.yaml id carries none"
+        );
         assert!(pick(&["call_gate:python"], true, "").is_empty());
         assert_eq!(pick(&[], false, "vllm"), ["build:rust"]);
         assert!(pick(&[], false, "anthropic").is_empty());
-        let s = Selection { include_free: true, excluded: vec!["rust".into()], ..Selection::default() };
+        let s = Selection {
+            include_free: true,
+            excluded: vec!["rust".into()],
+            ..Selection::default()
+        };
         assert!(select(&tests, &s).is_empty());
     }
 
     #[test]
     fn shards_and_orders() {
-        let tests: Vec<_> = (0..5).map(|i| case(&format!("t{i}"), json!({"duration": i}))).collect();
+        let tests: Vec<_> = (0..5)
+            .map(|i| case(&format!("t{i}"), json!({"duration": i})))
+            .collect();
         let ids = |v: Vec<TestCase>| v.into_iter().map(|t| t.id).collect::<Vec<_>>();
         assert_eq!(ids(shard(tests.clone(), "2/2").unwrap()), ["t1", "t3"]);
         assert!(shard(tests.clone(), "3/2").is_err() && shard(tests.clone(), "x").is_err());
@@ -542,6 +724,9 @@ mod tests {
 
     #[test]
     fn log_names() {
-        assert_eq!(log_name("kernel.call_gate:rust"), "kernel.call_gate@rust.log");
+        assert_eq!(
+            log_name("kernel.call_gate:rust"),
+            "kernel.call_gate@rust.log"
+        );
     }
 }

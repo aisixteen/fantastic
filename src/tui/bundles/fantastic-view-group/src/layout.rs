@@ -70,7 +70,9 @@ impl Node {
     /// The tree as the record holds it (`None`: the record names no valid tree).
     #[must_use]
     pub fn of(v: Option<&Value>) -> Option<Node> {
-        serde_json::from_value(v?.clone()).ok().and_then(Node::normalize)
+        serde_json::from_value(v?.clone())
+            .ok()
+            .and_then(Node::normalize)
     }
 
     /// The tree as JSON.
@@ -84,7 +86,9 @@ impl Node {
     pub fn members(&self) -> Vec<String> {
         match self {
             Node::Leaf { id } => vec![id.clone()],
-            Node::Tabs { items, .. } | Node::Split { items, .. } => items.iter().flat_map(Node::members).collect(),
+            Node::Tabs { items, .. } | Node::Split { items, .. } => {
+                items.iter().flat_map(Node::members).collect()
+            }
         }
     }
 
@@ -107,10 +111,20 @@ impl Node {
     pub fn select(self, id: &str) -> Node {
         match self {
             Node::Tabs { active, items } => {
-                let at = items.iter().position(|n| n.members().iter().any(|m| m == id)).unwrap_or(active);
-                Node::Tabs { active: at, items: items.into_iter().map(|n| n.select(id)).collect() }
+                let at = items
+                    .iter()
+                    .position(|n| n.members().iter().any(|m| m == id))
+                    .unwrap_or(active);
+                Node::Tabs {
+                    active: at,
+                    items: items.into_iter().map(|n| n.select(id)).collect(),
+                }
             }
-            Node::Split { dir, sizes, items } => Node::Split { dir, sizes, items: items.into_iter().map(|n| n.select(id)).collect() },
+            Node::Split { dir, sizes, items } => Node::Split {
+                dir,
+                sizes,
+                items: items.into_iter().map(|n| n.select(id)).collect(),
+            },
             leaf => leaf,
         }
     }
@@ -135,7 +149,11 @@ impl Node {
         match self {
             Node::Leaf { .. } => false,
             Node::Tabs { items, .. } => {
-                let has = |x: &str| items.iter().any(|n| matches!(n, Node::Leaf { id } if id == x));
+                let has = |x: &str| {
+                    items
+                        .iter()
+                        .any(|n| matches!(n, Node::Leaf { id } if id == x))
+                };
                 (has(a) && has(b)) || items.iter().any(|n| n.shares_tabs(a, b))
             }
             Node::Split { items, .. } => items.iter().any(|n| n.shares_tabs(a, b)),
@@ -156,7 +174,10 @@ fn prune(n: Node, id: &str) -> Option<Node> {
                     None => {}
                 }
             }
-            Some(Node::Tabs { active: at.min(keep.len().saturating_sub(1)), items: keep })
+            Some(Node::Tabs {
+                active: at.min(keep.len().saturating_sub(1)),
+                items: keep,
+            })
         }
         Node::Split { dir, sizes, items } => {
             let (mut s, mut keep) = (Vec::new(), Vec::new());
@@ -166,7 +187,11 @@ fn prune(n: Node, id: &str) -> Option<Node> {
                     keep.push(c);
                 }
             }
-            Some(Node::Split { dir, sizes: s, items: keep })
+            Some(Node::Split {
+                dir,
+                sizes: s,
+                items: keep,
+            })
         }
     }
 }
@@ -177,21 +202,58 @@ fn put(n: Node, target: &str, zone: Zone, id: &str) -> Node {
             let old = Node::leaf(&me);
             let new = Node::leaf(id);
             let (dir, first) = match zone {
-                Zone::Center => return Node::Tabs { active: 1, items: vec![old, new] },
+                Zone::Center => {
+                    return Node::Tabs {
+                        active: 1,
+                        items: vec![old, new],
+                    }
+                }
                 Zone::Left => (Dir::Row, true),
                 Zone::Right => (Dir::Row, false),
                 Zone::Top => (Dir::Col, true),
                 Zone::Bottom => (Dir::Col, false),
             };
-            Node::Split { dir, sizes: vec![0.5, 0.5], items: if first { vec![new, old] } else { vec![old, new] } }
+            Node::Split {
+                dir,
+                sizes: vec![0.5, 0.5],
+                items: if first {
+                    vec![new, old]
+                } else {
+                    vec![old, new]
+                },
+            }
         }
-        Node::Tabs { mut items, .. } if zone == Zone::Center && items.iter().any(|c| matches!(c, Node::Leaf { id: t } if t == target)) => {
-            let at = items.iter().position(|c| matches!(c, Node::Leaf { id: t } if t == target)).unwrap_or(0);
+        Node::Tabs { mut items, .. }
+            if zone == Zone::Center
+                && items
+                    .iter()
+                    .any(|c| matches!(c, Node::Leaf { id: t } if t == target)) =>
+        {
+            let at = items
+                .iter()
+                .position(|c| matches!(c, Node::Leaf { id: t } if t == target))
+                .unwrap_or(0);
             items.insert(at + 1, Node::leaf(id));
-            Node::Tabs { active: at + 1, items }
+            Node::Tabs {
+                active: at + 1,
+                items,
+            }
         }
-        Node::Tabs { active, items } => Node::Tabs { active, items: items.into_iter().map(|c| put(c, target, zone, id)).collect() },
-        Node::Split { dir, sizes, items } => Node::Split { dir, sizes, items: items.into_iter().map(|c| put(c, target, zone, id)).collect() },
+        Node::Tabs { active, items } => Node::Tabs {
+            active,
+            items: items
+                .into_iter()
+                .map(|c| put(c, target, zone, id))
+                .collect(),
+        },
+        Node::Split { dir, sizes, items } => Node::Split {
+            dir,
+            sizes,
+            items: items
+                .into_iter()
+                .map(|c| put(c, target, zone, id))
+                .collect(),
+        },
         leaf => leaf,
     }
 }
@@ -214,7 +276,10 @@ fn norm(n: Node, seen: &mut Vec<String>) -> Option<Node> {
                     at = out.len();
                 }
                 match c {
-                    Node::Tabs { active: a, items: inner } => {
+                    Node::Tabs {
+                        active: a,
+                        items: inner,
+                    } => {
                         if i == active {
                             at = out.len() + a;
                         }
@@ -226,16 +291,27 @@ fn norm(n: Node, seen: &mut Vec<String>) -> Option<Node> {
             match out.len() {
                 0 => None,
                 1 => out.pop(),
-                n => Some(Node::Tabs { active: at.min(n - 1), items: out }),
+                n => Some(Node::Tabs {
+                    active: at.min(n - 1),
+                    items: out,
+                }),
             }
         }
         Node::Split { dir, sizes, items } => {
             let mut out: Vec<(f64, Node)> = Vec::new();
             for (i, c) in items.into_iter().enumerate() {
                 let Some(c) = norm(c, seen) else { continue };
-                let size = sizes.get(i).copied().filter(|s| s.is_finite() && *s > 0.0).unwrap_or(1.0);
+                let size = sizes
+                    .get(i)
+                    .copied()
+                    .filter(|s| s.is_finite() && *s > 0.0)
+                    .unwrap_or(1.0);
                 match c {
-                    Node::Split { dir: d, sizes: inner, items: parts } if d == dir => {
+                    Node::Split {
+                        dir: d,
+                        sizes: inner,
+                        items: parts,
+                    } if d == dir => {
                         let total: f64 = inner.iter().sum();
                         for (s, p) in inner.into_iter().zip(parts) {
                             out.push((size * s / total, p));
@@ -262,20 +338,34 @@ mod tests {
     use super::*;
 
     fn tabs(ids: &[&str], active: usize) -> Node {
-        Node::Tabs { active, items: ids.iter().map(|i| Node::leaf(i)).collect() }
+        Node::Tabs {
+            active,
+            items: ids.iter().map(|i| Node::leaf(i)).collect(),
+        }
     }
 
     #[test]
     fn the_first_drop_on_a_lone_leaf_makes_tabs_or_a_split() {
         let t = Node::leaf("a");
-        assert_eq!(t.clone().insert("a", Zone::Center, "b"), Some(tabs(&["a", "b"], 1)));
+        assert_eq!(
+            t.clone().insert("a", Zone::Center, "b"),
+            Some(tabs(&["a", "b"], 1))
+        );
         assert_eq!(
             t.clone().insert("a", Zone::Left, "b"),
-            Some(Node::Split { dir: Dir::Row, sizes: vec![0.5, 0.5], items: vec![Node::leaf("b"), Node::leaf("a")] })
+            Some(Node::Split {
+                dir: Dir::Row,
+                sizes: vec![0.5, 0.5],
+                items: vec![Node::leaf("b"), Node::leaf("a")]
+            })
         );
         assert_eq!(
             t.insert("a", Zone::Bottom, "b"),
-            Some(Node::Split { dir: Dir::Col, sizes: vec![0.5, 0.5], items: vec![Node::leaf("a"), Node::leaf("b")] })
+            Some(Node::Split {
+                dir: Dir::Col,
+                sizes: vec![0.5, 0.5],
+                items: vec![Node::leaf("a"), Node::leaf("b")]
+            })
         );
     }
 
@@ -288,26 +378,48 @@ mod tests {
     #[test]
     fn an_agent_already_in_the_targets_tabs_is_selected_not_added_twice() {
         let t = tabs(&["a", "b", "c"], 0);
-        assert_eq!(t.insert("a", Zone::Center, "c"), Some(tabs(&["a", "b", "c"], 2)));
+        assert_eq!(
+            t.insert("a", Zone::Center, "c"),
+            Some(tabs(&["a", "b", "c"], 2))
+        );
     }
 
     #[test]
     fn a_split_into_a_split_of_the_same_direction_merges_with_sizes_that_sum_to_one() {
-        let t = Node::Split { dir: Dir::Row, sizes: vec![0.5, 0.5], items: vec![Node::leaf("a"), Node::leaf("b")] };
+        let t = Node::Split {
+            dir: Dir::Row,
+            sizes: vec![0.5, 0.5],
+            items: vec![Node::leaf("a"), Node::leaf("b")],
+        };
         let t = t.insert("b", Zone::Right, "c").unwrap();
-        let Node::Split { dir, sizes, items } = t else { panic!("a split") };
+        let Node::Split { dir, sizes, items } = t else {
+            panic!("a split")
+        };
         assert_eq!((dir, items.len()), (Dir::Row, 3));
         assert!((sizes.iter().sum::<f64>() - 1.0).abs() < 1e-9, "{sizes:?}");
-        assert!((sizes[0] - 0.5).abs() < 1e-9 && (sizes[1] - 0.25).abs() < 1e-9, "{sizes:?}");
+        assert!(
+            (sizes[0] - 0.5).abs() < 1e-9 && (sizes[1] - 0.25).abs() < 1e-9,
+            "{sizes:?}"
+        );
     }
 
     #[test]
     fn a_tab_dragged_from_one_part_to_another_leaves_the_first() {
-        let t = Node::Split { dir: Dir::Row, sizes: vec![0.5, 0.5], items: vec![tabs(&["a", "b"], 0), Node::leaf("c")] };
+        let t = Node::Split {
+            dir: Dir::Row,
+            sizes: vec![0.5, 0.5],
+            items: vec![tabs(&["a", "b"], 0), Node::leaf("c")],
+        };
         let t = t.insert("c", Zone::Center, "b").unwrap();
         assert_eq!(t.members(), ["a", "c", "b"]);
-        let Node::Split { items, .. } = &t else { panic!("a split") };
-        assert_eq!(items[0], Node::leaf("a"), "one item left in the tabs: the item itself");
+        let Node::Split { items, .. } = &t else {
+            panic!("a split")
+        };
+        assert_eq!(
+            items[0],
+            Node::leaf("a"),
+            "one item left in the tabs: the item itself"
+        );
         assert_eq!(items[1], tabs(&["c", "b"], 1));
     }
 
@@ -315,15 +427,32 @@ mod tests {
     fn remove_collapses_and_the_last_member_leaves_none() {
         assert_eq!(tabs(&["a", "b"], 1).remove("b"), Some(Node::leaf("a")));
         assert_eq!(Node::leaf("a").remove("a"), None);
-        assert_eq!(tabs(&["a", "b", "c"], 2).remove("a"), Some(tabs(&["b", "c"], 1)));
+        assert_eq!(
+            tabs(&["a", "b", "c"], 2).remove("a"),
+            Some(tabs(&["b", "c"], 1))
+        );
     }
 
     #[test]
     fn normalize_drops_a_repeated_agent_and_clamps_the_active_tab() {
-        let t = Node::Tabs { active: 9, items: vec![Node::leaf("a"), Node::leaf("a"), Node::leaf("b")] };
-        assert_eq!(t.normalize(), Some(tabs(&["a", "b"], 0)), "an active tab that is none is the first");
-        let t = Node::Tabs { active: 2, items: vec![Node::leaf("a"), Node::leaf("a"), Node::leaf("b")] };
-        assert_eq!(t.normalize(), Some(tabs(&["a", "b"], 1)), "the shown one stays shown");
+        let t = Node::Tabs {
+            active: 9,
+            items: vec![Node::leaf("a"), Node::leaf("a"), Node::leaf("b")],
+        };
+        assert_eq!(
+            t.normalize(),
+            Some(tabs(&["a", "b"], 0)),
+            "an active tab that is none is the first"
+        );
+        let t = Node::Tabs {
+            active: 2,
+            items: vec![Node::leaf("a"), Node::leaf("a"), Node::leaf("b")],
+        };
+        assert_eq!(
+            t.normalize(),
+            Some(tabs(&["a", "b"], 1)),
+            "the shown one stays shown"
+        );
         assert_eq!(Node::of(Some(&serde_json::json!({"kind": "nope"}))), None);
     }
 }

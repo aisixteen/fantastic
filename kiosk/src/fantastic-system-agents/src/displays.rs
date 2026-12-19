@@ -242,14 +242,12 @@ mod declared {
     /// No args. {available, why?, outputs: [{name, enabled, make, model, mode: {width, height, refresh_mhz}|null (off), modes: [{width, height, refresh_mhz, preferred, current}], scale, transform (normal|90|180|270|flipped|flipped-90|flipped-180|flipped-270), position: [x, y]}], backlight: {name, value (0.0..1.0)}|null (none)}. Read every 5 s and after each change.
     #[derive(Debug, Deserialize, JsonSchema)]
     #[serde(deny_unknown_fields)]
-    pub struct State {
-    }
+    pub struct State {}
 
     /// Kernel lifecycle — starts the agent's loop (reads wlr-randr and the backlight every 5 s). Returns {running}.
     #[derive(Debug, Deserialize, JsonSchema)]
     #[serde(deny_unknown_fields)]
-    pub struct Boot {
-    }
+    pub struct Boot {}
 
     /// args: name (an output), mode? ("WxH", "WxH@R" or {width, height, refresh_mhz?}; one of the output's `modes`), scale? (number above 0), transform?, position? ([x, y]), enabled? (bool). At least one of the five. Refuses turning off the last enabled output. Refused: bad_arg, not_found (no such output), unsupported (the last output), unavailable, failed. Returns the state.
     #[derive(Debug, Deserialize, JsonSchema, Serialize)]

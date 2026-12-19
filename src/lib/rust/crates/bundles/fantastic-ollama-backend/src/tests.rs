@@ -85,7 +85,9 @@ async fn mk_kernel_with(
 
     let backend_id = backend_id_for(tmp, tag);
     let file_id = format!("ff_{}", backend_id);
-    let _ = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+    let _ = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
             AgentId::from("kernel_state"),
             json!({
                 "type": "create_agent",
@@ -94,10 +96,11 @@ async fn mk_kernel_with(
                 "id": file_id,
                 "root": tmp.path().join(".fantastic").to_string_lossy(),
             }),
-        )])
-        .await
-        .remove(0)
-        .result;
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
     // Deny-all: its memory store (wired both ways) + its leg + `cli`.
     let memory = fantastic_ram_store::test_support::memory_meta(
         &kernel,
@@ -119,10 +122,13 @@ async fn mk_kernel_with(
     {
         create[k] = v;
     }
-    let _ = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(AgentId::from("kernel_state"), create)])
-        .await
-        .remove(0)
-        .result;
+    let _ = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(AgentId::from("kernel_state"), create)],
+    )
+    .await
+    .remove(0)
+    .result;
     (kernel, AgentId::from(backend_id.as_str()))
 }
 
@@ -242,17 +248,29 @@ async fn an_envelope_dispatches_and_streams_verbatim() {
     let client_id = "browser_tool";
     // the model's calls are the chat's: the chat holds its own line on the leg
     let chat = pair_chat(&kernel, &backend).await;
-    fantastic_kernel::test_support::grant(&kernel, chat.as_str(), &format!("ff_{backend}"), json!({"call": ["*"]}));
-    let reply = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+    fantastic_kernel::test_support::grant(
+        &kernel,
+        chat.as_str(),
+        &format!("ff_{backend}"),
+        json!({"call": ["*"]}),
+    );
+    let reply = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
             chat,
             json!({"type": "send", "text": "go", "client_id": client_id}),
-        )])
-        .await
-        .remove(0)
-        .result;
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
     assert_eq!(reply["accepted"], json!(true), "{reply:#?}");
     assert!(fantastic_ai::state::settle(&kernel, Duration::from_secs(20)).await);
-    assert_eq!(last_answer(&kernel, &backend).await, envelope, "verbatim text");
+    assert_eq!(
+        last_answer(&kernel, &backend).await,
+        envelope,
+        "verbatim text"
+    );
 
     let routed = tmp.path().join(".fantastic").join("routed");
     for _ in 0..250 {
@@ -344,26 +362,38 @@ async fn thinking_streams_wrapped_and_persists_stripped() {
         last_answer(&kernel, &backend).await,
         "ack {\"name\":\"done\",\"arguments\":{}}"
     );
-    let h = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+    let h = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
             pair_chat(&kernel, &backend).await,
             json!({"type": "history"}),
-        )])
-        .await
-        .remove(0)
-        .result;
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
     let rows = h["rows"].as_array().expect("rows array");
-    assert_eq!(rows.last().unwrap()["head"], "ack {\"name\":\"done\",\"arguments\":{}}");
+    assert_eq!(
+        rows.last().unwrap()["head"],
+        "ack {\"name\":\"done\",\"arguments\":{}}"
+    );
 }
 
 /// Set the paired chat's request knobs (#632: they are the chat's, sent with each pass).
 async fn chat_knobs(kernel: &Arc<Kernel>, backend: &AgentId, knobs: Value) {
     let chat = pair_chat(kernel, backend).await;
     let mut payload = json!({"type": "update_agent", "id": chat.as_str()});
-    payload.as_object_mut().unwrap().extend(knobs.as_object().cloned().unwrap_or_default());
-    let r = fantastic_kernel::test_support::send_settled(kernel, vec![Item::new(AgentId::from("kernel_state"), payload)])
-        .await
-        .remove(0)
-        .result;
+    payload
+        .as_object_mut()
+        .unwrap()
+        .extend(knobs.as_object().cloned().unwrap_or_default());
+    let r = fantastic_kernel::test_support::send_settled(
+        kernel,
+        vec![Item::new(AgentId::from("kernel_state"), payload)],
+    )
+    .await
+    .remove(0)
+    .result;
     assert!(r.get("error").is_none(), "{r}");
 }
 
@@ -441,13 +471,13 @@ async fn list_models_is_unknown_type() {
     let tmp = TempDir::new().unwrap();
     let server = MockServer::start().await;
     let (kernel, backend) = mk_kernel(&tmp, "lm", &server.uri()).await;
-    let reply = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
-            backend.clone(),
-            json!({"type": "list_models"}),
-        )])
-        .await
-        .remove(0)
-        .result;
+    let reply = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(backend.clone(), json!({"type": "list_models"}))],
+    )
+    .await
+    .remove(0)
+    .result;
     assert!(
         reply["error"]
             .as_str()
@@ -457,10 +487,13 @@ async fn list_models_is_unknown_type() {
     assert_eq!(reply["reason"], json!("unhandled"));
     assert!(reply.get("models").is_none());
     // And it is gone from the verb menu the model reads.
-    let reflect = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(backend, json!({"type": "reflect"}))])
-        .await
-        .remove(0)
-        .result;
+    let reflect = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(backend, json!({"type": "reflect"}))],
+    )
+    .await
+    .remove(0)
+    .result;
     assert!(
         reflect["verbs"].get("list_models").is_none(),
         "{reflect:#?}"
@@ -485,13 +518,16 @@ async fn history_persists_and_round_trips() {
     let chat_id = pair_chat(&kernel, &backend).await;
     let mut rx = rebind_backend_inbox(&kernel, &chat_id);
     let client_id = "browser_hist";
-    let _reply = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+    let _reply = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
             pair_chat(&kernel, &backend).await,
             json!({"type": "send", "text": "ping", "client_id": client_id}),
-        )])
-        .await
-        .remove(0)
-        .result;
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
     // One generation, so one status `done` event; it is emitted before the pass's
     // rows are saved, so then wait for the store itself to hold both rows.
     let chat = pair_chat(&kernel, &backend).await;
@@ -527,19 +563,25 @@ async fn history_persists_and_round_trips() {
         tokio::time::sleep(Duration::from_millis(25)).await;
     }
 
-    let h = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+    let h = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
             pair_chat(&kernel, &backend).await,
             json!({"type": "history"}),
-        )])
-        .await
-        .remove(0)
-        .result;
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
     let digest = h["rows"].as_array().expect("rows array");
     assert!(digest.len() >= 2, "expected >=2 rows, got {digest:#?}");
     assert_eq!(digest[0]["role"], "user");
     assert_eq!(digest[0]["head"], "ping");
     assert_eq!(digest[1]["role"], "assistant");
-    assert_eq!(digest[1]["head"], "ack {\"name\":\"done\",\"arguments\":{}}");
+    assert_eq!(
+        digest[1]["head"],
+        "ack {\"name\":\"done\",\"arguments\":{}}"
+    );
 
     // The rows live in the CHAT's memory store (`memory_store_id`) — the chat's id IS
     // the conversation's; the provider and the kernel keep none.
@@ -556,7 +598,10 @@ async fn history_persists_and_round_trips() {
     // two rows: the ping and the answer
     assert_eq!(rows.len(), 2, "one row per message: {rows:#?}");
     assert_eq!(rows[0]["content"], "ping");
-    assert_eq!(rows[1]["content"], "ack {\"name\":\"done\",\"arguments\":{}}");
+    assert_eq!(
+        rows[1]["content"],
+        "ack {\"name\":\"done\",\"arguments\":{}}"
+    );
     assert!(
         !tmp.path()
             .join(".fantastic")
@@ -635,10 +680,13 @@ async fn reflect_extras_are_null_unless_set() {
     let tmp = TempDir::new().unwrap();
     let server = MockServer::start().await;
     let (kernel, backend) = mk_kernel(&tmp, "rx", &server.uri()).await;
-    let r = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(backend.clone(), json!({"type": "reflect"}))])
-        .await
-        .remove(0)
-        .result;
+    let r = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(backend.clone(), json!({"type": "reflect"}))],
+    )
+    .await
+    .remove(0)
+    .result;
     let keys: Vec<String> = r.as_object().unwrap().keys().take(10).cloned().collect();
     assert_eq!(
         keys,
@@ -663,16 +711,22 @@ async fn reflect_extras_are_null_unless_set() {
     assert_eq!(r["num_ctx"], Value::Null);
 
     // Set them: what the record names is shown as it is.
-    let _ = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+    let _ = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
             AgentId::from("kernel_state"),
             json!({"type": "update_agent", "id": backend.as_str(),
                    "num_ctx": 4096}),
-        )])
-        .await;
-    let r = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(backend, json!({"type": "reflect"}))])
-        .await
-        .remove(0)
-        .result;
+        )],
+    )
+    .await;
+    let r = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(backend, json!({"type": "reflect"}))],
+    )
+    .await
+    .remove(0)
+    .result;
     assert_eq!(r["num_ctx"], 4096);
 }
 
@@ -689,7 +743,13 @@ async fn each_effort_lands_as_the_think_toggle() {
         ])))
         .mount(&server)
         .await;
-    let efforts = [None, Some(Effort::Low), Some(Effort::Medium), Some(Effort::High), Some(Effort::Max)];
+    let efforts = [
+        None,
+        Some(Effort::Low),
+        Some(Effort::Medium),
+        Some(Effort::High),
+        Some(Effort::Max),
+    ];
     for effort in efforts {
         let p = OllamaProvider {
             endpoint: server.uri(),
@@ -704,7 +764,10 @@ async fn each_effort_lands_as_the_think_toggle() {
             stream_idle: fantastic_ai::provider::stream_idle_of(&serde_json::Map::new()),
         };
         for bound in [None, Some(200)] {
-            let mut s = p.chat(&[json!({"role": "user", "content": "hi"})], bound).await.expect("pass");
+            let mut s = p
+                .chat(&[json!({"role": "user", "content": "hi"})], bound)
+                .await
+                .expect("pass");
             while s.next().await.is_some() {}
         }
     }
@@ -713,11 +776,31 @@ async fn each_effort_lands_as_the_think_toggle() {
         .await
         .unwrap()
         .iter()
-        .map(|r| serde_json::from_slice::<Value>(&r.body).unwrap().get("think").cloned().unwrap_or(Value::Null))
+        .map(|r| {
+            serde_json::from_slice::<Value>(&r.body)
+                .unwrap()
+                .get("think")
+                .cloned()
+                .unwrap_or(Value::Null)
+        })
         .collect();
     let f = json!(false);
     let t = json!(true);
-    assert_eq!(thinks, vec![Value::Null, Value::Null, f.clone(), f, t.clone(), t.clone(), t.clone(), t.clone(), t.clone(), t]);
+    assert_eq!(
+        thinks,
+        vec![
+            Value::Null,
+            Value::Null,
+            f.clone(),
+            f,
+            t.clone(),
+            t.clone(),
+            t.clone(),
+            t.clone(),
+            t.clone(),
+            t
+        ]
+    );
 }
 
 /// The handler's `{name}: unknown type {t!r}`: the repr uses single
@@ -727,20 +810,27 @@ async fn each_effort_lands_as_the_think_toggle() {
 async fn unknown_type_uses_single_quote_repr_and_shutdown_is_unknown() {
     let tmp = TempDir::new().unwrap();
     let (kernel, agent) = mk_kernel(&tmp, "unk", "http://127.0.0.1:1").await;
-    for (verb, want) in [
-        ("garbage", "unknown verb 'garbage'; "),
-    ] {
-        let r = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(agent.clone(), json!({"type": verb}))])
-            .await
-            .remove(0)
-            .result;
-        assert!(r["error"].as_str().is_some_and(|e| e.starts_with(want)), "{r}");
-    }
-    // `shutdown` is no verb of this bundle: refused like any unknown one
-    let r = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(agent.clone(), json!({"type": "shutdown"}))])
+    for (verb, want) in [("garbage", "unknown verb 'garbage'; ")] {
+        let r = fantastic_kernel::test_support::send_settled(
+            &kernel,
+            vec![Item::new(agent.clone(), json!({"type": verb}))],
+        )
         .await
         .remove(0)
         .result;
+        assert!(
+            r["error"].as_str().is_some_and(|e| e.starts_with(want)),
+            "{r}"
+        );
+    }
+    // `shutdown` is no verb of this bundle: refused like any unknown one
+    let r = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(agent.clone(), json!({"type": "shutdown"}))],
+    )
+    .await
+    .remove(0)
+    .result;
     assert_eq!(r["reason"], "unhandled");
 }
 
@@ -765,7 +855,11 @@ fn ndjson_usage_reports_prompt_tokens_and_a_cut_as_max_tokens() {
     let r = report.lock().unwrap().clone();
     assert_eq!(r.prompt_tokens, Some(321));
     assert_eq!(r.stop_reason.as_deref(), Some("max_tokens"));
-    note_usage(&json!({"done": true, "done_reason": "stop"}), &report, &counts);
+    note_usage(
+        &json!({"done": true, "done_reason": "stop"}),
+        &report,
+        &counts,
+    );
     assert_eq!(report.lock().unwrap().stop_reason.as_deref(), Some("stop"));
 }
 
@@ -876,13 +970,16 @@ fn full_response(content_type: &str, body: &str) -> (Vec<u8>, bool) {
 /// Send one message, wait until every agent is quiet, and return the ack.
 async fn send_once(kernel: &Arc<Kernel>, backend: &AgentId, client: &str) -> Value {
     let chat = pair_chat(kernel, backend).await;
-    let ack = fantastic_kernel::test_support::send_settled(kernel, vec![Item::new(
+    let ack = fantastic_kernel::test_support::send_settled(
+        kernel,
+        vec![Item::new(
             chat,
             json!({"type": "send", "text": "hi", "client_id": client}),
-        )])
-        .await
-        .remove(0)
-        .result;
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
     assert_eq!(ack["accepted"], json!(true), "{ack}");
     assert!(
         fantastic_ai::state::settle(kernel, Duration::from_secs(20)).await,
@@ -894,10 +991,13 @@ async fn send_once(kernel: &Arc<Kernel>, backend: &AgentId, client: &str) -> Val
 /// The chat's conversation rows, as it holds them.
 async fn chat_rows(kernel: &Arc<Kernel>, backend: &AgentId) -> Vec<Value> {
     let chat = pair_chat(kernel, backend).await;
-    let r = fantastic_kernel::test_support::send_settled(kernel, vec![Item::new(chat, json!({"type": "rows"}))])
-        .await
-        .remove(0)
-        .result;
+    let r = fantastic_kernel::test_support::send_settled(
+        kernel,
+        vec![Item::new(chat, json!({"type": "rows"}))],
+    )
+    .await
+    .remove(0)
+    .result;
     r["rows"].as_array().cloned().unwrap_or_default()
 }
 
@@ -930,8 +1030,10 @@ async fn error_rows(kernel: &Arc<Kernel>, backend: &AgentId) -> Vec<String> {
 async fn a_pass_is_priced_at_the_records_prices_and_unpriced_without_them() {
     async fn answer_row(tag: &str, extra: Value) -> Value {
         let server = MockServer::start().await;
-        let body = ndjson_body(&[json!({"message": {"content": "ok {\"name\":\"done\",\"arguments\":{}}"},
-                                        "done": true, "prompt_eval_count": 1000, "eval_count": 200})]);
+        let body = ndjson_body(&[
+            json!({"message": {"content": "ok {\"name\":\"done\",\"arguments\":{}}"},
+                                        "done": true, "prompt_eval_count": 1000, "eval_count": 200}),
+        ]);
         Mock::given(method("POST"))
             .and(path("/api/chat"))
             .respond_with(ResponseTemplate::new(200).set_body_string(body))
@@ -941,9 +1043,18 @@ async fn a_pass_is_priced_at_the_records_prices_and_unpriced_without_them() {
         let (kernel, backend) = mk_kernel_with(&tmp, tag, &server.uri(), extra).await;
         send_once(&kernel, &backend, "c_cost").await;
         let rows = chat_rows(&kernel, &backend).await;
-        let row = rows.iter().rev().find(|r| r["role"] == "assistant").cloned().expect("an answer row");
+        let row = rows
+            .iter()
+            .rev()
+            .find(|r| r["role"] == "assistant")
+            .cloned()
+            .expect("an answer row");
         let total = &row["attributes"]["used"]["pass"]["total"];
-        assert_eq!((total["prompt"].clone(), total["completion"].clone()), (json!(1000), json!(200)), "{row}");
+        assert_eq!(
+            (total["prompt"].clone(), total["completion"].clone()),
+            (json!(1000), json!(200)),
+            "{row}"
+        );
         row["attributes"]["cost"].clone()
     }
     let cost = answer_row(
@@ -955,13 +1066,30 @@ async fn a_pass_is_priced_at_the_records_prices_and_unpriced_without_them() {
     let usd = |k: &str| cost[k].as_f64().unwrap_or(f64::NAN);
     assert!((usd("uncached_usd") - 0.003).abs() < 1e-12, "{cost}");
     assert!((usd("output_usd") - 0.003).abs() < 1e-12, "{cost}");
-    assert_eq!((cost["cache_write_usd"].clone(), cost["cache_read_usd"].clone()), (json!(0.0), json!(0.0)), "{cost}");
-    let parts = usd("uncached_usd") + usd("cache_write_usd") + usd("cache_read_usd") + usd("output_usd");
-    assert!((usd("usd") - parts).abs() < 1e-15 && (usd("usd") - 0.006).abs() < 1e-12, "{cost}");
-    assert!((cost["running"]["usd"].as_f64().unwrap() - 0.006).abs() < 1e-12, "{cost}");
+    assert_eq!(
+        (
+            cost["cache_write_usd"].clone(),
+            cost["cache_read_usd"].clone()
+        ),
+        (json!(0.0), json!(0.0)),
+        "{cost}"
+    );
+    let parts =
+        usd("uncached_usd") + usd("cache_write_usd") + usd("cache_read_usd") + usd("output_usd");
+    assert!(
+        (usd("usd") - parts).abs() < 1e-15 && (usd("usd") - 0.006).abs() < 1e-12,
+        "{cost}"
+    );
+    assert!(
+        (cost["running"]["usd"].as_f64().unwrap() - 0.006).abs() < 1e-12,
+        "{cost}"
+    );
     let none = answer_row("nocost", json!({})).await;
     assert_eq!(none["unpriced"], json!(true), "{none}");
-    assert!(none.get("usd").is_none() && none["running"].get("usd").is_none(), "never $0: {none}");
+    assert!(
+        none.get("usd").is_none() && none["running"].get("usd").is_none(),
+        "never $0: {none}"
+    );
 }
 
 /// #970: the `usage` verb counts the passes this kernel ran (the counts ollama reports),
@@ -972,18 +1100,23 @@ async fn a_pass_is_priced_at_the_records_prices_and_unpriced_without_them() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_usage_verb_counts_the_passes_priced_and_reset_zeroes_them() {
     let server = MockServer::start().await;
-    let body = ndjson_body(&[json!({"message": {"content": "ok {\"name\":\"done\",\"arguments\":{}}"},
-                                    "done": true, "prompt_eval_count": 1000, "eval_count": 200})]);
+    let body = ndjson_body(&[
+        json!({"message": {"content": "ok {\"name\":\"done\",\"arguments\":{}}"},
+                                    "done": true, "prompt_eval_count": 1000, "eval_count": 200}),
+    ]);
     Mock::given(method("POST"))
         .and(path("/api/chat"))
         .respond_with(ResponseTemplate::new(200).set_body_string(body))
         .mount(&server)
         .await;
     async fn usage(kernel: &Arc<Kernel>, backend: &AgentId, payload: Value) -> Value {
-        fantastic_kernel::test_support::send_settled(kernel, vec![Item::new(backend.clone(), payload)])
-            .await
-            .remove(0)
-            .result
+        fantastic_kernel::test_support::send_settled(
+            kernel,
+            vec![Item::new(backend.clone(), payload)],
+        )
+        .await
+        .remove(0)
+        .result
     }
     let tmp = TempDir::new().unwrap();
     let (kernel, backend) = mk_kernel_with(
@@ -993,22 +1126,47 @@ async fn the_usage_verb_counts_the_passes_priced_and_reset_zeroes_them() {
         json!({"model": "test-model-20261201", "prices": {"test-model": {"input": 3.0, "output": 15.0}}}),
     )
     .await;
-    assert_eq!(usage(&kernel, &backend, json!({"type": "usage"})).await["requests"], json!(0));
+    assert_eq!(
+        usage(&kernel, &backend, json!({"type": "usage"})).await["requests"],
+        json!(0)
+    );
     send_once(&kernel, &backend, "c_u").await;
     send_once(&kernel, &backend, "c_u").await;
     let u = usage(&kernel, &backend, json!({"type": "usage"})).await;
-    assert_eq!((u["requests"].clone(), u["prompt_tokens"].clone(), u["output_tokens"].clone()), (json!(2), json!(2000), json!(400)), "{u}");
+    assert_eq!(
+        (
+            u["requests"].clone(),
+            u["prompt_tokens"].clone(),
+            u["output_tokens"].clone()
+        ),
+        (json!(2), json!(2000), json!(400)),
+        "{u}"
+    );
     // by hand: 2000 * 3 + 400 * 15 = 12000 per million
     let usd = |k: &str| u[k].as_f64().unwrap_or(f64::NAN);
     assert!((usd("uncached_usd") - 0.006).abs() < 1e-12, "{u}");
     assert!((usd("output_usd") - 0.006).abs() < 1e-12, "{u}");
-    assert_eq!((u["cache_write_usd"].clone(), u["cache_read_usd"].clone()), (json!(0.0), json!(0.0)), "{u}");
+    assert_eq!(
+        (u["cache_write_usd"].clone(), u["cache_read_usd"].clone()),
+        (json!(0.0), json!(0.0)),
+        "{u}"
+    );
     assert!((usd("cost_usd") - 0.012).abs() < 1e-12, "{u}");
-    assert_eq!(usage(&kernel, &backend, json!({"type": "usage", "reset": true})).await, u);
-    assert_eq!(usage(&kernel, &backend, json!({"type": "usage"})).await["requests"], json!(0));
+    assert_eq!(
+        usage(&kernel, &backend, json!({"type": "usage", "reset": true})).await,
+        u
+    );
+    assert_eq!(
+        usage(&kernel, &backend, json!({"type": "usage"})).await["requests"],
+        json!(0)
+    );
     send_once(&kernel, &backend, "c_u").await;
     let after = usage(&kernel, &backend, json!({"type": "usage"})).await;
-    assert_eq!((after["requests"].clone(), after["prompt_tokens"].clone()), (json!(1), json!(1000)), "{after}");
+    assert_eq!(
+        (after["requests"].clone(), after["prompt_tokens"].clone()),
+        (json!(1), json!(1000)),
+        "{after}"
+    );
     let bad = usage(&kernel, &backend, json!({"type": "usage", "reset": "yes"})).await;
     assert_eq!(bad["arg"], json!("reset"), "{bad}");
     // no prices: the counts alone, never $0
@@ -1017,18 +1175,36 @@ async fn the_usage_verb_counts_the_passes_priced_and_reset_zeroes_them() {
     send_once(&kernel, &backend, "c_n").await;
     let n = usage(&kernel, &backend, json!({"type": "usage"})).await;
     assert_eq!(
-        (n["requests"].clone(), n["input_tokens"].clone(), n["prompt_tokens"].clone(), n["output_tokens"].clone()),
+        (
+            n["requests"].clone(),
+            n["input_tokens"].clone(),
+            n["prompt_tokens"].clone(),
+            n["output_tokens"].clone()
+        ),
         (json!(1), json!(1000), json!(1000), json!(200)),
         "{n}"
     );
-    assert!(n.get("cost_usd").is_none() && n.get("unpriced_models").is_none(), "{n}");
+    assert!(
+        n.get("cost_usd").is_none() && n.get("unpriced_models").is_none(),
+        "{n}"
+    );
     assert_eq!(n["by_model"]["test-model"]["requests"], json!(1), "{n}");
-    let agents: i64 = n["by_agent"].as_object().unwrap().values().map(|a| a["output"].as_i64().unwrap()).sum();
+    let agents: i64 = n["by_agent"]
+        .as_object()
+        .unwrap()
+        .values()
+        .map(|a| a["output"].as_i64().unwrap())
+        .sum();
     assert_eq!(agents, 200, "the calling chat carries the pass: {n}");
     // prices for other models only: this one is named unpriced
     let tmp = TempDir::new().unwrap();
-    let (kernel, backend) =
-        mk_kernel_with(&tmp, "usage_other", &server.uri(), json!({"prices": {"llama-9": {"input": 1.0, "output": 1.0}}})).await;
+    let (kernel, backend) = mk_kernel_with(
+        &tmp,
+        "usage_other",
+        &server.uri(),
+        json!({"prices": {"llama-9": {"input": 1.0, "output": 1.0}}}),
+    )
+    .await;
     send_once(&kernel, &backend, "c_o").await;
     let o = usage(&kernel, &backend, json!({"type": "usage"})).await;
     assert!(o.get("cost_usd").is_none(), "{o}");
@@ -1095,7 +1271,9 @@ async fn a_final_ndjson_line_without_a_newline_still_counts() {
     // a thinking-only answer is re-asked, and every attempt is one: the harness stops
     // the pass (#795); the chat's own stream shows the span, closed once per attempt
     assert!(
-        last_answer(&kernel, &backend).await.starts_with("{\"name\":\"stop\""),
+        last_answer(&kernel, &backend)
+            .await
+            .starts_with("{\"name\":\"stop\""),
         "{:?}",
         chat_rows(&kernel, &backend).await
     );
@@ -1116,15 +1294,21 @@ async fn a_final_ndjson_line_without_a_newline_still_counts() {
 async fn unknown_type_wire_shape_is_byte_exact() {
     let tmp = TempDir::new().unwrap();
     let (kernel, agent) = mk_kernel(&tmp, "unkw", "http://127.0.0.1:1").await;
-    let r = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(agent, json!({"type": "frob"}))])
-        .await
-        .remove(0)
-        .result;
+    let r = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(agent, json!({"type": "frob"}))],
+    )
+    .await
+    .remove(0)
+    .result;
     // the agent's own entry refuses: the verb it was asked, and what it answers
     assert_eq!(r["reason"], json!("unhandled"));
     assert_eq!(r["verb"], json!("frob"));
     let answers = "boot, complete, capabilities, models, set_default_model, usage, reflect";
-    assert!(r["error"].as_str().is_some_and(|e| e.contains(answers)), "{r}");
+    assert!(
+        r["error"].as_str().is_some_and(|e| e.contains(answers)),
+        "{r}"
+    );
 }
 
 /// ollama builds a FRESH client per pass — two passes, two connections, even
@@ -1166,20 +1350,25 @@ async fn a_bad_system_prompt_is_refused_at_the_write() {
         let kernel = Arc::clone(&kernel);
         let id = chat.as_str().to_string();
         async move {
-            fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+            fantastic_kernel::test_support::send_settled(
+                &kernel,
+                vec![Item::new(
                     AgentId::from("kernel_state"),
                     json!({"type": "update_agent", "id": id, "system_prompt": v}),
-                )])
-                .await
-                .remove(0)
-                .result
+                )],
+            )
+            .await
+            .remove(0)
+            .result
         }
     };
     // not text, empty or blank: refused by the record's declaration
     for bad in [json!(""), json!("   "), json!(7), json!(["x"])] {
         let r = write(bad.clone()).await;
         assert!(
-            r["error"].as_str().is_some_and(|e| e.contains("system_prompt")),
+            r["error"]
+                .as_str()
+                .is_some_and(|e| e.contains("system_prompt")),
             "{bad}: {r}"
         );
     }
@@ -1232,7 +1421,11 @@ async fn a_stream_that_goes_quiet_fails_after_the_idle_window() {
         started.elapsed()
     );
     let errs = error_rows(&kernel, &backend).await;
-    let err = errs.iter().find(|e| e.contains("stream_stalled")).map(String::as_str).unwrap_or_default();
+    let err = errs
+        .iter()
+        .find(|e| e.contains("stream_stalled"))
+        .map(String::as_str)
+        .unwrap_or_default();
     assert!(err.contains("ollama_backend: stream_stalled"), "{err}");
     assert!(err.contains("sent no bytes for 0.2s"), "{err}");
     assert!(err.contains(&endpoint), "{err}");
@@ -1255,7 +1448,11 @@ async fn an_endpoint_that_never_answers_fails_after_the_idle_window() {
     let _rx = rebind_backend_inbox(&kernel, &backend);
     send_once(&kernel, &backend, "c_silent").await;
     let errs = error_rows(&kernel, &backend).await;
-    let err = errs.iter().find(|e| e.contains("stream_stalled")).map(String::as_str).unwrap_or_default();
+    let err = errs
+        .iter()
+        .find(|e| e.contains("stream_stalled"))
+        .map(String::as_str)
+        .unwrap_or_default();
     assert!(err.contains("stream_stalled"), "{err}");
     assert!(err.contains("sent no bytes for 0.2s"), "{err}");
 }
@@ -1328,7 +1525,11 @@ async fn http_errors_are_classed_by_the_shared_classifier() {
             Err(e) => e,
         };
         assert_eq!(err.class, want, "HTTP {code}: {}", err.message);
-        assert!(err.message.contains(&format!("status code: {code}")), "names the status: {}", err.message);
+        assert!(
+            err.message.contains(&format!("status code: {code}")),
+            "names the status: {}",
+            err.message
+        );
         assert_eq!(
             server.received_requests().await.unwrap().len(),
             1,
@@ -1344,7 +1545,11 @@ fn error_after_tokens(error: Value) -> ProviderError {
     decode_chunk_into(&json!({"message": {"content": "par"}}), &mut wrap, &mut out);
     decode_chunk_into(&error, &mut wrap, &mut out);
     let errs: Vec<ProviderError> = out.into_iter().filter_map(Result::err).collect();
-    assert_eq!(errs.len(), 1, "an in-stream error line must raise one error, not end the stream as a finished answer");
+    assert_eq!(
+        errs.len(),
+        1,
+        "an in-stream error line must raise one error, not end the stream as a finished answer"
+    );
     errs.into_iter().next().unwrap()
 }
 
@@ -1352,7 +1557,10 @@ fn error_after_tokens(error: Value) -> ProviderError {
 fn an_in_stream_error_line_is_a_transport_failure() {
     let e = error_after_tokens(json!({"error": "model runner has unexpectedly stopped"}));
     assert!(e.is_transient(), "{e}");
-    assert!(e.message.contains("model runner has unexpectedly stopped"), "{e}");
+    assert!(
+        e.message.contains("model runner has unexpectedly stopped"),
+        "{e}"
+    );
     assert!(e.message.contains("ollama: stream error"), "{e}");
 }
 
@@ -1367,20 +1575,37 @@ fn a_record_with_the_old_think_field_is_refused_naming_it() {
         &fantastic_kernel::declared::record::RECORD,
         &RECORD,
     );
-    assert!(r.as_ref().is_err_and(|e| e.to_string().contains("think")), "{r:?}");
+    assert!(
+        r.as_ref().is_err_and(|e| e.to_string().contains("think")),
+        "{r:?}"
+    );
 }
 
 /// The provider's ratatui view draws its default model and the models it lists, one read each.
 #[test]
 fn provider_ratatui_view_draws_default_and_models() {
-    let source = fantastic_kernel::bundle::Handler::ratatui(&crate::OllamaBackendBundle, &serde_json::Map::new()).expect("a ratatui view");
+    let source = fantastic_kernel::bundle::Handler::ratatui(
+        &crate::OllamaBackendBundle,
+        &serde_json::Map::new(),
+    )
+    .expect("a ratatui view");
     let view = fantastic_ratatui::parse(&source).expect("the view parses");
     assert!(view.subscribe.is_none(), "a provider holds no rows");
-    let reads: Vec<&str> = view.blocks.iter().filter_map(|b| b.read.as_ref().map(|r| r.verb.as_str())).collect();
+    let reads: Vec<&str> = view
+        .blocks
+        .iter()
+        .filter_map(|b| b.read.as_ref().map(|r| r.verb.as_str()))
+        .collect();
     assert_eq!(reads, ["capabilities", "models"]);
     let mut replies = fantastic_ratatui::Replies::new();
-    replies.insert("capabilities".into(), serde_json::json!({"model": "model_a", "capabilities": {}}));
-    replies.insert("models".into(), serde_json::json!({"models": ["model_a", "model_b"], "default": "model_a"}));
+    replies.insert(
+        "capabilities".into(),
+        serde_json::json!({"model": "model_a", "capabilities": {}}),
+    );
+    replies.insert(
+        "models".into(),
+        serde_json::json!({"models": ["model_a", "model_b"], "default": "model_a"}),
+    );
     let text = fantastic_ratatui::render_lines(&view, &replies, 40, 10).join("\n");
     for want in ["Default model", "default", "model_a", "model_b"] {
         assert!(text.contains(want), "{want} missing in:\n{text}");

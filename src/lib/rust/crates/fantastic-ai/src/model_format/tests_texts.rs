@@ -12,16 +12,28 @@ use crate::dialect::{self, Body, Call};
 use crate::tool_parse::calls_of;
 
 fn call(name: &str, args: Value) -> String {
-    dialect::render_one(Grammar::shipped(), &Call { name: name.into(), arguments: args })
+    dialect::render_one(
+        Grammar::shipped(),
+        &Call {
+            name: name.into(),
+            arguments: args,
+        },
+    )
 }
 
 fn send(target: &str, payload: Value) -> String {
-    call("send", json!({"routing": {"target_id": target}, "payload": payload}))
+    call(
+        "send",
+        json!({"routing": {"target_id": target}, "payload": payload}),
+    )
 }
 
 #[test]
 fn an_answer_of_our_form_is_stored_as_written() {
-    let raw = format!("Reading it.\n{}\n", send("files", json!({"type": "read", "path": "a.rs"})));
+    let raw = format!(
+        "Reading it.\n{}\n",
+        send("files", json!({"type": "read", "path": "a.rs"}))
+    );
     let r = read(&raw, of(DEFAULT));
     assert_eq!(r.text, raw);
     assert_eq!(r.bad, None);
@@ -39,7 +51,10 @@ fn several_calls_are_all_read() {
     );
     let r = read(&raw, of(DEFAULT));
     assert_eq!(r.bad, None);
-    let got: Vec<String> = calls_of(Grammar::shipped(), &r.text).into_iter().map(|c| c.name).collect();
+    let got: Vec<String> = calls_of(Grammar::shipped(), &r.text)
+        .into_iter()
+        .map(|c| c.name)
+        .collect();
     assert_eq!(got, ["send", "send", "done"]);
 }
 
@@ -48,10 +63,16 @@ fn a_call_that_is_not_json_is_reported_with_its_whole_block() {
     let raw = "{\"name\": \"send\", \"arguments\": {oops}";
     let r = read(raw, of(DEFAULT));
     let bad = r.bad.expect("reported");
-    assert!(bad.starts_with("[malformed call — nothing ran] line 1, col 1:"), "{bad}");
+    assert!(
+        bad.starts_with("[malformed call — nothing ran] line 1, col 1:"),
+        "{bad}"
+    );
     let (_, block) = bad.split_once("your block:\n").expect("the block is shown");
     assert!(block.contains("oops"), "{bad}");
-    assert!(!block.contains("{\"name\"") && calls_of(Grammar::shipped(), block).is_empty(), "the block is defanged: {bad}");
+    assert!(
+        !block.contains("{\"name\"") && calls_of(Grammar::shipped(), block).is_empty(),
+        "the block is defanged: {bad}"
+    );
     assert!(calls_of(Grammar::shipped(), &r.text).is_empty());
 }
 
@@ -62,12 +83,18 @@ fn a_call_cut_before_its_end_is_open_and_not_reported() {
     assert!(r.open);
     assert_eq!(r.bad, None);
     assert_eq!(r.text, raw);
-    assert!(calls_of(Grammar::shipped(), &r.text).is_empty(), "a cut call is not a call");
+    assert!(
+        calls_of(Grammar::shipped(), &r.text).is_empty(),
+        "a cut call is not a call"
+    );
 }
 
 #[test]
 fn a_call_in_thinking_is_thinking() {
-    let raw = format!("<think>I will {}</think>\nNo call yet.", send("a", json!({"type": "status"})));
+    let raw = format!(
+        "<think>I will {}</think>\nNo call yet.",
+        send("a", json!({"type": "status"}))
+    );
     let r = read(&raw, of(DEFAULT));
     assert!(calls_of(Grammar::shipped(), &answer_of(Grammar::shipped(), &raw)).is_empty());
     assert_eq!(answer_of(Grammar::shipped(), &raw), "No call yet.");
@@ -78,18 +105,27 @@ fn a_call_in_thinking_is_thinking() {
 fn think_text_inside_a_call_is_kept() {
     let raw = format!(
         "<think>plan</think>{}",
-        send("files", json!({"type": "write", "path": "a.md", "bytes": "<think>keep me</think> and <think>unclosed"}))
+        send(
+            "files",
+            json!({"type": "write", "path": "a.md", "bytes": "<think>keep me</think> and <think>unclosed"})
+        )
     );
     let answer = answer_of(Grammar::shipped(), &raw);
     let calls = calls_of(Grammar::shipped(), &answer);
     assert_eq!(calls.len(), 1, "{answer}");
-    assert_eq!(calls[0].arguments["payload"]["bytes"], "<think>keep me</think> and <think>unclosed");
+    assert_eq!(
+        calls[0].arguments["payload"]["bytes"],
+        "<think>keep me</think> and <think>unclosed"
+    );
 }
 
 /// A file's text may hold a stray `</think>`: it is a file's text, not the end of thinking.
 #[test]
 fn a_stray_think_close_inside_a_call_is_kept() {
-    let raw = send("files", json!({"type": "write", "path": "a.md", "bytes": "x </think> y"}));
+    let raw = send(
+        "files",
+        json!({"type": "write", "path": "a.md", "bytes": "x </think> y"}),
+    );
     let calls = calls_of(Grammar::shipped(), &answer_of(Grammar::shipped(), &raw));
     assert_eq!(calls.len(), 1, "{raw}");
     assert_eq!(calls[0].arguments["payload"]["bytes"], "x </think> y");
@@ -101,7 +137,14 @@ fn a_tool_that_is_not_one_is_refused_by_name() {
     let r = read(&raw, of(DEFAULT));
     let bad = r.bad.expect("reported");
     assert!(bad.contains("write"), "{bad}");
-    let want = crate::tool_parse::from_call::keyed(Grammar::shipped(), FAULT_NOT_A_TOOL, &[("name", "write"), ("tools", &crate::tool_parse::TOOLS.join(", "))]);
+    let want = crate::tool_parse::from_call::keyed(
+        Grammar::shipped(),
+        FAULT_NOT_A_TOOL,
+        &[
+            ("name", "write"),
+            ("tools", &crate::tool_parse::TOOLS.join(", ")),
+        ],
+    );
     assert!(bad.contains(&want), "{bad}");
 }
 
@@ -131,14 +174,21 @@ fn a_native_answer_is_stored_in_our_form() {
     let got = calls_of(Grammar::shipped(), &r.text);
     assert_eq!(got.len(), 1);
     assert!(r.text.starts_with("Looking."));
-    assert!(r.text.contains("{\"name\":\"send\""), "stored as our form: {}", r.text);
+    assert!(
+        r.text.contains("{\"name\":\"send\""),
+        "stored as our form: {}",
+        r.text
+    );
     assert_eq!(got[0].arguments["payload"]["path"], "a \"q\".rs");
 }
 
 #[test]
 fn a_native_answer_that_does_not_parse_is_reported_whole() {
     let d = of("qwen3");
-    let cut = format!("{}\n{{\"name\": \"send\", \"arguments\": {{\"routing\"", crate::dialect::written::opener(crate::dialect::written::NATIVE_ID));
+    let cut = format!(
+        "{}\n{{\"name\": \"send\", \"arguments\": {{\"routing\"",
+        crate::dialect::written::opener(crate::dialect::written::NATIVE_ID)
+    );
     let r = read(&cut, d);
     assert!(r.bad.is_some() || r.open, "{r:?}");
 }
@@ -148,7 +198,11 @@ fn every_text_that_shows_a_call_shows_a_whole_one() {
     for s in Section::ALL {
         let text = texts::texts(s);
         for f in dialect::scan(Grammar::shipped(), text) {
-            assert!(!matches!(f.body, Body::Bad(_)), "{s:?}: a malformed call example at {}", f.start);
+            assert!(
+                !matches!(f.body, Body::Bad(_)),
+                "{s:?}: a malformed call example at {}",
+                f.start
+            );
         }
     }
     for t in [FORM, HOWTO_SEND, STOP_REASON, REPORT_NO_CALL] {
@@ -158,11 +212,17 @@ fn every_text_that_shows_a_call_shows_a_whole_one() {
 
 #[test]
 fn quote_escapes_the_four_entities() {
-    assert_eq!(texts::quote("a<b>&\"c\""), "\"a&lt;b&gt;&amp;&quot;c&quot;\"");
+    assert_eq!(
+        texts::quote("a<b>&\"c\""),
+        "\"a&lt;b&gt;&amp;&quot;c&quot;\""
+    );
 }
 
 #[test]
 fn fill_is_one_pass() {
-    assert_eq!(fill("{a} {b} {a}", &[("a", "{b}"), ("b", "x")]), "{b} x {b}");
+    assert_eq!(
+        fill("{a} {b} {a}", &[("a", "{b}"), ("b", "x")]),
+        "{b} x {b}"
+    );
     assert_eq!(fill("{nope} {a}", &[("a", "1")]), "{nope} 1");
 }

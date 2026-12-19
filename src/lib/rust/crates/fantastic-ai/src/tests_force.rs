@@ -27,7 +27,12 @@ fn writing() -> Vec<ScriptEvent> {
 async fn until_written(kernel: &Arc<Kernel>, agent: &AgentId) {
     let st = crate::state::state_for(kernel, agent);
     for _ in 0..500 {
-        let seen = st.current_meta.lock().unwrap().as_ref().is_some_and(|c| c.text_so_far.contains(PARTIAL));
+        let seen = st
+            .current_meta
+            .lock()
+            .unwrap()
+            .as_ref()
+            .is_some_and(|c| c.text_so_far.contains(PARTIAL));
         if seen {
             return;
         }
@@ -61,13 +66,29 @@ async fn a_forced_send_cuts_the_reply_and_the_next_call_carries_it_folded() {
     assert_eq!(s.passes_served(), 2, "the cut call, then one new call");
     let (first, second) = (bare(&s.request_messages(0)), bare(&s.request_messages(1)));
     // everything before user2 is the first request, byte for byte, and user2 follows it
-    assert_eq!(second[..first.len()], first[..], "the prefix before user2 is unchanged");
+    assert_eq!(
+        second[..first.len()],
+        first[..],
+        "the prefix before user2 is unchanged"
+    );
     let tail = serde_json::to_string(&second[first.len()..]).unwrap();
-    let order = |needle: &str| tail.find(needle).unwrap_or_else(|| panic!("`{needle}` not in {tail}"));
-    assert!(order("user-two-x") < order("[fold "), "user2, then the folded reply: {tail}");
+    let order = |needle: &str| {
+        tail.find(needle)
+            .unwrap_or_else(|| panic!("`{needle}` not in {tail}"))
+    };
+    assert!(
+        order("user-two-x") < order("[fold "),
+        "user2, then the folded reply: {tail}"
+    );
     assert!(tail.contains("cut off by a new message"), "{tail}");
-    assert!(tail.contains(r#"\"type\":\"recall\""#), "the fold says how to read it whole: {tail}");
-    assert!(!tail.contains(PARTIAL), "the reply is folded, not shown: {tail}");
+    assert!(
+        tail.contains(r#"\"type\":\"recall\""#),
+        "the fold says how to read it whole: {tail}"
+    );
+    assert!(
+        !tail.contains(PARTIAL),
+        "the reply is folded, not shown: {tail}"
+    );
     // what was written is kept whole in the store, as a closed assistant row marked cut off
     let rows = fantastic_kernel::test_support::as_agent(
         a.clone(),
@@ -79,16 +100,28 @@ async fn a_forced_send_cuts_the_reply_and_the_next_call_carries_it_folded() {
         .as_array()
         .unwrap()
         .iter()
-        .find(|r| r["role"] == json!("assistant") && r["content"].as_str().unwrap_or("").contains(PARTIAL))
+        .find(|r| {
+            r["role"] == json!("assistant") && r["content"].as_str().unwrap_or("").contains(PARTIAL)
+        })
         .cloned()
         .expect("the cut reply is kept");
-    assert!(kept["content"].as_str().unwrap().starts_with("[cut off by a new message]"), "{kept}");
+    assert!(
+        kept["content"]
+            .as_str()
+            .unwrap()
+            .starts_with("[cut off by a new message]"),
+        "{kept}"
+    );
     // a later call rewrites nothing: its prefix is the second request
     let _ = send(&kernel, &a, "user-three-x", false).await;
     assert!(settle(&kernel).await, "the agent never went quiet");
     assert_eq!(s.passes_served(), 3);
     let third = bare(&s.request_messages(2));
-    assert_eq!(third[..second.len()], second[..], "the later call extends the second byte for byte");
+    assert_eq!(
+        third[..second.len()],
+        second[..],
+        "the later call extends the second byte for byte"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -103,5 +136,12 @@ async fn a_send_without_force_queues_behind_the_reply() {
     assert_eq!(r["accepted"], json!(true), "{r}");
     tokio::time::sleep(Duration::from_millis(200)).await;
     assert_eq!(s.passes_served(), 1, "the reply is not cut");
-    assert!(crate::state::state_for(&kernel, &a).current_meta.lock().unwrap().is_some(), "the reply still runs");
+    assert!(
+        crate::state::state_for(&kernel, &a)
+            .current_meta
+            .lock()
+            .unwrap()
+            .is_some(),
+        "the reply still runs"
+    );
 }

@@ -9,8 +9,8 @@ use fantastic_kernel::{Agent, AgentId, Item, Kernel};
 use serde_json::{json, Map, Value};
 use tempfile::TempDir;
 
-use fantastic_exec::sys::ENTER;
 use crate::{ExecBridgeBundle, HANDLER_MODULE};
+use fantastic_exec::sys::ENTER;
 
 /// A tiny program that proves it sits on a terminal: its stdin is a tty, TERM is
 /// set, the window size is the one asked for, and a typed line reaches it. A
@@ -52,10 +52,13 @@ async fn kernel_with(tmp: &TempDir, id: &str, extra: Value) -> Arc<Kernel> {
     for (k, v) in extra.as_object().cloned().unwrap_or_default() {
         create[k] = v;
     }
-    let r = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(AgentId::from("kernel_state"), create)])
-        .await
-        .remove(0)
-        .result;
+    let r = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(AgentId::from("kernel_state"), create)],
+    )
+    .await
+    .remove(0)
+    .result;
     assert_eq!(r["id"], json!(id), "{r}");
     kernel
 }
@@ -107,8 +110,12 @@ async fn next_of(rx: &mut fantastic_kernel::inbox::InboxReceiver, ty: &str) -> V
 }
 
 async fn start(kernel: &Arc<Kernel>, id: &str, py: &Path) -> i64 {
-    let r = start_call(kernel, id, json!({"type": "start", "command": py.to_string_lossy(), "args": ["-c", CHILD],
-               "pty": {"cols": 91, "rows": 37}}))
+    let r = start_call(
+        kernel,
+        id,
+        json!({"type": "start", "command": py.to_string_lossy(), "args": ["-c", CHILD],
+               "pty": {"cols": 91, "rows": 37}}),
+    )
     .await;
     assert_eq!(r["pty"], json!(true), "{r}");
     r["job_id"].as_i64().unwrap()
@@ -244,7 +251,11 @@ async fn a_pty_job_is_gated_like_any_start_and_its_verbs_want_a_pty_job() {
     )
     .await;
     assert_eq!(r["reason"], "not_found", "{r}");
-    let pipe = start_call(&k, "term_g", json!({"type": "start", "command": py.to_string_lossy(), "args": ["-c", "input()"]}))
+    let pipe = start_call(
+        &k,
+        "term_g",
+        json!({"type": "start", "command": py.to_string_lossy(), "args": ["-c", "input()"]}),
+    )
     .await;
     let r = call(
         &k,
@@ -279,7 +290,10 @@ async fn paste_image_types_a_saved_path() {
         json!({"type": "paste_image", "job_id": jid}),
     )
     .with_binary_key("data", b"\x89PNG".to_vec());
-    let r = fantastic_kernel::test_support::send_settled(&k, vec![item]).await.remove(0).result;
+    let r = fantastic_kernel::test_support::send_settled(&k, vec![item])
+        .await
+        .remove(0)
+        .result;
     assert_eq!(
         (&r["reason"], &r["arg"]),
         (&json!("missing_arg"), &json!("mime")),
@@ -290,7 +304,10 @@ async fn paste_image_types_a_saved_path() {
         json!({"type": "paste_image", "job_id": jid, "mime": "image/png"}),
     )
     .with_binary_key("data", b"\x89PNG....".to_vec());
-    let r = fantastic_kernel::test_support::send_settled(&k, vec![item]).await.remove(0).result;
+    let r = fantastic_kernel::test_support::send_settled(&k, vec![item])
+        .await
+        .remove(0)
+        .result;
     assert_eq!(r["bytes"], json!(8), "{r}");
     let path = r["path"].as_str().unwrap().to_string();
     assert!(path.ends_with(".png"), "{r}");
@@ -317,10 +334,18 @@ async fn the_kernel_env_reaches_a_child_only_by_name() {
         ("env_all", json!(["*"]), "s3cret/open"),
     ] {
         let tmp = TempDir::new().unwrap();
-        let extra = if inherit.is_null() { json!({}) } else { json!({"inherit_env": inherit}) };
+        let extra = if inherit.is_null() {
+            json!({})
+        } else {
+            json!({"inherit_env": inherit})
+        };
         let k = kernel_with(&tmp, id, extra).await;
         let mut rx = k.ensure_inbox(&AgentId::from(id));
-        start_call(&k, id, json!({"type": "start", "command": command, "args": args}))
+        start_call(
+            &k,
+            id,
+            json!({"type": "start", "command": command, "args": args}),
+        )
         .await;
         let done = next_of(&mut rx, "job_done").await;
         // a console program on Windows ends its line with `\r\n`
@@ -338,7 +363,11 @@ async fn the_kernel_env_reaches_a_child_only_by_name() {
 async fn a_leg_with_no_cwd_runs_nothing() {
     let tmp = TempDir::new().unwrap();
     let k = kernel_with(&tmp, "nocwd", json!({"cwd": null})).await;
-    let r = start_call(&k, "nocwd", json!({"type": "start", "command": "/bin/sh", "args": ["-c", "true"]}))
+    let r = start_call(
+        &k,
+        "nocwd",
+        json!({"type": "start", "command": "/bin/sh", "args": ["-c", "true"]}),
+    )
     .await;
     assert_eq!(
         (&r["reason"], &r["arg"]),
@@ -409,11 +438,16 @@ async fn every_teardown_kills_the_whole_session() {
     for (aid, end) in [("sh_stop", "stop"), ("sh_delete", "delete_agent")] {
         let tmp = TempDir::new().unwrap();
         let k = kernel_with(&tmp, aid, json!({"env": env})).await;
-        let r = start_call(&k, aid, json!({"type": "start", "command": command, "args": args,
-                   "pty": {"cols": 80, "rows": 24}}))
+        let r = start_call(
+            &k,
+            aid,
+            json!({"type": "start", "command": command, "args": args,
+                   "pty": {"cols": 80, "rows": 24}}),
+        )
         .await;
         let jid = r["job_id"].as_i64().expect("job_id");
-        let leader = fantastic_exec::jobs::jobs(&k).lock()
+        let leader = fantastic_exec::jobs::jobs(&k)
+            .lock()
             .get(&(AgentId::from(aid), fantastic_kernel::TaskId(jid)))
             .expect("job row")
             .pid;
@@ -462,10 +496,15 @@ async fn stop_and_delete_kill_everything_a_job_launched() {
     for (aid, end) in [("pipe_stop", "stop"), ("pipe_delete", "delete_agent")] {
         let tmp = TempDir::new().unwrap();
         let k = kernel_with(&tmp, aid, json!({"env": env})).await;
-        let r = start_call(&k, aid, json!({"type": "start", "command": command, "args": args}))
+        let r = start_call(
+            &k,
+            aid,
+            json!({"type": "start", "command": command, "args": args}),
+        )
         .await;
         let jid = r["job_id"].as_i64().expect("job_id");
-        let leader = fantastic_exec::jobs::jobs(&k).lock()
+        let leader = fantastic_exec::jobs::jobs(&k)
+            .lock()
             .get(&(AgentId::from(aid), fantastic_kernel::TaskId(jid)))
             .expect("job row")
             .pid;
@@ -674,11 +713,16 @@ async fn replay_clears_the_backlog(id: &str, program: &str) {
         }
     });
     let spawn = tokio::time::Instant::now();
-    let r = start_call(&k, id, json!({"type": "start", "command": py.to_string_lossy(), "args": ["-c", program],
-               "pty": {"cols": 80, "rows": 24}}))
+    let r = start_call(
+        &k,
+        id,
+        json!({"type": "start", "command": py.to_string_lossy(), "args": ["-c", program],
+               "pty": {"cols": 80, "rows": 24}}),
+    )
     .await;
     let jid = r["job_id"].as_i64().unwrap();
-    let pty = fantastic_exec::jobs::jobs(&k).lock()
+    let pty = fantastic_exec::jobs::jobs(&k)
+        .lock()
         .get(&(AgentId::from(id), fantastic_kernel::TaskId(jid)))
         .and_then(|j| j.pty.clone())
         .expect("pty job row");
@@ -719,7 +763,10 @@ async fn replay_clears_the_backlog(id: &str, program: &str) {
     let deadline = tokio::time::Instant::now() + Duration::from_secs(15);
     let mut text = String::new();
     while !text.contains("DONE") {
-        assert!(tokio::time::Instant::now() < deadline, "timed out; got {text:?}");
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "timed out; got {text:?}"
+        );
         if let Ok(Some(item)) = tokio::time::timeout(Duration::from_millis(100), rx.recv()).await {
             if item.payload["type"] == "output" {
                 text.push_str(item.payload["data"].as_str().unwrap_or(""));
@@ -756,7 +803,11 @@ async fn watch_as_viewer(
 ) -> fantastic_kernel::inbox::InboxReceiver {
     let viewer = AgentId::from(viewer);
     let rx = kernel.ensure_inbox(&viewer);
-    assert!(fantastic_kernel::send::as_operator(kernel.watch(&AgentId::from(owner), viewer)).await.is_none());
+    assert!(
+        fantastic_kernel::send::as_operator(kernel.watch(&AgentId::from(owner), viewer))
+            .await
+            .is_none()
+    );
     rx
 }
 
@@ -781,8 +832,12 @@ async fn printed(kernel: &Arc<Kernel>, id: &str, jid: i64) -> String {
 
 /// Start `program` as a PTY job of `id`, returning its id.
 async fn start_program(kernel: &Arc<Kernel>, id: &str, py: &Path, program: &str) -> i64 {
-    let r = start_call(kernel, id, json!({"type": "start", "command": py.to_string_lossy(), "args": ["-c", program],
-               "pty": {"cols": 80, "rows": 24}}))
+    let r = start_call(
+        kernel,
+        id,
+        json!({"type": "start", "command": py.to_string_lossy(), "args": ["-c", program],
+               "pty": {"cols": 80, "rows": 24}}),
+    )
     .await;
     r["job_id"].as_i64().unwrap()
 }
@@ -955,9 +1010,27 @@ async fn status_without_a_job_id_lists_a_pty_job_short() {
     let row = rows[0].as_object().unwrap();
     let mut keys: Vec<&str> = row.keys().map(String::as_str).collect();
     keys.sort_unstable();
-    assert_eq!(keys, ["exit_code", "job_id", "pty", "started_at", "status"], "{st}");
-    assert_eq!((&row["job_id"], &row["status"], &row["exit_code"], &row["pty"]), (&json!(jid), &json!("running"), &Value::Null, &json!(true)), "{st}");
-    call(&k, "term_l", json!({"type": "write", "job_id": jid, "data": format!("x{ENTER}")})).await;
+    assert_eq!(
+        keys,
+        ["exit_code", "job_id", "pty", "started_at", "status"],
+        "{st}"
+    );
+    assert_eq!(
+        (
+            &row["job_id"],
+            &row["status"],
+            &row["exit_code"],
+            &row["pty"]
+        ),
+        (&json!(jid), &json!("running"), &Value::Null, &json!(true)),
+        "{st}"
+    );
+    call(
+        &k,
+        "term_l",
+        json!({"type": "write", "job_id": jid, "data": format!("x{ENTER}")}),
+    )
+    .await;
     next_of(&mut rx, "job_done").await;
     let after = call(&k, "term_l", json!({"type": "status"})).await;
     assert_eq!(after["jobs"][0]["job_id"], json!(jid), "{after}");

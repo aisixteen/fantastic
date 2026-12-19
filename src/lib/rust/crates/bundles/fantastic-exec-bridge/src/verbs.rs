@@ -92,12 +92,18 @@ impl JsonSchema for Start {
 
     fn json_schema(gen: &mut SchemaGenerator) -> Schema {
         let mut props = Map::new();
-        props.insert("command".into(), serde_json::json!({
-            "type": "string", "pattern": "\\S",
-        }));
-        props.insert("args".into(), serde_json::json!({
-            "type": "array", "items": {"type": "string"},
-        }));
+        props.insert(
+            "command".into(),
+            serde_json::json!({
+                "type": "string", "pattern": "\\S",
+            }),
+        );
+        props.insert(
+            "args".into(),
+            serde_json::json!({
+                "type": "array", "items": {"type": "string"},
+            }),
+        );
         command_or_pty(gen, props)
     }
 }
@@ -126,15 +132,24 @@ impl JsonSchema for Run {
 
     fn json_schema(gen: &mut SchemaGenerator) -> Schema {
         let mut props = Map::new();
-        props.insert("command".into(), serde_json::json!({
-            "type": "string", "pattern": "\\S",
-        }));
-        props.insert("args".into(), serde_json::json!({
-            "type": "array", "items": {"type": "string"},
-        }));
-        props.insert("tail".into(), serde_json::json!({
-            "type": "integer", "minimum": 1, "maximum": 500, "default": 200,
-        }));
+        props.insert(
+            "command".into(),
+            serde_json::json!({
+                "type": "string", "pattern": "\\S",
+            }),
+        );
+        props.insert(
+            "args".into(),
+            serde_json::json!({
+                "type": "array", "items": {"type": "string"},
+            }),
+        );
+        props.insert(
+            "tail".into(),
+            serde_json::json!({
+                "type": "integer", "minimum": 1, "maximum": 500, "default": 200,
+            }),
+        );
         command_or_pty(gen, props)
     }
 }

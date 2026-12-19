@@ -56,6 +56,10 @@ pub(crate) fn declare_for_test(kernel: &Kernel, owner: &AgentId, names: &[&str])
 
 /// The registry's own verdict on a declaration, with no job to host the program.
 #[cfg(test)]
-pub(crate) fn declare_for_test_result(kernel: &Kernel, owner: &AgentId, list: &Value) -> Result<(), Value> {
+pub(crate) fn declare_for_test_result(
+    kernel: &Kernel,
+    owner: &AgentId,
+    list: &Value,
+) -> Result<(), Value> {
     mail::declare(kernel, owner, list, &RESERVED)
 }

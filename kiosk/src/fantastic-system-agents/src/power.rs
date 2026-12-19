@@ -191,38 +191,32 @@ mod declared {
     /// No args. {available, why?, on_battery, battery: {percent, state (unknown|charging|discharging|empty|fully_charged|pending_charge|pending_discharge), time_to_empty_s, time_to_full_s, warning (unknown|none|discharging|low|critical|action)}|null (no battery), lid_closed: bool|null (no lid), can: {power_off, reboot, suspend, hibernate} (each yes|no|challenge|na), sleeping}.
     #[derive(Debug, Deserialize, JsonSchema)]
     #[serde(deny_unknown_fields)]
-    pub struct State {
-    }
+    pub struct State {}
 
     /// Kernel lifecycle — starts the agent's loop (reads UPower and logind, follows their changes). Returns {running}.
     #[derive(Debug, Deserialize, JsonSchema)]
     #[serde(deny_unknown_fields)]
-    pub struct Boot {
-    }
+    pub struct Boot {}
 
     /// No args. Powers the machine off, only when `can.power_off` is `yes`. Refused: denied (needs authentication), unsupported, unavailable. Returns the state.
     #[derive(Debug, Deserialize, JsonSchema, Serialize)]
     #[serde(deny_unknown_fields)]
-    pub struct PowerOff {
-    }
+    pub struct PowerOff {}
 
     /// No args. Reboots the machine, only when `can.reboot` is `yes`. Refused: denied, unsupported, unavailable. Returns the state.
     #[derive(Debug, Deserialize, JsonSchema, Serialize)]
     #[serde(deny_unknown_fields)]
-    pub struct Reboot {
-    }
+    pub struct Reboot {}
 
     /// No args. Suspends the machine to RAM, only when `can.suspend` is `yes`. Refused: denied, unsupported, unavailable. Returns the state.
     #[derive(Debug, Deserialize, JsonSchema, Serialize)]
     #[serde(deny_unknown_fields)]
-    pub struct Suspend {
-    }
+    pub struct Suspend {}
 
     /// No args. Hibernates the machine, only when `can.hibernate` is `yes`. Refused: denied, unsupported, unavailable. Returns the state.
     #[derive(Debug, Deserialize, JsonSchema, Serialize)]
     #[serde(deny_unknown_fields)]
-    pub struct Hibernate {
-    }
+    pub struct Hibernate {}
 
     /// The fields a power agent's record carries beside the ones every record has: none.
     #[derive(Debug, Deserialize, JsonSchema)]

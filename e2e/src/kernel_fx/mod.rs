@@ -81,7 +81,11 @@ pub async fn idle(hk: &HostKernel, ids: &[&str], bound: Duration) -> Result<bool
 /// A transport failure.
 pub async fn record(hk: &HostKernel, aid: &str) -> Result<Value> {
     let r = hk.send(aid, json!({"type": "reflect"})).await?;
-    Ok(if !r.is_object() || is_unknown(&r, aid) { json!({}) } else { r.data })
+    Ok(if !r.is_object() || is_unknown(&r, aid) {
+        json!({})
+    } else {
+        r.data
+    })
 }
 
 /// The text of a message `content` (a string, or JSON text of anything else).
@@ -97,7 +101,10 @@ pub fn content_text(c: &Value) -> String {
 /// The messages of a pass body (chat completions).
 #[must_use]
 pub fn messages(pass: &Request) -> Vec<Value> {
-    pass.body.as_ref().and_then(|b| b["messages"].as_array().cloned()).unwrap_or_default()
+    pass.body
+        .as_ref()
+        .and_then(|b| b["messages"].as_array().cloned())
+        .unwrap_or_default()
 }
 
 /// The last user message of a pass, as text (`""` when none).

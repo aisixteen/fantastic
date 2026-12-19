@@ -41,9 +41,22 @@ pub fn check(m: &Manifest, s: &Spec) -> Vec<String> {
     for sel in &s.inside {
         for p in m.all(sel) {
             if p.rect[2] <= 0.0 || p.rect[3] <= 0.0 {
-                bad.push(format!("{}: {} has no size ({} x {})", m.state, p.label(), p.rect[2], p.rect[3]));
+                bad.push(format!(
+                    "{}: {} has no size ({} x {})",
+                    m.state,
+                    p.label(),
+                    p.rect[2],
+                    p.rect[3]
+                ));
             } else if outside(p, m.viewport) {
-                bad.push(format!("{}: {} at {:?} lies outside the {} x {} viewport", m.state, p.label(), p.rect, m.viewport[0], m.viewport[1]));
+                bad.push(format!(
+                    "{}: {} at {:?} lies outside the {} x {} viewport",
+                    m.state,
+                    p.label(),
+                    p.rect,
+                    m.viewport[0],
+                    m.viewport[1]
+                ));
             }
         }
     }
@@ -52,7 +65,12 @@ pub fn check(m: &Manifest, s: &Spec) -> Vec<String> {
         for (i, a) in all.iter().enumerate() {
             for b in &all[i + 1..] {
                 if a.agent != b.agent && overlap(&a.rect, &b.rect) {
-                    bad.push(format!("{}: {} and {} overlap", m.state, a.label(), b.label()));
+                    bad.push(format!(
+                        "{}: {} and {} overlap",
+                        m.state,
+                        a.label(),
+                        b.label()
+                    ));
                 }
             }
         }
@@ -63,5 +81,10 @@ pub fn check(m: &Manifest, s: &Spec) -> Vec<String> {
 /// The picture's problem, when it has one: blank (one colour over the page).
 #[must_use]
 pub fn picture(state: &str, img: &Image) -> Option<String> {
-    img.blank().then(|| format!("{state}: the picture is blank ({:.1}% one colour)", img.dominant_share() * 100.0))
+    img.blank().then(|| {
+        format!(
+            "{state}: the picture is blank ({:.1}% one colour)",
+            img.dominant_share() * 100.0
+        )
+    })
 }

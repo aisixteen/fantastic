@@ -10,7 +10,8 @@ use fantastic_host::Host;
 use crate::HANDLER_MODULE;
 
 fn meta(h: &Host, id: &str) -> Map<String, Value> {
-    h.kernel.resolve_target(id)
+    h.kernel
+        .resolve_target(id)
         .map(|a| a.record().meta.clone())
         .unwrap_or_default()
 }
@@ -22,7 +23,12 @@ pub fn canvases(h: &Host) -> Vec<String> {
     let mut out = Vec::new();
     let mut parents: Vec<String> = h.root_id(fantastic_host::ids::PERSON).into_iter().collect();
     while let Some(parent) = parents.pop() {
-        for a in h.kernel.agent_ids().into_iter().filter_map(|aid| h.kernel.resolve_target(aid.as_str())) {
+        for a in h
+            .kernel
+            .agent_ids()
+            .into_iter()
+            .filter_map(|aid| h.kernel.resolve_target(aid.as_str()))
+        {
             let r = a.record();
             if r.parent_id.as_deref() != Some(parent.as_str())
                 || r.handler_module.as_deref() != Some(HANDLER_MODULE)
@@ -43,7 +49,13 @@ pub fn canvases(h: &Host) -> Vec<String> {
 /// sends the create AS ITSELF (`by`'s own call): its create line and its cap judge the
 /// child and every line it hands out, so a canvas whose create line does not name
 /// `canvas.tools` makes none. Returns its node id. A name taken anywhere is refused.
-pub async fn new_canvas(h: &Host, by: &fantastic_setup::ai::By, parent: &str, name: &str, done: Done<Result<String, String>>) {
+pub async fn new_canvas(
+    h: &Host,
+    by: &fantastic_setup::ai::By,
+    parent: &str,
+    name: &str,
+    done: Done<Result<String, String>>,
+) {
     let canvas_parent = h
         .kernel
         .resolve_target(parent)
@@ -64,14 +76,29 @@ pub async fn new_canvas(h: &Host, by: &fantastic_setup::ai::By, parent: &str, na
     ]
     .into_iter()
     .collect();
-    if let Err(refused) = fantastic_setup::ai::asker_may_create(h, by, &fantastic_kernel::AgentId::from(parent), &asked).await {
-        return done(Err(fantastic_kernel::refusal::error_text(&refused).unwrap_or_else(|| "refused".into()))).await;
+    if let Err(refused) = fantastic_setup::ai::asker_may_create(
+        h,
+        by,
+        &fantastic_kernel::AgentId::from(parent),
+        &asked,
+    )
+    .await
+    {
+        return done(Err(
+            fantastic_kernel::refusal::error_text(&refused).unwrap_or_else(|| "refused".into())
+        ))
+        .await;
     }
     let mut spec = json!({"type": "create_agent", "parent_id": parent, "id": node,
         "handler_module": HANDLER_MODULE, "main": false});
     // what its chats are given, as its parent names it: their store, system block and person
     let pm = meta(h, parent);
-    for k in ["memory_store_id", "file_bridge_id", "system_prompt_file", "person_id"] {
+    for k in [
+        "memory_store_id",
+        "file_bridge_id",
+        "system_prompt_file",
+        "person_id",
+    ] {
         if let Some(v) = pm.get(k) {
             spec[k] = v.clone();
         }
@@ -84,4 +111,3 @@ pub async fn new_canvas(h: &Host, by: &fantastic_setup::ai::By, parent: &str, na
     })
     .await;
 }
-

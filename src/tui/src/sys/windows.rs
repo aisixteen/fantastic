@@ -87,7 +87,9 @@ pub(crate) fn interrupt() -> io::Result<Interrupt> {
 /// canvas's (`AttachConsole(pid)`) and sends it Ctrl-Break, every fantastic's
 /// SIGTERM. Exit 0 sent; 1 a step failed (named on stderr); 2 a bad argument.
 pub(crate) fn ctrl_break_main(argv: &[String]) -> ! {
-    use windows_sys::Win32::System::Console::{AttachConsole, GenerateConsoleCtrlEvent, CTRL_BREAK_EVENT};
+    use windows_sys::Win32::System::Console::{
+        AttachConsole, GenerateConsoleCtrlEvent, CTRL_BREAK_EVENT,
+    };
     let pid: u32 = match argv {
         [one] => match one.parse() {
             Ok(p) => p,
@@ -113,7 +115,10 @@ fn usage() -> ! {
 }
 
 fn failed(pid: u32, step: &str) -> ! {
-    eprintln!("fantastic: ctrl-break {pid}: {step}: {}", io::Error::last_os_error());
+    eprintln!(
+        "fantastic: ctrl-break {pid}: {step}: {}",
+        io::Error::last_os_error()
+    );
     std::process::exit(1)
 }
 

@@ -2,7 +2,8 @@
 //! [`fantastic_memory_rows::verbs`].
 
 pub use fantastic_memory_rows::verbs::{
-    Append, AppendRow, CopyRows, Dump, GetBytes, Inject, Order, Prune, PutBytes, Read, Search, StoreTables,
+    Append, AppendRow, CopyRows, Dump, GetBytes, Inject, Order, Prune, PutBytes, Read, Search,
+    StoreTables,
 };
 
 fantastic_kernel::verbs! {

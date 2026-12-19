@@ -37,7 +37,9 @@ pub async fn store(k: &HostKernel, payload: Value) -> Result<Value> {
 /// A refusal (no `tables` in the answer).
 pub async fn dump(k: &HostKernel) -> Result<Value> {
     let r = store(k, json!({"type": "dump"})).await?;
-    r.get("tables").cloned().ok_or_else(|| format!("memory dump refused: {r}").into())
+    r.get("tables")
+        .cloned()
+        .ok_or_else(|| format!("memory dump refused: {r}").into())
 }
 
 /// Replace the store's tables.
@@ -55,7 +57,9 @@ pub async fn inject(k: &HostKernel, tables: Value) -> Result<Value> {
 /// A row key is `<guid>|<agent>`.
 #[must_use]
 pub fn owned_by(owner: &Value, aid: &str) -> bool {
-    owner.as_str().is_some_and(|o| o.split_once('|').map_or(o, |(_, a)| a) == aid)
+    owner
+        .as_str()
+        .is_some_and(|o| o.split_once('|').map_or(o, |(_, a)| a) == aid)
 }
 
 /// The rows of `aid` in `tables`, oldest first: each WHOLE, a fold's members joined
@@ -75,7 +79,8 @@ pub fn rows_in(tables: &Value, aid: &str, conversation_only: bool) -> Vec<Value>
         .filter(|x| owned_by(&x["owner"], aid))
         .map(|x| {
             let mut row = x["row"].clone();
-            if let (Some(m), Some(r)) = (row.as_object_mut(), refs.get(&x["row"]["id"].to_string())) {
+            if let (Some(m), Some(r)) = (row.as_object_mut(), refs.get(&x["row"]["id"].to_string()))
+            {
                 m.insert("refs".into(), r.clone());
             }
             row
@@ -106,7 +111,11 @@ pub async fn rows_of(k: &HostKernel, aid: &str, conversation_only: bool) -> Resu
 /// # Errors
 /// As [`dump`].
 pub async fn latest_view(k: &HostKernel, aid: &str) -> Result<Option<Value>> {
-    let views: Vec<Value> = rows_of(k, aid, false).await?.into_iter().filter(|r| r["kind"] == "view").collect();
+    let views: Vec<Value> = rows_of(k, aid, false)
+        .await?
+        .into_iter()
+        .filter(|r| r["kind"] == "view")
+        .collect();
     Ok(views.last().filter(|v| v["ids"].is_array()).cloned())
 }
 
@@ -143,12 +152,25 @@ mod tests {
     #[test]
     fn rows_are_the_agents_own_oldest_first_with_fold_refs_joined() {
         let rows = rows_in(&tables(), "ai", false);
-        assert_eq!(rows.iter().map(|r| r["id"].as_i64().unwrap()).collect::<Vec<_>>(), [3, 7, 8, 9]);
+        assert_eq!(
+            rows.iter()
+                .map(|r| r["id"].as_i64().unwrap())
+                .collect::<Vec<_>>(),
+            [3, 7, 8, 9]
+        );
         assert_eq!(rows[2]["refs"], json!([3, 7]));
         assert_eq!(rows[0]["agent"], "ai");
         let conv = rows_in(&tables(), "ai", true);
-        assert_eq!(conv.len(), 3, "the view bookkeeping row is not conversation");
-        assert!(owned_by(&json!("g|ai"), "ai") && !owned_by(&json!("g|ai"), "a") && !owned_by(&json!(3), "ai"));
+        assert_eq!(
+            conv.len(),
+            3,
+            "the view bookkeeping row is not conversation"
+        );
+        assert!(
+            owned_by(&json!("g|ai"), "ai")
+                && !owned_by(&json!("g|ai"), "a")
+                && !owned_by(&json!(3), "ai")
+        );
         assert!(rows_in(&json!({}), "ai", false).is_empty());
     }
 

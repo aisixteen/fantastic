@@ -56,9 +56,14 @@ pub(crate) fn xml_of(g: &'static Grammar) -> &'static Dialect {
 /// name, its arguments' keys, and a `send`'s routing names. A payload is the target's and
 /// stays as written; so does a name `from` does not spell.
 pub(crate) fn respell(from: &Grammar, c: &Call, to: &Grammar) -> Call {
-    let name = from.tool_id(&c.name).map_or_else(|| c.name.clone(), |id| to.tool(id).to_string());
+    let name = from
+        .tool_id(&c.name)
+        .map_or_else(|| c.name.clone(), |id| to.tool(id).to_string());
     let key = |k: &String| {
-        super::KEYS.iter().find(|id| from.key(id) == k).map_or_else(|| k.clone(), |id| to.key(id).to_string())
+        super::KEYS
+            .iter()
+            .find(|id| from.key(id) == k)
+            .map_or_else(|| k.clone(), |id| to.key(id).to_string())
     };
     let arguments = match &c.arguments {
         Value::Object(m) => Value::Object(
@@ -67,7 +72,15 @@ pub(crate) fn respell(from: &Grammar, c: &Call, to: &Grammar) -> Call {
                     let v = match v {
                         Value::Object(r) if *k == from.key("routing") => Value::Object(
                             r.iter()
-                                .map(|(rk, rv)| (from.route_id(rk).map_or_else(|| rk.clone(), |id| to.route(id).to_string()), rv.clone()))
+                                .map(|(rk, rv)| {
+                                    (
+                                        from.route_id(rk).map_or_else(
+                                            || rk.clone(),
+                                            |id| to.route(id).to_string(),
+                                        ),
+                                        rv.clone(),
+                                    )
+                                })
                                 .collect(),
                         ),
                         other => other.clone(),
@@ -91,19 +104,55 @@ pub(crate) fn call_in(g: &Grammar, c: &Call) -> Call {
 /// escaped (`"send"`, `\"send\"`). One pass, so no replacement is replaced again.
 pub(crate) fn in_set(g: &Grammar, text: &str) -> String {
     let a = Grammar::shipped();
-    let names: Vec<(&str, &str)> = a.names().into_iter().map(|(_, t)| t).zip(g.names().into_iter().map(|(_, t)| t)).collect();
-    let markup: Vec<(&str, &str)> = a.markup().into_iter().map(|(_, t)| t).zip(g.markup().into_iter().map(|(_, t)| t)).collect();
-    let name_of = |n: &str| names.iter().find(|(x, _)| *x == n).map_or(n, |(_, y)| *y).to_string();
-    let markup_of = |m: &str| markup.iter().find(|(x, _)| *x == m).map(|(_, y)| (*y).to_string());
+    let names: Vec<(&str, &str)> = a
+        .names()
+        .into_iter()
+        .map(|(_, t)| t)
+        .zip(g.names().into_iter().map(|(_, t)| t))
+        .collect();
+    let markup: Vec<(&str, &str)> = a
+        .markup()
+        .into_iter()
+        .map(|(_, t)| t)
+        .zip(g.markup().into_iter().map(|(_, t)| t))
+        .collect();
+    let name_of = |n: &str| {
+        names
+            .iter()
+            .find(|(x, _)| *x == n)
+            .map_or(n, |(_, y)| *y)
+            .to_string()
+    };
+    let markup_of = |m: &str| {
+        markup
+            .iter()
+            .find(|(x, _)| *x == m)
+            .map(|(_, y)| (*y).to_string())
+    };
     // the escaped form of a markup entry: its quotes as `\"`
     let esc = |m: &str| m.replace('"', "\\\"");
     let mut alts: Vec<String> = Vec::new();
     // an XML opener with the name it holds: a call's, an argument's
-    for (open, close) in [(a.call_open(), a.name_close()), (a.argument_open(), a.name_close())] {
-        alts.push(format!("(?:{}([A-Za-z_][A-Za-z0-9_]*){})", regex::escape(open), regex::escape(close)));
-        alts.push(format!("(?:{}([A-Za-z_][A-Za-z0-9_]*){})", regex::escape(&esc(open)), regex::escape(&esc(close))));
+    for (open, close) in [
+        (a.call_open(), a.name_close()),
+        (a.argument_open(), a.name_close()),
+    ] {
+        alts.push(format!(
+            "(?:{}([A-Za-z_][A-Za-z0-9_]*){})",
+            regex::escape(open),
+            regex::escape(close)
+        ));
+        alts.push(format!(
+            "(?:{}([A-Za-z_][A-Za-z0-9_]*){})",
+            regex::escape(&esc(open)),
+            regex::escape(&esc(close))
+        ));
     }
-    let mut lits: Vec<&str> = markup.iter().map(|(x, _)| *x).filter(|x| *x != a.name_close()).collect();
+    let mut lits: Vec<&str> = markup
+        .iter()
+        .map(|(x, _)| *x)
+        .filter(|x| *x != a.name_close())
+        .collect();
     lits.sort_by_key(|x| std::cmp::Reverse(x.len()));
     for l in &lits {
         alts.push(regex::escape(l));
@@ -122,7 +171,12 @@ pub(crate) fn in_set(g: &Grammar, text: &str) -> String {
                 return format!("{open}{}{}", name_of(n.as_str()), g.name_close());
             }
             if let Some(n) = c.get(2 + 2 * i) {
-                return format!("{}{}{}", esc(open), name_of(n.as_str()), esc(g.name_close()));
+                return format!(
+                    "{}{}{}",
+                    esc(open),
+                    name_of(n.as_str()),
+                    esc(g.name_close())
+                );
             }
         }
         if let Some(n) = c.get(5) {
@@ -134,7 +188,10 @@ pub(crate) fn in_set(g: &Grammar, text: &str) -> String {
         if let Some(m) = markup_of(whole) {
             return m;
         }
-        markup.iter().find(|(x, _)| esc(x) == whole).map_or_else(|| whole.to_string(), |(_, y)| esc(y))
+        markup
+            .iter()
+            .find(|(x, _)| esc(x) == whole)
+            .map_or_else(|| whole.to_string(), |(_, y)| esc(y))
     })
     .into_owned()
 }

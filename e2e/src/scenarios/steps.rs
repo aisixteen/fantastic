@@ -28,7 +28,12 @@ fn s01_click_second_chat<'a>(ui: &'a Ui<'a>, s: &'a Scenario) -> StepFuture<'a> 
     Box::pin(async move {
         let chat = clicked_chat(s)?;
         let list = ui.agents_list();
-        ui.expect(&format!("the agents list shows chat {chat}"), 30.0, || async { Ok(list.chats().await?.contains(&chat)) }).await?;
+        ui.expect(
+            &format!("the agents list shows chat {chat}"),
+            30.0,
+            || async { Ok(list.chats().await?.contains(&chat)) },
+        )
+        .await?;
         list.click(&chat).await
     })
 }
@@ -52,7 +57,11 @@ mod tests {
 
     #[test]
     fn s01_clicks_the_chat_its_data_expects_framed() {
-        let s = crate::scenarios::load_all(&crate::scenarios::root_dir()).expect("scenarios").into_iter().find(|s| s.id == "S01").expect("S01");
+        let s = crate::scenarios::load_all(&crate::scenarios::root_dir())
+            .expect("scenarios")
+            .into_iter()
+            .find(|s| s.id == "S01")
+            .expect("S01");
         assert_eq!(clicked_chat(&s).expect("chat"), "b");
     }
 }

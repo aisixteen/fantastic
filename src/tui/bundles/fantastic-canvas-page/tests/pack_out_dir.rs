@@ -32,10 +32,18 @@ fn tree(app: &Path) -> BTreeMap<PathBuf, (u64, SystemTime)> {
 
 #[test]
 fn two_packs_at_once_write_only_their_own_zips() {
-    let app = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../web/canvas").canonicalize().unwrap();
-    let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+    let app = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../web/canvas")
+        .canonicalize()
+        .unwrap();
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
     let base = std::env::temp_dir().join(format!("canvas-pack-{}-{nanos}", std::process::id()));
-    let zips: Vec<PathBuf> = (1..=2).map(|i| base.join(format!("out{i}")).join("canvas.zip")).collect();
+    let zips: Vec<PathBuf> = (1..=2)
+        .map(|i| base.join(format!("out{i}")).join("canvas.zip"))
+        .collect();
     for z in &zips {
         std::fs::create_dir_all(z.parent().unwrap()).unwrap();
     }
@@ -56,14 +64,27 @@ fn two_packs_at_once_write_only_their_own_zips() {
         .collect();
     for (i, p) in packs.into_iter().enumerate() {
         let out = p.wait_with_output().unwrap();
-        assert!(out.status.success(), "pack {} failed:\n{}{}", i + 1, String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+        assert!(
+            out.status.success(),
+            "pack {} failed:\n{}{}",
+            i + 1,
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
     }
     for z in &zips {
         let len = std::fs::metadata(z).map(|m| m.len()).unwrap_or(0);
         assert!(len > 0, "{} holds the zip", z.display());
     }
     let after = tree(&app);
-    let changed: BTreeSet<_> = before.keys().chain(after.keys()).filter(|k| before.get(*k) != after.get(*k)).collect();
-    assert!(changed.is_empty(), "the pack wrote into the canvas app: {changed:?}");
+    let changed: BTreeSet<_> = before
+        .keys()
+        .chain(after.keys())
+        .filter(|k| before.get(*k) != after.get(*k))
+        .collect();
+    assert!(
+        changed.is_empty(),
+        "the pack wrote into the canvas app: {changed:?}"
+    );
     std::fs::remove_dir_all(&base).unwrap();
 }

@@ -26,11 +26,17 @@ fn asker_passes(target: &AgentId) -> Vec<Vec<ScriptEvent>> {
 
 /// Start the asker's run: its first pass sends the inquiry.
 async fn start(kernel: &Arc<Kernel>, asker: &AgentId) {
-    let _ = crate::tests::settled(kernel, fantastic_kernel::test_support::send_settled(kernel, vec![Item::new(
-            asker.clone(),
-            json!({"type": "send", "text": "ask", "client_id": "probe"}),
-        )]))
-        .await;
+    let _ = crate::tests::settled(
+        kernel,
+        fantastic_kernel::test_support::send_settled(
+            kernel,
+            vec![Item::new(
+                asker.clone(),
+                json!({"type": "send", "text": "ask", "client_id": "probe"}),
+            )],
+        ),
+    )
+    .await;
 }
 
 /// The asker is handed the error reply naming the failed pass — in whichever of
@@ -82,7 +88,12 @@ async fn a_store_refusal_tells_the_asker() {
     start(&kernel, &peer_of(&a)).await;
     // the store refuses the message's own row (#795: a message is stored when it
     // arrives), so the inquiry's reply is the store's refusal, naming the failed append
-    told_error(&fb, &a, &format!("{a}: memory store 'memory' append failed")).await;
+    told_error(
+        &fb,
+        &a,
+        &format!("{a}: memory store 'memory' append failed"),
+    )
+    .await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -91,11 +102,14 @@ async fn an_unusable_prompt_file_tells_the_asker() {
     let (kernel, a) = mk_kernel(&tmp, "iq_pf").await;
     let fb = asker(&kernel, &tmp, &a).await;
     // a path with no file_bridge_id: the block cannot be read
-    let _ = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+    let _ = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
             AgentId::from("kernel_state"),
             json!({"type": "update_agent", "id": a.as_str(), "system_prompt_file": "prompt.md"}),
-        )])
-        .await;
+        )],
+    )
+    .await;
     let s = script(&a, Vec::new(), Duration::ZERO);
     start(&kernel, &peer_of(&a)).await;
     told(
@@ -150,19 +164,25 @@ async fn a_provider_failure_that_gives_up_tells_the_asker() {
     let s = script(&a, vec![fail(), fail()], Duration::ZERO);
     start(&kernel, &peer_of(&a)).await;
     told(&fb, &a, "provider exploded").await;
-    assert!(crate::tests::settle(&kernel).await, "the agents never went quiet");
+    assert!(
+        crate::tests::settle(&kernel).await,
+        "the agents never went quiet"
+    );
     assert_eq!(s.passes_served(), 1, "a failed pass is not re-run");
 }
 
 /// A fold-strategy agent over a small window with a goal and six closed chains:
 /// its next pass folds.
 async fn over_budget(kernel: &Arc<Kernel>, a: &AgentId) {
-    let _ = fantastic_kernel::test_support::send_settled(kernel, vec![Item::new(
+    let _ = fantastic_kernel::test_support::send_settled(
+        kernel,
+        vec![Item::new(
             AgentId::from("kernel_state"),
             json!({"type": "update_agent", "id": a.as_str(),
                    "context_strategy": "fold", "context_window": 4000, "output_reserve": 0}),
-        )])
-        .await;
+        )],
+    )
+    .await;
     put_row(
         kernel,
         a,
@@ -270,9 +290,12 @@ async fn wire(kernel: &Arc<Kernel>, holder: &AgentId, others: &[&AgentId]) {
     for o in others {
         can[o.as_str()] = all.clone();
     }
-    let _ = fantastic_kernel::test_support::send_settled(kernel, vec![Item::new(
+    let _ = fantastic_kernel::test_support::send_settled(
+        kernel,
+        vec![Item::new(
             AgentId::from("kernel_state"),
             json!({"type": "update_agent", "id": holder.as_str(), "can": can}),
-        )])
-        .await;
+        )],
+    )
+    .await;
 }

@@ -64,7 +64,15 @@ pub fn git_steps(pin: &Pin, dir: &Path) -> Vec<Vec<String>> {
     };
     vec![
         vec!["init".into(), "-q".into(), d.clone()],
-        at(&["fetch", "-q", "--depth", "1", "--no-recurse-submodules", pin.url, pin.sha]),
+        at(&[
+            "fetch",
+            "-q",
+            "--depth",
+            "1",
+            "--no-recurse-submodules",
+            pin.url,
+            pin.sha,
+        ]),
         at(&["checkout", "-q", "--detach", "FETCH_HEAD"]),
     ]
 }
@@ -84,15 +92,27 @@ pub fn ensure(root: &Path, pin: &Pin) -> Result<(), String> {
     }
     // a failed fetch removes its own half checkout, so anything already here is the user's: leave it
     if std::fs::read_dir(&dest).is_ok_and(|mut it| it.next().is_some()) {
-        return Err(skip(format!("{} exists without {}; left untouched", pin.dest, pin.marker)));
+        return Err(skip(format!(
+            "{} exists without {}; left untouched",
+            pin.dest, pin.marker
+        )));
     }
     std::fs::create_dir_all(&dest).map_err(|e| skip(e.to_string()))?;
     for args in git_steps(pin, &dest) {
-        let out = Command::new("git").args(&args).output().map_err(|e| skip(e.to_string()))?;
+        let out = Command::new("git")
+            .args(&args)
+            .output()
+            .map_err(|e| skip(e.to_string()))?;
         if !out.status.success() {
             let _ = std::fs::remove_dir_all(&dest);
             let err = String::from_utf8_lossy(&out.stderr);
-            return Err(skip(format!("`git {}` failed: {}", args.iter().find(|a| !a.starts_with('-')).map_or("", String::as_str), err.lines().next().unwrap_or(""))));
+            return Err(skip(format!(
+                "`git {}` failed: {}",
+                args.iter()
+                    .find(|a| !a.starts_with('-'))
+                    .map_or("", String::as_str),
+                err.lines().next().unwrap_or("")
+            )));
         }
     }
     if present(root, pin) {
@@ -152,7 +172,20 @@ mod tests {
         std::fs::create_dir_all(up.join("m")).unwrap();
         std::fs::write(up.join("m/f.txt"), "x").unwrap();
         let git = |a: &[&str]| {
-            let o = Command::new("git").arg("-C").arg(&up).args(["-c", "user.name=t", "-c", "user.email=t@t", "-c", "uploadpack.allowAnySHA1InWant=true"]).args(a).output().unwrap();
+            let o = Command::new("git")
+                .arg("-C")
+                .arg(&up)
+                .args([
+                    "-c",
+                    "user.name=t",
+                    "-c",
+                    "user.email=t@t",
+                    "-c",
+                    "uploadpack.allowAnySHA1InWant=true",
+                ])
+                .args(a)
+                .output()
+                .unwrap();
             assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
             String::from_utf8_lossy(&o.stdout).trim().to_string()
         };
@@ -163,10 +196,20 @@ mod tests {
         git(&["config", "uploadpack.allowAnySHA1InWant", "true"]);
         let url: &'static str = Box::leak(format!("file://{}", up.display()).into_boxed_str());
         let sha: &'static str = Box::leak(sha.into_boxed_str());
-        let pin = Pin { name: "fetch t", url, sha, dest: "tmp/repos/t", marker: "m/f.txt" };
+        let pin = Pin {
+            name: "fetch t",
+            url,
+            sha,
+            dest: "tmp/repos/t",
+            marker: "m/f.txt",
+        };
         ensure(&base, &pin).unwrap();
         assert!(present(&base, &pin));
-        let bad = Pin { url: "file:///nonexistent/none", dest: "tmp/repos/u", ..pin };
+        let bad = Pin {
+            url: "file:///nonexistent/none",
+            dest: "tmp/repos/u",
+            ..pin
+        };
         let e = ensure(&base, &bad).unwrap_err();
         assert!(e.contains("fetch t"), "{e}");
         assert!(!base.join("tmp/repos/u").exists());

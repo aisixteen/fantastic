@@ -3,8 +3,8 @@
 //! cannot enforce it is cut by the harness on the stream, and the chat re-asks once for the
 //! answer.
 
-use crate::grammar::Grammar;
 use super::*;
+use crate::grammar::Grammar;
 use crate::think::ThinkMeter;
 use futures_util::StreamExt;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -49,9 +49,15 @@ fn the_meter_counts_only_thinking_and_reads_a_split_marker() {
     assert!(m.is_open());
     assert!(!m.feed("efgh"), "exactly at the cap");
     assert!(!m.feed("</th"));
-    assert!(!m.feed("ink> the answer goes on and on and on and on"), "the answer is no thinking");
+    assert!(
+        !m.feed("ink> the answer goes on and on and on and on"),
+        "the answer is no thinking"
+    );
     assert!(!m.is_open());
-    assert!(m.feed("<think>more thinking"), "a second span adds to the first");
+    assert!(
+        m.feed("<think>more thinking"),
+        "a second span adds to the first"
+    );
     let mut m = ThinkMeter::new(Grammar::shipped(), 1);
     assert!(m.feed(&format!("{think_open}é is not a byte, it is one character")));
 }
@@ -76,11 +82,13 @@ impl Provider for Thinker {
         let think_open = crate::grammar::Grammar::shipped().think_open();
         let think_close = crate::grammar::Grammar::shipped().think_close();
         if self.hidden {
-            let opened = futures_util::stream::iter([Ok(ProviderEvent::Token(think_open.to_string()))]);
+            let opened =
+                futures_util::stream::iter([Ok(ProviderEvent::Token(think_open.to_string()))]);
             if self.n >= 100 {
                 return Ok(Box::pin(opened.chain(futures_util::stream::pending())));
             }
-            let rest = [think_close.to_string(), self.answer.clone()].map(|t| Ok(ProviderEvent::Token(t)));
+            let rest =
+                [think_close.to_string(), self.answer.clone()].map(|t| Ok(ProviderEvent::Token(t)));
             return Ok(Box::pin(opened.chain(futures_util::stream::iter(rest))));
         }
         let mut toks = vec![think_open.to_string()];
@@ -131,10 +139,18 @@ impl Handler for ThinkerProvider {
     fn record(&self) -> &'static fantastic_kernel::RecordDecl {
         &crate::tests_decl::any::RECORD
     }
-    async fn handle(&self, id: &AgentId, call: Self::Call, kernel: &Arc<Kernel>) -> Result<Reply, BundleError> {
+    async fn handle(
+        &self,
+        id: &AgentId,
+        call: Self::Call,
+        kernel: &Arc<Kernel>,
+    ) -> Result<Reply, BundleError> {
         let id_key = id.as_str().to_string();
         let build = move |m: Map<String, Value>| -> Arc<dyn Provider> {
-            let runaway = m.get("runaway").and_then(Value::as_u64).map_or(0, |n| usize::try_from(n).unwrap());
+            let runaway = m
+                .get("runaway")
+                .and_then(Value::as_u64)
+                .map_or(0, |n| usize::try_from(n).unwrap());
             let nth = {
                 let mut all = served().lock().unwrap();
                 let n = all.entry(id_key.clone()).or_default();
@@ -152,7 +168,16 @@ impl Handler for ThinkerProvider {
         use provider_verbs::Call;
         Ok(Some(match call {
             Call::Complete(a) => {
-                crate::remote_provider::complete_verb(id, a, kernel, None, None, move |m, _key, _usage| build(m), crate::steps::deferred(kernel)).await;
+                crate::remote_provider::complete_verb(
+                    id,
+                    a,
+                    kernel,
+                    None,
+                    None,
+                    move |m, _key, _usage| build(m),
+                    crate::steps::deferred(kernel),
+                )
+                .await;
                 Value::Null
             }
             _ => json!({"id": id.as_str()}),
@@ -167,47 +192,92 @@ impl Handler for ThinkerProvider {
 #[tokio::test]
 async fn complete_cuts_a_thinking_past_the_budget() {
     let tmp = TempDir::new().unwrap();
-    let kernel = base_kernel(&tmp, |k| k.bundles.register("thinker.tools", ThinkerProvider)).await;
+    let kernel = base_kernel(&tmp, |k| {
+        k.bundles.register("thinker.tools", ThinkerProvider)
+    })
+    .await;
     let run = |args: Value, enforces: bool| {
         let kernel = Arc::clone(&kernel);
         async move {
             let a: crate::declared::Complete = serde_json::from_value(args).unwrap();
             let pulled = Arc::new(AtomicUsize::new(0));
-            let p: Arc<dyn Provider> =
-                Arc::new(Thinker { enforces, hidden: false, answer: "ok".into(), n: 100, pulled: Arc::clone(&pulled) });
+            let p: Arc<dyn Provider> = Arc::new(Thinker {
+                enforces,
+                hidden: false,
+                answer: "ok".into(),
+                n: 100,
+                pulled: Arc::clone(&pulled),
+            });
             let r = crate::remote_provider::complete(&AgentId::from("p"), &a, &kernel, p).await;
             (r, pulled.load(Ordering::SeqCst))
         }
     };
     let msgs = json!([{"role": "user", "content": "hi"}]);
     // a chat whose max_tokens is 20 thinks at most 10 tokens
-    let (r, pulled) = run(json!({"messages": msgs, "rid": "r1", "knobs": {"max_tokens": 20}}), false).await;
+    let (r, pulled) = run(
+        json!({"messages": msgs, "rid": "r1", "knobs": {"max_tokens": 20}}),
+        false,
+    )
+    .await;
     assert_eq!(r["stop_reason"], json!(crate::think::THINKING_CUT), "{r}");
-    assert!(pulled <= 13, "the request is dropped at the cap: {pulled} chunks read");
-    let (r, pulled) = run(json!({"messages": msgs, "rid": "r2", "knobs": {"max_tokens": 20}}), true).await;
+    assert!(
+        pulled <= 13,
+        "the request is dropped at the cap: {pulled} chunks read"
+    );
+    let (r, pulled) = run(
+        json!({"messages": msgs, "rid": "r2", "knobs": {"max_tokens": 20}}),
+        true,
+    )
+    .await;
     assert_eq!(r["stop_reason"], Value::Null, "{r}");
     assert_eq!(pulled, 103, "an enforcing server's stream is read whole");
-    let (r, pulled) = run(json!({"messages": msgs, "rid": "r3", "max_tokens": 2000, "knobs": {"max_tokens": 20}}), false).await;
-    assert_eq!((r["stop_reason"].clone(), pulled), (Value::Null, 103), "a side call: {r}");
+    let (r, pulled) = run(
+        json!({"messages": msgs, "rid": "r3", "max_tokens": 2000, "knobs": {"max_tokens": 20}}),
+        false,
+    )
+    .await;
+    assert_eq!(
+        (r["stop_reason"].clone(), pulled),
+        (Value::Null, 103),
+        "a side call: {r}"
+    );
     let (r, pulled) = run(json!({"messages": msgs, "rid": "r4"}), false).await;
-    assert_eq!((r["stop_reason"].clone(), pulled), (Value::Null, 103), "no max_tokens, no cap: {r}");
+    assert_eq!(
+        (r["stop_reason"].clone(), pulled),
+        (Value::Null, 103),
+        "no max_tokens, no cap: {r}"
+    );
 }
 
 /// An ai_chat on the thinker agent `id`: `extra` lays over its record. The provider's
 /// record carries `provider` (`enforces`, `runaway`).
-async fn chat_on_thinker(tmp: &TempDir, id: &str, extra: Value, provider: Value) -> (Arc<Kernel>, AgentId) {
+async fn chat_on_thinker(
+    tmp: &TempDir,
+    id: &str,
+    extra: Value,
+    provider: Value,
+) -> (Arc<Kernel>, AgentId) {
     // a chat id of its own: ai-core keeps per-agent state process-wide
     let chat = format!("chat_{id}");
     let kernel = base_kernel(tmp, |k| {
         k.bundles.register("thinker.tools", ThinkerProvider);
-        k.bundles.register(crate::chat::test_chat::HANDLER_MODULE, crate::chat::test_chat::TestChat);
+        k.bundles.register(
+            crate::chat::test_chat::HANDLER_MODULE,
+            crate::chat::test_chat::TestChat,
+        );
     })
     .await;
     let mut p = json!({"type": "create_agent", "parent_id": "kernel", "handler_module": "thinker.tools", "id": id});
     for (k, v) in provider.as_object().unwrap() {
         p[k] = v.clone();
     }
-    let made = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(AgentId::from("kernel_state"), p)]).await.remove(0).result;
+    let made = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(AgentId::from("kernel_state"), p)],
+    )
+    .await
+    .remove(0)
+    .result;
     assert_eq!(made["id"], id, "{made}");
     let memory = fantastic_ram_store::test_support::memory_meta(
         &kernel,
@@ -223,7 +293,13 @@ async fn chat_on_thinker(tmp: &TempDir, id: &str, extra: Value, provider: Value)
     for (k, v) in extra.as_object().unwrap() {
         create[k] = v.clone();
     }
-    let made = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(AgentId::from("kernel_state"), create)]).await.remove(0).result;
+    let made = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(AgentId::from("kernel_state"), create)],
+    )
+    .await
+    .remove(0)
+    .result;
     assert_eq!(made["id"], json!(chat), "{made}");
     (kernel, AgentId::from(chat.as_str()))
 }
@@ -241,7 +317,13 @@ async fn traces(kernel: &Arc<Kernel>, chat: &AgentId, event: &str) -> Vec<Value>
     )
     .await
     .expect("store read");
-    all["rows"].as_array().cloned().unwrap_or_default().into_iter().filter(|r| r["event"] == json!(event)).collect()
+    all["rows"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|r| r["event"] == json!(event))
+        .collect()
 }
 
 /// THE HARNESS CUT, end to end: the chat's pass thinks past its cap on a server that
@@ -250,12 +332,31 @@ async fn traces(kernel: &Arc<Kernel>, chat: &AgentId, event: &str) -> Vec<Value>
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_cut_thinking_is_re_asked_once_and_answers() {
     let tmp = TempDir::new().unwrap();
-    let (kernel, chat) = chat_on_thinker(&tmp, "thinker_once", json!({"max_tokens": 20}), json!({"runaway": 1})).await;
-    let r = crate::tests::settled(&kernel, fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(chat.clone(), json!({"type": "send", "client_id": "cli", "text": "hi"}))]))
-        .await
-        .remove(0)
-        .result;
-    assert_eq!(json!(crate::tests::last_answer(&kernel, &chat).await), json!(ANSWER), "{r}");
+    let (kernel, chat) = chat_on_thinker(
+        &tmp,
+        "thinker_once",
+        json!({"max_tokens": 20}),
+        json!({"runaway": 1}),
+    )
+    .await;
+    let r = crate::tests::settled(
+        &kernel,
+        fantastic_kernel::test_support::send_settled(
+            &kernel,
+            vec![Item::new(
+                chat.clone(),
+                json!({"type": "send", "client_id": "cli", "text": "hi"}),
+            )],
+        ),
+    )
+    .await
+    .remove(0)
+    .result;
+    assert_eq!(
+        json!(crate::tests::last_answer(&kernel, &chat).await),
+        json!(ANSWER),
+        "{r}"
+    );
     let retries = retries(&kernel, &chat).await;
     assert_eq!(retries.len(), 1, "{retries:?}");
     let note = crate::model_format::NOTICE_THINKING_CUT.replace("{budget}", "10");
@@ -267,13 +368,36 @@ async fn a_cut_thinking_is_re_asked_once_and_answers() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_second_cut_stops_the_pass() {
     let tmp = TempDir::new().unwrap();
-    let (kernel, chat) = chat_on_thinker(&tmp, "thinker_twice", json!({"max_tokens": 20}), json!({"runaway": 99})).await;
-    let r = crate::tests::settled(&kernel, fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(chat.clone(), json!({"type": "send", "client_id": "cli", "text": "hi"}))]))
-        .await
-        .remove(0)
-        .result;
-    assert_ne!(json!(crate::tests::last_answer(&kernel, &chat).await), json!(ANSWER), "{r}");
-    assert_eq!(served_by("thinker_twice"), 2, "two passes, then the stop: {r}");
+    let (kernel, chat) = chat_on_thinker(
+        &tmp,
+        "thinker_twice",
+        json!({"max_tokens": 20}),
+        json!({"runaway": 99}),
+    )
+    .await;
+    let r = crate::tests::settled(
+        &kernel,
+        fantastic_kernel::test_support::send_settled(
+            &kernel,
+            vec![Item::new(
+                chat.clone(),
+                json!({"type": "send", "client_id": "cli", "text": "hi"}),
+            )],
+        ),
+    )
+    .await
+    .remove(0)
+    .result;
+    assert_ne!(
+        json!(crate::tests::last_answer(&kernel, &chat).await),
+        json!(ANSWER),
+        "{r}"
+    );
+    assert_eq!(
+        served_by("thinker_twice"),
+        2,
+        "two passes, then the stop: {r}"
+    );
     assert_eq!(retries(&kernel, &chat).await.len(), 2);
     let stops = traces(&kernel, &chat, "stop").await;
     let why = crate::model_format::STOP_REASON_THINKING.replace("{budget}", "10");
@@ -285,12 +409,31 @@ async fn a_second_cut_stops_the_pass() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_enforcing_server_is_not_cut() {
     let tmp = TempDir::new().unwrap();
-    let (kernel, chat) = chat_on_thinker(&tmp, "thinker_enforced", json!({"max_tokens": 20}), json!({"runaway": 1, "enforces": true})).await;
-    let r = crate::tests::settled(&kernel, fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(chat.clone(), json!({"type": "send", "client_id": "cli", "text": "hi"}))]))
-        .await
-        .remove(0)
-        .result;
-    assert_eq!(json!(crate::tests::last_answer(&kernel, &chat).await), json!(ANSWER), "{r}");
+    let (kernel, chat) = chat_on_thinker(
+        &tmp,
+        "thinker_enforced",
+        json!({"max_tokens": 20}),
+        json!({"runaway": 1, "enforces": true}),
+    )
+    .await;
+    let r = crate::tests::settled(
+        &kernel,
+        fantastic_kernel::test_support::send_settled(
+            &kernel,
+            vec![Item::new(
+                chat.clone(),
+                json!({"type": "send", "client_id": "cli", "text": "hi"}),
+            )],
+        ),
+    )
+    .await
+    .remove(0)
+    .result;
+    assert_eq!(
+        json!(crate::tests::last_answer(&kernel, &chat).await),
+        json!(ANSWER),
+        "{r}"
+    );
     assert!(retries(&kernel, &chat).await.is_empty());
 }
 
@@ -306,7 +449,8 @@ async fn the_meter_keeps_the_time_of_a_span_with_no_text() {
     use std::time::Duration;
     let budget = 100_i64;
     #[allow(clippy::cast_precision_loss)]
-    let cap = Duration::from_secs_f64(budget as f64 / crate::constants::HIDDEN_THINKING_TOKENS_PER_SEC);
+    let cap =
+        Duration::from_secs_f64(budget as f64 / crate::constants::HIDDEN_THINKING_TOKENS_PER_SEC);
     let mut m = ThinkMeter::new(Grammar::shipped(), budget);
     assert_eq!(m.hidden_left(), None, "no span open");
     assert!(!m.feed(think_open));
@@ -315,7 +459,11 @@ async fn the_meter_keeps_the_time_of_a_span_with_no_text() {
     assert!(!m.feed(think_close));
     assert_eq!(m.hidden_left(), None, "closed");
     assert!(!m.feed(&format!("an answer {think_open}")));
-    assert_eq!(m.hidden_left(), Some(cap - cap / 4), "a second span adds to the first");
+    assert_eq!(
+        m.hidden_left(),
+        Some(cap - cap / 4),
+        "a second span adds to the first"
+    );
     tokio::time::advance(cap).await;
     assert_eq!(m.hidden_left(), Some(Duration::ZERO), "past the cap");
     // a span with text is counted by its characters, never by its clock
@@ -335,23 +483,47 @@ async fn complete_cuts_a_hidden_thinking_held_past_the_cap() {
     let think_open = crate::grammar::Grammar::shipped().think_open();
     let think_close = crate::grammar::Grammar::shipped().think_close();
     let tmp = TempDir::new().unwrap();
-    let kernel = base_kernel(&tmp, |k| k.bundles.register("thinker.tools", ThinkerProvider)).await;
+    let kernel = base_kernel(&tmp, |k| {
+        k.bundles.register("thinker.tools", ThinkerProvider)
+    })
+    .await;
     let a: crate::declared::Complete =
         serde_json::from_value(json!({"messages": [{"role": "user", "content": "hi"}], "rid": "h1", "knobs": {"max_tokens": 20}}))
             .unwrap();
-    let p: Arc<dyn Provider> =
-        Arc::new(Thinker { enforces: false, hidden: true, answer: ANSWER.into(), n: 100, pulled: Arc::default() });
+    let p: Arc<dyn Provider> = Arc::new(Thinker {
+        enforces: false,
+        hidden: true,
+        answer: ANSWER.into(),
+        n: 100,
+        pulled: Arc::default(),
+    });
     // a cap of 10 tokens is 0.2 s at 50 tokens a second
-    let r = tokio::time::timeout(std::time::Duration::from_secs(10), crate::remote_provider::complete(&AgentId::from("p"), &a, &kernel, p))
-        .await
-        .expect("the hidden thinking is cut, not waited out");
+    let r = tokio::time::timeout(
+        std::time::Duration::from_secs(10),
+        crate::remote_provider::complete(&AgentId::from("p"), &a, &kernel, p),
+    )
+    .await
+    .expect("the hidden thinking is cut, not waited out");
     assert_eq!(r["stop_reason"], json!(crate::think::THINKING_CUT), "{r}");
-    assert_eq!(r["text"], json!(format!("{think_open}{think_close}")), "{r}");
-    let p: Arc<dyn Provider> =
-        Arc::new(Thinker { enforces: false, hidden: true, answer: ANSWER.into(), n: 3, pulled: Arc::default() });
+    assert_eq!(
+        r["text"],
+        json!(format!("{think_open}{think_close}")),
+        "{r}"
+    );
+    let p: Arc<dyn Provider> = Arc::new(Thinker {
+        enforces: false,
+        hidden: true,
+        answer: ANSWER.into(),
+        n: 3,
+        pulled: Arc::default(),
+    });
     let r = crate::remote_provider::complete(&AgentId::from("p"), &a, &kernel, p).await;
     assert_eq!(r["stop_reason"], Value::Null, "{r}");
-    assert_eq!(r["text"], json!(format!("{think_open}{think_close}{ANSWER}")), "{r}");
+    assert_eq!(
+        r["text"],
+        json!(format!("{think_open}{think_close}{ANSWER}")),
+        "{r}"
+    );
 }
 
 /// A pass with no cap (its knobs name no `max_tokens`, #860) has no clock either: a span
@@ -359,13 +531,27 @@ async fn complete_cuts_a_hidden_thinking_held_past_the_cap() {
 #[tokio::test(start_paused = true)]
 async fn a_hidden_thinking_with_no_cap_is_not_timed() {
     let tmp = TempDir::new().unwrap();
-    let kernel = base_kernel(&tmp, |k| k.bundles.register("thinker.tools", ThinkerProvider)).await;
-    let a: crate::declared::Complete =
-        serde_json::from_value(json!({"messages": [{"role": "user", "content": "hi"}], "rid": "h2"})).unwrap();
-    let p: Arc<dyn Provider> =
-        Arc::new(Thinker { enforces: false, hidden: true, answer: ANSWER.into(), n: 100, pulled: Arc::default() });
+    let kernel = base_kernel(&tmp, |k| {
+        k.bundles.register("thinker.tools", ThinkerProvider)
+    })
+    .await;
+    let a: crate::declared::Complete = serde_json::from_value(
+        json!({"messages": [{"role": "user", "content": "hi"}], "rid": "h2"}),
+    )
+    .unwrap();
+    let p: Arc<dyn Provider> = Arc::new(Thinker {
+        enforces: false,
+        hidden: true,
+        answer: ANSWER.into(),
+        n: 100,
+        pulled: Arc::default(),
+    });
     // the paused clock runs past any cap's time (a cap of 8192 tokens is about 164 s)
-    let r = tokio::time::timeout(std::time::Duration::from_secs(300), crate::remote_provider::complete(&AgentId::from("p"), &a, &kernel, p)).await;
+    let r = tokio::time::timeout(
+        std::time::Duration::from_secs(300),
+        crate::remote_provider::complete(&AgentId::from("p"), &a, &kernel, p),
+    )
+    .await;
     if let Ok(r) = r {
         assert_ne!(r["stop_reason"], json!(crate::think::THINKING_CUT), "{r}");
     }
@@ -377,13 +563,31 @@ async fn a_hidden_thinking_with_no_cap_is_not_timed() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_hidden_thinking_past_the_cap_is_re_asked_once_and_answers() {
     let tmp = TempDir::new().unwrap();
-    let (kernel, chat) =
-        chat_on_thinker(&tmp, "thinker_hidden_once", json!({"max_tokens": 20}), json!({"runaway": 1, "hidden": true})).await;
-    let r = crate::tests::settled(&kernel, fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(chat.clone(), json!({"type": "send", "client_id": "cli", "text": "hi"}))]))
-        .await
-        .remove(0)
-        .result;
-    assert_eq!(json!(crate::tests::last_answer(&kernel, &chat).await), json!(ANSWER), "{r}");
+    let (kernel, chat) = chat_on_thinker(
+        &tmp,
+        "thinker_hidden_once",
+        json!({"max_tokens": 20}),
+        json!({"runaway": 1, "hidden": true}),
+    )
+    .await;
+    let r = crate::tests::settled(
+        &kernel,
+        fantastic_kernel::test_support::send_settled(
+            &kernel,
+            vec![Item::new(
+                chat.clone(),
+                json!({"type": "send", "client_id": "cli", "text": "hi"}),
+            )],
+        ),
+    )
+    .await
+    .remove(0)
+    .result;
+    assert_eq!(
+        json!(crate::tests::last_answer(&kernel, &chat).await),
+        json!(ANSWER),
+        "{r}"
+    );
     let retries = retries(&kernel, &chat).await;
     assert_eq!(retries.len(), 1, "{retries:?}");
     let note = crate::model_format::NOTICE_THINKING_CUT.replace("{budget}", "10");
@@ -396,7 +600,11 @@ async fn a_hidden_thinking_past_the_cap_is_re_asked_once_and_answers() {
     .await
     .expect("store read");
     let rows = all["rows"].as_array().cloned().unwrap_or_default();
-    let answer = rows.iter().rev().find(|r| r["role"] == json!("assistant")).expect("an assistant row");
+    let answer = rows
+        .iter()
+        .rev()
+        .find(|r| r["role"] == json!("assistant"))
+        .expect("an assistant row");
     assert_eq!(answer["content"], json!(ANSWER), "{answer}");
     // no thinking TEXT is stored; the row says the pass thought: `thinking` present and EMPTY (#973, option C)
     assert_eq!(answer.get("thinking"), Some(&json!("")), "{answer}");
@@ -406,14 +614,36 @@ async fn a_hidden_thinking_past_the_cap_is_re_asked_once_and_answers() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_second_hidden_cut_stops_the_pass() {
     let tmp = TempDir::new().unwrap();
-    let (kernel, chat) =
-        chat_on_thinker(&tmp, "thinker_hidden_twice", json!({"max_tokens": 20}), json!({"runaway": 99, "hidden": true})).await;
-    let r = crate::tests::settled(&kernel, fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(chat.clone(), json!({"type": "send", "client_id": "cli", "text": "hi"}))]))
-        .await
-        .remove(0)
-        .result;
-    assert_ne!(json!(crate::tests::last_answer(&kernel, &chat).await), json!(ANSWER), "{r}");
-    assert_eq!(served_by("thinker_hidden_twice"), 2, "two passes, then the stop: {r}");
+    let (kernel, chat) = chat_on_thinker(
+        &tmp,
+        "thinker_hidden_twice",
+        json!({"max_tokens": 20}),
+        json!({"runaway": 99, "hidden": true}),
+    )
+    .await;
+    let r = crate::tests::settled(
+        &kernel,
+        fantastic_kernel::test_support::send_settled(
+            &kernel,
+            vec![Item::new(
+                chat.clone(),
+                json!({"type": "send", "client_id": "cli", "text": "hi"}),
+            )],
+        ),
+    )
+    .await
+    .remove(0)
+    .result;
+    assert_ne!(
+        json!(crate::tests::last_answer(&kernel, &chat).await),
+        json!(ANSWER),
+        "{r}"
+    );
+    assert_eq!(
+        served_by("thinker_hidden_twice"),
+        2,
+        "two passes, then the stop: {r}"
+    );
     assert_eq!(retries(&kernel, &chat).await.len(), 2);
     let stops = traces(&kernel, &chat, "stop").await;
     let why = crate::model_format::STOP_REASON_THINKING.replace("{budget}", "10");

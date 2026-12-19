@@ -247,7 +247,10 @@ fn quick_exits(kernel: &Kernel) -> Arc<Mutex<HashMap<String, u32>>> {
 
 /// `start`, boxed as a `Send` future: the restart runs inside a run's own task, which
 /// `start` spawns, so the call must not name `start`'s own future type.
-fn start_again(id: AgentId, kernel: Arc<Kernel>) -> std::pin::Pin<Box<dyn std::future::Future<Output = Value> + Send>> {
+fn start_again(
+    id: AgentId,
+    kernel: Arc<Kernel>,
+) -> std::pin::Pin<Box<dyn std::future::Future<Output = Value> + Send>> {
     Box::pin(async move { PyAgentBundle.start(&id, &kernel).await })
 }
 
@@ -263,8 +266,9 @@ async fn respawn(kernel: &Arc<Kernel>, id: &AgentId, exited: &Arc<Run>) {
     let mut ran = exited.started.elapsed();
     loop {
         let restarts = |k: &Arc<Kernel>| {
-            k.resolve_target(id.as_str())
-                .is_some_and(|a| a.record().meta.get("restart").and_then(Value::as_bool) == Some(true))
+            k.resolve_target(id.as_str()).is_some_and(|a| {
+                a.record().meta.get("restart").and_then(Value::as_bool) == Some(true)
+            })
         };
         if !restarts(kernel) {
             return;
@@ -272,7 +276,11 @@ async fn respawn(kernel: &Arc<Kernel>, id: &AgentId, exited: &Arc<Run>) {
         let n = {
             let map = quick_exits(kernel);
             let mut m = map.lock().expect("quick exits");
-            let n = if ran >= STEADY { 1 } else { m.get(id.as_str()).copied().unwrap_or(0) + 1 };
+            let n = if ran >= STEADY {
+                1
+            } else {
+                m.get(id.as_str()).copied().unwrap_or(0) + 1
+            };
             m.insert(id.as_str().to_string(), n);
             n
         };
@@ -321,7 +329,13 @@ impl PyAgentBundle {
         let run = run_of(kernel, id);
         let folder = kernel
             .resolve_target(id.as_str())
-            .and_then(|a| a.record().meta.get("folder").and_then(Value::as_str).map(str::to_string))
+            .and_then(|a| {
+                a.record()
+                    .meta
+                    .get("folder")
+                    .and_then(Value::as_str)
+                    .map(str::to_string)
+            })
             .unwrap_or_default();
         let mut out = json!({
             "id": id.as_str(),
@@ -585,10 +599,14 @@ impl PyAgentBundle {
             let why = run_of(kernel, id)
                 .and_then(|r| r.error.lock().expect("error").clone())
                 .unwrap_or_else(|| format!("{}: its program is not running", id.as_str()));
-            let restarts = kernel
-                .resolve_target(id.as_str())
-                .is_some_and(|a| a.record().meta.get("restart").and_then(Value::as_bool) == Some(true));
-            let hint = TEXTS.text(if restarts { "restart_hint" } else { "no_respawn_hint" });
+            let restarts = kernel.resolve_target(id.as_str()).is_some_and(|a| {
+                a.record().meta.get("restart").and_then(Value::as_bool) == Some(true)
+            });
+            let hint = TEXTS.text(if restarts {
+                "restart_hint"
+            } else {
+                "no_respawn_hint"
+            });
             return refusal_hint(TRANSPORT_CLOSED, why, hint);
         };
         let mut rx = run.phase.subscribe();
@@ -623,8 +641,7 @@ impl PyAgentBundle {
 fn renderer_in(folder: &Path, rel: &str) -> Option<String> {
     let p = Path::new(rel);
     let plain = !rel.is_empty()
-        && p
-            .components()
+        && p.components()
             .all(|c| matches!(c, Component::Normal(_) | Component::CurDir));
     if !plain {
         return None;
@@ -678,7 +695,11 @@ impl Handler for PyAgentBundle {
 
     /// The program's verbs, as the agent's record names them: each with its doc and
     /// its declared argument schema.
-    fn dynamic_verbs(&self, agent: &fantastic_kernel::Agent, _kernel: &fantastic_kernel::Kernel) -> Vec<DynVerb> {
+    fn dynamic_verbs(
+        &self,
+        agent: &fantastic_kernel::Agent,
+        _kernel: &fantastic_kernel::Kernel,
+    ) -> Vec<DynVerb> {
         let record = agent.record().meta;
         let Some(verbs) = record.get("verbs").and_then(Value::as_object) else {
             return Vec::new();
@@ -757,16 +778,21 @@ impl Handler for PyAgentBundle {
         Ok(Some(reply))
     }
 
-    async fn on_delete(
-        &self,
-        agent_id: &AgentId,
-        kernel: &Arc<Kernel>,
-    ) -> Result<(), BundleError> {
+    async fn on_delete(&self, agent_id: &AgentId, kernel: &Arc<Kernel>) -> Result<(), BundleError> {
         stop_by_id(kernel, agent_id, format!("{}: deleted", agent_id.as_str()));
         // an agent created again under this id starts with no run and no backoff
-        runs(kernel).lock().expect("py_agent runs").remove(agent_id.as_str());
-        quick_exits(kernel).lock().expect("quick exits").remove(agent_id.as_str());
-        start_errors(kernel).lock().expect("start errors").remove(agent_id.as_str());
+        runs(kernel)
+            .lock()
+            .expect("py_agent runs")
+            .remove(agent_id.as_str());
+        quick_exits(kernel)
+            .lock()
+            .expect("quick exits")
+            .remove(agent_id.as_str());
+        start_errors(kernel)
+            .lock()
+            .expect("start errors")
+            .remove(agent_id.as_str());
         Ok(())
     }
 
@@ -809,7 +835,8 @@ mod tests;
 
 /// The descriptions of this crate's verb and record schemas, by key (#760).
 /// The model-visible text this crate builds (#760), by key.
-static TEXTS: fantastic_kernel::texts::Texts = fantastic_kernel::texts::Texts::new(include_str!("res/texts.txt"));
+static TEXTS: fantastic_kernel::texts::Texts =
+    fantastic_kernel::texts::Texts::new(include_str!("res/texts.txt"));
 
 pub(crate) static SCHEMA_TEXTS: fantastic_kernel::texts::Texts =
     fantastic_kernel::texts::Texts::new(include_str!("res/schema.txt"));

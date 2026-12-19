@@ -29,8 +29,8 @@
 //! withholds every fact that would repair it. A refusal
 //! that cannot be acted on costs the same as no reply.
 
-use fantastic_bundle::quote_str;
 use crate::texts::Texts;
+use fantastic_bundle::quote_str;
 use serde_json::{Map, Value};
 
 #[cfg(any(test, feature = "test-support"))]

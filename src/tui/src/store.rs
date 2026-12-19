@@ -297,8 +297,10 @@ mod tests {
             vec![
                 row(json!({"id":1,"agent":"ai","content":"a"})),
                 row(json!({"id":2,"agent":"ai","content":"b"})),
-                row(json!({"id":3,"agent":"ai","kind":"view","budget":100,"why":"projection: fold",
-                           "ids":[{"id":1,"res":"stub"},{"id":2,"res":"full"}]})),
+                row(
+                    json!({"id":3,"agent":"ai","kind":"view","budget":100,"why":"projection: fold",
+                           "ids":[{"id":1,"res":"stub"},{"id":2,"res":"full"}]}),
+                ),
                 row(json!({"id":4,"agent":"ai","content":"appended since"})),
             ],
         );

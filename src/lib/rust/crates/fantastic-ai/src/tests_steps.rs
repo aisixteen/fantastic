@@ -75,7 +75,10 @@ fn gate(agent: &str, what: What) -> Arc<Gate> {
         held: AtomicUsize::new(0),
         open,
     });
-    gates().lock().unwrap().insert(agent.to_string(), Arc::clone(&g));
+    gates()
+        .lock()
+        .unwrap()
+        .insert(agent.to_string(), Arc::clone(&g));
     g
 }
 
@@ -113,13 +116,22 @@ impl Handler for Gated {
     fn verbs(&self) -> &'static [fantastic_kernel::Verb] {
         self.0.verbs()
     }
-    fn dynamic_verbs(&self, a: &Agent, kernel: &fantastic_kernel::Kernel) -> Vec<fantastic_kernel::DynVerb> {
+    fn dynamic_verbs(
+        &self,
+        a: &Agent,
+        kernel: &fantastic_kernel::Kernel,
+    ) -> Vec<fantastic_kernel::DynVerb> {
         self.0.dynamic_verbs(a, kernel)
     }
     fn record(&self) -> &'static fantastic_kernel::RecordDecl {
         self.0.record()
     }
-    async fn handle(&self, agent_id: &AgentId, call: Self::Call, kernel: &Arc<Kernel>) -> Result<Reply, BundleError> {
+    async fn handle(
+        &self,
+        agent_id: &AgentId,
+        call: Self::Call,
+        kernel: &Arc<Kernel>,
+    ) -> Result<Reply, BundleError> {
         Self::hold(&call).await;
         self.0.handle(agent_id, call, kernel).await
     }
@@ -166,7 +178,11 @@ struct Mock {
 
 #[async_trait]
 impl Provider for Mock {
-    async fn chat(&self, messages: &[Value], _max_tokens: Option<i64>) -> Result<ProviderStream, ProviderError> {
+    async fn chat(
+        &self,
+        messages: &[Value],
+        _max_tokens: Option<i64>,
+    ) -> Result<ProviderStream, ProviderError> {
         let text = {
             let mut reqs = self.served.requests.lock().unwrap();
             let text = if reqs.is_empty() {
@@ -192,7 +208,10 @@ fn first_answer(agent: &str) -> String {
             let mut args = Map::new();
             args.insert("target_id".into(), json!(format!("{base}_probe")));
             args.insert("payload".into(), json!({"type": "ping"}));
-            format!("{}{{\"name\":\"done\",\"arguments\":{{}}}}", crate::tests::call_text("send", &args))
+            format!(
+                "{}{{\"name\":\"done\",\"arguments\":{{}}}}",
+                crate::tests::call_text("send", &args)
+            )
         }
         None => r#"{"name":"done","arguments":{}}"#.to_string(),
     }
@@ -206,7 +225,12 @@ impl Handler for MockBundle {
     fn name(&self) -> &str {
         CFG.name
     }
-    async fn handle(&self, agent_id: &AgentId, call: Self::Call, kernel: &Arc<Kernel>) -> Result<Reply, BundleError> {
+    async fn handle(
+        &self,
+        agent_id: &AgentId,
+        call: Self::Call,
+        kernel: &Arc<Kernel>,
+    ) -> Result<Reply, BundleError> {
         let served = served_for(agent_id.as_str());
         let first = first_answer(agent_id.as_str());
         let reply = crate::verbs::handle(
@@ -233,7 +257,13 @@ struct Probe;
 static PINGS: OnceLock<Mutex<HashMap<String, usize>>> = OnceLock::new();
 
 fn pings(probe: &str) -> usize {
-    PINGS.get_or_init(Default::default).lock().unwrap().get(probe).copied().unwrap_or(0)
+    PINGS
+        .get_or_init(Default::default)
+        .lock()
+        .unwrap()
+        .get(probe)
+        .copied()
+        .unwrap_or(0)
 }
 
 /// `ping` of the probe.
@@ -260,12 +290,22 @@ impl Handler for Probe {
     fn record(&self) -> &'static fantastic_kernel::RecordDecl {
         &crate::tests_decl::any::RECORD
     }
-    async fn handle(&self, agent_id: &AgentId, call: Self::Call, _kernel: &Arc<Kernel>) -> Result<Reply, BundleError> {
+    async fn handle(
+        &self,
+        agent_id: &AgentId,
+        call: Self::Call,
+        _kernel: &Arc<Kernel>,
+    ) -> Result<Reply, BundleError> {
         use probe_verbs::Call;
         let reply = match call {
             Call::Reflect(_) => json!({"id": agent_id.as_str()}),
             Call::Ping(_) => {
-                *PINGS.get_or_init(Default::default).lock().unwrap().entry(agent_id.as_str().to_string()).or_default() += 1;
+                *PINGS
+                    .get_or_init(Default::default)
+                    .lock()
+                    .unwrap()
+                    .entry(agent_id.as_str().to_string())
+                    .or_default() += 1;
                 MOVED.notify_waiters();
                 json!({"pong": true})
             }
@@ -275,10 +315,13 @@ impl Handler for Probe {
 }
 
 async fn create(kernel: &Arc<Kernel>, create: Value) {
-    let r = fantastic_kernel::test_support::send_settled(kernel, vec![Item::new(AgentId::from("kernel_state"), create)])
-        .await
-        .remove(0)
-        .result;
+    let r = fantastic_kernel::test_support::send_settled(
+        kernel,
+        vec![Item::new(AgentId::from("kernel_state"), create)],
+    )
+    .await
+    .remove(0)
+    .result;
     assert!(r.get("error").is_none(), "{r}");
 }
 
@@ -296,7 +339,14 @@ async fn setup(tmp: &TempDir, agent: &str, store: Option<&str>) -> Arc<Kernel> {
         Gated(fantastic_ram_store::RamStoreBundle::default()),
     );
     let kernel = Arc::new(kernel);
-    let root = Agent::new(AgentId::from("kernel_state"), None, None, Map::new(), tmp.path().join(".fantastic"), false);
+    let root = Agent::new(
+        AgentId::from("kernel_state"),
+        None,
+        None,
+        Map::new(),
+        tmp.path().join(".fantastic"),
+        false,
+    );
     fantastic_kernel::test_support::register(&kernel, Arc::clone(&root));
     kernel.set_root(Arc::clone(&root));
     let base = agent.strip_suffix("_pings").unwrap_or(agent);
@@ -338,7 +388,10 @@ async fn until(cond: impl Fn() -> bool) -> bool {
             moved.await;
         }
     };
-    tokio::time::timeout(Duration::from_secs(5), wait).await.is_ok() || cond()
+    tokio::time::timeout(Duration::from_secs(5), wait)
+        .await
+        .is_ok()
+        || cond()
 }
 
 /// Told whenever a counter of this file's mocks moves (held calls, served requests, pings).
@@ -351,17 +404,33 @@ fn own_tasks(kernel: &Kernel, agent: &str) -> Vec<(String, i64)> {
         .rows()
         .iter()
         .filter(|r| r["agent"] == agent)
-        .map(|r| (r["verb"].as_str().unwrap_or("").to_string(), r["id"].as_i64().unwrap_or(0)))
+        .map(|r| {
+            (
+                r["verb"].as_str().unwrap_or("").to_string(),
+                r["id"].as_i64().unwrap_or(0),
+            )
+        })
         .collect()
 }
 
 /// A `send` to `agent` from the operator, its settle to come.
-fn send_bg(kernel: &Arc<Kernel>, agent: &str, text: &str) -> tokio::task::JoinHandle<fantastic_kernel::Outcome> {
+fn send_bg(
+    kernel: &Arc<Kernel>,
+    agent: &str,
+    text: &str,
+) -> tokio::task::JoinHandle<fantastic_kernel::Outcome> {
     let (k, item) = (
         Arc::clone(kernel),
-        Item::new(AgentId::from(agent), json!({"type": "send", "text": text, "client_id": "steps"})),
+        Item::new(
+            AgentId::from(agent),
+            json!({"type": "send", "text": text, "client_id": "steps"}),
+        ),
     );
-    tokio::spawn(async move { fantastic_kernel::test_support::send_settled(&k, vec![item]).await.remove(0) })
+    tokio::spawn(async move {
+        fantastic_kernel::test_support::send_settled(&k, vec![item])
+            .await
+            .remove(0)
+    })
 }
 
 /// While the pass's HISTORY READ is held at the store, the pass holds no task of its
@@ -375,9 +444,15 @@ async fn a_pass_holds_no_task_while_its_history_read_is_out() {
     let g = gate(a, What::Read);
     let acked = send_bg(&kernel, a, "hello").await.unwrap();
     assert_eq!(acked.result["accepted"], json!(true), "{}", acked.result);
-    assert!(until(|| g.held.load(Ordering::SeqCst) >= 1).await, "the pass never read its history");
+    assert!(
+        until(|| g.held.load(Ordering::SeqCst) >= 1).await,
+        "the pass never read its history"
+    );
     let state = crate::state::state_for(&kernel, &AgentId::from(a));
-    assert!(state.life.lock().unwrap().running, "the pass is not in flight");
+    assert!(
+        state.life.lock().unwrap().running,
+        "the pass is not in flight"
+    );
     // absence window: no event can show nothing happened
     tokio::time::sleep(Duration::from_millis(100)).await;
     let tasks = own_tasks(&kernel, a);
@@ -385,9 +460,16 @@ async fn a_pass_holds_no_task_while_its_history_read_is_out() {
         !tasks.iter().any(|(v, _)| v == "pass"),
         "a pass task waits on the store: {tasks:?}"
     );
-    assert_eq!(served(a), 0, "the model was asked before the history was read");
+    assert_eq!(
+        served(a),
+        0,
+        "the model was asked before the history was read"
+    );
     let _ = g.open.send(true);
-    assert!(until(|| served(a) == 1).await, "the read's settle did not go on to the model");
+    assert!(
+        until(|| served(a) == 1).await,
+        "the read's settle did not go on to the model"
+    );
 }
 
 /// A `send` is ACKED ONCE ITS ROW IS STORED (#795): while the store holds the append the
@@ -399,10 +481,16 @@ async fn a_send_is_acked_once_its_row_is_stored() {
     let kernel = setup(&tmp, a, None).await;
     let g = gate(a, What::Append);
     let settle = send_bg(&kernel, a, "store me");
-    assert!(until(|| g.held.load(Ordering::SeqCst) >= 1).await, "the row never went to the store");
+    assert!(
+        until(|| g.held.load(Ordering::SeqCst) >= 1).await,
+        "the row never went to the store"
+    );
     // absence window: no event can show nothing happened
     tokio::time::sleep(Duration::from_millis(100)).await;
-    assert!(!settle.is_finished(), "the send was acked before its row was stored");
+    assert!(
+        !settle.is_finished(),
+        "the send was acked before its row was stored"
+    );
     let _ = g.open.send(true);
     let out = tokio::time::timeout(Duration::from_secs(5), settle)
         .await
@@ -416,7 +504,8 @@ async fn a_send_is_acked_once_its_row_is_stored() {
     .await
     .expect("history");
     assert!(
-        rows.iter().any(|r| r["id"] == re && r["content"] == "store me"),
+        rows.iter()
+            .any(|r| r["id"] == re && r["content"] == "store me"),
         "the acked row is not the stored one: {rows:?}"
     );
 }
@@ -432,10 +521,17 @@ async fn a_store_that_cannot_take_the_row_fails_the_send_as_a_raise() {
         .await
         .expect("the send never settled")
         .unwrap();
-    assert_eq!(out.status, fantastic_kernel::Status::Failed, "{}", out.result);
+    assert_eq!(
+        out.status,
+        fantastic_kernel::Status::Failed,
+        "{}",
+        out.result
+    );
     assert_eq!(out.result["raised"], json!(true), "{}", out.result);
     assert!(
-        out.result["error"].as_str().is_some_and(|e| e.starts_with("MemoryStoreError: ")),
+        out.result["error"]
+            .as_str()
+            .is_some_and(|e| e.starts_with("MemoryStoreError: ")),
         "{}",
         out.result
     );
@@ -455,14 +551,27 @@ async fn an_answers_calls_go_out_once_its_row_is_stored() {
     let kernel = setup(&tmp, a, None).await;
     let g = gate(a, What::Answer);
     let _ = send_bg(&kernel, a, "ping your probe").await.unwrap();
-    assert!(until(|| g.held.load(Ordering::SeqCst) >= 1).await, "the answer row never went to the store");
+    assert!(
+        until(|| g.held.load(Ordering::SeqCst) >= 1).await,
+        "the answer row never went to the store"
+    );
     // absence window: no event can show nothing happened
     tokio::time::sleep(Duration::from_millis(100)).await;
-    assert_eq!(pings("steps_t4_probe"), 0, "a call went out before its answer row was stored");
+    assert_eq!(
+        pings("steps_t4_probe"),
+        0,
+        "a call went out before its answer row was stored"
+    );
     let state = crate::state::state_for(&kernel, &AgentId::from(a));
-    assert!(state.life.lock().unwrap().running, "the pass ended before its row was stored");
+    assert!(
+        state.life.lock().unwrap().running,
+        "the pass ended before its row was stored"
+    );
     let _ = g.open.send(true);
-    assert!(until(|| pings("steps_t4_probe") == 1).await, "the answer's call never went out");
+    assert!(
+        until(|| pings("steps_t4_probe") == 1).await,
+        "the answer's call never went out"
+    );
 }
 
 /// A message the KERNEL HANDS OVER (bookkeeping, as it runs a delivered settle's `reply`
@@ -480,16 +589,32 @@ async fn a_message_the_kernel_hands_over_is_stored_and_read() {
         json!({"type": "send", "client_id": "cli", "text": "handed over"}),
     );
     let out = fantastic_kernel::send::as_operator(handed).await;
-    assert_eq!(out.status, fantastic_kernel::Status::Completed, "{}", out.result);
-    assert!(until(|| served(a) == 1).await, "the handed-over message woke no pass");
+    assert_eq!(
+        out.status,
+        fantastic_kernel::Status::Completed,
+        "{}",
+        out.result
+    );
+    assert!(
+        until(|| served(a) == 1).await,
+        "the handed-over message woke no pass"
+    );
     let read = Value::Array(served_for(a).requests.lock().unwrap()[0].clone()).to_string();
     assert!(read.contains("handed over"), "{read}");
 }
 
 /// A call to `agent` from the operator, its settle to come.
-fn call_bg(kernel: &Arc<Kernel>, agent: &str, payload: Value) -> tokio::task::JoinHandle<fantastic_kernel::Outcome> {
+fn call_bg(
+    kernel: &Arc<Kernel>,
+    agent: &str,
+    payload: Value,
+) -> tokio::task::JoinHandle<fantastic_kernel::Outcome> {
     let (k, item) = (Arc::clone(kernel), Item::new(AgentId::from(agent), payload));
-    tokio::spawn(async move { fantastic_kernel::test_support::send_settled(&k, vec![item]).await.remove(0) })
+    tokio::spawn(async move {
+        fantastic_kernel::test_support::send_settled(&k, vec![item])
+            .await
+            .remove(0)
+    })
 }
 
 /// A MEMORY VERB IS ANSWERED BY ITS STEPS (#795): its handler defers and sends its store
@@ -519,13 +644,21 @@ async fn a_memory_verb_is_answered_by_the_settle_of_its_store_read() {
         );
         // absence window: no event can show nothing happened
         tokio::time::sleep(Duration::from_millis(100)).await;
-        assert!(!settle.is_finished(), "{verb} was answered before its read settled");
+        assert!(
+            !settle.is_finished(),
+            "{verb} was answered before its read settled"
+        );
         let _ = g.open.send(true);
         let out = tokio::time::timeout(Duration::from_secs(5), settle)
             .await
             .unwrap_or_else(|_| panic!("{verb} never settled"))
             .unwrap();
-        assert_eq!(out.status, fantastic_kernel::Status::Completed, "{verb}: {}", out.result);
+        assert_eq!(
+            out.status,
+            fantastic_kernel::Status::Completed,
+            "{verb}: {}",
+            out.result
+        );
         assert!(out.result.get(key).is_some(), "{verb}: {}", out.result);
     }
 }
@@ -537,14 +670,24 @@ async fn a_memory_verb_whose_store_is_gone_fails_as_a_raise() {
     let tmp = TempDir::new().unwrap();
     let a = "steps_t7";
     let kernel = setup(&tmp, a, Some("no_such_store")).await;
-    let out = tokio::time::timeout(Duration::from_secs(5), call_bg(&kernel, a, json!({"type": "history"})))
-        .await
-        .expect("history never settled")
-        .unwrap();
-    assert_eq!(out.status, fantastic_kernel::Status::Failed, "{}", out.result);
+    let out = tokio::time::timeout(
+        Duration::from_secs(5),
+        call_bg(&kernel, a, json!({"type": "history"})),
+    )
+    .await
+    .expect("history never settled")
+    .unwrap();
+    assert_eq!(
+        out.status,
+        fantastic_kernel::Status::Failed,
+        "{}",
+        out.result
+    );
     assert_eq!(out.result["raised"], json!(true), "{}", out.result);
     assert!(
-        out.result["error"].as_str().is_some_and(|e| e.starts_with("MemoryStoreError: ")),
+        out.result["error"]
+            .as_str()
+            .is_some_and(|e| e.starts_with("MemoryStoreError: ")),
         "{}",
         out.result
     );
@@ -594,7 +737,12 @@ impl Handler for HeldCreds {
     fn record(&self) -> &'static fantastic_kernel::RecordDecl {
         &crate::tests_decl::any::RECORD
     }
-    async fn handle(&self, agent_id: &AgentId, call: Self::Call, _kernel: &Arc<Kernel>) -> Result<Reply, BundleError> {
+    async fn handle(
+        &self,
+        agent_id: &AgentId,
+        call: Self::Call,
+        _kernel: &Arc<Kernel>,
+    ) -> Result<Reply, BundleError> {
         use creds_verbs::Call;
         Ok(Some(match call {
             Call::Reflect(_) => json!({"id": agent_id.as_str()}),
@@ -618,9 +766,18 @@ struct Keyed(Arc<dyn crate::credentials::KeySource>);
 
 #[async_trait]
 impl Provider for Keyed {
-    async fn chat(&self, _messages: &[Value], _max_tokens: Option<i64>) -> Result<ProviderStream, ProviderError> {
-        let key = self.0.key("http://steps.test/v1").await.map_err(|e| ProviderError::raised(e.0))?;
-        let ev: Vec<Result<ProviderEvent, ProviderError>> = vec![Ok(ProviderEvent::Token(format!("key={key:?}")))];
+    async fn chat(
+        &self,
+        _messages: &[Value],
+        _max_tokens: Option<i64>,
+    ) -> Result<ProviderStream, ProviderError> {
+        let key = self
+            .0
+            .key("http://steps.test/v1")
+            .await
+            .map_err(|e| ProviderError::raised(e.0))?;
+        let ev: Vec<Result<ProviderEvent, ProviderError>> =
+            vec![Ok(ProviderEvent::Token(format!("key={key:?}")))];
         Ok(Box::pin(futures_util::stream::iter(ev)))
     }
     fn model(&self) -> String {
@@ -647,12 +804,20 @@ impl Handler for StepsProvider {
     fn record(&self) -> &'static fantastic_kernel::RecordDecl {
         &crate::tests_decl::any::RECORD
     }
-    async fn handle(&self, agent_id: &AgentId, call: Self::Call, kernel: &Arc<Kernel>) -> Result<Reply, BundleError> {
+    async fn handle(
+        &self,
+        agent_id: &AgentId,
+        call: Self::Call,
+        kernel: &Arc<Kernel>,
+    ) -> Result<Reply, BundleError> {
         crate::remote_provider::handle(
             agent_id,
             call,
             kernel,
-            Some(crate::remote_provider::Keys { backend: "steps_provider", required: false }),
+            Some(crate::remote_provider::Keys {
+                backend: "steps_provider",
+                required: false,
+            }),
             None,
             |_meta, key, _usage| Arc::new(Keyed(key)) as Arc<dyn Provider>,
             crate::remote_provider::NO_LIVE,
@@ -669,14 +834,23 @@ async fn provider_setup(tmp: &TempDir, provider: &str) -> Arc<Kernel> {
         state_dir: tmp.path().join(".fantastic"),
         work_dir: tmp.path().to_path_buf(),
     });
-    kernel.bundles.register("steps_provider.tools", StepsProvider);
+    kernel
+        .bundles
+        .register("steps_provider.tools", StepsProvider);
     kernel.bundles.register("steps_creds.tools", HeldCreds);
     kernel.bundles.register(
         fantastic_ram_store::HANDLER_MODULE,
         Gated(fantastic_ram_store::RamStoreBundle::default()),
     );
     let kernel = Arc::new(kernel);
-    let root = Agent::new(AgentId::from("kernel_state"), None, None, Map::new(), tmp.path().join(".fantastic"), false);
+    let root = Agent::new(
+        AgentId::from("kernel_state"),
+        None,
+        None,
+        Map::new(),
+        tmp.path().join(".fantastic"),
+        false,
+    );
     fantastic_kernel::test_support::register(&kernel, Arc::clone(&root));
     kernel.set_root(Arc::clone(&root));
     if kernel.resolve_target("steps_creds").is_none() {
@@ -720,14 +894,27 @@ async fn a_providers_key_read_is_a_step_and_its_settle_runs_the_pass() {
     );
     // absence window: no event can show nothing happened
     tokio::time::sleep(Duration::from_millis(100)).await;
-    assert!(!settle.is_finished(), "complete was answered before its key was read");
+    assert!(
+        !settle.is_finished(),
+        "complete was answered before its key was read"
+    );
     let _ = creds_gate().send(true);
     let out = tokio::time::timeout(Duration::from_secs(5), settle)
         .await
         .expect("complete never settled")
         .unwrap();
-    assert_eq!(out.status, fantastic_kernel::Status::Completed, "{}", out.result);
-    assert_eq!(out.result["text"], json!("key=Some(\"k-steps\")"), "{}", out.result);
+    assert_eq!(
+        out.status,
+        fantastic_kernel::Status::Completed,
+        "{}",
+        out.result
+    );
+    assert_eq!(
+        out.result["text"],
+        json!("key=Some(\"k-steps\")"),
+        "{}",
+        out.result
+    );
 }
 
 /// A PROVIDER'S SETTINGS ARE STEPS (#795): `set_default_model` stays open while the
@@ -739,11 +926,21 @@ async fn a_providers_setting_write_and_read_are_steps() {
     let p = "steps_p2";
     let kernel = provider_setup(&tmp, p).await;
     let g = gate(p, What::Append);
-    let settle = call_bg(&kernel, p, json!({"type": "set_default_model", "model": "m-2"}));
-    assert!(until(|| g.held.load(Ordering::SeqCst) >= 1).await, "the setting never went to the store");
+    let settle = call_bg(
+        &kernel,
+        p,
+        json!({"type": "set_default_model", "model": "m-2"}),
+    );
+    assert!(
+        until(|| g.held.load(Ordering::SeqCst) >= 1).await,
+        "the setting never went to the store"
+    );
     // absence window: no event can show nothing happened
     tokio::time::sleep(Duration::from_millis(100)).await;
-    assert!(!settle.is_finished(), "set_default_model was answered before its write settled");
+    assert!(
+        !settle.is_finished(),
+        "set_default_model was answered before its write settled"
+    );
     let _ = g.open.send(true);
     let out = tokio::time::timeout(Duration::from_secs(5), settle)
         .await
@@ -752,10 +949,16 @@ async fn a_providers_setting_write_and_read_are_steps() {
     assert_eq!(out.result, json!({"default": "m-2"}));
     let g = gate(p, What::Read);
     let settle = call_bg(&kernel, p, json!({"type": "models"}));
-    assert!(until(|| g.held.load(Ordering::SeqCst) >= 1).await, "the default was never read");
+    assert!(
+        until(|| g.held.load(Ordering::SeqCst) >= 1).await,
+        "the default was never read"
+    );
     // absence window: no event can show nothing happened
     tokio::time::sleep(Duration::from_millis(100)).await;
-    assert!(!settle.is_finished(), "models was answered before its read settled");
+    assert!(
+        !settle.is_finished(),
+        "models was answered before its read settled"
+    );
     let _ = g.open.send(true);
     let out = tokio::time::timeout(Duration::from_secs(5), settle)
         .await
@@ -775,11 +978,21 @@ async fn capabilities_names_the_default_model_when_the_record_has_none() {
     let caps = |k: &Arc<Kernel>| call_bg(k, p, json!({"type": "capabilities"}));
     let out = caps(&kernel).await.unwrap();
     assert_eq!(out.result["model"], Value::Null, "{}", out.result);
-    let set = call_bg(&kernel, p, json!({"type": "set_default_model", "model": "m-def"})).await.unwrap();
+    let set = call_bg(
+        &kernel,
+        p,
+        json!({"type": "set_default_model", "model": "m-def"}),
+    )
+    .await
+    .unwrap();
     assert_eq!(set.result, json!({"default": "m-def"}));
     let out = caps(&kernel).await.unwrap();
     assert_eq!(out.result["model"], json!("m-def"), "{}", out.result);
-    create(&kernel, json!({"type": "update_agent", "id": p, "model": "m-own"})).await;
+    create(
+        &kernel,
+        json!({"type": "update_agent", "id": p, "model": "m-own"}),
+    )
+    .await;
     let out = caps(&kernel).await.unwrap();
     assert_eq!(out.result["model"], json!("m-own"), "{}", out.result);
 }

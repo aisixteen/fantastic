@@ -363,8 +363,16 @@ fn concurrent_edit_can_persists_every_line_across_a_restart() {
             .get("can")
             .cloned()
             .unwrap_or(Value::Null);
-        assert_eq!(cb.get("view_a"), Some(&json!({"call": ["*"]})), "round {round}: {cb}");
-        assert_eq!(cb.get("view_b"), Some(&json!({"call": ["*"]})), "round {round}: {cb}");
+        assert_eq!(
+            cb.get("view_a"),
+            Some(&json!({"call": ["*"]})),
+            "round {round}: {cb}"
+        );
+        assert_eq!(
+            cb.get("view_b"),
+            Some(&json!({"call": ["*"]})),
+            "round {round}: {cb}"
+        );
     }
     shutdown(&tmp.path().join(".fantastic")).unwrap();
 }
@@ -691,7 +699,10 @@ fn a_locked_boot_sweeps_leftover_tmp_files() {
     assert!(!fdir.join("agent.yaml.tmp.deadbeef").exists());
     assert!(!child.join("agent.yaml.tmp.0badf00d").exists());
     assert!(child.join("keep.txt").exists());
-    assert_eq!(std::fs::read_to_string(fdir.join("agent.yaml")).unwrap(), body);
+    assert_eq!(
+        std::fs::read_to_string(fdir.join("agent.yaml")).unwrap(),
+        body
+    );
     drop(booted);
     let _ = shutdown(&tmp.path().join(".fantastic"));
 }
@@ -711,7 +722,10 @@ fn an_empty_root_record_refuses_the_boot_and_is_left_alone() {
         panic!("an empty root record booted");
     };
     assert!(e.to_string().contains("unreadable"), "{e}");
-    assert_eq!(std::fs::read_to_string(fdir.join("agent.yaml")).unwrap(), "");
+    assert_eq!(
+        std::fs::read_to_string(fdir.join("agent.yaml")).unwrap(),
+        ""
+    );
     let _ = shutdown(&tmp.path().join(".fantastic"));
 }
 
@@ -833,14 +847,17 @@ fn the_root_records_children_dir_places_the_whole_tree() {
     assert_eq!(web.root_path, fantastic.join("host_agents/web"));
     let rt = tokio::runtime::Runtime::new().unwrap();
     rt.block_on(async {
-        let r = crate::test_support::send_settled(&kernel, vec![Item::new(
+        let r = crate::test_support::send_settled(
+            &kernel,
+            vec![Item::new(
                 AgentId::from("kernel"),
                 json!({"type": "create_agent", "parent_id": "web", "id": "leaf",
                        "handler_module": "noop.tools"}),
-            )])
-            .await
-            .remove(0)
-            .result;
+            )],
+        )
+        .await
+        .remove(0)
+        .result;
         assert_eq!(r["id"], "leaf", "{r}");
     });
     let leaf = kernel

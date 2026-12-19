@@ -142,7 +142,10 @@ pub fn feed_text(kernel: &Kernel, owner: &AgentId, job_id: TaskId, text: &str) {
 /// The job is gone: marked so (`monitor` refuses it from here on), then each of its
 /// monitors delivers what waits, then ends.
 pub fn job_ended(kernel: &Kernel, owner: &AgentId, job_id: TaskId) {
-    if let Some(j) = crate::jobs::jobs(kernel).lock().get_mut(&(owner.clone(), job_id)) {
+    if let Some(j) = crate::jobs::jobs(kernel)
+        .lock()
+        .get_mut(&(owner.clone(), job_id))
+    {
         j.monitors_closed = true;
     }
     let table = monitors(kernel);
@@ -287,19 +290,26 @@ fn deliver(cfg: &Cfg, key: &Key, lines: Vec<String>, ended: bool, kernel: &Arc<K
     let k = Arc::clone(kernel);
     let target = AgentId::from(cfg.notify.as_str());
     // the monitor's lines come from this exec agent: its id is their client
-    let item = Item::new(target, json!({"type": "send", "text": text, "client_id": cfg.owner.as_str()}));
+    let item = Item::new(
+        target,
+        json!({"type": "send", "text": text, "client_id": cfg.owner.as_str()}),
+    );
     let key = key.clone();
     let (owner, job_id, notify) = (cfg.owner.clone(), cfg.job_id.get(), cfg.notify.clone());
     // THE DELIVERY IS A CALL (#795): acked at once; its settle comes back as a
     // message, and a refusal — at launch or in the settle — ends the monitor.
     kernel.spawn_task(&cfg.owner, "monitor_notify", async move {
-        let judge = Judge { key, owner, id, job_id, notify, kernel: Arc::clone(&k) };
+        let judge = Judge {
+            key,
+            owner,
+            id,
+            job_id,
+            notify,
+            kernel: Arc::clone(&k),
+        };
         let later = judge.clone();
         let ack = k
-            .call(
-                item,
-                move |o| async move { later.judge(&o.result).await },
-            )
+            .call(item, move |o| async move { later.judge(&o.result).await })
             .await;
         if ack.status != fantastic_kernel::Status::Accepted {
             judge.judge(&ack.result).await;
@@ -340,7 +350,16 @@ impl Judge {
             let _ = m.tx.send(Msg::Dead);
             why
         };
-        refused(&self.owner, self.id, self.job_id, &self.notify, reason, &why, &self.kernel).await;
+        refused(
+            &self.owner,
+            self.id,
+            self.job_id,
+            &self.notify,
+            reason,
+            &why,
+            &self.kernel,
+        )
+        .await;
     }
 }
 
@@ -407,11 +426,7 @@ pub struct MonitorArgs {
 }
 
 /// `monitor {job_id, notify, match?, every?, tail?, label?}`.
-pub async fn monitor_reply(
-    owner: &AgentId,
-    a: &MonitorArgs,
-    kernel: &Arc<Kernel>,
-) -> Value {
+pub async fn monitor_reply(owner: &AgentId, a: &MonitorArgs, kernel: &Arc<Kernel>) -> Value {
     let jid = JobRef::of(a.job_id);
     {
         let jobs = crate::jobs::jobs(kernel);
@@ -531,11 +546,7 @@ pub fn monitors_reply(kernel: &Kernel, owner: &AgentId) -> Value {
 }
 
 /// `unmonitor {monitor_id}` — end one of this agent's monitors.
-pub async fn unmonitor_reply(
-    owner: &AgentId,
-    mid: i64,
-    kernel: &Arc<Kernel>,
-) -> Value {
+pub async fn unmonitor_reply(owner: &AgentId, mid: i64, kernel: &Arc<Kernel>) -> Value {
     let key = (owner.0.clone(), mid);
     let dead = monitors(kernel).lock().get(&key).map(|m| m.error.is_some());
     if dead == Some(true) {
@@ -544,10 +555,7 @@ pub async fn unmonitor_reply(
         return json!({"unmonitored": true, "monitor_id": mid});
     }
     if dead.is_none() {
-        let mut r = refusal(
-            NOT_FOUND,
-            format!("exec_bridge: no monitor {mid}"),
-        );
+        let mut r = refusal(NOT_FOUND, format!("exec_bridge: no monitor {mid}"));
         with(&mut r, "monitor_id", json!(mid));
         return r;
     }

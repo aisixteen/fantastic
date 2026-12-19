@@ -8,8 +8,8 @@
 //! everything in any slot (verbs, fields, ids, bundles); a target is never a
 //! wildcard. Peer targets (`<guid>|<agent>`, `<guid>|*`) are parked.
 
-use serde_json::{Map, Value};
 use crate::refusal::text;
+use serde_json::{Map, Value};
 use std::collections::BTreeMap;
 
 /// The agent a line is about.
@@ -77,12 +77,18 @@ fn repr(s: &str) -> String {
 /// A slot that must be a list of names.
 fn names(target: &str, slot: &str, v: &Value) -> Result<Vec<String>, String> {
     let Some(items) = v.as_array() else {
-        return Err(text("can.not_names", &[("target", &repr(target)), ("slot", slot)]));
+        return Err(text(
+            "can.not_names",
+            &[("target", &repr(target)), ("slot", slot)],
+        ));
     };
     let mut out = Vec::with_capacity(items.len());
     for item in items {
         let Some(s) = item.as_str() else {
-            return Err(text("can.not_names", &[("target", &repr(target)), ("slot", slot)]));
+            return Err(text(
+                "can.not_names",
+                &[("target", &repr(target)), ("slot", slot)],
+            ));
         };
         out.push(s.to_string());
     }
@@ -102,7 +108,10 @@ fn who(target: &str, v: &Value) -> Result<Vec<String>, String> {
             _ => false,
         };
         if !ok {
-            return Err(text("can.who_id", &[("target", &repr(target)), ("id", &repr(id))]));
+            return Err(text(
+                "can.who_id",
+                &[("target", &repr(target)), ("id", &repr(id))],
+            ));
         }
     }
     Ok(ids)
@@ -119,16 +128,26 @@ fn what(target: &str, v: &Value) -> Result<What, String> {
     let mut out = BTreeMap::new();
     for (bundle, fields) in bundles {
         if bundle.is_empty() || bad_name(bundle) {
-            return Err(text("can.what_bundle", &[("target", &repr(target)), ("bundle", &repr(bundle))]));
+            return Err(text(
+                "can.what_bundle",
+                &[("target", &repr(target)), ("bundle", &repr(bundle))],
+            ));
         }
         let Some(fields) = fields.as_object() else {
-            return Err(text("can.what_fields", &[("target", &repr(target)), ("bundle", &repr(bundle))]));
+            return Err(text(
+                "can.what_fields",
+                &[("target", &repr(target)), ("bundle", &repr(bundle))],
+            ));
         };
         for field in fields.keys() {
             if field.is_empty() || bad_name(field) {
                 return Err(text(
                     "can.what_field",
-                    &[("target", &repr(target)), ("bundle", &repr(bundle)), ("field", &repr(field))],
+                    &[
+                        ("target", &repr(target)),
+                        ("bundle", &repr(bundle)),
+                        ("field", &repr(field)),
+                    ],
                 ));
             }
         }
@@ -145,9 +164,15 @@ fn levels(target: &str, v: &Value) -> Result<Vec<Level>, String> {
     };
     let pair = entry.len() == 2 && entry.contains_key("call") && entry.contains_key("create");
     if entry.len() != 1 && !pair {
-        return Err(text("can.levels", &[("target", &repr(target)), ("n", &entry.len().to_string())]));
+        return Err(text(
+            "can.levels",
+            &[("target", &repr(target)), ("n", &entry.len().to_string())],
+        ));
     }
-    entry.iter().map(|(key, slot)| level(target, key, slot)).collect()
+    entry
+        .iter()
+        .map(|(key, slot)| level(target, key, slot))
+        .collect()
 }
 
 /// One level key of a target's entry and its slot.
@@ -160,7 +185,10 @@ fn level(target: &str, key: &str, slot: &Value) -> Result<Level, String> {
                 return Err(text("can.create_shape", &[("target", &repr(target))]));
             };
             if let Some(k) = c.keys().find(|k| *k != "who" && *k != "what") {
-                return Err(text("can.create_key", &[("target", &repr(target)), ("key", &repr(k))]));
+                return Err(text(
+                    "can.create_key",
+                    &[("target", &repr(target)), ("key", &repr(k))],
+                ));
             }
             let (Some(w), Some(t)) = (c.get("who"), c.get("what")) else {
                 return Err(text("can.create_needs", &[("target", &repr(target))]));
@@ -171,12 +199,22 @@ fn level(target: &str, key: &str, slot: &Value) -> Result<Level, String> {
             }
         }
         other => {
-            return Err(text("can.level_key", &[("target", &repr(target)), ("key", &repr(other))]));
+            return Err(text(
+                "can.level_key",
+                &[("target", &repr(target)), ("key", &repr(other))],
+            ));
         }
     };
     if let Level::Call(ref list) | Level::Update(ref list) = lvl {
         if let Some(bad) = list.iter().find(|n| bad_name(n)) {
-            return Err(text("can.bad_name", &[("target", &repr(target)), ("level", key), ("name", &repr(bad))]));
+            return Err(text(
+                "can.bad_name",
+                &[
+                    ("target", &repr(target)),
+                    ("level", key),
+                    ("name", &repr(bad)),
+                ],
+            ));
         }
     }
     Ok(lvl)
@@ -212,7 +250,10 @@ pub fn parse_can(v: &Value) -> Result<Vec<Line>, String> {
             if target == Target::Parent && !matches!(level, Level::Call(_)) {
                 return Err(text("can.parent_call_only", &[("target", &repr(key))]));
             }
-            lines.push(Line { target: target.clone(), level });
+            lines.push(Line {
+                target: target.clone(),
+                level,
+            });
         }
     }
     Ok(lines)

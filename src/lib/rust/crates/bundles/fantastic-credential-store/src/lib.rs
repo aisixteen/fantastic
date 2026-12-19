@@ -82,9 +82,9 @@ use std::sync::{Arc, Mutex};
 use async_trait::async_trait;
 use fantastic_bundle::{py_json_dumps, py_repr_value, py_strip, quote_str};
 use fantastic_kernel::bundle::{BundleError, Handler, Reply};
-use serde::Deserialize;
 use fantastic_kernel::refusal::{refusal, with, BAD_ARG, NOT_FOUND};
 use fantastic_kernel::{AgentId, Kernel};
+use serde::Deserialize;
 use serde_json::{json, Map, Value};
 
 use crate::keychain::{Keychain, OsKeychain};
@@ -122,7 +122,8 @@ fn raise_fs(msg: String) -> BundleError {
 }
 
 fn record(kernel: &Kernel, id: &AgentId) -> Map<String, Value> {
-    kernel.resolve_target(id.as_str())
+    kernel
+        .resolve_target(id.as_str())
         .map(|a| a.record().meta.clone())
         .unwrap_or_default()
 }
@@ -515,12 +516,7 @@ impl Backend {
 
     /// Store `fields` WITH `host`: the value at rest is
     /// `{host, fields}`.
-    fn put(
-        &self,
-        r: &str,
-        host: Value,
-        fields: Map<String, Value>,
-    ) -> Result<(), BundleError> {
+    fn put(&self, r: &str, host: Value, fields: Map<String, Value>) -> Result<(), BundleError> {
         let at_rest = json!({"host": host, "fields": fields});
         match self {
             Self::File(b) => b.put(r, at_rest),
@@ -571,7 +567,8 @@ enum Step {
 }
 
 /// One `set` or `forget`, run when the queue reaches it.
-type Job = Box<dyn FnOnce(Next) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>> + Send>;
+type Job =
+    Box<dyn FnOnce(Next) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>> + Send>;
 
 /// The serial queue of a store's writes.
 #[derive(Default)]
@@ -666,16 +663,30 @@ impl CredentialStoreBundle {
                 let reply = match step(&id, &k) {
                     Err(e) => {
                         let raised = json!({"error": e.to_string(), "raised": true});
-                        k.settle_deferred(pid, fantastic_kernel::Outcome::new(Some(pid), fantastic_kernel::Status::Failed, raised));
+                        k.settle_deferred(
+                            pid,
+                            fantastic_kernel::Outcome::new(
+                                Some(pid),
+                                fantastic_kernel::Status::Failed,
+                                raised,
+                            ),
+                        );
                         return next.next().await;
                     }
                     Ok(Step::Done(v)) => v,
                     Ok(Step::Write(patch, reply)) => {
                         let (me, kk) = (id.clone(), Arc::clone(&k));
                         k.write_own(&id, patch, move |written| async move {
-                            let out = if fantastic_kernel::is_refused(&written) { written } else { reply };
+                            let out = if fantastic_kernel::is_refused(&written) {
+                                written
+                            } else {
+                                reply
+                            };
                             published(&kk, &me, kind, &out).await;
-                            kk.settle_deferred(pid, fantastic_kernel::Outcome::of_reply(Some(pid), out));
+                            kk.settle_deferred(
+                                pid,
+                                fantastic_kernel::Outcome::of_reply(Some(pid), out),
+                            );
                             next.next().await;
                         })
                         .await;
@@ -755,7 +766,8 @@ impl CredentialStoreBundle {
         // the declared host is stored WITH the value
         let mut sorted_names: Vec<String> = fields.keys().cloned().collect();
         sorted_names.sort();
-        self.backend(id, &rec)?.put(r, hosts_value(h.clone()), fields)?;
+        self.backend(id, &rec)?
+            .put(r, hosts_value(h.clone()), fields)?;
         // the value's NAMES, never a value
         entry.insert("fields".into(), json!(sorted_names));
         refs.insert(r.to_string(), Value::Object(entry));
@@ -778,7 +790,10 @@ impl CredentialStoreBundle {
         // refused unless the ref is bound to it
         let want = host(Some(&json!(args.host)));
         let declared = hosts(entry.get("host"));
-        if !want.as_ref().is_some_and(|w| declared.as_ref().is_some_and(|d| d.contains(w))) {
+        if !want
+            .as_ref()
+            .is_some_and(|w| declared.as_ref().is_some_and(|d| d.contains(w)))
+        {
             return Ok(host_mismatch(
                 r,
                 entry.get("host").unwrap_or(&Value::Null),
@@ -871,7 +886,6 @@ impl CredentialStoreBundle {
         Ok(Step::Write(patch, reply))
     }
 }
-
 
 /// A reply that may carry a value in `fields`.
 #[derive(Deserialize)]
