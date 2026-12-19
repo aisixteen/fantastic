@@ -9,7 +9,15 @@
 // Typing FILTERS the tiles; a kind typed exactly offers only that kind.
 // ←↑↓→ move across the grid, ⏎ goes, esc / a click away closes; a pick replaces
 // the popup.
+//
+// A VIEW-MODEL (#1100) and its view:
+//   inputs     query (what is typed), presets (the canvas's, then with the coding agents the
+//              finder found), sel (the tile the arrows chose), done
+//   outputs    tiles, selected (`sel` held to the tiles shown)
+//   commands   type(text), arrow(key, cells), pick(tile), go(), close()
+//   services   onPick(pick), onClose(), programs (a promise of the coding agents found)
 
+import { ViewModel, batch, computed, signal, view } from "../../client/vm.js";
 import { tint, tok } from "../skin/css.js";
 
 /** THE CODING AGENTS the menu knows (owner 2026-10-08): LAUNCHERS — a tile
@@ -213,12 +221,74 @@ function ensureStyle() {
   document.head.appendChild(s);
 }
 
+/** The popup's view-model: what is typed, the tiles it filters, the one chosen. */
+export class PopupVM extends ViewModel {
+  query = signal("");
+  presets;
+  sel = signal(0);
+  done = signal(false);
+
+  tiles = computed(() => tiles(this.query.value, this.presets.value));
+  selected = computed(() => Math.min(this.sel.value, Math.max(0, this.tiles.value.length - 1)));
+
+  constructor({ presets, programs = null, onPick, onClose = null }) {
+    super();
+    this.presets = signal(presets);
+    this.onPick = onPick;
+    this.onClose = onClose;
+    // the first open: the coding tiles fill in when the finder answers
+    void programs?.then((coding) => {
+      if (this.done.value || this.disposed) return;
+      batch(() => {
+        this.presets.value = withCoding(this.presets.value, coding);
+        this.sel.value = this.selected.value;
+      });
+    });
+  }
+
+  /** The field's text changed: the tiles filter, the first one is chosen. */
+  type(text) {
+    batch(() => {
+      this.query.value = text;
+      this.sel.value = 0;
+    });
+  }
+
+  /** An arrow key: true when it moved (← → move only while the field is empty, else they edit the text). `cells` are the tiles' drawn positions. */
+  arrow(key, cells) {
+    const sideways = key === "ArrowLeft" || key === "ArrowRight";
+    if (!sideways && key !== "ArrowDown" && key !== "ArrowUp") return false;
+    if (sideways && this.query.value !== "") return false;
+    this.sel.value = move(this.selected.value, key, cells);
+    return true;
+  }
+
+  /** The tile is picked: the popup is gone by then. */
+  pick(tile) {
+    if (!tile) return;
+    this.close();
+    this.onPick(tile.pick);
+  }
+
+  /** The chosen tile is picked. */
+  go() {
+    this.pick(this.tiles.value[this.selected.value]);
+  }
+
+  close() {
+    if (this.done.value) return;
+    this.done.value = true;
+    this.onClose?.();
+    this.dispose();
+  }
+}
+
 /** Open the popup at a screen point. `onPick` gets the choice; the popup is
  *  gone by then. Returns a closer. */
-export function openActionPopup(opts
-) {
+export function openActionPopup(opts) {
   ensureStyle();
   document.querySelector(".action-popup")?.remove();
+  const vm = new PopupVM(opts);
   const box = document.createElement("div");
   box.className = "action-popup";
   box.dataset["part"] = "action-popup";
@@ -269,96 +339,77 @@ export function openActionPopup(opts
     window.addEventListener("mouseup", up);
   });
 
-  let sel = 0;
-  let current = [];
-  let done = false;
-  const close = () => {
-    if (done) return;
-    done = true;
-    box.remove();
+  const away = (e) => {
+    if (!box.contains(e.target)) vm.close();
+  };
+  document.addEventListener("mousedown", away, true);
+  // the grid is the view of the tiles and the chosen one
+  const stop = view(grid, vm, draw);
+  // the popup is gone when it is done
+  const gone = view(box, vm, (el) => {
+    if (!vm.done.value) return;
+    el.remove();
     document.removeEventListener("mousedown", away, true);
-    opts.onClose?.();
-  };
-  const go = (t) => {
-    if (!t) return;
-    close();
-    opts.onPick(t.pick);
-  };
-  let presets = opts.presets;
-  void opts.programs?.then((coding) => {
-    if (done) return;
-    presets = withCoding(presets, coding);
-    render();
   });
-  const render = () => {
-    current = tiles(input.value, presets);
-    sel = Math.min(sel, Math.max(0, current.length - 1));
-    const parts = [];
-    let i = 0;
-    for (const section of SECTIONS) {
-      const these = current.filter((t) => t.section === section);
-      if (these.length === 0) continue;
-      const h = document.createElement("div");
-      h.className = "sect";
-      h.textContent = SECTION_TITLE[section];
-      const row = document.createElement("div");
-      row.className = "row";
-      for (const t of these) {
-        const idx = i++;
-        const el = document.createElement("div");
-        el.className = "tile" + (idx === sel ? " sel" : "");
-        el.dataset["section"] = section;
-        el.dataset["kind"] = t.pick.kind;
-        el.dataset["part"] = `tile:${t.pick.kind}`;
-        el.innerHTML = `<span class="ic">${iconSvg(t.icon)}</span><span class="lb"></span><span class="ht"></span>`;
-        (el.children[1]).textContent = t.label;
-        (el.children[1]).dataset["part"] = "tile-label";
-        (el.children[2]).textContent = t.hint;
-        el.title = t.hint ? `${t.label} — ${t.hint}` : t.label;
-        el.addEventListener("mousedown", (e) => {
-          e.preventDefault();
-          go(t);
-        });
-        row.appendChild(el);
-      }
-      parts.push(h, row);
-    }
-    grid.replaceChildren(...parts);
-    grid.querySelector(".tile.sel")?.scrollIntoView({ block: "nearest" });
-  };
-  input.addEventListener("input", () => {
-    sel = 0;
-    render();
-  });
+  vm.own(stop);
+  vm.own(gone);
+  input.addEventListener("input", () => vm.type(input.value));
   input.addEventListener("keydown", (e) => {
     if (e.key === "Escape") {
       e.preventDefault();
-      close();
-    } else if (e.key === "ArrowDown" || e.key === "ArrowUp" || ((e.key === "ArrowLeft" || e.key === "ArrowRight") && input.value === "")) {
-      // ← → move tiles only while the field is empty (else they edit the text)
-      e.preventDefault();
-      sel = move(sel, e.key, drawnCells());
-      render();
+      vm.close();
     } else if (e.key === "Enter") {
       e.preventDefault();
-      go(current[sel]);
-    }
+      vm.go();
+    } else if (vm.arrow(e.key, drawnCells(grid))) e.preventDefault();
   });
-  // the tiles' drawn grid positions (rows by their top, columns by their left)
-  const drawnCells = () => {
-    const els = [...grid.querySelectorAll(".tile")];
-    const tops = [...new Set(els.map((x) => x.offsetTop))].sort((a, b) => a - b);
-    return els.map((x) => {
-      const row = tops.indexOf(x.offsetTop);
-      const col = els.filter((y) => y.offsetTop === x.offsetTop && y.offsetLeft < x.offsetLeft).length;
-      return { row, col };
-    });
-  };
-  const away = (e) => {
-    if (!box.contains(e.target)) close();
-  };
-  document.addEventListener("mousedown", away, true);
-  render();
   input.focus();
-  return close;
+  return () => vm.close();
+}
+
+/** The tiles' drawn grid positions (rows by their top, columns by their left). */
+const drawnCells = (grid) => {
+  const els = [...grid.querySelectorAll(".tile")];
+  const tops = [...new Set(els.map((x) => x.offsetTop))].sort((a, b) => a - b);
+  return els.map((x) => {
+    const row = tops.indexOf(x.offsetTop);
+    const col = els.filter((y) => y.offsetTop === x.offsetTop && y.offsetLeft < x.offsetLeft).length;
+    return { row, col };
+  });
+};
+
+/** Draw the tiles of `vm` into `grid`, section by section, the chosen one marked. */
+function draw(grid, vm) {
+  const sel = vm.selected.value;
+  const parts = [];
+  let i = 0;
+  for (const section of SECTIONS) {
+    const these = vm.tiles.value.filter((t) => t.section === section);
+    if (these.length === 0) continue;
+    const h = document.createElement("div");
+    h.className = "sect";
+    h.textContent = SECTION_TITLE[section];
+    const row = document.createElement("div");
+    row.className = "row";
+    for (const t of these) {
+      const el = document.createElement("div");
+      el.className = "tile" + (i++ === sel ? " sel" : "");
+      el.dataset["section"] = section;
+      el.dataset["kind"] = t.pick.kind;
+      el.dataset["part"] = `tile:${t.pick.kind}`;
+      el.innerHTML = `<span class="ic">${iconSvg(t.icon)}</span><span class="lb"></span><span class="ht"></span>`;
+      el.children[1].textContent = t.label;
+      el.children[1].dataset["part"] = "tile-label";
+      el.children[2].textContent = t.hint;
+      el.title = t.hint ? `${t.label} — ${t.hint}` : t.label;
+      el.addEventListener("mousedown", (e) => {
+        e.preventDefault();
+        vm.pick(t);
+      });
+      row.appendChild(el);
+    }
+    parts.push(h, row);
+  }
+  grid.replaceChildren(...parts);
+  grid.querySelector(".tile.sel")?.scrollIntoView({ block: "nearest" });
 }
