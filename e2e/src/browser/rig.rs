@@ -906,18 +906,24 @@ impl Rig {
     }
 
     /// One page load on the main canvas, until it shows a frame for every child the canvas
-    /// has on disk; the Chrome stays up (self.warm): `page()` takes it over, so a test
-    /// launches ONE Chrome.
+    /// has on disk (in the page's own default, fit, the first one alone); the Chrome stays up
+    /// (self.warm): `page()` takes it over, so a test launches ONE Chrome.
     ///
     /// # Errors
     /// Chrome failed, or the frames never showed (the page's DOM and errors are kept).
     pub async fn touch(&mut self) -> crate::Result<()> {
         // a hidden garage draws no frame ([`Rig::hide_garage`])
-        let want = self
+        let children = self
             .children(CANVAS)
             .iter()
             .filter(|c| c["id"] != GARAGE)
             .count();
+        // the page's own default (fit, no view remembered) draws the first agent alone
+        let want = if self.view.is_none() {
+            children.min(1)
+        } else {
+            children
+        };
         let mut chrome = self.launch_chrome(DEFAULT_SIZE.0, DEFAULT_SIZE.1, &[])?;
         let pg = self
             .session(&mut chrome, DEFAULT_SIZE.0, DEFAULT_SIZE.1, false)
