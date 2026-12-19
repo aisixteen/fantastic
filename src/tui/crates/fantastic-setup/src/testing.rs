@@ -200,18 +200,26 @@ pub async fn host_on(
         ),
     );
     let kernel = Arc::new(kernel);
-    // the root names the shell's key store too, as the blueprint's does
-    let root_meta = Map::from_iter([(crate::keys::STORE_FIELD.to_string(), json!("creds"))]);
     let root = Agent::new(
         AgentId::from("kernel"),
         Some(fantastic_core::HANDLER_MODULE.to_string()),
         None,
-        root_meta,
+        Map::new(),
         dir.join(".fantastic"),
         false,
     );
     fantastic_kernel::test_support::register(&kernel, Arc::clone(&root));
     kernel.set_root(root);
+    // the coding CLI's leg names the shell's key store, as the blueprint's does (#1271)
+    let leg = Agent::new(
+        AgentId::from("mcp"),
+        Some(fantastic_host::find::MCP_LEG.to_string()),
+        Some(AgentId::from("kernel")),
+        Map::from_iter([(crate::keys::STORE_FIELD.to_string(), json!("creds"))]),
+        dir.join(".fantastic"),
+        false,
+    );
+    fantastic_kernel::test_support::register(&kernel, leg);
     let h = Host {
         kernel,
         cfg: ClientCfg::here(),

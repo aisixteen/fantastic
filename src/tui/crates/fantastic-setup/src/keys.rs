@@ -4,9 +4,10 @@
 //! - ONE STORE PER TRUST AREA (#918), each a blueprint record under the root, beside
 //!   the user space: `page_credentials` for the page (its leg, the main canvas,
 //!   and its AI-setup flow) and `cli_credentials` for the shell's set-up wizard
-//!   and the coding CLI's leg. Which store a flow uses is NAMED, never found: the
+//!   and the coding CLI's leg. Which store a flow uses is NAMED by its consumer: the
 //!   `credential_store_id` of the asker or of the agent the flow runs at, or of its
-//!   nearest ancestor naming one ([`store_for`]). A value is kept per store: a key
+//!   nearest ancestor naming one ([`store_for`]); the shell's own flows use the one the
+//!   coding CLI's leg names ([`shell_store`]). A value is kept per store: a key
 //!   stored for the page is not one the shell's agents read.
 //! - Each store's BACKEND is the user's key mode
 //!   (`fantastic_user_home_store::secrets`): plain → one 0600 file per store in the
@@ -33,11 +34,19 @@ use fantastic_host::Host;
 /// The record field naming the credential store a holder's flows use (an agent
 /// id), as `memory_store_id` names a memory store.
 pub const STORE_FIELD: &str = "credential_store_id";
-/// The credential store the shell's own flows (the terminal's set-up wizard) use: the
-/// one the kernel's root names (`credential_store_id`; the person is outside the kernel,
-/// #1270).
+/// The credential store the shell's own flows (the terminal's set-up wizard, the root's AI)
+/// use: the root names none (#1271), so it is the one the coding CLI's leg names, that leg
+/// found by its bundle (`web_mcp.tools`): the shell and the coding CLI are one trust area
+/// (#918).
 pub fn shell_store(h: &Host) -> Result<String, String> {
-    store_for(h, &h.root)
+    let leg = fantastic_host::find::one(&h.kernel, fantastic_host::find::MCP_LEG)?;
+    let agent = h
+        .kernel
+        .resolve_target(&leg)
+        .ok_or_else(|| format!("the coding CLI's leg `{leg}` is not in the tree"))?;
+    named_by(h, &agent)?.ok_or_else(|| {
+        format!("the coding CLI's leg `{leg}` names no credential store (`{STORE_FIELD}`)")
+    })
 }
 /// The one credential field a backend sends as its key.
 pub const FIELD: &str = "api_key";
@@ -91,20 +100,7 @@ fn store_meta(h: &Host, store: &str) -> Option<Map<String, Value>> {
 pub fn store_for(h: &Host, holder: &str) -> Result<String, String> {
     let mut cur = h.kernel.resolve_target(holder);
     while let Some(a) = cur {
-        let named = a
-            .record()
-            .meta
-            .get(STORE_FIELD)
-            .and_then(Value::as_str)
-            .filter(|s| !s.is_empty())
-            .map(str::to_string);
-        if let Some(s) = named {
-            if !h.kernel.exists(&s) {
-                return Err(format!(
-                    "the credential store `{s}` that `{}` names is not in the tree",
-                    a.id.0
-                ));
-            }
+        if let Some(s) = named_by(h, &a)? {
             return Ok(s);
         }
         cur = a
@@ -115,6 +111,25 @@ pub fn store_for(h: &Host, holder: &str) -> Result<String, String> {
     Err(format!(
         "`{holder}` names no credential store (`{STORE_FIELD}`), nor does an agent above it"
     ))
+}
+
+/// The credential store agent `a`'s own record names (`credential_store_id`), `None` when it
+/// names none; `Err` when the one named is not in the tree.
+fn named_by(h: &Host, a: &fantastic_kernel::Agent) -> Result<Option<String>, String> {
+    let named = a
+        .record()
+        .meta
+        .get(STORE_FIELD)
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    match named {
+        Some(s) if !h.kernel.exists(&s) => Err(format!(
+            "the credential store `{s}` that `{}` names is not in the tree",
+            a.id.0
+        )),
+        named => Ok(named),
+    }
 }
 
 /// Every credential store a record names in `credential_store_id`, sorted, once each.

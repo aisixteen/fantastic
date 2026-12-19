@@ -81,8 +81,6 @@
 root:
   memory_store_id: kernel_memory
   store_id: store
-  # the key store of the shell's own flows (the terminal's set-up wizard, `fantastic-setup/keys`)
-  credential_store_id: cli_credentials
 
 agents:
   # THE KERNEL'S STORE — a sqlite file, `synchronous` normal (WAL). The kernel writes as the operator; the shell
@@ -318,7 +316,8 @@ agents:
         handler_module: web_mcp.tools
         file_bridge_id: mcp_config
         mcp_config_file: .mcp.json
-        # the key store of the coding CLI's flows (`fantastic-setup/keys`)
+        # the key store of the coding CLI's flows, and of the shell's own (the terminal's
+        # set-up wizard finds this leg by its bundle, `fantastic-setup/keys`)
         credential_store_id: cli_credentials
         can:
           # what a coding CLI makes on the main canvas: file bridges and MCP servers;
