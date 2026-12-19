@@ -75,6 +75,15 @@ async fn count(rig: &Rig) -> Result<Value> {
     }
 }
 
+/// The newest tick the exec agent's ring holds (its `tail`, which leaves the count alone).
+async fn ring_tick(rig: &Rig) -> Result<i64> {
+    let st = rig.page_call("canvas_root", CELL, json!({"type": "status"})).await?;
+    let job = st["jobs"].as_array().and_then(|js| js.iter().find(|j| j["pty"].as_bool().unwrap_or(false) && j["status"] == "running")).map(|j| j["job_id"].clone());
+    let Some(job) = job else { return Ok(0) };
+    let t = rig.page_call("canvas_root", CELL, json!({"type": "tail", "job_id": job, "lines": 3})).await?;
+    Ok(last_tick(&t.to_string()))
+}
+
 fn unacked(c: &Value) -> Option<i64> {
     c["unacked"].as_i64()
 }
@@ -104,6 +113,10 @@ async fn drive(rig: &mut Rig, r: &mut Vec<(&'static str, bool)>, info: &mut Map<
     r.push(("drawing", ui.until(20.0, drawing).await?));
     let (mut paused, mut all_settled) = (false, true);
     let (mut peaks, mut settles): (Vec<Value>, Vec<Value>) = (Vec::new(), Vec::new());
+    // #152 evidence: a reload whose count does not settle, with how far the screen is behind
+    // the program (ticks). A screen that keeps up with an unsettled count is a count no page
+    // owes; a screen behind it is output still on its way to xterm.
+    let mut unsettled: Vec<Value> = Vec::new();
     for i in 0..RELOADS {
         pg.open(&rig.url).await?;
         ui.until(15.0, drawing).await?;
@@ -114,6 +127,10 @@ async fn drive(rig: &mut Rig, r: &mut Vec<(&'static str, bool)>, info: &mut Map<
         ui.until(15.0, || async { Ok(last_tick(&screen(&ui).await?) >= want) }).await?;
         let (peak, c, was_paused, ok_s) = settled(rig, &pg).await?;
         all_settled = all_settled && ok_s;
+        if !ok_s {
+            let (screen_at, ring_at) = (last_tick(&screen(&ui).await?), ring_tick(rig).await?);
+            unsettled.push(json!({"reload": i, "unacked": c.get("unacked"), "screen_tick": screen_at, "ring_tick": ring_at, "behind_chars": (ring_at - screen_at) * TICK_CHARS}));
+        }
         peaks.push(peak.get("unacked").cloned().unwrap_or(Value::Null));
         settles.push(c.get("unacked").cloned().unwrap_or(Value::Null));
         paused = paused || was_paused;
@@ -126,6 +143,7 @@ async fn drive(rig: &mut Rig, r: &mut Vec<(&'static str, bool)>, info: &mut Map<
     r.push(("count_bounded", ints.len() == RELOADS && max_peak.is_some_and(|m| m < BOUND)));
     info.insert("peaks".into(), json!(peaks));
     info.insert("settled".into(), json!(settles));
+    info.insert("unsettled".into(), json!(unsettled));
     let a = last_tick(&screen(&ui).await?);
     // still drawing: the ticker's next lines reach the screen (the guard bounds a stall)
     ui.until(10.0, || async { Ok(last_tick(&screen(&ui).await?) > a) }).await?;
@@ -164,10 +182,11 @@ async fn main(ctx: Ctx) -> Result<Outcome> {
         format!("{RELOADS} reloads: peak at most {} (bound {BOUND}), never paused, backlog settles, still drawing · {nums}", info["max_peak"])
     } else {
         format!(
-            "failed: {} · max peak {} · {nums} · ticks {}",
+            "failed: {} · max peak {} · {nums} · ticks {} · unsettled {}",
             r.iter().filter(|(_, v)| !*v).map(|(k, _)| *k).collect::<Vec<_>>().join(", "),
             info["max_peak"],
-            info["ticks"]
+            info["ticks"],
+            info["unsettled"]
         )
     };
     Ok(rig.finish(ok, &note))
