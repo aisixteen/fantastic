@@ -51,8 +51,7 @@ model to take it from there with `create_agent`, `send` and `docs`.
 ## What's in the box
 
 - **AI agents** over vLLM, Ollama, the OpenAI Responses API and Anthropic's
-  Messages API (plus Apple's on-device model on macOS, through a small
-  Swift Foundation Models bridge the Rust kernel links). Tool calling is the
+  Messages API. Tool calling is the
   fantastic's own pure-JSON call (`{"name", "arguments": {"routing", "payload"}}`, in `ai_core`), written in each model's own call dialect — no provider tool API — so any
   capable model drives the same verbs.
 - **IO legs**: `file_bridge` (files, edits, streams, watches; clamped to the
@@ -94,7 +93,7 @@ others), and what Fantastic does instead. "Not built" means exactly that.
 | **Observability**: OpenTelemetry traces, hosted tracing, eval suites, visual debuggers | A live state stream of who sent what to whom, the ledger, the task table, and the canvas views over them. No OpenTelemetry export; evaluation is the e2e suites and an Exercism benchmark |
 | **Background work**: hosted agent runtimes, cron triggers, cloud background agents | A scheduler (interval-based, persisted, fires under its own grants), command and terminal jobs as kernel tasks, folder-bundle programs as agents. No cron expressions, no hosted platform |
 | **Runtimes**: mostly Python and TypeScript; some .NET, Go, Java | One protocol in Rust; a single static binary; the browser page is a thin client with no kernel of its own; a contract corpus pins identical behaviour across the transports |
-| **Models**: provider SDKs; other providers through adapters | vLLM, Ollama, the OpenAI Responses API, Anthropic, and Apple's on-device model — the same call grammar on all; a KV-cache slot table for shared vLLM servers |
+| **Models**: provider SDKs; other providers through adapters | vLLM, Ollama, the OpenAI Responses API and Anthropic — the same call grammar on all; a KV-cache slot table for shared vLLM servers |
 | **UI**: chat UI kits, generative UI, IDE extensions, studios | A terminal UI and a browser canvas where a model builds live panels, terminals and services and wires them by grants |
 | **Extensibility**: plugins, skill files, tools written in code | Meta yaml bundles (loaded at boot) and `py_agent.tools` agents, whose record holds the program (command, args, verbs, renderer, folder) — self-describing like every other |
 

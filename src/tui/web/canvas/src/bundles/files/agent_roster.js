@@ -8,7 +8,6 @@ export function badge(handler) {
     handler === "ollama_backend.tools" ||
     handler === "responses_backend.tools" ||
     handler === "vllm_backend.tools" ||
-    handler === "foundation_models_backend.tools" ||
     handler === "ai_chat.tools"
   )
     return "✦";

@@ -107,10 +107,6 @@ fantastic-ollama-backend = { path = "../lib/rust/crates/bundles/fantastic-ollama
 fantastic-stdio-backend = { path = "../lib/rust/crates/bundles/fantastic-stdio-backend", optional = true }
 fantastic-openai-backend = { path = "../lib/rust/crates/bundles/fantastic-openai-backend", optional = true }
 fantastic-anthropic-backend = { path = "../lib/rust/crates/bundles/fantastic-anthropic-backend", optional = true }
-# Apple's on-device model (macOS 26+ Apple Intelligence): built from the lib's
-# Swift core by its build.rs — needs the Xcode toolchain and
-# MACOSX_DEPLOYMENT_TARGET >= 14 (src/.cargo/config.toml).
-fantastic-foundation-models-backend = { path = "../lib/rust/crates/bundles/fantastic-foundation-models-backend", optional = true }
 anyhow = "1"
 async-trait = "0.1"
 thiserror = "2"
@@ -154,9 +150,6 @@ stdio = ["dep:fantastic-stdio-backend"]
 openai = ["dep:fantastic-openai-backend"]
 # Links the Anthropic Messages backend (`anthropic_backend.tools`): `fantastic ai anthropic --model M`.
 anthropic = ["dep:fantastic-anthropic-backend"]
-# Links Apple's on-device model (`foundation_models_backend.tools`): no endpoint,
-# model or key.
-foundation-models = ["dep:fantastic-foundation-models-backend"]
 
 # ── headful e2e: the PTY + vt100 screenshot rig (dev only; the shell itself
 # never links a PTY — the terminal PANEL renders a remote stream in step 10).

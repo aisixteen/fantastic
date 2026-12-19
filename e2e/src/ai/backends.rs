@@ -40,7 +40,7 @@ pub type Env<'a> = &'a dyn Fn(&str) -> Option<String>;
 /// One inference plug: how to CREATE it, and what it needs first.
 #[derive(Debug)]
 pub struct Backend {
-    /// `ollama`, `responses`, `vllm`, `anthropic`, `foundation_models`.
+    /// `ollama`, `responses`, `vllm`, `anthropic`.
     pub name: String,
     /// The bundle that is the provider.
     pub handler_module: String,
@@ -53,8 +53,6 @@ pub struct Backend {
     /// The ref this plug's key is read from in the run's `creds` store, or `None` for
     /// a keyless plug. The backend never reads the environment: the STORE does.
     pub key_ref: Option<String>,
-    /// A plug whose record names no model for any role (Apple's on-device model).
-    pub no_model: bool,
     roles: Mutex<BTreeMap<String, String>>,
     /// First-asked order of `roles`.
     order: Mutex<Vec<String>>,
@@ -85,7 +83,6 @@ impl Backend {
             extra: Map::new(),
             requires: Vec::new(),
             key_ref: None,
-            no_model: false,
             roles: Mutex::new(BTreeMap::new()),
             order: Mutex::new(Vec::new()),
         }
@@ -161,9 +158,7 @@ impl Backend {
     pub fn record(&self, role: Option<&str>, overrides: &Map<String, Value>) -> Map<String, Value> {
         let mut meta = Map::new();
         meta.insert("handler_module".into(), json!(self.handler_module));
-        if !self.no_model {
-            meta.insert("model".into(), json!(self.model_for(role)));
-        }
+        meta.insert("model".into(), json!(self.model_for(role)));
         meta.extend(self.extra.clone());
         if let Some(r) = &self.key_ref {
             // THE KEY, by reference: the backend reads it from `creds` per request.
@@ -453,29 +448,8 @@ fn anthropic(env: Env<'_>) -> Result<Backend> {
     Ok(b)
 }
 
-/// Apple's on-device model (rust only). Its record names no model, endpoint or key: the
-/// backend refuses them. THE FM SYSTEM BLOCK is the record's `system_prompt`, which
-/// replaces the default block on every pass: the on-device window is 4096 tokens and
-/// the default block does not fit it, so every pass would be refused
-/// `context_insufficient` before the model ran. The file keeps the default block's
-/// essentials only.
-fn foundation_models(dir: &std::path::Path) -> Result<Backend> {
-    let prompt = std::fs::read_to_string(dir.join("foundation_models.prompt.md"))?;
-    let mut b = Backend::new("foundation_models", "foundation_models_backend.tools", "");
-    b.no_model = true;
-    b.extra.insert("system_prompt".into(), json!(prompt));
-    Ok(b)
-}
-
 /// The plugs there are.
-pub const REGISTRY: [&str; 6] = [
-    "anthropic",
-    "foundation_models",
-    "ollama",
-    "openai",
-    "responses",
-    "vllm",
-];
+pub const REGISTRY: [&str; 5] = ["anthropic", "ollama", "openai", "responses", "vllm"];
 
 /// Resolve the plug `name` against `env`, the sampling files in `dir`.
 ///
@@ -488,7 +462,6 @@ pub fn backend_in(name: &str, env: Env<'_>, dir: &std::path::Path) -> Result<Bac
         "responses" => responses(env),
         "vllm" => vllm(env, &runner_params(dir)),
         "anthropic" => anthropic(env),
-        "foundation_models" => foundation_models(dir),
         other => Err(format!("unknown BACKEND {other:?}; known: {}", REGISTRY.join(" | ")).into()),
     }?;
     // which of our own call forms the CHAT's model is written in (#944, #1149), whatever
@@ -571,7 +544,10 @@ mod tests {
         let err = backend_in("vllm", &e, &dir()).unwrap_err().to_string();
         assert!(err.starts_with("FANTASTIC_AI_MODEL is unset."), "{err}");
         let err = backend_in("nope", &e, &dir()).unwrap_err().to_string();
-        assert_eq!(err, "unknown BACKEND \"nope\"; known: anthropic | foundation_models | ollama | openai | responses | vllm");
+        assert_eq!(
+            err,
+            "unknown BACKEND \"nope\"; known: anthropic | ollama | openai | responses | vllm"
+        );
     }
 
     #[test]
@@ -759,17 +735,6 @@ mod tests {
             "no max_tokens unless MAX_TOKENS names one"
         );
         assert_eq!(rec["prices"], json!({"c": {"input": 3.0, "output": 15.0}}));
-    }
-
-    #[test]
-    fn foundation_models_names_no_model_and_carries_its_system_block() {
-        let b = backend_in("foundation_models", &env_of(&[]), &dir()).unwrap();
-        let rec = b.record(Some("lead"), &Map::new());
-        assert!(rec.get("model").is_none());
-        assert!(rec["system_prompt"]
-            .as_str()
-            .is_some_and(|p| p.contains("call")));
-        assert!(b.blockers_with(&env_of(&[])).is_empty());
     }
 
     /// the openai plug takes `temperature` and `top_p` from the sampling files, and only

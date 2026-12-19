@@ -30,12 +30,11 @@ use std::process::Stdio;
 use std::time::Duration;
 
 /// The backends the CLI links, and the cargo feature that links each.
-pub const FEATURES: [(&str, &str); 5] = [
+pub const FEATURES: [(&str, &str); 4] = [
     ("responses_backend.tools", "responses"),
     ("vllm_backend.tools", "vllm"),
     ("ollama_backend.tools", "ollama"),
     ("anthropic_backend.tools", "anthropic"),
-    ("foundation_models_backend.tools", "foundation-models"),
 ];
 /// Where a run's key comes from, per provider (the plug's own environment).
 pub const KEY_VARS: [(&str, &str); 2] = [("vllm", "VLLM_API_KEY"), ("responses", "OPENAI_API_KEY")];

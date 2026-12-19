@@ -471,8 +471,8 @@ pub trait Provider: Send + Sync {
     /// assembly and the projection. `Err` fails the pass with that refusal,
     /// exactly as a failed pass does. The pass builds its provider before
     /// anything else and a raise there ends the pass; a provider that knows up
-    /// front it cannot answer (foundation_models_backend: the on-device model
-    /// is unavailable) says so here. Default: ready.
+    /// front it cannot answer (a model that is unavailable on this machine) says
+    /// so here. Default: ready.
     fn ready(&self) -> Result<(), ProviderError> {
         Ok(())
     }

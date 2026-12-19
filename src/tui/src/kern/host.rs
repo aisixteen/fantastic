@@ -163,12 +163,6 @@ fn registry_with(state: &std::path::Path, extras: &[crate::Extra]) -> BundleRegi
         fantastic_credential_store::HANDLER_MODULE,
         fantastic_credential_store::CredentialStoreBundle::default(),
     );
-    // Apple's on-device model: linked by `--features foundation-models`.
-    #[cfg(feature = "foundation-models")]
-    reg.register(
-        fantastic_foundation_models_backend::HANDLER_MODULE,
-        fantastic_foundation_models_backend::FoundationModelsBackendBundle::system(),
-    );
     // PYTHON CODE AS AN AGENT (`py_agent.tools`): the agent's own record names its
     // program (`command`, `verbs`, `renderer`, `folder`).
     reg.register(
@@ -940,8 +934,6 @@ mod tests {
             "web_ws.tools",
             "ws_bridge.tools",
         ];
-        #[cfg(feature = "foundation-models")]
-        want.push(fantastic_foundation_models_backend::HANDLER_MODULE);
         #[cfg(feature = "vllm")]
         want.push(fantastic_vllm_backend::HANDLER_MODULE);
         #[cfg(feature = "anthropic")]

@@ -12,7 +12,7 @@ e2e/
   Cargo.toml, src/      the Rust harness (#779): the launcher `fantastic-e2e` and its lib
                         (kernel host, ws/REST, mocks, fixtures, AI drive loop, MCP,
                         TUI, CDP) — DESIGN.md
-  backends/             THE PLUG's data: `sampling.default.json`, `foundation_models.prompt.md` (the plug itself is `src/ai/backends.rs`)
+  backends/             THE PLUG's data: `sampling.default.json` (the plug itself is `src/ai/backends.rs`)
   tests/<group>/<id>/   one folder per test
   runs/<stamp>/         per-test logs (gitignored — they carry model output)
 ```

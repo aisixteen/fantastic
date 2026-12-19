@@ -77,8 +77,6 @@ const EXPECTED: &[(&str, &[&str], &[&str])] = &[
      &["allowed", "cwd", "env", "inherit_env", "last_cmd", "shell"]),
     ("file_bridge", &["append", "delete", "edit", "list", "mkdir", "open_view", "pump", "read", "read_stream", "reflect", "rename", "undo", "unwatch_path", "watch_path", "write", "write_stream"],
      &["allow", "bridge", "path", "readonly", "root"]),
-    ("foundation_models_backend", &["boot", "capabilities", "complete", "models", "reflect", "set_default_model"],
-     &["caching", "context_window", "memory_store_id", "prices"]),
     ("mail", &["answer_inquiry", "fetch", "inquiries", "list", "mark", "reflect", "send"],
      &["credentials", "imap", "mailboxes", "open_inquiries", "send_allow", "smtp"]),
     ("mcp_client", &["boot", "reflect"],

@@ -52,8 +52,7 @@ pub struct BackendConfig {
     /// ([`crate::context::resolve_context_window`]). A server backend cannot
     /// know its model's window and keeps [`crate::constants::DEFAULT_CONTEXT_WINDOW`]
     /// (the record's `context_window` is the lever); a backend that can READ the
-    /// real one says so here (foundation_models_backend: the SDK's
-    /// `contextSize`). Its schema's `context_window` default is the same number
+    /// real one says so here. Its schema's `context_window` default is the same number
     /// ([`crate::schema::schema_with_window`]).
     pub model_window: i64,
 }

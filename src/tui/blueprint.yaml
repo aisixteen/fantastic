@@ -262,7 +262,6 @@ agents:
                 ollama_backend.tools: &ollama_backend {endpoint: "*", model: "*", num_ctx: "*", caching: "*", credentials: "*", memory_store_id: "*", stream_idle_seconds: "*", models: "*", prices: "*", context_window: "*", display_name: "*", delete_lock: "*"}
                 openai_backend.tools: &openai_backend {endpoint: "*", model: "*", temperature: "*", max_tokens: "*", caching: "*", credentials: "*", memory_store_id: "*", stream_idle_seconds: "*", models: "*", prices: "*", context_window: "*", display_name: "*", delete_lock: "*"}
                 responses_backend.tools: &responses_backend {endpoint: "*", model: "*", caching: "*", sampling: "*", credentials: "*", memory_store_id: "*", stream_idle_seconds: "*", models: "*", prices: "*", context_window: "*", display_name: "*", delete_lock: "*"}
-                foundation_models_backend.tools: &foundation_models_backend {caching: "*", memory_store_id: "*", context_window: "*", display_name: "*", delete_lock: "*"}
                 py_agent.tools: &py_agent {command: "*", args: "*", verbs: "*", renderer: "*", folder: "*", inherit_env: "*", env: "*", starter: "*", display_name: "*", delete_lock: "*"}
                 mcp_client.tools: {url: "*", credentials: "*", display_name: "*", delete_lock: "*"}
                 canvas.tools: {main: false, display_name: "*", delete_lock: "*"}
@@ -316,7 +315,6 @@ agents:
                     ollama_backend.tools: *ollama_backend
                     openai_backend.tools: *openai_backend
                     responses_backend.tools: *responses_backend
-                    foundation_models_backend.tools: *foundation_models_backend
                     py_agent.tools: *py_agent
                     mcp_client.tools: {url: "*", credentials: "*", display_name: "*", delete_lock: "*"}
                     canvas.tools: {main: false, display_name: "*", delete_lock: "*"}
@@ -396,7 +394,6 @@ agents:
                 ollama_backend.tools: {endpoint: "*", model: "*", num_ctx: "*", caching: "*", credentials: "*", memory_store_id: "*", stream_idle_seconds: "*", models: "*", prices: "*", context_window: "*", display_name: "*", delete_lock: "*", can: "*"}
                 openai_backend.tools: {endpoint: "*", model: "*", temperature: "*", max_tokens: "*", caching: "*", credentials: "*", memory_store_id: "*", stream_idle_seconds: "*", models: "*", prices: "*", context_window: "*", display_name: "*", delete_lock: "*", can: "*"}
                 responses_backend.tools: {endpoint: "*", model: "*", caching: "*", sampling: "*", credentials: "*", memory_store_id: "*", stream_idle_seconds: "*", models: "*", prices: "*", context_window: "*", display_name: "*", delete_lock: "*", can: "*"}
-                foundation_models_backend.tools: {caching: "*", memory_store_id: "*", context_window: "*", display_name: "*", delete_lock: "*", can: "*"}
                 py_agent.tools: {command: "*", args: "*", verbs: "*", renderer: "*", folder: "*", inherit_env: "*", env: "*", starter: "*", display_name: "*", delete_lock: "*"}
                 mcp_client.tools: {url: "*", credentials: "*", display_name: "*", delete_lock: "*", can: "*"}
                 canvas.tools: {main: false, display_name: "*", delete_lock: "*", memory_store_id: "*", file_bridge_id: "*", system_prompt_file: "*", person_id: "*", can: "*"}

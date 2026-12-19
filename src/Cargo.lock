@@ -1251,21 +1251,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "fantastic-foundation-models-backend"
-version = "0.1.0"
-dependencies = [
- "async-trait",
- "fantastic-ai",
- "fantastic-bundle",
- "fantastic-kernel",
- "futures-util",
- "schemars 0.8.22",
- "serde",
- "serde_json",
- "tokio",
-]
-
-[[package]]
 name = "fantastic-fs"
 version = "0.1.0"
 dependencies = [
@@ -1572,7 +1557,6 @@ dependencies = [
  "fantastic-credential-store",
  "fantastic-exec-bridge",
  "fantastic-file",
- "fantastic-foundation-models-backend",
  "fantastic-home",
  "fantastic-host",
  "fantastic-kernel",

@@ -159,14 +159,6 @@ fn register_default_bundles() -> BundleRegistry {
         fantastic_mcp_client::HANDLER_MODULE,
         fantastic_mcp_client::McpClientBundle::default(),
     );
-    // Apple's on-device model — the swift FMCore through its C ABI on macOS.
-    // Registered in both tiers and on every target, as swift's registry does:
-    // where the model cannot run, a send fails naming why. Registering it calls
-    // nothing; the model is asked only when an agent is used.
-    reg.register(
-        fantastic_foundation_models_backend::HANDLER_MODULE,
-        fantastic_foundation_models_backend::FoundationModelsBackendBundle::system(),
-    );
     // ── Full-tier-only bundles (subprocess / dynamic-loading / etc.).
     //
     // These spawn child processes (`std::process::Command` /

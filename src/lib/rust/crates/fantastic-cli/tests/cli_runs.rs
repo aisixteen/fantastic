@@ -1539,33 +1539,6 @@ fn the_catalog_carries_each_backend_kinds_record_schema() {
     );
 }
 
-/// The on-device backend is in the REAL catalog of this binary, in every tier,
-/// with its record schema: the provider's own fields, and `context_window` with
-/// no default (the model's own window, read from the SDK on macOS; Apple's
-/// documented 4096 where none can be asked). Reading it runs no prompt.
-#[test]
-fn the_catalog_carries_the_on_device_backend() {
-    let tmp = tempfile::TempDir::new().unwrap();
-    let r = one_shot_json(
-        tmp.path(),
-        &["kernel", "reflect", "bundles=all", "tree=none"],
-    );
-    let fm = r["bundles"]
-        .as_array()
-        .expect("bundles")
-        .iter()
-        .find(|b| b["name"] == serde_json::json!("foundation_models_backend"))
-        .unwrap_or_else(|| panic!("no foundation_models_backend in {r}"));
-    let fields = fm["schema"]["fields"].as_array().expect("a schema");
-    let names: Vec<&str> = fields.iter().map(|f| f["name"].as_str().unwrap()).collect();
-    assert_eq!(
-        names,
-        ["caching", "memory_store_id", "context_window", "prices"]
-    );
-    // the window is the model's own, read at use: the record declares no default
-    assert!(fields[2].get("default").is_none(), "{}", fields[2]);
-}
-
 /// ONE TRUTH. A create missing the schema's required fields is refused at the write,
 /// every one named; an enum value outside its set is refused too.
 #[test]

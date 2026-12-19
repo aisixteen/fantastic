@@ -248,22 +248,6 @@ Error paths (27), by file and line
 - `src/lib/rust/crates/bundles/fantastic-file/src/text.rs`: 233, 297, 333, 337, 341, 584, 611, 725
 - `src/lib/rust/crates/bundles/fantastic-file/src/views.rs`: 91, 273, 304, 407, 693, 786, 865
 
-## fantastic-foundation-models-backend
-
-Public functions (1)
-
-- `system` at `src/lib/rust/crates/bundles/fantastic-foundation-models-backend/src/lib.rs:73`
-
-Verb handlers (5)
-
-- `src/lib/rust/crates/bundles/fantastic-foundation-models-backend/src/system.rs:223` `"ios" => "iOS",`
-- `src/lib/rust/crates/bundles/fantastic-foundation-models-backend/src/system.rs:224` `"visionos" => "visionOS",`
-- `src/lib/rust/crates/bundles/fantastic-foundation-models-backend/src/system.rs:225` `"tvos" => "tvOS",`
-- `src/lib/rust/crates/bundles/fantastic-foundation-models-backend/src/system.rs:226` `"watchos" => "watchOS",`
-- `src/lib/rust/crates/bundles/fantastic-foundation-models-backend/src/system.rs:227` `"windows" => "Windows",`
-
-Error paths (0), by file and line
-
 ## fantastic-fs
 
 Public functions (12)
