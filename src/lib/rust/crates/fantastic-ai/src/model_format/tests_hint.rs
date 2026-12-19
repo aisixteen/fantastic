@@ -321,7 +321,12 @@ fn a_report_of_each_form_holds_only_its_own_form() {
 #[test]
 fn a_note_reads_the_same_in_both_forms() {
     for fault in Fault::ALL.into_iter().filter(|f| f.is_note()) {
-        let fillers = [("name", "send"), ("count", "3"), ("budget", "10")];
+        let fillers = [
+            ("name", "send"),
+            ("count", "3"),
+            ("budget", "10"),
+            ("n", "2"),
+        ];
         let (json, xml) = (
             note(by_id(DEFAULT_ID), fault, &fillers),
             note(by_id(XML_ID), fault, &fillers),
@@ -358,4 +363,49 @@ fn an_xml_call_inside_a_wrapper_is_held_back_like_a_json_one() {
     assert!(slips.contains(super::texts::REPORT_WRAPPED), "{slips}");
     // told once: the wrapper's opener is no wrapper of no call
     assert_eq!(slips.matches("holds no call").count(), 0, "{slips}");
+}
+
+/// Calls written after the `done` an answer ends at are cut, as #947 set, and the note
+/// that tells them reads the same in both forms.
+#[test]
+fn calls_after_done_are_told_the_same_in_both_forms() {
+    let g = Grammar::shipped();
+    let mut notes = Vec::new();
+    for id in [DEFAULT_ID, XML_ID] {
+        let done = if id == DEFAULT_ID {
+            "{\"name\":\"done\",\"arguments\":{}}".to_string()
+        } else {
+            format!(
+                "{}done{}\n{}",
+                g.call_open(),
+                g.name_close(),
+                g.call_close()
+            )
+        };
+        let raw = format!("{}\n{done}\n{}\n{}", send(id), send(id), done);
+        let (kept, _) = super::end::settle(&raw, of(id));
+        assert_eq!(
+            calls_of(g, &read(kept, of(id)).text).len(),
+            2,
+            "{id}: the cut stays"
+        );
+        let (name, n) = super::end::after_terminal(&raw, of(id)).expect("calls after done");
+        assert_eq!((name.as_str(), n), ("done", 2), "{id}");
+        let told = note(
+            by_id(id),
+            Fault::AfterDone,
+            &[("name", &name), ("n", &n.to_string())],
+        );
+        assert!(
+            told.contains("the 2 call(s) written after it did not run"),
+            "{id}: {told}"
+        );
+        notes.push(told);
+        // an answer that ends at its done tells nothing
+        assert_eq!(
+            super::end::after_terminal(&format!("{}\n{done}", send(id)), of(id)),
+            None
+        );
+    }
+    assert_eq!(notes[0], notes[1]);
 }

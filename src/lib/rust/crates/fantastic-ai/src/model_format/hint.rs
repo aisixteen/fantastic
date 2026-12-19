@@ -4,8 +4,8 @@
 //! the model's own call rewritten whole. The texts hold no literal JSON or XML, so a hint is
 //! rendered once and a JSON chat and an XML chat are told the same things.
 //!
-//! Three faults are the answer's, not one call's: no call, a repeated call and the
-//! thinking cut. Their notes hold no block and no position, and go out through [`note`].
+//! Four faults are the answer's, not one call's: no call, a repeated call, the thinking
+//! cut and calls written after the answer's end. Their notes hold no block and no position, and go out through [`note`].
 
 use super::fill;
 use crate::dialect::{Call, Dialect, DEFAULT_ID};
@@ -39,12 +39,14 @@ pub(crate) enum Fault {
     Repeat,
     /// The answer's thinking passed its budget and was cut.
     ThinkingCut,
+    /// The answer wrote calls after the `done` or `stop` it ends at.
+    AfterDone,
 }
 
 impl Fault {
     /// Every fault, in declaration order.
     #[cfg(test)]
-    pub(crate) const ALL: [Fault; 12] = [
+    pub(crate) const ALL: [Fault; 13] = [
         Fault::BrokenBody,
         Fault::Unclosed,
         Fault::NoArguments,
@@ -57,12 +59,16 @@ impl Fault {
         Fault::NoCall,
         Fault::Repeat,
         Fault::ThinkingCut,
+        Fault::AfterDone,
     ];
 
     /// Whether the fault is the answer's, not one call's: its note holds no block.
     #[cfg(test)]
     pub(crate) fn is_note(self) -> bool {
-        matches!(self, Self::NoCall | Self::Repeat | Self::ThinkingCut)
+        matches!(
+            self,
+            Self::NoCall | Self::Repeat | Self::ThinkingCut | Self::AfterDone
+        )
     }
 
     /// The fault's id.
@@ -81,6 +87,7 @@ impl Fault {
             Self::NoCall => "no_call",
             Self::Repeat => "repeat",
             Self::ThinkingCut => "thinking_cut",
+            Self::AfterDone => "after_done",
         }
     }
 
@@ -99,6 +106,7 @@ impl Fault {
             Self::NoCall => super::texts::texts(super::Section::NoCall),
             Self::Repeat => super::NOTICE_REPEAT,
             Self::ThinkingCut => super::NOTICE_THINKING_CUT,
+            Self::AfterDone => include_str!("res/texts/hint_after_done.txt"),
         }
     }
 
